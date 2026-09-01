@@ -4,9 +4,14 @@ import { createStore, type Telemetry } from "./state/harness-state.js";
 import { reduce } from "./state/reducers.js";
 import { renderDebug } from "./ui/debug-widget.js";
 import { createRelayFooter } from "./ui/footer.js";
+import { PLAIN_PAINT } from "./ui/theme/paint.js";
 
 const DEBUG_FLAG = "relay-debug";
 const DEBUG_WIDGET = "relay.debug";
+/** See the note in the session_start handler: measured, not guessed. */
+const INSTALL_RETRY_MS = 750;
+/** Fallback when the terminal does not report a width (piped or detached). */
+const DEFAULT_WIDTH = 80;
 
 /** Telemetry is read from ctx, not announced by an event, so it is sampled. */
 function sampleTelemetry(ctx: ExtensionContext): Telemetry {
@@ -55,18 +60,40 @@ export default function relay(pi: ExtensionAPI): void {
 		store.dispatch(event);
 		if (!ctx.hasUI) return;
 
-		ctx.ui.setFooter(createRelayFooter(ctx));
-
-		if (!debugEnabled()) return;
-		refresh = () => {
-			ctx.ui.setWidget(DEBUG_WIDGET, (_tui, theme) => ({
-				render: (width: number) => renderDebug(store.getState(), theme, width),
-				// Component requires invalidate(); the widget caches nothing, so it
-				// has nothing to discard.
-				invalidate(): void {},
-			}));
+		const install = (): void => {
+			// The debug widget is installed FIRST on purpose. It is the surface you
+			// reach for when something is wrong, so it must not be reachable only
+			// when everything before it happened to succeed.
+			//
+			// It paints through PLAIN_PAINT, not ctx.ui.theme: that proxy throws
+			// "Theme not initialized" this early, and the throw took the footer
+			// registration down with it.
+			//
+			// It uses setWidget's string[] overload, not the component-factory one.
+			// Measured on 0.8.1 with a minimal probe extension: a widget registered
+			// through the factory overload never paints, while the same widget passed
+			// as string[] paints immediately. Because the content is rendered eagerly,
+			// the width has to come from the terminal rather than from the render
+			// call, and the widget re-renders when the store changes rather than when
+			// the terminal resizes.
+			if (debugEnabled()) {
+				const width = process.stdout.columns ?? DEFAULT_WIDTH;
+				ctx.ui.setWidget(DEBUG_WIDGET, renderDebug(store.getState(), PLAIN_PAINT, width));
+			}
+			ctx.ui.setFooter(createRelayFooter(ctx));
 		};
-		refresh();
+
+		refresh = install;
+		install();
+
+		// session_start fires BEFORE the interactive UI finishes building, and
+		// anything registered on that tick is discarded. Measured against a probe
+		// extension on 0.8.1: a widget set inside the handler is lost, so is one
+		// set at setTimeout 0; one set at 250ms survives. So the install is
+		// repeated once the UI exists. Re-setting is idempotent, and the delay is
+		// generous rather than tuned, because the race is with startup work whose
+		// duration is not ours to predict.
+		setTimeout(install, INSTALL_RETRY_MS);
 	});
 
 	// Every event named in the plan's wiring, plus session_shutdown, which the

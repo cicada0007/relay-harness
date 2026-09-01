@@ -10,11 +10,7 @@ import {
 import { card } from "./primitives/card.js";
 import type { ThemePaint } from "./theme/paint.js";
 
-const UNSOURCED = "no source yet";
-
-function truthy(value: string | null): string {
-	return value ?? UNSOURCED;
-}
+const UNSOURCED = "no source:";
 
 /**
  * The `--relay-debug` dump.
@@ -33,37 +29,42 @@ export function renderDebug(state: HarnessState, theme: ThemePaint, width: numbe
 	const activity = selectActivity(state, 6);
 	const gate = selectGate(state);
 
+	const unsourced: string[] = [];
+	const sourced: string[] = [];
+	const note = (label: string, value: string | null): void => {
+		(value === null ? unsourced : sourced).push(value === null ? label : `${label}=${value}`);
+	};
+
+	note("contract", contract.goal);
+	note("schedule", state.schedule.length === 0 ? null : `${state.schedule.length}`);
+	note("plan", plan.total === 0 ? null : `${plan.done}/${plan.total}`);
+	note("agents", agents.agents.length === 0 ? null : `${agents.running} running`);
+	note("gate", gate.checks.length === 0 ? null : `${gate.passed}P ${gate.waiting}W ${gate.failed}F`);
+	note("evidence", state.evidence.length === 0 ? null : `${state.evidence.length}`);
+	note("approval", state.approval?.title ?? null);
+	note("reco", state.recommendation?.message ?? null);
+	note("sandbox", state.sandbox === null ? null : `${state.sandbox.id} ${state.sandbox.state}`);
+
+	// The widget region truncates long content, so the dump is kept short enough
+	// to be read in full. Fields with no source are named on one line rather than
+	// given a line each -- the fact worth seeing is WHICH are unsourced, and the
+	// list is stable.
 	const body: string[] = [
-		`session    started=${state.session.started} agent=${status.working ? "running" : "idle"} ${status.turnLabel}`,
-		`           turns=${state.session.turnsCompleted} reason=${state.session.startReason ?? "—"}${
-			state.session.endedReason === null ? "" : ` ended=${state.session.endedReason}`
-		}`,
-		`telemetry  model=${status.modelLabel} tokens=${state.telemetry.tokens} cost=$${state.telemetry.costUsd.toFixed(3)} ctx=${
-			state.telemetry.contextPct === null ? "—" : `${Math.round(state.telemetry.contextPct)}%`
-		}`,
-		`refine     ${state.session.lastRefinement ?? "—"}`,
-		"",
-		`activity   ${state.activity.length} item(s), ${activity.running} running`,
+		`session   started=${state.session.started} agent=${status.working ? "running" : "idle"} ${status.turnLabel} turns=${state.session.turnsCompleted} reason=${state.session.startReason ?? "-"}`,
+		`telemetry ${status.modelLabel} tokens=${state.telemetry.tokens} $${state.telemetry.costUsd.toFixed(3)} ctx=${
+			state.telemetry.contextPct === null ? "-" : `${Math.round(state.telemetry.contextPct)}%`
+		}${state.session.lastRefinement === null ? "" : ` refine="${state.session.lastRefinement}"`}`,
+		`activity  ${state.activity.length} item(s), ${activity.running} running`,
 	];
 
 	for (const item of activity.items) {
-		const mark = item.state === "running" ? "·" : item.state === "ok" ? "✓" : "✗";
-		body.push(`             ${mark} ${item.title}`);
+		const mark = item.state === "running" ? "\u00b7" : item.state === "ok" ? "\u2713" : "\u2717";
+		body.push(`            ${mark} ${item.title}`);
 	}
-	if (activity.items.length === 0) body.push("             (none)");
+	if (activity.items.length === 0) body.push("            (none)");
 
-	body.push(
-		"",
-		`contract   ${truthy(contract.goal)}`,
-		`schedule   ${state.schedule.length === 0 ? UNSOURCED : `${state.schedule.length} phase(s)`}`,
-		`plan       ${plan.total === 0 ? UNSOURCED : `${plan.done}/${plan.total} done`}`,
-		`agents     ${agents.agents.length === 0 ? UNSOURCED : `${agents.running} running`}`,
-		`gate       ${gate.checks.length === 0 ? UNSOURCED : `${gate.passed} pass ${gate.waiting} wait ${gate.failed} fail`}`,
-		`evidence   ${state.evidence.length === 0 ? UNSOURCED : `${state.evidence.length} row(s)`}`,
-		`approval   ${state.approval === null ? UNSOURCED : state.approval.title}`,
-		`reco       ${state.recommendation === null ? UNSOURCED : state.recommendation.message}`,
-		`sandbox    ${state.sandbox === null ? UNSOURCED : `${state.sandbox.id} ${state.sandbox.state}`}`,
-	);
+	if (sourced.length > 0) body.push(`populated ${sourced.join("  ")}`);
+	body.push(`${UNSOURCED} ${unsourced.join("  ")}`);
 
 	return card({ title: "relay debug", right: "--relay-debug", body, theme, width });
 }

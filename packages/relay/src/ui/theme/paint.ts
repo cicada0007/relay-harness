@@ -12,3 +12,14 @@ import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 export interface ThemePaint {
 	fg(color: ThemeColor, text: string): string;
 }
+
+/**
+ * A painter that applies no colour.
+ *
+ * `ctx.ui.theme` is a Proxy that throws "Theme not initialized. Call
+ * initTheme() first." when touched before the core has initialised it, which
+ * is the case in an extension's session_start handler — measured on 0.8.1.
+ * Anything that must render at that moment paints through this instead, and
+ * gets uncoloured but correct output rather than an exception.
+ */
+export const PLAIN_PAINT: ThemePaint = { fg: (_color, text) => text };
