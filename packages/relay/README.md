@@ -73,3 +73,27 @@ Run from this directory, per AGENTS.md:
 ```bash
 npx tsx ../../node_modules/vitest/dist/cli.js --run test/primitives.test.ts
 ```
+
+## Known limits on prime-agent 0.8.1
+
+Measured by running the harness, not inferred.
+
+**The footer does not render.** `setFooter` accepts only a component factory,
+and the factory path never paints. Upstream's own `custom-footer.ts` example
+reproduces it: the command reports "Custom footer enabled" and the footer row
+stays blank. `footer.ts` is written and unit-tested but cannot reach the screen
+until this is fixed upstream.
+
+**The debug widget is rendered eagerly, so its width is fixed at install.** It
+uses `setWidget`'s `string[]` overload because the factory overload has the
+same defect as `setFooter`. Width therefore comes from
+`process.stdout.columns`, which reports 80 in the extension's process, so the
+card stays 80 columns wide even in a 200-column terminal. The width would come
+from the render call if the factory overload worked.
+
+**UI registered on the `session_start` tick is discarded.** Probed on 0.8.1:
+inside the handler, lost; at `setTimeout` 0, lost; at 250ms, survives. The
+install is repeated after a short delay for that reason.
+
+**`ctx.ui.theme` throws during `session_start`** — "Theme not initialized. Call
+initTheme() first." Anything painting at that moment must use `PLAIN_PAINT`.

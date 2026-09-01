@@ -105,6 +105,23 @@ describe("activity", () => {
 		expect(bash.activity[0]?.title).toBe("bash npm test");
 	});
 
+	it("shows the first line of code for ipython, the primary tool", () => {
+		const state = run([started, toolStart("t1", "ipython", { code: "p = Path('package.json')\np.read_text()" })]);
+		expect(state.activity[0]?.title).toBe("ipython p = Path('package.json')");
+	});
+
+	it("skips leading blank lines in code rather than showing an empty detail", () => {
+		const state = run([started, toolStart("t1", "ipython", { code: "\n\n   \nimport json\njson.load(f)" })]);
+		expect(state.activity[0]?.title).toBe("ipython import json");
+	});
+
+	it("clips a very long detail instead of carrying the whole cell", () => {
+		const state = run([started, toolStart("t1", "ipython", { code: "x".repeat(500) })]);
+		const title = state.activity[0]?.title ?? "";
+		expect(title.length).toBeLessThanOrEqual("ipython ".length + 60);
+		expect(title.endsWith("\u2026")).toBe(true);
+	});
+
 	it("falls back to the tool name when arguments are an unexpected shape", () => {
 		// Built inline rather than through the toolStart helper: its default
 		// parameter would substitute a valid args object for an explicit

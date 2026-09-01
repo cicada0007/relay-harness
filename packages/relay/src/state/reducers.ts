@@ -17,14 +17,32 @@ function readString(source: unknown, key: string): string | undefined {
 	return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/** The one detail worth showing next to a tool name: which file, or which command. */
+/** Longest detail worth carrying on one activity line; the panel truncates anyway. */
+const DETAIL_LIMIT = 60;
+
+/**
+ * The one detail worth showing next to a tool name: which file, which command,
+ * or the first line of code.
+ *
+ * `code` is included because ipython is prime-agent's primary tool. Measured on
+ * a real run against gpt-5.5: every activity row read a bare "ipython" without
+ * it. Only the first non-empty line is used -- cell code is routinely many
+ * lines, and the remainder would be truncated away regardless.
+ */
 function describe(toolName: string, args: unknown): string {
+	const firstCodeLine = readString(args, "code")
+		?.split("\n")
+		.find((line) => line.trim().length > 0)
+		?.trim();
 	const detail =
 		readString(args, "path") ??
 		readString(args, "file_path") ??
 		readString(args, "command") ??
-		readString(args, "pattern");
-	return detail === undefined ? toolName : `${toolName} ${detail}`;
+		readString(args, "pattern") ??
+		firstCodeLine;
+	if (detail === undefined || detail.length === 0) return toolName;
+	const clipped = detail.length > DETAIL_LIMIT ? `${detail.slice(0, DETAIL_LIMIT - 1)}…` : detail;
+	return `${toolName} ${clipped}`;
 }
 
 function appendActivity(activity: readonly ActivityItem[], item: ActivityItem): readonly ActivityItem[] {
