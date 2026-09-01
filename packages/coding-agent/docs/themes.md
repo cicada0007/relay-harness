@@ -19,8 +19,8 @@ Themes are JSON files that define colors for the TUI.
 Relay loads themes from:
 
 - Built-in: `dark`, `light`
-- Global: `~/.prime/agent/themes/*.json`
-- Project: `.prime/agent/themes/*.json`
+- Global: `~/.relay/agent/themes/*.json`
+- Project: `.relay/agent/themes/*.json`
 - Packages: `themes/` directories or `pi.themes` entries in `package.json`
 - Settings: `themes` array with files or directories
 - CLI: `--theme <path>` (repeatable)
@@ -44,15 +44,15 @@ On first run, Relay detects your terminal background and defaults to `dark` or `
 1. Create a theme file:
 
 ```bash
-mkdir -p ~/.prime/agent/themes
-vim ~/.prime/agent/themes/my-theme.json
+mkdir -p ~/.relay/agent/themes
+vim ~/.relay/agent/themes/my-theme.json
 ```
 
 2. Define the theme with all required colors (see [Color Tokens](#color-tokens)):
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/relay/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "my-theme",
   "vars": {
     "primary": "#00aaff",
@@ -123,7 +123,7 @@ vim ~/.prime/agent/themes/my-theme.json
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/relay/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "my-theme",
   "vars": {
     "blue": "#0066cc",

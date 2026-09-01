@@ -1,6 +1,6 @@
 import type { AssistantMessageEvent } from "@relay/ai";
 import type { AgentConnectionSessionEvent } from "../agent-connection/types.js";
-import type { PrimeAgentIpythonMeta, PrimeAgentSessionMeta } from "./acp-meta.js";
+import type { RelayIpythonMeta, RelaySessionMeta } from "./acp-meta.js";
 import { relayMeta } from "./acp-meta.js";
 
 /**
@@ -97,12 +97,12 @@ function toolResultText(result: unknown): string | undefined {
  * ride along as ACP image content blocks); mirror those exact fields rather than
  * inventing a MIME bundle the tool never produces.
  */
-function ipythonRichOutput(result: unknown): PrimeAgentIpythonMeta | undefined {
+function ipythonRichOutput(result: unknown): RelayIpythonMeta | undefined {
 	if (!result || typeof result !== "object") return undefined;
 	const details = (result as { details?: unknown }).details;
 	if (!details || typeof details !== "object") return undefined;
 	const { attachments, diffs } = details as { attachments?: unknown; diffs?: unknown };
-	const meta: PrimeAgentIpythonMeta = {};
+	const meta: RelayIpythonMeta = {};
 	if (Array.isArray(attachments) && attachments.length > 0) {
 		meta.attachments = attachments.map((attachment) => {
 			// KernelAttachment exposes mimeType, base64 `data`, and an optional path.
@@ -320,4 +320,4 @@ export function bashToolCallId(runId: string | undefined): string {
 	return runId ? `${BASH_TOOL_CALL_PREFIX}-${runId}` : BASH_TOOL_CALL_PREFIX;
 }
 
-export type { PrimeAgentSessionMeta };
+export type { RelaySessionMeta };

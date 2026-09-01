@@ -1,12 +1,4 @@
-<p align="center">
-  <a href="https://primeintellect.ai">
-    <picture>
-      <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/40c36e38-c5bd-4c5a-9cb3-f7b902cd155d">
-      <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/6414bc9b-126b-41ca-9307-9e982430cde8">
-      <img alt="Prime Intellect" src="https://github.com/user-attachments/assets/6414bc9b-126b-41ca-9307-9e982430cde8" width="312" style="max-width: 100%;">
-    </picture>
-  </a>
-</p>
+<h1 align="center">RELAY</h1>
 
 <h3 align="center">
 Relay: A Self-Improving RLM Harness
@@ -14,26 +6,19 @@ Relay: A Self-Improving RLM Harness
 
 <p align="center">
   <a href="packages/coding-agent/docs/index.md">Documentation</a> &bull;
-  <a href="https://github.com/PrimeIntellect-ai/verifiers">Verifiers</a> &bull;
-  <a href="https://github.com/PrimeIntellect-ai/prime-rl">PRIME-RL</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/PrimeIntellect-ai/relay/actions/workflows/ci.yml">
-    <img src="https://github.com/PrimeIntellect-ai/relay/actions/workflows/ci.yml/badge.svg" alt="CI" />
-  </a>
-  <a href="https://github.com/PrimeIntellect-ai/relay/actions/workflows/build-binaries.yml">
-    <img src="https://github.com/PrimeIntellect-ai/relay/actions/workflows/build-binaries.yml/badge.svg" alt="Build Binaries" />
-  </a>
+  <em>Relay is a fork of <a href="https://github.com/PrimeIntellect-ai/prime-agent">prime-agent</a> by Prime Intellect and Mario Zechner, MIT licensed.</em>
+</p>
+
+<p align="center">
   <a href="https://arxiv.org/abs/2608.23552">
     <img src="https://img.shields.io/badge/arXiv-2608.23552-b31b1b.svg" alt="arXiv" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/104249?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-104249" target="_blank" rel="noopener noreferrer">
-    <img src="https://trendshift.io/api/badge/repositories/104249" alt="PrimeIntellect-ai%2Frelay | Trendshift" width="250" height="55" />
-  </a>
 </p>
 
 Relay is an open-source coding and research agent for general and long-running work. It is designed around two core abstractions:
@@ -56,7 +41,7 @@ Relay combines a persistent Python control environment with durable harness stat
 Install the latest stable release on macOS or Linux:
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/relay/install.sh | sh
+curl -fsSL https://relayevals.com/install.sh | bash
 ```
 
 The installer downloads a versioned release, verifies its SHA-256 checksum, installs the `relay` command, and can prepare the Python runtime used by the agent.
@@ -109,7 +94,7 @@ Relay is built for long-running work, especially for evaluations in research. Th
 
 ## Contributing
 
-Start with a GitHub Discussion for [general questions](https://github.com/PrimeIntellect-ai/relay/discussions/categories/general), [bug reports](https://github.com/PrimeIntellect-ai/relay/discussions/categories/bug-reports), and [feature requests](https://github.com/PrimeIntellect-ai/relay/discussions/categories/feature-requests). Maintainers promote accepted work into Issues, and pull requests are reviewed from maintainers and vouched contributors.
+This repository is developed privately. The upstream project accepts contributions at [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/prime-agent).
 
 Read the [contribution guidelines](CONTRIBUTING.md) for the full process. Report security vulnerabilities privately by following the [security policy](SECURITY.md).
 

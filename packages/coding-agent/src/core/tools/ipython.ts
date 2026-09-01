@@ -23,25 +23,25 @@ import { wrapToolDefinition } from "./tool-definition-wrapper.js";
 
 const RLM_BOOTSTRAP_HEADER_CODE = `
 import asyncio
-import os as _prime_agent_os
+import os as _relay_os
 
-_prime_agent_os.environ["NO_COLOR"] = "1"
+_relay_os.environ["NO_COLOR"] = "1"
 `.trim();
 
 const RLM_BOOTSTRAP_RUNTIME_CODE = `
 try:
-    import rlm as _prime_agent_rlm_module
-    rlm = _prime_agent_rlm_module.rlm
-    bash = _prime_agent_rlm_module.bash
+    import rlm as _relay_rlm_module
+    rlm = _relay_rlm_module.rlm
+    bash = _relay_rlm_module.bash
     import rlm.mcp as mcp
-except Exception as _prime_agent_rlm_error:
-    _RELAY_RLM_IMPORT_ERROR = str(_prime_agent_rlm_error)
+except Exception as _relay_rlm_error:
+    _RELAY_RLM_IMPORT_ERROR = str(_relay_rlm_error)
 
-    class _PrimeAgentMissingRlm:
+    class _RelayMissingRlm:
         def _raise_missing(self):
             raise RuntimeError(
                 "relay-runtime is not installed in this kernel. "
-                "Remove ~/.prime/agent/kernel-venv so relay can rebuild it, or set "
+                "Remove ~/.relay/agent/kernel-venv so relay can rebuild it, or set "
                 "RELAY_KERNEL_PYTHON to a kernel environment with relay-runtime installed. "
                 f"Import error: {_RELAY_RLM_IMPORT_ERROR}"
             )
@@ -61,7 +61,7 @@ except Exception as _prime_agent_rlm_error:
         async def __call__(self, prompt, **kwargs):
             return await self.run(prompt, **kwargs)
 
-    rlm = _PrimeAgentMissingRlm()
+    rlm = _RelayMissingRlm()
 
     def bash(command):
         rlm._raise_missing()
@@ -77,66 +77,66 @@ export function buildRlmBootstrapCode(pythonSkills: readonly PythonSkillRuntimeI
 	return `
 ${baseCode}
 
-import importlib as _prime_agent_importlib
-import inspect as _prime_agent_inspect
-import sys as _prime_agent_sys
-import types as _prime_agent_types
+import importlib as _relay_importlib
+import inspect as _relay_inspect
+import sys as _relay_sys
+import types as _relay_types
 
-class _PrimeAgentCallableSkillModule(_prime_agent_types.ModuleType):
+class _RelayCallableSkillModule(_relay_types.ModuleType):
     async def __call__(self, *args, **kwargs):
         result = self.run(*args, **kwargs)
-        if _prime_agent_inspect.isawaitable(result):
+        if _relay_inspect.isawaitable(result):
             return await result
         return result
 
-class _PrimeAgentUnavailableSkill:
+class _RelayUnavailableSkill:
     def __init__(self, name, error):
         self.__name__ = name
-        self._prime_agent_import_error = error
+        self._relay_import_error = error
         self.__doc__ = f"Python skill {name} is unavailable: {error}"
 
     async def run(self, *args, **kwargs):
         raise RuntimeError(
             f"Python skill {self.__name__} is unavailable in this kernel. "
-            f"Import error: {self._prime_agent_import_error}"
+            f"Import error: {self._relay_import_error}"
         )
 
     async def __call__(self, *args, **kwargs):
         return await self.run(*args, **kwargs)
 
     def __repr__(self):
-        return f"<unavailable Python skill {self.__name__!r}: {self._prime_agent_import_error}>"
+        return f"<unavailable Python skill {self.__name__!r}: {self._relay_import_error}>"
 
-def _prime_agent_wrap_skill_module(module):
+def _relay_wrap_skill_module(module):
     run = getattr(module, "run", None)
     if not callable(run):
         return module
-    if isinstance(module, _PrimeAgentCallableSkillModule):
+    if isinstance(module, _RelayCallableSkillModule):
         return module
-    wrapped = _PrimeAgentCallableSkillModule(module.__name__)
+    wrapped = _RelayCallableSkillModule(module.__name__)
     wrapped.__dict__.update(module.__dict__)
     try:
-        wrapped.__signature__ = _prime_agent_inspect.signature(run)
+        wrapped.__signature__ = _relay_inspect.signature(run)
     except Exception:
         pass
     doc = getattr(run, "__doc__", None)
     if doc:
         wrapped.__doc__ = doc
-    _prime_agent_sys.modules[module.__name__] = wrapped
+    _relay_sys.modules[module.__name__] = wrapped
     return wrapped
 
 _RELAY_SKILL_IMPORT_ERRORS = {}
 
-for _prime_agent_skill_name in ${JSON.stringify(importNames)}:
+for _relay_skill_name in ${JSON.stringify(importNames)}:
     try:
-        globals()[_prime_agent_skill_name] = _prime_agent_wrap_skill_module(
-            _prime_agent_importlib.import_module(_prime_agent_skill_name)
+        globals()[_relay_skill_name] = _relay_wrap_skill_module(
+            _relay_importlib.import_module(_relay_skill_name)
         )
-    except Exception as _prime_agent_skill_error:
-        _RELAY_SKILL_IMPORT_ERRORS[_prime_agent_skill_name] = str(_prime_agent_skill_error)
-        globals()[_prime_agent_skill_name] = _PrimeAgentUnavailableSkill(
-            _prime_agent_skill_name,
-            str(_prime_agent_skill_error),
+    except Exception as _relay_skill_error:
+        _RELAY_SKILL_IMPORT_ERRORS[_relay_skill_name] = str(_relay_skill_error)
+        globals()[_relay_skill_name] = _RelayUnavailableSkill(
+            _relay_skill_name,
+            str(_relay_skill_error),
         )
 `.trim();
 }

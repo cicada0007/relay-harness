@@ -1,6 +1,9 @@
 import { getPiUserAgent } from "./pi-user-agent.js";
 
-const DEFAULT_RELAY_DOWNLOAD_BASE_URL = "https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev";
+// No default: the upstream default was Prime Intellect's release bucket, so
+// every startup fetched from infrastructure this fork does not control. The
+// check runs only when RELAY_DOWNLOAD_BASE_URL names a release channel.
+const DEFAULT_RELAY_DOWNLOAD_BASE_URL = "";
 const STABLE_VERSION_MANIFEST_PATH = "latest.json";
 const BETA_VERSION_MANIFEST_PATH = "beta.json";
 const DEFAULT_VERSION_CHECK_TIMEOUT_MS = 10000;
@@ -85,7 +88,7 @@ export function isNewerPackageVersion(candidateVersion: string, currentVersion: 
 	return candidateVersion.trim() !== currentVersion.trim();
 }
 
-function getPrimeAgentDownloadBaseUrl(): string {
+function getRelayDownloadBaseUrl(): string {
 	return (process.env.RELAY_DOWNLOAD_BASE_URL?.trim() || DEFAULT_RELAY_DOWNLOAD_BASE_URL).replace(/\/+$/, "");
 }
 
@@ -113,8 +116,9 @@ export async function getLatestPiRelease(
 	options: { timeoutMs?: number } = {},
 ): Promise<LatestPiRelease | undefined> {
 	if (process.env.PI_SKIP_VERSION_CHECK || process.env.PI_OFFLINE) return undefined;
+	if (getRelayDownloadBaseUrl() === "") return undefined;
 
-	const baseUrl = getPrimeAgentDownloadBaseUrl();
+	const baseUrl = getRelayDownloadBaseUrl();
 	const response = await fetch(`${baseUrl}/${getReleaseManifestPath(currentVersion)}`, {
 		headers: {
 			"User-Agent": getPiUserAgent(currentVersion),

@@ -38,14 +38,14 @@ preview_file="$preview_dir/preview.sh"
 sed '/^main "\$@"$/,$d' "$installer" >"$preview_file"
 cat >>"$preview_file" <<'EOF'
 
-prime_agent_screen_enabled=1
+relay_screen_enabled=1
 
 preview_restore_terminal() {
-	prime_agent_restore_terminal
+	relay_restore_terminal
 }
 
 preview_signal_cleanup() {
-	prime_agent_restore_terminal
+	relay_restore_terminal
 	exit "$1"
 }
 
@@ -55,7 +55,7 @@ trap 'preview_signal_cleanup 143' TERM
 
 i=0
 while [ "$i" -lt "$1" ]; do
-	prime_agent_screen "Installing Relay" "Downloading Relay$(prime_agent_pulse)" "Fetching the verified package." ""
+	relay_screen "Installing Relay" "Downloading Relay$(relay_pulse)" "Fetching the verified package." ""
 	sleep 0.18
 	i=$((i + 1))
 done

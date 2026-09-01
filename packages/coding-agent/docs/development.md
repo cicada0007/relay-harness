@@ -7,7 +7,7 @@ See the repository [AGENTS.md](../../../AGENTS.md) for the current contribution 
 Relay requires Node.js 22.8.0 or newer.
 
 ```bash
-git clone https://github.com/PrimeIntellect-ai/relay
+git clone https://github.com/PrimeIntellect-ai/prime-agent
 cd relay
 npm ci
 ```
@@ -28,7 +28,7 @@ Public releases are currently versioned tarball artifacts installed by the stabl
 
 ## Local Configuration
 
-User configuration lives under `~/.prime/agent/`. Project-local settings, prompts, themes, extensions, skills, and system-prompt files live under `.prime/agent/` in the project root. Override the user config directory with `RELAY_CODING_AGENT_DIR` and the session directory with `RELAY_SESSION_DIR`.
+User configuration lives under `~/.relay/agent/`. Project-local settings, prompts, themes, extensions, skills, and system-prompt files live under `.relay/agent/` in the project root. Override the user config directory with `RELAY_CODING_AGENT_DIR` and the session directory with `RELAY_SESSION_DIR`.
 
 Use an isolated config directory when manually exercising daemon behavior so development sessions do not collide with normal sessions:
 
@@ -52,7 +52,7 @@ Do not resolve packaged assets directly from `__dirname`.
 
 ## Debugging
 
-The hidden `/debug` command writes `~/.prime/agent/relay-debug.log` with rendered TUI lines, their visible widths, and the current agent messages. Daemon, worker, client, and provider diagnostic logs live under `~/.prime/agent/logs/`.
+The hidden `/debug` command writes `~/.relay/agent/relay-debug.log` with rendered TUI lines, their visible widths, and the current agent messages. Daemon, worker, client, and provider diagnostic logs live under `~/.relay/agent/logs/`.
 
 Useful service commands:
 

@@ -243,7 +243,7 @@ print(json.dumps({
 		expect(
 			JSON.parse(available.stdout.trim()).kind,
 			"agent_message skill was not installed into the shared kernel venv",
-		).not.toBe("_PrimeAgentUnavailableSkill");
+		).not.toBe("_RelayUnavailableSkill");
 
 		const result = await manager.execute(`
 import json

@@ -259,7 +259,7 @@ describe("buildSystemPrompt", () => {
 						id: "validation",
 						kind: "memory",
 						title: "Validation",
-						content: "Run `npm run check` after PrimeAgent code changes.",
+						content: "Run `npm run check` after Relay code changes.",
 						path: "repo/relay",
 						reference: {},
 						arguments: {},

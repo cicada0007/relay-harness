@@ -1,11 +1,4 @@
-<p align="center">
-  <a href="https://primeintellect.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/prime-butterfly.svg">
-      <img alt="Prime Intellect butterfly mark" src="../../assets/brand/prime-butterfly-black.svg" width="96">
-    </picture>
-  </a>
-</p>
+<h1 align="center">@relay/coding-agent</h1>
 
 <h1 align="center">Relay CLI</h1>
 
@@ -43,13 +36,13 @@ Relay began as a hard fork of [pi-mono](https://github.com/badlogic/pi-mono), bu
 ## Quick Start
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/relay/install.sh | sh
+curl -fsSL https://relayevals.com/install.sh | bash
 ```
 
 To install the beta built from the latest commit on `main`:
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/relay/install.sh | sh -s -- beta
+curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 ```
 
 Authenticate with an API key:
@@ -84,7 +77,6 @@ For each built-in provider, Relay maintains a list of tool-capable models, updat
 **API keys:**
 - Anthropic
 - OpenAI
-- Prime Inference
 - Azure OpenAI
 - DeepSeek
 - Google Gemini
@@ -112,7 +104,7 @@ For each built-in provider, Relay maintains a list of tool-capable models, updat
 
 See [docs/providers.md](docs/providers.md) for detailed setup instructions.
 
-**Custom providers & models:** Add providers via `~/.prime/agent/models.json` if they speak a supported API (OpenAI, Anthropic, Google). For custom APIs or OAuth, use extensions. See [docs/models.md](docs/models.md) and [docs/custom-provider.md](docs/custom-provider.md).
+**Custom providers & models:** Add providers via `~/.relay/agent/models.json` if they speak a supported API (OpenAI, Anthropic, Google). For custom APIs or OAuth, use extensions. See [docs/models.md](docs/models.md) and [docs/custom-provider.md](docs/custom-provider.md).
 
 ## Interactive Mode
 
@@ -171,7 +163,7 @@ Type `/` in the editor to trigger commands. [Extensions](#extensions) can regist
 
 ### Keyboard Shortcuts
 
-See `/hotkeys` for the full list. Customize via `~/.prime/agent/keybindings.json`. See [docs/keybindings.md](docs/keybindings.md).
+See `/hotkeys` for the full list. Customize via `~/.relay/agent/keybindings.json`. See [docs/keybindings.md](docs/keybindings.md).
 
 **Commonly used:**
 
@@ -208,7 +200,7 @@ Sessions are stored as JSONL files with a tree structure. Each entry has an `id`
 
 ### Management
 
-Sessions auto-save as flat JSONL files under `~/.prime/agent/sessions/`. Each session header records its working directory, which the searchable session view uses to identify and open saved sessions.
+Sessions auto-save as flat JSONL files under `~/.relay/agent/sessions/`. Each session header records its working directory, which the searchable session view uses to identify and open saved sessions.
 
 ```bash
 relay -c                  # Continue most recent session
@@ -251,8 +243,8 @@ Use `/settings` to modify common options, or edit JSON files directly:
 
 | Location | Scope |
 |----------|-------|
-| `~/.prime/agent/settings.json` | Global (all projects) |
-| `.prime/agent/settings.json` | Project (overrides global) |
+| `~/.relay/agent/settings.json` | Global (all projects) |
+| `.relay/agent/settings.json` | Project (overrides global) |
 
 See [docs/settings.md](docs/settings.md) for all options.
 
@@ -265,7 +257,7 @@ Use `--offline` or `PI_OFFLINE=1` to disable startup network operations, includi
 ## Context Files
 
 Relay loads `AGENTS.md` (or `CLAUDE.md`) at startup from:
-- `~/.prime/agent/AGENTS.md` (global)
+- `~/.relay/agent/AGENTS.md` (global)
 - Parent directories (walking up from cwd)
 - Current directory
 
@@ -275,7 +267,7 @@ Disable context file loading with `--no-context-files` (or `-nc`).
 
 ### System Prompt
 
-Replace the default system prompt with `.prime/agent/SYSTEM.md` (project) or `~/.prime/agent/SYSTEM.md` (global). Append without replacing via `APPEND_SYSTEM.md`.
+Replace the default system prompt with `.relay/agent/SYSTEM.md` (project) or `~/.relay/agent/SYSTEM.md` (global). Append without replacing via `APPEND_SYSTEM.md`.
 
 ## Customization
 
@@ -284,19 +276,19 @@ Replace the default system prompt with `.prime/agent/SYSTEM.md` (project) or `~/
 Reusable prompts as Markdown files. Type `/name` to expand.
 
 ```markdown
-<!-- ~/.prime/agent/prompts/review.md -->
+<!-- ~/.relay/agent/prompts/review.md -->
 Review this code for bugs, security issues, and performance problems.
 Focus on: {{focus}}
 ```
 
-Place in `~/.prime/agent/prompts/`, `.prime/agent/prompts/`, or a [Relay package](#relay-packages) to share with others. See [docs/prompt-templates.md](docs/prompt-templates.md).
+Place in `~/.relay/agent/prompts/`, `.relay/agent/prompts/`, or a [Relay package](#relay-packages) to share with others. See [docs/prompt-templates.md](docs/prompt-templates.md).
 
 ### Skills
 
 On-demand capability packages following the [Agent Skills standard](https://agentskills.io). At startup, Relay gives the model each visible skill's name, type, description, and location. The full `SKILL.md` stays out of context until the model inspects it with `ipython` or you explicitly invoke `/skill:name`.
 
 ```markdown
-<!-- ~/.prime/agent/skills/my-skill/SKILL.md -->
+<!-- ~/.relay/agent/skills/my-skill/SKILL.md -->
 ---
 name: my-skill
 description: Use this skill when the user asks about X.
@@ -311,7 +303,7 @@ description: Use this skill when the user asks about X.
 
 Skills can also be Python-backed. A Python skill is a normal skill directory with `SKILL.md` plus a Python package at `src/<import_name>/`. Relay installs it into the persistent Python kernel and exposes it by import name, so the model can call it directly, inspect it with `help()`, or use any console scripts the skill declares.
 
-Place in `~/.prime/agent/skills/`, `~/.agents/skills/`, `.prime/agent/skills/`, or `.agents/skills/` (from `cwd` up through parent directories) or a [Relay package](#relay-packages) to share with others. See [docs/skills.md](docs/skills.md).
+Place in `~/.relay/agent/skills/`, `~/.agents/skills/`, `.relay/agent/skills/`, or `.agents/skills/` (from `cwd` up through parent directories) or a [Relay package](#relay-packages) to share with others. See [docs/skills.md](docs/skills.md).
 
 Relay ships with a built-in `websearch` skill (Google search via the [Serper](https://serper.dev) API). It loads by default; run `/login`, switch to **MCP Connections**, and choose "Serper (web search)" to add your key. Disable it with `bundledSkills.websearch: false`, or override it with your own `websearch` skill in any location above. See [docs/skills.md#built-in-skills](docs/skills.md#built-in-skills).
 
@@ -333,12 +325,12 @@ Built-in integrations for Linear and Notion ship disabled. **Logging in enables 
 /mcp logout <name>   disconnect
 ```
 
-Credentials are stored once in `~/.prime/agent/auth.json` (under `mcp:<name>`); the kernel reads them directly and the host refreshes expired tokens. Enablement is derived from whether valid credentials exist, so there is no separate on/off switch.
+Credentials are stored once in `~/.relay/agent/auth.json` (under `mcp:<name>`); the kernel reads them directly and the host refreshes expired tokens. Enablement is derived from whether valid credentials exist, so there is no separate on/off switch.
 
 **Add your own server.** Declare it under `mcpServers` in settings, then ship a tiny Python skill package that subclasses `McpIntegration`:
 
 ```jsonc
-// ~/.prime/agent/settings.json
+// ~/.relay/agent/settings.json
 {
   "mcpServers": {
     "acme": { "type": "http", "url": "https://mcp.acme.com/mcp", "oauth": true }
@@ -347,7 +339,7 @@ Credentials are stored once in `~/.prime/agent/auth.json` (under `mcp:<name>`); 
 ```
 
 ```python
-# ~/.prime/agent/skills/acme/src/acme/__init__.py
+# ~/.relay/agent/skills/acme/src/acme/__init__.py
 from rlm import McpIntegration
 
 class Acme(McpIntegration):
@@ -394,13 +386,13 @@ The default export can also be `async`. Relay waits for async extension factorie
 - Games while waiting (yes, Doom runs)
 - ...anything you can dream up
 
-Place in `~/.prime/agent/extensions/`, `.prime/agent/extensions/`, or a [Relay package](#relay-packages) to share with others. See [docs/extensions.md](docs/extensions.md) and [examples/extensions/](examples/extensions/).
+Place in `~/.relay/agent/extensions/`, `.relay/agent/extensions/`, or a [Relay package](#relay-packages) to share with others. See [docs/extensions.md](docs/extensions.md) and [examples/extensions/](examples/extensions/).
 
 ### Themes
 
 Built-in: `dark`, `light`. Themes hot-reload: modify the active theme file and Relay immediately applies changes.
 
-Place in `~/.prime/agent/themes/`, `.prime/agent/themes/`, or a [Relay package](#relay-packages) to share with others. See [docs/themes.md](docs/themes.md).
+Place in `~/.relay/agent/themes/`, `.relay/agent/themes/`, or a [Relay package](#relay-packages) to share with others. See [docs/themes.md](docs/themes.md).
 
 ### Relay Packages
 
@@ -425,7 +417,7 @@ relay update --force                                  # reinstall Relay even if 
 relay config                                          # enable/disable package resources
 ```
 
-Packages install to `~/.prime/agent/git/` (git) or global npm. Use `--local` for project-local installs (`.prime/agent/git/`, `.prime/agent/npm/`). Git packages install dependencies with `npm install --omit=dev` by default, so runtime deps must be listed under `dependencies`; when `npmCommand` is configured, git packages use plain `install` for compatibility with wrappers. If you use a Node version manager and want package installs to reuse a stable npm context, set `npmCommand` in `settings.json`, for example `["mise", "exec", "node@20", "--", "npm"]`.
+Packages install to `~/.relay/agent/git/` (git) or global npm. Use `--local` for project-local installs (`.relay/agent/git/`, `.relay/agent/npm/`). Git packages install dependencies with `npm install --omit=dev` by default, so runtime deps must be listed under `dependencies`; when `npmCommand` is configured, git packages use plain `install` for compatibility with wrappers. If you use a Node version manager and want package installs to reuse a stable npm context, set `npmCommand` in `settings.json`, for example `["mise", "exec", "node@20", "--", "npm"]`.
 
 Create a package by adding the inherited `pi` manifest key to `package.json`:
 
@@ -670,7 +662,7 @@ relay --thinking high "Solve this complex problem"
 
 | Variable | Description |
 |----------|-------------|
-| `RELAY_CODING_AGENT_DIR` | Override config directory (default: `~/.prime/agent`) |
+| `RELAY_CODING_AGENT_DIR` | Override config directory (default: `~/.relay/agent`) |
 | `RELAY_SESSION_DIR` | Override session storage directory (overridden by `--session-dir`) |
 | `RELAY_CODING_AGENT_SESSION_DIR` | Legacy alias for `RELAY_SESSION_DIR` |
 | `PI_PACKAGE_DIR` | Override package directory (useful for Nix/Guix where store paths tokenize poorly) |
@@ -681,13 +673,12 @@ relay --thinking high "Solve this complex problem"
 | `DO_NOT_TRACK` | Disable aggregate usage analytics when set to `1`/`true`/`yes` |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
 | `PI_CACHE_RETENTION` | Set to `long` for extended prompt cache (Anthropic: 1h, OpenAI: 24h) |
-| `PRIME_API_KEY` | Prime Inference API key; also used for trace sharing if it has `agent_traces` scope |
-| `RELAY_TRACES_API_KEY` | Prime API key used only for opt-in trace sharing |
+| `RELAY_TRACES_API_KEY` | API key used only for opt-in trace sharing (with `RELAY_TRACES_BASE_URL`) |
 | `RELAY_TRACES_BASE_URL` | Override the Relay trace upload API base URL |
-| `RELAY_KERNEL_PYTHON` | Use an existing Python environment with `relay-runtime` instead of auto-bootstrapping `~/.prime/agent/kernel-venv` |
+| `RELAY_KERNEL_PYTHON` | Use an existing Python environment with `relay-runtime` instead of auto-bootstrapping `~/.relay/agent/kernel-venv` |
 | `VISUAL`, `EDITOR` | External editor for Ctrl+G |
 
-The remaining `PI_*` variables in this table are compatibility names still read by the current runtime. They do not change the application name, command, or default `~/.prime/agent` configuration path.
+The remaining `PI_*` variables in this table are compatibility names still read by the current runtime. They do not change the application name, command, or default `~/.relay/agent` configuration path.
 
 ## Contributing & Development
 

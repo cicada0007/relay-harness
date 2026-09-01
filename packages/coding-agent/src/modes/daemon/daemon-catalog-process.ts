@@ -206,7 +206,7 @@ async function handleCatalogRequest(request: CatalogRequest): Promise<void> {
 			case "mark_interrupted":
 				SessionManager.open(request.sessionPath).appendCustomMessageEntry(
 					"relay.worker_recovery",
-					"<prime_agent_worker_interrupted>\nThe isolated session worker stopped during in-flight work. The saved transcript was recovered, but uncertain model, tool, bash, or child-agent work was not replayed. Inspect external side effects before continuing.\n</prime_agent_worker_interrupted>",
+					"<relay_worker_interrupted>\nThe isolated session worker stopped during in-flight work. The saved transcript was recovered, but uncertain model, tool, bash, or child-agent work was not replayed. Inspect external side effects before continuing.\n</relay_worker_interrupted>",
 					false,
 					{
 						activeSessionId: request.activeSessionId,

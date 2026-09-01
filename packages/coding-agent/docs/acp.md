@@ -74,7 +74,7 @@ Relay has capabilities ACP has no field for: subagents, autonomous quality gates
 {
   "sessionUpdate": "session_info_update",
   "_meta": {
-    "ai.primeintellect.relay": {
+    "com.relayevals.relay": {
       "subagents": [{ "id": "sub-1", "sessionName": "reviewer", "status": "running" }]
     }
   }

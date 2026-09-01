@@ -32,7 +32,7 @@ const mockState = vi.hoisted(() => ({
 	lastParams: undefined as CapturedParams | undefined,
 }));
 
-const emptyUsage: Usage = {
+const _emptyUsage: Usage = {
 	input: 0,
 	output: 0,
 	cacheRead: 0,
@@ -179,38 +179,6 @@ describe("openai-completions cacheControlFormat", () => {
 		expect(result.usage.cost.cacheWrite).toBeCloseTo((80 * model.cost.cacheWrite) / 1_000_000);
 	});
 
-	it("advances the Anthropic cache marker to a tool result", async () => {
-		const model = getModel("prime-inference", "anthropic/claude-haiku-4.5");
-		const now = Date.now();
-		const messages: Context["messages"] = [
-			{ role: "user", content: "Read the file", timestamp: now },
-			{
-				role: "assistant",
-				content: [{ type: "toolCall", id: "tool-1", name: "read", arguments: { path: "file.txt" } }],
-				api: model.api,
-				provider: model.provider,
-				model: model.id,
-				usage: emptyUsage,
-				stopReason: "toolUse",
-				timestamp: now + 1,
-			},
-			{
-				role: "toolResult",
-				toolCallId: "tool-1",
-				toolName: "read",
-				content: [{ type: "text", text: "file contents" }],
-				isError: false,
-				timestamp: now + 2,
-			},
-		];
-
-		const { params } = await runCompletion(model, undefined, messages);
-		expect(params.messages.at(-1)).toMatchObject({
-			role: "tool",
-			content: [{ type: "text", text: "file contents", cache_control: { type: "ephemeral" } }],
-		});
-	});
-
 	it("preserves Anthropic-style cache markers for OpenRouter Anthropic models", async () => {
 		const model = getModel("openrouter", "anthropic/claude-sonnet-4");
 		const params = await capturePayload(model);
@@ -222,20 +190,6 @@ describe("openai-completions cacheControlFormat", () => {
 		const { params, result } = await runCompletion(model);
 		expectAnthropicCacheMarkers(params);
 		expect(result.usage.cost.cacheWrite).toBeCloseTo((80 * model.cost.cacheWrite) / 1_000_000);
-	});
-
-	it("applies Anthropic-style cache markers for Prime Inference Anthropic models", async () => {
-		const model = getModel("prime-inference", "anthropic/claude-fable-5");
-		const { params, result } = await runCompletion(model);
-		expectAnthropicCacheMarkers(params);
-		expect(result.usage.cost.cacheWrite).toBeCloseTo((80 * model.cost.input * 1.25) / 1_000_000);
-	});
-
-	it("prices one-hour Prime Inference cache writes at twice the input rate", async () => {
-		const model = getModel("prime-inference", "anthropic/claude-fable-5");
-		const { params, result } = await runCompletion(model, { cacheRetention: "long" });
-		expectAnthropicCacheMarkers(params, { type: "ephemeral", ttl: "1h" });
-		expect(result.usage.cost.cacheWrite).toBeCloseTo((80 * model.cost.input * 2) / 1_000_000);
 	});
 
 	it("prices one-hour OpenRouter Anthropic cache writes at twice the input rate", async () => {
@@ -266,12 +220,6 @@ describe("openai-completions cacheControlFormat", () => {
 		const { params, result } = await runCompletion(model, { cacheRetention: "long" });
 		expectAnthropicCacheMarkers(params);
 		expect(result.usage.cost.cacheWrite).toBeCloseTo((80 * model.cost.input * 1.25) / 1_000_000);
-	});
-
-	it("does not apply Anthropic-style cache markers to other Prime Inference models", async () => {
-		const model = getModel("prime-inference", "openai/gpt-5.6-sol");
-		const params = await capturePayload(model);
-		expectNoAnthropicCacheMarkers(params);
 	});
 
 	it("omits Anthropic-style cache markers when cacheRetention is none", async () => {

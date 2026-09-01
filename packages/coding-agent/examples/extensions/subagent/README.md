@@ -39,20 +39,20 @@ From the repository root, symlink the files:
 
 ```bash
 # Symlink the extension (must be in a subdirectory with index.ts)
-mkdir -p ~/.prime/agent/extensions/subagent
-ln -sf "$(pwd)/packages/coding-agent/examples/extensions/subagent/index.ts" ~/.prime/agent/extensions/subagent/index.ts
-ln -sf "$(pwd)/packages/coding-agent/examples/extensions/subagent/agents.ts" ~/.prime/agent/extensions/subagent/agents.ts
+mkdir -p ~/.relay/agent/extensions/subagent
+ln -sf "$(pwd)/packages/coding-agent/examples/extensions/subagent/index.ts" ~/.relay/agent/extensions/subagent/index.ts
+ln -sf "$(pwd)/packages/coding-agent/examples/extensions/subagent/agents.ts" ~/.relay/agent/extensions/subagent/agents.ts
 
 # Symlink agents
-mkdir -p ~/.prime/agent/agents
+mkdir -p ~/.relay/agent/agents
 for f in packages/coding-agent/examples/extensions/subagent/agents/*.md; do
-  ln -sf "$(pwd)/$f" ~/.prime/agent/agents/$(basename "$f")
+  ln -sf "$(pwd)/$f" ~/.relay/agent/agents/$(basename "$f")
 done
 
 # Symlink workflow prompts
-mkdir -p ~/.prime/agent/prompts
+mkdir -p ~/.relay/agent/prompts
 for f in packages/coding-agent/examples/extensions/subagent/prompts/*.md; do
-  ln -sf "$(pwd)/$f" ~/.prime/agent/prompts/$(basename "$f")
+  ln -sf "$(pwd)/$f" ~/.relay/agent/prompts/$(basename "$f")
 done
 ```
 
@@ -60,9 +60,9 @@ done
 
 This tool executes a separate Relay subprocess with a delegated system prompt and tool/model configuration.
 
-**Project-local agents** (`.prime/agent/agents/*.md`) are repo-controlled prompts that can instruct the model to run IPython, shell commands, and other tools.
+**Project-local agents** (`.relay/agent/agents/*.md`) are repo-controlled prompts that can instruct the model to run IPython, shell commands, and other tools.
 
-**Default behavior:** Only loads **user-level agents** from `~/.prime/agent/agents`.
+**Default behavior:** Only loads **user-level agents** from `~/.relay/agent/agents`.
 
 To enable project-local agents, pass `agentScope: "both"` (or `"project"`). Only do this for repositories you trust.
 
@@ -139,8 +139,8 @@ System prompt for the agent goes here.
 ```
 
 **Locations:**
-- `~/.prime/agent/agents/*.md` - User-level (always loaded)
-- `.prime/agent/agents/*.md` - Project-level (only with `agentScope: "project"` or `"both"`)
+- `~/.relay/agent/agents/*.md` - User-level (always loaded)
+- `.relay/agent/agents/*.md` - Project-level (only with `agentScope: "project"` or `"both"`)
 
 Project agents override user agents with the same name when `agentScope: "both"`.
 

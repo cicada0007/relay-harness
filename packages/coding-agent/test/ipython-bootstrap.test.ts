@@ -20,12 +20,12 @@ describe("RLM bootstrap", () => {
 	});
 
 	it("disables colored output for subprocesses launched by the kernel", () => {
-		expect(buildRlmBootstrapCode()).toContain('_prime_agent_os.environ["NO_COLOR"] = "1"');
+		expect(buildRlmBootstrapCode()).toContain('_relay_os.environ["NO_COLOR"] = "1"');
 	});
 
 	it("binds bash from the runtime with a missing-runtime stub fallback", () => {
 		const code = buildRlmBootstrapCode();
-		expect(code).toContain("bash = _prime_agent_rlm_module.bash");
+		expect(code).toContain("bash = _relay_rlm_module.bash");
 		expect(code).toContain("def bash(command):");
 		expect(code).toContain("rlm._raise_missing()");
 	});
@@ -44,10 +44,10 @@ describe("RLM bootstrap", () => {
 			},
 		]);
 
-		expect(code).toContain("except Exception as _prime_agent_skill_error");
-		expect(code).toContain("_PrimeAgentUnavailableSkill");
+		expect(code).toContain("except Exception as _relay_skill_error");
+		expect(code).toContain("_RelayUnavailableSkill");
 		expect(code).toContain("_RELAY_SKILL_IMPORT_ERRORS");
-		expect(code).toContain("globals()[_prime_agent_skill_name] = _PrimeAgentUnavailableSkill");
+		expect(code).toContain("globals()[_relay_skill_name] = _RelayUnavailableSkill");
 	});
 });
 

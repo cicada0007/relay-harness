@@ -35,16 +35,11 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: [
-			{ find: /^@earendil-works\/pi-ai$/, replacement: aiSrcIndex },
-			{ find: /^@earendil-works\/pi-ai\/oauth$/, replacement: aiSrcOAuth },
-			{ find: /^@earendil-works\/pi-ai\/mcp$/, replacement: aiSrcMcp },
-			{ find: /^@earendil-works\/pi-agent-core$/, replacement: agentSrcIndex },
-			{ find: /^@earendil-works\/pi-tui$/, replacement: tuiSrcIndex },
-			{ find: /^@mariozechner\/pi-ai$/, replacement: aiSrcIndex },
-			{ find: /^@mariozechner\/pi-ai\/oauth$/, replacement: aiSrcOAuth },
-			{ find: /^@mariozechner\/pi-ai\/mcp$/, replacement: aiSrcMcp },
-			{ find: /^@mariozechner\/pi-agent-core$/, replacement: agentSrcIndex },
-			{ find: /^@mariozechner\/pi-tui$/, replacement: tuiSrcIndex },
+			{ find: /^@relay\/ai$/, replacement: aiSrcIndex },
+			{ find: /^@relay\/ai\/oauth$/, replacement: aiSrcOAuth },
+			{ find: /^@relay\/ai\/mcp$/, replacement: aiSrcMcp },
+			{ find: /^@relay\/agent-core$/, replacement: agentSrcIndex },
+			{ find: /^@relay\/tui$/, replacement: tuiSrcIndex },
 		],
 	},
 });

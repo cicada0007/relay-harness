@@ -27,10 +27,10 @@ Relay implements the [Agent Skills standard](https://agentskills.io/specificatio
 Relay loads skills from:
 
 - Global:
-  - `~/.prime/agent/skills/`
+  - `~/.relay/agent/skills/`
   - `~/.agents/skills/`
 - Project:
-  - `.prime/agent/skills/`
+  - `.relay/agent/skills/`
   - `.agents/skills/` in `cwd` and ancestor directories (up to git repo root, or filesystem root when not in a repo)
 - Packages: `skills/` directories or `pi.skills` entries in `package.json`
 - Settings: `skills` array with files or directories
@@ -38,7 +38,7 @@ Relay loads skills from:
 - Built-in: `skills/` shipped with the relay package (lowest precedence)
 
 Discovery rules:
-- In `~/.prime/agent/skills/` and `.prime/agent/skills/`, direct root `.md` files are discovered as individual skills
+- In `~/.relay/agent/skills/` and `.relay/agent/skills/`, direct root `.md` files are discovered as individual skills
 - In all skill locations, directories containing `SKILL.md` are discovered recursively
 - In `~/.agents/skills/` and project `.agents/skills/`, root `.md` files are ignored
 
@@ -48,7 +48,6 @@ Disable discovery with `--no-skills` (explicit `--skill` paths still load).
 
 Relay ships with built-in skills that load by default:
 
-- `prime-intellect` - Prime Intellect products and workflows via the prime CLI: verifiers environments and the Environments Hub, evaluations (local and hosted), Hosted Training and prime-rl, sandboxes, tunnels, Prime Inference, GPU compute, and storage. Reference docs for each area load on demand from the skill's `references/` directory.
 - `skill-creator` - teaches the agent to create new skills: markdown skill layout, frontmatter rules, placement and precedence, and the full Python-backed skill contract (package layout, `run()` convention, optional CLI, kernel venv behavior) with a working template in `references/python-skills.md`.
 - `websearch` - a Python-backed Google search skill using the [Serper](https://serper.dev) API.
 
@@ -102,7 +101,7 @@ To disable all built-in skills, set `enableBuiltinSkills` to `false` in `setting
 
 ```json
 {
-  "skills": ["-prime-intellect/SKILL.md"]
+  "skills": ["-websearch/SKILL.md"]
 }
 ```
 
@@ -119,7 +118,7 @@ To use skills from Claude Code or OpenAI Codex, add their directories to setting
 }
 ```
 
-For project-level Claude Code skills, add to `.prime/agent/settings.json`:
+For project-level Claude Code skills, add to `.relay/agent/settings.json`:
 
 ```json
 {
@@ -160,12 +159,12 @@ Detection rules:
 For `web-search`, Relay exposes `web_search` in the Python REPL. If the module defines `run()`, the module is wrapped as an async callable:
 
 ```python
-await web_search("prime agent skills")
-await web_search.run("prime agent skills")
+await web_search("relay agent skills")
+await web_search.run("relay agent skills")
 help(web_search)
 ```
 
-Python skills are installed editable into the kernel venv during kernel setup. By default this is `~/.prime/agent/kernel-venv`; set `RELAY_KERNEL_VENV` to override it. If `pyproject.toml` changes, Relay rebuilds the kernel venv so dependency changes are picked up.
+Python skills are installed editable into the kernel venv during kernel setup. By default this is `~/.relay/agent/kernel-venv`; set `RELAY_KERNEL_VENV` to override it. If `pyproject.toml` changes, Relay rebuilds the kernel venv so dependency changes are picked up.
 
 If you set `RELAY_KERNEL_PYTHON`, Relay does not install packages into that environment. The Python must already have a current `relay-runtime` and the default runtime packages installed. Missing Python skill imports are disabled with a warning and calling the skill raises a `RuntimeError`.
 
@@ -194,8 +193,8 @@ async def run(query: str, limit: int = 5) -> str:
 The model can then call the skill from normal Python or from shell mode:
 
 ```python
-await web_search("prime agent")
-!web_search "prime agent" --limit 3
+await web_search("relay agent")
+!web_search "relay agent" --limit 3
 ```
 
 ## Creating Skills with Relay
@@ -204,7 +203,7 @@ Relay ships with a built-in `skill-creator` skill that teaches the agent both th
 
 ```text
 Create a project Python-backed skill named release-audit in
-.prime/agent/skills/release-audit. It should expose
+.relay/agent/skills/release-audit. It should expose
 await release_audit(repository, target_version), include concise SKILL.md
 instructions, declare its dependencies, and verify the callable in a fresh
 Relay session.
@@ -218,7 +217,7 @@ To force the creation workflow explicitly, invoke the built-in skill command:
 
 Tell the agent three things:
 
-1. **Scope:** use `.prime/agent/skills/<name>/` for a project skill committed with the repository, or `~/.prime/agent/skills/<name>/` for a personal skill.
+1. **Scope:** use `.relay/agent/skills/<name>/` for a project skill committed with the repository, or `~/.relay/agent/skills/<name>/` for a personal skill.
 2. **Kind:** ask for a markdown skill when the capability is primarily instructions; ask for a Python-backed skill when the agent should call reusable functionality from the Python REPL.
 3. **Contract:** describe the intended Python call, inputs, output, dependencies, credentials, and verification behavior.
 

@@ -647,18 +647,18 @@ class ReplTest(unittest.TestCase):
 
     def test_emit_display(self):
         payloads = {
-            "application/vnd.prime-agent.diff+json": {
+            "application/vnd.relay.diff+json": {
                 "path": "/tmp/file.py",
                 "old_str": "a",
                 "new_str": "b",
                 "start_line": 3,
             },
-            "application/vnd.prime-agent.attachment+json": {
+            "application/vnd.relay.attachment+json": {
                 "mime_type": "image/png",
                 "data": "aGVsbG8=",
                 "path": "/tmp/img.png",
             },
-            "application/vnd.prime-agent.agent-message+json": {
+            "application/vnd.relay.agent-message+json": {
                 "id": "agentmsg_1",
                 "message": "hi",
                 "deliveryStatus": "delivered",
@@ -1991,7 +1991,7 @@ class OwnerWatchdogTest(unittest.TestCase):
         # can notice the owner's death and exit the runtime.
         owner = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
         try:
-            repl = ReplProcess(env={"PRIME_AGENT_KERNEL_OWNER_PID": str(owner.pid)})
+            repl = ReplProcess(env={"RELAY_KERNEL_OWNER_PID": str(owner.pid)})
             self.addCleanup(repl.close)
             repl.ready()
             repl.send({"type": "execute", "id": "busy", "code": "while True: pass"})
@@ -2010,13 +2010,13 @@ class OwnerWatchdogTest(unittest.TestCase):
         self.addCleanup(sys.path.remove, SRC)
         import rlm.repl as repl_module
 
-        with mock.patch.dict(os.environ, {"PRIME_AGENT_KERNEL_OWNER_PID": "4242"}):
+        with mock.patch.dict(os.environ, {"RELAY_KERNEL_OWNER_PID": "4242"}):
             self.assertEqual(repl_module._resolve_owner_pid(), 4242)
         for raw in (None, "", "garbage", "0", "-7"):
-            env = {} if raw is None else {"PRIME_AGENT_KERNEL_OWNER_PID": raw}
+            env = {} if raw is None else {"RELAY_KERNEL_OWNER_PID": raw}
             with mock.patch.dict(os.environ, env, clear=False):
                 if raw is None:
-                    os.environ.pop("PRIME_AGENT_KERNEL_OWNER_PID", None)
+                    os.environ.pop("RELAY_KERNEL_OWNER_PID", None)
                 self.assertEqual(repl_module._resolve_owner_pid(), os.getppid())
 
     def test_owner_watchdog_windows_waits_on_process_handle(self):

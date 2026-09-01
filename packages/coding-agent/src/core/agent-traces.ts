@@ -5,13 +5,21 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { appendRotatingLog, getAgentTracesLogPath, getSessionsDir, VERSION } from "../config.js";
 import { readFirstLineSync } from "../utils/file-lines.js";
 import type { AuthStorage } from "./auth-storage.js";
-import {
-	loadPrimeCliConfig,
-	PRIME_INFERENCE_PROVIDER_ID,
-	RELAY_TRACES_PROVIDER_ID,
-	resolvePrimeAgentTracesBaseUrl,
-} from "./prime-inference-auth.js";
 import { getSessionArtifactsRoot, type SessionHeader, type SessionManager } from "./session-manager.js";
+
+/** Providers and endpoints for trace upload. The base URL comes only from the
+ * environment: the upstream default was Prime Intellect's API, and a fork must
+ * not upload session traces to infrastructure it does not control. */
+export const RELAY_TRACES_PROVIDER_ID = "relay-traces";
+
+export function resolveRelayTracesBaseUrl(baseUrl?: string): string {
+	const fromEnv = process.env.RELAY_TRACES_BASE_URL?.trim();
+	const resolved = (baseUrl ?? fromEnv ?? "").trim();
+	// A configured base may name the API root; the upload path appends /api/v1
+	// itself, so a trailing /api/v1 is stripped exactly as the original did.
+	return resolved.replace(/\/+$/u, "").replace(/\/api\/v1$/u, "");
+}
+
 import type { SettingsManager } from "./settings-manager.js";
 
 const MAX_TRACE_BYTES = 20 * 1024 * 1024;
@@ -30,7 +38,7 @@ const TRACE_UPLOAD_RATE_LIMIT_SAFETY_MS = 100;
 const TRACE_UPLOAD_ALL_MIN_REQUEST_INTERVAL_MS =
 	Math.ceil(TRACE_UPLOAD_RATE_LIMIT_WINDOW_MS / TRACE_UPLOAD_RATE_LIMIT_REQUESTS) + TRACE_UPLOAD_RATE_LIMIT_SAFETY_MS;
 
-export type AgentTraceCredentialSource = "environment" | "stored" | "prime-inference" | "prime-cli";
+export type AgentTraceCredentialSource = "environment" | "stored";
 
 export interface AgentTraceCredential {
 	apiKey: string;
@@ -496,7 +504,7 @@ export async function previewAgentTraceFile(options: AgentTracePreviewOptions): 
 	}
 
 	const traceContext = resolveTraceContext(options.sessionFile, header);
-	const baseUrl = resolvePrimeAgentTracesBaseUrl(options.baseUrl);
+	const baseUrl = resolveRelayTracesBaseUrl(options.baseUrl);
 	const git = body ? activeGitContext(body, header) : header.git;
 	const preview = body
 		? traceContentPreview(body, Math.max(256, options.maxContentChars ?? TRACE_PREVIEW_MAX_CHARS))
@@ -632,7 +640,7 @@ export async function uploadAllAgentTraces(options: AgentTraceUploadAllOptions):
 	};
 }
 
-export async function getPrimeAgentTraceCredential(
+export async function getRelayTraceCredential(
 	authStorage: AuthStorage,
 	options: { reloadAuth?: boolean; configPath?: string } = {},
 ): Promise<AgentTraceCredential | undefined> {
@@ -648,24 +656,6 @@ export async function getPrimeAgentTraceCredential(
 	const traceKey = await authStorage.getApiKey(RELAY_TRACES_PROVIDER_ID, { includeFallback: false });
 	if (traceKey) {
 		return { apiKey: traceKey, source: "stored", label: "Relay Traces credential" };
-	}
-
-	const primeEnvKey = stringEnv("PRIME_API_KEY");
-	if (primeEnvKey) {
-		return { apiKey: primeEnvKey, source: "environment", label: "PRIME_API_KEY" };
-	}
-
-	const primeCredential = authStorage.get(PRIME_INFERENCE_PROVIDER_ID);
-	if (primeCredential) {
-		const primeKey = await authStorage.getApiKey(PRIME_INFERENCE_PROVIDER_ID, { includeFallback: false });
-		if (primeKey) {
-			return { apiKey: primeKey, source: "prime-inference", label: "Prime Inference credential" };
-		}
-	}
-
-	const primeCliKey = loadPrimeCliConfig(options.configPath).apiKey;
-	if (primeCliKey) {
-		return { apiKey: primeCliKey, source: "prime-cli", label: "Prime CLI credential" };
 	}
 
 	return undefined;
@@ -709,7 +699,7 @@ function logAgentTraceOutcome(sessionFile: string | undefined, result: AgentTrac
 			line = `upload skipped: ${result.message}`;
 			break;
 		case "missing_credentials":
-			line = "upload skipped: no Prime credential configured (run /traces login)";
+			line = "upload skipped: no trace credential configured (set RELAY_TRACES_API_KEY)";
 			break;
 		default:
 			return;
@@ -752,7 +742,7 @@ async function performAgentTraceUpload(
 		return { status: "invalid_session", message: "Session file is missing a valid session header" };
 	}
 
-	const credential = await getPrimeAgentTraceCredential(options.authStorage, {
+	const credential = await getRelayTraceCredential(options.authStorage, {
 		configPath: options.configPath,
 		reloadAuth: options.reloadConfig !== false,
 	});
@@ -799,7 +789,7 @@ async function performAgentTraceUpload(
 		return { status: "disabled" };
 	}
 
-	const baseUrl = resolvePrimeAgentTracesBaseUrl(options.baseUrl);
+	const baseUrl = resolveRelayTracesBaseUrl(options.baseUrl);
 	const url = `${baseUrl}/api/v1/agent-traces/sessions/${encodeURIComponent(header.id)}`;
 	const fetchFn = options.fetchFn ?? fetch;
 

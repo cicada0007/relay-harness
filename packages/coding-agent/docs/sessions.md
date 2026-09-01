@@ -4,7 +4,7 @@ Relay saves conversations as sessions so you can continue work, branch from earl
 
 ## Session Storage
 
-Sessions auto-save to `~/.prime/agent/sessions/`. Each session is a JSONL file with a tree structure.
+Sessions auto-save to `~/.relay/agent/sessions/`. Each session is a JSONL file with a tree structure.
 
 ```bash
 relay --continue          # Continue the most recent session

@@ -396,7 +396,7 @@ async function pythonImports(python: string, moduleName: string): Promise<boolea
 	}
 }
 
-async function hasPrimeAgentRuntime(python: string): Promise<boolean> {
+async function hasRelayRuntime(python: string): Promise<boolean> {
 	try {
 		await run(python, ["-c", RUNTIME_READY_CHECK], { stdio: "ignore" });
 		return true;
@@ -814,8 +814,7 @@ async function syncPythonSkills(
 
 async function kernelBaseReady(python: string, venv: string, runtimeIdentity: string): Promise<boolean> {
 	return (
-		(await hasPrimeAgentRuntime(python)) &&
-		bootstrapBaseVersionCurrent(await readBootstrapVersion(venv), runtimeIdentity)
+		(await hasRelayRuntime(python)) && bootstrapBaseVersionCurrent(await readBootstrapVersion(venv), runtimeIdentity)
 	);
 }
 
@@ -826,7 +825,7 @@ async function kernelReady(
 	pythonSkills: readonly BootstrapPythonSkill[],
 ): Promise<boolean> {
 	return (
-		(await hasPrimeAgentRuntime(python)) &&
+		(await hasRelayRuntime(python)) &&
 		bootstrapVersionCurrent(await readBootstrapVersion(venv), runtimeIdentity, pythonSkills)
 	);
 }
@@ -847,7 +846,7 @@ async function ensureKernelPythonUncached(
 	if (override) {
 		const python = path.resolve(expandHome(override));
 		const missing: string[] = [];
-		if (!(await hasPrimeAgentRuntime(python))) {
+		if (!(await hasRelayRuntime(python))) {
 			missing.push(
 				"a current relay-runtime with callable rlm.run, rlm.host_request, and explicit harness CRUD methods",
 			);

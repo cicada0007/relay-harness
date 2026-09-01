@@ -1,11 +1,4 @@
-<p align="center">
-  <a href="https://primeintellect.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/prime-butterfly.svg">
-      <img alt="Prime Intellect butterfly mark" src="../../assets/brand/prime-butterfly-black.svg" width="88">
-    </picture>
-  </a>
-</p>
+<h1 align="center">@relay/tui</h1>
 
 <h1 align="center">Relay TUI</h1>
 

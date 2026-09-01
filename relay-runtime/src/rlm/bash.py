@@ -37,7 +37,7 @@ _READ_CHUNK = 65536
 # guarantee single-digit fds in redirection syntax.
 _STATUS_FD = 9
 _OUTPUT_FD = 8
-_COMPLETION_PREFIX = b"\x1eprime-agent-complete:"
+_COMPLETION_PREFIX = b"\x1erelay-complete:"
 _COMPLETION_SUFFIX = b"\x1f"
 # Cancelled one-shot awaits: TERM grace before the group KILL, then the bounded
 # wait for a confirmed group exit before CancelledError propagates.
@@ -672,27 +672,27 @@ def bash(command: str) -> BashHandle:
 
 def _shell() -> str:
     # Read per call so env changes made in the REPL apply to later commands.
-    override = os.environ.get("PRIME_AGENT_BASH_SHELL")
+    override = os.environ.get("RELAY_BASH_SHELL")
     if override:
         if not os.path.isabs(override):
-            raise ValueError("PRIME_AGENT_BASH_SHELL must be an absolute path")
+            raise ValueError("RELAY_BASH_SHELL must be an absolute path")
         return override
     if not _IS_POSIX:
         # Never consult PATH on Windows: a repo-controlled PATH could supply
-        # the shell. The host injects PRIME_AGENT_BASH_SHELL when one exists.
+        # the shell. The host injects RELAY_BASH_SHELL when one exists.
         raise RuntimeError(
-            "bash() needs PRIME_AGENT_BASH_SHELL set to the absolute path of a "
+            "bash() needs RELAY_BASH_SHELL set to the absolute path of a "
             "POSIX shell on Windows (e.g. install Git Bash in its default "
             "location so the host injects it)"
         )
     # PATH fallback only serves bare/standalone POSIX runtime use: the host
-    # always injects PRIME_AGENT_BASH_SHELL (an absolute path) when a shell exists.
+    # always injects RELAY_BASH_SHELL (an absolute path) when a shell exists.
     shell = shutil.which("bash")
     return shell or "/bin/sh"
 
 
 def _with_prefix(command: str) -> str:
-    prefix = os.environ.get("PRIME_AGENT_BASH_COMMAND_PREFIX")
+    prefix = os.environ.get("RELAY_BASH_COMMAND_PREFIX")
     return f"{prefix}\n{command}" if prefix else command
 
 
@@ -713,13 +713,13 @@ def _status_script(command: str, completion_a: str, completion_b: str) -> str:
     emit = _fence_printf()
     return (
         f"exec {_STATUS_FD}>&0 {_OUTPUT_FD}>&1 0</dev/null\n"
-        f"read -r _prime_agent_gate <&{_STATUS_FD} || exit 127\n"
+        f"read -r _relay_gate <&{_STATUS_FD} || exit 127\n"
         "{\n"
         f"{command}\n"
         f"}} {_OUTPUT_FD}>&- {_STATUS_FD}>&-\n"
         "__prime_status=$?\n"
         "\\set +x\n"
-        f"{emit} '\\036prime-agent-complete:%s%s\\037' "
+        f"{emit} '\\036relay-complete:%s%s\\037' "
         f"'{completion_a}' '{completion_b}' >&{_OUTPUT_FD} || exit \"$__prime_status\"\n"
         f"{emit} '%s\\n' \"$__prime_status\" >&{_STATUS_FD}\n"
         f"exec {_OUTPUT_FD}>&- {_STATUS_FD}>&-\n"
@@ -816,8 +816,8 @@ def _record_journal(pid: int, active: bool) -> bool:
     # Returns False only when the journal is configured but enrollment failed;
     # active-record callers must then fail closed. Active records always carry
     # a processStartId so host reaping stays identity-verified.
-    path = os.environ.get("PRIME_AGENT_INTERNAL_ORPHAN_PROCESS_JOURNAL")
-    owner = os.environ.get("PRIME_AGENT_KERNEL_OWNER_PID")
+    path = os.environ.get("RELAY_INTERNAL_ORPHAN_PROCESS_JOURNAL")
+    owner = os.environ.get("RELAY_KERNEL_OWNER_PID")
     if not path or not owner:
         return True
     try:

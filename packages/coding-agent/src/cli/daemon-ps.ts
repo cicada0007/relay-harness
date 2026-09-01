@@ -131,7 +131,7 @@ export function parseLsofListeners(stdout: string): DiscoveredDaemonProcess[] {
 	return daemons;
 }
 
-export function parsePrimeAgentProcessIds(stdout: string, appName: string): number[] {
+export function parseRelayProcessIds(stdout: string, appName: string): number[] {
 	const pids: number[] = [];
 	for (const line of stdout.split("\n")) {
 		const match = line.trim().match(/^(\d+)\s+(\S+)(?:\s+(.*))?$/);
@@ -184,7 +184,7 @@ function scanListeningDaemons(): DiscoveredDaemonProcess[] {
 	let byPid: DiscoveredDaemonProcess[] = [];
 	const ps = spawnSync("ps", ["-axo", "pid=,comm=,args="], { encoding: "utf8" });
 	if (!ps.error && ps.status === 0 && typeof ps.stdout === "string") {
-		const pids = parsePrimeAgentProcessIds(ps.stdout, APP_NAME);
+		const pids = parseRelayProcessIds(ps.stdout, APP_NAME);
 		if (pids.length > 0) {
 			const lsofByPid = spawnSync("lsof", ["-nP", "-F", "pn", "-U", "-a", "-p", pids.join(",")], {
 				encoding: "utf8",

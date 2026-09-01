@@ -4,7 +4,7 @@
 
 Do not report security vulnerabilities through public Issues, Discussions, or pull requests.
 
-Send the report to [security@primeintellect.ai](mailto:security@primeintellect.ai). For encrypted communication and the current company-wide disclosure policy, see [primeintellect.ai/security](https://www.primeintellect.ai/security).
+Report vulnerabilities privately to the repository owner (GitHub private vulnerability reporting, or a direct message to the maintainer). Do not report Relay issues to Prime Intellect: this is an independent fork, and upstream is not responsible for its changes.
 
 Include the following when possible:
 
@@ -22,4 +22,4 @@ Maintainers will assess the report, determine its scope, and coordinate remediat
 
 Security fixes are generally prepared against the default branch and released on a schedule chosen by the maintainers. We do not guarantee fixes for older versions.
 
-For ordinary bugs, feature requests, and support questions, use [GitHub Discussions](https://github.com/PrimeIntellect-ai/relay/discussions).
+For ordinary bugs, feature requests, and support questions, open an issue on this repository.

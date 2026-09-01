@@ -7,13 +7,13 @@ This page gets you from install to a useful first Relay session.
 Install the latest stable release on Linux or macOS:
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/relay/install.sh | sh
+curl -fsSL https://relayevals.com/install.sh | bash
 ```
 
 To try the latest beta built from `main`:
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/relay/install.sh | sh -s -- beta
+curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 ```
 
 Both commands fetch versioned Relay release artifacts and install the `relay` command. The inherited npm workspace identifiers in the source tree are not the public install path.
@@ -28,7 +28,7 @@ relay
 To run a source checkout instead, use Node.js 22.8.0 or newer:
 
 ```bash
-git clone https://github.com/PrimeIntellect-ai/relay
+git clone <this repository>
 cd relay
 npm ci
 ./relay.sh
@@ -59,7 +59,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 relay
 ```
 
-You can also run `/login` and select an API-key provider to store the key in `~/.prime/agent/auth.json`.
+You can also run `/login` and select an API-key provider to store the key in `~/.relay/agent/auth.json`.
 
 See [Providers](providers.md) for all supported providers, environment variables, and cloud-provider setup.
 
@@ -101,7 +101,7 @@ Relay loads context files at startup. Add an `AGENTS.md` file to tell it how to 
 
 Relay loads:
 
-- `~/.prime/agent/AGENTS.md` for global instructions
+- `~/.relay/agent/AGENTS.md` for global instructions
 - `AGENTS.md` or `CLAUDE.md` from parent directories and the current directory
 
 Restart Relay, or run `/reload`, after changing context files.
@@ -135,7 +135,7 @@ Use `/model` or Ctrl+L to choose a model. Use `/effort` to set the reasoning lev
 
 ### Continue Later
 
-Sessions are saved automatically under `~/.prime/agent/sessions/`:
+Sessions are saved automatically under `~/.relay/agent/sessions/`:
 
 ```bash
 relay -c                  # Continue the most recent session

@@ -6,8 +6,8 @@ import {
 	isWorkerSocketPath,
 	mergeDiscoveredDaemonProcesses,
 	parseLsofListeners,
-	parsePrimeAgentProcessIds,
 	parsePsEtimes,
+	parseRelayProcessIds,
 	parseSsListeners,
 	planReap,
 	planShutdownAll,
@@ -65,7 +65,7 @@ describe("parseLsofListeners", () => {
 	});
 });
 
-describe("parsePrimeAgentProcessIds", () => {
+describe("parseRelayProcessIds", () => {
 	it("finds process.title names even when lsof reports the executable as node", () => {
 		const stdout = [
 			"  123 node relay --mode daemon",
@@ -74,7 +74,7 @@ describe("parsePrimeAgentProcessIds", () => {
 			"  900 node unrelated.js",
 			"",
 		].join("\n");
-		expect(parsePrimeAgentProcessIds(stdout, "relay")).toEqual([123, 456, 789]);
+		expect(parseRelayProcessIds(stdout, "relay")).toEqual([123, 456, 789]);
 	});
 });
 

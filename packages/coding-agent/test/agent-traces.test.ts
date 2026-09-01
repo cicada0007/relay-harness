@@ -10,11 +10,11 @@ import {
 	flushAgentTraceUpload,
 	installAgentTraceUpload,
 	previewAgentTraceFile,
+	RELAY_TRACES_PROVIDER_ID,
 	uploadAgentTraceFile,
 	uploadAllAgentTraces,
 } from "../src/core/agent-traces.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
-import { PRIME_INFERENCE_PROVIDER_ID, RELAY_TRACES_PROVIDER_ID } from "../src/core/prime-inference-auth.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -266,29 +266,6 @@ describe("agent trace upload", () => {
 		expect(headers.get("x-cwd")).toBe(cwd);
 		expect(headers.get("x-agent-version")).toBeTruthy();
 		expect(headers.get("content-length")).toBeNull();
-	});
-
-	it("uses the production trace API unless a trace-specific base URL is configured", async () => {
-		const sessionManager = writeSession(tempDir, join(tempDir, "sessions"), "prod-session");
-		const configPath = join(tempDir, "prime-config.json");
-		writeFileSync(configPath, JSON.stringify({ base_url: "https://dev-api.example/api/v1" }));
-		process.env.PRIME_API_BASE_URL = "https://wrong-api.example";
-
-		const calls: FetchCall[] = [];
-		const result = await uploadAgentTraceFile({
-			sessionFile: sessionManager.getSessionFile(),
-			authStorage: AuthStorage.inMemory({
-				[RELAY_TRACES_PROVIDER_ID]: { type: "api_key", key: "trace-key" },
-			}),
-			settingsManager: SettingsManager.inMemory({ agentTraces: { enabled: true } }),
-			configPath,
-			fetchFn: createFetchRecorder(calls),
-			reloadConfig: false,
-		});
-
-		expect(result.status).toBe("uploaded");
-		expect(calls).toHaveLength(1);
-		expect(calls[0].url).toBe("https://api.primeintellect.ai/api/v1/agent-traces/sessions/prod-session");
 	});
 
 	it("uses RELAY_TRACES_BASE_URL for trace API overrides", async () => {
@@ -1026,28 +1003,5 @@ describe("agent trace upload", () => {
 		expect(attempts).toBe(2);
 		expect(result).toMatchObject({ total: 3, uploaded: 0, failed: 0, skipped: 3 });
 		expect(result.results).toHaveLength(0);
-	});
-
-	it("prefers the prime-inference credential over the prime-cli config key", async () => {
-		const session = writeSession(tempDir, join(tempDir, "sessions"), "credential-order-session");
-		const calls: FetchCall[] = [];
-		const configPath = join(tempDir, "prime-config.json");
-		writeFileSync(configPath, JSON.stringify({ api_key: "cli-fallback-key" }));
-
-		const result = await uploadAgentTraceFile({
-			sessionFile: session.getSessionFile(),
-			authStorage: AuthStorage.inMemory({
-				[PRIME_INFERENCE_PROVIDER_ID]: { type: "api_key", key: "inference-key" },
-			}),
-			settingsManager: SettingsManager.inMemory({ agentTraces: { enabled: true } }),
-			baseUrl: "https://api.example.test",
-			configPath,
-			fetchFn: createFetchRecorder(calls),
-			reloadConfig: false,
-		});
-
-		expect(result.status).toBe("uploaded");
-		expect(calls).toHaveLength(1);
-		expect(calls[0]?.init.headers).toMatchObject({ Authorization: "Bearer inference-key" });
 	});
 });

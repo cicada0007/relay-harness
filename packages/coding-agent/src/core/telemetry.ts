@@ -10,7 +10,10 @@ import type { AuthCredential, AuthStatus } from "./auth-storage.js";
 import type { SettingsManager } from "./settings-manager.js";
 import { isBuiltinSlashCommandName, resolveBuiltinSlashCommandName } from "./slash-commands.js";
 
-const DEFAULT_TELEMETRY_ENDPOINT = "https://api.primeintellect.ai/api/v1/agent-analytics/events";
+// There is deliberately no default endpoint. The upstream default posted to
+// Prime Intellect's analytics API, which a fork must not do. Telemetry sends
+// nothing unless RELAY_TELEMETRY_ENDPOINT names a collector explicitly.
+const DEFAULT_TELEMETRY_ENDPOINT = "";
 const TELEMETRY_STATE_FILE = "telemetry.json";
 const TELEMETRY_STATE_VERSION = 1;
 const DEFAULT_BATCH_SIZE = 10;
@@ -407,6 +410,7 @@ export class TelemetryClient implements TelemetrySink {
 	}
 
 	private async send(batch: TelemetryBatch): Promise<void> {
+		if (this.endpoint === "") return;
 		try {
 			await this.fetchImpl(this.endpoint, {
 				method: "POST",
@@ -473,8 +477,6 @@ export function telemetryAuthCategory(
 			return "runtime_api_key";
 		case "environment":
 			return "environment";
-		case "prime_cli":
-			return "prime_cli";
 		case "models_json_key":
 		case "models_json_command":
 			return "models_json";

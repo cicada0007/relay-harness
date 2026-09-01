@@ -10,9 +10,9 @@
  */
 
 /** Reverse-domain namespace for every relay `_meta` payload. */
-export const RELAY_META_NAMESPACE = "ai.primeintellect.relay";
+export const RELAY_META_NAMESPACE = "com.relayevals.relay";
 
-export interface PrimeAgentSubagentMeta {
+export interface RelaySubagentMeta {
 	id: string;
 	sessionName?: string;
 	status: string;
@@ -22,7 +22,7 @@ export interface PrimeAgentSubagentMeta {
 	error?: string;
 }
 
-export interface PrimeAgentAutonomousMeta {
+export interface RelayAutonomousMeta {
 	enabled: boolean;
 	continuationsUsed: number;
 	turnsUsed: number;
@@ -32,47 +32,47 @@ export interface PrimeAgentAutonomousMeta {
 	limitReason?: string;
 }
 
-export interface PrimeAgentIpythonAttachmentMeta {
+export interface RelayIpythonAttachmentMeta {
 	mimeType?: string;
 	path?: string;
 	bytes?: number;
 }
 
-export interface PrimeAgentIpythonMeta {
+export interface RelayIpythonMeta {
 	/** Media the cell loaded into context, as reported by the ipython tool. */
-	attachments?: PrimeAgentIpythonAttachmentMeta[];
+	attachments?: RelayIpythonAttachmentMeta[];
 	/** Number of diffs the cell displayed. */
 	diffCount?: number;
 }
 
-export interface PrimeAgentGoalMeta {
+export interface RelayGoalMeta {
 	status: string;
 	objective?: string;
 	tokenBudget?: number;
 	tokensUsed?: number;
 }
 
-export interface PrimeAgentRefinementMeta {
+export interface RelayRefinementMeta {
 	status: "complete" | "failed";
 	summary?: string;
 	changes?: string[];
 	error?: string;
 }
 
-export interface PrimeAgentQuiescenceMeta {
+export interface RelayQuiescenceMeta {
 	/** Subagents that have not reached a terminal state at the observation point. */
 	outstandingSubagents: number;
 	/** Autonomous continuation slots still available at the observation point. */
 	remainingAutonomousContinuations: number;
 }
 
-export interface PrimeAgentAgentMessageMeta {
+export interface RelayAgentMessageMeta {
 	toolCallId: string;
 	target?: string;
 	deliveryStatus?: string;
 }
 
-export interface PrimeAgentCwdMeta {
+export interface RelayCwdMeta {
 	/** The cwd the client asked for. */
 	requested: string;
 	/** The cwd relay is actually running in, fixed at startup. */
@@ -88,45 +88,45 @@ export interface PrimeAgentCwdMeta {
  * change before the first prompt). `eventSequence` is connection-wide and
  * strictly increases for every update Relay publishes.
  */
-export type PrimeAgentEventPhase = "event" | "responseBoundary" | "terminalQuiescence";
+export type RelayEventPhase = "event" | "responseBoundary" | "terminalQuiescence";
 
 /** The outcome carried by a correlated response boundary and terminal envelope. */
-export type PrimeAgentResponseOutcome = "result" | "error";
+export type RelayResponseOutcome = "result" | "error";
 
-export interface PrimeAgentSessionMeta {
+export interface RelaySessionMeta {
 	/** Monotonically increasing ACP prompt turn which caused this update. */
 	promptTurnId?: number;
 	/** Strictly increasing producer sequence, across all ACP updates. */
 	eventSequence?: number;
 	/** Whether this is ordinary work, the prompt response boundary, or final quiescence. */
-	phase?: PrimeAgentEventPhase;
+	phase?: RelayEventPhase;
 	/**
 	 * The boundary/terminal outcome. This deliberately has only `result` and
 	 * `error`: ACP's transport stop reasons (including `end_turn`) are never a
 	 * causal completion signal.
 	 */
-	outcome?: PrimeAgentResponseOutcome;
+	outcome?: RelayResponseOutcome;
 	/** Whether an accepted response boundary promises a later terminal-quiescence envelope. */
 	terminalQuiescenceExpected?: boolean;
 	/** Present when a client-requested cwd differs from the agent's real cwd. */
-	cwd?: PrimeAgentCwdMeta;
+	cwd?: RelayCwdMeta;
 	/** Set when the session's heartbeat or cron schedule changed. */
 	heartbeatsChanged?: boolean;
-	goal?: PrimeAgentGoalMeta;
-	refinement?: PrimeAgentRefinementMeta;
-	agentMessage?: PrimeAgentAgentMessageMeta;
+	goal?: RelayGoalMeta;
+	refinement?: RelayRefinementMeta;
+	agentMessage?: RelayAgentMessageMeta;
 	sessionId?: string;
 	rlmDepth?: number;
 	rlmMaxDepth?: number;
 	compaction?: { tokensBefore?: number; summary?: string };
-	subagents?: PrimeAgentSubagentMeta[];
-	autonomous?: PrimeAgentAutonomousMeta;
+	subagents?: RelaySubagentMeta[];
+	autonomous?: RelayAutonomousMeta;
 	/** Observed subagent and autonomous-continuation counts at completion. */
-	quiescence?: PrimeAgentQuiescenceMeta;
-	ipython?: PrimeAgentIpythonMeta;
+	quiescence?: RelayQuiescenceMeta;
+	ipython?: RelayIpythonMeta;
 }
 
 /** Wrap a relay payload in its reverse-domain `_meta` envelope. */
-export function relayMeta(payload: PrimeAgentSessionMeta): Record<string, unknown> {
+export function relayMeta(payload: RelaySessionMeta): Record<string, unknown> {
 	return { [RELAY_META_NAMESPACE]: payload };
 }

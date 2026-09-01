@@ -19,7 +19,7 @@ import type {
 import { latestAutonomousGateAttempt } from "../headless-completion.js";
 import { type AcpEventMappingState, acpUpdatesForSessionEvent } from "./acp-events.js";
 import { resolveAcpMcpServers } from "./acp-mcp.js";
-import { type PrimeAgentAutonomousMeta, RELAY_META_NAMESPACE, relayMeta } from "./acp-meta.js";
+import { RELAY_META_NAMESPACE, type RelayAutonomousMeta, relayMeta } from "./acp-meta.js";
 import { type AcpStopReason, acpStopReason } from "./acp-stop-reason.js";
 
 /**
@@ -350,7 +350,7 @@ function promptContent(blocks: readonly unknown[]): { text: string; images: Imag
 	return { text: texts.join("\n"), images };
 }
 
-function autonomousMeta(status: AgentAutonomousStatus | undefined): PrimeAgentAutonomousMeta | undefined {
+function autonomousMeta(status: AgentAutonomousStatus | undefined): RelayAutonomousMeta | undefined {
 	if (!status?.enabled) return undefined;
 	return {
 		enabled: status.enabled,

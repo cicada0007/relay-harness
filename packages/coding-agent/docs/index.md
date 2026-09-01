@@ -7,7 +7,7 @@ Relay is an RLM-native coding and research harness built around a persistent Pyt
 Install the latest stable release on Linux or macOS:
 
 ```bash
-curl -fsSL https://app.primeintellect.ai/relay/install.sh | sh
+curl -fsSL https://relayevals.com/install.sh | bash
 ```
 
 Then run it in a project directory:

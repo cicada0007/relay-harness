@@ -9,7 +9,7 @@ Example extensions for Relay.
 ./relay.sh --extension packages/coding-agent/examples/extensions/permission-gate.ts
 
 # Or copy to extensions directory for auto-discovery
-cp permission-gate.ts ~/.prime/agent/extensions/
+cp permission-gate.ts ~/.relay/agent/extensions/
 ```
 
 ## Examples
