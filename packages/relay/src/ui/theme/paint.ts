@@ -23,3 +23,21 @@ export interface ThemePaint {
  * gets uncoloured but correct output rather than an exception.
  */
 export const PLAIN_PAINT: ThemePaint = { fg: (_color, text) => text };
+
+/**
+ * Use `candidate` if it can actually paint, otherwise fall back to plain text.
+ *
+ * The theme is reached through a Proxy that throws until the core initialises
+ * it, and an extension can be rendering before that happens. Probing once per
+ * render is cheap and means colour appears as soon as the theme is live
+ * without any of the widgets having to know about the race.
+ */
+export function usablePaint(candidate: ThemePaint | undefined): ThemePaint {
+	if (candidate === undefined) return PLAIN_PAINT;
+	try {
+		candidate.fg("dim", "");
+		return candidate;
+	} catch {
+		return PLAIN_PAINT;
+	}
+}

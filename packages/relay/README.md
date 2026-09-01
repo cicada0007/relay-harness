@@ -84,12 +84,18 @@ reproduces it: the command reports "Custom footer enabled" and the footer row
 stays blank. `footer.ts` is written and unit-tested but cannot reach the screen
 until this is fixed upstream.
 
-**The debug widget is rendered eagerly, so its width is fixed at install.** It
-uses `setWidget`'s `string[]` overload because the factory overload has the
-same defect as `setFooter`. Width therefore comes from
-`process.stdout.columns`, which reports 80 in the extension's process, so the
-card stays 80 columns wide even in a 200-column terminal. The width would come
-from the render call if the factory overload worked.
+**Widgets cannot know the terminal width.** They use `setWidget`'s `string[]`
+overload, because the component-factory overload has the same defect as
+`setFooter`. That overload takes rendered lines, so width cannot come from the
+render call -- and the extension runs in a daemon worker with no TTY, where
+`process.stdout.columns`, `process.stdout.isTTY` and `$COLUMNS` are all
+`undefined` (probed on 0.8.1). Every widget therefore renders at a fixed 80
+columns minus the region's indent, at any terminal size.
+
+The widgets themselves are width-correct -- unit-tested at 60, 80, 120 and 200,
+including content long enough to force truncation -- but on this version the
+TUI can only ever hand them one width. This resolves the moment the factory
+overload renders, and nothing in the widgets needs to change for it.
 
 **UI registered on the `session_start` tick is discarded.** Probed on 0.8.1:
 inside the handler, lost; at `setTimeout` 0, lost; at 250ms, survives. The

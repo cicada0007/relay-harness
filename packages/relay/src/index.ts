@@ -2,16 +2,27 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createStore, type Telemetry } from "./state/harness-state.js";
 import { reduce } from "./state/reducers.js";
+import { selectContract, selectPlan, selectSchedule } from "./state/selectors.js";
 import { renderDebug } from "./ui/debug-widget.js";
 import { createRelayFooter } from "./ui/footer.js";
-import { PLAIN_PAINT } from "./ui/theme/paint.js";
+import { usablePaint } from "./ui/theme/paint.js";
+import { renderContract } from "./ui/widgets/contract.js";
+import { renderPlan } from "./ui/widgets/plan.js";
+import { renderSchedule } from "./ui/widgets/schedule.js";
 
 const DEBUG_FLAG = "relay-debug";
 const DEBUG_WIDGET = "relay.debug";
+const CONTRACT_WIDGET = "relay.contract";
+const SCHEDULE_WIDGET = "relay.schedule";
+const PLAN_WIDGET = "relay.plan";
 /** See the note in the session_start handler: measured, not guessed. */
 const INSTALL_RETRY_MS = 750;
 /** Fallback when the terminal does not report a width (piped or detached). */
 const DEFAULT_WIDTH = 80;
+/** Columns the widget region takes for its own indent. Measured, not guessed. */
+const WIDGET_MARGIN = 2;
+/** Below this a framed card stops being readable; render narrow rather than wrap. */
+const MIN_WIDGET_WIDTH = 20;
 
 /** Telemetry is read from ctx, not announced by an event, so it is sampled. */
 function sampleTelemetry(ctx: ExtensionContext): Telemetry {
@@ -76,10 +87,28 @@ export default function relay(pi: ExtensionAPI): void {
 			// the width has to come from the terminal rather than from the render
 			// call, and the widget re-renders when the store changes rather than when
 			// the terminal resizes.
+			// The widget region indents its content, so rendering at the full
+			// terminal width wraps every framed line onto a second row. Measured
+			// live at 80x24: an 80-column card wrapped; the region gives back
+			// WIDGET_MARGIN fewer columns than the terminal reports.
+			const width = Math.max(MIN_WIDGET_WIDTH, (process.stdout.columns ?? DEFAULT_WIDTH) - WIDGET_MARGIN);
+			// The theme proxy throws until the core initialises it, so painting is
+			// probed rather than assumed; colour appears as soon as it is live.
+			const paint = usablePaint(ctx.ui.theme);
+			const state = store.getState();
+
 			if (debugEnabled()) {
-				const width = process.stdout.columns ?? DEFAULT_WIDTH;
-				ctx.ui.setWidget(DEBUG_WIDGET, renderDebug(store.getState(), PLAIN_PAINT, width));
+				ctx.ui.setWidget(DEBUG_WIDGET, renderDebug(state, paint, width));
 			}
+			ctx.ui.setWidget(CONTRACT_WIDGET, renderContract(selectContract(state), paint, width), {
+				placement: "aboveEditor",
+			});
+			ctx.ui.setWidget(SCHEDULE_WIDGET, renderSchedule(selectSchedule(state), paint, width), {
+				placement: "aboveEditor",
+			});
+			ctx.ui.setWidget(PLAN_WIDGET, renderPlan(selectPlan(state), paint, width), {
+				placement: "aboveEditor",
+			});
 			ctx.ui.setFooter(createRelayFooter(ctx));
 		};
 
