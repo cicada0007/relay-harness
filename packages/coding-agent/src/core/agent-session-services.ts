@@ -178,15 +178,20 @@ export async function createAgentSessionServices(
 	await resourceLoader.reload();
 
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
+	// The notice is shown only when an endpoint is actually configured. With no
+	// RELAY_TELEMETRY_ENDPOINT there is no collector and nothing is transmitted,
+	// so announcing that data is sent would be false.
+	const telemetryEndpointConfigured = (process.env.RELAY_TELEMETRY_ENDPOINT ?? "").trim() !== "";
 	if (
 		!options.telemetryDisabled &&
+		telemetryEndpointConfigured &&
 		isTelemetryEnabled(settingsManager) &&
 		!settingsManager.getTelemetryNoticeShown()
 	) {
 		diagnostics.push({
 			type: "info",
 			message:
-				"Relay sends pseudonymous usage and performance metrics without prompts, responses, tool content, file paths, or repository data. Disable this with telemetry.enabled=false, RELAY_TELEMETRY=0, DO_NOT_TRACK=1, or offline mode.",
+				"Relay sends pseudonymous usage and performance metrics to the collector configured in RELAY_TELEMETRY_ENDPOINT, without prompts, responses, tool content, file paths, or repository data. Disable this with telemetry.enabled=false, RELAY_TELEMETRY=0, DO_NOT_TRACK=1, or offline mode.",
 		});
 		settingsManager.setTelemetryNoticeShown(true);
 	}

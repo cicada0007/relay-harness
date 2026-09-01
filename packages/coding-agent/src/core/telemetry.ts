@@ -455,7 +455,7 @@ export function telemetryProviderCategory(provider: string | undefined): string 
 		"anthropic",
 		"openai",
 		"google",
-		"prime",
+		"relay",
 		"openrouter",
 		"bedrock",
 		"vertex",

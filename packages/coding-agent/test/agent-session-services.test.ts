@@ -31,6 +31,9 @@ describe("createAgentSessionFromServices", () => {
 	it("shows the telemetry disclosure independently of the Herdr reporter", async () => {
 		vi.stubEnv("DO_NOT_TRACK", "0");
 		vi.stubEnv("RELAY_TELEMETRY", "1");
+		// The disclosure is only true when a collector exists: there is no default
+		// endpoint, so without one nothing is transmitted and nothing is claimed.
+		vi.stubEnv("RELAY_TELEMETRY_ENDPOINT", "https://telemetry.example/events");
 		const tempDir = join(tmpdir(), `pi-session-telemetry-notice-${Date.now()}`);
 		mkdirSync(tempDir, { recursive: true });
 		cleanupPaths.push(tempDir);
@@ -48,6 +51,32 @@ describe("createAgentSessionFromServices", () => {
 			expect.objectContaining({ type: "info", message: expect.stringContaining("pseudonymous usage") }),
 		);
 		expect(settingsManager.getTelemetryNoticeShown()).toBe(true);
+	});
+
+	it("says nothing about telemetry when no collector is configured", async () => {
+		// The upstream default posted to Prime Intellect's analytics API and the
+		// notice said so. With no endpoint there is no collector, so announcing
+		// that data is sent would be false.
+		vi.stubEnv("DO_NOT_TRACK", "0");
+		vi.stubEnv("RELAY_TELEMETRY", "1");
+		vi.stubEnv("RELAY_TELEMETRY_ENDPOINT", "");
+		const tempDir = join(tmpdir(), `relay-session-telemetry-silent-${Date.now()}`);
+		mkdirSync(tempDir, { recursive: true });
+		cleanupPaths.push(tempDir);
+		const settingsManager = SettingsManager.inMemory();
+
+		const services = await createAgentSessionServices({
+			cwd: tempDir,
+			agentDir: tempDir,
+			settingsManager,
+			noBuiltinHerdrReporter: true,
+			resourceLoaderOptions: { noPromptTemplates: true, noThemes: true },
+		});
+
+		expect(services.diagnostics).not.toContainEqual(
+			expect.objectContaining({ message: expect.stringContaining("pseudonymous usage") }),
+		);
+		expect(settingsManager.getTelemetryNoticeShown()).toBe(false);
 	});
 
 	it("honors an explicit daemon-carried telemetry opt-out", async () => {
