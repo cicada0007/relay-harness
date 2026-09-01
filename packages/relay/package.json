@@ -1,0 +1,37 @@
+{
+	"name": "@earendil-works/pi-relay",
+	"version": "0.8.1",
+	"description": "Relay harness: the terminal surface between you and your agents",
+	"private": true,
+	"type": "module",
+	"main": "dist/index.js",
+	"types": "./dist/index.d.ts",
+	"pi": {
+		"extensions": ["./src/index.ts"],
+		"themes": ["./src/ui/theme/relay.json"]
+	},
+	"scripts": {
+		"clean": "shx rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
+		"test": "vitest --run"
+	},
+	"files": ["dist/**/*", "README.md"],
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/PrimeIntellect-ai/prime-agent.git",
+		"directory": "packages/relay"
+	},
+	"engines": {
+		"node": ">=20.0.0"
+	},
+	"dependencies": {
+		"@earendil-works/pi-ai": "0.8.1",
+		"@earendil-works/pi-coding-agent": "0.8.1",
+		"@earendil-works/pi-tui": "0.8.1"
+	},
+	"devDependencies": {
+		"vitest": "^4.1.10"
+	}
+}

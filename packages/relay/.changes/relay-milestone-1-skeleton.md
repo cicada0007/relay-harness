@@ -1,0 +1,1 @@
+- Added the `relay` package: a harness extension contributing the `relay` theme and a status-line footer showing model, context percent, tokens, cost, git branch, and working directory.
