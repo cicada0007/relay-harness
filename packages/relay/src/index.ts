@@ -3,7 +3,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { CONTRACT_FILENAME, loadContract } from "./contract/load.js";
 import { createStore, type Telemetry } from "./state/harness-state.js";
 import { reduce } from "./state/reducers.js";
-import { selectContract, selectPlan, selectSchedule } from "./state/selectors.js";
+import { selectContract, selectPlan, selectSchedule, selectTurnActivity } from "./state/selectors.js";
+import { renderTurnSummary } from "./ui/cards/turn-summary.js";
 import { renderDebug } from "./ui/debug-widget.js";
 import { createRelayFooter } from "./ui/footer.js";
 import { usablePaint } from "./ui/theme/paint.js";
@@ -12,6 +13,7 @@ import { renderPlan } from "./ui/widgets/plan.js";
 import { renderSchedule } from "./ui/widgets/schedule.js";
 
 const DEBUG_FLAG = "relay-debug";
+const CARDS_FLAG = "relay-cards";
 const DEBUG_WIDGET = "relay.debug";
 const CONTRACT_WIDGET = "relay.contract";
 const SCHEDULE_WIDGET = "relay.schedule";
@@ -88,6 +90,12 @@ export default function relay(pi: ExtensionAPI): void {
 		handler: async (_args, ctx) => {
 			bindContract(ctx, true);
 		},
+	});
+
+	pi.registerFlag(CARDS_FLAG, {
+		description: "Emit an outcome card at the end of each turn (--relay-cards=false to disable)",
+		type: "boolean",
+		default: true,
 	});
 
 	pi.registerFlag(DEBUG_FLAG, {
@@ -179,8 +187,20 @@ export default function relay(pi: ExtensionAPI): void {
 	});
 	pi.on("turn_start", (event) => store.dispatch(event));
 	pi.on("turn_end", (event, ctx) => {
+		const items = selectTurnActivity(store.getState());
 		store.dispatch(event);
 		store.dispatch({ type: "relay.telemetry", telemetry: sampleTelemetry(ctx) });
+
+		// The card is ADDITIVE, not a replacement: a Component handed across the
+		// extension boundary is never painted on 0.8.1, so the default per-tool
+		// output cannot be displaced. Pre-rendered text sent as a custom message
+		// does paint, which is what this is.
+		if (pi.getFlag(CARDS_FLAG) === false || !ctx.hasUI || items.length === 0) return;
+		const width = Math.max(MIN_WIDGET_WIDTH, (process.stdout.columns ?? DEFAULT_WIDTH) - WIDGET_MARGIN);
+		const lines = renderTurnSummary({ turnIndex: event.turnIndex, items }, usablePaint(ctx.ui.theme), width);
+		if (lines.length > 0) {
+			pi.sendMessage({ customType: "relay.turn", content: lines.join("\n"), display: true });
+		}
 	});
 	pi.on("tool_execution_start", (event) => store.dispatch(event));
 	pi.on("tool_execution_update", (event) => store.dispatch(event));

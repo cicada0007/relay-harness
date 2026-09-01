@@ -1,0 +1,1 @@
+- Added a turn outcome card summarising each turn: reads grouped into a count, other tools a line each, output shown for failures only, and a clean/failed verdict. Disable with `--relay-cards=false`.

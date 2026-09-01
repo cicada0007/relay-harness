@@ -44,6 +44,8 @@ export interface ActivityItem {
 	readonly state: ActivityState;
 	readonly startedAt: number;
 	readonly endedAt?: number;
+	/** A bounded tail of what the tool actually printed, for the outcome cards. */
+	readonly outcome?: string;
 }
 
 export interface GateCheck {
@@ -102,6 +104,8 @@ export interface SessionInfo {
 	readonly startReason: string | null;
 	readonly agentRunning: boolean;
 	readonly turnIndex: number;
+	/** Where this turn's activity starts, so a turn summary covers one turn. */
+	readonly turnActivityFrom: number;
 	readonly turnsCompleted: number;
 	readonly lastRefinement: string | null;
 	readonly endedReason: string | null;
@@ -156,6 +160,9 @@ export type RelayAction = ExtensionEvent | TelemetrySampled | ContractBound;
  */
 export const ACTIVITY_LIMIT = 200;
 
+/** Lines of tool output kept per activity item. A card shows a tail, not a log. */
+export const OUTCOME_LINES = 6;
+
 export const EMPTY_TELEMETRY: Telemetry = { tokens: 0, contextPct: null, costUsd: 0, model: null };
 
 export const EMPTY_SESSION: SessionInfo = {
@@ -164,6 +171,7 @@ export const EMPTY_SESSION: SessionInfo = {
 	startReason: null,
 	agentRunning: false,
 	turnIndex: -1,
+	turnActivityFrom: 0,
 	turnsCompleted: 0,
 	lastRefinement: null,
 	endedReason: null,

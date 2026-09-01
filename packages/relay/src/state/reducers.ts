@@ -3,6 +3,7 @@ import {
 	type ActivityItem,
 	type HarnessState,
 	initialState,
+	OUTCOME_LINES,
 	type RelayAction,
 } from "./harness-state.js";
 
@@ -45,18 +46,65 @@ function describe(toolName: string, args: unknown): string {
 	return `${toolName} ${clipped}`;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Pull displayable text out of a tool result.
+ *
+ * `result` is typed `any` by the extension API and its shape differs per tool,
+ * so every branch is a guess that is checked rather than trusted. Anything
+ * unrecognised yields no outcome, and the card falls back to showing only
+ * whether the tool succeeded -- which is still true.
+ */
+export function readResultText(result: unknown): string | undefined {
+	if (typeof result === "string") return result.length > 0 ? result : undefined;
+	if (!isRecord(result)) return undefined;
+
+	const content = result.content;
+	if (typeof content === "string" && content.length > 0) return content;
+	if (Array.isArray(content)) {
+		const texts = content
+			.filter(isRecord)
+			.map((part) => part.text)
+			.filter((text): text is string => typeof text === "string" && text.length > 0);
+		if (texts.length > 0) return texts.join("\n");
+	}
+
+	for (const key of ["output", "stdout", "text"]) {
+		const value = result[key];
+		if (typeof value === "string" && value.length > 0) return value;
+	}
+	return undefined;
+}
+
+/** Keep the tail: the end of a test run says what happened, the start does not. */
+function boundOutcome(text: string | undefined): string | undefined {
+	if (text === undefined) return undefined;
+	const lines = text.split("\n").filter((line) => line.trim().length > 0);
+	if (lines.length === 0) return undefined;
+	return lines.slice(-OUTCOME_LINES).join("\n");
+}
+
 function appendActivity(activity: readonly ActivityItem[], item: ActivityItem): readonly ActivityItem[] {
 	const next = [...activity, item];
 	return next.length > ACTIVITY_LIMIT ? next.slice(next.length - ACTIVITY_LIMIT) : next;
 }
 
-function finishActivity(state: HarnessState, toolCallId: string, outcome: "ok" | "error", now: number): HarnessState {
+function finishActivity(
+	state: HarnessState,
+	toolCallId: string,
+	outcome: "ok" | "error",
+	now: number,
+	text: string | undefined,
+): HarnessState {
 	const index = state.activity.findIndex((item) => item.id === toolCallId);
 	if (index === -1) return state;
 	const existing = state.activity[index];
 	if (existing === undefined) return state;
 	const activity = [...state.activity];
-	activity[index] = { ...existing, state: outcome, endedAt: now };
+	activity[index] = { ...existing, state: outcome, endedAt: now, ...(text === undefined ? {} : { outcome: text }) };
 	return { ...state, activity };
 }
 
@@ -94,7 +142,10 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 			return { ...state, session: { ...state.session, agentRunning: false } };
 
 		case "turn_start":
-			return { ...state, session: { ...state.session, turnIndex: action.turnIndex } };
+			return {
+				...state,
+				session: { ...state.session, turnIndex: action.turnIndex, turnActivityFrom: state.activity.length },
+			};
 
 		case "turn_end":
 			return {
@@ -121,7 +172,13 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 			return state;
 
 		case "tool_execution_end":
-			return finishActivity(state, action.toolCallId, action.isError ? "error" : "ok", now);
+			return finishActivity(
+				state,
+				action.toolCallId,
+				action.isError ? "error" : "ok",
+				now,
+				boundOutcome(readResultText(action.result as unknown)),
+			);
 
 		case "refine_complete":
 			return { ...state, session: { ...state.session, lastRefinement: action.summary } };

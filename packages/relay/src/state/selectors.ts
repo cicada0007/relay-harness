@@ -155,6 +155,11 @@ export function selectGate(state: HarnessState): GateViewModel {
 	};
 }
 
+/** The activity belonging to the turn that just ended. */
+export function selectTurnActivity(state: HarnessState): readonly ActivityItem[] {
+	return state.activity.slice(state.session.turnActivityFrom);
+}
+
 export function selectStatus(state: HarnessState): StatusViewModel {
 	const turn = state.session.turnIndex;
 	return {

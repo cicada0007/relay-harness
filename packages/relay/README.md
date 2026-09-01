@@ -108,9 +108,36 @@ panels are designed to say so. A file that exists and cannot be parsed *is*
 reported, naming the field — somebody tried, and silence would leave them
 guessing at JSON while the panel stayed empty.
 
+## Turn outcome cards
+
+At the end of each turn the harness emits a small card saying what the turn did
+and how it ended: reads grouped into a count, other tools a line each, and the
+output tail for failures only. Disable with `--relay-cards=false`.
+
+It is ADDITIVE. The plan wanted these cards to replace the default per-tool
+output -- "four cards, not forty lines" -- and that is not possible here: the
+API for replacing transcript rendering is `registerMessageRenderer`, which
+returns a `Component`, and Components from extensions are never painted. What
+the card adds is the layer the plan says is missing, that tool-execution
+renders mechanics while nothing renders outcome.
+
 ## Known limits on prime-agent 0.8.1
 
 Measured by running the harness, not inferred.
+
+**Nothing that returns a `Component` renders.** This is one bug with three
+faces, probed individually on 0.8.1:
+
+| API | Shape | Renders? |
+|---|---|---|
+| `setWidget(key, string[])` | pre-rendered lines | **yes** |
+| `setWidget(key, factory)` | returns `Component` | no |
+| `setFooter(factory)` | returns `Component` | no |
+| `registerMessageRenderer` | returns `Component` | no |
+
+A custom message still displays, using the host's default rendering, so a card
+can be PRE-RENDERED and sent as message content. That is how the turn outcome
+card works and why it exists as text rather than as a message renderer.
 
 **The footer does not render.** `setFooter` accepts only a component factory,
 and the factory path never paints. Upstream's own `custom-footer.ts` example
