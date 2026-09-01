@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CONFIG_DIR_NAME } from "../src/config.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
 describe("fullscreen mode settings", () => {
@@ -15,7 +16,7 @@ describe("fullscreen mode settings", () => {
 			rmSync(testDir, { recursive: true });
 		}
 		mkdirSync(agentDir, { recursive: true });
-		mkdirSync(join(projectDir, ".prime", "agent"), { recursive: true });
+		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 		savedEnv = process.env.PI_FULLSCREEN;
 		savedTermProgram = process.env.TERM_PROGRAM;
 		delete process.env.PI_FULLSCREEN;

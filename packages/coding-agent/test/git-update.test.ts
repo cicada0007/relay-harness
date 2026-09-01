@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CONFIG_DIR_NAME } from "../src/config.js";
 import { DefaultPackageManager } from "../src/core/package-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -349,7 +350,7 @@ describe("DefaultPackageManager git update", () => {
 
 			createCommit(remoteDir, "extension.ts", "// v2", "Second commit");
 
-			const projectGitDir = join(tempDir, ".prime", "agent", "git", "github.com", "test", "extension");
+			const projectGitDir = join(tempDir, CONFIG_DIR_NAME, "git", "github.com", "test", "extension");
 			expect(existsSync(projectGitDir)).toBe(false);
 
 			await packageManager.update(gitSource);
