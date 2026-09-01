@@ -97,6 +97,8 @@ export interface Telemetry {
  */
 export interface SessionInfo {
 	readonly started: boolean;
+	/** When this session began, so elapsed time is measured rather than declared. */
+	readonly startedAt: number | null;
 	readonly startReason: string | null;
 	readonly agentRunning: boolean;
 	readonly turnIndex: number;
@@ -131,13 +133,21 @@ export interface HarnessState {
 	readonly session: SessionInfo;
 }
 
+/** A contract bound from relay.contract.json, with the schedule and plan it carries. */
+export interface ContractBound {
+	readonly type: "relay.contract";
+	readonly contract: Contract | null;
+	readonly schedule: readonly Phase[];
+	readonly plan: readonly TodoItem[];
+}
+
 /** Telemetry is sampled from ctx rather than announced by an event. */
 export interface TelemetrySampled {
 	readonly type: "relay.telemetry";
 	readonly telemetry: Telemetry;
 }
 
-export type RelayAction = ExtensionEvent | TelemetrySampled;
+export type RelayAction = ExtensionEvent | TelemetrySampled | ContractBound;
 
 /**
  * Activity is unbounded over a long session, and the panel shows a tail.
@@ -150,6 +160,7 @@ export const EMPTY_TELEMETRY: Telemetry = { tokens: 0, contextPct: null, costUsd
 
 export const EMPTY_SESSION: SessionInfo = {
 	started: false,
+	startedAt: null,
 	startReason: null,
 	agentRunning: false,
 	turnIndex: -1,

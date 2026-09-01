@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CONTRACT_FILENAME, loadContract } from "./contract/load.js";
 import { createStore, type Telemetry } from "./state/harness-state.js";
 import { reduce } from "./state/reducers.js";
 import { selectContract, selectPlan, selectSchedule } from "./state/selectors.js";
@@ -52,6 +53,42 @@ function sampleTelemetry(ctx: ExtensionContext): Telemetry {
  */
 export default function relay(pi: ExtensionAPI): void {
 	const store = createStore(reduce);
+
+	/**
+	 * Read relay.contract.json and put it in the store.
+	 *
+	 * `announce` is false at startup: a session with no contract is the normal
+	 * case and should not open with a notification. It is true from /contract,
+	 * where the person asked and silence would read as a failure.
+	 */
+	const bindContract = (ctx: ExtensionContext, announce: boolean): void => {
+		const result = loadContract(ctx.cwd, ctx.sessionManager.getSessionId());
+		if (result === null) {
+			store.dispatch({ type: "relay.contract", contract: null, schedule: [], plan: [] });
+			if (announce && ctx.hasUI) ctx.ui.notify(`No ${CONTRACT_FILENAME} in ${ctx.cwd}`, "info");
+			return;
+		}
+		if (!result.ok) {
+			// A file that exists and cannot be used is the one case worth interrupting
+			// for: somebody tried, and the panel would otherwise just stay empty.
+			if (ctx.hasUI) ctx.ui.notify(result.error, "error");
+			return;
+		}
+		store.dispatch({
+			type: "relay.contract",
+			contract: result.value.contract,
+			schedule: result.value.schedule,
+			plan: result.value.plan,
+		});
+		if (announce && ctx.hasUI) ctx.ui.notify(`Contract bound: ${result.value.contract.goal}`, "info");
+	};
+
+	pi.registerCommand("contract", {
+		description: `Re-read ${CONTRACT_FILENAME} and rebind the contract`,
+		handler: async (_args, ctx) => {
+			bindContract(ctx, true);
+		},
+	});
 
 	pi.registerFlag(DEBUG_FLAG, {
 		description: "Dump the Relay harness state tree above the editor",
@@ -113,6 +150,10 @@ export default function relay(pi: ExtensionAPI): void {
 		};
 
 		refresh = install;
+
+		// Bind the contract before the first render so the panels come up populated
+		// rather than flashing their empty states first.
+		bindContract(ctx, false);
 		install();
 
 		// session_start fires BEFORE the interactive UI finishes building, and

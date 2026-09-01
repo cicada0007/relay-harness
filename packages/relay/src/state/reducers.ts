@@ -77,7 +77,7 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 			// would attribute the previous session's work to this one.
 			return {
 				...initialState(),
-				session: { ...initialState().session, started: true, startReason: action.reason },
+				session: { ...initialState().session, started: true, startedAt: now, startReason: action.reason },
 			};
 		}
 
@@ -125,6 +125,9 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 
 		case "refine_complete":
 			return { ...state, session: { ...state.session, lastRefinement: action.summary } };
+
+		case "relay.contract":
+			return { ...state, contract: action.contract, schedule: action.schedule, plan: action.plan };
 
 		case "relay.telemetry":
 			return { ...state, telemetry: action.telemetry };

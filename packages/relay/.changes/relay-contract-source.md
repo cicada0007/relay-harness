@@ -1,0 +1,1 @@
+- Added `relay.contract.json`: a human-authored contract file that populates the contract, schedule and plan panels, with a `/contract` command to re-read it.

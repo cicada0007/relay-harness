@@ -74,6 +74,40 @@ Run from this directory, per AGENTS.md:
 npx tsx ../../node_modules/vitest/dist/cli.js --run test/primitives.test.ts
 ```
 
+## Binding a contract
+
+Drop a `relay.contract.json` in the directory you run from. It populates the
+contract card, the schedule and the plan. `/contract` re-reads it without
+restarting the session.
+
+```json
+{
+  "goal": "Add offline queue + retry to the sync engine.",
+  "successCriteria": ["all 214 tests green", "no new deps"],
+  "budgetMinutes": 60,
+  "scopeLocked": true,
+  "schedule": [{ "name": "Build", "minutes": 26, "state": "active" }],
+  "plan": [{ "text": "Implement OfflineQueue", "state": "active" }]
+}
+```
+
+`goal` is the only required field. See `relay.contract.example.json`.
+
+**Why a file, and not a tool the agent calls.** A contract states what would
+count as success. If the agent wrote it, the thing being judged would define
+the criteria it is judged against. A file is human-authored, reviewable in a
+diff, and versioned with the code it describes.
+
+**Elapsed time is never read from the file.** It is measured from the start of
+the session, because a hand-written elapsed figure is wrong the moment it is
+saved. That is also what makes the schedule's over-budget state real rather
+than declared.
+
+**A missing file is not an error.** Most sessions have no contract, and the
+panels are designed to say so. A file that exists and cannot be parsed *is*
+reported, naming the field — somebody tried, and silence would leave them
+guessing at JSON while the panel stayed empty.
+
 ## Known limits on prime-agent 0.8.1
 
 Measured by running the harness, not inferred.

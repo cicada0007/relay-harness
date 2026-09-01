@@ -35,10 +35,13 @@ const full: HarnessState = {
 	],
 };
 
+// Elapsed is measured from the session start, not declared on the contract, so
+// an over-budget fixture sets the clock rather than a number.
 const overBudget: HarnessState = {
 	...full,
-	contract: full.contract === null ? null : { ...full.contract, elapsedMs: 90 * MIN },
+	session: { ...full.session, started: true, startedAt: 0 },
 };
+const AFTER_BUDGET = 90 * MIN;
 
 /** Includes the ESC byte: a pattern without it leaves a stray escape behind. */
 const strip = (line: string): string => line.replace(/\u001b\[[0-9;]*m/gu, "");
@@ -146,7 +149,7 @@ describe("long content is truncated, never allowed to overflow", () => {
 
 describe("the slipped schedule", () => {
 	it("says it is over budget", () => {
-		const text = renderSchedule(selectSchedule(overBudget), PLAIN_PAINT, 80).map(strip).join("\n");
+		const text = renderSchedule(selectSchedule(overBudget, AFTER_BUDGET), PLAIN_PAINT, 80).map(strip).join("\n");
 		expect(text).toContain("over budget");
 	});
 
@@ -158,7 +161,7 @@ describe("the slipped schedule", () => {
 	it("colours only the overage, never the whole row", () => {
 		// The discipline: red means failure, and a slipped schedule is one number
 		// that is wrong, not six rows that are alarming.
-		const painted = renderSchedule(selectSchedule(overBudget), ansi, 80);
+		const painted = renderSchedule(selectSchedule(overBudget, AFTER_BUDGET), ansi, 80);
 		const phaseRows = painted.slice(1, 4);
 		for (const row of phaseRows) expect(strip(row)).not.toContain("over budget");
 	});

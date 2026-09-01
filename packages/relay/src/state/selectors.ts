@@ -64,7 +64,15 @@ function formatDuration(ms: number): string {
 	return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-export function selectContract(state: HarnessState): ContractViewModel {
+/**
+ * Elapsed time is measured from the session start, never read from the
+ * contract file: a hand-written elapsed figure is wrong the moment it is saved.
+ */
+function elapsedOf(state: HarnessState, now: number): number {
+	return state.session.startedAt === null ? 0 : Math.max(0, now - state.session.startedAt);
+}
+
+export function selectContract(state: HarnessState, now: number = Date.now()): ContractViewModel {
 	const contract = state.contract;
 	if (contract === null) {
 		return {
@@ -82,17 +90,20 @@ export function selectContract(state: HarnessState): ContractViewModel {
 		taskId: contract.taskId,
 		goal: contract.goal,
 		successCriteria: contract.successCriteria,
-		budgetLabel: `${formatDuration(contract.elapsedMs)} / ${formatDuration(contract.budgetMs)}`,
+		budgetLabel:
+			contract.budgetMs === 0
+				? formatDuration(elapsedOf(state, now))
+				: `${formatDuration(elapsedOf(state, now))} / ${formatDuration(contract.budgetMs)}`,
 		scopeLocked: contract.scopeLocked,
 		memoryNote: contract.memoryNote ?? null,
 	};
 }
 
-export function selectSchedule(state: HarnessState): ScheduleViewModel {
+export function selectSchedule(state: HarnessState, now: number = Date.now()): ScheduleViewModel {
 	const phases = state.schedule;
 	const activeIndex = phases.findIndex((phase) => phase.state === "active");
 	const planned = phases.reduce((total, phase) => total + phase.plannedMs, 0);
-	const elapsed = state.contract?.elapsedMs ?? 0;
+	const elapsed = elapsedOf(state, now);
 	return {
 		available: phases.length > 0,
 		phases,
