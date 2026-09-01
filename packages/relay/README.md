@@ -13,10 +13,38 @@ surface is registered through the extension API.
 
 | Path | What it is |
 |---|---|
-| `src/index.ts` | Extension entry. Registers the footer. |
+| `src/index.ts` | Extension entry. Registers the footer, the store wiring, and `--relay-debug`. |
 | `src/ui/theme/relay.json` | The `relay` theme. Contributed by the `pi` manifest in package.json, not by code. |
 | `src/ui/footer.ts` | Status line: model, context percent, tokens, cost, branch, cwd. |
 | `src/ui/primitives/` | `card` (framed box), `hex` (status bullet), `eyebrow` (section label). |
+| `src/ui/debug-widget.ts` | The `--relay-debug` state dump. |
+| `src/state/` | `harness-state.ts` (shape + store), `reducers.ts` (pure), `selectors.ts` (view models). |
+
+## What the store can and cannot know
+
+Half of `HarnessState` has no source in the extension API. Those fields are
+typed as the plan specifies and stay `null` or empty rather than being
+invented, and `--relay-debug` prints `no source yet` for each so the gap is
+visible instead of looking like a panel that simply has not filled in.
+
+| Field | Source |
+|---|---|
+| `activity[]` | `tool_execution_start` / `_end` |
+| `session` | `session_start` / `_shutdown`, `turn_*`, `agent_*`, `refine_complete` |
+| `telemetry` | sampled from `ctx.model`, `ctx.sessionManager`, `ctx.getContextUsage()` |
+| `contract` | **none** — `sessionManager.getSessionId()` can supply `taskId`, but goal, success criteria, budget and scope lock have no source |
+| `schedule[]`, `plan[]`, `gate[]`, `evidence[]`, `recommendation` | **none** |
+| `approval` | **none** yet; `tool_call` can block and `ui.confirm` can prompt |
+| `sandbox` | **none** until the E2B milestone |
+
+**`agents` cannot come from `agent_start` / `agent_end`.** The plan says it
+does. Those events carry no payload at all — `AgentStartEvent` is
+`{ type: "agent_start" }` — and they are emitted once per main agent run by
+`agent-session.ts`, not per sub-agent. Sub-agents are spawned by `rlm` inside
+the Python kernel; the roster lives in `AgentsViewRosterStore`, fed by a
+`DaemonClient`, and `modes/agents-view` is not reachable through this package's
+exports (`"."` and `"./hooks"` only). A roster needs a daemon client or a
+kernel-side bridge, not an event subscription.
 
 ## Notes that are easy to get wrong
 

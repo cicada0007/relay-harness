@@ -1,0 +1,1 @@
+- Added the Relay harness state store: pure reducers over session, turn, agent, tool-execution and refinement events, panel selectors, and a `--relay-debug` widget that dumps the state tree above the editor.
