@@ -121,6 +121,33 @@ returns a `Component`, and Components from extensions are never painted. What
 the card adds is the layer the plan says is missing, that tool-execution
 renders mechanics while nothing renders outcome.
 
+## The verification gate, and evidence
+
+Declare in `relay.contract.json` what the run must pass. Each check names the
+command whose exit status decides it:
+
+```json
+"gate": [
+  { "name": "typecheck and lint", "command": "npm run check" },
+  { "name": "unit tests", "command": "vitest --run" }
+]
+```
+
+A check is `WAIT` until that command has actually run. Nothing the model says
+moves it — not a summary, not a tool argument, not a turn ending. The verdict
+comes from an exit status, which is the one part of a run that cannot be
+claimed. A check without a command is rejected at parse time, because a check
+whose result is not decided by something running is not a check.
+
+Matching ignores quoting, so a command that reaches the tool through a kernel
+cell -- inside a Python string literal, quotes escaped -- still settles its
+check. Measured live: exact matching left a check on `WAIT` after it had passed,
+which is the worst failure this panel can have.
+
+**Evidence is observed, never authored.** Each row cites something that
+happened: a file an edit tool actually wrote, a check a command actually
+settled. Evidence the agent writes about itself is testimony, not evidence.
+
 ## The approval gate
 
 Irreversible and remote actions stop for a human before they run. `git push`,

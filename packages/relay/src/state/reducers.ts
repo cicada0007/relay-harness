@@ -1,6 +1,7 @@
 import {
 	ACTIVITY_LIMIT,
 	type ActivityItem,
+	type GateCheck,
 	type HarnessState,
 	initialState,
 	OUTCOME_LINES,
@@ -79,6 +80,59 @@ export function readResultText(result: unknown): string | undefined {
 	return undefined;
 }
 
+/** The raw command a tool is about to run, if it has one. */
+function commandOf(toolName: string, args: unknown): string | undefined {
+	if (!isRecord(args)) return undefined;
+	const source = toolName === "ipython" ? args.code : args.command;
+	return typeof source === "string" && source.length > 0 ? source : undefined;
+}
+
+/**
+ * Compare commands ignoring how they were quoted.
+ *
+ * A declared command rarely reaches the tool verbatim. The agent may run it
+ * through the kernel, where it arrives inside a Python string literal with its
+ * quotes escaped, so `node -e "require('./x').version"` becomes
+ * `bash("node -e \\"require('./x').version\\"")`. Measured live: exact
+ * substring matching missed that and left a check on WAIT after its command had
+ * actually run and passed -- the worst failure this panel can have, since it
+ * under-reports success and invites someone to settle it by hand.
+ *
+ * Quotes and backslashes are dropped and whitespace collapsed on both sides.
+ * What remains is the command's shape, which is what identifies it.
+ */
+function normalizeCommand(text: string): string {
+	return text
+		.replace(/[\\'"`]/gu, "")
+		.replace(/\s+/gu, " ")
+		.trim();
+}
+
+/**
+ * Settle any gate check whose command just finished.
+ *
+ * Matching is substring in either direction, so a declared `npm run check`
+ * settles when the agent runs `npm run check 2>&1 | tail -5`. The status comes
+ * from isError -- the process's own exit -- and never from anything said about
+ * it.
+ */
+function settleGate(gate: readonly GateCheck[], command: string | undefined, isError: boolean): readonly GateCheck[] {
+	if (command === undefined || gate.length === 0) return gate;
+	const ran = normalizeCommand(command);
+	let changed = false;
+	const next = gate.map((check) => {
+		if (check.command === undefined) return check;
+		const declared = normalizeCommand(check.command);
+		if (declared.length === 0) return check;
+		if (!ran.includes(declared) && !declared.includes(ran)) return check;
+		const status: GateCheck["status"] = isError ? "fail" : "pass";
+		if (check.status === status) return check;
+		changed = true;
+		return { ...check, status };
+	});
+	return changed ? next : gate;
+}
+
 /** Keep the tail: the end of a test run says what happened, the start does not. */
 function boundOutcome(text: string | undefined): string | undefined {
 	if (text === undefined) return undefined;
@@ -105,7 +159,8 @@ function finishActivity(
 	if (existing === undefined) return state;
 	const activity = [...state.activity];
 	activity[index] = { ...existing, state: outcome, endedAt: now, ...(text === undefined ? {} : { outcome: text }) };
-	return { ...state, activity };
+	const gate = settleGate(state.gate, existing.command, outcome === "error");
+	return { ...state, activity, gate };
 }
 
 /**
@@ -162,6 +217,10 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 					title: describe(action.toolName, action.args as unknown),
 					state: "running",
 					startedAt: now,
+					...(() => {
+						const command = commandOf(action.toolName, action.args as unknown);
+						return command === undefined ? {} : { command };
+					})(),
 				}),
 			};
 
@@ -184,7 +243,13 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 			return { ...state, session: { ...state.session, lastRefinement: action.summary } };
 
 		case "relay.contract":
-			return { ...state, contract: action.contract, schedule: action.schedule, plan: action.plan };
+			return {
+				...state,
+				contract: action.contract,
+				schedule: action.schedule,
+				plan: action.plan,
+				gate: action.gate,
+			};
 
 		case "relay.approval":
 			return { ...state, approval: action.approval };

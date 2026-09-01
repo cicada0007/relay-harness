@@ -1,23 +1,72 @@
 {
   "taskId": "#0142",
   "goal": "Add offline queue + retry to the sync engine.",
-  "successCriteria": ["all 214 tests green", "no new deps", "zero API changes"],
+  "successCriteria": [
+    "all 214 tests green",
+    "no new deps",
+    "zero API changes"
+  ],
   "budgetMinutes": 60,
   "scopeLocked": true,
-  "memoryNote": "memory: 3 prior sessions loaded · conventions.md pinned",
+  "memoryNote": "memory: 3 prior sessions loaded \u00b7 conventions.md pinned",
   "schedule": [
-    { "name": "Gather context — read contract memory, map repo", "minutes": 6, "state": "done" },
-    { "name": "Plan — decompose into to-dos, assign agents", "minutes": 4, "state": "done" },
-    { "name": "Build — code in parallel, bash sandbox on", "minutes": 26, "state": "active" },
-    { "name": "Verify — lint, typecheck, tests, gate", "minutes": 10 },
-    { "name": "Approval + summary — human gate, ship", "minutes": 8 }
+    {
+      "name": "Gather context \u2014 read contract memory, map repo",
+      "minutes": 6,
+      "state": "done"
+    },
+    {
+      "name": "Plan \u2014 decompose into to-dos, assign agents",
+      "minutes": 4,
+      "state": "done"
+    },
+    {
+      "name": "Build \u2014 code in parallel, bash sandbox on",
+      "minutes": 26,
+      "state": "active"
+    },
+    {
+      "name": "Verify \u2014 lint, typecheck, tests, gate",
+      "minutes": 10
+    },
+    {
+      "name": "Approval + summary \u2014 human gate, ship",
+      "minutes": 8
+    }
   ],
   "plan": [
-    { "text": "Map repo & load contract memory", "state": "done" },
-    { "text": "Design queue schema", "state": "done" },
-    { "text": "Implement OfflineQueue + retry", "state": "active" },
-    { "text": "Write tests", "state": "active", "assignee": "agent-2" },
-    { "text": "Run verification gate" },
-    { "text": "Evidence + summary" }
+    {
+      "text": "Map repo & load contract memory",
+      "state": "done"
+    },
+    {
+      "text": "Design queue schema",
+      "state": "done"
+    },
+    {
+      "text": "Implement OfflineQueue + retry",
+      "state": "active"
+    },
+    {
+      "text": "Write tests",
+      "state": "active",
+      "assignee": "agent-2"
+    },
+    {
+      "text": "Run verification gate"
+    },
+    {
+      "text": "Evidence + summary"
+    }
+  ],
+  "gate": [
+    {
+      "name": "typecheck and lint",
+      "command": "npm run check"
+    },
+    {
+      "name": "unit tests",
+      "command": "vitest --run"
+    }
   ]
 }

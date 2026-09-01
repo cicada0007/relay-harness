@@ -1,4 +1,4 @@
-import type { ActivityItem, GateCheck, HarnessState, Phase, TodoItem } from "./harness-state.js";
+import type { ActivityItem, EvidenceRow, GateCheck, HarnessState, Phase, TodoItem } from "./harness-state.js";
 
 /**
  * Every panel selector reports whether it has anything to say.
@@ -49,6 +49,10 @@ export interface GateViewModel extends PanelViewModel {
 	readonly passed: number;
 	readonly failed: number;
 	readonly waiting: number;
+}
+
+export interface EvidenceViewModel extends PanelViewModel {
+	readonly rows: readonly EvidenceRow[];
 }
 
 export interface StatusViewModel {
@@ -158,6 +162,46 @@ export function selectGate(state: HarnessState): GateViewModel {
 /** The activity belonging to the turn that just ended. */
 export function selectTurnActivity(state: HarnessState): readonly ActivityItem[] {
 	return state.activity.slice(state.session.turnActivityFrom);
+}
+
+/** Tools whose work is editing a file. */
+const EDIT_TOOLS = new Set(["edit", "write", "apply_patch"]);
+
+/**
+ * Evidence, derived from what actually happened.
+ *
+ * Every row cites an observed event: a file an edit tool actually wrote, a
+ * command that actually ran and its exit status, a gate check that was actually
+ * settled. Nothing here is authored by the agent, which is the point -- evidence
+ * that the thing being judged wrote for itself is testimony, not evidence.
+ *
+ * `state.evidence` is merged in for rows recorded explicitly elsewhere, so this
+ * stays additive rather than authoritative.
+ */
+export function selectEvidence(state: HarnessState): EvidenceViewModel {
+	const rows: EvidenceRow[] = [];
+
+	const edited = new Set<string>();
+	for (const item of state.activity) {
+		if (item.state !== "ok" || !EDIT_TOOLS.has(item.toolName.toLowerCase())) continue;
+		const target = item.title.slice(item.toolName.length).trim();
+		if (target.length > 0 && !edited.has(target)) {
+			edited.add(target);
+			rows.push({ kind: "CODE", claim: "edited", location: target });
+		}
+	}
+
+	for (const check of state.gate) {
+		if (check.status === "wait") continue;
+		rows.push({
+			kind: check.status === "pass" ? "TEST" : "RUN",
+			claim: `${check.name} ${check.status === "pass" ? "passed" : "failed"}`,
+			location: check.command ?? "—",
+		});
+	}
+
+	rows.push(...state.evidence);
+	return { available: rows.length > 0, rows };
 }
 
 export function selectStatus(state: HarnessState): StatusViewModel {

@@ -46,12 +46,22 @@ export interface ActivityItem {
 	readonly endedAt?: number;
 	/** A bounded tail of what the tool actually printed, for the outcome cards. */
 	readonly outcome?: string;
+	/** The raw command or cell source, kept so the gate can match on it. */
+	readonly command?: string;
 }
 
 export interface GateCheck {
 	readonly name: string;
 	readonly status: GateStatus;
 	readonly note?: string;
+	/**
+	 * The command whose exit status decides this check.
+	 *
+	 * A check is WAIT until that command has actually run. Nothing the model says
+	 * moves it: the verdict comes from an exit status, which is the only part of
+	 * a run that cannot be claimed.
+	 */
+	readonly command?: string;
 }
 
 export interface EvidenceRow {
@@ -143,6 +153,7 @@ export interface ContractBound {
 	readonly contract: Contract | null;
 	readonly schedule: readonly Phase[];
 	readonly plan: readonly TodoItem[];
+	readonly gate: readonly GateCheck[];
 }
 
 /** An approval the harness is currently waiting on, or null when it is not. */

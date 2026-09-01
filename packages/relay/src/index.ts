@@ -4,12 +4,21 @@ import { assessToolCall } from "./approval/policy.js";
 import { CONTRACT_FILENAME, loadContract } from "./contract/load.js";
 import { createStore, type Telemetry } from "./state/harness-state.js";
 import { reduce } from "./state/reducers.js";
-import { selectContract, selectPlan, selectSchedule, selectTurnActivity } from "./state/selectors.js";
+import {
+	selectContract,
+	selectEvidence,
+	selectGate,
+	selectPlan,
+	selectSchedule,
+	selectTurnActivity,
+} from "./state/selectors.js";
 import { renderTurnSummary } from "./ui/cards/turn-summary.js";
 import { renderDebug } from "./ui/debug-widget.js";
 import { createRelayFooter } from "./ui/footer.js";
 import { usablePaint } from "./ui/theme/paint.js";
 import { renderContract } from "./ui/widgets/contract.js";
+import { renderEvidence } from "./ui/widgets/evidence.js";
+import { renderGate } from "./ui/widgets/gate.js";
 import { renderPlan } from "./ui/widgets/plan.js";
 import { renderSchedule } from "./ui/widgets/schedule.js";
 
@@ -20,6 +29,8 @@ const DEBUG_WIDGET = "relay.debug";
 const CONTRACT_WIDGET = "relay.contract";
 const SCHEDULE_WIDGET = "relay.schedule";
 const PLAN_WIDGET = "relay.plan";
+const GATE_WIDGET = "relay.gate";
+const EVIDENCE_WIDGET = "relay.evidence";
 /** See the note in the session_start handler: measured, not guessed. */
 const INSTALL_RETRY_MS = 750;
 /** Fallback when the terminal does not report a width (piped or detached). */
@@ -68,7 +79,7 @@ export default function relay(pi: ExtensionAPI): void {
 	const bindContract = (ctx: ExtensionContext, announce: boolean): void => {
 		const result = loadContract(ctx.cwd, ctx.sessionManager.getSessionId());
 		if (result === null) {
-			store.dispatch({ type: "relay.contract", contract: null, schedule: [], plan: [] });
+			store.dispatch({ type: "relay.contract", contract: null, schedule: [], plan: [], gate: [] });
 			if (announce && ctx.hasUI) ctx.ui.notify(`No ${CONTRACT_FILENAME} in ${ctx.cwd}`, "info");
 			return;
 		}
@@ -83,6 +94,12 @@ export default function relay(pi: ExtensionAPI): void {
 			contract: result.value.contract,
 			schedule: result.value.schedule,
 			plan: result.value.plan,
+			gate: result.value.gate.map((spec) => ({
+				name: spec.name,
+				status: "wait" as const,
+				command: spec.command,
+				...(spec.note === undefined ? {} : { note: spec.note }),
+			})),
 		});
 		if (announce && ctx.hasUI) ctx.ui.notify(`Contract bound: ${result.value.contract.goal}`, "info");
 	};
@@ -160,6 +177,12 @@ export default function relay(pi: ExtensionAPI): void {
 				placement: "aboveEditor",
 			});
 			ctx.ui.setWidget(PLAN_WIDGET, renderPlan(selectPlan(state), paint, width), {
+				placement: "aboveEditor",
+			});
+			ctx.ui.setWidget(GATE_WIDGET, renderGate(selectGate(state), paint, width), {
+				placement: "aboveEditor",
+			});
+			ctx.ui.setWidget(EVIDENCE_WIDGET, renderEvidence(selectEvidence(state), paint, width), {
 				placement: "aboveEditor",
 			});
 			ctx.ui.setFooter(createRelayFooter(ctx));

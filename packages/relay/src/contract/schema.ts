@@ -18,12 +18,21 @@ export interface ContractFile {
 	readonly memoryNote?: string;
 	readonly schedule?: readonly { readonly name: string; readonly minutes: number; readonly state?: PhaseState }[];
 	readonly plan?: readonly { readonly text: string; readonly state?: TodoState; readonly assignee?: string }[];
+	readonly gate?: readonly { readonly name: string; readonly command: string; readonly note?: string }[];
+}
+
+/** A declared check plus the command whose exit status decides it. */
+export interface GateSpec {
+	readonly name: string;
+	readonly command: string;
+	readonly note?: string;
 }
 
 export interface ParsedContract {
 	readonly contract: Contract;
 	readonly schedule: readonly Phase[];
 	readonly plan: readonly TodoItem[];
+	readonly gate: readonly GateSpec[];
 }
 
 export type ParseResult =
@@ -103,6 +112,29 @@ export function parseContract(raw: unknown, defaultTaskId: string): ParseResult 
 		}
 	}
 
+	const gate: GateSpec[] = [];
+	if (raw.gate !== undefined) {
+		if (!Array.isArray(raw.gate)) return { ok: false, error: '"gate" must be an array of checks' };
+		for (const [index, entry] of raw.gate.entries()) {
+			if (!isRecord(entry) || typeof entry.name !== "string" || entry.name.length === 0) {
+				return { ok: false, error: `gate[${index}] needs a "name" string` };
+			}
+			// The command is required, and it is the whole point: a check whose
+			// result is not decided by something running is not a check.
+			if (typeof entry.command !== "string" || entry.command.trim().length === 0) {
+				return {
+					ok: false,
+					error: `gate[${index}] ("${entry.name}") needs a "command" whose exit status decides it`,
+				};
+			}
+			gate.push({
+				name: entry.name,
+				command: entry.command,
+				...(typeof entry.note === "string" ? { note: entry.note } : {}),
+			});
+		}
+	}
+
 	const contract: Contract = {
 		taskId: typeof raw.taskId === "string" && raw.taskId.length > 0 ? raw.taskId : defaultTaskId,
 		goal,
@@ -115,5 +147,5 @@ export function parseContract(raw: unknown, defaultTaskId: string): ParseResult 
 		...(typeof raw.memoryNote === "string" ? { memoryNote: raw.memoryNote } : {}),
 	};
 
-	return { ok: true, value: { contract, schedule, plan } };
+	return { ok: true, value: { contract, schedule, plan, gate } };
 }

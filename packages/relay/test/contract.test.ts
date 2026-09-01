@@ -118,7 +118,7 @@ describe("a bound contract populates all three panels", () => {
 		expect(selectPlan(start).available).toBe(false);
 
 		const { contract, schedule, plan } = ok(valid);
-		const bound = reduce(start, { type: "relay.contract", contract, schedule, plan }, 2_000);
+		const bound = reduce(start, { type: "relay.contract", contract, schedule, plan, gate: [] }, 2_000);
 
 		expect(selectContract(bound, 2_000).available).toBe(true);
 		expect(selectSchedule(bound, 2_000).available).toBe(true);
@@ -130,14 +130,14 @@ describe("a bound contract populates all three panels", () => {
 	it("measures elapsed from session start, not from the file", () => {
 		const start = reduce(initialState(), { type: "session_start", reason: "startup" } as RelayAction, 0);
 		const { contract, schedule, plan } = ok(valid);
-		const bound = reduce(start, { type: "relay.contract", contract, schedule, plan }, 0);
+		const bound = reduce(start, { type: "relay.contract", contract, schedule, plan, gate: [] }, 0);
 		expect(selectContract(bound, 22 * MIN).budgetLabel).toBe("22:00 / 60:00");
 	});
 
 	it("reports over budget only once the planned phases are exceeded", () => {
 		const start = reduce(initialState(), { type: "session_start", reason: "startup" } as RelayAction, 0);
 		const { contract, schedule, plan } = ok(valid);
-		const bound = reduce(start, { type: "relay.contract", contract, schedule, plan }, 0);
+		const bound = reduce(start, { type: "relay.contract", contract, schedule, plan, gate: [] }, 0);
 		// The two phases total 32 minutes.
 		expect(selectSchedule(bound, 31 * MIN).overBudget).toBe(false);
 		expect(selectSchedule(bound, 33 * MIN).overBudget).toBe(true);
@@ -145,8 +145,8 @@ describe("a bound contract populates all three panels", () => {
 
 	it("clears the panels when the contract is unbound", () => {
 		const { contract, schedule, plan } = ok(valid);
-		const bound = reduce(initialState(), { type: "relay.contract", contract, schedule, plan }, 0);
-		const cleared = reduce(bound, { type: "relay.contract", contract: null, schedule: [], plan: [] }, 0);
+		const bound = reduce(initialState(), { type: "relay.contract", contract, schedule, plan, gate: [] }, 0);
+		const cleared = reduce(bound, { type: "relay.contract", contract: null, schedule: [], plan: [], gate: [] }, 0);
 		expect(selectContract(cleared, 0).available).toBe(false);
 		expect(cleared.schedule).toHaveLength(0);
 		expect(cleared.plan).toHaveLength(0);
@@ -154,7 +154,7 @@ describe("a bound contract populates all three panels", () => {
 
 	it("a session restart drops the contract, since the file is re-read on bind", () => {
 		const { contract, schedule, plan } = ok(valid);
-		const bound = reduce(initialState(), { type: "relay.contract", contract, schedule, plan }, 0);
+		const bound = reduce(initialState(), { type: "relay.contract", contract, schedule, plan, gate: [] }, 0);
 		const restarted = reduce(bound, { type: "session_start", reason: "fork" } as RelayAction, 1);
 		expect(restarted.contract).toBeNull();
 	});
