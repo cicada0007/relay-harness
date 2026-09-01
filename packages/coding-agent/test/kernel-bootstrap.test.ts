@@ -150,11 +150,11 @@ describe("kernel bootstrap", () => {
 	beforeEach(async () => {
 		runtimeIdentity = await resolveRuntimeIdentity();
 		originalEnv = { ...process.env };
-		tempDir = mkdtempSync(join(tmpdir(), "prime-agent-kernel-bootstrap-"));
+		tempDir = mkdtempSync(join(tmpdir(), "relay-kernel-bootstrap-"));
 		process.env.HOME = tempDir;
 		process.env.PATH = originalEnv.PATH ?? "";
-		delete process.env.PRIME_AGENT_KERNEL_PYTHON;
-		delete process.env.PRIME_AGENT_KERNEL_VENV;
+		delete process.env.RELAY_KERNEL_PYTHON;
+		delete process.env.RELAY_KERNEL_VENV;
 		delete process.env.XDG_DATA_HOME;
 	});
 
@@ -168,15 +168,15 @@ describe("kernel bootstrap", () => {
 
 	it("returns the configured kernel venv directory", () => {
 		const venv = join(tempDir, "custom-venv");
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		expect(getKernelVenvDir()).toBe(venv);
 	});
 
-	it("bootstraps a missing venv with uv, prime-agent-runtime, and default extra packages", async () => {
+	it("bootstraps a missing venv with uv, relay-runtime, and default extra packages", async () => {
 		const logPath = installFakeUv();
 		const venv = join(tempDir, "kernel-venv");
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython()).resolves.toBe(join(venv, "bin", "python"));
 
@@ -185,7 +185,7 @@ describe("kernel bootstrap", () => {
 		expect(log).toContain(`venv ${venv} --python 3.11 --seed`);
 		expect(log).toContain("pip install --python");
 		expect(log).not.toContain("ipykernel");
-		expect(log).toContain("prime-agent-runtime");
+		expect(log).toContain("relay-runtime");
 		expect(log).toContain("dill");
 		for (const uvArg of DEFAULT_RLM_EXTRA_UV_ARGS) {
 			expect(log).toContain(uvArg);
@@ -205,7 +205,7 @@ describe("kernel bootstrap", () => {
 		installFakeUv();
 		const venv = join(tempDir, "kernel-venv");
 		const progress: string[] = [];
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 		const stderrWrite = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
 		try {
@@ -225,7 +225,7 @@ describe("kernel bootstrap", () => {
 		const logPath = installFakeUv();
 		const venv = join(tempDir, "kernel-venv");
 		const pythonSkill = createPythonSkill();
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython({ pythonSkills: [pythonSkill] })).resolves.toBe(join(venv, "bin", "python"));
 
@@ -247,7 +247,7 @@ describe("kernel bootstrap", () => {
 		const venv = join(tempDir, "kernel-venv");
 		const dependencySkill = createPythonSkill("agent-observe");
 		const dependentSkill = createPythonSkillWithDependency("orchestration-heartbeat", "agent-observe");
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython({ pythonSkills: [dependentSkill] })).resolves.toBe(join(venv, "bin", "python"));
 
@@ -278,15 +278,12 @@ describe("kernel bootstrap", () => {
 		writeFileSync(
 			dependencySkill.pyprojectPath,
 			`[project]
-name = "prime-agent-skill-attach-image"
+name = "relay-skill-attach-image"
 version = "0.1.0"
 `,
 		);
-		const dependentSkill = createPythonSkillWithDependency(
-			"orchestration-heartbeat",
-			"prime-agent-skill-attach-image",
-		);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		const dependentSkill = createPythonSkillWithDependency("orchestration-heartbeat", "relay-skill-attach-image");
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython({ pythonSkills: [dependentSkill] })).resolves.toBe(join(venv, "bin", "python"));
 
@@ -300,7 +297,7 @@ version = "0.1.0"
 		const venv = join(tempDir, "kernel-venv");
 		const dependencySkill = createPythonSkill("gidgethub");
 		const dependentSkill = createPythonSkillWithDependency("orchestration-heartbeat", "gidgethub[httpx]>4.0.0");
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython({ pythonSkills: [dependentSkill] })).resolves.toBe(join(venv, "bin", "python"));
 
@@ -325,7 +322,7 @@ version = "0.1.0"
 dependencies = ["httpx"]
 `,
 		);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython({ pythonSkills: [pythonSkill] })).resolves.toBe(python);
 
@@ -341,7 +338,7 @@ dependencies = ["httpx"]
 		const venv = join(tempDir, "kernel-venv");
 		const goodSkill = createPythonSkill("good-skill");
 		const brokenSkill = createPythonSkill("broken-skill");
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 		process.env.UV_FAIL_ARG = brokenSkill.packagePath;
 
 		await expect(ensureKernelPython({ pythonSkills: [goodSkill, brokenSkill] })).resolves.toBe(
@@ -383,7 +380,7 @@ dependencies = ["httpx"]
 			join(venv, ".bootstrap-version"),
 			`${JSON.stringify({
 				schema: 4,
-				runtime: "prime-agent-runtime",
+				runtime: "relay-runtime",
 				extraUvArgs: DEFAULT_RLM_EXTRA_UV_ARGS,
 				pythonSkills: [
 					{
@@ -394,7 +391,7 @@ dependencies = ["httpx"]
 				],
 			})}\n`,
 		);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython()).resolves.toBe(python);
 
@@ -405,7 +402,7 @@ dependencies = ["httpx"]
 		const logPath = installFakeUv();
 		const venv = join(tempDir, "kernel-venv");
 		const python = join(venv, "bin", "python");
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(Promise.all([ensureKernelPython(), ensureKernelPython()])).resolves.toEqual([python, python]);
 
@@ -419,7 +416,7 @@ dependencies = ["httpx"]
 		mkdirSync(join(venv, "bin"), { recursive: true });
 		writeFakePython(python, ["rlm", ...DEFAULT_RLM_EXTRA_IMPORT_NAMES]);
 		writeBootstrapVersion(venv);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython()).resolves.toBe(python);
 	});
@@ -440,7 +437,7 @@ dependencies = ["httpx"]
 				pythonSkills: [],
 			})}\n`,
 		);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython()).resolves.toBe(python);
 
@@ -469,7 +466,7 @@ dependencies = ["httpx"]
 			].join("\n"),
 		);
 		writeBootstrapVersion(venv);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython()).resolves.toBe(python);
 
@@ -481,47 +478,47 @@ dependencies = ["httpx"]
 		const venv = join(tempDir, "kernel-venv");
 		mkdirSync(join(venv, "bin"), { recursive: true });
 		writeBootstrapVersion(venv);
-		process.env.PRIME_AGENT_KERNEL_VENV = venv;
+		process.env.RELAY_KERNEL_VENV = venv;
 
 		await expect(ensureKernelPython()).resolves.toBe(join(venv, "bin", "python"));
 
 		expect(readFileSync(logPath, "utf8")).toContain(`venv ${venv} --python 3.11 --seed`);
 	});
 
-	it("uses PRIME_AGENT_KERNEL_PYTHON as an override contract", async () => {
+	it("uses RELAY_KERNEL_PYTHON as an override contract", async () => {
 		const overridePython = join(tempDir, "override-python");
 		writeFakePython(overridePython, ["rlm", ...DEFAULT_RLM_EXTRA_IMPORT_NAMES]);
-		process.env.PRIME_AGENT_KERNEL_PYTHON = overridePython;
+		process.env.RELAY_KERNEL_PYTHON = overridePython;
 
 		await expect(ensureKernelPython()).resolves.toBe(overridePython);
 	});
 
-	it("allows PRIME_AGENT_KERNEL_PYTHON missing Python skill imports", async () => {
+	it("allows RELAY_KERNEL_PYTHON missing Python skill imports", async () => {
 		const overridePython = join(tempDir, "override-python");
 		const pythonSkill = createPythonSkill();
 		writeFakePython(overridePython, ["rlm", ...DEFAULT_RLM_EXTRA_IMPORT_NAMES]);
-		process.env.PRIME_AGENT_KERNEL_PYTHON = overridePython;
+		process.env.RELAY_KERNEL_PYTHON = overridePython;
 
 		await expect(ensureKernelPython({ pythonSkills: [pythonSkill] })).resolves.toBe(overridePython);
 	});
 
-	it("rejects PRIME_AGENT_KERNEL_PYTHON missing default extra packages", async () => {
+	it("rejects RELAY_KERNEL_PYTHON missing default extra packages", async () => {
 		const overridePython = join(tempDir, "override-python");
 		writeFakePython(overridePython, ["rlm", ...DEFAULT_RLM_EXTRA_IMPORT_NAMES.filter((name) => name !== "yaml")]);
-		process.env.PRIME_AGENT_KERNEL_PYTHON = overridePython;
+		process.env.RELAY_KERNEL_PYTHON = overridePython;
 
 		await expect(ensureKernelPython()).rejects.toThrow(/default Python packages \(yaml \(PyYAML\)\)/);
 	});
 
-	it("rejects PRIME_AGENT_KERNEL_PYTHON with a stale rlm runtime", async () => {
+	it("rejects RELAY_KERNEL_PYTHON with a stale rlm runtime", async () => {
 		const overridePython = join(tempDir, "override-python");
 		writeFakePython(overridePython, ["dill"]);
-		process.env.PRIME_AGENT_KERNEL_PYTHON = overridePython;
+		process.env.RELAY_KERNEL_PYTHON = overridePython;
 
-		await expect(ensureKernelPython()).rejects.toThrow(/current prime-agent-runtime with callable rlm\.run/);
+		await expect(ensureKernelPython()).rejects.toThrow(/current relay-runtime with callable rlm\.run/);
 	});
 
-	it("rejects PRIME_AGENT_KERNEL_PYTHON with a legacy harness API", async () => {
+	it("rejects RELAY_KERNEL_PYTHON with a legacy harness API", async () => {
 		const overridePython = join(tempDir, "override-python");
 		writeExecutable(
 			overridePython,
@@ -539,16 +536,16 @@ dependencies = ["httpx"]
 				"",
 			].join("\n"),
 		);
-		process.env.PRIME_AGENT_KERNEL_PYTHON = overridePython;
+		process.env.RELAY_KERNEL_PYTHON = overridePython;
 
-		await expect(ensureKernelPython()).rejects.toThrow(/current prime-agent-runtime with callable rlm\.run/);
+		await expect(ensureKernelPython()).rejects.toThrow(/current relay-runtime with callable rlm\.run/);
 	});
 
-	it("fails an invalid PRIME_AGENT_KERNEL_PYTHON without bootstrapping", async () => {
+	it("fails an invalid RELAY_KERNEL_PYTHON without bootstrapping", async () => {
 		const overridePython = join(tempDir, "override-python");
 		writeFakePython(overridePython, []);
-		process.env.PRIME_AGENT_KERNEL_PYTHON = overridePython;
+		process.env.RELAY_KERNEL_PYTHON = overridePython;
 
-		await expect(ensureKernelPython()).rejects.toThrow(/PRIME_AGENT_KERNEL_PYTHON points to a Python missing/);
+		await expect(ensureKernelPython()).rejects.toThrow(/RELAY_KERNEL_PYTHON points to a Python missing/);
 	});
 });

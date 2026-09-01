@@ -1,4 +1,4 @@
-import { type Component, type OverlayHandle, setKeybindings, type TUI } from "@earendil-works/pi-tui";
+import { type Component, type OverlayHandle, setKeybindings, type TUI } from "@relay/tui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { KeybindingsManager } from "../../../src/core/keybindings.js";
 import type { ModelRegistry } from "../../../src/core/model-registry.js";

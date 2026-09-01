@@ -1,6 +1,6 @@
 # Windows Setup
 
-Prime Agent requires a bash shell on Windows. Checked locations (in order):
+Relay requires a bash shell on Windows. Checked locations (in order):
 
 1. Custom path from `~/.prime/agent/settings.json`
 2. Git Bash (`C:\Program Files\Git\bin\bash.exe`)

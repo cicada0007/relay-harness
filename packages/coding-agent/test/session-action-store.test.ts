@@ -1,4 +1,4 @@
-import type { UserMessage } from "@earendil-works/pi-ai";
+import type { UserMessage } from "@relay/ai";
 import { describe, expect, it } from "vitest";
 import {
 	type ActionLifecycle,

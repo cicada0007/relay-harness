@@ -1,8 +1,8 @@
-import { type Component, getKeybindings, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { PRIME_BUTTERFLY_LOGO } from "../../../themes/prime-logo.js";
+import { type Component, getKeybindings, truncateToWidth, visibleWidth } from "@relay/tui";
+import { PRIME_BUTTERFLY_LOGO } from "../../../themes/relay-logo.js";
 import { type ThemeColor, theme } from "../theme/theme.js";
 
-interface PrimeOnboardingSplashOptions {
+interface RelayOnboardingSplashOptions {
 	getRows?: () => number;
 	requestRender?: () => void;
 	animationIntervalMs?: number;
@@ -48,7 +48,7 @@ interface QuietZone {
 	bottom: number;
 }
 
-export class PrimeOnboardingSplashComponent implements Component {
+export class RelayOnboardingSplashComponent implements Component {
 	private frame = 0;
 	private animationInterval?: ReturnType<typeof setInterval>;
 	private progressMessage?: string;
@@ -56,7 +56,7 @@ export class PrimeOnboardingSplashComponent implements Component {
 	constructor(
 		private readonly onSelect: () => void,
 		private readonly onCancel: () => void,
-		private readonly options: PrimeOnboardingSplashOptions = {},
+		private readonly options: RelayOnboardingSplashOptions = {},
 	) {
 		if (options.requestRender) {
 			this.animationInterval = setInterval(() => {
@@ -126,8 +126,7 @@ export class PrimeOnboardingSplashComponent implements Component {
 	private formatBrandLine(): PanelTextLine {
 		return [
 			{ text: "Welcome to ", tone: "text" },
-			{ text: "PRIME", tone: "text", bold: true },
-			{ text: " Agent", tone: "text", italic: true },
+			{ text: "RELAY", tone: "text", bold: true },
 		];
 	}
 

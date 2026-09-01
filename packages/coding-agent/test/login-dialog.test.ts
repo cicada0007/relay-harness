@@ -1,16 +1,10 @@
-import {
-	resetCapabilitiesCache,
-	setCapabilities,
-	setKeybindings,
-	type TUI,
-	visibleWidth,
-} from "@earendil-works/pi-tui";
+import { resetCapabilitiesCache, setCapabilities, setKeybindings, type TUI, visibleWidth } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import { LoginDialogComponent } from "../src/modes/interactive/components/login-dialog.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
-import { PRIME_BUTTERFLY_LOGO } from "../src/themes/prime-logo.js";
+import { PRIME_BUTTERFLY_LOGO } from "../src/themes/relay-logo.js";
 
 const mocks = vi.hoisted(() => ({
 	copyToClipboard: vi.fn(),

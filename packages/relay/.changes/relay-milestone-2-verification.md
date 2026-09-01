@@ -1,1 +1,0 @@
-- Fixed the harness UI never reaching the screen: the debug widget now installs before the footer, paints without the uninitialised theme proxy, and uses the widget overload that renders. Activity rows show the first line of ipython code.

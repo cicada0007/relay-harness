@@ -1,6 +1,6 @@
 import * as path from "node:path";
-import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@earendil-works/pi-ai";
-import type { OverlayHandle, TUI } from "@earendil-works/pi-tui";
+import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@relay/ai";
+import type { OverlayHandle, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import {
@@ -10,11 +10,11 @@ import {
 	loadPrimeCliConfig,
 	loginPrimeAgentTraces,
 	loginPrimeInference,
-	PRIME_AGENT_TRACES_PROVIDER_ID,
-	PRIME_AGENT_TRACES_PROVIDER_NAME,
 	PRIME_INFERENCE_PROVIDER_ID,
 	PRIME_INFERENCE_PROVIDER_NAME,
 	type PrimeTeam,
+	RELAY_TRACES_PROVIDER_ID,
+	RELAY_TRACES_PROVIDER_NAME,
 	resolvePrimeAgentTracesBaseUrl,
 } from "../../core/prime-inference-auth.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../core/provider-display-names.js";
@@ -495,17 +495,13 @@ export class ProviderAuthFlows {
 	}
 
 	private async completePrimeAgentTracesLogin(apiKey: string, closeDialog: () => void): Promise<AuthenticationResult> {
-		this.host.modelRegistry.authStorage.set(PRIME_AGENT_TRACES_PROVIDER_ID, {
+		this.host.modelRegistry.authStorage.set(RELAY_TRACES_PROVIDER_ID, {
 			type: "api_key",
 			key: apiKey,
 		});
 
 		closeDialog();
-		return await this.completeProviderAuthentication(
-			PRIME_AGENT_TRACES_PROVIDER_ID,
-			PRIME_AGENT_TRACES_PROVIDER_NAME,
-			"api_key",
-		);
+		return await this.completeProviderAuthentication(RELAY_TRACES_PROVIDER_ID, RELAY_TRACES_PROVIDER_NAME, "api_key");
 	}
 
 	async runPrimeInferenceLogin(): Promise<AuthenticationResult> {
@@ -628,9 +624,9 @@ export class ProviderAuthFlows {
 	async runPrimeAgentTracesLogin(): Promise<AuthenticationResult> {
 		const dialog = new LoginDialogComponent(
 			this.host.ui,
-			PRIME_AGENT_TRACES_PROVIDER_ID,
+			RELAY_TRACES_PROVIDER_ID,
 			(_success, _message) => {},
-			PRIME_AGENT_TRACES_PROVIDER_NAME,
+			RELAY_TRACES_PROVIDER_NAME,
 		);
 
 		const handle = showFullPaneOverlay(this.host.ui, dialog, {
@@ -701,7 +697,7 @@ export class ProviderAuthFlows {
 
 			if (result.source === "manual") {
 				browserAbort.abort();
-				dialog.showProgress("Checking Prime Agent trace access...");
+				dialog.showProgress("Checking Relay trace access...");
 				const access = await checkPrimeAgentTracesAccess(result.apiKey, resolvePrimeAgentTracesBaseUrl(), {
 					signal: dialog.signal,
 				});
@@ -711,7 +707,7 @@ export class ProviderAuthFlows {
 				}
 				if (!access.ok) {
 					const status = access.status === undefined ? "" : `HTTP ${access.status}: `;
-					throw new Error(`Prime API key does not have Prime Agent trace access (${status}${access.message})`);
+					throw new Error(`Prime API key does not have Relay trace access (${status}${access.message})`);
 				}
 			}
 
@@ -720,7 +716,7 @@ export class ProviderAuthFlows {
 			closeDialog();
 			const errorMsg = error instanceof Error ? error.message : String(error);
 			if (!dialog.signal.aborted && errorMsg !== "Login cancelled") {
-				this.host.showError(`Failed to login to ${PRIME_AGENT_TRACES_PROVIDER_NAME}: ${errorMsg}`);
+				this.host.showError(`Failed to login to ${RELAY_TRACES_PROVIDER_NAME}: ${errorMsg}`);
 				return { status: "failed" };
 			}
 			return { status: "cancelled" };

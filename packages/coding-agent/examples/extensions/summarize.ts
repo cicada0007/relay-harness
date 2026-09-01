@@ -1,7 +1,7 @@
-import { complete, getModel } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { DynamicBorder, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, matchesKey, Text } from "@earendil-works/pi-tui";
+import { complete, getModel } from "@relay/ai";
+import type { ExtensionAPI, ExtensionCommandContext } from "@relay/coding-agent";
+import { DynamicBorder, getMarkdownTheme } from "@relay/coding-agent";
+import { Container, Markdown, matchesKey, Text } from "@relay/tui";
 
 type ContentBlock = {
 	type?: string;

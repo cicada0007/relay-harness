@@ -1,5 +1,5 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ImageContent, UserMessage } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@relay/agent-core";
+import type { ImageContent, UserMessage } from "@relay/ai";
 import type { InputSource } from "./extensions/index.js";
 import type { CustomMessage } from "./messages.js";
 import type { SessionSlashCommand } from "./slash-commands.js";

@@ -13,8 +13,8 @@ import {
 
 function resolveReplPython(): string | null {
 	const candidates = [
-		process.env.PRIME_AGENT_KERNEL_PYTHON,
-		resolve(__dirname, "..", "..", "..", "prime-agent-runtime", ".venv", "bin", "python"),
+		process.env.RELAY_KERNEL_PYTHON,
+		resolve(__dirname, "..", "..", "..", "relay-runtime", ".venv", "bin", "python"),
 		join(homedir(), ".prime", "agent", "kernel-venv", "bin", "python"),
 	].filter((p): p is string => Boolean(p));
 	for (const python of candidates) {
@@ -33,7 +33,7 @@ describeIf("ReplKernelManager execute (real runtime)", () => {
 	let manager: ReplKernelManager | undefined;
 
 	beforeEach(() => {
-		dir = mkdtempSync(join(tmpdir(), "prime-agent-repl-execute-"));
+		dir = mkdtempSync(join(tmpdir(), "relay-repl-execute-"));
 	});
 
 	afterEach(async () => {

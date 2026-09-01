@@ -1,4 +1,4 @@
-> Prime Agent can create themes. Ask it to build one for your setup.
+> Relay can create themes. Ask it to build one for your setup.
 
 # Themes
 
@@ -16,7 +16,7 @@ Themes are JSON files that define colors for the TUI.
 
 ## Locations
 
-Prime Agent loads themes from:
+Relay loads themes from:
 
 - Built-in: `dark`, `light`
 - Global: `~/.prime/agent/themes/*.json`
@@ -37,7 +37,7 @@ Select a theme via `/settings` or in `settings.json`:
 }
 ```
 
-On first run, Prime Agent detects your terminal background and defaults to `dark` or `light`.
+On first run, Relay detects your terminal background and defaults to `dark` or `light`.
 
 ## Creating a Custom Theme
 
@@ -52,7 +52,7 @@ vim ~/.prime/agent/themes/my-theme.json
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/relay/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "my-theme",
   "vars": {
     "primary": "#00aaff",
@@ -117,13 +117,13 @@ vim ~/.prime/agent/themes/my-theme.json
 
 3. Select the theme via `/settings`.
 
-**Hot reload:** When you edit the currently active custom theme file, Prime Agent reloads it automatically for immediate visual feedback.
+**Hot reload:** When you edit the currently active custom theme file, Relay reloads it automatically for immediate visual feedback.
 
 ## Theme Format
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/relay/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "my-theme",
   "vars": {
     "blue": "#0066cc",
@@ -270,7 +270,7 @@ Four formats are supported:
 
 ### Terminal Compatibility
 
-Prime Agent uses 24-bit RGB colors. Most modern terminals support this (iTerm2, Kitty, WezTerm, Windows Terminal, VS Code). For older terminals with only 256-color support, Prime Agent falls back to the nearest approximation.
+Relay uses 24-bit RGB colors. Most modern terminals support this (iTerm2, Kitty, WezTerm, Windows Terminal, VS Code). For older terminals with only 256-color support, Relay falls back to the nearest approximation.
 
 Check truecolor support:
 

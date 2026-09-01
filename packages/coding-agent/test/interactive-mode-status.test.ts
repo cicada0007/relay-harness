@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import * as path from "node:path";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentMessage } from "@relay/agent-core";
 import {
 	type AutocompleteProvider,
 	CombinedAutocompleteProvider,
@@ -12,7 +12,7 @@ import {
 	setKeybindings,
 	type TUI,
 	visibleWidth,
-} from "@earendil-works/pi-tui";
+} from "@relay/tui";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
 import { formatNoModelsAvailableMessage } from "../src/core/auth-guidance.js";
@@ -1223,7 +1223,7 @@ describe("InteractiveMode MCP command", () => {
 		await handleMcpCommand.call(fakeThis, "add remote --url https://example.test/mcp --oauth");
 
 		expect(normalizeRenderedOutput(fakeThis.chatContainer)).toContain(
-			"Restart Prime Agent, then run /mcp login remote to connect.",
+			"Restart Relay, then run /mcp login remote to connect.",
 		);
 	});
 
@@ -4185,12 +4185,12 @@ describe("InteractiveMode post-login model preparation", () => {
 describe("InteractiveMode splash cwd display", () => {
 	test("formats home-relative cwd paths", () => {
 		expect(formatSplashCwd(homedir())).toBe("~");
-		expect(formatSplashCwd(path.join(homedir(), "pi", "prime-agent"))).toBe("~/pi/prime-agent");
+		expect(formatSplashCwd(path.join(homedir(), "pi", "relay"))).toBe("~/pi/relay");
 	});
 
 	test("keeps worktree paths as cwd paths instead of repo branch labels", () => {
-		expect(formatSplashCwd(path.join(homedir(), "pi", "prime-agent", ".worktrees", "improve-onboarding"))).toBe(
-			"~/pi/prime-agent/.worktrees/improve-onboarding",
+		expect(formatSplashCwd(path.join(homedir(), "pi", "relay", ".worktrees", "improve-onboarding"))).toBe(
+			"~/pi/relay/.worktrees/improve-onboarding",
 		);
 	});
 });

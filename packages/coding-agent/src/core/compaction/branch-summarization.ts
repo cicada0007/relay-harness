@@ -5,9 +5,9 @@
  * a summary of the branch being left so context isn't lost.
  */
 
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Model } from "@earendil-works/pi-ai";
-import { completeSimple } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@relay/agent-core";
+import type { Model } from "@relay/ai";
+import { completeSimple } from "@relay/ai";
 import {
 	convertToLlm,
 	createBranchSummaryMessage,

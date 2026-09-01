@@ -1,5 +1,5 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message, ServiceTier, TextContent, Usage } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@relay/agent-core";
+import type { AssistantMessage, ImageContent, Message, ServiceTier, TextContent, Usage } from "@relay/ai";
 import { randomUUID } from "crypto";
 import {
 	appendFileSync,

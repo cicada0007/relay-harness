@@ -39,7 +39,7 @@ print_render_meta() {
 }
 
 render_case() {
-	prime_agent_screen_title="Installing Prime Agent"
+	prime_agent_screen_title="Installing Relay"
 	prime_agent_screen_detail="Fetching the verified package."
 	prime_agent_screen_question=
 	prime_agent_screen_frame=1
@@ -82,13 +82,13 @@ screen_case() {
 	prime_agent_test_cols="$1"
 	prime_agent_test_rows="$2"
 	printf '__SCREEN_START__ first\\n' >&2
-	prime_agent_screen "Installing Prime Agent" "Installing Prime Agent" "Fetching the verified package." ""
+	prime_agent_screen "Installing Relay" "Installing Relay" "Fetching the verified package." ""
 	printf '__SCREEN_END__ first\\n' >&2
 
 	prime_agent_test_cols="$3"
 	prime_agent_test_rows="$4"
 	printf '__SCREEN_START__ second\\n' >&2
-	prime_agent_screen "Installing Prime Agent" "Installing Prime Agent" "Fetching the verified package." ""
+	prime_agent_screen "Installing Relay" "Installing Relay" "Fetching the verified package." ""
 	printf '__SCREEN_END__ second\\n' >&2
 }
 
@@ -98,7 +98,7 @@ Linking command binaries.
 Finalizing npm install."
 	for progress_frame in 1 24 25 48 49 200; do
 		prime_agent_animation_frame="$progress_frame"
-		printf '__PROGRESS__ %s\t%s\t%s\\n' "$progress_frame" "$(prime_agent_animation_status "Installing Prime Agent" "$progress_details" static)" "$(prime_agent_animation_detail "$progress_details")"
+		printf '__PROGRESS__ %s\t%s\t%s\\n' "$progress_frame" "$(prime_agent_animation_status "Installing Relay" "$progress_details" static)" "$(prime_agent_animation_detail "$progress_details")"
 	done
 }
 
@@ -107,7 +107,7 @@ screen_case "$@"
 progress_case
 `;
 
-const tempDir = mkdtempSync(join(tmpdir(), "prime-agent-installer-render-"));
+const tempDir = mkdtempSync(join(tmpdir(), "relay-installer-render-"));
 const harnessPath = join(tempDir, "harness.sh");
 
 try {
@@ -254,7 +254,7 @@ function assertInstallerProgress(progress) {
 			`expected progress sample ${index + 1} to show "${expectedDetail}", got "${progress[index].detail}"`,
 		);
 		check(
-			progress[index].status === "Installing Prime Agent...",
+			progress[index].status === "Installing Relay...",
 			`expected progress sample ${index + 1} to use indeterminate status`,
 		);
 		check(!progress[index].status.includes("%"), `expected progress sample ${index + 1} not to include a percent`);

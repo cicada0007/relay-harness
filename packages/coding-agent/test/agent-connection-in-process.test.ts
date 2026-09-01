@@ -1,5 +1,5 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { getModel } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@relay/agent-core";
+import { getModel } from "@relay/ai";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentSessionEvent, AgentSessionEventListener, PromptOptions } from "../src/core/agent-session.js";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
@@ -79,7 +79,7 @@ function createFakeSession(id: string, messages: AgentMessage[]): FakeSessionCon
 	const session = {
 		sessionManager: {
 			getCwd: () => `/tmp/${id}`,
-			getSessionDir: () => "/tmp/prime-agent-sessions",
+			getSessionDir: () => "/tmp/relay-sessions",
 			getLeafId: () => `${id}-leaf`,
 			getEntries: () => [],
 			getTree: () => [],

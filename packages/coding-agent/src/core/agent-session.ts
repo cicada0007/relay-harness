@@ -14,7 +14,7 @@ import {
 	type GetContinuationMessagesContext,
 	type ShouldStopAfterTurnContext,
 	type ThinkingLevel,
-} from "@earendil-works/pi-agent-core";
+} from "@relay/agent-core";
 import type {
 	Api,
 	AssistantMessage,
@@ -24,7 +24,7 @@ import type {
 	TextContent,
 	Usage,
 	UserMessage,
-} from "@earendil-works/pi-ai";
+} from "@relay/ai";
 import {
 	clampThinkingLevel,
 	cleanupSessionResources,
@@ -33,7 +33,7 @@ import {
 	modelsAreEqual,
 	resetApiProviders,
 	supportsFastMode,
-} from "@earendil-works/pi-ai";
+} from "@relay/ai";
 import { theme } from "../modes/interactive/theme/theme.js";
 import { stripFrontmatter } from "../utils/frontmatter.js";
 import { sleep } from "../utils/sleep.js";
@@ -8360,7 +8360,7 @@ export class AgentSession {
 			}
 			let refinementAuditAppendError: { error: unknown } | undefined;
 			try {
-				this.sessionManager.appendCustomEntry("prime-agent.refinement", result);
+				this.sessionManager.appendCustomEntry("relay.refinement", result);
 			} catch (error) {
 				refinementAuditAppendError = { error };
 			}
@@ -9363,7 +9363,7 @@ export class AgentSession {
 
 	private _addWebsearchKeyEnv(env: Record<string, string>): void {
 		if (this._agentDir) {
-			env.PRIME_AGENT_CODING_AGENT_DIR = this._agentDir;
+			env.RELAY_CODING_AGENT_DIR = this._agentDir;
 		}
 
 		if (process.env[SERPER_ENV_VAR]?.trim()) {
@@ -9421,7 +9421,7 @@ export class AgentSession {
 	}
 
 	private _createEphemeralRlmSessionDir(): string {
-		this._rlmSessionDir = mkdtempSync(join(tmpdir(), "prime-agent-rlm-"));
+		this._rlmSessionDir = mkdtempSync(join(tmpdir(), "relay-rlm-"));
 		return this._rlmSessionDir;
 	}
 

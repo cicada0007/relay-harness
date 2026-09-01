@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import type { ImageContent, TextContent } from "@relay/ai";
+import { fauxAssistantMessage } from "@relay/ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getDaemonUpdateRestartManifestPath } from "../../../src/config.js";
 import type { SessionActionRecoverySnapshot } from "../../../src/core/agent-session.js";
@@ -135,7 +135,7 @@ async function waitForCondition(predicate: () => boolean): Promise<void> {
 function createCustomMessage(content: string): CustomMessage {
 	return {
 		role: "custom",
-		customType: "prime-agent.test",
+		customType: "relay.test",
 		content,
 		display: false,
 		timestamp: Date.now(),
@@ -632,7 +632,7 @@ describe("issue #4257 update restart resume", () => {
 		expect(
 			harness.sessionManager
 				.getEntries()
-				.some((entry) => entry.type === "custom_message" && entry.customType === "prime-agent.update_restart"),
+				.some((entry) => entry.type === "custom_message" && entry.customType === "relay.update_restart"),
 		).toBe(true);
 		abortSpy.mockRestore();
 		agentAbortSpy.mockRestore();

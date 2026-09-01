@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { Container } from "@earendil-works/pi-tui";
+import type { AgentMessage } from "@relay/agent-core";
+import { Container } from "@relay/tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR, getDebugLogPath } from "../src/config.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
@@ -37,7 +37,7 @@ describe("InteractiveMode /debug", () => {
 
 	beforeEach(() => {
 		previousAgentDir = process.env[ENV_AGENT_DIR];
-		tempAgentDir = mkdtempSync(join(tmpdir(), "prime-agent-debug-test-"));
+		tempAgentDir = mkdtempSync(join(tmpdir(), "relay-debug-test-"));
 		process.env[ENV_AGENT_DIR] = tempAgentDir;
 	});
 

@@ -1,4 +1,4 @@
-import { setBedrockProviderModule } from "@earendil-works/pi-ai";
-import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
+import { setBedrockProviderModule } from "@relay/ai";
+import { bedrockProviderModule } from "@relay/ai/bedrock-provider";
 
 setBedrockProviderModule(bedrockProviderModule);

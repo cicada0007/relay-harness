@@ -1,9 +1,9 @@
 import { appendFileSync, chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type * as PiAi from "@earendil-works/pi-ai";
-import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@relay/agent-core";
+import type * as PiAi from "@relay/ai";
+import type { AssistantMessage, Model } from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	appendGlobalRefinement,
@@ -34,7 +34,7 @@ const { completeSimpleMock } = vi.hoisted(() => ({
 	completeSimpleMock: vi.fn(),
 }));
 
-vi.mock("@earendil-works/pi-ai", async (importOriginal) => {
+vi.mock("@relay/ai", async (importOriginal) => {
 	const actual = await importOriginal<typeof PiAi>();
 	return {
 		...actual,
@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 function makeTempDir(): string {
-	tempDir = mkdtempSync(join(tmpdir(), "prime-agent-refinement-test-"));
+	tempDir = mkdtempSync(join(tmpdir(), "relay-refinement-test-"));
 	return tempDir;
 }
 
@@ -709,7 +709,7 @@ describe("harness refinement", () => {
 			},
 			{
 				type: "custom",
-				customType: "prime-agent.refinement",
+				customType: "relay.refinement",
 				data: result,
 				id: "custom_2",
 				parentId: "custom_1",
@@ -717,7 +717,7 @@ describe("harness refinement", () => {
 			},
 			{
 				type: "custom",
-				customType: "prime-agent.refinement",
+				customType: "relay.refinement",
 				data: { id: "malformed" },
 				id: "custom_malformed",
 				parentId: "custom_2",

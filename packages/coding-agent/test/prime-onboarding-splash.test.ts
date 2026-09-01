@@ -1,12 +1,12 @@
-import { setKeybindings, visibleWidth } from "@earendil-works/pi-tui";
+import { setKeybindings, visibleWidth } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
-import { PrimeOnboardingSplashComponent } from "../src/modes/interactive/components/prime-onboarding-splash.js";
+import { RelayOnboardingSplashComponent } from "../src/modes/interactive/components/relay-onboarding-splash.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
-import { PRIME_BUTTERFLY_LOGO } from "../src/themes/prime-logo.js";
+import { PRIME_BUTTERFLY_LOGO } from "../src/themes/relay-logo.js";
 
-describe("PrimeOnboardingSplashComponent", () => {
+describe("RelayOnboardingSplashComponent", () => {
 	beforeAll(() => {
 		initTheme("dark");
 	});
@@ -20,7 +20,7 @@ describe("PrimeOnboardingSplashComponent", () => {
 	});
 
 	it("renders a minimal first-run login action", () => {
-		const component = new PrimeOnboardingSplashComponent(
+		const component = new RelayOnboardingSplashComponent(
 			() => {},
 			() => {},
 			{ getRows: () => 36 },
@@ -29,7 +29,7 @@ describe("PrimeOnboardingSplashComponent", () => {
 		const output = stripAnsi(lines.join("\n"));
 
 		expect(lines).toHaveLength(36);
-		expect(output).toContain("Welcome to PRIME Agent");
+		expect(output).toContain("Welcome to Relay");
 		expect(output).toContain("Press Enter to login with Prime Intellect");
 		expect(output).toContain("·");
 		expect(output).not.toContain("prime agent");
@@ -67,7 +67,7 @@ describe("PrimeOnboardingSplashComponent", () => {
 
 	it("starts Prime login on confirm", () => {
 		let selected = false;
-		const component = new PrimeOnboardingSplashComponent(
+		const component = new RelayOnboardingSplashComponent(
 			() => {
 				selected = true;
 			},
@@ -80,7 +80,7 @@ describe("PrimeOnboardingSplashComponent", () => {
 	});
 
 	it("renders a model selection action when auth is already available", () => {
-		const component = new PrimeOnboardingSplashComponent(
+		const component = new RelayOnboardingSplashComponent(
 			() => {},
 			() => {},
 			{ getRows: () => 36, continueActionLabel: "choose a model" },
@@ -94,7 +94,7 @@ describe("PrimeOnboardingSplashComponent", () => {
 	it("shows progress and ignores input while onboarding advances", () => {
 		const onSelect = vi.fn();
 		const onCancel = vi.fn();
-		const component = new PrimeOnboardingSplashComponent(onSelect, onCancel, { getRows: () => 36 });
+		const component = new RelayOnboardingSplashComponent(onSelect, onCancel, { getRows: () => 36 });
 
 		component.showProgress("Preparing models...");
 		component.handleInput("\r");
@@ -110,7 +110,7 @@ describe("PrimeOnboardingSplashComponent", () => {
 	it("animates the splash at an interactive cadence", () => {
 		vi.useFakeTimers();
 		let renderRequests = 0;
-		const component = new PrimeOnboardingSplashComponent(
+		const component = new RelayOnboardingSplashComponent(
 			() => {},
 			() => {},
 			{
@@ -129,19 +129,19 @@ describe("PrimeOnboardingSplashComponent", () => {
 
 		expect(renderRequests).toBe(3);
 		expect(secondRender).not.toBe(firstRender);
-		expect(secondRender).toContain("Welcome to PRIME Agent");
+		expect(secondRender).toContain("Welcome to Relay");
 		expect(secondRender).toContain("Press Enter to login with Prime Intellect");
 	});
 
 	it("centers stacked content in narrow terminals", () => {
-		const component = new PrimeOnboardingSplashComponent(
+		const component = new RelayOnboardingSplashComponent(
 			() => {},
 			() => {},
 			{ getRows: () => 40 },
 		);
 		const rendered = component.render(60).map((line) => stripAnsi(line));
 		const logoLine = rendered.find((line) => line.includes(PRIME_BUTTERFLY_LOGO.split("\n")[0].trim()));
-		const brandLine = rendered.find((line) => line.includes("Welcome to PRIME Agent"));
+		const brandLine = rendered.find((line) => line.includes("Welcome to Relay"));
 		const hintLine = rendered.find((line) => line.includes("Press Enter to login with Prime Intellect"));
 
 		expect(logoLine?.search(/\S/)).toBeGreaterThan(0);

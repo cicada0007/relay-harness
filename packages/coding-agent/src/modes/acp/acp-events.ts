@@ -1,13 +1,13 @@
-import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
+import type { AssistantMessageEvent } from "@relay/ai";
 import type { AgentConnectionSessionEvent } from "../agent-connection/types.js";
 import type { PrimeAgentIpythonMeta, PrimeAgentSessionMeta } from "./acp-meta.js";
-import { primeAgentMeta } from "./acp-meta.js";
+import { relayMeta } from "./acp-meta.js";
 
 /**
- * Translate prime-agent session events into ACP `session/update` payloads.
+ * Translate relay session events into ACP `session/update` payloads.
  *
  * Kept as a pure function so the mapping is testable without a live ACP client
- * or a running agent. Returning an array lets one prime-agent event fan out to
+ * or a running agent. Returning an array lets one relay event fan out to
  * several ACP updates (or none, for events ACP has no place for).
  */
 
@@ -19,7 +19,7 @@ export interface AcpSessionUpdate {
 	[key: string]: unknown;
 }
 
-/** prime-agent's model-facing tool is the Python REPL; bash is the secondary escape hatch. */
+/** relay's model-facing tool is the Python REPL; bash is the secondary escape hatch. */
 export const IPYTHON_TOOL_NAME = "ipython";
 
 export function acpToolKind(toolName: string): AcpToolKind {
@@ -131,7 +131,7 @@ export interface AcpEventMappingState {
 function startAssistantMessage(state: AcpEventMappingState): string {
 	const sequence = (state.nextAssistantMessageSequence ?? 0) + 1;
 	state.nextAssistantMessageSequence = sequence;
-	state.activeAssistantMessageId = `prime-agent-assistant-${sequence}`;
+	state.activeAssistantMessageId = `relay-assistant-${sequence}`;
 	return state.activeAssistantMessageId;
 }
 
@@ -178,7 +178,7 @@ export function acpUpdatesForSessionEvent(
 					toolCallId: event.toolCallId,
 					status: (event.isError ? "failed" : "completed") satisfies AcpToolStatus,
 					...(text ? { content: [{ type: "content", content: textContent(text) }] } : {}),
-					...(rich ? { _meta: primeAgentMeta({ ipython: rich }) } : {}),
+					...(rich ? { _meta: relayMeta({ ipython: rich }) } : {}),
 				},
 			];
 		}
@@ -224,7 +224,7 @@ export function acpUpdatesForSessionEvent(
 			return [
 				{
 					sessionUpdate: "session_info_update",
-					_meta: primeAgentMeta({
+					_meta: relayMeta({
 						compaction: {
 							tokensBefore: event.result?.tokensBefore,
 							summary: event.result?.summary,
@@ -237,7 +237,7 @@ export function acpUpdatesForSessionEvent(
 			return [
 				{
 					sessionUpdate: "session_info_update",
-					_meta: primeAgentMeta({
+					_meta: relayMeta({
 						subagents: [
 							{
 								id: event.child.id,
@@ -253,14 +253,14 @@ export function acpUpdatesForSessionEvent(
 			];
 
 		// Goals, continual-harness refinement, and agent-to-agent messaging are
-		// prime-agent concepts with no ACP counterpart. They are still part of a
+		// relay concepts with no ACP counterpart. They are still part of a
 		// turn's observable behavior, so they surface as namespaced metadata
 		// instead of being dropped.
 		case "goal_update":
 			return [
 				{
 					sessionUpdate: "session_info_update",
-					_meta: primeAgentMeta({
+					_meta: relayMeta({
 						goal: {
 							status: event.goal.status,
 							objective: event.goal.objective,
@@ -275,7 +275,7 @@ export function acpUpdatesForSessionEvent(
 			return [
 				{
 					sessionUpdate: "session_info_update",
-					_meta: primeAgentMeta({
+					_meta: relayMeta({
 						refinement: {
 							status: "complete",
 							summary: event.result.summary,
@@ -291,7 +291,7 @@ export function acpUpdatesForSessionEvent(
 			return [
 				{
 					sessionUpdate: "session_info_update",
-					_meta: primeAgentMeta({ refinement: { status: "failed", error: event.error } }),
+					_meta: relayMeta({ refinement: { status: "failed", error: event.error } }),
 				},
 			];
 
@@ -299,7 +299,7 @@ export function acpUpdatesForSessionEvent(
 			return [
 				{
 					sessionUpdate: "session_info_update",
-					_meta: primeAgentMeta({
+					_meta: relayMeta({
 						agentMessage: {
 							toolCallId: event.toolCallId,
 							target: event.message.target.sessionName ?? event.message.target.sessionId,
@@ -314,7 +314,7 @@ export function acpUpdatesForSessionEvent(
 	}
 }
 
-const BASH_TOOL_CALL_PREFIX = "prime-agent-bash";
+const BASH_TOOL_CALL_PREFIX = "relay-bash";
 
 export function bashToolCallId(runId: string | undefined): string {
 	return runId ? `${BASH_TOOL_CALL_PREFIX}-${runId}` : BASH_TOOL_CALL_PREFIX;

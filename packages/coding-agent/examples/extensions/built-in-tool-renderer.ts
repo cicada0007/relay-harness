@@ -25,9 +25,9 @@
  *   pi -e ./built-in-tool-renderer.ts
  */
 
-import type { BashToolDetails, EditToolDetails, ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createBashTool, createEditTool } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import type { BashToolDetails, EditToolDetails, ExtensionAPI } from "@relay/coding-agent";
+import { createBashTool, createEditTool } from "@relay/coding-agent";
+import { Text } from "@relay/tui";
 
 export default function (pi: ExtensionAPI) {
 	const cwd = process.cwd();

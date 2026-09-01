@@ -1,5 +1,5 @@
-import type { AutocompleteItem } from "@earendil-works/pi-tui";
-import { fuzzyFilter } from "@earendil-works/pi-tui";
+import type { AutocompleteItem } from "@relay/tui";
+import { fuzzyFilter } from "@relay/tui";
 
 export interface ModelAutocompleteCandidate {
 	id: string;

@@ -1,5 +1,5 @@
-import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
+import { Agent, type AgentMessage } from "@relay/agent-core";
+import type { AssistantMessage, UserMessage } from "@relay/ai";
 
 export type SideQuestionStatus = "running" | "complete" | "cancelled" | "error";
 

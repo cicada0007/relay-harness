@@ -8,8 +8,8 @@ export {
 	acpToolKind,
 	acpUpdatesForSessionEvent,
 	bashToolCallId,
-	PRIME_AGENT_META_NAMESPACE,
-	primeAgentMeta,
+	RELAY_META_NAMESPACE,
+	relayMeta,
 	runAcpMode,
 	runAcpModeWithConnection,
 } from "./acp/index.js";

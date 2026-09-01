@@ -1,5 +1,5 @@
 import { win32 } from "node:path";
-import { getOAuthProviders } from "@earendil-works/pi-ai/oauth";
+import { getOAuthProviders } from "@relay/ai/oauth";
 import {
 	type Component,
 	Container,
@@ -11,9 +11,9 @@ import {
 	type TUI,
 	truncateToWidth,
 	visibleWidth,
-} from "@earendil-works/pi-tui";
+} from "@relay/tui";
 import { execFile } from "child_process";
-import { PRIME_BUTTERFLY_LOGO } from "../../../themes/prime-logo.js";
+import { PRIME_BUTTERFLY_LOGO } from "../../../themes/relay-logo.js";
 import { copyToClipboard } from "../../../utils/clipboard.js";
 import { theme } from "../theme/theme.js";
 import { formatKeyText, keyHint } from "./keybinding-hints.js";

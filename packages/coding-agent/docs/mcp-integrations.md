@@ -1,9 +1,9 @@
 # MCP Integrations
 
-Connect external services (Linear, Notion, …) to Prime Agent over the
+Connect external services (Linear, Notion, …) to Relay over the
 [Model Context Protocol](https://modelcontextprotocol.io).
 
-Consistent with Prime Agent's single-tool design, MCP integrations are **not**
+Consistent with Relay's single-tool design, MCP integrations are **not**
 exposed as new agent tools. Each integration is a [Python-backed skill](skills.md)
 that the model imports and calls from the Python kernel:
 
@@ -76,11 +76,11 @@ Manage generic servers from either the shell (which exits without starting an
 agent) or the TUI. Both surfaces update only `~/.prime/agent/settings.json`:
 
 ```bash
-prime-agent mcp add remote --url https://mcp.example.com/mcp --bearer-token-env-var EXAMPLE_TOKEN
-prime-agent mcp add local --cwd /absolute/path --env TOKEN=EXAMPLE_TOKEN -- node server.js --stdio
-prime-agent mcp list
-prime-agent mcp get remote
-prime-agent mcp remove remote
+relay mcp add remote --url https://mcp.example.com/mcp --bearer-token-env-var EXAMPLE_TOKEN
+relay mcp add local --cwd /absolute/path --env TOKEN=EXAMPLE_TOKEN -- node server.js --stdio
+relay mcp list
+relay mcp get remote
+relay mcp remove remote
 ```
 
 Use the same forms after `/mcp` in the TUI. Add `--oauth` for the existing OAuth
@@ -174,9 +174,9 @@ activate the integration.
 ## Caveats
 
 - Discover before assuming tool names or argument schemas.
-- Generic MCP connections are kernel-local. Separate Prime Agent sessions use
+- Generic MCP connections are kernel-local. Separate Relay sessions use
   separate connections even when they reference the same user setting.
-- A custom `PRIME_AGENT_KERNEL_PYTHON` must include the current
-  `prime-agent-runtime` dependencies.
+- A custom `RELAY_KERNEL_PYTHON` must include the current
+  `relay-runtime` dependencies.
 
 See also: [Skills](skills.md), [Settings](settings.md).

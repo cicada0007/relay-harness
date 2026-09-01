@@ -1,6 +1,6 @@
-import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
-import { fauxAssistantMessage, fauxToolCall, type Message, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { Container, type TUI } from "@earendil-works/pi-tui";
+import type { AgentMessage, AgentTool } from "@relay/agent-core";
+import { fauxAssistantMessage, fauxToolCall, type Message, type ToolResultMessage } from "@relay/ai";
+import { Container, type TUI } from "@relay/tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {

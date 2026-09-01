@@ -1,1 +1,0 @@
-- Added the verification gate and evidence panels: checks are declared in `relay.contract.json` with the command whose exit status decides them, and evidence rows cite observed edits and settled checks.

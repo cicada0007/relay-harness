@@ -8,15 +8,15 @@
  * not pull in the entire package graph at startup.
  */
 
-import * as _bundledPiAgentCore from "@earendil-works/pi-agent-core";
-import * as _bundledPiAi from "@earendil-works/pi-ai";
-import * as _bundledPiAiOauth from "@earendil-works/pi-ai/oauth";
-import * as _bundledPiTui from "@earendil-works/pi-tui";
+import * as _bundledPiAgentCore from "@relay/agent-core";
+import * as _bundledPiAi from "@relay/ai";
+import * as _bundledPiAiOauth from "@relay/ai/oauth";
+import * as _bundledPiTui from "@relay/tui";
 import * as _bundledTypebox from "typebox";
 import * as _bundledTypeboxCompile from "typebox/compile";
 import * as _bundledTypeboxValue from "typebox/value";
 // NOTE: This import works because loader.ts exports are NOT re-exported from index.ts,
-// avoiding a circular dependency. Extensions can import from @earendil-works/pi-coding-agent.
+// avoiding a circular dependency. Extensions can import from @relay/coding-agent.
 import * as _bundledPiCodingAgent from "../../index.js";
 
 export const VIRTUAL_MODULES: Record<string, unknown> = {
@@ -26,14 +26,9 @@ export const VIRTUAL_MODULES: Record<string, unknown> = {
 	"@sinclair/typebox": _bundledTypebox,
 	"@sinclair/typebox/compile": _bundledTypeboxCompile,
 	"@sinclair/typebox/value": _bundledTypeboxValue,
-	"@earendil-works/pi-agent-core": _bundledPiAgentCore,
-	"@earendil-works/pi-tui": _bundledPiTui,
-	"@earendil-works/pi-ai": _bundledPiAi,
-	"@earendil-works/pi-ai/oauth": _bundledPiAiOauth,
-	"@earendil-works/pi-coding-agent": _bundledPiCodingAgent,
-	"@mariozechner/pi-agent-core": _bundledPiAgentCore,
-	"@mariozechner/pi-tui": _bundledPiTui,
-	"@mariozechner/pi-ai": _bundledPiAi,
-	"@mariozechner/pi-ai/oauth": _bundledPiAiOauth,
-	"@mariozechner/pi-coding-agent": _bundledPiCodingAgent,
+	"@relay/agent-core": _bundledPiAgentCore,
+	"@relay/tui": _bundledPiTui,
+	"@relay/ai": _bundledPiAi,
+	"@relay/ai/oauth": _bundledPiAiOauth,
+	"@relay/coding-agent": _bundledPiCodingAgent,
 };

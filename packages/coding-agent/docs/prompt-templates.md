@@ -1,4 +1,4 @@
-> Prime Agent can create prompt templates. Ask it to build one for your workflow.
+> Relay can create prompt templates. Ask it to build one for your workflow.
 
 # Prompt Templates
 
@@ -6,7 +6,7 @@ Prompt templates are Markdown snippets that expand into full prompts. Type `/nam
 
 ## Locations
 
-Prime Agent loads prompt templates from:
+Relay loads prompt templates from:
 
 - Global: `~/.prime/agent/prompts/*.md`
 - Project: `.prime/agent/prompts/*.md`

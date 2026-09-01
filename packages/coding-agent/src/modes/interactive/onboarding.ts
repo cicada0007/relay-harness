@@ -1,4 +1,4 @@
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, Model } from "@relay/ai";
 import type { AuthStatus } from "../../core/auth-storage.js";
 import { PRIME_INFERENCE_PROVIDER_ID } from "../../core/prime-inference-auth.js";
 
@@ -18,7 +18,7 @@ export interface OnboardingStartupState {
 	model: Model<Api> | undefined;
 }
 
-export function shouldRunPrimeCliOnboardingSplash(state: OnboardingStartupState): boolean {
+export function shouldRunRelayCliOnboardingSplash(state: OnboardingStartupState): boolean {
 	if (state.settingsManager.getOnboardingShown()) {
 		return false;
 	}
@@ -38,7 +38,7 @@ export function shouldRunOnboarding(state: OnboardingStartupState): boolean {
 		return false;
 	}
 	state.modelRegistry.refresh();
-	if (shouldRunPrimeCliOnboardingSplash(state)) {
+	if (shouldRunRelayCliOnboardingSplash(state)) {
 		return true;
 	}
 	return !isOnboardingModelReady(state);

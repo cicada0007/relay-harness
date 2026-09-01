@@ -1,1 +1,0 @@
-- Added the contract card, schedule timeline, and plan to-do widgets above the editor, each rendering from a selector with a designed empty state and an over-budget state.
