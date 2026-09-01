@@ -9,8 +9,12 @@ const SWEEP_INTERVAL_MS = 25_000;
 // Collapse a tool-use loop's rapid turn_end bursts into one summarization.
 const SETTLE_DEBOUNCE_MS = 2_000;
 
-const SUMMARY_MODEL_PROVIDER = "prime-inference";
-const SUMMARY_MODEL_ID = "qwen/qwen3-30b-a3b-instruct-2507";
+// The status summarizer needs a cheap model. Upstream hardcoded one of Prime
+// Intellect's, which this fork does not ship, so it is configuration rather
+// than a constant: unset means the feature is off, which is the honest default
+// for a fork with no inference provider of its own.
+const SUMMARY_MODEL_PROVIDER = process.env.RELAY_SUMMARY_MODEL_PROVIDER?.trim() ?? "";
+const SUMMARY_MODEL_ID = process.env.RELAY_SUMMARY_MODEL_ID?.trim() ?? "";
 
 const SUMMARY_CONTEXT_MESSAGES = 8;
 const SUMMARY_MAX_CHARS_PER_MESSAGE = 600;
@@ -39,6 +43,9 @@ export interface AgentStatusResult {
 
 /** Resolve the cheap summary model, or undefined when it has no configured auth. */
 export function resolveSummaryModel(registry: ModelRegistry): Model<Api> | undefined {
+	if (SUMMARY_MODEL_PROVIDER === "" || SUMMARY_MODEL_ID === "") {
+		return undefined;
+	}
 	const model = registry.find(SUMMARY_MODEL_PROVIDER, SUMMARY_MODEL_ID);
 	if (model && registry.hasConfiguredAuth(model)) {
 		return model;
