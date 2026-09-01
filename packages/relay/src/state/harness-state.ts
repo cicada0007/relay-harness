@@ -145,13 +145,19 @@ export interface ContractBound {
 	readonly plan: readonly TodoItem[];
 }
 
+/** An approval the harness is currently waiting on, or null when it is not. */
+export interface ApprovalChanged {
+	readonly type: "relay.approval";
+	readonly approval: ApprovalRequest | null;
+}
+
 /** Telemetry is sampled from ctx rather than announced by an event. */
 export interface TelemetrySampled {
 	readonly type: "relay.telemetry";
 	readonly telemetry: Telemetry;
 }
 
-export type RelayAction = ExtensionEvent | TelemetrySampled | ContractBound;
+export type RelayAction = ExtensionEvent | TelemetrySampled | ContractBound | ApprovalChanged;
 
 /**
  * Activity is unbounded over a long session, and the panel shows a tail.

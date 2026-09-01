@@ -1,0 +1,1 @@
+- Added an approval gate: irreversible and remote actions stop for a human before they run, including the git operations AGENTS.md forbids. Disable with `--relay-approve=false`.

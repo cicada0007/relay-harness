@@ -186,6 +186,9 @@ export function reduce(state: HarnessState, action: RelayAction, now: number = D
 		case "relay.contract":
 			return { ...state, contract: action.contract, schedule: action.schedule, plan: action.plan };
 
+		case "relay.approval":
+			return { ...state, approval: action.approval };
+
 		case "relay.telemetry":
 			return { ...state, telemetry: action.telemetry };
 

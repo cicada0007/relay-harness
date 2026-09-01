@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { assessToolCall } from "./approval/policy.js";
 import { CONTRACT_FILENAME, loadContract } from "./contract/load.js";
 import { createStore, type Telemetry } from "./state/harness-state.js";
 import { reduce } from "./state/reducers.js";
@@ -14,6 +15,7 @@ import { renderSchedule } from "./ui/widgets/schedule.js";
 
 const DEBUG_FLAG = "relay-debug";
 const CARDS_FLAG = "relay-cards";
+const APPROVAL_FLAG = "relay-approve";
 const DEBUG_WIDGET = "relay.debug";
 const CONTRACT_WIDGET = "relay.contract";
 const SCHEDULE_WIDGET = "relay.schedule";
@@ -90,6 +92,12 @@ export default function relay(pi: ExtensionAPI): void {
 		handler: async (_args, ctx) => {
 			bindContract(ctx, true);
 		},
+	});
+
+	pi.registerFlag(APPROVAL_FLAG, {
+		description: "Ask before irreversible or remote actions (--relay-approve=false to disable)",
+		type: "boolean",
+		default: true,
 	});
 
 	pi.registerFlag(CARDS_FLAG, {
@@ -206,4 +214,33 @@ export default function relay(pi: ExtensionAPI): void {
 	pi.on("tool_execution_update", (event) => store.dispatch(event));
 	pi.on("tool_execution_end", (event) => store.dispatch(event));
 	pi.on("refine_complete", (event) => store.dispatch(event));
+
+	/**
+	 * The gate.
+	 *
+	 * Returning `{ block: true }` stops the tool before it runs, so a rejected
+	 * push never happens rather than happening and being reported. When there is
+	 * no UI to ask through -- print and RPC mode -- the action is BLOCKED rather
+	 * than waved through: a gate that fails open is not a gate.
+	 */
+	pi.on("tool_call", async (event, ctx) => {
+		if (pi.getFlag(APPROVAL_FLAG) === false) return;
+		const rule = assessToolCall(event.toolName, event.input as Record<string, unknown>);
+		if (rule === null) return;
+
+		if (!ctx.hasUI) {
+			return { block: true, reason: `${rule.title} needs approval, and there is no way to ask here.` };
+		}
+
+		store.dispatch({
+			type: "relay.approval",
+			approval: { id: rule.id, title: rule.title, detail: rule.detail },
+		});
+		const approved = await ctx.ui.confirm(rule.title, `${rule.detail}\n\nAllow it?`);
+		store.dispatch({ type: "relay.approval", approval: null });
+
+		if (approved) return;
+		// The reason reaches the agent, so it learns why rather than retrying.
+		return { block: true, reason: `Rejected by the human: ${rule.title.toLowerCase()}.` };
+	});
 }

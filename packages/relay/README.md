@@ -121,6 +121,31 @@ returns a `Component`, and Components from extensions are never painted. What
 the card adds is the layer the plan says is missing, that tool-execution
 renders mechanics while nothing renders outcome.
 
+## The approval gate
+
+Irreversible and remote actions stop for a human before they run. `git push`,
+`npm publish`, `gh pr create`, and the operations AGENTS.md lists as forbidden
+-- `git reset --hard`, `git clean -fd`, `git checkout .`, `git stash`,
+`git commit --no-verify` -- plus `rm -rf`. Disable with `--relay-approve=false`.
+
+Rejecting returns `{ block: true, reason }` from the `tool_call` event, so the
+command never executes and the agent is told why rather than retrying blindly.
+
+Two decisions worth knowing:
+
+**It fails closed.** With no UI to ask through -- print and RPC mode -- a gated
+action is blocked rather than allowed. A gate that fails open is not a gate.
+
+**It errs toward asking.** `grep -rn 'git push' docs/` is gated even though it
+pushes nothing, because deciding otherwise means parsing shell quoting, and the
+same quoted form in a kernel cell (`bash('git push')`) IS an invocation. A
+needless question costs a keystroke; a missed push cannot be taken back.
+Comments are the one thing stripped, since a comment is definitively not
+executed.
+
+**Kernel code is inspected too.** The IPython kernel exposes a `bash` helper,
+so gating the bash tool alone would be a gate with a door beside it.
+
 ## Known limits on prime-agent 0.8.1
 
 Measured by running the harness, not inferred.
