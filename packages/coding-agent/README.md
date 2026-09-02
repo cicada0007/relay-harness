@@ -6,7 +6,7 @@
   RLM-native terminal coding and research harness.
 </p>
 
-Relay began as a hard fork of [pi-mono](https://github.com/badlogic/pi-mono), but it is now developed and distributed independently. This workspace retains inherited `@earendil-works/pi-*` source package identifiers, the `pi` package manifest key, and a source-package `pi` bin entry for internal compatibility. Public releases are currently versioned tarball artifacts installed by the scripts below; release packaging rewrites the application package and command to `relay`. Do not use the inherited npm package as the Relay install path.
+Relay began as a hard fork of [pi-mono](https://github.com/badlogic/pi-mono), but it is now developed and distributed independently. This workspace retains inherited `@earendil-works/pi-*` source package identifiers, the `pi` package manifest key, and a source-package `pi` bin entry for internal compatibility. Public releases are currently versioned tarball artifacts installed by the scripts below; release packaging rewrites the application package and command to `relay-worker`. Do not use the inherited npm package as the Relay install path.
 
 ## Table of Contents
 
@@ -49,13 +49,13 @@ Authenticate with an API key:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
-relay
+relay-worker
 ```
 
 Or use your existing subscription:
 
 ```bash
-relay
+relay-worker
 /login  # Then select provider
 ```
 
@@ -203,10 +203,10 @@ Sessions are stored as JSONL files with a tree structure. Each entry has an `id`
 Sessions auto-save as flat JSONL files under `~/.relay/agent/sessions/`. Each session header records its working directory, which the searchable session view uses to identify and open saved sessions.
 
 ```bash
-relay -c                  # Continue most recent session
-relay -r [path|id]        # Browse past sessions or resume one directly
-relay --no-session        # Ephemeral mode (don't save)
-relay --fork <path|id>    # Fork specific session file or ID into a new session
+relay-worker -c                  # Continue most recent session
+relay-worker -r [path|id]        # Browse past sessions or resume one directly
+relay-worker --no-session        # Ephemeral mode (don't save)
+relay-worker --fork <path|id>    # Fork specific session file or ID into a new session
 ```
 
 Use `/session` in interactive mode to see the current session ID before reusing it with `--resume <id>` or `--fork <id>`.
@@ -401,20 +401,20 @@ Bundle and share extensions, skills, prompts, and themes via npm or git.
 > **Security:** Relay packages run with full system access. Extensions execute arbitrary code, and skills can instruct the model to perform any action including running executables. Review source code before installing third-party packages.
 
 ```bash
-relay package install npm:@foo/relay-tools
-relay package install npm:@foo/relay-tools@1.2.3  # pinned version
-relay package install git:github.com/user/repo
-relay package install git:github.com/user/repo@v1       # tag or commit
-relay package install git:git@github.com:user/repo
-relay package install https://github.com/user/repo
-relay package install ssh://git@github.com/user/repo
-relay package remove npm:@foo/relay-tools
-relay package list
-relay package update                                  # update packages, except pinned versions
-relay package update npm:@foo/relay-tools       # update one package
-relay update                                          # update Relay
-relay update --force                                  # reinstall Relay even if current
-relay config                                          # enable/disable package resources
+relay-worker package install npm:@foo/relay-tools
+relay-worker package install npm:@foo/relay-tools@1.2.3  # pinned version
+relay-worker package install git:github.com/user/repo
+relay-worker package install git:github.com/user/repo@v1       # tag or commit
+relay-worker package install git:git@github.com:user/repo
+relay-worker package install https://github.com/user/repo
+relay-worker package install ssh://git@github.com/user/repo
+relay-worker package remove npm:@foo/relay-tools
+relay-worker package list
+relay-worker package update                                  # update packages, except pinned versions
+relay-worker package update npm:@foo/relay-tools       # update one package
+relay-worker update                                          # update Relay
+relay-worker update --force                                  # reinstall Relay even if current
+relay-worker config                                          # enable/disable package resources
 ```
 
 Packages install to `~/.relay/agent/git/` (git) or global npm. Use `--local` for project-local installs (`.relay/agent/git/`, `.relay/agent/npm/`). Git packages install dependencies with `npm install --omit=dev` by default, so runtime deps must be listed under `dependencies`; when `npmCommand` is configured, git packages use plain `install` for compatibility with wrappers. If you use a Node version manager and want package installs to reuse a stable npm context, set `npmCommand` in `settings.json`, for example `["mise", "exec", "node@20", "--", "npm"]`.
@@ -443,7 +443,7 @@ See [docs/packages.md](docs/packages.md).
 ### SDK
 
 ```typescript
-import { AuthStorage, createAgentSession, ModelRegistry, SessionManager } from "relay";
+import { AuthStorage, createAgentSession, ModelRegistry, SessionManager } from "relay-worker";
 
 const authStorage = AuthStorage.create();
 const modelRegistry = ModelRegistry.create(authStorage);
@@ -465,7 +465,7 @@ See [docs/sdk.md](docs/sdk.md) and [examples/sdk/](examples/sdk/).
 For non-Node.js integrations, use RPC mode over stdin/stdout:
 
 ```bash
-relay --mode rpc
+relay-worker --mode rpc
 ```
 
 RPC mode uses strict LF-delimited JSONL framing. Clients must split records on `\n` only. Do not use generic line readers like Node `readline`, which also split on Unicode separators inside JSON payloads.
@@ -481,23 +481,23 @@ The package architecture, extension model, and source package names still reflec
 ## CLI Reference
 
 ```bash
-relay [options] [@files...] [messages...]
+relay-worker [options] [@files...] [messages...]
 ```
 
-Run `relay help` for the command list and `relay help <command>` for details.
+Run `relay-worker help` for the command list and `relay-worker help <command>` for details.
 
 ### Agent Commands
 
 ```bash
-relay agents                         # Search running, idle, and inactive sessions
-relay list [--all]                   # List active or saved agents
-relay attach <agent>                 # Attach the interactive UI
-relay stop <agent>                   # Stop one agent
-relay rename <agent> <name>          # Rename an agent
-relay send <agent> <message>         # Send an agent-to-agent message
-relay status                         # Show background service status
-relay doctor [--fix]                 # Inspect or safely clean up background services
-relay shutdown [--force]             # Stop every agent, worker, and background service
+relay-worker agents                         # Search running, idle, and inactive sessions
+relay-worker list [--all]                   # List active or saved agents
+relay-worker attach <agent>                 # Attach the interactive UI
+relay-worker stop <agent>                   # Stop one agent
+relay-worker rename <agent> <name>          # Rename an agent
+relay-worker send <agent> <message>         # Send an agent-to-agent message
+relay-worker status                         # Show background service status
+relay-worker doctor [--fix]                 # Inspect or safely clean up background services
+relay-worker shutdown [--force]             # Stop every agent, worker, and background service
 ```
 
 `shutdown` asks for confirmation. `shutdown --force` skips confirmation and kills unresponsive workers and their tracked child processes.
@@ -505,9 +505,9 @@ relay shutdown [--force]             # Stop every agent, worker, and background 
 ### Scheduled Prompts
 
 ```bash
-relay schedule list [--all] [agent]
-relay schedule add <agent> <schedule> -- <message>
-relay schedule cancel <job-id>
+relay-worker schedule list [--all] [agent]
+relay-worker schedule add <agent> <schedule> -- <message>
+relay-worker schedule cancel <job-id>
 ```
 
 Schedules run prompts later or repeatedly. A schedule can be a supported one-time expression such as `in 5m` or a cron expression.
@@ -517,12 +517,12 @@ Schedules run prompts later or repeatedly. A schedule can be a supported one-tim
 Packages bundle capabilities such as extensions, skills, prompts, and themes.
 
 ```bash
-relay package install <source> [--local]
-relay package remove <source> [--local]
-relay package list
-relay package update [source]
-relay update [--force]                   # Update Relay itself
-relay config                             # Enable/disable package resources
+relay-worker package install <source> [--local]
+relay-worker package remove <source> [--local]
+relay-worker package list
+relay-worker package update [source]
+relay-worker update [--force]                   # Update Relay itself
+relay-worker config                             # Enable/disable package resources
 ```
 
 ### Modes
@@ -537,7 +537,7 @@ relay config                             # Enable/disable package resources
 In print mode, Relay also reads piped stdin and merges it into the initial prompt:
 
 ```bash
-cat README.md | relay -p "Summarize this text"
+cat README.md | relay-worker -p "Summarize this text"
 ```
 
 ### Model Options
@@ -550,7 +550,7 @@ cat README.md | relay -p "Summarize this text"
 | `--thinking <level>` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` |
 | `--models <patterns>` | Comma-separated patterns for Ctrl+P cycling |
 
-Use `relay model list [search]` to list available models.
+Use `relay-worker model list [search]` to list available models.
 
 ### Session Options
 
@@ -562,7 +562,7 @@ Use `relay model list [search]` to list available models.
 | `--session-dir <dir>` | Custom session storage directory |
 | `--no-session` | Ephemeral mode (don't save) |
 
-Use `relay session export <file> [output]` to export a saved session to HTML.
+Use `relay-worker session export <file> [output]` to export a saved session to HTML.
 
 ### Tool Options
 
@@ -622,40 +622,40 @@ Gates run before the continuation, turn, token, and wall-clock limits are evalua
 Prefix files with `@` to include in the message:
 
 ```bash
-relay @prompt.md "Answer this"
-relay -p @screenshot.png "What's in this image?"
-relay @code.ts @test.ts "Review these files"
+relay-worker @prompt.md "Answer this"
+relay-worker -p @screenshot.png "What's in this image?"
+relay-worker @code.ts @test.ts "Review these files"
 ```
 
 ### Examples
 
 ```bash
 # Interactive with initial prompt
-relay "List all .ts files in src/"
+relay-worker "List all .ts files in src/"
 
 # Non-interactive
-relay -p "Summarize this codebase"
+relay-worker -p "Summarize this codebase"
 
 # Non-interactive with piped stdin
-cat README.md | relay -p "Summarize this text"
+cat README.md | relay-worker -p "Summarize this text"
 
 # Different model
-relay --provider openai --model gpt-4o "Help me refactor"
+relay-worker --provider openai --model gpt-4o "Help me refactor"
 
 # Model with provider prefix (no --provider needed)
-relay --model openai/gpt-4o "Help me refactor"
+relay-worker --model openai/gpt-4o "Help me refactor"
 
 # Model with thinking level shorthand
-relay --model sonnet:high "Solve this complex problem"
+relay-worker --model sonnet:high "Solve this complex problem"
 
 # Limit model cycling
-relay --models "claude-*,gpt-4o"
+relay-worker --models "claude-*,gpt-4o"
 
 # Restrict to the built-in Python REPL tool
-relay --tools ipython -p "Review the code"
+relay-worker --tools ipython -p "Review the code"
 
 # High thinking level
-relay --thinking high "Solve this complex problem"
+relay-worker --thinking high "Solve this complex problem"
 ```
 
 ### Environment Variables

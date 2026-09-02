@@ -35,7 +35,7 @@ Relay loads skills from:
 - Packages: `skills/` directories or `pi.skills` entries in `package.json`
 - Settings: `skills` array with files or directories
 - CLI: `--skill <path>` (repeatable, additive even with `--no-skills`)
-- Built-in: `skills/` shipped with the relay package (lowest precedence)
+- Built-in: `skills/` shipped with the relay-worker package (lowest precedence)
 
 Discovery rules:
 - In `~/.relay/agent/skills/` and `.relay/agent/skills/`, direct root `.md` files are discovered as individual skills
@@ -159,8 +159,8 @@ Detection rules:
 For `web-search`, Relay exposes `web_search` in the Python REPL. If the module defines `run()`, the module is wrapped as an async callable:
 
 ```python
-await web_search("relay agent skills")
-await web_search.run("relay agent skills")
+await web_search("relay-worker agent skills")
+await web_search.run("relay-worker agent skills")
 help(web_search)
 ```
 
@@ -193,8 +193,8 @@ async def run(query: str, limit: int = 5) -> str:
 The model can then call the skill from normal Python or from shell mode:
 
 ```python
-await web_search("relay agent")
-!web_search "relay agent" --limit 3
+await web_search("relay-worker agent")
+!web_search "relay-worker agent" --limit 3
 ```
 
 ## Creating Skills with Relay

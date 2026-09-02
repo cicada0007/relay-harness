@@ -18,8 +18,8 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultOutputDir = join(root, "packages", "coding-agent", "release");
 const defaultBaseUrl = process.env.RELAY_DOWNLOAD_BASE_URL;
-const publicPackageName = process.env.RELAY_PACKAGE_NAME || "relay";
-const publicCommandName = process.env.RELAY_CMD || "relay";
+const publicPackageName = process.env.RELAY_PACKAGE_NAME || "relay-worker";
+const publicCommandName = process.env.RELAY_CMD || "relay-worker";
 const releaseChannels = new Set(["stable", "beta"]);
 
 const releasePackages = [

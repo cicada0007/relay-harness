@@ -7,10 +7,10 @@ Relay saves conversations as sessions so you can continue work, branch from earl
 Sessions auto-save to `~/.relay/agent/sessions/`. Each session is a JSONL file with a tree structure.
 
 ```bash
-relay --continue          # Continue the most recent session
-relay --resume [path|id]  # Browse past sessions or resume one directly
-relay --no-session        # Ephemeral mode; do not save
-relay --fork <path|id>    # Fork a session file or partial session ID into a new session
+relay-worker --continue          # Continue the most recent session
+relay-worker --resume [path|id]  # Browse past sessions or resume one directly
+relay-worker --no-session        # Ephemeral mode; do not save
+relay-worker --fork <path|id>    # Fork a session file or partial session ID into a new session
 ```
 
 Use `/session` in interactive mode to see the current session file, session ID, and message count. Use `/usage` for token, cost, and context usage.
@@ -35,9 +35,9 @@ For the JSONL file format and SessionManager API, see [Session Format](session-f
 
 ## Resuming and Deleting Sessions
 
-`/resume` opens an interactive session picker for the current project. `relay --resume` opens the same picker at startup, and `relay --resume <path|id>` resumes a specific session.
+`/resume` opens an interactive session picker for the current project. `relay-worker --resume` opens the same picker at startup, and `relay-worker --resume <path|id>` resumes a specific session.
 
-An invalid ID exits with the closest unambiguous session ID when one is available. To open the picker and send an initial prompt after selecting a session, separate the prompt with `--`: `relay --resume -- "continue this work"`.
+An invalid ID exits with the closest unambiguous session ID when one is available. To open the picker and send an initial prompt after selecting a session, separate the prompt with `--`: `relay-worker --resume -- "continue this work"`.
 
 In the picker you can:
 
@@ -58,7 +58,7 @@ Use `/name <name>` to set a human-readable session name:
 /name Refactor auth module
 ```
 
-Named sessions are easier to find in `/resume` and `relay --resume`.
+Named sessions are easier to find in `/resume` and `relay-worker --resume`.
 
 ## Branching with `/tree`
 

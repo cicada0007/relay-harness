@@ -18,7 +18,7 @@ pkg install nodejs termux-api git ripgrep
 
 # Clone and install Relay from source
 git clone https://github.com/PrimeIntellect-ai/prime-agent.git
-cd relay
+cd relay-worker
 npm ci
 
 # Run Relay

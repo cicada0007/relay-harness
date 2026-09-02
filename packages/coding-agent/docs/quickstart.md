@@ -16,20 +16,20 @@ To try the latest beta built from `main`:
 curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 ```
 
-Both commands fetch versioned Relay release artifacts and install the `relay` command. The inherited npm workspace identifiers in the source tree are not the public install path.
+Both commands fetch versioned Relay release artifacts and install the `relay-worker` command. The inherited npm workspace identifiers in the source tree are not the public install path.
 
 Then start Relay in the project directory you want it to work on:
 
 ```bash
 cd /path/to/project
-relay
+relay-worker
 ```
 
 To run a source checkout instead, use Node.js 22.8.0 or newer:
 
 ```bash
 git clone <this repository>
-cd relay
+cd relay-worker
 npm ci
 ./relay.sh
 ```
@@ -56,7 +56,7 @@ Set an API key before launching Relay:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
-relay
+relay-worker
 ```
 
 You can also run `/login` and select an API-key provider to store the key in `~/.relay/agent/auth.json`.
@@ -113,8 +113,8 @@ Restart Relay, or run `/reload`, after changing context files.
 Type `@` in the editor to fuzzy-search files, or pass files on the command line:
 
 ```bash
-relay @README.md "Summarize this"
-relay @src/app.ts @src/app.test.ts "Review these together"
+relay-worker @README.md "Summarize this"
+relay-worker @src/app.ts @src/app.test.ts "Review these together"
 ```
 
 Images can be pasted with Ctrl+V (Alt+V on Windows) or dragged into supported terminals.
@@ -138,20 +138,20 @@ Use `/model` or Ctrl+L to choose a model. Use `/effort` to set the reasoning lev
 Sessions are saved automatically under `~/.relay/agent/sessions/`:
 
 ```bash
-relay -c                  # Continue the most recent session
-relay -r [path|id]        # Browse sessions or open a specific session
+relay-worker -c                  # Continue the most recent session
+relay-worker -r [path|id]        # Browse sessions or open a specific session
 ```
 
-Inside Relay, use `/resume`, `/new`, `/tree`, `/fork`, and `/clone` to manage sessions. Persistent sessions run in worker processes, so closing the TUI detaches from the agent rather than necessarily stopping it. Use `relay agents` to inspect or reattach to active work.
+Inside Relay, use `/resume`, `/new`, `/tree`, `/fork`, and `/clone` to manage sessions. Persistent sessions run in worker processes, so closing the TUI detaches from the agent rather than necessarily stopping it. Use `relay-worker agents` to inspect or reattach to active work.
 
 ### Non-Interactive Mode
 
 For one-shot prompts:
 
 ```bash
-relay -p "Summarize this codebase"
-cat README.md | relay -p "Summarize this text"
-relay -p @screenshot.png "What's in this image?"
+relay-worker -p "Summarize this codebase"
+cat README.md | relay-worker -p "Summarize this text"
+relay-worker -p @screenshot.png "What's in this image?"
 ```
 
 Use `--mode json` for JSON event output or `--mode rpc` for process integration.

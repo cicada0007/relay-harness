@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "os";
 import { delimiter, join } from "path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+	APP_NAME,
 	detectInstallMethod,
 	ENV_LEGACY_SESSION_DIR,
 	ENV_SESSION_DIR,
@@ -191,8 +192,11 @@ describe("detectInstallMethod", () => {
 
 		expect(detectInstallMethod()).toBe("homebrew");
 		expect(getSelfUpdateCommand("relay")).toBeUndefined();
-		expect(getSelfUpdateUnavailableInstruction("relay")).toBe("Update with: brew upgrade relay");
-		expect(getUpdateInstruction("relay")).toBe("Update with: brew upgrade relay");
+		// The formula is the app's own name, so the expectation is derived rather than
+		// written out — this assertion is what caught the rename, and a literal here
+		// would just have to be edited again next time.
+		expect(getSelfUpdateUnavailableInstruction("relay")).toBe(`Update with: brew upgrade ${APP_NAME}`);
+		expect(getUpdateInstruction("relay")).toBe(`Update with: brew upgrade ${APP_NAME}`);
 	});
 
 	test("self-updates npm installs from custom prefixes", () => {

@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.6.72] - 2026-09-02
+
+- Renamed the command from `relay` to `relay-worker`. Relay is the harness that
+  drives coding agents; this is a coding agent, so it is one of the things Relay
+  drives and could not keep the same name — the word was naming both sides of the
+  relationship. 0.6.71 remains published as `relay`.
+- Everything else stays where it is on purpose. Configuration and credentials are
+  still `~/.relay/agent`, and the 54 `RELAY_*` environment variables keep their
+  names: a rename should move the thing it names, not silently break every shell
+  profile and CI job that sets one. The env namespace is now declared in
+  `piConfig.envPrefix` rather than derived from the command.
+- The installer now requires Node 22.8, the version the agent itself requires. It
+  previously accepted 20.6, so a machine between the two installed cleanly and
+  then could not start.
+
+
 ## [0.6.71] - 2026-09-02
 
 Relay's first release as an independent fork. The version line restarts at

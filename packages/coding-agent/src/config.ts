@@ -487,14 +487,25 @@ interface PackageJson {
 		name?: string;
 		configDir?: string;
 		downloadBaseUrl?: string;
+		/** Environment variable namespace. Defaults to the app name when absent. */
+		envPrefix?: string;
 	};
 }
 
 const pkg = JSON.parse(readFileSync(getPackageJsonPath(), "utf-8")) as PackageJson;
 
 const piConfigName: string | undefined = pkg.piConfig?.name;
+/**
+ * The environment namespace, declared rather than derived from the command name.
+ *
+ * These were the same value until the command became relay-worker. Deriving the
+ * prefix from the name would have renamed 54 documented variables as a side effect
+ * of renaming a binary, breaking every shell profile and CI job that sets one —
+ * a rename should move the thing it names and nothing else. RELAY_ is the family's
+ * namespace and the agent stays inside it.
+ */
 const envPrefix =
-	(piConfigName || "pi")
+	(pkg.piConfig?.envPrefix || piConfigName || "pi")
 		.toUpperCase()
 		.replace(/[^A-Z0-9]+/g, "_")
 		.replace(/^_+|_+$/g, "") || "PI";

@@ -21,8 +21,8 @@ if [ "$relay_default_release_channel" = "$relay_unconfigured_default_release_cha
 	relay_default_release_channel=stable
 fi
 relay_release_channel="${RELAY_RELEASE_CHANNEL:-$relay_default_release_channel}"
-relay_package="${RELAY_PACKAGE:-relay}"
-relay_cmd="${RELAY_CMD:-relay}"
+relay_package="${RELAY_PACKAGE:-relay-worker}"
+relay_cmd="${RELAY_CMD:-relay-worker}"
 relay_esc=$(printf '\033')
 relay_original_path="${PATH:-}"
 relay_reset="${relay_esc}[0m"

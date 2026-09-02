@@ -8,7 +8,7 @@ Relay requires Node.js 22.8.0 or newer.
 
 ```bash
 git clone https://github.com/PrimeIntellect-ai/prime-agent
-cd relay
+cd relay-worker
 npm ci
 ```
 
@@ -57,10 +57,10 @@ The hidden `/debug` command writes `~/.relay/agent/relay-debug.log` with rendere
 Useful service commands:
 
 ```bash
-relay status
-relay doctor
-relay doctor --fix
-relay shutdown
+relay-worker status
+relay-worker doctor
+relay-worker doctor --fix
+relay-worker shutdown
 ```
 
 ## Validation

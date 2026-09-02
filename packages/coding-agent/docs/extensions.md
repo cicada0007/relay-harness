@@ -4,7 +4,7 @@
 
 Extensions are TypeScript modules that extend Relay's behavior. They can subscribe to lifecycle events, register custom tools callable by the LLM, add commands, and more.
 
-> **Placement for /reload:** Put extensions in `~/.relay/agent/extensions/` (global) or `.relay/agent/extensions/` (project-local) for auto-discovery. Use `relay -e ./path.ts` only for quick tests. Extensions in auto-discovered locations can be hot-reloaded with `/reload`.
+> **Placement for /reload:** Put extensions in `~/.relay/agent/extensions/` (global) or `.relay/agent/extensions/` (project-local) for auto-discovery. Use `relay-worker -e ./path.ts` only for quick tests. Extensions in auto-discovered locations can be hot-reloaded with `/reload`.
 
 **Key capabilities:**
 - **Custom tools** - Register tools the LLM can call via `pi.registerTool()`
@@ -102,7 +102,7 @@ export default function (pi: ExtensionAPI) {
 Test with `--extension` (or `-e`) flag:
 
 ```bash
-relay -e ./my-extension.ts
+relay-worker -e ./my-extension.ts
 ```
 
 ## Extension Locations
@@ -146,7 +146,7 @@ To share extensions via npm or git as Relay packages, see [packages.md](packages
 
 npm dependencies work too. Add a `package.json` next to your extension (or in a parent directory), run `npm install`, and imports from `node_modules/` are resolved automatically.
 
-For distributed Relay packages installed with `relay package install` (npm or git), runtime dependencies must be in `dependencies`. Package installation uses production installs (`npm install --omit=dev`) by default, so `devDependencies` are not available at runtime; when `npmCommand` is configured, git packages use plain `install` for compatibility with wrappers.
+For distributed Relay packages installed with `relay-worker package install` (npm or git), runtime dependencies must be in `dependencies`. Package installation uses production installs (`npm install --omit=dev`) by default, so `devDependencies` are not available at runtime; when `npmCommand` is configured, git packages use plain `install` for compatibility with wrappers.
 
 Node.js built-ins (`node:fs`, `node:path`, etc.) are also available.
 
@@ -214,7 +214,7 @@ export default async function (pi: ExtensionAPI) {
 }
 ```
 
-This pattern makes the fetched models available during normal startup and to `relay model list`.
+This pattern makes the fetched models available during normal startup and to `relay-worker model list`.
 
 ### Extension Styles
 
@@ -1579,7 +1579,7 @@ Register or override a model provider dynamically. Useful for proxies, custom en
 
 Calls made during the extension factory function are queued and applied once the runner initialises. Calls made after that — for example from a command handler following a user setup flow — take effect immediately without requiring a `/reload`.
 
-If you need to discover models from a remote endpoint, prefer an async extension factory over deferring the fetch to `session_start`. Relay waits for the factory before startup continues, so the registered models are available immediately, including to `relay model list`.
+If you need to discover models from a remote endpoint, prefer an async extension factory over deferring the fetch to `session_start`. Relay waits for the factory before startup continues, so the registered models are available immediately, including to `relay-worker model list`.
 
 ```typescript
 // Register a new provider with custom models
@@ -1862,13 +1862,13 @@ Extensions can override built-in tools (`ipython`, `bash`, `edit`) by registerin
 
 ```bash
 # Extension's ipython tool replaces built-in ipython
-relay -e ./tool-override.ts
+relay-worker -e ./tool-override.ts
 ```
 
 Alternatively, use `--no-builtin-tools` to start without any built-in tools while keeping extension tools enabled:
 ```bash
 # No built-in tools, only extension tools
-relay --no-builtin-tools -e ./my-extension.ts
+relay-worker --no-builtin-tools -e ./my-extension.ts
 ```
 
 See [examples/extensions/tool-override.ts](../examples/extensions/tool-override.ts) for a complete override example.
