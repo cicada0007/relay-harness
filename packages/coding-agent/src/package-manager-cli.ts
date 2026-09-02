@@ -1388,6 +1388,15 @@ export async function handleConfigCommand(args: string[]): Promise<boolean> {
 		return false;
 	}
 
+	// selectConfig is an interactive picker. Without a TTY it waits for input that
+	// can never arrive: the process hangs on an unsettled top-level await, dumps raw
+	// escape sequences to stdout and exits 13, which looks like a crash rather than
+	// a command that needs a terminal.
+	if (!process.stdin.isTTY) {
+		console.error(`${APP_NAME} config needs an interactive terminal.`);
+		process.exit(1);
+	}
+
 	const cwd = process.cwd();
 	const agentDir = getAgentDir();
 	const settingsManager = SettingsManager.create(cwd, agentDir);
