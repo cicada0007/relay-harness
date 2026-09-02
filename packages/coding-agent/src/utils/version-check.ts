@@ -1,9 +1,12 @@
+import { DOWNLOAD_BASE_URL } from "../config.js";
 import { getPiUserAgent } from "./pi-user-agent.js";
 
-// No default: the upstream default was Prime Intellect's release bucket, so
-// every startup fetched from infrastructure this fork does not control. The
-// check runs only when RELAY_DOWNLOAD_BASE_URL names a release channel.
-const DEFAULT_RELAY_DOWNLOAD_BASE_URL = "";
+// There is no hardcoded default: the upstream one was Prime Intellect's release
+// bucket, so every startup fetched from infrastructure this fork does not own.
+// The channel comes from the artifact instead — stamped into piConfig by the
+// release packer — so an installed build checks the bucket it was published to
+// and a source checkout, published nowhere, checks nothing.
+const DEFAULT_RELAY_DOWNLOAD_BASE_URL = DOWNLOAD_BASE_URL;
 const STABLE_VERSION_MANIFEST_PATH = "latest.json";
 const BETA_VERSION_MANIFEST_PATH = "beta.json";
 const DEFAULT_VERSION_CHECK_TIMEOUT_MS = 10000;

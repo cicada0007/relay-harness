@@ -172,7 +172,7 @@ function releaseScripts(sourceScripts) {
 	};
 }
 
-function createReleasePackageJson(sourcePackage, packageName, releaseVersion, internalPackageUrls) {
+function createReleasePackageJson(sourcePackage, packageName, releaseVersion, internalPackageUrls, baseUrl) {
 	const packageJson = {
 		...sourcePackage,
 		name: packageName,
@@ -194,6 +194,11 @@ function createReleasePackageJson(sourcePackage, packageName, releaseVersion, in
 			...(packageJson.piConfig || {}),
 			name: publicCommandName,
 			configDir: ".relay/agent",
+			// Stamp the channel this artifact was published to so the installed CLI can
+			// find its own updates without a base URL hardcoded in source. It is the
+			// same value the dependency tarball URLs are built from, so an artifact can
+			// never advertise a channel it was not packed against.
+			downloadBaseUrl: baseUrl,
 		};
 	}
 
@@ -288,6 +293,7 @@ function main() {
 			packageName,
 			releaseVersion,
 			internalPackageUrls,
+			args.baseUrl,
 		);
 
 		copyPackageContents(packagePath(releasePackage.packageDir), stagingDir, packageJson);

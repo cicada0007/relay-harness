@@ -481,6 +481,7 @@ interface PackageJson {
 	piConfig?: {
 		name?: string;
 		configDir?: string;
+		downloadBaseUrl?: string;
 	};
 }
 
@@ -497,6 +498,17 @@ export const APP_NAME: string = piConfigName || "pi";
 export const APP_TITLE: string = piConfigName ? APP_NAME : "π";
 export const CONFIG_DIR_NAME: string = pkg.piConfig?.configDir || ".relay/agent";
 export const VERSION: string = pkg.version || "0.0.0";
+
+/**
+ * Release channel this build was published to, or "" for a source checkout.
+ *
+ * Stamped by scripts/pack-relay-release.mjs, which already knows the base URL it
+ * is packing against — the dependency tarball URLs are built from the same value.
+ * Deriving it from the artifact means an installed Relay can find its own updates
+ * without anyone hardcoding a bucket, and a git checkout (which was never
+ * published anywhere) correctly reports having no channel at all.
+ */
+export const DOWNLOAD_BASE_URL: string = (pkg.piConfig?.downloadBaseUrl || "").replace(/\/+$/, "");
 
 // e.g., PI_CODING_AGENT_DIR or RELAY_CODING_AGENT_DIR
 export const ENV_AGENT_DIR = `${envPrefix}_CODING_AGENT_DIR`;

@@ -250,7 +250,7 @@ See [docs/settings.md](docs/settings.md) for all options.
 
 ### Update checks
 
-Relay stable builds fetch `https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/latest.json` to check whether a newer version exists. Beta builds fetch `beta.json` and remain on the beta channel. Override the base URL with `RELAY_DOWNLOAD_BASE_URL`. Disable version checks with `PI_SKIP_VERSION_CHECK=1`.
+Relay stable builds fetch `latest.json` from the release channel they were published to, to check whether a newer version exists. Beta builds fetch `beta.json` and remain on the beta channel. The channel is stamped into the package when the release is built, so an installed Relay checks the location it came from; a source checkout was published nowhere and checks nothing. Override the base URL with `RELAY_DOWNLOAD_BASE_URL`. Disable version checks with `PI_SKIP_VERSION_CHECK=1`.
 
 Use `--offline` or `PI_OFFLINE=1` to disable startup network operations, including update checks and package update checks.
 

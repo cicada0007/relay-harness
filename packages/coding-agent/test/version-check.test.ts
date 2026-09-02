@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	checkForNewPiVersion,
 	comparePackageVersions,
@@ -7,7 +7,11 @@ import {
 	isNewerPackageVersion,
 } from "../src/utils/version-check.js";
 
-const defaultRelayDownloadBaseUrl = "https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev";
+// A channel the test owns. There is deliberately no default in source any more:
+// the upstream one was Prime Intellect's bucket, and a build now carries the
+// channel it was published to. These tests configure one explicitly so they
+// assert the manifest logic rather than whatever a build happens to be stamped with.
+const testDownloadBaseUrl = "https://downloads.example.test/relay";
 const originalSkipVersionCheck = process.env.PI_SKIP_VERSION_CHECK;
 const originalOffline = process.env.PI_OFFLINE;
 const originalRelayDownloadBaseUrl = process.env.RELAY_DOWNLOAD_BASE_URL;
@@ -19,6 +23,10 @@ function restoreEnv(name: string, value: string | undefined): void {
 	}
 	process.env[name] = value;
 }
+
+beforeEach(() => {
+	process.env.RELAY_DOWNLOAD_BASE_URL = testDownloadBaseUrl;
+});
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -51,7 +59,7 @@ describe("version checks", () => {
 
 		await expect(getLatestPiVersion("1.2.3")).resolves.toBe("1.2.4");
 		expect(fetchMock).toHaveBeenCalledWith(
-			`${defaultRelayDownloadBaseUrl}/latest.json`,
+			`${testDownloadBaseUrl}/latest.json`,
 			expect.objectContaining({
 				headers: expect.objectContaining({
 					"User-Agent": expect.stringMatching(/^relay\/1\.2\.3 /),
@@ -66,7 +74,7 @@ describe("version checks", () => {
 		vi.stubGlobal("fetch", fetchMock);
 
 		await expect(getLatestPiVersion("1.2.4-beta.123.1.1234567")).resolves.toBe("1.2.4-beta.124.1.abcdef0");
-		expect(fetchMock).toHaveBeenCalledWith(`${defaultRelayDownloadBaseUrl}/beta.json`, expect.any(Object));
+		expect(fetchMock).toHaveBeenCalledWith(`${testDownloadBaseUrl}/beta.json`, expect.any(Object));
 	});
 
 	it("returns the active package and tarball install spec from the release manifest", async () => {
@@ -80,10 +88,23 @@ describe("version checks", () => {
 		vi.stubGlobal("fetch", fetchMock);
 
 		await expect(getLatestPiRelease("1.2.3")).resolves.toEqual({
-			installSpec: `${defaultRelayDownloadBaseUrl}/releases/v1.2.4/relay-1.2.4.tgz`,
+			installSpec: `${testDownloadBaseUrl}/releases/v1.2.4/relay-1.2.4.tgz`,
 			packageName: "relay",
 			version: "1.2.4",
 		});
+	});
+
+	it("contacts nothing when the build carries no release channel", async () => {
+		// A source checkout was published nowhere, so there is no manifest to read.
+		// This is the guard against reintroducing a hardcoded default: any bucket
+		// baked into source would make this fetch fire.
+		delete process.env.RELAY_DOWNLOAD_BASE_URL;
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(getLatestPiRelease("1.2.3")).resolves.toBeUndefined();
+		await expect(getLatestPiVersion("1.2.3")).resolves.toBeUndefined();
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("skips api calls when version checks are disabled", async () => {

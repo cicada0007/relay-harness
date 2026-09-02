@@ -48,7 +48,7 @@ Edit directly or use `/settings` for common options.
 
 ### Update Checks
 
-Stable builds fetch the release manifest at `https://pub-728493de92a943e2a9b2d17b4719f318.r2.dev/latest.json`. Beta builds fetch `beta.json` and continue following beta updates. Override the base URL with `RELAY_DOWNLOAD_BASE_URL`.
+Stable builds fetch `latest.json` from the release channel they were published to; beta builds fetch `beta.json` and stay on the beta channel. The channel is recorded in the package at release time, so a build checks the location it was actually published to. A source checkout was published nowhere, so it checks nothing. Override the base URL with `RELAY_DOWNLOAD_BASE_URL`.
 
 Set `PI_SKIP_VERSION_CHECK=1` to disable the Relay version update check. Use `--offline` or `PI_OFFLINE=1` to disable startup network operations, including update checks and package update checks.
 

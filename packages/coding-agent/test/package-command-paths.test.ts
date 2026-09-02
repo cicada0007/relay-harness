@@ -67,6 +67,11 @@ describe("package commands", () => {
 		process.exitCode = undefined;
 		process.env[ENV_AGENT_DIR] = agentDir;
 		process.env.TMPDIR = tempDir;
+		// Self-update reads a release manifest, so these tests need a channel to
+		// exist. Builds carry their own (the packer stamps it); a source checkout is
+		// published nowhere and has none, which would short-circuit the fetch these
+		// tests mock. Individual tests override this with a URL they assert on.
+		process.env.RELAY_DOWNLOAD_BASE_URL = "https://downloads.example.test/relay";
 		process.chdir(projectDir);
 	});
 

@@ -397,6 +397,7 @@ describe("self-update daemon restart", () => {
 	let packageDir: string;
 	let originalAgentDir: string | undefined;
 	let originalPiPackageDir: string | undefined;
+	let originalRelayDownloadBaseUrl: string | undefined;
 	let originalCwd: string;
 	let originalExecPath: string;
 	let originalExitCode: typeof process.exitCode;
@@ -508,12 +509,16 @@ describe("self-update daemon restart", () => {
 
 		originalAgentDir = process.env[ENV_AGENT_DIR];
 		originalPiPackageDir = process.env.PI_PACKAGE_DIR;
+		originalRelayDownloadBaseUrl = process.env.RELAY_DOWNLOAD_BASE_URL;
 		originalCwd = process.cwd();
 		originalExecPath = process.execPath;
 		originalExitCode = process.exitCode;
 		process.exitCode = undefined;
 		process.env[ENV_AGENT_DIR] = agentDir;
 		process.env.PI_PACKAGE_DIR = packageDir;
+		// Self-update reads a release manifest; without a channel there is nothing to
+		// read and the fetch these tests stub never fires. Builds carry their own.
+		process.env.RELAY_DOWNLOAD_BASE_URL = "https://downloads.example.test/relay";
 		process.chdir(projectDir);
 		Object.defineProperty(process, "execPath", {
 			value: join(packageDir, "dist", "cli.js"),
@@ -539,6 +544,11 @@ describe("self-update daemon restart", () => {
 			delete process.env.PI_PACKAGE_DIR;
 		} else {
 			process.env.PI_PACKAGE_DIR = originalPiPackageDir;
+		}
+		if (originalRelayDownloadBaseUrl === undefined) {
+			delete process.env.RELAY_DOWNLOAD_BASE_URL;
+		} else {
+			process.env.RELAY_DOWNLOAD_BASE_URL = originalRelayDownloadBaseUrl;
 		}
 		delete process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV];
 		Object.defineProperty(process, "execPath", { value: originalExecPath, configurable: true });
