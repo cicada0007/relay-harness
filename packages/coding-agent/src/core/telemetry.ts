@@ -90,6 +90,10 @@ export interface CaptureOnboardingCompletedOptions {
 	settingsManager: SettingsManager;
 	durationMs: number;
 	outcome: TelemetryOnboardingOutcome;
+	/** Furthest onboarding step reached, so an abort says where people give up. */
+	lastStep?: string;
+	/** Whether a provider was connected during the flow. */
+	providerConnected?: boolean;
 	provider?: string;
 	authSource?: AuthStatus["source"];
 	storedCredentialType?: AuthCredential["type"];
@@ -516,6 +520,11 @@ export async function captureOnboardingCompleted(options: CaptureOnboardingCompl
 		...baseProperties("interactive"),
 		duration_ms: Math.max(0, options.durationMs),
 		outcome: options.outcome,
+		// Where someone stopped is the useful half of an abort: "quit at the model
+		// step having already signed in" and "quit before signing in at all" are the
+		// same outcome today and completely different problems.
+		last_step: options.lastStep ?? null,
+		provider_connected: options.providerConnected ?? false,
 		auth_category: telemetryAuthCategory(options.authSource, options.storedCredentialType),
 		provider_category: telemetryProviderCategory(options.provider),
 	});

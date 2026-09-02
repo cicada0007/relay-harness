@@ -207,6 +207,8 @@ import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./compo
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
+import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
+import type { OnboardingReadySummary } from "./components/onboarding-ready.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
@@ -250,6 +252,12 @@ import type {
 	InteractiveModeUiServices,
 } from "./interactive-mode-services.js";
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
+import {
+	getConnectProviderOptions,
+	getRecommendedModels,
+	type OnboardingFlowOutcome,
+	type OnboardingStep,
+} from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { formatResumeHint } from "./resume-hint.js";
@@ -1718,11 +1726,12 @@ export class InteractiveMode {
 
 		const startedAt = Date.now();
 		let outcome: TelemetryOnboardingOutcome = "aborted";
+		let flow: OnboardingFlowOutcome | undefined;
 		try {
 			this.markOnboardingShown();
 			await this.settingsManager.flush();
-			await this.runOnboardingFlow();
-			outcome = isOnboardingModelReady(this.getOnboardingState()) ? "success" : "aborted";
+			flow = await this.runOnboardingFlow();
+			outcome = flow.completed && isOnboardingModelReady(this.getOnboardingState()) ? "success" : "aborted";
 			return true;
 		} catch (error) {
 			outcome = "error";
@@ -1739,15 +1748,162 @@ export class InteractiveMode {
 				provider: model?.provider,
 				authSource: authStatus?.source,
 				storedCredentialType: storedCredential?.type,
+				lastStep: flow?.lastStep,
+				providerConnected: flow?.providerConnected,
 			}).catch(() => {});
 		}
 	}
 
-	private async runOnboardingFlow(): Promise<void> {
+	/**
+	 * First run: connect a provider, choose a model, confirm.
+	 *
+	 * This used to open the model menu directly, which meant a new user's first
+	 * screen was 1,144 models in alphabetical order, nearly all of them marked
+	 * "sign in" — a catalogue rather than a decision, opening on whichever provider
+	 * sorts first. The steps here ask the two questions that actually have to be
+	 * answered, in the order they depend on each other, and the model list is
+	 * narrowed to the provider the user just connected.
+	 *
+	 * One overlay is mounted for the whole flow and its body is swapped per step.
+	 * There is deliberately no conceal()/show() pair as in showConfigurationMenu:
+	 * ENG-4658 pins that an onboarding overlay is never hidden while a login is in
+	 * flight, and with setHidden unreachable that invariant holds by construction
+	 * rather than by ordering.
+	 */
+	private runOnboardingFlow(): Promise<OnboardingFlowOutcome> {
+		// Load-bearing: re-registers the built-in OAuth providers before the
+		// selector reads them.
 		this.modelRegistry.refresh();
-		// With no provider preinstalled, onboarding is the model menu: its empty
-		// state lists every login option and the user picks who to sign in with.
-		await this.showConfigurationMenu("models");
+		const authFlows = this.createAuthFlows();
+		const allProviderOptions = authFlows
+			.getLoginProviderOptions()
+			.filter((option) => (option.category ?? "provider") === "provider");
+		const connectOptions = getConnectProviderOptions(allProviderOptions);
+
+		return new Promise((resolve) => {
+			let handle: OverlayHandle | undefined;
+			let settled = false;
+			let removed = false;
+			let lastStep: OnboardingStep = "connect";
+			let providerConnected = false;
+			let menu: OnboardingMenuComponent;
+
+			const hide = () => {
+				if (removed) return;
+				removed = true;
+				handle?.hide();
+				this.ui.requestRender();
+			};
+			const finish = (completed: boolean) => {
+				if (settled) return;
+				settled = true;
+				hide();
+				resolve({ completed, lastStep, providerConnected });
+			};
+			const goTo = (step: OnboardingStep) => {
+				lastStep = step;
+				menu.setActiveStep(step);
+			};
+			const summariseRows = (): OnboardingReadySummary => {
+				const model = this.getCurrentModel();
+				const providers = [...this.connectionConfiguredProviders];
+				return {
+					rows: [
+						{ label: "provider", value: providers.length > 0 ? providers.join(", ") : "none" },
+						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
+						{ label: "config", value: getAgentDir() },
+					],
+				};
+			};
+			// The extra-usage notice is only knowable asynchronously, and the ready
+			// step is only ever reached from the async model handler below, so the
+			// summary the constructor gets is the same minus a warning it cannot need yet.
+			const summarise = async (): Promise<OnboardingReadySummary> => ({
+				...summariseRows(),
+				warning: await getAnthropicSubscriptionAuthWarning(this.modelRegistry, this.getCurrentModel()),
+			});
+
+			const connect = (provider: AuthSelectorProvider) => {
+				if (settled) return;
+				void authFlows
+					.loginProvider(provider)
+					.then(async (result) => {
+						if (settled) return;
+						// Reclaim focus before anything else: loginProvider mounts its own
+						// overlay above this one and pops it on completion, and showOverlay
+						// snapshots the focus target at push time.
+						handle?.focus();
+						menu.refreshAuthentication();
+						if (result.status !== "success") return;
+						providerConnected = true;
+						menu.markStepComplete("connect");
+						const catalog = this.getCachedModelCandidates();
+						menu.updateModels(
+							this.getCurrentModel(),
+							getRecommendedModels(this.connectionConfiguredProviders, catalog),
+							this.connectionConfiguredProviders,
+						);
+						goTo("choose");
+					})
+					.catch((error) => {
+						handle?.focus();
+						if (!settled) this.showError(error instanceof Error ? error.message : String(error));
+					});
+			};
+
+			menu = new OnboardingMenuComponent({
+				tui: this.ui,
+				authStorage: this.modelRegistry.authStorage,
+				modelRegistry: this.modelRegistry,
+				connectOptions,
+				allProviderOptions,
+				recommendedModels: getRecommendedModels(
+					this.connectionConfiguredProviders,
+					this.getCachedModelCandidates(),
+				),
+				allAvailableModels: this.getCachedModelCandidates(),
+				configuredProviders: this.connectionConfiguredProviders,
+				currentModel: this.getCurrentModel(),
+				readySummary: summariseRows(),
+				initialStep: this.connectionConfiguredProviders.size > 0 ? "choose" : "connect",
+				getRows: () => this.ui.terminal.rows,
+				requestRender: () => this.ui.requestRender(),
+				onSelectProvider: connect,
+				onSelectModel: (model) => {
+					void (async () => {
+						try {
+							const ready = await this.ensureModelProviderConfigured(model, authFlows, allProviderOptions);
+							handle?.focus();
+							menu.refreshAuthentication();
+							if (!ready || settled) return;
+							await this.completeModelSelection(model);
+							if (settled) return;
+							menu.markStepComplete("choose");
+							menu.updateReadySummary(await summarise());
+							goTo("ready");
+						} catch (error) {
+							handle?.focus();
+							if (!settled) this.showError(error instanceof Error ? error.message : String(error));
+						}
+					})();
+				},
+				onReadyChoice: (choice) => {
+					if (choice === "Change model") {
+						goTo("choose");
+						return;
+					}
+					menu.markStepComplete("ready");
+					finish(true);
+				},
+				onBack: () => {
+					if (lastStep === "choose") goTo("connect");
+					else if (lastStep === "ready") goTo("choose");
+				},
+				onCancel: () => finish(false),
+			});
+			// Last statement: the overlay must mount synchronously (ENG-4658).
+			handle = this.showFullPaneOverlay(menu, 96);
+		});
 	}
 
 	private getMarkdownThemeWithSettings(): MarkdownTheme {
