@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.6.75] - 2026-09-03
+
+- Fixed advice that named the wrong program. When a daemon from an older version
+  could not be stopped, the error said to run `relay shutdown` — but this command
+  has been `relay-worker` since 0.6.72, and `relay` is a different product on the
+  same machine. Following the instruction ran relayevals, which answered `unknown
+  command 'shutdown'`, and the agent stayed unstartable. Fourteen strings named
+  the old command; all of them now derive it from the one place that declares it.
+  `relay-worker shutdown --force` is what stops a stuck daemon.
+- The installer splash draws a relay instead of a particle field. Six lanes carry
+  packets across the frame and two of them thread the carabiner — a thing handed
+  along and clipped in. What it replaces was generic telemetry inherited from the
+  project this was forked from, and it looked it.
+
 ## [0.6.74] - 2026-09-03
 
 - First run now opens on signing in with GitHub, before connecting a provider.
