@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 import type { AgentMessage } from "@relay/agent-core";
 import type { ImageContent } from "@relay/ai";
-import { VERSION } from "../../config.js";
+import { APP_NAME, APP_TITLE, VERSION } from "../../config.js";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
 import { takeOverStdout, writeRawStdout } from "../../core/output-guard.js";
@@ -677,7 +677,7 @@ export async function runAcpModeWithConnection(
 	};
 
 	const handle = acp
-		.agent({ name: "relay" })
+		.agent({ name: APP_NAME })
 		.onRequest("initialize", async () => ({
 			protocolVersion: acp.PROTOCOL_VERSION,
 			agentCapabilities: {
@@ -688,7 +688,7 @@ export async function runAcpModeWithConnection(
 				// the single-session slot) instead of dropping the connection.
 				sessionCapabilities: { close: {} },
 			},
-			agentInfo: { name: "relay", title: "Relay", version: VERSION },
+			agentInfo: { name: APP_NAME, title: APP_TITLE, version: VERSION },
 			// Advertise relay extras under a namespaced key: ACP reserves
 			// every object root for future protocol fields.
 			_meta: relayMeta({}),

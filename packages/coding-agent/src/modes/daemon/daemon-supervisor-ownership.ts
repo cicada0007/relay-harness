@@ -12,6 +12,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import lockfile from "proper-lockfile";
+import { CONFIG_DIR_NAME } from "../../config.js";
 import { getProcessStartId } from "../../core/session-lease.js";
 import { defaultDaemonSocketDir, normalizeSocketPath } from "./daemon-socket.js";
 
@@ -316,7 +317,10 @@ class DaemonShutdownAdmission {
  * per-invocation agent dir.
  */
 function defaultDaemonSupervisorRegistryDir(environment: NodeJS.ProcessEnv = process.env): string {
-	return environment[DAEMON_SUPERVISOR_REGISTRY_DIR_ENV] ?? join(homedir(), ".relay", "supervisor-owners");
+	return (
+		environment[DAEMON_SUPERVISOR_REGISTRY_DIR_ENV] ??
+		join(homedir(), CONFIG_DIR_NAME.split("/")[0] as string, "supervisor-owners")
+	);
 }
 
 /** Read-only legacy registry location, disabled when the registry is overridden. */

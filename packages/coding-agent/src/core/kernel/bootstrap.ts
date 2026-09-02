@@ -8,7 +8,7 @@ import { stderr, stdin } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { getPackageDir } from "../../config.js";
+import { CONFIG_DIR_NAME, getPackageDir } from "../../config.js";
 import type { PythonSkillRuntimeInfo } from "../skills.js";
 
 const BOOTSTRAP_SCHEMA = 9;
@@ -337,14 +337,19 @@ function ensureKernelPythonKey(pythonSkills: readonly BootstrapPythonSkill[]): s
 export function getKernelVenvDir(): string {
 	const override = process.env.RELAY_KERNEL_VENV;
 	if (override) return path.resolve(expandHome(override));
-	return path.join(os.homedir(), ".relay", "agent", "kernel-venv");
+	// Derived from the configured config dir, not spelled again. The venv lives
+	// beside the rest of the agent's state, and a rename of the app must move both
+	// or neither — five suites once pointed at a venv path the product had stopped
+	// creating, and skipped silently for it.
+	return path.join(os.homedir(), ...CONFIG_DIR_NAME.split("/"), "kernel-venv");
 }
 
 function getXdgKernelVenvDir(): string {
 	const dataHome = process.env.XDG_DATA_HOME
 		? path.resolve(expandHome(process.env.XDG_DATA_HOME))
 		: path.join(os.homedir(), ".local", "share");
-	return path.join(dataHome, "relay", "agent", "kernel-venv");
+	// The XDG mirror of the same path: the config dir without its leading dot.
+	return path.join(dataHome, ...CONFIG_DIR_NAME.replace(/^\./u, "").split("/"), "kernel-venv");
 }
 
 async function resolveWritableKernelVenvDir(): Promise<string> {

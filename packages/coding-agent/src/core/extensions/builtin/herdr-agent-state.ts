@@ -18,6 +18,7 @@
 
 import { createConnection } from "node:net";
 import { basename } from "node:path";
+import { APP_NAME } from "../../../config.js";
 import type { ExtensionAPI, ExtensionFactory } from "../types.js";
 
 type AgentState = "working" | "blocked" | "idle";
@@ -133,7 +134,7 @@ function herdrAgentStateExtensionImpl(pi: ExtensionAPI, getLoadedExtensionPaths:
 	}
 
 	const source = "herdr:pi";
-	const agentLabel = "relay";
+	const agentLabel = APP_NAME;
 	const idleDebounceMs = parseDurationEnv("HERDR_PI_IDLE_DEBOUNCE_MS", 250);
 	const retryGraceMs = parseDurationEnv("HERDR_PI_RETRY_GRACE_MS", 2500);
 
