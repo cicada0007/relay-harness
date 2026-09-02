@@ -49,7 +49,16 @@ function choicesFor(state: RelaySignInState): Choice[] {
 				{ label: "Cancel", action: "cancel" },
 			];
 		case "linked":
-			return [{ label: "Continue", action: "continue" }];
+			// "Sign in again" is the way out of a token the server has since revoked.
+			// Without it, reopening this screen on an already-linked machine offers
+			// nothing but Continue — and a machine whose token is dead would have no
+			// route back at all, which is the exact dead end this screen was reachable
+			// from before /relay existed. Second, not first: the common case is
+			// somebody confirming who they are and moving on.
+			return [
+				{ label: "Continue", action: "continue" },
+				{ label: "Sign in again", action: "sign-in" },
+			];
 		case "failed":
 			return [
 				{ label: "Try again", action: "sign-in" },

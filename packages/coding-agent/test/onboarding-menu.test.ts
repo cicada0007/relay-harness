@@ -175,6 +175,18 @@ describe("OnboardingMenuComponent", () => {
 		expect(stripAnsi(menu.render(120).join("\n"))).toContain("Signed in as @octocat");
 	});
 
+	it("offers a way back in from the linked state, so a revoked token is not a dead end", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		menu.setAccountState({ phase: "linked", account: "octocat", producerId: "producer:abc" });
+		expect(stripAnsi(menu.render(120).join("\n"))).toContain("Sign in again");
+
+		accountActions.length = 0;
+		// Continue is first, so a second Enter is needed to reach the re-sign-in.
+		menu.handleInput("[B");
+		menu.handleInput("\r");
+		expect(accountActions).toEqual(["sign-in"]);
+	});
+
 	it("starts the login on Enter, and offers the page again while it waits", async () => {
 		const menu = await createMenu({ initialStep: "account" });
 		accountActions.length = 0;

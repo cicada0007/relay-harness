@@ -139,6 +139,16 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{ name: "login", description: "Configure provider authentication" },
 	{ name: "logout", description: "Remove provider authentication" },
 	{
+		// Its own command rather than a row in /login: that menu configures model
+		// providers and service credentials, all of which change what the agent can
+		// do. A Relay account changes nothing the agent does, and filing it beside
+		// things that do would misrepresent it.
+		name: "relay",
+		description: "Show the Relay team and plan this machine is signed in to; sign in or out",
+		argumentHint: "[status|login|logout|refresh]",
+		takesArgument: true,
+	},
+	{
 		name: "mcp",
 		description: "Open MCP Connections or manage MCP integrations",
 		argumentHint: "[add|list|get|remove|login|logout]",

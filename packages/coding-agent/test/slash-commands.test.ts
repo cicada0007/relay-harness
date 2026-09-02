@@ -72,6 +72,18 @@ describe("built-in slash commands", () => {
 		});
 	});
 
+	test("exposes /relay, so signing in is reachable after the first run", () => {
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "relay")).toMatchObject({
+			description: "Show the Relay team and plan this machine is signed in to; sign in or out",
+			argumentHint: "[status|login|logout|refresh]",
+			takesArgument: true,
+		});
+		expect(parseSlashCommand("/relay login")).toEqual({ name: "relay", args: "login" });
+		expect(parseSlashCommand("/relay logout")).toEqual({ name: "relay", args: "logout" });
+		expect(parseSlashCommand("/relay")).toEqual({ name: "relay", args: "" });
+		expect(builtinSlashCommandTakesArgument("relay")).toBe(true);
+	});
+
 	test("marks argument commands as taking a free-form argument", () => {
 		for (const [name, argumentHint] of [
 			["model", "[search]"],
