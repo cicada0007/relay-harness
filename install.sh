@@ -477,94 +477,87 @@ relay_lab_background_range() {
 }
 
 relay_lab_cell() {
+	# The background is four lanes with something travelling them.
+	#
+	# What was here before was a particle field with oscilloscope traces and scan
+	# bars — the visual vocabulary every AI product reaches for, and inherited from
+	# the project this was forked from. It said nothing about Relay, and looked
+	# like what it was: someone else's screen with our mark on it.
+	#
+	# A relay is a thing handed along a line. So: lanes, a packet running each one,
+	# and the mark sitting across the middle of them. The lanes are not drawn inside
+	# the mark's columns (the caller renders the background either side of it), so a
+	# packet arrives at the carabiner, disappears into it, and comes out the far
+	# side — the handoff, drawn rather than described.
 	x="$1"
 	y="$2"
 	width="$relay_lab_width"
-	height=14
 	frame="$relay_screen_frame"
 	relay_lab_cell_char=" "
 	relay_lab_cell_style=
 
-	hash=$(((x * 37 + y * 53 + frame * 11 + x * y * 3) % 101))
-	if [ "$hash" -lt 3 ]; then
+	# Six lanes, symmetric about the mark: two thread it at rows 5 and 8, and two
+	# run clear above and below. Every other row is left empty so the bus reads as
+	# lines rather than as a texture.
+	case "$y" in
+		1) lane=0 ;;
+		3) lane=1 ;;
+		5) lane=2 ;;
+		8) lane=3 ;;
+		10) lane=4 ;;
+		12) lane=5 ;;
+		*) return ;;
+	esac
+
+	# The rail. Dotted and dim: a track the eye can follow without competing with
+	# the mark, which is the only thing on this screen anyone needs to look at.
+	if [ $(((x + lane) % 4)) -eq 0 ]; then
 		relay_lab_cell_char="·"
 		relay_lab_cell_style="$relay_color_dim"
 	fi
 
-	center_x=$((width * 36 / 100))
-	center_y=$((height * 54 / 100))
-	dx=$((x - center_x))
-	dy=$((y - center_y))
-	if [ "$dx" -lt 0 ]; then
-		dx=$((-dx))
+	# The packet. Each lane carries its own phase and one of two speeds, so the
+	# four never fall into step and march across as a block.
+	# The two lanes that reach the mark run at the slowest step, so the eye can
+	# follow a packet all the way to the clip. The outer four move faster and out
+	# of phase, which is what keeps the six from marching as a block.
+	if [ "$lane" -eq 2 ] || [ "$lane" -eq 3 ]; then
+		speed=2
+	else
+		speed=$((3 + lane % 2))
 	fi
-	if [ "$dy" -lt 0 ]; then
-		dy=$((-dy))
-	fi
-	contour=$((dx + dy * 4 + x / 6 - frame))
-	if [ "$x" -lt $((width * 82 / 100)) ] && [ $(((contour % 24 + 24) % 24)) -eq 12 ]; then
-		if [ $(((x + y) % 5)) -eq 0 ]; then
-			relay_lab_cell_char="╌"
-		else
-			relay_lab_cell_char="·"
-		fi
-		relay_lab_cell_style="$relay_color_dim"
-	fi
+	span=$((width + 28))
+	head=$(((frame * speed + lane * 23) % span - 14))
+	offset=$((x - head))
 
-	horizon_y=$((height * 58 / 100))
-	if [ "$y" -eq "$horizon_y" ] && [ $((x % 2)) -eq 0 ] && [ $(((x + frame) % 13)) -lt 2 ]; then
-		relay_lab_cell_char="─"
-		if [ "$x" -gt $((width * 60 / 100)) ]; then
+	case "$offset" in
+		0)
+			relay_lab_cell_char="▸"
 			relay_lab_cell_style="$relay_color_primary"
-		else
-			relay_lab_cell_style="$relay_color_dim"
+			;;
+		-1 | -2)
+			relay_lab_cell_char="━"
+			relay_lab_cell_style="$relay_color_primary"
+			;;
+		-3)
+			relay_lab_cell_char="─"
+			relay_lab_cell_style="$relay_color_scan"
+			;;
+		*)
+			return
+			;;
+	esac
+
+	# The clip. On the two lanes that reach the mark, the packet brightens in the
+	# column where it meets it — the moment the carabiner takes the load.
+	if [ "$lane" -eq 2 ] || [ "$lane" -eq 3 ]; then
+		gate_left=$(((width - 32) / 2))
+		gate_right=$((gate_left + 32))
+		if [ "$offset" -eq 0 ] && [ "$x" -ge $((gate_left - 2)) ] && [ "$x" -le $((gate_right + 1)) ]; then
+			relay_lab_cell_char="◆"
+			relay_lab_cell_style="$relay_color_warning"
 		fi
 	fi
-
-	scan_start=$((width / 2))
-	if [ "$x" -ge "$scan_start" ]; then
-		scan_offset=$((x - scan_start))
-		if [ $((scan_offset % 5)) -eq 0 ]; then
-			scan_index=$((scan_offset / 5))
-			scan_top=$((1 + (scan_index + frame / 3) % 3))
-			scan_bottom=$((height - 2 - (scan_index * 2 + frame / 4) % 3))
-			if [ "$y" -ge "$scan_top" ] && [ "$y" -le "$scan_bottom" ] && [ $(((y + scan_index + frame) % 6)) -ne 0 ]; then
-				if [ $(((scan_index + y) % 4)) -eq 0 ]; then
-					relay_lab_cell_char="┃"
-				else
-					relay_lab_cell_char="╎"
-				fi
-				relay_lab_cell_style="$relay_color_scan"
-			fi
-		fi
-	fi
-
-	trace_index=0
-	while [ "$trace_index" -lt 3 ]; do
-		case "$trace_index" in
-			0) base=$((height * 30 / 100)) ;;
-			1) base=$((height * 49 / 100)) ;;
-			*) base=$((height * 72 / 100)) ;;
-		esac
-		wave=$(((x * 2 + frame + trace_index * 7) % 16))
-		if [ "$wave" -gt 7 ]; then
-			wave=$((15 - wave))
-		fi
-		trace_y=$((base + (wave - 3) / 2))
-		if [ "$y" -eq "$trace_y" ]; then
-			if [ $(((x + frame + trace_index * 13) % 41)) -eq 0 ]; then
-				relay_lab_cell_char="◆"
-				relay_lab_cell_style="$relay_color_warning"
-			elif [ $(((x + frame) % 12)) -eq 0 ]; then
-				relay_lab_cell_char="•"
-				relay_lab_cell_style="$relay_color_primary"
-			else
-				relay_lab_cell_char="·"
-				relay_lab_cell_style="$relay_color_primary"
-			fi
-		fi
-		trace_index=$((trace_index + 1))
-	done
 }
 
 relay_set_blank_line() {
