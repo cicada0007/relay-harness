@@ -266,34 +266,54 @@ jobs:
           test -n "$R2_BUCKET"
           test -n "$R2_ENDPOINT_URL"
 
+          # R2_PUBLIC_BASE_URL may carry a path (e.g. https://host/harness) when
+          # this channel shares a bucket with another product. Artifacts must be
+          # uploaded under the MATCHING key prefix or every published URL 404s:
+          # the installer, latest.json and stable are all addressed through that
+          # base. Deriving the prefix from the same value the URLs are built from
+          # is what keeps the upload location and the download location in sync.
+          KEY_PREFIX="$(printf '%s' "${R2_PUBLIC_BASE_URL#*://}" | cut -s -d/ -f2-)"
+          KEY_PREFIX="${KEY_PREFIX%/}"
+          if [ -n "$KEY_PREFIX" ]; then KEY_PREFIX="${KEY_PREFIX}/"; fi
+
+          # R2_PUBLIC_BASE_URL may carry a path (e.g. https://host/harness) when
+          # this channel shares a bucket with another product. Artifacts must be
+          # uploaded under the MATCHING key prefix or every published URL 404s:
+          # the installer, latest.json and stable are all addressed through that
+          # base. Deriving the prefix from the same value the URLs are built from
+          # is what keeps the upload location and the download location in sync.
+          KEY_PREFIX="$(printf '%s' "${R2_PUBLIC_BASE_URL#*://}" | cut -s -d/ -f2-)"
+          KEY_PREFIX="${KEY_PREFIX%/}"
+          if [ -n "$KEY_PREFIX" ]; then KEY_PREFIX="${KEY_PREFIX}/"; fi
+
           for artifact in "$PRODUCTION_DIR"/*.tgz; do
-            aws s3 cp "$artifact" "s3://${R2_BUCKET}/${RELEASE_PREFIX}/$(basename "$artifact")" \
+            aws s3 cp "$artifact" "s3://${R2_BUCKET}/${KEY_PREFIX}${RELEASE_PREFIX}/$(basename "$artifact")" \
               --endpoint-url "$R2_ENDPOINT_URL" \
               --content-type application/gzip \
               --cache-control 'public, max-age=31536000, immutable'
           done
 
-          aws s3 cp "$PRODUCTION_DIR/SHA256SUMS" "s3://${R2_BUCKET}/${RELEASE_PREFIX}/SHA256SUMS" \
+          aws s3 cp "$PRODUCTION_DIR/SHA256SUMS" "s3://${R2_BUCKET}/${KEY_PREFIX}${RELEASE_PREFIX}/SHA256SUMS" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/plain \
             --cache-control 'public, max-age=31536000, immutable'
 
-          aws s3 cp "$PRODUCTION_DIR/latest.json" "s3://${R2_BUCKET}/latest.json" \
+          aws s3 cp "$PRODUCTION_DIR/latest.json" "s3://${R2_BUCKET}/${KEY_PREFIX}latest.json" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type application/json \
             --cache-control no-cache
 
-          aws s3 cp "$PRODUCTION_DIR/stable" "s3://${R2_BUCKET}/stable" \
+          aws s3 cp "$PRODUCTION_DIR/stable" "s3://${R2_BUCKET}/${KEY_PREFIX}stable" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/plain \
             --cache-control no-cache
 
-          aws s3 cp /tmp/relay-install.sh "s3://${R2_BUCKET}/install.sh" \
+          aws s3 cp /tmp/relay-install.sh "s3://${R2_BUCKET}/${KEY_PREFIX}install.sh" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/x-shellscript \
             --cache-control no-cache
 
-          aws s3 cp /tmp/relay-install-beta.sh "s3://${R2_BUCKET}/install-beta.sh" \
+          aws s3 cp /tmp/relay-install-beta.sh "s3://${R2_BUCKET}/${KEY_PREFIX}install-beta.sh" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/x-shellscript \
             --cache-control no-cache
@@ -335,13 +355,13 @@ jobs:
           test -n "$R2_ENDPOINT_URL"
 
           for artifact in "$BETA_DIR"/*.tgz; do
-            aws s3 cp "$artifact" "s3://${R2_BUCKET}/${RELEASE_PREFIX}/$(basename "$artifact")" \
+            aws s3 cp "$artifact" "s3://${R2_BUCKET}/${KEY_PREFIX}${RELEASE_PREFIX}/$(basename "$artifact")" \
               --endpoint-url "$R2_ENDPOINT_URL" \
               --content-type application/gzip \
               --cache-control 'public, max-age=31536000, immutable'
           done
 
-          aws s3 cp "$BETA_DIR/SHA256SUMS" "s3://${R2_BUCKET}/${RELEASE_PREFIX}/SHA256SUMS" \
+          aws s3 cp "$BETA_DIR/SHA256SUMS" "s3://${R2_BUCKET}/${KEY_PREFIX}${RELEASE_PREFIX}/SHA256SUMS" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/plain \
             --cache-control 'public, max-age=31536000, immutable'
@@ -359,22 +379,22 @@ jobs:
           fi
 
           BETA_DIR=release-artifacts/beta
-          aws s3 cp "$BETA_DIR/beta.json" "s3://${R2_BUCKET}/beta.json" \
+          aws s3 cp "$BETA_DIR/beta.json" "s3://${R2_BUCKET}/${KEY_PREFIX}beta.json" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type application/json \
             --cache-control no-cache
 
-          aws s3 cp "$BETA_DIR/beta" "s3://${R2_BUCKET}/beta" \
+          aws s3 cp "$BETA_DIR/beta" "s3://${R2_BUCKET}/${KEY_PREFIX}beta" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/plain \
             --cache-control no-cache
 
-          aws s3 cp /tmp/relay-install.sh "s3://${R2_BUCKET}/install.sh" \
+          aws s3 cp /tmp/relay-install.sh "s3://${R2_BUCKET}/${KEY_PREFIX}install.sh" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/x-shellscript \
             --cache-control no-cache
 
-          aws s3 cp /tmp/relay-install-beta.sh "s3://${R2_BUCKET}/install-beta.sh" \
+          aws s3 cp /tmp/relay-install-beta.sh "s3://${R2_BUCKET}/${KEY_PREFIX}install-beta.sh" \
             --endpoint-url "$R2_ENDPOINT_URL" \
             --content-type text/x-shellscript \
             --cache-control no-cache
