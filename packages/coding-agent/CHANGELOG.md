@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.6.73] - 2026-09-02
+
+- The installer splash draws the Relay carabiner. It had still been showing the
+  stylised M inherited from prime-agent — another product's logo, on the first
+  screen anyone sees when they install. The art is generated from the brand asset
+  by scripts/render-relay-mark.py rather than drawn by hand.
+
+
 ## [0.6.72] - 2026-09-02
 
 - Renamed the command from `relay` to `relay-worker`. Relay is the harness that
