@@ -206,6 +206,26 @@ jobs:
       R2_ENDPOINT_URL: ${{ secrets.R2_ENDPOINT_URL }}
       R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
     steps:
+      - name: Derive the R2 key prefix
+        run: |
+          # R2_PUBLIC_BASE_URL may carry a path (https://host/harness) when this
+          # channel shares a bucket with another product. Artifacts must be written
+          # under the MATCHING key prefix or every published URL 404s — installer,
+          # latest.json and stable are all addressed through that base.
+          #
+          # Derived once for the whole job rather than per upload block: the first
+          # attempt at this fix covered the production steps and missed the beta
+          # ones, which published green straight into the neighbouring product's
+          # namespace. One definition cannot be half-applied.
+          #
+          # A base URL with no path yields an empty prefix — the bucket-root
+          # behaviour this workflow had before.
+          KEY_PREFIX="$(printf '%s' "${R2_PUBLIC_BASE_URL#*://}" | cut -s -d/ -f2-)"
+          KEY_PREFIX="${KEY_PREFIX%/}"
+          if [ -n "$KEY_PREFIX" ]; then KEY_PREFIX="${KEY_PREFIX}/"; fi
+          echo "KEY_PREFIX=$KEY_PREFIX" >> "$GITHUB_ENV"
+          echo "key prefix: '${KEY_PREFIX}'"
+
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -265,26 +285,6 @@ jobs:
           test -f "$PRODUCTION_DIR/latest.json"
           test -n "$R2_BUCKET"
           test -n "$R2_ENDPOINT_URL"
-
-          # R2_PUBLIC_BASE_URL may carry a path (e.g. https://host/harness) when
-          # this channel shares a bucket with another product. Artifacts must be
-          # uploaded under the MATCHING key prefix or every published URL 404s:
-          # the installer, latest.json and stable are all addressed through that
-          # base. Deriving the prefix from the same value the URLs are built from
-          # is what keeps the upload location and the download location in sync.
-          KEY_PREFIX="$(printf '%s' "${R2_PUBLIC_BASE_URL#*://}" | cut -s -d/ -f2-)"
-          KEY_PREFIX="${KEY_PREFIX%/}"
-          if [ -n "$KEY_PREFIX" ]; then KEY_PREFIX="${KEY_PREFIX}/"; fi
-
-          # R2_PUBLIC_BASE_URL may carry a path (e.g. https://host/harness) when
-          # this channel shares a bucket with another product. Artifacts must be
-          # uploaded under the MATCHING key prefix or every published URL 404s:
-          # the installer, latest.json and stable are all addressed through that
-          # base. Deriving the prefix from the same value the URLs are built from
-          # is what keeps the upload location and the download location in sync.
-          KEY_PREFIX="$(printf '%s' "${R2_PUBLIC_BASE_URL#*://}" | cut -s -d/ -f2-)"
-          KEY_PREFIX="${KEY_PREFIX%/}"
-          if [ -n "$KEY_PREFIX" ]; then KEY_PREFIX="${KEY_PREFIX}/"; fi
 
           for artifact in "$PRODUCTION_DIR"/*.tgz; do
             aws s3 cp "$artifact" "s3://${R2_BUCKET}/${KEY_PREFIX}${RELEASE_PREFIX}/$(basename "$artifact")" \
