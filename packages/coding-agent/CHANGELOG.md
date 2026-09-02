@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [0.6.74] - 2026-09-03
+
+- First run now opens on signing in with GitHub, before connecting a provider.
+  The machine mints an Ed25519 keypair, signs a claim over the server origin and
+  a single-use nonce, and polls until the browser approves it — the same shape as
+  GitHub's own device flow, so nothing is typed into the terminal that a phisher
+  could ask for. The step is optional and says so; nothing in the agent needs an
+  account, and skipping it leaves everything working.
+- A signed-in machine now shows which team and plan it belongs to, in the setup
+  summary, in `/session`, and in a new `/relay` command. It is display only. No
+  behaviour anywhere branches on the plan, the feature list or the entitlement:
+  the agent runs identically on every plan, offline, and with no account at all.
+  Relay's pricing promises that the CLI never phones home to check a licence, and
+  a feature that quietly made that untrue would be worth less than the promise.
+- `/relay login` and `/relay logout` exist because the first-run flow marks
+  onboarding as shown before it opens the screen. A single "Skip for now" was
+  permanent, and so was a revoked token — there was no second chance at either.
+- Signing out clears the cached team as well as the account, and a machine can no
+  longer show one person's team above another person's name after a re-login on
+  a shared laptop.
+
 ## [0.6.73] - 2026-09-02
 
 - The installer splash draws the Relay carabiner. It had still been showing the
