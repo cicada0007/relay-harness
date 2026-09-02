@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.6.71] - 2026-09-02
+
+Relay's first release as an independent fork. The version line restarts at
+0.6.71 to match the relayevals CLI it ships alongside. Every section below this
+one — 0.8.1 and earlier — belongs to the upstream project this was forked from
+and describes a different product; the numbers there are higher because that
+line kept counting. Nothing was downgraded.
+
+- Rebranded the harness to Relay: command, config directory (`~/.relay/agent`),
+  environment prefix, theme, wordmark and OAuth pages.
+- Removed every Prime Intellect endpoint. Telemetry, update checks and trace
+  uploads now send nothing unless explicitly configured, and the release channel
+  is stamped into the package at pack time rather than hardcoded in source.
+- Fixed the kernel test suites, which had been silently skipping on CI while
+  reporting success — the only coverage that boots a real kernel.
+- Fixed the config-dir, theme, provider and cron fixtures that the rename left
+  pointing at names and offsets that no longer existed.
+
+
 - Fixed background (unattributed) kernel output missing from the expanded IPython cell view: it is now surfaced in the tool details and rendered under a "background output (unattributed)" label after stdout/stderr/result.
 - Fixed a protocol interrupt during a REPL state restore leaving a mixed old/new namespace: names are now staged first and applied atomically with SIGINT parked across the apply, and an interrupt landing anywhere between a committed snapshot or restore and its request finishing is recovered instead of misreporting the completed operation as failed.
 - Fixed the REPL snapshot writer leaving a new payload beside a truncated manifest on mid-write failures: payload and manifest now commit via unique same-directory temp files and atomic renames with guaranteed cleanup, and an interrupt during cleanup can no longer misreport a completed destructive snapshot as failed.
