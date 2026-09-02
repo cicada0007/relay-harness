@@ -199,7 +199,7 @@ export function isClientOwnedDaemonSession(appMode: AppMode, noSession?: boolean
 	return appMode !== "acp" || noSession === true;
 }
 
-// `relay agents` opens the agents view directly.
+// `<command> agents` opens the agents view directly.
 export function parseAgentsViewCommand(args: string[]): { explicitAgentsView: boolean; args: string[] } {
 	if (args[0] === "agents") {
 		return { explicitAgentsView: true, args: args.slice(1) };
@@ -367,7 +367,7 @@ const STARTUP_SESSION_LOSS_COPY: DaemonSessionLossCopy = {
 	unlistableDetail:
 		"A background service from a different Relay version is running and its sessions could not be listed. Stopping it may terminate active sessions.",
 	question: "Stop it and continue?",
-	nonTtyHint: 'Run "relay shutdown" to stop it, then retry.',
+	nonTtyHint: `Run "${APP_NAME} shutdown" to stop it, then retry.`,
 };
 
 // The promise to keep after awaiting readiness. Wrapped in an object so it
@@ -389,7 +389,7 @@ async function takeOverStaleDaemonOrExit(socketPath: string): Promise<DaemonRead
 	}
 	if (!(await shutdownDaemonAndWait(socketPath))) {
 		console.error(
-			chalk.red(`Could not stop the background service on ${socketPath}. Run "relay shutdown" and retry.`),
+			chalk.red(`Could not stop the background service on ${socketPath}. Run "${APP_NAME} shutdown" and retry.`),
 		);
 		process.exit(1);
 	}

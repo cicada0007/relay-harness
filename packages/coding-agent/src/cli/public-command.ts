@@ -204,15 +204,15 @@ function rejectRemovedCommand(args: string[]): PublicCommandResult {
 	const [command, subcommand] = args;
 	let replacement: string | undefined;
 	if (command === "daemon") {
-		replacement = 'Run "relay help" to see the agent commands.';
+		replacement = `Run "${APP_NAME} help" to see the agent commands.`;
 	} else if (command === "app" && subcommand === "update") {
-		replacement = 'Use "relay update".';
+		replacement = `Use "${APP_NAME} update".`;
 	} else if (command === "install") {
-		replacement = 'Use "relay package install".';
+		replacement = `Use "${APP_NAME} package install".`;
 	} else if (command === "remove" || command === "uninstall") {
-		replacement = 'Use "relay package remove".';
+		replacement = `Use "${APP_NAME} package remove".`;
 	} else if (command === "manage") {
-		replacement = 'Use "relay agents".';
+		replacement = `Use "${APP_NAME} agents".`;
 	}
 	return fail(`Unknown command: ${args.slice(0, 2).join(" ")}`, replacement);
 }
@@ -298,13 +298,15 @@ async function runPackage(args: string[]): Promise<PublicCommandResult> {
 		if (
 			rest.some((arg) => arg === "--self" || arg === "--extensions" || arg === "--extension" || arg === "--force")
 		) {
-			return fail('Package updates accept only an optional source. Use "relay update --force" to update Relay.');
+			return fail(
+				`Package updates accept only an optional source. Use "${APP_NAME} update --force" to update Relay.`,
+			);
 		}
 		if (rest.length > 1) {
 			return fail(`Usage: ${APP_NAME} package update [source]`);
 		}
 		if (rest[0] && isSelfUpdateSource(rest[0])) {
-			return fail('Use "relay update" to update Relay.');
+			return fail(`Use "${APP_NAME} update" to update Relay.`);
 		}
 		await handlePackageCommand(["update", ...(rest.length === 0 ? ["--extensions"] : rest)]);
 		return HANDLED;
