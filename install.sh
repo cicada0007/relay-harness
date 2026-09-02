@@ -6,6 +6,14 @@ set -eu
 # values below; local or unpublished copies still need unreplaced values to compare.
 relay_unconfigured_base_url="__RELAY_DOWNLOAD_BASE""_URL__"
 relay_unconfigured_default_release_channel="__RELAY_DEFAULT_RELEASE_""CHANNEL__"
+# The Node floor is the package's own engines.node. The installer used to gate at
+# 20.6.0 while the app refused to start below 22.8.0, so a machine on 20.6-22.7
+# installed cleanly and then could not run `relay` at all — the check passed and
+# the product still did not work. One value, stated once.
+relay_min_node_major=22
+relay_min_node_minor=8
+relay_min_node_patch=0
+relay_min_node="${relay_min_node_major}.${relay_min_node_minor}.${relay_min_node_patch}"
 relay_base_url="${RELAY_DOWNLOAD_BASE_URL:-__RELAY_DOWNLOAD_BASE_URL__}"
 relay_base_url="${relay_base_url%/}"
 relay_default_release_channel="__RELAY_DEFAULT_RELEASE_CHANNEL__"
@@ -874,7 +882,7 @@ finish_preflight_checks() {
 	if [ "$relay_screen_enabled" = 1 ]; then
 		if [ "$preflight_status" -ne 0 ]; then
 			preflight_summary=$(sed -n '1p' "$preflight_file")
-			relay_screen "Node.js 20.6.0 or newer is required" "" "$preflight_summary" ""
+			relay_screen "Node.js $relay_min_node or newer is required" "" "$preflight_summary" ""
 			sleep 0.4
 		elif [ -s "$preflight_file" ]; then
 			preflight_summary="Existing $relay_cmd command found on PATH."
@@ -895,12 +903,12 @@ run_preflight_checks() {
 
 	if command -v node >/dev/null 2>&1; then
 		node_version=$(node --version)
-		if ! node -e 'const [major, minor, patch] = process.versions.node.split(".").map(Number); process.exit(major > 20 || (major === 20 && (minor > 6 || (minor === 6 && patch >= 0))) ? 0 : 1)' >/dev/null; then
-			printf 'error: Relay requires Node.js 20.6.0 or newer. Found %s.\n' "$node_version"
+		if ! MIN_NODE="$relay_min_node" node -e 'const need = process.env.MIN_NODE.split(".").map(Number); const have = process.versions.node.split(".").map(Number); for (let i = 0; i < 3; i++) { if (have[i] !== need[i]) process.exit(have[i] > need[i] ? 0 : 1); } process.exit(0);' 2>/dev/null; then
+			printf 'error: Relay requires Node.js %s or newer. Found %s.\n' "$relay_min_node" "$node_version"
 			status=1
 		fi
 	else
-		printf 'error: Node.js 20.6.0 or newer is required to install Relay.\n'
+		printf 'error: Node.js $relay_min_node or newer is required to install Relay.\n'
 		status=1
 	fi
 
@@ -1010,9 +1018,9 @@ install_node_npm_interactive() {
 		prompt_status=$?
 	fi
 	if [ "$prompt_status" -eq 2 ]; then
-		printf 'No terminal detected; install Node.js 20.6.0 or newer and npm, then run this installer again.\n'
+		printf 'No terminal detected; install Node.js $relay_min_node or newer and npm, then run this installer again.\n'
 	else
-		printf '\nInstall Node.js 20.6.0 or newer and npm, then run this installer again.\n'
+		printf '\nInstall Node.js $relay_min_node or newer and npm, then run this installer again.\n'
 	fi
 	return 1
 }
@@ -1069,9 +1077,11 @@ node_version_string_is_new_enough() {
 	case "$minor" in ''|*[!0-9]*) minor=0 ;; esac
 	case "$patch" in ''|*[!0-9]*) patch=0 ;; esac
 
-	[ "$major" -gt 20 ] && return 0
-	[ "$major" -eq 20 ] && [ "$minor" -gt 6 ] && return 0
-	[ "$major" -eq 20 ] && [ "$minor" -eq 6 ] && [ "$patch" -ge 0 ] && return 0
+	[ "$major" -gt "$relay_min_node_major" ] && return 0
+	[ "$major" -lt "$relay_min_node_major" ] && return 1
+	[ "$minor" -gt "$relay_min_node_minor" ] && return 0
+	[ "$minor" -lt "$relay_min_node_minor" ] && return 1
+	[ "$patch" -ge "$relay_min_node_patch" ] && return 0
 	return 1
 }
 
