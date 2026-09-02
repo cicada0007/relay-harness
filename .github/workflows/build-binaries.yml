@@ -277,7 +277,9 @@ jobs:
         run: |
           PRODUCTION_DIR=release-artifacts/production
           RELEASE_PREFIX="releases/v${PRODUCTION_VERSION}"
-          TARBALL="$PRODUCTION_DIR/relay-${PRODUCTION_VERSION}.tgz"
+          # Named by the manifest the packer wrote, not assumed: this guard used to
+          # spell out relay-<version>.tgz and broke the moment the package was renamed.
+          TARBALL="$PRODUCTION_DIR/$(node -p "require('./$PRODUCTION_DIR/latest.json').tarball.split('/').pop()")"
 
           test -f "$TARBALL"
           test -f "$PRODUCTION_DIR/SHA256SUMS"
@@ -345,7 +347,8 @@ jobs:
         run: |
           BETA_DIR=release-artifacts/beta
           RELEASE_PREFIX="releases/v${BETA_VERSION}"
-          TARBALL="$BETA_DIR/relay-${BETA_VERSION}.tgz"
+          # Named by the manifest, as production above.
+          TARBALL="$BETA_DIR/$(node -p "require('./$BETA_DIR/beta.json').tarball.split('/').pop()")"
 
           test -f "$TARBALL"
           test -f "$BETA_DIR/SHA256SUMS"
