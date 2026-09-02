@@ -3,6 +3,7 @@ import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
+import type { RelaySignInAction } from "../src/modes/interactive/components/relay-sign-in.js";
 import type { OnboardingStep } from "../src/modes/interactive/onboarding-steps.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { createHarness, type Harness } from "./suite/harness.js";
@@ -13,6 +14,8 @@ function createFakeTui(): TUI {
 
 describe("OnboardingMenuComponent", () => {
 	const harnesses: Harness[] = [];
+	/** What the sign-in step emitted, so a test can assert on it. */
+	const accountActions: RelaySignInAction[] = [];
 
 	async function createMenu(
 		options: {
@@ -43,6 +46,8 @@ describe("OnboardingMenuComponent", () => {
 				{ id: "cerebras", name: "Cerebras", authType: "api_key" },
 			],
 			recommendedModels: [primary],
+			initialAccountState: { phase: "idle" },
+			onAccountAction: (action) => accountActions.push(action),
 			allAvailableModels: [primary, secondary],
 			configuredProviders: new Set([primary.provider]),
 			currentModel: primary,
@@ -80,11 +85,12 @@ describe("OnboardingMenuComponent", () => {
 	});
 
 	it("shows where the user is and what is still ahead", async () => {
-		const menu = await createMenu();
+		const menu = await createMenu({ initialStep: "account" });
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("▶ 01 connect");
-		expect(output).toContain("· 02 model");
-		expect(output).toContain("· 03 ready");
+		expect(output).toContain("▶ 01 account");
+		expect(output).toContain("· 02 connect");
+		expect(output).toContain("· 03 model");
+		expect(output).toContain("· 04 ready");
 	});
 
 	it("marks a finished step as done, so progress is visible", async () => {
@@ -92,8 +98,8 @@ describe("OnboardingMenuComponent", () => {
 		menu.markStepComplete("connect");
 		menu.setActiveStep("choose");
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("✓ 01 connect");
-		expect(output).toContain("▶ 02 model");
+		expect(output).toContain("✓ 02 connect");
+		expect(output).toContain("▶ 03 model");
 	});
 
 	it("swaps the body when the step changes and repaints", async () => {
@@ -136,7 +142,73 @@ describe("OnboardingMenuComponent", () => {
 	it("starts at the model step when a provider is already configured", async () => {
 		const menu = await createMenu({ initialStep: "choose" });
 		expect(menu.getActiveStep()).toBe("choose");
-		expect(stripAnsi(menu.render(120).join("\n"))).toContain("▶ 02 model");
+		expect(stripAnsi(menu.render(120).join("\n"))).toContain("▶ 03 model");
+	});
+
+	it("opens on sign-in and offers a way past it, because an account is optional", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		const output = stripAnsi(menu.render(120).join("\n"));
+		expect(output).toContain("Sign in with GitHub");
+		expect(output).toContain("Skip for now");
+	});
+
+	it("says escape skips the sign-in, not the whole setup", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		expect(stripAnsi(menu.render(120).join("\n"))).toContain("skip sign-in");
+		menu.setActiveStep("connect");
+		expect(stripAnsi(menu.render(120).join("\n"))).toContain("skip setup");
+	});
+
+	it("shows the code the user has to type, and who they ended up as", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		menu.setAccountState({
+			phase: "waiting",
+			userCode: "RLAY-A1B2-C3D4",
+			verificationUri: "https://relayevals.com/device",
+			secondsRemaining: 900,
+		});
+		const waiting = stripAnsi(menu.render(120).join("\n"));
+		expect(waiting).toContain("RLAY-A1B2-C3D4");
+		expect(waiting).toContain("15:00 left");
+
+		menu.setAccountState({ phase: "linked", account: "octocat", producerId: "producer:abc" });
+		expect(stripAnsi(menu.render(120).join("\n"))).toContain("Signed in as @octocat");
+	});
+
+	it("starts the login on Enter, and offers the page again while it waits", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		accountActions.length = 0;
+		menu.handleInput("\r");
+		expect(accountActions).toEqual(["sign-in"]);
+
+		menu.setAccountState({
+			phase: "waiting",
+			userCode: "RLAY-A1B2-C3D4",
+			verificationUri: "https://relayevals.com/device",
+			secondsRemaining: 60,
+		});
+		menu.handleInput("\r");
+		expect(accountActions).toEqual(["sign-in", "open-browser"]);
+	});
+
+	it("cancels a login in flight instead of skipping the step out from under it", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		menu.setAccountState({
+			phase: "waiting",
+			userCode: "RLAY-A1B2-C3D4",
+			verificationUri: "https://relayevals.com/device",
+			secondsRemaining: 60,
+		});
+		accountActions.length = 0;
+		menu.handleInput("\x1b");
+		expect(accountActions).toEqual(["cancel"]);
+	});
+
+	it("emits skip rather than acting, so the flow decides what skipping means", async () => {
+		const menu = await createMenu({ initialStep: "account" });
+		accountActions.length = 0;
+		menu.handleInput("\x1b");
+		expect(accountActions).toEqual(["skip"]);
 	});
 
 	it("routes the back key to the caller rather than swallowing it", async () => {

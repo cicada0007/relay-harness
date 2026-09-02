@@ -1,4 +1,3 @@
-import { win32 } from "node:path";
 import { getOAuthProviders } from "@relay/ai/oauth";
 import {
 	Container,
@@ -11,8 +10,8 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@relay/tui";
-import { execFile } from "child_process";
 import { copyToClipboard } from "../../../utils/clipboard.js";
+import { openUrl } from "../../../utils/open-url.js";
 import { theme } from "../theme/theme.js";
 import { formatKeyText, keyHint } from "./keybinding-hints.js";
 import { MenuPanel, MenuSearchInput } from "./menu-panel.js";
@@ -139,18 +138,7 @@ export class LoginDialogComponent extends Container implements Focusable {
 			this.addInstructions(instructions);
 		}
 
-		// Try to open browser
-		const [command, ...args] =
-			process.platform === "darwin"
-				? ["open", url]
-				: process.platform === "win32"
-					? [
-							win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "rundll32.exe"),
-							"url.dll,FileProtocolHandler",
-							url,
-						]
-					: ["xdg-open", url];
-		execFile(command, args, () => {});
+		openUrl(url);
 
 		this.tui.requestRender();
 	}

@@ -115,6 +115,15 @@ import {
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
+import { relayServerOrigin } from "../../core/relay-account/constants.js";
+import {
+	awaitDeviceGrant,
+	type PollOutcome,
+	type StartOutcome,
+	startDeviceLogin,
+} from "../../core/relay-account/device-login.js";
+import { loadOrCreateProducerIdentity } from "../../core/relay-account/identity.js";
+import { isRelayAccountLinked, loadRelayAccount, saveRelayAccount } from "../../core/relay-account/store.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -138,6 +147,7 @@ import { copyToClipboard } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { parseGitUrl } from "../../utils/git.js";
 import { resizeImage } from "../../utils/image-resize.js";
+import { openUrl } from "../../utils/open-url.js";
 import { getCwdRelativePath } from "../../utils/paths.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import { ensureTool, ensureToolWithStatus, formatMissingRipgrepMessage } from "../../utils/tools-manager.js";
@@ -213,6 +223,7 @@ import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
 } from "./components/refinement-outcome-message.js";
+import type { RelaySignInAction } from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
 import { SideQuestionComponent } from "./components/side-question.js";
@@ -1784,7 +1795,15 @@ export class InteractiveMode {
 			let handle: OverlayHandle | undefined;
 			let settled = false;
 			let removed = false;
-			let lastStep: OnboardingStep = "connect";
+			// Where the flow opens, computed once. `lastStep` starts here rather than at
+			// a literal, so an abort on the very first screen reports the screen the
+			// user was actually looking at.
+			const initialStep: OnboardingStep = !isRelayAccountLinked()
+				? "account"
+				: this.connectionConfiguredProviders.size > 0
+					? "choose"
+					: "connect";
+			let lastStep: OnboardingStep = initialStep;
 			let providerConnected = false;
 			let menu: OnboardingMenuComponent;
 
@@ -1797,8 +1816,10 @@ export class InteractiveMode {
 			const finish = (completed: boolean) => {
 				if (settled) return;
 				settled = true;
+				// Leaving the flow must never leave a poll running behind it.
+				stopSignIn();
 				hide();
-				resolve({ completed, lastStep, providerConnected });
+				resolve({ completed, lastStep, providerConnected, accountLinked, accountSkipped });
 			};
 			const goTo = (step: OnboardingStep) => {
 				lastStep = step;
@@ -1822,6 +1843,165 @@ export class InteractiveMode {
 				...summariseRows(),
 				warning: await getAnthropicSubscriptionAuthWarning(this.modelRegistry, this.getCurrentModel()),
 			});
+
+			const describeStartFailure = (outcome: Exclude<StartOutcome, { kind: "started" }>): string => {
+				switch (outcome.kind) {
+					case "rejected":
+						return `Sign-in was refused: ${outcome.detail}. Try again, or skip — Relay works without an account.`;
+					case "rate-limited":
+						return outcome.retryAfterSeconds
+							? `Too many attempts. Try again in ${outcome.retryAfterSeconds}s.`
+							: "Too many attempts. Try again shortly.";
+					default:
+						return `Could not reach ${relayServerOrigin()} (${outcome.detail}). Check your connection, or skip.`;
+				}
+			};
+
+			const describePollFailure = (outcome: PollOutcome): string =>
+				outcome.kind === "expired"
+					? "The code expired before it was approved. Try again for a fresh one."
+					: `Sign-in failed: ${outcome.kind === "error" ? outcome.detail : outcome.kind}.`;
+
+			const linkedAccount = loadRelayAccount();
+			let accountLinked = linkedAccount !== undefined;
+			let accountSkipped = false;
+			let signInAbort = new AbortController();
+			let countdown: ReturnType<typeof setInterval> | undefined;
+			let lastVerificationUri: string | undefined;
+
+			const stopSignIn = () => {
+				if (countdown) {
+					clearInterval(countdown);
+					countdown = undefined;
+				}
+				signInAbort.abort();
+			};
+
+			const signInPorts = {
+				fetch: globalThis.fetch,
+				// Abortable, so cancelling is felt immediately rather than after the
+				// remaining poll interval.
+				sleep: (ms: number, signal?: AbortSignal) =>
+					new Promise<void>((resolveSleep) => {
+						const timer = setTimeout(resolveSleep, ms);
+						signal?.addEventListener(
+							"abort",
+							() => {
+								clearTimeout(timer);
+								resolveSleep();
+							},
+							{ once: true },
+						);
+					}),
+				now: () => Date.now(),
+			};
+
+			const runSignIn = () => {
+				signInAbort = new AbortController();
+				const signal = signInAbort.signal;
+				menu.setAccountState({ phase: "starting" });
+				void (async () => {
+					try {
+						// The key is minted here, on an explicit keypress — a machine that
+						// never signs in never writes a private key to disk.
+						const identity = loadOrCreateProducerIdentity();
+						const started = await startDeviceLogin(identity, signInPorts, signal);
+						if (signal.aborted || settled) return;
+						if (started.kind !== "started") {
+							menu.setAccountState({ phase: "failed", message: describeStartFailure(started) });
+							return;
+						}
+						const { userCode, verificationUri, expiresInSeconds } = started.start;
+						lastVerificationUri = verificationUri;
+						const startedAt = Date.now();
+						menu.setAccountState({
+							phase: "waiting",
+							userCode,
+							verificationUri,
+							secondsRemaining: expiresInSeconds,
+						});
+						// Opened only after the code is on screen: a browser that fails to
+						// launch then costs nothing, because the user can still read it.
+						openUrl(verificationUri);
+						countdown = setInterval(() => {
+							if (signal.aborted || settled) return;
+							const left = expiresInSeconds - Math.floor((Date.now() - startedAt) / 1000);
+							menu.setAccountState({
+								phase: "waiting",
+								userCode,
+								verificationUri,
+								secondsRemaining: Math.max(0, left),
+							});
+						}, 1000);
+						const outcome = await awaitDeviceGrant(started.start, signInPorts, signal);
+						if (countdown) {
+							clearInterval(countdown);
+							countdown = undefined;
+						}
+						if (signal.aborted || settled) return;
+						if (outcome.kind !== "granted") {
+							menu.setAccountState(
+								outcome.kind === "cancelled"
+									? { phase: "idle" }
+									: { phase: "failed", message: describePollFailure(outcome) },
+							);
+							return;
+						}
+						// Persist before rendering. The mint is unrepeatable: it moves the
+						// row to redeemed, so a token that reached the process and not the
+						// disk is one nobody can ever obtain again.
+						saveRelayAccount({
+							server: relayServerOrigin(),
+							producerId: outcome.producerId,
+							token: outcome.token,
+							githubLogin: outcome.githubLogin,
+							linkedAt: new Date().toISOString(),
+						});
+						accountLinked = true;
+						menu.markStepComplete("account");
+						menu.setAccountState({
+							phase: "linked",
+							account: outcome.githubLogin,
+							producerId: outcome.producerId,
+						});
+					} catch (error) {
+						if (countdown) {
+							clearInterval(countdown);
+							countdown = undefined;
+						}
+						if (!settled && !signal.aborted) {
+							menu.setAccountState({
+								phase: "failed",
+								message: error instanceof Error ? error.message : String(error),
+							});
+						}
+					}
+				})();
+			};
+
+			const handleAccountAction = (action: RelaySignInAction) => {
+				if (settled) return;
+				switch (action) {
+					case "sign-in":
+						runSignIn();
+						return;
+					case "open-browser":
+						if (lastVerificationUri) openUrl(lastVerificationUri);
+						return;
+					case "cancel":
+						stopSignIn();
+						menu.setAccountState({ phase: "idle" });
+						return;
+					case "skip":
+						stopSignIn();
+						accountSkipped = true;
+						goTo("connect");
+						return;
+					case "continue":
+						goTo("connect");
+						return;
+				}
+			};
 
 			const connect = (provider: AuthSelectorProvider) => {
 				if (settled) return;
@@ -1865,7 +2045,11 @@ export class InteractiveMode {
 				configuredProviders: this.connectionConfiguredProviders,
 				currentModel: this.getCurrentModel(),
 				readySummary: summariseRows(),
-				initialStep: this.connectionConfiguredProviders.size > 0 ? "choose" : "connect",
+				initialAccountState: linkedAccount
+					? { phase: "linked", account: linkedAccount.githubLogin, producerId: linkedAccount.producerId }
+					: { phase: "idle" },
+				onAccountAction: handleAccountAction,
+				initialStep,
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
@@ -1896,7 +2080,8 @@ export class InteractiveMode {
 					finish(true);
 				},
 				onBack: () => {
-					if (lastStep === "choose") goTo("connect");
+					if (lastStep === "connect") goTo("account");
+					else if (lastStep === "choose") goTo("connect");
 					else if (lastStep === "ready") goTo("choose");
 				},
 				onCancel: () => finish(false),

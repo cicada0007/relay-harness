@@ -21,8 +21,10 @@ import {
 	OnboardingReadyComponent,
 	type OnboardingReadySummary,
 } from "./onboarding-ready.js";
+import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState } from "./relay-sign-in.js";
 
 const STEP_LABELS: Record<OnboardingStep, string> = {
+	account: "account",
 	connect: "connect",
 	choose: "model",
 	ready: "ready",
@@ -65,7 +67,10 @@ class OnboardingStepBar implements Component {
 		const lines = this.wrapItems(labels, theme.fg("muted", "   "), safeWidth);
 		const backKey = keyText("app.modal.back", { primaryOnly: true });
 		const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", " skip setup")}`;
+		// Escape does different things on the optional first step and on the rest, so
+		// the hint says which. A hint that is wrong on one screen is worse than none.
+		const escapeDoes = active === "account" ? " skip sign-in" : " skip setup";
+		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", escapeDoes)}`;
 		return [...lines, ...wrapTextWithAnsi(hint, safeWidth)];
 	}
 
@@ -96,6 +101,7 @@ export interface OnboardingMenuOptions {
 	connectOptions: AuthSelectorProvider[];
 	/** Every provider, one keypress away. */
 	allProviderOptions: AuthSelectorProvider[];
+	initialAccountState: RelaySignInState;
 	recommendedModels: ReadonlyArray<Model<Api>>;
 	allAvailableModels: ReadonlyArray<Model<Api>>;
 	configuredProviders: ReadonlySet<string>;
@@ -104,6 +110,7 @@ export interface OnboardingMenuOptions {
 	initialStep: OnboardingStep;
 	getRows?: () => number;
 	requestRender: () => void;
+	onAccountAction: (action: RelaySignInAction) => void;
 	onSelectProvider: (provider: AuthSelectorProvider) => void;
 	onSelectModel: (model: Model<Api>) => void;
 	onReadyChoice: (choice: OnboardingReadyChoice) => void;
@@ -123,6 +130,7 @@ export interface OnboardingMenuOptions {
  */
 export class OnboardingMenuComponent extends Container implements Focusable {
 	private readonly bodies: {
+		account: RelaySignInComponent;
 		connect: OAuthSelectorComponent;
 		connectAll: OAuthSelectorComponent;
 		choose: ModelSelectorComponent;
@@ -207,11 +215,22 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			getRows: options.getRows,
 		});
 
-		this.bodies = { connect, connectAll, choose, ready };
+		const account = new RelaySignInComponent(options.initialAccountState, options.onAccountAction, {
+			header: stepBar,
+			getHeaderRows,
+			getRows: options.getRows,
+		});
+
+		this.bodies = { account, connect, connectAll, choose, ready };
 		this.addChild(this.activeBody);
 	}
 
-	private get activeBody(): OAuthSelectorComponent | ModelSelectorComponent | OnboardingReadyComponent {
+	private get activeBody():
+		| OAuthSelectorComponent
+		| ModelSelectorComponent
+		| OnboardingReadyComponent
+		| RelaySignInComponent {
+		if (this.activeStep === "account") return this.bodies.account;
 		if (this.activeStep === "connect") {
 			return this.showingAllProviders ? this.bodies.connectAll : this.bodies.connect;
 		}
@@ -293,6 +312,11 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		configuredProviders?: ReadonlySet<string>,
 	): void {
 		this.bodies.choose.updateState(currentModel, models, configuredProviders);
+		this.options.requestRender();
+	}
+
+	setAccountState(state: RelaySignInState): void {
+		this.bodies.account.setState(state);
 		this.options.requestRender();
 	}
 
