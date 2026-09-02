@@ -22,7 +22,7 @@ def _agent_dir() -> Path:
     raw = (
         os.environ.get("RELAY_CODING_AGENT_DIR")
         or os.environ.get("PI_CODING_AGENT_DIR")
-        or str(Path.home() / ".prime" / "agent")
+        or str(Path.home() / ".relay" / "agent")
     )
     return Path(raw).expanduser()
 

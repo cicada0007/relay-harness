@@ -9136,6 +9136,8 @@ export class InteractiveMode {
 				return `Trace uploaded (${result.bytesStored.toLocaleString()} bytes).`;
 			case "disabled":
 				return "Trace sharing is disabled.";
+			case "not_configured":
+				return "Trace sharing has no endpoint. Set RELAY_TRACES_BASE_URL to the trace API you want to upload to.";
 			case "missing_credentials":
 				return "Trace sharing needs a trace credential. Set RELAY_TRACES_API_KEY (and RELAY_TRACES_BASE_URL).";
 			case "no_session_file":

@@ -55,6 +55,7 @@ export type AgentTraceUploadResult =
 			key?: string;
 	  }
 	| { status: "disabled" }
+	| { status: "not_configured" }
 	| { status: "missing_credentials" }
 	| { status: "no_session_file" }
 	| { status: "empty_session" }
@@ -701,6 +702,9 @@ function logAgentTraceOutcome(sessionFile: string | undefined, result: AgentTrac
 		case "missing_credentials":
 			line = "upload skipped: no trace credential configured (set RELAY_TRACES_API_KEY)";
 			break;
+		case "not_configured":
+			line = "upload skipped: no trace endpoint configured (set RELAY_TRACES_BASE_URL)";
+			break;
 		default:
 			return;
 	}
@@ -790,6 +794,13 @@ async function performAgentTraceUpload(
 	}
 
 	const baseUrl = resolveRelayTracesBaseUrl(options.baseUrl);
+	// The upstream default pointed at Prime Intellect's API, which this fork does
+	// not have a replacement for. Without a base URL the request below would build
+	// a relative path and fail deep inside fetch as ERR_INVALID_URL, which reads
+	// like a bug rather than an unconfigured feature.
+	if (baseUrl === "") {
+		return { status: "not_configured" };
+	}
 	const url = `${baseUrl}/api/v1/agent-traces/sessions/${encodeURIComponent(header.id)}`;
 	const fetchFn = options.fetchFn ?? fetch;
 
