@@ -54,7 +54,7 @@ describe("RLM bootstrap", () => {
 const python = resolveKernelPython("import rlm.repl, rlm; assert callable(rlm.emit)");
 const describeIfKernel = python ? describe : describe.skip;
 
-describeIfKernel("RLM bootstrap (real kernel)", () => {
+describeIfKernel("RLM bootstrap (real kernel)", { tags: ["kernel-heavy"] }, () => {
 	const dir = mkdtempSync(join(tmpdir(), "relay-bootstrap-"));
 
 	afterAll(() => {

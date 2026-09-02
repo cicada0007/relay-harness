@@ -16,7 +16,16 @@ import { getKernelVenvDir } from "../src/core/kernel/bootstrap.js";
  *
  * `probe` is the import statement a caller needs to succeed — suites depend on
  * different parts of the runtime, so each one states its own requirement.
+ *
+ * The probe is spawned during module evaluation, before any test exists, so a
+ * wedged interpreter would hang the worker where no test timeout can reach it —
+ * one file stuck at 0% CPU with the run never finishing. It gets an explicit
+ * timeout for that reason: an interpreter that cannot answer promptly is treated
+ * as unusable rather than waited on forever. The budget is generous because a
+ * cold import of the runtime is legitimately slow.
  */
+const PROBE_TIMEOUT_MS = 60_000;
+
 export function resolveKernelPython(probe: string): string | null {
 	const candidates = [
 		process.env.RELAY_KERNEL_PYTHON,
@@ -25,7 +34,7 @@ export function resolveKernelPython(probe: string): string | null {
 	].filter((candidate): candidate is string => Boolean(candidate));
 	for (const python of candidates) {
 		if (!existsSync(python)) continue;
-		const check = spawnSync(python, ["-c", probe], { encoding: "utf8" });
+		const check = spawnSync(python, ["-c", probe], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
 		if (check.status === 0) return python;
 	}
 	return null;

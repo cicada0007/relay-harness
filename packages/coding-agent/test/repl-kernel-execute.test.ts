@@ -14,7 +14,7 @@ import { resolveKernelPython } from "./kernel-python.js";
 const python = resolveKernelPython("import rlm.repl, dill");
 const describeIf = python ? describe : describe.skip;
 
-describeIf("ReplKernelManager execute (real runtime)", () => {
+describeIf("ReplKernelManager execute (real runtime)", { tags: ["kernel-heavy"] }, () => {
 	let dir = "";
 	let manager: ReplKernelManager | undefined;
 
