@@ -84,7 +84,7 @@ To test Relay's TUI in a controlled terminal environment:
 tmux new-session -d -s relay-test -x 80 -y 24
 
 # Start Relay from source
-tmux send-keys -t relay-test "cd /Users/kevin/pi/relay && ./relay.sh" Enter
+tmux send-keys -t relay-test "cd \"$REPO\" && ./relay.sh" Enter
 
 # Wait for startup, then capture output
 sleep 3 && tmux capture-pane -t relay-test -p

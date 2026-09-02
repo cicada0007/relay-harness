@@ -204,7 +204,7 @@ function parseBooleanOverride(value: string | undefined): boolean | undefined {
 }
 
 export function isTelemetryEnabled(settingsManager: SettingsManager): boolean {
-	if (parseBooleanOverride(process.env.PI_OFFLINE) === true) {
+	if (parseBooleanOverride(process.env.RELAY_OFFLINE ?? process.env.PI_OFFLINE) === true) {
 		return false;
 	}
 	if (parseBooleanOverride(process.env.DO_NOT_TRACK) === true) {

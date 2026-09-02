@@ -563,7 +563,7 @@ export function shouldStartDaemonEarly(args: readonly string[], startupBenchmark
 }
 
 export function maybeStartDaemonEarly(args: readonly string[]): void {
-	const benchmarkFlag = (process.env.PI_STARTUP_BENCHMARK ?? "").toLowerCase();
+	const benchmarkFlag = (process.env.RELAY_STARTUP_BENCHMARK ?? process.env.PI_STARTUP_BENCHMARK ?? "").toLowerCase();
 	const startupBenchmark = benchmarkFlag === "1" || benchmarkFlag === "true" || benchmarkFlag === "yes";
 	if (!shouldStartDaemonEarly(args, startupBenchmark)) {
 		return;

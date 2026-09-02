@@ -118,7 +118,11 @@ export async function getLatestPiRelease(
 	currentVersion: string,
 	options: { timeoutMs?: number } = {},
 ): Promise<LatestPiRelease | undefined> {
-	if (process.env.PI_SKIP_VERSION_CHECK || process.env.PI_OFFLINE) return undefined;
+	if (
+		(process.env.RELAY_SKIP_VERSION_CHECK ?? process.env.PI_SKIP_VERSION_CHECK) ||
+		(process.env.RELAY_OFFLINE ?? process.env.PI_OFFLINE)
+	)
+		return undefined;
 	if (getRelayDownloadBaseUrl() === "") return undefined;
 
 	const baseUrl = getRelayDownloadBaseUrl();

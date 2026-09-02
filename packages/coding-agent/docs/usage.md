@@ -354,11 +354,11 @@ relay --tools ipython -p "Review the code"
 | `RELAY_CODING_AGENT_DIR` | Override config directory; default is `~/.relay/agent` |
 | `RELAY_SESSION_DIR` | Override session storage directory; overridden by `--session-dir` |
 | `RELAY_CODING_AGENT_SESSION_DIR` | Legacy alias for `RELAY_SESSION_DIR` |
-| `PI_PACKAGE_DIR` | Override package directory, useful for Nix/Guix store paths |
-| `PI_OFFLINE` | Disable startup network operations, including update checks and package update checks |
-| `PI_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
+| `RELAY_PACKAGE_DIR` | Override package directory, useful for Nix/Guix store paths |
+| `RELAY_OFFLINE` | Disable startup network operations, including update checks and package update checks |
+| `RELAY_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
-| `PI_CACHE_RETENTION` | Set to `long` for extended prompt cache where supported |
+| `RELAY_CACHE_RETENTION` | Set to `long` for extended prompt cache where supported |
 | `PRIME_API_KEY` | Prime Inference API key; also used for trace sharing when it has `agent_traces` scope |
 | `RELAY_TRACES_API_KEY` | Prime API key used only for opt-in trace sharing |
 | `RELAY_TRACES_BASE_URL` | Override the Relay trace upload API base URL |

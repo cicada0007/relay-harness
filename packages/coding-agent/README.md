@@ -250,9 +250,9 @@ See [docs/settings.md](docs/settings.md) for all options.
 
 ### Update checks
 
-Relay stable builds fetch `latest.json` from the release channel they were published to, to check whether a newer version exists. Beta builds fetch `beta.json` and remain on the beta channel. The channel is stamped into the package when the release is built, so an installed Relay checks the location it came from; a source checkout was published nowhere and checks nothing. Override the base URL with `RELAY_DOWNLOAD_BASE_URL`. Disable version checks with `PI_SKIP_VERSION_CHECK=1`.
+Relay stable builds fetch `latest.json` from the release channel they were published to, to check whether a newer version exists. Beta builds fetch `beta.json` and remain on the beta channel. The channel is stamped into the package when the release is built, so an installed Relay checks the location it came from; a source checkout was published nowhere and checks nothing. Override the base URL with `RELAY_DOWNLOAD_BASE_URL`. Disable version checks with `RELAY_SKIP_VERSION_CHECK=1`.
 
-Use `--offline` or `PI_OFFLINE=1` to disable startup network operations, including update checks and package update checks.
+Use `--offline` or `RELAY_OFFLINE=1` to disable startup network operations, including update checks and package update checks.
 
 ## Context Files
 
@@ -665,14 +665,14 @@ relay --thinking high "Solve this complex problem"
 | `RELAY_CODING_AGENT_DIR` | Override config directory (default: `~/.relay/agent`) |
 | `RELAY_SESSION_DIR` | Override session storage directory (overridden by `--session-dir`) |
 | `RELAY_CODING_AGENT_SESSION_DIR` | Legacy alias for `RELAY_SESSION_DIR` |
-| `PI_PACKAGE_DIR` | Override package directory (useful for Nix/Guix where store paths tokenize poorly) |
-| `PI_OFFLINE` | Disable startup network operations, including update checks and package update checks |
-| `PI_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
+| `RELAY_PACKAGE_DIR` | Override package directory (useful for Nix/Guix where store paths tokenize poorly) |
+| `RELAY_OFFLINE` | Disable startup network operations, including update checks and package update checks |
+| `RELAY_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
 | `RELAY_TELEMETRY` | Override pseudonymous aggregate usage analytics with `1`/`true`/`yes` or `0`/`false`/`no` |
 | `RELAY_TELEMETRY_ENDPOINT` | Override the aggregate analytics ingestion endpoint |
 | `DO_NOT_TRACK` | Disable aggregate usage analytics when set to `1`/`true`/`yes` |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
-| `PI_CACHE_RETENTION` | Set to `long` for extended prompt cache (Anthropic: 1h, OpenAI: 24h) |
+| `RELAY_CACHE_RETENTION` | Set to `long` for extended prompt cache (Anthropic: 1h, OpenAI: 24h) |
 | `RELAY_TRACES_API_KEY` | API key used only for opt-in trace sharing (with `RELAY_TRACES_BASE_URL`) |
 | `RELAY_TRACES_BASE_URL` | Override the Relay trace upload API base URL |
 | `RELAY_KERNEL_PYTHON` | Use an existing Python environment with `relay-runtime` instead of auto-bootstrapping `~/.relay/agent/kernel-venv` |

@@ -16,6 +16,10 @@ export async function runCli(): Promise<void> {
 	}
 
 	process.title = APP_NAME;
+	// A marker for child processes and user tooling, so both names are set: readers
+	// outside this repo were written against PI_CODING_AGENT and cannot be updated
+	// from here.
+	process.env.RELAY_CODING_AGENT = "true";
 	process.env.PI_CODING_AGENT = "true";
 	process.emitWarning = (() => {}) as typeof process.emitWarning;
 
