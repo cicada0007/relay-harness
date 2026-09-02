@@ -434,17 +434,18 @@ relay_set_lab_line() {
 }
 
 relay_logo_line() {
+	# The Relay mark, rendered from apps/web/public/uploads/relay-logo.png by
+	# scripts/render-logo.py's half-block encoding: two pixel rows per character.
+	# Every line is padded to exactly 32 columns because the caller places the
+	# particle field at a fixed offset either side of it, so a short line would
+	# pull the right-hand edge of the frame inwards.
 	case "$1" in
-		2) printf '                          ▄▄███▀' ;;
-		3) printf '    ▄▄▄▄▄              ▄█████▀' ;;
-		4) printf '    ██████▄         ▄██████▀' ;;
-		5) printf '   ▄███▀███▄     ▄███▀▄██▀' ;;
-		6) printf '   ███ ▄████▄▄▄████▀▄▄██' ;;
-		7) printf '  ▀██  ▀█████████▀▀▀▀▀▀' ;;
-		8) printf '  ▄██   ██████▀▀ ▄███' ;;
-		9) printf ' █████    ▀█▄▄▄█████▀' ;;
-		10) printf '███████▄  ████████▀' ;;
-		11) printf '▀███▀▀    █████▀' ;;
+		4) printf '   ▄▄██████████████████████▄▄   ' ;;
+		5) printf ' ▄██▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀██▄ ' ;;
+		6) printf '▄██                          ▀█▄' ;;
+		7) printf '▀██                          ▄█▀' ;;
+		8) printf ' ▀██▄                      ▄██▀ ' ;;
+		9) printf '   ▀▀████████  ▀▀  ████████▀▀   ' ;;
 	esac
 }
 
