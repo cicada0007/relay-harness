@@ -54,7 +54,9 @@ describe("assertNodeVersion", () => {
 		const text = logs.join("\n");
 		expect(text).toContain(`Node ${MIN_NODE_VERSION}`);
 		expect(text).toContain("20.18.1");
-		expect(text).toContain("github.com/PrimeIntellect-ai/prime-agent/releases/latest");
+		expect(text).toContain("Re-run the installer you used");
+		// This guard must never send users to another product's download page.
+		expect(text).not.toContain("PrimeIntellect");
 	});
 
 	test("accepts the v prefix used by process.version", () => {

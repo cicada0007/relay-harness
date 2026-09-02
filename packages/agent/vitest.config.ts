@@ -11,11 +11,13 @@ export default defineConfig({
 		testTimeout: 30000, // 30 seconds for API calls
 	},
 	resolve: {
+		// These aliases exist so the suite runs against ../ai/src instead of its built
+		// dist. The package was renamed to @relay/ai and these patterns were not, so
+		// none of them matched: the tests silently resolved the built output and only
+		// stayed green because dist happened to be in sync with src.
 		alias: [
-			{ find: /^@earendil-works\/pi-ai$/, replacement: aiSrcIndex },
-			{ find: /^@earendil-works\/pi-ai\/oauth$/, replacement: aiSrcOAuth },
-			{ find: /^@mariozechner\/pi-ai$/, replacement: aiSrcIndex },
-			{ find: /^@mariozechner\/pi-ai\/oauth$/, replacement: aiSrcOAuth },
+			{ find: /^@relay\/ai$/, replacement: aiSrcIndex },
+			{ find: /^@relay\/ai\/oauth$/, replacement: aiSrcOAuth },
 		],
 	},
 });

@@ -11,5 +11,3 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/agent_observe"]
 
-[tool.prime_agent.skill]
-import = "agent_observe"

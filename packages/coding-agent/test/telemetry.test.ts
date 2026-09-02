@@ -146,7 +146,7 @@ describe("telemetry identity and transport", () => {
 		expect(lstatSync(telemetryPath).isSymbolicLink()).toBe(true);
 	});
 
-	it("batches events through the configured Prime endpoint", async () => {
+	it("batches events through the configured endpoint", async () => {
 		const agentDir = mkdtempSync(join(tmpdir(), "relay-telemetry-"));
 		const requests: Array<{ url: string; init: RequestInit }> = [];
 		const fetchMock: typeof fetch = async (input, init) => {
@@ -203,6 +203,9 @@ describe("telemetry identity and transport", () => {
 		const batchSizes: number[] = [];
 		const client = new TelemetryClient({
 			agentDir: mkdtempSync(join(tmpdir(), "relay-telemetry-")),
+			// There is no default endpoint any more, and a client without one sends
+			// nothing at all, so a batching test has to name a collector explicitly.
+			endpoint: "https://api.example.test/api/v1/agent-analytics/events",
 			fetch: async (_input, init) => {
 				const body = JSON.parse(String(init?.body)) as { events: TelemetryEvent[] };
 				batchSizes.push(body.events.length);
@@ -308,7 +311,7 @@ describe("agent telemetry aggregation", () => {
 			settingsManager: SettingsManager.inMemory(),
 			durationMs: 250,
 			outcome: "success",
-			provider: "prime",
+			provider: "anthropic",
 			authSource: "stored",
 			storedCredentialType: "oauth",
 			sink,
@@ -321,7 +324,7 @@ describe("agent telemetry aggregation", () => {
 				duration_ms: 250,
 				outcome: "success",
 				auth_category: "oauth",
-				provider_category: "prime",
+				provider_category: "anthropic",
 			}),
 		});
 		expect(sink.flushCount).toBe(1);

@@ -37,7 +37,6 @@ export type TelemetryAuthCategory =
 	| "api_key"
 	| "runtime_api_key"
 	| "environment"
-	| "prime_cli"
 	| "models_json"
 	| "fallback"
 	| "stale"

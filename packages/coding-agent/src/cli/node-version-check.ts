@@ -51,8 +51,11 @@ export function assertNodeVersion(io: NodeVersionGuardIO): boolean {
 	io.log(`relay requires Node ${MIN_NODE_VERSION} or newer, but the active Node is v${io.version}.`);
 	io.log("");
 	io.log(`  1. Install Node ${MIN_NODE_VERSION}+ (e.g. "nvm install 22 && nvm use 22", or from https://nodejs.org)`);
-	io.log("  2. Reinstall relay under that Node so the command resolves to it:");
-	io.log("     https://github.com/PrimeIntellect-ai/prime-agent/releases/latest");
+	// Deliberately no URL: this file stays dependency-free so it cannot crash on the
+	// Node versions it exists to reject, which also means it cannot read the release
+	// channel the build was published to. It used to link Prime Intellect's releases
+	// page, i.e. it told the user to install a different product to fix this one.
+	io.log("  2. Re-run the installer you used, under that Node, so `relay` resolves to it.");
 	io.exit(1);
 	return false;
 }

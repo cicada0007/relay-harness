@@ -328,7 +328,12 @@ export function getSelfUpdateUnavailableInstruction(
 ): string {
 	const method = detectInstallMethod();
 	if (method === "bun-binary") {
-		return `Download from: https://github.com/PrimeIntellect-ai/prime-agent/releases/latest`;
+		// Point at the channel this build came from rather than a hardcoded page —
+		// this used to send users to Prime Intellect's releases, which ships a
+		// different product. A build with no channel cannot name one honestly.
+		return DOWNLOAD_BASE_URL
+			? `Reinstall with: curl -fsSL ${DOWNLOAD_BASE_URL}/install.sh | bash`
+			: "Reinstall using the installer you originally used.";
 	}
 	if (method === "homebrew") {
 		return `Update with: brew upgrade ${APP_NAME}`;
