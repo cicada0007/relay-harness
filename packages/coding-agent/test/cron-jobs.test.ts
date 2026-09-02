@@ -26,8 +26,22 @@ describe("parseAgentCronSchedule", () => {
 	});
 
 	it("parses cron aliases and five-field cron subsets", () => {
-		expect(parseAgentCronSchedule("@hourly", start).nextRunAt.toISOString()).toBe("2026-01-01T13:00:00.000Z");
-		expect(parseAgentCronSchedule("*/30 * * * *", start).nextRunAt.toISOString()).toBe("2026-01-01T13:00:00.000Z");
+		// Cron fires on LOCAL boundaries, so the expectation is derived from the
+		// local clock rather than written as a UTC literal. Hardcoding
+		// "13:00:00.000Z" quietly assumed a whole-hour UTC offset and failed in
+		// every half-hour zone — India, Iran, Nepal, parts of Australia — where the
+		// next local hour is :30 past in UTC. The matcher was right; the assertion
+		// was only ever true for some of the world.
+		const nextHour = new Date(start);
+		nextHour.setMinutes(0, 0, 0);
+		nextHour.setHours(nextHour.getHours() + 1);
+
+		const nextHalfHour = new Date(start);
+		nextHalfHour.setSeconds(0, 0);
+		nextHalfHour.setMinutes(nextHalfHour.getMinutes() < 30 ? 30 : 60);
+
+		expect(parseAgentCronSchedule("@hourly", start).nextRunAt.toISOString()).toBe(nextHour.toISOString());
+		expect(parseAgentCronSchedule("*/30 * * * *", start).nextRunAt.toISOString()).toBe(nextHalfHour.toISOString());
 	});
 
 	it("parses recurring heartbeat intervals with seconds", () => {
