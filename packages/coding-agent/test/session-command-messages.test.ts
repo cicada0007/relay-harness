@@ -204,8 +204,11 @@ describe("session command messages", () => {
 		expect(components[2]).toBeInstanceOf(CompactionOutcomeMessageComponent);
 		expect(output).toContain("Compaction skipped");
 		expect(output).toContain("Auto-compaction skipped");
-		expect(output.match(/\[Malformed session command message\]/g)).toHaveLength(2);
-		expect(output).toContain("[Malformed compaction outcome message]");
+		expect(output.match(/Malformed session command message/g)).toHaveLength(2);
+		// Both are [tagged] system cards now, so the brackets live on the tag
+		// rather than being baked into the sentence.
+		expect(output).toContain("[system]");
+		expect(output).toContain("Malformed compaction outcome message");
 		expect(output).not.toContain("durable display text");
 	});
 });

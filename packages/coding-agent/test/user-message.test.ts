@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { clearDefaultTerminalColors, setDefaultTerminalColors, visibleWidth } from "@relay/tui";
 import { afterEach, describe, expect, test } from "vitest";
 import { UserMessageComponent } from "../src/modes/interactive/components/user-message.js";
@@ -95,5 +97,29 @@ describe("UserMessageComponent", () => {
 
 		expect(plain.replace(/\s+/g, "")).toContain(`${command}界\uE000`);
 		expect(lines.every((line) => visibleWidth(line) === 8)).toBe(true);
+	});
+});
+
+describe("the user's bar means the user spoke", () => {
+	/* The dark bar behind a message is the ONE signal that says "you typed
+	   this". Four things used to wear it that the user never said: a session
+	   command's output, two compaction failure notices, and a record Relay
+	   could not parse — so the transcript attributed Relay's own words, and its
+	   own failures, to the person reading it. This keeps the bar honest. */
+	test("is worn only by things the user actually said", () => {
+		const componentsDir = join(import.meta.dirname, "..", "src", "modes", "interactive");
+		const wearers: string[] = [];
+		const walk = (dir: string): void => {
+			for (const entry of readdirSync(dir)) {
+				const full = join(dir, entry);
+				if (statSync(full).isDirectory()) walk(full);
+				else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) {
+					const code = readFileSync(full, "utf8").replace(/\/\*[\s\S]*?\*\//gu, " ");
+					if (code.includes("getUserMessageBackgroundColor()")) wearers.push(entry);
+				}
+			}
+		};
+		walk(componentsDir);
+		expect(wearers.sort()).toEqual(["side-question.ts", "slash-command-message.ts", "theme.ts", "user-message.ts"]);
 	});
 });

@@ -720,15 +720,21 @@ export class IPythonCellComponent implements Component {
 	}
 
 	private renderOutputText(lines: string[], width: number, text: string, label: "out" | "err"): void {
-		const color = label === "err" ? "muted" : "toolOutput";
+		/* stderr is not an error — a progress bar writes there — so it is not rose.
+		   But it was DIMMER than stdout, which said the opposite of what it means.
+		   toolStderr sits just brighter than output. */
+		const color = label === "err" ? "toolStderr" : "toolOutput";
 		for (const line of text.split("\n")) {
 			this.addWrapped(lines, OUTPUT_INDENT, theme.fg(color, line || " "), width);
 		}
 	}
 
 	private renderTraceback(lines: string[], width: number, traceback: string): void {
+		/* In the error role. A traceback rendered in `muted` was the QUIETEST text
+		   in the transcript — the one thing the reader most needs to see was
+		   dimmer than the output around it. */
 		for (const line of traceback.split("\n")) {
-			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("muted", line || " "), width);
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("error", line || " "), width);
 		}
 	}
 

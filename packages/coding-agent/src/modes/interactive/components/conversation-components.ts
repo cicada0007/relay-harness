@@ -26,7 +26,10 @@ import {
 	RefinementOutcomeMessageComponent,
 } from "./refinement-outcome-message.js";
 import { SlashCommandMessageComponent } from "./slash-command-message.js";
-import { SlashCommandResultMessageComponent } from "./slash-command-result-message.js";
+import {
+	MalformedSessionCommandMessageComponent,
+	SlashCommandResultMessageComponent,
+} from "./slash-command-result-message.js";
 import {
 	selectLatestToolExpandHint,
 	ToolExecutionComponent,
@@ -140,7 +143,10 @@ export function buildConversationComponents(
 			} else if (isSessionSlashCommandResultMessage(message)) {
 				components.push(new SlashCommandResultMessageComponent(message));
 			} else {
-				components.push(new UserMessageComponent("[Malformed session command message]", options.markdownTheme));
+				/* A malformed record is Relay failing to read its own session file.
+				   It used to render in the user's bar, which put words in their
+				   mouth they never typed. */
+				components.push(new MalformedSessionCommandMessageComponent());
 			}
 		} else if (message.role === "custom" && message.customType === COMPACTION_OUTCOME_CUSTOM_TYPE) {
 			if (!message.display) continue;
