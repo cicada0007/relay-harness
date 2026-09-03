@@ -7,6 +7,35 @@ describes them as sections of this file.
 
 ## [Unreleased]
 
+## [0.6.76] - 2026-09-03
+
+- Typing `/` now answers with twelve rows in four groups instead of about fifty.
+  Typing a space after one offers its verbs, so the short list carries the whole
+  product without a menu to drill through. Nothing you could type was removed:
+  every older name still runs, and now shows as a row when you search for it.
+- `/help` lists every command, including the ones off the front page, and says
+  what each older name runs today.
+- Relay says what it is. Asked "who are you", the agent used to answer that it
+  was another company's CLI, because that was the only sentence in the prompt
+  that named a product. It still tells you truthfully which model is running.
+- Removed three things inherited from the project Relay was forked from: two
+  easter eggs, and one that needed no command at all — it fired when you selected
+  a particular model and painted someone's photo into your terminal.
+- The published packages named someone else as author and pointed at another
+  repository. Both now name Relay. The licence keeps its original copyrights,
+  which is where attribution belongs.
+- The compiled binary was named after the upstream project. It is now named after
+  the command you actually type.
+- Fixed a startup crash that only appeared in the layout a release builds: with a
+  package.json inside `dist`, the theme loader looked in `dist/dist` and the agent
+  died with a stack trace before it could draw anything.
+- The release now runs the test suite before publishing. It previously gated on
+  lint and types alone while the test job raced it in another workflow, which is
+  how a suite that had been failing since 0.6.72 shipped three times. Those tests
+  are fixed and the gate now waits for them.
+- The npm tarball no longer carries 30 compiled Python files stamped with a
+  developer's home directory.
+
 ## [0.6.75] - 2026-09-03
 
 - Fixed advice that named the wrong program. When a daemon from an older version
