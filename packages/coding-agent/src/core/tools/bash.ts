@@ -3,6 +3,7 @@ import type { AgentTool } from "@relay/agent-core";
 import { Container, Text, truncateToWidth } from "@relay/tui";
 import { spawn } from "child_process";
 import { type Static, Type } from "typebox";
+import { formatDuration } from "../../modes/interactive/components/format-duration.js";
 import { expandCollapseHint } from "../../modes/interactive/components/keybinding-hints.js";
 import { truncateToVisualLines } from "../../modes/interactive/components/visual-truncate.js";
 import { theme } from "../../modes/interactive/theme/theme.js";
@@ -169,10 +170,6 @@ class BashResultRenderComponent extends Container {
 		cachedLines: undefined,
 		cachedSkipped: undefined,
 	};
-}
-
-function formatDuration(ms: number): string {
-	return `${(ms / 1000).toFixed(1)}s`;
 }
 
 function formatBashCall(args: { command?: string; timeout?: number } | undefined): string {

@@ -481,22 +481,35 @@ export class ToolExecutionComponent extends Container {
 		return hasContent;
 	}
 
+	/**
+	 * The row every tool leads with: a glyph, then the tool's name.
+	 *
+	 * The glyph IS the state, so the words that used to follow it — "queued",
+	 * "running", "done", "error" — are gone. They restated the symbol beside them
+	 * in a second vocabulary, and made every row wider than the thing it was
+	 * describing.
+	 */
 	private panelHeader(): string {
 		const label = this.toolDefinition?.label ?? this.builtInToolDefinition?.label ?? this.toolName;
-		return `${theme.fg("muted", label)}${theme.fg("dim", " · ")}${this.panelStatus()}`;
+		return `${this.panelStatus()} ${theme.fg("muted", label)}`;
 	}
 
 	private panelStatus(): string {
-		if (this.result && !this.isPartial) {
-			return this.result.isError ? theme.fg("error", "error") : theme.fg("success", "done");
+		if (this.result?.isError || (this.result && !this.isPartial && this.result.isError)) {
+			return theme.fg("error", "✗");
 		}
-		if (this.result?.isError) {
-			return theme.fg("error", "error");
+		if (this.result && !this.isPartial) {
+			return theme.fg("success", "✓");
 		}
 		if (this.executionStarted) {
-			return theme.fg("bashMode", `${workingIconFrame(getWorkingPulseFrame())} running`);
+			// Violet, not bash's green: this is work in flight, not a shell.
+			return theme.fg("working", workingIconFrame(getWorkingPulseFrame()));
 		}
-		return theme.fg("muted", "queued");
+		/* A circle, not a diamond. The working pulse cycles ◇◈◆◈ and its first
+		   frame is ◇ — so a queued row drawn with ◇ was indistinguishable from a
+		   running one for a quarter of every cycle. The diamonds mean work; a
+		   hollow circle means not started. */
+		return theme.fg("dim", "○");
 	}
 
 	private getTextOutput(): string {

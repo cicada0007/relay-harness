@@ -13,7 +13,11 @@ import { createEditToolDefinition } from "../src/core/tools/edit.js";
 import { createAgentConnectionToolDefinition } from "../src/modes/agent-connection/tool-definition.js";
 import { ToolExecutionComponent } from "../src/modes/interactive/components/tool-execution.js";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
-import { getWorkingPulseFrame, workingIconFrame } from "../src/modes/interactive/theme/working-icon.js";
+import {
+	getWorkingPulseFrame,
+	WORKING_ICON_FRAMES,
+	workingIconFrame,
+} from "../src/modes/interactive/theme/working-icon.js";
 
 function createBaseToolDefinition(name = "custom_tool"): ToolDefinition {
 	return {
@@ -319,7 +323,7 @@ describe("ToolExecutionComponent parity", () => {
 		);
 		component.updateResult({ content: [], details: { diff: "+1 after", firstChangedLine: 1 }, isError: false });
 		const rendered = stripAnsi(component.render(120).join("\n"));
-		expect(rendered).toContain("edit · done");
+		expect(rendered).toContain("✓ edit");
 		expect(rendered).not.toContain("README.md");
 		expect(rendered).not.toContain("+1 after");
 	});
@@ -389,7 +393,7 @@ describe("ToolExecutionComponent parity", () => {
 		);
 		component.updateResult({ content: [], details: { diff: "+1 after", firstChangedLine: 1 }, isError: false });
 		const rendered = stripAnsi(component.render(120).join("\n"));
-		expect(rendered).toContain("edit · done");
+		expect(rendered).toContain("✓ edit");
 		expect(rendered).not.toContain("README.md");
 		expect(rendered).not.toContain("+1 after");
 	});
@@ -773,19 +777,17 @@ describe("ToolExecutionComponent parity", () => {
 			process.cwd(),
 		);
 		const queuedLines = component.render(100);
-		expect(stripAnsi(queuedLines.join("\n"))).toContain("bash · queued");
-		expect(stripAnsi(queuedLines[0])).toContain("bash · queued");
+		expect(stripAnsi(queuedLines.join("\n"))).toContain("○ bash");
+		expect(stripAnsi(queuedLines[0])).toContain("○ bash");
 
 		component.markExecutionStarted();
 		// Running status leads with the animated working glyph for the current frame.
-		expect(stripAnsi(component.render(100).join("\n"))).toContain(
-			`bash · ${workingIconFrame(getWorkingPulseFrame())} running`,
-		);
+		expect(stripAnsi(component.render(100).join("\n"))).toContain(`${workingIconFrame(getWorkingPulseFrame())} bash`);
 
 		component.updateResult({ content: [{ type: "text", text: "hello" }], details: undefined, isError: false }, false);
 		const lines = component.render(100);
 		const rendered = stripAnsi(lines.join("\n"));
-		expect(rendered).toContain("bash · done");
+		expect(rendered).toContain("✓ bash");
 		expect(rendered).toContain("$ echo hello");
 		expect(rendered).toContain("hello");
 
@@ -796,6 +798,25 @@ describe("ToolExecutionComponent parity", () => {
 			expect(line.startsWith("\x1b[48;")).toBe(true);
 			expect(line.endsWith("\x1b[49m")).toBe(true);
 		}
+	});
+
+	test("never draws a queued row with a glyph the running pulse also uses", () => {
+		/* The pulse cycles ◇◈◆◈. A queued glyph taken from that set is invisible
+		   for a quarter of every cycle — a tool that has not started looks exactly
+		   like one that is working. Caught by a real render; pinned so the next
+		   glyph choice cannot reintroduce it. */
+		const component = new ToolExecutionComponent(
+			"bash",
+			"tool-glyph",
+			{ command: "echo hello" },
+			{},
+			createBashToolDefinition(process.cwd()),
+			createFakeTui(),
+			process.cwd(),
+		);
+		const queued = stripAnsi(component.render(100).join("\n"));
+		const queuedGlyph = queued.trim().charAt(0);
+		expect(WORKING_ICON_FRAMES).not.toContain(queuedGlyph);
 	});
 
 	test("shows the error status in the rail panel header", () => {
@@ -814,7 +835,7 @@ describe("ToolExecutionComponent parity", () => {
 			false,
 		);
 		const rendered = stripAnsi(component.render(100).join("\n"));
-		expect(rendered).toContain("bash · error");
+		expect(rendered).toContain("✗ bash");
 	});
 
 	test("falls back when custom renderers are absent", () => {

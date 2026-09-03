@@ -9,6 +9,7 @@ import { agentMessageBodyLines, agentMessagePreview, agentMessageSummaryLine } f
 import { normalizeErrorDetails, summarizeErrorDetails } from "./collapsible-error.js";
 import { renderDiffSeparator, renderRichDiff } from "./diff.js";
 import { countChangedLines, FILE_CHANGE_DIFF_INDENT, formatFileChangeSummaryLine } from "./edit-summary.js";
+import { formatDuration } from "./format-duration.js";
 import { expandCollapseHint } from "./keybinding-hints.js";
 
 export interface IPythonCellContentBlock {
@@ -268,16 +269,6 @@ function readErrorDetails(value: unknown): IpythonErrorDetails | undefined {
 			? record.traceback.filter((line): line is string => typeof line === "string")
 			: [],
 	};
-}
-
-function formatDuration(durationMs: number | undefined): string | undefined {
-	if (durationMs === undefined) {
-		return undefined;
-	}
-	if (durationMs < 1000) {
-		return `${Math.round(durationMs)}ms`;
-	}
-	return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
 function isImageBlock(block: IPythonCellContentBlock): boolean {
