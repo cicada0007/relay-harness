@@ -1,12 +1,6 @@
 import type { ThinkingLevel } from "@relay/agent-core";
-import { Container, type SelectItem, SelectList, type SelectListLayoutOptions } from "@relay/tui";
-import { getSelectListTheme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
-
-const THINKING_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
-	minPrimaryColumnWidth: 12,
-	maxPrimaryColumnWidth: 32,
-};
+import { Container, type SelectItem, type SelectList } from "@relay/tui";
+import { MenuPanelSelectComponent } from "./menu-panel-select.js";
 
 const LEVEL_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 	off: "No reasoning",
@@ -19,7 +13,7 @@ const LEVEL_DESCRIPTIONS: Record<ThinkingLevel, string> = {
 };
 
 export class ThinkingSelectorComponent extends Container {
-	private selectList: SelectList;
+	private readonly panel: MenuPanelSelectComponent;
 
 	constructor(
 		currentLevel: ThinkingLevel,
@@ -28,41 +22,24 @@ export class ThinkingSelectorComponent extends Container {
 		onCancel: () => void,
 	) {
 		super();
-
-		const thinkingLevels: SelectItem[] = availableLevels.map((level) => ({
+		const items: SelectItem[] = availableLevels.map((level) => ({
 			value: level,
 			label: level,
 			description: LEVEL_DESCRIPTIONS[level],
 		}));
-
-		this.addChild(new DynamicBorder());
-
-		this.selectList = new SelectList(
-			thinkingLevels,
-			thinkingLevels.length,
-			getSelectListTheme(),
-			THINKING_SELECT_LIST_LAYOUT,
-		);
-
-		const currentIndex = thinkingLevels.findIndex((item) => item.value === currentLevel);
-		if (currentIndex !== -1) {
-			this.selectList.setSelectedIndex(currentIndex);
-		}
-
-		this.selectList.onSelect = (item) => {
-			onSelect(item.value as ThinkingLevel);
-		};
-
-		this.selectList.onCancel = () => {
-			onCancel();
-		};
-
-		this.addChild(this.selectList);
-
-		this.addChild(new DynamicBorder());
+		this.panel = new MenuPanelSelectComponent({
+			title: "How hard should it think?",
+			subtitle: "Deeper reasoning is slower and costs more.",
+			items,
+			selectedValue: currentLevel,
+			layout: { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 32 },
+			onSelect: (item) => onSelect(item.value as ThinkingLevel),
+			onCancel,
+		});
+		this.addChild(this.panel);
 	}
 
 	getSelectList(): SelectList {
-		return this.selectList;
+		return this.panel.getSelectList();
 	}
 }

@@ -11,8 +11,8 @@ import {
 	Text,
 } from "@relay/tui";
 import { theme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
 import { keyText } from "./keybinding-hints.js";
+import { MenuPanel } from "./menu-panel.js";
 
 type EnabledIds = string[] | null;
 
@@ -118,26 +118,26 @@ export class ScopedModelsSelectorComponent extends Container implements Focusabl
 		this.enabledIds = config.enabledModelIds === null ? null : [...config.enabledModelIds];
 		this.filteredItems = this.buildItems();
 
-		this.addChild(new DynamicBorder());
-		this.addChild(new Spacer(1));
-		this.addChild(new Text(theme.fg("accent", theme.bold("Model Configuration")), 0, 0));
-		this.addChild(
-			new Text(theme.fg("muted", `Session-only. ${keyText("app.models.save")} to save to settings.`), 0, 0),
-		);
-		this.addChild(new Spacer(1));
+		/* A MenuPanel, like every other menu in the product. This had its own
+		   frame: two full-width rules around a hand-rolled accent title. The
+		   accent goes with them — in the onboarding vocabulary a panel title is
+		   bold text, and violet is spent on the selection, not the heading. */
+		const panel = new MenuPanel({
+			title: "Which models Ctrl+P cycles",
+			subtitle: `Session-only. ${keyText("app.models.save")} to save to settings.`,
+		});
+		this.addChild(panel);
 
 		this.searchInput = new Input();
-		this.addChild(this.searchInput);
-		this.addChild(new Spacer(1));
+		panel.addChild(this.searchInput);
+		panel.addChild(new Spacer(1));
 
 		this.listContainer = new Container();
-		this.addChild(this.listContainer);
+		panel.addChild(this.listContainer);
 
-		this.addChild(new Spacer(1));
+		panel.addChild(new Spacer(1));
 		this.footerText = new Text(this.getFooterText(), 0, 0);
-		this.addChild(this.footerText);
-
-		this.addChild(new DynamicBorder());
+		panel.addChild(this.footerText);
 		this.updateList();
 	}
 

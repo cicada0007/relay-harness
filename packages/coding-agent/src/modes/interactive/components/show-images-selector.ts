@@ -1,43 +1,28 @@
-import { Container, type SelectItem, SelectList, type SelectListLayoutOptions } from "@relay/tui";
-import { getSelectListTheme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
-
-const SHOW_IMAGES_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
-	minPrimaryColumnWidth: 12,
-	maxPrimaryColumnWidth: 32,
-};
+import { Container, type SelectItem, type SelectList } from "@relay/tui";
+import { MenuPanelSelectComponent } from "./menu-panel-select.js";
 
 export class ShowImagesSelectorComponent extends Container {
-	private selectList: SelectList;
+	private readonly panel: MenuPanelSelectComponent;
 
 	constructor(currentValue: boolean, onSelect: (show: boolean) => void, onCancel: () => void) {
 		super();
-
 		const items: SelectItem[] = [
 			{ value: "yes", label: "Yes", description: "Show image type and dimensions" },
 			{ value: "no", label: "No", description: "Show text placeholder instead" },
 		];
-
-		this.addChild(new DynamicBorder());
-
-		this.selectList = new SelectList(items, 5, getSelectListTheme(), SHOW_IMAGES_SELECT_LIST_LAYOUT);
-
-		this.selectList.setSelectedIndex(currentValue ? 0 : 1);
-
-		this.selectList.onSelect = (item) => {
-			onSelect(item.value === "yes");
-		};
-
-		this.selectList.onCancel = () => {
-			onCancel();
-		};
-
-		this.addChild(this.selectList);
-
-		this.addChild(new DynamicBorder());
+		this.panel = new MenuPanelSelectComponent({
+			title: "Show images in the transcript?",
+			items,
+			selectedValue: currentValue ? "yes" : "no",
+			maxVisibleItems: 5,
+			layout: { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 32 },
+			onSelect: (item) => onSelect(item.value === "yes"),
+			onCancel,
+		});
+		this.addChild(this.panel);
 	}
 
 	getSelectList(): SelectList {
-		return this.selectList;
+		return this.panel.getSelectList();
 	}
 }

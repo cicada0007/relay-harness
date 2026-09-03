@@ -1,15 +1,9 @@
-import { Container, type SelectItem, SelectList, type SelectListLayoutOptions } from "@relay/tui";
-import { getAvailableThemes, getSelectListTheme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
-
-const THEME_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
-	minPrimaryColumnWidth: 12,
-	maxPrimaryColumnWidth: 32,
-};
+import { Container, type SelectItem, type SelectList } from "@relay/tui";
+import { getAvailableThemes } from "../theme/theme.js";
+import { MenuPanelSelectComponent } from "./menu-panel-select.js";
 
 export class ThemeSelectorComponent extends Container {
-	private selectList: SelectList;
-	private onPreview: (themeName: string) => void;
+	private readonly panel: MenuPanelSelectComponent;
 
 	constructor(
 		currentTheme: string,
@@ -18,42 +12,27 @@ export class ThemeSelectorComponent extends Container {
 		onPreview: (themeName: string) => void,
 	) {
 		super();
-		this.onPreview = onPreview;
-
-		const themes = getAvailableThemes();
-		const themeItems: SelectItem[] = themes.map((name) => ({
+		const items: SelectItem[] = getAvailableThemes().map((name) => ({
 			value: name,
 			label: name,
 			description: name === currentTheme ? "(current)" : undefined,
 		}));
-
-		this.addChild(new DynamicBorder());
-
-		this.selectList = new SelectList(themeItems, 10, getSelectListTheme(), THEME_SELECT_LIST_LAYOUT);
-
-		const currentIndex = themes.indexOf(currentTheme);
-		if (currentIndex !== -1) {
-			this.selectList.setSelectedIndex(currentIndex);
-		}
-
-		this.selectList.onSelect = (item) => {
-			onSelect(item.value);
-		};
-
-		this.selectList.onCancel = () => {
-			onCancel();
-		};
-
-		this.selectList.onSelectionChange = (item) => {
-			this.onPreview(item.value);
-		};
-
-		this.addChild(this.selectList);
-
-		this.addChild(new DynamicBorder());
+		this.panel = new MenuPanelSelectComponent({
+			title: "Theme",
+			subtitle: "Moving the selection previews the theme.",
+			items,
+			selectedValue: currentTheme,
+			maxVisibleItems: 10,
+			layout: { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 32 },
+			onSelect: (item) => onSelect(item.value),
+			onCancel,
+		});
+		// Live preview as the selection moves — the reason this selector exists.
+		this.panel.getSelectList().onSelectionChange = (item) => onPreview(item.value);
+		this.addChild(this.panel);
 	}
 
 	getSelectList(): SelectList {
-		return this.selectList;
+		return this.panel.getSelectList();
 	}
 }
