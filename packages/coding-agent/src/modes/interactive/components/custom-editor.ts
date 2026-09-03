@@ -130,15 +130,21 @@ export class CustomEditor extends Editor {
 
 	override render(width: number): string[] {
 		let lines = super.render(width);
+		/* These rows replace ones the base class already framed, so they are built
+		   at the frame's inner width and bracketed back into it. Building them at
+		   the full width instead drew the prompt box with no sides on exactly the
+		   rows this class owns — which, for the placeholder, is the state the
+		   prompt is in whenever nobody is typing. */
+		const inner = this.getFrameContentWidth(width);
 		if (this.placeholder && this.getText().length === 0 && lines.length >= 2) {
-			lines = [lines[0]!, this.renderPlaceholderLine(width), ...lines.slice(2)];
+			lines = [lines[0]!, this.encloseInFrame(this.renderPlaceholderLine(inner), width), ...lines.slice(2)];
 		}
 		const headerLine = this.getHeaderLine?.();
 		if (headerLine !== undefined && lines.length >= 2) {
 			lines = [
 				lines[0]!,
-				this.renderHeaderContentLine(headerLine, width),
-				this.renderHeaderContentLine("", width),
+				this.encloseInFrame(this.renderHeaderContentLine(headerLine, inner), width),
+				this.encloseInFrame(this.renderHeaderContentLine("", inner), width),
 				...lines.slice(1),
 			];
 		}

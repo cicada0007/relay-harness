@@ -1,5 +1,6 @@
 import type { AutocompleteProvider, EditorTheme, OverlayHandle, TUI } from "@relay/tui";
 import { CURSOR_MARKER, setKeybindings, visibleWidth } from "@relay/tui";
+import stripAnsi from "strip-ansi";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import { CustomEditor } from "../src/modes/interactive/components/custom-editor.js";
@@ -286,5 +287,53 @@ describe("CustomEditor", () => {
 		editor.getHeaderLine = () => undefined;
 
 		expect(editor.render(40)).toEqual(withoutCallback);
+	});
+});
+
+describe("the prompt box keeps its sides on every row", () => {
+	/* The box is drawn by the base editor around the rows it produces, and this
+	   class swaps in its own — a placeholder, a queue header — afterwards. Built
+	   at the full width they overflowed the frame and rendered with no sides,
+	   which for the placeholder is the state the prompt sits in whenever nobody
+	   is typing. The pin that existed tested the base editor, so it never saw it. */
+	it("brackets the placeholder row, empty and over a painted surface", () => {
+		const editor = new CustomEditor(
+			fakeTui,
+			{ ...editorTheme, backgroundColor: passthrough },
+			new KeybindingsManager(),
+			{ frameStyle: "box", paddingX: 2, placeholder: 'Try "fix bugs in @<filepath>"' },
+		);
+
+		const lines = editor.render(60).map(stripAnsi);
+
+		expect(lines[0]?.startsWith("╭")).toBe(true);
+		expect(lines[lines.length - 1]?.endsWith("╯")).toBe(true);
+		for (const line of lines.slice(1, -1)) {
+			expect(line.startsWith("│"), `row must open the frame: ${line}`).toBe(true);
+			expect(line.endsWith("│"), `row must close the frame: ${line}`).toBe(true);
+		}
+		expect(lines.join("\n")).toContain("fix bugs in");
+		for (const line of editor.render(60)) {
+			expect(visibleWidth(line)).toBe(60);
+		}
+	});
+
+	it("brackets a header row too", () => {
+		const editor = new CustomEditor(
+			fakeTui,
+			{ ...editorTheme, backgroundColor: passthrough },
+			new KeybindingsManager(),
+			{ frameStyle: "box", paddingX: 2 },
+		);
+		editor.setText("hello");
+		editor.getHeaderLine = () => "follow-up 1 · enter steers";
+
+		const lines = editor.render(60).map(stripAnsi);
+
+		for (const line of lines.slice(1, -1)) {
+			expect(line.startsWith("│"), `row must open the frame: ${line}`).toBe(true);
+			expect(line.endsWith("│"), `row must close the frame: ${line}`).toBe(true);
+		}
+		expect(lines.join("\n")).toContain("follow-up 1");
 	});
 });

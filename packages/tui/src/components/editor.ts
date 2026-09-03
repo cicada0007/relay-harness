@@ -536,7 +536,7 @@ export class Editor implements Component, Focusable {
 		// A box goes around a painted surface as happily as around rules: the
 		// mockup's prompt has both a fill and a hairline, and the surface's own
 		// first and last rows are the blanks the corners sit on.
-		const boxed = this.frameStyle === "box" && width >= MIN_BOXED_EDITOR_WIDTH;
+		const boxed = this.isBoxed(width);
 		const frameWidth = boxed ? width - 2 : width;
 		const { useBackgroundSurface, paddingX, promptPrefixText, promptPrefixWidth, inputWidth } =
 			this.getRenderMetrics(frameWidth);
@@ -673,6 +673,30 @@ export class Editor implements Component, Focusable {
 	 * is bracketed and padded to the same inner width so the right side lands in
 	 * one column. Zero-width markers are why padding is measured, not counted.
 	 */
+	/**
+	 * The width a subclass has to build a replacement row in.
+	 *
+	 * CustomEditor swaps in its own lines — a placeholder, a header — after this
+	 * class has framed the ones it produced. Those need the same two columns
+	 * taken off, and the same brackets put back, or the frame renders with its
+	 * sides missing on exactly the rows a subclass owns.
+	 */
+	protected getFrameContentWidth(width: number): number {
+		return this.isBoxed(width) ? width - 2 : width;
+	}
+
+	/** Bracket a subclass-built row so it lands inside the frame like the rest. */
+	protected encloseInFrame(line: string, width: number): string {
+		if (!this.isBoxed(width)) return line;
+		const inner = width - 2;
+		const padding = " ".repeat(Math.max(0, inner - visibleWidth(line)));
+		return this.borderColor("│") + line + padding + this.borderColor("│");
+	}
+
+	private isBoxed(width: number): boolean {
+		return this.frameStyle === "box" && width >= MIN_BOXED_EDITOR_WIDTH;
+	}
+
 	private closeFrameSides(lines: string[], inner: number): string[] {
 		const side = this.borderColor("│");
 		return lines.map((line, index) => {
