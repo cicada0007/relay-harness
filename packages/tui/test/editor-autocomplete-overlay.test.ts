@@ -42,8 +42,8 @@ describe("editor autocomplete overlay", () => {
 		const editor = await createOpenAutocomplete();
 		const lines = editor.render(40);
 
-		assert.equal(lines[0]?.includes("\x1b_pi:autocomplete:"), false);
-		assert.equal(lines[1]?.includes("\x1b_pi:autocomplete:"), true);
+		assert.equal(lines[0]?.includes("\x1b_relay:autocomplete:"), false);
+		assert.equal(lines[1]?.includes("\x1b_relay:autocomplete:"), true);
 	});
 
 	it("closes synchronously when typing leaves the completion context", async () => {

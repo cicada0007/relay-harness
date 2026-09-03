@@ -477,7 +477,7 @@ describe("TUI overlay options", () => {
 		it("renders above its marker without moving the anchored content", async () => {
 			const terminal = new VirtualTerminal(20, 8);
 			const tui = new TUI(terminal);
-			const marker = "\x1b_pi:test-overlay\x07";
+			const marker = "\x1b_relay:test-overlay\x07";
 			const content = new StaticOverlay([
 				"transcript 1",
 				"transcript 2",
@@ -510,7 +510,7 @@ describe("TUI overlay options", () => {
 		it("applies vertical offsets to marker-anchored overlays", async () => {
 			const terminal = new VirtualTerminal(20, 8);
 			const tui = new TUI(terminal);
-			const marker = "\x1b_pi:offset-overlay\x07";
+			const marker = "\x1b_relay:offset-overlay\x07";
 			const content = new StaticOverlay([
 				"transcript 1",
 				"transcript 2",
@@ -543,7 +543,7 @@ describe("TUI overlay options", () => {
 		it("anchors above fullscreen dock content", async () => {
 			const terminal = new VirtualTerminal(20, 8);
 			const tui = new TUI(terminal);
-			const marker = "\x1b_pi:fullscreen-overlay\x07";
+			const marker = "\x1b_relay:fullscreen-overlay\x07";
 			const transcript = new StaticOverlay([
 				"transcript 1",
 				"transcript 2",

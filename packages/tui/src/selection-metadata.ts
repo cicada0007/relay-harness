@@ -1,6 +1,6 @@
 import { createAnsiCodeExtractor, visibleWidth } from "./utils.js";
 
-const TABLE_MARKER_PREFIX = "\x1b_pi:table:";
+const TABLE_MARKER_PREFIX = "\x1b_relay:table:";
 const TABLE_START_MARKER = `${TABLE_MARKER_PREFIX}start\x07`;
 const TABLE_END_MARKER = `${TABLE_MARKER_PREFIX}end\x07`;
 

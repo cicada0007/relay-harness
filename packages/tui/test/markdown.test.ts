@@ -358,7 +358,7 @@ describe("Markdown component", () => {
 			assert.ok(urlRegions.length > 1, "URL cell should wrap across physical lines");
 			assert.strictEqual(statusRegions.length, urlRegions.length);
 			assert.ok(
-				lines.every((line) => !line.includes("\x1b_pi:table:")),
+				lines.every((line) => !line.includes("\x1b_relay:table:")),
 				"metadata markers must be stripped",
 			);
 			assert.ok(urlRegions.every((region) => region.table === urlRegions[0].table));

@@ -299,6 +299,16 @@ export class CustomEditor extends Editor {
 		const placeholderWidth = Math.max(0, inputWidth - 1);
 		const placeholderText = truncateToWidth(this.placeholder ?? "", placeholderWidth, "");
 		const cursorMarker = this.focused && !this.isShowingAutocomplete() ? CURSOR_MARKER : "";
+		/* The cursor block stays a raw SGR, deliberately.
+		   The rewrap moves hand-written ANSI behind theme helpers, and this was on
+		   that list — but both helpers go through chalk, and chalk suppresses
+		   styling when it decides the stream is not a terminal. Routed through
+		   either one, the cursor emitted a plain space and disappeared. Inversion
+		   here is not decoration: it IS the caret. \x1b[7m always emits.
+
+		   The trailing full reset applies only without a background: \x1b[27m
+		   un-inverts while leaving a colour the caller may still rely on, and the
+		   surfaced editor needs its background to survive the cursor. */
 		const cursorReset = this.backgroundColor ? "\x1b[27m" : "\x1b[0m";
 		const displayText = `${cursorMarker}\x1b[7m ${cursorReset}${this.placeholderColor(placeholderText)}`;
 		const padding = " ".repeat(Math.max(0, placeholderWidth - visibleWidth(placeholderText)));

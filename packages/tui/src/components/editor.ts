@@ -280,7 +280,7 @@ export class Editor implements Component, Focusable {
 	private autocompleteStartToken: number = 0;
 	private autocompleteRequestId: number = 0;
 	private autocompleteOverlay?: OverlayHandle;
-	private readonly autocompleteAnchorMarker = `\x1b_pi:autocomplete:${++autocompleteAnchorId}\x07`;
+	private readonly autocompleteAnchorMarker = `\x1b_relay:autocomplete:${++autocompleteAnchorId}\x07`;
 	private readonly autocompleteOverlayComponent: Component = {
 		render: (width) => this.renderAutocompleteOverlay(width),
 		invalidate: () => this.autocompleteList?.invalidate(),

@@ -126,7 +126,10 @@ export function isFocusable(component: Component | null): component is Component
  * Components emit this at the cursor position when focused.
  * TUI finds and strips this marker, then positions the hardware cursor there.
  */
-export const CURSOR_MARKER = "\x1b_pi:c\x07";
+/* An APC marker the renderer writes and strips within the same pass — never
+   persisted, never shown. Renamed off the upstream product because a grep for
+   its name is how the next person decides whether this is still a fork. */
+export const CURSOR_MARKER = "\x1b_relay:c\x07";
 
 export { visibleWidth };
 
