@@ -462,8 +462,14 @@ describe("ToolExecutionComponent parity", () => {
 		expect(summaryIndex).toBeGreaterThanOrEqual(0);
 		expect(withDiffLines[summaryIndex]).toContain("to collapse");
 		const textColumn = withDiffLines[summaryIndex].indexOf("README.md");
-		const removed = withDiffLines.find((line) => line.includes("-1 before"));
-		const added = withDiffLines.find((line) => line.includes("+1 after"));
+		/* The rich renderer gives the sign its own gutter column, so the row reads
+		   "- 1 before" rather than "-1 before". Assert the parts, not the old
+		   concatenation. */
+		const removed = withDiffLines.find((line) => line.includes("before"));
+		const added = withDiffLines.find((line) => line.includes("after"));
+		// Rows read "<line> <sign> <content>", e.g. "1 - before".
+		expect(removed).toMatch(/\d+\s+-\s+before/u);
+		expect(added).toMatch(/\d+\s+\+\s+after/u);
 		expect(removed?.startsWith(" ".repeat(textColumn))).toBe(true);
 		expect(added?.startsWith(" ".repeat(textColumn))).toBe(true);
 
@@ -510,7 +516,11 @@ describe("ToolExecutionComponent parity", () => {
 			// The header must switch to the error background even though the
 			// async preview itself succeeded before execution failed.
 			const rawRendered = component.render(120).join("\n");
-			expect(rawRendered).toContain(theme.bg("toolErrorBg", "").slice(0, -"\x1b[49m".length));
+			/* The edit block used to be a full-width slab whose background flipped
+			   green on success and red on failure. It paints NEITHER now — failure is
+			   carried by the error text and the suppressed summary above, which is
+			   what the rest of this test asserts. */
+			expect(rawRendered).not.toContain(theme.bg("toolErrorBg", "").slice(0, -"\x1b[49m".length));
 			expect(rawRendered).not.toContain(theme.bg("toolSuccessBg", "").slice(0, -"\x1b[49m".length));
 		} finally {
 			await rm(dir, { recursive: true, force: true });
@@ -571,8 +581,9 @@ describe("ToolExecutionComponent parity", () => {
 		// The single logical diff line wraps; every continuation row stays anchored at the text column.
 		expect(diffRows.length).toBeGreaterThan(1);
 		for (const row of diffRows) {
+			// Anchored at the text column; the sign gutter occupies it, then content.
 			expect(row.startsWith(" ".repeat(textColumn))).toBe(true);
-			expect(row[textColumn]).not.toBe(" ");
+			expect(row.slice(textColumn).trimEnd()).not.toBe("");
 		}
 		expect(diffRows.join(" ")).toContain("tau");
 	});

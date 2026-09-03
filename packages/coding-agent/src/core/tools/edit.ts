@@ -1,14 +1,15 @@
 import type { AgentTool } from "@relay/agent-core";
-import { Box, type Component, Container, Spacer, Text, wrapTextWithAnsi } from "@relay/tui";
+import { Box, type Component, Container, Spacer, Text } from "@relay/tui";
 import { constants } from "fs";
 import { access as fsAccess, readFile as fsReadFile, writeFile as fsWriteFile } from "fs/promises";
 import { type Static, Type } from "typebox";
-import { renderDiff } from "../../modes/interactive/components/diff.js";
+import { renderDiff, renderRichDiff } from "../../modes/interactive/components/diff.js";
 import {
 	countChangedLines,
 	FILE_CHANGE_DIFF_INDENT,
 	formatFileChangeSummaryLine,
 } from "../../modes/interactive/components/edit-summary.js";
+import { getLanguageFromPath } from "../../modes/interactive/theme/theme.js";
 import type { ToolDefinition } from "../extensions/types.js";
 import {
 	applyEditsToNormalizedContent,
@@ -229,47 +230,40 @@ function formatEditResult(
 
 	const resultDiff = result.details?.diff;
 	if (resultDiff && resultDiff !== previewDiff) {
+		/* Still the legacy renderer: this returns a string for a plain Text child,
+		   which never learns the render width that renderRichDiff needs. It is the
+		   rare path — the applied diff differing from the predicted one — and
+		   converting it means giving this its own width-aware component, which is
+		   its own change rather than a rider on this one. */
 		return renderDiff(resultDiff, { filePath: rawPath ?? undefined });
 	}
 
 	return undefined;
 }
 
-function getEditHeaderBg(
-	preview: EditPreview | undefined,
-	settledError: boolean | undefined,
-	theme: typeof import("../../modes/interactive/theme/theme.js").theme,
-): (text: string) => string {
-	if (settledError || (preview && "error" in preview)) {
-		return (text: string) => theme.bg("toolErrorBg", text);
-	}
-	if (preview) {
-		return (text: string) => theme.bg("toolSuccessBg", text);
-	}
-	return (text: string) => theme.bg("toolPendingBg", text);
-}
-
-// Width-aware `╰─ <path> +N -M` summary plus optional indented diff rows: the
-// summary truncates to one row and wrapped diff lines keep the indent column.
 class EditChangeSummaryComponent implements Component {
 	constructor(
 		private readonly rawPath: string,
 		private readonly cwd: string,
 		private readonly change: { added: number; removed: number },
 		private readonly diffsExpanded: boolean | undefined,
-		private readonly diffLines: readonly string[] | undefined,
+		/* The diff TEXT, not pre-rendered lines. renderRichDiff needs the width to
+		   lay out full-bleed rows, and only render() knows it — building the rows
+		   at construction time is what forced the old renderer's wrap-after-the-fact
+		   treatment. */
+		private readonly diffText: string | undefined,
 	) {}
 
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, width);
 		const lines = [formatFileChangeSummaryLine(this.rawPath, this.cwd, this.change, this.diffsExpanded, safeWidth)];
-		if (this.diffLines !== undefined) {
+		if (this.diffText !== undefined) {
 			const indent = FILE_CHANGE_DIFF_INDENT.slice(0, Math.max(0, safeWidth - 1));
 			const contentWidth = Math.max(1, safeWidth - indent.length);
-			for (const line of this.diffLines) {
-				for (const row of wrapTextWithAnsi(line, contentWidth)) {
-					lines.push(`${indent}${row}`);
-				}
+			for (const row of renderRichDiff(this.diffText, contentWidth, {
+				language: getLanguageFromPath(this.rawPath),
+			})) {
+				lines.push(`${indent}${row}`);
 			}
 		}
 		return lines;
@@ -285,7 +279,10 @@ function buildEditCallComponent(
 	expanded: boolean,
 	cwd: string,
 ): EditCallRenderComponent {
-	component.setBgFn(getEditHeaderBg(component.preview, component.settledError, theme));
+	/* No background. This block used to paint a full-width slab that flipped
+	   green on success and red on failure — the loudest thing on screen for the
+	   most ordinary event in the product. The state is already in the diff's own
+	   +/- rows and in the error text below. */
 	component.clear();
 	component.addChild(new Text(formatEditCall(args, theme), 0, 0));
 
@@ -313,7 +310,7 @@ function buildEditCallComponent(
 			// hint, which the latest tool row owns), matching thinking and
 			// agent-message hints.
 			expanded,
-			expanded ? renderDiff(component.preview.diff).split("\n") : undefined,
+			expanded ? component.preview.diff : undefined,
 		),
 	);
 	return component;
