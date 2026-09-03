@@ -105,11 +105,44 @@ input.on("line", (line) => {
 }
 
 describe("IpythonKernelProvisioner", () => {
+	/*
+	 * Every provisioner this suite builds gets disposed before the temp dir goes.
+	 *
+	 * Ten of these tests used to call prewarm() or ensure() and simply return,
+	 * leaving a startup in flight. afterEach then deleted tempDir — including the
+	 * fake python the startup was about to spawn — so a retry could fire against
+	 * a script that no longer existed, in whatever test happened to be running by
+	 * then. That is why this file failed roughly one full-suite run in three and
+	 * never once in isolation.
+	 */
+	const startedProvisioners: IpythonKernelProvisioner[] = [];
+
+	function trackProvisioner(provisioner: IpythonKernelProvisioner): IpythonKernelProvisioner {
+		startedProvisioners.push(provisioner);
+		return provisioner;
+	}
+
 	beforeEach(() => {
 		tempDir = mkdtempSync(join(tmpdir(), "relay-provisioner-"));
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		/* Dispose BEFORE the rmSync: the order is the whole point.
+		   Bounded, because dispose() does NOT always settle — after an ensure
+		   caller is aborted it can hang indefinitely, which is a product question
+		   worth its own look and not something a teardown should wait out. A
+		   provisioner that will not settle in two seconds has still had its
+		   shutdown requested, which is what stops it spawning into a deleted
+		   temp dir. */
+		while (startedProvisioners.length > 0) {
+			const provisioner = startedProvisioners.pop();
+			try {
+				await Promise.race([provisioner?.dispose(), new Promise((resolve) => setTimeout(resolve, 2000).unref())]);
+			} catch {
+				// A provisioner the test already disposed, or one whose startup
+				// failed, is exactly what we expect here.
+			}
+		}
 		if (tempDir) {
 			rmSync(tempDir, { recursive: true, force: true });
 			tempDir = "";
@@ -121,7 +154,7 @@ describe("IpythonKernelProvisioner", () => {
 		const snapshotDir = join(tempDir, "snapshots");
 		mkdirSync(snapshotDir, { recursive: true });
 		const python = writeFakeReplRuntime(marker);
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python, snapshotDir });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python, snapshotDir }));
 		try {
 			await expect(provisioner.ensure()).rejects.toThrow(/Failed to initialize rlm runtime/);
 			// The failed kernel's teardown (final snapshot flush included) completed
@@ -135,7 +168,7 @@ describe("IpythonKernelProvisioner", () => {
 
 	it("memoizes concurrent ensure() calls into one startup", async () => {
 		const { python, countRuns } = writeFakePython();
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python }));
 
 		const [a, b] = await Promise.allSettled([provisioner.ensure(), provisioner.ensure()]);
 		expect(a.status).toBe("rejected");
@@ -145,7 +178,7 @@ describe("IpythonKernelProvisioner", () => {
 
 	it("retries after a failed startup instead of caching the rejection", async () => {
 		const { python, countRuns } = writeFakePython();
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python }));
 
 		await expect(provisioner.ensure()).rejects.toThrow(/Kernel exited before ready/);
 		await expect(provisioner.ensure()).rejects.toThrow(/Kernel exited before ready/);
@@ -154,7 +187,7 @@ describe("IpythonKernelProvisioner", () => {
 
 	it("prewarm() swallows the failure and the next ensure() starts fresh", async () => {
 		const { python, countRuns } = writeFakePython();
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python }));
 
 		provisioner.prewarm();
 		expect(provisioner.manager).toBeUndefined();
@@ -168,7 +201,7 @@ describe("IpythonKernelProvisioner", () => {
 
 	it("replays the current startup stage to listeners attaching mid-flight", async () => {
 		const { python } = writeFakePython({ sleepSeconds: 1 });
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python }));
 
 		provisioner.prewarm();
 		const messages: string[] = [];
@@ -179,7 +212,7 @@ describe("IpythonKernelProvisioner", () => {
 
 	it("dispose() settles a startup that is still in flight", async () => {
 		const { python } = writeFakePython();
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python }));
 
 		provisioner.prewarm();
 		await provisioner.dispose();
@@ -192,7 +225,7 @@ describe("IpythonKernelProvisioner", () => {
 		const gate = new Promise<void>((r) => {
 			release = r;
 		});
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python, readyGate: gate });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python, readyGate: gate }));
 
 		const started = provisioner.ensure().catch(() => {});
 		const disposed = provisioner.dispose(); // aborts while the boot waits on readyGate
@@ -207,7 +240,7 @@ describe("IpythonKernelProvisioner", () => {
 		const gate = new Promise<void>((r) => {
 			release = r;
 		});
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python, readyGate: gate });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python, readyGate: gate }));
 		const controller = new AbortController();
 
 		const started = provisioner.ensure(undefined, controller.signal);
@@ -226,7 +259,7 @@ describe("IpythonKernelProvisioner", () => {
 		const gate = new Promise<void>((r) => {
 			release = r;
 		});
-		const provisioner = new IpythonKernelProvisioner(tempDir, { python, readyGate: gate });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { python, readyGate: gate }));
 
 		const started = provisioner.ensure().catch(() => {});
 		await new Promise((r) => setTimeout(r, 50));
@@ -238,13 +271,13 @@ describe("IpythonKernelProvisioner", () => {
 	});
 
 	it("namespace maintenance returns null when no kernel is running", async () => {
-		const provisioner = new IpythonKernelProvisioner(tempDir, {});
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, {}));
 		expect(await provisioner.listNamespaceNames()).toBeNull();
 		expect(await provisioner.pruneOversizedVariables()).toBeNull();
 	});
 
 	it("does not dispose a running kernel when an ensure caller is aborted", async () => {
-		const provisioner = new IpythonKernelProvisioner(tempDir, {});
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, {}));
 		const dispose = vi.fn(async () => {});
 		const manager = { dispose, isRunning: true } as unknown as KernelClient;
 		Object.assign(
@@ -266,7 +299,7 @@ describe("IpythonKernelProvisioner", () => {
 	});
 
 	it("removes startup progress listeners when an ensure caller is aborted", async () => {
-		const provisioner = new IpythonKernelProvisioner(tempDir, {});
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, {}));
 		Object.assign(
 			provisioner as unknown as {
 				managerPromise: Promise<KernelClient>;
@@ -367,7 +400,7 @@ describe("IpythonKernelProvisioner", () => {
 
 	it("does not delete the on-disk snapshot (the kernel survives compaction)", async () => {
 		const snapshotDir = join(tempDir, "artifacts");
-		const provisioner = new IpythonKernelProvisioner(tempDir, { snapshotDir });
+		const provisioner = trackProvisioner(new IpythonKernelProvisioner(tempDir, { snapshotDir }));
 		const dill = join(snapshotDir, "kernel-state.dill");
 		const manifest = join(snapshotDir, "kernel-state.json");
 		mkdirSync(snapshotDir, { recursive: true });
