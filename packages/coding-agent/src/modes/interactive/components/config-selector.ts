@@ -11,15 +11,15 @@ import {
 	Input,
 	matchesKey,
 	Spacer,
+	Text,
 	truncateToWidth,
-	visibleWidth,
 } from "@relay/tui";
 import { CONFIG_DIR_NAME } from "../../../config.js";
 import type { PathMetadata, ResolvedPaths, ResolvedResource } from "../../../core/package-manager.js";
 import type { PackageSource, SettingsManager } from "../../../core/settings-manager.js";
 import { theme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
-import { rawKeyHint } from "./keybinding-hints.js";
+import { keyHint, rawKeyHint } from "./keybinding-hints.js";
+import { MenuPanel } from "./menu-panel.js";
 
 type ResourceType = "extensions" | "skills" | "prompts" | "themes";
 
@@ -156,24 +156,6 @@ type FlatEntry =
 	| { type: "group"; group: ResourceGroup }
 	| { type: "subgroup"; subgroup: ResourceSubgroup; group: ResourceGroup }
 	| { type: "item"; item: ResourceItem };
-
-class ConfigSelectorHeader implements Component {
-	invalidate(): void {}
-
-	render(width: number): string[] {
-		const title = theme.bold("Resource Configuration");
-		const sep = theme.fg("muted", " · ");
-		const hint = rawKeyHint("space", "toggle") + sep + rawKeyHint("esc", "close");
-		const hintWidth = visibleWidth(hint);
-		const titleWidth = visibleWidth(title);
-		const spacing = Math.max(1, width - titleWidth - hintWidth);
-
-		return [
-			truncateToWidth(`${title}${" ".repeat(spacing)}${hint}`, width, ""),
-			theme.fg("muted", "Type to filter resources"),
-		];
-	}
-}
 
 class ResourceList implements Component, Focusable {
 	private groups: ResourceGroup[];
@@ -342,8 +324,10 @@ class ResourceList implements Component, Focusable {
 			} else {
 				// Resource item (cursor only on items)
 				const item = entry.item;
-				const cursor = isSelected ? "> " : "  ";
-				const checkbox = item.enabled ? theme.fg("success", "[x]") : theme.fg("dim", "[ ]");
+				/* No "> " cursor and no [x] boxes: the row says on or off in words,
+				   and the selection is shown the way every other menu shows it. */
+				const cursor = isSelected ? "› " : "  ";
+				const checkbox = item.enabled ? theme.fg("success", "on ") : theme.fg("dim", "off");
 				const name = isSelected ? theme.bold(item.displayName) : item.displayName;
 				lines.push(truncateToWidth(`${cursor}    ${checkbox} ${name}`, width, "..."));
 			}
@@ -578,23 +562,24 @@ export class ConfigSelectorComponent extends Container implements Focusable {
 
 		const groups = buildGroups(resolvedPaths);
 
-		// Add header
+		/* A MenuPanel with the title and hints the panel already knows how to draw,
+		   in place of two rules around a hand-rolled header that laid its own title
+		   and key hints out with manual space padding. */
 		this.addChild(new Spacer(1));
-		this.addChild(new DynamicBorder());
-		this.addChild(new Spacer(1));
-		this.addChild(new ConfigSelectorHeader());
-		this.addChild(new Spacer(1));
+		const panel = new MenuPanel({
+			title: "Skills, prompts and extensions",
+			subtitle: "Type to filter. Space turns one on or off.",
+		});
+		this.addChild(panel);
 
-		// Resource list
 		this.resourceList = new ResourceList(groups, settingsManager, cwd, agentDir);
 		this.resourceList.onCancel = onClose;
 		this.resourceList.onExit = onExit;
 		this.resourceList.onToggle = () => requestRender();
-		this.addChild(this.resourceList);
+		panel.addChild(this.resourceList);
 
-		// Bottom border
-		this.addChild(new Spacer(1));
-		this.addChild(new DynamicBorder());
+		panel.addChild(new Spacer(1));
+		panel.addChild(new Text(`${rawKeyHint("space", "toggle")}  ${keyHint("tui.select.cancel", "close")}`, 1, 0));
 	}
 
 	getResourceList(): ResourceList {

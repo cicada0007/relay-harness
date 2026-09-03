@@ -13,7 +13,7 @@ import {
 import type { IdleEvictionMinutes } from "../../../core/session-action-store.js";
 import type { MermaidRenderingMode, ThinkingDisplay, WarningSettings } from "../../../core/settings-manager.js";
 import { getSelectListTheme, getSettingsListTheme, theme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
+import { MenuPanel } from "./menu-panel.js";
 
 const SETTINGS_SUBMENU_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	minPrimaryColumnWidth: 12,
@@ -142,7 +142,10 @@ class SelectSubmenu extends Container {
 	) {
 		super();
 
-		this.addChild(new Text(theme.bold(theme.fg("accent", title)), 0, 0));
+		/* Bold text, not accent. In this vocabulary the violet is spent on what is
+		   selected; a heading that also wears it competes with the row the user is
+		   actually pointing at. */
+		this.addChild(new Text(theme.bold(theme.fg("text", title)), 0, 0));
 
 		if (description) {
 			this.addChild(new Spacer(1));
@@ -440,7 +443,14 @@ export class SettingsSelectorComponent extends Container {
 			values: ["true", "false"],
 		});
 
-		this.addChild(new DynamicBorder());
+		/* MenuPanel, in place of two full-width rules. Settings is the menu people
+		   open most, and it was the one with no title at all: a list of switches
+		   between two lines. */
+		const panel = new MenuPanel({
+			title: "Settings",
+			subtitle: "How Relay looks and behaves.",
+		});
+		this.addChild(panel);
 
 		this.settingsList = new SettingsList(
 			items,
@@ -516,8 +526,7 @@ export class SettingsSelectorComponent extends Container {
 			{ enableSearch: true },
 		);
 
-		this.addChild(this.settingsList);
-		this.addChild(new DynamicBorder());
+		panel.addChild(this.settingsList);
 	}
 
 	getSettingsList(): SettingsList {

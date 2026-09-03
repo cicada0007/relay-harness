@@ -5,14 +5,13 @@ import {
 	getKeybindings,
 	Input,
 	Spacer,
-	Text,
 	TruncatedText,
 	truncateToWidth,
 } from "@relay/tui";
 import type { AgentConnectionSessionTreeNode } from "../../agent-connection/index.js";
 import { theme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
 import { keyHint, keyText } from "./keybinding-hints.js";
+import { MenuPanel } from "./menu-panel.js";
 
 /** Gutter info: position (displayIndent where connector was) and whether to show │ */
 interface GutterInfo {
@@ -1170,9 +1169,12 @@ export class TreeSelectorComponent extends Container implements Focusable {
 
 		this.labelInputContainer = new Container();
 
+		/* MenuPanel draws the title; the keymap becomes its subtitle. This was two
+		   rules around a hand-indented heading and a single very long line of key
+		   hints. */
 		this.addChild(new Spacer(1));
-		this.addChild(new DynamicBorder());
-		this.addChild(new Text(theme.bold("  Session Tree"), 1, 0));
+		const panel = new MenuPanel({ title: "Session tree" });
+		this.addChild(panel);
 		const filterKeys = [
 			keyText("app.tree.filter.default"),
 			keyText("app.tree.filter.noTools"),
@@ -1181,7 +1183,7 @@ export class TreeSelectorComponent extends Container implements Focusable {
 			keyText("app.tree.filter.all"),
 		].join("/");
 		const cycleKeys = `${keyText("app.tree.filter.cycleForward")}/${keyText("app.tree.filter.cycleBackward")}`;
-		this.addChild(
+		panel.addChild(
 			new TruncatedText(
 				theme.fg(
 					"muted",
@@ -1191,13 +1193,11 @@ export class TreeSelectorComponent extends Container implements Focusable {
 				0,
 			),
 		);
-		this.addChild(new SearchLine(this.treeList));
-		this.addChild(new DynamicBorder());
+		panel.addChild(new SearchLine(this.treeList));
 		this.addChild(new Spacer(1));
 		this.addChild(this.treeContainer);
 		this.addChild(this.labelInputContainer);
 		this.addChild(new Spacer(1));
-		this.addChild(new DynamicBorder());
 	}
 
 	private showLabelInput(entryId: string, currentLabel: string | undefined): void {
