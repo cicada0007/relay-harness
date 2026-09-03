@@ -112,7 +112,10 @@ export class SubagentSummaryLine implements Component, Focusable {
 		if (width < 2) return lines;
 		const safeWidth = width;
 		const inner = safeWidth - 2;
-		const label = theme.fg("accent", "[1msubagents[22m");
+		/* A raw ESC byte was embedded in this source file, so the bold here was
+		   invisible to every grep for \x1b and survived two de-branding sweeps.
+		   The tray is passive chrome: violet is for intent and for work in flight. */
+		const label = theme.fg("muted", theme.bold("subagents"));
 		const top = truncateToWidth(
 			`${theme.fg("border", "╭─ ")}${label}${theme.fg("border", ` ${"─".repeat(Math.max(0, inner - 3 - visibleWidth(label)))}╮`)}`,
 			safeWidth,

@@ -124,11 +124,13 @@ describe("InteractiveMode feature hints", () => {
 		expect(featureHintDeck.next).toHaveBeenCalledTimes(1);
 		expect(requestRender).toHaveBeenCalledTimes(1);
 
+		/* The label used to shimmer on a 160ms timer, forever, beside text the
+		   reader had already finished. Motion in Relay means work in flight, and a
+		   hint is not work — so the hint now holds still, ANSI included. The timer
+		   is left driving the deck; only the pixels stopped moving. */
 		vi.advanceTimersByTime(FEATURE_HINT_ANIMATION_INTERVAL_MS);
-		const animatedLines = featureHintContainer.children[0]?.render(24) ?? [];
-		expect(stripAnsi(animatedLines[0] ?? "")).toBe(stripAnsi(lines[0] ?? ""));
-		expect(animatedLines[0]).not.toBe(lines[0]);
-		expect(requestRender).toHaveBeenCalledTimes(2);
+		const laterLines = featureHintContainer.children[0]?.render(24) ?? [];
+		expect(laterLines[0]).toBe(lines[0]);
 	});
 
 	it("cancels a pending hint when the loader stops", () => {

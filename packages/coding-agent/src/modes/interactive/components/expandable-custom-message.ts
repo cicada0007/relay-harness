@@ -29,5 +29,5 @@ export abstract class ExpandableCustomMessageBox extends Box {
 
 /** Bold custom-message label like `[refinement]`. */
 export function customMessageLabel(name: string): string {
-	return theme.fg("customMessageLabel", `\x1b[1m[${name}]\x1b[22m`);
+	return theme.fg("tag", theme.bold(`[${name}]`));
 }

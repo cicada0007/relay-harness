@@ -2,31 +2,22 @@ import { type Component, truncateToWidth, visibleWidth } from "@relay/tui";
 import { theme } from "../theme/theme.js";
 
 const LABEL = "Hint:";
-const SHIMMER_RADIUS = 1;
-const SHIMMER_PAUSE_FRAMES = 14;
 
+/**
+ * Kept so callers that drive the animation clock keep compiling; nothing moves.
+ *
+ * The label used to shimmer — a highlight travelling through "Hint:" on a 160ms
+ * timer, forever, next to text the user has already read. The only motion in
+ * Relay is a thing that is actually happening: work in flight. A hint is not
+ * happening.
+ */
 export const FEATURE_HINT_ANIMATION_INTERVAL_MS = 160;
 
-function renderLabelShimmer(characters: string[], frame: number): string {
-	if (characters.length === 0) return "";
-
-	const travelFrames = characters.length + SHIMMER_RADIUS * 2;
-	const phase = frame % (travelFrames + SHIMMER_PAUSE_FRAMES);
-	const center = phase - SHIMMER_RADIUS;
-	return characters
-		.map((character, index) =>
-			theme.fg(Math.abs(index - center) <= SHIMMER_RADIUS ? "muted" : "thinkingText", character),
-		)
-		.join("");
-}
-
 export class FeatureHintComponent implements Component {
-	private frame = 0;
-
 	constructor(private readonly text: string) {}
 
 	advance(): void {
-		this.frame++;
+		// Nothing animates.
 	}
 
 	invalidate(): void {}
@@ -37,7 +28,7 @@ export class FeatureHintComponent implements Component {
 		const displayText = truncateToWidth(`${LABEL} ${this.text}`, availableWidth);
 		const characters = Array.from(displayText);
 		const labelLength = Math.min(LABEL.length, characters.length);
-		const label = renderLabelShimmer(characters.slice(0, labelLength), this.frame);
+		const label = theme.fg("dim", characters.slice(0, labelLength).join(""));
 		const hint = theme.fg("muted", characters.slice(labelLength).join(""));
 		const line = `${" ".repeat(paddingX)}${label}${hint}`;
 

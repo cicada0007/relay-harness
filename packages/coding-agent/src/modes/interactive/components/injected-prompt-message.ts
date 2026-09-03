@@ -139,7 +139,7 @@ export class InjectedPromptMessageComponent extends Container {
 
 	private heartbeatHeaderText(): string {
 		const details = this.message.details as HeartbeatPromptDetails | undefined;
-		const pulse = theme.fg("error", "♥");
+		const pulse = theme.fg("working", "♥");
 		const schedule = theme.fg("muted", heartbeatPromptSchedule(details?.schedule));
 		const hint = this.expanded ? "" : ` ${expandCollapseHint("app.tools.expand", false)}`;
 		return `${pulse} ${theme.fg("muted", "Heartbeat prompt")}${theme.fg("dim", " · ")}${schedule}${theme.fg("dim", hint)}`;

@@ -10491,7 +10491,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			await this.renderCurrentSessionState();
 			for (const [id, image] of retainedImages) this.pastedImages.set(id, image);
 			this.chatContainer.addChild(new Spacer(1));
-			this.chatContainer.addChild(new Text(`${theme.fg("accent", "✓ New session started")}`, 1, 1));
+			this.chatContainer.addChild(new Text(`${theme.fg("success", "✓ New session started")}`, 1, 1));
 			this.ui.requestRender();
 			const images = options.prompt ? this.collectImagesFor(options.prompt) : undefined;
 			if (options.name) await this.agentConnection.setSessionName(options.name);
@@ -10538,7 +10538,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(
-				new Text(`${theme.fg("accent", "✓ Debug log written")}\n${theme.fg("muted", debugLogPath)}`, 1, 1),
+				new Text(`${theme.fg("success", "✓ Debug log written")}\n${theme.fg("muted", debugLogPath)}`, 1, 1),
 			);
 			this.ui.requestRender();
 		} catch (error: unknown) {

@@ -32,7 +32,7 @@
 	},
 	"colors": {
 		"accent": "primary",
-		"border": "primary",
+		"border": "grid",
 		"borderAccent": "primary",
 		"borderMuted": "grid",
 		"success": "success",
