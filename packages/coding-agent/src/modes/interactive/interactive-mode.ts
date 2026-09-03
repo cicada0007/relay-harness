@@ -241,6 +241,8 @@ import {
 	countDirectSubagentStatuses,
 	countRosterSubagentStatuses,
 	SubagentSummaryLine,
+	subagentRowsFromRoster,
+	subagentRowsFromSnapshots,
 } from "./components/subagent-summary-line.js";
 import { ThinkingSelectorComponent } from "./components/thinking-selector.js";
 import {
@@ -6468,19 +6470,28 @@ export class InteractiveMode {
 		// snapshots carry the bar. A public parent with zero roster children shows zero.
 		const sessionOnRoster =
 			rosterSummaries?.some((row) => row.sessionId === this.connectionState?.sessionId) === true;
-		this.subagentSummaryLine.setSubagentCounts(
-			rosterSummaries && sessionOnRoster
-				? countRosterSubagentStatuses(
-						rosterSummaries,
-						{
-							activeSessionId: this.connectionState?.activeSessionId,
-							sessionId: this.connectionState?.sessionId,
-							sessionFile: this.connectionState?.sessionFile,
-						},
-						activeHeartbeatSessionIds,
-					)
-				: countDirectSubagentStatuses(this.subagentSnapshots.values(), this.rlmNodeId, activeHeartbeatSessionIds),
-		);
+		const self = {
+			activeSessionId: this.connectionState?.activeSessionId,
+			sessionId: this.connectionState?.sessionId,
+			sessionFile: this.connectionState?.sessionFile,
+		};
+		// Counts and rows come from the same source, so the box can never say
+		// "2 running" above rows that disagree with it.
+		if (rosterSummaries && sessionOnRoster) {
+			this.subagentSummaryLine.setSubagentCounts(
+				countRosterSubagentStatuses(rosterSummaries, self, activeHeartbeatSessionIds),
+			);
+			this.subagentSummaryLine.setSubagentRows(
+				subagentRowsFromRoster(rosterSummaries, self, activeHeartbeatSessionIds),
+			);
+		} else {
+			this.subagentSummaryLine.setSubagentCounts(
+				countDirectSubagentStatuses(this.subagentSnapshots.values(), this.rlmNodeId, activeHeartbeatSessionIds),
+			);
+			this.subagentSummaryLine.setSubagentRows(
+				subagentRowsFromSnapshots(this.subagentSnapshots.values(), this.rlmNodeId, activeHeartbeatSessionIds),
+			);
+		}
 		if (!this.subagentSummaryLine.isSelectable() && this.subagentSummaryLine.focused) this.focusEditor();
 	}
 

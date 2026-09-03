@@ -4,8 +4,34 @@ import { isDirectAgentChild } from "../../agents-view/agents-view-state.js";
 import { type AgentRosterStatus, classifyAgentStatus } from "../../daemon/agent-roster.js";
 import { classifySessionRosterStatus, type SessionSummary } from "../../daemon/daemon-session-list.js";
 import { theme } from "../theme/theme.js";
+import { formatClockDuration } from "./format-duration.js";
 import { renderHairlineBox } from "./hairline-box.js";
 import { keyText } from "./keybinding-hints.js";
+
+/**
+ * One background agent, as the tray shows it.
+ *
+ * Both sources the counts come from — the in-process snapshots and the daemon's
+ * roster — can produce this, and the rows are built from whichever source the
+ * counts came from so the two can never disagree with each other.
+ */
+/** Past this the box would cost the transcript more rows than it is worth. */
+const MAX_TRAY_ROWS = 3;
+
+/** The dot's colour is the row's state; nothing repeats it in words. */
+const ROW_STATUS_ROLE: Readonly<Record<AgentRosterStatus, "success" | "warning" | "dim">> = {
+	running: "success",
+	idle: "warning",
+	inactive: "dim",
+};
+
+export interface SubagentRow {
+	label: string;
+	status: AgentRosterStatus;
+	/** What it is doing, in a few words: an activity, or its own recap. */
+	detail: string | undefined;
+	durationMs: number | undefined;
+}
 
 export interface SubagentSummaryCounts {
 	total: number;
@@ -66,6 +92,7 @@ export function countRosterSubagentStatuses(
 export class SubagentSummaryLine implements Component, Focusable {
 	focused = false;
 	private counts: SubagentSummaryCounts = { total: 0, running: 0, idle: 0, inactive: 0 };
+	private rows: readonly SubagentRow[] = [];
 	private openable = false;
 
 	onOpen?: () => void;
@@ -80,6 +107,17 @@ export class SubagentSummaryLine implements Component, Focusable {
 
 	setSubagentCounts(counts: SubagentSummaryCounts): void {
 		this.counts = counts;
+	}
+
+	/**
+	 * The agents themselves, when there are few enough to be a glance.
+	 *
+	 * Bounded because this box sits in the dock, and every row it grows is a row
+	 * the transcript loses for the life of the run. Past the bound the counts say
+	 * it better anyway, and the full roster is one keypress away.
+	 */
+	setSubagentRows(rows: readonly SubagentRow[]): void {
+		this.rows = rows.length > MAX_TRAY_ROWS ? [] : rows;
 	}
 
 	setOpenable(openable: boolean): void {
@@ -131,7 +169,7 @@ export class SubagentSummaryLine implements Component, Focusable {
 		const gap = Math.max(1, inner - 2 - visibleWidth(counts) - visibleWidth(openHint));
 		const body = `${counts}${" ".repeat(gap)}${theme.fg("dim", openHint)}`;
 		lines.push(
-			...renderHairlineBox([body], width, {
+			...renderHairlineBox([body, ...this.renderRows(inner)], width, {
 				title: theme.fg("muted", theme.bold("subagents")),
 				selected: this.focused,
 			}),
@@ -156,7 +194,79 @@ export class SubagentSummaryLine implements Component, Focusable {
 		return [theme.fg("muted", `${renderedLeft}${" ".repeat(padding)}${renderedRight}`)];
 	}
 
-	invalidate(): void {
-		// Render output is derived from counts and focus state.
+	/**
+	 * `● label   what it is doing        1m 04s`
+	 *
+	 * The dot carries the state, so the words "running" and "idle" are not
+	 * repeated per row — the counts line above already names them once. Elapsed
+	 * is right-aligned and gives way first, then the detail: a row whose label
+	 * has been cut says nothing at all about which agent it is.
+	 */
+	private renderRows(inner: number): string[] {
+		if (this.rows.length === 0 || inner < 12) return [];
+		const rows: string[] = [];
+		for (const row of this.rows) {
+			const dot = theme.fg(ROW_STATUS_ROLE[row.status], "●");
+			const elapsed = row.durationMs === undefined ? "" : formatClockDuration(row.durationMs);
+			const label = truncateToWidth(row.label, Math.max(8, Math.floor(inner * 0.3)), "…");
+			const used = 2 + visibleWidth(label) + (elapsed ? visibleWidth(elapsed) + 2 : 0);
+			const detailRoom = inner - used - 3;
+			const detail = row.detail !== undefined && detailRoom >= 8 ? truncateToWidth(row.detail, detailRoom, "…") : "";
+			const left = `${dot} ${theme.fg("text", label)}${detail ? `  ${theme.fg("muted", detail)}` : ""}`;
+			const pad = Math.max(1, inner - 2 - visibleWidth(left) - visibleWidth(elapsed));
+			rows.push(`${left}${" ".repeat(pad)}${theme.fg("dim", elapsed)}`);
+		}
+		return rows;
 	}
+
+	invalidate(): void {
+		// Render output is derived from counts, rows and focus state.
+	}
+}
+
+/** Rows from the in-process snapshots, the source used without a daemon roster. */
+export function subagentRowsFromSnapshots(
+	children: Iterable<AgentConnectionRlmChildAgentSnapshot>,
+	parentId: string | undefined,
+	activeHeartbeatSessionIds: ReadonlySet<string>,
+): SubagentRow[] {
+	const rows: SubagentRow[] = [];
+	for (const child of children) {
+		if (child.parentId !== parentId || child.status === "cancelled") continue;
+		rows.push({
+			label: child.sessionName ?? child.label,
+			status: classifySubagentSnapshotStatus(child, activeHeartbeatSessionIds),
+			// The activity is what it is doing right now; the recap is what it last
+			// did. Prefer the present tense when there is one.
+			detail: child.activity
+				? child.activity.toolName
+					? `${child.activity.kind} ${child.activity.toolName}`
+					: child.activity.kind
+				: child.recap,
+			durationMs: child.durationMs,
+		});
+	}
+	return rows;
+}
+
+/** Rows from the daemon roster, which knows about sessions this process does not own. */
+export function subagentRowsFromRoster(
+	summaries: readonly SessionSummary[],
+	self: { activeSessionId?: string; sessionId?: string; sessionFile?: string },
+	activeHeartbeatSessionIds: ReadonlySet<string>,
+): SubagentRow[] {
+	const rows: SubagentRow[] = [];
+	for (const summary of summaries) {
+		if (!isDirectAgentChild(summary, self)) continue;
+		rows.push({
+			label: summary.sessionName ?? summary.sessionId,
+			status:
+				summary.activeSessionId !== undefined && activeHeartbeatSessionIds.has(summary.activeSessionId)
+					? "running"
+					: (summary.rosterStatus ?? classifySessionRosterStatus(summary)),
+			detail: summary.summary,
+			durationMs: undefined,
+		});
+	}
+	return rows;
 }

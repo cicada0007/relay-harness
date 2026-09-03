@@ -328,6 +328,7 @@ describe("supervisor roster subscription", () => {
 			await barClient.waitForHello();
 			const connection = new DaemonAgentConnection(barClient, "parent-active");
 			const setSubagentCounts = vi.fn();
+			const setSubagentRows = vi.fn();
 			const bar = Object.assign(Object.create(InteractiveMode.prototype), {
 				agentConnection: connection,
 				connectionState: { activeSessionId: "parent-active", sessionId: "parent" },
@@ -337,7 +338,7 @@ describe("supervisor roster subscription", () => {
 				]),
 				rlmNodeId: undefined,
 				heartbeatCatalog: [],
-				subagentSummaryLine: { setSubagentCounts, isSelectable: () => false, focused: false },
+				subagentSummaryLine: { setSubagentCounts, setSubagentRows, isSelectable: () => false, focused: false },
 				scheduleHeartbeatManagerRefresh: vi.fn(),
 				updateWorkingPulse: vi.fn(),
 				syncWorkingLoader: vi.fn(),

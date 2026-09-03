@@ -85,6 +85,9 @@ const MAGIC_LINE_PATTERN = /^\s*!/;
 // Two columns, matching the code body's "› "/"  " gutter so output aligns under it.
 const OUTPUT_INDENT = "  ";
 
+/** How much of a running command's output the collapsed cell shows. */
+const RUNNING_TAIL_LINES = 4;
+
 const SGR_PATTERN = /\x1b\[([0-9;]*)m/g;
 
 /**
@@ -366,6 +369,7 @@ export class IPythonCellComponent implements Component {
 		}
 
 		if (!this.state.expanded) {
+			this.renderRunningTail(lines, safeWidth, details);
 			return this.renderCache.set(safeWidth, cacheVersion, lines);
 		}
 
@@ -727,6 +731,36 @@ export class IPythonCellComponent implements Component {
 
 		for (const row of rows) {
 			lines.push(row);
+		}
+	}
+
+	/**
+	 * The last few lines a running command has printed.
+	 *
+	 * Output is otherwise only rendered when the cell is expanded, which left a
+	 * seven-minute command showing a spinner, a token count and nothing else —
+	 * the one moment a person most wants to know what is happening. The mockup
+	 * gives that its own live-log block; here it belongs under the cell that is
+	 * doing the work, where it costs no new chrome and disappears by itself when
+	 * the cell settles into its one-line summary.
+	 *
+	 * Bounded to the last few lines on purpose: a build that prints thousands of
+	 * lines must not push the transcript around, and the tail is a glance, not a
+	 * log. Expanding the cell is still how you read all of it.
+	 */
+	private renderRunningTail(lines: string[], width: number, details: IpythonDetails): void {
+		if (this.state.isPartial !== true) return;
+		const streamed = [details.stdout, details.stderr, details.backgroundOutput, textFromBlocks(this.state.content)]
+			.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+			.join("\n");
+		if (!streamed) return;
+		const tail = streamed
+			.split(/\r?\n/)
+			.map((line) => line.trimEnd())
+			.filter((line) => line.length > 0)
+			.slice(-RUNNING_TAIL_LINES);
+		for (const line of tail) {
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("dim", line), width);
 		}
 	}
 
