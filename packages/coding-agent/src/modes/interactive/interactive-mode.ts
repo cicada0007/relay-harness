@@ -212,6 +212,7 @@ import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
 import { FEATURE_HINT_ANIMATION_INTERVAL_MS, FeatureHintComponent } from "./components/feature-hint.js";
 import { FooterComponent } from "./components/footer.js";
+import { formatClockDuration } from "./components/format-duration.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
@@ -226,6 +227,7 @@ import {
 } from "./components/refinement-outcome-message.js";
 import { type RelaySignInAction, RelaySignInComponent } from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
+import { SessionStripComponent } from "./components/session-strip.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
 import { SideQuestionComponent } from "./components/side-question.js";
 import { SkillInvocationMessageComponent } from "./components/skill-invocation-message.js";
@@ -956,6 +958,9 @@ export class InteractiveMode {
 	private promptDock: Container;
 	// wraps the active footer so custom-footer swaps reflect in both layouts
 	private footerSlot: Container;
+	/** Dollars spent, refreshed with the context snapshot at each turn's end. */
+	private sessionCostUsd: number | undefined;
+	private sessionStrip: SessionStripComponent;
 	private fullscreenEnabled = false;
 	private editorContainer: Container;
 	private footer: FooterComponent;
@@ -1224,6 +1229,19 @@ export class InteractiveMode {
 		this.footerDataProvider = new FooterDataProvider(this.uiServices.getInitialCwd());
 		this.footer = new FooterComponent(this.footerDataProvider);
 		this.footer.setAutoCompactEnabled(this.settingsManager.getCompactionEnabled());
+		this.sessionStrip = new SessionStripComponent(this.footerDataProvider, {
+			sessionName: () => this.getCurrentSessionName(),
+			runningMs: () => (this.turnStartedAt === undefined ? undefined : Date.now() - this.turnStartedAt),
+			contextPercent: () => {
+				const usage = this.getConnectionContextUsage();
+				// Tokens read null straight after a compaction; a percentage of an
+				// unknown is not a number worth drawing.
+				return usage && typeof usage.percent === "number" && usage.tokens !== null ? usage.percent : undefined;
+			},
+			costUsd: () => this.sessionCostUsd,
+		});
+		// Repaint the branch in place rather than waiting for the next keystroke.
+		this.footerDataProvider.onBranchChange(() => this.ui.requestRender());
 		this.setGoalAnnouncementBaseline(emptyGoalState());
 
 		this.thinkingDisplay = this.settingsManager.getThinkingDisplay();
@@ -1566,6 +1584,7 @@ export class InteractiveMode {
 		this.mainContainer.addChild(this.editorContainer);
 		this.mainContainer.addChild(this.subagentSummaryLine);
 		this.mainContainer.addChild(this.widgetContainerBelow);
+		this.footerSlot.addChild(this.sessionStrip);
 		this.footerSlot.addChild(this.footer);
 		this.mainContainer.addChild(this.footerSlot);
 		for (const component of this.getPromptDockComponents()) {
@@ -3039,6 +3058,10 @@ export class InteractiveMode {
 		this.contextUsageRefresh.lastSuccessGeneration = generation;
 		// Anything counted so far is now reflected in the snapshot; only later output is in-flight.
 		this.contextUsageTokenBaseline = this.activityTracker.getStatus().tokens;
+		// The strip shows spend, and this is the only place the session is asked for
+		// stats. Reading `cost` here costs nothing extra; asking per frame would
+		// walk every message in the session on every repaint.
+		this.sessionCostUsd = stats.cost;
 		this.patchConnectionState({ contextUsage: stats.contextUsage });
 	}
 
@@ -3582,24 +3605,9 @@ export class InteractiveMode {
 		);
 	}
 
+	/** Kept as a method because tests reach it through the prototype. */
 	private formatWorkingElapsed(elapsedMs: number): string {
-		const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
-		if (totalSeconds < 60) {
-			return `${totalSeconds}s`;
-		}
-		const minutes = Math.floor(totalSeconds / 60);
-		const seconds = totalSeconds % 60;
-		if (minutes < 60) {
-			return `${minutes}m ${seconds.toString().padStart(2, "0")}s`;
-		}
-		const hours = Math.floor(minutes / 60);
-		const remainingMinutes = minutes % 60;
-		if (hours < 24) {
-			return `${hours}h ${remainingMinutes.toString().padStart(2, "0")}m ${seconds.toString().padStart(2, "0")}s`;
-		}
-		const days = Math.floor(hours / 24);
-		const remainingHours = hours % 24;
-		return `${days}d ${remainingHours.toString().padStart(2, "0")}h ${remainingMinutes.toString().padStart(2, "0")}m ${seconds.toString().padStart(2, "0")}s`;
+		return formatClockDuration(elapsedMs);
 	}
 
 	private updateWorkingLoaderMessage(): void {
@@ -6586,10 +6594,9 @@ export class InteractiveMode {
 		const goalLabel = this.getTrayGoalLabel();
 		const heartbeatLabel = this.getTrayHeartbeatLabel();
 		const usage = this.getConnectionContextUsage();
-		const contextLabel =
-			usage && typeof usage.tokens === "number" && typeof usage.percent === "number"
-				? `${formatTokenCount(usage.tokens)} (${Math.round(usage.percent)}%)`
-				: undefined;
+		// How many tokens, not how full: the strip below carries occupancy as a
+		// meter, and the same number twice on adjacent rows is one row wasted.
+		const contextLabel = usage && typeof usage.tokens === "number" ? formatTokenCount(usage.tokens) : undefined;
 		const joined = [goalLabel, heartbeatLabel, contextLabel].filter((label) => label !== undefined).join(" · ");
 		// The tray wraps this line in its own role; see subagent-summary-line.
 		return joined ? joined : undefined;
