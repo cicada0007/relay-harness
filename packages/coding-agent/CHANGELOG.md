@@ -7,6 +7,26 @@ describes them as sections of this file.
 
 ## [Unreleased]
 
+## [0.6.77] - 2026-09-03
+
+- Typing `/` now shows thirteen commands with names you already know — /new,
+  /resume, /rewind, /compact, /usage, /login, /account, /logout, /model, /mcp,
+  /settings, /help, /quit — in one flat list. /login connects a provider the way
+  it does everywhere else; /account is your Relay sign-in. Older names run
+  silently: typing /chats simply offers /resume, with no row telling you where
+  to go. Nothing you could type before has stopped working.
+- /help fits on one screen: three groups, the less-used commands by name, and a
+  single line noting that older names still work. /help all keeps the full table.
+- The start screen draws the Relay mark with two quiet lines beside it, and the
+  "Try …" hint appears once instead of twice.
+- Thinking traces rest as a single dim line; Ctrl+T expands them, as before.
+- The provider list shows one row per provider. It no longer showed Anthropic
+  twice with an orange "subscription configured" on the row you did not use.
+- Fixed a startup crash and a "built-in skills directory not found" warning that
+  appeared only in released layouts: a package.json inside dist made the agent
+  look for its own files in dist/dist. Four resolvers shared the flaw; the walk
+  that caused it is fixed at the source.
+
 ## [0.6.76] - 2026-09-03
 
 - Typing `/` now answers with twelve rows in four groups instead of about fifty.
