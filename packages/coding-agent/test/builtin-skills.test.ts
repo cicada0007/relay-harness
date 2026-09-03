@@ -226,6 +226,42 @@ describe("builtin skills", () => {
 			expect(skills.map((s) => s.name)).toContain("skill-creator");
 		});
 
+		/* The evidence skill is the only thing that tells the agent a repository
+		   has a merge gate at all. If its directory is renamed or its frontmatter
+		   name stops matching, the loader drops it with a diagnostic nobody reads
+		   and the agent silently goes back to running the suite itself and
+		   reporting what it saw — which looks exactly like working software. */
+		it("ships the relayevals evidence skill", () => {
+			const { skills } = loadSkillsFromDir({ dir: getBundledSkillsDir(), source: "builtin" });
+
+			const relayevals = skills.find((s) => s.name === "relayevals");
+			expect(relayevals).toBeDefined();
+			expect(relayevals?.kind).toBe("markdown");
+			// Name and description are all the model sees until it opens the file.
+			expect(relayevals?.description.length).toBeGreaterThan(0);
+		});
+
+		/* These four sentences are the reason a receipt means anything. An agent
+		   that edits the policy, writes its own receipt, approves its own key or
+		   calls the work done without a PASS produces evidence that certifies
+		   nothing — and every one of them is a plausible-looking shortcut when a
+		   suite will not go green. They are pinned so a later edit to the prose
+		   cannot quietly drop one. */
+		it("tells the agent the four things it must never do", () => {
+			const { skills } = loadSkillsFromDir({ dir: getBundledSkillsDir(), source: "builtin" });
+			const filePath = skills.find((s) => s.name === "relayevals")?.filePath;
+			expect(filePath).toBeDefined();
+			// The body is deliberately not held in memory — the model opens the
+			// file when the description matches, so the file is what to assert on.
+			const body = readFileSync(filePath as string, "utf8");
+
+			expect(body).toContain("relayevals next --format json");
+			expect(body).toMatch(/Never edit `relay\.policy\.json`/);
+			expect(body).toMatch(/Never write, edit, or fabricate receipts/);
+			expect(body).toMatch(/Never approve this machine's signing key/);
+			expect(body).toMatch(/Never report the task complete unless Relay's state is `PASS`/);
+		});
+
 		it("loads the bundled goal skill as a python skill", () => {
 			const { skills } = loadSkillsFromDir({ dir: getBundledSkillsDir(), source: "builtin" });
 
