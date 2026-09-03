@@ -578,17 +578,32 @@ describe("agents view slash commands", () => {
 		expect(getReplyComposerCommandRejection("/fork")).toContain("not available here");
 	});
 
-	it("suggests session and view commands in the armed composer", async () => {
+	// One product, one vocabulary: this composer offers the names the main list
+	// offers. It went on suggesting /autonomous and /refine after they had moved,
+	// so the same command answered to two different names one view apart.
+	it("suggests session and view commands in the armed composer, under the names the main list uses", async () => {
 		const composer = createReplyComposerAutocompleteProvider(process.cwd());
 		const signal = new AbortController().signal;
 		const composerNames =
 			(await composer.getSuggestions(["/"], 0, 1, { signal }))?.items.map((item) => item.value) ?? [];
 		expect(composerNames).toEqual(
-			expect.arrayContaining(["compact", "refine", "goal", "autonomous", "name", "kill"]),
+			expect.arrayContaining(["compact", "memory", "goal", "unattended", "name", "kill"]),
 		);
+		expect(composerNames).not.toContain("refine");
+		expect(composerNames).not.toContain("autonomous");
 		expect(composerNames).not.toContain("new");
 		expect(composerNames).not.toContain("model");
 		expect(composerNames).not.toContain("settings");
+
+		// The older names still find the command, and say where it went.
+		for (const [older, moved] of [
+			["refine", "memory"],
+			["autonomous", "unattended"],
+		]) {
+			const typed = `/${older}`;
+			const items = (await composer.getSuggestions([typed], 0, typed.length, { signal }))?.items ?? [];
+			expect(items).toMatchObject([{ value: moved, label: older, description: `Now /${moved}` }]);
+		}
 	});
 
 	it("search submit always opens the selection, even for slash-prefixed text", async () => {

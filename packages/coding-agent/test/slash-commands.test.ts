@@ -1,8 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { parseNewSessionCommand } from "../src/core/new-session-command.js";
 import {
+	BUILTIN_SLASH_COMMAND_ALIAS_ROWS,
 	BUILTIN_SLASH_COMMANDS,
 	builtinSlashCommandTakesArgument,
+	getBuiltinSlashCommandDisplayName,
+	getDisplayedBuiltinSlashCommands,
+	getSlashCommandHelp,
+	getSlashCommandSurfaceGroup,
 	isBuiltinSlashCommandName,
 	isSessionSlashCommandName,
 	parseRefineCommandOptions,
@@ -11,14 +16,119 @@ import {
 	resolveBuiltinSlashCommandName,
 	resolveSlashCommand,
 	SESSION_SLASH_COMMAND_NAMES,
+	SLASH_COMMAND_SURFACE,
 } from "../src/core/slash-commands.js";
 
+describe("the list a bare slash answers with", () => {
+	test("is twelve commands in four groups, in the order it was written", () => {
+		expect(
+			SLASH_COMMAND_SURFACE.map((group) => [group.label, group.commands.map((command) => command.name)]),
+		).toEqual([
+			["chat", ["new", "rewind", "compact", "usage", "chats"]],
+			["work", ["goal", "unattended"]],
+			["setup", ["model", "connect", "settings"]],
+			["relay", ["help", "quit"]],
+		]);
+		expect(SLASH_COMMAND_SURFACE.flatMap((group) => group.commands)).toHaveLength(12);
+	});
+
+	test("says what each command does in one short sentence", () => {
+		expect(
+			SLASH_COMMAND_SURFACE.flatMap((group) => group.commands).map((row) => `/${row.name} ${row.description}`),
+		).toEqual([
+			"/new Start a new chat",
+			"/rewind Go back to an earlier message and continue there",
+			"/compact Shorten this chat to free up room",
+			"/usage Tokens, cost, and how full this chat is",
+			"/chats Open a chat you had before",
+			"/goal Give Relay something to keep working toward",
+			"/unattended Let Relay keep working while you are away",
+			"/model Pick the model and how hard it thinks",
+			"/connect Sign in, add providers, connect tools",
+			"/settings How Relay looks and behaves",
+			"/help What every command does",
+			"/quit Leave Relay",
+		]);
+		for (const group of SLASH_COMMAND_SURFACE) {
+			expect(group.label).toBe(group.label.toLowerCase());
+			for (const row of group.commands) {
+				expect(row.description.length).toBeLessThanOrEqual(60);
+				expect(row.description.endsWith(".")).toBe(false);
+				expect(row.description.toLowerCase()).not.toMatch(/session|context window|tier|toggle/);
+			}
+		}
+	});
+
+	test("every row on it is a name that runs, and nothing else claims a group", () => {
+		for (const group of SLASH_COMMAND_SURFACE) {
+			for (const row of group.commands) {
+				expect(isBuiltinSlashCommandName(row.name)).toBe(true);
+				expect(getSlashCommandSurfaceGroup(row.name)).toBe(group.label);
+			}
+		}
+		for (const command of BUILTIN_SLASH_COMMANDS) {
+			const displayName = getBuiltinSlashCommandDisplayName(command.name);
+			const onSurface = SLASH_COMMAND_SURFACE.some((group) =>
+				group.commands.some((row) => row.name === displayName),
+			);
+			expect(getSlashCommandSurfaceGroup(displayName) !== undefined).toBe(onSurface);
+		}
+	});
+
+	test("keeps the commands that moved off it typeable and findable", () => {
+		const offSurface = [
+			"fork",
+			"clone",
+			"tree",
+			"session",
+			"context",
+			"resume",
+			"name",
+			"rename",
+			"import",
+			"export",
+			"share",
+			"effort",
+			"thinking",
+			"fast",
+			"scoped-models",
+			"login",
+			"logout",
+			"relay",
+			"mcp",
+			"heartbeat",
+			"heartbeats",
+			"autonomous",
+			"refine",
+			"hotkeys",
+			"fullscreen",
+			"rlm-max-depth",
+			"logs",
+			"reload",
+			"system-prompt",
+			"clear",
+			"side",
+			"btw",
+			"copy",
+			"changelog",
+			"traces",
+			"update",
+		];
+		for (const name of offSurface) {
+			expect(isBuiltinSlashCommandName(name)).toBe(true);
+			expect(getSlashCommandSurfaceGroup(name)).toBeUndefined();
+		}
+	});
+});
+
 describe("built-in slash commands", () => {
-	test("exposes heartbeat without exposing a cron slash command", () => {
+	test("exposes repeat under its own name, without exposing a cron slash command", () => {
 		const commandNames = BUILTIN_SLASH_COMMANDS.map((command) => command.name);
 
-		expect(commandNames).toContain("heartbeat");
+		expect(commandNames).toContain("repeat");
 		expect(commandNames).not.toContain("cron");
+		expect(isBuiltinSlashCommandName("heartbeat")).toBe(true);
+		expect(resolveBuiltinSlashCommandName("heartbeat")).toBe("repeat");
 	});
 
 	test("describes the fine-grained /rlm-max-depth semantics", () => {
@@ -30,20 +140,33 @@ describe("built-in slash commands", () => {
 		});
 	});
 
-	test("exposes heartbeat syntax guidance", () => {
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "heartbeat")).toMatchObject({
+	test("exposes repeat syntax guidance", () => {
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "repeat")).toMatchObject({
 			description:
-				"Set or view a persistent heartbeat; delivery defaults to steer, use --follow-up to queue; supports pause, resume, stop, and clear",
-			argumentHint: "[status|pause|resume|stop|[every <duration>] [--steer|--follow-up] <instruction>]",
+				"Set or view a repeating instruction; delivery defaults to steer, use --follow-up to queue; supports pause, resume, stop, clear, and list",
+			argumentHint: "[status|list|pause|resume|stop|[every <duration>] [--steer|--follow-up] <instruction>]",
 			takesArgument: true,
 		});
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "repeat")?.aliases).toEqual(["heartbeat"]);
 	});
 
-	test("exposes /effort for selecting the thinking level", () => {
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "effort")).toMatchObject({
-			description: "Select reasoning/thinking level (opens selector UI)",
-			argumentHint: "[level]",
-			aliases: ["thinking"],
+	test("keeps /effort and /thinking typeable as the thinking verb of /model", () => {
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "effort")).toBeUndefined();
+		for (const name of ["effort", "thinking"]) {
+			expect(resolveSlashCommand(parseSlashCommand(`/${name}`)!)).toEqual({
+				name: "model",
+				args: "thinking",
+				originalName: name,
+				isAlias: true,
+			});
+		}
+		expect(BUILTIN_SLASH_COMMAND_ALIAS_ROWS).toContainEqual({
+			name: "effort",
+			// The row names the command it reaches, so its arguments continue that
+			// command's instead of stopping at a row that answers nothing.
+			aliasFor: "model",
+			completion: "model thinking",
+			takesArgument: false,
 		});
 	});
 
@@ -57,12 +180,18 @@ describe("built-in slash commands", () => {
 		expect(builtinSlashCommandTakesArgument("side")).toBe(true);
 	});
 
-	test("describes /mcp as the MCP Connections menu entry point", () => {
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "mcp")).toMatchObject({
-			description: "Open MCP Connections or manage MCP integrations",
-			argumentHint: "[add|list|get|remove|login|logout]",
-			takesArgument: true,
+	test("reaches MCP connections through /connect tools, with /mcp still typeable", () => {
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "connect")).toMatchObject({
+			description: "Sign in, add providers, connect tools",
+			argumentHint: "[relay|providers|tools]",
 		});
+		expect(resolveSlashCommand(parseSlashCommand("/mcp add linear")!)).toEqual({
+			name: "connect",
+			args: "tools add linear",
+			originalName: "mcp",
+			isAlias: true,
+		});
+		expect(builtinSlashCommandTakesArgument("mcp")).toBe(true);
 	});
 
 	test("exposes trace preview and backfill syntax", () => {
@@ -72,24 +201,28 @@ describe("built-in slash commands", () => {
 		});
 	});
 
-	test("exposes /relay, so signing in is reachable after the first run", () => {
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "relay")).toMatchObject({
-			description: "Show the Relay team and plan this machine is signed in to; sign in or out",
-			argumentHint: "[status|login|logout|refresh]",
-			takesArgument: true,
-		});
+	test("keeps /relay typeable, so signing in is reachable after the first run", () => {
 		expect(parseSlashCommand("/relay login")).toEqual({ name: "relay", args: "login" });
-		expect(parseSlashCommand("/relay logout")).toEqual({ name: "relay", args: "logout" });
-		expect(parseSlashCommand("/relay")).toEqual({ name: "relay", args: "" });
+		expect(resolveSlashCommand(parseSlashCommand("/relay login")!)).toEqual({
+			name: "connect",
+			args: "relay login",
+			originalName: "relay",
+			isAlias: true,
+		});
+		expect(resolveSlashCommand(parseSlashCommand("/relay")!)).toEqual({
+			name: "connect",
+			args: "relay",
+			originalName: "relay",
+			isAlias: true,
+		});
 		expect(builtinSlashCommandTakesArgument("relay")).toBe(true);
 	});
 
 	test("marks argument commands as taking a free-form argument", () => {
 		for (const [name, argumentHint] of [
-			["model", "[search]"],
-			["export", "[path]"],
-			["import", "<path.jsonl>"],
+			["model", "[thinking|priority|shortlist|search]"],
 			["name", "[name]"],
+			["new", '[--name "session name" --] [prompt]'],
 		] as const) {
 			expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === name)).toMatchObject({
 				argumentHint,
@@ -102,32 +235,83 @@ describe("built-in slash commands", () => {
 		expect(builtinSlashCommandTakesArgument("goal")).toBe(true);
 		expect(builtinSlashCommandTakesArgument("effort")).toBe(false);
 		expect(builtinSlashCommandTakesArgument("thinking")).toBe(false);
+		expect(builtinSlashCommandTakesArgument("fast")).toBe(false);
 		expect(builtinSlashCommandTakesArgument("heartbeat")).toBe(true);
 		expect(builtinSlashCommandTakesArgument("mcp")).toBe(true);
 		expect(builtinSlashCommandTakesArgument("new")).toBe(true);
 		expect(builtinSlashCommandTakesArgument("clear")).toBe(false);
+		expect(builtinSlashCommandTakesArgument("export")).toBe(true);
+		expect(builtinSlashCommandTakesArgument("share")).toBe(false);
 	});
 });
 
 describe("slash command aliases", () => {
-	test("keeps aliases hidden on canonical command entries", () => {
+	test("lists an older name on the command it resolves to, never as a command of its own", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "clear")).toBeUndefined();
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "usage")).toBeUndefined();
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "rename")).toBeUndefined();
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "new")).toMatchObject({
-			description: "Start a new session, optionally named and/or with an initial prompt",
+			description: "Start a new chat",
 			argumentHint: '[--name "session name" --] [prompt]',
 			aliases: ["clear"],
 		});
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "context")).toMatchObject({
-			description: "Show token, cost, and context usage for agent and sub-agents",
-			aliases: ["usage"],
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "usage")).toMatchObject({
+			description: "Tokens, cost, and how full this chat is",
+			aliases: ["context"],
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "name")).toMatchObject({
-			description: "Set or show the session display name",
+			description: "Set or show the name of this chat",
 			argumentHint: "[name]",
 			takesArgument: true,
 			aliases: ["rename"],
+		});
+	});
+
+	test("shows the newer name for a command the protocol still calls by its old one", () => {
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "autonomous")).toMatchObject({
+			displayName: "unattended",
+			description: "Let Relay keep working while you are away",
+		});
+		expect(getBuiltinSlashCommandDisplayName("autonomous")).toBe("unattended");
+		expect(getBuiltinSlashCommandDisplayName("refine")).toBe("memory");
+		expect(resolveBuiltinSlashCommandName("unattended")).toBe("autonomous");
+		expect(resolveBuiltinSlashCommandName("memory")).toBe("refine");
+		expect(parseSessionSlashCommand("/unattended on")).toEqual({
+			name: "autonomous",
+			args: "on",
+			text: "/unattended on",
+		});
+	});
+
+	test("hands an older name the verb of the command it moved under", () => {
+		expect(Object.fromEntries(BUILTIN_SLASH_COMMAND_ALIAS_ROWS.map((row) => [row.name, row.completion]))).toEqual({
+			clone: "rewind clone",
+			tree: "rewind tree",
+			session: "usage session",
+			resume: "chats open",
+			export: "chats export",
+			import: "chats import",
+			share: "chats share",
+			effort: "model thinking",
+			thinking: "model thinking",
+			fast: "model priority",
+			"scoped-models": "model shortlist",
+			login: "connect providers",
+			logout: "connect signout",
+			relay: "connect relay",
+			mcp: "connect tools",
+			heartbeats: "repeat list",
+		});
+		expect(resolveSlashCommand(parseSlashCommand("/export report.html")!)).toEqual({
+			name: "chats",
+			args: "export report.html",
+			originalName: "export",
+			isAlias: true,
+		});
+		expect(resolveSlashCommand(parseSlashCommand("/heartbeats")!)).toEqual({
+			name: "repeat",
+			args: "list",
+			originalName: "heartbeats",
+			isAlias: true,
 		});
 	});
 
@@ -171,26 +355,26 @@ describe("slash command aliases", () => {
 		expect(() => parseNewSessionCommand(' --name "broken')).toThrow("Unterminated quote");
 	});
 
-	test("resolves /thinking to /effort through the alias path", () => {
-		const parsed = parseSlashCommand("/thinking");
+	test("resolves /fork to /rewind through the alias path", () => {
+		const parsed = parseSlashCommand("/fork");
 
-		expect(isBuiltinSlashCommandName("thinking")).toBe(true);
-		expect(resolveBuiltinSlashCommandName("thinking")).toBe("effort");
+		expect(isBuiltinSlashCommandName("fork")).toBe(true);
+		expect(resolveBuiltinSlashCommandName("fork")).toBe("rewind");
 		expect(resolveSlashCommand(parsed!)).toEqual({
-			name: "effort",
+			name: "rewind",
 			args: "",
-			originalName: "thinking",
+			originalName: "fork",
 			isAlias: true,
 		});
 	});
 
 	test("preserves arguments when resolving aliases", () => {
-		const parsed = parseSlashCommand("/usage latest turn");
+		const parsed = parseSlashCommand("/context latest turn");
 
 		expect(resolveSlashCommand(parsed!)).toEqual({
-			name: "context",
+			name: "usage",
 			args: "latest turn",
-			originalName: "usage",
+			originalName: "context",
 			isAlias: true,
 		});
 	});
@@ -210,8 +394,10 @@ describe("slash command aliases", () => {
 describe("session slash commands", () => {
 	test("keeps the authoritative names and built-in execution metadata in sync", () => {
 		expect(
-			BUILTIN_SLASH_COMMANDS.filter((command) => command.execution === "session").map((command) => command.name),
-		).toEqual([...SESSION_SLASH_COMMAND_NAMES]);
+			BUILTIN_SLASH_COMMANDS.filter((command) => command.execution === "session")
+				.map((command) => command.name)
+				.sort(),
+		).toEqual([...SESSION_SLASH_COMMAND_NAMES].sort());
 		for (const name of SESSION_SLASH_COMMAND_NAMES) expect(isSessionSlashCommandName(name)).toBe(true);
 		expect(isSessionSlashCommandName("settings")).toBe(false);
 	});
@@ -274,5 +460,61 @@ describe("session slash commands", () => {
 		expect(parseSessionSlashCommand(" /compact")).toBeUndefined();
 		expect(parseSessionSlashCommand("/compaction")).toBeUndefined();
 		expect(parseSessionSlashCommand("/settings")).toBeUndefined();
+	});
+});
+
+describe("what /help has to answer with", () => {
+	// A command off the front page is only moved, not deleted, if some list still
+	// carries it. This is that list, and nothing gets to be missing from it.
+	test("carries every built-in exactly once, surfaced or not", () => {
+		const help = getSlashCommandHelp();
+		const listed = [...help.surfaced, ...help.more].flatMap((group) => group.commands.map((row) => row.name));
+
+		expect(new Set(listed).size).toBe(listed.length);
+		expect([...listed].sort()).toEqual(
+			getDisplayedBuiltinSlashCommands()
+				.map((command) => command.name)
+				.sort(),
+		);
+		expect(help.surfaced.flatMap((group) => group.commands)).toHaveLength(12);
+		expect(help.more.flatMap((group) => group.commands)).toHaveLength(14);
+		for (const group of [...help.surfaced, ...help.more]) {
+			for (const row of group.commands) {
+				expect(row.description.length).toBeGreaterThan(0);
+			}
+		}
+	});
+
+	test("carries every older name with the command it runs today", () => {
+		const help = getSlashCommandHelp();
+		const older = new Map(help.olderNames.map((row) => [row.name, row.runs]));
+
+		expect(older.size).toBe(help.olderNames.length);
+		// Both protocol names that moved, and every name in the alias table.
+		expect(older.get("autonomous")).toBe("unattended");
+		expect(older.get("refine")).toBe("memory");
+		expect(older.get("fast")).toBe("model priority");
+		expect(older.get("mcp")).toBe("connect tools");
+		expect(older.get("clear")).toBe("new");
+		expect(older.size).toBe(25);
+		for (const [name, runs] of older) {
+			expect(isBuiltinSlashCommandName(name)).toBe(true);
+			expect(isBuiltinSlashCommandName(runs.split(" ")[0])).toBe(true);
+			// A name is listed as older only where it is not the name shown today.
+			expect(runs.split(" ")[0]).not.toBe(name);
+		}
+	});
+
+	test("shows every command under the name it is typed under today", () => {
+		const displayed = getDisplayedBuiltinSlashCommands();
+		const byName = new Map(displayed.map((command) => [command.name, command]));
+
+		expect(byName.get("unattended")).toMatchObject({ protocolName: "autonomous", group: "work" });
+		expect(byName.get("memory")).toMatchObject({ protocolName: "refine" });
+		expect(byName.get("memory")?.aliases).toContain("refine");
+		expect(byName.get("autonomous")).toBeUndefined();
+		expect(byName.get("refine")).toBeUndefined();
+		expect(displayed.slice(0, 12).every((command) => command.group !== undefined)).toBe(true);
+		expect(displayed.slice(12).every((command) => command.group === undefined)).toBe(true);
 	});
 });

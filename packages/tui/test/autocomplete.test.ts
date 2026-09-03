@@ -86,7 +86,7 @@ describe("slash command context", () => {
 
 describe("CombinedAutocompleteProvider", () => {
 	describe("slash commands", () => {
-		it("matches command aliases while previewing and completing the canonical command", async () => {
+		it("gives an alias its own row that says where the command went", async () => {
 			const provider = new CombinedAutocompleteProvider(
 				[
 					{
@@ -102,8 +102,187 @@ describe("CombinedAutocompleteProvider", () => {
 			assert.deepStrictEqual(result, {
 				prefix: "/clear",
 				kind: "slash-command",
-				items: [{ value: "new", label: "new", description: "Start a new session" }],
+				items: [{ value: "new", label: "clear", description: "Now /new" }],
 			});
+		});
+
+		it("keeps the command and the alias apart when both match", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[{ name: "rewind", aliases: ["fork"], description: "Go back to an earlier message" }],
+				"/tmp",
+			);
+
+			const command = await getSuggestions(provider, ["/rew"], 0, 4);
+			assert.deepStrictEqual(command?.items, [
+				{ value: "rewind", label: "rewind", description: "Go back to an earlier message" },
+			]);
+
+			const alias = await getSuggestions(provider, ["/fork"], 0, 5);
+			assert.deepStrictEqual(alias?.items, [{ value: "rewind", label: "fork", description: "Now /rewind" }]);
+		});
+
+		it("completes an alias row to the command it now lives under", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[{ name: "rewind", aliases: ["fork"], description: "Go back to an earlier message" }],
+				"/tmp",
+			);
+			const result = await getSuggestions(provider, ["/fork"], 0, 5);
+			const item = result?.items[0];
+			assert.ok(item);
+
+			assert.deepStrictEqual(provider.applyCompletion(["/fork"], 0, 5, item, "/fork"), {
+				lines: ["/rewind "],
+				cursorLine: 0,
+				cursorCol: 8,
+			});
+		});
+
+		it("completes an alias that carries an argument of its own", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[
+					{ name: "model", description: "Pick the model and how hard it thinks" },
+					{ name: "fast", completion: "model priority", description: "Now /model priority" },
+				],
+				"/tmp",
+			);
+			const result = await getSuggestions(provider, ["/fast"], 0, 5);
+			assert.deepStrictEqual(result?.items, [
+				{ value: "model priority", label: "fast", description: "Now /model priority" },
+			]);
+
+			const item = result?.items[0];
+			assert.ok(item);
+			assert.deepStrictEqual(provider.applyCompletion(["/fast"], 0, 5, item, "/fast"), {
+				lines: ["/model priority "],
+				cursorLine: 0,
+				cursorCol: 16,
+			});
+		});
+
+		// A row is on the short list unless it says it is not. Reading the absence
+		// of a group as "hide me" hid every row nobody had thought to group, which
+		// is how a user's own commands fell off a list built to hide bundled ones.
+		it("answers a bare slash with the grouped short list and leaves what opts out to the filter", async () => {
+			const provider = new CombinedAutocompleteProvider(
+				[
+					{ name: "new", group: "chat", description: "Start a new chat" },
+					{ name: "usage", group: "chat", description: "Tokens, cost, and how full this chat is" },
+					{ name: "model", group: "setup", description: "Pick the model and how hard it thinks" },
+					{ name: "logs", description: "Show where logs are saved", offSurface: true },
+					{ name: "ship", description: "Run the release checklist" },
+					{ name: "skill:brain", description: "Think it through", sourceTag: "#builtin", offSurface: true },
+				],
+				"/tmp",
+			);
+
+			const bare = await getSuggestions(provider, ["/"], 0, 1);
+			assert.deepStrictEqual(
+				bare?.items.map((item) => [item.label, item.selectable]),
+				[
+					["chat", false],
+					["new", undefined],
+					["usage", undefined],
+					["setup", false],
+					["model", undefined],
+					["ship", undefined],
+				],
+			);
+
+			const typed = await getSuggestions(provider, ["/logs"], 0, 5);
+			assert.deepStrictEqual(
+				typed?.items.map((item) => item.label),
+				["logs"],
+			);
+
+			const skill = await getSuggestions(provider, ["/brain"], 0, 6);
+			assert.deepStrictEqual(
+				skill?.items.map((item) => item.label),
+				["skill:brain"],
+			);
+		});
+
+		// An older name is the same command: it shows the same hint, and its second
+		// tier continues the command's from wherever the older name left off.
+		it("gives an older name the hint and the arguments of the command it reaches", async () => {
+			// Stands in for the real verb completers: the first word picks a verb,
+			// and once it is finished the command reads whatever follows it.
+			const modelArguments = (prefix: string) => {
+				const verbs = [
+					{ value: "thinking", label: "thinking" },
+					{ value: "priority", label: "priority" },
+				];
+				const levels = [
+					{ value: "low", label: "low" },
+					{ value: "high", label: "high" },
+				];
+				const trimmed = prefix.trimStart();
+				const separator = trimmed.search(/[ \t]/);
+				if (separator === -1) return verbs.filter((verb) => verb.label.startsWith(trimmed));
+				const rest = trimmed.slice(separator + 1).trimStart();
+				if (trimmed.slice(0, separator) !== "thinking") return null;
+				return levels.filter((level) => level.label.startsWith(rest));
+			};
+			const provider = new CombinedAutocompleteProvider(
+				[
+					{
+						name: "model",
+						group: "setup",
+						description: "Pick the model and how hard it thinks",
+						argumentHint: "[thinking|priority]",
+						aliases: ["models"],
+						getArgumentCompletions: (prefix: string) => modelArguments(prefix),
+					},
+					{
+						name: "fast",
+						completion: "model priority",
+						aliasFor: "model",
+						description: "Now /model priority",
+						offSurface: true,
+					},
+					{
+						name: "effort",
+						completion: "model thinking",
+						aliasFor: "model",
+						description: "Now /model thinking",
+						offSurface: true,
+					},
+				],
+				"/tmp",
+			);
+
+			const older = await getSuggestions(provider, ["/models"], 0, 7);
+			assert.deepStrictEqual(older?.items, [
+				{
+					value: "model",
+					label: "models",
+					description: "Now /model",
+					argumentHint: "[thinking|priority]",
+				},
+			]);
+
+			const throughAlias = await getSuggestions(provider, ["/models "], 0, 8);
+			assert.deepStrictEqual(
+				throughAlias?.items.map((item) => item.label),
+				["thinking", "priority"],
+			);
+
+			// /effort means "model thinking", so it offers what follows "thinking".
+			// Its own row carries no completions: unresolved, it answered nothing.
+			const carried = await getSuggestions(provider, ["/effort "], 0, 8);
+			assert.deepStrictEqual(
+				carried?.items.map((item) => item.label),
+				["low", "high"],
+			);
+			assert.deepStrictEqual(
+				(await getSuggestions(provider, ["/effort h"], 0, 9))?.items.map((item) => item.label),
+				["high"],
+			);
+
+			// /fast means "model priority", which takes nothing further — it asks what
+			// follows "priority", not what follows nothing, which would offer it a
+			// verb it has already picked.
+			const past = await getSuggestions(provider, ["/fast "], 0, 6);
+			assert.strictEqual(past, null);
 		});
 
 		it("surfaces takesArgument on free-form-argument commands and omits it otherwise", async () => {

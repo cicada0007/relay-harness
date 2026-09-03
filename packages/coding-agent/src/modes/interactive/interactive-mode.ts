@@ -127,11 +127,14 @@ import { SessionImportFileNotFoundError } from "../../core/session-import-errors
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
 import { parseSkillBlock } from "../../core/skill-blocks.js";
 import {
-	BUILTIN_SLASH_COMMANDS,
+	BUILTIN_SLASH_COMMAND_ALIAS_ROWS,
 	builtinSlashCommandTakesArgument,
+	getDisplayedBuiltinSlashCommands,
+	getSlashCommandHelp,
 	isBuiltinSlashCommandName,
 	parseSlashCommand,
-	resolveBuiltinSlashCommandName,
+	resolveSlashCommand,
+	type SlashCommandHelpGroup,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -139,6 +142,7 @@ import {
 	type TelemetryOnboardingOutcome,
 } from "../../core/telemetry.js";
 import { type TruncationResult, truncateTail } from "../../core/tools/truncate.js";
+import { isSelfUpdateSource } from "../../package-manager-cli.js";
 import { RELAY_LOGO } from "../../themes/relay-logo.js";
 import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
@@ -184,7 +188,6 @@ import {
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
 import { getAnthropicSubscriptionAuthWarning, ProviderAuthFlows } from "./auth-flows.js";
 import { AgentMessageComponent } from "./components/agent-message.js";
-import { ArminComponent } from "./components/armin.js";
 import { AssistantMessageComponent } from "./components/assistant-message.js";
 import { BashExecutionComponent } from "./components/bash-execution.js";
 import { BorderedLoader } from "./components/bordered-loader.js";
@@ -201,9 +204,7 @@ import { isCompactAgentMessageNeighbor } from "./components/conversation-compone
 import { CountdownTimer } from "./components/countdown-timer.js";
 import { CustomEditor } from "./components/custom-editor.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
-import { DaxnutsComponent } from "./components/daxnuts.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
-import { EarendilAnnouncementComponent } from "./components/earendil-announcement.js";
 import { type FileChangeSummary, formatTotalChangeSummary, mergeTurnFileChanges } from "./components/edit-summary.js";
 import { ExtensionEditorComponent } from "./components/extension-editor.js";
 import { ExtensionInputComponent } from "./components/extension-input.js";
@@ -213,6 +214,7 @@ import { FooterComponent } from "./components/footer.js";
 import { HeartbeatManagerComponent } from "./components/heartbeat-manager.js";
 import { InjectedPromptMessageComponent, isInjectedPromptMessage } from "./components/injected-prompt-message.js";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.js";
+import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
@@ -555,7 +557,7 @@ const HEARTBEAT_ARGUMENT_COMPLETIONS: AutocompleteItem[] = [
 	{
 		value: "every ",
 		label: "every <duration> <instruction>",
-		description: "Set an interval, then add an instruction: /heartbeat every 10s Scan the logs",
+		description: "Set an interval, then add an instruction: /repeat every 10s Scan the logs",
 	},
 	{
 		value: "--steer ",
@@ -568,6 +570,60 @@ const HEARTBEAT_ARGUMENT_COMPLETIONS: AutocompleteItem[] = [
 		description: "Deliver as a follow-up after the current turn finishes",
 	},
 ];
+
+/** The heading a user's own prompt and extension commands sit under on the short list. */
+const USER_SLASH_COMMAND_GROUP = "yours";
+
+/**
+ * The second tier. A space after a surfaced command lists its verbs, which is
+ * what lets twelve rows carry the whole product: the older names are still
+ * typeable, and they are also reachable here without knowing them.
+ */
+const CHATS_VERB_COMPLETIONS: AutocompleteItem[] = [
+	{ value: "open ", label: "open", description: "Open a chat you had before" },
+	{ value: "name ", label: "name", description: "Set or show the name of this chat" },
+	{ value: "export ", label: "export", description: "Save this chat to a file" },
+	{ value: "share", label: "share", description: "Put this chat up as a gist" },
+	{ value: "import ", label: "import", description: "Replace this chat with one from a file" },
+];
+
+const MODEL_VERB_COMPLETIONS: AutocompleteItem[] = [
+	{ value: "thinking ", label: "thinking", description: "How hard the model thinks" },
+	{ value: "priority", label: "priority", description: "Trade cost for speed on models that offer it" },
+	{ value: "shortlist", label: "shortlist", description: "Pick which models you want to choose from" },
+];
+
+const CONNECT_VERB_COMPLETIONS: AutocompleteItem[] = [
+	{ value: "relay ", label: "relay", description: "Sign in to Relay, or see who is signed in" },
+	{ value: "providers", label: "providers", description: "Add or remove a model provider" },
+	{ value: "tools ", label: "tools", description: "Connect the tools Relay can use" },
+	{ value: "signout", label: "signout", description: "Sign out of a provider" },
+];
+
+const REWIND_VERB_COMPLETIONS: AutocompleteItem[] = [
+	{ value: "clone", label: "clone", description: "Copy this chat and keep going in the copy" },
+	{ value: "tree", label: "tree", description: "See every branch of this chat and pick one" },
+];
+
+const USAGE_VERB_COMPLETIONS: AutocompleteItem[] = [
+	{ value: "session", label: "session", description: "Where this chat is stored, and what it cost" },
+];
+
+/** The first word of a command's arguments, and whatever follows it. */
+function splitLeadingWord(text: string): { word: string; rest: string | undefined } {
+	const trimmed = text.trimStart();
+	const separator = trimmed.search(/[ \t]/);
+	if (separator === -1) return { word: trimmed.toLowerCase(), rest: undefined };
+	return { word: trimmed.slice(0, separator).toLowerCase(), rest: trimmed.slice(separator + 1).trimStart() };
+}
+
+function filterVerbCompletions(verbs: AutocompleteItem[], prefix: string): AutocompleteItem[] | null {
+	// Only the first word picks a verb; once past it the command reads the rest.
+	const { word, rest } = splitLeadingWord(prefix);
+	if (rest !== undefined) return null;
+	const matches = word ? verbs.filter((verb) => verb.label.startsWith(word)) : verbs;
+	return matches.length === 0 ? null : matches;
+}
 
 const DEAD_TERMINAL_ERROR_CODES = new Set(["EIO", "EPIPE", "ENOTCONN"]);
 
@@ -727,6 +783,20 @@ function getPayloadWorkingIndicatorOptions(
 	};
 }
 
+/**
+ * The one link /share prints.
+ *
+ * gh prints the gist's real URL, owner segment and all. getShareViewerUrl has
+ * only the id, so with no viewer configured it rebuilds that same URL without
+ * the owner — printing both put a fabricated link beside a working one, under
+ * the more official-looking label. Send people to the viewer when someone has
+ * configured one, and to the gist itself when nobody has.
+ */
+export function resolveShareUrl(gistUrl: string, gistId: string): string {
+	const viewerUrl = getShareViewerUrl(gistId);
+	return viewerUrl.endsWith(`#${gistId}`) ? viewerUrl : gistUrl;
+}
+
 export function updateArgsIncludeSelf(args: readonly string[]): boolean {
 	let selfFlag = false;
 	let extensionsOnlyFlag = false;
@@ -755,8 +825,10 @@ export function updateArgsIncludeSelf(args: readonly string[]): boolean {
 	if (!positional) {
 		return true;
 	}
-	const normalized = positional.toLowerCase();
-	return normalized === "self" || normalized === "pi" || normalized === APP_NAME.toLowerCase();
+	// One answer to "does this name mean us", shared with the CLI. Two copies of
+	// it drifted once already: the CLI dropped "pi" and this one kept it, so the
+	// same word meant a package on one path and this binary on the other.
+	return isSelfUpdateSource(positional.toLowerCase());
 }
 
 function argsIncludeSessionSelection(args: readonly string[]): boolean {
@@ -1280,46 +1352,90 @@ export class InteractiveMode {
 		return isBuiltinSlashCommandName(name) || this.connectionCommands.some((command) => command.name === name);
 	}
 
-	private createBaseAutocompleteProvider(): AutocompleteProvider {
-		const slashCommands: SlashCommand[] = BUILTIN_SLASH_COMMANDS.filter(
-			(command) => command.name !== "fast" || this.currentModelSupportsFastMode(),
-		).map((command) => ({
+	/**
+	 * The built-ins, in the order a bare "/" shows them: the twelve surfaced
+	 * commands under their group headings first, then everything else, which is
+	 * off the list but still found by typing its name.
+	 */
+	private getBuiltinSlashCommands(): SlashCommand[] {
+		const commands: SlashCommand[] = getDisplayedBuiltinSlashCommands().map((command) => ({
 			name: command.name,
-			aliases: command.aliases,
+			...(command.aliases ? { aliases: command.aliases } : {}),
 			description: command.description,
 			argumentHint: command.argumentHint,
 			takesArgument: command.takesArgument,
+			// A built-in is on the front page only where the surface puts it; the
+			// rest are found by typing, and /help writes every one of them down.
+			...(command.group ? { group: command.group } : { offSurface: true }),
 		}));
+		// Older names that run a verb of the command they moved under. They complete
+		// to that verb, so each needs a row of its own rather than a shared one, and
+		// each says which command it reaches so its arguments continue that one's.
+		for (const row of BUILTIN_SLASH_COMMAND_ALIAS_ROWS) {
+			commands.push({
+				name: row.name,
+				description: `Now /${row.completion}`,
+				completion: row.completion,
+				aliasFor: row.aliasFor,
+				takesArgument: row.takesArgument,
+				offSurface: true,
+			});
+		}
+		return commands;
+	}
+
+	private createBaseAutocompleteProvider(): AutocompleteProvider {
+		const slashCommands = this.getBuiltinSlashCommands().filter(
+			(command) => command.name !== "fast" || this.currentModelSupportsFastMode(),
+		);
 
 		const modelCommand = slashCommands.find((command) => command.name === "model");
 		if (modelCommand) {
 			modelCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
-				getModelArgumentCompletions(prefix, this.getCachedModelCandidates());
+				this.getModelVerbCompletions(prefix);
 		}
 
-		const effortCommand = slashCommands.find((command) => command.name === "effort");
-		if (effortCommand) {
-			effortCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
-				this.getThinkingLevelCompletions(prefix);
-			const levels = this.getAvailableThinkingLevels();
-			if (levels.length > 0) {
-				effortCommand.argumentHint = `[${levels.join("/")}]`;
-			}
+		const chatsCommand = slashCommands.find((command) => command.name === "chats");
+		if (chatsCommand) {
+			chatsCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+				filterVerbCompletions(CHATS_VERB_COMPLETIONS, prefix);
 		}
 
-		const heartbeatCommand = slashCommands.find((command) => command.name === "heartbeat");
-		if (heartbeatCommand) {
-			heartbeatCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+		const connectCommand = slashCommands.find((command) => command.name === "connect");
+		if (connectCommand) {
+			connectCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+				filterVerbCompletions(CONNECT_VERB_COMPLETIONS, prefix);
+		}
+
+		const rewindCommand = slashCommands.find((command) => command.name === "rewind");
+		if (rewindCommand) {
+			rewindCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+				filterVerbCompletions(REWIND_VERB_COMPLETIONS, prefix);
+		}
+
+		const usageCommand = slashCommands.find((command) => command.name === "usage");
+		if (usageCommand) {
+			usageCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+				filterVerbCompletions(USAGE_VERB_COMPLETIONS, prefix);
+		}
+
+		const repeatCommand = slashCommands.find((command) => command.name === "repeat");
+		if (repeatCommand) {
+			repeatCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
 				this.getHeartbeatArgumentCompletions(prefix);
 		}
 
 		const connectionCommands = this.connectionCommands;
+		// A user's own commands stay on the front page. There are a handful of them,
+		// they are the ones this project or this user wrote, and nobody can look them
+		// up in a manual: the short list is the only place they exist.
 		const templateCommands: SlashCommand[] = connectionCommands
 			.filter((cmd) => cmd.source === "prompt")
 			.map((cmd) => ({
 				name: cmd.name,
 				description: cmd.description,
 				sourceTag: this.getAutocompleteSourceLabel(cmd.sourceInfo),
+				group: USER_SLASH_COMMAND_GROUP,
 				...(cmd.argumentHint && { argumentHint: cmd.argumentHint }),
 			}));
 
@@ -1330,6 +1446,7 @@ export class InteractiveMode {
 				name: cmd.name,
 				description: cmd.description,
 				sourceTag: this.getAutocompleteSourceLabel(cmd.sourceInfo),
+				group: USER_SLASH_COMMAND_GROUP,
 				getArgumentCompletions: this.bindLocalSessionExtensions
 					? this.getLocalSessionHost().getExtensionRunner().getCommand(cmd.name)?.getArgumentCompletions
 					: undefined,
@@ -1344,6 +1461,9 @@ export class InteractiveMode {
 					name: commandName,
 					description: skill.description,
 					sourceTag: this.getAutocompleteSourceLabel(skill.sourceInfo),
+					// Skills are many and bundled: they stay off the list and are found
+					// by typing "/skill:" or the skill's own name.
+					offSurface: true,
 				});
 			}
 		}
@@ -4931,8 +5051,12 @@ export class InteractiveMode {
 
 			try {
 				const slashCommand = parseSlashCommand(text);
-				const commandName = slashCommand ? resolveBuiltinSlashCommandName(slashCommand.name) : undefined;
-				const commandArgs = slashCommand?.args ?? "";
+				// An older name carries the verb it moved under: /fast arrives here as
+				// "model priority", so one branch per command reads both spellings.
+				const resolvedCommand = slashCommand ? resolveSlashCommand(slashCommand) : undefined;
+				const commandName = resolvedCommand?.name;
+				const commandArgs = resolvedCommand?.args ?? "";
+				const commandVerb = splitLeadingWord(commandArgs);
 				const canonicalCommandText = commandName ? `/${commandName}${commandArgs ? ` ${commandArgs}` : ""}` : text;
 
 				// Slash commands are disabled while a side conversation is open: they
@@ -4975,45 +5099,58 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
-				if (commandName === "scoped-models" && !commandArgs) {
-					this.editor.setText("");
-					await this.showModelsSelector();
-					return;
-				}
+				// "/model", and the three verbs the older names now run: /effort and
+				// /thinking arrive as "thinking", /fast as "priority", /scoped-models
+				// as "shortlist". Anything else is still a model to search for.
 				if (commandName === "model") {
-					const searchTerm = commandArgs || undefined;
 					this.editor.setText("");
-					await this.handleModelCommand(searchTerm);
-					return;
-				}
-				if (commandName === "effort") {
-					this.editor.setText("");
-					this.handleEffortCommand(commandArgs);
-					return;
-				}
-				if (commandName === "fast") {
-					this.editor.setText("");
-					if (commandArgs) {
-						this.showError("Usage: /fast");
-					} else {
-						this.handleFastCommand();
+					if (commandVerb.word === "thinking") {
+						this.handleEffortCommand(commandVerb.rest ?? "");
+						return;
 					}
+					if (commandVerb.word === "priority" || commandVerb.word === "shortlist") {
+						if (commandVerb.rest !== undefined) {
+							this.showError(`Usage: /model ${commandVerb.word}`);
+							return;
+						}
+						if (commandVerb.word === "priority") {
+							this.handleFastCommand();
+						} else {
+							await this.showModelsSelector();
+						}
+						return;
+					}
+					await this.handleModelCommand(commandArgs || undefined);
 					return;
 				}
-				if (commandName === "export") {
-					await this.handleExportCommand(canonicalCommandText);
-					this.editor.setText("");
-					return;
-				}
-				if (commandName === "import") {
-					await this.handleImportCommand(canonicalCommandText);
-					this.editor.setText("");
-					return;
-				}
-				if (commandName === "share" && !commandArgs) {
-					await this.handleShareCommand();
-					this.editor.setText("");
-					return;
+				// "/chats", and the verbs /resume, /export, /import and /share run.
+				// Each verb hands its own older name the text it already parses.
+				if (commandName === "chats") {
+					if (commandVerb.word === "" || commandVerb.word === "open") {
+						this.editor.setText("");
+						await this.handleResumeCommand(commandVerb.word === "open" ? (commandVerb.rest ?? "") : "");
+						return;
+					}
+					if (commandVerb.word === "name") {
+						await this.handleNameCommand(`/name${commandVerb.rest ? ` ${commandVerb.rest}` : ""}`);
+						this.editor.setText("");
+						return;
+					}
+					if (commandVerb.word === "export") {
+						await this.handleExportCommand(`/export${commandVerb.rest ? ` ${commandVerb.rest}` : ""}`);
+						this.editor.setText("");
+						return;
+					}
+					if (commandVerb.word === "import") {
+						await this.handleImportCommand(`/import${commandVerb.rest ? ` ${commandVerb.rest}` : ""}`);
+						this.editor.setText("");
+						return;
+					}
+					if (commandVerb.word === "share" && commandVerb.rest === undefined) {
+						await this.handleShareCommand();
+						this.editor.setText("");
+						return;
+					}
 				}
 				if (commandName === "copy" && !commandArgs) {
 					await this.handleCopyCommand();
@@ -5030,11 +5167,19 @@ export class InteractiveMode {
 					await this.handleRlmMaxDepthCommand(commandArgs);
 					return;
 				}
-				if (commandName === "session" && !commandArgs) {
-					this.echoLocalCommand(text);
-					await this.handleSessionCommand();
-					this.editor.setText("");
-					return;
+				// "/usage" reads the chat; "/usage session", which /session runs, reads
+				// where it is stored.
+				if (commandName === "usage" && commandVerb.rest === undefined) {
+					if (commandVerb.word === "" || commandVerb.word === "session") {
+						this.echoLocalCommand(text);
+						if (commandVerb.word === "session") {
+							await this.handleSessionCommand();
+						} else {
+							await this.handleContextCommand();
+						}
+						this.editor.setText("");
+						return;
+					}
 				}
 				if (commandName === "system-prompt" && !commandArgs) {
 					this.echoLocalCommand(text);
@@ -5047,26 +5192,22 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
-				if (commandName === "context" && !commandArgs) {
-					this.echoLocalCommand(text);
-					await this.handleContextCommand();
-					this.editor.setText("");
-					return;
-				}
 				if (commandName === "logs" && !commandArgs) {
 					this.echoLocalCommand(text);
 					this.handleLogsCommand();
 					this.editor.setText("");
 					return;
 				}
-				if (commandName === "heartbeat") {
-					await this.handleHeartbeatCommand(canonicalCommandText);
+				// "/repeat", which /heartbeat runs; "/repeat list", which /heartbeats
+				// runs, opens the manager. The parser below still reads /heartbeat text.
+				if (commandName === "repeat") {
+					if (commandVerb.word === "list" && commandVerb.rest === undefined) {
+						this.editor.setText("");
+						await this.showHeartbeatManager();
+						return;
+					}
+					await this.handleHeartbeatCommand(`/heartbeat${commandArgs ? ` ${commandArgs}` : ""}`);
 					this.editor.setText("");
-					return;
-				}
-				if (commandName === "heartbeats") {
-					this.editor.setText("");
-					await this.showHeartbeatManager();
 					return;
 				}
 				if (commandName === "changelog" && !commandArgs) {
@@ -5075,47 +5216,54 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
-				if (commandName === "hotkeys" && !commandArgs) {
+				if (commandName === "keys" && !commandArgs) {
 					this.echoLocalCommand(text);
 					this.handleHotkeysCommand();
 					this.editor.setText("");
 					return;
 				}
-				if (commandName === "fork" && !commandArgs) {
-					this.editor.setText("");
-					await this.showUserMessageSelector();
-					return;
+				// "/rewind", which /fork runs, plus the clone and tree verbs.
+				if (commandName === "rewind" && commandVerb.rest === undefined) {
+					if (commandVerb.word === "") {
+						this.editor.setText("");
+						await this.showUserMessageSelector();
+						return;
+					}
+					if (commandVerb.word === "clone") {
+						this.editor.setText("");
+						await this.handleCloneCommand();
+						return;
+					}
+					if (commandVerb.word === "tree") {
+						this.editor.setText("");
+						restorePromptStashAfterSubmit = false;
+						await this.showTreeSelector();
+						return;
+					}
 				}
-				if (commandName === "clone" && !commandArgs) {
-					this.editor.setText("");
-					await this.handleCloneCommand();
-					return;
-				}
-				if (commandName === "tree" && !commandArgs) {
-					this.editor.setText("");
-					restorePromptStashAfterSubmit = false;
-					await this.showTreeSelector();
-					return;
-				}
-				if (commandName === "login" && !commandArgs) {
-					this.editor.setText("");
-					await this.showConfigurationMenu("providers");
-					return;
-				}
-				if (commandName === "logout" && !commandArgs) {
-					this.editor.setText("");
-					await this.showLogoutSelector();
-					return;
-				}
-				if (commandName === "relay") {
-					this.editor.setText("");
-					await this.handleRelayCommand(text, commandArgs);
-					return;
-				}
-				if (commandName === "mcp") {
-					this.editor.setText("");
-					await this.handleMcpCommand(commandArgs);
-					return;
+				// "/connect", and the verbs /login, /logout, /relay and /mcp run.
+				if (commandName === "connect") {
+					if (commandVerb.rest === undefined && (commandVerb.word === "" || commandVerb.word === "providers")) {
+						this.editor.setText("");
+						await this.showConfigurationMenu("providers");
+						return;
+					}
+					if (commandVerb.word === "signout" && commandVerb.rest === undefined) {
+						this.editor.setText("");
+						await this.showLogoutSelector();
+						return;
+					}
+					if (commandVerb.word === "relay") {
+						this.editor.setText("");
+						const relayArgs = commandVerb.rest ?? "";
+						await this.handleRelayCommand(`/relay${relayArgs ? ` ${relayArgs}` : ""}`, relayArgs);
+						return;
+					}
+					if (commandVerb.word === "tools") {
+						this.editor.setText("");
+						await this.handleMcpCommand(commandVerb.rest ?? "");
+						return;
+					}
 				}
 				if (slashCommand?.name === "clear") {
 					if (commandArgs) {
@@ -5138,11 +5286,6 @@ export class InteractiveMode {
 					}
 					this.editor.setText("");
 					await this.handleClearCommand(options);
-					return;
-				}
-				if (commandName === "resume") {
-					this.editor.setText("");
-					await this.handleResumeCommand(commandArgs);
 					return;
 				}
 				if (commandName === "reload" && !commandArgs) {
@@ -5179,17 +5322,13 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
-				if (text === "/arminsayshi") {
-					this.handleArminSaysHi();
+				if (commandName === "help" && !commandArgs) {
+					this.echoLocalCommand(text);
+					this.handleHelpCommand();
 					this.editor.setText("");
 					return;
 				}
-				if (text === "/dementedelves") {
-					this.handleDementedDelves();
-					this.editor.setText("");
-					return;
-				}
-				if (text === "/quit") {
+				if (commandName === "quit" && !commandArgs) {
 					this.editor.setText("");
 					await this.shutdown();
 					return;
@@ -8053,7 +8192,6 @@ export class InteractiveMode {
 		await this.applySelectedModel(model);
 		this.showStatus(`Model: ${model.id}`);
 		void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
-		this.checkDaxnutsEasterEgg(model);
 	}
 
 	private async ensureModelProviderConfigured(
@@ -8249,6 +8387,24 @@ export class InteractiveMode {
 			description:
 				level === current ? `${THINKING_LEVEL_DESCRIPTIONS[level]} (current)` : THINKING_LEVEL_DESCRIPTIONS[level],
 		}));
+	}
+
+	/**
+	 * "/model " offers the three verbs and the models at once, so the shortlist
+	 * and the thinking level are reachable without knowing their older names.
+	 */
+	private getModelVerbCompletions(prefix: string): AutocompleteItem[] | null {
+		const { word, rest } = splitLeadingWord(prefix);
+		if (rest !== undefined) {
+			if (word === "thinking") return this.getThinkingLevelCompletions(rest);
+			if (word === "priority" || word === "shortlist") return null;
+			return getModelArgumentCompletions(prefix, this.getCachedModelCandidates());
+		}
+		const items = [
+			...(filterVerbCompletions(MODEL_VERB_COMPLETIONS, prefix) ?? []),
+			...(getModelArgumentCompletions(prefix, this.getCachedModelCandidates()) ?? []),
+		];
+		return items.length === 0 ? null : items;
 	}
 
 	private getHeartbeatArgumentCompletions(prefix: string): AutocompleteItem[] | null {
@@ -9315,9 +9471,7 @@ export class InteractiveMode {
 				return;
 			}
 
-			// Create the preview URL
-			const previewUrl = getShareViewerUrl(gistId);
-			this.showStatus(`Share URL: ${previewUrl}\nGist: ${gistUrl}`);
+			this.showStatus(`Share URL: ${resolveShareUrl(gistUrl, gistId)}`);
 		} catch (error: unknown) {
 			if (!loader.signal.aborted) {
 				restoreEditor();
@@ -10205,6 +10359,58 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.ui.requestRender();
 	}
 
+	/**
+	 * What every command does, which means every command.
+	 *
+	 * The twelve a bare "/" answers with come first, in the same order and the
+	 * same panel vocabulary. Then the other fourteen, under the same four
+	 * headings, and then every older name with what it runs today. A short list
+	 * only works if the long one is written down somewhere, and this is where:
+	 * moving a command off the front page and out of every list at once is how a
+	 * product loses a command without anyone deciding to remove it.
+	 */
+	private handleHelpCommand(): void {
+		const help = getSlashCommandHelp();
+		const panel = new MenuPanel({
+			title: "Commands",
+			subtitle: "Type a name to run it. Older names like /fork and /mcp still work, and are listed below.",
+		});
+		const nameColumn =
+			Math.max(
+				...[...help.surfaced, ...help.more].flatMap((group) => group.commands.map((row) => row.name.length + 1)),
+				...help.olderNames.map((older) => older.name.length + 1),
+			) + 4;
+		const list = new MenuList({ compact: true });
+		const addRow = (name: string, description: string): void => {
+			list.addChild(
+				new MenuRow({ primary: `/${name}`.padEnd(nameColumn) + theme.fg("muted", description), selected: false }),
+			);
+		};
+		const addGroups = (groups: ReadonlyArray<SlashCommandHelpGroup>): void => {
+			for (const group of groups) {
+				if (list.children.length > 0) list.addChild(new Spacer(1));
+				list.addChild(new TruncatedText(theme.fg("dim", group.label)));
+				for (const row of group.commands) addRow(row.name, row.description);
+			}
+		};
+		const addSection = (title: string): void => {
+			list.addChild(new Spacer(1));
+			list.addChild(new TruncatedText(theme.fg("accent", title)));
+		};
+
+		addGroups(help.surfaced);
+		addSection("everything else");
+		addGroups(help.more);
+		addSection("older names");
+		list.addChild(new Spacer(1));
+		for (const older of help.olderNames) addRow(older.name, `now /${older.runs}`);
+
+		panel.addChild(list);
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(panel);
+		this.ui.requestRender();
+	}
+
 	private clearShortcutGuide(): void {
 		if (this.shortcutGuideContainer.children.length === 0) {
 			return;
@@ -10284,30 +10490,6 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 			this.ui.requestRender();
 		} catch (error: unknown) {
 			this.showError(`Failed to write debug log: ${error instanceof Error ? error.message : String(error)}`);
-		}
-	}
-
-	private handleArminSaysHi(): void {
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new ArminComponent(this.ui));
-		this.ui.requestRender();
-	}
-
-	private handleDementedDelves(): void {
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new EarendilAnnouncementComponent());
-		this.ui.requestRender();
-	}
-
-	private handleDaxnuts(): void {
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new DaxnutsComponent(this.ui));
-		this.ui.requestRender();
-	}
-
-	private checkDaxnutsEasterEgg(model: { provider: string; id: string }): void {
-		if (model.provider === "opencode" && model.id.toLowerCase().includes("kimi-k2.5")) {
-			this.handleDaxnuts();
 		}
 	}
 

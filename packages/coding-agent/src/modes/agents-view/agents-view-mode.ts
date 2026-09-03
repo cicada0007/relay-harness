@@ -18,7 +18,7 @@ import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.
 import { KeybindingsManager } from "../../core/keybindings.js";
 import { SessionManager } from "../../core/session-manager.js";
 import {
-	BUILTIN_SLASH_COMMANDS,
+	getDisplayedBuiltinSlashCommands,
 	isBuiltinSlashCommandName,
 	isSessionSlashCommandName,
 	parseSlashCommand,
@@ -589,7 +589,7 @@ function agentsViewSlashCommands(): {
 	takesArgument?: boolean;
 }[] {
 	return AGENTS_VIEW_COMMAND_NAMES.map((name) => {
-		const builtin = BUILTIN_SLASH_COMMANDS.find((command) => command.name === name);
+		const builtin = getDisplayedBuiltinSlashCommands().find((command) => command.name === name);
 		const display = AGENTS_VIEW_COMMAND_DESCRIPTIONS[name];
 		return {
 			name,
@@ -601,17 +601,24 @@ function agentsViewSlashCommands(): {
 	});
 }
 
-/** Autocomplete for the reply composer: session-owned plus view commands. */
+/**
+ * Autocomplete for the reply composer: session-owned plus view commands.
+ *
+ * The rows come from the same builder the main TUI uses, so both halves of the
+ * product answer with one vocabulary. Built from the raw table instead, this
+ * composer went on offering /autonomous and /refine after the main list had moved
+ * them to /unattended and /memory: the rename, inverted, one view over.
+ */
 export function createReplyComposerAutocompleteProvider(cwd: string, fdPath?: string): AutocompleteProvider {
-	const sessionCommands = BUILTIN_SLASH_COMMANDS.filter((command) => isSessionSlashCommandName(command.name)).map(
-		(command) => ({
+	const sessionCommands = getDisplayedBuiltinSlashCommands()
+		.filter((command) => isSessionSlashCommandName(command.protocolName))
+		.map((command) => ({
 			name: command.name,
 			aliases: command.aliases,
 			description: command.description,
 			argumentHint: command.argumentHint,
 			takesArgument: command.takesArgument,
-		}),
-	);
+		}));
 	return new CombinedAutocompleteProvider([...sessionCommands, ...agentsViewSlashCommands()], cwd, fdPath ?? null);
 }
 

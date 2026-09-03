@@ -223,6 +223,8 @@ export interface AutocompleteItem {
 	argumentHint?: string;
 	sourceTag?: string;
 	takesArgument?: boolean;
+	/** False for group headings: they are shown but never highlighted or completed. */
+	selectable?: boolean;
 }
 
 type Awaitable<T> = T | Promise<T>;
@@ -234,6 +236,14 @@ export interface SlashCommand {
 	argumentHint?: string;
 	sourceTag?: string;
 	takesArgument?: boolean;
+	/** Heading this command sits under in the list shown for a bare "/". */
+	group?: string;
+	/** Kept off the list a bare "/" answers with, and found only by typing its name. */
+	offSurface?: boolean;
+	/** Text inserted after the slash when it differs from the name, e.g. /fast inserts "model priority". */
+	completion?: string;
+	/** The command this row is an older name for. Its arguments continue that command's. */
+	aliasFor?: string;
 	getArgumentCompletions?(argumentPrefix: string): Awaitable<AutocompleteItem[] | null>;
 }
 
@@ -241,6 +251,43 @@ export interface AutocompleteSuggestions {
 	items: AutocompleteItem[];
 	prefix: string; // What we're matching against (e.g., "/" or "src/")
 	kind?: "slash-command" | "file";
+}
+
+interface SlashCommandCandidate {
+	value: string;
+	label: string;
+	searchText: string;
+	description?: string;
+	argumentHint?: string;
+	sourceTag?: string;
+	takesArgument: boolean;
+	group?: string;
+	offSurface?: boolean;
+	isAlias?: boolean;
+}
+
+/**
+ * What an older name has already said, so its arguments continue the command's
+ * rather than restarting it: /fast means "model priority", so "/fast " asks
+ * /model what follows "priority", not what follows nothing.
+ */
+function impliedArguments(command: SlashCommand | undefined): string {
+	if (!command?.aliasFor || !command.completion) return "";
+	const target = `${command.aliasFor} `;
+	if (!command.completion.startsWith(target)) return "";
+	const implied = command.completion.slice(target.length).trim();
+	return implied ? `${implied} ` : "";
+}
+
+function toAutocompleteItem(candidate: SlashCommandCandidate): AutocompleteItem {
+	return {
+		value: candidate.value,
+		label: candidate.label,
+		...(candidate.description && { description: candidate.description }),
+		...(candidate.argumentHint && { argumentHint: candidate.argumentHint }),
+		...(candidate.sourceTag && { sourceTag: candidate.sourceTag }),
+		...(candidate.takesArgument && { takesArgument: true }),
+	};
 }
 
 export interface AutocompleteProvider {
@@ -305,35 +352,15 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const slashContext = options.force ? null : getSlashCommandContext(lines, cursorLine, cursorCol);
 		if (slashContext?.kind === "name") {
 			const prefix = slashContext.prefix.slice(1);
-			const commandItems = this.commands.map((cmd) => {
-				const name = "name" in cmd ? cmd.name : cmd.value;
-				const aliases = "aliases" in cmd && cmd.aliases ? cmd.aliases : [];
-				const argumentHint = "argumentHint" in cmd && cmd.argumentHint ? cmd.argumentHint : undefined;
-				const sourceTag = "sourceTag" in cmd && cmd.sourceTag ? cmd.sourceTag : undefined;
-				const takesArgument = "takesArgument" in cmd ? cmd.takesArgument === true : false;
-				return {
-					name,
-					searchText: [name, ...aliases].join(" "),
-					label: name,
-					description: cmd.description,
-					argumentHint,
-					sourceTag,
-					takesArgument,
-				};
-			});
+			const items = prefix
+				? fuzzyFilter(this.getSlashCommandCandidates(), prefix, (candidate) => candidate.searchText).map(
+						toAutocompleteItem,
+					)
+				: this.getDefaultSlashCommandItems();
 
-			const filtered = fuzzyFilter(commandItems, prefix, (item) => item.searchText).map((item) => ({
-				value: item.name,
-				label: item.label,
-				...(item.description && { description: item.description }),
-				...(item.argumentHint && { argumentHint: item.argumentHint }),
-				...(item.sourceTag && { sourceTag: item.sourceTag }),
-				...(item.takesArgument && { takesArgument: true }),
-			}));
-
-			if (filtered.length > 0) {
+			if (items.length > 0) {
 				return {
-					items: filtered,
+					items,
 					prefix: slashContext.prefix,
 					kind: "slash-command",
 				};
@@ -341,15 +368,21 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 
 			return null;
 		} else if (slashContext?.kind === "argument") {
-			const command = this.commands.find((cmd) => {
-				const name = "name" in cmd ? cmd.name : cmd.value;
-				return name === slashContext.commandName;
-			});
-			if (!command || !("getArgumentCompletions" in command) || !command.getArgumentCompletions) {
+			// An older name reaches the same verbs as the name that replaced it, so
+			// "/fork " lists what "/rewind " lists. An older name that carries a verb
+			// of its own resolves to that command too, and continues where its verb
+			// left off: "/effort " lists what "/model thinking " lists. Rows for those
+			// names carry no completions themselves, and answered nothing at all until
+			// they were resolved here.
+			const command = this.findSlashCommand(slashContext.commandName);
+			const target = command?.aliasFor ? this.findSlashCommand(command.aliasFor) : command;
+			if (!target?.getArgumentCompletions) {
 				return null;
 			}
 
-			const argumentSuggestions = await command.getArgumentCompletions(slashContext.prefix);
+			const argumentSuggestions = await target.getArgumentCompletions(
+				`${impliedArguments(command)}${slashContext.prefix}`,
+			);
 			if (!Array.isArray(argumentSuggestions) || argumentSuggestions.length === 0) {
 				return null;
 			}
@@ -393,9 +426,7 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		const slashContext = getSlashCommandContext(lines, cursorLine, cursorCol);
 
 		const isSlashCommand =
-			slashContext?.kind === "name" &&
-			slashContext.prefix === prefix &&
-			this.commands.some((command) => ("name" in command ? command.name : command.value) === item.value);
+			slashContext?.kind === "name" && slashContext.prefix === prefix && this.isSlashCommandCompletion(item.value);
 		if (isSlashCommand) {
 			const hasSeparatorAfterCursor = /^[ \t]/.test(adjustedAfterCursor);
 			const separator = hasSeparatorAfterCursor ? "" : " ";
@@ -457,6 +488,98 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			cursorLine,
 			cursorCol: beforePrefix.length + cursorOffset,
 		};
+	}
+
+	/** The row a typed name reaches, whether it is the name shown today or an older one. */
+	private findSlashCommand(name: string): SlashCommand | undefined {
+		for (const command of this.commands) {
+			if (!("name" in command)) continue;
+			if (command.name === name) return command;
+			if (command.aliases?.includes(name)) return command;
+		}
+		return undefined;
+	}
+
+	/**
+	 * Every name a user can type: the commands plus their aliases. Aliases used
+	 * to feed the filter without ever getting a row, so a command that moved
+	 * behind a new name looked deleted to anyone who typed the old one.
+	 */
+	private getSlashCommandCandidates(): SlashCommandCandidate[] {
+		const candidates: SlashCommandCandidate[] = [];
+		for (const cmd of this.commands) {
+			const name = "name" in cmd ? cmd.name : cmd.value;
+			const completion = "completion" in cmd && cmd.completion ? cmd.completion : name;
+			const takesArgument = "takesArgument" in cmd ? cmd.takesArgument === true : false;
+			const argumentHint = "argumentHint" in cmd && cmd.argumentHint ? cmd.argumentHint : undefined;
+			const sourceTag = "sourceTag" in cmd && cmd.sourceTag ? cmd.sourceTag : undefined;
+			const group = "group" in cmd && cmd.group ? cmd.group : undefined;
+			const offSurface = "offSurface" in cmd && cmd.offSurface === true;
+			candidates.push({
+				value: completion,
+				label: name,
+				searchText: name,
+				description: cmd.description,
+				argumentHint,
+				sourceTag,
+				takesArgument,
+				group,
+				offSurface,
+			});
+			const aliases = "aliases" in cmd && cmd.aliases ? cmd.aliases : [];
+			for (const alias of aliases) {
+				candidates.push({
+					value: completion,
+					label: alias,
+					searchText: alias,
+					description: `Now /${completion}`,
+					// The older name is the same command under a different word: it
+					// takes the same arguments, so it shows the same hint.
+					argumentHint,
+					takesArgument,
+					isAlias: true,
+				});
+			}
+		}
+		return candidates;
+	}
+
+	/**
+	 * A bare "/" answers with the short list, grouped, in the order it was handed
+	 * to us. A row is on it unless it says otherwise: keeping only the rows that
+	 * carried a group took the user's own prompt and extension commands off the
+	 * list along with the bundled rows it was meant to hide. Old names and
+	 * everything marked off-surface stay one keystroke away through the filter.
+	 */
+	private getDefaultSlashCommandItems(): AutocompleteItem[] {
+		const shown = this.getSlashCommandCandidates().filter(
+			(candidate) => candidate.isAlias !== true && candidate.offSurface !== true,
+		);
+
+		const items: AutocompleteItem[] = [];
+		let currentGroup: string | undefined;
+		for (const candidate of shown) {
+			if (candidate.group === undefined) continue;
+			if (candidate.group !== currentGroup) {
+				currentGroup = candidate.group;
+				items.push({ value: "", label: currentGroup, selectable: false });
+			}
+			items.push(toAutocompleteItem(candidate));
+		}
+		// Rows with no heading of their own sit after the grouped ones rather than
+		// under the last heading, which would say something untrue about them.
+		for (const candidate of shown) {
+			if (candidate.group === undefined) items.push(toAutocompleteItem(candidate));
+		}
+		return items;
+	}
+
+	private isSlashCommandCompletion(value: string): boolean {
+		return this.commands.some((command) => {
+			const name = "name" in command ? command.name : command.value;
+			const completion = "completion" in command && command.completion ? command.completion : name;
+			return completion === value;
+		});
 	}
 
 	private extractAtPrefix(text: string): string | null {
