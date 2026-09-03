@@ -7,6 +7,35 @@ describes them as sections of this file.
 
 ## [Unreleased]
 
+## [0.6.78] - 2026-09-03
+
+The conversation itself is redesigned. Relay's palette, its own diff colours,
+one grammar for every tool, and one shape for every menu.
+
+- Tool rows lead with their state and say how long they took: `✓ bash · 3.1s`.
+  The words "queued", "running", "done" and "error" are gone — the glyph said it
+  already. Rows that are still working pulse in violet, whatever tool is running.
+- Bash used to report every command faster than a second as "0.0s". It can say
+  milliseconds now, like the Python cells always could.
+- Edits no longer paint a full-width box that flips green on success and red on
+  failure. The diff behind Ctrl+J is the rich one, in Relay's own sage and rose
+  rather than the greens and reds of another product.
+- Your own `!` commands are no longer fenced between two coloured rules, and
+  there is one spinner in the product instead of two.
+- A Python traceback used to render in the quietest colour on the screen. It is
+  in the error colour now, and stderr is no longer dimmer than stdout.
+- The dark bar behind a message means you typed it, and now only means that:
+  command output, compaction notices and unreadable records used to wear it too,
+  which put Relay's words and Relay's failures in your mouth.
+- Every menu — settings, models, themes, thinking level, skills, the session
+  tree — is the same menu, with a title that says what you are choosing. Several
+  had no title at all.
+- Warnings and links stopped shouting; the accent is spent on what you have
+  selected, not on headings and borders.
+- Fixed: a single mistyped colour name in a theme file used to swap the whole
+  palette for another theme with no explanation. It now says which theme failed
+  and why.
+
 ## [0.6.77] - 2026-09-03
 
 - Typing `/` now shows thirteen commands with names you already know — /new,

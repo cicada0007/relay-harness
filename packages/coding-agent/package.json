@@ -1,6 +1,6 @@
 {
 	"name": "@relay/coding-agent",
-	"version": "0.6.77",
+	"version": "0.6.78",
 	"description": "Coding agent CLI with a persistent Python REPL kernel and session management",
 	"type": "module",
 	"piConfig": {
@@ -48,9 +48,9 @@
 	},
 	"dependencies": {
 		"@agentclientprotocol/sdk": "^1.3.0",
-		"@relay/agent-core": "^0.6.77",
-		"@relay/ai": "^0.6.77",
-		"@relay/tui": "^0.6.77",
+		"@relay/agent-core": "^0.6.78",
+		"@relay/ai": "^0.6.78",
+		"@relay/tui": "^0.6.78",
 		"@silvia-odwyer/photon-node": "^0.3.4",
 		"chalk": "^5.5.0",
 		"cli-highlight": "^2.1.11",
