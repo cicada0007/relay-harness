@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { delimiter, join } from "path";
@@ -12,6 +13,7 @@ import {
 	getSelfUpdateUnavailableInstruction,
 	getSessionsDir,
 	getShareViewerUrl,
+	getThemesDir,
 	getUpdateInstruction,
 } from "../src/config.js";
 import { getDefaultSessionDir } from "../src/core/session-manager.js";
@@ -479,5 +481,19 @@ describe("getShareViewerUrl", () => {
 		process.env.RELAY_SHARE_VIEWER_URL = "https://viewer.example/session/";
 
 		expect(getShareViewerUrl("abc123")).toBe("https://viewer.example/session/#abc123");
+	});
+});
+
+describe("getThemesDir", () => {
+	/* The shipped layout has a package.json INSIDE dist (copy-binary-assets puts
+	   it there and the tarball carries it). getPackageDir walks up to the nearest
+	   one, so in that tree it answers dist itself — and the naive join asked for
+	   dist/dist/modes/interactive/theme, which threw at startup before anything
+	   could report it. A plain `npm run build` does not produce that layout, which
+	   is why it survived: it only appears after a step most people never run. */
+	test("finds the themes even when package.json sits inside dist", () => {
+		const dir = getThemesDir();
+		expect(existsSync(dir)).toBe(true);
+		expect(dir).not.toMatch(/dist[/\\]dist/u);
 	});
 });

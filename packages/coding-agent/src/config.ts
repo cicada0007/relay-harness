@@ -405,7 +405,17 @@ export function getThemesDir(): string {
 	// Theme is in modes/interactive/theme/ relative to src/ or dist/
 	const packageDir = getPackageDir();
 	const srcOrDist = existsSync(join(packageDir, "src")) ? "src" : "dist";
-	return join(packageDir, srcOrDist, "modes", "interactive", "theme");
+	const nested = join(packageDir, srcOrDist, "modes", "interactive", "theme");
+	if (existsSync(nested)) return nested;
+	/* getPackageDir walks up to the nearest package.json, and `copy-binary-assets`
+	   puts one INSIDE dist — so a tree built that way resolves packageDir to dist
+	   itself and this asks for dist/dist/modes/…, which does not exist and throws
+	   at startup before anything can report it. That layout ships: dist/package.json
+	   is in the tarball. Falling back to the directory we are already standing in
+	   costs one existsSync and removes a crash that only appears after a build step
+	   most people never run locally. */
+	const here = join(packageDir, "modes", "interactive", "theme");
+	return existsSync(here) ? here : nested;
 }
 
 /**
