@@ -11,6 +11,7 @@ import {
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	getSessionsDir,
+	getShareViewerUrl,
 	getUpdateInstruction,
 } from "../src/config.js";
 import { getDefaultSessionDir } from "../src/core/session-manager.js";
@@ -453,5 +454,30 @@ describe("getDaemonLogPath", () => {
 		}
 
 		expect(getDaemonLogPath("/a//b.sock")).toBe(getDaemonLogPath("/a/b.sock"));
+	});
+});
+
+describe("getShareViewerUrl", () => {
+	const originalRelayViewer = process.env.RELAY_SHARE_VIEWER_URL;
+	const originalPiViewer = process.env.PI_SHARE_VIEWER_URL;
+
+	afterEach(() => {
+		if (originalRelayViewer === undefined) delete process.env.RELAY_SHARE_VIEWER_URL;
+		else process.env.RELAY_SHARE_VIEWER_URL = originalRelayViewer;
+		if (originalPiViewer === undefined) delete process.env.PI_SHARE_VIEWER_URL;
+		else process.env.PI_SHARE_VIEWER_URL = originalPiViewer;
+	});
+
+	test("reports the gist itself, not a viewer on someone else's domain", () => {
+		delete process.env.RELAY_SHARE_VIEWER_URL;
+		delete process.env.PI_SHARE_VIEWER_URL;
+
+		expect(getShareViewerUrl("abc123")).toBe("https://gist.github.com/abc123");
+	});
+
+	test("uses a viewer the user configured", () => {
+		process.env.RELAY_SHARE_VIEWER_URL = "https://viewer.example/session/";
+
+		expect(getShareViewerUrl("abc123")).toBe("https://viewer.example/session/#abc123");
 	});
 });

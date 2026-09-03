@@ -77,7 +77,7 @@ const UPDATE_RESTART_PREDECESSOR_FENCE_TIMEOUT_MS = 60_000;
 type UpdateTarget = { type: "all" } | { type: "self" } | { type: "extensions"; source?: string };
 
 export function isSelfUpdateSource(source: string): boolean {
-	return source === "self" || source === "pi" || source === APP_NAME;
+	return source === "self" || source === APP_NAME;
 }
 
 interface PackageCommandOptions {
@@ -418,7 +418,7 @@ function printSelfUpdateUnavailable(
 	const entrypoint = process.argv[1];
 	if (entrypoint) {
 		console.error("");
-		console.error(`Location of pi executable: ${entrypoint}`);
+		console.error(`Location of the ${APP_NAME} executable: ${entrypoint}`);
 	}
 }
 

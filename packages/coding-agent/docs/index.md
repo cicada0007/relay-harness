@@ -1,6 +1,6 @@
 # Relay Documentation
 
-Relay is an RLM-native coding and research harness built around a persistent Python REPL kernel, recursive subagents, durable sessions, and a multi-process local runtime. It began as a hard fork of pi-mono, but Relay is now the product, CLI, install source, and development repository.
+Relay is an RLM-native coding and research harness built around a persistent Python REPL kernel, recursive subagents, durable sessions, and a multi-process local runtime. Relay is the product, CLI, install source, and development repository; its lineage is recorded in the README and the LICENSE.
 
 ## Quick Start
 

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import stripAnsi from "strip-ansi";
 import { sanitizeBinaryOutput } from "../utils/shell.js";
 import type { BashOperations } from "./tools/bash.js";
+import { BASH_TEMP_FILE_PREFIX } from "./tools/output-accumulator.js";
 import { DEFAULT_MAX_BYTES, truncateTail } from "./tools/truncate.js";
 export interface BashExecutorOptions {
 	/** Callback for streaming output chunks (already sanitized) */
@@ -56,7 +57,7 @@ export async function executeBashWithOperations(
 			return;
 		}
 		const id = randomBytes(8).toString("hex");
-		tempFilePath = join(tmpdir(), `pi-bash-${id}.log`);
+		tempFilePath = join(tmpdir(), `${BASH_TEMP_FILE_PREFIX}-${id}.log`);
 		tempFileStream = createWriteStream(tempFilePath);
 		for (const chunk of outputChunks) {
 			tempFileStream.write(chunk);

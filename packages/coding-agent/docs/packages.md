@@ -2,7 +2,7 @@
 
 # Relay Packages
 
-Relay packages bundle extensions, skills, prompt templates, and themes so you can share them through npm or git. For compatibility with the inherited extension ecosystem, a package declares resources in `package.json` under the `pi` key, or uses conventional directories.
+Relay packages bundle extensions, skills, prompt templates, and themes so you can share them through npm or git. A package declares its resources in `package.json` under the `relay` key, or uses conventional directories.
 
 ## Table of Contents
 
@@ -108,13 +108,13 @@ Local paths point to files or directories on disk and are added to settings with
 
 ## Creating a Relay Package
 
-Add a `pi` manifest to `package.json` or use conventional directories. Include the `pi-package` keyword for discoverability.
+Add a `relay` manifest to `package.json` or use conventional directories. Include the `relay-package` keyword for discoverability.
 
 ```json
 {
   "name": "my-package",
-  "keywords": ["pi-package"],
-  "pi": {
+  "keywords": ["relay-package"],
+  "relay": {
     "extensions": ["./extensions"],
     "skills": ["./skills"],
     "prompts": ["./prompts"],
@@ -125,15 +125,30 @@ Add a `pi` manifest to `package.json` or use conventional directories. Include t
 
 Paths are relative to the package root. Arrays support glob patterns and `!exclusions`.
 
-### Gallery Metadata
+### Inherited Manifest Key
 
-The inherited `pi-package` keyword and optional `video` or `image` fields remain available as package metadata:
+Relay also reads the `pi` key that the inherited extension ecosystem was published with, and treats it exactly like `relay`. Packages already declaring it keep working unchanged; it is not deprecated and there is no plan to stop reading it. If a package declares both, `relay` is used.
 
 ```json
 {
   "name": "my-package",
-  "keywords": ["pi-package"],
   "pi": {
+    "extensions": ["./extensions"]
+  }
+}
+```
+
+The `pi-package` keyword is likewise still recognised by the wider ecosystem; use `relay-package` for new packages.
+
+### Gallery Metadata
+
+The `relay-package` keyword and optional `video` or `image` fields remain available as package metadata:
+
+```json
+{
+  "name": "my-package",
+  "keywords": ["relay-package"],
+  "relay": {
     "extensions": ["./extensions"],
     "video": "https://example.com/demo.mp4",
     "image": "https://example.com/screenshot.png"
@@ -150,7 +165,7 @@ If both are set, video takes precedence.
 
 ### Convention Directories
 
-If no `pi` manifest is present, Relay auto-discovers resources from these directories:
+If no manifest is present, Relay auto-discovers resources from these directories:
 
 - `extensions/` loads `.ts` and `.js` files
 - `skills/` recursively finds `SKILL.md` folders and loads top-level `.md` files as skills
@@ -170,12 +185,12 @@ Example:
 ```json
 {
   "dependencies": {
-    "shitty-extensions": "^1.0.1"
+    "example-extensions": "^1.0.1"
   },
-  "bundledDependencies": ["shitty-extensions"],
-  "pi": {
-    "extensions": ["extensions", "node_modules/shitty-extensions/extensions"],
-    "skills": ["skills", "node_modules/shitty-extensions/skills"]
+  "bundledDependencies": ["example-extensions"],
+  "relay": {
+    "extensions": ["extensions", "node_modules/example-extensions/extensions"],
+    "skills": ["skills", "node_modules/example-extensions/skills"]
   }
 }
 ```

@@ -21,7 +21,7 @@ describe("InteractiveMode /heartbeat", () => {
 			const everyItem = items?.find((item) => item.label === "every <duration> <instruction>");
 			expect(everyItem?.value).toBe("every ");
 			expect(everyItem?.description).toBe(
-				"Set an interval, then add an instruction: /heartbeat every 10s Scan the logs",
+				"Set an interval, then add an instruction: /repeat every 10s Scan the logs",
 			);
 			const followUpItem = items?.find((item) => item.label === "--follow-up <instruction>");
 			expect(followUpItem?.value).toBe("--follow-up ");

@@ -11,6 +11,10 @@ const testTheme = {
 	noMatch: (text: string) => text,
 };
 
+const UP = "\x1b[A";
+const DOWN = "\x1b[B";
+const ENTER = "\r";
+
 const visibleIndexOf = (line: string, text: string): number => {
 	const index = line.indexOf(text);
 	assert.notEqual(index, -1);
@@ -272,5 +276,82 @@ describe("SelectList", () => {
 
 		assert.ok(rendered[0].includes("…"));
 		assert.equal(visibleIndexOf(rendered[0], "first"), visibleIndexOf(rendered[1], "second"));
+	});
+
+	describe("group headings", () => {
+		const groupedItems = () => [
+			{ value: "", label: "chat", selectable: false },
+			{ value: "new", label: "new", description: "Start a new chat" },
+			{ value: "usage", label: "usage", description: "Tokens, cost, and how full this chat is" },
+			{ value: "", label: "relay", selectable: false },
+			{ value: "quit", label: "quit", description: "Leave Relay" },
+		];
+
+		it("starts on the first command rather than the heading above it", () => {
+			const list = new SelectList(groupedItems(), 10, testTheme);
+
+			assert.equal(list.getSelectedItem()?.value, "new");
+		});
+
+		it("passes over headings and stops at the first row instead of wrapping", () => {
+			const list = new SelectList(groupedItems(), 10, testTheme);
+
+			list.handleInput(DOWN);
+			assert.equal(list.getSelectedItem()?.value, "usage");
+			list.handleInput(DOWN);
+			assert.equal(list.getSelectedItem()?.value, "quit");
+			list.handleInput(DOWN);
+			assert.equal(list.getSelectedItem()?.value, "quit");
+
+			list.handleInput(UP);
+			assert.equal(list.getSelectedItem()?.value, "usage");
+			list.handleInput(UP);
+			assert.equal(list.getSelectedItem()?.value, "new");
+			list.handleInput(UP);
+			assert.equal(list.getSelectedItem()?.value, "new");
+		});
+
+		it("still wraps a list with no headings in it", () => {
+			const list = new SelectList(
+				[
+					{ value: "one", label: "one" },
+					{ value: "two", label: "two" },
+				],
+				10,
+				testTheme,
+			);
+
+			list.handleInput(UP);
+			assert.equal(list.getSelectedItem()?.value, "two");
+			list.handleInput(DOWN);
+			assert.equal(list.getSelectedItem()?.value, "one");
+		});
+
+		it("never confirms a heading", () => {
+			const list = new SelectList(groupedItems(), 10, testTheme);
+			const confirmed: string[] = [];
+			list.onSelect = (item) => confirmed.push(item.value);
+
+			list.setSelectedIndex(3);
+			list.handleInput(ENTER);
+
+			assert.deepStrictEqual(confirmed, ["quit"]);
+		});
+
+		it("shows each row's description next to it when asked", () => {
+			const list = new SelectList(groupedItems(), 10, testTheme, {
+				minPrimaryColumnWidth: 12,
+				maxPrimaryColumnWidth: 32,
+				showItemMetadata: true,
+				showItemDescription: true,
+			});
+
+			const rendered = list.render(80);
+
+			assert.equal(rendered[0]?.trim(), "chat");
+			assert.match(rendered[1] ?? "", /new\s+Start a new chat/);
+			assert.equal(rendered[3]?.trim(), "relay");
+			assert.match(rendered[4] ?? "", /quit\s+Leave Relay/);
+		});
 	});
 });

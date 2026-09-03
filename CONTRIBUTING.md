@@ -1,18 +1,16 @@
 # Contributing to Relay
 
-Thanks for your interest in contributing to Relay! Relay is developed in public, and we welcome bug reports, feature requests, questions, and other feedback. To keep the project maintainable, public contributions begin in [GitHub Discussions](https://github.com/PrimeIntellect-ai/prime-agent/discussions).
+Thanks for your interest in contributing to Relay! We welcome bug reports, feature requests, questions, and other feedback.
 
-With the influx of agent-generated contributions, we do not review unsolicited pull requests or use public Issues as the initial intake queue. While we are open to contributions by agents, you are responsible for your code and must understand how it interacts with the entire project.
+Relay is developed in a private repository, and this file describes that repository's process. Report Relay bugs here, not to the project Relay was forked from: it is a different product, its maintainers cannot reproduce or fix anything in Relay, and a report filed there will not reach anyone who can act on it.
+
+With the influx of agent-generated contributions, we do not review unsolicited pull requests or use Issues as the initial intake queue. While we are open to contributions by agents, you are responsible for your code and must understand how it interacts with the entire project.
 
 ## Start with a Discussion
 
-Choose the category that best matches what you want to share:
+Open a Discussion on this repository and choose the category that matches what you want to share: a general question, a bug report, or a feature request. If you cannot open one, send the same detail to the maintainer directly.
 
-- [General discussion or question](https://github.com/PrimeIntellect-ai/prime-agent/discussions/categories/general)
-- [Bug report](https://github.com/PrimeIntellect-ai/prime-agent/discussions/categories/bug-reports)
-- [Feature request](https://github.com/PrimeIntellect-ai/prime-agent/discussions/categories/feature-requests)
-
-Search existing Discussions before creating a new one. Include enough detail for someone else to understand and reproduce the problem, but do not share API keys, tokens, private prompts, or other sensitive information.
+Search existing Discussions before creating a new one. Include enough detail for someone else to understand and reproduce the problem: the Relay version (`relay-worker --version`), your OS and terminal, the exact command or `/`-command, and what you expected versus what happened. Do not share API keys, tokens, private prompts, or other sensitive information.
 
 For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of posting publicly.
 
@@ -20,7 +18,7 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of posti
 
 GitHub Issues track work that maintainers have accepted and intend to investigate or implement. A maintainer may create an Issue from a Discussion when the scope is clear and the work fits the roadmap. An existing Issue does not automatically mean that an external pull request is wanted. Wait for a maintainer to invite implementation before starting substantial work.
 
-Issues opened by unapproved contributors are automatically closed and redirected to Discussions. To contribute, share interest in Discussions or corresponding issues, and maintainers can invite implementation for requested work.
+Issues opened by unapproved contributors are closed and redirected to Discussions. To contribute, share interest in Discussions or corresponding issues, and maintainers can invite implementation for requested work.
 
 ## Pull Requests and Trusted Contributors
 

@@ -11,7 +11,7 @@
  * `{ skip: true }` suppresses the refinement round entirely.
  *
  * Usage:
- *   relay -e examples/extensions/custom-refinement.ts
+ *   relay-worker -e examples/extensions/custom-refinement.ts
  */
 
 import { complete } from "@relay/ai";

@@ -8,9 +8,11 @@ Relay: A Self-Improving RLM Harness
   <a href="packages/coding-agent/docs/index.md">Documentation</a> &bull;
 </p>
 
+<!-- attribution -->
 <p align="center">
   <em>Relay is a fork of <a href="https://github.com/PrimeIntellect-ai/prime-agent">prime-agent</a> by Prime Intellect and Mario Zechner, MIT licensed.</em>
 </p>
+<!-- /attribution -->
 
 <p align="center">
   <a href="https://arxiv.org/abs/2608.23552">
@@ -23,7 +25,7 @@ Relay: A Self-Improving RLM Harness
 
 Relay is an open-source coding and research agent for general and long-running work. It is designed around two core abstractions:
 
-- The **[Recursive Language Model (RLM)](https://www.primeintellect.ai/blog/rlm)** treats context as variables (*prompt-as-a-variable*) and tools like recursive subagents as function calls (*programmatic tool /sub-agent calling*) inside a persistent REPL.
+- The **Recursive Language Model (RLM)** treats context as variables (*prompt-as-a-variable*) and tools like recursive subagents as function calls (*programmatic tool /sub-agent calling*) inside a persistent REPL.
 - The **[Continual Harness](https://arxiv.org/abs/2605.09998)** stores supplemental prompts, memories, skill descriptions, and reusable subagent specifications as durable state that Relay can refine through small, evidence-backed updates, local to the session by default.
 
 Relay combines a persistent Python control environment with durable harness state, so useful working context and reusable operating patterns can outlive a single chat window.
@@ -94,13 +96,15 @@ Relay is built for long-running work, especially for evaluations in research. Th
 
 ## Contributing
 
-This repository is developed privately. The upstream project accepts contributions at [PrimeIntellect-ai/prime-agent](https://github.com/PrimeIntellect-ai/prime-agent).
+This repository is developed privately. Bug reports, feature requests, and questions about Relay belong here; the project Relay was forked from is a different product and cannot act on them.
 
 Read the [contribution guidelines](CONTRIBUTING.md) for the full process. Report security vulnerabilities privately by following the [security policy](SECURITY.md).
 
 ## Acknowledgements
 
 Our agent and TUI is built on top of [`pi`](https://github.com/earendil-works/pi). We thank the authors of `pi` for their valuable work.
+
+The Recursive Language Model design that Relay builds on was published by Prime Intellect: <https://www.primeintellect.ai/blog/rlm>.
 
 ## License
 

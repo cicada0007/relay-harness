@@ -13,7 +13,7 @@
  * 3. Read allowed files with basic truncation
  *
  * Usage:
- *   pi -e ./tool-override.ts
+ *   relay-worker -e ./tool-override.ts
  */
 
 import type { TextContent } from "@relay/ai";

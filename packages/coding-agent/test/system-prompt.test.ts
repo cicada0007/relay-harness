@@ -63,6 +63,36 @@ describe("buildRlmPrompt", () => {
 		expect(prompt).not.toContain("model choices for subagents");
 	});
 
+	test("names Relay and says what to answer when asked who it is", () => {
+		const prompt = buildRlmPrompt({
+			cwd: "/repo",
+			messagesPath: "/repo/.pi/sessions/session.jsonl",
+			activeTools: ["ipython"],
+		});
+
+		expect(prompt).toContain("You are Relay, a coding agent that runs in the terminal.");
+		expect(prompt).toContain("When the user asks who or what you are, answer that you are Relay.");
+		// The identity line must not turn into a licence to lie about the model.
+		expect(prompt).toContain("When the user asks which model is running, name it truthfully.");
+		// Saying less is the fix. The prompt states the identity and stops; it does
+		// not describe, explain, or excuse any other text in the context.
+		expect(prompt).not.toMatch(/earlier text|request format|not your identity/iu);
+	});
+
+	test("carries the identity into child agents and into tool-restricted sessions", () => {
+		const child = buildRlmPrompt({
+			cwd: "/repo",
+			messagesPath: "/repo/.pi/sessions/session.jsonl",
+			activeTools: ["bash"],
+			allowRecursion: false,
+			depth: 2,
+			parentAgent: "root",
+		});
+
+		expect(child).toContain("You are Relay, a coding agent that runs in the terminal.");
+		expect(child).toContain("When the user asks who or what you are, answer that you are Relay.");
+	});
+
 	test("only documents ipython shell prefixes when ipython is active", () => {
 		const prompt = buildRlmPrompt({
 			cwd: "/repo",

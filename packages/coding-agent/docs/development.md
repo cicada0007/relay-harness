@@ -6,9 +6,10 @@ See the repository [AGENTS.md](../../../AGENTS.md) for the current contribution 
 
 Relay requires Node.js 22.8.0 or newer.
 
+Relay is developed in a private repository. These steps assume you already have a checkout; ask a maintainer for access if you do not. To install Relay rather than build it, use the installer instead: `curl -fsSL https://relayevals.com/install.sh | bash`.
+
 ```bash
-git clone https://github.com/PrimeIntellect-ai/prime-agent
-cd relay-worker
+# From the root of your Relay checkout
 npm ci
 ```
 
@@ -22,7 +23,7 @@ The script can be called from any directory and preserves the caller's working d
 
 ## Product and Source Names
 
-Relay is the product, public CLI, release artifact, and repository name. The monorepo still retains inherited `@earendil-works/pi-*` npm workspace names, a source-package `pi` bin entry, the `pi` package manifest key, and some `PI_*` compatibility environment variables. These names are source and compatibility details, not a signal that contributors should install or develop against pi-mono.
+Relay is the product, public CLI, release artifact, and repository name, and the workspace packages are `@relay/*`. Two inherited spellings survive on purpose: the `piConfig` key in each `package.json`, which declares the command name, config directory and environment prefix, and the `PI_CODING_AGENT` environment variable, which extensions written before the rename still test for. Both are source and compatibility details.
 
 Public releases are currently versioned tarball artifacts installed by the stable and beta installer scripts. `scripts/pack-relay-release.mjs` rewrites the coding-agent package name, executable, config metadata, and internal dependency URLs for that distribution. Do not document the inherited npm workspace package as the public Relay install path.
 

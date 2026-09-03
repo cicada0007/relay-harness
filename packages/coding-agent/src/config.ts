@@ -537,11 +537,20 @@ export function expandTildePath(path: string): string {
 	return path;
 }
 
-const DEFAULT_SHARE_VIEWER_URL = "https://pi.dev/session/";
-
-/** Get the share viewer URL for a gist ID */
+/**
+ * Where a shared session can be read.
+ *
+ * `/share` uploads the session as a secret gist. It used to also print a link to
+ * a session viewer on someone else's domain — a page Relay does not run and
+ * cannot vouch for. Relay hosts no viewer, so the gist is the link: it is the
+ * thing that was actually uploaded, and GitHub renders it.
+ *
+ * Anyone running their own viewer can point at it with RELAY_SHARE_VIEWER_URL,
+ * which keeps the `<base>#<gistId>` shape the viewers expect.
+ */
 export function getShareViewerUrl(gistId: string): string {
-	const baseUrl = (process.env.RELAY_SHARE_VIEWER_URL ?? process.env.PI_SHARE_VIEWER_URL) || DEFAULT_SHARE_VIEWER_URL;
+	const baseUrl = (process.env.RELAY_SHARE_VIEWER_URL ?? process.env.PI_SHARE_VIEWER_URL) || "";
+	if (!baseUrl) return `https://gist.github.com/${gistId}`;
 	return `${baseUrl}#${gistId}`;
 }
 

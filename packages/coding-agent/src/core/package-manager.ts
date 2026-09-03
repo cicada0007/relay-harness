@@ -150,11 +150,31 @@ interface GitUpdateTarget extends ConfiguredUpdateSource {
 	parsed: GitSource;
 }
 
-interface PiManifest {
+/** What a package declares it contains, under the `relay` key of its package.json. */
+interface RelayManifest {
 	extensions?: string[];
 	skills?: string[];
 	prompts?: string[];
 	themes?: string[];
+}
+
+/**
+ * Pick the resource manifest out of a parsed package.json.
+ *
+ * `relay` is the documented key. `pi` is the key the inherited extension
+ * ecosystem was published with, and third-party packages in the wild still
+ * declare it, so it is read as an equal alternative — kept for compatibility,
+ * not deprecated and not scheduled for removal. `relay` wins when a package
+ * declares both: a package updated for Relay states the Relay layout
+ * deliberately, and may keep a `pi` block for older installs.
+ */
+function pickResourceManifest(pkg: { relay?: unknown; pi?: unknown }): RelayManifest | null {
+	const declared = isManifestObject(pkg.relay) ? pkg.relay : pkg.pi;
+	return isManifestObject(declared) ? declared : null;
+}
+
+function isManifestObject(value: unknown): value is RelayManifest {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 interface ResourceAccumulator {
@@ -336,7 +356,7 @@ function collectFiles(
 	return files;
 }
 
-type SkillDiscoveryMode = "pi" | "agents";
+type SkillDiscoveryMode = "relay" | "agents";
 
 function collectSkillEntries(
 	dir: string,
@@ -395,7 +415,7 @@ function collectSkillEntries(
 			}
 
 			const relPath = toPosixPath(relative(root, fullPath));
-			if (mode === "pi" && dir === root && isFile && entry.name.endsWith(".md") && !ig.ignores(relPath)) {
+			if (mode === "relay" && dir === root && isFile && entry.name.endsWith(".md") && !ig.ignores(relPath)) {
 				entries.push(fullPath);
 				continue;
 			}
@@ -525,11 +545,10 @@ function collectAutoThemeEntries(dir: string): string[] {
 	return entries;
 }
 
-function readPiManifestFile(packageJsonPath: string): PiManifest | null {
+function readResourceManifestFile(packageJsonPath: string): RelayManifest | null {
 	try {
 		const content = readFileSync(packageJsonPath, "utf-8");
-		const pkg = JSON.parse(content) as { pi?: PiManifest };
-		return pkg.pi ?? null;
+		return pickResourceManifest(JSON.parse(content) as { relay?: unknown; pi?: unknown });
 	} catch {
 		return null;
 	}
@@ -538,7 +557,7 @@ function readPiManifestFile(packageJsonPath: string): PiManifest | null {
 function resolveExtensionEntries(dir: string): string[] | null {
 	const packageJsonPath = join(dir, "package.json");
 	if (existsSync(packageJsonPath)) {
-		const manifest = readPiManifestFile(packageJsonPath);
+		const manifest = readResourceManifestFile(packageJsonPath);
 		if (manifest?.extensions?.length) {
 			const entries: string[] = [];
 			for (const extPath of manifest.extensions) {
@@ -621,7 +640,7 @@ function collectAutoExtensionEntries(dir: string): string[] {
  */
 function collectResourceFiles(dir: string, resourceType: ResourceType): string[] {
 	if (resourceType === "skills") {
-		return collectSkillEntries(dir, "pi");
+		return collectSkillEntries(dir, "relay");
 	}
 	if (resourceType === "extensions") {
 		return collectAutoExtensionEntries(dir);
@@ -1934,10 +1953,10 @@ export class DefaultPackageManager implements PackageManager {
 			return true;
 		}
 
-		const manifest = this.readPiManifest(packageRoot);
+		const manifest = this.readResourceManifest(packageRoot);
 		if (manifest) {
 			for (const resourceType of RESOURCE_TYPES) {
-				const entries = manifest[resourceType as keyof PiManifest];
+				const entries = manifest[resourceType as keyof RelayManifest];
 				this.addManifestEntries(
 					entries,
 					packageRoot,
@@ -1969,8 +1988,8 @@ export class DefaultPackageManager implements PackageManager {
 		target: Map<string, { metadata: PathMetadata; enabled: boolean }>,
 		metadata: PathMetadata,
 	): void {
-		const manifest = this.readPiManifest(packageRoot);
-		const entries = manifest?.[resourceType as keyof PiManifest];
+		const manifest = this.readResourceManifest(packageRoot);
+		const entries = manifest?.[resourceType as keyof RelayManifest];
 		if (entries) {
 			this.addManifestEntries(entries, packageRoot, resourceType, target, metadata);
 			return;
@@ -2017,8 +2036,8 @@ export class DefaultPackageManager implements PackageManager {
 		packageRoot: string,
 		resourceType: ResourceType,
 	): { allFiles: string[]; enabledByManifest: Set<string> } {
-		const manifest = this.readPiManifest(packageRoot);
-		const entries = manifest?.[resourceType as keyof PiManifest];
+		const manifest = this.readResourceManifest(packageRoot);
+		const entries = manifest?.[resourceType as keyof RelayManifest];
 		if (entries && entries.length > 0) {
 			const allFiles = this.collectFilesFromManifestEntries(entries, packageRoot, resourceType);
 			const manifestPatterns = entries.filter(isOverridePattern);
@@ -2035,7 +2054,7 @@ export class DefaultPackageManager implements PackageManager {
 		return { allFiles, enabledByManifest: new Set(allFiles) };
 	}
 
-	private readPiManifest(packageRoot: string): PiManifest | null {
+	private readResourceManifest(packageRoot: string): RelayManifest | null {
 		const packageJsonPath = join(packageRoot, "package.json");
 		if (!existsSync(packageJsonPath)) {
 			return null;
@@ -2043,8 +2062,7 @@ export class DefaultPackageManager implements PackageManager {
 
 		try {
 			const content = readFileSync(packageJsonPath, "utf-8");
-			const pkg = JSON.parse(content) as { pi?: PiManifest };
-			return pkg.pi ?? null;
+			return pickResourceManifest(JSON.parse(content) as { relay?: unknown; pi?: unknown });
 		} catch {
 			return null;
 		}
@@ -2178,7 +2196,7 @@ export class DefaultPackageManager implements PackageManager {
 		addResources(
 			"skills",
 			[
-				...collectAutoSkillEntries(projectDirs.skills, "pi"),
+				...collectAutoSkillEntries(projectDirs.skills, "relay"),
 				...projectAgentsSkillDirs.flatMap((dir) => collectAutoSkillEntries(dir, "agents")),
 			],
 			projectMetadata,
@@ -2209,7 +2227,10 @@ export class DefaultPackageManager implements PackageManager {
 		);
 		addResources(
 			"skills",
-			[...collectAutoSkillEntries(userDirs.skills, "pi"), ...collectAutoSkillEntries(userAgentsSkillsDir, "agents")],
+			[
+				...collectAutoSkillEntries(userDirs.skills, "relay"),
+				...collectAutoSkillEntries(userAgentsSkillsDir, "agents"),
+			],
 			userMetadata,
 			userOverrides.skills,
 			globalBaseDir,
@@ -2222,7 +2243,7 @@ export class DefaultPackageManager implements PackageManager {
 				origin: "top-level",
 				baseDir: this.bundledSkillsDir,
 			};
-			const builtinEntries = collectAutoSkillEntries(this.bundledSkillsDir, "pi");
+			const builtinEntries = collectAutoSkillEntries(this.bundledSkillsDir, "relay");
 			// Bundled skills must ship with the package; warn instead of silently exposing none.
 			if (builtinEntries.length === 0) {
 				accumulator.diagnostics.push({

@@ -6,7 +6,7 @@
   RLM-native terminal coding and research harness.
 </p>
 
-Relay began as a hard fork of [pi-mono](https://github.com/badlogic/pi-mono), but it is now developed and distributed independently. This workspace retains inherited `@earendil-works/pi-*` source package identifiers, the `pi` package manifest key, and a source-package `pi` bin entry for internal compatibility. Public releases are currently versioned tarball artifacts installed by the scripts below; release packaging rewrites the application package and command to `relay-worker`. Do not use the inherited npm package as the Relay install path.
+Relay is developed and distributed independently; see [Upstream](#upstream) for its lineage. Public releases are versioned tarball artifacts installed by the scripts below. The workspace packages are `@relay/*` and are not a supported install path; release packaging rewrites the application package and command to `relay-worker`.
 
 ## Table of Contents
 
@@ -135,31 +135,26 @@ Standard editing keybindings for delete word, undo, etc. See [docs/keybindings.m
 
 Type `/` in the editor to trigger commands. [Extensions](#extensions) can register custom commands, [skills](#skills) are available as `/skill:name`, and [prompt templates](#prompt-templates) expand via `/templatename`.
 
+Completion shows a short front page first:
+
 | Command | Description |
 |---------|-------------|
-| `/login`, `/logout` | OAuth authentication |
-| `/model` | Switch models |
-| `/effort` | Set reasoning/thinking level |
-| `/scoped-models` | Enable/disable models for Ctrl+P cycling |
-| `/settings` | Thinking level, theme, message delivery, transport |
-| `/resume [id\|path]` | Open the agents view, or resume a session directly |
-| `/new`, `/clear` | Start a new session |
-| `/name <name>` | Set session display name |
-| `/session` | Show session info (file, ID, messages) |
-| `/traces [status\|on\|off\|preview\|upload-current\|upload-all\|login]` | Preview traces, run one-shot current/all uploads, and manage automatic sharing (`upload` aliases `upload-current`) |
-| `/usage` | Show token, cost, and context usage |
-| `/tree` | Jump to any point in the session and continue from there |
-| `/fork` | Create a new session from a previous user message |
-| `/clone` | Duplicate the current active branch into a new session |
-| `/compact [prompt]` | Manually compact context, optional custom instructions |
-| `/copy` | Copy last assistant message to clipboard |
-| `/btw <question>`, `/side <question>` | Ask an inline side question without adding it to the session; replies continue the side conversation, esc returns |
-| `/export [file]` | Export session to HTML file |
-| `/share` | Upload as private GitHub gist with shareable HTML link |
-| `/reload` | Reload keybindings, extensions, skills, prompts, and context files (themes hot-reload automatically) |
-| `/hotkeys` | Show all keyboard shortcuts |
-| `/changelog` | Display version history |
-| `/quit` | Quit Relay |
+| `/new` | Start a new chat |
+| `/rewind [clone\|tree]` | Go back to an earlier message and continue there |
+| `/compact [instructions]` | Shorten this chat to free up room |
+| `/usage [session]` | Tokens, cost, and how full this chat is |
+| `/chats [open\|name\|export\|share\|import]` | Open a chat you had before |
+| `/goal [objective]` | Give Relay something to keep working toward |
+| `/unattended [status\|on\|off]` | Let Relay keep working while you are away |
+| `/model [thinking\|priority\|shortlist\|search]` | Pick the model and how hard it thinks |
+| `/connect [relay\|providers\|tools]` | Sign in, add providers, connect tools |
+| `/settings` | How Relay looks and behaves |
+| `/help` | What every command does |
+| `/quit` | Leave Relay |
+
+The rest are off the front page but complete and run the same: `/copy`, `/btw`, `/name`, `/keys`, `/memory`, `/repeat`, `/system-prompt`, `/logs`, `/traces`, `/changelog`, `/update`, `/reload`, `/fullscreen`, `/rlm-max-depth`.
+
+Older names all still work. `/clear` runs `/new`; `/fork`, `/clone` and `/tree` run `/rewind`; `/context` and `/session` run `/usage`; `/resume`, `/export`, `/import` and `/share` run `/chats`; `/effort`, `/thinking`, `/fast` and `/scoped-models` run `/model`; `/login`, `/logout`, `/relay` and `/mcp` run `/connect`; `/heartbeat` runs `/repeat`; `/hotkeys` runs `/keys`; `/side` runs `/btw`; `/refine` runs `/memory`. See the [usage guide](docs/usage.md#older-names-still-work) for the full mapping.
 
 ### Keyboard Shortcuts
 
@@ -476,7 +471,7 @@ See [docs/rpc.md](docs/rpc.md) for the protocol.
 
 Relay is forked from [pi-mono](https://github.com/badlogic/pi-mono) by Mario Zechner and keeps MIT attribution in the root license.
 
-The package architecture, extension model, and source package names still reflect that upstream lineage while the distributed command and release artifacts are branded for Relay.
+The package architecture and extension model still reflect that lineage. Everything a user reads or runs is Relay's.
 
 ## CLI Reference
 

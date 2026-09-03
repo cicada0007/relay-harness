@@ -27,11 +27,11 @@
 		"transport",
 		"state-management"
 	],
-	"author": "Mario Zechner",
+	"author": "Relay",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/PrimeIntellect-ai/prime-agent.git",
+		"url": "git+https://github.com/paranormal07/relay-harness.git",
 		"directory": "packages/agent"
 	},
 	"engines": {

@@ -35,32 +35,71 @@ See [Keybindings](keybindings.md) for all shortcuts and customization.
 
 Type `/` in the editor to open command completion. Extensions can register custom commands, skills are available as `/skill:name`, and prompt templates expand via `/templatename`.
 
+Completion shows a short front page first. These are the commands it offers:
+
 | Command | Description |
 |---------|-------------|
-| `/login`, `/logout` | Manage OAuth or API-key credentials |
-| `/model` | Switch models |
-| `/effort` | Set the reasoning/thinking level |
-| `/scoped-models` | Enable/disable models for Ctrl+P cycling |
-| `/settings` | Thinking level, theme, message delivery, transport |
-| `/resume [id\|path]` | Open the agents view, or resume a session directly |
-| `/new` | Start a new session |
-| `/name <name>` | Set session display name |
-| `/session` | Show session file, ID, and message counts |
-| `/traces [status\|on\|off\|preview\|upload-current\|upload-all\|login]` | Preview, upload, or manage opt-in trace sharing |
-| `/usage`, `/context` | Show the parent and subagent context, token, and cost breakdown |
-| `/tree` | Jump to any point in the session and continue from there |
-| `/fork` | Create a new session from a previous user message |
-| `/clone` | Duplicate the current active branch into a new session |
-| `/compact [prompt]` | Manually compact context, optionally with custom instructions |
-| `/refine [instructions]` | Refine or roll back session-backed harness state |
-| `/copy` | Copy last assistant message to clipboard |
-| `/btw <question>`, `/side <question>` | Ask an inline side question without adding it to the session; replies continue the side conversation, esc returns |
-| `/export [file]` | Export session to HTML |
-| `/share` | Upload as private GitHub gist with shareable HTML link |
-| `/reload` | Reload keybindings, extensions, skills, prompts, and context files |
-| `/hotkeys` | Show all keyboard shortcuts |
-| `/changelog` | Display version history |
-| `/quit` | Quit Relay |
+| `/new` | Start a new chat |
+| `/rewind [clone\|tree]` | Go back to an earlier message and continue there |
+| `/compact [instructions]` | Shorten this chat to free up room |
+| `/usage [session]` | Tokens, cost, and how full this chat is |
+| `/chats [open\|name\|export\|share\|import]` | Open a chat you had before |
+| `/goal [objective]` | Give Relay something to keep working toward |
+| `/unattended [status\|on\|off]` | Let Relay keep working while you are away |
+| `/model [thinking\|priority\|shortlist\|search]` | Pick the model and how hard it thinks |
+| `/connect [relay\|providers\|tools]` | Sign in, add providers, connect tools |
+| `/settings` | How Relay looks and behaves |
+| `/help` | What every command does |
+| `/quit` | Leave Relay |
+
+The rest are off the front page but complete and run exactly the same:
+
+| Command | Description |
+|---------|-------------|
+| `/copy` | Copy the last reply to the clipboard |
+| `/btw <question>` | Ask a question on the side; the answer stays out of this chat |
+| `/name [name]` | Set or show the name of this chat |
+| `/keys` | Show every keyboard shortcut |
+| `/memory` | Update what Relay remembers, and its notes, skills, and subagents |
+| `/repeat [status\|list\|pause\|resume\|stop\|[every <duration>] [--steer\|--follow-up] <instruction>]` | Set or view a repeating instruction |
+| `/system-prompt` | Show the exact system prompt sent to the model |
+| `/logs` | Show where daemon and client logs are saved |
+| `/traces [status\|on\|off\|preview\|upload\|upload-current\|upload-all\|login]` | Preview, upload, or configure Relay traces |
+| `/changelog` | Show what changed in each release |
+| `/update [source\|--self\|--extensions]` | Update Relay and installed packages |
+| `/reload` | Reload keybindings, extensions, skills, prompts, and themes |
+| `/fullscreen [on\|off]` | Draw over the whole terminal, with a scrollable transcript |
+| `/rlm-max-depth [<int> [--global]]` | Set or view this chat's RLM max depth |
+
+### Older names still work
+
+Nothing was removed. Every earlier name still completes and still runs; the ones that moved under another command run that command's verb.
+
+| Type this | Runs |
+|-----------|------|
+| `/clear` | `/new` |
+| `/fork` | `/rewind` |
+| `/clone`, `/tree` | `/rewind clone`, `/rewind tree` |
+| `/context` | `/usage` |
+| `/session` | `/usage session` |
+| `/resume [id\|path]` | `/chats open` |
+| `/export [file]` | `/chats export` |
+| `/import` | `/chats import` |
+| `/share` | `/chats share` |
+| `/rename` | `/name` |
+| `/effort`, `/thinking` | `/model thinking` |
+| `/fast` | `/model priority` |
+| `/scoped-models` | `/model shortlist` |
+| `/login` | `/connect providers` |
+| `/logout` | `/connect signout` |
+| `/relay` | `/connect relay` |
+| `/mcp` | `/connect tools` |
+| `/heartbeat` | `/repeat` |
+| `/heartbeats` | `/repeat list` |
+| `/autonomous` | `/unattended` |
+| `/refine` | `/memory` |
+| `/hotkeys` | `/keys` |
+| `/side` | `/btw` |
 
 ## Message Queue
 
@@ -91,11 +130,11 @@ relay-worker --fork <path|id>    # Fork a session into a new session file
 
 Useful session commands:
 
-- `/session` shows the current session file and ID.
-- `/usage` shows token, cost, and context usage.
-- `/tree` navigates the in-file session tree and can summarize abandoned branches.
-- `/fork` creates a new session from an earlier user message.
-- `/clone` duplicates the current active branch into a new session file.
+- `/usage session` shows the current session file and ID (`/session` still works).
+- `/usage` shows token, cost, and context usage (`/context` still works).
+- `/rewind tree` navigates the in-file session tree and can summarize abandoned branches (`/tree` still works).
+- `/rewind` creates a new session from an earlier user message (`/fork` still works).
+- `/rewind clone` duplicates the current active branch into a new session file (`/clone` still works).
 - `/compact` summarizes older messages to free context.
 
 See [Sessions](sessions.md) and [Compaction](compaction.md) for details.
@@ -152,9 +191,9 @@ Append to the default prompt without replacing it with `APPEND_SYSTEM.md` in eit
 
 ## Exporting and Sharing Sessions
 
-Use `/export [file]` to write a session to HTML.
+Use `/chats export [file]` to write a session to HTML (`/export` still works).
 
-Use `/share` to upload a private GitHub gist with a shareable HTML link.
+Use `/chats share` to upload the session as a secret GitHub gist (`/share` still works). It prints the gist URL. Relay hosts no viewer for it, so the gist is what other people read. Set `RELAY_SHARE_VIEWER_URL` to point at your own viewer instead.
 
 ## CLI Reference
 
@@ -359,8 +398,8 @@ relay-worker --tools ipython -p "Review the code"
 | `RELAY_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
 | `RELAY_CACHE_RETENTION` | Set to `long` for extended prompt cache where supported |
-| `PRIME_API_KEY` | Prime Inference API key; also used for trace sharing when it has `agent_traces` scope |
-| `RELAY_TRACES_API_KEY` | Prime API key used only for opt-in trace sharing |
+| `RELAY_SHARE_VIEWER_URL` | Point `/chats share` at a session viewer you run; without it it prints the gist URL |
+| `RELAY_TRACES_API_KEY` | API key used only for opt-in trace sharing |
 | `RELAY_TRACES_BASE_URL` | Override the Relay trace upload API base URL |
 | `RELAY_KERNEL_PYTHON` | Use an existing Python environment with `relay-runtime` instead of bootstrapping `~/.relay/agent/kernel-venv` |
 | `VISUAL`, `EDITOR` | External editor for Ctrl+G |
@@ -375,4 +414,4 @@ Recursive subagents are a core capability, not an optional extension. The TypeSc
 
 Extensions, skills, prompt templates, themes, and Relay packages remain the primary customization surfaces. They can add project-specific workflows, custom tools and UI, permission policies, provider integrations, and orchestration patterns around the built-in runtime.
 
-Relay preserves MIT attribution to pi-mono for its upstream lineage, but upstream Pi product claims and limitations do not describe the current Relay architecture.
+Relay began as a fork. It keeps the MIT attribution for that lineage in the repository LICENSE, but the upstream project's documentation describes a different product and does not apply here.

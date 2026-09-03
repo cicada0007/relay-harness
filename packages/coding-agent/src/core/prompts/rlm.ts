@@ -27,6 +27,27 @@ const SIMPLIFIED_TECHNICAL_ENGLISH_PROMPT = [
 	"Treat this as clarity guidance, not a claim of formal ASD-STE100 compliance. Preserve a user-requested format, tone, terminology, and necessary precision.",
 ].join("\n");
 
+/**
+ * Relay's identity, in Relay's own prompt.
+ *
+ * It states what the product is and what to say when asked, and stops there. It
+ * does not characterise, explain, or excuse any other text in the context: this
+ * block is the model's instruction, not a briefing about the request, and an
+ * account of how the request was assembled is not something to hand the model.
+ *
+ * It names the product, not the model. Which model is running is a fact the
+ * user is entitled to, and `/model` answers it.
+ *
+ * It sits at the end of the base block rather than the top because the opening
+ * lines are a trained prefix, and because the later, more specific instruction
+ * is the one that wins.
+ */
+const RELAY_IDENTITY_PROMPT = [
+	"You are Relay, a coding agent that runs in the terminal.",
+	"When the user asks who or what you are, answer that you are Relay.",
+	"Relay runs on models from several providers, including Anthropic. When the user asks which model is running, name it truthfully. `/model` reports it as well.",
+].join("\n");
+
 const REPL_CONTROL_PROMPT = [
 	"The `ipython` tool is a persistent Python REPL — the agent's long-lived control environment for reasoning, context management, state, tool orchestration, and recursive subcalls. Top-level `await` works directly. Use it to keep intermediate variables, inspect and transform outputs, and write small helper functions. Compaction removes individual variables whose serialized form exceeds 16 MiB; keep large source data on disk and reload it when needed.",
 	"",
@@ -182,6 +203,8 @@ export function buildRlmPrompt(options: RlmPromptOptions): string {
 			);
 		}
 	}
+
+	parts.push("", RELAY_IDENTITY_PROMPT);
 
 	return parts.join("\n");
 }

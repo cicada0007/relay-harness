@@ -295,7 +295,7 @@ export function formatMissingRipgrepMessage(result: ToolUnavailableResult): stri
 	let reason: string;
 	switch (result.reason) {
 		case "offline":
-			reason = "Automatic installation was skipped because PI_OFFLINE is enabled.";
+			reason = "Automatic installation was skipped because offline mode is on (`--offline` or RELAY_OFFLINE).";
 			break;
 		case "manual_install_required":
 			reason = "Relay cannot install this helper automatically in Termux.";

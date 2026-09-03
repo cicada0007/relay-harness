@@ -20,7 +20,7 @@ Before writing a Python-backed skill, read [references/python-skills.md](referen
 2. **Pick the location.** Ask the user when it is not obvious from context:
    - Project skill, shared via the repo: `.relay/agent/skills/<name>/`
    - Personal global skill: `~/.relay/agent/skills/<name>/`
-   - Shipped with an npm package: a `skills/` directory in the package, or `pi.skills` paths in its `package.json`
+   - Shipped with an npm package: a `skills/` directory in the package, or `relay.skills` paths in its `package.json`
 3. **Scaffold and write** the directory using the layout and frontmatter rules below.
 4. **Verify** the skill loads (see Verification).
 

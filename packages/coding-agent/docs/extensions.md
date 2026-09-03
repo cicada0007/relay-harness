@@ -255,13 +255,15 @@ This pattern makes the fetched models available during normal startup and to `re
     "zod": "^3.0.0",
     "chalk": "^5.0.0"
   },
-  "pi": {
+  "relay": {
     "extensions": ["./src/index.ts"]
   }
 }
 ```
 
 Run `npm install` in the extension directory, then imports from `node_modules/` work automatically.
+
+Relay also reads the inherited `pi` key as an equal alternative to `relay`, so extensions published against it keep loading unchanged. See [packages.md](packages.md#inherited-manifest-key).
 
 ## Events
 
@@ -1880,7 +1882,7 @@ See [examples/extensions/tool-override.ts](../examples/extensions/tool-override.
 **Your implementation must match the exact result shape**, including the `details` type. The UI and session logic depend on these shapes for rendering and state tracking.
 
 Built-in tool implementations:
-- [ipython.ts](https://github.com/PrimeIntellect-ai/prime-agent/blob/main/packages/coding-agent/src/core/tools/ipython.ts) - `IpythonToolDetails`
+- [ipython.ts](../src/core/tools/ipython.ts) - `IpythonToolDetails`
 - [bash.ts](../src/core/tools/bash.ts) - `BashToolDetails`
 - [edit.ts](../src/core/tools/edit.ts)
 

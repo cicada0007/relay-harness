@@ -32,7 +32,7 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		const firstLine = lastAssistantText.split("\n")[0] || "Work in progress";
-		const commitMessage = `[pi] ${firstLine.slice(0, 50)}${firstLine.length > 50 ? "..." : ""}`;
+		const commitMessage = `[relay] ${firstLine.slice(0, 50)}${firstLine.length > 50 ? "..." : ""}`;
 
 		await pi.exec("git", ["add", "-A"]);
 		const { code: commitCode } = await pi.exec("git", ["commit", "-m", commitMessage]);

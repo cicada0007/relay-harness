@@ -436,24 +436,40 @@ export async function loadExtensions(paths: string[], cwd: string, eventBus?: Ev
 	};
 }
 
-interface PiManifest {
+/** What a package declares it contains, under the `relay` key of its package.json. */
+interface RelayManifest {
 	extensions?: string[];
 	themes?: string[];
 	skills?: string[];
 	prompts?: string[];
 }
 
-function readPiManifest(packageJsonPath: string): PiManifest | null {
+/**
+ * Read a package's resource manifest.
+ *
+ * `relay` is the documented key. `pi` is the key the inherited extension
+ * ecosystem was published with, and packages in the wild still declare it, so
+ * it is read as an equal alternative — not deprecated, not warned about, and
+ * not scheduled for removal. Dropping it would break working third-party
+ * extensions for the sake of a name.
+ *
+ * When a package declares both, `relay` wins: a package that has been updated
+ * for Relay is stating the Relay layout deliberately, and may well be keeping
+ * the `pi` block around for older installs.
+ */
+function readResourceManifest(packageJsonPath: string): RelayManifest | null {
 	try {
 		const content = fs.readFileSync(packageJsonPath, "utf-8");
-		const pkg = JSON.parse(content);
-		if (pkg.pi && typeof pkg.pi === "object") {
-			return pkg.pi as PiManifest;
-		}
-		return null;
+		const pkg = JSON.parse(content) as { relay?: unknown; pi?: unknown };
+		const declared = isManifestObject(pkg.relay) ? pkg.relay : pkg.pi;
+		return isManifestObject(declared) ? declared : null;
 	} catch {
 		return null;
 	}
+}
+
+function isManifestObject(value: unknown): value is RelayManifest {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isExtensionFile(name: string): boolean {
@@ -464,7 +480,7 @@ function isExtensionFile(name: string): boolean {
  * Resolve extension entry points from a directory.
  *
  * Checks for:
- * 1. package.json with "pi.extensions" field -> returns declared paths
+ * 1. package.json with a "relay.extensions" field (or the inherited "pi.extensions") -> returns declared paths
  * 2. index.ts or index.js -> returns the index file
  *
  * Returns resolved paths or null if no entry points found.
@@ -472,7 +488,7 @@ function isExtensionFile(name: string): boolean {
 function resolveExtensionEntries(dir: string): string[] | null {
 	const packageJsonPath = path.join(dir, "package.json");
 	if (fs.existsSync(packageJsonPath)) {
-		const manifest = readPiManifest(packageJsonPath);
+		const manifest = readResourceManifest(packageJsonPath);
 		if (manifest?.extensions?.length) {
 			const entries: string[] = [];
 			for (const extPath of manifest.extensions) {
@@ -505,7 +521,7 @@ function resolveExtensionEntries(dir: string): string[] | null {
  * Discovery rules:
  * 1. Direct files: `extensions/*.ts` or `*.js` → load
  * 2. Subdirectory with index: `extensions/* /index.ts` or `index.js` → load
- * 3. Subdirectory with package.json: `extensions/* /package.json` with "pi" field → load what it declares
+ * 3. Subdirectory with package.json: `extensions/* /package.json` with a "relay" (or inherited "pi") field → load what it declares
  *
  * No recursion beyond one level. Complex packages must use package.json manifest.
  */

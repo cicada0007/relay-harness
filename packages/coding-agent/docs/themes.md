@@ -52,7 +52,6 @@ vim ~/.relay/agent/themes/my-theme.json
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "my-theme",
   "vars": {
     "primary": "#00aaff",
@@ -123,7 +122,6 @@ vim ~/.relay/agent/themes/my-theme.json
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/PrimeIntellect-ai/prime-agent/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
   "name": "my-theme",
   "vars": {
     "blue": "#0066cc",
@@ -142,7 +140,7 @@ vim ~/.relay/agent/themes/my-theme.json
 - `vars` is optional. Define reusable colors here, then reference them in `colors`.
 - `colors` must define all 51 required tokens.
 
-The `$schema` field enables editor auto-completion and validation.
+`$schema` is optional. Point it at the `theme-schema.json` that ships with Relay, next to the built-in themes, if you want editor auto-completion and validation.
 
 ## Color Tokens
 

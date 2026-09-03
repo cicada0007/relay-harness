@@ -7069,7 +7069,9 @@ export class AgentSession {
 			throw new Error(`No API key for ${model.provider}/${model.id}`);
 		}
 		if (!(await this._modelRegistry.canUseModel(model))) {
-			throw new Error(`Model "${model.provider}/${model.id}" is not available for the current Prime team.`);
+			throw new Error(
+				`Model "${model.provider}/${model.id}" is not available with the credentials configured for it.`,
+			);
 		}
 
 		const previousModel = this.model;

@@ -16,6 +16,8 @@ export interface SelectItem {
 	argumentHint?: string;
 	sourceTag?: string;
 	takesArgument?: boolean;
+	/** False for group headings: shown, but never highlighted, chosen, or landed on by the arrow keys. */
+	selectable?: boolean;
 }
 
 export interface SelectListTheme {
@@ -24,6 +26,7 @@ export interface SelectListTheme {
 	description: (text: string) => string;
 	argumentHint?: (text: string) => string;
 	sourceTag?: (text: string) => string;
+	groupLabel?: (text: string) => string;
 	scrollInfo: (text: string) => string;
 	noMatch: (text: string) => string;
 }
@@ -43,7 +46,11 @@ export interface SelectListLayoutOptions {
 	showItemMetadata?: boolean;
 	showDirectionalScrollInfo?: boolean;
 	showSelectedDescription?: boolean;
+	/** Put each row's description in the dim column next to it, ahead of any argument hint. */
+	showItemDescription?: boolean;
 }
+
+const isSelectable = (item: SelectItem | undefined): boolean => item !== undefined && item.selectable !== false;
 
 export class SelectList implements Component {
 	private items: SelectItem[] = [];
@@ -63,15 +70,17 @@ export class SelectList implements Component {
 		this.maxVisible = maxVisible;
 		this.theme = theme;
 		this.layout = layout;
+		this.selectedIndex = this.nextSelectableIndex(0, 1) ?? 0;
 	}
 
 	setFilter(filter: string): void {
 		this.filteredItems = this.items.filter((item) => item.value.toLowerCase().startsWith(filter.toLowerCase()));
-		this.selectedIndex = 0;
+		this.selectedIndex = this.nextSelectableIndex(0, 1) ?? 0;
 	}
 
 	setSelectedIndex(index: number): void {
-		this.selectedIndex = Math.max(0, Math.min(index, this.filteredItems.length - 1));
+		const bounded = Math.max(0, Math.min(index, this.filteredItems.length - 1));
+		this.selectedIndex = this.nextSelectableIndex(bounded, 1) ?? this.nextSelectableIndex(bounded, -1) ?? bounded;
 	}
 
 	invalidate(): void {}
@@ -118,10 +127,10 @@ export class SelectList implements Component {
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
 		if (kb.matches(keyData, "tui.select.up")) {
-			this.selectedIndex = this.selectedIndex === 0 ? this.filteredItems.length - 1 : this.selectedIndex - 1;
+			this.moveSelection(-1);
 			this.notifySelectionChange();
 		} else if (kb.matches(keyData, "tui.select.down")) {
-			this.selectedIndex = this.selectedIndex === this.filteredItems.length - 1 ? 0 : this.selectedIndex + 1;
+			this.moveSelection(1);
 			this.notifySelectionChange();
 		} else if (kb.matches(keyData, "tui.select.confirm")) {
 			const selectedItem = this.filteredItems[this.selectedIndex];
@@ -135,6 +144,33 @@ export class SelectList implements Component {
 		}
 	}
 
+	/**
+	 * Group headings are passed over, and a list that has them stops at its ends
+	 * instead of wrapping: wrapping past a heading lands you next to it rather
+	 * than where you asked to go.
+	 */
+	private moveSelection(direction: 1 | -1): void {
+		const next = this.nextSelectableIndex(this.selectedIndex + direction, direction);
+		if (next !== undefined) {
+			this.selectedIndex = next;
+			return;
+		}
+		if (this.hasGroupLabels()) return;
+		const fromEnd = direction === 1 ? 0 : this.filteredItems.length - 1;
+		this.selectedIndex = this.nextSelectableIndex(fromEnd, direction) ?? this.selectedIndex;
+	}
+
+	private nextSelectableIndex(from: number, direction: 1 | -1): number | undefined {
+		for (let i = from; i >= 0 && i < this.filteredItems.length; i += direction) {
+			if (isSelectable(this.filteredItems[i])) return i;
+		}
+		return undefined;
+	}
+
+	private hasGroupLabels(): boolean {
+		return this.filteredItems.some((item) => item.selectable === false);
+	}
+
 	private renderItem(
 		item: SelectItem,
 		isSelected: boolean,
@@ -142,6 +178,11 @@ export class SelectList implements Component {
 		descriptionSingleLine: string | undefined,
 		primaryColumnWidth: number,
 	): string {
+		if (!isSelectable(item)) {
+			const groupLabel = this.theme.groupLabel ?? this.theme.sourceTag ?? this.theme.description;
+			return truncateToWidth(groupLabel(`  ${item.label}`), width, "");
+		}
+
 		const prefix = isSelected ? "› " : "  ";
 		const prefixWidth = visibleWidth(prefix);
 
@@ -194,9 +235,23 @@ export class SelectList implements Component {
 		prefix: string,
 		prefixWidth: number,
 	): string {
-		const argumentHint = item.argumentHint ? normalizeToSingleLine(item.argumentHint) : undefined;
-		const sourceTag = item.sourceTag ? normalizeToSingleLine(item.sourceTag) : undefined;
-		const hasMetadata = Boolean(argumentHint || sourceTag);
+		const segments: Array<{ text: string; style: (text: string) => string }> = [];
+		if (this.layout.showItemDescription && item.description) {
+			segments.push({ text: normalizeToSingleLine(item.description), style: this.theme.description });
+		}
+		if (item.argumentHint) {
+			segments.push({
+				text: normalizeToSingleLine(item.argumentHint),
+				style: this.theme.argumentHint ?? this.theme.description,
+			});
+		}
+		if (item.sourceTag) {
+			segments.push({
+				text: normalizeToSingleLine(item.sourceTag),
+				style: this.theme.sourceTag ?? this.theme.description,
+			});
+		}
+		const hasMetadata = segments.length > 0;
 		const contentWidth = Math.max(1, width - prefixWidth - 2);
 		const showMetadata = hasMetadata && contentWidth > primaryColumnWidth;
 		const effectivePrimaryColumnWidth = showMetadata ? primaryColumnWidth : contentWidth;
@@ -213,19 +268,16 @@ export class SelectList implements Component {
 		const spacing = " ".repeat(Math.max(1, effectivePrimaryColumnWidth - visibleWidth(primary)));
 		let remainingWidth = Math.max(0, width - prefixWidth - visibleWidth(primary) - spacing.length - 2);
 		const metadata: string[] = [];
-		if (argumentHint && remainingWidth > 0) {
-			const truncatedArgumentHint = truncateToWidth(argumentHint, remainingWidth, "…");
-			metadata.push((this.theme.argumentHint ?? this.theme.description)(truncatedArgumentHint));
-			remainingWidth -= visibleWidth(truncatedArgumentHint);
-		}
-		if (sourceTag && remainingWidth > (metadata.length > 0 ? PRIMARY_COLUMN_GAP : 0)) {
-			if (metadata.length > 0) {
-				metadata.push(" ".repeat(PRIMARY_COLUMN_GAP));
-				remainingWidth -= PRIMARY_COLUMN_GAP;
+		for (const segment of segments) {
+			const gap = metadata.length > 0 ? PRIMARY_COLUMN_GAP : 0;
+			if (remainingWidth <= gap) break;
+			if (gap > 0) {
+				metadata.push(" ".repeat(gap));
+				remainingWidth -= gap;
 			}
-			metadata.push(
-				(this.theme.sourceTag ?? this.theme.description)(truncateToWidth(sourceTag, remainingWidth, "…")),
-			);
+			const truncated = truncateToWidth(segment.text, remainingWidth, "…");
+			metadata.push(segment.style(truncated));
+			remainingWidth -= visibleWidth(truncated);
 		}
 		return truncateToWidth(`${styledPrefix}${styledPrimary}${spacing}${metadata.join("")}`, width, "");
 	}

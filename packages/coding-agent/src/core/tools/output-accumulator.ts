@@ -16,6 +16,14 @@ export interface OutputSnapshot {
 	fullOutputPath?: string;
 }
 
+/**
+ * Prefixes for the spill files whose paths are printed to the user and handed
+ * to the model ("Full output: /tmp/<prefix>-<hex>.log"). They name this
+ * product, because that is the name the reader has to recognise.
+ */
+export const DEFAULT_TEMP_FILE_PREFIX = "relay-output";
+export const BASH_TEMP_FILE_PREFIX = "relay-bash";
+
 function defaultTempFilePath(prefix: string): string {
 	const id = randomBytes(8).toString("hex");
 	return join(tmpdir(), `${prefix}-${id}.log`);
@@ -56,7 +64,7 @@ export class OutputAccumulator {
 		this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
 		this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 		this.maxRollingBytes = Math.max(this.maxBytes * 2, 1);
-		this.tempFilePrefix = options.tempFilePrefix ?? "pi-output";
+		this.tempFilePrefix = options.tempFilePrefix ?? DEFAULT_TEMP_FILE_PREFIX;
 	}
 
 	append(data: Buffer): void {

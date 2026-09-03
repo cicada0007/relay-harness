@@ -9,6 +9,8 @@ Relay runs on Android via [Termux](https://termux.dev/), a terminal emulator and
 
 ## Installation
 
+Install the released build:
+
 ```bash
 # Update packages
 pkg update && pkg upgrade
@@ -16,12 +18,18 @@ pkg update && pkg upgrade
 # Install dependencies
 pkg install nodejs termux-api git ripgrep
 
-# Clone and install Relay from source
-git clone https://github.com/PrimeIntellect-ai/prime-agent.git
-cd relay-worker
-npm ci
+# Install Relay
+curl -fsSL https://relayevals.com/install.sh | bash
 
 # Run Relay
+relay-worker
+```
+
+To run from source instead, you need a checkout of the Relay repository. Relay is developed privately, so this route is for maintainers and vouched contributors who already have access; everyone else should use the installer above.
+
+```bash
+# From the root of your Relay checkout
+npm ci
 ./relay.sh
 ```
 

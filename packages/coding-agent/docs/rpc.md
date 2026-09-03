@@ -500,7 +500,7 @@ If output was truncated, includes `fullOutputPath`:
     "exitCode": 0,
     "cancelled": false,
     "truncated": true,
-    "fullOutputPath": "/tmp/pi-bash-abc123.log"
+    "fullOutputPath": "/tmp/relay-bash-3f9a1c7d2b4e6081.log"
   }
 }
 ```

@@ -1,5 +1,5 @@
 import { DOWNLOAD_BASE_URL } from "../config.js";
-import { getPiUserAgent } from "./pi-user-agent.js";
+import { getRelayUserAgent } from "./user-agent.js";
 
 // There is no hardcoded default: the upstream one was Prime Intellect's release
 // bucket, so every startup fetched from infrastructure this fork does not own.
@@ -128,7 +128,7 @@ export async function getLatestPiRelease(
 	const baseUrl = getRelayDownloadBaseUrl();
 	const response = await fetch(`${baseUrl}/${getReleaseManifestPath(currentVersion)}`, {
 		headers: {
-			"User-Agent": getPiUserAgent(currentVersion),
+			"User-Agent": getRelayUserAgent(currentVersion),
 			accept: "application/json",
 		},
 		signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_VERSION_CHECK_TIMEOUT_MS),
