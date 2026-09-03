@@ -48,6 +48,14 @@ const ThemeJsonSchema = Type.Object({
 		dim: ColorValueSchema,
 		text: ColorValueSchema,
 		thinkingText: ColorValueSchema,
+		/* Added after the theme format shipped, so OPTIONAL: every one of these is
+		   required-by-schema for the built-ins but absent from any theme a user
+		   wrote before today, and a required slot would refuse to load their file.
+		   FALLBACK_ROLES below fills them. */
+		working: Type.Optional(ColorValueSchema),
+		tag: Type.Optional(ColorValueSchema),
+		timestamp: Type.Optional(ColorValueSchema),
+		toolStderr: Type.Optional(ColorValueSchema),
 		// Backgrounds & Content Text (12 colors)
 		selectedBg: ColorValueSchema,
 		userMessageBg: ColorValueSchema,
@@ -136,6 +144,10 @@ export type ThemeColor =
 	| "dim"
 	| "text"
 	| "thinkingText"
+	| "working"
+	| "tag"
+	| "timestamp"
+	| "toolStderr"
 	| "userMessageText"
 	| "customMessageText"
 	| "customMessageLabel"
@@ -350,6 +362,21 @@ function resolveVarRefs(
 	return resolveVarRefs(vars[value], vars, visited);
 }
 
+/**
+ * What a role falls back to when a theme predates it.
+ *
+ * A theme file written last week cannot name a role invented today, and making
+ * the slot required would reject that file outright rather than degrade. Each
+ * fallback is the role the new one was carved out of, so an old theme renders
+ * exactly as it did before this vocabulary existed.
+ */
+const FALLBACK_ROLES: Readonly<Record<string, string>> = {
+	working: "accent",
+	tag: "muted",
+	timestamp: "dim",
+	toolStderr: "muted",
+};
+
 function resolveThemeColors<T extends Record<string, ColorValue>>(
 	colors: T,
 	vars: Record<string, ColorValue> = {},
@@ -357,6 +384,11 @@ function resolveThemeColors<T extends Record<string, ColorValue>>(
 	const resolved: Record<string, string | number> = {};
 	for (const [key, value] of Object.entries(colors)) {
 		resolved[key] = resolveVarRefs(value, vars);
+	}
+	for (const [role, fallback] of Object.entries(FALLBACK_ROLES)) {
+		if (resolved[role] === undefined && resolved[fallback] !== undefined) {
+			resolved[role] = resolved[fallback];
+		}
 	}
 	return resolved as Record<keyof T, string | number>;
 }
@@ -889,6 +921,8 @@ export function preloadCodeHighlighter(): Promise<void> {
 	return codeHighlighterPromise;
 }
 
+let themeFallbackWarned = false;
+
 export function initTheme(themeName?: string, enableWatcher: boolean = false): void {
 	void preloadCodeHighlighter();
 	void preloadThemeValidator();
@@ -900,8 +934,17 @@ export function initTheme(themeName?: string, enableWatcher: boolean = false): v
 		if (enableWatcher) {
 			startThemeWatcher();
 		}
-	} catch (_error) {
-		// Theme is invalid - fall back to dark theme silently
+	} catch (error) {
+		/* Fall back to dark, but SAY SO. Silence here means a single bad reference
+		   in a theme file swaps the user's entire palette for another one with no
+		   explanation — which is exactly how a one-word typo in relay.json served
+		   the dark theme to everybody and looked like nothing had happened. Warned
+		   once so a broken custom theme cannot spam a render loop. */
+		if (!themeFallbackWarned) {
+			themeFallbackWarned = true;
+			const reason = error instanceof Error ? error.message : String(error);
+			console.error(`Could not load theme "${name}" — using dark instead. ${reason}`);
+		}
 		currentThemeName = "dark";
 		setGlobalTheme(loadTheme("dark"));
 		// Don't start watcher for fallback theme
