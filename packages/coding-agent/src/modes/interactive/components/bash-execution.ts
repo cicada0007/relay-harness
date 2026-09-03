@@ -7,7 +7,7 @@ import {
 	truncateTail,
 } from "../../../core/tools/truncate.js";
 import { theme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
+import { WORKING_ICON_FRAMES, WORKING_ICON_INTERVAL_MS } from "../theme/working-icon.js";
 import { expandCollapseHint, keyText } from "./keybinding-hints.js";
 import { truncateToVisualLines } from "./visual-truncate.js";
 
@@ -29,30 +29,34 @@ export class BashExecutionComponent extends Container {
 		super();
 		this.command = command;
 
-		// Use dim border for excluded-from-context commands (!! prefix)
+		// `!!` excludes the command from context, and reads dimmer for it.
 		const colorKey = excludeFromContext ? "dim" : "bashMode";
-		const borderColor = (str: string) => theme.fg(colorKey, str);
 
 		// Keep tool activity tight against a preceding agent-message notification.
 		if (!options.suppressLeadingSpace) this.addChild(new Spacer(1));
 
-		this.addChild(new DynamicBorder(borderColor));
-
+		/* No rules. This block used to be fenced above and below by full-width
+		   lines in bash green — two rows of chrome around one row of command. The
+		   `$ ` prefix already says where it starts, and the output's own indent
+		   says where it ends. */
 		this.contentContainer = new Container();
 		this.addChild(this.contentContainer);
 
 		const header = new Text(theme.fg(colorKey, theme.bold(`$ ${command}`)), 1, 0);
 		this.contentContainer.addChild(header);
 
+		/* The working pulse, not a braille spinner. Relay has exactly one motion —
+		   ◇◈◆◈ meaning work in flight — and a second animation for the same idea
+		   was two vocabularies for one fact. Loader still drives the clock and the
+		   re-render; only the frames and the colour change. */
 		this.loader = new Loader(
 			ui,
-			(spinner) => theme.fg("muted", spinner),
+			(spinner) => theme.fg("working", spinner),
 			(text) => theme.fg("muted", text),
-			`Running... (${keyText("tui.select.cancel")} to cancel)`, // Plain text for loader
+			`(${keyText("tui.select.cancel")} to cancel)`,
+			{ frames: [...WORKING_ICON_FRAMES], intervalMs: WORKING_ICON_INTERVAL_MS },
 		);
 		this.contentContainer.addChild(this.loader);
-
-		this.addChild(new DynamicBorder(borderColor));
 	}
 
 	/**
@@ -167,20 +171,19 @@ export class BashExecutionComponent extends Container {
 					statusParts.push(expandCollapseHint("app.tools.expand", true));
 				} else {
 					statusParts.push(
-						`${theme.fg("muted", `... ${hiddenLineCount} more lines`)} ${expandCollapseHint("app.tools.expand", false)}`,
+						`${theme.fg("muted", `… ${hiddenLineCount} earlier lines`)} ${expandCollapseHint("app.tools.expand", false)}`,
 					);
 				}
 			}
 
+			/* Grammar, not parentheses: "✗ exit 1" rather than "(exit 1)". The
+			   glyph carries the state and the words carry the detail, the same way
+			   every other tool row now reads. */
 			if (this.status === "cancelled") {
-				statusParts.push(theme.fg("warning", "(cancelled)"));
+				statusParts.push(`${theme.fg("warning", "✗")} ${theme.fg("warning", "cancelled")}`);
 			} else if (this.status === "error") {
-				statusParts.push(
-					theme.fg(
-						"error",
-						this.errorMessage !== undefined ? `(failed: ${this.errorMessage})` : `(exit ${this.exitCode})`,
-					),
-				);
+				const detail = this.errorMessage !== undefined ? this.errorMessage : `exit ${this.exitCode}`;
+				statusParts.push(`${theme.fg("error", "✗")} ${theme.fg("error", detail)}`);
 			}
 
 			// Add truncation warning (context truncation, not preview truncation)

@@ -84,7 +84,9 @@ describe("BashExecutionComponent width handling (#2569)", () => {
 			.render(120)
 			.map((line) => line.replace(/\[[0-9;]*m/g, ""))
 			.join("\n");
-		expect(rendered).toContain("failed: spawn failure");
+		// "✗ spawn failure" — the glyph carries the state, so "failed:" is gone.
+		expect(rendered).toContain("✗ spawn failure");
+		expect(rendered).not.toContain("failed:");
 		expect(rendered).not.toContain("Running...");
 	});
 });

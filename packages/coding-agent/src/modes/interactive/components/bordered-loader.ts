@@ -1,6 +1,6 @@
 import { CancellableLoader, Container, Loader, Spacer, Text, type TUI } from "@relay/tui";
 import type { Theme } from "../theme/theme.js";
-import { DynamicBorder } from "./dynamic-border.js";
+import { WORKING_ICON_FRAMES, WORKING_ICON_INTERVAL_MS } from "../theme/working-icon.js";
 import { keyHint } from "./keybinding-hints.js";
 
 export class BorderedLoader extends Container {
@@ -11,22 +11,26 @@ export class BorderedLoader extends Container {
 	constructor(tui: TUI, theme: Theme, message: string, options?: { cancellable?: boolean }) {
 		super();
 		this.cancellable = options?.cancellable ?? true;
-		const borderColor = (s: string) => theme.fg("border", s);
-		this.addChild(new DynamicBorder(borderColor));
+		/* No rules. Two full-width lines around a one-line "working…" message was
+		   more chrome than content; the pulse and the cancel hint say everything
+		   the frame was saying. The class keeps its name because callers mount it
+		   by that name. */
 		if (this.cancellable) {
 			this.loader = new CancellableLoader(
 				tui,
-				(s) => theme.fg("muted", s),
+				(s) => theme.fg("working", s),
 				(s) => theme.fg("muted", s),
 				message,
+				{ frames: [...WORKING_ICON_FRAMES], intervalMs: WORKING_ICON_INTERVAL_MS },
 			);
 		} else {
 			this.signalController = new AbortController();
 			this.loader = new Loader(
 				tui,
-				(s) => theme.fg("muted", s),
+				(s) => theme.fg("working", s),
 				(s) => theme.fg("muted", s),
 				message,
+				{ frames: [...WORKING_ICON_FRAMES], intervalMs: WORKING_ICON_INTERVAL_MS },
 			);
 		}
 		this.addChild(this.loader);
@@ -35,7 +39,6 @@ export class BorderedLoader extends Container {
 			this.addChild(new Text(keyHint("tui.select.cancel", "cancel"), 1, 0));
 		}
 		this.addChild(new Spacer(1));
-		this.addChild(new DynamicBorder(borderColor));
 	}
 
 	get signal(): AbortSignal {
