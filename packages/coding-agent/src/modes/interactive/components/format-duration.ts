@@ -44,3 +44,19 @@ export function formatClockDuration(elapsedMs: number): string {
 	const remainingHours = hours % 24;
 	return `${days}d ${remainingHours.toString().padStart(2, "0")}h ${remainingMinutes.toString().padStart(2, "0")}m ${seconds.toString().padStart(2, "0")}s`;
 }
+
+/**
+ * How long a tool took, in a unit that survives a long-running task.
+ *
+ * `formatDuration` alone reported a seven-minute command as "432.0s", because
+ * it only ever divides by a thousand. That is the right answer for the sub-second
+ * calls it was written for and the wrong one for the case this transcript exists
+ * to show: the number a person reads most often during a long run was in the one
+ * unit they would have to convert in their head.
+ */
+export function formatToolDuration(durationMs: number | undefined): string | undefined {
+	if (durationMs === undefined) {
+		return undefined;
+	}
+	return durationMs >= 60_000 ? formatClockDuration(durationMs) : formatDuration(durationMs);
+}

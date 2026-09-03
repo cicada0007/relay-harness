@@ -9,7 +9,7 @@ import { agentMessageBodyLines, agentMessagePreview, agentMessageSummaryLine } f
 import { normalizeErrorDetails, summarizeErrorDetails } from "./collapsible-error.js";
 import { renderDiffSeparator, renderRichDiff } from "./diff.js";
 import { countChangedLines, FILE_CHANGE_DIFF_INDENT, formatFileChangeSummaryLine } from "./edit-summary.js";
-import { formatDuration } from "./format-duration.js";
+import { formatToolDuration } from "./format-duration.js";
 import { expandCollapseHint } from "./keybinding-hints.js";
 
 export interface IPythonCellContentBlock {
@@ -391,7 +391,7 @@ export class IPythonCellComponent implements Component {
 			parts.push(theme.fg("muted", counts));
 		}
 
-		const duration = formatDuration(details.durationMs);
+		const duration = formatToolDuration(details.durationMs);
 		if (duration) {
 			parts.push(theme.fg("muted", duration));
 		}
@@ -417,9 +417,13 @@ export class IPythonCellComponent implements Component {
 			case "done":
 				return theme.fg("success", "✓");
 			case "running":
-				return theme.fg("bashMode", workingIconFrame(getWorkingPulseFrame()));
-			default: // queued
-				return theme.fg("muted", "◇");
+				return theme.fg("working", workingIconFrame(getWorkingPulseFrame()));
+			default:
+				/* Queued, and drawn as the same hollow circle every other tool uses.
+				   It was ◇ — a diamond, which is what the working pulse used to be
+				   made of, so a queued cell and a running one were the same shape in
+				   two colours. The transcript had two vocabularies for one state. */
+				return theme.fg("dim", "○");
 		}
 	}
 
@@ -448,7 +452,10 @@ export class IPythonCellComponent implements Component {
 		if (output > 0) {
 			segments.push(`↓ ${output}`);
 		}
-		return segments.length > 0 ? `${segments.join(" ")} lines` : undefined;
+		if (segments.length === 0) return undefined;
+		// "↑ 1 lines" read as a typo on the most-repeated row in the transcript.
+		const singular = segments.length === 1 && (input === 1 || output === 1);
+		return `${segments.join(" ")} ${singular ? "line" : "lines"}`;
 	}
 
 	private statusKind(details: IpythonDetails): "error" | "aborted" | "running" | "queued" | "done" {
@@ -500,7 +507,7 @@ export class IPythonCellComponent implements Component {
 			const prefix = index === 0 ? theme.fg("dim", "› ") : theme.fg("dim", "  ");
 			const highlighted =
 				isBashCell || MAGIC_LINE_PATTERN.test(rawLine) || parseIpythonBashCell(rawLine) !== undefined
-					? theme.fg("bashMode", rawLine)
+					? theme.fg("text", rawLine)
 					: (highlightedLines[index] ?? theme.fg("mdCodeBlock", rawLine));
 			this.addWrapped(lines, prefix, highlighted || " ", width);
 		}
@@ -510,7 +517,11 @@ export class IPythonCellComponent implements Component {
 
 	private highlightInputLine(line: string, isBashCell: boolean): string {
 		if (isBashCell || MAGIC_LINE_PATTERN.test(line) || parseIpythonBashCell(line) !== undefined) {
-			return theme.fg("bashMode", line);
+			/* Plain, not the shell green it used to wear. `bashMode` resolves to
+			   `success`, so every command — including one that had not run yet —
+			   was painted in the exact colour that means "this passed". Colour on
+			   this row belongs to the status glyph; the command is content. */
+			return theme.fg("text", line);
 		}
 		const highlighted = highlightCode(line, "python");
 		return highlighted[0] ?? theme.fg("mdCodeBlock", line);

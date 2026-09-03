@@ -9,7 +9,7 @@ import { getTextOutput as getRenderedTextOutput } from "../../../core/tools/rend
 import type { AgentConnectionToolDefinition } from "../../agent-connection/index.js";
 import { type Theme, theme } from "../theme/theme.js";
 import { getWorkingPulseFrame, workingIconFrame } from "../theme/working-icon.js";
-import { formatDuration } from "./format-duration.js";
+import { formatToolDuration } from "./format-duration.js";
 import { getIpythonCodeFromArgs, IPythonCellComponent } from "./ipython-cell.js";
 import { ToolPanel } from "./tool-panel.js";
 
@@ -507,7 +507,7 @@ export class ToolExecutionComponent extends Container {
 	/** How long the work has been running, or took. Undefined until it starts. */
 	private elapsedLabel(): string | undefined {
 		if (this.startedAtMs === undefined) return undefined;
-		return formatDuration((this.endedAtMs ?? Date.now()) - this.startedAtMs);
+		return formatToolDuration((this.endedAtMs ?? Date.now()) - this.startedAtMs);
 	}
 
 	private panelStatus(): string {
@@ -518,7 +518,7 @@ export class ToolExecutionComponent extends Container {
 			return theme.fg("success", "✓");
 		}
 		if (this.executionStarted) {
-			// Violet, not bash's green: this is work in flight, not a shell.
+			// The `working` role, which every other in-flight marker now shares.
 			return theme.fg("working", workingIconFrame(getWorkingPulseFrame()));
 		}
 		/* A circle, not a diamond. The working pulse cycles ◇◈◆◈ and its first
