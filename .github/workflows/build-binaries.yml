@@ -145,6 +145,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      # check:release runs the suite, and part of that suite provisions a real
+      # Python kernel. ci.yml installs uv for exactly those shards; without it
+      # here, 23 kernel tests fail in a workflow that has no kernel to talk to —
+      # which is what happened the first time this gate ran.
+      - name: Install uv
+        run: |
+          python3 -m pip install --user uv
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Check
         run: npm run check:release
 
