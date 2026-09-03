@@ -231,6 +231,16 @@ export interface EditorOptions {
 	paddingX?: number;
 	autocompleteMaxVisible?: number;
 	promptPrefix?: string;
+	/**
+	 * How the editor frames itself when it is not painting a background surface.
+	 *
+	 * "rules" is a horizontal rule above and below — the original, and still the
+	 * default so that transient dialogs keep the shape they have. "box" closes
+	 * the sides into a rectangle, which is what the primary prompt wears: it is
+	 * the one editor on screen long enough to read as an object rather than a
+	 * region. Scroll indicators are inlaid into the rules either way.
+	 */
+	frameStyle?: "rules" | "box";
 }
 
 const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
@@ -242,10 +252,14 @@ const SLASH_COMMAND_SELECT_LIST_LAYOUT: SelectListLayoutOptions = {
 	showSelectedDescription: true,
 };
 
+/** Under this there is no room for two sides, a prompt prefix and a character. */
+const MIN_BOXED_EDITOR_WIDTH = 8;
+
 const ATTACHMENT_AUTOCOMPLETE_DEBOUNCE_MS = 20;
 let autocompleteAnchorId = 0;
 
 export class Editor implements Component, Focusable {
+	private readonly frameStyle: "rules" | "box";
 	private state: EditorState = {
 		lines: [""],
 		cursorLine: 0,
@@ -331,6 +345,7 @@ export class Editor implements Component, Focusable {
 		const paddingX = options.paddingX ?? 0;
 		this.paddingX = Number.isFinite(paddingX) ? Math.max(0, Math.floor(paddingX)) : 0;
 		this.promptPrefix = options.promptPrefix ?? "";
+		this.frameStyle = options.frameStyle ?? "rules";
 		const maxVisible = options.autocompleteMaxVisible ?? 5;
 		this.autocompleteMaxVisible = Number.isFinite(maxVisible) ? Math.max(3, Math.min(20, Math.floor(maxVisible))) : 5;
 	}
@@ -514,8 +529,17 @@ export class Editor implements Component, Focusable {
 	}
 
 	render(width: number): string[] {
+		// A boxed frame spends two columns on its sides, so everything below —
+		// layout, prompt prefix, cursor overflow — is measured against what is
+		// left inside it. The cursor needs no adjustment of its own: the TUI reads
+		// its column from the marker's place in the finished line.
+		// A box goes around a painted surface as happily as around rules: the
+		// mockup's prompt has both a fill and a hairline, and the surface's own
+		// first and last rows are the blanks the corners sit on.
+		const boxed = this.frameStyle === "box" && width >= MIN_BOXED_EDITOR_WIDTH;
+		const frameWidth = boxed ? width - 2 : width;
 		const { useBackgroundSurface, paddingX, promptPrefixText, promptPrefixWidth, inputWidth } =
-			this.getRenderMetrics(width);
+			this.getRenderMetrics(frameWidth);
 		const promptPrefix =
 			promptPrefixWidth > 0 ? this.formatPromptPrefix(truncateToWidth(promptPrefixText, promptPrefixWidth, "")) : "";
 
@@ -554,25 +578,25 @@ export class Editor implements Component, Focusable {
 		const promptTrailingPadding = " ".repeat(Math.max(0, paddingX - promptPrefixInset));
 		const cursorReset = useBackgroundSurface ? "\x1b[27m" : "\x1b[0m";
 		const renderSurfaceLine = (line: string): string => {
-			const padded = line + " ".repeat(Math.max(0, width - visibleWidth(line)));
+			const padded = line + " ".repeat(Math.max(0, frameWidth - visibleWidth(line)));
 			return this.backgroundColor ? this.backgroundColor(padded) : padded;
 		};
 
 		if (!useBackgroundSurface) {
 			if (this.scrollOffset > 0) {
 				const indicator = `─── ↑ ${this.scrollOffset} more `;
-				const remaining = width - visibleWidth(indicator);
+				const remaining = frameWidth - visibleWidth(indicator);
 				if (remaining >= 0) {
 					result.push(this.borderColor(indicator + "─".repeat(remaining)));
 				} else {
-					result.push(this.borderColor(truncateToWidth(indicator, width)));
+					result.push(this.borderColor(truncateToWidth(indicator, frameWidth)));
 				}
 			} else {
-				result.push(horizontal.repeat(width));
+				result.push(horizontal.repeat(frameWidth));
 			}
 		} else {
 			const line = this.scrollOffset > 0 ? this.borderColor(` ↑ ${this.scrollOffset} more`) : "";
-			result.push(renderSurfaceLine(truncateToWidth(line, width)));
+			result.push(renderSurfaceLine(truncateToWidth(line, frameWidth)));
 		}
 		// Emit hardware cursor marker only when focused and not showing autocomplete
 		const emitCursorMarker = this.focused && !this.autocompleteState;
@@ -628,17 +652,35 @@ export class Editor implements Component, Focusable {
 		if (!useBackgroundSurface) {
 			if (linesBelow > 0) {
 				const indicator = `─── ↓ ${linesBelow} more `;
-				const remaining = width - visibleWidth(indicator);
+				const remaining = frameWidth - visibleWidth(indicator);
 				result.push(this.borderColor(indicator + "─".repeat(Math.max(0, remaining))));
 			} else {
-				result.push(horizontal.repeat(width));
+				result.push(horizontal.repeat(frameWidth));
 			}
 		} else {
 			const line = linesBelow > 0 ? this.borderColor(` ↓ ${linesBelow} more`) : "";
-			result.push(renderSurfaceLine(truncateToWidth(line, width)));
+			result.push(renderSurfaceLine(truncateToWidth(line, frameWidth)));
 		}
 
-		return result;
+		return boxed ? this.closeFrameSides(result, frameWidth) : result;
+	}
+
+	/**
+	 * Turn the editor's rules into a rectangle.
+	 *
+	 * The first and last lines are its rules and become the corners; whatever the
+	 * body produced — content, surface padding, an autocomplete anchor marker —
+	 * is bracketed and padded to the same inner width so the right side lands in
+	 * one column. Zero-width markers are why padding is measured, not counted.
+	 */
+	private closeFrameSides(lines: string[], inner: number): string[] {
+		const side = this.borderColor("│");
+		return lines.map((line, index) => {
+			if (index === 0) return this.borderColor("╭") + line + this.borderColor("╮");
+			if (index === lines.length - 1) return this.borderColor("╰") + line + this.borderColor("╯");
+			const padding = " ".repeat(Math.max(0, inner - visibleWidth(line)));
+			return side + line + padding + side;
+		});
 	}
 
 	private renderAutocompleteOverlay(width: number): string[] {

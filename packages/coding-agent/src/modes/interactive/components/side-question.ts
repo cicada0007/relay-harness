@@ -1,12 +1,13 @@
-import { Box, type Component, Markdown, Text, visibleWidth } from "@relay/tui";
+import { type Component, Markdown, Text, visibleWidth } from "@relay/tui";
 import type { AgentConnectionSideQuestionEvent } from "../../agent-connection/types.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
+import { renderUserRow, userRowContentWidth } from "./user-row.js";
 
 interface SideQuestionTurnState {
 	kind: "turn";
 	event: AgentConnectionSideQuestionEvent;
-	/** Follow-up questions render as a standard user-message bubble; the first turn keeps the /btw header. */
-	questionBubble: Box | undefined;
+	/** Follow-up questions render as a standard prompt row; the first turn keeps the /btw header. */
+	followUpQuestion: Markdown | undefined;
 	answer: Markdown;
 }
 
@@ -27,22 +28,17 @@ export class SideQuestionComponent implements Component {
 	}
 
 	addTurn(event: AgentConnectionSideQuestionEvent): void {
-		let questionBubble: Box | undefined;
+		let followUpQuestion: Markdown | undefined;
 		if (this.entries.length > 0) {
-			questionBubble = new Box(this.paddingX, 1, (content: string) =>
-				theme.getUserMessageBackgroundColor()(content),
-			);
-			questionBubble.addChild(
-				new Markdown(event.question, 0, 0, getMarkdownTheme(), {
-					color: (content: string) => theme.fg("userMessageText", content),
-				}),
-			);
+			followUpQuestion = new Markdown(event.question, 0, 0, getMarkdownTheme(), {
+				color: (content: string) => theme.fg("userMessageText", content),
+			});
 		}
 		const answer = new Markdown("", this.paddingX, 0, getMarkdownTheme(), {
 			color: (content: string) => theme.fg("userMessageText", content),
 		});
 		answer.setText(event.answer);
-		this.entries.push({ kind: "turn", event, questionBubble, answer });
+		this.entries.push({ kind: "turn", event, followUpQuestion, answer });
 	}
 
 	addBash(component: Component): void {
@@ -74,7 +70,7 @@ export class SideQuestionComponent implements Component {
 			if (entry.kind === "bash") {
 				entry.component.invalidate();
 			} else {
-				entry.questionBubble?.invalidate();
+				entry.followUpQuestion?.invalidate();
 				entry.answer.invalidate();
 			}
 		}
@@ -95,9 +91,11 @@ export class SideQuestionComponent implements Component {
 				pushSurfaced([...entry.component.render(width), blank]);
 				continue;
 			}
-			if (entry.questionBubble) {
-				// Bubble lines are already fully painted with the user-message background.
-				lines.push(...entry.questionBubble.render(width));
+			if (entry.followUpQuestion) {
+				// A follow-up is the user speaking, so it wears the same chevron the
+				// main transcript uses — indented to the pane's gutter, and painted by
+				// the pane surface like every other row here.
+				pushSurfaced([blank, ...this.renderFollowUp(entry.followUpQuestion, width)]);
 			} else {
 				const question = new Text(
 					`${theme.fg("accent", "/btw")}  ${theme.bold(theme.fg("userMessageText", entry.event.question))}`,
@@ -110,6 +108,12 @@ export class SideQuestionComponent implements Component {
 		}
 		pushSurfaced([...this.renderHint(width), blank]);
 		return lines;
+	}
+
+	private renderFollowUp(question: Markdown, width: number): string[] {
+		const rowWidth = Math.max(1, width - this.paddingX);
+		const rows = renderUserRow(question.render(userRowContentWidth(rowWidth)), rowWidth);
+		return rows.map((row) => `${" ".repeat(this.paddingX)}${row}`);
 	}
 
 	private renderAnswer(turn: SideQuestionTurnState, width: number): string[] {

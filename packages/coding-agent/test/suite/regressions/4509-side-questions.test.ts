@@ -278,7 +278,7 @@ describe("ENG-4509 side questions", () => {
 		expect(rendered).not.toContain("…");
 	});
 
-	it("renders follow-up turns as standard user bubbles with a visible escape hint", () => {
+	it("renders follow-up turns as prompt rows with a visible escape hint", () => {
 		const component = new SideQuestionComponent({
 			id: "turn-1",
 			question: "First?",
@@ -296,11 +296,14 @@ describe("ENG-4509 side questions", () => {
 		expect(rendered).not.toContain("↳");
 		expect(rendered).toContain("Second answer");
 		expect(rendered).toContain("reply to follow up · esc to return to session");
-		// The follow-up question is a user-message bubble: its padding rows carry
-		// the user-message background rather than the popup surface.
-		expect(lines).toContain(theme.getUserMessageBackgroundColor()(" ".repeat(60)));
+		// The follow-up is the user speaking, so it wears the same chevron the main
+		// transcript uses. It replaced a bar painted with the user-message
+		// background, which was the only row in this pane not painted by the pane.
 		const questionLine = lines.find((line) => stripAnsi(line).includes("Second?"));
 		expect(questionLine).not.toContain("/btw");
+		expect(stripAnsi(questionLine ?? "")).toContain("\u203a Second?");
+		expect(questionLine).toContain(theme.fg("prompt", "\u203a"));
+		expect(lines).not.toContain(theme.getUserMessageBackgroundColor()(" ".repeat(60)));
 	});
 
 	it("shows a cancel hint while a turn is running", () => {

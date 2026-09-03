@@ -249,6 +249,7 @@ import {
 import { TreeSelectorComponent } from "./components/tree-selector.js";
 import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
+import { USER_PROMPT_PREFIX } from "./components/user-row.js";
 import { FeatureHintDeck } from "./feature-hints.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
 import {
@@ -1195,6 +1196,10 @@ export class InteractiveMode {
 			isArgumentCommand: builtinSlashCommandTakesArgument,
 			placeholder: this.startHint,
 			placeholderColor: (text) => theme.fg("dim", text),
+			// The prompt is the one editor that stays on screen, so it is drawn as
+			// an object. Transient dialogs keep their rules.
+			frameStyle: "box",
+			promptPrefix: USER_PROMPT_PREFIX,
 		});
 		this.editor = this.defaultEditor;
 		this.mainContainer = new Container();
@@ -6740,8 +6745,11 @@ export class InteractiveMode {
 			this.chatContainer.addChild(new Spacer(1));
 		}
 		this.chatContainer.addChild(
-			new UserMessageComponent(text, this.getMarkdownThemeWithSettings(), (name) =>
-				this.isRecognizedSlashCommand(name),
+			new UserMessageComponent(
+				text,
+				this.getMarkdownThemeWithSettings(),
+				(name) => this.isRecognizedSlashCommand(name),
+				Date.now(),
 			),
 		);
 	}
@@ -6757,13 +6765,19 @@ export class InteractiveMode {
 	}
 
 	private createDisplayedCustomMessageComponent(message: CustomMessage): Component {
-		if (isSessionSlashCommandMessage(message)) return new SlashCommandMessageComponent(message.content);
+		if (isSessionSlashCommandMessage(message))
+			return new SlashCommandMessageComponent(message.content, message.timestamp);
 		if (isSessionSlashCommandResultMessage(message)) return new SlashCommandResultMessageComponent(message);
 		if (
 			message.customType === SESSION_SLASH_COMMAND_CUSTOM_TYPE ||
 			message.customType === SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE
 		) {
-			return new UserMessageComponent("[Malformed session command message]", this.getMarkdownThemeWithSettings());
+			return new UserMessageComponent(
+				"[Malformed session command message]",
+				this.getMarkdownThemeWithSettings(),
+				undefined,
+				message.timestamp,
+			);
 		}
 		if (isCompactionOutcomeMessage(message)) return new CompactionOutcomeMessageComponent(message);
 		if (message.customType === COMPACTION_OUTCOME_CUSTOM_TYPE) {
@@ -6871,6 +6885,7 @@ export class InteractiveMode {
 								skillBlock.userMessage,
 								this.getMarkdownThemeWithSettings(),
 								(name) => this.isRecognizedSlashCommand(name),
+								message.timestamp,
 							);
 							this.chatContainer.addChild(userComponent);
 						}
@@ -6879,6 +6894,7 @@ export class InteractiveMode {
 							textContent,
 							this.getMarkdownThemeWithSettings(),
 							(name) => this.isRecognizedSlashCommand(name),
+							message.timestamp,
 						);
 						this.chatContainer.addChild(userComponent);
 					}

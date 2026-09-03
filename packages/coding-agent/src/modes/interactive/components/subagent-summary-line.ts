@@ -4,6 +4,7 @@ import { isDirectAgentChild } from "../../agents-view/agents-view-state.js";
 import { type AgentRosterStatus, classifyAgentStatus } from "../../daemon/agent-roster.js";
 import { classifySessionRosterStatus, type SessionSummary } from "../../daemon/daemon-session-list.js";
 import { theme } from "../theme/theme.js";
+import { renderHairlineBox } from "./hairline-box.js";
 import { keyText } from "./keybinding-hints.js";
 
 export interface SubagentSummaryCounts {
@@ -110,17 +111,10 @@ export class SubagentSummaryLine implements Component, Focusable {
 		const lines = this.renderInfoLine(width);
 		if (this.counts.total === 0) return lines;
 		if (width < 2) return lines;
-		const safeWidth = width;
-		const inner = safeWidth - 2;
+		const inner = width - 2;
 		/* A raw ESC byte was embedded in this source file, so the bold here was
 		   invisible to every grep for \x1b and survived two de-branding sweeps.
-		   The tray is passive chrome: violet is for intent and for work in flight. */
-		const label = theme.fg("muted", theme.bold("subagents"));
-		const top = truncateToWidth(
-			`${theme.fg("border", "╭─ ")}${label}${theme.fg("border", ` ${"─".repeat(Math.max(0, inner - 3 - visibleWidth(label)))}╮`)}`,
-			safeWidth,
-			"…",
-		);
+		   The tray is passive chrome: green is for work in flight. */
 		const counts =
 			theme.fg("success", `● ${this.counts.running} running`) +
 			"   " +
@@ -132,21 +126,15 @@ export class SubagentSummaryLine implements Component, Focusable {
 				? `${keyText("tui.select.confirm")}/${keyText("app.agents.open")} open`
 				: `${keyText("tui.editor.cursorDown", { primaryOnly: true })} select`
 			: "";
+		// The gap still subtracts the two columns renderHairlineBox adds around
+		// the body, so the hint lands where it always did.
 		const gap = Math.max(1, inner - 2 - visibleWidth(counts) - visibleWidth(openHint));
-		const body = truncateToWidth(` ${counts}${" ".repeat(gap)}${theme.fg("dim", openHint)} `, inner, "…");
-		const pad = " ".repeat(Math.max(0, inner - visibleWidth(body)));
-		// Truncation may inject full ANSI resets; wrap each segment so the
-		// selection background survives past them (custom-editor precedent).
-		const content = this.focused
-			? `${body}${pad}`
-					.split("\x1b[0m")
-					.map((segment) => theme.bg("selectedBg", segment))
-					.join("\x1b[0m")
-			: `${body}${pad}`;
+		const body = `${counts}${" ".repeat(gap)}${theme.fg("dim", openHint)}`;
 		lines.push(
-			top,
-			`${theme.fg("border", "│")}${content}${theme.fg("border", "│")}`,
-			theme.fg("border", `╰${"─".repeat(inner)}╯`),
+			...renderHairlineBox([body], width, {
+				title: theme.fg("muted", theme.bold("subagents")),
+				selected: this.focused,
+			}),
 		);
 		return lines;
 	}

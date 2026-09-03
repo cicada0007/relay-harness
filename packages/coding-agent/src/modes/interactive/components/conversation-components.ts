@@ -139,7 +139,7 @@ export function buildConversationComponents(
 		) {
 			if (!message.display) continue;
 			if (isSessionSlashCommandMessage(message)) {
-				components.push(new SlashCommandMessageComponent(message.content));
+				components.push(new SlashCommandMessageComponent(message.content, message.timestamp));
 			} else if (isSessionSlashCommandResultMessage(message)) {
 				components.push(new SlashCommandResultMessageComponent(message));
 			} else {
@@ -179,7 +179,14 @@ export function buildConversationComponents(
 			// An image-only prompt has no text; show a placeholder rather than dropping it.
 			const display = text || (hasContent ? "[image]" : "");
 			if (display) {
-				components.push(new UserMessageComponent(display, options.markdownTheme, options.isRecognizedSlashCommand));
+				components.push(
+					new UserMessageComponent(
+						display,
+						options.markdownTheme,
+						options.isRecognizedSlashCommand,
+						message.timestamp,
+					),
+				);
 			}
 		}
 		// Non-conversational messages (bash/branch-summary/compaction/other custom) aren't shown.

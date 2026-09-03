@@ -8,6 +8,8 @@ import {
 	visibleWidth,
 } from "@relay/tui";
 import type { AppKeybinding, KeybindingsManager } from "../../../core/keybindings.js";
+import { theme } from "../theme/theme.js";
+import { USER_CHEVRON } from "./user-row.js";
 
 export interface CustomEditorOptions extends EditorOptions {
 	placeholder?: string;
@@ -54,7 +56,11 @@ export class CustomEditor extends Editor {
 	}
 
 	protected override formatPromptPrefix(prefix: string): string {
-		return prefix.startsWith("!") ? this.borderColor(prefix) : prefix;
+		if (prefix.startsWith("!")) return this.borderColor(prefix);
+		// The same mark the transcript puts on what you said, in the same colour,
+		// so the prompt and its echo above it read as one thing.
+		if (prefix.startsWith(USER_CHEVRON)) return theme.fg("prompt", prefix);
+		return prefix;
 	}
 
 	protected override getHiddenTextPrefixLength(lineIndex: number, line: string): number {
