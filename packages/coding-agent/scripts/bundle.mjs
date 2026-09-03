@@ -38,9 +38,20 @@ await build({
 	splitting: true,
 	format: "esm",
 	platform: "node",
-	// Native or interop-sensitive packages stay external; they resolve from
-	// node_modules at runtime (and are loaded via createRequire/lazily anyway).
-	external: ["koffi", "undici", "@silvia-odwyer/photon-node", "@mariozechner/clipboard"],
+	/* Native or interop-sensitive packages stay external; they resolve from
+	   node_modules at runtime (and are loaded via createRequire/lazily anyway).
+	   @opentelemetry/* is here for a different reason: a provider SDK declares it
+	   as an OPTIONAL peer, so it is absent by design and by contract — but a
+	   bundler still resolves the import and fails. Nothing here enables that
+	   telemetry, and the release build is not the place to discover a dependency
+	   refresh added an opt-in integration. */
+	external: [
+		"koffi",
+		"undici",
+		"@silvia-odwyer/photon-node",
+		"@mariozechner/clipboard",
+		"@opentelemetry/*",
+	],
 	define: { __PI_BUNDLED__: "true", __PI_BUILD_ID__: JSON.stringify(buildId) },
 	banner: {
 		js: "import { createRequire as __piBundleCreateRequire } from 'node:module'; const require = __piBundleCreateRequire(import.meta.url);",
