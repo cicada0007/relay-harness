@@ -2,6 +2,7 @@ import { setKeybindings } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
+import { getDisplayedBuiltinSlashCommands } from "../src/core/slash-commands.js";
 import {
 	AgentsViewMode,
 	createReplyComposerAutocompleteProvider,
@@ -595,15 +596,43 @@ describe("agents view slash commands", () => {
 		expect(composerNames).not.toContain("model");
 		expect(composerNames).not.toContain("settings");
 
-		// The older names still find the command, and say where it went.
-		for (const [older, moved] of [
-			["refine", "memory"],
-			["autonomous", "unattended"],
+		// An older name surfaces the row of the command it reaches — no alias
+		// row, no lecture — with the matched name in the dim margin.
+		for (const [older, moved, description] of [
+			["refine", "memory", "Update what Relay remembers, and its notes, skills, and subagents"],
+			["autonomous", "unattended", "Let Relay keep working while you are away"],
 		]) {
 			const typed = `/${older}`;
 			const items = (await composer.getSuggestions([typed], 0, typed.length, { signal }))?.items ?? [];
-			expect(items).toMatchObject([{ value: moved, label: older, description: `Now /${moved}` }]);
+			expect(items).toMatchObject([{ value: moved, label: moved, description, sourceTag: `also /${older}` }]);
+			for (const item of items) {
+				expect(item.description ?? "").not.toContain("Now /");
+			}
 		}
+	});
+
+	// The agents view builds its command vocabulary from the same builder the
+	// main TUI reads its thirteen surfaced rows from, so the two halves of the
+	// product cannot drift apart again.
+	it("reads the same surfaced thirteen the main list advertises", () => {
+		const surfaced = getDisplayedBuiltinSlashCommands()
+			.filter((command) => command.onSurface)
+			.map((command) => command.name);
+		expect(surfaced).toEqual([
+			"new",
+			"resume",
+			"rewind",
+			"compact",
+			"usage",
+			"login",
+			"account",
+			"logout",
+			"model",
+			"mcp",
+			"settings",
+			"help",
+			"quit",
+		]);
 	});
 
 	it("search submit always opens the selection, even for slash-prefixed text", async () => {

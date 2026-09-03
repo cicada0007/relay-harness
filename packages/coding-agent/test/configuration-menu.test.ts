@@ -80,18 +80,22 @@ describe("ConfigurationMenuComponent", () => {
 		const menu = await createMenu({ requestRender, onSelectProvider: selectProvider });
 
 		let output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("Tabs:");
-		expect(output).toContain("[▶ Providers]");
-		expect(output).toContain("[  Models]");
-		expect(output).toContain("[  MCP Connections]");
+		/* The tab bar now speaks the onboarding step bar's vocabulary — an active
+		   marker and dim siblings, no "Tabs:" label and no brackets. What matters
+		   is unchanged: three tabs, and which one is active is visible. */
+		expect(output).toContain("▶ Providers");
+		expect(output).toContain("Models");
+		expect(output).toContain("MCP Connections");
+		expect(output).not.toContain("Tabs:");
 		expect(output).toContain("Anthropic");
 		expect(output).not.toContain("Serper (web search)");
 
 		menu.handleInput("a");
 		menu.setActiveTab("models");
 		output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("[  Providers]");
-		expect(output).toContain("[▶ Models]");
+		// Tab switched: the marker moved, which is the whole point of the assertion.
+		expect(output).toContain("▶ Models");
+		expect(output).not.toContain("▶ Providers");
 		expect(output).toContain("Faux One");
 
 		menu.setActiveTab("providers");
@@ -105,7 +109,7 @@ describe("ConfigurationMenuComponent", () => {
 
 		menu.setActiveTab("mcp-connections");
 		output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("[▶ MCP Connections]");
+		expect(output).toContain("▶ MCP Connections");
 		expect(output).toContain("Serper (web search)");
 		expect(output).not.toContain("Anthropic");
 	});
@@ -219,7 +223,7 @@ describe("ConfigurationMenuComponent", () => {
 		for (const themeName of ["dark", "light", "prime"] as const) {
 			initTheme(themeName);
 			const rendered = menu.render(120).join("\n");
-			expect(stripAnsi(rendered)).toContain("[▶ Providers]");
+			expect(stripAnsi(rendered)).toContain("▶ Providers");
 			expect(rendered).not.toBe(stripAnsi(rendered));
 		}
 	});

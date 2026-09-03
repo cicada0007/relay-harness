@@ -35,7 +35,7 @@ describe("InteractiveMode startup hints", () => {
 		return mode;
 	}
 
-	it("keeps a blank row above the shared splash and limits its metadata", () => {
+	it("renders the carabiner mark beside a two-line meta block", () => {
 		const header = new BrandSplashHeader(
 			"0.0.0",
 			() => "test-model",
@@ -43,7 +43,7 @@ describe("InteractiveMode startup hints", () => {
 			undefined,
 			{
 				topPadding: true,
-				getStartHint: () => 'Try "refactor @<filepath>"',
+				getHideStartHint: () => true,
 			},
 		);
 
@@ -51,13 +51,14 @@ describe("InteractiveMode startup hints", () => {
 		const output = stripAnsi(lines.join("\n"));
 
 		expect(lines[0]).toBe("");
-		expect(output).toContain("version  v0.0.0");
-		expect(output).toContain("model    test-model");
-		expect(output).toContain("cwd      /tmp/project");
-		expect(output).toContain('Try "refactor @<filepath>"');
-		expect(output).not.toContain("input");
-		expect(output).not.toContain("files");
-		expect(output).not.toContain("help");
+		expect(output).toContain("▄▄██████████████████████▄▄");
+		expect(output).toContain("Relay v0.0.0");
+		expect(output).toContain("test-model · /tmp/project");
+		// The editor placeholder is the only "Try ..." hint.
+		expect(output).not.toContain("Try ");
+		expect(output).not.toContain("type to search sessions");
+		expect(output).not.toContain("version");
+		expect(output).not.toContain("cwd");
 
 		const unpadded = new BrandSplashHeader(
 			"0.0.0",
@@ -65,6 +66,37 @@ describe("InteractiveMode startup hints", () => {
 			() => "/tmp/project",
 		);
 		expect(unpadded.render(120)[0]).not.toBe("");
+	});
+
+	it("drops the meta block on narrow terminals and keeps the mark", () => {
+		const header = new BrandSplashHeader(
+			"0.0.0",
+			() => "test-model",
+			() => "/tmp/project",
+		);
+
+		const output = stripAnsi(header.render(40).join("\n"));
+
+		expect(output).toContain("▄▄██████████████████████▄▄");
+		expect(output).not.toContain("Relay v0.0.0");
+		expect(output).not.toContain("test-model");
+	});
+
+	it("renders extra metadata and the default hint as additional lines", () => {
+		const header = new BrandSplashHeader(
+			"0.0.0",
+			() => "test-model",
+			() => "/tmp/project",
+			undefined,
+			{
+				getExtraMetadata: () => [{ label: "agents", value: "3 running" }],
+			},
+		);
+
+		const output = stripAnsi(header.render(120).join("\n"));
+
+		expect(output).toContain("agents 3 running");
+		expect(output).toContain("type to search sessions");
 	});
 
 	it("randomly selects from five concise filepath prompts", () => {
@@ -81,7 +113,7 @@ describe("InteractiveMode startup hints", () => {
 		const mode = createMode();
 		const label = Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
 
-		expect(stripAnsi(label)).toBe("test-model • high  ? for shortcuts");
+		expect(stripAnsi(label)).toBe("test-model · high · ? for shortcuts");
 	});
 
 	it("keeps fresh-chat guidance hidden when a mid-turn snapshot still has no committed messages", () => {
@@ -233,10 +265,10 @@ describe("InteractiveMode startup hints", () => {
 		const mode = createMode(0, true, () => editorText);
 		const getLabel = () => Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
 
-		expect(stripAnsi(getLabel())).toBe("← agents/resume  test-model • high  ? for shortcuts");
+		expect(stripAnsi(getLabel())).toBe("← agents/resume · test-model · high · ? for shortcuts");
 
 		editorText = "draft prompt";
-		expect(stripAnsi(getLabel())).toBe("← agents/resume  test-model • high");
+		expect(stripAnsi(getLabel())).toBe("← agents/resume · test-model · high");
 	});
 
 	it("hides the fresh-chat shortcut hint while the prompt has text", () => {
@@ -244,23 +276,23 @@ describe("InteractiveMode startup hints", () => {
 		const mode = createMode(0, false, () => editorText);
 		const getLabel = () => Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
 
-		expect(stripAnsi(getLabel())).toBe("test-model • high  ? for shortcuts");
+		expect(stripAnsi(getLabel())).toBe("test-model · high · ? for shortcuts");
 
 		editorText = "draft prompt";
-		expect(stripAnsi(getLabel())).toBe("test-model • high");
+		expect(stripAnsi(getLabel())).toBe("test-model · high");
 
 		editorText = " ";
-		expect(stripAnsi(getLabel())).toBe("test-model • high");
+		expect(stripAnsi(getLabel())).toBe("test-model · high");
 
 		editorText = "";
-		expect(stripAnsi(getLabel())).toBe("test-model • high  ? for shortcuts");
+		expect(stripAnsi(getLabel())).toBe("test-model · high · ? for shortcuts");
 	});
 
 	it("hides the tray shortcut guidance for chats with history", () => {
 		const mode = createMode(1);
 		const label = Reflect.get(InteractiveMode.prototype, "getTrayLocationLabel").call(mode);
 
-		expect(stripAnsi(label)).toBe("test-model • high");
+		expect(stripAnsi(label)).toBe("test-model · high");
 	});
 
 	it("keeps the question-mark shortcut guide compact", () => {

@@ -65,15 +65,14 @@ class ConfigurationMenuTabBar implements Component {
 	private getLines(width: number): string[] {
 		const safeWidth = Math.max(1, width);
 		const activeTab = this.getActiveTab();
-		const labels = CONFIGURATION_MENU_TABS.map((tab) => {
-			const label = `[${tab === activeTab ? "▶" : " "} ${TAB_LABELS[tab]}]`;
-			return tab === activeTab ? theme.bold(theme.fg("accent", label)) : theme.fg("text", label);
-		});
-		const lines = this.wrapItems(
-			[theme.bold(theme.fg("muted", "Tabs:")), ...labels],
-			theme.fg("muted", "  "),
-			safeWidth,
+		// The onboarding step bar's vocabulary: an accent marker on the active
+		// entry, dim for the rest, and a dim-key/muted-text hint line below.
+		const labels = CONFIGURATION_MENU_TABS.map((tab) =>
+			tab === activeTab
+				? theme.bold(theme.fg("accent", `▶ ${TAB_LABELS[tab]}`))
+				: theme.fg("dim", `· ${TAB_LABELS[tab]}`),
 		);
+		const lines = this.wrapItems(labels, theme.fg("muted", "   "), safeWidth);
 		const tabKey = keyText("tui.input.tab", { primaryOnly: true });
 		const shiftTabKey = keyText("app.configuration.previousTab", { primaryOnly: true });
 		const closeKey = keyText("tui.select.cancel", { primaryOnly: true });
@@ -136,6 +135,7 @@ export class ConfigurationMenuComponent extends Container implements Focusable {
 				title: "Providers",
 				subtitle: "Connect with a subscription or API key.",
 				searchPlaceholder: "Search providers",
+				groupByProvider: true,
 			},
 		);
 		const models = new ModelSelectorComponent(
@@ -169,6 +169,7 @@ export class ConfigurationMenuComponent extends Container implements Focusable {
 				title: "MCP Connections",
 				subtitle: "Connect MCP integrations and service credentials.",
 				searchPlaceholder: "Search MCP connections",
+				groupByProvider: true,
 			},
 		);
 

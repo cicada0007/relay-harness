@@ -11,6 +11,7 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../../core/messages.js";
+import type { ThinkingDisplay } from "../../../core/settings-manager.js";
 import { AgentMessageComponent } from "./agent-message.js";
 import { AssistantMessageComponent } from "./assistant-message.js";
 import { BashExecutionComponent } from "./bash-execution.js";
@@ -40,7 +41,7 @@ export interface ConversationComponentsOptions {
 	toolOptions: ToolExecutionOptions;
 	getToolDefinition: (name: string) => ToolExecutionDefinition | undefined;
 	markdownTheme?: MarkdownTheme;
-	hideThinkingBlock?: boolean;
+	thinkingDisplay?: ThinkingDisplay;
 	hiddenThinkingLabel?: string;
 	toolsExpanded?: boolean;
 	agentMessagesExpanded?: boolean;
@@ -85,7 +86,7 @@ export function buildConversationComponents(
 			components.push(
 				new AssistantMessageComponent(
 					message,
-					options.hideThinkingBlock ?? false,
+					options.thinkingDisplay ?? "collapsed",
 					options.markdownTheme,
 					options.hiddenThinkingLabel ?? "Thinking...",
 					{

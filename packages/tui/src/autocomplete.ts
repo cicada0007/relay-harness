@@ -353,9 +353,9 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 		if (slashContext?.kind === "name") {
 			const prefix = slashContext.prefix.slice(1);
 			const items = prefix
-				? fuzzyFilter(this.getSlashCommandCandidates(), prefix, (candidate) => candidate.searchText).map(
-						toAutocompleteItem,
-					)
+				? this.dedupeSlashCommandCandidates(
+						fuzzyFilter(this.getSlashCommandCandidates(), prefix, (candidate) => candidate.searchText),
+					).map(toAutocompleteItem)
 				: this.getDefaultSlashCommandItems();
 
 			if (items.length > 0) {
@@ -501,14 +501,32 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 	}
 
 	/**
-	 * Every name a user can type: the commands plus their aliases. Aliases used
-	 * to feed the filter without ever getting a row, so a command that moved
-	 * behind a new name looked deleted to anyone who typed the old one.
+	 * Every name a user can type: the commands plus their older names. An older
+	 * name is a match key, not a row of its own: typing "/chats" surfaces the
+	 * row of the command it reaches, with the matched name in the dim margin
+	 * rather than a lecture about what the name is now.
 	 */
 	private getSlashCommandCandidates(): SlashCommandCandidate[] {
 		const candidates: SlashCommandCandidate[] = [];
 		for (const cmd of this.commands) {
 			const name = "name" in cmd ? cmd.name : cmd.value;
+			// A row that exists only as an older name (it resolves to another
+			// command) renders that command's row; its own name is the match key.
+			const aliasFor = "aliasFor" in cmd && cmd.aliasFor ? cmd.aliasFor : undefined;
+			const target = aliasFor ? this.findSlashCommand(aliasFor) : undefined;
+			if (target) {
+				candidates.push({
+					value: target.completion ?? target.name,
+					label: target.name,
+					searchText: name,
+					description: target.description,
+					...(target.argumentHint ? { argumentHint: target.argumentHint } : {}),
+					takesArgument: target.takesArgument === true,
+					sourceTag: `also /${name}`,
+					isAlias: true,
+				});
+				continue;
+			}
 			const completion = "completion" in cmd && cmd.completion ? cmd.completion : name;
 			const takesArgument = "takesArgument" in cmd ? cmd.takesArgument === true : false;
 			const argumentHint = "argumentHint" in cmd && cmd.argumentHint ? cmd.argumentHint : undefined;
@@ -530,18 +548,36 @@ export class CombinedAutocompleteProvider implements AutocompleteProvider {
 			for (const alias of aliases) {
 				candidates.push({
 					value: completion,
-					label: alias,
+					label: name,
 					searchText: alias,
-					description: `Now /${completion}`,
+					description: cmd.description,
 					// The older name is the same command under a different word: it
 					// takes the same arguments, so it shows the same hint.
-					argumentHint,
+					...(argumentHint ? { argumentHint } : {}),
 					takesArgument,
+					sourceTag: `also /${alias}`,
 					isAlias: true,
 				});
 			}
 		}
 		return candidates;
+	}
+
+	/**
+	 * One row per command. A query can reach the same command through its own
+	 * name and through an older one; the reader sees the command once, in the
+	 * best-scoring position the fuzzy filter already sorted it into.
+	 */
+	private dedupeSlashCommandCandidates(candidates: SlashCommandCandidate[]): SlashCommandCandidate[] {
+		const seen = new Set<string>();
+		const deduped: SlashCommandCandidate[] = [];
+		for (const candidate of candidates) {
+			const key = `${candidate.value} ${candidate.label}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			deduped.push(candidate);
+		}
+		return deduped;
 	}
 
 	/**

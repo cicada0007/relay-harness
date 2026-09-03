@@ -10,6 +10,7 @@ import {
 	visibleWidth,
 } from "@relay/tui";
 import { LOGIN_RECOVERY_MESSAGE } from "../../../core/auth-guidance.js";
+import type { ThinkingDisplay } from "../../../core/settings-manager.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
 import {
 	CollapsibleErrorComponent,
@@ -17,7 +18,7 @@ import {
 	shouldCollapseErrorDetails,
 	summarizeErrorDetails,
 } from "./collapsible-error.js";
-import { expandCollapseHint } from "./keybinding-hints.js";
+import { expandCollapseHint, keyText } from "./keybinding-hints.js";
 import type { MermaidMarkdownTransform } from "./mermaid.js";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
@@ -50,45 +51,55 @@ function getThinkingMarkdownTheme(baseTheme: MarkdownTheme): MarkdownTheme {
 	};
 }
 
-/** Single collapsed-thinking row that truncates the recap to the render width instead of wrapping. */
+/** Single collapsed-thinking line — "Thinking — <summary> (Ctrl+T)" — entirely dim, truncating instead of wrapping. */
 class CollapsedThinkingRow implements Component {
 	constructor(
 		private readonly label: string,
-		private readonly recap: string,
+		private readonly summary: string,
 		private readonly hint: string,
 	) {}
 
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, width);
-		const separator = theme.fg("dim", " · ");
-		const fixedWidth = visibleWidth(` ${this.label}${separator} ${this.hint}`);
-		const recapWidth = Math.max(8, safeWidth - fixedWidth);
-		const recap = theme.fg("thinkingText", truncateToWidth(this.recap, recapWidth));
-		return [truncateToWidth(` ${this.label}${separator}${recap} ${this.hint}`, safeWidth, "")];
+		const fixedWidth = visibleWidth(` ${this.label} —  ${this.hint}`);
+		const summaryWidth = Math.max(8, safeWidth - fixedWidth);
+		const summary = truncateToWidth(this.summary, summaryWidth);
+		return [truncateToWidth(theme.fg("dim", ` ${this.label} — ${summary} ${this.hint}`), safeWidth, "")];
 	}
 
 	invalidate(): void {}
 }
 
 /**
- * One-line recap for a collapsed thinking block: the last bold section header
- * when the trace has one (reasoning summaries usually do), otherwise the first
- * non-empty line, stripped of markdown emphasis and truncated.
+ * One-line summary for a collapsed thinking block: the first sentence of the
+ * trace, stripped of markdown emphasis and truncated. While streaming, the
+ * latest line instead, so the collapsed row tracks the live reasoning.
  */
-export function thinkingRecap(thinking: string, fallback: string, maxWidth = 120): string {
+export function thinkingCollapsedSummary(
+	thinking: string,
+	fallback: string,
+	streaming = false,
+	maxWidth = 120,
+): string {
 	const lines = thinking
 		.split("\n")
 		.map((line) => line.trim())
 		.filter((line) => line.length > 0);
-	const lastHeader = [...lines].reverse().find((line) => /^\*\*[^*]+\*\*:?$/.test(line) || /^#{1,6}\s+\S/.test(line));
-	const source = lastHeader ?? lines[0] ?? fallback;
+	let source: string;
+	if (streaming) {
+		source = lines.at(-1) ?? fallback;
+	} else {
+		const firstLine = lines[0] ?? fallback;
+		const sentenceEnd = firstLine.search(/[.!?](\s|$)/);
+		source = sentenceEnd >= 0 ? firstLine.slice(0, sentenceEnd + 1) : firstLine;
+	}
 	const plain = source
 		.replace(/^#{1,6}\s+/, "")
 		.replace(/\*\*([^*]+)\*\*/g, "$1")
 		.replace(/\*([^*]+)\*/g, "$1")
 		.replace(/`([^`]+)`/g, "$1")
 		.replace(/\s+/g, " ")
-		.replace(/:$/, "")
+		.replace(/[.:]$/, "")
 		.trim();
 	return truncateToWidth(plain || fallback, Math.max(20, maxWidth));
 }
@@ -115,7 +126,7 @@ function formatInlineLoginRecoveryMessage(message: string): string | undefined {
  */
 export class AssistantMessageComponent extends Container {
 	private contentContainer: Container;
-	private hideThinkingBlock: boolean;
+	private thinkingDisplay: ThinkingDisplay;
 	private markdownTheme: MarkdownTheme;
 	private hiddenThinkingLabel: string;
 	private lastMessage?: AssistantMessage;
@@ -131,14 +142,14 @@ export class AssistantMessageComponent extends Container {
 
 	constructor(
 		message?: AssistantMessage,
-		hideThinkingBlock = false,
+		thinkingDisplay: ThinkingDisplay = "collapsed",
 		markdownTheme: MarkdownTheme = getMarkdownTheme(),
 		hiddenThinkingLabel = "Thinking...",
 		options: AssistantMessageComponentOptions = {},
 	) {
 		super();
 
-		this.hideThinkingBlock = hideThinkingBlock;
+		this.thinkingDisplay = thinkingDisplay;
 		this.markdownTheme = markdownTheme;
 		this.hiddenThinkingLabel = hiddenThinkingLabel;
 		this.expanded = options.expanded ?? false;
@@ -161,9 +172,14 @@ export class AssistantMessageComponent extends Container {
 		this.dirty = true;
 	}
 
-	setHideThinkingBlock(hide: boolean): void {
-		this.hideThinkingBlock = hide;
+	setThinkingDisplay(mode: ThinkingDisplay): void {
+		this.thinkingDisplay = mode;
 		this.dirty = true;
+	}
+
+	/** The collapsed row's leading word: the label without its trailing ellipsis. */
+	private get collapsedThinkingLabel(): string {
+		return this.hiddenThinkingLabel.replace(/(\.{3}|…)$/, "");
 	}
 
 	setHiddenThinkingLabel(label: string): void {
@@ -214,18 +230,22 @@ export class AssistantMessageComponent extends Container {
 				parts.push(`${i}:text:${content.text.trim() ? 1 : 0}`);
 			} else if (content?.type === "thinking") {
 				parts.push(`${i}:thinking:${content.thinking.trim() ? 1 : 0}`);
-				if (this.hideThinkingBlock && content.thinking.trim()) {
-					// The collapsed row bakes the recap into a static line, so a recap
+				if (this.thinkingDisplay === "collapsed" && content.thinking.trim()) {
+					// The collapsed row bakes the summary into a static line, so a summary
 					// change must count as a structural change during streaming.
 					// JSON-encode the free text so it cannot forge part boundaries.
-					parts.push(`${i}:recap:${JSON.stringify(thinkingRecap(content.thinking, this.hiddenThinkingLabel))}`);
+					parts.push(
+						`${i}:summary:${JSON.stringify(
+							thinkingCollapsedSummary(content.thinking, this.collapsedThinkingLabel, this.isStreaming),
+						)}`,
+					);
 				}
 			} else {
 				parts.push(`${i}:${content?.type ?? "invalid"}`);
 			}
 		}
 		parts.push(
-			`hide:${this.hideThinkingBlock}`,
+			`display:${this.thinkingDisplay}`,
 			`label:${this.hiddenThinkingLabel}`,
 			`expanded:${this.expanded}`,
 			// In the signature so the streaming->final transition rebuilds (mermaid renders differently).
@@ -271,8 +291,9 @@ export class AssistantMessageComponent extends Container {
 		this.blockMarkdowns.clear();
 		this.lastBlockTexts.clear();
 
+		const showsThinking = this.thinkingDisplay !== "hidden";
 		const hasVisibleContent = message.content.some(
-			(c) => (c?.type === "text" && c.text.trim()) || (c?.type === "thinking" && c.thinking.trim()),
+			(c) => (c?.type === "text" && c.text.trim()) || (showsThinking && c?.type === "thinking" && c.thinking.trim()),
 		);
 
 		if (hasVisibleContent) {
@@ -294,28 +315,33 @@ export class AssistantMessageComponent extends Container {
 				this.blockMarkdowns.set(i, markdown);
 				this.lastBlockTexts.set(i, content.text.trim());
 				this.contentContainer.addChild(markdown);
-			} else if (content?.type === "thinking" && content.thinking.trim()) {
+			} else if (showsThinking && content?.type === "thinking" && content.thinking.trim()) {
 				// Add spacing only when another visible assistant content block follows.
 				// This avoids a superfluous blank line before separately-rendered tool execution blocks.
 				const hasVisibleContentAfter = message.content
 					.slice(i + 1)
-					.some((c) => (c?.type === "text" && c.text.trim()) || (c?.type === "thinking" && c.thinking.trim()));
+					.some(
+						(c) =>
+							(c?.type === "text" && c.text.trim()) ||
+							(showsThinking && c?.type === "thinking" && c.thinking.trim()),
+					);
 
-				const thinkingLabel = theme.bold(theme.fg("thinkingText", this.hiddenThinkingLabel));
-				if (this.hideThinkingBlock) {
-					// Collapsed row: bold label, a one-line recap of the trace, and the
-					// hint. The row truncates the recap to the render width so it never
-					// wraps onto a second line on narrow terminals.
-					const recap = thinkingRecap(content.thinking, this.hiddenThinkingLabel);
+				if (this.thinkingDisplay === "collapsed") {
+					// Collapsed: one dim line with the first sentence of the trace (the
+					// latest line while streaming) and the cycle key. The row truncates
+					// the summary so it never wraps onto a second line on narrow terminals.
+					const label = this.collapsedThinkingLabel;
+					const summary = thinkingCollapsedSummary(content.thinking, label, this.isStreaming);
 					this.contentContainer.addChild(
-						new CollapsedThinkingRow(thinkingLabel, recap, expandCollapseHint("app.thinking.toggle", false)),
+						new CollapsedThinkingRow(label, summary, `(${keyText("app.thinking.toggle")})`),
 					);
 					if (hasVisibleContentAfter) {
 						this.contentContainer.addChild(new Spacer(1));
 					}
 				} else {
-					// Expanded: the same label line with the collapse hint, then the trace.
+					// Expanded: the label line with the collapse hint, then the trace.
 					// Thinking traces keep Markdown structure but stay visually quiet.
+					const thinkingLabel = theme.bold(theme.fg("thinkingText", this.hiddenThinkingLabel));
 					this.contentContainer.addChild(
 						new Text(`${thinkingLabel} ${expandCollapseHint("app.thinking.toggle", true)}`, 1, 0),
 					);

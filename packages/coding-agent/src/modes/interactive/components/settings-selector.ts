@@ -11,7 +11,7 @@ import {
 	Text,
 } from "@relay/tui";
 import type { IdleEvictionMinutes } from "../../../core/session-action-store.js";
-import type { MermaidRenderingMode, WarningSettings } from "../../../core/settings-manager.js";
+import type { MermaidRenderingMode, ThinkingDisplay, WarningSettings } from "../../../core/settings-manager.js";
 import { getSelectListTheme, getSettingsListTheme, theme } from "../theme/theme.js";
 import { DynamicBorder } from "./dynamic-border.js";
 
@@ -45,7 +45,7 @@ export interface SettingsConfig {
 	availableThinkingLevels: ThinkingLevel[];
 	currentTheme: string;
 	availableThemes: string[];
-	hideThinkingBlock: boolean;
+	thinkingDisplay: ThinkingDisplay;
 	mermaidRenderingMode: MermaidRenderingMode;
 	treeFilterMode: "default" | "no-tools" | "user-only" | "labeled-only" | "all";
 	showHardwareCursor: boolean;
@@ -72,7 +72,7 @@ export interface SettingsCallbacks {
 	onThinkingLevelChange: (level: ThinkingLevel) => void;
 	onThemeChange: (theme: string) => void;
 	onThemePreview?: (theme: string) => void;
-	onHideThinkingBlockChange: (hidden: boolean) => void;
+	onThinkingDisplayChange: (mode: ThinkingDisplay) => void;
 	onMermaidRenderingModeChange: (mode: MermaidRenderingMode) => void;
 	onTreeFilterModeChange: (mode: "default" | "no-tools" | "user-only" | "labeled-only" | "all") => void;
 	onShowHardwareCursorChange: (enabled: boolean) => void;
@@ -238,11 +238,11 @@ export class SettingsSelectorComponent extends Container {
 				values: ["sse", "websocket", "websocket-cached", "auto"],
 			},
 			{
-				id: "hide-thinking",
-				label: "Hide thinking",
-				description: "Hide thinking blocks in assistant responses",
-				currentValue: config.hideThinkingBlock ? "true" : "false",
-				values: ["true", "false"],
+				id: "thinking-display",
+				label: "Thinking blocks",
+				description: "Show thinking as one collapsed line, the full block, or nothing",
+				currentValue: config.thinkingDisplay,
+				values: ["collapsed", "expanded", "hidden"],
 			},
 			{
 				id: "mermaid-rendering",
@@ -478,8 +478,8 @@ export class SettingsSelectorComponent extends Container {
 					case "transport":
 						callbacks.onTransportChange(newValue as Transport);
 						break;
-					case "hide-thinking":
-						callbacks.onHideThinkingBlockChange(newValue === "true");
+					case "thinking-display":
+						callbacks.onThinkingDisplayChange(newValue as ThinkingDisplay);
 						break;
 					case "mermaid-rendering":
 						callbacks.onMermaidRenderingModeChange(newValue as MermaidRenderingMode);

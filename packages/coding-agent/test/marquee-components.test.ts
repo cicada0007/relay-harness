@@ -319,8 +319,13 @@ describe("marquee TUI components", () => {
 	});
 
 	test("renders assistant thinking as quiet text without background styling", () => {
+		/* Expanded on purpose. This asserts how a thinking trace's MARKDOWN renders
+		   — bold unwrapped, fences stripped, no background styling — and the
+		   collapsed default shows a one-line recap instead, which would quietly
+		   stop exercising any of it. */
 		const component = new AssistantMessageComponent(
 			createAssistantMessage("answer", "Check **bold** and `code` first.\n```ts\nconst value = 1;\n```"),
+			"expanded",
 		);
 
 		const rendered = component.render(80).join("\n");

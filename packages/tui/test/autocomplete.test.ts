@@ -86,7 +86,7 @@ describe("slash command context", () => {
 
 describe("CombinedAutocompleteProvider", () => {
 	describe("slash commands", () => {
-		it("gives an alias its own row that says where the command went", async () => {
+		it("surfaces the command's own row when an older name is typed", async () => {
 			const provider = new CombinedAutocompleteProvider(
 				[
 					{
@@ -99,14 +99,16 @@ describe("CombinedAutocompleteProvider", () => {
 			);
 			const result = await getSuggestions(provider, ["/clear"], 0, 6);
 
+			// No alias row and no lecture: the older name is a match key for the
+			// command it reaches, and the margin says which name matched.
 			assert.deepStrictEqual(result, {
 				prefix: "/clear",
 				kind: "slash-command",
-				items: [{ value: "new", label: "clear", description: "Now /new" }],
+				items: [{ value: "new", label: "new", description: "Start a new session", sourceTag: "also /clear" }],
 			});
 		});
 
-		it("keeps the command and the alias apart when both match", async () => {
+		it("shows the command once whether its own name or an older one matched", async () => {
 			const provider = new CombinedAutocompleteProvider(
 				[{ name: "rewind", aliases: ["fork"], description: "Go back to an earlier message" }],
 				"/tmp",
@@ -118,10 +120,19 @@ describe("CombinedAutocompleteProvider", () => {
 			]);
 
 			const alias = await getSuggestions(provider, ["/fork"], 0, 5);
-			assert.deepStrictEqual(alias?.items, [{ value: "rewind", label: "fork", description: "Now /rewind" }]);
+			assert.deepStrictEqual(alias?.items, [
+				{ value: "rewind", label: "rewind", description: "Go back to an earlier message", sourceTag: "also /fork" },
+			]);
+
+			// "r" is in both "rewind" and "fork": one row, not a duplicate pair.
+			const both = await getSuggestions(provider, ["/r"], 0, 2);
+			assert.deepStrictEqual(
+				both?.items.map((item) => item.label),
+				["rewind"],
+			);
 		});
 
-		it("completes an alias row to the command it now lives under", async () => {
+		it("completes an older name to the command it now lives under", async () => {
 			const provider = new CombinedAutocompleteProvider(
 				[{ name: "rewind", aliases: ["fork"], description: "Go back to an earlier message" }],
 				"/tmp",
@@ -137,25 +148,30 @@ describe("CombinedAutocompleteProvider", () => {
 			});
 		});
 
-		it("completes an alias that carries an argument of its own", async () => {
+		it("surfaces the target row for an older name that carries a verb of its own", async () => {
 			const provider = new CombinedAutocompleteProvider(
 				[
 					{ name: "model", description: "Pick the model and how hard it thinks" },
-					{ name: "fast", completion: "model priority", description: "Now /model priority" },
+					{ name: "fast", completion: "model priority", aliasFor: "model" },
 				],
 				"/tmp",
 			);
 			const result = await getSuggestions(provider, ["/fast"], 0, 5);
 			assert.deepStrictEqual(result?.items, [
-				{ value: "model priority", label: "fast", description: "Now /model priority" },
+				{
+					value: "model",
+					label: "model",
+					description: "Pick the model and how hard it thinks",
+					sourceTag: "also /fast",
+				},
 			]);
 
 			const item = result?.items[0];
 			assert.ok(item);
 			assert.deepStrictEqual(provider.applyCompletion(["/fast"], 0, 5, item, "/fast"), {
-				lines: ["/model priority "],
+				lines: ["/model "],
 				cursorLine: 0,
-				cursorCol: 16,
+				cursorCol: 7,
 			});
 		});
 
@@ -236,14 +252,12 @@ describe("CombinedAutocompleteProvider", () => {
 						name: "fast",
 						completion: "model priority",
 						aliasFor: "model",
-						description: "Now /model priority",
 						offSurface: true,
 					},
 					{
 						name: "effort",
 						completion: "model thinking",
 						aliasFor: "model",
-						description: "Now /model thinking",
 						offSurface: true,
 					},
 				],
@@ -254,9 +268,10 @@ describe("CombinedAutocompleteProvider", () => {
 			assert.deepStrictEqual(older?.items, [
 				{
 					value: "model",
-					label: "models",
-					description: "Now /model",
+					label: "model",
+					description: "Pick the model and how hard it thinks",
 					argumentHint: "[thinking|priority]",
+					sourceTag: "also /models",
 				},
 			]);
 

@@ -35,6 +35,20 @@ export interface OAuthSelectorOptions extends MenuViewportProvider {
 	title?: string;
 	subtitle?: string;
 	searchPlaceholder?: string;
+	/**
+	 * One row per provider id instead of one per (provider, auth-type); a
+	 * provider offering both subscription and API key asks which on selection.
+	 * Off by default: onboarding's RECOMMENDED_CONNECT_PROVIDERS identifies
+	 * entries by id AND authType, so its lists keep the per-auth-type rows.
+	 */
+	groupByProvider?: boolean;
+}
+
+/** One rendered list row: a provider, with every auth-type entry it groups. */
+interface ProviderDisplayRow {
+	name: string;
+	subLabel: string;
+	entries: AuthSelectorProvider[];
 }
 
 export function compareAuthSelectorProviders(a: AuthSelectorProvider, b: AuthSelectorProvider): number {
@@ -67,6 +81,11 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	private tabBar?: TruncatedText;
 	private allProviders: AuthSelectorProvider[];
 	private filteredProviders: AuthSelectorProvider[];
+	private displayRows: ProviderDisplayRow[] = [];
+	/** Set while a both-auth-types row waits for the user to say which. */
+	private pendingChoice: ProviderDisplayRow | undefined;
+	private choiceIndex = 0;
+	private readonly groupByProvider: boolean;
 	private selectedIndex: number = 0;
 	private searchQuery = "";
 	private mode: "login" | "logout";
@@ -101,6 +120,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.authStorage = authStorage;
 		this.getAuthStatus = getAuthStatus ?? ((providerId) => this.authStorage.getAuthStatus(providerId));
 		this.viewport = options;
+		this.groupByProvider = options.groupByProvider ?? false;
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => TAB_BAR_RESERVED_ROWS)) : () => 0;
 		this.allProviders = this.sortProviders(providers);
 		this.filteredProviders = this.allProviders;
@@ -134,10 +154,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 
 		this.searchInput = new MenuSearchInput(options.searchPlaceholder ?? "Search providers");
 		this.searchInput.onSubmit = () => {
-			const selectedProvider = this.filteredProviders[this.selectedIndex];
-			if (selectedProvider) {
-				this.onSelectCallback(selectedProvider);
-			}
+			this.confirmSelection();
 		};
 		panel.addChild(this.searchInput);
 		panel.addChild(new Spacer(1));
@@ -158,6 +175,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		const next = (current + direction + this.categories.length) % this.categories.length;
 		this.activeCategory = this.categories[next];
 		this.selectedIndex = 0;
+		this.pendingChoice = undefined;
 		this.searchInput.setValue("");
 		this.filterProviders("");
 	}
@@ -185,11 +203,47 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.filteredProviders = query
 			? fuzzyFilter(inCategory, query, (provider) => `${provider.name} ${provider.id} ${provider.authType}`)
 			: inCategory;
+		this.displayRows = this.buildDisplayRows(this.filteredProviders);
+		this.pendingChoice = undefined;
 		this.selectedIndex = queryChanged
 			? 0
-			: Math.max(0, Math.min(this.selectedIndex, Math.max(0, this.filteredProviders.length - 1)));
+			: Math.max(0, Math.min(this.selectedIndex, Math.max(0, this.displayRows.length - 1)));
 		this.updateTabBar();
 		this.updateList();
+	}
+
+	private buildDisplayRows(providers: AuthSelectorProvider[]): ProviderDisplayRow[] {
+		if (!this.groupByProvider) {
+			return providers.map((provider) => ({
+				name: provider.name,
+				subLabel: provider.authType === "oauth" ? "subscription" : "api key",
+				entries: [provider],
+			}));
+		}
+		const byId = new Map<string, AuthSelectorProvider[]>();
+		for (const provider of providers) {
+			const existing = byId.get(provider.id);
+			if (existing) {
+				existing.push(provider);
+			} else {
+				byId.set(provider.id, [provider]);
+			}
+		}
+		return [...byId.values()].map((entries) => ({
+			// The shortest variant is the provider's plain name; longer ones carry an
+			// auth-type qualifier (e.g. "Anthropic (Claude Pro/Max)").
+			name: entries.reduce(
+				(best, entry) => (entry.name.length < best.length ? entry.name : best),
+				entries[0]?.name ?? "",
+			),
+			subLabel:
+				entries.length > 1
+					? "subscription or api key"
+					: entries[0]?.authType === "oauth"
+						? "subscription"
+						: "api key",
+			entries,
+		}));
 	}
 
 	private sortProviders(providers: AuthSelectorProvider[]): AuthSelectorProvider[] {
@@ -203,18 +257,21 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	}
 
 	refresh(): void {
-		const selected = this.filteredProviders[this.selectedIndex];
+		const selected = this.displayRows[this.selectedIndex];
+		const selectedKey = selected ? this.rowKey(selected) : undefined;
 		this.allProviders = this.sortProviders(this.allProviders);
 		this.filterProviders(this.searchInput.getValue());
-		if (selected) {
-			const selectedIndex = this.filteredProviders.findIndex(
-				(provider) => provider.id === selected.id && provider.authType === selected.authType,
-			);
+		if (selectedKey !== undefined) {
+			const selectedIndex = this.displayRows.findIndex((row) => this.rowKey(row) === selectedKey);
 			if (selectedIndex >= 0) {
 				this.selectedIndex = selectedIndex;
 				this.updateList();
 			}
 		}
+	}
+
+	private rowKey(row: ProviderDisplayRow): string {
+		return row.entries.map((entry) => `${entry.id}:${entry.authType}`).join("|");
 	}
 
 	getSearchInput(): MenuSearchInput {
@@ -274,35 +331,50 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.updateLayout();
 		this.listContainer.clear();
 
+		if (this.pendingChoice) {
+			for (let i = 0; i < this.pendingChoice.entries.length; i++) {
+				const entry = this.pendingChoice.entries[i];
+				if (!entry) continue;
+				this.listContainer.addChild(
+					new MenuRow({
+						primary: entry.authType === "oauth" ? "Subscription" : "API key",
+						secondary: entry.name,
+						meta: this.formatChoiceStatusIndicator(entry),
+						selected: i === this.choiceIndex,
+					}),
+				);
+			}
+			return;
+		}
+
+		const rows = this.displayRows;
 		const maxVisible = this.listLayout.visibleItems;
 		const startIndex = Math.max(
 			0,
-			Math.min(this.selectedIndex - Math.floor(maxVisible / 2), this.filteredProviders.length - maxVisible),
+			Math.min(this.selectedIndex - Math.floor(maxVisible / 2), rows.length - maxVisible),
 		);
-		const endIndex = Math.min(startIndex + maxVisible, this.filteredProviders.length);
+		const endIndex = Math.min(startIndex + maxVisible, rows.length);
 
 		for (let i = startIndex; i < endIndex; i++) {
-			const provider = this.filteredProviders[i];
-			if (!provider) continue;
-
-			const isSelected = i === this.selectedIndex;
+			const row = rows[i];
+			if (!row) continue;
 
 			this.listContainer.addChild(
 				new MenuRow({
-					primary: provider.name,
-					secondary: provider.authType === "oauth" ? "subscription" : "api key",
-					meta: this.formatStatusIndicator(provider),
-					selected: isSelected,
+					primary: row.name,
+					secondary: row.subLabel,
+					meta: this.formatRowStatusIndicator(row),
+					selected: i === this.selectedIndex,
 				}),
 			);
 		}
 
-		if (startIndex > 0 || endIndex < this.filteredProviders.length) {
-			const scrollInfo = theme.fg("muted", `  (${this.selectedIndex + 1}/${this.filteredProviders.length})`);
+		if (startIndex > 0 || endIndex < rows.length) {
+			const scrollInfo = theme.fg("muted", `  (${this.selectedIndex + 1}/${rows.length})`);
 			this.listContainer.addChild(new TruncatedText(scrollInfo, 1, 0));
 		}
 
-		if (this.filteredProviders.length === 0) {
+		if (rows.length === 0) {
 			const message =
 				this.allProviders.length === 0
 					? this.mode === "login"
@@ -311,6 +383,66 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 					: "No matching providers";
 			this.listContainer.addChild(new TruncatedText(theme.fg("muted", message), 1, 0));
 		}
+	}
+
+	/** Confirm the current selection: a single-auth row selects, a dual-auth row asks which. */
+	private confirmSelection(): void {
+		if (this.pendingChoice) {
+			const entry = this.pendingChoice.entries[this.choiceIndex];
+			if (entry) {
+				this.onSelectCallback(entry);
+			}
+			return;
+		}
+		const row = this.displayRows[this.selectedIndex];
+		if (!row) return;
+		if (row.entries.length === 1) {
+			const entry = row.entries[0];
+			if (entry) {
+				this.onSelectCallback(entry);
+			}
+			return;
+		}
+		this.pendingChoice = row;
+		this.choiceIndex = 0;
+		this.updateList();
+	}
+
+	/**
+	 * A grouped row reports one state for the whole provider: expired, the
+	 * configured credential's own label ("configured" in the success role, or the
+	 * env/models.json source), or "unconfigured" — never the warning-colored
+	 * "subscription configured" that a per-auth-type row shows when the stored
+	 * credential belongs to the other row.
+	 */
+	private formatRowStatusIndicator(row: ProviderDisplayRow): string {
+		const single = row.entries.length === 1 ? row.entries[0] : undefined;
+		if (single) {
+			return this.formatStatusIndicator(single);
+		}
+		const stale = row.entries.find((entry) => this.isProviderStale(entry));
+		if (stale) {
+			return theme.fg("warning", this.getAuthStatus(stale.id).label ?? "expired");
+		}
+		const configured = row.entries.filter((entry) => this.isProviderConfigured(entry));
+		if (configured.length === 0) {
+			return theme.fg("muted", "unconfigured");
+		}
+		const credential = this.authStorage.get(row.entries[0]?.id ?? "");
+		const match = configured.find((entry) => credential?.type === entry.authType) ?? configured[0];
+		return match ? this.formatStatusIndicator(match) : theme.fg("muted", "unconfigured");
+	}
+
+	/** In the auth-type chooser, an entry the credential does not belong to stays quiet. */
+	private formatChoiceStatusIndicator(entry: AuthSelectorProvider): string {
+		if (this.isProviderStale(entry)) {
+			return theme.fg("warning", this.getAuthStatus(entry.id).label ?? "expired");
+		}
+		const credential = this.authStorage.get(entry.id);
+		if (credential && credential.type !== entry.authType) {
+			return "";
+		}
+		return this.isProviderConfigured(entry) ? this.formatStatusIndicator(entry) : "";
 	}
 
 	private formatStatusIndicator(provider: AuthSelectorProvider): string {
@@ -355,13 +487,29 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
+		if (this.pendingChoice) {
+			if (kb.matches(keyData, "tui.select.up")) {
+				this.choiceIndex = Math.max(0, this.choiceIndex - 1);
+				this.updateList();
+			} else if (kb.matches(keyData, "tui.select.down")) {
+				this.choiceIndex = Math.min(this.pendingChoice.entries.length - 1, this.choiceIndex + 1);
+				this.updateList();
+			} else if (kb.matches(keyData, "tui.select.confirm")) {
+				this.confirmSelection();
+			} else if (kb.matches(keyData, "tui.select.cancel")) {
+				// Escape steps back to the provider list, not out of the selector.
+				this.pendingChoice = undefined;
+				this.updateList();
+			}
+			return;
+		}
 		if (kb.matches(keyData, "tui.select.up")) {
-			if (this.filteredProviders.length === 0) return;
+			if (this.displayRows.length === 0) return;
 			this.selectedIndex = Math.max(0, this.selectedIndex - 1);
 			this.updateList();
 		} else if (kb.matches(keyData, "tui.select.down")) {
-			if (this.filteredProviders.length === 0) return;
-			this.selectedIndex = Math.min(this.filteredProviders.length - 1, this.selectedIndex + 1);
+			if (this.displayRows.length === 0) return;
+			this.selectedIndex = Math.min(this.displayRows.length - 1, this.selectedIndex + 1);
 			this.updateList();
 		}
 		// Only steal left/right for tabs when the search field is empty, so cursor
@@ -379,10 +527,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		) {
 			this.switchCategory(1);
 		} else if (kb.matches(keyData, "tui.select.confirm")) {
-			const selectedProvider = this.filteredProviders[this.selectedIndex];
-			if (selectedProvider) {
-				this.onSelectCallback(selectedProvider);
-			}
+			this.confirmSelection();
 		} else if (kb.matches(keyData, "tui.select.cancel")) {
 			this.onCancelCallback();
 		} else {
@@ -399,7 +544,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.listLayout = getMenuListLayout({
 			getRows: this.viewport.getRows,
 			preferredVisibleItems: PREFERRED_VISIBLE_PROVIDERS,
-			totalItems: this.filteredProviders.length,
+			totalItems: this.pendingChoice ? this.pendingChoice.entries.length : this.displayRows.length,
 			reservedRows: this.reservedRows,
 			comfortableItemRows: 3,
 			compactItemRows: 2,

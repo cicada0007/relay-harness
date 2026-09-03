@@ -411,7 +411,7 @@ describe("InteractiveMode /effort", () => {
 			const context = makeFastContext();
 			context.connectionState = { sessionId: "session-1", serviceTier: "priority", thinkingLevel: "high" };
 
-			expect(fastInteractiveModePrototype.getModelTrayLabel.call(context)).toBe("gpt-5.5 • high • fast");
+			expect(fastInteractiveModePrototype.getModelTrayLabel.call(context)).toBe("gpt-5.5 · high · fast");
 		});
 	});
 });

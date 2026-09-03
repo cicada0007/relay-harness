@@ -99,6 +99,35 @@ describe("SettingsManager", () => {
 		});
 	});
 
+	describe("thinkingDisplay migration", () => {
+		/* hideThinkingBlock never hid anything: TRUE rendered a one-line recap and
+		   FALSE rendered the full trace. Reading the name literally — true means
+		   hidden — would delete the traces of everyone who turned it on. These pin
+		   the meaning, not the spelling. */
+		it("reads the old true as collapsed, because true was the one-line recap", () => {
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ hideThinkingBlock: true }));
+			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("collapsed");
+		});
+
+		it("reads the old false as expanded, because false was the full trace", () => {
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ hideThinkingBlock: false }));
+			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("expanded");
+		});
+
+		it("collapses only when the file never expressed a choice", () => {
+			writeFileSync(join(agentDir, "settings.json"), JSON.stringify({}));
+			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("collapsed");
+		});
+
+		it("lets an explicit new setting win over the old one", () => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ hideThinkingBlock: true, thinkingDisplay: "expanded" }),
+			);
+			expect(SettingsManager.create(projectDir, agentDir).getThinkingDisplay()).toBe("expanded");
+		});
+	});
+
 	describe("packages migration", () => {
 		it("should keep local-only extensions in extensions array", () => {
 			const settingsPath = join(agentDir, "settings.json");

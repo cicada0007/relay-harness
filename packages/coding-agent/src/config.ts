@@ -380,10 +380,19 @@ export function getPackageDir(): string {
 		// Bun binary: process.execPath points to the compiled executable
 		return dirname(process.execPath);
 	}
-	// Node.js: walk up from __dirname until we find package.json
+	/* Node.js: walk up from __dirname to the package root.
+	 *
+	 * A package.json sitting INSIDE dist is not the package root — `copy-binary-assets`
+	 * puts one there and the npm tarball ships it. Stopping at it made every consumer
+	 * below ask for dist/dist/… : the themes loader threw "Theme not initialized"'s
+	 * cousin (ENOENT) at startup, and the skills loader reported "built-in skills
+	 * directory not found; this build may be packaged incorrectly". Both only appear
+	 * after a binary build, which is exactly what a release runs and what a plain
+	 * `npm run build` does not — so it never shows up locally.
+	 */
 	let dir = __dirname;
 	while (dir !== dirname(dir)) {
-		if (existsSync(join(dir, "package.json"))) {
+		if (existsSync(join(dir, "package.json")) && basename(dir) !== "dist") {
 			return dir;
 		}
 		dir = dirname(dir);

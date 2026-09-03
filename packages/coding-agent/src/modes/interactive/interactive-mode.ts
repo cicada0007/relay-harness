@@ -125,6 +125,7 @@ import { summariseRelayAccount } from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
+import type { ThinkingDisplay } from "../../core/settings-manager.js";
 import { parseSkillBlock } from "../../core/skill-blocks.js";
 import {
 	BUILTIN_SLASH_COMMAND_ALIAS_ROWS,
@@ -134,7 +135,7 @@ import {
 	isBuiltinSlashCommandName,
 	parseSlashCommand,
 	resolveSlashCommand,
-	type SlashCommandHelpGroup,
+	SLASH_COMMAND_SURFACE,
 } from "../../core/slash-commands.js";
 import {
 	captureAgentCommandUsed,
@@ -143,7 +144,7 @@ import {
 } from "../../core/telemetry.js";
 import { type TruncationResult, truncateTail } from "../../core/tools/truncate.js";
 import { isSelfUpdateSource } from "../../package-manager-cli.js";
-import { RELAY_LOGO } from "../../themes/relay-logo.js";
+import { RELAY_MARK } from "../../themes/relay-mark.js";
 import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
@@ -457,10 +458,9 @@ export interface BrandSplashHeaderOptions {
 }
 
 export class BrandSplashHeader implements Component {
-	private readonly logoRaw: string[];
-	private readonly logoCanvasWidth: number;
-	private readonly gutter = 4;
-	private readonly labelWidth = 9;
+	private readonly markRaw: string[];
+	private readonly markWidth: number;
+	private readonly gutter = 3;
 
 	constructor(
 		private readonly version: string,
@@ -469,8 +469,8 @@ export class BrandSplashHeader implements Component {
 		private readonly verboseInstructions?: string,
 		private readonly options: BrandSplashHeaderOptions = {},
 	) {
-		this.logoRaw = (options.logo ?? RELAY_LOGO).split("\n");
-		this.logoCanvasWidth = this.logoRaw.reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
+		this.markRaw = (options.logo ?? RELAY_MARK).split("\n");
+		this.markWidth = this.markRaw.reduce((max, line) => Math.max(max, visibleWidth(line)), 0);
 	}
 
 	invalidate(): void {
@@ -481,41 +481,41 @@ export class BrandSplashHeader implements Component {
 		const safeWidth = Math.max(1, width);
 		const paddingX = safeWidth > 1 ? 1 : 0;
 		const contentWidth = Math.max(1, safeWidth - paddingX * 2);
-		const metaWidth = contentWidth - this.logoCanvasWidth - this.gutter;
-		const showMeta = metaWidth >= this.labelWidth + 8;
-		const valueWidth = Math.max(1, metaWidth - this.labelWidth);
-		const labelled = (label: string, value: string) => {
-			const displayValue =
-				label === "cwd" ? truncatePathMiddle(value, valueWidth) : truncateToWidth(value, valueWidth);
-			return theme.fg("dim", label.padEnd(this.labelWidth)) + theme.fg("muted", displayValue);
-		};
-		const extraMetadata = this.options.getExtraMetadata?.() ?? [];
-		const hideStartHint = this.options.getHideStartHint?.() ?? false;
-		const startHint = this.options.getStartHint?.() ?? "type to search sessions";
-		const metaLines = showMeta
-			? [
-					labelled("version", `v${this.version}`),
-					labelled("model", this.getModelId() ?? "—"),
-					labelled("cwd", formatSplashCwd(this.getCwd())),
-					...extraMetadata.map((line) => labelled(line.label, line.value)),
-					...(hideStartHint ? [] : ["", theme.fg("dim", startHint)]),
-				]
-			: [];
-		const metaStart = Math.max(0, Math.floor((this.logoRaw.length - metaLines.length) / 2));
+		const metaWidth = contentWidth - this.markWidth - this.gutter;
+		const showMeta = metaWidth >= 16;
+		const metaLines: string[] = [];
+		if (showMeta) {
+			// Line 1: the product name and version. Line 2: what this session runs on
+			// and where. Everything else the splash used to spell out lives in the
+			// footer tray now.
+			metaLines.push(`${theme.bold(theme.fg("text", "Relay"))} ${theme.fg("muted", `v${this.version}`)}`);
+			const model = this.getModelId() ?? "—";
+			const cwdWidth = Math.max(1, metaWidth - visibleWidth(model) - 3);
+			const cwd = truncatePathMiddle(formatSplashCwd(this.getCwd()), cwdWidth);
+			metaLines.push(theme.fg("muted", truncateToWidth(`${model} · ${cwd}`, metaWidth)));
+			for (const line of this.options.getExtraMetadata?.() ?? []) {
+				metaLines.push(theme.fg("muted", truncateToWidth(`${line.label} ${line.value}`, metaWidth)));
+			}
+			const hideStartHint = this.options.getHideStartHint?.() ?? false;
+			if (!hideStartHint) {
+				const startHint = this.options.getStartHint?.() ?? "type to search sessions";
+				metaLines.push("", theme.fg("dim", truncateToWidth(startHint, metaWidth)));
+			}
+		}
+		const rowCount = Math.max(this.markRaw.length, metaLines.length);
+		const metaStart = Math.max(0, Math.floor((rowCount - metaLines.length) / 2));
 		const lines = this.options.topPadding ? [""] : [];
-		lines.push(
-			...this.logoRaw.map((line, index) => {
-				const colored = theme.fg("text", line);
-				const meta = index >= metaStart && index < metaStart + metaLines.length ? metaLines[index - metaStart] : "";
-				const padding = showMeta
-					? " ".repeat(Math.max(0, this.logoCanvasWidth - visibleWidth(line) + this.gutter))
-					: "";
-				const content = truncateToWidth(colored + padding + meta, contentWidth, "");
-				return (
-					" ".repeat(paddingX) + content + " ".repeat(Math.max(0, safeWidth - paddingX - visibleWidth(content)))
-				);
-			}),
-		);
+		for (let index = 0; index < rowCount; index++) {
+			const mark = this.markRaw[index] ?? "";
+			const colored = theme.fg("accent", mark);
+			const meta =
+				index >= metaStart && index < metaStart + metaLines.length ? (metaLines[index - metaStart] ?? "") : "";
+			const padding = showMeta ? " ".repeat(Math.max(0, this.markWidth - visibleWidth(mark) + this.gutter)) : "";
+			const content = truncateToWidth(colored + padding + meta, contentWidth, "");
+			lines.push(
+				" ".repeat(paddingX) + content + " ".repeat(Math.max(0, safeWidth - paddingX - visibleWidth(content))),
+			);
+		}
 
 		if (this.verboseInstructions) {
 			lines.push(" ".repeat(safeWidth));
@@ -571,15 +571,12 @@ const HEARTBEAT_ARGUMENT_COMPLETIONS: AutocompleteItem[] = [
 	},
 ];
 
-/** The heading a user's own prompt and extension commands sit under on the short list. */
-const USER_SLASH_COMMAND_GROUP = "yours";
-
 /**
  * The second tier. A space after a surfaced command lists its verbs, which is
- * what lets twelve rows carry the whole product: the older names are still
+ * what lets thirteen rows carry the whole product: the older names are still
  * typeable, and they are also reachable here without knowing them.
  */
-const CHATS_VERB_COMPLETIONS: AutocompleteItem[] = [
+const RESUME_VERB_COMPLETIONS: AutocompleteItem[] = [
 	{ value: "open ", label: "open", description: "Open a chat you had before" },
 	{ value: "name ", label: "name", description: "Set or show the name of this chat" },
 	{ value: "export ", label: "export", description: "Save this chat to a file" },
@@ -1063,7 +1060,7 @@ export class InteractiveMode {
 	private agentMessagesExpanded = false;
 	private editDiffsExpanded = false;
 
-	private hideThinkingBlock = false;
+	private thinkingDisplay: ThinkingDisplay = "collapsed";
 	private readonly mermaidMarkdownTransform = createMermaidMarkdownTransform({
 		getMode: () => this.settingsManager.getMermaidRenderingMode(),
 		theme,
@@ -1224,7 +1221,7 @@ export class InteractiveMode {
 		this.footer.setAutoCompactEnabled(this.settingsManager.getCompactionEnabled());
 		this.setGoalAnnouncementBaseline(emptyGoalState());
 
-		this.hideThinkingBlock = this.settingsManager.getHideThinkingBlock();
+		this.thinkingDisplay = this.settingsManager.getThinkingDisplay();
 
 		setRegisteredThemes(this.uiServices.getThemes());
 		initTheme(this.settingsManager.getTheme(), true);
@@ -1353,9 +1350,9 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * The built-ins, in the order a bare "/" shows them: the twelve surfaced
-	 * commands under their group headings first, then everything else, which is
-	 * off the list but still found by typing its name.
+	 * The built-ins, in the order a bare "/" shows them: the thirteen surfaced
+	 * commands first, flat, then everything else, which is off the list but
+	 * still found by typing its name.
 	 */
 	private getBuiltinSlashCommands(): SlashCommand[] {
 		const commands: SlashCommand[] = getDisplayedBuiltinSlashCommands().map((command) => ({
@@ -1366,15 +1363,15 @@ export class InteractiveMode {
 			takesArgument: command.takesArgument,
 			// A built-in is on the front page only where the surface puts it; the
 			// rest are found by typing, and /help writes every one of them down.
-			...(command.group ? { group: command.group } : { offSurface: true }),
+			...(command.onSurface ? {} : { offSurface: true }),
 		}));
-		// Older names that run a verb of the command they moved under. They complete
-		// to that verb, so each needs a row of its own rather than a shared one, and
-		// each says which command it reaches so its arguments continue that one's.
+		// Older names that run a verb of the command they moved under: match keys
+		// and argument plumbing, never rows of their own. Typing one surfaces the
+		// row of the command it runs, and its arguments continue that command's
+		// from past the verb it carries.
 		for (const row of BUILTIN_SLASH_COMMAND_ALIAS_ROWS) {
 			commands.push({
 				name: row.name,
-				description: `Now /${row.completion}`,
 				completion: row.completion,
 				aliasFor: row.aliasFor,
 				takesArgument: row.takesArgument,
@@ -1395,15 +1392,17 @@ export class InteractiveMode {
 				this.getModelVerbCompletions(prefix);
 		}
 
-		const chatsCommand = slashCommands.find((command) => command.name === "chats");
-		if (chatsCommand) {
-			chatsCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
-				filterVerbCompletions(CHATS_VERB_COMPLETIONS, prefix);
+		const resumeCommand = slashCommands.find((command) => command.name === "resume");
+		if (resumeCommand) {
+			resumeCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+				filterVerbCompletions(RESUME_VERB_COMPLETIONS, prefix);
 		}
 
-		const connectCommand = slashCommands.find((command) => command.name === "connect");
-		if (connectCommand) {
-			connectCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
+		// The verbs /connect carried live here so "/connect " answers exactly as
+		// it always has: the older name resolves to /login and reads its tier.
+		const loginCommand = slashCommands.find((command) => command.name === "login");
+		if (loginCommand) {
+			loginCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null =>
 				filterVerbCompletions(CONNECT_VERB_COMPLETIONS, prefix);
 		}
 
@@ -1426,16 +1425,16 @@ export class InteractiveMode {
 		}
 
 		const connectionCommands = this.connectionCommands;
-		// A user's own commands stay on the front page. There are a handful of them,
-		// they are the ones this project or this user wrote, and nobody can look them
-		// up in a manual: the short list is the only place they exist.
+		// A user's own commands stay on the front page, after the thirteen. There
+		// are a handful of them, they are the ones this project or this user
+		// wrote, and nobody can look them up in a manual: the short list is the
+		// only place they exist.
 		const templateCommands: SlashCommand[] = connectionCommands
 			.filter((cmd) => cmd.source === "prompt")
 			.map((cmd) => ({
 				name: cmd.name,
 				description: cmd.description,
 				sourceTag: this.getAutocompleteSourceLabel(cmd.sourceInfo),
-				group: USER_SLASH_COMMAND_GROUP,
 				...(cmd.argumentHint && { argumentHint: cmd.argumentHint }),
 			}));
 
@@ -1446,7 +1445,6 @@ export class InteractiveMode {
 				name: cmd.name,
 				description: cmd.description,
 				sourceTag: this.getAutocompleteSourceLabel(cmd.sourceInfo),
-				group: USER_SLASH_COMMAND_GROUP,
 				getArgumentCompletions: this.bindLocalSessionExtensions
 					? this.getLocalSessionHost().getExtensionRunner().getCommand(cmd.name)?.getArgumentCompletions
 					: undefined,
@@ -1541,8 +1539,8 @@ export class InteractiveMode {
 				verboseInstructions,
 				{
 					topPadding: true,
-					getHideStartHint: () => !this.isNewChat(),
-					getStartHint: () => this.startHint,
+					// The editor placeholder is the only "Try ..." hint; the splash never repeats it.
+					getHideStartHint: () => true,
 				},
 			);
 			this.headerContainer.addChild(this.builtInHeader);
@@ -2911,7 +2909,7 @@ export class InteractiveMode {
 			this.connectionState?.autoCompactionEnabled ?? this.settingsManager.getCompactionEnabled(),
 		);
 		this.footerDataProvider.setCwd(this.getCurrentCwd());
-		this.hideThinkingBlock = this.settingsManager.getHideThinkingBlock();
+		this.thinkingDisplay = this.settingsManager.getThinkingDisplay();
 		this.ui.setShowHardwareCursor(this.settingsManager.getShowHardwareCursor());
 		this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
 		const editorPaddingX = this.settingsManager.getEditorPaddingX();
@@ -5123,9 +5121,10 @@ export class InteractiveMode {
 					await this.handleModelCommand(commandArgs || undefined);
 					return;
 				}
-				// "/chats", and the verbs /resume, /export, /import and /share run.
-				// Each verb hands its own older name the text it already parses.
-				if (commandName === "chats") {
+				// "/resume", which /chats ran before it: its verbs, and a direct jump —
+				// an argument that is not a verb is a chat id or path to open. Each
+				// verb hands its own older name the text it already parses.
+				if (commandName === "resume") {
 					if (commandVerb.word === "" || commandVerb.word === "open") {
 						this.editor.setText("");
 						await this.handleResumeCommand(commandVerb.word === "open" ? (commandVerb.rest ?? "") : "");
@@ -5151,6 +5150,9 @@ export class InteractiveMode {
 						this.editor.setText("");
 						return;
 					}
+					this.editor.setText("");
+					await this.handleResumeCommand(commandArgs);
+					return;
 				}
 				if (commandName === "copy" && !commandArgs) {
 					await this.handleCopyCommand();
@@ -5241,8 +5243,11 @@ export class InteractiveMode {
 						return;
 					}
 				}
-				// "/connect", and the verbs /login, /logout, /relay and /mcp run.
-				if (commandName === "connect") {
+				// "/login" opens the provider menu. The verbs are the ones /connect
+				// carried, and /connect resolves here, so every older spelling still
+				// runs: "/connect signout", "/connect relay …" and "/connect tools …"
+				// arrive as login's verbs and run /logout, /account and /mcp.
+				if (commandName === "login") {
 					if (commandVerb.rest === undefined && (commandVerb.word === "" || commandVerb.word === "providers")) {
 						this.editor.setText("");
 						await this.showConfigurationMenu("providers");
@@ -5256,7 +5261,7 @@ export class InteractiveMode {
 					if (commandVerb.word === "relay") {
 						this.editor.setText("");
 						const relayArgs = commandVerb.rest ?? "";
-						await this.handleRelayCommand(`/relay${relayArgs ? ` ${relayArgs}` : ""}`, relayArgs);
+						await this.handleRelayCommand(`/account${relayArgs ? ` ${relayArgs}` : ""}`, relayArgs);
 						return;
 					}
 					if (commandVerb.word === "tools") {
@@ -5264,6 +5269,24 @@ export class InteractiveMode {
 						await this.handleMcpCommand(commandVerb.rest ?? "");
 						return;
 					}
+				}
+				// "/account": the Relay account overlay and its verbs. /relay ran this
+				// before it moved here, and still does.
+				if (commandName === "account") {
+					this.editor.setText("");
+					await this.handleRelayCommand(canonicalCommandText, commandArgs);
+					return;
+				}
+				if (commandName === "logout" && !commandArgs) {
+					this.editor.setText("");
+					await this.showLogoutSelector();
+					return;
+				}
+				// "/mcp", which "/connect tools" also reaches through the login verbs.
+				if (commandName === "mcp") {
+					this.editor.setText("");
+					await this.handleMcpCommand(commandArgs);
+					return;
 				}
 				if (slashCommand?.name === "clear") {
 					if (commandArgs) {
@@ -5322,9 +5345,13 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
-				if (commandName === "help" && !commandArgs) {
+				// "/help" is the page; "/help all" is the manual.
+				if (
+					commandName === "help" &&
+					(!commandArgs || (commandVerb.word === "all" && commandVerb.rest === undefined))
+				) {
 					this.echoLocalCommand(text);
-					this.handleHelpCommand();
+					this.handleHelpCommand(commandVerb.word === "all");
 					this.editor.setText("");
 					return;
 				}
@@ -6200,7 +6227,7 @@ export class InteractiveMode {
 	private startAssistantStreamingMessage(message: AssistantMessage): void {
 		this.streamingComponent = new AssistantMessageComponent(
 			undefined,
-			this.hideThinkingBlock,
+			this.thinkingDisplay,
 			this.getMarkdownThemeWithSettings(),
 			this.hiddenThinkingLabel,
 			{
@@ -6488,6 +6515,10 @@ export class InteractiveMode {
 
 	private getTrayOverrideLabel(): string | undefined {
 		if (this.isCtrlCExitHintVisible()) {
+			/* Deliberately unstyled. The tray wraps this in its own role, and the
+			   getters here are read by callers that never initialise the theme —
+			   styling at the source made this method throw "Theme not initialized"
+			   for anyone asking what the tray says. */
 			const clearKey = keyText("app.clear");
 			return clearKey ? `Press ${clearKey} again to exit` : "Press again to exit";
 		}
@@ -6495,7 +6526,7 @@ export class InteractiveMode {
 		if (!this.isAgentStreaming() || !text.trim()) {
 			return undefined;
 		}
-		return `${keyText("app.message.followUp")} to queue message`;
+		return keyHint("app.message.followUp", "to queue message");
 	}
 
 	private getTrayLocationLabel(): string | undefined {
@@ -6504,16 +6535,17 @@ export class InteractiveMode {
 		const depthLabel = formatAgentDepthLabel(this.options.sessionDepth, hasChildren);
 		const shortcutsHint = this.getShortcutsTrayHint();
 		const agentsHint = this.getAgentsViewTrayHint();
+		// Stable order: nav hint, model, thinking level, then context usage on the right.
 		return [agentsHint, depthLabel, modelLabel, shortcutsHint]
 			.filter((label): label is string => label !== undefined)
-			.join("  ");
+			.join(" · ");
 	}
 
 	private getShortcutsTrayHint(): string | undefined {
 		if (!this.isNewChat() || this.editor.getText().length > 0) {
 			return undefined;
 		}
-		return keyText("app.shortcuts") ? keyHint("app.shortcuts", "for shortcuts") : "/hotkeys for shortcuts";
+		return keyText("app.shortcuts") ? keyHint("app.shortcuts", "for shortcuts") : "/keys for shortcuts";
 	}
 
 	private isNewChat(): boolean {
@@ -6535,7 +6567,7 @@ export class InteractiveMode {
 		if (this.connectionState?.serviceTier === "priority") {
 			parts.push("fast");
 		}
-		return parts.join(" • ");
+		return parts.join(" · ");
 	}
 
 	private getAgentsViewTrayHint(): string | undefined {
@@ -6553,7 +6585,9 @@ export class InteractiveMode {
 			usage && typeof usage.tokens === "number" && typeof usage.percent === "number"
 				? `${formatTokenCount(usage.tokens)} (${Math.round(usage.percent)}%)`
 				: undefined;
-		return [goalLabel, heartbeatLabel, contextLabel].filter((label) => label !== undefined).join(" · ") || undefined;
+		const joined = [goalLabel, heartbeatLabel, contextLabel].filter((label) => label !== undefined).join(" · ");
+		// The tray wraps this line in its own role; see subagent-summary-line.
+		return joined ? joined : undefined;
 	}
 
 	private getTrayHeartbeatLabel(): string | undefined {
@@ -6857,7 +6891,7 @@ export class InteractiveMode {
 			case "assistant": {
 				const assistantComponent = new AssistantMessageComponent(
 					message,
-					this.hideThinkingBlock,
+					this.thinkingDisplay,
 					this.getMarkdownThemeWithSettings(),
 					this.hiddenThinkingLabel,
 					{
@@ -7771,8 +7805,14 @@ export class InteractiveMode {
 	}
 
 	private toggleThinkingBlockVisibility(): void {
-		this.hideThinkingBlock = !this.hideThinkingBlock;
-		this.settingsManager.setHideThinkingBlock(this.hideThinkingBlock);
+		const cycle: ThinkingDisplay[] = ["collapsed", "expanded", "hidden"];
+		const next = cycle[(cycle.indexOf(this.thinkingDisplay) + 1) % cycle.length] ?? "collapsed";
+		this.applyThinkingDisplay(next);
+	}
+
+	private applyThinkingDisplay(mode: ThinkingDisplay): void {
+		this.thinkingDisplay = mode;
+		this.settingsManager.setThinkingDisplay(mode);
 
 		void (async () => {
 			// Rebuild chat from session messages
@@ -7780,12 +7820,12 @@ export class InteractiveMode {
 
 			// If streaming, re-add the streaming component with updated visibility and re-render
 			if (this.streamingComponent && this.streamingMessage) {
-				this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
+				this.streamingComponent.setThinkingDisplay(mode);
 				this.streamingComponent.updateContent(this.streamingMessage);
 				this.chatContainer.addChild(this.streamingComponent);
 			}
 
-			this.showStatus(`Thinking blocks: ${this.hideThinkingBlock ? "hidden" : "visible"}`);
+			this.showStatus(`Thinking blocks: ${mode}`);
 		})().catch((error) => {
 			this.showError(error instanceof Error ? error.message : String(error));
 		});
@@ -7969,7 +8009,7 @@ export class InteractiveMode {
 					availableThinkingLevels: state.availableThinkingLevels,
 					currentTheme: this.settingsManager.getTheme() || "relay",
 					availableThemes: getAvailableThemes(),
-					hideThinkingBlock: this.hideThinkingBlock,
+					thinkingDisplay: this.thinkingDisplay,
 					mermaidRenderingMode: this.settingsManager.getMermaidRenderingMode(),
 					treeFilterMode: this.settingsManager.getTreeFilterMode(),
 					showHardwareCursor: this.settingsManager.getShowHardwareCursor(),
@@ -8058,12 +8098,12 @@ export class InteractiveMode {
 							this.ui.requestRender();
 						}
 					},
-					onHideThinkingBlockChange: (hidden) => {
-						this.hideThinkingBlock = hidden;
-						this.settingsManager.setHideThinkingBlock(hidden);
+					onThinkingDisplayChange: (mode) => {
+						this.thinkingDisplay = mode;
+						this.settingsManager.setThinkingDisplay(mode);
 						for (const child of this.chatContainer.children) {
 							if (child instanceof AssistantMessageComponent) {
-								child.setHideThinkingBlock(hidden);
+								child.setThinkingDisplay(mode);
 							}
 						}
 						void this.rebuildChatFromMessages().catch((error) => {
@@ -9256,7 +9296,7 @@ export class InteractiveMode {
 				activeHeader.setExpanded(this.toolOutputExpanded);
 			}
 			setRegisteredThemes(this.uiServices.getThemes());
-			this.hideThinkingBlock = this.settingsManager.getHideThinkingBlock();
+			this.thinkingDisplay = this.settingsManager.getThinkingDisplay();
 			const themeName = this.settingsManager.getTheme();
 			const themeResult = themeName ? setTheme(themeName, true) : { success: true };
 			if (!themeResult.success) {
@@ -9585,7 +9625,7 @@ export class InteractiveMode {
 		// Read from disk, never fetched: /session must stay instant and offline.
 		info += `${theme.bold("Relay account")}\n`;
 		info += `${theme.fg("dim", "Status:")} ${this.describeRelayAccountLine()}\n\n`;
-		info += theme.fg("dim", "Use /context for token, cost, and context usage; /relay for account detail.");
+		info += theme.fg("dim", "Use /usage for token, cost, and context usage; /account for account detail.");
 
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(info, 1, 0));
@@ -9633,7 +9673,7 @@ export class InteractiveMode {
 			return;
 		}
 
-		this.showWarning("Usage: /relay [status|login|logout|refresh]");
+		this.showWarning("Usage: /account [status|login|logout|refresh]");
 	}
 
 	private printRelayAccountStatus({ status, note }: RelayAccountStatusView): void {
@@ -10360,24 +10400,24 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	/**
-	 * What every command does, which means every command.
+	 * What every command does.
 	 *
-	 * The twelve a bare "/" answers with come first, in the same order and the
-	 * same panel vocabulary. Then the other fourteen, under the same four
-	 * headings, and then every older name with what it runs today. A short list
-	 * only works if the long one is written down somewhere, and this is where:
-	 * moving a command off the front page and out of every list at once is how a
-	 * product loses a command without anyone deciding to remove it.
+	 * The default answer is a page, not the manual: the surfaced commands under
+	 * three headings, then the names that are off the front page, then one line
+	 * that says the older names still run. "/help all" is the manual: every
+	 * command with its description, and every older name with what it runs
+	 * today. A short list only works if the long one is written down somewhere,
+	 * and this is where: moving a command off the front page and out of every
+	 * list at once is how a product loses a command without anyone deciding to
+	 * remove it.
 	 */
-	private handleHelpCommand(): void {
+	private handleHelpCommand(all = false): void {
 		const help = getSlashCommandHelp();
-		const panel = new MenuPanel({
-			title: "Commands",
-			subtitle: "Type a name to run it. Older names like /fork and /mcp still work, and are listed below.",
-		});
+		const panel = new MenuPanel({ title: "Commands" });
 		const nameColumn =
 			Math.max(
-				...[...help.surfaced, ...help.more].flatMap((group) => group.commands.map((row) => row.name.length + 1)),
+				...SLASH_COMMAND_SURFACE.map((row) => row.name.length + 1),
+				...help.more.map((row) => row.name.length + 1),
 				...help.olderNames.map((older) => older.name.length + 1),
 			) + 4;
 		const list = new MenuList({ compact: true });
@@ -10386,24 +10426,37 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 				new MenuRow({ primary: `/${name}`.padEnd(nameColumn) + theme.fg("muted", description), selected: false }),
 			);
 		};
-		const addGroups = (groups: ReadonlyArray<SlashCommandHelpGroup>): void => {
-			for (const group of groups) {
-				if (list.children.length > 0) list.addChild(new Spacer(1));
-				list.addChild(new TruncatedText(theme.fg("dim", group.label)));
-				for (const row of group.commands) addRow(row.name, row.description);
-			}
-		};
-		const addSection = (title: string): void => {
-			list.addChild(new Spacer(1));
-			list.addChild(new TruncatedText(theme.fg("accent", title)));
+		const addLabel = (label: string): void => {
+			if (list.children.length > 0) list.addChild(new Spacer(1));
+			list.addChild(new TruncatedText(theme.fg("dim", label)));
 		};
 
-		addGroups(help.surfaced);
-		addSection("everything else");
-		addGroups(help.more);
-		addSection("older names");
-		list.addChild(new Spacer(1));
-		for (const older of help.olderNames) addRow(older.name, `now /${older.runs}`);
+		if (all) {
+			for (const row of SLASH_COMMAND_SURFACE) addRow(row.name, row.description);
+			addLabel("more");
+			for (const row of help.more) addRow(row.name, row.description);
+			addLabel("older names");
+			for (const older of help.olderNames) addRow(older.name, `runs /${older.runs}`);
+		} else {
+			for (const group of help.surfaced) {
+				addLabel(group.label);
+				for (const row of group.commands) addRow(row.name, row.description);
+			}
+			// Names alone: their descriptions live in "/help all", and sixteen more
+			// rows here would push the page past one screen.
+			addLabel("more");
+			const names = help.more.map((row) => `/${row.name}`);
+			const half = Math.ceil(names.length / 2);
+			for (const line of [names.slice(0, half), names.slice(half)]) {
+				if (line.length > 0) list.addChild(new TruncatedText(theme.fg("muted", line.join("  "))));
+			}
+			list.addChild(new Spacer(1));
+			list.addChild(
+				new TruncatedText(
+					theme.fg("dim", "Older names still work — type them and they run. /help all lists everything."),
+				),
+			);
+		}
 
 		panel.addChild(list);
 		this.chatContainer.addChild(new Spacer(1));

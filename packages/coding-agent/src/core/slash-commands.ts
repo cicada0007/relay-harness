@@ -95,64 +95,35 @@ interface BuiltinSlashCommandAlias {
 }
 
 /**
- * The list a bare "/" answers with: four groups, twelve commands, in this
- * order. Everything else a user could ever have typed still works and is still
- * found by typing it; it just does not sit on the front page.
+ * The list a bare "/" answers with: thirteen commands, flat, in this order,
+ * with no headings and no alias rows. Everything else a user could ever have
+ * typed still works and is still found by typing it; it just does not sit on
+ * the front page.
  */
 export interface SlashCommandSurfaceRow {
 	name: string;
 	description: string;
 }
 
-export interface SlashCommandSurfaceGroup {
-	label: string;
-	commands: ReadonlyArray<SlashCommandSurfaceRow>;
-}
-
-export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceGroup> = [
-	{
-		label: "chat",
-		commands: [
-			{ name: "new", description: "Start a new chat" },
-			{ name: "rewind", description: "Go back to an earlier message and continue there" },
-			{ name: "compact", description: "Shorten this chat to free up room" },
-			{ name: "usage", description: "Tokens, cost, and how full this chat is" },
-			{ name: "chats", description: "Open a chat you had before" },
-		],
-	},
-	{
-		label: "work",
-		commands: [
-			{ name: "goal", description: "Give Relay something to keep working toward" },
-			{ name: "unattended", description: "Let Relay keep working while you are away" },
-		],
-	},
-	{
-		label: "setup",
-		commands: [
-			{ name: "model", description: "Pick the model and how hard it thinks" },
-			{ name: "connect", description: "Sign in, add providers, connect tools" },
-			{ name: "settings", description: "How Relay looks and behaves" },
-		],
-	},
-	{
-		label: "relay",
-		commands: [
-			{ name: "help", description: "What every command does" },
-			// "Relay", not APP_NAME: the row beside it says "How Relay looks and
-			// behaves", and the binary is called relay-worker.
-			{ name: "quit", description: "Leave Relay" },
-		],
-	},
+export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = [
+	{ name: "new", description: "Start a new chat" },
+	{ name: "resume", description: "Open a previous chat" },
+	{ name: "rewind", description: "Go back to an earlier message" },
+	{ name: "compact", description: "Shorten this chat to free up room" },
+	{ name: "usage", description: "Tokens, cost, and how full this chat is" },
+	{ name: "login", description: "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key" },
+	{ name: "account", description: "Sign in to Relay with GitHub; your team and plan" },
+	{ name: "logout", description: "Sign out of a provider or your Relay account" },
+	{ name: "model", description: "Pick the model and how hard it thinks" },
+	{ name: "mcp", description: "Connect and manage MCP tools" },
+	{ name: "settings", description: "How Relay looks and behaves" },
+	{ name: "help", description: "What every command does" },
+	// "Relay", not APP_NAME: the row above says "How Relay looks and behaves",
+	// and the binary is called relay-worker.
+	{ name: "quit", description: "Leave Relay" },
 ];
 
-const SURFACE_ROW_BY_NAME = new Map(
-	SLASH_COMMAND_SURFACE.flatMap((group) => group.commands.map((command) => [command.name, command] as const)),
-);
-
-const SURFACE_GROUP_BY_NAME = new Map(
-	SLASH_COMMAND_SURFACE.flatMap((group) => group.commands.map((command) => [command.name, group.label] as const)),
-);
+const SURFACE_ROW_BY_NAME = new Map(SLASH_COMMAND_SURFACE.map((row) => [row.name, row] as const));
 
 /** The description a surfaced command ships with, so the list and the table cannot drift apart. */
 function surfaced(name: string): string {
@@ -161,8 +132,9 @@ function surfaced(name: string): string {
 	return row.description;
 }
 
-export function getSlashCommandSurfaceGroup(name: string): string | undefined {
-	return SURFACE_GROUP_BY_NAME.get(name);
+/** Whether a name sits on the flat list a bare "/" answers with. */
+export function isSlashCommandOnSurface(name: string): boolean {
+	return SURFACE_ROW_BY_NAME.has(name);
 }
 
 const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
@@ -170,6 +142,14 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "new",
 		description: surfaced("new"),
 		argumentHint: '[--name "session name" --] [prompt]',
+		takesArgument: true,
+	},
+	{
+		// The whole chats flow under the word people reach for: its verbs, plus a
+		// direct jump — an argument that is not a verb is a chat id or path to open.
+		name: "resume",
+		description: surfaced("resume"),
+		argumentHint: "[id|open|name|export|share|import]",
 		takesArgument: true,
 	},
 	{
@@ -183,31 +163,30 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		argumentHint: "[instructions]",
 	},
 	{ name: "usage", description: surfaced("usage"), argumentHint: "[session]" },
+	{ name: "login", description: surfaced("login") },
 	{
-		name: "chats",
-		description: surfaced("chats"),
-		argumentHint: "[open|name|export|share|import]",
-	},
-	{
-		name: "goal",
-		description: surfaced("goal"),
-		argumentHint: "[objective]",
+		name: "account",
+		description: surfaced("account"),
+		argumentHint: "[status|login|logout|refresh]",
 		takesArgument: true,
 	},
+	{ name: "logout", description: surfaced("logout") },
 	{
 		name: "model",
 		description: surfaced("model"),
 		argumentHint: "[thinking|priority|shortlist|search]",
 		takesArgument: true,
 	},
-	{
-		name: "connect",
-		description: surfaced("connect"),
-		argumentHint: "[relay|providers|tools]",
-	},
+	{ name: "mcp", description: surfaced("mcp"), takesArgument: true },
 	{ name: "settings", description: surfaced("settings") },
-	{ name: "help", description: surfaced("help") },
+	{ name: "help", description: surfaced("help"), argumentHint: "[all]" },
 	{ name: "quit", description: surfaced("quit") },
+	{
+		name: "goal",
+		description: "Give Relay something to keep working toward",
+		argumentHint: "[objective]",
+		takesArgument: true,
+	},
 	{ name: "copy", description: "Copy the last reply to the clipboard" },
 	{
 		name: "btw",
@@ -244,7 +223,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "autonomous",
 		displayName: "unattended",
-		description: surfaced("unattended"),
+		description: "Let Relay keep working while you are away",
 		argumentHint: "[status|on|off]",
 		takesArgument: true,
 	},
@@ -283,19 +262,21 @@ const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
 	{ name: "tree", aliasFor: "rewind", args: "tree", takesArgument: false },
 	{ name: "context", aliasFor: "usage" },
 	{ name: "session", aliasFor: "usage", args: "session", takesArgument: false },
-	{ name: "resume", aliasFor: "chats", args: "open", takesArgument: true },
-	{ name: "export", aliasFor: "chats", args: "export", takesArgument: true },
-	{ name: "import", aliasFor: "chats", args: "import", takesArgument: true },
-	{ name: "share", aliasFor: "chats", args: "share", takesArgument: false },
+	{ name: "chats", aliasFor: "resume" },
+	{ name: "export", aliasFor: "resume", args: "export", takesArgument: true },
+	{ name: "import", aliasFor: "resume", args: "import", takesArgument: true },
+	{ name: "share", aliasFor: "resume", args: "share", takesArgument: false },
 	{ name: "rename", aliasFor: "name" },
 	{ name: "effort", aliasFor: "model", args: "thinking", takesArgument: false },
 	{ name: "thinking", aliasFor: "model", args: "thinking", takesArgument: false },
 	{ name: "fast", aliasFor: "model", args: "priority", takesArgument: false },
 	{ name: "scoped-models", aliasFor: "model", args: "shortlist", takesArgument: false },
-	{ name: "login", aliasFor: "connect", args: "providers", takesArgument: false },
-	{ name: "logout", aliasFor: "connect", args: "signout", takesArgument: false },
-	{ name: "relay", aliasFor: "connect", args: "relay", takesArgument: true },
-	{ name: "mcp", aliasFor: "connect", args: "tools", takesArgument: true },
+	// Bare /connect opened the provider menu, which is /login now. Its verbs
+	// reached four different places, so the login dispatch still reads them:
+	// "/connect signout", "/connect relay …" and "/connect tools …" arrive as
+	// login's verbs and run /logout, /account and /mcp.
+	{ name: "connect", aliasFor: "login" },
+	{ name: "relay", aliasFor: "account", takesArgument: true },
 	{ name: "heartbeat", aliasFor: "repeat" },
 	{ name: "heartbeats", aliasFor: "repeat", args: "list", takesArgument: false },
 	{ name: "unattended", aliasFor: "autonomous" },
@@ -305,19 +286,44 @@ const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
 ];
 
 /**
- * Where the commands that are not on the front page sit in /help, under the
- * same four headings the front page uses.
+ * How /help lays the surfaced commands out: the same rows a bare "/" answers
+ * with, under three headings a reader can scan. /help and /quit stay out of
+ * the groups — the reader is inside the one and the other is the door.
+ */
+const SLASH_COMMAND_HELP_GROUPS: ReadonlyArray<{ label: string; commands: ReadonlyArray<string> }> = [
+	{ label: "chat", commands: ["new", "resume", "rewind", "compact", "usage"] },
+	{ label: "connect", commands: ["login", "account", "logout", "mcp"] },
+	{ label: "model", commands: ["model", "settings"] },
+];
+
+/** Surfaced rows /help's headings deliberately leave out. */
+const SLASH_COMMAND_HELP_UNGROUPED: ReadonlyArray<string> = ["help", "quit"];
+
+/**
+ * Every command that is off the front page, in the order /help lists them.
  *
  * Moving a command off the short list is only not a deletion if it is still
  * written down somewhere a reader can find it. buildBuiltinSlashCommands checks
  * that every built-in appears here or on the surface, exactly once, so the next
  * command that leaves the front page cannot leave the product with it.
  */
-const SLASH_COMMAND_HELP_GROUPS: ReadonlyArray<{ label: string; commands: ReadonlyArray<string> }> = [
-	{ label: "chat", commands: ["copy", "name", "btw"] },
-	{ label: "work", commands: ["memory", "repeat", "rlm-max-depth"] },
-	{ label: "setup", commands: ["keys", "fullscreen", "reload", "system-prompt"] },
-	{ label: "relay", commands: ["update", "changelog", "logs", "traces"] },
+const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
+	"goal",
+	"unattended",
+	"memory",
+	"repeat",
+	"keys",
+	"logs",
+	"traces",
+	"system-prompt",
+	"changelog",
+	"update",
+	"reload",
+	"fullscreen",
+	"rlm-max-depth",
+	"btw",
+	"copy",
+	"name",
 ];
 
 function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {
@@ -331,8 +337,9 @@ function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {
 		if (canonicalByName.has(alias.name)) {
 			throw new Error(`Slash command alias '/${alias.name}' collides with a command of the same name`);
 		}
-		// An alias that carries a verb completes to that verb, not to the bare
-		// command, so it gets its own row rather than hiding behind the target.
+		// An alias that carries a verb resolves past the bare command, so it needs
+		// plumbing of its own (BUILTIN_SLASH_COMMAND_ALIAS_ROWS) rather than a
+		// place in the target's alias list.
 		if (alias.args !== undefined) continue;
 		const targetAliases = aliasesByTarget.get(alias.aliasFor);
 		if (targetAliases) {
@@ -350,35 +357,59 @@ function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {
 			throw new Error(`Slash command '/${command.name}' shows '/${displayName}', which is not an alias of it`);
 		}
 	}
-	for (const group of SLASH_COMMAND_SURFACE) {
-		for (const row of group.commands) {
-			const known =
-				canonicalByName.has(row.name) || BUILTIN_SLASH_COMMAND_ALIASES.some((alias) => alias.name === row.name);
-			if (!known) throw new Error(`Slash command surface lists unknown command '/${row.name}'`);
-			if (row.description.length > 60) {
-				throw new Error(`Slash command '/${row.name}' needs a shorter description`);
-			}
-			if (row.description.endsWith(".")) {
-				throw new Error(`Slash command '/${row.name}' description should not end in a period`);
-			}
+	for (const row of SLASH_COMMAND_SURFACE) {
+		const known =
+			canonicalByName.has(row.name) || BUILTIN_SLASH_COMMAND_ALIASES.some((alias) => alias.name === row.name);
+		if (!known) throw new Error(`Slash command surface lists unknown command '/${row.name}'`);
+		if (row.description.length > 64) {
+			throw new Error(`Slash command '/${row.name}' needs a shorter description`);
+		}
+		if (row.description.endsWith(".")) {
+			throw new Error(`Slash command '/${row.name}' description should not end in a period`);
 		}
 	}
-	const listed = new Map<string, string>();
-	for (const group of SLASH_COMMAND_SURFACE) {
-		for (const row of group.commands) listed.set(row.name, `the ${group.label} group`);
-	}
+	// /help shows the surfaced rows under its headings. A surfaced command that
+	// sits in no heading, and was not deliberately left out, would be on the
+	// front page and missing from the page that explains it.
+	const grouped = new Map<string, string>();
 	for (const group of SLASH_COMMAND_HELP_GROUPS) {
 		for (const name of group.commands) {
-			const already = listed.get(name);
-			if (already)
-				throw new Error(`Slash command '/${name}' is listed twice: ${already} and /help's ${group.label}`);
-			listed.set(name, `/help's ${group.label} group`);
+			const already = grouped.get(name);
+			if (already) throw new Error(`/help lists '/${name}' twice: under ${already} and ${group.label}`);
+			grouped.set(name, group.label);
 		}
+	}
+	for (const name of SLASH_COMMAND_HELP_UNGROUPED) {
+		const already = grouped.get(name);
+		if (already) throw new Error(`/help lists '/${name}' twice: under ${already} and outside the groups`);
+		grouped.set(name, "outside the groups");
+	}
+	for (const row of SLASH_COMMAND_SURFACE) {
+		if (!grouped.has(row.name)) {
+			throw new Error(`Surfaced command '/${row.name}' is under no /help heading`);
+		}
+	}
+	for (const name of grouped.keys()) {
+		if (!SURFACE_ROW_BY_NAME.has(name)) {
+			throw new Error(`/help groups '/${name}', which is not on the surface`);
+		}
+	}
+	// Every built-in sits on exactly one list: the surface, or /help's more.
+	const listed = new Map<string, string>();
+	for (const row of SLASH_COMMAND_SURFACE) {
+		const already = listed.get(row.name);
+		if (already) throw new Error(`Slash command '/${row.name}' is listed twice: ${already} and the surface`);
+		listed.set(row.name, "the surface");
+	}
+	for (const name of SLASH_COMMAND_MORE) {
+		const already = listed.get(name);
+		if (already) throw new Error(`Slash command '/${name}' is listed twice: ${already} and /help's more`);
+		listed.set(name, "/help's more");
 	}
 	for (const command of CANONICAL_BUILTIN_SLASH_COMMANDS) {
 		const displayName = command.displayName ?? command.name;
 		if (!listed.has(displayName)) {
-			throw new Error(`Slash command '/${displayName}' is on no list: add it to the surface or to a /help group`);
+			throw new Error(`Slash command '/${displayName}' is on no list: add it to the surface or to /help's more`);
 		}
 	}
 	for (const name of listed.keys()) {
@@ -399,7 +430,12 @@ const BUILTIN_SLASH_COMMAND_ALIAS_BY_NAME = new Map(
 	BUILTIN_SLASH_COMMAND_ALIASES.map((alias) => [alias.name, alias] as const),
 );
 
-/** Old names that run a verb of the command they moved under, e.g. /fast runs /model priority. */
+/**
+ * Old names that run a verb of the command they moved under, e.g. /fast runs
+ * /model priority. These feed the autocomplete as match keys and argument
+ * plumbing: typing one surfaces the row of the command it reaches, and its
+ * arguments continue that command's from past the verb it carries.
+ */
 export interface BuiltinSlashCommandAliasRow {
 	name: string;
 	/** The name it runs today, and the row whose arguments are also this one's. */
@@ -425,8 +461,8 @@ export interface DisplayedBuiltinSlashCommand {
 	description: string;
 	argumentHint?: string;
 	takesArgument?: boolean;
-	/** Heading it sits under on the list a bare "/" answers with, when it is on that list. */
-	group?: string;
+	/** On the flat list a bare "/" answers with. */
+	onSurface?: boolean;
 }
 
 /**
@@ -439,9 +475,7 @@ export interface DisplayedBuiltinSlashCommand {
  * /memory, so the same product answered a bare "/" with two different vocabularies.
  */
 export function getDisplayedBuiltinSlashCommands(): DisplayedBuiltinSlashCommand[] {
-	const surfaceOrder = new Map(
-		SLASH_COMMAND_SURFACE.flatMap((group) => group.commands).map((row, index) => [row.name, index] as const),
-	);
+	const surfaceOrder = new Map(SLASH_COMMAND_SURFACE.map((row, index) => [row.name, index] as const));
 	const commands = BUILTIN_SLASH_COMMANDS.map((command) => {
 		const name = command.displayName ?? command.name;
 		// The protocol name becomes just another older name to type, and the name
@@ -450,7 +484,6 @@ export function getDisplayedBuiltinSlashCommands(): DisplayedBuiltinSlashCommand
 			...(command.displayName ? [command.name] : []),
 			...(command.aliases ?? []).filter((alias) => alias !== name),
 		];
-		const group = getSlashCommandSurfaceGroup(name);
 		return {
 			protocolName: command.name,
 			name,
@@ -458,7 +491,7 @@ export function getDisplayedBuiltinSlashCommands(): DisplayedBuiltinSlashCommand
 			description: command.description,
 			argumentHint: command.argumentHint,
 			takesArgument: command.takesArgument,
-			...(group ? { group } : {}),
+			...(surfaceOrder.has(name) ? { onSurface: true } : {}),
 		};
 	});
 	// Off-surface commands keep their declared order: sort is stable, and every
@@ -485,18 +518,20 @@ export interface SlashCommandHelpOlderName {
 }
 
 export interface SlashCommandHelp {
-	/** The twelve a bare "/" answers with, grouped as it groups them. */
+	/** The surfaced commands under /help's headings, minus the two left ungrouped. */
 	surfaced: ReadonlyArray<SlashCommandHelpGroup>;
-	/** Every other command, under the same four headings. */
-	more: ReadonlyArray<SlashCommandHelpGroup>;
+	/** The surfaced rows the headings leave out: /help itself, and /quit. */
+	ungrouped: ReadonlyArray<SlashCommandHelpRow>;
+	/** Every command that is off the front page, in /help's order. */
+	more: ReadonlyArray<SlashCommandHelpRow>;
 	/** Every older name, in the order of the commands they reach. */
 	olderNames: ReadonlyArray<SlashCommandHelpOlderName>;
 }
 
 /**
  * Everything /help has to say, which is everything: a short list is only a short
- * list if the long one exists somewhere. Twelve commands sit on the front page,
- * and the other fourteen plus twenty-five older names would otherwise appear in
+ * list if the long one exists somewhere. Thirteen commands sit on the front
+ * page, and the other sixteen plus every older name would otherwise appear in
  * no list in the product.
  */
 export function getSlashCommandHelp(): SlashCommandHelp {
@@ -523,14 +558,12 @@ export function getSlashCommandHelp(): SlashCommandHelp {
 		record(target, { name: alias.name, runs: alias.args ? `${target} ${alias.args}` : target });
 	}
 	return {
-		surfaced: SLASH_COMMAND_SURFACE.map((group) => ({
-			label: group.label,
-			commands: group.commands.map((row) => describe(row.name)),
-		})),
-		more: SLASH_COMMAND_HELP_GROUPS.map((group) => ({
+		surfaced: SLASH_COMMAND_HELP_GROUPS.map((group) => ({
 			label: group.label,
 			commands: group.commands.map(describe),
 		})),
+		ungrouped: SLASH_COMMAND_HELP_UNGROUPED.map(describe),
+		more: SLASH_COMMAND_MORE.map(describe),
 		olderNames: displayed.flatMap((command) => olderNamesByTarget.get(command.name) ?? []),
 	};
 }

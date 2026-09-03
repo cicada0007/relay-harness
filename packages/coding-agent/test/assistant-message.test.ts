@@ -3,7 +3,10 @@ import { setKeybindings } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { describe, expect, test } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
-import { AssistantMessageComponent, thinkingRecap } from "../src/modes/interactive/components/assistant-message.js";
+import {
+	AssistantMessageComponent,
+	thinkingCollapsedSummary,
+} from "../src/modes/interactive/components/assistant-message.js";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
@@ -98,7 +101,9 @@ describe("AssistantMessageComponent", () => {
 				"RuntimeError: backend crashed",
 			].join("\n"),
 		};
-		const component = new AssistantMessageComponent(message, false, undefined, "Thinking...", { expanded: true });
+		const component = new AssistantMessageComponent(message, "collapsed", undefined, "Thinking...", {
+			expanded: true,
+		});
 		const rendered = stripAnsi(component.render(100).join("\n"));
 
 		expect(rendered).toContain("/tmp/internal.py");
@@ -216,7 +221,7 @@ describe("AssistantMessageComponent streaming identity", () => {
 		}
 	});
 
-	test("collapsed thinking shows a bold label, recap, and bracketed hint", () => {
+	test("renders one dim line, the full block, or nothing for the three display modes", () => {
 		initTheme("dark");
 		setKeybindings(new KeybindingsManager());
 
@@ -233,17 +238,50 @@ describe("AssistantMessageComponent streaming identity", () => {
 			{ type: "thinking", thinking },
 			{ type: "text", text: "Answer." },
 		]);
-		const rendered = stripAnsi(new AssistantMessageComponent(message, true).render(120).join("\n"));
 
-		expect(rendered).toContain("Thinking... · Deciding the approach (Ctrl+T to expand)");
-		expect(rendered).not.toContain("Some detail");
+		const collapsed = stripAnsi(new AssistantMessageComponent(message, "collapsed").render(120).join("\n"));
+		expect(collapsed).toContain("Thinking — Weighing options (Ctrl+T)");
+		expect(collapsed).not.toContain("Some detail");
+		expect(collapsed).toContain("Answer.");
 
-		const expanded = stripAnsi(new AssistantMessageComponent(message, false).render(120).join("\n"));
+		const expanded = stripAnsi(new AssistantMessageComponent(message, "expanded").render(120).join("\n"));
 		expect(expanded).toContain("Thinking... (Ctrl+T to collapse)");
 		expect(expanded).toContain("Some detail about the options.");
 
-		// A whitespace-only trace falls back to the label instead of an empty recap.
-		expect(thinkingRecap("   \n\t\n", "Thinking...")).toBe("Thinking...");
+		const hidden = stripAnsi(new AssistantMessageComponent(message, "hidden").render(120).join("\n"));
+		expect(hidden).not.toContain("Thinking");
+		expect(hidden).not.toContain("Weighing options");
+		expect(hidden).toContain("Answer.");
+
+		// A whitespace-only trace falls back to the label instead of an empty summary.
+		expect(thinkingCollapsedSummary("   \n\t\n", "Thinking")).toBe("Thinking");
+	});
+
+	test("collapsed summary takes the first sentence, or the latest line while streaming", () => {
+		const thinking = "Let me look at the config first. Then I will check the tests.\nNow reading `settings.json`.";
+
+		expect(thinkingCollapsedSummary(thinking, "Thinking")).toBe("Let me look at the config first");
+		expect(thinkingCollapsedSummary(thinking, "Thinking", true)).toBe("Now reading settings.json");
+	});
+
+	test("collapsed streaming row tracks the latest thinking line", () => {
+		initTheme("dark");
+		setKeybindings(new KeybindingsManager());
+
+		const component = new AssistantMessageComponent();
+		component.updateContent(
+			createAssistantMessage([{ type: "thinking", thinking: "First I read the file.\nNow I check the tests." }]),
+			true,
+		);
+		const streaming = stripAnsi(component.render(120).join("\n"));
+		expect(streaming).toContain("Thinking — Now I check the tests (Ctrl+T)");
+
+		component.updateContent(
+			createAssistantMessage([{ type: "thinking", thinking: "First I read the file.\nNow I check the tests." }]),
+			false,
+		);
+		const settled = stripAnsi(component.render(120).join("\n"));
+		expect(settled).toContain("Thinking — First I read the file (Ctrl+T)");
 	});
 
 	test("recap text with delimiters cannot mask structural changes", () => {
@@ -253,7 +291,7 @@ describe("AssistantMessageComponent streaming identity", () => {
 		// Unescaped, the first recap "X|1:text:1" makes this signature identical
 		// to the next structure's (recap "X" plus a real text block), so the
 		// rebuild that renders the new text block would be skipped.
-		const component = new AssistantMessageComponent(undefined, true);
+		const component = new AssistantMessageComponent(undefined, "collapsed");
 		component.updateContent(createAssistantMessage([{ type: "thinking", thinking: "X|1:text:1" }]));
 		component.render(120);
 
@@ -274,17 +312,17 @@ describe("AssistantMessageComponent streaming identity", () => {
 
 		const thinking = `**${"A deliberately verbose reasoning summary header that keeps going ".repeat(3).trim()}**`;
 		const message = createAssistantMessage([{ type: "thinking", thinking }]);
-		const lines = new AssistantMessageComponent(message, true)
+		const lines = new AssistantMessageComponent(message, "collapsed")
 			.render(60)
 			.map((line) => stripAnsi(line))
 			.filter((line) => line.trim().length > 0);
 
 		expect(lines).toHaveLength(1);
-		expect(lines[0]).toContain("Thinking...");
-		expect(lines[0]).toContain("to expand");
+		expect(lines[0]).toContain("Thinking —");
+		expect(lines[0]).toContain("(Ctrl+T)");
 	});
 
-	test("setHideThinkingBlock and setExpanded mid-stream render identically", () => {
+	test("setThinkingDisplay mid-stream renders identically to a fresh component", () => {
 		initTheme("dark");
 		const component = new AssistantMessageComponent();
 		const content: AssistantMessage["content"] = [
@@ -295,15 +333,12 @@ describe("AssistantMessageComponent streaming identity", () => {
 		component.updateContent(message);
 		component.render(90);
 
-		component.setHideThinkingBlock(true);
-		const hidden = component.render(90);
-		const freshHidden = new AssistantMessageComponent(message, true).render(90);
-		expect(hidden).toEqual(freshHidden);
-
-		component.setHideThinkingBlock(false);
-		const shown = component.render(90);
-		const freshShown = new AssistantMessageComponent(message, false).render(90);
-		expect(shown).toEqual(freshShown);
+		for (const mode of ["expanded", "hidden", "collapsed"] as const) {
+			component.setThinkingDisplay(mode);
+			const switched = component.render(90);
+			const fresh = new AssistantMessageComponent(message, mode).render(90);
+			expect(switched).toEqual(fresh);
+		}
 	});
 
 	test("width change mid-stream renders identically", () => {
