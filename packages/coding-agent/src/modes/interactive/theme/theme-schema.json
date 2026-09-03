@@ -1,7 +1,7 @@
 {
 	"$schema": "http://json-schema.org/draft-07/schema#",
-	"title": "Pi Coding Agent Theme",
-	"description": "Theme schema for Pi coding agent",
+	"title": "Relay Theme",
+	"description": "Colour scheme for the Relay coding agent's terminal UI",
 	"type": "object",
 	"required": ["name", "colors"],
 	"properties": {
@@ -311,6 +311,30 @@
 				"bashMode": {
 					"$ref": "#/$defs/colorValue",
 					"description": "Editor border color in bash mode"
+				},
+				"working": {
+					"$ref": "#/$defs/colorValue",
+					"description": "The still-working pulse and spinners (falls back to accent)"
+				},
+				"tag": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Inline labels on system cards (falls back to muted)"
+				},
+				"timestamp": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Times and durations (falls back to dim)"
+				},
+				"toolStderr": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Standard error inside tool output (falls back to muted)"
+				},
+				"successDim": {
+					"$ref": "#/$defs/colorValue",
+					"description": "Finished-and-settled marks, quieter than success (falls back to success)"
+				},
+				"prompt": {
+					"$ref": "#/$defs/colorValue",
+					"description": "The chevron marking what you typed (falls back to accent)"
 				}
 			},
 			"additionalProperties": false

@@ -254,9 +254,14 @@ describe("user-visible text does not name the upstream project", () => {
 	});
 
 	it("keeps upstream names out of the bundled themes, which the docs tell users to copy", () => {
+		// theme-schema.json is included, and was the reason this test needed
+		// widening: it was skipped here while `copy-assets` shipped it to dist
+		// twice, so its title read "Pi Coding Agent Theme" in every editor that
+		// resolved a copied theme's $schema. A schema is as user-visible as the
+		// themes that point at it.
 		const themeDir = join(SRC, "modes", "interactive", "theme");
 		const offenders = readdirSync(themeDir)
-			.filter((name) => name.endsWith(".json") && name !== "theme-schema.json")
+			.filter((name) => name.endsWith(".json"))
 			.filter((name) => UPSTREAM.test(readFileSync(join(themeDir, name), "utf8")));
 		expect(offenders).toEqual([]);
 	});

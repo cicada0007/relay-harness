@@ -56,6 +56,8 @@ const ThemeJsonSchema = Type.Object({
 		tag: Type.Optional(ColorValueSchema),
 		timestamp: Type.Optional(ColorValueSchema),
 		toolStderr: Type.Optional(ColorValueSchema),
+		successDim: Type.Optional(ColorValueSchema),
+		prompt: Type.Optional(ColorValueSchema),
 		// Backgrounds & Content Text (12 colors)
 		selectedBg: ColorValueSchema,
 		userMessageBg: ColorValueSchema,
@@ -148,6 +150,8 @@ export type ThemeColor =
 	| "tag"
 	| "timestamp"
 	| "toolStderr"
+	| "successDim"
+	| "prompt"
 	| "userMessageText"
 	| "customMessageText"
 	| "customMessageLabel"
@@ -375,6 +379,8 @@ const FALLBACK_ROLES: Readonly<Record<string, string>> = {
 	tag: "muted",
 	timestamp: "dim",
 	toolStderr: "muted",
+	successDim: "success",
+	prompt: "accent",
 };
 
 function resolveThemeColors<T extends Record<string, ColorValue>>(
