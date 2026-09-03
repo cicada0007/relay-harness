@@ -249,6 +249,12 @@ import {
 	type ToolExecutionDefinition,
 } from "./components/tool-execution.js";
 import { TreeSelectorComponent } from "./components/tree-selector.js";
+import {
+	flattenExpandableChildren,
+	summarizeTurnLabel,
+	TurnFoldComponent,
+	type TurnFoldStats,
+} from "./components/turn-fold.js";
 import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
@@ -1063,6 +1069,12 @@ export class InteractiveMode {
 	private rosterBar: { summaries(): SessionSummary[]; dispose(): Promise<void> } | undefined;
 
 	private toolOutputExpanded = false;
+	/* Finished turns arrive folded. The mockup's history is a column of one-line
+	   summaries with the live turn open at the bottom, and a long run is only
+	   readable that way. ctrl+f opens every one of them. */
+	private turnsFolded = true;
+	/** Where in the chat container the turn being streamed began. */
+	private turnFoldStartIndex: number | undefined;
 	private agentMessagesExpanded = false;
 	private editDiffsExpanded = false;
 
@@ -3460,7 +3472,7 @@ export class InteractiveMode {
 			if (this.startedToolCalls.has(latestToolCall.id)) {
 				component.markExecutionStarted();
 			}
-			selectLatestToolExpandHint(this.chatContainer.children, component);
+			selectLatestToolExpandHint(flattenExpandableChildren(this.chatContainer.children), component);
 			this.chatContainer.addChild(component);
 			this.pendingTools.set(latestToolCall.id, component);
 			this.registerIpythonToolComponent(latestToolCall.name, latestToolCall.id, component);
@@ -4576,6 +4588,7 @@ export class InteractiveMode {
 		this.defaultEditor.onAction("app.tools.expand", () => this.toggleToolOutputExpansion());
 		this.defaultEditor.onAction("app.messages.expand", () => this.toggleAgentMessageExpansion());
 		this.defaultEditor.onAction("app.edits.expand", () => this.toggleEditDiffExpansion());
+		this.defaultEditor.onAction("app.turns.expand", () => this.toggleTurnFolds());
 		this.defaultEditor.onAction("app.thinking.toggle", () => this.toggleThinkingBlockVisibility());
 		this.defaultEditor.onAction("app.subagents.focus", () => this.focusSubagentSummary());
 		this.defaultEditor.onAction("app.heartbeats.open", () => {
@@ -6097,9 +6110,13 @@ export class InteractiveMode {
 				break;
 			}
 
-			case "turn_end":
+			case "turn_end": {
 				mergeTurnFileChanges(this.agentRunFileChanges, event.message, event.toolResults, this.getCurrentCwd());
+				const turnChanges = new Map<string, FileChangeSummary>();
+				mergeTurnFileChanges(turnChanges, event.message, event.toolResults, this.getCurrentCwd());
+				this.foldFinishedTurn(event.message, turnChanges.size, Date.now() - event.message.timestamp);
 				break;
+			}
 
 			case "agent_end":
 				if (this.settingsManager.getShowTerminalProgress()) {
@@ -6252,6 +6269,8 @@ export class InteractiveMode {
 			},
 		);
 		this.streamingMessage = message;
+		// Everything appended from here until turn_end belongs to this turn.
+		this.turnFoldStartIndex = this.chatContainer.children.length;
 		this.chatContainer.addChild(this.streamingComponent);
 		this.streamingComponent.updateContent(this.streamingMessage, true);
 	}
@@ -6516,6 +6535,10 @@ export class InteractiveMode {
 		// A raw "\n" is a newline for the editor, not ctrl+j.
 		if (data !== "\n" && this.keybindings.matches(data, "app.edits.expand")) {
 			this.toggleEditDiffExpansion();
+			return;
+		}
+		if (this.keybindings.matches(data, "app.turns.expand")) {
+			this.toggleTurnFolds();
 			return;
 		}
 		if (this.keybindings.matches(data, "app.thinking.toggle")) {
@@ -7024,9 +7047,38 @@ export class InteractiveMode {
 			this.chatContainer.addChild(new Spacer(1));
 		}
 
+		/* Folding on the rebuild path closes a turn when the next one opens, because
+		   a turn's tool results arrive as their own messages after it and update
+		   components already in the container. The newest turn is left open: it is
+		   where attention is, and on a session still streaming it is not finished. */
+		let openFold: { startIndex: number; message: AgentMessage } | undefined;
+		const closeOpenFold = (endTimestamp: number | undefined): void => {
+			const pending = openFold;
+			openFold = undefined;
+			if (!pending || pending.message.role !== "assistant") return;
+			const toolNames = pending.message.content
+				.filter((content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall")
+				.map((content) => content.name);
+			if (toolNames.length === 0) return;
+			const text = pending.message.content
+				.filter((content): content is Extract<typeof content, { type: "text" }> => content.type === "text")
+				.map((content) => content.text)
+				.join("\n");
+			const changes = new Map<string, FileChangeSummary>();
+			mergeTurnFileChanges(changes, pending.message, [], this.getCurrentCwd());
+			this.wrapChatTailInFold(pending.startIndex, {
+				label: summarizeTurnLabel(text, toolNames),
+				toolCount: toolNames.length,
+				fileCount: changes.size,
+				durationMs: endTimestamp === undefined ? undefined : endTimestamp - pending.message.timestamp,
+			});
+		};
+
 		for (const message of messagesToRender) {
 			// Assistant messages need special handling for tool calls
 			if (message.role === "assistant") {
+				closeOpenFold(message.timestamp);
+				openFold = { startIndex: this.chatContainer.children.length, message };
 				this.addMessageToChat(message);
 				// Render tool call components
 				for (const content of message.content) {
@@ -7046,7 +7098,7 @@ export class InteractiveMode {
 						component.setExpanded(this.toolOutputExpanded);
 						component.setAgentMessagesExpanded(this.agentMessagesExpanded);
 						component.setEditDiffsExpanded(this.editDiffsExpanded);
-						selectLatestToolExpandHint(this.chatContainer.children, component);
+						selectLatestToolExpandHint(flattenExpandableChildren(this.chatContainer.children), component);
 						this.chatContainer.addChild(component);
 						this.registerIpythonToolComponent(content.name, content.id, component);
 
@@ -7078,9 +7130,12 @@ export class InteractiveMode {
 				}
 			} else {
 				// All other messages use standard rendering
+				closeOpenFold(message.timestamp);
 				this.addMessageToChat(message, renderOptions);
 			}
 		}
+		// The newest turn stays open — see closeOpenFold's note.
+		openFold = undefined;
 
 		for (const [toolCallId, component] of renderedPendingTools) {
 			component.setIncludeImageDimensions(true);
@@ -7796,6 +7851,58 @@ export class InteractiveMode {
 	}
 
 	/** Expansion state for a chat component: agent messages toggle separately from tools. */
+	/**
+	 * Collapse the turn that just ended into one row.
+	 *
+	 * Only turns that called tools fold: the agent loop stops when the model
+	 * stops asking for them, so a turn without tool calls is the answer, and
+	 * folding it would replace the reply with a summary of itself.
+	 */
+	private foldFinishedTurn(message: AgentMessage, fileCount: number, durationMs: number): void {
+		const startIndex = this.turnFoldStartIndex;
+		this.turnFoldStartIndex = undefined;
+		if (startIndex === undefined || message.role !== "assistant") return;
+		const toolNames = message.content
+			.filter((content): content is Extract<typeof content, { type: "toolCall" }> => content.type === "toolCall")
+			.map((content) => content.name);
+		if (toolNames.length === 0) return;
+		const text = message.content
+			.filter((content): content is Extract<typeof content, { type: "text" }> => content.type === "text")
+			.map((content) => content.text)
+			.join("\n");
+		this.wrapChatTailInFold(startIndex, {
+			label: summarizeTurnLabel(text, toolNames),
+			toolCount: toolNames.length,
+			fileCount,
+			durationMs,
+		});
+	}
+
+	/**
+	 * Move the chat container's tail into a fold.
+	 *
+	 * Tail-only, so this is remove-then-add rather than a splice the container
+	 * has no API for. A turn is always the newest thing in the transcript when
+	 * it ends, which is what makes that safe.
+	 */
+	private wrapChatTailInFold(startIndex: number, stats: TurnFoldStats): void {
+		const children = this.chatContainer.children;
+		if (startIndex < 0 || startIndex >= children.length) return;
+		const tail = children.slice(startIndex);
+		for (const child of tail) this.chatContainer.removeChild(child);
+		const fold = new TurnFoldComponent(stats, this.turnsFolded);
+		for (const child of tail) fold.addChild(child);
+		this.chatContainer.addChild(fold);
+	}
+
+	private toggleTurnFolds(): void {
+		this.turnsFolded = !this.turnsFolded;
+		for (const child of this.chatContainer.children) {
+			if (child instanceof TurnFoldComponent) child.setFolded(this.turnsFolded);
+		}
+		this.applyChatExpansion();
+	}
+
 	private expansionStateFor(component: unknown): boolean {
 		return component instanceof AgentMessageComponent ? this.agentMessagesExpanded : this.toolOutputExpanded;
 	}
@@ -7805,7 +7912,7 @@ export class InteractiveMode {
 		if (isExpandable(activeHeader)) {
 			activeHeader.setExpanded(this.toolOutputExpanded);
 		}
-		for (const child of this.chatContainer.children) {
+		for (const child of flattenExpandableChildren(this.chatContainer.children)) {
 			if (isExpandable(child)) {
 				child.setExpanded(this.expansionStateFor(child));
 			}
@@ -10263,6 +10370,7 @@ export class InteractiveMode {
 		const expandMessages = this.getAppKeyDisplay("app.messages.expand");
 		const expandEdits = this.getAppKeyDisplay("app.edits.expand");
 		const toggleThinking = this.getAppKeyDisplay("app.thinking.toggle");
+		const expandTurns = this.getAppKeyDisplay("app.turns.expand");
 		const externalEditor = this.getAppKeyDisplay("app.editor.external");
 		const promptStash = this.getAppKeyDisplay("app.prompt.stash");
 		const pasteImage = this.getAppKeyDisplay("app.clipboard.pasteImage");
@@ -10275,7 +10383,8 @@ export class InteractiveMode {
 
 **Controls**
 \`${selectModel}\` select model · \`/effort\` set reasoning · \`${expandTools}\` tool output
-\`${expandMessages}\` agent messages · \`${expandEdits}\` edit diffs · \`${toggleThinking}\` thinking blocks · \`${promptStash}\` stash prompt · \`${externalEditor}\` edit in \`$EDITOR\`
+\`${expandMessages}\` agent messages · \`${expandEdits}\` edit diffs · \`${toggleThinking}\` thinking blocks
+\`${expandTurns}\` folded turns · \`${promptStash}\` stash prompt · \`${externalEditor}\` edit in \`$EDITOR\`
 \`${pasteImage}\` paste image
 
 **Help**

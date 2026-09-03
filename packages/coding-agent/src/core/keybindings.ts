@@ -24,6 +24,7 @@ export interface AppKeybindings {
 	"app.messages.expand": true;
 	"app.edits.expand": true;
 	"app.thinking.toggle": true;
+	"app.turns.expand": true;
 	"app.subagents.focus": true;
 	"app.heartbeats.open": true;
 	"app.heartbeats.openSelected": true;
@@ -97,6 +98,18 @@ export const KEYBINDINGS = {
 	"app.thinking.toggle": {
 		defaultKeys: "ctrl+t",
 		description: "Toggle thinking blocks",
+		defaultKeyScope: "editor",
+	},
+	/* alt+u — "unfold" — and not the ctrl+r the mockup labels its folds with,
+	   which already opens heartbeats and renames an agent. There is no free
+	   ctrl+letter to take instead: the six unclaimed ones are ctrl+h, i, m, q, v
+	   and z, every one of them a terminal control alias (backspace, tab, enter,
+	   flow control, paste, suspend). ctrl+f looked free until a pin found
+	   tui.editor.cursorRight holding it in array form. Nothing shipped moves for
+	   this, and the fold row prints whatever it ends up bound to. */
+	"app.turns.expand": {
+		defaultKeys: "alt+u",
+		description: "Toggle folded turns",
 		defaultKeyScope: "editor",
 	},
 	"app.subagents.focus": {
