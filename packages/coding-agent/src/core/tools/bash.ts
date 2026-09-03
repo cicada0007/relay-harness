@@ -3,7 +3,6 @@ import type { AgentTool } from "@relay/agent-core";
 import { Container, Text, truncateToWidth } from "@relay/tui";
 import { spawn } from "child_process";
 import { type Static, Type } from "typebox";
-import { formatDuration } from "../../modes/interactive/components/format-duration.js";
 import { expandCollapseHint } from "../../modes/interactive/components/keybinding-hints.js";
 import { truncateToVisualLines } from "../../modes/interactive/components/visual-truncate.js";
 import { theme } from "../../modes/interactive/theme/theme.js";
@@ -199,8 +198,6 @@ function rebuildBashResultRenderComponent(
 	showImages: boolean,
 	includeImageDimensions: boolean,
 	showExpandHint: boolean,
-	startedAt: number | undefined,
-	endedAt: number | undefined,
 ): void {
 	const state = component.state;
 	component.clear();
@@ -226,8 +223,11 @@ function rebuildBashResultRenderComponent(
 					}
 					if (state.cachedSkipped && state.cachedSkipped > 0) {
 						const hint = showExpandHint
-							? `${theme.fg("muted", `... ${state.cachedSkipped} earlier lines`)} ${expandCollapseHint("app.tools.expand", false)}`
-							: theme.fg("muted", `... (${state.cachedSkipped} earlier lines)`);
+							? /* One wording. The non-latest row used to parenthesise the same
+							   sentence, so the identical fact was punctuated two ways depending
+							   on which row you were looking at. */
+								`${theme.fg("muted", `… ${state.cachedSkipped} earlier lines`)} ${expandCollapseHint("app.tools.expand", false)}`
+							: theme.fg("muted", `… ${state.cachedSkipped} earlier lines`);
 						return ["", truncateToWidth(hint, width, "..."), ...(state.cachedLines ?? [])];
 					}
 					return ["", ...(state.cachedLines ?? [])];
@@ -257,14 +257,13 @@ function rebuildBashResultRenderComponent(
 				);
 			}
 		}
-		component.addChild(new Text(`\n${theme.fg("warning", `[${warnings.join(". ")}]`)}`, 0, 0));
+		component.addChild(new Text(`\n${theme.fg("warning", warnings.join(". "))}`, 0, 0));
 	}
 
-	if (startedAt !== undefined) {
-		const label = options.isPartial ? "Elapsed" : "Took";
-		const endTime = endedAt ?? Date.now();
-		component.addChild(new Text(`\n${theme.fg("muted", `${label} ${formatDuration(endTime - startedAt)}`)}`, 0, 0));
-	}
+	/* No "Took 3.1s" sentence. The duration lives on the row's own grammar line
+	   now, beside the glyph and the tool name, where every tool reports it the
+	   same way — this was the only tool that timed itself, and it announced the
+	   answer in a sentence of its own underneath. */
 }
 
 export function createBashToolDefinition(
@@ -434,8 +433,6 @@ export function createBashToolDefinition(
 				context.showImages,
 				context.includeImageDimensions,
 				context.showExpandHint !== false,
-				state.startedAt,
-				state.endedAt,
 			);
 			component.invalidate();
 			return component;

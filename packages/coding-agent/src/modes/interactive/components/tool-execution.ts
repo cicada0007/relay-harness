@@ -9,6 +9,7 @@ import { getTextOutput as getRenderedTextOutput } from "../../../core/tools/rend
 import type { AgentConnectionToolDefinition } from "../../agent-connection/index.js";
 import { type Theme, theme } from "../theme/theme.js";
 import { getWorkingPulseFrame, workingIconFrame } from "../theme/working-icon.js";
+import { formatDuration } from "./format-duration.js";
 import { getIpythonCodeFromArgs, IPythonCellComponent } from "./ipython-cell.js";
 import { ToolPanel } from "./tool-panel.js";
 
@@ -89,6 +90,11 @@ export class ToolExecutionComponent extends Container {
 	private ui: TUI;
 	private cwd: string;
 	private executionStarted = false;
+	/* When the work started and stopped, so the row can say how long it took.
+	   Before this, only bash timed itself — and it printed the answer as a
+	   trailing sentence rather than on the row it belonged to. */
+	private startedAtMs: number | undefined;
+	private endedAtMs: number | undefined;
 	private argsComplete = false;
 	private pendingSentAgentMessages: KernelSentAgentMessage[] = [];
 	private result?: {
@@ -223,6 +229,7 @@ export class ToolExecutionComponent extends Container {
 
 	markExecutionStarted(): void {
 		this.executionStarted = true;
+		this.startedAtMs ??= Date.now();
 		this.updateDisplay();
 		this.ui.requestRender();
 	}
@@ -241,6 +248,7 @@ export class ToolExecutionComponent extends Container {
 		},
 		isPartial = false,
 	): void {
+		if (!isPartial && this.startedAtMs !== undefined) this.endedAtMs ??= Date.now();
 		const details =
 			typeof result.details === "object" && result.details !== null
 				? (result.details as Record<string, unknown>)
@@ -491,7 +499,15 @@ export class ToolExecutionComponent extends Container {
 	 */
 	private panelHeader(): string {
 		const label = this.toolDefinition?.label ?? this.builtInToolDefinition?.label ?? this.toolName;
-		return `${this.panelStatus()} ${theme.fg("muted", label)}`;
+		const took = this.elapsedLabel();
+		const suffix = took === undefined ? "" : `${theme.fg("dim", " · ")}${theme.fg("muted", took)}`;
+		return `${this.panelStatus()} ${theme.fg("muted", label)}${suffix}`;
+	}
+
+	/** How long the work has been running, or took. Undefined until it starts. */
+	private elapsedLabel(): string | undefined {
+		if (this.startedAtMs === undefined) return undefined;
+		return formatDuration((this.endedAtMs ?? Date.now()) - this.startedAtMs);
 	}
 
 	private panelStatus(): string {
@@ -512,15 +528,44 @@ export class ToolExecutionComponent extends Container {
 		return theme.fg("dim", "○");
 	}
 
+	private formatArgLines(): string {
+		const args = this.args;
+		if (args === undefined || args === null || typeof args !== "object" || Array.isArray(args)) {
+			return args === undefined ? "" : JSON.stringify(args, null, 2);
+		}
+		const entries = Object.entries(args as Record<string, unknown>);
+		if (entries.length === 0) return "";
+		return entries
+			.map(([key, value]) => {
+				const rendered =
+					typeof value === "string"
+						? value
+						: typeof value === "number" || typeof value === "boolean" || value === null
+							? String(value)
+							: JSON.stringify(value);
+				return `${theme.fg("muted", `${key}:`)} ${theme.fg("toolOutput", rendered)}`;
+			})
+			.join("\n");
+	}
+
 	private getTextOutput(): string {
 		return getRenderedTextOutput(this.result, this.showImages, {
 			includeImageDimensions: this.includeImageDimensions,
 		});
 	}
 
+	/**
+	 * The fallback body for a tool with no renderer of its own — most MCP tools.
+	 *
+	 * It used to be `JSON.stringify(args, null, 2)`: braces, quotes and commas,
+	 * one key per line, for arguments that are almost always a handful of short
+	 * scalars. A person reading their own transcript was reading a serialisation
+	 * format. Now each argument is one `key: value` line, and anything that is
+	 * genuinely structured still falls back to JSON for that value alone.
+	 */
 	private formatToolExecution(): string {
 		const parts: string[] = [];
-		const content = JSON.stringify(this.args, null, 2);
+		const content = this.formatArgLines();
 		if (content) {
 			parts.push(content);
 		}
