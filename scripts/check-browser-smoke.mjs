@@ -14,6 +14,13 @@ try {
 		format: "esm",
 		logLevel: "silent",
 		outfile: outputPath,
+		/* Optional peer dependencies are allowed to be absent — that is what makes
+		   them optional — but a bundler resolves their imports anyway. A provider
+		   SDK added opt-in OpenTelemetry peers, and this check started failing on a
+		   dependency refresh even though nothing here uses them. The claim this
+		   check makes is that OUR code bundles for a browser, so an integration
+		   the product never enables is external to it. */
+		external: ["@opentelemetry/*"],
 	});
 	process.exit(0);
 } catch (error) {

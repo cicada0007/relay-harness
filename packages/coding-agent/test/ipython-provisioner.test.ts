@@ -192,11 +192,18 @@ describe("IpythonKernelProvisioner", () => {
 		provisioner.prewarm();
 		expect(provisioner.manager).toBeUndefined();
 
-		// Once the prewarm startup settles, ensure() must launch a second attempt.
-		await vi.waitFor(async () => {
-			await expect(provisioner.ensure()).rejects.toThrow();
-			expect(countRuns()).toBeGreaterThanOrEqual(2);
-		});
+		/* Once the prewarm startup settles, ensure() must launch a second attempt.
+		   The default one-second budget is a process spawn away from being enough:
+		   this waits on two of them, and under a full parallel suite it timed out
+		   on both the run and its retry while passing every time on its own. The
+		   condition is what matters here, not how fast the machine reaches it. */
+		await vi.waitFor(
+			async () => {
+				await expect(provisioner.ensure()).rejects.toThrow();
+				expect(countRuns()).toBeGreaterThanOrEqual(2);
+			},
+			{ timeout: 10_000, interval: 50 },
+		);
 	});
 
 	it("replays the current startup stage to listeners attaching mid-flight", async () => {

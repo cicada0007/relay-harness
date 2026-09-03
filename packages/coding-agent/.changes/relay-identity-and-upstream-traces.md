@@ -1,9 +1,0 @@
-- Added Relay's identity to the system prompt, so an agent asked who it is answers Relay. Which model is running is still reported truthfully, and `/model` still names it.
-- Changed `/share` to print the gist URL. It used to advertise a session viewer on a domain Relay does not run; set `RELAY_SHARE_VIEWER_URL` to point at a viewer you do run.
-- Changed `/changelog` to show Relay's releases only. The inherited history from before the fork is kept in the repository instead, so the command no longer renders another repository's issue links, contributor handles, and version numbers that outrank the running one.
-- Fixed user-visible text that named the project Relay was forked from: the extensions migration warning, the refused model switch, the self-update location line, the tmux keys notice, the missing-ripgrep offline reason, and the `$schema` line in the bundled themes and the theme docs users copy.
-- Removed `/update pi` as an undocumented alias for updating Relay itself.
-- Removed `PRIME_API_KEY` from the documented environment variables. Nothing has read it since the provider was dropped.
-- Fixed the temp file `bash` spills into when output is too long to show. Its path is printed to you and handed to the model, and it was named after the project Relay was forked from; it is now `relay-bash-<id>.log` under the system temp directory.
-- Changed the documented command list to the one the editor actually offers, with a table of every older name and the command it now runs. Nothing was removed: `/fork`, `/login`, `/effort`, `/resume`, `/hotkeys` and the rest all still work.
-- Fixed install instructions in the Termux and development guides that had stopped saying how to install anything, and bug-report instructions that sent Relay users to another project's tracker.

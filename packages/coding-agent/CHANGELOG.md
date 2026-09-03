@@ -5,7 +5,103 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
-## [Unreleased]
+## [0.6.79] - 2026-09-03
+
+- Made daemon shutdown wait for Bash completion without polling.
+- Fixed `bash()` to capture all foreground command output before finalizing results by using an ordered per-command completion marker; output written after the marker (e.g. by `EXIT` traps or background jobs) is not in the awaited result but stays visible via `handle.output()`/`tail()`.
+- Collapsed ipython cells that call the bash skill with a literal command now preview as `bash · <command>` instead of the python wrapper.
+Agent messages now use core session admission to choose immediate or queued delivery.
+- Kept available model lists in sync with the current catalog and configured providers.
+- Kept heartbeat lists current when session or subagent scope changes.
+- Fixed daemon session create when the worker process cannot be spawned (e.g. EMFILE from fd exhaustion): the create now fails with the real spawn error plus a resident-worker/ulimit hint, and the CLI prints a one-line error instead of crashing with a TypeError stack dump.
+- Fixed `relay list` pinning an abandoned empty session at "working" forever; an empty session with nothing in flight now reports "idle".
+- Fixed saved-session resume when its resident worker is still recovering after a daemon restart.
+- Made the daemon supervisor own an event-driven agent roster: workers push roster deltas on session events and `list` is served from the supervisor's ledger with zero worker round-trips. Rows are as fresh as the owning worker's last delta; a silent worker's rows are annotated (recovering, last-heard-from) rather than dropped, and the surfaces that display those annotations ship in the follow-up PR.
+- Tracked admitted subagent runs in the supervisor roster from the moment they are queued (they appear in `list` once their session exists), and kept passivated or evicted agents listed as inactive rows instead of disappearing (client-owned workers stay private: their rows are dropped when the worker goes away).
+- Tracked worker liveness in the supervisor roster: a dead worker's rows are flagged "recovering" the moment its socket closes, and rows of silent workers carry a last-heard-from time. These fields are supervisor-internal here; the roster surfaces that display them ship in the follow-up PR.
+- Replaced the agents view's 1-second polling with a subscription to the daemon's agent roster: the supervisor pushes coalesced roster updates, scope transitions reuse one shared connection and store without refetching, and rows render the ledger's statuses and lifecycle labels (queued, recovering, failed, last-heard-from staleness). Removed the poll path: the agents view now requires the daemon's agent_roster capability and fails fast against a daemon lacking it (unreachable in practice, since launch replaces daemons on any schema mismatch); the chat subagents bar degrades to snapshot-driven counts.
+- Loaded the saved-session catalog only when a search query needs deep message text, once per view, instead of on every navigation.
+- Fixed the agents view hiding running subagents whose worker is starting or recovering; the worker state now shows as the row's status label.
+- Made spawned subagent sessions visible from creation, before their first message lands.
+- Renamed the subagent summary bar label from "agents" to "subagents" and unified the status formula behind both surfaces.
+- Fixed a reconnect deadlock where a daemon socket close during recovery or post-update restore parked the reconnect loop's own attach, snapshot, and list requests behind a hello that the stuck loop could never produce.
+- Added a direct session transport: the TUI now talks to its session's worker over a supervisor-issued single-use ticket, falls back to supervisor routing on any direct-path failure, and keeps the session streaming while a lost supervisor socket reconnects in the background.
+- Workers bind their identity to a fresh per-process instance id, enforced only when the authenticating supervisor presents one, so a downgraded supervisor can still adopt live workers.
+- Evict an empty, unnamed session's worker as soon as its last client disconnects, instead of parking it for the idle sweep; the on-disk draft session is preserved.
+- Fixed concurrent `execute_bash_and_wait` commands sharing one bash abort controller: each `executeBash` invocation now gets its own controller, so a finishing command no longer clears a still-running command's abort state and `abortBash` cancels every in-flight command.
+- Namespaced kernel host handler results so handler fields cannot overwrite host reply protocol metadata.
+- Render Mermaid code blocks in assistant messages as inline Unicode diagrams, with a "Mermaid diagrams" setting (off/final/streaming, default streaming).
+- Fixed graceful Python kernel disposal so timed-out final snapshots are cancelled before teardown.
+- Fixed passive RLM child metadata recovery from legacy registries without a session directory.
+- Made cross-worker agent lists current without broadcasting duplicate peer rosters.
+- Fixed a race where a concurrent open of a session already being opened by another client bypassed the session ownership check instead of failing with session-already-active.
+- Removed the delay before continuing sessions after compaction.
+- Tell the model explicitly to run shell commands through `bash()` instead of `subprocess`/`os.system`.
+- Fixed invalid kernel protocol frames hanging requests by rejecting the affected request and replacing the kernel from its latest state snapshot.
+- Fixed remote agent messages being delivered twice when the daemon request timed out or the response was lost: the message is now sent exactly once per call, and post-send failures surface as errors instead of triggering a resend.
+- Removed internal test-only configuration cache reset hooks.
+- Removed the test-only daemon active-session lookup override.
+- Removed delayed cancellation callbacks from empty interactive selectors.
+- Stopped treating `NODE_ENV=test` as an implicit telemetry opt-out.
+- Removed unused host-request capability helpers and the `kernelManagerRef` option from `IpythonToolOptions`.
+- Added an async-by-default `bash()` callable to the kernel runtime: it returns a live handle immediately (pid/tail/poll/kill/await), bounds in-memory output, and enrolls children in the orphan-process journal so kernel teardown reaps them.
+- Fixed bash() orphan-journal writes marking a child inactive even when the kill signal was not delivered; the record now stays active on delivery failure so the host reaper still owns the process (on Windows a shell that already exited counts as delivered, so clean exits still retire their record).
+- Changed the kernel to run on a minimal CPython REPL runtime speaking JSON lines over stdio.
+- Changed the kernel to a minimal Python REPL: `%%bash` cells, `%cd`, `%env`, and `!` escapes were replaced by `bash('cmd')` and `os.chdir(...)`/`os.environ[...]` (magic-style cells fail with a plain Python `SyntaxError`); startup is faster and memory use is lower.
+- Removed the Jupyter/ipykernel kernel client; existing kernel venvs are rebuilt once (slimmer, no ipykernel) on next start.
+- Wait for RLM session activity changes without zero-delay polling.
+- Fixed reattached sessions omitting queued child agents or showing the wrong child activity.
+- Made session path detection consistent across direct and daemon commands.
+- Fixed kernel teardown so session cleanup and signal handling share one bounded graceful shutdown path.
+- Fixed queued-message editing so duplicate prompts always target the selected queue entry.
+- Fixed supervised session renames failing after the supervisor approved an available name.
+- Simplified model resolution and feature hint shuffling internals.
+- Fixed new-chat hints to use the session message count.
+- Accept contributions from sirouk as a vouched external contributor.
+- Added Relay's identity to the system prompt, so an agent asked who it is answers Relay. Which model is running is still reported truthfully, and `/model` still names it.
+- Changed `/share` to print the gist URL. It used to advertise a session viewer on a domain Relay does not run; set `RELAY_SHARE_VIEWER_URL` to point at a viewer you do run.
+- Changed `/changelog` to show Relay's releases only. The inherited history from before the fork is kept in the repository instead, so the command no longer renders another repository's issue links, contributor handles, and version numbers that outrank the running one.
+- Fixed user-visible text that named the project Relay was forked from: the extensions migration warning, the refused model switch, the self-update location line, the tmux keys notice, the missing-ripgrep offline reason, and the `$schema` line in the bundled themes and the theme docs users copy.
+- Removed `/update pi` as an undocumented alias for updating Relay itself.
+- Removed `PRIME_API_KEY` from the documented environment variables. Nothing has read it since the provider was dropped.
+- Fixed the temp file `bash` spills into when output is too long to show. Its path is printed to you and handed to the model, and it was named after the project Relay was forked from; it is now `relay-bash-<id>.log` under the system temp directory.
+- Changed the documented command list to the one the editor actually offers, with a table of every older name and the command it now runs. Nothing was removed: `/fork`, `/login`, `/effort`, `/resume`, `/hotkeys` and the rest all still work.
+- Fixed install instructions in the Termux and development guides that had stopped saying how to install anything, and bug-report instructions that sent Relay users to another project's tracker.
+- The palette is Relay's own: green for work and for success, amber for anything
+  waiting on you, an orange chevron for what you typed. Violet has left the
+  terminal. Two new theme roles, `successDim` and `prompt`, are optional and fall
+  back, so a theme you wrote before today still loads.
+- The dark bar behind your messages is gone. A prompt is `› what you asked`, with
+  the time you asked it set quietly at the right margin, and the prompt you type
+  into is a hairline box rather than two rules.
+- A status line in the dock says what this session is and how far into it you
+  are: session, branch, how long this run has been going, how full the context
+  is, and what it has cost. It gives up its own identity before it gives up the
+  context meter, because at thirty columns that is the number that changes what
+  you do next.
+- Finished turns collapse to the line that says what they were —
+  `▸ Added the limiter. · 6 calls · 2 files · 3m 10s` — so the history of a long
+  run is something you can scan. `alt+u` opens them all. A turn that called no
+  tools never folds: that one is the answer.
+- A running command shows the last few lines it has printed. Output used to
+  appear only when a cell was expanded, so a seven-minute command showed a
+  spinner, an elapsed time and nothing else at the one moment you most want to
+  know what is happening.
+- The subagent tray names the agents instead of only counting them:
+  `● codex  reviewing diff for auth regressions  2m 04s`.
+- Fixed: a call that took longer than a minute reported "780.0s" instead of
+  "13m 00s" — the unit a long run is actually read in, on the row it repeats
+  most.
+- Fixed: every shell command was painted in the colour that means "this passed",
+  including commands that had not run yet. Colour on that row belongs to the
+  status glyph; the command is content.
+- Fixed: a queued call was a diamond in one renderer and a circle in the other,
+  and the diamond was the shape the working pulse is made of.
+- Fixed: the shell's prompt zones (OSC 133, which terminals use to jump between
+  turns) were emitted end-before-start on every single-line prompt.
+- Fixed: the bundled themes all failed the schema they name — it had never
+  learned four roles added in the previous release — and that schema, which
+  ships to you, still called itself by the upstream project's name.
 
 ## [0.6.78] - 2026-09-03
 

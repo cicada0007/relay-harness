@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.79] - 2026-09-03
+
+- Add an optional `transform` hook to `Markdown` so callers can rewrite markdown with the exact content width before rendering.
+
 ## [0.8.0] - 2026-08-21
 
 ## [0.7.4] - 2026-08-19
