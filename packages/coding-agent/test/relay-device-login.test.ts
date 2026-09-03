@@ -213,6 +213,15 @@ describe("awaitDeviceGrant", () => {
 		expect((await awaitDeviceGrant(start, ports, new AbortController().signal)).kind).toBe("expired");
 	});
 
+	it("explains a machine that is already somebody else's, rather than echoing the error name", async () => {
+		const { ports } = fakePorts([{ status: 409, body: { error: "producer_already_claimed" } }]);
+		const outcome = await awaitDeviceGrant(start, ports, new AbortController().signal);
+		expect(outcome).toEqual({
+			kind: "error",
+			detail: "this machine is already linked to another Relay account — sign in as that GitHub user",
+		});
+	});
+
 	it("stops the moment the user cancels", async () => {
 		const controller = new AbortController();
 		const { ports } = fakePorts([{ status: 400, body: { error: "authorization_pending" } }]);

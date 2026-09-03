@@ -48,7 +48,7 @@ describe("the list a bare slash answers with", () => {
 			"/usage Tokens, cost, and how full this chat is",
 			"/login Connect a provider: Anthropic, ChatGPT, Copilot, or an API key",
 			"/account Sign in to Relay with GitHub; your team and plan",
-			"/logout Sign out of a provider or your Relay account",
+			"/logout Sign out of a provider or a connected service",
 			"/model Pick the model and how hard it thinks",
 			"/mcp Connect and manage MCP tools",
 			"/settings How Relay looks and behaves",
@@ -208,7 +208,7 @@ describe("built-in slash commands", () => {
 			aliases: ["connect"],
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "logout")).toMatchObject({
-			description: "Sign out of a provider or your Relay account",
+			description: "Sign out of a provider or a connected service",
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "account")).toMatchObject({
 			description: "Sign in to Relay with GitHub; your team and plan",

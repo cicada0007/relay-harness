@@ -59,7 +59,7 @@ export async function resolveRelayAccountStatus(request: RelayStatusRequest): Pr
 		if (request.command === "refresh" || isEntitlementsCacheStale(cached, request.ports.now())) {
 			const outcome = await refreshRelayEntitlements(request.ports, undefined, paths);
 			if (outcome.kind === "unauthorized") {
-				note = "This machine's sign-in is no longer valid. Run /relay login to link it again.";
+				note = "This machine's sign-in is no longer valid. Run /account login to link it again.";
 			} else if (outcome.kind === "unreachable") {
 				// The account's own server, because that is the host the token went to.
 				const asked = account.server || relayServerOrigin(request.env);

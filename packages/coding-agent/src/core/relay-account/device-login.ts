@@ -202,6 +202,15 @@ export async function awaitDeviceGrant(
 		}
 		if (error === "expired_token") return { kind: "expired" };
 		if (error === "access_denied") return { kind: "error", detail: "the request was declined" };
+		// 409 producer_already_claimed: this machine's identity is bound to a different
+		// account, and a device code cannot re-bind it. Said plainly — the raw error
+		// name is the one thing the reader cannot act on.
+		if (error === "producer_already_claimed") {
+			return {
+				kind: "error",
+				detail: "this machine is already linked to another Relay account — sign in as that GitHub user",
+			};
+		}
 		if (error) return { kind: "error", detail: error };
 	}
 }

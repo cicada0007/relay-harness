@@ -113,7 +113,7 @@ export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = [
 	{ name: "usage", description: "Tokens, cost, and how full this chat is" },
 	{ name: "login", description: "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key" },
 	{ name: "account", description: "Sign in to Relay with GitHub; your team and plan" },
-	{ name: "logout", description: "Sign out of a provider or your Relay account" },
+	{ name: "logout", description: "Sign out of a provider or a connected service" },
 	{ name: "model", description: "Pick the model and how hard it thinks" },
 	{ name: "mcp", description: "Connect and manage MCP tools" },
 	{ name: "settings", description: "How Relay looks and behaves" },

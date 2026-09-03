@@ -153,7 +153,7 @@ export function describeRelayAccount(
 			notes: [
 				SAME_ON_EVERY_PLAN,
 				"Signing in records which team this machine belongs to, and nothing else.",
-				`Sign in with /relay login. Plans are listed at ${RELAY_PRICING_URL}.`,
+				`Sign in with /account login. Plans are listed at ${RELAY_PRICING_URL}.`,
 			],
 		};
 	}
@@ -174,7 +174,7 @@ export function describeRelayAccount(
 			notes: [
 				SAME_ON_EVERY_PLAN,
 				...(elsewhere ? [elsewhere] : []),
-				`Run /relay refresh when you are online to fetch it. Plans are listed at ${RELAY_PRICING_URL}.`,
+				`Run /account refresh when you are online to fetch it. Plans are listed at ${RELAY_PRICING_URL}.`,
 			],
 		};
 	}

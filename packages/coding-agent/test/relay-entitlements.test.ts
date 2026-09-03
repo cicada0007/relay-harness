@@ -627,7 +627,7 @@ describe("the /relay block", () => {
 		const status = describeRelayAccount(undefined, undefined, NOW);
 
 		expect(values(status)).toEqual(["not signed in"]);
-		expect(text(status)).toContain("/relay login");
+		expect(text(status)).toContain("/account login");
 		expect(text(status)).toContain("Relay runs the same on every plan");
 		expect(text(status)).not.toMatch(/required|error|failed|warning/iu);
 	});
@@ -688,6 +688,8 @@ describe("the /relay block", () => {
 		const status = describeRelayAccount(ACCOUNT, undefined, NOW);
 
 		expect(values(status)).toContain("not known on this machine yet");
+		// The verb it names has to be one the product answers to: /relay is only an alias.
+		expect(text(status)).toContain("/account refresh");
 		expect(text(status)).not.toMatch(/error|failed|problem/iu);
 	});
 
@@ -950,7 +952,7 @@ describe("what /relay status and /relay refresh do", () => {
 
 		const { status, note } = await resolveRelayAccountStatus({ command: "refresh", ports, paths: where });
 
-		expect(note).toBe("This machine's sign-in is no longer valid. Run /relay login to link it again.");
+		expect(note).toBe("This machine's sign-in is no longer valid. Run /account login to link it again.");
 		expect(shown(status)).toContain("acme — team plan · owner");
 	});
 
