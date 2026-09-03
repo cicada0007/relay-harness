@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { INTERNAL_RUNTIME_COMMAND_MARKER, parseArgs } from "../src/cli/args.js";
+// The advice strings name the command, and the command is declared in exactly
+// one place. Deriving it here means renaming the binary cannot redden this file.
+import { APP_NAME } from "../src/config.js";
 
 describe("parseArgs", () => {
 	describe("--version flag", () => {
@@ -202,7 +205,7 @@ describe("parseArgs", () => {
 			expect(result.messages).toEqual([]);
 			expect(result.diagnostics).toContainEqual({
 				type: "error",
-				message: '--export was removed. Use "relay session export <file> [output]".',
+				message: `--export was removed. Use "${APP_NAME} session export <file> [output]".`,
 			});
 		});
 
@@ -217,7 +220,7 @@ describe("parseArgs", () => {
 			expect(result.messages).toEqual([]);
 			expect(result.diagnostics).toContainEqual({
 				type: "error",
-				message: '--list-models was removed. Use "relay model list [search]".',
+				message: `--list-models was removed. Use "${APP_NAME} model list [search]".`,
 			});
 		});
 

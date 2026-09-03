@@ -146,7 +146,7 @@ jobs:
         run: npm run build
 
       - name: Check
-        run: npm run check
+        run: npm run check:release
 
       - name: Pack production release
         if: env.PUBLISH_PRODUCTION == 'true'

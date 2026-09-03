@@ -211,7 +211,10 @@ describe("ACP mode end to end", () => {
 			clientCapabilities: {},
 		});
 		expect(init.protocolVersion).toBe(acp.PROTOCOL_VERSION);
-		expect(init.agentInfo?.name).toBe("relay");
+		// The wire name, spelled out: asserting it against APP_NAME would read it
+		// from the same constant the source does, and could not fail. A rename is a
+		// deliberate edit here because something outside this process matches on it.
+		expect(init.agentInfo?.name).toBe("relay-worker");
 		expect(init._meta).toHaveProperty(RELAY_META_NAMESPACE);
 
 		const session = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });

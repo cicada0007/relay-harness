@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../src/config.js";
+import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../src/config.js";
 
 const mocks = vi.hoisted(() => ({
 	daemonCommands: [] as string[][],
@@ -17,12 +17,15 @@ vi.mock("../src/cli/daemon-command.js", () => ({
 	},
 }));
 
-vi.mock("../src/package-manager-cli.js", () => ({
+// Only the command that would really install something is replaced. The double
+// of isSelfUpdateSource kept answering "pi" long after the real one stopped, so
+// the routing tests below were checking a copy of the answer, not the answer.
+vi.mock("../src/package-manager-cli.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../src/package-manager-cli.js")>()),
 	handlePackageCommand: async (args: string[]) => {
 		mocks.packageCommands.push(args);
 		return true;
 	},
-	isSelfUpdateSource: (source: string) => source === "self" || source === "pi" || source === "relay",
 }));
 
 vi.mock("../src/core/mcp/mcp-command.js", () => ({
@@ -54,6 +57,8 @@ import { INTERNAL_RUNTIME_COMMAND_MARKER } from "../src/cli/args.js";
 import { formatTopLevelHelp } from "../src/cli/command-registry.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "../src/cli/daemon-update-restart.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
+import { updateArgsIncludeSelf } from "../src/modes/interactive/interactive-mode.js";
+import { isSelfUpdateSource } from "../src/package-manager-cli.js";
 
 describe("public command routing", () => {
 	beforeEach(() => {
@@ -94,7 +99,7 @@ describe("public command routing", () => {
 	it("rejects extra attach operands", async () => {
 		await expect(handlePublicCommand(["attach", "worker", "extra"])).resolves.toMatchObject({ handled: true });
 		expect(process.exitCode).toBe(1);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining("relay attach <agent>"));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`${APP_NAME} attach <agent>`));
 	});
 
 	it("rejects conflicting session selectors when attaching", async () => {
@@ -182,12 +187,12 @@ describe("public command routing", () => {
 	});
 
 	it("gives legacy update targets explicit migration guidance", async () => {
-		for (const target of ["self", "--self", "relay"]) {
+		for (const target of ["self", "--self", APP_NAME]) {
 			await handlePublicCommand(["update", target]);
 		}
 
 		expect(mocks.packageCommands).toEqual([]);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Use "relay update [--force]"'));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Use "${APP_NAME} update [--force]"`));
 	});
 
 	it("directs legacy package-update forms to the package command", async () => {
@@ -196,7 +201,7 @@ describe("public command routing", () => {
 		await handlePublicCommand(["update", "--extension", "npm:@example/tools"]);
 
 		expect(mocks.packageCommands).toEqual([]);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Use "relay package update [source]"'));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Use "${APP_NAME} package update [source]"`));
 	});
 
 	it("explains that combined legacy updates are now separate", async () => {
@@ -207,19 +212,36 @@ describe("public command routing", () => {
 	});
 
 	it("rejects self-update aliases on the package update path", async () => {
-		for (const source of ["self", "pi", "relay"]) {
+		for (const source of ["self", APP_NAME]) {
 			await handlePublicCommand(["package", "update", source]);
 		}
 
 		expect(mocks.packageCommands).toEqual([]);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Use "relay update"'));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Use "${APP_NAME} update"`));
+	});
+
+	// "pi" named this binary before it was renamed. It is a package name now, and
+	// the two paths have to agree on that: the interactive /update read it as the
+	// binary while the CLI read it as a package, so the same word meant two things.
+	it("treats the retired name as a package source on both update paths", async () => {
+		expect(isSelfUpdateSource("pi")).toBe(false);
+		expect(updateArgsIncludeSelf(["pi"])).toBe(false);
+		expect(isSelfUpdateSource("self")).toBe(true);
+		expect(isSelfUpdateSource(APP_NAME)).toBe(true);
+		expect(updateArgsIncludeSelf(["self"])).toBe(true);
+		expect(updateArgsIncludeSelf([APP_NAME])).toBe(true);
+
+		await handlePublicCommand(["package", "update", "pi"]);
+
+		expect(mocks.packageCommands).toEqual([["update", "pi"]]);
+		expect(console.error).not.toHaveBeenCalled();
 	});
 
 	it("directs package uninstall to package remove", async () => {
 		await handlePublicCommand(["package", "uninstall", "npm:@example/tools"]);
 
 		expect(mocks.packageCommands).toEqual([]);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Use "relay package remove"'));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Use "${APP_NAME} package remove"`));
 		expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("package install"));
 	});
 
@@ -251,7 +273,7 @@ describe("public command routing", () => {
 		await handlePublicCommand(["package", "list", "ignored-source"]);
 
 		expect(mocks.packageCommands).toEqual([]);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining("relay package list"));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`${APP_NAME} package list`));
 	});
 
 	it("uses force only when explicitly requested for full shutdown", async () => {
@@ -271,17 +293,17 @@ describe("public command routing", () => {
 	it("rejects the old daemon hierarchy with migration guidance", async () => {
 		await expect(handlePublicCommand(["daemon", "list"])).resolves.toMatchObject({ handled: true });
 		expect(process.exitCode).toBe(1);
-		expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Run "relay help"'));
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Run "${APP_NAME} help"`));
 	});
 
 	it("shows migration guidance when help targets removed commands", async () => {
 		const cases: Array<[path: string[], hint: string]> = [
-			[["daemon"], 'Run "relay help"'],
-			[["install"], 'Use "relay package install"'],
-			[["remove"], 'Use "relay package remove"'],
-			[["uninstall"], 'Use "relay package remove"'],
-			[["manage"], 'Use "relay agents"'],
-			[["app", "update"], 'Use "relay update"'],
+			[["daemon"], `Run "${APP_NAME} help"`],
+			[["install"], `Use "${APP_NAME} package install"`],
+			[["remove"], `Use "${APP_NAME} package remove"`],
+			[["uninstall"], `Use "${APP_NAME} package remove"`],
+			[["manage"], `Use "${APP_NAME} agents"`],
+			[["app", "update"], `Use "${APP_NAME} update"`],
 		];
 
 		for (const [path, hint] of cases) {
@@ -324,9 +346,9 @@ describe("public command routing", () => {
 		await handlePublicCommand(["doctor", "--fix", "--help"]);
 		await handlePublicCommand(["package", "install", "--local", "--help"]);
 
-		expect(console.log).toHaveBeenNthCalledWith(1, expect.stringContaining("relay list [--all] [--json]"));
-		expect(console.log).toHaveBeenNthCalledWith(2, expect.stringContaining("relay doctor [--fix] [--json]"));
-		expect(console.log).toHaveBeenNthCalledWith(3, expect.stringContaining("relay package install <source>"));
+		expect(console.log).toHaveBeenNthCalledWith(1, expect.stringContaining(`${APP_NAME} list [--all] [--json]`));
+		expect(console.log).toHaveBeenNthCalledWith(2, expect.stringContaining(`${APP_NAME} doctor [--fix] [--json]`));
+		expect(console.log).toHaveBeenNthCalledWith(3, expect.stringContaining(`${APP_NAME} package install <source>`));
 		expect(console.error).not.toHaveBeenCalled();
 	});
 

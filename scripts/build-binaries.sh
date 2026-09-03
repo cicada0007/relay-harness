@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build pi binaries for all platforms locally.
+# Build the agent binaries for all platforms locally.
 # Mirrors .github/workflows/build-binaries.yml
 #
 # Usage:
@@ -10,17 +10,22 @@
 #   --skip-deps         Skip installing cross-platform dependencies
 #   --platform <name>   Build only for specified platform (darwin-arm64, darwin-x64, linux-x64, linux-arm64, windows-x64)
 #
-# Output:
+# Output (APP_NAME below is the shipped command, e.g. relay-worker):
 #   packages/coding-agent/binaries/
-#     pi-darwin-arm64.tar.gz
-#     pi-darwin-x64.tar.gz
-#     pi-linux-x64.tar.gz
-#     pi-linux-arm64.tar.gz
-#     pi-windows-x64.zip
+#     $APP_NAME-darwin-arm64.tar.gz
+#     $APP_NAME-darwin-x64.tar.gz
+#     $APP_NAME-linux-x64.tar.gz
+#     $APP_NAME-linux-arm64.tar.gz
+#     $APP_NAME-windows-x64.zip
 
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+# The executable and the archives are named after the command the product
+# ships, read from the one place that declares it (piConfig.name, the field
+# src/config.ts exports as APP_NAME) so a rename never has to be repeated here.
+APP_NAME="$(node scripts/build-agent-binary.mjs --print-name)"
 
 SKIP_DEPS=false
 PLATFORM=""
@@ -107,9 +112,9 @@ for platform in "${PLATFORMS[@]}"; do
     # call site has a try/catch fallback. For Windows builds, we copy the
     # appropriate .node file alongside the binary below.
     if [[ "$platform" == "windows-x64" ]]; then
-        bun build --compile --external koffi --target=bun-$platform ./dist/bun/cli.js --outfile binaries/$platform/pi.exe
+        bun build --compile --external koffi --target=bun-$platform ./dist/bun/cli.js --outfile "binaries/$platform/$APP_NAME.exe"
     else
-        bun build --compile --external koffi --target=bun-$platform ./dist/bun/cli.js --outfile binaries/$platform/pi
+        bun build --compile --external koffi --target=bun-$platform ./dist/bun/cli.js --outfile "binaries/$platform/$APP_NAME"
     fi
 done
 
@@ -123,8 +128,12 @@ for platform in "${PLATFORMS[@]}"; do
     cp ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm binaries/$platform/
     mkdir -p binaries/$platform/theme
     cp dist/modes/interactive/theme/*.json binaries/$platform/theme/
-    mkdir -p binaries/$platform/assets
-    cp dist/modes/interactive/assets/* binaries/$platform/assets/
+    # Bundled assets are optional: the directory is absent when nothing ships in
+    # it, and copied whole the moment something does.
+    if compgen -G "dist/modes/interactive/assets/*" > /dev/null; then
+        mkdir -p binaries/$platform/assets
+        cp dist/modes/interactive/assets/* binaries/$platform/assets/
+    fi
     cp -r dist/core/export-html binaries/$platform/
     cp -r docs binaries/$platform/
     cp -r examples binaries/$platform/
@@ -145,12 +154,12 @@ cd binaries
 for platform in "${PLATFORMS[@]}"; do
     if [[ "$platform" == "windows-x64" ]]; then
         # Windows (zip)
-        echo "Creating pi-$platform.zip..."
-        (cd $platform && zip -r ../pi-$platform.zip .)
+        echo "Creating $APP_NAME-$platform.zip..."
+        (cd $platform && zip -r "../$APP_NAME-$platform.zip" .)
     else
         # Unix platforms (tar.gz) - use wrapper directory for mise compatibility
-        echo "Creating pi-$platform.tar.gz..."
-        mv $platform pi && tar -czf pi-$platform.tar.gz pi && mv pi $platform
+        echo "Creating $APP_NAME-$platform.tar.gz..."
+        mv $platform "$APP_NAME" && tar -czf "$APP_NAME-$platform.tar.gz" "$APP_NAME" && mv "$APP_NAME" $platform
     fi
 done
 
@@ -159,9 +168,9 @@ echo "==> Extracting archives for testing..."
 for platform in "${PLATFORMS[@]}"; do
     rm -rf $platform
     if [[ "$platform" == "windows-x64" ]]; then
-        mkdir -p $platform && (cd $platform && unzip -q ../pi-$platform.zip)
+        mkdir -p $platform && (cd $platform && unzip -q "../$APP_NAME-$platform.zip")
     else
-        tar -xzf pi-$platform.tar.gz && mv pi $platform
+        tar -xzf "$APP_NAME-$platform.tar.gz" && mv "$APP_NAME" $platform
     fi
 done
 
@@ -172,5 +181,5 @@ ls -lh *.tar.gz *.zip 2>/dev/null || true
 echo ""
 echo "Extracted directories for testing:"
 for platform in "${PLATFORMS[@]}"; do
-    echo "  binaries/$platform/pi"
+    echo "  binaries/$platform/$APP_NAME"
 done

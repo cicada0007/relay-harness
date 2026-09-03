@@ -15,6 +15,8 @@ import {
 	sortDaemons,
 	verifyHelloSupervisorPid,
 } from "../src/cli/daemon-ps.js";
+// The reap advice names the command; derive it so a rename cannot redden this.
+import { APP_NAME } from "../src/config.js";
 import { getProcessStartId } from "../src/core/session-lease.js";
 import { defaultDaemonSocketDir } from "../src/modes/daemon/daemon-socket.js";
 
@@ -183,7 +185,7 @@ describe("planReap", () => {
 		const daemon = makeDaemon({ socketPath: "/tmp/hung.sock", status: "unreachable", pid: 7 });
 		const skipped = planReap([daemon], false)[0]!;
 		expect(skipped.kind).toBe("skip");
-		expect(skipped.kind === "skip" ? skipped.reason : "").toContain("relay shutdown --force");
+		expect(skipped.kind === "skip" ? skipped.reason : "").toContain(`${APP_NAME} shutdown --force`);
 		expect(planReap([daemon], true)[0]!.kind).toBe("kill");
 	});
 

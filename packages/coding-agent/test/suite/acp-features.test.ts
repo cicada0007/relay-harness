@@ -760,7 +760,12 @@ describe("ACP mode preserves relay features", () => {
 			clientCapabilities: {},
 		});
 
-		expect(init.agentInfo).toMatchObject({ name: "relay" });
+		// The wire name is the command name. An editor sees the agent by the name a
+		// user would type, and the rename cannot leave the two disagreeing.
+		// The wire name, spelled out: asserting it against APP_NAME would read it
+		// from the same constant the source does, and could not fail. A rename is a
+		// deliberate edit here because something outside this process matches on it.
+		expect(init.agentInfo).toMatchObject({ name: "relay-worker" });
 		expect(typeof init.agentInfo?.version).toBe("string");
 		// Namespaced only: unknown root keys are reserved for future ACP fields.
 		expect(init._meta).toHaveProperty(RELAY_META_NAMESPACE);
