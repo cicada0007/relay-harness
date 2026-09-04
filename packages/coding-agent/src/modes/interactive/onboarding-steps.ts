@@ -35,8 +35,18 @@ export interface OnboardingFlowOutcome {
  *
  * A first run should not open on 32 providers. These are the ones a new user is
  * most likely to already have, and every other provider stays one keypress away
- * behind the full list. Identified by id AND authType because `anthropic`
- * legitimately appears twice — subscription and API key are different rows.
+ * behind the full list.
+ *
+ * SUBSCRIPTION SIGN-INS ONLY. The two API-key rows that used to sit here —
+ * `anthropic` and `openai` — asked a brand-new user to go and find a secret,
+ * paste it into a terminal, and then own the consequences of where it ended up.
+ * That is the worst possible first thirty seconds: the one step that can leak
+ * something, demanded before anyone has seen the product work. Signing in to an
+ * account somebody already has asks for nothing they have to look after.
+ *
+ * A key is still reachable — the full provider list is one keypress away, and
+ * `--api-key` exists for CI, where no browser can complete a sign-in. What
+ * changed is that nobody is ASKED for one.
  *
  * amazon-bedrock and google-vertex are deliberately absent: their real setup runs
  * outside this process (`gcloud auth application-default login`, AWS credentials),
@@ -46,8 +56,6 @@ export const RECOMMENDED_CONNECT_PROVIDERS: ReadonlyArray<{ id: string; authType
 	{ id: "anthropic", authType: "oauth" },
 	{ id: "openai-codex", authType: "oauth" },
 	{ id: "github-copilot", authType: "oauth" },
-	{ id: "anthropic", authType: "api_key" },
-	{ id: "openai", authType: "api_key" },
 ];
 
 /** How many models one provider may contribute to the recommended list. */

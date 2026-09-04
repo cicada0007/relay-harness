@@ -46,9 +46,25 @@ describe("getConnectProviderOptions", () => {
 		);
 	});
 
-	it("keeps both anthropic rows, because subscription and API key are different choices", () => {
-		const anthropic = getConnectProviderOptions(all).filter((o) => o.id === "anthropic");
-		expect(anthropic.map((o) => o.authType)).toEqual(["oauth", "api_key"]);
+	/* A FIRST RUN NEVER ASKS FOR A SECRET.
+	   This list used to carry two API-key rows, which asked a brand-new user to
+	   go and find a key, paste it into a terminal, and then own the consequences
+	   of where it ended up — the one step that can leak something, demanded
+	   before anyone has seen the product work. Subscription sign-ins ask for
+	   nothing the user has to look after.
+
+	   A key is still reachable: the full provider list is one keypress away and
+	   `--api-key` exists for CI, where no browser can finish a sign-in. What is
+	   pinned here is that nobody is ASKED. */
+	it("offers no API-key row on a first run", () => {
+		const authTypes = getConnectProviderOptions(all).map((o) => o.authType);
+
+		expect(authTypes).not.toContain("api_key");
+		expect(authTypes.every((t) => t === "oauth")).toBe(true);
+	});
+
+	it("offers the subscriptions a new user is most likely to already have", () => {
+		expect(getConnectProviderOptions(all).map((o) => o.id)).toEqual(["anthropic", "openai-codex", "github-copilot"]);
 	});
 
 	it("omits providers whose real setup happens outside this dialog", () => {
