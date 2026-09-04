@@ -19,7 +19,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultOutputDir = join(root, "packages", "coding-agent", "release");
 const defaultBaseUrl = process.env.RELAY_DOWNLOAD_BASE_URL;
 const publicPackageName = process.env.RELAY_PACKAGE_NAME || "relay-worker";
-const publicCommandName = process.env.RELAY_CMD || "relay-worker";
+const publicCommandName = process.env.RELAY_CMD || "relay";
+/**
+ * Kept so that anything already typed or scripted keeps working.
+ *
+ * The command was `relay-worker` from 0.6.72 to 0.6.81. Shipping only the new
+ * name would break every script, alias and CI step that names the old one, for
+ * no benefit — a second bin pointing at the same file costs nothing.
+ */
+const legacyCommandNames = ["relay-worker"].filter((name) => name !== publicCommandName);
 const releaseChannels = new Set(["stable", "beta"]);
 
 const releasePackages = [
@@ -187,8 +195,15 @@ function createReleasePackageJson(sourcePackage, packageName, releaseVersion, in
 	delete packageJson.private;
 
 	if (packageName === publicPackageName) {
+		/* THE SHIPPED COMMAND NAME IS DECIDED HERE, not in package.json — this
+		   block overwrites whatever the workspace declared. That is why renaming
+		   the command in package.json alone produced a release that still called
+		   itself the old name: the tag was right and the artifact was not. */
 		packageJson.bin = {
 			[publicCommandName]: "dist/bundle/cli.js",
+			...Object.fromEntries(
+				legacyCommandNames.map((name) => [name, "dist/bundle/cli.js"]),
+			),
 		};
 		packageJson.piConfig = {
 			...(packageJson.piConfig || {}),
