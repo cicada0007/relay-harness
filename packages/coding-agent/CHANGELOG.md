@@ -5,6 +5,10 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.84] - 2026-09-04
+
+- Fixed the upgrade from 0.6.81 and 0.6.82, which failed with `EEXIST: file already exists … bin/relay`. Those releases created the `relay` alias themselves; 0.6.83 made it a real entry in the package, and npm will not overwrite a file it did not create. Both `/update` and the install script now remove that alias before npm runs — and only when it is a symlink to `relay-worker`, so a `relay` belonging to any other tool is left where it is.
+
 ## [0.6.83] - 2026-09-04
 
 - Fixed 0.6.82, which announced the command as `relay` and shipped a tarball
