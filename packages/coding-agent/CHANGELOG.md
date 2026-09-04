@@ -5,6 +5,14 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.85] - 2026-09-04
+
+- A first run no longer asks for an API key. The connect dialog offers
+  subscription sign-ins only — Anthropic, ChatGPT and Copilot — so nothing you
+  have to look after is requested before you have seen the product work. A key
+  is still reachable: the full provider list is one keypress away, and
+  `--api-key` still works for CI, where no browser can finish a sign-in.
+
 ## [0.6.84] - 2026-09-04
 
 - Fixed the upgrade from 0.6.81 and 0.6.82, which failed with `EEXIST: file already exists … bin/relay`. Those releases created the `relay` alias themselves; 0.6.83 made it a real entry in the package, and npm will not overwrite a file it did not create. Both `/update` and the install script now remove that alias before npm runs — and only when it is a symlink to `relay-worker`, so a `relay` belonging to any other tool is left where it is.
