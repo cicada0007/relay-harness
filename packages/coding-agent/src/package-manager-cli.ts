@@ -1,8 +1,8 @@
 import type { ImageContent, TextContent, UserMessage } from "@relay/ai";
 import chalk from "chalk";
 import { spawn } from "child_process";
-import { readFileSync, rmSync, statSync } from "fs";
-import { resolve, sep } from "path";
+import { lstatSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync } from "fs";
+import { basename, join, resolve, sep } from "path";
 import { selectConfig } from "./cli/config-selector.js";
 import {
 	ensureInteractiveDaemonRunning,
@@ -460,8 +460,54 @@ async function getSelfUpdatePlan(force: boolean): Promise<SelfUpdatePlan> {
 	return { installSpec: PACKAGE_NAME, packageName: PACKAGE_NAME, shouldRun: false };
 }
 
+/**
+ * Remove the `relay` symlink 0.6.81 and 0.6.82 left behind, so npm can take the
+ * name.
+ *
+ * THE UPGRADE THIS UNBLOCKS. Those releases created `relay` themselves, as a
+ * symlink beside the binary, because the command was `relay-worker` and the
+ * short name had to come from somewhere. 0.6.83 declares `relay` in the
+ * package's own `bin`, so npm now owns it — and npm refuses to overwrite a file
+ * it did not create:
+ *
+ *   npm error EEXIST: file already exists
+ *   npm error File exists: /opt/homebrew/bin/relay
+ *
+ * Every install from those two releases hits that on the way to any later one.
+ * The update is not broken, it is blocked by something we put there, so we take
+ * it away rather than telling the user to.
+ *
+ * ONLY OURS. A symlink is removed only when it points at `relay-worker` — the
+ * exact shape those installers made. A regular file, or a link into some other
+ * program, belongs to someone else and is left alone; npm then fails with its
+ * own message about a name that genuinely is not ours to take.
+ */
+function clearStaleRelayAlias(command: SelfUpdateCommand): void {
+	for (const step of command.steps ?? [command]) {
+		const at = step.args.indexOf("--prefix");
+		const prefix = at >= 0 ? step.args[at + 1] : undefined;
+		if (prefix === undefined) {
+			continue;
+		}
+		const alias = join(prefix, "bin", "relay");
+		try {
+			if (!lstatSync(alias).isSymbolicLink()) {
+				continue;
+			}
+			if (basename(readlinkSync(alias)) !== "relay-worker") {
+				continue;
+			}
+			unlinkSync(alias);
+			console.log(chalk.dim("Removed the relay alias from an earlier install so npm can replace it."));
+		} catch {
+			// Absent, unreadable, or not ours to touch. npm will say what it needs.
+		}
+	}
+}
+
 async function runSelfUpdate(command: SelfUpdateCommand): Promise<void> {
 	console.log(chalk.dim(`Updating ${APP_NAME} with ${command.display}...`));
+	clearStaleRelayAlias(command);
 	for (const step of command.steps ?? [command]) {
 		await new Promise<void>((resolve, reject) => {
 			// Windows package managers are commonly .cmd shims. Use the shell so Node can execute them.

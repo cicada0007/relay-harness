@@ -118,6 +118,7 @@ main() {
 	tarball_path="$download_dir/$tarball_name"
 
 	download_relay_package "$version" "$tarball_url" "$tarball_path"
+	clear_stale_relay_alias
 	install_relay_package "$tarball_path"
 	rm -rf "$download_dir"
 	relay_download_dir=
@@ -1591,6 +1592,32 @@ confirm_kernel_runtime_setup() {
 	else
 		printf '\nSkipping Python runtime setup.\n'
 	fi
+}
+
+# Remove the `relay` symlink 0.6.81 and 0.6.82 created, so npm can take the name.
+#
+# Those releases made it themselves, beside the binary, because the command was
+# `relay-worker` then. From 0.6.83 `relay` is declared in the package's own bin,
+# and npm refuses to overwrite a file it did not create — so every install from
+# those two releases is blocked on the way to any later one with:
+#
+#   npm error EEXIST: file already exists: <prefix>/bin/relay
+#
+# We put it there; we take it away. Only when it is a symlink pointing at
+# relay-worker, which is the exact shape those installers left. A regular file,
+# or a link into another program, is somebody else's and stays.
+clear_stale_relay_alias() {
+	relay_worker_path=$(command -v relay-worker 2>/dev/null) || return 0
+	[ -n "$relay_worker_path" ] || return 0
+	relay_alias="$(dirname "$relay_worker_path")/relay"
+	[ -L "$relay_alias" ] || return 0
+	relay_alias_target=$(readlink "$relay_alias" 2>/dev/null) || return 0
+	case "$(basename "$relay_alias_target")" in
+		relay-worker) ;;
+		*) return 0 ;;
+	esac
+	rm -f "$relay_alias" 2>/dev/null || return 0
+	printf '  Removed the relay alias from an earlier install so npm can replace it.\n'
 }
 
 install_relay_package() {
