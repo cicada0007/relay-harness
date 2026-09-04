@@ -76,6 +76,34 @@ interface TelemetryClientOptions {
 	requestTimeoutMs?: number;
 }
 
+/**
+ * One finished session, as counts and money.
+ *
+ * DECLARED HERE, IN CORE, AND SENT FROM OUTSIDE IT. The account layer is
+ * documented as display-only — nothing in it may be consulted on a path that
+ * decides what the agent does — and the protection for that is topological:
+ * core does not import it. So core describes the shape and hands it to a port,
+ * and the composition root wires that port to whatever reports it. Core gains
+ * no knowledge of accounts, and the reporter gains no ability to decide
+ * anything.
+ *
+ * Cost is dollars here, as the harness accumulates it. It is rounded to an
+ * integer exactly once, at the edge, by whoever sends it.
+ */
+export interface SessionUsage {
+	readonly sessionId: string;
+	readonly durationMs: number;
+	readonly promptCount: number;
+	readonly runCount: number;
+	readonly toolCallCount: number;
+	readonly modelCallCount: number;
+	readonly inputTokens: number;
+	readonly outputTokens: number;
+	readonly cacheReadTokens: number;
+	readonly cacheWriteTokens: number;
+	readonly costUsd: number;
+}
+
 interface InstallAgentTelemetryOptions {
 	agentDir: string;
 	settingsManager: SettingsManager;
@@ -83,6 +111,18 @@ interface InstallAgentTelemetryOptions {
 	sink?: TelemetrySink;
 	now?: () => number;
 	randomId?: () => string;
+	/**
+	 * Called once, with this session's totals, when it ends.
+	 *
+	 * Separate from the telemetry sink on purpose. The sink posts to whatever
+	 * RELAY_TELEMETRY_ENDPOINT names — nothing by default, deliberately — and
+	 * cost has never been part of that payload. Routing money through it would
+	 * send spend anywhere that variable happened to point.
+	 *
+	 * Must not throw and must not be awaited: a session is ending, and nothing
+	 * about reporting it may delay that.
+	 */
+	onSessionUsage?: (usage: SessionUsage) => void;
 }
 
 export interface CaptureOnboardingCompletedOptions {
@@ -799,6 +839,28 @@ export function installAgentTelemetry(session: AgentSession, options: InstallAge
 			cache_write_tokens: sessionTotals.usage.cacheWrite,
 			total_tokens: sessionTotals.usage.totalTokens,
 		});
+		/* Guarded, because a port supplied by someone else is exactly the kind of
+		   thing that throws on the one machine you cannot reproduce. A session
+		   must end cleanly whatever this does. */
+		if (options.onSessionUsage) {
+			try {
+				options.onSessionUsage({
+					sessionId,
+					durationMs: Math.max(0, now() - sessionTotals.startedAt),
+					promptCount: sessionTotals.promptCount,
+					runCount: sessionTotals.runCount,
+					toolCallCount: sessionTotals.toolCallCount,
+					modelCallCount: sessionTotals.usage.modelCallCount,
+					inputTokens: sessionTotals.usage.input,
+					outputTokens: sessionTotals.usage.output,
+					cacheReadTokens: sessionTotals.usage.cacheRead,
+					cacheWriteTokens: sessionTotals.usage.cacheWrite,
+					costUsd: sessionTotals.usage.cost.total,
+				});
+			} catch {
+				// A usage row is worth less than a clean shutdown.
+			}
+		}
 		await sink.flush();
 	});
 }

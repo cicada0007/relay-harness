@@ -18,6 +18,7 @@ import type { SubagentRuntimeHost } from "./rlm-runtime.js";
 import { type CreateAgentSessionResult, createAgentSession } from "./sdk.js";
 import type { SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
+import type { SessionUsage } from "./telemetry.js";
 import { installAgentTelemetry, isTelemetryEnabled } from "./telemetry.js";
 
 export interface AgentSessionRuntimeDiagnostic {
@@ -69,6 +70,13 @@ export interface AgentSessionCreationOptions {
 	serializedRefine?: boolean;
 	executionMode?: AgentExecutionMode;
 	telemetryDisabled?: true;
+	/**
+	 * Where this session's totals go when it ends, if anywhere.
+	 *
+	 * Threaded from the composition root rather than resolved here, so core
+	 * never imports the account layer. See SessionUsage in core/telemetry.ts.
+	 */
+	onSessionUsage?: (usage: SessionUsage) => void;
 	initialGoal?: { objective: string; tokenBudget?: number };
 }
 
@@ -269,6 +277,7 @@ export async function createAgentSessionFromServices(
 			agentDir: options.services.agentDir,
 			settingsManager: options.services.settingsManager,
 			executionMode: options.executionMode,
+			...(options.onSessionUsage ? { onSessionUsage: options.onSessionUsage } : {}),
 		});
 	}
 	return result;
