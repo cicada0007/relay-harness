@@ -5,6 +5,15 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.80] - 2026-09-04
+
+- Added a bundled `relayevals` skill. In a repository set up for the Relay merge gate, the agent now produces signed evidence through the gate's own loop instead of running the suite itself and reporting what it saw, and it is told the four things it must never do — edit the policy, fabricate a receipt, approve this machine's signing key, or call the work done without a PASS. Where `relayevals` is not installed, nothing changes and nothing is said about it.
+- A machine signed in to a Relay account now reports what each session costs when the session ends: how long it ran, prompt, run, tool-call and model-call counts, tokens in each direction, and the cost. Counts and money only — every field is a number apart from an opaque session id, so a path, a prompt, a branch, a repository name or a model cannot travel in it. It exists so a team paying per seat can see what its agents cost, which nothing else could tell them. It never blocks, never retries and never delays a turn; if the report cannot be sent it is dropped. A signed-out machine reports nothing.
+- Added `/account reporting on|off` to turn that off and on again, per machine. Named `reporting` rather than `usage` because `/usage` already means the tokens and cost of the current chat.
+- Fixed the signed-out account screen, which said signing in recorded which team the machine belongs to "and nothing else". It now says what a signed-in machine sends and names the command that stops it, and the status screen says which of the two is true on the machine you are reading it from.
+- Fixed four strings that told you something untrue: three notes named `/relay login` and `/relay refresh` for commands now called `/account`, and `/logout` was advertised as signing you out of the Relay account, which it does not do — `/account logout` does.
+- Added a clearer message when a machine's producer has already been claimed by another account, instead of printing the server's raw error string.
+
 ## [0.6.79] - 2026-09-03
 
 - Made daemon shutdown wait for Bash completion without polling.
