@@ -5,6 +5,10 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.81] - 2026-09-04
+
+- `relay` opens Relay again. The command is still `relay-worker`; this is the short name people actually type, created by the installer when nothing else on your PATH is called `relay` — and never over a `relay` that belongs to some other tool. It is deliberately not declared in the package's `bin`, because then npm would own the name and would either overwrite somebody's existing `relay` or refuse to install at all. Existing installs get it on upgrade.
+
 ## [0.6.80] - 2026-09-04
 
 - Added a bundled `relayevals` skill. In a repository set up for the Relay merge gate, the agent now produces signed evidence through the gate's own loop instead of running the suite itself and reporting what it saw, and it is told the four things it must never do — edit the policy, fabricate a receipt, approve this machine's signing key, or call the work done without a PASS. Where `relayevals` is not installed, nothing changes and nothing is said about it.
