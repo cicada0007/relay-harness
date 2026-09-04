@@ -49,19 +49,19 @@ Normal interactive sessions run in resident worker processes managed by a local 
 Closing the terminal UI detaches the client; it does not stop the worker. List and reconnect to active agents with:
 
 ```bash
-relay-worker list
-relay-worker attach <agent>
+relay list
+relay attach <agent>
 ```
 
 Other lifecycle commands are:
 
 ```bash
-relay-worker agents                  # Open the agents view
-relay-worker rename <agent> <name>   # Give an agent a stable readable name
-relay-worker stop <agent>            # Stop one agent
-relay-worker status                  # Inspect background services
-relay-worker doctor [--fix]          # Diagnose or repair service state
-relay-worker shutdown [--force]      # Stop all agents and services
+relay agents                  # Open the agents view
+relay rename <agent> <name>   # Give an agent a stable readable name
+relay stop <agent>            # Stop one agent
+relay status                  # Inspect background services
+relay doctor [--fix]          # Diagnose or repair service state
+relay shutdown [--force]      # Stop all agents and services
 ```
 
 Workers persist transcripts as JSONL and store feature-specific state under the session artifact directory. A worker or supervisor restart can recover session state and schedules and rehydrate retained completed RLM children without treating a terminal client as the owner of the work.
@@ -73,7 +73,7 @@ Daemon workers are process-isolated for lifecycle and failure containment, not s
 The daemon routes direct messages between active sessions and retained daemon-backed subagents. From a shell:
 
 ```bash
-relay-worker send <agent> "Please verify the latest migration"
+relay send <agent> "Please verify the latest migration"
 ```
 
 From the Python kernel, use the preloaded `agent_message` Python skill:
@@ -117,7 +117,7 @@ Relay has three related scheduling surfaces:
 |---|---|---|
 | `/heartbeat` | User | One visible recurring instruction for the current session. |
 | `rlm_heartbeat` | Agent | Multiple programmatically managed recurring instructions internal to the current session. |
-| `relay-worker schedule` | User or automation | General one-time or cron prompts targeted at an agent. |
+| `relay schedule` | User or automation | General one-time or cron prompts targeted at an agent. |
 
 ### User heartbeat
 
@@ -161,10 +161,10 @@ RLM heartbeats are distinct from the user's `/heartbeat`; the Python skill canno
 Schedule a one-time or recurring prompt for an addressable agent:
 
 ```bash
-relay-worker schedule add worker "in 30m" -- "Check the benchmark result"
-relay-worker schedule add worker "0 9 * * 1-5" -- "Review open work"
-relay-worker schedule list --all
-relay-worker schedule cancel <job-id>
+relay schedule add worker "in 30m" -- "Check the benchmark result"
+relay schedule add worker "0 9 * * 1-5" -- "Review open work"
+relay schedule list --all
+relay schedule cancel <job-id>
 ```
 
 Scheduled jobs are persisted per session and continue while the UI is detached. Due ticks are claimed before delivery so a crash does not replay an uncertain prompt, and missed ticks are coalesced rather than accumulated into an unbounded backlog.
@@ -211,7 +211,7 @@ Enable it in an interactive session:
 Or configure a run from the CLI:
 
 ```bash
-relay-worker \
+relay \
   --autonomous \
   --autonomous-gate "npm run check" \
   --autonomous-max-turns 20 \

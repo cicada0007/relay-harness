@@ -1,13 +1,21 @@
 /**
  * Advice must name the command this binary actually installs.
  *
- * The command was `relay` until 0.6.72 and is `relay-worker` now, and fourteen
- * strings kept telling people to run the old one. That is not a cosmetic slip
- * here: `relay` is a DIFFERENT PRODUCT on the same machine — relayevals installs
- * a binary by that name — so the advice did not fail, it silently ran something
- * else and printed its help. A user following the instruction to the letter got
- * `error: unknown command 'shutdown'` from a program they were not using, while
- * the agent they were trying to start stayed unstartable.
+ * The command was `relay`, became `relay-worker` in 0.6.72, and is `relay` again
+ * from 0.6.82 — which is exactly why this rule is enforced rather than
+ * remembered. Each time, strings kept naming the previous one.
+ *
+ * The 0.6.72 rename happened because `relay` was then a DIFFERENT PRODUCT on the
+ * same machine: relayevals installed a binary by that name, so advice naming
+ * `relay` did not fail — it silently ran something else and printed its help. A
+ * user following the instruction to the letter got `error: unknown command
+ * 'shutdown'` from a program they were not using.
+ *
+ * That collision is gone. relayevals withdrew its `relay` alias, deliberately,
+ * to hand the name back, and nothing claimed it for two releases. The agent is
+ * the product a customer installs and `relay` is what they type, so it takes the
+ * name; `relay-worker` remains as a second binary so that nothing already typed
+ * or scripted breaks.
  *
  * So the rule is not "keep the strings updated". It is that a command name is
  * derived from the one place that declares it, and this test is what makes the
@@ -59,6 +67,6 @@ describe("advice names the command that is actually installed", () => {
 	it("knows what the command is, so the rule above has something to be right about", () => {
 		// Guards the guard: if APP_NAME ever came back "pi" or undefined, every
 		// derived string would be wrong and nothing above would notice.
-		expect(APP_NAME).toBe("relay-worker");
+		expect(APP_NAME).toBe("relay");
 	});
 });

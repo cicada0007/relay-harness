@@ -122,10 +122,10 @@ Configure delivery in [Settings](settings.md) with `steeringMode` and `followUpM
 Sessions are saved automatically as flat JSONL files under `~/.relay/agent/sessions/`. Each session header records its working directory, which the session picker uses for project-scoped views.
 
 ```bash
-relay-worker -c                  # Continue most recent session
-relay-worker -r [path|id]        # Browse sessions or resume one directly
-relay-worker --no-session        # Ephemeral mode; do not save
-relay-worker --fork <path|id>    # Fork a session into a new session file
+relay -c                  # Continue most recent session
+relay -r [path|id]        # Browse sessions or resume one directly
+relay --no-session        # Ephemeral mode; do not save
+relay --fork <path|id>    # Fork a session into a new session file
 ```
 
 Useful session commands:
@@ -141,7 +141,7 @@ See [Sessions](sessions.md) and [Compaction](compaction.md) for details.
 
 ## Agents and Recursive Subagents
 
-Normal interactive sessions are persistent agents backed by isolated worker processes. Closing the TUI detaches the client; use `relay-worker agents`, `relay-worker list`, or `relay-worker attach <agent>` to find and reattach to running work. `relay-worker stop <agent>` stops one root agent, while `relay-worker shutdown` stops all workers and the local supervisor.
+Normal interactive sessions are persistent agents backed by isolated worker processes. Closing the TUI detaches the client; use `relay agents`, `relay list`, or `relay attach <agent>` to find and reattach to running work. `relay stop <agent>` stops one root agent, while `relay shutdown` stops all workers and the local supervisor.
 
 Within a session, the model can delegate through the `rlm` callable already available in the Python REPL:
 
@@ -198,29 +198,29 @@ Use `/chats share` to upload the session as a secret GitHub gist (`/share` still
 ## CLI Reference
 
 ```bash
-relay-worker [options] [@files...] [messages...]
+relay [options] [@files...] [messages...]
 ```
 
 ### Shell Commands
 
 ```bash
-relay-worker agents
-relay-worker list [--all]
-relay-worker attach <agent>
-relay-worker stop <agent>
-relay-worker rename <agent> <name>
-relay-worker send <agent> <message>
-relay-worker schedule <list|add|cancel>
-relay-worker status
-relay-worker doctor [--fix]
-relay-worker shutdown [--force]
+relay agents
+relay list [--all]
+relay attach <agent>
+relay stop <agent>
+relay rename <agent> <name>
+relay send <agent> <message>
+relay schedule <list|add|cancel>
+relay status
+relay doctor [--fix]
+relay shutdown [--force]
 
-relay-worker package install <source> [--local]
-relay-worker package remove <source> [--local]
-relay-worker package list
-relay-worker package update [source]
-relay-worker update [--force]
-relay-worker config
+relay package install <source> [--local]
+relay package remove <source> [--local]
+relay package list
+relay package update [source]
+relay update [--force]
+relay config
 ```
 
 See [Relay Packages](packages.md) for package sources and security notes.
@@ -237,7 +237,7 @@ See [Relay Packages](packages.md) for package sources and security notes.
 In print mode, Relay also reads piped stdin and merges it into the initial prompt:
 
 ```bash
-cat README.md | relay-worker -p "Summarize this text"
+cat README.md | relay -p "Summarize this text"
 ```
 
 ### Model Options
@@ -250,7 +250,7 @@ cat README.md | relay-worker -p "Summarize this text"
 | `--thinking <level>` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` |
 | `--models <patterns>` | Comma-separated patterns for Ctrl+P cycling |
 
-Use `relay-worker model list [search]` to list available models.
+Use `relay model list [search]` to list available models.
 
 ### Session Options
 
@@ -262,7 +262,7 @@ Use `relay-worker model list [search]` to list available models.
 | `--session-dir <dir>` | Custom session storage directory |
 | `--no-session` | Ephemeral mode; do not save |
 
-Use `relay-worker session export <file> [output]` to export a session to HTML.
+Use `relay session export <file> [output]` to export a session to HTML.
 
 ### Tool Options
 
@@ -291,7 +291,7 @@ Built-in tools: `ipython`.
 Combine `--no-*` with explicit flags to load exactly what you need, ignoring settings. Example:
 
 ```bash
-relay-worker --no-extensions -e ./my-extension.ts
+relay --no-extensions -e ./my-extension.ts
 ```
 
 ### Autonomous Options
@@ -316,7 +316,7 @@ After each assistant response, configured gates run before the ordinary continua
 For example, this noninteractive run uses a locally available model configuration, skips startup network operations, and bounds every autonomous budget while requiring the project check to pass:
 
 ```bash
-relay-worker -p \
+relay -p \
   --autonomous \
   --autonomous-gate "npm run check" \
   --autonomous-gate-retries 2 \
@@ -353,37 +353,37 @@ Goals are separate from autonomous mode: `--goal <objective>` starts a persisten
 Prefix files with `@` to include them in the message:
 
 ```bash
-relay-worker @prompt.md "Answer this"
-relay-worker -p @screenshot.png "What's in this image?"
-relay-worker @code.ts @test.ts "Review these files"
+relay @prompt.md "Answer this"
+relay -p @screenshot.png "What's in this image?"
+relay @code.ts @test.ts "Review these files"
 ```
 
 ### Examples
 
 ```bash
 # Interactive with initial prompt
-relay-worker "List all .ts files in src/"
+relay "List all .ts files in src/"
 
 # Non-interactive
-relay-worker -p "Summarize this codebase"
+relay -p "Summarize this codebase"
 
 # Non-interactive with piped stdin
-cat README.md | relay-worker -p "Summarize this text"
+cat README.md | relay -p "Summarize this text"
 
 # Different model
-relay-worker --provider openai --model gpt-4o "Help me refactor"
+relay --provider openai --model gpt-4o "Help me refactor"
 
 # Model with provider prefix
-relay-worker --model openai/gpt-4o "Help me refactor"
+relay --model openai/gpt-4o "Help me refactor"
 
 # Model with thinking level shorthand
-relay-worker --model sonnet:high "Solve this complex problem"
+relay --model sonnet:high "Solve this complex problem"
 
 # Limit model cycling
-relay-worker --models "claude-*,gpt-4o"
+relay --models "claude-*,gpt-4o"
 
 # Restrict to the built-in Python REPL tool
-relay-worker --tools ipython -p "Review the code"
+relay --tools ipython -p "Review the code"
 ```
 
 ### Environment Variables

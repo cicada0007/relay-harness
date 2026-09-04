@@ -35,7 +35,7 @@ Relay loads skills from:
 - Packages: `skills/` directories or `relay.skills` entries in `package.json`
 - Settings: `skills` array with files or directories
 - CLI: `--skill <path>` (repeatable, additive even with `--no-skills`)
-- Built-in: `skills/` shipped with the relay-worker package (lowest precedence)
+- Built-in: `skills/` shipped with the relay package (lowest precedence)
 
 Discovery rules:
 - In `~/.relay/agent/skills/` and `.relay/agent/skills/`, direct root `.md` files are discovered as individual skills

@@ -76,11 +76,11 @@ Manage generic servers from either the shell (which exits without starting an
 agent) or the TUI. Both surfaces update only `~/.relay/agent/settings.json`:
 
 ```bash
-relay-worker mcp add remote --url https://mcp.example.com/mcp --bearer-token-env-var EXAMPLE_TOKEN
-relay-worker mcp add local --cwd /absolute/path --env TOKEN=EXAMPLE_TOKEN -- node server.js --stdio
-relay-worker mcp list
-relay-worker mcp get remote
-relay-worker mcp remove remote
+relay mcp add remote --url https://mcp.example.com/mcp --bearer-token-env-var EXAMPLE_TOKEN
+relay mcp add local --cwd /absolute/path --env TOKEN=EXAMPLE_TOKEN -- node server.js --stdio
+relay mcp list
+relay mcp get remote
+relay mcp remove remote
 ```
 
 Use the same forms after `/mcp` in the TUI. Add `--oauth` for the existing OAuth

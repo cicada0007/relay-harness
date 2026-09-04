@@ -22,7 +22,7 @@ pkg install nodejs termux-api git ripgrep
 curl -fsSL https://relayevals.com/install.sh | bash
 
 # Run Relay
-relay-worker
+relay
 ```
 
 To run from source instead, you need a checkout of the Relay repository. Relay is developed privately, so this route is for maintainers and vouched contributors who already have access; everyone else should use the installer above.

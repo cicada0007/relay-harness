@@ -58,10 +58,10 @@ The hidden `/debug` command writes `~/.relay/agent/relay-debug.log` with rendere
 Useful service commands:
 
 ```bash
-relay-worker status
-relay-worker doctor
-relay-worker doctor --fix
-relay-worker shutdown
+relay status
+relay doctor
+relay doctor --fix
+relay shutdown
 ```
 
 ## Validation

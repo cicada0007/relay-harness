@@ -7,7 +7,7 @@ RPC mode enables headless operation of the coding agent via a JSON protocol over
 ## Starting RPC Mode
 
 ```bash
-relay-worker --mode rpc [options]
+relay --mode rpc [options]
 ```
 
 Common options:
@@ -1368,7 +1368,7 @@ import subprocess
 import json
 
 proc = subprocess.Popen(
-    ["relay-worker", "--mode", "rpc", "--no-session"],
+    ["relay", "--mode", "rpc", "--no-session"],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     text=True
@@ -1407,7 +1407,7 @@ For a complete example of handling the extension UI protocol, see [`examples/rpc
 const { spawn } = require("child_process");
 const { StringDecoder } = require("string_decoder");
 
-const agent = spawn("relay-worker", ["--mode", "rpc", "--no-session"]);
+const agent = spawn("relay", ["--mode", "rpc", "--no-session"]);
 
 function attachJsonlReader(stream, onLine) {
     const decoder = new StringDecoder("utf8");

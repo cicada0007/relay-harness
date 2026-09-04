@@ -87,9 +87,9 @@ Disable analytics with any of:
 ```
 
 ```bash
-RELAY_TELEMETRY=0 relay-worker
-DO_NOT_TRACK=1 relay-worker
-relay-worker --offline
+RELAY_TELEMETRY=0 relay
+DO_NOT_TRACK=1 relay
+relay --offline
 ```
 
 `RELAY_TELEMETRY_ENDPOINT` overrides the ingestion endpoint for development and self-hosted deployments.
@@ -274,7 +274,7 @@ Paths in `~/.relay/agent/settings.json` resolve relative to `~/.relay/agent`. Pa
 | `prompts` | string[] | `[]` | Local prompt template paths or directories |
 | `themes` | string[] | `[]` | Local theme file paths or directories |
 | `enableSkillCommands` | boolean | `true` | Register skills as `/skill:name` commands |
-| `enableBuiltinSkills` | boolean | `true` | Load built-in skills shipped with relay-worker |
+| `enableBuiltinSkills` | boolean | `true` | Load built-in skills shipped with relay |
 | `bundledSkills.websearch` | boolean | `true` | Load the built-in `websearch` skill |
 
 Arrays support glob patterns and exclusions. Use `!pattern` to exclude. Use `+path` to force-include an exact path and `-path` to force-exclude an exact path.

@@ -254,7 +254,7 @@ describe("herdrAgentStateExtension", () => {
 		// The wire name, spelled out: asserting it against APP_NAME would read it
 		// from the same constant the source does, and could not fail. A rename is a
 		// deliberate edit here because something outside this process matches on it.
-		expect(requests[0]?.params.agent).toBe("relay-worker");
+		expect(requests[0]?.params.agent).toBe("relay");
 		expect(requests[0]?.params.pane_id).toBe("w1:p1");
 		expect(requests[0]?.params.state).toBe("idle");
 		expect(requests[0]?.params.agent_session_path).toBe("/tmp/session.jsonl");
@@ -277,7 +277,7 @@ describe("herdrAgentStateExtension", () => {
 		// The wire name, spelled out: asserting it against APP_NAME would read it
 		// from the same constant the source does, and could not fail. A rename is a
 		// deliberate edit here because something outside this process matches on it.
-		expect(requests[3]?.params.agent).toBe("relay-worker");
+		expect(requests[3]?.params.agent).toBe("relay");
 	});
 
 	it("unsubscribes the shared-bus herdr:blocked listener on shutdown", async () => {

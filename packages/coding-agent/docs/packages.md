@@ -20,18 +20,18 @@ Relay packages bundle extensions, skills, prompt templates, and themes so you ca
 > **Security:** Relay packages run with full system access. Extensions execute arbitrary code, and skills can instruct the model to perform any action including running executables. Review source code before installing third-party packages.
 
 ```bash
-relay-worker package install npm:@foo/bar@1.0.0
-relay-worker package install git:github.com/user/repo@v1
-relay-worker package install https://github.com/user/repo  # raw URLs work too
-relay-worker package install /absolute/path/to/package
-relay-worker package install ./relative/path/to/package
+relay package install npm:@foo/bar@1.0.0
+relay package install git:github.com/user/repo@v1
+relay package install https://github.com/user/repo  # raw URLs work too
+relay package install /absolute/path/to/package
+relay package install ./relative/path/to/package
 
-relay-worker package remove npm:@foo/bar
-relay-worker package list                  # show installed packages from settings
-relay-worker package update                # update all non-pinned packages
-relay-worker package update npm:@foo/bar   # update one package
-relay-worker update                        # update Relay
-relay-worker update --force                # reinstall Relay even if current
+relay package remove npm:@foo/bar
+relay package list                  # show installed packages from settings
+relay package update                # update all non-pinned packages
+relay package update npm:@foo/bar   # update one package
+relay update                        # update Relay
+relay update --force                # reinstall Relay even if current
 ```
 
 By default, `package install` and `package remove` write to global settings (`~/.relay/agent/settings.json`). Use `--local` to write to project settings (`.relay/agent/settings.json`) instead. Project settings can be shared with your team, and Relay installs any missing packages automatically on startup.
@@ -39,13 +39,13 @@ By default, `package install` and `package remove` write to global settings (`~/
 To try a package without installing it, use `--extension` or `-e`. This installs to a temporary directory for the current run only:
 
 ```bash
-relay-worker -e npm:@foo/bar
-relay-worker -e git:github.com/user/repo
+relay -e npm:@foo/bar
+relay -e git:github.com/user/repo
 ```
 
 ## Package Sources
 
-Relay accepts three source types in settings and `relay-worker package install`.
+Relay accepts three source types in settings and `relay package install`.
 
 ### npm
 
@@ -54,7 +54,7 @@ npm:@scope/pkg@1.2.3
 npm:pkg
 ```
 
-- Versioned specs are pinned and skipped by `relay-worker package update`.
+- Versioned specs are pinned and skipped by `relay package update`.
 - Global installs use `npm install -g`.
 - Project installs go under `.relay/agent/npm/`.
 - Set `npmCommand` in `settings.json` to pin npm package lookup and install operations to a specific wrapper command such as `mise` or `asdf`.
@@ -81,20 +81,20 @@ ssh://git@github.com/user/repo@v1
 - HTTPS and SSH URLs are both supported.
 - SSH URLs use your configured SSH keys automatically (respects `~/.ssh/config`).
 - For non-interactive runs (for example CI), you can set `GIT_TERMINAL_PROMPT=0` to disable credential prompts and set `GIT_SSH_COMMAND` (for example `ssh -o BatchMode=yes -o ConnectTimeout=5`) to fail fast.
-- Refs pin the package and skip `relay-worker package update`.
+- Refs pin the package and skip `relay package update`.
 - Cloned to `~/.relay/agent/git/<host>/<path>` (global) or `.relay/agent/git/<host>/<path>` (project).
 - Runs `npm install` after clone or pull if `package.json` exists.
 
 **SSH examples:**
 ```bash
 # git@host:path shorthand (requires git: prefix)
-relay-worker package install git:git@github.com:user/repo
+relay package install git:git@github.com:user/repo
 
 # ssh:// protocol format
-relay-worker package install ssh://git@github.com/user/repo
+relay package install ssh://git@github.com/user/repo
 
 # With version ref
-relay-worker package install git:git@github.com:user/repo@v1.0.0
+relay package install git:git@github.com:user/repo@v1.0.0
 ```
 
 ### Local Paths
@@ -225,7 +225,7 @@ Filter what a package loads using the object form in settings:
 
 ## Enable and Disable Resources
 
-Use `relay-worker config` to enable or disable extensions, skills, prompt templates, and themes from installed packages and local directories. This works for both global (`~/.relay/agent`) and project (`.relay/agent/`) scopes.
+Use `relay config` to enable or disable extensions, skills, prompt templates, and themes from installed packages and local directories. This works for both global (`~/.relay/agent`) and project (`.relay/agent/`) scopes.
 
 ## Scope and Deduplication
 

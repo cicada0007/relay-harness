@@ -4,11 +4,12 @@
 	"description": "Coding agent CLI with a persistent Python REPL kernel and session management",
 	"type": "module",
 	"piConfig": {
-		"name": "relay-worker",
+		"name": "relay",
 		"configDir": ".relay/agent",
 		"envPrefix": "RELAY"
 	},
 	"bin": {
+		"relay": "dist/bundle/cli.js",
 		"relay-worker": "dist/bundle/cli.js"
 	},
 	"main": "./dist/index.js",
