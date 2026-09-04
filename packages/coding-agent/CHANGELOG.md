@@ -5,6 +5,15 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.83] - 2026-09-04
+
+- Fixed 0.6.82, which announced the command as `relay` and shipped a tarball
+  still calling itself `relay-worker`. The release packer rewrites the command
+  name at pack time from constants of its own, so renaming it everywhere else
+  changed nothing a user would ever see. `relay` is the command now, in the
+  artifact as well as the source, and `relay-worker` remains as a second name so
+  nothing already typed or scripted breaks.
+
 ## [0.6.82] - 2026-09-04
 
 - The command is `relay`. One product, one name — being told to type
