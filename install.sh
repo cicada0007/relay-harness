@@ -119,6 +119,7 @@ main() {
 
 	download_relay_package "$version" "$tarball_url" "$tarball_path"
 	install_relay_package "$tarball_path"
+	link_relay_alias
 	rm -rf "$download_dir"
 	relay_download_dir=
 
@@ -1619,6 +1620,36 @@ Finalizing npm install."
 			"$npm_install_details" \
 			env RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1 npm install -g --no-fund --no-audit --loglevel=error --progress=false "$tarball_path"
 	fi
+}
+
+# `relay` is what people type. The command is relay-worker — that name was
+# chosen deliberately, because Relay is the harness that DRIVES coding agents
+# and this fork is one of the things it drives, so one word naming both sides of
+# that relationship was the thing being fixed. The short name is a convenience
+# on top, not a rename back.
+#
+# IT IS NEVER DECLARED IN package.json's `bin`. npm would then own the name, and
+# for anyone who already has a different `relay` on PATH npm either clobbers it
+# or refuses to install at all — turning somebody else's tool into our problem,
+# or our install into theirs. A symlink made here can ask first.
+#
+# So: created only when nothing called `relay` exists, and removed only if it is
+# ours. A `relay` belonging to any other tool is left exactly where it is, which
+# is the same rule the relayevals installer already follows in the other
+# direction.
+link_relay_alias() {
+	relay_target=$(command -v relay-worker 2>/dev/null) || return 0
+	[ -n "$relay_target" ] || return 0
+	relay_bin_dir=$(dirname "$relay_target")
+	relay_alias="$relay_bin_dir/relay"
+
+	if [ -e "$relay_alias" ] || [ -L "$relay_alias" ]; then
+		# Ours already, or somebody else's. Either way, nothing to do.
+		return 0
+	fi
+	[ -w "$relay_bin_dir" ] || return 0
+	ln -s relay-worker "$relay_alias" 2>/dev/null || return 0
+	printf '  Also available as: relay\n'
 }
 
 main "$@"
