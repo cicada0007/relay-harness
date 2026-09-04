@@ -986,3 +986,62 @@ describe("what /relay status and /relay refresh do", () => {
 		expect(text(status)).not.toContain("acme");
 	});
 });
+
+/**
+ * What signing in costs you in privacy, said before you do it.
+ *
+ * THE SENTENCE THIS REPLACED. The signed-out screen promised that signing in
+ * "records which team this machine belongs to, and nothing else" — true when it
+ * was written, and false from the moment a signed-in machine began reporting
+ * what its sessions cost. A promise the product has quietly outgrown is worse
+ * than no promise, and this is the screen someone reads BEFORE deciding, which
+ * makes it the one place the disclosure has to appear.
+ *
+ * These are pinned because the failure mode is silent: the reporting keeps
+ * working perfectly with the sentence deleted, and nobody finds out until
+ * somebody reads the code.
+ */
+describe("what the account screen admits to sending", () => {
+	const notes = (status: ReturnType<typeof describeRelayAccount>) => status.notes.join("\n");
+
+	it("tells you before you sign in, not after", () => {
+		const out = notes(describeRelayAccount(undefined, undefined, NOW));
+
+		expect(out).toContain("counts and money only");
+		expect(out).toContain("never your code, file names or prompts");
+		// And names the way out in the same breath.
+		expect(out).toContain("/account reporting off");
+	});
+
+	it("REGRESSION GUARD: no longer claims it records nothing else", () => {
+		const out = notes(describeRelayAccount(undefined, undefined, NOW));
+
+		expect(out).not.toContain("and nothing else");
+	});
+
+	it("says what a signed-in machine is doing right now", () => {
+		const on = notes(describeRelayAccount(ACCOUNT, cachedWith(), NOW, { usageReporting: true }));
+
+		expect(on).toContain("reports what each session costs");
+		expect(on).toContain("/account reporting off");
+	});
+
+	/* Someone who opted out must not read a screen telling them it is happening.
+	   This is the half that is easy to leave out, because the feature works
+	   either way and only the sentence is wrong. */
+	it("says the opposite when somebody opted out", () => {
+		const off = notes(describeRelayAccount(ACCOUNT, cachedWith(), NOW, { usageReporting: false }));
+
+		expect(off).toContain("does not report what its sessions cost");
+		expect(off).toContain("/account reporting on");
+		expect(off).not.toContain("reports what each session costs");
+	});
+
+	/* Unknown is not a third state to invent wording for: the setting defaults to
+	   on, so an absent value describes what will actually happen. */
+	it("describes the default when the setting was not handed in", () => {
+		const out = notes(describeRelayAccount(ACCOUNT, cachedWith(), NOW));
+
+		expect(out).toContain("reports what each session costs");
+	});
+});

@@ -9802,6 +9802,19 @@ export class InteractiveMode {
 			return;
 		}
 
+		/* An opt-out nobody can reach is not an opt-out. One command, both
+		   directions, and it says what it did rather than only that it worked. */
+		if (command === "reporting on" || command === "reporting off") {
+			const enabled = command === "reporting on";
+			this.settingsManager.setRelayUsageReporting(enabled);
+			this.showStatus(
+				enabled
+					? "This machine will report what each session costs — counts and money only, never your code, file names or prompts."
+					: "Stopped. This machine will not report what its sessions cost. Nothing about how the agent runs changes.",
+			);
+			return;
+		}
+
 		if (command === "status" || command === "refresh") {
 			this.echoLocalCommand(text);
 			// What `/relay status` and `/relay refresh` ARE lives in
@@ -9809,7 +9822,11 @@ export class InteractiveMode {
 			// two wirings that decide WHICH server the user is sent to look at. This
 			// branch owns only the drawing.
 			this.printRelayAccountStatus(
-				await resolveRelayAccountStatus({ command, ports: this.createRelaySignInPorts() }),
+				await resolveRelayAccountStatus({
+					command,
+					ports: this.createRelaySignInPorts(),
+					usageReporting: this.settingsManager.getRelayUsageReporting(),
+				}),
 			);
 			return;
 		}

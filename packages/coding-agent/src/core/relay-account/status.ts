@@ -31,6 +31,14 @@ export interface RelayStatusRequest {
 	ports: EntitlementsPorts;
 	/** Where a NEW sign-in would go. Read here rather than in summary.ts, which has no env. */
 	env?: NodeJS.ProcessEnv;
+	/**
+	 * Whether this machine reports what its sessions cost.
+	 *
+	 * Handed in for the same reason `env` is: this module and summary.ts both
+	 * describe state rather than owning it, and the settings store lives with
+	 * the caller. Absent means the status block describes the default.
+	 */
+	usageReporting?: boolean;
 	paths?: RefreshPaths;
 }
 
@@ -76,6 +84,7 @@ export async function resolveRelayAccountStatus(request: RelayStatusRequest): Pr
 		// Handed in only so a disagreement can be named. Nothing prefers one over
 		// the other, and neither one is treated as a fault.
 		ambientServer: relayServerOrigin(request.env),
+		...(request.usageReporting === undefined ? {} : { usageReporting: request.usageReporting }),
 	});
 	return note === undefined ? { status } : { status, note };
 }

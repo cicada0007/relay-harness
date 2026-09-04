@@ -46,6 +46,14 @@ export interface RelayAccountStatus {
  */
 export interface RelayAccountContext {
 	ambientServer?: string;
+	/**
+	 * Whether this machine reports what its sessions cost.
+	 *
+	 * Passed in rather than read here, because this module builds sentences and
+	 * does not own settings. Absent means unknown, and an unknown state is
+	 * described as the default rather than asserted either way.
+	 */
+	usageReporting?: boolean;
 }
 
 export const RELAY_PRICING_URL = "relayevals.com/pricing";
@@ -152,7 +160,13 @@ export function describeRelayAccount(
 			rows: [{ label: "Account", value: "not signed in" }],
 			notes: [
 				SAME_ON_EVERY_PLAN,
-				"Signing in records which team this machine belongs to, and nothing else.",
+				/* THIS SENTENCE USED TO END "and nothing else", which was true until a
+				   signed-in machine began reporting what its sessions cost. A promise
+				   in the product that the code has quietly outgrown is worse than no
+				   promise, and this is the screen someone reads BEFORE deciding to
+				   sign in — which makes it the one place the disclosure has to be. */
+				"Signing in records which team this machine belongs to, and reports what each session costs — counts and money only, never your code, file names or prompts.",
+				"You can turn that off at any time with /account reporting off.",
 				`Sign in with /account login. Plans are listed at ${RELAY_PRICING_URL}.`,
 			],
 		};
@@ -192,6 +206,14 @@ export function describeRelayAccount(
 
 	const notes = [SAME_ON_EVERY_PLAN];
 	if (elsewhere) notes.push(elsewhere);
+	/* Stated on the status screen, not only at sign-in. Somebody who signed in
+	   months ago should be able to find out what this machine sends without
+	   reading a changelog, and be one command away from stopping it. */
+	notes.push(
+		context.usageReporting === false
+			? "This machine does not report what its sessions cost. /account reporting on turns that back on."
+			: "This machine reports what each session costs — counts and money only, never your code, file names or prompts. /account reporting off stops it.",
+	);
 	if (cached.features.length > 0) {
 		// Named as what they are — things the website does for the team — so that no
 		// reading of this line suggests the agent behaves differently because of them.

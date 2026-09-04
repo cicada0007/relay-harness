@@ -212,7 +212,10 @@ describe("built-in slash commands", () => {
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "account")).toMatchObject({
 			description: "Sign in to Relay with GitHub; your team and plan",
-			argumentHint: "[status|login|logout|refresh]",
+			// `reporting` joined the list when a signed-in machine began reporting
+			// what its sessions cost. A subcommand missing from the hint is a
+			// subcommand nobody discovers, which for an opt-out is the whole point.
+			argumentHint: "[status|login|logout|refresh|reporting]",
 			takesArgument: true,
 			aliases: ["relay"],
 		});

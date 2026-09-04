@@ -167,7 +167,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "account",
 		description: surfaced("account"),
-		argumentHint: "[status|login|logout|refresh]",
+		argumentHint: "[status|login|logout|refresh|reporting]",
 		takesArgument: true,
 	},
 	{ name: "logout", description: surfaced("logout") },
