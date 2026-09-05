@@ -164,6 +164,32 @@ function releaseTarballUrl(baseUrl, version, tarballFile) {
 	return `${baseUrl}/releases/v${version}/${tarballFile}`;
 }
 
+/**
+ * THE SHIPPED CLI CARRIES ITS OWN INTERNAL PACKAGES, it does not point at them.
+ *
+ * The three internal dependencies used to be rewritten to this release's own
+ * HTTPS tarball URLs. npm 12 refuses that outright — error code EALLOWREMOTE,
+ * "Fetching packages of type remote have been disabled" — so installing the
+ * published CLI tarball failed on every machine with a current npm, which is
+ * every machine on Node 24 and up. The user log named the first one it hit and
+ * stopped there:
+ *
+ *     Refusing to fetch "@relay/agent-core@https://…/relay-core-0.6.85.tgz"
+ *
+ * Reproduced against npm 12.0.2 before this change, and again after it to
+ * prove the fix rather than assume it.
+ *
+ * So the internal packages are BUNDLED: copied into the staged node_modules
+ * and listed in bundledDependencies, which npm packs into the tarball and
+ * installs without resolving anything. The dependency range stops being a URL
+ * and becomes the exact release version, which is what a bundled dependency
+ * should say — a statement about what is inside the tarball, not an address to
+ * go and fetch.
+ *
+ * The separate relay-core / relay-ai / relay-tui tarballs are still published.
+ * Installers already in the wild reference them by URL, and withdrawing them
+ * would break the versions this change cannot reach.
+ */
 function rewriteInternalDependencies(dependencies, internalPackageUrls) {
 	if (!dependencies) return undefined;
 	const rewritten = {};
@@ -173,6 +199,32 @@ function rewriteInternalDependencies(dependencies, internalPackageUrls) {
 	return rewritten;
 }
 
+/** A bundled dependency states the version it is bundled at, never a URL. */
+function pinBundledDependencies(dependencies, internalPackageNames, releaseVersion) {
+	if (!dependencies) return undefined;
+	const pinned = {};
+	for (const [name, range] of Object.entries(dependencies)) {
+		pinned[name] = internalPackageNames.has(name) ? releaseVersion : range;
+	}
+	return pinned;
+}
+
+/**
+ * Copy each staged internal package into the CLI's node_modules.
+ *
+ * The STAGED copy, not the source tree: it already carries the release name,
+ * version and trimmed file list, so what lands inside the tarball is exactly
+ * the package that would otherwise have been fetched from the URL.
+ */
+function bundleInternalPackages(stagingDir, stagingRoot, internalDirs, sourcePackageNames) {
+	for (const packageDir of internalDirs) {
+		const name = sourcePackageNames.get(packageDir);
+		const target = join(stagingDir, "node_modules", ...name.split("/"));
+		mkdirSync(dirname(target), { recursive: true });
+		cpSync(join(stagingRoot, packageDir), target, { recursive: true });
+	}
+}
+
 function releaseScripts(sourceScripts) {
 	if (!sourceScripts?.postinstall) return undefined;
 	return {
@@ -180,15 +232,34 @@ function releaseScripts(sourceScripts) {
 	};
 }
 
-function createReleasePackageJson(sourcePackage, packageName, releaseVersion, internalPackageUrls, baseUrl) {
+function createReleasePackageJson(
+	sourcePackage,
+	packageName,
+	releaseVersion,
+	internalPackageUrls,
+	baseUrl,
+	bundledNames,
+) {
+	/* The CLI bundles its internal packages; everything else keeps the URL
+	   rewrite, because those artifacts are consumed by URL from older
+	   installers that are already published and cannot be changed. */
+	const bundles = bundledNames !== undefined && bundledNames.size > 0;
 	const packageJson = {
 		...sourcePackage,
 		name: packageName,
 		version: releaseVersion,
-		dependencies: rewriteInternalDependencies(sourcePackage.dependencies, internalPackageUrls),
-		optionalDependencies: rewriteInternalDependencies(sourcePackage.optionalDependencies, internalPackageUrls),
+		dependencies: bundles
+			? pinBundledDependencies(sourcePackage.dependencies, bundledNames, releaseVersion)
+			: rewriteInternalDependencies(sourcePackage.dependencies, internalPackageUrls),
+		optionalDependencies: bundles
+			? pinBundledDependencies(sourcePackage.optionalDependencies, bundledNames, releaseVersion)
+			: rewriteInternalDependencies(sourcePackage.optionalDependencies, internalPackageUrls),
 		scripts: releaseScripts(sourcePackage.scripts),
 	};
+
+	if (bundles) {
+		packageJson.bundledDependencies = [...bundledNames].sort();
+	}
 
 	delete packageJson.devDependencies;
 	delete packageJson.overrides;
@@ -303,15 +374,31 @@ function main() {
 		const sourcePackage = sourcePackages.get(releasePackage.packageDir);
 		const packageName = packageNames.get(releasePackage.packageDir);
 		const stagingDir = join(stagingRoot, releasePackage.packageDir);
+		/* Internal packages are staged before the CLI (they precede it in
+		   releasePackages), so by the time this runs their staged directories
+		   exist and can be copied in whole. */
+		const isCli = releasePackage.packageDir === "coding-agent";
+		const internalDirs = releasePackages
+			.filter((entry) => entry.packageDir !== "coding-agent")
+			.map((entry) => entry.packageDir);
+		const bundledNames = isCli
+			? new Set(internalDirs.map((packageDir) => sourcePackageNames.get(packageDir)))
+			: undefined;
+
 		const packageJson = createReleasePackageJson(
 			sourcePackage,
 			packageName,
 			releaseVersion,
 			internalPackageUrls,
 			args.baseUrl,
+			bundledNames,
 		);
 
 		copyPackageContents(packagePath(releasePackage.packageDir), stagingDir, packageJson);
+
+		if (isCli) {
+			bundleInternalPackages(stagingDir, stagingRoot, internalDirs, sourcePackageNames);
+		}
 
 		const tarballName = run("npm", ["pack", stagingDir, "--pack-destination", artifactsDir, "--silent"], root)
 			.split("\n")
