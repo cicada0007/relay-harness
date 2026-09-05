@@ -5,6 +5,29 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.86] - 2026-09-05
+
+### Fixed
+
+- **The installer works again on current npm.** Since 0.6.85 the published CLI
+  declared its three internal packages as remote HTTPS tarballs, and npm 12
+  refuses those outright — `EALLOWREMOTE`, "Fetching packages of type remote
+  have been disabled". The documented install died before it started on every
+  machine with npm 12, which is every machine on Node 24 and up:
+
+      npm error Refusing to fetch "@relay/agent-core@https://…-0.6.85.tgz"
+
+  The CLI now bundles those packages inside its own tarball and declares them
+  in `bundledDependencies`, so npm unpacks them and resolves nothing. Their
+  specs are the exact release version rather than a URL — a statement about
+  what is inside the tarball, not an address to fetch. Verified against npm
+  12.0.2 rather than assumed. The standalone `relay-core`, `relay-ai` and
+  `relay-tui` tarballs are still published, because installers already in the
+  wild fetch them by URL.
+
+  The CLI tarball grows from 9.0M to 13.1M, against roughly 10M previously
+  pulled across four requests.
+
 ## [0.6.85] - 2026-09-04
 
 - A first run no longer asks for an API key. The connect dialog offers
