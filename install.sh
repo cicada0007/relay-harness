@@ -903,7 +903,7 @@ run_preflight_checks() {
 			status=1
 		fi
 	else
-		printf 'error: Node.js $relay_min_node or newer is required to install Relay.\n'
+		printf 'error: Node.js %s or newer is required to install Relay.\n' "$relay_min_node"
 		status=1
 	fi
 
@@ -1013,9 +1013,9 @@ install_node_npm_interactive() {
 		prompt_status=$?
 	fi
 	if [ "$prompt_status" -eq 2 ]; then
-		printf 'No terminal detected; install Node.js $relay_min_node or newer and npm, then run this installer again.\n'
+		printf 'No terminal detected; install Node.js %s or newer and npm, then run this installer again.\n' "$relay_min_node"
 	else
-		printf '\nInstall Node.js $relay_min_node or newer and npm, then run this installer again.\n'
+		printf '\nInstall Node.js %s or newer and npm, then run this installer again.\n' "$relay_min_node"
 	fi
 	return 1
 }
