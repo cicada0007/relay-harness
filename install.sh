@@ -120,6 +120,7 @@ main() {
 	download_relay_package "$version" "$tarball_url" "$tarball_path"
 	clear_stale_relay_alias
 	install_relay_package "$tarball_path"
+	verify_relay_runs
 	rm -rf "$download_dir"
 	relay_download_dir=
 
@@ -1618,6 +1619,43 @@ clear_stale_relay_alias() {
 	esac
 	rm -f "$relay_alias" 2>/dev/null || return 0
 	printf '  Removed the relay alias from an earlier install so npm can replace it.\n'
+}
+
+# THE CHECK 0.6.86 DID NOT HAVE.
+#
+# That release installed cleanly — npm exited 0, this script painted "Relay
+# installed", and the first command a user ran died with a module-resolution
+# stack trace. Nothing in between looked at the thing it had just installed.
+#
+# The success gate below is `command -v relay`, which asks whether a file is on
+# PATH. It was true. What was false was whether that file could run: npm had
+# created empty directories for four dependencies and reported success anyway.
+#
+# So run the binary. `--version` is the cheapest command that loads the real
+# entry point and therefore resolves the real dependency graph — the exact
+# thing that was broken. A failure here prints npm's install as a bad install,
+# with the interpreter's own message, instead of leaving it for the user's
+# first real command.
+#
+# Deliberately NOT fatal when the command is simply not on PATH yet: that case
+# is a shell-profile problem the caller already handles further down, and it is
+# not evidence that the install is broken.
+verify_relay_runs() {
+	relay_bin=$(command -v "$relay_cmd" 2>/dev/null) || return 0
+	[ -n "$relay_bin" ] || return 0
+
+	if smoke_output=$("$relay_bin" --version 2>&1); then
+		return 0
+	fi
+
+	relay_restore_terminal
+	printf '\n' >&2
+	printf 'error: Relay installed but does not run.\n\n' >&2
+	printf '%s\n\n' "$smoke_output" >&2
+	printf 'The install completed without an error but produced a tree that cannot\n' >&2
+	printf 'start. Please report this with the output above:\n' >&2
+	printf '  https://relayevals.com/docs\n' >&2
+	exit 1
 }
 
 install_relay_package() {
