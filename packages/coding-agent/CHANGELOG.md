@@ -5,6 +5,50 @@ different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still
 describes them as sections of this file.
 
+## [0.6.87] - 2026-09-10
+
+### Fixed
+
+- **A fresh install of 0.6.86 could not run.** `npm install` reported success,
+  the installer printed "Relay installed", and the first command died with
+  `ERR_MODULE_NOT_FOUND` naming `node_modules/undici/index.js`. Reported from a
+  clean Google Cloud Shell and reproduced here from the published bytes.
+
+  0.6.86 bundled the internal `@relay/*` packages to get past npm 12 refusing
+  HTTPS-URL dependencies. That opened two holes, neither of which makes npm
+  exit non-zero. First, npm treats a bundled package's whole subtree as
+  arriving inside the tarball, so it installed **none** of their dependencies —
+  `openai`, the Anthropic, Bedrock, Google and Mistral SDKs, `proxy-agent`,
+  `mime-types` — and the tarball did not carry them either. Second, any name
+  declared by both the CLI and a bundled package got a directory created under
+  `relay-worker/node_modules` with nothing extracted into it: an empty
+  directory, which Node resolves and then fails on. That was `undici`, `chalk`,
+  `marked` and `typebox`, with `undici` first because the CLI imports it on
+  every run.
+
+  Only a *fresh* install broke. Where an earlier version had already populated
+  those directories npm left the contents alone, which is why every upgrade
+  looked healthy and the first pristine container did not.
+
+  The packer now hoists each bundled package's dependencies onto the CLI, where
+  they have to be installed anyway for a bare import inside
+  `node_modules/@relay/ai` to resolve, and empties the bundled packages' own
+  dependency maps so npm has nothing left to mistake for bundle content. A pack
+  now fails if a bundled package declares a dependency again.
+
+- **`@opentelemetry/api` and `@opentelemetry/semantic-conventions` are declared.**
+  The bundle imports both directly and neither was in any dependency field, so
+  they resolved only by accident on machines where another package happened to
+  hoist them. Unrelated to the install bug above and reachable on any machine.
+
+### Changed
+
+- **The installer runs what it just installed.** Success was gated on
+  `command -v relay` — whether a file is on PATH, which was true the whole time
+  0.6.86 was broken. It now runs `relay --version` and, on failure, prints the
+  interpreter's own error and exits non-zero instead of leaving the crash for
+  the user's first real command.
+
 ## [0.6.86] - 2026-09-05
 
 ### Fixed

@@ -210,6 +210,117 @@ function pinBundledDependencies(dependencies, internalPackageNames, releaseVersi
 }
 
 /**
+ * THE DEPENDENCIES OF A BUNDLED PACKAGE ARE NOBODY'S JOB UNLESS WE MAKE THEM OURS.
+ *
+ * 0.6.86 shipped an install that npm reported as successful and that crashed on
+ * its first command. Bundling the internal packages (7a1fbd9, to get past npm
+ * 12 refusing HTTPS-URL deps) created two holes at once, and neither one makes
+ * npm exit non-zero:
+ *
+ *   1. npm treats a bundled package's whole subtree as arriving inside the
+ *      tarball, so it installs NONE of that package's dependencies. @relay/ai
+ *      needs openai, the Anthropic/Bedrock/Google/Mistral SDKs and proxy-agent;
+ *      none of them were installed, and the tarball does not carry them either.
+ *   2. Worse and stranger: any name declared BOTH by the CLI and by a bundled
+ *      package gets a directory created under relay-worker/node_modules and
+ *      nothing extracted into it. An EMPTY directory. Node then resolves the
+ *      package, reads "main": "index.js", and fails with ERR_MODULE_NOT_FOUND
+ *      naming a file rather than a package. That hit undici, chalk, marked and
+ *      typebox — undici first, because the CLI imports it unconditionally.
+ *
+ * Only a FRESH install breaks. Where a previous version already populated those
+ * directories npm leaves the contents alone, which is why every upgrade looked
+ * healthy and the first pristine container did not.
+ *
+ * The fix is to stop the CLI and its bundled packages from ever naming the same
+ * dependency: hoist every bundled package's dependencies into the CLI, which is
+ * where they have to be installed anyway for a bare `import "openai"` inside
+ * node_modules/@relay/ai to resolve, and then empty the bundled packages' own
+ * dependency maps so npm has nothing to mistake for bundle content.
+ */
+function collectBundledDependencies(sourcePackages, internalDirs, internalNames, cliDependencies) {
+	const dependencies = {};
+	const optionalDependencies = {};
+	const origin = new Map();
+
+	for (const packageDir of internalDirs) {
+		const source = sourcePackages.get(packageDir);
+		for (const [field, target] of [
+			["dependencies", dependencies],
+			["optionalDependencies", optionalDependencies],
+		]) {
+			for (const [name, range] of Object.entries(source?.[field] ?? {})) {
+				/* A bundled package depending on another bundled package needs
+				   nothing installed — the sibling is already in the tarball. */
+				if (internalNames.has(name)) continue;
+				/* The CLI's own range wins when it has one. Both come from the
+				   same workspace and the same lockfile, so this is a tie-break,
+				   not a policy — and it keeps the published manifest's ranges
+				   identical to the ones the CLI was tested against. */
+				if (cliDependencies?.[name] !== undefined) continue;
+				const previous = target[name];
+				if (previous !== undefined && previous !== range) {
+					throw new Error(
+						`bundled packages disagree on ${name}: ${origin.get(name)} wants ${previous}, ` +
+							`${packageDir} wants ${range}. Reconcile them in the workspace, or declare ` +
+							`${name} on the CLI so its range decides.`,
+					);
+				}
+				target[name] = range;
+				origin.set(name, packageDir);
+			}
+		}
+	}
+
+	return { dependencies, optionalDependencies };
+}
+
+/**
+ * Strip the dependency maps from the bundled copies.
+ *
+ * They were hoisted onto the CLI, so the information is not lost — and leaving
+ * them here is what made npm create empty directories for every shared name.
+ */
+function stripBundledPackageDependencies(stagingDir, internalNames) {
+	for (const name of internalNames) {
+		const manifest = join(stagingDir, "node_modules", ...name.split("/"), "package.json");
+		const packageJson = readJson(manifest);
+		delete packageJson.dependencies;
+		delete packageJson.optionalDependencies;
+		writeJson(manifest, packageJson);
+	}
+}
+
+/**
+ * The guard for the bug above, run on every pack.
+ *
+ * A comment cannot fail a build. This can: if a bundled package declares a
+ * dependency again — because someone removed the strip, or added a package that
+ * is bundled without going through it — the release stops here instead of
+ * shipping an install that npm calls successful and that dies on first run.
+ */
+function assertBundleDeclaresNoDependencies(stagingDir, internalNames) {
+	for (const name of internalNames) {
+		const manifest = join(stagingDir, "node_modules", ...name.split("/"), "package.json");
+		const packageJson = readJson(manifest);
+		for (const field of ["dependencies", "optionalDependencies"]) {
+			const declared = Object.keys(packageJson[field] ?? {});
+			if (declared.length > 0) {
+				throw new Error(
+					`bundled ${name} still declares ${field}: ${declared.join(", ")}. ` +
+						`npm would create an empty directory for every name the CLI also declares.`,
+				);
+			}
+		}
+	}
+
+	/* A bundled name legitimately appears in `dependencies` too — that is how
+	   npm knows which declared dependency the tarball satisfies — so there is
+	   nothing to assert there. What must not happen is the reverse: a bundled
+	   package naming something the CLI also names, which is the case above. */
+}
+
+/**
  * Copy each staged internal package into the CLI's node_modules.
  *
  * The STAGED copy, not the source tree: it already carries the release name,
@@ -239,20 +350,32 @@ function createReleasePackageJson(
 	internalPackageUrls,
 	baseUrl,
 	bundledNames,
+	hoistedDependencies,
 ) {
 	/* The CLI bundles its internal packages; everything else keeps the URL
 	   rewrite, because those artifacts are consumed by URL from older
 	   installers that are already published and cannot be changed. */
 	const bundles = bundledNames !== undefined && bundledNames.size > 0;
+	/* The bundled packages' dependencies are merged in here rather than left on
+	   the packages themselves. They have to be installed at this level anyway —
+	   a bare `import "openai"` from node_modules/@relay/ai resolves by walking
+	   up to relay-worker/node_modules — and naming them in both places is the
+	   empty-directory bug this release exists to fix. */
 	const packageJson = {
 		...sourcePackage,
 		name: packageName,
 		version: releaseVersion,
 		dependencies: bundles
-			? pinBundledDependencies(sourcePackage.dependencies, bundledNames, releaseVersion)
+			? {
+					...hoistedDependencies?.dependencies,
+					...pinBundledDependencies(sourcePackage.dependencies, bundledNames, releaseVersion),
+				}
 			: rewriteInternalDependencies(sourcePackage.dependencies, internalPackageUrls),
 		optionalDependencies: bundles
-			? pinBundledDependencies(sourcePackage.optionalDependencies, bundledNames, releaseVersion)
+			? {
+					...hoistedDependencies?.optionalDependencies,
+					...pinBundledDependencies(sourcePackage.optionalDependencies, bundledNames, releaseVersion),
+				}
 			: rewriteInternalDependencies(sourcePackage.optionalDependencies, internalPackageUrls),
 		scripts: releaseScripts(sourcePackage.scripts),
 	};
@@ -384,6 +507,14 @@ function main() {
 		const bundledNames = isCli
 			? new Set(internalDirs.map((packageDir) => sourcePackageNames.get(packageDir)))
 			: undefined;
+		const hoistedDependencies = isCli
+			? collectBundledDependencies(
+					sourcePackages,
+					internalDirs,
+					bundledNames,
+					sourcePackage.dependencies,
+				)
+			: undefined;
 
 		const packageJson = createReleasePackageJson(
 			sourcePackage,
@@ -392,12 +523,15 @@ function main() {
 			internalPackageUrls,
 			args.baseUrl,
 			bundledNames,
+			hoistedDependencies,
 		);
 
 		copyPackageContents(packagePath(releasePackage.packageDir), stagingDir, packageJson);
 
 		if (isCli) {
 			bundleInternalPackages(stagingDir, stagingRoot, internalDirs, sourcePackageNames);
+			stripBundledPackageDependencies(stagingDir, bundledNames);
+			assertBundleDeclaresNoDependencies(stagingDir, bundledNames);
 		}
 
 		const tarballName = run("npm", ["pack", stagingDir, "--pack-destination", artifactsDir, "--silent"], root)

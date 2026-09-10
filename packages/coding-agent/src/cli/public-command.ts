@@ -5,6 +5,7 @@ import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
 import { INTERNAL_RUNTIME_COMMAND_MARKER, parseArgs } from "./args.js";
+import { runCiAuthCommand } from "./ci-command.js";
 import {
 	findCommandSuggestion,
 	formatCommandHelp,
@@ -145,6 +146,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 		case "config":
 			if (!requireArgumentCount(args.slice(1), 0, "config")) return HANDLED;
 			return continueWith(args);
+		case "ci":
+			return runCi(args.slice(1));
 		default:
 			return continueWith(args);
 	}
@@ -274,6 +277,32 @@ async function runMcp(args: string[]): Promise<PublicCommandResult> {
 	const settingsManager = SettingsManager.create(process.cwd());
 	const result = await runMcpManagementCommand(args, settingsManager, AuthStorage.create());
 	console.log(result.message);
+	return HANDLED;
+}
+
+/**
+ * `relay ci <auth>`.
+ *
+ * VALIDATED LIKE `package`, NOT LIKE `mcp`. mcp lets its own module throw a
+ * usage string, which handlePublicCommand's catch degrades to a bare error with
+ * no hint. A CI command has to fail fast, with a nonzero exit and a sentence
+ * somebody reading a workflow log can act on — and it must never be mistaken
+ * for a chat prompt, which is what falling through to `default` would do.
+ */
+async function runCi(args: string[]): Promise<PublicCommandResult> {
+	const subcommand = args[0];
+	const children = getChildCommandSpecs(["ci"]).map((spec) => spec.path.at(-1)!);
+	if (!subcommand || !children.includes(subcommand)) {
+		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
+		return fail(
+			subcommand ? `Unknown ci command: ${subcommand}` : "Missing ci command.",
+			suggestion ? `Did you mean "${APP_NAME} ci ${suggestion}"?` : `Run "${APP_NAME} help ci" for usage.`,
+		);
+	}
+	const exitCode = await runCiAuthCommand(args.slice(1));
+	if (exitCode !== 0) {
+		process.exitCode = exitCode;
+	}
 	return HANDLED;
 }
 
