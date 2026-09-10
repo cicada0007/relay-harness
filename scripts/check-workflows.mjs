@@ -15,6 +15,14 @@
  * on a file that no YAML parser would accept. A structural proxy is not a
  * parse.
  *
+ * It also checks one wiring rule that logic tests cannot see. A gate whose
+ * script reads `pr.labels` — every label-based opt-out we have — is inert
+ * unless the workflow also listens for `labeled` and `unlabeled`: applying the
+ * label changes nothing, and the failed check sits there with no way to re-run
+ * it short of pushing a commit. The Linear gate shipped in exactly that state,
+ * and scripts/check-workflow-gates.mjs would still have passed every case,
+ * because the logic was right and only the wiring was missing.
+ *
  * This uses the real parser the repo already depends on, so it costs nothing
  * and needs no network.
  */
@@ -55,6 +63,25 @@ for (const file of files) {
 	if (jobs === undefined || Object.keys(jobs).length === 0) {
 		console.error(`${file}: declares no jobs.`);
 		failed += 1;
+		continue;
+	}
+
+	/* A script that reads pr.labels is a label-driven gate, and a label-driven
+	   gate that does not wake on label changes cannot be opted out of. */
+	const scripts = Object.values(jobs).flatMap((job) =>
+		(job?.steps ?? []).map((step) => step?.with?.script).filter((script) => typeof script === "string"),
+	);
+	const readsLabels = scripts.some((script) => script.includes("pr.labels"));
+	if (readsLabels) {
+		const types = triggers?.pull_request?.types ?? [];
+		const missing = ["labeled", "unlabeled"].filter((type) => !types.includes(type));
+		if (missing.length > 0) {
+			console.error(
+				`${file}: its script reads pr.labels, but pull_request.types is missing ${missing.join(" and ")}. ` +
+					"Applying the label would not re-run the check, so the opt-out cannot be used.",
+			);
+			failed += 1;
+		}
 	}
 }
 
