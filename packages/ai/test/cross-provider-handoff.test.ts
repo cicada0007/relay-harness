@@ -39,8 +39,8 @@ const PROVIDER_MODEL_PAIRS: ProviderModelPair[] = [
 	{ provider: "openai", model: "gpt-5-mini", label: "openai-responses-gpt-5-mini" },
 	{ provider: "azure-openai-responses", model: "gpt-4o-mini", label: "azure-openai-responses-gpt-4o-mini" },
 	{ provider: "openai-codex", model: "gpt-5.2-codex", label: "openai-codex-gpt-5.2-codex" },
-	{ provider: "github-copilot", model: "claude-sonnet-4.5", label: "copilot-claude-sonnet-4.5" },
-	{ provider: "github-copilot", model: "gpt-5.2-codex", label: "copilot-gpt-5.2-codex" },
+	{ provider: "github-copilot", model: "claude-sonnet-4.6", label: "copilot-claude-sonnet-4.6" },
+	{ provider: "github-copilot", model: "gpt-5.3-codex", label: "copilot-gpt-5.3-codex" },
 	{ provider: "github-copilot", model: "gemini-3.5-flash", label: "copilot-gemini-3.5-flash" },
 	{ provider: "github-copilot", model: "grok-4.5", label: "copilot-grok-4.5" },
 	{
@@ -92,7 +92,18 @@ describe("Cross-Provider Handoff configuration", () => {
 		const missingModels = PROVIDER_MODEL_PAIRS.filter((pair) => !resolveProviderModel(pair)).map(
 			(pair) => `${pair.provider}/${pair.model}`,
 		);
-		expect(missingModels).toEqual([]);
+		/* Named in the message, because the bare toEqual([]) reported only
+		   "expected [ …(2) ] to deeply equal []" and left the reader to work out
+		   which two. This guard fires whenever a provider renames or retires a
+		   model, which is often — github-copilot dropped claude-sonnet-4.5 and
+		   gpt-5.2-codex — so the failure should say what to edit. The ids here
+		   are deliberately literal: the point is to pin specific cross-provider
+		   combinations and be told when one stops existing. */
+		expect(
+			missingModels,
+			`these fixtures name models the catalogue no longer has: ${missingModels.join(", ")}. ` +
+				"Pick current ids for those providers and update the pair and its label.",
+		).toEqual([]);
 	});
 });
 
