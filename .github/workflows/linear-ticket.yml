@@ -2,7 +2,10 @@ name: Linear ticket
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    # labeled/unlabeled matter: the opt-out below is a label, and without these
+    # events applying it would leave the failed check sitting there with no way
+    # to re-run it except pushing a commit.
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
     branches: [main]
 
 permissions:
@@ -19,6 +22,22 @@ jobs:
         with:
           script: |
             const pr = context.payload.pull_request;
+
+            /* THE OPT-OUT THIS STEP IS NAMED FOR NOW EXISTS.
+               The step has always been called "Require a Linear ticket reference
+               or an explicit opt-out" and there was no opt-out in it: the script
+               matched a regex or failed, full stop. So work with no ticket — a
+               release, a CI repair, a dependency bump — could not pass this gate
+               by any means, and the only reason that was survivable is that
+               nothing enforces it. A gate everyone learns to ignore is worse
+               than no gate, because it still costs a red mark on every PR.
+               Matches the sibling changelog check, which reads its own
+               no-changelog label the same way. */
+            if (pr.labels.some((label) => label.name === "no-linear")) {
+              core.info("no-linear label applied; skipping the ticket requirement.");
+              return;
+            }
+
             const text = `${pr.title}\n${pr.body ?? ""}\n${pr.head.ref}`;
             const ticket = /\beng-\d+\b|linear\.app\/[\w-]+\/issue\/[a-z]+-\d+/i;
             if (ticket.test(text)) {
@@ -29,6 +48,7 @@ jobs:
               [
                 "No Linear ticket is linked in this pull request.",
                 "Add the ticket ID (e.g. ENG-1234) or a linear.app issue link to the PR title or description,",
-                "or use a branch named after the ticket (e.g. eng-1234).",
+                "use a branch named after the ticket (e.g. eng-1234),",
+                "or apply the no-linear label for work that has no ticket.",
               ].join(" "),
             );
