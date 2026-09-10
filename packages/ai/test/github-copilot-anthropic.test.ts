@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getModel } from "../src/models.js";
 import type { Context } from "../src/types.js";
 
@@ -48,6 +48,14 @@ vi.mock("@anthropic-ai/sdk", () => {
 });
 
 describe("Copilot Claude via Anthropic Messages", () => {
+	/* mockState is module-scoped and hoisted, so without this a test reads
+	   whatever the previous one left behind and an assertion can pass on stale
+	   values from a different model. */
+	beforeEach(() => {
+		mockState.constructorOpts = undefined;
+		mockState.createParams = undefined;
+	});
+
 	const context: Context = {
 		systemPrompt: "You are a helpful assistant.",
 		messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
@@ -80,14 +88,24 @@ describe("Copilot Claude via Anthropic Messages", () => {
 		expect(beta).not.toContain("fine-grained-tool-streaming");
 
 		const params = mockState.createParams!;
-		expect(params.model).toBe("claude-sonnet-4.5");
+		/* The model the provider sends must be the model it was handed. Asserted
+		   against model.id rather than a literal: this line read
+		   "claude-sonnet-4.5" while the getModel call above asked for 4.6, so it
+		   failed the day upstream renamed the model and kept failing, telling
+		   nobody anything about the provider. */
+		expect(params.model).toBe(model.id);
 		expect(params.stream).toBe(true);
 		expect(params.max_tokens).toBeGreaterThan(0);
 		expect(Array.isArray(params.messages)).toBe(true);
 	});
 
 	it("includes interleaved-thinking beta when reasoning is enabled", async () => {
-		const model = getModel("github-copilot", "claude-sonnet-4.6");
+		/* Haiku 4.5, deliberately. The beta is only sent to models that do NOT
+		   have adaptive thinking built in — see supportsAdaptiveThinking in the
+		   provider — so pointing this at Sonnet 4.6 asserted a header the
+		   product intentionally omits, and the test was failing for being wrong
+		   rather than for finding anything. */
+		const model = getModel("github-copilot", "claude-haiku-4.5");
 		const { streamAnthropic } = await import("../src/providers/anthropic.js");
 		const s = streamAnthropic(model, context, {
 			apiKey: "tid_copilot_session_test_token",
@@ -99,5 +117,25 @@ describe("Copilot Claude via Anthropic Messages", () => {
 
 		const headers = mockState.constructorOpts!.defaultHeaders as Record<string, string>;
 		expect(headers["anthropic-beta"]).toContain("interleaved-thinking-2025-05-14");
+	});
+
+	it("omits the interleaved-thinking beta on adaptive-thinking models", async () => {
+		/* The other half, which nothing covered. Sonnet 4.6 and the Opus 4.6+
+		   family have interleaved thinking built in, so the beta is redundant
+		   there and deprecated on Opus. Nothing asserted that, which is why the
+		   test above could be pointed at 4.6 and look like a product failure
+		   instead of a test that had drifted onto the wrong model. */
+		const model = getModel("github-copilot", "claude-sonnet-4.6");
+		const { streamAnthropic } = await import("../src/providers/anthropic.js");
+		const s = streamAnthropic(model, context, {
+			apiKey: "tid_copilot_session_test_token",
+			interleavedThinking: true,
+		});
+		for await (const event of s) {
+			if (event.type === "error") break;
+		}
+
+		const headers = mockState.constructorOpts!.defaultHeaders as Record<string, string>;
+		expect(headers["anthropic-beta"] ?? "").not.toContain("interleaved-thinking-2025-05-14");
 	});
 });
