@@ -47,6 +47,10 @@ _CANCEL_KILL_WAIT = 2.0
 # refuses to retire the journal record. Matches _CANCEL_KILL_WAIT: the
 # cancel path has always confirmed death, and the reap path did not.
 _REAP_KILL_WAIT = 2.0
+# The same confirmation at interpreter exit, kept short. Shutdown must not hang
+# on a stubborn group; when it does not die in time the record simply stays
+# active and the host reaper collects it, which is the safe direction.
+_EXIT_KILL_WAIT = 0.5
 
 _live_handles: set["BashHandle"] = set()
 _live_lock = threading.Lock()
@@ -903,12 +907,26 @@ def _kill_live_handles() -> None:
     with _live_lock:
         handles = list(_live_handles)
     for handle in handles:
-        if _IS_POSIX:
-            delivered = _signal_group(handle._pid, signal.SIGKILL)
-        else:
-            with handle._kill_lock:
-                if handle._reaped:
-                    continue
+        # THE LOCK AND THE _reaped CHECK NOW COVER POSIX TOO.
+        #
+        # POSIX took neither, and both matter. Without the lock this races
+        # _watch, which reaps under exactly this lock. Without the _reaped
+        # check a handle reaped between the snapshot above and the signal
+        # below is still sent SIGKILL BY PID — and a pid the kernel has
+        # already recycled belongs to somebody else's process group. Killing
+        # a stranger's processes at interpreter exit is a far worse bug than
+        # the leak this function exists to prevent.
+        with handle._kill_lock:
+            if handle._reaped:
+                continue
+            if _IS_POSIX:
+                delivered = _signal_group(handle._pid, signal.SIGKILL)
+                if delivered:
+                    # killpg walks the group once, so success is not proof of
+                    # death — see _confirm_group_reaped. Shorter deadline here
+                    # than in the reap path: this runs during shutdown.
+                    delivered = handle._confirm_group_reaped(_EXIT_KILL_WAIT)
+            else:
                 delivered = handle._job is not None and _winjob.terminate(handle._job)
                 if not delivered:
                     delivered = _taskkill_tree(handle._pid)

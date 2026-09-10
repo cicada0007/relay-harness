@@ -901,6 +901,53 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         spawned[0].close.assert_called_once()
         self.assertTrue(handle._reaped)
 
+    async def test_kill_live_handles_skips_reaped_posix_handle(self):
+        """A reaped handle must not be signalled by pid at exit.
+
+        The windows counterpart below has always had this; POSIX did not take
+        the lock or look at _reaped, so a handle reaped between the snapshot
+        and the signal was still sent SIGKILL by pid. The kernel recycles pids,
+        so that signal can land on a process group belonging to somebody else
+        entirely — a far worse outcome than the leak this function prevents.
+        """
+        if not bash_module._IS_POSIX:
+            self.skipTest("POSIX signal-delivery semantics")
+        stale = mock.Mock(_kill_lock=threading.Lock(), _reaped=True, _pid=999999)
+        with bash_module._live_lock:
+            bash_module._live_handles.add(stale)
+        try:
+            with mock.patch.object(bash_module, "_signal_group") as signal_group:
+                with mock.patch.object(bash_module, "_record_journal") as journal:
+                    bash_module._kill_live_handles()
+        finally:
+            with bash_module._live_lock:
+                bash_module._live_handles.discard(stale)
+        signal_group.assert_not_called()
+        journal.assert_not_called()
+
+    async def test_kill_live_handles_confirms_death_before_retiring_record(self):
+        """Delivery is not death, so it must not retire the record on its own.
+
+        _signal_group reports success whenever killpg did not raise, and killpg
+        walks the group once — a member forked during the walk survives. The
+        record may only say retired when the group is provably gone.
+        """
+        if not bash_module._IS_POSIX:
+            self.skipTest("POSIX signal-delivery semantics")
+        stale = mock.Mock(_kill_lock=threading.Lock(), _reaped=False, _pid=999999)
+        stale._confirm_group_reaped.return_value = False  # group survived the kill
+        with bash_module._live_lock:
+            bash_module._live_handles.add(stale)
+        try:
+            with mock.patch.object(bash_module, "_signal_group", return_value=True):
+                with mock.patch.object(bash_module, "_record_journal") as journal:
+                    bash_module._kill_live_handles()
+        finally:
+            with bash_module._live_lock:
+                bash_module._live_handles.discard(stale)
+        stale._confirm_group_reaped.assert_called_once()
+        journal.assert_not_called()
+
     async def test_kill_live_handles_skips_reaped_windows_handle(self):
         stale = mock.Mock(_kill_lock=threading.Lock(), _reaped=True, _job=5, _pid=999)
         with bash_module._live_lock:
