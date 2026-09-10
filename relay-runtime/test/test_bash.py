@@ -113,7 +113,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
                 handle = bash('echo "$NO_COLOR $TERM"')
                 result = await handle
                 # The inactive record lands slightly after finalize, once the group exits.
-                records = await _poll_journal(journal, count=2)
+                records = await _poll_journal(journal, count=2, pid=handle.pid)
             self.assertEqual(result.exit_code, 0)
             lines = result.output.splitlines()
             self.assertEqual(lines[0], "prefixed")
@@ -142,10 +142,10 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("fg", result.output)
                 # The shell stays alive as group leader, anchoring its background job.
                 os.killpg(handle.pid, 0)
-                records = await _poll_journal(journal, count=1)
+                records = await _poll_journal(journal, count=1, pid=handle.pid)
                 self.assertTrue(records[-1]["active"])
                 handle.kill(signal.SIGKILL)
-                records = await _poll_journal(journal, count=2)
+                records = await _poll_journal(journal, count=2, pid=handle.pid)
             self.assertFalse(records[-1]["active"])
 
     async def test_early_shell_exit_returns_and_kills_group(self):
@@ -172,7 +172,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
                         break
                     await asyncio.sleep(0.05)
                 handle.kill(signal.SIGTERM)
-                records = await _poll_journal(journal, count=2, timeout=10)
+                records = await _poll_journal(journal, count=2, timeout=10, pid=handle.pid)
             self.assertFalse(records[-1]["active"])
             await _poll_group_dead(handle.pid)
 
@@ -657,7 +657,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
                                         if handle._reaped:
                                             break
                                         await asyncio.sleep(0.05)
-            active = [r for r in await _poll_journal(journal, count=1) if r["active"]]
+            active = [r for r in await _poll_journal(journal, count=1, pid=handle.pid) if r["active"]]
             self.assertEqual(len(active), 1)
             self.assertIn("processStartId", active[0])
 
@@ -1121,12 +1121,12 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             ):
                 handle = bash("sleep 30")
                 try:
-                    records = await _poll_journal(journal, count=1)
+                    records = await _poll_journal(journal, count=1, pid=handle.pid)
                     self.assertTrue(records[-1]["active"])
                     with mock.patch.object(bash_module, "_signal_group", return_value=False):
                         bash_module._kill_live_handles()
                     await asyncio.sleep(0.2)  # give any (wrong) inactive write time to land
-                    records = await _poll_journal(journal, count=1)
+                    records = await _poll_journal(journal, count=1, pid=handle.pid)
                     self.assertEqual(len(records), 1)
                     self.assertTrue(records[-1]["active"])
                 finally:
@@ -1260,16 +1260,44 @@ async def _poll_group_dead(pgid: int, timeout: float = 5.0) -> None:
     raise AssertionError(f"process group {pgid} still alive after {timeout}s")
 
 
-async def _poll_journal(path: str, count: int, timeout: float = 2.0) -> list[dict]:
+async def _poll_journal(
+    path: str, count: int, timeout: float = 2.0, pid: int | None = None
+) -> list[dict]:
+    """Wait for `count` journal records, optionally only those for `pid`.
+
+    TWO DEFECTS LIVED HERE, AND BOTH PRODUCED LIES RATHER THAN FAILURES.
+
+    It returned whatever it had when the deadline passed, so a caller asking for
+    two records could silently receive one. `records[-1]` was then the FIRST
+    record instead of the one it meant, and `assertFalse(records[-1]["active"])`
+    reported "True is not false" — an assertion about the wrong record, with no
+    hint that anything had timed out. It now raises and prints what it saw.
+
+    And it counted every record in the file, including records that belong to
+    another test. The journal path comes from an env var that `_record_journal`
+    reads at WRITE time, while the writes themselves come from daemon `_watch`
+    threads that outlive the test that spawned them. A straggler retirement from
+    the previous test therefore lands in the NEXT test's temporary journal, a few
+    milliseconds after `mock.patch.dict` redirects the variable. The file becomes
+    [someone else's record, ours], `count=2` is satisfied on the first read, and
+    the assertion inspects a record this test never created. Filtering by pid
+    makes the question the test actually means: what did MY process do.
+    """
     deadline = asyncio.get_running_loop().time() + timeout
     records: list[dict] = []
-    while asyncio.get_running_loop().time() < deadline:
+    while True:
         with open(path) as f:
             records = [json.loads(line) for line in f if line.strip()]
+        if pid is not None:
+            records = [r for r in records if r.get("pid") == pid]
         if len(records) >= count:
             return records
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(
+                f"journal held {len(records)} of {count} record(s)"
+                f"{'' if pid is None else f' for pid {pid}'} after {timeout}s: {records}"
+            )
         await asyncio.sleep(0.05)
-    return records
 
 
 if __name__ == "__main__":
