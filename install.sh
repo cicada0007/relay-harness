@@ -1641,8 +1641,19 @@ clear_stale_relay_alias() {
 # is a shell-profile problem the caller already handles further down, and it is
 # not evidence that the install is broken.
 verify_relay_runs() {
-	relay_bin=$(command -v "$relay_cmd" 2>/dev/null) || return 0
-	[ -n "$relay_bin" ] || return 0
+	relay_bin=$(command -v "$relay_cmd" 2>/dev/null)
+
+	if [ -z "$relay_bin" ]; then
+		# A clean container often has npm's global bin outside PATH, and the
+		# caller reports that separately. But "not on PATH" must not be allowed
+		# to mean "not checked": that is exactly how a broken install slipped
+		# through on the box that reported this. Ask npm where it put the
+		# command and test THAT.
+		relay_npm_bin=$(npm bin -g 2>/dev/null) || relay_npm_bin=
+		[ -n "$relay_npm_bin" ] || relay_npm_bin=$(npm prefix -g 2>/dev/null)/bin
+		[ -x "$relay_npm_bin/$relay_cmd" ] || return 0
+		relay_bin="$relay_npm_bin/$relay_cmd"
+	fi
 
 	if smoke_output=$("$relay_bin" --version 2>&1); then
 		return 0
