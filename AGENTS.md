@@ -159,6 +159,17 @@ Create provider file exporting:
 
 - Add logic to fetch/parse models from provider source
 - Map to standardized `Model` interface
+- **Regeneration is a deliberate step, never part of a build.** Run
+  `npm run generate-models -w @relay/ai`, review the diff, and commit it like
+  any other change. The build compiles the committed
+  `src/models.generated.ts`; it does not refresh it.
+
+  It used to. `build` was `npm run generate-models && tsgo`, so every build
+  fetched the live catalogue from openrouter.ai and ai-gateway.vercel.sh. Two
+  builds of the same commit produced different artifacts, every build left
+  `git status` dirty, and tests naming a model went red on upstream's schedule
+  rather than ours. `packages/ai/test/build-is-reproducible.test.ts` fails if a
+  generator is wired back into compilation.
 
 ### 5. Tests (`packages/ai/test/`)
 
