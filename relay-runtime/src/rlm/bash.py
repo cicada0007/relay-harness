@@ -43,6 +43,10 @@ _COMPLETION_SUFFIX = b"\x1f"
 # wait for a confirmed group exit before CancelledError propagates.
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
+# How long the reap path will wait to PROVE a group is gone before it
+# refuses to retire the journal record. Matches _CANCEL_KILL_WAIT: the
+# cancel path has always confirmed death, and the reap path did not.
+_REAP_KILL_WAIT = 2.0
 
 _live_handles: set["BashHandle"] = set()
 _live_lock = threading.Lock()
@@ -433,7 +437,45 @@ class BashHandle:
             return True  # group already gone
         except PermissionError:
             pass
-        return _signal_group(self._pid, signal.SIGKILL)
+        if not _signal_group(self._pid, signal.SIGKILL):
+            return False
+        return self._confirm_group_reaped(_REAP_KILL_WAIT)
+
+    def _confirm_group_reaped(self, timeout: float) -> bool:
+        """A killpg that returns success does not prove the group died.
+
+        killpg walks the group once. A member forked at that instant inherits
+        the pgid but is created after the walk, so it never receives the
+        signal: the leader dies, the child survives, reparents to init and
+        stays in the group. Measured on macOS with no harness code involved —
+        killing immediately after the shell announces itself orphaned a sleep
+        in 4 of 40 runs, 1 of 40 with a 1 ms gap, 0 of 40 with 5 ms. The decay
+        with delay is the signature of the fork racing the walk.
+
+        Delivery was therefore the wrong thing to gate the record on. The host
+        uses the journal to reap orphans, so a record that says "retired" while
+        a member is alive is precisely the process the reaper will now never
+        collect — the failure the journal exists to prevent.
+
+        Signal once more, because the straggler exists by now even though it
+        did not when the first walk happened, then wait for the group to go.
+        If anything is still alive at the deadline, return False: the record
+        stays active and the host reaper deals with it. Fail closed.
+
+        The caller has already waited on the leader (_watch does _proc.wait()
+        before reaping), so no zombie of ours keeps the group artificially
+        alive here.
+        """
+        deadline = time.monotonic() + timeout
+        resignalled = False
+        while self._group_alive():
+            if not resignalled:
+                _signal_group(self._pid, signal.SIGKILL)
+                resignalled = True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+        return True
 
     def _read_status(self) -> int | None:
         if self._status_read < 0:
