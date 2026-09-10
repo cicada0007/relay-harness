@@ -42,7 +42,34 @@ describe("the published CLI carries its internal packages", () => {
 		   internal deps went back through the URL rewrite, npm 12 would refuse
 		   the install again with EALLOWREMOTE. */
 		expect(packer).toContain("pinBundledDependencies");
-		expect(packer).toMatch(/bundles\s*\?\s*pinBundledDependencies/u);
+		/* Deliberately loose about what sits between the two. The first version
+		   of this pinned the exact expression `bundles ? pinBundledDependencies`
+		   and failed the moment 0.6.87 merged the hoisted dependencies in beside
+		   it — a true change to correct code, reported as a regression. What
+		   matters is that the bundling branch routes through the pin and not the
+		   URL rewrite, so that is what it now asserts. */
+		expect(packer).toMatch(/bundles\s*\?[\s\S]{0,240}pinBundledDependencies\(/u);
+	});
+
+	it("leaves the bundled packages declaring no dependencies of their own", () => {
+		/* THE DEFECT THIS IS WRITTEN AGAINST. 0.6.86 bundled the internal
+		   packages and left their dependency maps intact. npm then did two
+		   things, both silently and both while exiting 0:
+		     - it installed NONE of those packages' dependencies, because a
+		       bundled subtree is assumed to arrive inside the tarball; and
+		     - for every name declared by BOTH the CLI and a bundled package it
+		       created an EMPTY directory under relay-worker/node_modules.
+		   Node resolves an empty directory, reads the main it cannot find, and
+		   dies with ERR_MODULE_NOT_FOUND on the first command. undici, chalk,
+		   marked and typebox landed empty; a fresh install could not run.
+
+		   Only a FIRST install broke — an upgrade finds the directories already
+		   populated and npm leaves them alone — so this cannot be caught by
+		   reinstalling on a machine that has ever had Relay on it. It has to be
+		   asserted here. */
+		expect(packer).toContain("collectBundledDependencies");
+		expect(packer).toContain("stripBundledPackageDependencies");
+		expect(packer).toContain("assertBundleDeclaresNoDependencies");
 	});
 
 	it("still publishes the standalone tarballs older installers fetch", () => {
