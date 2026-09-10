@@ -127,7 +127,15 @@ jobs:
 
           git add packages/ai/src/models.generated.ts packages/ai/.changes
           git commit -F /tmp/commit-msg.txt
-          git push origin "$branch"
+
+          # Two runs on one day land on the same branch name. The first push
+          # created it; a second would be rejected as a non-fast-forward and
+          # the job would fail for no reason a reader could act on. This branch
+          # is owned entirely by this job, so replacing it is correct — and the
+          # lease still refuses if something other than our own last push moved
+          # it. Fetch first so the lease has a ref to compare against.
+          git fetch origin "$branch" --quiet 2>/dev/null || true
+          git push --force-with-lease origin "$branch"
 
           sed 's/^          //' > /tmp/pr-body.md <<'BODY'
           Scheduled regeneration of `packages/ai/src/models.generated.ts`.
@@ -146,8 +154,14 @@ jobs:
           Close and reopen it, or push an empty commit, to get checks.
           BODY
 
-          gh pr create \
-            --base main \
-            --head "$branch" \
-            --title "chore(ai): refresh the model catalogue" \
-            --body-file /tmp/pr-body.md
+          # And a PR may already be open on it, in which case the push above
+          # has already updated it and creating a second one is an error.
+          if gh pr view "$branch" --json number >/dev/null 2>&1; then
+            echo "A pull request is already open for $branch; the push updated it."
+          else
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "chore(ai): refresh the model catalogue" \
+              --body-file /tmp/pr-body.md
+          fi
