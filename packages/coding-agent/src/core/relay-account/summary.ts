@@ -21,6 +21,7 @@
  *   - Old data is labelled old. Never dressed as current, never suppressed.
  */
 
+import { DEFAULT_RELAY_ORIGIN } from "./constants.js";
 import type { RelayTeam } from "./entitlements.js";
 import type { CachedEntitlements } from "./entitlements-store.js";
 import type { RelayAccount } from "./store.js";
@@ -56,7 +57,11 @@ export interface RelayAccountContext {
 	usageReporting?: boolean;
 }
 
-export const RELAY_PRICING_URL = "relayevals.com/pricing";
+/**
+ * Printed in prose, so it keeps the bare host form the sentences already used —
+ * scheme stripped, not re-typed, so the host follows the one origin constant.
+ */
+export const RELAY_PRICING_URL = `${DEFAULT_RELAY_ORIGIN.replace(/^https:\/\//u, "")}/pricing`;
 
 /**
  * The one fact that has to survive every future edit to this file: whatever the

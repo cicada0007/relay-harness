@@ -13,7 +13,14 @@
  * cannot drift in a way the endpoint will accept.
  */
 
-export const CI_AUDIENCE_DEFAULT = "https://relayevals.com";
+import { DEFAULT_RELAY_ORIGIN } from "../relay-account/constants.js";
+
+/**
+ * The OIDC audience. Same bytes as the account origin, and read from it so the
+ * two cannot drift — a token minted for one and checked against the other is
+ * rejected with an error that names no cause.
+ */
+export const CI_AUDIENCE_DEFAULT = DEFAULT_RELAY_ORIGIN;
 
 const OIDC_TIMEOUT_MS = 10_000;
 const EXCHANGE_TIMEOUT_MS = 15_000;

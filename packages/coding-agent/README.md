@@ -36,13 +36,13 @@ Relay is developed and distributed independently; see [Upstream](#upstream) for 
 ## Quick Start
 
 ```bash
-curl -fsSL https://relayevals.com/install.sh | bash
+curl -fsSL https://relayevals.com/harness/install.sh | bash
 ```
 
 To install the beta built from the latest commit on `main`:
 
 ```bash
-curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
+curl -fsSL https://relayevals.com/harness/install.sh | bash -s -- beta
 ```
 
 Authenticate with an API key:

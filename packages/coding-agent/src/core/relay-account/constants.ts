@@ -9,7 +9,7 @@ export const RELAY_ACCOUNT_CREDENTIAL_ID = "relay-account";
 export const RELAY_ACCOUNT_CREDENTIAL_NAME = "Relay account";
 export const RELAY_ACCOUNT_SERVER_ENV = "RELAY_SERVER";
 
-const DEFAULT_RELAY_ORIGIN = "https://relayevals.com";
+export const DEFAULT_RELAY_ORIGIN = "https://relayevals.com";
 
 /**
  * The origin the account lives on — one function, because it is used twice and the
