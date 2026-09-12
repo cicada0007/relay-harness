@@ -43,7 +43,7 @@ Relay combines a persistent Python control environment with durable harness stat
 Install the latest stable release on macOS or Linux:
 
 ```bash
-curl -fsSL https://relayevals.com/install.sh | bash
+curl -fsSL https://relayevals.com/harness/install.sh | bash
 ```
 
 The installer downloads a versioned release, verifies its SHA-256 checksum, installs the `relay` command, and can prepare the Python runtime used by the agent.

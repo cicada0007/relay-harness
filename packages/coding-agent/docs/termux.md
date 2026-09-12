@@ -19,7 +19,7 @@ pkg update && pkg upgrade
 pkg install nodejs termux-api git ripgrep
 
 # Install Relay
-curl -fsSL https://relayevals.com/install.sh | bash
+curl -fsSL https://relayevals.com/harness/install.sh | bash
 
 # Run Relay
 relay
