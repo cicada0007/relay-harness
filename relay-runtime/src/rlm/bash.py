@@ -461,8 +461,25 @@ class BashHandle:
         a member is alive is precisely the process the reaper will now never
         collect — the failure the journal exists to prevent.
 
-        Signal once more, because the straggler exists by now even though it
-        did not when the first walk happened, then wait for the group to go.
+        ONE MORE SIGNAL WAS NOT ENOUGH. This loop used to resignal once, on the
+        theory that the straggler exists by the time the first walk returns.
+        It need not. A pending SIGKILL cannot act on a process inside fork(),
+        and the child is not a member any walk can reach until that fork
+        lands. It did not land in time: the forking shell was still alive
+        and running after BOTH walks — 0.04 to 0.1 ms apart across the five
+        captures — and its `sleep 30` joined the group only afterwards, PPID 1,
+        our pgid, TERM ignored. Nothing signalled it again; the loop polled a
+        live orphan to the deadline. Captured in 5 of 13,697 runs of
+        test_term_ignoring_child_is_escalated with the machine loaded, every
+        failure that exact shape; 0 of 210 unloaded. Signalling on every pass:
+        0 of 4,567, and in one of those a `sleep` that started 1.1 ms before
+        the first kill was still not a member after the second walk — the
+        orphan the single resignal would have left — and the third killed it.
+
+        So signal on every pass while the group is alive, and each walk
+        reaches whatever has landed since the last. The check-then-signal gap
+        is the one this loop always had, now repeated: _group_alive has just
+        seen the pgid in use, and a pgid still in use is not handed out again.
         If anything is still alive at the deadline, return False: the record
         stays active and the host reaper deals with it. Fail closed.
 
@@ -471,11 +488,8 @@ class BashHandle:
         alive here.
         """
         deadline = time.monotonic() + timeout
-        resignalled = False
         while self._group_alive():
-            if not resignalled:
-                _signal_group(self._pid, signal.SIGKILL)
-                resignalled = True
+            _signal_group(self._pid, signal.SIGKILL)
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.02)

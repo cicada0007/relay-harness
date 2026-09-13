@@ -948,6 +948,39 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         stale._confirm_group_reaped.assert_called_once()
         journal.assert_not_called()
 
+    async def test_confirm_group_reaped_signals_a_member_whose_fork_lands_late(self):
+        """One resignal is not enough: keep signalling until the group is gone.
+
+        Captured under load in test_term_ignoring_child_is_escalated: the shell
+        was still inside fork() after both SIGKILL walks, so its `sleep 30` was
+        not yet a group member for either of them. It became one afterwards,
+        and the loop — which resignalled once — only polled it until the
+        deadline. The orphan lived and the record stayed active.
+
+        Modelled without timing: a signal sent while the fork is in flight
+        misses the child; any signal after it lands kills the group.
+        """
+        if not bash_module._IS_POSIX:
+            self.skipTest("POSIX signal-delivery semantics")
+        group = {"polls": 0, "landed": False, "alive": True}
+
+        def group_alive():
+            group["polls"] += 1
+            # Lands after the loop's first signal, as captured.
+            group["landed"] = group["polls"] > 1
+            return group["alive"]
+
+        def signal_group(pid, sig):
+            if group["landed"]:
+                group["alive"] = False
+            return True
+
+        handle = mock.Mock(_pid=999999, _group_alive=mock.Mock(side_effect=group_alive))
+        with mock.patch.object(bash_module, "_signal_group", side_effect=signal_group):
+            reaped = bash_module.BashHandle._confirm_group_reaped(handle, 0.5)
+        self.assertFalse(group["alive"], "the late member was never signalled")
+        self.assertTrue(reaped)
+
     async def test_kill_live_handles_skips_reaped_windows_handle(self):
         stale = mock.Mock(_kill_lock=threading.Lock(), _reaped=True, _job=5, _pid=999)
         with bash_module._live_lock:
