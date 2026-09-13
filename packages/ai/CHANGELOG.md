@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.88] - 2026-09-13
+
+- Refreshed the model catalogue from the upstream provider registries.
+
 ## [0.6.79] - 2026-09-03
 
 - Fixed Anthropic-compatible prompt caching so the rolling cache marker advances to the latest tool result.

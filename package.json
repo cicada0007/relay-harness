@@ -14,18 +14,19 @@
 		"build": "cd packages/tui && npm run build && cd ../ai && npm run build && cd ../agent && npm run build && cd ../coding-agent && npm run build",
 		"dev": "concurrently --names \"ai,agent,coding-agent,tui\" --prefix-colors \"cyan,yellow,red,magenta\" \"cd packages/ai && npm run dev\" \"cd packages/agent && npm run dev\" \"cd packages/coding-agent && npm run dev\" \"cd packages/tui && npm run dev\"",
 		"dev:tsc": "cd packages/ai && npm run dev:tsc",
-		"check": "biome check --write --error-on-warnings . && tsgo --noEmit && npm run check:installer && npm run check:workflows && npm run check:workflow-gates && npm run check:docs-install && npm run check:browser-smoke",
+		"check": "biome check --write --error-on-warnings . && tsgo --noEmit && npm run check:installer && npm run check:workflows && npm run check:workflow-gates && npm run check:docs-install && npm run check:browser-smoke && npm run check:versions",
 		"check:installer": "node scripts/check-installer-render.mjs",
 		"check:docs-install": "node scripts/check-docs-install-url.mjs",
+		"check:versions": "node scripts/check-version-lockstep.mjs",
 		"check:browser-smoke": "node scripts/check-browser-smoke.mjs",
 		"check:release": "npm run build && npm run check && npm run check:tests",
 		"check:tests": "npm --prefix packages/coding-agent run test:gate",
 		"profile:tui": "node scripts/profile-coding-agent-node.mjs --mode tui",
 		"profile:rpc": "node scripts/profile-coding-agent-node.mjs --mode rpc",
 		"test": "npm run test --workspaces --if-present",
-		"version:patch": "npm version patch -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
-		"version:minor": "npm version minor -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
-		"version:major": "npm version major -ws --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
+		"version:patch": "npm version patch -ws --include-workspace-root --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
+		"version:minor": "npm version minor -ws --include-workspace-root --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
+		"version:major": "npm version major -ws --include-workspace-root --no-git-tag-version && node scripts/sync-versions.js && shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install",
 		"version:set": "npm version -ws",
 		"prepublishOnly": "npm run clean && npm run build && npm run check",
 		"publish": "npm run prepublishOnly && npm publish -ws --access public",
@@ -53,7 +54,7 @@
 	"engines": {
 		"node": ">=22.8.0"
 	},
-	"version": "0.6.78",
+	"version": "0.6.88",
 	"dependencies": {
 		"@relay/coding-agent": "^0.8.1",
 		"get-east-asian-width": "^1.6.0"

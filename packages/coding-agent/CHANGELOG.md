@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.88] - 2026-09-13
+
+- Fixed every documented install command pointing at the wrong product. The README and all five docs pages fetched the bare `/install.sh` path, which installs the evidence-gate CLI rather than the harness — then handed you `relay` commands that binary does not have. They now fetch the harness installer, and `npm run check` fails if one drifts back.
+- The Relay account origin is read from a single constant rather than re-typed in three files. No behaviour change: it is the audience inside a signed device claim and the OIDC audience a CI token is minted for, so the value is unchanged by design.
+- Fixed a rare case where cancelling a command left a late-starting background process running.
+
 Relay's history starts at 0.6.71. The releases before the fork belong to a
 different product; they are recorded in the repository and are not part of this
 changelog. The released 0.6.71 note below is preserved verbatim and still

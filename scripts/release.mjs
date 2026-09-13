@@ -93,7 +93,7 @@ function bumpOrSetVersion(target) {
 
 	console.log(`Setting explicit version (${target})...`);
 	run(
-		`npm version ${target} -ws --no-git-tag-version && node scripts/sync-versions.js && npx shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install`,
+		`npm version ${target} -ws --include-workspace-root --no-git-tag-version && node scripts/sync-versions.js && npx shx rm -rf node_modules packages/*/node_modules package-lock.json && npm install`,
 	);
 	return getVersion();
 }
@@ -203,6 +203,11 @@ console.log("  Working directory clean\n");
 
 const version = bumpOrSetVersion(RELEASE_TARGET);
 console.log(`  New version: ${version}\n`);
+
+// Before anything is committed or tagged: the Release workflow names betas after
+// the root version, so a bump that left it behind must stop here.
+run("node scripts/check-version-lockstep.mjs");
+console.log();
 
 console.log("Updating CHANGELOG.md files...");
 updateChangelogsForRelease(version);
