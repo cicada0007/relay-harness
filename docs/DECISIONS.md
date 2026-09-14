@@ -160,3 +160,17 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 - **Decision:** each attempt's session is seeded with the task as a goal (objective: the brief and its done-criteria) and runs with autonomy on and the blueprint gates.
 - **"Done" means** the goal is marked complete or the session's gates pass. The supervisor then verifies.
 - **Reason:** a goal session is relaunched by the daemon after a worker crash, and goal accounting feeds the report.
+
+## 2026-09-15
+
+### D-24 `/account` returns as sign-in and session cost reporting only
+
+- **Context:** most of the account code at `5c0ded559^` depended on the team and plan lookup, which D-02 keeps deleted. The account store cleared a cached team, sign-out deleted it, and `/account status` and `/account refresh` fetched it.
+- **Decision:**
+  - restored: `constants`, `device-login`, `identity`, `store`, `sign-out`, `summary`, `usage`, the sign-in driver and screen, `/account [status|login|logout|reporting on|reporting off]`, the `relayUsageReporting` setting and the reporting hook in `main.ts`;
+  - `status` is kept, but it reads only the account file and never calls the server;
+  - not restored: `refresh` and `/account refresh`, which only fetched team data;
+  - kept: the producer key and the signed device claim, because the server's device sign-in requires them;
+  - the copy names no team, plan or pricing page, and says what a report contains.
+- **Stays removed:** `/relay`, `/connect relay`, the onboarding account step and the account line on `/session`.
+- **Coverage:** the hook sits in the runtime factory in `main.ts`, the only place sessions are created, so daemon-worker sessions report too. Step 2 queue runs therefore need no extra wiring.

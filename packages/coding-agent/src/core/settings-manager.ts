@@ -158,6 +158,17 @@ export interface Settings {
 	thinkingDisplay?: ThinkingDisplay; // How thinking blocks render in chat; default: "collapsed"
 	shellPath?: string; // Custom shell path (e.g., for Cygwin users on Windows)
 	quietStartup?: boolean;
+	/**
+	 * Report what a session cost to the Relay account this machine is signed
+	 * into. Default TRUE — opt-out, not opt-in.
+	 *
+	 * The default is deliberate and narrow. It applies only when somebody has
+	 * signed in with /account login, which is itself a choice, and what it sends
+	 * is counts and money — never a path, a prompt or a repository. A signed-out
+	 * harness reports nothing regardless of this value, because there is no
+	 * account to report to.
+	 */
+	relayUsageReporting?: boolean;
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
 	npmCommand?: string[]; // Command used for npm package lookup/install operations, argv-style (e.g., ["mise", "exec", "node@20", "--", "npm"])
 	mcpServers?: Record<string, McpServerConfig>; // User-declared MCP servers (name → config); built-ins are in the ai/mcp catalog
@@ -1020,6 +1031,17 @@ export class SettingsManager {
 	setQuietStartup(quiet: boolean): void {
 		this.globalSettings.quietStartup = quiet;
 		this.markModified("quietStartup");
+		this.save();
+	}
+
+	/** Opt-out: absent means on. See the field's own note for why. */
+	getRelayUsageReporting(): boolean {
+		return this.settings.relayUsageReporting ?? true;
+	}
+
+	setRelayUsageReporting(enabled: boolean): void {
+		this.globalSettings.relayUsageReporting = enabled;
+		this.markModified("relayUsageReporting");
 		this.save();
 	}
 

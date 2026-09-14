@@ -7,7 +7,7 @@
 ## Decision
 
 Relay rebases onto upstream [prime-agent](https://github.com/PrimeIntellect-ai/prime-agent) (option B)
-instead of staying a hard fork. Relay's own changes (branding, installer and release packaging, and the TUI)
-will be carried as additive modules plus a scripted rename. The Relay account and CI auth were removed on
-2026-09-14, so they are no longer among them. Step 0 makes no edits under `packages/`, and upstream is a
+instead of staying a hard fork. Relay's own changes (branding, the Relay account's sign-in and session cost reporting, installer and
+release packaging, and the TUI) will be carried as additive modules plus a scripted rename. CI auth and the
+account's team and plan lookup were removed on 2026-09-14, so they are no longer among them. Step 0 makes no edits under `packages/`, and upstream is a
 fetch-only remote until Step 1 carries out the rebase.

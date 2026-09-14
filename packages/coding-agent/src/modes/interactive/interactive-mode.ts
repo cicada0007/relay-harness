@@ -115,6 +115,11 @@ import {
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
+import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
+import { signOutOfRelay } from "../../core/relay-account/sign-out.js";
+import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
+import { loadRelayAccount } from "../../core/relay-account/store.js";
+import { type RelayAccountStatus, USAGE_REPORT_CONTENTS } from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -143,6 +148,7 @@ import { copyToClipboard } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { parseGitUrl } from "../../utils/git.js";
 import { resizeImage } from "../../utils/image-resize.js";
+import { openUrl } from "../../utils/open-url.js";
 import { getCwdRelativePath } from "../../utils/paths.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import { ensureTool, ensureToolWithStatus, formatMissingRipgrepMessage } from "../../utils/tools-manager.js";
@@ -217,6 +223,7 @@ import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
 } from "./components/refinement-outcome-message.js";
+import { RelaySignInComponent } from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
 import { SessionStripComponent } from "./components/session-strip.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
@@ -274,6 +281,7 @@ import {
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
+import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { formatResumeHint } from "./resume-hint.js";
 import {
 	getAvailableThemes,
@@ -2064,6 +2072,93 @@ export class InteractiveMode {
 			});
 			// Last statement: the overlay must mount synchronously (ENG-4658).
 			handle = this.showFullPaneOverlay(menu, 96);
+		});
+	}
+
+	/** One definition of the sign-in ports, so every sign-in polls the same way. */
+	private createRelaySignInPorts(): DeviceLoginPorts {
+		return {
+			fetch: globalThis.fetch,
+			// Abortable, so cancelling is felt immediately rather than after the
+			// remaining poll interval.
+			sleep: (ms: number, signal?: AbortSignal) =>
+				new Promise<void>((resolveSleep) => {
+					const timer = setTimeout(resolveSleep, ms);
+					signal?.addEventListener(
+						"abort",
+						() => {
+							clearTimeout(timer);
+							resolveSleep();
+						},
+						{ once: true },
+					);
+				}),
+			now: () => Date.now(),
+		};
+	}
+
+	/**
+	 * `/account login`: the device sign-in screen, as its own overlay.
+	 *
+	 * Opens on "linked" when the machine is already signed in, so the same screen
+	 * answers who this machine is signed in as and offers "Sign in again" for a
+	 * token the server has since revoked.
+	 */
+	private showRelaySignIn(): Promise<void> {
+		return new Promise((resolve) => {
+			let handle: OverlayHandle | undefined;
+			let settled = false;
+			const existing = loadRelayAccount();
+
+			const finish = () => {
+				if (settled) return;
+				settled = true;
+				// Leaving must never leave a poll running behind it.
+				driver.dispose();
+				handle?.hide();
+				this.ui.requestRender();
+				resolve();
+			};
+
+			const driver = new RelaySignInDriver({
+				ports: this.createRelaySignInPorts(),
+				setState: (state) => {
+					if (!settled) component.setState(state);
+				},
+				openUrl,
+				onLinked: (account) => {
+					if (!settled) {
+						this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
+					}
+				},
+			});
+
+			const component = new RelaySignInComponent(
+				existing
+					? { phase: "linked", account: existing.githubLogin, producerId: existing.producerId }
+					: { phase: "idle" },
+				(action) => {
+					if (settled) return;
+					switch (action) {
+						case "sign-in":
+							void driver.start();
+							return;
+						case "open-browser":
+							driver.openVerificationPage();
+							return;
+						case "cancel":
+							driver.cancel();
+							return;
+						case "skip":
+						case "continue":
+							finish();
+							return;
+					}
+				},
+				{ getRows: () => this.ui.terminal.rows },
+			);
+
+			handle = this.showFullPaneOverlay(component, 78);
 		});
 	}
 
@@ -5113,6 +5208,13 @@ export class InteractiveMode {
 						await this.handleMcpCommand(commandVerb.rest ?? "");
 						return;
 					}
+				}
+				// "/account": sign in to Relay, see who is signed in, and switch session
+				// cost reporting on or off.
+				if (commandName === "account") {
+					this.editor.setText("");
+					await this.handleAccountCommand(canonicalCommandText, commandArgs);
+					return;
 				}
 				if (commandName === "logout" && !commandArgs) {
 					this.editor.setText("");
@@ -9568,6 +9670,70 @@ export class InteractiveMode {
 		info += `${theme.fg("dim", "Tool Results:")} ${stats.toolResults}\n`;
 		info += `${theme.fg("dim", "Total:")} ${stats.totalMessages}\n\n`;
 		info += theme.fg("dim", "Use /usage for token, cost, and context usage.");
+
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(info, 1, 0));
+		this.ui.requestRender();
+	}
+
+	/**
+	 * `/account` — sign in, see who is signed in, and switch session cost reporting.
+	 *
+	 * Nothing here can fail in a way the user has to resolve. No account at all is
+	 * a supported, complete state and reads like one, and nothing here contacts the
+	 * server except a sign-in the user started.
+	 */
+	private async handleAccountCommand(text: string, args: string): Promise<void> {
+		const command = args.trim().toLowerCase().replace(/\s+/gu, " ") || "status";
+
+		if (command === "login") {
+			await this.showRelaySignIn();
+			return;
+		}
+
+		if (command === "logout") {
+			// What a sign-out IS lives in core/relay-account/sign-out.ts, where a test
+			// can reach it. This branch owns only the sentence the user reads.
+			if (signOutOfRelay().kind === "not-signed-in") {
+				this.showStatus("This machine is not signed in to Relay.");
+				return;
+			}
+			this.showStatus("Signed out of Relay. Nothing about how the agent runs changes.");
+			return;
+		}
+
+		/* An opt-out nobody can reach is not an opt-out. One command, both
+		   directions, and it says what it did rather than only that it worked. */
+		if (command === "reporting on" || command === "reporting off") {
+			const enabled = command === "reporting on";
+			this.settingsManager.setRelayUsageReporting(enabled);
+			this.showStatus(
+				enabled
+					? `This machine will report what each session costs: ${USAGE_REPORT_CONTENTS}.`
+					: "Stopped. This machine will not report what its sessions cost. Nothing about how the agent runs changes.",
+			);
+			return;
+		}
+
+		if (command === "status") {
+			this.echoLocalCommand(text);
+			this.printRelayAccountStatus(
+				resolveRelayAccountStatus({ usageReporting: this.settingsManager.getRelayUsageReporting() }),
+			);
+			return;
+		}
+
+		this.showError("Usage: /account [status|login|logout|reporting on|reporting off]");
+	}
+
+	private printRelayAccountStatus(status: RelayAccountStatus): void {
+		const width = status.rows.reduce((max, row) => Math.max(max, row.label.length), 0) + 1;
+
+		let info = `${theme.bold("Relay account")}\n\n`;
+		for (const row of status.rows) {
+			info += `${theme.fg("dim", `${row.label}:`.padEnd(width))} ${row.value}\n`;
+		}
+		info += `\n${status.notes.map((line) => theme.fg("dim", line)).join("\n")}`;
 
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(info, 1, 0));
