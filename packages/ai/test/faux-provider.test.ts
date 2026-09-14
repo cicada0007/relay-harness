@@ -46,6 +46,25 @@ describe("faux provider", () => {
 		expect(registration.state.callCount).toBe(1);
 	});
 
+	it("keeps the cost a scripted response carries, and reports $0 otherwise", async () => {
+		const registration = registerFauxProvider();
+		registrations.push(registration);
+		const cost = { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 };
+		const priced = fauxAssistantMessage("priced");
+		registration.setResponses([{ ...priced, usage: { ...priced.usage, cost } }, fauxAssistantMessage("free")]);
+		const context: Context = {
+			systemPrompt: "Be concise.",
+			messages: [{ role: "user", content: "hi there", timestamp: Date.now() }],
+		};
+
+		const first = await complete(registration.getModel(), context);
+		const second = await complete(registration.getModel(), context);
+
+		expect(first.usage.cost).toEqual(cost);
+		expect(first.usage.output).toBeGreaterThan(0);
+		expect(second.usage.cost.total).toBe(0);
+	});
+
 	it("supports helper blocks for text, thinking, and tool calls", async () => {
 		const registration = registerFauxProvider();
 		registrations.push(registration);

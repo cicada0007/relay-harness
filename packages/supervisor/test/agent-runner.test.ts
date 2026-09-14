@@ -140,4 +140,25 @@ describe("AgentTaskRunner driving real headless sessions", () => {
 		expect(saved.history.map((entry) => entry.outcome)).toEqual(["error"]);
 		expect(saved.lastFailure).toContain("upstream exploded");
 	});
+
+	it("stops an attempt that reaches its cost limit and records what it spent", async () => {
+		const priced = fauxAssistantMessage("Working on it.");
+		faux.setResponses([{ ...priced, usage: { ...priced.usage, cost: { ...priced.usage.cost, total: 0.6 } } }]);
+		await store.addTask({ prompt: "Spend too much", gates: ["true"], maxAttempts: 1 });
+		const model = faux.getModel();
+		const runner = new AgentTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: `${model.provider}/${model.id}`,
+			limits: { gateRetries: 1, maxContinuations: 2, maxTurns: 6, maxCostUsd: 0.5 },
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
+
+		expect(summary.blocked).toBe(1);
+		expect(summary.costUsd).toBeCloseTo(0.6);
+		const [saved] = (await store.read()).tasks;
+		expect(saved.lastFailure).toContain("reaching its limit of $0.50 per attempt");
+		expect(saved.history[0].costUsd).toBeCloseTo(0.6);
+	});
 });

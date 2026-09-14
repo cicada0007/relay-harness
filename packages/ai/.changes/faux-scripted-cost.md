@@ -1,0 +1,1 @@
+- The faux provider now keeps the cost a scripted response carries, where it used to report $0, so tests can exercise cost limits.
