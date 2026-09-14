@@ -114,9 +114,16 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			brief: "Confirm the repository is healthy",
 			budgets: { turns: 2 },
 		});
-		const runner = createRunner();
+		const inner = createRunner();
+		// D-34: a task must change something to be verified, so the session leaves a note behind.
+		const runner: TaskRunner = {
+			async run(request) {
+				writeFileSync(join(request.cwd, "health.txt"), "healthy\n");
+				return inner.run(request);
+			},
+		};
 
-		expect(await runner.preflight(repo)).toBe(`${model.provider}/${model.id}`);
+		expect(await inner.preflight(repo)).toBe(`${model.provider}/${model.id}`);
 		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
 
 		const [saved] = (await store.read()).tasks;
@@ -137,9 +144,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		const runner: TaskRunner = {
 			async run(request) {
 				requests.push(request);
-				if (request.attempt === 2) {
-					writeFileSync(join(request.cwd, "marker.txt"), "created\n");
-				}
+				writeFileSync(join(request.cwd, request.attempt === 2 ? "marker.txt" : "notes.txt"), "created\n");
 				return inner.run(request);
 			},
 		};
@@ -162,6 +167,31 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(transcript).toContain("Attempt 2 of 2");
 		expect(transcript).toContain("marker.txt is missing");
 		expect(git(repo, "show", `${saved?.branch}:marker.txt`)).toBe("created");
+	});
+
+	it("stops a session at the end of the turn in which BLOCKED.md appears, and the task is parked with it", async () => {
+		faux.setResponses(replies(10));
+		await store.addTask({ title: "Cannot be done", brief: "Cannot be done", budgets: { turns: 8 } });
+		const inner = createRunner();
+		const runner: TaskRunner = {
+			async run(request) {
+				return inner.run({
+					...request,
+					onSessionFile: async (file) => {
+						// Written once the session exists, as the session itself would write it.
+						writeFileSync(join(request.cwd, "BLOCKED.md"), "# Blocked\n\nThe service cannot be reached.\n");
+						await request.onSessionFile?.(file);
+					},
+				});
+			},
+		};
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["blocked", 1]]);
+		expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
 	});
 
 	it("counts a failed model call as a failed attempt", async () => {
@@ -207,7 +237,13 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 	it("records queue state changes in the task's session as relay.queue entries", async () => {
 		faux.setResponses(replies(4, "done"));
 		await store.addTask({ title: "Leave a trail", brief: "Leave a trail", budgets: { turns: 1 } });
-		const runner = createRunner();
+		const inner = createRunner();
+		const runner: TaskRunner = {
+			async run(request) {
+				writeFileSync(join(request.cwd, "trail.txt"), "here\n");
+				return inner.run(request);
+			},
+		};
 
 		await runSupervisor({
 			repo,
@@ -215,7 +251,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			runner,
 			commands: commands(["true"]),
 			worktreesDir,
-			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
+			onTaskEvent: (task, event) => inner.recordTaskEvent(task, event),
 		});
 
 		const [saved] = (await store.read()).tasks;

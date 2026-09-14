@@ -224,3 +224,38 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - or the turn budget is used up, which in practice is the bound.
 - **After it ends:** the supervisor verifies every attempt except a failed model call.
 - **Tests:** a scripted model cannot mark a goal complete, so the end-to-end runner tests give tasks small turn budgets.
+
+### D-34 A task that changes nothing is not verified
+
+- **Context:** in Step 2a, a task whose branch ended with no changes was verified, and it got no pull request. A task the model declined to do looked like a success.
+- **Decision:** an attempt whose branch has no changed files compared with its base is not verified. The reason is "changed nothing"; the task is retried once and then parked, like any other failure.
+
+### D-35 The task report is committed after verification, and the pull request body is the report
+
+- **Decision:** once the code commit is verified, the supervisor writes `.relay/reports/<YYYY-MM-DD>-<slug>.md` and commits it on the task branch as a separate commit. The gates ran on exactly the code, and the report describes that run.
+- **Parked tasks:** the report is committed on the task's branch too. That branch is kept and not pushed.
+- **The pull request body** is the same report, followed by `Closes #<n>` for an issue.
+- **Contents:** the date is the UTC date the report is written. The report holds no machine paths, because it lands in the repository.
+
+### D-36 `relay status --json` keeps its shape
+
+- **Context:** D-15 said `--json` gains a `queue` field. But `relay status --json` prints a JSON array of background services, and `relay doctor` prints the same thing. A `queue` field would turn the array into an object and break anything that reads it.
+- **Decision:** the text output of `relay status` gains the queue section. The JSON stays as it is; `relay queue list --json` is the machine-readable queue.
+
+### D-37 The Step 2 fixture (details for D-13)
+
+- **Repository:** `paranormal07/relay-queue-fixture`, private, with a local clone beside the harness at `relay_harness/relay-queue-fixture`. It is a small JavaScript library with no dependencies; `npm test`, `npm run lint` and `npm run build` each take seconds.
+- **Backlog:** issues #1 to #4, all labelled `relay`. Issue #4 asks for a network call in `src/`, which the project's lint rule forbids, and for a test against an address that cannot resolve (`.invalid`). It cannot be verified, so the queue should park it.
+- **Model:** `openai-codex/gpt-5.6-sol` through the ChatGPT login saved on this machine. The run removes model API keys from its environment, so it never uses a key from the shell.
+
+### D-38 A task the agent reports as blocked is parked at once
+
+- **Context:** on the first fixture run, issue #4 could not be done: its address cannot resolve, and the project's lint rule forbids network use in `src/`. The agent said so in `BLOCKED.md`, as the attempt prompt asks. That file was the only change, the gates passed on the unchanged code, and the task was verified and got a pull request. The session had also used all 80 of its turns first.
+- **Decision:**
+  - an attempt whose changes include a root `BLOCKED.md` is not verified;
+  - it is parked straight away, because a second attempt would meet the same blocker;
+  - its reason is the opening sentences of the note's first paragraph, joined across hard-wrapped lines;
+  - the runner stops the session at the end of the turn in which `BLOCKED.md` appears;
+  - the attempt prompt tells the agent both.
+- **The fixture:** its README no longer says that one issue should be parked. The agent read that sentence and cited it.
+- **Result:** the second fixture run (`20260914T205427Z-f43d`, 3m 32s, $0.67) verified issues 1–3 as pull requests 9–11. It parked issue 4 after one attempt of 50 seconds, with nothing pushed and no pull request. That run took the reason from the note's first line, and the agent had hard-wrapped the note, so the reason stopped mid-sentence. That is why the reason now joins the paragraph.

@@ -19,8 +19,3 @@ Items only you can provide. Work continues on everything else. Remove an item on
   - the browser flows they test by hand today.
 - **Unblocked when:** these are placed in a folder on this machine and its path is added here.
 
-### B-03 A model connected for real runs, if none is
-
-- **Needed by:** the Step 2 acceptance run (four real tasks, three PRs).
-- **What's missing:** the OpenAI key configured on this machine is being replaced and is not used for real runs. Whether another connected model passes preflight is checked when the acceptance run starts. If none does, this item stays open.
-- **Unblocked when:** a working model is connected with `/login`.

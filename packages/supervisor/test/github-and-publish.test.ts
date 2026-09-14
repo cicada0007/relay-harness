@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { newRunId, RunEventLog } from "../src/events.js";
 import { createPullRequest, getIssue, listOpenIssuesWithLabel, resolveGitHubToken } from "../src/github.js";
-import { formatDuration, pullRequestBody, pullRequestTitle } from "../src/publish.js";
+import { pullRequestBody, pullRequestTitle } from "../src/publish.js";
+import { formatDuration } from "../src/report.js";
 import type { Task } from "../src/types.js";
 import { scratch } from "./helpers.js";
 
@@ -179,6 +180,7 @@ describe("pull request text", () => {
 		maxAttempts: 2,
 		branch: "relay/fix-the-session-expiry-off-by-one",
 		budgets: { turns: 80 },
+		commit: "0123456789abcdef",
 		createdAt: 0,
 		updatedAt: 0,
 		history: [
@@ -196,28 +198,33 @@ describe("pull request text", () => {
 	};
 	const context = {
 		baseBranch: "origin/main",
+		changedFiles: ["src/session.ts", "test/session.test.ts"],
 		gates: [
 			{ command: "npm test", exitCode: 0, timedOut: false, durationMs: 42_000 },
 			{ command: "npm run lint | tee lint.log", exitCode: 0, timedOut: false, durationMs: 3_000 },
 		],
 	};
 
-	it("titles with the task title and closes the issue it came from", () => {
+	it("titles with the task title, is the task's report, and closes the issue it came from", () => {
 		const body = pullRequestBody(task, context, "acme/app");
 
 		expect(pullRequestTitle(task)).toBe("Fix the session expiry off-by-one");
+		expect(body.startsWith("# Fix the session expiry off-by-one\n")).toBe(true);
+		expect(body).toContain("| Status | verified |");
 		expect(body).toContain("Closes #42.");
+		expect(body.endsWith("Opened by `relay queue`. Nothing was merged; review before merging.\n")).toBe(true);
 		expect(pullRequestBody(task, context, "someone/else")).toContain("Closes acme/app#42.");
 	});
 
-	it("lists the gates the supervisor ran and every counted attempt", () => {
+	it("lists the gates the supervisor ran, every counted attempt, and the changed files", () => {
 		const body = pullRequestBody(task, context, "acme/app");
 
-		expect(body).toContain("in a clean checkout of commit 0123456789ab, and each exited 0");
-		expect(body).toContain("| `npm test` | 42s |");
-		expect(body).toContain("| `npm run lint \\| tee lint.log` | 3s |");
-		expect(body).toContain("| 1 | gate failed | 31 | 2m 5s |");
-		expect(body).toContain("| 2 | verified | 12 | 1h 3m |");
+		expect(body).toContain("The supervisor ran each command in a clean checkout of commit 0123456789ab:");
+		expect(body).toContain("| `npm test` | passed | 42s |");
+		expect(body).toContain("| `npm run lint \\| tee lint.log` | passed | 3s |");
+		expect(body).toContain("| 1 | gate failed | 31 | - | 2m 5s |");
+		expect(body).toContain("| 2 | verified | 12 | - | 1h 3m |");
+		expect(body).toContain("- `src/session.ts`\n- `test/session.test.ts`");
 		expect(body).not.toContain("interrupted");
 	});
 

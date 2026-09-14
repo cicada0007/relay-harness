@@ -42,16 +42,32 @@ Running attempts finish either way. `--until` takes a time of day (`07:00`, the 
 
 `--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file; stop it with `kill <pid>`. Ctrl+C stops a foreground run. In both cases, running attempts go back to the queue.
 
-`relay queue run` exits with 0 when every task it finished was verified, and 2 when it parked one.
+`relay queue run` exits with 0 when every task it finished was verified, and 2 when it parked one. When it finishes, it writes the run report and prints the queue's status.
 
 ## What happens to a task
 
 1. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
 2. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
 3. **Session.** The agent works in one autonomous session. The task is its goal, the blueprint's test, lint and build are its gates, and the turn budget is its limit.
-4. **Verification.** The supervisor commits the worktree. It then runs `initialize`, `maintenance`, test, lint and build itself, in a clean checkout of that commit. Files git ignores are not there, so the session's own view of its work does not count.
-5. **Verified.** The branch is pushed and one pull request is opened. It lists the commands that passed and each attempt, and a task from an issue closes that issue. Nothing is merged.
-6. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason. Tasks that build on it are parked too, and the queue moves on.
+4. **Checks.** The supervisor commits the worktree, then checks the commit:
+   1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
+   2. It must change something. An attempt that leaves no changes is not verified.
+   3. Every changed file must be inside the blueprint's scope.
+   4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a clean checkout of the commit; files git ignores are not there, so the session's own view of its work does not count.
+5. **Verified.** The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
+6. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
+
+## Reports
+
+- **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch. It gives:
+  - the status, and the reason for a parked task;
+  - the source and branch;
+  - the commit the gates passed on;
+  - each gate the supervisor ran;
+  - every attempt with its turns, spend and time;
+  - the files the task changed.
+- **Run report:** each run writes one under the queue's `reports/` folder, including a run that an error stopped. It gives the totals, what each finished task came to, and what is still waiting.
+- **Status:** `relay status` shows the queue for the repository you are in. That is tasks by status, what is running, and where the last run report is.
 
 ## The blueprint
 
@@ -78,6 +94,7 @@ scope:
 
 - **Command fields:** each takes one command or a list. `working_directory` runs every command in a subdirectory.
 - **`secrets`:** names only. The values come from your environment.
+- **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
 - **No blueprint:** the first `relay queue run` without one reads the Makefile, package manifests, lockfiles and CI workflows. It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed. A comment in the file says which commands were left out and why. The file is not committed.
 - **No gates:** a queue whose blueprint has no test, lint or build command does not run, because nothing could be verified.
 
@@ -103,5 +120,6 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |
 | `runs/unattended.log` | Output of unattended runs |
+| `reports/<date>-run-<run-id>.md` | One report per run |
 
 A task's session also records each change to the task as a `relay.queue` entry.
