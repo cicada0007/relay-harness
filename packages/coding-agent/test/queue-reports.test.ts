@@ -75,6 +75,15 @@ describe("formatQueueStatus", () => {
 			"Queue for local/repo-12345678: empty  ·  not running",
 		]);
 	});
+
+	it("says a run whose lock has gone untouched for five minutes is not responding", () => {
+		expect(formatQueueStatus({ name: "acme/lib", tasks: [], pid: 4242, heartbeatAgeMs: 7 * 60_000 })).toEqual([
+			"Queue for acme/lib: empty  ·  run not responding (pid 4242, silent for 7m 0s)",
+		]);
+		expect(formatQueueStatus({ name: "acme/lib", tasks: [], pid: 4242, heartbeatAgeMs: 45_000 })).toEqual([
+			"Queue for acme/lib: empty  ·  run in progress (pid 4242)",
+		]);
+	});
 });
 
 describe("run reports and the status section", () => {

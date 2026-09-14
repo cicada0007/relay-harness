@@ -13,16 +13,22 @@ import {
 	type AssistantMessage,
 	type FauxProviderRegistration,
 	fauxAssistantMessage,
+	fauxToolCall,
 	registerFauxProvider,
 } from "@relay/ai";
-import { QueueStore, type RunRequest, runSupervisor, type Task, type TaskRunner } from "@relay/supervisor";
+import { QueueStore, RunEventLog, type RunRequest, runSupervisor, type Task, type TaskRunner } from "@relay/supervisor";
+import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ToolDefinition } from "../src/core/extensions/types.js";
+import { IN_FLIGHT_TOOL_RESULT } from "../src/core/in-flight-tools.js";
 import {
 	AttemptSpend,
 	buildAttemptPrompt,
 	QUEUE_EVENT_CUSTOM_TYPE,
 	QueueTaskRunner,
 } from "../src/core/queue/task-runner.js";
+import { SessionManager } from "../src/core/session-manager.js";
+import { readTurnCheckpoint } from "../src/core/turn-checkpoint.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -88,13 +94,14 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		rmSync(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
 	});
 
-	function createRunner(): QueueTaskRunner {
+	function createRunner(customTools?: ToolDefinition[]): QueueTaskRunner {
 		const model = faux.getModel();
 		return new QueueTaskRunner({
 			agentDir,
 			sessionDir: join(stateDir, "sessions"),
 			model: `${model.provider}/${model.id}`,
 			limits: { gateRetries: 1 },
+			...(customTools ? { customTools } : {}),
 		});
 	}
 
@@ -265,6 +272,108 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(saved?.status, saved?.lastFailure).toBe("verified");
 		expect(queueEvents.map((entry) => entry.data?.type)).toContain("task.verified");
 	});
+
+	it("writes each tool call to the session before it runs, and a checkpoint after every turn (D-18)", async () => {
+		const sessions = join(stateDir, "sessions");
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("look_for_call", {}, { id: "call-before-run" })], {
+				stopReason: "toolUse",
+			}),
+			...replies(4),
+		]);
+		const { task } = await store.addTask({ title: "Look first", brief: "Look first", budgets: { turns: 2 } });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		// While it runs, the tool looks for its own call in the session files, and leaves what it found in the worktree.
+		const lookForCall: ToolDefinition = {
+			name: "look_for_call",
+			label: "Look for call",
+			description: "Records which session files already hold this tool call.",
+			parameters: Type.Object({}),
+			execute: async (toolCallId) => {
+				const found = readdirSync(sessions, { recursive: true, encoding: "utf8" })
+					.map((path) => join(sessions, path))
+					.filter((path) => path.endsWith(".jsonl") && readFileSync(path, "utf8").includes(toolCallId));
+				writeFileSync(join(worktreesDir, task.id, "seen.txt"), `${found.join("\n")}\n`);
+				return { content: [{ type: "text", text: `found ${found.length}` }], details: {} };
+			},
+		};
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: createRunner([lookForCall]),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1 });
+		// The tool found its own call in the session file while it ran.
+		expect(git(repo, "show", `${task.branch}:seen.txt`)).toContain(saved?.sessionFile ?? "no session file");
+		expect(readTurnCheckpoint(saved?.sessionFile ?? "")).toMatchObject({ version: 1, attempt: 1, turns: 2 });
+		const progress = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type: string; turn?: number; toolCalls?: number; changed?: boolean })
+			.filter((event) => event.type === "attempt.progress");
+		expect(progress.map((event) => [event.turn, event.toolCalls, event.changed])).toEqual([
+			[1, 1, true],
+			[2, 0, false],
+		]);
+	});
+
+	it("resumes an attempt a stopped run cut short, with its budgets carried and the call left running closed (D-40)", async () => {
+		const stop = new AbortController();
+		// The run is stopped while the third model call streams, so it has used two or three of its eight turns.
+		faux.setResponses([
+			...replies(2),
+			() => {
+				stop.abort();
+				return fauxAssistantMessage("stopping");
+			},
+			...replies(12, "resumed"),
+		]);
+		await store.addTask({ title: "Create marker.txt", brief: "Create marker.txt", budgets: { turns: 8 } });
+		const inner = createRunner();
+		const runner: TaskRunner = {
+			async run(request) {
+				writeFileSync(join(request.cwd, "marker.txt"), "created\n");
+				return inner.run(request);
+			},
+		};
+
+		const first = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			signal: stop.signal,
+		});
+		expect(first.interrupted).toBe(1);
+		const [stopped] = (await store.read()).tasks;
+		const carried = readTurnCheckpoint(stopped?.sessionFile ?? "");
+		expect(carried?.attempt).toBe(1);
+		// As if the run had died while this call ran: its message reached the session file, and its result never did.
+		SessionManager.open(stopped?.sessionFile ?? "", join(stateDir, "sessions")).appendMessage(
+			fauxAssistantMessage([fauxToolCall("bash", { command: "echo lost" }, { id: "call-lost" })], {
+				stopReason: "toolUse",
+			}),
+		);
+
+		const second = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(second, saved?.lastFailure).toMatchObject({ verified: 1 });
+		expect(saved?.attempts).toBe(1);
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["interrupted", "verified"]);
+		expect(saved?.history.reduce((total, entry) => total + (entry.turns ?? 0), 0)).toBe(8);
+		const transcript = readFileSync(saved?.sessionFile ?? "", "utf8");
+		expect(transcript).toContain(`stopped part-way through attempt 1 of 2, after ${carried?.turns} of its 8 turns`);
+		expect(transcript).toContain("One tool call was still running when it stopped");
+		expect(transcript).toContain(IN_FLIGHT_TOOL_RESULT);
+	});
 });
 
 describe("the attempt prompt", () => {
@@ -306,6 +415,22 @@ describe("the attempt prompt", () => {
 		expect(prompt).toContain("Change only what `npm test` needs to pass.");
 		expect(prompt).toContain("- src/login.ts");
 		expect(prompt).toContain("- `npm test`\n- `npm run lint`");
+	});
+
+	it("tells a resumed attempt that the run stopped, what was left running, and how the worktree moved", () => {
+		const prompt = buildAttemptPrompt(request, true, {
+			turns: 12,
+			closedToolCalls: 2,
+			drift: "HEAD moved from aaaaaaaaaaaa to bbbbbbbbbbbb after the last completed turn.",
+		});
+
+		expect(prompt).toContain(
+			"The run working this queue stopped part-way through attempt 2 of 2, after 12 of its 80 turns. This session continues that attempt.",
+		);
+		expect(prompt).toContain("2 tool calls were still running when it stopped");
+		expect(prompt).toContain("HEAD moved from aaaaaaaaaaaa to bbbbbbbbbbbb");
+		expect(prompt).not.toContain("Attempt 2 of 2 for this task.");
+		expect(prompt).toContain("<failure>");
 	});
 
 	it("gives a first attempt the task, the worktree and the gates, with no failure", () => {

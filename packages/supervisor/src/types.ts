@@ -32,15 +32,16 @@ export interface GateResult {
 	durationMs: number;
 }
 
+/** One run of an attempt. An attempt that was interrupted and resumed has a record for each run (D-42). */
 export interface AttemptRecord {
 	attempt: number;
 	startedAt: number;
 	finishedAt: number;
 	outcome: AttemptOutcome;
 	detail?: string;
-	/** What the attempt spent on models, in US dollars, as its runner reported. */
+	/** What this run spent on models, in US dollars, as its runner reported. */
 	costUsd?: number;
-	/** Assistant turns the attempt used. */
+	/** Assistant turns this run used. */
 	turns?: number;
 	/** The commit that was verified, or that failed verification. */
 	commit?: string;
@@ -95,6 +96,8 @@ export interface Task {
 	reportPath?: string;
 	/** `initialize` has completed in the task's current worktree. */
 	initialized?: boolean;
+	/** Runs that died during the current attempt. Cleared when an attempt finishes (D-41). */
+	recoveries?: number;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -129,6 +132,24 @@ export interface RetryBrief {
 	changedFiles: string[];
 }
 
+/** Where an attempt stands at the end of one of its turns. */
+export interface AttemptProgress {
+	/** Turns the attempt has used, counting those before a resume. */
+	turn: number;
+	/** What the attempt has spent on models so far, in US dollars, counting what it spent before a resume. */
+	costUsd: number;
+	/** Tool calls that finished in this turn. */
+	toolCalls: number;
+	/** Whether the worktree changed during this turn. Absent when git could not tell. */
+	changed?: boolean;
+}
+
+/** What an attempt had already used when a run resumed it from its checkpoint. */
+export interface ResumedUsage {
+	turns: number;
+	costUsd: number;
+}
+
 export interface RunRequest {
 	task: Task;
 	/** Isolated git worktree the agent must work in. */
@@ -140,18 +161,23 @@ export interface RunRequest {
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */
 	onSessionFile?: (sessionFile: string) => Promise<void>;
-	/** Receives what the run spent on models, in US dollars. Called once when the run ends, even when it throws. */
+	/** Receives what this run spent on models, in US dollars. Called once when the run ends, even when it throws. */
 	onCost?: (costUsd: number) => void;
+	/** Receives the attempt's progress at the end of each turn. */
+	onProgress?: (progress: AttemptProgress) => void;
 }
 
 export interface RunResult {
 	sessionFile?: string;
 	/** Why the run failed. A run stopped at its turn budget did not fail: its work is still verified. */
 	error?: string;
+	/** Turns this run used. */
 	turns?: number;
 	stoppedAtTurnBudget?: boolean;
 	/** The session wrote BLOCKED.md and was stopped at the end of that turn. */
 	blocked?: boolean;
+	/** Set when this run resumed an attempt a stopped run cut short (D-40). */
+	resumed?: ResumedUsage;
 }
 
 export interface TaskRunner {

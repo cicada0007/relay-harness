@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { QueueFile, RepoIdentity, Task, TaskBudgets, TaskPriority, TaskSource } from "./types.js";
@@ -9,6 +9,15 @@ export const MAX_ATTEMPTS = 2;
 
 /** Assistant turns per attempt when a task names none (D-08). */
 export const DEFAULT_TURN_BUDGET = 80;
+
+/** Runs that may die during one attempt. One more parks the task, so a task that keeps stopping runs cannot hold the queue (D-41). */
+export const MAX_RECOVERIES = 2;
+
+/** How often a run touches its lock, so a live run can be told from one that stopped responding. */
+export const HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** A run whose lock has gone untouched this long is reported as not responding. */
+export const HEARTBEAT_STALE_MS = 5 * 60_000;
 
 const MAX_SLUG_CHARS = 40;
 const LOCK_STALE_MS = 30_000;
@@ -186,22 +195,37 @@ export class QueueStore {
 		);
 	}
 
-	/** Returns tasks left `running` by a run that died to the queue. Only call while holding the supervisor lock. */
-	recoverInterrupted(now = Date.now()): Promise<Task[]> {
+	/**
+	 * Returns tasks left `running` by a run that died to the queue, to resume their attempts. A task whose attempt has
+	 * now outlived more than MAX_RECOVERIES runs is parked instead (D-41). Only call while holding the supervisor lock.
+	 */
+	recoverInterrupted(now = Date.now()): Promise<{ requeued: Task[]; parked: Task[] }> {
 		return this.mutate((queue) => {
-			const recovered = queue.tasks.filter((task) => task.status === "running");
-			for (const task of recovered) {
-				task.status = "queued";
+			const requeued: Task[] = [];
+			const parked: Task[] = [];
+			for (const task of queue.tasks.filter((candidate) => candidate.status === "running")) {
+				const attempt = task.attempts + 1;
+				task.recoveries = (task.recoveries ?? 0) + 1;
 				task.history.push({
-					attempt: task.attempts + 1,
+					attempt,
 					startedAt: task.startedAt ?? now,
 					finishedAt: now,
 					outcome: "interrupted",
 					detail: "a previous run stopped before the attempt finished",
 				});
 				task.updatedAt = now;
+				if (task.recoveries > MAX_RECOVERIES) {
+					task.status = "parked";
+					task.parkedReason = `runs stopped during attempt ${attempt} ${task.recoveries} times`;
+					task.lastFailure = task.parkedReason;
+					task.finishedAt = now;
+					parked.push(structuredClone(task));
+				} else {
+					task.status = "queued";
+					requeued.push(structuredClone(task));
+				}
 			}
-			return recovered.map((task) => structuredClone(task));
+			return { requeued, parked };
 		});
 	}
 
@@ -311,6 +335,37 @@ export async function acquireSupervisorLock(dir: string): Promise<() => Promise<
 export async function runningSupervisorPid(dir: string): Promise<number | undefined> {
 	const pid = Number.parseInt(await readFile(join(dir, "supervisor.pid"), "utf8").catch(() => ""), 10);
 	return Number.isInteger(pid) && isProcessAlive(pid) ? pid : undefined;
+}
+
+export interface SupervisorRun {
+	pid: number;
+	/** When the run last touched its lock, in epoch milliseconds. */
+	heartbeatAt: number;
+}
+
+/** The run working this queue, if its process is alive, and when it last showed it was responding. */
+export async function runningSupervisor(dir: string): Promise<SupervisorRun | undefined> {
+	const file = join(dir, "supervisor.pid");
+	const pid = Number.parseInt(await readFile(file, "utf8").catch(() => ""), 10);
+	if (!Number.isInteger(pid) || !isProcessAlive(pid)) {
+		return undefined;
+	}
+	const heartbeatAt = await stat(file).then(
+		(info) => info.mtimeMs,
+		() => undefined,
+	);
+	return heartbeatAt === undefined ? undefined : { pid, heartbeatAt };
+}
+
+/** Touches the run lock every `intervalMs` until the returned function is called. */
+export function startSupervisorHeartbeat(dir: string, intervalMs = HEARTBEAT_INTERVAL_MS): () => void {
+	const file = join(dir, "supervisor.pid");
+	const timer = setInterval(() => {
+		const now = new Date();
+		utimes(file, now, now).catch(() => {});
+	}, intervalMs);
+	timer.unref();
+	return () => clearInterval(timer);
 }
 
 export function findTask(queue: QueueFile, id: string): Task {

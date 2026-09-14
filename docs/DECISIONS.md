@@ -259,3 +259,41 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - the attempt prompt tells the agent both.
 - **The fixture:** its README no longer says that one issue should be parked. The agent read that sentence and cited it.
 - **Result:** the second fixture run (`20260914T205427Z-f43d`, 3m 32s, $0.67) verified issues 1–3 as pull requests 9–11. It parked issue 4 after one attempt of 50 seconds, with nothing pushed and no pull request. That run took the reason from the note's first line, and the agent had hard-wrapped the note, so the reason stopped mid-sentence. That is why the reason now joins the paragraph.
+
+### D-39 Idle continuations count as stuck (corrects D-17)
+
+- **Context:** a replay of the first fixture run's t0004 session, the task that could not be done:
+  - it wrote `BLOCKED.md` at turn 5 of 80;
+  - it made 19 tool calls in 80 turns, and 61 of its 80 assistant messages made no tool call at all, answering goal continuations;
+  - it never repeated a call or an error, and its gates passed on the unchanged code.
+  - Every call was a different ipython snippet, so "same tool, same arguments" rarely matches in practice.
+  - None of D-17's signals would have fired.
+- **Decision:** Step 3b adds "three turns in a row with no tool call while the goal is active" as a stuck signal, and relies on the plateau check more than on exact repeats. The t0004 sequence becomes test data that must be flagged by turn 25. The healthy t0005–t0008 sessions must not be flagged.
+
+### D-40 Resume starts with the queue
+
+- **Context:** queue attempts run in-process in `relay queue run`, not in daemon workers. A session also wrote its messages on a queue after each event, so a tool could start before its call was on disk: a crash then lost the call, and the model could run it again.
+- **Decision:**
+  - every session drains that queue before a tool runs, so the call is on disk first;
+  - `relay queue run` resumes an interrupted attempt in its session, and gives each call with no result D-18's "outcome unknown" result instead of running it;
+  - a checkpoint from the same attempt carries its turns, spend and time into the budgets; one from an earlier attempt is ignored;
+  - the prompt says the run stopped, how many calls were closed, whether the worktree moved after the last turn, and that the Python kernel may have lost variables.
+- **Not yet:**
+  - `relay --continue` does not close calls, because it cannot know that no other process holds the session;
+  - the daemon's goal relaunch does not either, because it resumes the goal after the runtime has loaded its messages.
+  - Both keep the provider's existing "No result provided" fallback, which already stops a call running twice.
+
+### D-41 Crash cap, heartbeat, and what the checkpoint leaves out
+
+- **Crash cap:** an attempt survives two runs that died. When a third dies, the task is parked with "runs stopped during attempt N 3 times", and its report is committed. A clean stop (Ctrl+C or `kill`) does not count.
+- **Heartbeat:** a run touches its lock every 30 seconds. A live process whose lock is untouched for 5 minutes is reported as not responding. Nothing is killed.
+- **No commits during an attempt:** the worktree survives a crash, and the checkpoint's HEAD and change digest show whether it moved.
+- **No kernel snapshot in the checkpoint:** the ipython tool restores its own snapshot when one exists.
+
+### D-42 Each history record holds one run's usage
+
+- **Context:** an attempt can now span several runs, and a run that died writes no record.
+- **Decision:**
+  - each record holds what its own run used;
+  - a resumed attempt's record also takes what its checkpoint shows that no earlier record of that attempt holds;
+  - report totals for turns and spend include interrupted runs.

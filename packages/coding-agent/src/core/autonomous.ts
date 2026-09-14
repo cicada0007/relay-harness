@@ -371,6 +371,24 @@ function gitWorktreeSnapshotsEqual(a: GitWorktreeSnapshot | undefined, b: GitWor
 	return !!a && !!b && a.status === b.status && a.diff === b.diff && a.untrackedHash === b.untrackedHash;
 }
 
+/**
+ * A digest of the worktree's uncommitted state: tracked changes against HEAD, and untracked files with their contents.
+ * Undefined outside a git worktree, or when git fails or its output is too large to read.
+ */
+export async function gitWorktreeFingerprint(cwd: string, signal?: AbortSignal): Promise<string | undefined> {
+	const snapshot = await captureGitWorktreeSnapshot(cwd, signal);
+	if (!snapshot) {
+		return undefined;
+	}
+	return createHash("sha256")
+		.update(snapshot.status)
+		.update("\0")
+		.update(snapshot.diff)
+		.update("\0")
+		.update(snapshot.untrackedHash)
+		.digest("hex");
+}
+
 async function captureGitWorktreeSnapshot(
 	cwd: string | undefined,
 	signal?: AbortSignal,

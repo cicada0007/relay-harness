@@ -241,6 +241,86 @@ describe("runSupervisor", () => {
 		expect(git(repo, "show", `${saved?.branch}:${saved?.reportPath}`)).toContain("Details follow.");
 	});
 
+	it("parks a task when a third run dies during its attempt, without running it again (D-41)", async () => {
+		await store.addTask({ title: "Keeps crashing", brief: "Keeps crashing" });
+		// Two runs died during the attempt, and a third is running it.
+		for (let run = 1; run <= 3; run++) {
+			await store.claimNext();
+			if (run < 3) {
+				await store.recoverInterrupted();
+			}
+		}
+		const runner = new ScriptedRunner(() => ({}));
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary).toMatchObject({ verified: 0, parked: 1 });
+		expect(runner.requests).toHaveLength(0);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.parkedReason).toBe("runs stopped during attempt 1 3 times");
+	});
+
+	it("gives a resumed attempt's record the usage its checkpoint holds and no earlier record does (D-42)", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		await store.update(task.id, (current) => {
+			// A clean stop recorded 2 turns and $0.25. The run after it died after 3 more turns and $0.15.
+			current.history.push({
+				attempt: 1,
+				startedAt: 0,
+				finishedAt: 1,
+				outcome: "interrupted",
+				turns: 2,
+				costUsd: 0.25,
+			});
+		});
+		const runner = new ScriptedRunner(({ cwd, onCost }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			onCost?.(0.1);
+			return { turns: 4, resumed: { turns: 5, costUsd: 0.4 } };
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f done.txt"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([
+			["interrupted", 2],
+			["verified", 7],
+		]);
+		expect(saved?.history[1]?.costUsd).toBeCloseTo(0.25);
+	});
+
+	it("logs each turn's progress to the run's events, in order", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = new ScriptedRunner(({ cwd, onProgress }) => {
+			onProgress?.({ turn: 1, costUsd: 0.01, toolCalls: 2, changed: false });
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			onProgress?.({ turn: 2, costUsd: 0.02, toolCalls: 1, changed: true });
+			return { turns: 2 };
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f done.txt"]), worktreesDir, events });
+
+		const progress = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>)
+			.filter((event) => event.type === "attempt.progress");
+		expect(
+			progress.map(({ taskId, attempt, turn, toolCalls, changed }) => ({
+				taskId,
+				attempt,
+				turn,
+				toolCalls,
+				changed,
+			})),
+		).toEqual([
+			{ taskId: task.id, attempt: 1, turn: 1, toolCalls: 2, changed: false },
+			{ taskId: task.id, attempt: 1, turn: 2, toolCalls: 1, changed: true },
+		]);
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));

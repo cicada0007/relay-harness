@@ -1442,12 +1442,14 @@ export class AgentSession {
 	 */
 	private _installAgentToolHooks(): void {
 		this.agent.beforeToolCall = async ({ toolCall, args }) => {
+			// D-18: the assistant message carrying this call reaches the session file before the tool runs. A process that
+			// dies mid-tool then leaves a call with no result, which resume closes instead of running it a second time.
+			await this._agentEventQueue;
+
 			const runner = this._extensionRunner;
 			if (!runner.hasHandlers("tool_call")) {
 				return undefined;
 			}
-
-			await this._agentEventQueue;
 
 			try {
 				return await runner.emitToolCall({

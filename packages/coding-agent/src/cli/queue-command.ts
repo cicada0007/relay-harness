@@ -17,10 +17,12 @@ import {
 	defaultBaseBranch,
 	describeStopReason,
 	detectBlueprint,
+	formatDuration,
 	formatUsd,
 	GitHubPublisher,
 	gateCommands,
 	getIssue,
+	HEARTBEAT_STALE_MS,
 	type IssueDetails,
 	listOpenIssuesWithLabel,
 	loadBlueprint,
@@ -35,10 +37,12 @@ import {
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	runDirFor,
+	runningSupervisor,
 	runningSupervisorPid,
 	runReportFileName,
 	runSupervisor,
 	type SupervisorSummary,
+	startSupervisorHeartbeat,
 	type Task,
 	type TaskPriority,
 	writeBlueprint,
@@ -98,10 +102,11 @@ export async function queueStatusLines(cwd = process.cwd()): Promise<string[]> {
 		return [];
 	}
 	const queue = await store.read();
+	const run = await runningSupervisor(dir);
 	return formatQueueStatus({
 		name: displayName(identity),
 		tasks: queue.tasks,
-		pid: await runningSupervisorPid(dir),
+		...(run ? { pid: run.pid, heartbeatAgeMs: Date.now() - run.heartbeatAt } : {}),
 		lastRunReport: await latestRunReport(dir),
 	});
 }
@@ -110,6 +115,8 @@ export function formatQueueStatus(input: {
 	name: string;
 	tasks: readonly Task[];
 	pid?: number;
+	/** How long ago the run last touched its lock. */
+	heartbeatAgeMs?: number;
 	lastRunReport?: string;
 }): string[] {
 	const tasks = input.tasks.filter((task) => task.status !== "removed");
@@ -118,7 +125,7 @@ export function formatQueueStatus(input: {
 		return count > 0 ? [`${count} ${status}`] : [];
 	});
 	const lines = [
-		`Queue for ${input.name}: ${counts.length > 0 ? counts.join(", ") : "empty"}  ·  ${input.pid ? `run in progress (pid ${input.pid})` : "not running"}`,
+		`Queue for ${input.name}: ${counts.length > 0 ? counts.join(", ") : "empty"}  ·  ${describeRun(input.pid, input.heartbeatAgeMs, "run in progress")}`,
 	];
 	for (const task of orderedTasks(tasks).filter((candidate) => candidate.status === "running")) {
 		lines.push(`  running          ${task.id} ${truncate(task.title, MAX_TITLE_COLUMN)} on ${task.branch}`);
@@ -247,12 +254,12 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 	});
 	const { identity, dir, store } = await openQueue(cwd);
 	const queue = await store.read();
-	const pid = await runningSupervisorPid(dir);
+	const run = await runningSupervisor(dir);
 	if (values.json) {
 		const listing = {
 			repo: queue.repo,
 			baseBranch: queue.baseBranch,
-			running: pid ?? null,
+			running: run?.pid ?? null,
 			tasks: orderedTasks(queue.tasks),
 		};
 		console.log(JSON.stringify(listing, null, 2));
@@ -261,7 +268,7 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 
 	const tasks = orderedTasks(queue.tasks).filter((task) => task.status !== "removed");
 	console.log(
-		`${displayName(identity)}  ·  base ${queue.baseBranch}  ·  ${pid ? `running (pid ${pid})` : "not running"}`,
+		`${displayName(identity)}  ·  base ${queue.baseBranch}  ·  ${describeRun(run?.pid, run ? Date.now() - run.heartbeatAt : undefined, "running")}`,
 	);
 	if (tasks.length === 0) {
 		console.log(`No tasks. Add one with: ${APP_NAME} queue add "<what to do>"`);
@@ -381,6 +388,7 @@ async function runForeground(
 	spendCapUsd: number | undefined,
 ): Promise<number> {
 	const release = await acquireSupervisorLock(dir);
+	const stopHeartbeat = startSupervisorHeartbeat(dir);
 	const controller = new AbortController();
 	let signals = 0;
 	const onSignal = () => {
@@ -473,6 +481,7 @@ async function runForeground(
 		} catch (error) {
 			log(`could not write the run report: ${error instanceof Error ? error.message : String(error)}`);
 		}
+		stopHeartbeat();
 		await release();
 		const status = await queueStatusLines(identity.path).catch(() => []);
 		if (status.length > 0) {
@@ -567,6 +576,17 @@ export function priorityFromLabels(labels: readonly string[]): TaskPriority {
 	if (names.has("priority:high")) return "high";
 	if (names.has("priority:low")) return "low";
 	return "normal";
+}
+
+/** "<running> (pid 123)"; "run not responding" once the run's lock has gone untouched too long; or "not running". */
+function describeRun(pid: number | undefined, heartbeatAgeMs: number | undefined, running: string): string {
+	if (!pid) {
+		return "not running";
+	}
+	if (heartbeatAgeMs !== undefined && heartbeatAgeMs > HEARTBEAT_STALE_MS) {
+		return `run not responding (pid ${pid}, silent for ${formatDuration(heartbeatAgeMs)})`;
+	}
+	return `${running} (pid ${pid})`;
 }
 
 function displayName(identity: RepoIdentity): string {
