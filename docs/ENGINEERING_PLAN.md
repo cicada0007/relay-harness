@@ -145,22 +145,21 @@ Revised 2026-09-15 after the Step 2 fixture runs (D-39, D-40). Queue attempts ru
    - A third dead run parks the task.
    - Both run under Node 22 (D-21).
 
-### PR 3b: stuck and plateau detection
+### PR 3b: stuck detection
 
-1. **Signals** (D-17, D-39), computed per turn by pure code in `packages/supervisor/src/stuck.ts`:
-   - three turns in a row with no tool call while the goal is active;
+1. **Signals** (D-39, D-43), computed per turn by pure code in `packages/supervisor/src/stuck.ts`:
+   - three turns in a row with no tool call;
    - the same tool with the same arguments three times in a row;
-   - A-B-A-B within the last six actions;
-   - the same error text three times, with numbers and paths stripped;
-   - no diff for five turns while gates are failing.
-2. **Plateau.** Three consecutive gate checks with no newly passing gate and no new diff park the task with a needs-input note.
-3. **Viability question** to the task's own model. It gets the brief, a summary of the last three turns, the diff stat and the failing check.
+   - A-B-A-B within the last six calls;
+   - the same error text three times within eight turns, with numbers and paths stripped.
+2. **No plateau park** (D-43). Autonomous gate retries already bound a session that cannot pass its gates, and the supervisor then retries once and parks.
+3. **Viability question** to the task's own model (`core/queue/unstick.ts`). It gets the brief, the signal, the last three turns and the uncommitted changes.
    - Not viable: the attempt ends as `stuck`, and the task is parked with the model's reason.
-   - Viable: the session restarts once from a handoff note, in the same worktree with budgets carried. If it gets stuck again, the task is parked.
+   - Viable: one fresh session in the same worktree, from a handoff note, with budgets carried. If it gets stuck again, the task is parked.
 4. **Done checks**
-   - The first fixture run's t0004 sequence is flagged by turn 25, and the t0005–t0008 sessions are not flagged.
-   - An injected A-B-A loop is detected and broken.
-   - A scripted "not viable" answer parks the task, and a "viable" answer causes exactly one handoff restart.
+   - Of the fixture's nine real sessions, the stuck one is flagged by turn 25 and none of the eight healthy ones is.
+   - Each signal fires on its own, including an A-B-A-B loop.
+   - A scripted "not viable" answer parks the task, and a "viable" answer causes exactly one fresh session.
 
 ## Step 4: features from docs/plan.md
 

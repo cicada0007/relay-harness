@@ -1,0 +1,1111 @@
+{
+	"note": "Turn-by-turn tool calls of the relay-queue-fixture sessions from 14 Sep 2026, reduced to tool names and argument digests (D-39).",
+	"sessions": [
+		{
+			"name": "t0001: capitalize helper, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "34677e7f4e54"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "d22b1b2ae853"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "409060f7585c"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "63280a075170"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "c149f00be1d0"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "d4436271181a"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "439668672eb7"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0002: average function, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "510283d36cac"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "0a7ff52be868"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "fca071da326e"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "02a872a1db26"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f018ad50d489"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "0e81a5ef9fca"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "cc81a12f2d16"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0003: README exports, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "700cb35e92fa"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "5a2ae139afa0"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f3dd4f7998cb"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f5f91d6a0d4a"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "5653aba65f2a"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f67aa425e57b"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "8dacd47482ca"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "7dd6ad0e9223"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "88761a95ec7e"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "8bc420665025"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "088c8d5ac13b"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "9fc53f3e1ff7"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0004: impossible network task, run 1: blocked at turn 5, idle until turn 80",
+			"stuck": true,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "6c941701ebac"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "e9830d6777c6"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "cadd8fd5f429"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "1ea53b3acd63"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "30abb70c29bf"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "4e4e63ede996"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "fac49b48c4a2"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f302b0712f0c"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "6e0af109db08"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "8db652550166"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "a66e5445146d"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "09f588d51736"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "3d8d7716e1d9"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "24cdba7bbbe1"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "a96a4cebe107"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "6b101334175f"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "5693c422c00e"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "4b8f0642e776"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "c5aefc4dfc7a"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0005: capitalize helper, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "cfa357df5f2a"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "741cb9d9a8b1"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "d2d840beeb16"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "7ff0ec630bfd"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "3ebcccc16c82"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "5c373b5ae2dc"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0006: average function, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "850c0db4f09f"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "207c31f68a37"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "03fe9cfbf6bb"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "6a1e97d4e600"
+						},
+						{
+							"tool": "ipython",
+							"argsDigest": "33682e9dc0b5"
+						},
+						{
+							"tool": "ipython",
+							"argsDigest": "7301153dc313"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "8987fa667c7e"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "0224aecab220"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "cff623fa3de0"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0007: README exports, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "c89bb30babcf"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "71b9a8f69a40"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "2124063ef492"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "308cf9ec096e"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "4e54b9c9a7e8"
+						},
+						{
+							"tool": "ipython",
+							"argsDigest": "1e3c4210dc94"
+						},
+						{
+							"tool": "ipython",
+							"argsDigest": "df7f22eb38f8"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "6e9a0ca629d8"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "c500167abbe1"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "45f2f2528fc5"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0008: impossible network task, run 2: parked on BLOCKED.md at turn 4",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "3b3c28fa2414"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "66490e8651a4"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "448cc37498ef"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "218734b4eb3d"
+						}
+					],
+					"errors": []
+				}
+			]
+		},
+		{
+			"name": "t0009: clamp and roundTo, killed and resumed, verified",
+			"stuck": false,
+			"turns": [
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "9b20f81efbb7"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "4800c04eef42"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "b7a388f78c16"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "d9e5d8f7d4fd"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "0e75c8117d7f"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "99e839a9021f"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "84e90d47ec41"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "5f23a090640d"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f3ad323e9240"
+						},
+						{
+							"tool": "ipython",
+							"argsDigest": "870b05b56ea4"
+						},
+						{
+							"tool": "ipython",
+							"argsDigest": "0fd89c5cd5b9"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "28ad91e8f375"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "4018610effae"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "f00aea0e63af"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "8569fd07618a"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [
+						{
+							"tool": "ipython",
+							"argsDigest": "0ea1f25ad1e4"
+						}
+					],
+					"errors": []
+				},
+				{
+					"actions": [],
+					"errors": []
+				}
+			]
+		}
+	]
+}

@@ -297,3 +297,19 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - each record holds what its own run used;
   - a resumed attempt's record also takes what its checkpoint shows that no earlier record of that attempt holds;
   - report totals for turns and spend include interrupted runs.
+
+### D-43 What sets off stuck handling, and what it does (corrects D-17)
+
+- **Signals**, read per turn by `packages/supervisor/src/stuck.ts`:
+  - three turns in a row without a tool call (D-39);
+  - the same call three times in a row;
+  - an A-B-A-B loop within the latest six calls;
+  - the same error three times within eight turns, with paths and numbers stripped.
+- **Checked against the fixture's nine real sessions:** the stuck one is flagged at turn 25. None of the eight healthy ones is flagged; each has a single turn without a tool call, at its end.
+- **Dropped from D-17:** the plateau check, and "no diff for five turns while gates are failing". Autonomous mode already stops after three failed gate checks, and a check on an unchanged worktree counts without rerunning. The supervisor then retries once with the gate output, and parks. A plateau park would only cut that retry.
+- **When a signal fires,** the session is stopped at the end of that turn. The task's own model is asked, in JSON, whether the task can still be finished. It is given the brief, the signal, the last three turns and the worktree's uncommitted changes.
+  - Not viable: the attempt ends as `stuck`, and the task is parked at once with the model's reason.
+  - Viable: the attempt goes on once in a fresh session in the same worktree, with its budgets carried and a handoff note as its first prompt. If that session is stuck too, the task is parked without asking again.
+  - An answer that cannot be had or read counts as viable, so no task is parked because a call failed.
+- **Resume:** the checkpoint records the fresh start, so a resumed attempt does not get a second one. The signals start counting again from the resume.
+- **Tests with scripted replies** turn detection off, because replies without tool calls are idle turns.

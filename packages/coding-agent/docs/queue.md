@@ -71,6 +71,25 @@ A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, or the mach
 - `relay status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
 - Every turn also adds an `attempt.progress` line to the run's `events.jsonl`.
 
+## When an agent is stuck
+
+The runner watches each turn for these signs that the agent is stuck:
+
+- three turns in a row without a tool call;
+- the same tool call three times in a row;
+- two calls alternating, A-B-A-B;
+- the same error three times within eight turns.
+
+When one appears, the session stops at the end of that turn, and the task's own model is asked whether the task can still be finished.
+
+- **No:** the task is parked at once, with the model's reason.
+- **Yes:** the attempt continues once, in a fresh session in the same worktree.
+  - It starts from a note on what the earlier session did, with the model's suggested next step.
+  - The turns used so far still count.
+  - If this session gets stuck too, the task is parked.
+
+A failing gate is handled separately. Autonomous mode stops after three failed gate checks, and the supervisor then retries once with the gate output before it parks the task.
+
 ## Reports
 
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch. It gives:

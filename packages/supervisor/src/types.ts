@@ -1,3 +1,5 @@
+import type { StuckSignal } from "./stuck.js";
+
 export type TaskPriority = "high" | "normal" | "low";
 
 export const TASK_PRIORITIES: readonly TaskPriority[] = ["high", "normal", "low"];
@@ -13,6 +15,7 @@ export type TaskSource = { kind: "text" } | { kind: "issue"; repo: string; numbe
 /**
  * verified: every gate passed on a change inside the scope. gate_failed: a gate failed. scope_failed: the change touched
  * files outside the scope. no_changes: the attempt left nothing to verify. blocked: the agent left BLOCKED.md.
+ * stuck: the session was stuck, and its model judged the task beyond it or a fresh start did not help (D-43).
  * error: the run or the preparation failed. interrupted: the run was stopped, and the attempt does not count.
  */
 export type AttemptOutcome =
@@ -21,6 +24,7 @@ export type AttemptOutcome =
 	| "scope_failed"
 	| "no_changes"
 	| "blocked"
+	| "stuck"
 	| "error"
 	| "interrupted";
 
@@ -165,6 +169,19 @@ export interface RunRequest {
 	onCost?: (costUsd: number) => void;
 	/** Receives the attempt's progress at the end of each turn. */
 	onProgress?: (progress: AttemptProgress) => void;
+	/** Receives what happened to a stuck session: its signal, its model's answer, a fresh start (D-43). */
+	onEvent?: (event: TaskEvent) => void;
+}
+
+/** Why a run gave up on an attempt whose session was stuck (D-43). */
+export interface StuckReport {
+	signal: StuckSignal;
+	/** What the signal saw. */
+	detail: string;
+	/** The model's view, from when it was asked. */
+	reason: string;
+	/** Fresh sessions the attempt had already started. */
+	handoffs: number;
 }
 
 export interface RunResult {
@@ -178,6 +195,8 @@ export interface RunResult {
 	blocked?: boolean;
 	/** Set when this run resumed an attempt a stopped run cut short (D-40). */
 	resumed?: ResumedUsage;
+	/** Set when the run gave up on a stuck session (D-43). */
+	stuck?: StuckReport;
 }
 
 export interface TaskRunner {

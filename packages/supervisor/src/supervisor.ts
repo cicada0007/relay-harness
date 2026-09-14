@@ -27,6 +27,7 @@ import type {
 	ResumedUsage,
 	RetryBrief,
 	RunResult,
+	StuckReport,
 	Task,
 	TaskEvent,
 	TaskPublisher,
@@ -259,6 +260,13 @@ async function runAttempt(
 				outcome = "blocked";
 				commit = head;
 				failure = describeBlocked(await readFile(join(worktree, BLOCKED_NOTE), "utf8").catch(() => ""));
+			} else if (result.stuck) {
+				// D-43: the session was stuck, and its model judged the task beyond it or a fresh start did not help.
+				outcome = "stuck";
+				if (changedFiles.length > 0) {
+					commit = head;
+				}
+				failure = describeStuck(result.stuck);
 			} else if (changedFiles.length === 0) {
 				// D-34: nothing changed means nothing was done, however calmly the session said it was finished.
 				outcome = "no_changes";
@@ -313,7 +321,7 @@ async function runAttempt(
 		}
 	}
 
-	const exhausted = attempt >= task.maxAttempts || outcome === "blocked";
+	const exhausted = attempt >= task.maxAttempts || outcome === "blocked" || outcome === "stuck";
 	const failed = record(outcome, {
 		detail: failure,
 		...(gates ? { gates } : {}),
@@ -499,6 +507,13 @@ async function runAgent(
 			current.sessionFile = file;
 		});
 	};
+	const logEvent = (event: TaskEvent) => {
+		const events = options.events;
+		if (events) {
+			// In order, and awaited before the attempt is recorded, so the log never ends a turn short.
+			progress = progress.then(() => events.append({ ...event, taskId: task.id, attempt })).catch(() => {});
+		}
+	};
 	try {
 		const result = await options.runner.run({
 			task,
@@ -509,15 +524,8 @@ async function runAgent(
 			signal: runSignal,
 			onSessionFile: saveSessionFile,
 			onCost,
-			onProgress: (update) => {
-				const events = options.events;
-				if (events) {
-					// In order, and awaited before the attempt is recorded, so the log never ends a turn short.
-					progress = progress
-						.then(() => events.append({ type: "attempt.progress", taskId: task.id, attempt, ...update }))
-						.catch(() => {});
-				}
-			},
+			onProgress: (update) => logEvent({ type: "attempt.progress", ...update }),
+			onEvent: logEvent,
 		});
 		if (result.sessionFile) {
 			await saveSessionFile(result.sessionFile);
@@ -674,6 +682,14 @@ function blockedReason(note: string): string {
 
 /** Leaves room for the "The agent reported it is blocked: " prefix inside the 200 characters a parked reason keeps. */
 const MAX_BLOCKED_REASON_CHARS = 160;
+
+/** The failure of a stuck attempt: why its model gave up on it, or that a fresh start did not help (D-43). */
+function describeStuck(stuck: StuckReport): string {
+	if (stuck.handoffs > 0) {
+		return `The agent was still stuck after a fresh start: ${stuck.detail}.\n\nIts model's view before the fresh start: ${stuck.reason}`;
+	}
+	return `The agent was stuck and its model judged that the task cannot be finished: ${stuck.reason}\n\nWhat showed it was stuck: ${stuck.detail}.`;
+}
 
 function parkReason(failure: string, attempt: number, maxAttempts: number): string {
 	const first = (failure.split("\n", 1)[0] ?? "").trim();
