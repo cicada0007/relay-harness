@@ -212,9 +212,19 @@ describe("runSupervisor", () => {
 	it("parks a task at once when the agent reports it is blocked, with its note as the reason", async () => {
 		await store.addTask({ title: "Needs a real service", brief: "Needs a real service" });
 		const runner = new ScriptedRunner(({ cwd }) => {
+			// Hard-wrapped, as agents write it: the reason joins the lines and keeps the sentences that fit.
 			writeFileSync(
 				join(cwd, "BLOCKED.md"),
-				"# Blocked\n\nThe service address can never resolve.\n\nDetails follow.\n",
+				[
+					"# Blocked",
+					"",
+					"The service address can never resolve. Its domain is",
+					"reserved, so nothing answers there. No attempt can pass the test that needs it,",
+					"however it is written, and retrying only spends more.",
+					"",
+					"Details follow.",
+					"",
+				].join("\n"),
 			);
 			return {};
 		});
@@ -226,7 +236,7 @@ describe("runSupervisor", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked"]);
 		expect(saved?.parkedReason).toBe(
-			"The agent reported it is blocked: The service address can never resolve. (attempt 1 of 2)",
+			"The agent reported it is blocked: The service address can never resolve. Its domain is reserved, so nothing answers there. (attempt 1 of 2)",
 		);
 		expect(git(repo, "show", `${saved?.branch}:${saved?.reportPath}`)).toContain("Details follow.");
 	});

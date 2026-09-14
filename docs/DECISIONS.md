@@ -253,7 +253,9 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 - **Context:** on the first fixture run, issue #4 could not be done: its address cannot resolve, and the project's lint rule forbids network use in `src/`. The agent said so in `BLOCKED.md`, as the attempt prompt asks. That file was the only change, the gates passed on the unchanged code, and the task was verified and got a pull request. The session had also used all 80 of its turns first.
 - **Decision:**
   - an attempt whose changes include a root `BLOCKED.md` is not verified;
-  - it is parked straight away, with the note's first line as the reason, because a second attempt would meet the same blocker;
+  - it is parked straight away, because a second attempt would meet the same blocker;
+  - its reason is the opening sentences of the note's first paragraph, joined across hard-wrapped lines;
   - the runner stops the session at the end of the turn in which `BLOCKED.md` appears;
   - the attempt prompt tells the agent both.
 - **The fixture:** its README no longer says that one issue should be parked. The agent read that sentence and cited it.
+- **Result:** the second fixture run (`20260914T205427Z-f43d`, 3m 32s, $0.67) verified issues 1–3 as pull requests 9–11. It parked issue 4 after one attempt of 50 seconds, with nothing pushed and no pull request. That run took the reason from the note's first line, and the agent had hard-wrapped the note, so the reason stopped mid-sentence. That is why the reason now joins the paragraph.

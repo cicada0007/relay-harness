@@ -576,16 +576,40 @@ function describeFailedRun(report: GateReport, where?: string): string {
 	return `Gate \`${failed.command}\` ${how}${where ? ` in ${where}` : ""}.\n\n${failed.output}`.trimEnd();
 }
 
-/** The agent's own account of what blocks it (D-38): the first line that says something, then the whole note. */
+/** The agent's own account of what blocks it (D-38): the opening of its note, then the whole note. */
 function describeBlocked(note: string): string {
 	const body = note.trim();
-	const reason =
-		body
-			.split("\n")
-			.map((line) => line.replace(/^#+\s*/u, "").trim())
-			.find((line) => line.length > 0 && !/^blocked\.?$/iu.test(line)) ?? "no reason given in BLOCKED.md";
-	return `The agent reported it is blocked: ${reason}\n\n${body.slice(0, 1800)}`;
+	return `The agent reported it is blocked: ${blockedReason(body)}\n\n${body.slice(0, 1800)}`;
 }
+
+/**
+ * The first paragraph of the note as whole sentences, as many as fit a one-line reason. Agents hard-wrap their notes, so
+ * the paragraph's lines are joined first; a bare "Blocked" heading is not a reason.
+ */
+function blockedReason(note: string): string {
+	const paragraph = note
+		.split("\n")
+		.map((line) => line.replace(/^#+\s*/u, "").trim())
+		.filter((line) => !/^blocked\.?$/iu.test(line))
+		.join("\n")
+		.split(/\n{2,}/u)
+		.map((block) => block.replaceAll("\n", " ").trim())
+		.find((block) => block.length > 0);
+	if (paragraph === undefined) {
+		return "no reason given in BLOCKED.md";
+	}
+	let reason = "";
+	for (const sentence of paragraph.split(/(?<=[.!?])\s+/u)) {
+		if (reason.length > 0 && reason.length + 1 + sentence.length > MAX_BLOCKED_REASON_CHARS) {
+			break;
+		}
+		reason = reason.length > 0 ? `${reason} ${sentence}` : sentence;
+	}
+	return reason;
+}
+
+/** Leaves room for the "The agent reported it is blocked: " prefix inside the 200 characters a parked reason keeps. */
+const MAX_BLOCKED_REASON_CHARS = 160;
 
 function parkReason(failure: string, attempt: number, maxAttempts: number): string {
 	const first = (failure.split("\n", 1)[0] ?? "").trim();
