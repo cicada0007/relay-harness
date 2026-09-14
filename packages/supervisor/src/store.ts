@@ -1,54 +1,69 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, link, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { QueueFile, Task } from "./types.js";
+import type { QueueFile, RepoIdentity, Task, TaskBudgets, TaskPriority, TaskSource } from "./types.js";
 
-export const DEFAULT_MAX_ATTEMPTS = 4;
+/** One attempt, and one retry with the gate output (D-11). */
+export const MAX_ATTEMPTS = 2;
 
+/** Assistant turns per attempt when a task names none (D-08). */
+export const DEFAULT_TURN_BUDGET = 80;
+
+const MAX_SLUG_CHARS = 40;
 const LOCK_STALE_MS = 30_000;
 const LOCK_TIMEOUT_MS = 15_000;
+const PRIORITY_RANK: Record<TaskPriority, number> = { high: 0, normal: 1, low: 2 };
 
 export interface NewTask {
-	prompt: string;
-	gates?: string[];
-	maxAttempts?: number;
+	title: string;
+	brief: string;
+	source?: TaskSource;
+	priority?: TaskPriority;
+	dependsOn?: string;
+	budgets?: Partial<TaskBudgets>;
 }
 
-export interface SupervisorEvent {
-	type: string;
-	taskId?: string;
-	[key: string]: unknown;
+export interface AddedTask {
+	task: Task;
+	/** False when the issue was already in the queue, which is then left as it was. */
+	created: boolean;
 }
 
-/** Queue persisted as one JSON file. Every mutation is a locked read-modify-write, so separate processes can add tasks while a supervisor runs. */
+export interface Claim {
+	task?: Task;
+	/** Tasks parked while looking, because a task they depend on was parked or removed. */
+	parked: Task[];
+}
+
+/** Queue persisted as one JSON file. Every mutation is a locked read-modify-write, so tasks can be added while a run works the queue. */
 export class QueueStore {
 	readonly file: string;
 	private readonly lockFile: string;
-	private readonly eventsFile: string;
 
 	constructor(readonly dir: string) {
 		this.file = join(dir, "queue.json");
 		this.lockFile = join(dir, "queue.lock");
-		this.eventsFile = join(dir, "events.jsonl");
 	}
 
-	static async init(dir: string, init: { baseBranch: string; defaultGates?: string[] }): Promise<QueueStore> {
+	static async init(dir: string, init: { repo: RepoIdentity; baseBranch: string }): Promise<QueueStore> {
 		const store = new QueueStore(dir);
 		await mkdir(dir, { recursive: true });
 		await store.withLock(async () => {
 			if (await pathExists(store.file)) {
+				// The queue belongs to the repository, not to one checkout of it: follow the checkout if it moved.
+				const queue = await store.read();
+				queue.repo = { ...init.repo };
+				await store.write(queue);
 				return;
 			}
-			await store.write({
-				version: 1,
-				baseBranch: init.baseBranch,
-				defaultGates: [...(init.defaultGates ?? [])],
-				nextId: 1,
-				tasks: [],
-			});
+			await store.write({ version: 2, repo: { ...init.repo }, baseBranch: init.baseBranch, nextSeq: 1, tasks: [] });
 		});
 		return store;
+	}
+
+	async exists(): Promise<boolean> {
+		return pathExists(this.file);
 	}
 
 	async read(): Promise<QueueFile> {
@@ -64,45 +79,84 @@ export class QueueStore {
 		});
 	}
 
-	async addTask(input: NewTask, now = Date.now()): Promise<Task> {
-		const prompt = input.prompt.trim();
-		if (!prompt) {
-			throw new Error("Task prompt must not be empty.");
+	async addTask(input: NewTask, now = Date.now()): Promise<AddedTask> {
+		const title = firstLine(input.title);
+		const brief = input.brief.trim();
+		if (!title || !brief) {
+			throw new Error("A task needs some text.");
 		}
-		const maxAttempts = input.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-		if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-			throw new Error("maxAttempts must be a positive integer.");
+		const turns = input.budgets?.turns ?? DEFAULT_TURN_BUDGET;
+		if (!Number.isInteger(turns) || turns < 1) {
+			throw new Error("The turn budget must be a positive whole number.");
 		}
+		const usd = input.budgets?.usd;
+		if (usd !== undefined && !(Number.isFinite(usd) && usd > 0)) {
+			throw new Error("The spend budget must be a positive number of US dollars.");
+		}
+		const source = input.source ?? { kind: "text" };
 		return this.mutate((queue) => {
-			const id = `t${String(queue.nextId).padStart(4, "0")}`;
-			queue.nextId++;
+			if (source.kind === "issue") {
+				const existing = queue.tasks.find(
+					(task) =>
+						task.status !== "removed" &&
+						task.source.kind === "issue" &&
+						task.source.repo === source.repo &&
+						task.source.number === source.number,
+				);
+				if (existing) {
+					return { task: structuredClone(existing), created: false };
+				}
+			}
+			if (input.dependsOn !== undefined && findTask(queue, input.dependsOn).status === "removed") {
+				throw new Error(`Task ${input.dependsOn} was removed, so nothing can build on it.`);
+			}
+			const seq = queue.nextSeq;
+			queue.nextSeq++;
+			const id = `t${String(seq).padStart(4, "0")}`;
+			const slug = uniqueSlug(queue, slugify(title) || id);
 			const task: Task = {
 				id,
-				prompt,
-				gates: [...(input.gates ?? [])],
-				status: "pending",
+				slug,
+				title,
+				brief,
+				source,
+				priority: input.priority ?? "normal",
+				seq,
+				...(input.dependsOn === undefined ? {} : { dependsOn: input.dependsOn }),
+				status: "queued",
 				attempts: 0,
-				maxAttempts,
-				branch: `supervisor/${id}`,
+				maxAttempts: MAX_ATTEMPTS,
+				branch: `relay/${slug}`,
+				budgets: { turns, ...(usd === undefined ? {} : { usd }) },
+				history: [],
 				createdAt: now,
 				updatedAt: now,
-				history: [],
 			};
 			queue.tasks.push(task);
-			return structuredClone(task);
+			return { task: structuredClone(task), created: true };
 		});
 	}
 
-	claimNext(now = Date.now()): Promise<Task | undefined> {
+	/**
+	 * Takes the next task to run: priority first, then arrival. A task waits until the task it depends on is verified,
+	 * and is parked when that task was parked or removed, so the queue never waits on work that will not come.
+	 */
+	claimNext(now = Date.now()): Promise<Claim> {
 		return this.mutate((queue) => {
-			const task = queue.tasks.find((candidate) => candidate.status === "pending");
-			if (!task) {
-				return undefined;
+			const parked = parkOrphanedDependents(queue, now);
+			for (const task of orderedTasks(queue.tasks)) {
+				if (task.status !== "queued") {
+					continue;
+				}
+				if (task.dependsOn !== undefined && findTask(queue, task.dependsOn).status !== "verified") {
+					continue;
+				}
+				task.status = "running";
+				task.startedAt = now;
+				task.updatedAt = now;
+				return { task: structuredClone(task), parked };
 			}
-			task.status = "running";
-			task.startedAt = now;
-			task.updatedAt = now;
-			return structuredClone(task);
+			return { parked };
 		});
 	}
 
@@ -115,44 +169,40 @@ export class QueueStore {
 		});
 	}
 
-	/** Returns tasks left `running` by a supervisor that died to the queue. Only call while holding the supervisor lock. */
-	recoverInterrupted(now = Date.now()): Promise<Task[]> {
-		return this.mutate((queue) => {
-			const recovered = queue.tasks.filter((task) => task.status === "running");
-			for (const task of recovered) {
-				task.status = "pending";
-				task.history.push({
-					attempt: task.attempts + 1,
-					startedAt: task.startedAt ?? now,
-					finishedAt: now,
-					outcome: "interrupted",
-					detail: "supervisor stopped before the attempt finished",
-				});
-				task.updatedAt = now;
-			}
-			return recovered.map((task) => structuredClone(task));
-		});
-	}
-
-	/** Puts a blocked or done task back in the queue with a fresh attempt budget. */
-	requeue(id: string, now = Date.now()): Promise<Task> {
+	removeTask(id: string, now = Date.now()): Promise<Task> {
 		return this.update(
 			id,
 			(task) => {
 				if (task.status === "running") {
-					throw new Error(`Task ${id} is running.`);
+					throw new Error(`Task ${id} is running. Stop the run first; the attempt goes back to the queue.`);
 				}
-				task.status = "pending";
-				task.attempts = 0;
-				task.lastFingerprint = undefined;
-				task.finishedAt = undefined;
+				if (task.status === "removed") {
+					throw new Error(`Task ${id} was already removed.`);
+				}
+				task.status = "removed";
+				task.finishedAt = now;
 			},
 			now,
 		);
 	}
 
-	async appendEvent(event: SupervisorEvent, now = Date.now()): Promise<void> {
-		await appendFile(this.eventsFile, `${JSON.stringify({ ts: now, ...event })}\n`);
+	/** Returns tasks left `running` by a run that died to the queue. Only call while holding the supervisor lock. */
+	recoverInterrupted(now = Date.now()): Promise<Task[]> {
+		return this.mutate((queue) => {
+			const recovered = queue.tasks.filter((task) => task.status === "running");
+			for (const task of recovered) {
+				task.status = "queued";
+				task.history.push({
+					attempt: task.attempts + 1,
+					startedAt: task.startedAt ?? now,
+					finishedAt: now,
+					outcome: "interrupted",
+					detail: "a previous run stopped before the attempt finished",
+				});
+				task.updatedAt = now;
+			}
+			return recovered.map((task) => structuredClone(task));
+		});
 	}
 
 	private async withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -191,12 +241,46 @@ export class QueueStore {
 	}
 }
 
-/** Prevents two supervisors from running the same queue. Returns a release function. */
+/** Tasks in the order a run takes them: priority, then arrival. */
+export function orderedTasks(tasks: readonly Task[]): Task[] {
+	return [...tasks].sort(
+		(left, right) => PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority] || left.seq - right.seq,
+	);
+}
+
+/** Parks every queued task whose upstream was parked or removed, repeating until a chain of dependents is all parked. */
+function parkOrphanedDependents(queue: QueueFile, now: number): Task[] {
+	const parked: Task[] = [];
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const task of queue.tasks) {
+			if (task.status !== "queued" || task.dependsOn === undefined) {
+				continue;
+			}
+			const upstream = queue.tasks.find((candidate) => candidate.id === task.dependsOn);
+			if (upstream && upstream.status !== "parked" && upstream.status !== "removed") {
+				continue;
+			}
+			task.status = "parked";
+			task.parkedReason = upstream
+				? `upstream ${upstream.id} ${upstream.status}`
+				: `upstream ${task.dependsOn} is missing`;
+			task.finishedAt = now;
+			task.updatedAt = now;
+			parked.push(structuredClone(task));
+			changed = true;
+		}
+	}
+	return parked;
+}
+
+/** Prevents two runs from working the same queue. Returns a release function. */
 export async function acquireSupervisorLock(dir: string): Promise<() => Promise<void>> {
 	await mkdir(dir, { recursive: true });
 	const file = join(dir, "supervisor.pid");
 	// The pid is written to a private file and hard-linked into place, so the lock never exists without its pid and a
-	// second supervisor starting at the same moment cannot mistake it for a dead one.
+	// second run starting at the same moment cannot mistake it for a dead one.
 	const claim = `${file}.${process.pid}.${randomUUID()}.tmp`;
 	await writeFile(claim, `${process.pid}\n`);
 	try {
@@ -212,15 +296,21 @@ export async function acquireSupervisorLock(dir: string): Promise<() => Promise<
 				}
 				const pid = Number.parseInt(await readFile(file, "utf8").catch(() => ""), 10);
 				if (Number.isInteger(pid) && pid !== process.pid && isProcessAlive(pid)) {
-					throw new Error(`Another supervisor (pid ${pid}) is already running this queue.`);
+					throw new Error(`Another run (pid ${pid}) is already working this queue.`);
 				}
 				await rm(file, { force: true });
 			}
 		}
-		throw new Error(`Could not acquire supervisor lock ${file}`);
+		throw new Error(`Could not acquire the run lock ${file}`);
 	} finally {
 		await rm(claim, { force: true });
 	}
+}
+
+/** The pid of the run working this queue, if one is alive. */
+export async function runningSupervisorPid(dir: string): Promise<number | undefined> {
+	const pid = Number.parseInt(await readFile(join(dir, "supervisor.pid"), "utf8").catch(() => ""), 10);
+	return Number.isInteger(pid) && isProcessAlive(pid) ? pid : undefined;
 }
 
 export function findTask(queue: QueueFile, id: string): Task {
@@ -231,12 +321,40 @@ export function findTask(queue: QueueFile, id: string): Task {
 	return task;
 }
 
+/** Lowercase ASCII words joined by hyphens, cut at a word boundary. Safe as a branch and a file name. */
+export function slugify(text: string): string {
+	const words = text
+		.normalize("NFKD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/gu, "-")
+		.replace(/^-+|-+$/gu, "");
+	if (words.length <= MAX_SLUG_CHARS) {
+		return words;
+	}
+	const cut = words.slice(0, MAX_SLUG_CHARS);
+	const boundary = cut.lastIndexOf("-");
+	return (boundary >= 10 ? cut.slice(0, boundary) : cut).replace(/-+$/u, "");
+}
+
+function uniqueSlug(queue: QueueFile, base: string): string {
+	let slug = base;
+	for (let suffix = 2; queue.tasks.some((task) => task.slug === slug); suffix++) {
+		slug = `${base}-${suffix}`;
+	}
+	return slug;
+}
+
+function firstLine(text: string): string {
+	return (text.trim().split("\n", 1)[0] ?? "").trim();
+}
+
 function parseQueue(text: string, file: string): QueueFile {
 	const value: unknown = JSON.parse(text);
 	if (
 		!value ||
 		typeof value !== "object" ||
-		(value as { version?: unknown }).version !== 1 ||
+		(value as { version?: unknown }).version !== 2 ||
 		!Array.isArray((value as { tasks?: unknown }).tasks)
 	) {
 		throw new Error(`Unrecognized queue file: ${file}`);

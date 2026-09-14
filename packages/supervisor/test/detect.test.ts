@@ -1,8 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { defaultCommands, detectProject } from "../src/onboarding/detect.js";
+import { DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "../src/blueprint.js";
+import { detectBlueprint } from "../src/blueprint-detect.js";
+import { defaultCommands, detectionSources, detectProject, proposeBlueprint } from "../src/detect.js";
+import { git, initRepo, scratch } from "./helpers.js";
 
 describe("detectProject", () => {
 	let dir: string;
@@ -18,7 +21,7 @@ describe("detectProject", () => {
 	};
 
 	beforeEach(() => {
-		dir = mkdtempSync(join(tmpdir(), "detect-"));
+		dir = scratch("detect-");
 	});
 
 	afterEach(() => {
@@ -46,6 +49,33 @@ describe("detectProject", () => {
 			typecheck: "pnpm run typecheck",
 			build: "pnpm run build",
 		});
+	});
+
+	it("proposes a blueprint: setup initializes, and a type check joins lint", async () => {
+		write(
+			"package.json",
+			JSON.stringify({
+				scripts: { test: "vitest run", lint: "eslint .", typecheck: "tsc --noEmit", build: "tsup" },
+			}),
+		);
+		write("pnpm-lock.yaml", "lockfileVersion: 9\n");
+		write(".nvmrc", "22\n");
+		write(".env.example", "DATABASE_URL=postgres://localhost\n");
+
+		const detection = await detectProject(dir);
+
+		expect(proposeBlueprint(detection)).toEqual({
+			runtime: "node 22",
+			initialize: ["pnpm install --frozen-lockfile"],
+			maintenance: [],
+			test: ["pnpm run test"],
+			lint: ["pnpm run lint", "pnpm run typecheck"],
+			build: ["pnpm run build"],
+			services: [],
+			secrets: ["DATABASE_URL"],
+			scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+		});
+		expect(detectionSources(detection)).toEqual(["pnpm-lock.yaml", "package.json scripts"]);
 	});
 
 	it("ignores npm's placeholder test script and uses npm ci with a lockfile", async () => {
@@ -135,5 +165,60 @@ describe("detectProject", () => {
 
 		expect(detection.candidates).toEqual([]);
 		expect(detection.stack).toEqual([]);
+	});
+});
+
+describe("detectBlueprint", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("detect-blueprint-");
+		repo = join(root, "repo");
+		initRepo(repo);
+		writeFileSync(
+			join(repo, "Makefile"),
+			[
+				"install:",
+				"\ttrue",
+				"",
+				"test:",
+				"\ttrue",
+				"",
+				"lint:",
+				"\t@echo lint is broken on main; false",
+				"",
+				"build:",
+				"\ttrue",
+				"",
+			].join("\n"),
+		);
+		git(repo, "add", "Makefile");
+		git(repo, "commit", "-q", "-m", "makefile");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("keeps each detected command that passes on the base branch, and says why the others were left out", async () => {
+		const scratchDir = join(root, "scratch");
+
+		const detected = await detectBlueprint({ repo, baseBranch: "main", scratchDir, timeoutMs: 60_000 });
+
+		expect(detected.blueprint.initialize).toEqual(["make install"]);
+		expect(detected.blueprint.test).toEqual(["make test"]);
+		expect(detected.blueprint.lint).toEqual([]);
+		expect(detected.blueprint.build).toEqual(["make build"]);
+		expect(detected.omitted).toHaveLength(1);
+		expect(detected.omitted[0]?.field).toBe("lint");
+		expect(detected.omitted[0]?.command).toBe("make lint");
+		expect(detected.omitted[0]?.reason).toMatch(/^exited \d+ in a clean checkout of main/u);
+		expect(detected.sources).toEqual(["Makefile"]);
+		// The throwaway checkout is gone, from disk and from git's list of worktrees.
+		expect(existsSync(scratchDir) ? readdirSync(scratchDir) : []).toEqual([]);
+		expect(
+			execFileSync("git", ["worktree", "list"], { cwd: repo, encoding: "utf8" }).trim().split("\n"),
+		).toHaveLength(1);
 	});
 });

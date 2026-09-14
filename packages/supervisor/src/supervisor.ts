@@ -1,71 +1,122 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { formatGateFailure, runGates } from "./gates.js";
+import type { RunEventLog } from "./events.js";
+import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
 	addDetachedWorktree,
+	changedFilesSince,
 	checkoutBranchAtHead,
 	commitAll,
 	commitsAhead,
 	ensureWorktree,
 	headCommit,
 	removeWorktree,
-	worktreeFingerprint,
 } from "./git.js";
 import type { QueueStore } from "./store.js";
-import type { AttemptOutcome, AttemptRecord, PullRequestRef, Task, TaskPublisher, TaskRunner } from "./types.js";
+import type {
+	AttemptOutcome,
+	AttemptRecord,
+	GateResult,
+	PublishContext,
+	PullRequestRef,
+	RetryBrief,
+	RunResult,
+	Task,
+	TaskEvent,
+	TaskPublisher,
+	TaskRunner,
+} from "./types.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
-const DEFAULT_POLL_MS = 5000;
 const MAX_HISTORY_DETAIL_CHARS = 2000;
+
+/** The blueprint's commands, as the supervisor runs them. */
+export interface QueueCommands {
+	/** Once per new worktree, and first in every clean checkout. */
+	initialize: string[];
+	/** Before every attempt, and in every clean checkout after initialize. */
+	maintenance: string[];
+	/** test, lint and build, in that order. A task is verified only when all of them exit 0. */
+	gates: string[];
+	/** Where the commands run, relative to the repository root. */
+	workingDirectory?: string;
+}
 
 export interface SupervisorOptions {
 	repo: string;
 	store: QueueStore;
 	runner: TaskRunner;
+	commands: QueueCommands;
 	worktreesDir: string;
+	/** Receives every run and task state change. */
+	events?: RunEventLog;
+	/** Also told about every task state change, for example to record it in the task's session. Failures are logged, never fatal. */
+	onTaskEvent?: (task: Task, event: TaskEvent) => Promise<void> | void;
 	concurrency?: number;
-	/** Keep polling for new tasks instead of exiting when the queue is drained. */
-	watch?: boolean;
-	pollMs?: number;
 	/** Epoch ms after which no new attempt starts. Running attempts finish. */
 	deadline?: number;
 	/** Model spend in US dollars after which no new attempt starts. Running attempts finish. */
-	budgetUsd?: number;
+	spendCapUsd?: number;
 	gateTimeoutMs?: number;
-	/** Wall clock for one agent run. A run still going then is aborted, and the attempt counts as failed. */
+	/** Wall clock for one agent run. A run still going then is stopped, and the attempt counts as failed. */
 	attemptTimeoutMs?: number;
-	/** Extra environment for setup and gate commands. */
+	/** Extra environment for the blueprint's commands. */
 	env?: Record<string, string>;
-	/** Pushes done tasks and opens pull requests. A failure is recorded and never undoes a verified task. */
+	/** Pushes verified tasks and opens pull requests. A failure is recorded and never undoes a verified task. */
 	publisher?: TaskPublisher;
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 }
 
+/** Why a run stopped claiming tasks. */
+export type StopReason = "drained" | "until" | "spend_cap" | "stopped";
+
 export interface SupervisorSummary {
-	done: number;
-	blocked: number;
+	verified: number;
+	parked: number;
 	retried: number;
 	interrupted: number;
 	/** What this run's attempts spent on models, in US dollars. */
 	costUsd: number;
+	stopReason: StopReason;
 }
 
-class SetupFailed extends Error {}
+class PreparationFailed extends Error {
+	constructor(
+		readonly stage: "initialize" | "maintenance",
+		readonly report: GateReport,
+	) {
+		super(`Preparing the worktree failed during ${stage}.\n\n${describeFailedRun(report)}`);
+	}
+
+	get command(): string | undefined {
+		return this.report.runs.at(-1)?.command;
+	}
+}
 
 export async function runSupervisor(options: SupervisorOptions): Promise<SupervisorSummary> {
-	const summary: SupervisorSummary = { done: 0, blocked: 0, retried: 0, interrupted: 0, costUsd: 0 };
+	if (options.commands.gates.length === 0) {
+		throw new Error(
+			"The blueprint has no test, lint or build command, so no task could be verified. Add at least one to .relay/blueprint.yaml.",
+		);
+	}
+	const summary: SupervisorSummary = {
+		verified: 0,
+		parked: 0,
+		retried: 0,
+		interrupted: 0,
+		costUsd: 0,
+		stopReason: "drained",
+	};
 	const log = options.log ?? (() => {});
 	for (const task of await options.store.recoverInterrupted()) {
-		log(`${task.id} recovered: previous supervisor stopped mid-attempt`);
+		log(`${task.id} back in the queue: a previous run stopped mid-attempt`);
+		await emit(options, log, task, { type: "task.requeued", reason: "a previous run stopped mid-attempt" });
 	}
 	const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 1));
 	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log)));
-	if (budgetSpent(options, summary)) {
-		log(
-			`spend budget reached: ${formatUsd(summary.costUsd)} of ${formatUsd(options.budgetUsd ?? 0)}, so no new attempts start`,
-		);
+	if (options.signal?.aborted) {
+		summary.stopReason = "stopped";
 	}
 	return summary;
 }
@@ -73,24 +124,23 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 async function work(options: SupervisorOptions, summary: SupervisorSummary, log: (line: string) => void) {
 	while (!options.signal?.aborted) {
 		if (options.deadline !== undefined && Date.now() >= options.deadline) {
+			summary.stopReason = "until";
 			return;
 		}
-		if (budgetSpent(options, summary)) {
+		if (options.spendCapUsd !== undefined && summary.costUsd >= options.spendCapUsd) {
+			summary.stopReason = "spend_cap";
 			return;
 		}
-		const task = await options.store.claimNext();
-		if (!task) {
-			if (!options.watch) {
-				return;
-			}
-			try {
-				await sleep(options.pollMs ?? DEFAULT_POLL_MS, undefined, { signal: options.signal });
-			} catch {
-				return;
-			}
-			continue;
+		const claim = await options.store.claimNext();
+		for (const parked of claim.parked) {
+			summary.parked++;
+			log(`${parked.id} parked: ${parked.parkedReason}`);
+			await emit(options, log, parked, { type: "task.parked", reason: parked.parkedReason });
 		}
-		await runAttempt(task, options, summary, log);
+		if (!claim.task) {
+			return;
+		}
+		await runAttempt(claim.task, options, summary, log);
 	}
 }
 
@@ -100,171 +150,181 @@ async function runAttempt(
 	summary: SupervisorSummary,
 	log: (line: string) => void,
 ): Promise<void> {
-	const { store, signal } = options;
+	const { store, signal, commands } = options;
 	const queue = await store.read();
-	const gates = task.gates.length > 0 ? task.gates : queue.defaultGates;
-	const setup = queue.setup ?? [];
+	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
+	const base = upstream ? upstream.branch : queue.baseBranch;
 	const attempt = task.attempts + 1;
 	const startedAt = Date.now();
 	const worktree = join(options.worktreesDir, task.id);
-	const timeoutMs = options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS;
+	const commandOptions = { timeoutMs: options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS, signal, env: options.env };
 	let costUsd: number | undefined;
-	const record = (outcome: AttemptOutcome, detail?: string): AttemptRecord => ({
+	let turns: number | undefined;
+	const record = (outcome: AttemptOutcome, extra: Partial<AttemptRecord> = {}): AttemptRecord => ({
 		attempt,
 		startedAt,
 		finishedAt: Date.now(),
 		outcome,
-		detail: detail?.slice(-MAX_HISTORY_DETAIL_CHARS),
-		costUsd,
+		...(costUsd === undefined ? {} : { costUsd }),
+		...(turns === undefined ? {} : { turns }),
+		...extra,
+		...(extra.detail === undefined ? {} : { detail: extra.detail.slice(-MAX_HISTORY_DETAIL_CHARS) }),
 	});
 
-	if (gates.length === 0) {
-		const reason =
-			"No gates configured. Add gates to the task or set queue default gates; unverified work is never marked done.";
-		await store.update(task.id, (current) => {
-			current.status = "blocked";
-			current.lastFailure = reason;
-			current.finishedAt = Date.now();
-		});
-		await store.appendEvent({ type: "blocked", taskId: task.id, reason: "no_gates" });
-		summary.blocked++;
-		log(`${task.id} blocked: no gates`);
-		return;
-	}
-
-	log(`${task.id} attempt ${attempt}/${task.maxAttempts} started`);
-	await store.appendEvent({ type: "attempt_start", taskId: task.id, attempt });
+	log(`${task.id} attempt ${attempt}/${task.maxAttempts} started on ${task.branch} from ${base}`);
+	await emit(options, log, task, { type: "attempt.started", attempt, branch: task.branch, base });
 
 	let outcome: AttemptOutcome;
 	let failure: string;
-	// Only a failed check shows that an attempt made no progress. A failed agent run, such as a provider outage,
-	// says nothing about the work, so it never blocks the task early.
-	let checked = false;
+	let failingCommand: string | undefined;
+	let gates: GateResult[] | undefined;
+	let commit: string | undefined;
 	try {
-		const created = await ensureWorktree(options.repo, worktree, task.branch, queue.baseBranch);
-		if (setup.length > 0 && (created || !task.setupCompleted)) {
-			log(`${task.id} preparing worktree`);
-			const report = await runGates(setup, worktree, { timeoutMs, signal, env: options.env });
+		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
+		const workDir = commandDir(worktree, commands.workingDirectory);
+		if (commands.initialize.length > 0 && (created || !task.initialized)) {
+			log(`${task.id} initializing its worktree`);
+			const report = await runGates(commands.initialize, workDir, commandOptions);
 			signal?.throwIfAborted();
 			if (!report.passed) {
-				throw new SetupFailed(formatGateFailure(report));
+				throw new PreparationFailed("initialize", report);
 			}
 			await store.update(task.id, (current) => {
-				current.setupCompleted = true;
+				current.initialized = true;
 			});
 		}
-		const agentError = await runAgent(task, attempt, gates, worktree, options, (spent) => {
+		if (commands.maintenance.length > 0) {
+			const report = await runGates(commands.maintenance, workDir, commandOptions);
+			signal?.throwIfAborted();
+			if (!report.passed) {
+				throw new PreparationFailed("maintenance", report);
+			}
+		}
+		const retry = attempt > 1 ? await retryBrief(worktree, base, task) : undefined;
+		const result = await runAgent(task, attempt, worktree, retry, options, (spent) => {
 			costUsd = spent;
 			summary.costUsd += spent;
 		});
 		signal?.throwIfAborted();
-		if (agentError) {
+		turns = result.turns;
+		if (result.error) {
 			outcome = "error";
-			failure = `The agent run failed: ${agentError}`;
+			failure = `The agent run failed: ${result.error}`;
 		} else {
+			if (result.stoppedAtTurnBudget) {
+				log(`${task.id} used its ${task.budgets.turns} turns; verifying what it did`);
+			}
 			await checkoutBranchAtHead(worktree, task.branch);
 			await commitAll(worktree, commitMessage(task, attempt));
 			const head = await headCommit(worktree);
-			const verificationFailure = await verifyCommit(options, task, head, setup, gates, timeoutMs);
+			const verification = await verifyCommit(options, task, head, commandOptions);
 			signal?.throwIfAborted();
-			if (verificationFailure === undefined) {
-				const changed = (await commitsAhead(options.repo, queue.baseBranch, head).catch(() => 1)) > 0;
-				const commit = changed ? head : undefined;
+			gates = verification.gates;
+			if (verification.failure === undefined) {
+				const changed = (await commitsAhead(options.repo, base, head).catch(() => 1)) > 0;
+				const verifiedCommit = changed ? head : undefined;
 				await removeWorktree(options.repo, worktree).catch((error: unknown) => {
 					log(`${task.id} could not remove its worktree ${worktree}: ${errorMessage(error)}`);
 				});
-				const passed = record("passed", commit ? `commit ${commit}` : "gates passed with no changes");
+				const passed = record("verified", {
+					detail: verifiedCommit ? `commit ${verifiedCommit}` : "verified with no changes",
+					gates: verification.gates,
+					...(verifiedCommit ? { commit: verifiedCommit } : {}),
+				});
 				const published = await publish(
 					options,
-					{ ...task, attempts: attempt, commit, history: [...task.history, passed] },
-					gates,
+					{ ...task, attempts: attempt, commit: verifiedCommit, history: [...task.history, passed] },
+					{ gates: verification.gates, baseBranch: base },
 				);
-				await store.update(task.id, (current) => {
-					current.status = "done";
+				const saved = await store.update(task.id, (current) => {
+					current.status = "verified";
 					current.attempts = attempt;
-					current.commit = commit;
+					current.commit = verifiedCommit;
 					current.lastFailure = undefined;
-					current.lastFingerprint = undefined;
-					current.setupCompleted = undefined;
+					current.initialized = undefined;
 					current.pullRequest = published.pullRequest;
 					current.publishError = published.error;
 					current.finishedAt = Date.now();
 					current.history.push(passed);
 				});
-				await store.appendEvent({
-					type: "done",
-					taskId: task.id,
+				summary.verified++;
+				await emit(options, log, saved, {
+					type: "task.verified",
 					attempt,
-					commit,
+					commit: verifiedCommit,
 					pullRequest: published.pullRequest?.url,
 					publishError: published.error,
 				});
-				summary.done++;
 				const where = published.pullRequest
 					? published.pullRequest.url
-					: `${task.branch}${commit ? ` (${commit.slice(0, 10)})` : " (no changes)"}`;
-				log(`${task.id} done: ${where}`);
+					: `${task.branch}${verifiedCommit ? ` (${verifiedCommit.slice(0, 10)})` : " (no changes)"}`;
+				log(`${task.id} verified: ${where}`);
 				if (published.error) {
-					log(`${task.id} verified and committed, but opening the pull request failed: ${published.error}`);
+					log(`${task.id} is verified and committed, but opening the pull request failed: ${published.error}`);
 				}
 				return;
 			}
 			outcome = "gate_failed";
-			failure = verificationFailure;
-			checked = true;
+			failure = verification.failure;
+			failingCommand = verification.failingCommand;
+			commit = head;
 		}
 	} catch (error) {
 		if (signal?.aborted) {
-			await store.update(task.id, (current) => {
-				current.status = "pending";
-				current.history.push(record("interrupted", "supervisor was stopped"));
+			const saved = await store.update(task.id, (current) => {
+				current.status = "queued";
+				current.history.push(record("interrupted", { detail: "the run was stopped" }));
 			});
-			await store.appendEvent({ type: "interrupted", taskId: task.id, attempt });
 			summary.interrupted++;
+			await emit(options, log, saved, { type: "task.interrupted", attempt });
 			log(`${task.id} interrupted, back in the queue`);
 			return;
 		}
 		outcome = "error";
-		checked = error instanceof SetupFailed;
-		failure =
-			error instanceof SetupFailed ? `Preparing the worktree failed.\n\n${error.message}` : errorMessage(error);
+		failure = errorMessage(error);
+		if (error instanceof PreparationFailed) {
+			failingCommand = error.command;
+		}
 	}
 
-	const fingerprint = await worktreeFingerprint(worktree).catch(() => undefined);
-	if (checked && fingerprint !== undefined && fingerprint === task.lastFingerprint) {
-		outcome = "no_progress";
-		failure = `Two consecutive attempts left the worktree unchanged; stopping instead of retrying.\n\n${failure}`;
-	}
-	const exhausted = outcome === "no_progress" || attempt >= task.maxAttempts;
-	await store.update(task.id, (current) => {
+	const exhausted = attempt >= task.maxAttempts;
+	const saved = await store.update(task.id, (current) => {
 		current.attempts = attempt;
-		current.status = exhausted ? "blocked" : "pending";
+		current.status = exhausted ? "parked" : "queued";
 		current.lastFailure = failure;
-		current.lastFingerprint = fingerprint;
 		if (exhausted) {
+			current.parkedReason = parkReason(failure, attempt, task.maxAttempts);
 			current.finishedAt = Date.now();
 		}
-		current.history.push(record(outcome, failure));
+		current.history.push(
+			record(outcome, {
+				detail: failure,
+				...(gates ? { gates } : {}),
+				...(commit ? { commit } : {}),
+				...(failingCommand ? { failingCommand } : {}),
+			}),
+		);
 	});
-	await store.appendEvent({ type: exhausted ? "blocked" : "retry", taskId: task.id, attempt, outcome });
 	if (exhausted) {
-		summary.blocked++;
-		log(`${task.id} blocked after attempt ${attempt} (${outcome}); worktree kept at ${worktree}`);
+		summary.parked++;
+		await emit(options, log, saved, { type: "task.parked", attempt, outcome, reason: saved.parkedReason });
+		log(`${task.id} parked after attempt ${attempt}: ${saved.parkedReason}; worktree kept at ${worktree}`);
 	} else {
 		summary.retried++;
-		log(`${task.id} attempt ${attempt} ${outcome}, retrying`);
+		await emit(options, log, saved, { type: "task.retry", attempt, outcome, failingCommand });
+		log(`${task.id} attempt ${attempt} not verified (${outcome}); it gets one more`);
 	}
 }
 
-/** Runs the agent once. Returns why the run failed, or undefined when it finished. A supervisor stop is rethrown. */
+/** Runs the agent once. A run that failed returns its reason; a supervisor stop is rethrown. */
 async function runAgent(
 	task: Task,
 	attempt: number,
-	gates: string[],
 	worktree: string,
+	retry: RetryBrief | undefined,
 	options: SupervisorOptions,
 	onCost: (costUsd: number) => void,
-): Promise<string | undefined> {
+): Promise<RunResult> {
 	const { store, signal, attemptTimeoutMs } = options;
 	const deadline = new AbortController();
 	const timer = attemptTimeoutMs === undefined ? undefined : setTimeout(() => deadline.abort(), attemptTimeoutMs);
@@ -285,8 +345,8 @@ async function runAgent(
 			task,
 			cwd: worktree,
 			attempt,
-			gates,
-			feedback: task.lastFailure,
+			gates: options.commands.gates,
+			...(retry ? { retry } : {}),
 			signal: runSignal,
 			onSessionFile: saveSessionFile,
 			onCost,
@@ -294,45 +354,90 @@ async function runAgent(
 		if (result.sessionFile) {
 			await saveSessionFile(result.sessionFile);
 		}
-		return result.error && deadline.signal.aborted ? outOfTime : result.error;
+		return result.error && deadline.signal.aborted ? { ...result, error: outOfTime } : result;
 	} catch (error) {
 		if (signal?.aborted || !deadline.signal.aborted) {
 			throw error;
 		}
-		return outOfTime;
+		return { error: outOfTime };
 	} finally {
 		clearTimeout(timer);
 	}
 }
 
 /**
- * Runs setup and the gates in a clean checkout of `head`, so only committed work is verified: files git ignores in the
- * task worktree are not there. Returns why verification failed, or undefined when every gate passed.
+ * Runs initialize, maintenance and the gates in a clean checkout of `head`, so only committed work is verified: files
+ * git ignores in the task worktree are not there.
  */
 async function verifyCommit(
 	options: SupervisorOptions,
 	task: Task,
 	head: string,
-	setup: string[],
-	gates: string[],
-	timeoutMs: number,
-): Promise<string | undefined> {
+	commandOptions: { timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> },
+): Promise<{ gates: GateResult[]; failure?: string; failingCommand?: string }> {
+	const { commands } = options;
 	const dir = join(options.worktreesDir, `${task.id}.verify`);
-	const commandOptions = { timeoutMs, signal: options.signal, env: options.env };
-	const where = `The gates ran in a clean checkout of commit ${head.slice(0, 12)}, which holds only committed files; anything git ignores in the worktree is not there.`;
+	const where = `a clean checkout of commit ${head.slice(0, 12)}`;
 	await discardWorktree(options.repo, dir);
 	await addDetachedWorktree(options.repo, dir, head);
 	try {
-		if (setup.length > 0) {
-			const report = await runGates(setup, dir, commandOptions);
+		const workDir = commandDir(dir, commands.workingDirectory);
+		for (const [stage, list] of [
+			["initialize", commands.initialize],
+			["maintenance", commands.maintenance],
+		] as const) {
+			if (list.length === 0) {
+				continue;
+			}
+			const report = await runGates(list, workDir, commandOptions);
 			if (!report.passed) {
-				return `${where} Preparing that checkout failed.\n\n${formatGateFailure(report)}`;
+				return {
+					gates: [],
+					failure: `Preparing ${where} failed during ${stage}.\n\n${describeFailedRun(report)}`,
+					failingCommand: report.runs.at(-1)?.command,
+				};
 			}
 		}
-		const report = await runGates(gates, dir, commandOptions);
-		return report.passed ? undefined : `${where}\n\n${formatGateFailure(report)}`;
+		const report = await runGates(commands.gates, workDir, commandOptions);
+		const gates = report.runs.map(toGateResult);
+		if (report.passed) {
+			return { gates };
+		}
+		const failed = report.runs.at(-1);
+		return {
+			gates,
+			failure: `${describeFailedRun(report, where)}\nThat checkout holds only committed files; anything git ignores in the worktree is not there.`,
+			failingCommand: failed?.command,
+		};
 	} finally {
 		await discardWorktree(options.repo, dir);
+	}
+}
+
+async function retryBrief(worktree: string, base: string, task: Task): Promise<RetryBrief | undefined> {
+	if (!task.lastFailure) {
+		return undefined;
+	}
+	const last = [...task.history].reverse().find((entry) => entry.outcome !== "interrupted");
+	return {
+		failure: task.lastFailure,
+		...(last?.failingCommand ? { failingCommand: last.failingCommand } : {}),
+		changedFiles: await changedFilesSince(worktree, base).catch(() => []),
+	};
+}
+
+async function emit(
+	options: SupervisorOptions,
+	log: (line: string) => void,
+	task: Task,
+	event: TaskEvent,
+): Promise<void> {
+	const full: TaskEvent = { ...event, taskId: task.id };
+	try {
+		await options.events?.append(full);
+		await options.onTaskEvent?.(task, full);
+	} catch (error) {
+		log(`${task.id} could not record ${event.type}: ${errorMessage(error)}`);
 	}
 }
 
@@ -344,35 +449,50 @@ async function discardWorktree(repo: string, dir: string): Promise<void> {
 async function publish(
 	options: SupervisorOptions,
 	task: Task,
-	gates: string[],
+	context: PublishContext,
 ): Promise<{ pullRequest?: PullRequestRef; error?: string }> {
 	if (!options.publisher || !task.commit) {
 		return {};
 	}
 	try {
-		return { pullRequest: await options.publisher.publish(task, gates) };
+		return { pullRequest: await options.publisher.publish(task, context) };
 	} catch (error) {
 		return { error: errorMessage(error) };
 	}
 }
 
-function budgetSpent(options: SupervisorOptions, summary: SupervisorSummary): boolean {
-	return options.budgetUsd !== undefined && summary.costUsd >= options.budgetUsd;
+/** The first line names the command, how it ended, and where; the output follows. */
+function describeFailedRun(report: GateReport, where?: string): string {
+	const failed = report.runs.at(-1);
+	if (!failed) {
+		return "No command ran.";
+	}
+	const how = failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`;
+	return `Gate \`${failed.command}\` ${how}${where ? ` in ${where}` : ""}.\n\n${failed.output}`.trimEnd();
+}
+
+function parkReason(failure: string, attempt: number, maxAttempts: number): string {
+	const first = (failure.split("\n", 1)[0] ?? "").trim();
+	const reason = first.length > 200 ? `${first.slice(0, 197)}...` : first;
+	return `${reason} (attempt ${attempt} of ${maxAttempts})`;
+}
+
+function toGateResult(run: GateRun): GateResult {
+	return { command: run.command, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs };
+}
+
+function commandDir(root: string, workingDirectory: string | undefined): string {
+	return workingDirectory ? join(root, workingDirectory) : root;
 }
 
 function commitMessage(task: Task, attempt: number): string {
-	const firstLine = task.prompt.split("\n", 1)[0].trim();
-	const subject = firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine;
-	return `supervisor(${task.id}): ${subject}\n\n${task.prompt}\n\nAttempt ${attempt} of ${task.maxAttempts}.`;
+	const subject = task.title.length > 72 ? `${task.title.slice(0, 69)}...` : task.title;
+	return `${subject}\n\n${task.brief}\n\nRelay queue task ${task.id}, attempt ${attempt} of ${task.maxAttempts}.`;
 }
 
 function describeDuration(ms: number): string {
 	const minutes = Math.round(ms / 60_000);
 	return minutes > 0 ? `${minutes} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
-}
-
-function formatUsd(value: number): string {
-	return `$${value.toFixed(2)}`;
 }
 
 function errorMessage(error: unknown): string {

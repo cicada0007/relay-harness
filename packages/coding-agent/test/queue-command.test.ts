@@ -1,0 +1,192 @@
+/**
+ * `relay queue add`, `list` and `rm` against a real repository, with the agent directory redirected to a scratch
+ * folder so the queue never lands in this machine's config. `run` is covered by the engine's own tests and by
+ * queue-task-runner.test.ts; here only its argument checks are.
+ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { queueDirFor, resolveRepoIdentity } from "@relay/supervisor";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { formatCommandHelp } from "../src/cli/command-registry.js";
+import { handlePublicCommand } from "../src/cli/public-command.js";
+import { parseUntil, priorityFromLabels, runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
+
+function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+describe("parseUntil", () => {
+	const now = new Date(2026, 8, 15, 22, 0, 0, 0);
+
+	it("reads a time of day as the next time it comes round", () => {
+		expect(parseUntil("07:00", now)).toBe(new Date(2026, 8, 16, 7, 0, 0, 0).getTime());
+		expect(parseUntil("23:30", now)).toBe(new Date(2026, 8, 15, 23, 30, 0, 0).getTime());
+	});
+
+	it("reads a duration from now", () => {
+		expect(parseUntil("8h", now)).toBe(now.getTime() + 8 * 3_600_000);
+		expect(parseUntil("90m", now)).toBe(now.getTime() + 90 * 60_000);
+	});
+
+	it("reads a future date and time", () => {
+		expect(parseUntil("2026-09-16T07:00", now)).toBe(Date.parse("2026-09-16T07:00"));
+	});
+
+	it("refuses anything else, and a time already past", () => {
+		for (const bad of ["tomorrow", "0h", "25:00", "2026-09-14T07:00", ""]) {
+			expect(() => parseUntil(bad, now), bad).toThrow("--until takes");
+		}
+	});
+});
+
+describe("priorityFromLabels", () => {
+	it("reads priority:high and priority:low, and defaults to normal", () => {
+		expect(priorityFromLabels(["bug", "Priority:High"])).toBe("high");
+		expect(priorityFromLabels(["priority:low"])).toBe("low");
+		expect(priorityFromLabels(["bug"])).toBe("normal");
+	});
+});
+
+describe("relay queue add, list and rm", () => {
+	let root: string;
+	let repo: string;
+	let previousAgentDir: string | undefined;
+	let logSpy: MockInstance<typeof console.log>;
+
+	const printed = () => logSpy.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+
+	beforeEach(() => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-queue-command-")));
+		repo = join(root, "repo");
+		execFileSync("git", ["init", "-q", "-b", "main", repo]);
+		git(repo, "config", "user.name", "Test");
+		git(repo, "config", "user.email", "test@example.com");
+		writeFileSync(join(repo, "README.md"), "base\n");
+		git(repo, "add", "README.md");
+		git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+		previousAgentDir = process.env[ENV_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = join(root, "agent");
+		logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		logSpy.mockRestore();
+		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previousAgentDir;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("adds tasks to a queue kept under the agent directory, and lists them in the order they run", async () => {
+		expect(await runQueueCommand(["add", "Fix", "the", "flaky", "login", "test"], repo)).toBe(0);
+		expect(
+			await runQueueCommand(["add", "Upgrade the date library", "--priority", "high", "--turns", "12"], repo),
+		).toBe(0);
+		expect(await runQueueCommand(["add", "Document the new flag", "--after", "t0001"], repo)).toBe(0);
+
+		expect(printed()).toContain("t0001  queued  normal  Fix the flaky login test");
+		expect(printed()).toContain("t0003  queued  normal  Document the new flag  (after t0001)");
+
+		const identity = await resolveRepoIdentity(repo);
+		expect(existsSync(join(queueDirFor(supervisorHome(), identity), "queue.json"))).toBe(true);
+		expect(supervisorHome()).toBe(join(root, "agent", "supervisor"));
+		expect(existsSync(join(repo, ".relay"))).toBe(false);
+
+		logSpy.mockClear();
+		expect(await runQueueCommand(["list", "--json"], repo)).toBe(0);
+		const listing = JSON.parse(printed()) as {
+			baseBranch: string;
+			running: number | null;
+			tasks: Array<{ id: string; budgets: { turns: number }; dependsOn?: string; branch: string }>;
+		};
+		expect(listing.baseBranch).toBe("main");
+		expect(listing.running).toBeNull();
+		expect(listing.tasks.map((task) => task.id)).toEqual(["t0002", "t0001", "t0003"]);
+		expect(listing.tasks[0]?.budgets.turns).toBe(12);
+		expect(listing.tasks[0]?.branch).toBe("relay/upgrade-the-date-library");
+		expect(listing.tasks[2]?.dependsOn).toBe("t0001");
+
+		logSpy.mockClear();
+		expect(await runQueueCommand(["list"], repo)).toBe(0);
+		const table = printed();
+		expect(table).toContain(`${identity.owner}/${identity.name}  ·  base main  ·  not running`);
+		expect(table.indexOf("t0002")).toBeLessThan(table.indexOf("t0001"));
+		expect(table).toContain("after t0001");
+		expect(table).toContain("3 tasks: 3 queued");
+	});
+
+	it("takes a task off the queue, and leaves it out of the list", async () => {
+		await runQueueCommand(["add", "Remove me"], repo);
+		logSpy.mockClear();
+
+		expect(await runQueueCommand(["rm", "t0001"], repo)).toBe(0);
+		expect(printed()).toContain("t0001 removed  Remove me");
+
+		logSpy.mockClear();
+		await runQueueCommand(["list"], repo);
+		expect(printed()).toContain("No tasks.");
+		await expect(runQueueCommand(["rm", "t0001"], repo)).rejects.toThrow("already removed");
+	});
+
+	it("refuses to import an issue from a repository whose origin is not GitHub", async () => {
+		await expect(runQueueCommand(["add", "#12"], repo)).rejects.toThrow("origin is not a GitHub repository");
+		await expect(runQueueCommand(["add", "--from-label", "relay"], repo)).rejects.toThrow(
+			"origin is not a GitHub repository",
+		);
+	});
+
+	it("checks its arguments before touching the queue", async () => {
+		await expect(runQueueCommand(["add"], repo)).rejects.toThrow("Usage: relay queue add");
+		await expect(runQueueCommand(["add", "text", "--from-label", "relay"], repo)).rejects.toThrow(
+			"not more than one",
+		);
+		await expect(runQueueCommand(["add", "text", "--priority", "urgent"], repo)).rejects.toThrow(
+			"--priority takes high, normal or low",
+		);
+		await expect(runQueueCommand(["add", "text", "--turns", "0"], repo)).rejects.toThrow("--turns takes");
+		await expect(runQueueCommand(["run", "--until", "someday"], repo)).rejects.toThrow("--until takes");
+		await expect(runQueueCommand(["run", "--spend-cap", "0"], repo)).rejects.toThrow("--spend-cap takes");
+		await expect(runQueueCommand(["list", "--verbose"], repo)).rejects.toThrow();
+		expect(existsSync(join(root, "agent", "supervisor"))).toBe(false);
+	});
+
+	it("is not for a directory outside a git repository", async () => {
+		await expect(runQueueCommand(["list"], root)).rejects.toThrow("is not inside one");
+	});
+});
+
+describe("relay queue on the command line", () => {
+	let errorSpy: MockInstance<typeof console.error>;
+	let logSpy: MockInstance<typeof console.log>;
+
+	beforeEach(() => {
+		errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+	});
+
+	afterEach(() => {
+		errorSpy.mockRestore();
+		logSpy.mockRestore();
+		process.exitCode = undefined;
+	});
+
+	it("names its subcommands in help", () => {
+		const help = formatCommandHelp(["queue"]) ?? "";
+
+		for (const subcommand of ["add", "list", "rm", "run"]) {
+			expect(help).toMatch(new RegExp(`^\\s+${subcommand}\\s`, "mu"));
+		}
+		expect(formatCommandHelp(["queue", "run"])).toContain("--unattended");
+	});
+
+	it("suggests the subcommand that was probably meant", async () => {
+		await handlePublicCommand(["queue", "lsit"]);
+
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Unknown queue command: lsit"));
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("queue list"));
+		expect(process.exitCode).toBe(1);
+	});
+});

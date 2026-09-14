@@ -75,6 +75,50 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Cancel a scheduled prompt",
 	},
 	{
+		path: ["queue"],
+		usage: "queue <add|list|rm|run>",
+		summary: "Turn a backlog of tasks into verified branches and pull requests",
+		description:
+			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run in a clean checkout of the final commit; a task that fails twice is parked and the queue moves on.",
+	},
+	{
+		path: ["queue", "add"],
+		usage: "queue add <text | #issue | --from-label <label>> [--priority high|normal|low] [--after <id>] [--turns <n>]",
+		summary: "Add a task, a GitHub issue, or every open issue with a label",
+		options: [
+			"--priority <p>      high, normal (default) or low; issues read priority:high and priority:low labels",
+			"--after <id>        Start from that task's branch once it is verified",
+			"--turns <n>         Assistant turns per attempt (default: 80)",
+			"--from-label <l>    Import every open issue carrying the label",
+		],
+		examples: [
+			'queue add "Fix the session expiry off-by-one"',
+			"queue add '#42' --priority high",
+			"queue add --from-label relay",
+		],
+	},
+	{
+		path: ["queue", "list"],
+		usage: "queue list [--json]",
+		summary: "List the queue in the order it runs",
+		options: ["--json  Print JSON"],
+	},
+	{
+		path: ["queue", "rm"],
+		usage: "queue rm <id>",
+		summary: "Take a task off the queue",
+	},
+	{
+		path: ["queue", "run"],
+		usage: "queue run [--unattended] [--until <time>] [--spend-cap <usd>]",
+		summary: "Work the queue until it is empty, the time is up, or the spend cap is reached",
+		options: [
+			"--unattended        Keep working in the background after this terminal closes",
+			"--until <time>      Start no new attempt after 07:00, 8h from now, or 2026-09-16T07:00",
+			"--spend-cap <usd>   Start no new attempt once model spend reaches this",
+		],
+	},
+	{
 		path: ["status"],
 		usage: "status [--json]",
 		summary: "Show background service status",

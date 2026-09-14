@@ -1,0 +1,527 @@
+/**
+ * `relay queue`: a backlog in, verified branches and pull requests out.
+ *
+ * A repository's queue lives under the agent directory at `supervisor/<owner>/<repo>/`, beside its task worktrees,
+ * sessions and run logs. Nothing is written into the repository except the blueprint and the task branches.
+ */
+
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import {
+	acquireSupervisorLock,
+	BLUEPRINT_PATH,
+	type Blueprint,
+	defaultBaseBranch,
+	detectBlueprint,
+	GitHubPublisher,
+	gateCommands,
+	getIssue,
+	type IssueDetails,
+	listOpenIssuesWithLabel,
+	loadBlueprint,
+	newRunId,
+	orderedTasks,
+	QueueStore,
+	queueDirFor,
+	type RepoIdentity,
+	RunEventLog,
+	renderBlueprint,
+	resolveGitHubToken,
+	resolveRepoIdentity,
+	runDirFor,
+	runningSupervisorPid,
+	runSupervisor,
+	type StopReason,
+	type Task,
+	type TaskPriority,
+	writeBlueprint,
+} from "@relay/supervisor";
+import { APP_NAME, getAgentDir } from "../config.js";
+import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner } from "../core/queue/task-runner.js";
+
+const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
+const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
+/** The session checks its own time limit only between turns, so an attempt gets ten more minutes to wrap up. */
+const ATTEMPT_GRACE_MS = 10 * 60 * 1000;
+const MAX_TITLE_COLUMN = 56;
+
+interface OpenQueue {
+	identity: RepoIdentity;
+	dir: string;
+	store: QueueStore;
+}
+
+/** Runs `relay queue <add|list|rm|run>`. Returns the process exit code. */
+export async function runQueueCommand(args: string[], cwd = process.cwd()): Promise<number> {
+	const [subcommand, ...rest] = args;
+	switch (subcommand) {
+		case "add":
+			return queueAdd(rest, cwd);
+		case "list":
+			return queueList(rest, cwd);
+		case "rm":
+			return queueRemove(rest, cwd);
+		case "run":
+			return queueRun(rest, cwd);
+		default:
+			throw new Error(subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.");
+	}
+}
+
+/** Where every repository's queue lives. */
+export function supervisorHome(): string {
+	return join(getAgentDir(), "supervisor");
+}
+
+async function openQueue(cwd: string): Promise<OpenQueue> {
+	let identity: RepoIdentity;
+	try {
+		identity = await resolveRepoIdentity(cwd);
+	} catch {
+		throw new Error(`${APP_NAME} queue works on a git repository, and ${cwd} is not inside one.`);
+	}
+	const dir = queueDirFor(supervisorHome(), identity);
+	const store = await QueueStore.init(dir, { repo: identity, baseBranch: await defaultBaseBranch(identity.path) });
+	return { identity, dir, store };
+}
+
+async function queueAdd(args: string[], cwd: string): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		allowPositionals: true,
+		strict: true,
+		options: {
+			priority: { type: "string" },
+			after: { type: "string" },
+			turns: { type: "string" },
+			"from-label": { type: "string" },
+		},
+	});
+	const priority = values.priority === undefined ? undefined : parsePriority(values.priority);
+	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
+	const label = values["from-label"];
+	const text = positionals.join(" ").trim();
+	if (label !== undefined && text) {
+		throw new Error("Give task text, an issue (#123) or --from-label <label>, not more than one.");
+	}
+	if (label === undefined && !text) {
+		throw new Error(`Usage: ${APP_NAME} queue add <text | #issue | --from-label <label>>`);
+	}
+
+	const { identity, store } = await openQueue(cwd);
+	const shared = {
+		...(values.after === undefined ? {} : { dependsOn: values.after }),
+		...(turns === undefined ? {} : { budgets: { turns } }),
+	};
+	const issueNumber = text.match(/^#(\d+)$/u)?.[1];
+	if (label === undefined && issueNumber === undefined) {
+		const { task } = await store.addTask({ title: text, brief: text, ...(priority ? { priority } : {}), ...shared });
+		console.log(formatAdded(task, true));
+		return 0;
+	}
+
+	if (!identity.github) {
+		throw new Error("origin is not a GitHub repository, so issues cannot be imported. Add the task as text instead.");
+	}
+	const token = await resolveGitHubToken();
+	if (!token) {
+		throw new Error("No GitHub token to read issues with. Set GH_TOKEN or GITHUB_TOKEN, or run `gh auth login`.");
+	}
+	const issues: IssueDetails[] =
+		issueNumber === undefined
+			? await listOpenIssuesWithLabel(token.token, identity.github, label ?? "")
+			: [await getIssue(token.token, identity.github, Number(issueNumber))];
+	if (issues.length === 0) {
+		console.log(`No open issues in ${identity.github} carry the label "${label}".`);
+		return 0;
+	}
+	for (const issue of issues) {
+		const { task, created } = await store.addTask({
+			title: issue.title,
+			brief: issueBrief(issue),
+			source: { kind: "issue", repo: identity.github, number: issue.number, url: issue.url },
+			priority: priority ?? priorityFromLabels(issue.labels),
+			...shared,
+		});
+		console.log(formatAdded(task, created));
+	}
+	return 0;
+}
+
+async function queueList(args: string[], cwd: string): Promise<number> {
+	const { values } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: false,
+		options: { json: { type: "boolean" } },
+	});
+	const { identity, dir, store } = await openQueue(cwd);
+	const queue = await store.read();
+	const pid = await runningSupervisorPid(dir);
+	if (values.json) {
+		const listing = {
+			repo: queue.repo,
+			baseBranch: queue.baseBranch,
+			running: pid ?? null,
+			tasks: orderedTasks(queue.tasks),
+		};
+		console.log(JSON.stringify(listing, null, 2));
+		return 0;
+	}
+
+	const tasks = orderedTasks(queue.tasks).filter((task) => task.status !== "removed");
+	const name = identity.github ?? `${identity.owner}/${identity.name}`;
+	console.log(`${name}  ·  base ${queue.baseBranch}  ·  ${pid ? `running (pid ${pid})` : "not running"}`);
+	if (tasks.length === 0) {
+		console.log(`No tasks. Add one with: ${APP_NAME} queue add "<what to do>"`);
+		return 0;
+	}
+	const rows = [
+		["id", "status", "priority", "tries", "task", ""],
+		...tasks.map((task) => [
+			task.id,
+			task.status,
+			task.priority,
+			`${task.attempts}/${task.maxAttempts}`,
+			truncate(task.title, MAX_TITLE_COLUMN),
+			describeTask(task),
+		]),
+	];
+	const widths = rows[0]?.map((_, column) => Math.max(...rows.map((row) => (row[column] ?? "").length))) ?? [];
+	for (const row of rows) {
+		console.log(
+			row
+				.map((value, column) => (column === row.length - 1 ? value : value.padEnd(widths[column] ?? 0)))
+				.join("  ")
+				.trimEnd(),
+		);
+	}
+	const counts = new Map<string, number>();
+	for (const task of tasks) {
+		counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
+	}
+	const spent = tasks.reduce(
+		(total, task) => total + task.history.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0),
+		0,
+	);
+	console.log(
+		`\n${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}: ${[...counts].map(([status, count]) => `${count} ${status}`).join(", ")}${spent > 0 ? `  ·  ${formatUsd(spent)} spent` : ""}`,
+	);
+	return 0;
+}
+
+async function queueRemove(args: string[], cwd: string): Promise<number> {
+	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const [id, ...extra] = positionals;
+	if (!id || extra.length > 0) {
+		throw new Error(`Usage: ${APP_NAME} queue rm <id>`);
+	}
+	const { store } = await openQueue(cwd);
+	const task = await store.removeTask(id);
+	console.log(`${task.id} removed  ${task.title}`);
+	return 0;
+}
+
+async function queueRun(args: string[], cwd: string): Promise<number> {
+	const { values } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: false,
+		options: {
+			unattended: { type: "boolean" },
+			until: { type: "string" },
+			"spend-cap": { type: "string" },
+		},
+	});
+	const deadline = values.until === undefined ? undefined : parseUntil(values.until, new Date());
+	const spendCapUsd =
+		values["spend-cap"] === undefined ? undefined : positiveNumber(values["spend-cap"], "--spend-cap");
+	const queue = await openQueue(cwd);
+	if (values.unattended) {
+		return startUnattended(queue, deadline, spendCapUsd);
+	}
+	return runForeground(queue, deadline, spendCapUsd);
+}
+
+/** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
+async function startUnattended(
+	{ identity, dir }: OpenQueue,
+	deadline: number | undefined,
+	spendCapUsd: number | undefined,
+): Promise<number> {
+	const running = await runningSupervisorPid(dir);
+	if (running) {
+		console.log(`A run is already working this queue (pid ${running}).`);
+		return 0;
+	}
+	const entrypoint = process.argv[1];
+	if (!entrypoint) {
+		throw new Error(`Cannot find the ${APP_NAME} entry point to start an unattended run.`);
+	}
+	const logDir = join(dir, "runs");
+	mkdirSync(logDir, { recursive: true });
+	const logFile = join(logDir, "unattended.log");
+	const forwarded = [
+		...(deadline === undefined ? [] : ["--until", new Date(deadline).toISOString()]),
+		...(spendCapUsd === undefined ? [] : ["--spend-cap", String(spendCapUsd)]),
+	];
+	const output = openSync(logFile, "a");
+	try {
+		const child = spawn(process.execPath, [...process.execArgv, entrypoint, "queue", "run", ...forwarded], {
+			cwd: identity.path,
+			detached: true,
+			stdio: ["ignore", output, output],
+			env: process.env,
+		});
+		child.unref();
+		console.log(`Working the queue unattended (pid ${child.pid}). It keeps going after this terminal closes.`);
+		console.log(`  progress  ${APP_NAME} queue list`);
+		console.log(`  log       ${logFile}`);
+		console.log(`  stop      kill ${child.pid}  (running attempts go back to the queue)`);
+	} finally {
+		closeSync(output);
+	}
+	return 0;
+}
+
+async function runForeground(
+	{ identity, dir, store }: OpenQueue,
+	deadline: number | undefined,
+	spendCapUsd: number | undefined,
+): Promise<number> {
+	const release = await acquireSupervisorLock(dir);
+	const controller = new AbortController();
+	let signals = 0;
+	const onSignal = () => {
+		signals++;
+		if (signals === 1) {
+			log("stopping: running attempts go back to the queue (signal again to force)");
+			controller.abort();
+			return;
+		}
+		process.exit(130);
+	};
+	process.on("SIGINT", onSignal);
+	process.on("SIGTERM", onSignal);
+	try {
+		const queue = await store.read();
+		const blueprint = await ensureBlueprint(identity, dir, queue.baseBranch, controller.signal);
+		const gates = gateCommands(blueprint);
+		if (gates.length === 0) {
+			console.error(
+				`${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`,
+			);
+			return 1;
+		}
+		const runner = new QueueTaskRunner({ sessionDir: join(dir, "sessions"), log });
+		const model = await runner.preflight(identity.path);
+		const publisher = await publisherFor(identity);
+		const runId = newRunId();
+		const events = new RunEventLog(runDirFor(dir, runId), runId);
+		log(`run ${runId}: model ${model}, base ${queue.baseBranch}, gates ${gates.join(" && ")}`);
+		await events.append({
+			type: "run.started",
+			model,
+			base: queue.baseBranch,
+			gates,
+			...(deadline === undefined ? {} : { until: new Date(deadline).toISOString() }),
+			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+		});
+		const summary = await runSupervisor({
+			repo: identity.path,
+			store,
+			runner,
+			commands: {
+				initialize: blueprint.initialize,
+				maintenance: blueprint.maintenance,
+				gates,
+				...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
+			},
+			worktreesDir: join(dir, "worktrees"),
+			events,
+			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
+			...(deadline === undefined ? {} : { deadline }),
+			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
+			...(publisher ? { publisher } : {}),
+			signal: controller.signal,
+			log,
+		});
+		await events.append({ type: "run.finished", ...summary });
+		log(
+			`finished (${describeStop(summary.stopReason)}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${formatUsd(summary.costUsd)} spent`,
+		);
+		log(`events ${events.file}`);
+		return summary.parked > 0 ? 2 : 0;
+	} finally {
+		process.off("SIGINT", onSignal);
+		process.off("SIGTERM", onSignal);
+		await release();
+	}
+}
+
+/** Loads the blueprint, or detects one, tries each command on the base branch, and writes what passed (D-09). */
+async function ensureBlueprint(
+	identity: RepoIdentity,
+	dir: string,
+	baseBranch: string,
+	signal: AbortSignal,
+): Promise<Blueprint> {
+	const existing = await loadBlueprint(identity.path);
+	if (existing) {
+		return existing;
+	}
+	log(
+		`no ${BLUEPRINT_PATH} yet: detecting how to prepare and verify the repository, trying each command on ${baseBranch}`,
+	);
+	const detected = await detectBlueprint({
+		repo: identity.path,
+		baseBranch,
+		scratchDir: join(dir, "worktrees"),
+		timeoutMs: DETECT_TIMEOUT_MS,
+		signal,
+		log,
+	});
+	const text = renderBlueprint(detected.blueprint, {
+		detectedOn: new Date().toISOString().slice(0, 10),
+		sources: detected.sources,
+		omitted: detected.omitted,
+	});
+	const path = await writeBlueprint(identity.path, text);
+	log(`wrote ${path}; it is not committed`);
+	for (const omitted of detected.omitted) {
+		log(`left out of ${omitted.field}: \`${omitted.command}\` ${omitted.reason}`);
+	}
+	return detected.blueprint;
+}
+
+async function publisherFor(identity: RepoIdentity): Promise<GitHubPublisher | undefined> {
+	if (!identity.github) {
+		log("origin is not a GitHub repository: verified tasks keep their branches, and no pull requests are opened");
+		return undefined;
+	}
+	const resolved = await resolveGitHubToken();
+	if (!resolved) {
+		log(
+			"no GitHub token (GH_TOKEN, GITHUB_TOKEN, or `gh auth login`): verified tasks keep their branches, and no pull requests are opened",
+		);
+		return undefined;
+	}
+	log(`verified tasks open pull requests on ${identity.github} (token from ${resolved.source})`);
+	return new GitHubPublisher({ repo: identity.path, fullName: identity.github, token: async () => resolved.token });
+}
+
+/**
+ * `--until` (D-30): a time of day (`07:00`, the next time it comes round), a duration from now (`8h`, `90m`), or a date
+ * and time (`2026-09-16T07:00`). Returns epoch milliseconds.
+ */
+export function parseUntil(text: string, now: Date): number {
+	const value = text.trim();
+	const duration = value.match(/^(\d+)(m|h)$/u);
+	if (duration?.[1] && duration[2]) {
+		const amount = Number(duration[1]);
+		if (amount > 0) {
+			return now.getTime() + amount * (duration[2] === "h" ? 3_600_000 : 60_000);
+		}
+	}
+	const clock = value.match(/^([01]?\d|2[0-3]):([0-5]\d)$/u);
+	if (clock?.[1] && clock[2]) {
+		const at = new Date(now);
+		at.setHours(Number(clock[1]), Number(clock[2]), 0, 0);
+		if (at.getTime() <= now.getTime()) {
+			at.setDate(at.getDate() + 1);
+		}
+		return at.getTime();
+	}
+	const parsed = Date.parse(value);
+	if (/\d{4}-\d{2}-\d{2}/u.test(value) && Number.isFinite(parsed) && parsed > now.getTime()) {
+		return parsed;
+	}
+	throw new Error("--until takes a time (07:00), a duration (8h, 90m), or a future date and time (2026-09-16T07:00).");
+}
+
+/** `priority:high` and `priority:low` labels set an imported issue's priority (D-06). */
+export function priorityFromLabels(labels: readonly string[]): TaskPriority {
+	const names = new Set(labels.map((label) => label.trim().toLowerCase()));
+	if (names.has("priority:high")) return "high";
+	if (names.has("priority:low")) return "low";
+	return "normal";
+}
+
+function issueBrief(issue: IssueDetails): string {
+	return [issue.title, issue.body.trim(), `From ${issue.url}`].filter(Boolean).join("\n\n");
+}
+
+function describeTask(task: Task): string {
+	switch (task.status) {
+		case "verified":
+			if (task.pullRequest) return task.pullRequest.url;
+			return `${task.branch}${task.commit ? "" : " (no changes)"}${task.publishError ? "  (pull request failed)" : ""}`;
+		case "parked":
+			return task.parkedReason ?? "";
+		case "running":
+			return task.branch;
+		case "queued":
+			if (task.dependsOn) return `after ${task.dependsOn}`;
+			return task.attempts > 0 ? "retrying" : "";
+		default:
+			return "";
+	}
+}
+
+function describeStop(reason: StopReason): string {
+	switch (reason) {
+		case "drained":
+			return "nothing left to run";
+		case "until":
+			return "the --until time was reached";
+		case "spend_cap":
+			return "the spend cap was reached";
+		case "stopped":
+			return "stopped";
+	}
+}
+
+function formatAdded(task: Task, created: boolean): string {
+	if (!created) {
+		return `${task.id}  already in the queue (${task.status})  ${task.title}`;
+	}
+	return `${task.id}  queued  ${task.priority}  ${task.title}${task.dependsOn ? `  (after ${task.dependsOn})` : ""}`;
+}
+
+function parsePriority(value: string): TaskPriority {
+	if (!PRIORITIES.has(value)) {
+		throw new Error("--priority takes high, normal or low.");
+	}
+	return value as TaskPriority;
+}
+
+function positiveInteger(value: string, flag: string): number {
+	const parsed = Number(value);
+	if (!Number.isInteger(parsed) || parsed < 1) {
+		throw new Error(`${flag} takes a positive whole number.`);
+	}
+	return parsed;
+}
+
+function positiveNumber(value: string, flag: string): number {
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed) || parsed <= 0) {
+		throw new Error(`${flag} takes a positive number.`);
+	}
+	return parsed;
+}
+
+function truncate(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 3)}...` : text;
+}
+
+function formatUsd(value: number): string {
+	return `$${value.toFixed(2)}`;
+}
+
+function log(line: string): void {
+	console.error(`[${new Date().toISOString()}] ${line}`);
+}

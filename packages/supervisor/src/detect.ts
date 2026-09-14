@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { type Blueprint, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
 
 export type CommandKind = "setup" | "test" | "lint" | "typecheck" | "build";
 
@@ -10,7 +11,7 @@ export const COMMAND_KINDS: readonly CommandKind[] = ["setup", "test", "lint", "
 export interface DetectedCommand {
 	kind: CommandKind;
 	command: string;
-	/** Where the command came from, shown next to it so the user can judge it. */
+	/** Where the command came from, so a reader can judge it. */
 	source: string;
 }
 
@@ -44,6 +45,37 @@ export function defaultCommands(detection: ProjectDetection): Partial<Record<Com
 		chosen[candidate.kind] ??= candidate;
 	}
 	return chosen;
+}
+
+/**
+ * A blueprint from the default commands. Setup becomes `initialize`, and a type check joins `lint`, since both are
+ * static checks and the blueprint has no field of its own for it. Nothing here has been run yet.
+ */
+export function proposeBlueprint(detection: ProjectDetection): Blueprint {
+	const chosen = defaultCommands(detection);
+	const commands = (...kinds: CommandKind[]) =>
+		kinds.flatMap((kind) => {
+			const command = chosen[kind];
+			return command ? [command.command] : [];
+		});
+	return {
+		...(detection.runtime ? { runtime: detection.runtime } : {}),
+		initialize: commands("setup"),
+		maintenance: [],
+		test: commands("test"),
+		lint: commands("lint", "typecheck"),
+		build: commands("build"),
+		services: [...detection.services],
+		secrets: [...detection.secrets],
+		scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+	};
+}
+
+/** The files the default commands came from, in the order they were chosen. */
+export function detectionSources(detection: ProjectDetection): string[] {
+	return [
+		...new Set(Object.values(defaultCommands(detection)).flatMap((command) => (command ? [command.source] : []))),
+	];
 }
 
 function add(detection: ProjectDetection, kind: CommandKind, command: string, source: string): void {

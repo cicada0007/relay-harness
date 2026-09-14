@@ -13,6 +13,7 @@
 			"@relay/coding-agent": ["./packages/coding-agent/src/index.ts"],
 			"@relay/coding-agent/hooks": ["./packages/coding-agent/src/core/hooks/index.ts"],
 			"@relay/coding-agent/*": ["./packages/coding-agent/src/*"],
+			"@relay/supervisor": ["./packages/supervisor/src/index.ts"],
 			"typebox": ["./node_modules/typebox"],
 			"@relay/tui": ["./packages/tui/src/index.ts"],
 			"@relay/tui/*": ["./packages/tui/src/*"],
