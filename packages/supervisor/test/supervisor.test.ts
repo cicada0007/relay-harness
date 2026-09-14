@@ -53,7 +53,7 @@ describe("supervisor", () => {
 
 		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
 
-		expect(summary).toEqual({ done: 1, blocked: 0, retried: 0, interrupted: 0 });
+		expect(summary).toEqual({ done: 1, blocked: 0, retried: 0, interrupted: 0, costUsd: 0 });
 		const [saved] = (await store.read()).tasks;
 		expect(saved.status).toBe("done");
 		expect(saved.attempts).toBe(1);
@@ -97,7 +97,7 @@ describe("supervisor", () => {
 
 		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
 
-		expect(summary).toEqual({ done: 0, blocked: 1, retried: 1, interrupted: 0 });
+		expect(summary).toEqual({ done: 0, blocked: 1, retried: 1, interrupted: 0, costUsd: 0 });
 		const [saved] = (await store.read()).tasks;
 		expect(saved.status).toBe("blocked");
 		expect(saved.attempts).toBe(2);
@@ -250,7 +250,7 @@ describe("supervisor", () => {
 
 		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
 
-		expect(summary).toEqual({ done: 0, blocked: 1, retried: 2, interrupted: 0 });
+		expect(summary).toEqual({ done: 0, blocked: 1, retried: 2, interrupted: 0, costUsd: 0 });
 		const [saved] = (await store.read()).tasks;
 		expect(saved.history.map((entry) => entry.outcome)).toEqual(["error", "error", "error"]);
 	});
@@ -266,7 +266,7 @@ describe("supervisor", () => {
 
 		const summary = await runSupervisor({ repo, store, runner, worktreesDir, attemptTimeoutMs: 50 });
 
-		expect(summary).toEqual({ done: 0, blocked: 1, retried: 0, interrupted: 0 });
+		expect(summary).toEqual({ done: 0, blocked: 1, retried: 0, interrupted: 0, costUsd: 0 });
 		const [saved] = (await store.read()).tasks;
 		expect(saved.history.map((entry) => entry.outcome)).toEqual(["error"]);
 		expect(saved.lastFailure).toContain("did not finish within");

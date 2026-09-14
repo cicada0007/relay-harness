@@ -23,8 +23,9 @@ Start:
 Work:
   relay-supervisor add <prompt> [--gate <cmd>]... [--max-attempts <n>]
   relay-supervisor add --file <tasks.md>    one task per blank-line separated block
-  relay-supervisor run [--watch] [--hours <h>] [--concurrency <n>] [--detach]
-                       [--model <provider/id>] [--max-turns <n>] [--max-tokens <n>] [--attempt-minutes <n>]
+  relay-supervisor run [--watch] [--hours <h>] [--budget-usd <n>] [--concurrency <n>] [--detach]
+                       [--model <provider/id>] [--max-turns <n>] [--max-tokens <n>] [--max-cost-usd <n>]
+                       [--attempt-minutes <n>]
   relay-supervisor status [--json]
   relay-supervisor show <task-id>
   relay-supervisor requeue <task-id>
@@ -39,7 +40,8 @@ Local repositories without onboarding:
 Every task runs in its own git worktree on branch supervisor/<id>, in an agent session that is
 resumed on retry. Each attempt is committed, and the task is done only when all its gates exit 0
 in a clean checkout of that commit; onboarded repositories then get a pull request. Nothing is
-ever merged.
+ever merged. --hours and --budget-usd stop new attempts; --attempt-minutes and --max-cost-usd
+stop a single attempt.
 
 Which repository: --repo owner/name, -C <dir>, the current git repository, or the last onboarded one.
   --state-dir <dir>      queue location (default: <git-dir>/relay-supervisor)
@@ -58,9 +60,11 @@ const options = {
 	watch: { type: "boolean" },
 	detach: { type: "boolean" },
 	hours: { type: "string" },
+	"budget-usd": { type: "string" },
 	model: { type: "string" },
 	"max-turns": { type: "string" },
 	"max-tokens": { type: "string" },
+	"max-cost-usd": { type: "string" },
 	"attempt-minutes": { type: "string" },
 	json: { type: "boolean" },
 	yes: { type: "boolean", short: "y" },
@@ -71,10 +75,12 @@ type Values = ReturnType<typeof parseArgs<{ options: typeof options; allowPositi
 
 const FORWARDED_RUN_FLAGS = [
 	"hours",
+	"budget-usd",
 	"concurrency",
 	"model",
 	"max-turns",
 	"max-tokens",
+	"max-cost-usd",
 	"attempt-minutes",
 	"state-dir",
 	"worktrees-dir",
@@ -211,21 +217,21 @@ async function run(paths: SupervisorPaths, values: Values, home: string): Promis
 			? positiveInt(values["attempt-minutes"], "--attempt-minutes")
 			: undefined;
 		const agentTimeoutMs = attemptMinutes ? attemptMinutes * 60 * 1000 : DEFAULT_AGENT_LIMITS.timeoutMs;
+		const maxCostUsd = values["max-cost-usd"] ? positiveNumber(values["max-cost-usd"], "--max-cost-usd") : undefined;
+		const budgetUsd = values["budget-usd"] ? positiveNumber(values["budget-usd"], "--budget-usd") : undefined;
+		const hours = values.hours ? positiveNumber(values.hours, "--hours") : undefined;
 		const runner = new AgentTaskRunner({
 			sessionDir: join(paths.stateDir, "sessions"),
 			model: values.model,
 			limits: {
 				...(values["max-turns"] ? { maxTurns: positiveInt(values["max-turns"], "--max-turns") } : {}),
 				...(values["max-tokens"] ? { maxTokens: positiveInt(values["max-tokens"], "--max-tokens") } : {}),
+				...(maxCostUsd ? { maxCostUsd } : {}),
 				timeoutMs: agentTimeoutMs,
 			},
 			log,
 		});
 		log(`model ${await runner.preflight(paths.repo)}`);
-		const hours = values.hours ? Number(values.hours) : undefined;
-		if (hours !== undefined && !(hours > 0)) {
-			throw new Error("--hours must be a positive number.");
-		}
 		const queue = await store.read();
 		const publisher = await publisherFor(paths, queue, home);
 		if (publisher) {
@@ -240,6 +246,7 @@ async function run(paths: SupervisorPaths, values: Values, home: string): Promis
 			// The session checks its own time limit only between turns, so a run gets 10 more minutes to wrap up
 			// before the supervisor stops it.
 			attemptTimeoutMs: agentTimeoutMs + 10 * 60 * 1000,
+			budgetUsd,
 			concurrency: values.concurrency ? positiveInt(values.concurrency, "--concurrency") : 1,
 			watch: values.watch,
 			deadline: hours === undefined ? undefined : Date.now() + hours * 60 * 60 * 1000,
@@ -247,7 +254,7 @@ async function run(paths: SupervisorPaths, values: Values, home: string): Promis
 			log,
 		});
 		log(
-			`finished: ${summary.done} done, ${summary.blocked} blocked, ${summary.retried} retries, ${summary.interrupted} interrupted`,
+			`finished: ${summary.done} done, ${summary.blocked} blocked, ${summary.retried} retries, ${summary.interrupted} interrupted, ${formatUsd(summary.costUsd)} spent`,
 		);
 		return summary.blocked > 0 ? 2 : 0;
 	} finally {
@@ -323,10 +330,14 @@ async function statusCommand(paths: SupervisorPaths, values: Values): Promise<nu
 		console.log(formatStatusLine(task));
 	}
 	const counts = countBy(queue.tasks.map((task) => task.status));
+	const spent = queue.tasks.reduce(
+		(total, task) => total + task.history.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0),
+		0,
+	);
 	console.log(
 		`\n${queue.tasks.length} tasks${queue.tasks.length ? ": " : ""}${Object.entries(counts)
 			.map(([status, count]) => `${count} ${status}`)
-			.join(", ")}`,
+			.join(", ")}${spent > 0 ? `  ·  ${formatUsd(spent)} spent` : ""}`,
 	);
 	return 0;
 }
@@ -431,6 +442,18 @@ function positiveInt(value: string, flag: string): number {
 		throw new Error(`${flag} must be a positive integer.`);
 	}
 	return parsed;
+}
+
+function positiveNumber(value: string, flag: string): number {
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed) || parsed <= 0) {
+		throw new Error(`${flag} must be a positive number.`);
+	}
+	return parsed;
+}
+
+function formatUsd(value: number): string {
+	return `$${value.toFixed(2)}`;
 }
 
 function requiredArg(args: string[], name: string): string {

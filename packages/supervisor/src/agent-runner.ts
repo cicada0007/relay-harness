@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import type { Api, Model } from "@relay/ai";
+import type { Api, AssistantMessage, Model } from "@relay/ai";
 import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
@@ -25,6 +25,8 @@ export interface AgentLimits {
 	/** In-session gate reruns before the attempt hands back to the supervisor. */
 	gateRetries: number;
 	gateTimeoutMs: number;
+	/** Model spend per attempt in US dollars. The session is stopped once it reaches this. Unset means no limit. */
+	maxCostUsd?: number;
 }
 
 export const DEFAULT_AGENT_LIMITS: AgentLimits = {
@@ -44,6 +46,29 @@ export interface AgentTaskRunnerOptions {
 	model?: string;
 	limits?: Partial<AgentLimits>;
 	log?: (line: string) => void;
+}
+
+/**
+ * What one attempt spent on models. The total is summed when it is read, because a subagent's usage is added to the
+ * message that launched it after that message has ended.
+ */
+export class AttemptSpend {
+	private readonly messages = new Set<AssistantMessage>();
+
+	add(message: AssistantMessage): void {
+		this.messages.add(message);
+	}
+
+	get costUsd(): number {
+		let total = 0;
+		for (const message of this.messages) {
+			const cost = message.usage.cost.total;
+			if (Number.isFinite(cost)) {
+				total += cost;
+			}
+		}
+		return total;
+	}
 }
 
 /** Runs one task attempt as a headless prime-agent session in autonomous mode. */
@@ -111,9 +136,21 @@ export class AgentTaskRunner implements TaskRunner {
 
 		const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir: this.agentDir, sessionManager });
 		const connection = new InProcessAgentConnection(runtime);
+		const spend = new AttemptSpend();
+		let overBudget = false;
 		const abort = () => {
 			void runtime.session.abort();
 		};
+		const unsubscribe = runtime.session.subscribe((event) => {
+			if (event.type !== "message_end" || event.message.role !== "assistant") {
+				return;
+			}
+			spend.add(event.message as AssistantMessage);
+			if (limits.maxCostUsd !== undefined && !overBudget && spend.costUsd >= limits.maxCostUsd) {
+				overBudget = true;
+				abort();
+			}
+		});
 		signal.addEventListener("abort", abort, { once: true });
 		try {
 			const sessionFile = runtime.session.sessionFile;
@@ -123,9 +160,21 @@ export class AgentTaskRunner implements TaskRunner {
 			}
 			await connection.bindHeadlessExtensions();
 			signal.throwIfAborted();
-			await connection.promptAndWait(buildAttemptPrompt(request, resuming));
-			await connection.waitForHeadlessCompletion();
+			try {
+				await connection.promptAndWait(buildAttemptPrompt(request, resuming));
+				await connection.waitForHeadlessCompletion();
+			} catch (error) {
+				if (!overBudget) {
+					throw error;
+				}
+			}
 			signal.throwIfAborted();
+			if (overBudget) {
+				return {
+					sessionFile,
+					error: `it spent ${formatUsd(spend.costUsd)}, reaching its limit of ${formatUsd(limits.maxCostUsd ?? 0)} per attempt`,
+				};
+			}
 			const messages = await connection.getMessages();
 			for (let index = messages.length - 1; index >= 0; index--) {
 				const message = messages[index];
@@ -139,7 +188,9 @@ export class AgentTaskRunner implements TaskRunner {
 			}
 			return { sessionFile };
 		} finally {
+			unsubscribe();
 			signal.removeEventListener("abort", abort);
+			request.onCost?.(spend.costUsd);
 			await connection.dispose();
 		}
 	}
@@ -177,9 +228,13 @@ Run the gates yourself before you stop. Do not weaken, skip, or delete tests or 
 ${task.prompt}
 </task>
 
-Work only in ${cwd}. It is an isolated git worktree on branch ${task.branch}. Do not commit or push; the supervisor commits once verification passes.
+Work only in ${cwd}. It is an isolated git worktree on branch ${task.branch}. Do not push; the supervisor commits your work and publishes it once verification passes.
 
 ${acceptance}${failure}
 
 Run the gates yourself before you stop. Do not weaken, skip, or delete tests or gates to make them pass. If something outside the worktree blocks you, leave a short BLOCKED.md in the worktree explaining exactly what and why.`;
+}
+
+function formatUsd(value: number): string {
+	return `$${value.toFixed(2)}`;
 }

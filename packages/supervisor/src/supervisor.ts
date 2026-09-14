@@ -30,6 +30,8 @@ export interface SupervisorOptions {
 	pollMs?: number;
 	/** Epoch ms after which no new attempt starts. Running attempts finish. */
 	deadline?: number;
+	/** Model spend in US dollars after which no new attempt starts. Running attempts finish. */
+	budgetUsd?: number;
 	gateTimeoutMs?: number;
 	/** Wall clock for one agent run. A run still going then is aborted, and the attempt counts as failed. */
 	attemptTimeoutMs?: number;
@@ -46,24 +48,34 @@ export interface SupervisorSummary {
 	blocked: number;
 	retried: number;
 	interrupted: number;
+	/** What this run's attempts spent on models, in US dollars. */
+	costUsd: number;
 }
 
 class SetupFailed extends Error {}
 
 export async function runSupervisor(options: SupervisorOptions): Promise<SupervisorSummary> {
-	const summary: SupervisorSummary = { done: 0, blocked: 0, retried: 0, interrupted: 0 };
+	const summary: SupervisorSummary = { done: 0, blocked: 0, retried: 0, interrupted: 0, costUsd: 0 };
 	const log = options.log ?? (() => {});
 	for (const task of await options.store.recoverInterrupted()) {
 		log(`${task.id} recovered: previous supervisor stopped mid-attempt`);
 	}
 	const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 1));
 	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log)));
+	if (budgetSpent(options, summary)) {
+		log(
+			`spend budget reached: ${formatUsd(summary.costUsd)} of ${formatUsd(options.budgetUsd ?? 0)}, so no new attempts start`,
+		);
+	}
 	return summary;
 }
 
 async function work(options: SupervisorOptions, summary: SupervisorSummary, log: (line: string) => void) {
 	while (!options.signal?.aborted) {
 		if (options.deadline !== undefined && Date.now() >= options.deadline) {
+			return;
+		}
+		if (budgetSpent(options, summary)) {
 			return;
 		}
 		const task = await options.store.claimNext();
@@ -96,12 +108,14 @@ async function runAttempt(
 	const startedAt = Date.now();
 	const worktree = join(options.worktreesDir, task.id);
 	const timeoutMs = options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS;
+	let costUsd: number | undefined;
 	const record = (outcome: AttemptOutcome, detail?: string): AttemptRecord => ({
 		attempt,
 		startedAt,
 		finishedAt: Date.now(),
 		outcome,
 		detail: detail?.slice(-MAX_HISTORY_DETAIL_CHARS),
+		costUsd,
 	});
 
 	if (gates.length === 0) {
@@ -139,7 +153,10 @@ async function runAttempt(
 				current.setupCompleted = true;
 			});
 		}
-		const agentError = await runAgent(task, attempt, gates, worktree, options);
+		const agentError = await runAgent(task, attempt, gates, worktree, options, (spent) => {
+			costUsd = spent;
+			summary.costUsd += spent;
+		});
 		signal?.throwIfAborted();
 		if (agentError) {
 			outcome = "error";
@@ -246,6 +263,7 @@ async function runAgent(
 	gates: string[],
 	worktree: string,
 	options: SupervisorOptions,
+	onCost: (costUsd: number) => void,
 ): Promise<string | undefined> {
 	const { store, signal, attemptTimeoutMs } = options;
 	const deadline = new AbortController();
@@ -271,6 +289,7 @@ async function runAgent(
 			feedback: task.lastFailure,
 			signal: runSignal,
 			onSessionFile: saveSessionFile,
+			onCost,
 		});
 		if (result.sessionFile) {
 			await saveSessionFile(result.sessionFile);
@@ -337,6 +356,10 @@ async function publish(
 	}
 }
 
+function budgetSpent(options: SupervisorOptions, summary: SupervisorSummary): boolean {
+	return options.budgetUsd !== undefined && summary.costUsd >= options.budgetUsd;
+}
+
 function commitMessage(task: Task, attempt: number): string {
 	const firstLine = task.prompt.split("\n", 1)[0].trim();
 	const subject = firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine;
@@ -346,6 +369,10 @@ function commitMessage(task: Task, attempt: number): string {
 function describeDuration(ms: number): string {
 	const minutes = Math.round(ms / 60_000);
 	return minutes > 0 ? `${minutes} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
+}
+
+function formatUsd(value: number): string {
+	return `$${value.toFixed(2)}`;
 }
 
 function errorMessage(error: unknown): string {

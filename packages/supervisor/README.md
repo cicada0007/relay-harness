@@ -63,9 +63,10 @@ A task without gates is blocked rather than run. Nothing is ever merged.
 - **One supervisor per queue.** A second `run` refuses to start while the first is alive.
 - **Provider trouble.** A model stream that goes silent for five minutes is stopped and retried. Transient provider failures are retried for up to two hours (`retry.unattendedBudgetMs` in Relay settings) before the attempt fails.
 - **Budgets:**
-  - overall: `--hours` stops new attempts after a deadline;
-  - per attempt: `--max-turns`, `--max-tokens`, `--attempt-minutes` (default 120). A run still going 10 minutes past its time is stopped;
+  - overall: `--hours` stops new attempts after a deadline, and `--budget-usd` stops them once the run has spent that much on models;
+  - per attempt: `--max-turns`, `--max-tokens`, `--max-cost-usd`, `--attempt-minutes` (default 120). A run is stopped when it reaches `--max-cost-usd`, or when it is still going 10 minutes past its time;
   - per task: `--max-attempts` on `add` (default 4).
+- **Spend** is what Relay's model pricing reports, subagents included; a model without pricing counts as $0. `status` shows the total and `show <id>` each attempt.
 - **Where things are:**
   - background log: `<git-dir>/relay-supervisor/supervisor.log`
   - event log: `events.jsonl` in the same directory

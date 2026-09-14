@@ -86,7 +86,7 @@ describe("AgentTaskRunner driving real headless sessions", () => {
 		expect(await runner.preflight(repo)).toBe(`${model.provider}/${model.id}`);
 		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
 
-		expect(summary).toEqual({ done: 1, blocked: 0, retried: 0, interrupted: 0 });
+		expect(summary).toEqual({ done: 1, blocked: 0, retried: 0, interrupted: 0, costUsd: 0 });
 		const [saved] = (await store.read()).tasks;
 		expect(saved.status).toBe("done");
 		expect(saved.sessionFile).toBeDefined();
@@ -117,7 +117,7 @@ describe("AgentTaskRunner driving real headless sessions", () => {
 
 		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
 
-		expect(summary).toEqual({ done: 1, blocked: 0, retried: 1, interrupted: 0 });
+		expect(summary).toEqual({ done: 1, blocked: 0, retried: 1, interrupted: 0, costUsd: 0 });
 		const [saved] = (await store.read()).tasks;
 		expect(requests).toHaveLength(2);
 		expect(requests[1].task.sessionFile).toBe(saved.sessionFile);

@@ -8,6 +8,8 @@ export interface AttemptRecord {
 	finishedAt: number;
 	outcome: AttemptOutcome;
 	detail?: string;
+	/** What the attempt spent on models, in US dollars, as its runner reported. */
+	costUsd?: number;
 }
 
 export interface PullRequestRef {
@@ -66,6 +68,8 @@ export interface RunRequest {
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */
 	onSessionFile?: (sessionFile: string) => Promise<void>;
+	/** Receives what the run spent on models, in US dollars. Called once when the run ends, even when it throws. */
+	onCost?: (costUsd: number) => void;
 }
 
 export interface RunResult {
