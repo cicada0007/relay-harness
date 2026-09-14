@@ -65,4 +65,21 @@ describe("WorkerRecoveryJournal", () => {
 			expect.objectContaining({ activeSessionId: "active-1", busy: false, operation: "bash_end" }),
 		]);
 	});
+
+	it("records a goal becoming active even when nothing else about the session changed", () => {
+		const path = createPath();
+		const journal = new WorkerRecoveryJournal(path);
+		journal.record({ activeSessionId: "active-1", sessionId: "session-1", busy: false, operation: "turn_end" });
+		journal.record({
+			activeSessionId: "active-1",
+			sessionId: "session-1",
+			busy: false,
+			operation: "turn_end",
+			goalActive: true,
+		});
+
+		expect(WorkerRecoveryJournal.readLatest(path)).toEqual([
+			expect.objectContaining({ activeSessionId: "active-1", operation: "turn_end", goalActive: true }),
+		]);
+	});
 });

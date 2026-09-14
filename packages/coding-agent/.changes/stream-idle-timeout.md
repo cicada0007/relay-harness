@@ -1,0 +1,1 @@
+- Added `retry.provider.idleTimeoutMs` (default 5 minutes): a model response that sends nothing for that long is stopped and retried, instead of waiting on the provider's own timeout.

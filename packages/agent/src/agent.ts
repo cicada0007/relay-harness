@@ -113,6 +113,7 @@ export interface AgentOptions {
 	thinkingBudgets?: ThinkingBudgets;
 	transport?: Transport;
 	maxRetryDelayMs?: number;
+	streamIdleTimeoutMs?: number;
 	toolExecution?: ToolExecutionMode;
 }
 
@@ -217,6 +218,7 @@ export class Agent {
 	public thinkingBudgets?: ThinkingBudgets;
 	public transport: Transport;
 	public maxRetryDelayMs?: number;
+	public streamIdleTimeoutMs?: number;
 	public toolExecution: ToolExecutionMode;
 
 	constructor(options: AgentOptions = {}) {
@@ -238,6 +240,7 @@ export class Agent {
 		this.thinkingBudgets = options.thinkingBudgets;
 		this.transport = options.transport ?? "auto";
 		this.maxRetryDelayMs = options.maxRetryDelayMs;
+		this.streamIdleTimeoutMs = options.streamIdleTimeoutMs;
 		this.toolExecution = options.toolExecution ?? "parallel";
 	}
 
@@ -471,6 +474,7 @@ export class Agent {
 			transport: this.transport,
 			thinkingBudgets: this.thinkingBudgets,
 			maxRetryDelayMs: this.maxRetryDelayMs,
+			streamIdleTimeoutMs: this.streamIdleTimeoutMs,
 			toolExecution: this.toolExecution,
 			beforeToolCall: this.beforeToolCall,
 			afterToolCall: this.afterToolCall,

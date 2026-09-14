@@ -94,32 +94,6 @@ relay --offline
 
 `RELAY_TELEMETRY_ENDPOINT` overrides the ingestion endpoint for development and self-hosted deployments.
 
-### Session cost reporting
-
-Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account**, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured — the two are unrelated channels, so turning analytics off does not turn this off.
-
-What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, and the cost in whole micro-dollars. Every field is a number apart from an opaque session id, so there is no field a prompt, a path, a branch, a repository name or a model could travel in — the server's schema refuses anything else structurally rather than trusting the client.
-
-It exists so a team paying per seat can see what its agents cost, which nothing else can tell them. It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped.
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| `relayUsageReporting` | boolean | `true` | Report what each session costs to the signed-in Relay account |
-
-Turn it off from inside Relay:
-
-```
-/account reporting off
-```
-
-or in settings:
-
-```json
-{
-  "relayUsageReporting": false
-}
-```
-
 ### Warnings
 
 | Setting | Type | Default | Description |
@@ -166,11 +140,18 @@ or in settings:
 | `retry.enabled` | boolean | `true` | Enable automatic agent-level retry on transient errors |
 | `retry.maxRetries` | number | `3` | Maximum agent-level retry attempts |
 | `retry.baseDelayMs` | number | `2000` | Base delay for agent-level exponential backoff (2s, 4s, 8s) |
+| `retry.maxDelayMs` | number | `300000` | Longest wait between retries (5 min) |
+| `retry.unattendedBudgetMs` | number | `7200000` | How long an autonomous run or an active goal keeps retrying transient failures (2 h). `0` stops at `retry.maxRetries`, as an attended session does |
 | `retry.provider.timeoutMs` | number | SDK default | Provider/SDK request timeout in milliseconds |
 | `retry.provider.maxRetries` | number | SDK default | Provider/SDK retry attempts |
 | `retry.provider.maxRetryDelayMs` | number | `60000` | Max server-requested delay before failing (60s) |
+| `retry.provider.idleTimeoutMs` | number | `300000` | Stop a model response that sends nothing for this long, and retry it (5 min). `0` disables it |
 
 When a provider requests a retry delay longer than `retry.provider.maxRetryDelayMs` (e.g., Google's "quota will reset after 5h"), the request fails immediately with an informative error instead of waiting silently. Set to `0` to disable the cap.
+
+`retry.provider.idleTimeoutMs` measures silence, not length. The clock starts when the request is sent and restarts on every streamed event, so a long response that keeps streaming is never cut, while a provider that never answers, or a stream that goes quiet partway, is stopped and retried like any other transient error.
+
+An attended session stops retrying after `retry.maxRetries`. A session nobody is watching, in autonomous mode or with an active goal, keeps retrying transient failures for `retry.unattendedBudgetMs` instead, waiting at most `retry.maxDelayMs` between attempts, and stops sooner when an autonomous limit is reached. A provider outage of a few minutes no longer ends an unattended run.
 
 ```json
 {
@@ -181,7 +162,8 @@ When a provider requests a retry delay longer than `retry.provider.maxRetryDelay
     "provider": {
       "timeoutMs": 3600000,
       "maxRetries": 0,
-      "maxRetryDelayMs": 60000
+      "maxRetryDelayMs": 60000,
+      "idleTimeoutMs": 300000
     }
   }
 }
@@ -227,6 +209,7 @@ Normally the package manager's global modules location is queried using `root -g
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `idleEvictionMinutes` | number or `"off"` | `90` | Idle threshold in minutes for whole-tree worker eviction and individual idle-child passivation; `"off"` disables both. |
+| `rlmChildIdleTimeoutMs` | number | `1800000` | A subagent that sends nothing for this many milliseconds is stopped, and its parent gets a failure notice and stops waiting on it. `0` disables the limit. |
 
 `idleEvictionMinutes` is a global daemon policy and is read only from `~/.relay/agent/settings.json`. Set it to a positive number to configure the idle threshold.
 

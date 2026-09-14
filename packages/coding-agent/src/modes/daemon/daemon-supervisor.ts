@@ -146,6 +146,7 @@ import {
 	SESSION_LEASE_OWNER_ID_ENV,
 	SESSION_LEASES_ENABLED_ENV,
 } from "./daemon-worker-protocol.js";
+import { GOAL_RELAUNCH_DELAYS_MS, goalRelaunchCommand, nextGoalRelaunch, rootGoalWasActive } from "./goal-relaunch.js";
 import { MutationDrainLatch } from "./mutation-drain-latch.js";
 import {
 	createRlmLedgerRegistrySeedSource,
@@ -164,6 +165,9 @@ const structuredLog = getLogger("coding-agent.daemon-supervisor");
 const WORKER_CONNECT_TIMEOUT_MS = 30_000;
 const ROSTER_WATCHDOG_INTERVAL_MS = 15_000;
 const ROSTER_STALE_AFTER_MS = 3 * ROSTER_HEARTBEAT_INTERVAL_MS;
+/** A goal worker silent this long gets one request; if it does not answer in time, the worker is replaced. */
+const SILENT_GOAL_WORKER_PROBE_AFTER_MS = 2 * 60_000;
+const SILENT_GOAL_WORKER_PROBE_TIMEOUT_MS = 10_000;
 const SUPERVISOR_SERVER_CAPABILITIES: readonly DaemonServerCapability[] = [
 	...DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	"agent_roster",
@@ -328,6 +332,8 @@ interface ResidentWorker {
 	updateRestartPrepareClient?: DaemonWorkerClient;
 	lastFrameAt?: number;
 	rosterStale?: boolean;
+	/** In-flight request asking a silent goal worker whether it still responds. */
+	silenceProbe?: Promise<void>;
 	/** worker_auth advertised peer-transport support; absent on workers from older builds. */
 	peerTransportCapable?: boolean;
 	/** In-flight replacement connection during authentication; an allowed frame source alongside client. */
@@ -777,7 +783,10 @@ export class DaemonSupervisor {
 				this.scheduleOwnedWorkerCleanup(worker);
 			}
 			this.scheduleIdleEvictionSweep();
-			this.rosterWatchdogTimer = setInterval(() => this.sweepRosterStaleness(), ROSTER_WATCHDOG_INTERVAL_MS);
+			this.rosterWatchdogTimer = setInterval(() => {
+				this.sweepRosterStaleness();
+				this.probeSilentGoalWorkers();
+			}, ROSTER_WATCHDOG_INTERVAL_MS);
 			this.rosterWatchdogTimer.unref();
 			await this.ownership.updatePhase("owner");
 			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`);
@@ -2826,12 +2835,14 @@ export class DaemonSupervisor {
 				rootActiveSessionId,
 				ownerClientId: existing?.descriptor.ownerClientId ?? ownerClientId,
 				sessionDir: createCommand.config?.sessionDir,
+				cwd: createCommand.config?.cwd ?? existing?.descriptor.cwd,
 				telemetryDisabled: createCommand.config?.telemetryDisabled,
 				createdAt: existing?.descriptor.createdAt ?? now,
 				updatedAt: now,
 				lifecycle: "starting",
 				createCommand: durableDaemonCreateCommand(createCommand),
 				consecutiveFailures: existing?.descriptor.consecutiveFailures ?? 0,
+				goalRelaunchedAt: existing?.descriptor.goalRelaunchedAt,
 			};
 			worker = existing ?? {
 				descriptor,
@@ -3505,7 +3516,22 @@ export class DaemonSupervisor {
 						);
 					}
 					const recoveryCommand = worker.descriptor.ownerClientId ? worker.transientCreateCommand : undefined;
+					const safeToKillWorkerProcess =
+						processAlive && processIdentityMatches && worker.descriptor.processStartId !== undefined;
 					if (!recoveryCommand || !worker.launchEnv) {
+						const goalRelaunch = worker.descriptor.ownerClientId ? undefined : this.claimGoalRelaunch(worker);
+						if (goalRelaunch) {
+							await this.recoverUncertainWorkerOperations(worker, safeToKillWorkerProcess);
+							this.log(
+								`Relaunching worker ${worker.descriptor.workerId} in ${goalRelaunch.delayMs} ms to keep its active goal running`,
+							);
+							await unrefDelay(goalRelaunch.delayMs);
+							if (this.isWorkerRecoveryCancelled(worker)) {
+								return;
+							}
+							await this.launchWorker(goalRelaunch.command, worker);
+							return;
+						}
 						await this.recoverUncertainWorkerOperations(worker, false);
 						worker.descriptor.lifecycle = "failed";
 						worker.descriptor.lastError = "Waiting for a client with fresh runtime context";
@@ -3513,8 +3539,6 @@ export class DaemonSupervisor {
 						this.markWorkerRosterEntries(worker, "failed");
 						return;
 					}
-					const safeToKillWorkerProcess =
-						processAlive && processIdentityMatches && worker.descriptor.processStartId !== undefined;
 					await this.recoverUncertainWorkerOperations(worker, safeToKillWorkerProcess);
 					if (this.isWorkerRecoveryCancelled(worker)) {
 						return;
@@ -3560,6 +3584,37 @@ export class DaemonSupervisor {
 			worker.descriptor.stopRequestedAt !== undefined ||
 			this.workers.get(worker.descriptor.workerId) !== worker
 		);
+	}
+
+	/**
+	 * A resident worker whose root session had an active goal is relaunched without waiting for a client, so the goal
+	 * keeps running. Relaunches back off and are capped per rolling hour. The relaunch times are persisted, so a crash
+	 * loop stays capped across supervisor restarts. Returns undefined when the worker should wait for a client instead.
+	 */
+	private claimGoalRelaunch(worker: ResidentWorker): { command: DaemonCreateCommand; delayMs: number } | undefined {
+		const command = goalRelaunchCommand(worker.descriptor);
+		if (!command) {
+			return undefined;
+		}
+		try {
+			const records = WorkerRecoveryJournal.readLatest(worker.descriptor.recoveryJournalPath);
+			if (!rootGoalWasActive(records, worker.descriptor.rootActiveSessionId)) {
+				return undefined;
+			}
+		} catch (error) {
+			this.log(`Could not read the recovery journal of worker ${worker.descriptor.workerId}: ${String(error)}`);
+			return undefined;
+		}
+		const next = nextGoalRelaunch(worker.descriptor.goalRelaunchedAt, Date.now());
+		if (!next) {
+			this.log(
+				`Worker ${worker.descriptor.workerId} was relaunched ${GOAL_RELAUNCH_DELAYS_MS.length} times in the last hour for its goal; waiting for a client instead`,
+			);
+			return undefined;
+		}
+		worker.descriptor.goalRelaunchedAt = next.relaunchedAt;
+		this.persistWorker(worker);
+		return { command, delayMs: next.delayMs };
 	}
 
 	private async recoverUncertainWorkerOperations(worker: ResidentWorker, killWorkerProcess = true): Promise<void> {
@@ -3628,6 +3683,7 @@ export class DaemonSupervisor {
 				...(record.sessionFile ? { sessionFile: record.sessionFile } : {}),
 				busy: false,
 				operation: "recovery_hold",
+				...(record.goalActive ? { goalActive: true } : {}),
 			});
 		}
 		this.log(
@@ -3684,6 +3740,7 @@ export class DaemonSupervisor {
 				if ((worker.rosterEpoch ?? 0) !== epochAtStart) return;
 				worker.descriptor.rootSessionId = root.sessionId;
 				worker.descriptor.sessionFile = root.sessionFile;
+				worker.descriptor.cwd = root.cwd;
 				worker.descriptor.createCommand = durableDaemonCreateCommand({
 					type: "create",
 					sessionPath: root.sessionFile,
@@ -4055,12 +4112,14 @@ export class DaemonSupervisor {
 		if (summary.activeSessionId !== worker.descriptor.rootActiveSessionId) return;
 		if (
 			worker.descriptor.rootSessionId === summary.sessionId &&
-			worker.descriptor.sessionFile === summary.sessionFile
+			worker.descriptor.sessionFile === summary.sessionFile &&
+			worker.descriptor.cwd === summary.cwd
 		) {
 			return;
 		}
 		worker.descriptor.rootSessionId = summary.sessionId;
 		worker.descriptor.sessionFile = summary.sessionFile;
+		worker.descriptor.cwd = summary.cwd;
 		worker.descriptor.createCommand = durableDaemonCreateCommand({
 			type: "create",
 			sessionPath: summary.sessionFile,
@@ -4114,6 +4173,73 @@ export class DaemonSupervisor {
 				this.clearRosterStaleness(worker);
 			}
 		}
+	}
+
+	/**
+	 * A goal worker whose socket is open but that has sent nothing, not even roster heartbeats, for two minutes may be
+	 * hung, and no close event will ever report it. It gets one cheap request. A worker that does not answer in time is
+	 * handled as if its connection had closed, so recovery kills and replaces it.
+	 */
+	private probeSilentGoalWorkers(now = Date.now()): void {
+		for (const worker of this.workers.values()) {
+			const client = worker.client;
+			if (
+				!client ||
+				worker.silenceProbe !== undefined ||
+				worker.lastFrameAt === undefined ||
+				now - worker.lastFrameAt < SILENT_GOAL_WORKER_PROBE_AFTER_MS ||
+				worker.descriptor.lifecycle !== "ready" ||
+				worker.descriptor.ownerClientId !== undefined ||
+				worker.recovery !== undefined ||
+				this.isWorkerRecoveryCancelled(worker)
+			) {
+				continue;
+			}
+			let goalActive: boolean;
+			try {
+				goalActive = rootGoalWasActive(
+					WorkerRecoveryJournal.readLatest(worker.descriptor.recoveryJournalPath),
+					worker.descriptor.rootActiveSessionId,
+				);
+			} catch {
+				continue;
+			}
+			if (!goalActive) {
+				continue;
+			}
+			worker.silenceProbe = client
+				.request({ type: "list" }, SILENT_GOAL_WORKER_PROBE_TIMEOUT_MS)
+				.then(
+					() => undefined,
+					(error: unknown) =>
+						this.replaceUnresponsiveWorker(
+							worker,
+							client,
+							error instanceof Error ? error : new Error(String(error)),
+						),
+				)
+				.catch((error: unknown) => {
+					this.log(`Could not replace unresponsive worker ${worker.descriptor.workerId}: ${String(error)}`);
+				})
+				.finally(() => {
+					worker.silenceProbe = undefined;
+				});
+		}
+	}
+
+	private async replaceUnresponsiveWorker(
+		worker: ResidentWorker,
+		client: DaemonWorkerClient,
+		error: Error,
+	): Promise<void> {
+		if (worker.client !== client || this.isWorkerRecoveryCancelled(worker)) {
+			return;
+		}
+		this.log(
+			`Worker ${worker.descriptor.workerId} went silent and did not answer a probe; replacing it: ${error.message}`,
+		);
+		client.close();
+		await this.handleWorkerClose(worker, client, new Error(`Session worker stopped responding: ${error.message}`));
 	}
 
 	private clearRosterStaleness(worker: ResidentWorker): void {

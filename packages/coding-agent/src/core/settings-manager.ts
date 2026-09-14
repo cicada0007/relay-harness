@@ -31,12 +31,15 @@ export interface ProviderRetrySettings {
 	timeoutMs?: number; // SDK/provider request timeout in milliseconds
 	maxRetries?: number; // SDK/provider retry attempts
 	maxRetryDelayMs?: number; // default: 60000 (max server-requested delay before failing)
+	idleTimeoutMs?: number; // default: 300000 (stop and retry a model response that sends nothing for this long; 0 disables)
 }
 
 export interface RetrySettings {
 	enabled?: boolean; // default: true
 	maxRetries?: number; // default: 3
 	baseDelayMs?: number; // default: 2000 (exponential backoff: 2s, 4s, 8s)
+	maxDelayMs?: number; // default: 300000 (cap on the backoff between retries)
+	unattendedBudgetMs?: number; // default: 7200000 (how long an autonomous run or active goal keeps retrying; 0 stops at maxRetries)
 	provider?: ProviderRetrySettings;
 }
 
@@ -140,6 +143,7 @@ export interface Settings {
 	defaultThinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 	defaultServiceTier?: ServiceTier;
 	rlmMaxDepth?: number; // default for new sessions; unset falls through to RLM_MAX_DEPTH, then 2
+	rlmChildIdleTimeoutMs?: number; // a subagent silent this long is stopped; default: 1800000, 0 disables
 	idleEvictionMinutes?: number | "off"; // global daemon policy; default: 90
 	transport?: TransportSetting; // default: "auto"
 	steeringMode?: "all" | "one-at-a-time";
@@ -154,18 +158,6 @@ export interface Settings {
 	thinkingDisplay?: ThinkingDisplay; // How thinking blocks render in chat; default: "collapsed"
 	shellPath?: string; // Custom shell path (e.g., for Cygwin users on Windows)
 	quietStartup?: boolean;
-	/**
-	 * Report what a session cost to the Relay account this machine is signed
-	 * into. Default TRUE — opt-out, not opt-in.
-	 *
-	 * The default is deliberate and narrow. It applies only when somebody has
-	 * signed in, which is itself a choice, and what it sends is counts and money
-	 * — never a path, a prompt or a repository. A team paying per seat cannot
-	 * otherwise learn what its agents cost, and an opt-in nobody discovers would
-	 * answer that question for nobody. A signed-out harness reports nothing
-	 * regardless of this value, because there is no account to report to.
-	 */
-	relayUsageReporting?: boolean;
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
 	npmCommand?: string[]; // Command used for npm package lookup/install operations, argv-style (e.g., ["mise", "exec", "node@20", "--", "npm"])
 	mcpServers?: Record<string, McpServerConfig>; // User-declared MCP servers (name → config); built-ins are in the ai/mcp catalog
@@ -816,6 +808,12 @@ export class SettingsManager {
 		return this.globalSettings.rlmMaxDepth;
 	}
 
+	/** How long a subagent may send nothing before it is stopped. 0 disables the limit. */
+	getRlmChildIdleTimeoutMs(): number {
+		const timeoutMs = this.settings.rlmChildIdleTimeoutMs;
+		return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : 30 * 60 * 1000;
+	}
+
 	setRlmMaxDepth(maxDepth: number): void {
 		this.globalSettings.rlmMaxDepth = maxDepth;
 		this.markModified("rlmMaxDepth");
@@ -965,19 +963,33 @@ export class SettingsManager {
 		this.save();
 	}
 
-	getRetrySettings(): { enabled: boolean; maxRetries: number; baseDelayMs: number } {
+	getRetrySettings(): {
+		enabled: boolean;
+		maxRetries: number;
+		baseDelayMs: number;
+		maxDelayMs: number;
+		unattendedBudgetMs: number;
+	} {
 		return {
 			enabled: this.getRetryEnabled(),
 			maxRetries: this.settings.retry?.maxRetries ?? 3,
 			baseDelayMs: this.settings.retry?.baseDelayMs ?? 2000,
+			maxDelayMs: this.settings.retry?.maxDelayMs ?? 300000,
+			unattendedBudgetMs: this.settings.retry?.unattendedBudgetMs ?? 7200000,
 		};
 	}
 
-	getProviderRetrySettings(): { timeoutMs?: number; maxRetries?: number; maxRetryDelayMs: number } {
+	getProviderRetrySettings(): {
+		timeoutMs?: number;
+		maxRetries?: number;
+		maxRetryDelayMs: number;
+		idleTimeoutMs: number;
+	} {
 		return {
 			timeoutMs: this.settings.retry?.provider?.timeoutMs,
 			maxRetries: this.settings.retry?.provider?.maxRetries,
 			maxRetryDelayMs: this.settings.retry?.provider?.maxRetryDelayMs ?? 60000,
+			idleTimeoutMs: this.settings.retry?.provider?.idleTimeoutMs ?? 300000,
 		};
 	}
 
@@ -1008,17 +1020,6 @@ export class SettingsManager {
 	setQuietStartup(quiet: boolean): void {
 		this.globalSettings.quietStartup = quiet;
 		this.markModified("quietStartup");
-		this.save();
-	}
-
-	/** Opt-out: absent means on. See the field's own note for why. */
-	getRelayUsageReporting(): boolean {
-		return this.settings.relayUsageReporting ?? true;
-	}
-
-	setRelayUsageReporting(enabled: boolean): void {
-		this.globalSettings.relayUsageReporting = enabled;
-		this.markModified("relayUsageReporting");
 		this.save();
 	}
 

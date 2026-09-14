@@ -115,13 +115,6 @@ import {
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
-import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
-import { abandonInFlightEntitlementsLookups } from "../../core/relay-account/entitlements.js";
-import { ENTITLEMENTS_CACHE_TTL_MS, loadCachedEntitlements } from "../../core/relay-account/entitlements-store.js";
-import { signOutOfRelay } from "../../core/relay-account/sign-out.js";
-import { type RelayAccountStatusView, resolveRelayAccountStatus } from "../../core/relay-account/status.js";
-import { isRelayAccountLinked, loadRelayAccount } from "../../core/relay-account/store.js";
-import { summariseRelayAccount } from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -150,7 +143,6 @@ import { copyToClipboard } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
 import { parseGitUrl } from "../../utils/git.js";
 import { resizeImage } from "../../utils/image-resize.js";
-import { openUrl } from "../../utils/open-url.js";
 import { getCwdRelativePath } from "../../utils/paths.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import { ensureTool, ensureToolWithStatus, formatMissingRipgrepMessage } from "../../utils/tools-manager.js";
@@ -225,7 +217,6 @@ import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
 } from "./components/refinement-outcome-message.js";
-import { type RelaySignInAction, RelaySignInComponent } from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
 import { SessionStripComponent } from "./components/session-strip.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
@@ -283,7 +274,6 @@ import {
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
-import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { formatResumeHint } from "./resume-hint.js";
 import {
 	getAvailableThemes,
@@ -602,7 +592,6 @@ const MODEL_VERB_COMPLETIONS: AutocompleteItem[] = [
 ];
 
 const CONNECT_VERB_COMPLETIONS: AutocompleteItem[] = [
-	{ value: "relay ", label: "relay", description: "Sign in to Relay, or see who is signed in" },
 	{ value: "providers", label: "providers", description: "Add or remove a model provider" },
 	{ value: "tools ", label: "tools", description: "Connect the tools Relay can use" },
 	{ value: "signout", label: "signout", description: "Sign out of a provider" },
@@ -1953,11 +1942,7 @@ export class InteractiveMode {
 			// Where the flow opens, computed once. `lastStep` starts here rather than at
 			// a literal, so an abort on the very first screen reports the screen the
 			// user was actually looking at.
-			const initialStep: OnboardingStep = !isRelayAccountLinked()
-				? "account"
-				: this.connectionConfiguredProviders.size > 0
-					? "choose"
-					: "connect";
+			const initialStep: OnboardingStep = this.connectionConfiguredProviders.size > 0 ? "choose" : "connect";
 			let lastStep: OnboardingStep = initialStep;
 			let providerConnected = false;
 			let menu: OnboardingMenuComponent;
@@ -1971,10 +1956,8 @@ export class InteractiveMode {
 			const finish = (completed: boolean) => {
 				if (settled) return;
 				settled = true;
-				// Leaving the flow must never leave a poll running behind it.
-				stopSignIn();
 				hide();
-				resolve({ completed, lastStep, providerConnected, accountLinked, accountSkipped });
+				resolve({ completed, lastStep, providerConnected });
 			};
 			const goTo = (step: OnboardingStep) => {
 				lastStep = step;
@@ -1983,8 +1966,6 @@ export class InteractiveMode {
 			// The extra-usage notice is only knowable asynchronously, and the ready
 			// step is only ever reached from the async model handler below, so the
 			// summary the constructor gets is the same minus a warning it cannot need yet.
-			// Held here rather than passed through, so that the redraw when the team
-			// lookup lands rebuilds the rows without dropping a warning already earned.
 			let readyWarning: string | undefined;
 			const summariseRows = (): OnboardingReadySummary => {
 				const model = this.getCurrentModel();
@@ -1993,9 +1974,6 @@ export class InteractiveMode {
 					rows: [
 						{ label: "provider", value: providers.length > 0 ? providers.join(", ") : "none" },
 						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
-						// Read from the cache, never fetched here: the ready step must render
-						// at once, and a machine that is offline shows what it last knew.
-						{ label: "relay", value: this.describeRelayAccountLine() },
 						{ label: "config", value: getAgentDir() },
 					],
 					...(readyWarning ? { warning: readyWarning } : {}),
@@ -2004,56 +1982,6 @@ export class InteractiveMode {
 			const summarise = async (): Promise<OnboardingReadySummary> => {
 				readyWarning = await getAnthropicSubscriptionAuthWarning(this.modelRegistry, this.getCurrentModel());
 				return summariseRows();
-			};
-
-			const linkedAccount = loadRelayAccount();
-			let accountLinked = linkedAccount !== undefined;
-			let accountSkipped = false;
-
-			// The same driver `/relay login` uses. The onboarding step contributes the
-			// screen and the step bookkeeping; the protocol lives in one place.
-			const signInDriver = new RelaySignInDriver({
-				ports: this.createRelaySignInPorts(),
-				setState: (state) => {
-					if (!settled) menu.setAccountState(state);
-				},
-				openUrl,
-				onLinked: () => {
-					accountLinked = true;
-					if (!settled) menu.markStepComplete("account");
-				},
-				// The team lands after the screen already said "linked", so the ready
-				// rows are rebuilt from the cache whenever it does — and are correct
-				// without it if it never does.
-				onEntitlementsSettled: () => {
-					if (!settled) menu.updateReadySummary(summariseRows());
-				},
-			});
-			const stopSignIn = () => signInDriver.dispose();
-
-			const handleAccountAction = (action: RelaySignInAction) => {
-				if (settled) return;
-				switch (action) {
-					case "sign-in":
-						void signInDriver.start();
-						return;
-					case "open-browser":
-						signInDriver.openVerificationPage();
-						return;
-					case "cancel":
-						signInDriver.cancel();
-						return;
-					case "skip":
-						// cancel(), not dispose(): onBack can walk the user back to this
-						// step, and a disposed driver is a sign-in button that does nothing.
-						signInDriver.cancel();
-						accountSkipped = true;
-						goTo("connect");
-						return;
-					case "continue":
-						goTo("connect");
-						return;
-				}
 			};
 
 			const connect = (provider: AuthSelectorProvider) => {
@@ -2098,10 +2026,6 @@ export class InteractiveMode {
 				configuredProviders: this.connectionConfiguredProviders,
 				currentModel: this.getCurrentModel(),
 				readySummary: summariseRows(),
-				initialAccountState: linkedAccount
-					? { phase: "linked", account: linkedAccount.githubLogin, producerId: linkedAccount.producerId }
-					: { phase: "idle" },
-				onAccountAction: handleAccountAction,
 				initialStep,
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
@@ -2133,115 +2057,13 @@ export class InteractiveMode {
 					finish(true);
 				},
 				onBack: () => {
-					if (lastStep === "connect") goTo("account");
-					else if (lastStep === "choose") goTo("connect");
+					if (lastStep === "choose") goTo("connect");
 					else if (lastStep === "ready") goTo("choose");
 				},
 				onCancel: () => finish(false),
 			});
 			// Last statement: the overlay must mount synchronously (ENG-4658).
 			handle = this.showFullPaneOverlay(menu, 96);
-		});
-	}
-
-	/** One definition, so the first-run step and `/relay login` poll identically. */
-	private createRelaySignInPorts(): DeviceLoginPorts {
-		return {
-			fetch: globalThis.fetch,
-			// Abortable, so cancelling is felt immediately rather than after the
-			// remaining poll interval.
-			sleep: (ms: number, signal?: AbortSignal) =>
-				new Promise<void>((resolveSleep) => {
-					const timer = setTimeout(resolveSleep, ms);
-					signal?.addEventListener(
-						"abort",
-						() => {
-							clearTimeout(timer);
-							resolveSleep();
-						},
-						{ once: true },
-					);
-				}),
-			now: () => Date.now(),
-		};
-	}
-
-	/**
-	 * The account line, from disk only.
-	 *
-	 * Deliberately synchronous and deliberately network-free: it is called while
-	 * building a screen, and the promise that this CLI never phones home to check a
-	 * licence is not one that survives a render path that can await the server.
-	 */
-	private describeRelayAccountLine(): string {
-		const account = loadRelayAccount();
-		const cached = account ? loadCachedEntitlements(account) : undefined;
-		return summariseRelayAccount(account, cached, Date.now(), ENTITLEMENTS_CACHE_TTL_MS);
-	}
-
-	/**
-	 * Sign in after the first run.
-	 *
-	 * The first-run flow marks onboarding as shown before it opens, so without this
-	 * a single "Skip for now" was permanent — and so was a revoked token. Mounted as
-	 * its own overlay reusing the onboarding step's component, so the screen a
-	 * returning user sees is the screen they already know.
-	 */
-	private showRelaySignIn(): Promise<void> {
-		return new Promise((resolve) => {
-			let handle: OverlayHandle | undefined;
-			let settled = false;
-			const existing = loadRelayAccount();
-
-			const finish = () => {
-				if (settled) return;
-				settled = true;
-				// Leaving must never leave a poll running behind it.
-				driver.dispose();
-				handle?.hide();
-				this.ui.requestRender();
-				resolve();
-			};
-
-			const driver = new RelaySignInDriver({
-				ports: this.createRelaySignInPorts(),
-				setState: (state) => {
-					if (!settled) component.setState(state);
-				},
-				openUrl,
-				onLinked: (account) => {
-					if (!settled) {
-						this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
-					}
-				},
-			});
-
-			const component = new RelaySignInComponent(
-				existing
-					? { phase: "linked", account: existing.githubLogin, producerId: existing.producerId }
-					: { phase: "idle" },
-				(action) => {
-					if (settled) return;
-					switch (action) {
-						case "sign-in":
-							void driver.start();
-							return;
-						case "open-browser":
-							driver.openVerificationPage();
-							return;
-						case "cancel":
-							driver.cancel();
-							return;
-						case "skip":
-						case "continue":
-							finish();
-							return;
-					}
-				},
-				{ getRows: () => this.ui.terminal.rows },
-			);
-
-			handle = this.showFullPaneOverlay(component, 78);
 		});
 	}
 
@@ -5273,8 +5095,8 @@ export class InteractiveMode {
 				}
 				// "/login" opens the provider menu. The verbs are the ones /connect
 				// carried, and /connect resolves here, so every older spelling still
-				// runs: "/connect signout", "/connect relay …" and "/connect tools …"
-				// arrive as login's verbs and run /logout, /account and /mcp.
+				// runs: "/connect signout" and "/connect tools …" arrive as login's verbs
+				// and run /logout and /mcp.
 				if (commandName === "login") {
 					if (commandVerb.rest === undefined && (commandVerb.word === "" || commandVerb.word === "providers")) {
 						this.editor.setText("");
@@ -5286,24 +5108,11 @@ export class InteractiveMode {
 						await this.showLogoutSelector();
 						return;
 					}
-					if (commandVerb.word === "relay") {
-						this.editor.setText("");
-						const relayArgs = commandVerb.rest ?? "";
-						await this.handleRelayCommand(`/account${relayArgs ? ` ${relayArgs}` : ""}`, relayArgs);
-						return;
-					}
 					if (commandVerb.word === "tools") {
 						this.editor.setText("");
 						await this.handleMcpCommand(commandVerb.rest ?? "");
 						return;
 					}
-				}
-				// "/account": the Relay account overlay and its verbs. /relay ran this
-				// before it moved here, and still does.
-				if (commandName === "account") {
-					this.editor.setText("");
-					await this.handleRelayCommand(canonicalCommandText, commandArgs);
-					return;
 				}
 				if (commandName === "logout" && !commandArgs) {
 					this.editor.setText("");
@@ -7364,11 +7173,6 @@ export class InteractiveMode {
 		this.isShuttingDown = true;
 		this.unregisterSignalHandlers();
 		this.clearCtrlCExitHint({ render: false });
-		// The display-only team lookup is allowed to outlive the sign-in SCREEN (see
-		// relay-sign-in-flow.ts) and must never outlive the PROCESS: an open socket
-		// holds the event loop up on its own, whatever its timer is unrefed. Nothing
-		// waits on the answer, so dropping it here costs at most one cache write.
-		abandonInFlightEntitlementsLookups();
 
 		// Fetch while the connection is still alive; exit must not fail on a stats error.
 		const sessionStats = await this.agentConnection.getSessionStats().catch(() => undefined);
@@ -9763,90 +9567,7 @@ export class InteractiveMode {
 		info += `${theme.fg("dim", "Tool Calls:")} ${stats.toolCalls}\n`;
 		info += `${theme.fg("dim", "Tool Results:")} ${stats.toolResults}\n`;
 		info += `${theme.fg("dim", "Total:")} ${stats.totalMessages}\n\n`;
-		// Read from disk, never fetched: /session must stay instant and offline.
-		info += `${theme.bold("Relay account")}\n`;
-		info += `${theme.fg("dim", "Status:")} ${this.describeRelayAccountLine()}\n\n`;
-		info += theme.fg("dim", "Use /usage for token, cost, and context usage; /account for account detail.");
-
-		this.chatContainer.addChild(new Spacer(1));
-		this.chatContainer.addChild(new Text(info, 1, 0));
-		this.ui.requestRender();
-	}
-
-	/**
-	 * `/relay` — the account, and what can be done about it.
-	 *
-	 * Modelled on handleTracesCommand, the existing Relay-server-scoped command with
-	 * a status default and named subcommands.
-	 *
-	 * Nothing here can fail in a way the user has to resolve. An unreachable server
-	 * prints what the machine already knew; a dead token says so and names the fix;
-	 * no account at all is a supported, complete state and reads like one.
-	 */
-	private async handleRelayCommand(text: string, args: string): Promise<void> {
-		const command = args.trim().toLowerCase() || "status";
-
-		if (command === "login") {
-			await this.showRelaySignIn();
-			return;
-		}
-
-		if (command === "logout") {
-			// What a sign-out IS lives in core/relay-account/sign-out.ts, where a test
-			// can reach it. This branch owns only the sentence the user reads.
-			if (signOutOfRelay().kind === "not-signed-in") {
-				this.showStatus("This machine is not signed in to Relay.");
-				return;
-			}
-			this.showStatus("Signed out of Relay. Nothing about how the agent runs changes.");
-			return;
-		}
-
-		/* An opt-out nobody can reach is not an opt-out. One command, both
-		   directions, and it says what it did rather than only that it worked. */
-		if (command === "reporting on" || command === "reporting off") {
-			const enabled = command === "reporting on";
-			this.settingsManager.setRelayUsageReporting(enabled);
-			this.showStatus(
-				enabled
-					? "This machine will report what each session costs — counts and money only, never your code, file names or prompts."
-					: "Stopped. This machine will not report what its sessions cost. Nothing about how the agent runs changes.",
-			);
-			return;
-		}
-
-		if (command === "status" || command === "refresh") {
-			this.echoLocalCommand(text);
-			// What `/relay status` and `/relay refresh` ARE lives in
-			// core/relay-account/status.ts, where a test can reach them — including the
-			// two wirings that decide WHICH server the user is sent to look at. This
-			// branch owns only the drawing.
-			this.printRelayAccountStatus(
-				await resolveRelayAccountStatus({
-					command,
-					ports: this.createRelaySignInPorts(),
-					usageReporting: this.settingsManager.getRelayUsageReporting(),
-				}),
-			);
-			return;
-		}
-
-		this.showWarning("Usage: /account [status|login|logout|refresh]");
-	}
-
-	private printRelayAccountStatus({ status, note }: RelayAccountStatusView): void {
-		const width = status.rows.reduce((max, row) => Math.max(max, row.label.length), 0) + 1;
-
-		let info = `${theme.bold("Relay account")}\n\n`;
-		for (const row of status.rows) {
-			// A blank label continues the row above it (a second team), so it pads to
-			// the same column rather than growing a stray colon.
-			info += `${theme.fg("dim", (row.label ? `${row.label}:` : "").padEnd(width))} ${row.value}\n`;
-		}
-		if (note) {
-			info += `\n${theme.fg("warning", note)}\n`;
-		}
-		info += `\n${status.notes.map((line) => theme.fg("dim", line)).join("\n")}`;
+		info += theme.fg("dim", "Use /usage for token, cost, and context usage.");
 
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new Text(info, 1, 0));

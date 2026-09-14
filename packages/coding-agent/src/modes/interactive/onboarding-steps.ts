@@ -5,16 +5,11 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 /**
  * The decisions first-run onboarding walks a user through, in order.
  *
- * Sign-in comes first because identity is what plans and teams attach to, and
- * attaching them after the fact means asking people to authenticate a machine they
- * already set up. It is the one step that is optional: nothing in the agent needs
- * an account today, so it can be skipped and the rest still works.
- *
  * Still absent, deliberately: the mockup also drew a scan for other coding agents
  * to orchestrate. This product does not drive other agents, and a step that cannot
  * do what it says is worse than no step.
  */
-export const ONBOARDING_STEPS = ["account", "connect", "choose", "ready"] as const;
+export const ONBOARDING_STEPS = ["connect", "choose", "ready"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export interface OnboardingFlowOutcome {
@@ -24,10 +19,6 @@ export interface OnboardingFlowOutcome {
 	lastStep: OnboardingStep;
 	/** A provider was signed in to during the flow. */
 	providerConnected: boolean;
-	/** A Relay account was linked during this flow. */
-	accountLinked: boolean;
-	/** The sign-in step was offered and declined. */
-	accountSkipped: boolean;
 }
 
 /**

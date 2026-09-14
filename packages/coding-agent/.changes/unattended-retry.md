@@ -1,0 +1,1 @@
+- Changed retries in autonomous mode and while a goal is active: transient provider failures keep being retried, with the wait capped by `retry.maxDelayMs` (5 minutes), until `retry.unattendedBudgetMs` (2 hours) or an autonomous limit runs out, instead of stopping after `retry.maxRetries`.

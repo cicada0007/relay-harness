@@ -233,7 +233,9 @@ function withUsageEstimate(
 			cacheRead,
 			cacheWrite,
 			totalTokens: input + outputTokens + cacheRead + cacheWrite,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			// Token counts are estimated from the text, but a cost the scripted response carries is kept, so tests can
+			// exercise cost limits.
+			cost: { ...message.usage.cost },
 		},
 	};
 }

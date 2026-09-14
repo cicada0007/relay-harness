@@ -8,8 +8,6 @@ const mocks = vi.hoisted(() => ({
 	reapCalls: [] as Array<[boolean, boolean]>,
 	shutdownCalls: [] as Array<[boolean, boolean]>,
 	mcpCommands: [] as string[][],
-	ciAuthCommands: [] as string[][],
-	ciAuthExitCode: 0,
 }));
 
 vi.mock("../src/cli/daemon-command.js", () => ({
@@ -27,13 +25,6 @@ vi.mock("../src/package-manager-cli.js", async (importOriginal) => ({
 	handlePackageCommand: async (args: string[]) => {
 		mocks.packageCommands.push(args);
 		return true;
-	},
-}));
-
-vi.mock("../src/cli/ci-command.js", () => ({
-	runCiAuthCommand: async (args: string[]) => {
-		mocks.ciAuthCommands.push(args);
-		return mocks.ciAuthExitCode;
 	},
 }));
 
@@ -77,8 +68,6 @@ describe("public command routing", () => {
 		mocks.reapCalls.length = 0;
 		mocks.shutdownCalls.length = 0;
 		mocks.mcpCommands.length = 0;
-		mocks.ciAuthCommands.length = 0;
-		mocks.ciAuthExitCode = 0;
 		process.exitCode = undefined;
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
@@ -134,42 +123,6 @@ describe("public command routing", () => {
 			handlePublicCommand(["mcp", "add", "local", "--", "node", "server file.js", "--stdio"]),
 		).resolves.toMatchObject({ handled: true });
 		expect(mocks.mcpCommands).toEqual([["add", "local", "--", "node", "server file.js", "--stdio"]]);
-	});
-
-	/* `relay ci auth` EXISTS BECAUSE THE INSTRUCTION DID NOT RUN. The team
-	   console told customers to run `relayevals ci auth`, and the site stopped
-	   offering an install for that binary — so the command moved to the one the
-	   front door installs. */
-	it("routes ci auth, passing its options through untouched", async () => {
-		await expect(
-			handlePublicCommand(["ci", "auth", "--server", "https://example.test", "--out", "/tmp/creds"]),
-		).resolves.toMatchObject({ handled: true });
-		expect(mocks.ciAuthCommands).toEqual([["--server", "https://example.test", "--out", "/tmp/creds"]]);
-	});
-
-	/* A CI COMMAND MUST FAIL THE JOB. The exit code is what a workflow branches
-	   on, so a refusal that returned 0 would be a green build on a step that
-	   did not happen. */
-	it("carries a ci failure into the process exit code", async () => {
-		mocks.ciAuthExitCode = 31;
-		await expect(handlePublicCommand(["ci", "auth"])).resolves.toMatchObject({ handled: true });
-		expect(process.exitCode).toBe(31);
-	});
-
-	/* THE FAILURE MODE THIS ROUTING EXISTS TO PREVENT. A spec with no case in
-	   the switch falls through to `default`, which hands the words to the model
-	   as a chat prompt — so `relay ci auht` would start a conversation about a
-	   typo instead of failing. */
-	it("refuses an unknown ci command instead of sending it to the model", async () => {
-		await expect(handlePublicCommand(["ci", "auht"])).resolves.toMatchObject({ handled: true });
-		expect(mocks.ciAuthCommands).toEqual([]);
-		expect(process.exitCode).toBe(1);
-	});
-
-	it("refuses a bare ci with no subcommand", async () => {
-		await expect(handlePublicCommand(["ci"])).resolves.toMatchObject({ handled: true });
-		expect(mocks.ciAuthCommands).toEqual([]);
-		expect(process.exitCode).toBe(1);
 	});
 
 	it("routes agent operations through the internal protocol adapter", async () => {

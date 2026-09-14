@@ -1,0 +1,1 @@
+- Fixed a subagent whose model request failed being reported to its parent as "completed without sending a reply". The parent now receives a failure notice that includes the error.

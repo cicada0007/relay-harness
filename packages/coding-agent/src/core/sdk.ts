@@ -327,6 +327,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		transport: settingsManager.getTransport(),
 		thinkingBudgets: settingsManager.getThinkingBudgets(),
 		maxRetryDelayMs: settingsManager.getProviderRetrySettings().maxRetryDelayMs,
+		streamIdleTimeoutMs: settingsManager.getProviderRetrySettings().idleTimeoutMs,
 	});
 
 	if (hasExistingSession) {

@@ -1,0 +1,1 @@
+- Added `rlmChildIdleTimeoutMs` (default 30 minutes, 0 disables). A subagent that sends nothing for that long is stopped. Its parent receives a failure notice saying so, and stops waiting on the subagent, even if the subagent never unwinds.

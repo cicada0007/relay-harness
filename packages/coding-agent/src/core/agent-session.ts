@@ -86,6 +86,7 @@ import {
 	type AutonomousRuntimeState,
 	addAutonomousContinuation,
 	addAutonomousUsage,
+	autonomousLimitReason,
 	autonomousStatus,
 	createAutonomousRuntimeState,
 	nextAutonomousContinuation,
@@ -213,6 +214,7 @@ import {
 } from "./refinement/index.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
+import { retriesUnattended, retryDelayMs, unattendedRetryLimit } from "./retry-schedule.js";
 import {
 	type CreateRlmSubagentRuntimeOptions,
 	createDefaultRlmSubagentSessionName,
@@ -882,6 +884,8 @@ type AutonomousRuntimeSnapshot = Pick<
 interface RlmChildRun {
 	id: string;
 	prompt: string;
+	/** Last time the child sent any event, which the idle watchdog compares against its limit. */
+	lastActivityAt: number;
 	sessionName: string;
 	sessionDir: string;
 	model: Model<Api>;
@@ -1105,6 +1109,7 @@ export class AgentSession {
 
 	private _retryAbortController: AbortController | undefined = undefined;
 	private _retryAttempt = 0;
+	private _retryStreakStartedAt: number | undefined = undefined;
 	private _retryPromise: Promise<void> | undefined = undefined;
 	private _retryResolve: (() => void) | undefined = undefined;
 	private _retryAuthFailureSources: AuthSourceToken[] = [];
@@ -1172,6 +1177,8 @@ export class AgentSession {
 	private _subagentRuntimeHost?: SubagentRuntimeHost;
 	private _activeRlmChildRuns = new Map<string, RlmChildRun>();
 	private _unsettledRlmChildRuns = new Set<RlmChildRun>();
+	/** Stops child runs that go silent. It runs only while this session has child runs in flight. */
+	private _rlmChildIdleWatchdog: ReturnType<typeof setInterval> | undefined = undefined;
 	private _abandonedRlmQuiescenceChildIds = new Set<string>();
 	private _rlmQuiescenceWaitAborts = new Set<AbortController>();
 	private _pendingRlmSubagentSessionNames = new Set<string>();
@@ -2112,6 +2119,42 @@ export class AgentSession {
 			resumeIfIdle: true,
 		});
 		this._admitSessionInput(action, { front: true, wake: false });
+	}
+
+	/**
+	 * Continues an active goal in a session reopened after its process stopped unexpectedly: queues one goal
+	 * continuation, which starts at once when the session is idle. Returns false when no goal is active or the
+	 * continuation could not be queued.
+	 */
+	resumeActiveGoal(): boolean {
+		if (this._disposed || this._disposing || this._goalState.status !== "active" || !this._goalState.objective) {
+			return false;
+		}
+		const goalBeforeResume = this._goalState;
+		try {
+			this._ensureGoalRuntimeActive();
+			this._setGoalState({
+				...this._goalState,
+				continuationsUsed: this._goalState.continuationsUsed + 1,
+				lastReason: undefined,
+				lastError: undefined,
+			});
+			const message = createGoalContextMessage(this._goalState, "continuation");
+			const normalized = normalizeMessageContent(message.content);
+			const admitted = this._admitSessionInput(
+				this._createPreparedTurnAction("followUp", normalized.text, normalized.images, {
+					message,
+					resumeIfIdle: true,
+				}),
+			).accepted;
+			if (!admitted) {
+				this._setGoalState(goalBeforeResume);
+			}
+			return admitted;
+		} catch {
+			this._setGoalState(goalBeforeResume);
+			return false;
+		}
 	}
 
 	private async _handleGoalSlashCommand(text: string, images: ImageContent[] | undefined): Promise<boolean> {
@@ -9525,6 +9568,7 @@ export class AgentSession {
 			thinkingBudgets: this.settingsManager.getThinkingBudgets(),
 			transport: this.settingsManager.getTransport(),
 			maxRetryDelayMs: this.settingsManager.getProviderRetrySettings().maxRetryDelayMs,
+			streamIdleTimeoutMs: this.settingsManager.getProviderRetrySettings().idleTimeoutMs,
 			toolExecution: this.agent.toolExecution,
 		});
 
@@ -9591,6 +9635,71 @@ export class AgentSession {
 		// exactly when users reach for the kill.
 		run.emitUpdate?.();
 		return true;
+	}
+
+	/** Starts the idle watchdog while this session has child runs in flight. The limit is `rlmChildIdleTimeoutMs`. */
+	private _ensureRlmChildIdleWatchdog(): void {
+		const timeoutMs = this.settingsManager.getRlmChildIdleTimeoutMs();
+		if (this._rlmChildIdleWatchdog !== undefined || timeoutMs <= 0) {
+			return;
+		}
+		this._rlmChildIdleWatchdog = setInterval(
+			() => this._stopStalledRlmChildRuns(timeoutMs),
+			Math.max(50, Math.min(60_000, Math.floor(timeoutMs / 4))),
+		);
+		this._rlmChildIdleWatchdog.unref?.();
+	}
+
+	/**
+	 * Stops every child run that has sent nothing for `timeoutMs`. A child waiting on its own running children is left to
+	 * their watchdogs, so the innermost silent child stops first. The watchdog ends once no child run is in flight.
+	 */
+	private _stopStalledRlmChildRuns(timeoutMs: number, now = Date.now()): void {
+		const inFlight = [...this._activeRlmChildRuns.values()].filter(
+			(run) => (run.status === "queued" || run.status === "running") && !run.settled,
+		);
+		if (this._disposed || this._disposing || inFlight.length === 0) {
+			clearInterval(this._rlmChildIdleWatchdog);
+			this._rlmChildIdleWatchdog = undefined;
+			return;
+		}
+		const limit =
+			timeoutMs >= 60_000
+				? `${Math.round(timeoutMs / 60_000)} min`
+				: timeoutMs >= 1000
+					? `${Math.round(timeoutMs / 1000)} s`
+					: `${timeoutMs} ms`;
+		for (const run of inFlight) {
+			if (run.detachedDeletion || now - run.lastActivityAt < timeoutMs || run.session?.hasRunningRlmChildren()) {
+				continue;
+			}
+			void this._stopStalledRlmChildRun(run, `Stalled: no activity for ${limit}`).catch(() => undefined);
+		}
+	}
+
+	/**
+	 * Cancels a silent child, tells the parent why, and stops the parent waiting on it. A child stuck in a tool or a
+	 * Python cell may never unwind far enough to deliver its own notice.
+	 */
+	private async _stopStalledRlmChildRun(run: RlmChildRun, reason: string): Promise<void> {
+		const notify = !run.suppressTerminalNotice;
+		if (!this._cancelRlmChildRun(run, reason)) {
+			return;
+		}
+		// This failure notice replaces the cancellation notice the run would send if it unwinds later.
+		run.suppressTerminalNotice = true;
+		if (notify) {
+			await this._deferRlmTerminalNotice(
+				createRlmChildFailureMessage({
+					childId: run.id,
+					sessionName: run.session?.sessionName ?? run.sessionName,
+					error: reason,
+				}),
+			);
+		}
+		if (!run.settled && !run.abandonedForQuiescence) {
+			this._abandonRlmRunForQuiescence(run);
+		}
 	}
 
 	getRlmChildRunStatus(childId: string): RlmChildAgentStatus | undefined {
@@ -10452,6 +10561,7 @@ export class AgentSession {
 		const run: RlmChildRun = {
 			id: childNodeId,
 			prompt,
+			lastActivityAt: startedAt,
 			sessionName,
 			sessionDir: childSessionDir,
 			model: modelSelection.model,
@@ -10468,6 +10578,7 @@ export class AgentSession {
 		};
 		this._activeRlmChildRuns.set(run.id, run);
 		this._unsettledRlmChildRuns.add(run);
+		this._ensureRlmChildIdleWatchdog();
 		const emitChildUpdate = () => {
 			this._emit({ type: "rlm_child_update", child: this._rlmChildSnapshotForRun(run) });
 		};
@@ -10547,6 +10658,7 @@ export class AgentSession {
 				run.status = "running";
 				emitChildUpdate();
 				const unsubscribeChildEvents = child.subscribe((event) => {
+					run.lastActivityAt = Date.now();
 					if (event.type === "rlm_child_update") {
 						this._emit(event);
 						return;
@@ -10637,6 +10749,17 @@ export class AgentSession {
 				});
 				await child.waitForRlmQuiescence();
 				if (run.error) throw new Error(run.error);
+				// A model request that still fails after its retries ends the run with an error message, not an exception.
+				const childMessages = child.messages;
+				for (let index = childMessages.length - 1; index >= 0; index--) {
+					const message = childMessages[index];
+					if (message.role !== "assistant") continue;
+					const assistant = message as AssistantMessage;
+					if (assistant.stopReason === "error") {
+						throw new Error(assistant.errorMessage ?? "the model request failed");
+					}
+					break;
+				}
 				run.status = "done";
 				run.durationMs = Date.now() - startedAt;
 				run.activity = undefined;
@@ -10978,8 +11101,20 @@ export class AgentSession {
 		}
 
 		this._retryAttempt++;
+		if (this._retryAttempt === 1) {
+			this._retryStreakStartedAt = Date.now();
+		}
+		const unattended = retriesUnattended(settings, {
+			autonomous: this._autonomousState.enabled,
+			goalActive: this._goalState.status === "active",
+		});
+		const retryLimit = unattended ? unattendedRetryLimit(settings) : settings.maxRetries;
+		const unattendedBudgetSpent =
+			unattended && Date.now() - (this._retryStreakStartedAt ?? Date.now()) >= settings.unattendedBudgetMs;
+		const autonomousLimitReached =
+			unattended && this._autonomousState.enabled && autonomousLimitReason(this._autonomousState) !== undefined;
 
-		if (this._retryAttempt > settings.maxRetries) {
+		if (this._retryAttempt > retryLimit || unattendedBudgetSpent || autonomousLimitReached) {
 			this._markProviderAuthStaleForRetryFailure(message, options);
 			this._emit({
 				type: "auto_retry_end",
@@ -10993,12 +11128,12 @@ export class AgentSession {
 			return false;
 		}
 
-		const delayMs = settings.baseDelayMs * 2 ** (this._retryAttempt - 1);
+		const delayMs = retryDelayMs(settings, this._retryAttempt);
 
 		this._emit({
 			type: "auto_retry_start",
 			attempt: this._retryAttempt,
-			maxAttempts: settings.maxRetries,
+			maxAttempts: retryLimit,
 			delayMs,
 			errorMessage: message.errorMessage || "Unknown error",
 		});

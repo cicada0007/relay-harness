@@ -1,0 +1,1 @@
+- A daemon session with an active goal no longer waits for a client after its worker process crashes. The daemon relaunches the worker and the goal continues. Relaunches wait 2 seconds at first and up to 5 minutes later, and stop after 5 in an hour; the session then waits for a client as before.

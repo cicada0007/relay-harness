@@ -20,7 +20,7 @@ import {
 } from "../src/core/slash-commands.js";
 
 describe("the list a bare slash answers with", () => {
-	test("is thirteen commands, flat, in the order it was written, with no headings", () => {
+	test("is twelve commands, flat, in the order it was written, with no headings", () => {
 		expect(SLASH_COMMAND_SURFACE.map((row) => row.name)).toEqual([
 			"new",
 			"resume",
@@ -28,7 +28,6 @@ describe("the list a bare slash answers with", () => {
 			"compact",
 			"usage",
 			"login",
-			"account",
 			"logout",
 			"model",
 			"mcp",
@@ -36,7 +35,7 @@ describe("the list a bare slash answers with", () => {
 			"help",
 			"quit",
 		]);
-		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
+		expect(SLASH_COMMAND_SURFACE).toHaveLength(12);
 	});
 
 	test("says what each command does in one short sentence", () => {
@@ -47,7 +46,6 @@ describe("the list a bare slash answers with", () => {
 			"/compact Shorten this chat to free up room",
 			"/usage Tokens, cost, and how full this chat is",
 			"/login Connect a provider: Anthropic, ChatGPT, Copilot, or an API key",
-			"/account Sign in to Relay with GitHub; your team and plan",
 			"/logout Sign out of a provider or a connected service",
 			"/model Pick the model and how hard it thinks",
 			"/mcp Connect and manage MCP tools",
@@ -83,7 +81,6 @@ describe("the list a bare slash answers with", () => {
 			"context",
 			"chats",
 			"connect",
-			"relay",
 			"name",
 			"rename",
 			"import",
@@ -202,7 +199,7 @@ describe("built-in slash commands", () => {
 		expect(builtinSlashCommandTakesArgument("mcp")).toBe(true);
 	});
 
-	test("moves the provider and account commands onto conventional names", () => {
+	test("moves the provider commands onto conventional names", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "login")).toMatchObject({
 			description: "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key",
 			aliases: ["connect"],
@@ -210,16 +207,9 @@ describe("built-in slash commands", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "logout")).toMatchObject({
 			description: "Sign out of a provider or a connected service",
 		});
-		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "account")).toMatchObject({
-			description: "Sign in to Relay with GitHub; your team and plan",
-			// `reporting` joined the list when a signed-in machine began reporting
-			// what its sessions cost. A subcommand missing from the hint is a
-			// subcommand nobody discovers, which for an opt-out is the whole point.
-			argumentHint: "[status|login|logout|refresh|reporting]",
-			takesArgument: true,
-			aliases: ["relay"],
-		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "connect")).toBeUndefined();
+		expect(isBuiltinSlashCommandName("account")).toBe(false);
+		expect(isBuiltinSlashCommandName("relay")).toBe(false);
 	});
 
 	test("exposes trace preview and backfill syntax", () => {
@@ -227,23 +217,6 @@ describe("built-in slash commands", () => {
 			description: "Preview, upload, or configure Relay traces",
 			argumentHint: "[status|on|off|preview|upload|upload-current|upload-all|login]",
 		});
-	});
-
-	test("keeps /relay typeable, so signing in is reachable after the first run", () => {
-		expect(parseSlashCommand("/relay login")).toEqual({ name: "relay", args: "login" });
-		expect(resolveSlashCommand(parseSlashCommand("/relay login")!)).toEqual({
-			name: "account",
-			args: "login",
-			originalName: "relay",
-			isAlias: true,
-		});
-		expect(resolveSlashCommand(parseSlashCommand("/relay")!)).toEqual({
-			name: "account",
-			args: "",
-			originalName: "relay",
-			isAlias: true,
-		});
-		expect(builtinSlashCommandTakesArgument("relay")).toBe(true);
 	});
 
 	test("marks argument commands as taking a free-form argument", () => {
@@ -274,7 +247,6 @@ describe("built-in slash commands", () => {
 		expect(builtinSlashCommandTakesArgument("resume")).toBe(true);
 		expect(builtinSlashCommandTakesArgument("login")).toBe(false);
 		expect(builtinSlashCommandTakesArgument("logout")).toBe(false);
-		expect(builtinSlashCommandTakesArgument("account")).toBe(true);
 	});
 });
 
@@ -376,7 +348,7 @@ describe("slash command aliases", () => {
 			originalName: "connect",
 			isAlias: true,
 		});
-		for (const verb of ["providers", "signout", "relay", "tools"]) {
+		for (const verb of ["providers", "signout", "tools"]) {
 			expect(resolveSlashCommand(parseSlashCommand(`/connect ${verb}`)!)).toEqual({
 				name: "login",
 				args: verb,
@@ -548,7 +520,7 @@ describe("what /help has to answer with", () => {
 				.map((command) => command.name)
 				.sort(),
 		);
-		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
+		expect(SLASH_COMMAND_SURFACE).toHaveLength(12);
 		expect(help.more).toHaveLength(16);
 		for (const row of [...help.more, ...help.ungrouped, ...help.surfaced.flatMap((group) => group.commands)]) {
 			expect(row.description.length).toBeGreaterThan(0);
@@ -560,7 +532,7 @@ describe("what /help has to answer with", () => {
 
 		expect(help.surfaced.map((group) => [group.label, group.commands.map((row) => row.name)])).toEqual([
 			["chat", ["new", "resume", "rewind", "compact", "usage"]],
-			["connect", ["login", "account", "logout", "mcp"]],
+			["connect", ["login", "logout", "mcp"]],
 			["model", ["model", "settings"]],
 		]);
 		expect(help.ungrouped.map((row) => row.name)).toEqual(["help", "quit"]);
@@ -605,10 +577,10 @@ describe("what /help has to answer with", () => {
 		expect(older.get("fast")).toBe("model priority");
 		expect(older.get("chats")).toBe("resume");
 		expect(older.get("connect")).toBe("login");
-		expect(older.get("relay")).toBe("account");
+		expect(older.has("relay")).toBe(false);
 		expect(older.get("export")).toBe("resume export");
 		expect(older.get("clear")).toBe("new");
-		expect(older.size).toBe(23);
+		expect(older.size).toBe(22);
 		for (const [name, runs] of older) {
 			expect(isBuiltinSlashCommandName(name)).toBe(true);
 			expect(isBuiltinSlashCommandName(runs.split(" ")[0])).toBe(true);
@@ -628,10 +600,10 @@ describe("what /help has to answer with", () => {
 		expect(byName.get("autonomous")).toBeUndefined();
 		expect(byName.get("refine")).toBeUndefined();
 		expect(byName.get("chats")).toBeUndefined();
-		expect(displayed.slice(0, 13).map((command) => command.name)).toEqual(
+		expect(displayed.slice(0, 12).map((command) => command.name)).toEqual(
 			SLASH_COMMAND_SURFACE.map((row) => row.name),
 		);
-		expect(displayed.slice(0, 13).every((command) => command.onSurface === true)).toBe(true);
-		expect(displayed.slice(13).every((command) => command.onSurface === undefined)).toBe(true);
+		expect(displayed.slice(0, 12).every((command) => command.onSurface === true)).toBe(true);
+		expect(displayed.slice(12).every((command) => command.onSurface === undefined)).toBe(true);
 	});
 });

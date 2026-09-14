@@ -1,0 +1,36 @@
+{
+	"name": "@relay/supervisor",
+	"version": "0.6.88",
+	"description": "Long-running task queue supervisor that drives Relay coding agents through verified, retried, isolated tasks",
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"bin": {
+		"relay-supervisor": "dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"scripts": {
+		"clean": "shx rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"test": "vitest --run"
+	},
+	"dependencies": {
+		"@relay/ai": "^0.6.88",
+		"@relay/coding-agent": "^0.6.88",
+		"@relay/tui": "^0.6.88",
+		"yaml": "^2.9.0"
+	},
+	"author": "Relay",
+	"license": "MIT",
+	"engines": {
+		"node": ">=22.8.0"
+	},
+	"devDependencies": {
+		"@types/node": "^24.3.0",
+		"typescript": "^7.0.2",
+		"vitest": "^4.1.10"
+	}
+}

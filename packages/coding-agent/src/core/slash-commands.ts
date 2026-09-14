@@ -95,7 +95,7 @@ interface BuiltinSlashCommandAlias {
 }
 
 /**
- * The list a bare "/" answers with: thirteen commands, flat, in this order,
+ * The list a bare "/" answers with: twelve commands, flat, in this order,
  * with no headings and no alias rows. Everything else a user could ever have
  * typed still works and is still found by typing it; it just does not sit on
  * the front page.
@@ -112,7 +112,6 @@ export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = [
 	{ name: "compact", description: "Shorten this chat to free up room" },
 	{ name: "usage", description: "Tokens, cost, and how full this chat is" },
 	{ name: "login", description: "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key" },
-	{ name: "account", description: "Sign in to Relay with GitHub; your team and plan" },
 	{ name: "logout", description: "Sign out of a provider or a connected service" },
 	{ name: "model", description: "Pick the model and how hard it thinks" },
 	{ name: "mcp", description: "Connect and manage MCP tools" },
@@ -164,12 +163,6 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	},
 	{ name: "usage", description: surfaced("usage"), argumentHint: "[session]" },
 	{ name: "login", description: surfaced("login") },
-	{
-		name: "account",
-		description: surfaced("account"),
-		argumentHint: "[status|login|logout|refresh|reporting]",
-		takesArgument: true,
-	},
 	{ name: "logout", description: surfaced("logout") },
 	{
 		name: "model",
@@ -272,11 +265,10 @@ const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
 	{ name: "fast", aliasFor: "model", args: "priority", takesArgument: false },
 	{ name: "scoped-models", aliasFor: "model", args: "shortlist", takesArgument: false },
 	// Bare /connect opened the provider menu, which is /login now. Its verbs
-	// reached four different places, so the login dispatch still reads them:
-	// "/connect signout", "/connect relay …" and "/connect tools …" arrive as
-	// login's verbs and run /logout, /account and /mcp.
+	// reached other places, so the login dispatch still reads them:
+	// "/connect signout" and "/connect tools …" arrive as login's verbs and run
+	// /logout and /mcp.
 	{ name: "connect", aliasFor: "login" },
-	{ name: "relay", aliasFor: "account", takesArgument: true },
 	{ name: "heartbeat", aliasFor: "repeat" },
 	{ name: "heartbeats", aliasFor: "repeat", args: "list", takesArgument: false },
 	{ name: "unattended", aliasFor: "autonomous" },
@@ -292,7 +284,7 @@ const BUILTIN_SLASH_COMMAND_ALIASES: ReadonlyArray<BuiltinSlashCommandAlias> = [
  */
 const SLASH_COMMAND_HELP_GROUPS: ReadonlyArray<{ label: string; commands: ReadonlyArray<string> }> = [
 	{ label: "chat", commands: ["new", "resume", "rewind", "compact", "usage"] },
-	{ label: "connect", commands: ["login", "account", "logout", "mcp"] },
+	{ label: "connect", commands: ["login", "logout", "mcp"] },
 	{ label: "model", commands: ["model", "settings"] },
 ];
 

@@ -1,0 +1,2 @@
+- Added first-run onboarding to `relay-supervisor`: GitHub login (GitHub CLI, environment token, device code, or pasted token), a repository picker with clone, a live model check, setup commands verified and saved as a blueprint, and a suggested first task. The clone's credential helper answers only for github.com.
+- Added pull requests for done tasks on onboarded repositories, including commits the agent made itself, per-worktree setup commands, and the `login`, `logout`, `stop`, `run --detach` and `--repo` options.

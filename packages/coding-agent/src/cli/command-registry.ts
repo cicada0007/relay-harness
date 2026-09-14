@@ -176,24 +176,6 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "config",
 		summary: "Configure package resources",
 	},
-	{
-		path: ["ci"],
-		usage: "ci <auth>",
-		summary: "Commands for continuous integration",
-		description:
-			"Run inside a CI job. `ci auth` trades the job's GitHub OIDC token for a short-lived signing credential, so the gate can record a check against your team.",
-	},
-	{
-		path: ["ci", "auth"],
-		usage: "ci auth [--server <url>] [--out <dir>]",
-		summary: "Exchange this job's GitHub OIDC token for a signing credential",
-		options: [
-			"--server <url>  Relay server. Defaults to $RELAY_SERVER, then relayevals.com",
-			"--out <dir>     Where to write the credential. Defaults to $RUNNER_TEMP/relay-ci",
-		],
-		description:
-			"The job must declare `permissions:` with `id-token: write`, which is the one misconfiguration this command detects and names.",
-	},
 ];
 
 export const PUBLIC_COMMAND_NAMES = new Set(

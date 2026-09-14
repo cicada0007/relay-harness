@@ -1671,6 +1671,7 @@ describe("daemon worker supervisor monitoring", () => {
 			launchWorker: vi.fn(async () => worker),
 			persistWorker: vi.fn(),
 			assertRecoveryAllowed: vi.fn(async () => {}),
+			claimGoalRelaunch: vi.fn(() => undefined),
 		}) as RecoveryHarness;
 
 		const recovery = supervisor.recoverWorker(worker);
@@ -1682,6 +1683,218 @@ describe("daemon worker supervisor monitoring", () => {
 		expect(supervisor.launchWorker).not.toHaveBeenCalled();
 		expect(worker.descriptor.lifecycle).toBe("failed");
 		expect(supervisor.persistWorker).toHaveBeenCalledWith(worker);
+	});
+
+	it("relaunches a resident worker for its active goal instead of failing closed", async () => {
+		vi.useFakeTimers();
+		const relaunchCommand = { type: "create", sessionPath: "/tmp/goal-session.jsonl", config: { cwd: "/tmp" } };
+		const worker: {
+			descriptor: {
+				workerId: string;
+				pid: number;
+				processStartId: string;
+				rootActiveSessionId: string;
+				consecutiveFailures: number;
+				lifecycle?: string;
+			};
+			intentionalStop: boolean;
+			stopRevision: number;
+		} = {
+			descriptor: {
+				workerId: "worker-with-goal",
+				pid: process.pid,
+				processStartId: "different-process-start",
+				rootActiveSessionId: "active-goal",
+				consecutiveFailures: 0,
+			},
+			intentionalStop: false,
+			stopRevision: 0,
+		};
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map([[worker.descriptor.workerId, worker]]),
+			shuttingDown: false,
+			connectWorker: vi.fn(),
+			recoverUncertainWorkerOperations: vi.fn(async () => {}),
+			launchWorker: vi.fn(async () => worker),
+			persistWorker: vi.fn(),
+			assertRecoveryAllowed: vi.fn(async () => {}),
+			claimGoalRelaunch: vi.fn(() => ({ command: relaunchCommand, delayMs: 2000 })),
+			log: vi.fn(),
+		}) as {
+			recoverWorker(target: typeof worker): Promise<void>;
+			recoverUncertainWorkerOperations: ReturnType<typeof vi.fn>;
+			launchWorker: ReturnType<typeof vi.fn>;
+		};
+
+		const recovery = supervisor.recoverWorker(worker);
+		await vi.advanceTimersByTimeAsync(250);
+		expect(supervisor.launchWorker).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(2000);
+		await recovery;
+
+		// The pid now belongs to another process, so it is never signalled.
+		expect(supervisor.recoverUncertainWorkerOperations).toHaveBeenCalledWith(worker, false);
+		expect(supervisor.launchWorker).toHaveBeenCalledWith(relaunchCommand, worker);
+		expect(worker.descriptor.lifecycle).toBeUndefined();
+	});
+
+	it("claims a goal relaunch only when the recovery journal reports the root session's active goal", () => {
+		const dir = mkdtempSync(join(tmpdir(), "relay-goal-relaunch-"));
+		try {
+			const recoveryJournalPath = join(dir, "worker.recovery.jsonl");
+			const descriptor: {
+				workerId: string;
+				rootActiveSessionId: string;
+				recoveryJournalPath: string;
+				createCommand: { type: "create"; sessionPath: string };
+				cwd: string;
+				goalRelaunchedAt?: string[];
+			} = {
+				workerId: "worker-goal-journal",
+				rootActiveSessionId: "active-root",
+				recoveryJournalPath,
+				createCommand: { type: "create", sessionPath: join(dir, "root.jsonl") },
+				cwd: dir,
+			};
+			const worker = { descriptor };
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				persistWorker: vi.fn(),
+				log: vi.fn(),
+			}) as {
+				claimGoalRelaunch(target: typeof worker): { command: unknown; delayMs: number } | undefined;
+				persistWorker: ReturnType<typeof vi.fn>;
+			};
+
+			expect(supervisor.claimGoalRelaunch(worker)).toBeUndefined();
+			new WorkerRecoveryJournal(recoveryJournalPath).record({
+				activeSessionId: "active-root",
+				sessionId: "session-root",
+				busy: false,
+				operation: "goal_update",
+				goalActive: true,
+			});
+
+			expect(supervisor.claimGoalRelaunch(worker)).toMatchObject({
+				delayMs: 2000,
+				command: { type: "create", sessionPath: join(dir, "root.jsonl"), config: { cwd: dir } },
+			});
+			expect(descriptor.goalRelaunchedAt).toHaveLength(1);
+			expect(supervisor.persistWorker).toHaveBeenCalledTimes(1);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("replaces a goal worker that went silent and does not answer a probe", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "relay-silent-goal-"));
+		try {
+			const recoveryJournalPath = join(dir, "worker.recovery.jsonl");
+			new WorkerRecoveryJournal(recoveryJournalPath).record({
+				activeSessionId: "active-root",
+				sessionId: "session-root",
+				busy: false,
+				operation: "turn_end",
+				goalActive: true,
+			});
+			const client = {
+				request: vi.fn(async () => {
+					throw new Error("Timed out waiting for worker response");
+				}),
+				close: vi.fn(),
+			};
+			const worker = {
+				descriptor: {
+					workerId: "silent-goal-worker",
+					rootActiveSessionId: "active-root",
+					recoveryJournalPath,
+					lifecycle: "ready",
+				},
+				client,
+				lastFrameAt: Date.now() - 3 * 60_000,
+				intentionalStop: false,
+			};
+			const handleWorkerClose = vi.fn(async () => {});
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				workers: new Map([[worker.descriptor.workerId, worker]]),
+				shuttingDown: false,
+				handleWorkerClose,
+				log: vi.fn(),
+			}) as { probeSilentGoalWorkers(now?: number): void };
+
+			supervisor.probeSilentGoalWorkers();
+			await vi.waitFor(() => expect(handleWorkerClose).toHaveBeenCalledTimes(1));
+
+			expect(client.request).toHaveBeenCalledWith({ type: "list" }, 10_000);
+			expect(client.close).toHaveBeenCalledTimes(1);
+			expect(handleWorkerClose).toHaveBeenCalledWith(worker, client, expect.any(Error));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves a silent worker alone when it answers the probe, or when it has no active goal", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "relay-silent-goal-"));
+		try {
+			const goalJournalPath = join(dir, "goal.recovery.jsonl");
+			const plainJournalPath = join(dir, "plain.recovery.jsonl");
+			new WorkerRecoveryJournal(goalJournalPath).record({
+				activeSessionId: "active-goal",
+				sessionId: "session-goal",
+				busy: false,
+				operation: "turn_end",
+				goalActive: true,
+			});
+			new WorkerRecoveryJournal(plainJournalPath).record({
+				activeSessionId: "active-plain",
+				sessionId: "session-plain",
+				busy: false,
+				operation: "turn_end",
+			});
+			const silentSince = Date.now() - 3 * 60_000;
+			const answering = {
+				descriptor: {
+					workerId: "answering-worker",
+					rootActiveSessionId: "active-goal",
+					recoveryJournalPath: goalJournalPath,
+					lifecycle: "ready",
+				},
+				client: { request: vi.fn(async () => ({ success: true })), close: vi.fn() },
+				lastFrameAt: silentSince,
+				intentionalStop: false,
+				silenceProbe: undefined as Promise<void> | undefined,
+			};
+			const withoutGoal = {
+				descriptor: {
+					workerId: "plain-worker",
+					rootActiveSessionId: "active-plain",
+					recoveryJournalPath: plainJournalPath,
+					lifecycle: "ready",
+				},
+				client: { request: vi.fn(async () => ({ success: true })), close: vi.fn() },
+				lastFrameAt: silentSince,
+				intentionalStop: false,
+			};
+			const handleWorkerClose = vi.fn(async () => {});
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				workers: new Map<string, object>([
+					[answering.descriptor.workerId, answering],
+					[withoutGoal.descriptor.workerId, withoutGoal],
+				]),
+				shuttingDown: false,
+				handleWorkerClose,
+				log: vi.fn(),
+			}) as { probeSilentGoalWorkers(now?: number): void };
+
+			supervisor.probeSilentGoalWorkers();
+			await answering.silenceProbe;
+
+			expect(answering.client.request).toHaveBeenCalledTimes(1);
+			expect(withoutGoal.client.request).not.toHaveBeenCalled();
+			expect(handleWorkerClose).not.toHaveBeenCalled();
+			expect(answering.client.close).not.toHaveBeenCalled();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("rejects create reuse when a failed worker cannot be safely reclaimed", async () => {
