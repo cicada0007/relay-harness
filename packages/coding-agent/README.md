@@ -147,14 +147,14 @@ Completion shows a short front page first:
 | `/goal [objective]` | Give Relay something to keep working toward |
 | `/unattended [status\|on\|off]` | Let Relay keep working while you are away |
 | `/model [thinking\|priority\|shortlist\|search]` | Pick the model and how hard it thinks |
-| `/connect [relay\|providers\|tools]` | Sign in, add providers, connect tools |
+| `/connect [providers\|tools]` | Add providers, connect tools |
 | `/settings` | How Relay looks and behaves |
 | `/help` | What every command does |
 | `/quit` | Leave Relay |
 
 The rest are off the front page but complete and run the same: `/copy`, `/btw`, `/name`, `/keys`, `/memory`, `/repeat`, `/system-prompt`, `/logs`, `/traces`, `/changelog`, `/update`, `/reload`, `/fullscreen`, `/rlm-max-depth`.
 
-Older names all still work. `/clear` runs `/new`; `/fork`, `/clone` and `/tree` run `/rewind`; `/context` and `/session` run `/usage`; `/resume`, `/export`, `/import` and `/share` run `/chats`; `/effort`, `/thinking`, `/fast` and `/scoped-models` run `/model`; `/login`, `/logout`, `/relay` and `/mcp` run `/connect`; `/heartbeat` runs `/repeat`; `/hotkeys` runs `/keys`; `/side` runs `/btw`; `/refine` runs `/memory`. See the [usage guide](docs/usage.md#older-names-still-work) for the full mapping.
+Older names all still work. `/clear` runs `/new`; `/fork`, `/clone` and `/tree` run `/rewind`; `/context` and `/session` run `/usage`; `/resume`, `/export`, `/import` and `/share` run `/chats`; `/effort`, `/thinking`, `/fast` and `/scoped-models` run `/model`; `/login`, `/logout` and `/mcp` run `/connect`; `/heartbeat` runs `/repeat`; `/hotkeys` runs `/keys`; `/side` runs `/btw`; `/refine` runs `/memory`. See the [usage guide](docs/usage.md#older-names-still-work) for the full mapping.
 
 ### Keyboard Shortcuts
 

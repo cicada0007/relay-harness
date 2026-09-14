@@ -612,9 +612,9 @@ describe("agents view slash commands", () => {
 	});
 
 	// The agents view builds its command vocabulary from the same builder the
-	// main TUI reads its thirteen surfaced rows from, so the two halves of the
+	// main TUI reads its twelve surfaced rows from, so the two halves of the
 	// product cannot drift apart again.
-	it("reads the same surfaced thirteen the main list advertises", () => {
+	it("reads the same surfaced twelve the main list advertises", () => {
 		const surfaced = getDisplayedBuiltinSlashCommands()
 			.filter((command) => command.onSurface)
 			.map((command) => command.name);
@@ -625,7 +625,6 @@ describe("agents view slash commands", () => {
 			"compact",
 			"usage",
 			"login",
-			"account",
 			"logout",
 			"model",
 			"mcp",

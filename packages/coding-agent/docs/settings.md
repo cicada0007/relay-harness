@@ -94,32 +94,6 @@ relay --offline
 
 `RELAY_TELEMETRY_ENDPOINT` overrides the ingestion endpoint for development and self-hosted deployments.
 
-### Session cost reporting
-
-Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account**, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured — the two are unrelated channels, so turning analytics off does not turn this off.
-
-What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, and the cost in whole micro-dollars. Every field is a number apart from an opaque session id, so there is no field a prompt, a path, a branch, a repository name or a model could travel in — the server's schema refuses anything else structurally rather than trusting the client.
-
-It exists so a team paying per seat can see what its agents cost, which nothing else can tell them. It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped.
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| `relayUsageReporting` | boolean | `true` | Report what each session costs to the signed-in Relay account |
-
-Turn it off from inside Relay:
-
-```
-/account reporting off
-```
-
-or in settings:
-
-```json
-{
-  "relayUsageReporting": false
-}
-```
-
 ### Warnings
 
 | Setting | Type | Default | Description |

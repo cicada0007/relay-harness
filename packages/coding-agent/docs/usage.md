@@ -47,7 +47,7 @@ Completion shows a short front page first. These are the commands it offers:
 | `/goal [objective]` | Give Relay something to keep working toward |
 | `/unattended [status\|on\|off]` | Let Relay keep working while you are away |
 | `/model [thinking\|priority\|shortlist\|search]` | Pick the model and how hard it thinks |
-| `/connect [relay\|providers\|tools]` | Sign in, add providers, connect tools |
+| `/connect [providers\|tools]` | Add providers, connect tools |
 | `/settings` | How Relay looks and behaves |
 | `/help` | What every command does |
 | `/quit` | Leave Relay |
@@ -92,7 +92,6 @@ Nothing was removed. Every earlier name still completes and still runs; the ones
 | `/scoped-models` | `/model shortlist` |
 | `/login` | `/connect providers` |
 | `/logout` | `/connect signout` |
-| `/relay` | `/connect relay` |
 | `/mcp` | `/connect tools` |
 | `/heartbeat` | `/repeat` |
 | `/heartbeats` | `/repeat list` |
