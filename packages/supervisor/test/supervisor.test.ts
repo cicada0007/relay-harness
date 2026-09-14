@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunEventLog } from "../src/events.js";
@@ -31,6 +31,8 @@ function commands(gates: string[], extra: Partial<QueueCommands> = {}): QueueCom
 	return { initialize: [], maintenance: [], gates, ...extra };
 }
 
+const REPORT_PATH = /^\.relay\/reports\/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$/u;
+
 describe("runSupervisor", () => {
 	let root: string;
 	let repo: string;
@@ -49,7 +51,7 @@ describe("runSupervisor", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("verifies a task in its own worktree and commits it to relay/<slug>", async () => {
+	it("verifies a task in its own worktree, commits it to relay/<slug>, and commits its report on top", async () => {
 		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
 		const runner = new ScriptedRunner(({ cwd }) => {
 			writeFileSync(join(cwd, "done.txt"), "ok\n");
@@ -77,13 +79,23 @@ describe("runSupervisor", () => {
 		expect(saved?.branch).toBe("relay/create-done-txt");
 		expect(saved?.attempts).toBe(1);
 		expect(saved?.sessionFile).toBe("/sessions/a.jsonl");
-		expect(saved?.commit).toBe(git(repo, "rev-parse", task.branch));
 		expect(saved?.history[0]).toMatchObject({ outcome: "verified", turns: 4, commit: saved?.commit });
 		expect(saved?.history[0]?.gates?.map((gate) => [gate.command, gate.exitCode])).toEqual([["test -f done.txt", 0]]);
 		expect(git(repo, "show", `${task.branch}:done.txt`)).toBe("ok");
 		expect(runner.requests[0]?.cwd).toBe(join(worktreesDir, task.id));
 		expect(existsSync(join(worktreesDir, task.id))).toBe(false);
 		expect(existsSync(join(repo, "done.txt"))).toBe(false);
+
+		// The gates ran on the code commit; the report is its own commit on top of it.
+		expect(saved?.commit).toBe(git(repo, "rev-parse", `${task.branch}~1`));
+		expect(saved?.reportPath).toMatch(REPORT_PATH);
+		expect(git(repo, "diff", "--name-only", `${task.branch}~1`, task.branch)).toBe(saved?.reportPath);
+		expect(git(repo, "log", "-1", "--format=%s", task.branch)).toBe("Add the relay queue report for create-done-txt");
+		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
+		expect(report).toContain("# Create done.txt");
+		expect(report).toContain("| Status | verified |");
+		expect(report).toContain("| `test -f done.txt` | passed |");
+		expect(report).toContain("- `done.txt`");
 	});
 
 	it("retries once with the gate output, the failing command and the files changed so far", async () => {
@@ -110,7 +122,7 @@ describe("runSupervisor", () => {
 		expect(git(repo, "show", `${saved?.branch}:partial.txt`)).toBe("attempt 1");
 	});
 
-	it("parks a task after its second failed attempt, keeping the worktree to look at", async () => {
+	it("parks a task after its second failed attempt, keeping the worktree and committing the report", async () => {
 		const { task } = await store.addTask({ title: "Impossible", brief: "Impossible" });
 		const runner = new ScriptedRunner(({ cwd, attempt }) => {
 			writeFileSync(join(cwd, `try-${attempt}.txt`), "x\n");
@@ -126,6 +138,38 @@ describe("runSupervisor", () => {
 		expect(saved?.parkedReason).toContain("Gate `false` exited 1");
 		expect(saved?.parkedReason).toContain("(attempt 2 of 2)");
 		expect(existsSync(join(worktreesDir, task.id, "try-2.txt"))).toBe(true);
+		expect(saved?.reportPath).toMatch(REPORT_PATH);
+		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
+		expect(report).toContain("| Status | parked: Gate `false` exited 1");
+		expect(report).toContain("## Why it was parked");
+		expect(report).toContain("| `false` | exited 1 |");
+	});
+
+	it("does not verify a change that touches files outside the scope, and says which", async () => {
+		await store.addTask({ title: "Strays outside", brief: "Strays outside" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			mkdirSync(join(cwd, "src"), { recursive: true });
+			writeFileSync(join(cwd, "src", "feature.txt"), "in scope\n");
+			writeFileSync(join(cwd, ".env"), "SECRET=1\n");
+			writeFileSync(join(cwd, "notes.txt"), "not in scope\n");
+			return {};
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"], { scope: { allow: ["src/**"], deny: ["**/.env"] } }),
+			worktreesDir,
+		});
+
+		expect(summary.parked).toBe(1);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["scope_failed", "scope_failed"]);
+		expect(saved?.lastFailure).toContain("The change touches 2 files outside the task's scope in commit");
+		expect(saved?.lastFailure).toContain("- .env (matches the deny pattern `**/.env`)");
+		expect(saved?.lastFailure).toContain("- notes.txt (matches no allow pattern)");
+		expect(runner.requests[1]?.retry?.failure).toContain("outside the task's scope");
 	});
 
 	it("moves on to the next task after parking one", async () => {
@@ -148,6 +192,21 @@ describe("runSupervisor", () => {
 
 		expect(summary).toMatchObject({ verified: 1, parked: 1 });
 		expect((await store.read()).tasks.map((task) => task.status)).toEqual(["parked", "verified"]);
+	});
+
+	it("parks a task that changed nothing, however its session ended", async () => {
+		await store.addTask({ title: "Declines the work", brief: "Declines the work" });
+		const runner = new ScriptedRunner(() => ({}));
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary.parked).toBe(1);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["no_changes", "no_changes"]);
+		expect(saved?.parkedReason).toBe(
+			"The attempt changed nothing: relay/declines-the-work has no changes compared with main. (attempt 2 of 2)",
+		);
+		expect(runner.requests[1]?.retry?.failure).toContain("The attempt changed nothing");
 	});
 
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
@@ -267,6 +326,7 @@ describe("runSupervisor", () => {
 		await store.addTask({ title: "Generate the file", brief: "Generate the file" });
 		const runner = new ScriptedRunner(({ cwd }) => {
 			writeFileSync(join(cwd, "generated.txt"), "only in this worktree\n");
+			writeFileSync(join(cwd, "notes.txt"), "a committed change\n");
 			return {};
 		});
 
@@ -302,7 +362,7 @@ describe("runSupervisor", () => {
 
 		expect(summary.verified).toBe(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved?.commit).toBe(git(repo, "rev-parse", saved?.branch ?? ""));
+		expect(saved?.commit).toBe(git(repo, "rev-parse", `${saved?.branch}~1`));
 		expect(git(repo, "show", `${saved?.branch}:wandered.txt`)).toBe("x");
 	});
 
@@ -421,12 +481,22 @@ describe("runSupervisor", () => {
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, commands: commands(["test -f a.txt"]), worktreesDir });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f a.txt"]),
+			worktreesDir,
+		});
 
 		expect(summary.verified).toBe(2);
 		expect(sawUpstreamWork).toEqual([true]);
 		const [first, second] = (await store.read()).tasks;
 		execFileSync("git", ["merge-base", "--is-ancestor", first?.commit ?? "", second?.commit ?? ""], { cwd: repo });
+		// The dependent's report names only what it changed, not what it inherited.
+		expect(
+			git(repo, "show", `${second?.branch}:${second?.reportPath}`).endsWith("## Changed files\n\n- `b.txt`"),
+		).toBe(true);
 	});
 
 	it("parks the tasks that build on a parked task, and never runs them", async () => {
@@ -568,7 +638,7 @@ describe("remote bases and publishing", () => {
 		expect(await ensureWorktree(repo, worktree, "relay/later", "origin/main")).toBe(false);
 	});
 
-	it("publishes a verified task with its final history, its gate runs and its base", async () => {
+	it("publishes a verified task with its report, its gate runs, its changed files and its base", async () => {
 		await store.addTask({ title: "Ship it", brief: "Ship it" });
 		const { publisher, published } = recordingPublisher({ number: 12, url: "https://github.com/acme/app/pull/12" });
 		const runner = new ScriptedRunner(({ cwd }) => {
@@ -590,9 +660,12 @@ describe("remote bases and publishing", () => {
 		expect(saved?.pullRequest).toEqual({ number: 12, url: "https://github.com/acme/app/pull/12" });
 		expect(published[0]?.context.baseBranch).toBe("origin/main");
 		expect(published[0]?.context.gates.map((gate) => gate.command)).toEqual(["test -f shipped.txt"]);
+		expect(published[0]?.context.changedFiles).toEqual(["shipped.txt"]);
+		expect(published[0]?.task.status).toBe("verified");
 		expect(published[0]?.task.commit).toBe(saved?.commit);
 		expect(published[0]?.task.history.at(-1)?.outcome).toBe("verified");
-		expect(git(origin, "rev-parse", "refs/heads/relay/ship-it")).toBe(saved?.commit);
+		expect(git(origin, "rev-parse", "refs/heads/relay/ship-it~1")).toBe(saved?.commit);
+		expect(git(origin, "show", `refs/heads/relay/ship-it:${saved?.reportPath}`)).toContain("# Ship it");
 	});
 
 	it("publishes work the agent committed itself", async () => {
@@ -617,7 +690,7 @@ describe("remote bases and publishing", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.status).toBe("verified");
 		expect(published).toHaveLength(1);
-		expect(git(origin, "log", "-1", "--format=%s", "refs/heads/relay/commit-it-yourself")).toBe(
+		expect(git(origin, "log", "-1", "--format=%s", "refs/heads/relay/commit-it-yourself~1")).toBe(
 			"the agent committed this",
 		);
 	});
@@ -643,7 +716,7 @@ describe("remote bases and publishing", () => {
 		expect(saved?.publishError).toContain("422");
 	});
 
-	it("opens no pull request for a task verified with no changes", async () => {
+	it("opens no pull request for a task that changed nothing, and pushes nothing", async () => {
 		await store.addTask({ title: "Already fine", brief: "Already fine" });
 		let calls = 0;
 		const publisher: TaskPublisher = {
@@ -664,7 +737,7 @@ describe("remote bases and publishing", () => {
 
 		expect(calls).toBe(0);
 		const [saved] = (await store.read()).tasks;
-		expect(saved?.status).toBe("verified");
-		expect(saved?.commit).toBeUndefined();
+		expect(saved?.status).toBe("parked");
+		expect(git(repo, "ls-remote", "origin", "refs/heads/relay/already-fine")).toBe("");
 	});
 });

@@ -114,6 +114,22 @@ export async function changedFilesSince(worktree: string, base: string): Promise
 	return [...paths].sort();
 }
 
+/** Paths `head` changes compared with where it left `base`, relative to the repository root, sorted. */
+export async function changedFilesBetween(repo: string, base: string, head: string): Promise<string[]> {
+	const output = await git(repo, ["diff", "--name-only", "--no-renames", `${base}...${head}`]);
+	return output.split("\n").filter(Boolean).sort();
+}
+
+/**
+ * Commits only `paths`, even when git ignores them and whatever else is staged or changed. Returns the new commit.
+ * The supervisor uses it for files it writes itself, such as a task's report.
+ */
+export async function commitFiles(worktree: string, paths: readonly string[], message: string): Promise<string> {
+	await git(worktree, ["add", "--force", "--", ...paths]);
+	await git(worktree, ["commit", "--quiet", "-m", message, "--", ...paths]);
+	return git(worktree, ["rev-parse", "HEAD"]);
+}
+
 /**
  * Points the task branch at the worktree's current commit and checks it out, in case the agent switched branches or
  * detached HEAD. The commit does not change, so uncommitted work stays as it is.

@@ -1,5 +1,6 @@
 import { pushBranch } from "./git.js";
 import { createPullRequest, ENV_CREDENTIAL_HELPER } from "./github.js";
+import { renderTaskReport } from "./report.js";
 import type { PublishContext, PullRequestRef, Task, TaskPublisher } from "./types.js";
 
 export interface GitHubPublisherOptions {
@@ -39,48 +40,20 @@ export function pullRequestTitle(task: Task): string {
 	return task.title.length > 72 ? `${task.title.slice(0, 69)}...` : task.title;
 }
 
+/** The task's report, then the issue it closes, then who opened it (D-35). */
 export function pullRequestBody(task: Task, context: PublishContext, fullName?: string): string {
-	const attempts = task.history.filter((entry) => entry.outcome !== "interrupted");
-	const verified = [...task.history].reverse().find((entry) => entry.outcome === "verified");
-	const lines = ["## Task", "", task.brief, ""];
+	const report = renderTaskReport(task, {
+		base: context.baseBranch,
+		changedFiles: context.changedFiles,
+		gates: context.gates,
+		...(fullName ? { fullName } : {}),
+	});
+	const lines = [report];
 	if (task.source.kind === "issue") {
 		const reference =
 			task.source.repo === fullName ? `#${task.source.number}` : `${task.source.repo}#${task.source.number}`;
 		lines.push(`Closes ${reference}.`, "");
 	}
-	const where = verified?.commit ? `commit ${verified.commit.slice(0, 12)}` : "the final commit";
-	lines.push(
-		"## Verified by",
-		"",
-		`The supervisor ran each command in a clean checkout of ${where}, and each exited 0:`,
-		"",
-		"| Command | Time |",
-		"| --- | --- |",
-		...context.gates.map((gate) => `| \`${cell(gate.command)}\` | ${formatDuration(gate.durationMs)} |`),
-		"",
-		"## Attempts",
-		"",
-		"| # | Result | Turns | Time |",
-		"| --- | --- | --- | --- |",
-		...attempts.map(
-			(entry) =>
-				`| ${entry.attempt} | ${entry.outcome.replace("_", " ")} | ${entry.turns ?? "-"} | ${formatDuration(entry.finishedAt - entry.startedAt)} |`,
-		),
-		"",
-		`Opened by \`relay queue\` for task ${task.id}. Nothing was merged; review before merging.`,
-	);
-	return lines.join("\n");
-}
-
-export function formatDuration(ms: number): string {
-	const seconds = Math.max(0, Math.round(ms / 1000));
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-/** Keeps a command from breaking out of its table cell. */
-function cell(text: string): string {
-	return text.replaceAll("|", "\\|").replaceAll("\n", " ");
+	lines.push("Opened by `relay queue`. Nothing was merged; review before merging.");
+	return `${lines.join("\n")}\n`;
 }

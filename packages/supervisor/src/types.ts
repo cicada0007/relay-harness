@@ -10,7 +10,12 @@ export type TaskStatus = "queued" | "running" | "verified" | "parked" | "removed
 
 export type TaskSource = { kind: "text" } | { kind: "issue"; repo: string; number: number; url: string };
 
-export type AttemptOutcome = "verified" | "gate_failed" | "error" | "interrupted";
+/**
+ * verified: every gate passed on a change inside the scope. gate_failed: a gate failed. scope_failed: the change touched
+ * files outside the scope. no_changes: the attempt left nothing to verify. error: the run or the preparation failed.
+ * interrupted: the run was stopped, and the attempt does not count.
+ */
+export type AttemptOutcome = "verified" | "gate_failed" | "scope_failed" | "no_changes" | "error" | "interrupted";
 
 /** One command the supervisor ran in the clean checkout of an attempt's final commit. */
 export interface GateResult {
@@ -149,6 +154,8 @@ export interface PublishContext {
 	gates: GateResult[];
 	/** The branch the pull request targets: the base branch, or the upstream task's branch. */
 	baseBranch: string;
+	/** Files the task changed, relative to the repository root. */
+	changedFiles: string[];
 }
 
 export interface TaskPublisher {

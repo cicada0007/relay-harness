@@ -18,7 +18,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
-import { runQueueCommand } from "./queue-command.js";
+import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 
 export interface PublicCommandResult {
 	handled: boolean;
@@ -269,6 +269,13 @@ async function runStatus(args: string[]): Promise<PublicCommandResult> {
 	const options = parseBooleanOptions(args, new Set(["--json"]), "status");
 	if (!options) return HANDLED;
 	await runPs(options.has("--json"));
+	// D-15, D-36: the queue section is text only; `relay queue list --json` is the machine-readable queue.
+	if (!options.has("--json")) {
+		const queue = await queueStatusLines();
+		if (queue.length > 0) {
+			console.log(`\n${queue.join("\n")}`);
+		}
+	}
 	return HANDLED;
 }
 

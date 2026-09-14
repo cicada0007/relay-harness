@@ -114,9 +114,16 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			brief: "Confirm the repository is healthy",
 			budgets: { turns: 2 },
 		});
-		const runner = createRunner();
+		const inner = createRunner();
+		// D-34: a task must change something to be verified, so the session leaves a note behind.
+		const runner: TaskRunner = {
+			async run(request) {
+				writeFileSync(join(request.cwd, "health.txt"), "healthy\n");
+				return inner.run(request);
+			},
+		};
 
-		expect(await runner.preflight(repo)).toBe(`${model.provider}/${model.id}`);
+		expect(await inner.preflight(repo)).toBe(`${model.provider}/${model.id}`);
 		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
 
 		const [saved] = (await store.read()).tasks;
@@ -137,9 +144,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		const runner: TaskRunner = {
 			async run(request) {
 				requests.push(request);
-				if (request.attempt === 2) {
-					writeFileSync(join(request.cwd, "marker.txt"), "created\n");
-				}
+				writeFileSync(join(request.cwd, request.attempt === 2 ? "marker.txt" : "notes.txt"), "created\n");
 				return inner.run(request);
 			},
 		};
@@ -207,7 +212,13 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 	it("records queue state changes in the task's session as relay.queue entries", async () => {
 		faux.setResponses(replies(4, "done"));
 		await store.addTask({ title: "Leave a trail", brief: "Leave a trail", budgets: { turns: 1 } });
-		const runner = createRunner();
+		const inner = createRunner();
+		const runner: TaskRunner = {
+			async run(request) {
+				writeFileSync(join(request.cwd, "trail.txt"), "here\n");
+				return inner.run(request);
+			},
+		};
 
 		await runSupervisor({
 			repo,
@@ -215,7 +226,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			runner,
 			commands: commands(["true"]),
 			worktreesDir,
-			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
+			onTaskEvent: (task, event) => inner.recordTaskEvent(task, event),
 		});
 
 		const [saved] = (await store.read()).tasks;

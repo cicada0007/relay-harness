@@ -26,7 +26,20 @@ export {
 	resolveGitHubToken,
 } from "./github.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
-export { formatDuration, GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
+export { GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
+export {
+	describeStopReason,
+	formatDuration,
+	formatUsd,
+	type RunReportInput,
+	renderRunReport,
+	renderTaskReport,
+	runReportFileName,
+	TASK_REPORTS_DIR,
+	type TaskReportContext,
+	taskReportPath,
+} from "./report.js";
+export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
 export {
 	type AddedTask,
 	acquireSupervisorLock,

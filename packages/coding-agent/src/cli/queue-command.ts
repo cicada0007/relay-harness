@@ -2,11 +2,12 @@
  * `relay queue`: a backlog in, verified branches and pull requests out.
  *
  * A repository's queue lives under the agent directory at `supervisor/<owner>/<repo>/`, beside its task worktrees,
- * sessions and run logs. Nothing is written into the repository except the blueprint and the task branches.
+ * sessions, run logs and run reports. Nothing is written into the repository except the blueprint and the task branches.
  */
 
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -14,7 +15,9 @@ import {
 	BLUEPRINT_PATH,
 	type Blueprint,
 	defaultBaseBranch,
+	describeStopReason,
 	detectBlueprint,
+	formatUsd,
 	GitHubPublisher,
 	gateCommands,
 	getIssue,
@@ -28,12 +31,14 @@ import {
 	type RepoIdentity,
 	RunEventLog,
 	renderBlueprint,
+	renderRunReport,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	runDirFor,
 	runningSupervisorPid,
+	runReportFileName,
 	runSupervisor,
-	type StopReason,
+	type SupervisorSummary,
 	type Task,
 	type TaskPriority,
 	writeBlueprint,
@@ -46,6 +51,7 @@ const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
 /** The session checks its own time limit only between turns, so an attempt gets ten more minutes to wrap up. */
 const ATTEMPT_GRACE_MS = 10 * 60 * 1000;
 const MAX_TITLE_COLUMN = 56;
+const STATUS_ORDER = ["running", "queued", "verified", "parked"] as const;
 
 interface OpenQueue {
 	identity: RepoIdentity;
@@ -73,6 +79,88 @@ export async function runQueueCommand(args: string[], cwd = process.cwd()): Prom
 /** Where every repository's queue lives. */
 export function supervisorHome(): string {
 	return join(getAgentDir(), "supervisor");
+}
+
+/**
+ * The queue section of `relay status` (D-15): counts by status, what is running, and the last run report. Empty when
+ * the directory is not in a git repository or its repository has no queue; it never creates one.
+ */
+export async function queueStatusLines(cwd = process.cwd()): Promise<string[]> {
+	let identity: RepoIdentity;
+	try {
+		identity = await resolveRepoIdentity(cwd);
+	} catch {
+		return [];
+	}
+	const dir = queueDirFor(supervisorHome(), identity);
+	const store = new QueueStore(dir);
+	if (!(await store.exists())) {
+		return [];
+	}
+	const queue = await store.read();
+	return formatQueueStatus({
+		name: displayName(identity),
+		tasks: queue.tasks,
+		pid: await runningSupervisorPid(dir),
+		lastRunReport: await latestRunReport(dir),
+	});
+}
+
+export function formatQueueStatus(input: {
+	name: string;
+	tasks: readonly Task[];
+	pid?: number;
+	lastRunReport?: string;
+}): string[] {
+	const tasks = input.tasks.filter((task) => task.status !== "removed");
+	const counts = STATUS_ORDER.flatMap((status) => {
+		const count = tasks.filter((task) => task.status === status).length;
+		return count > 0 ? [`${count} ${status}`] : [];
+	});
+	const lines = [
+		`Queue for ${input.name}: ${counts.length > 0 ? counts.join(", ") : "empty"}  ·  ${input.pid ? `run in progress (pid ${input.pid})` : "not running"}`,
+	];
+	for (const task of orderedTasks(tasks).filter((candidate) => candidate.status === "running")) {
+		lines.push(`  running          ${task.id} ${truncate(task.title, MAX_TITLE_COLUMN)} on ${task.branch}`);
+	}
+	if (input.lastRunReport) {
+		lines.push(`  last run report  ${input.lastRunReport}`);
+	}
+	return lines;
+}
+
+/** Writes the run report (D-14) to `<queue dir>/reports/`, whatever state the run ended in. Returns its path. */
+export async function writeRunReport(input: {
+	dir: string;
+	repo: string;
+	runId: string;
+	startedAt: number;
+	store: QueueStore;
+	model?: string;
+	summary?: SupervisorSummary;
+	error?: string;
+	eventsFile?: string;
+	now?: number;
+}): Promise<string> {
+	const queue = await input.store.read();
+	const finishedAt = input.now ?? Date.now();
+	const text = renderRunReport({
+		runId: input.runId,
+		repo: input.repo,
+		baseBranch: queue.baseBranch,
+		startedAt: input.startedAt,
+		finishedAt,
+		tasks: queue.tasks,
+		...(input.model ? { model: input.model } : {}),
+		...(input.summary ? { summary: input.summary } : {}),
+		...(input.error ? { error: input.error } : {}),
+		...(input.eventsFile ? { eventsFile: input.eventsFile } : {}),
+	});
+	const reportsDir = join(input.dir, "reports");
+	await mkdir(reportsDir, { recursive: true });
+	const path = join(reportsDir, runReportFileName(input.runId, new Date(finishedAt)));
+	await writeFile(path, text);
+	return path;
 }
 
 async function openQueue(cwd: string): Promise<OpenQueue> {
@@ -172,8 +260,9 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 	}
 
 	const tasks = orderedTasks(queue.tasks).filter((task) => task.status !== "removed");
-	const name = identity.github ?? `${identity.owner}/${identity.name}`;
-	console.log(`${name}  ·  base ${queue.baseBranch}  ·  ${pid ? `running (pid ${pid})` : "not running"}`);
+	console.log(
+		`${displayName(identity)}  ·  base ${queue.baseBranch}  ·  ${pid ? `running (pid ${pid})` : "not running"}`,
+	);
 	if (tasks.length === 0) {
 		console.log(`No tasks. Add one with: ${APP_NAME} queue add "<what to do>"`);
 		return 0;
@@ -305,21 +394,25 @@ async function runForeground(
 	};
 	process.on("SIGINT", onSignal);
 	process.on("SIGTERM", onSignal);
+	const runId = newRunId();
+	const startedAt = Date.now();
+	const events = new RunEventLog(runDirFor(dir, runId), runId);
+	let eventsStarted = false;
+	let model: string | undefined;
+	let summary: SupervisorSummary | undefined;
+	let failure: string | undefined;
 	try {
 		const queue = await store.read();
 		const blueprint = await ensureBlueprint(identity, dir, queue.baseBranch, controller.signal);
 		const gates = gateCommands(blueprint);
 		if (gates.length === 0) {
-			console.error(
-				`${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`,
-			);
+			failure = `${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`;
+			console.error(failure);
 			return 1;
 		}
 		const runner = new QueueTaskRunner({ sessionDir: join(dir, "sessions"), log });
-		const model = await runner.preflight(identity.path);
+		model = await runner.preflight(identity.path);
 		const publisher = await publisherFor(identity);
-		const runId = newRunId();
-		const events = new RunEventLog(runDirFor(dir, runId), runId);
 		log(`run ${runId}: model ${model}, base ${queue.baseBranch}, gates ${gates.join(" && ")}`);
 		await events.append({
 			type: "run.started",
@@ -329,7 +422,8 @@ async function runForeground(
 			...(deadline === undefined ? {} : { until: new Date(deadline).toISOString() }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 		});
-		const summary = await runSupervisor({
+		eventsStarted = true;
+		summary = await runSupervisor({
 			repo: identity.path,
 			store,
 			runner,
@@ -337,9 +431,11 @@ async function runForeground(
 				initialize: blueprint.initialize,
 				maintenance: blueprint.maintenance,
 				gates,
+				scope: blueprint.scope,
 				...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 			},
 			worktreesDir: join(dir, "worktrees"),
+			...(identity.github ? { fullName: identity.github } : {}),
 			events,
 			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
 			...(deadline === undefined ? {} : { deadline }),
@@ -351,14 +447,37 @@ async function runForeground(
 		});
 		await events.append({ type: "run.finished", ...summary });
 		log(
-			`finished (${describeStop(summary.stopReason)}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${formatUsd(summary.costUsd)} spent`,
+			`finished (${describeStopReason(summary.stopReason)}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${formatUsd(summary.costUsd)} spent`,
 		);
-		log(`events ${events.file}`);
 		return summary.parked > 0 ? 2 : 0;
+	} catch (error) {
+		failure = error instanceof Error ? error.message : String(error);
+		throw error;
 	} finally {
 		process.off("SIGINT", onSignal);
 		process.off("SIGTERM", onSignal);
+		// D-14: the morning report is written however the run ended.
+		try {
+			const path = await writeRunReport({
+				dir,
+				repo: displayName(identity),
+				runId,
+				startedAt,
+				store,
+				...(model ? { model } : {}),
+				...(summary ? { summary } : {}),
+				...(failure ? { error: failure } : {}),
+				...(eventsStarted ? { eventsFile: events.file } : {}),
+			});
+			log(`run report ${path}`);
+		} catch (error) {
+			log(`could not write the run report: ${error instanceof Error ? error.message : String(error)}`);
+		}
 		await release();
+		const status = await queueStatusLines(identity.path).catch(() => []);
+		if (status.length > 0) {
+			console.log(status.join("\n"));
+		}
 	}
 }
 
@@ -450,6 +569,21 @@ export function priorityFromLabels(labels: readonly string[]): TaskPriority {
 	return "normal";
 }
 
+function displayName(identity: RepoIdentity): string {
+	return identity.github ?? `${identity.owner}/${identity.name}`;
+}
+
+/** The newest `<date>-run-<id>.md`; run ids begin with their start time, so the names sort in run order. */
+async function latestRunReport(dir: string): Promise<string | undefined> {
+	const reportsDir = join(dir, "reports");
+	const names = await readdir(reportsDir).catch(() => []);
+	const newest = names
+		.filter((name) => /-run-.+\.md$/u.test(name))
+		.sort()
+		.at(-1);
+	return newest ? join(reportsDir, newest) : undefined;
+}
+
 function issueBrief(issue: IssueDetails): string {
 	return [issue.title, issue.body.trim(), `From ${issue.url}`].filter(Boolean).join("\n\n");
 }
@@ -458,7 +592,7 @@ function describeTask(task: Task): string {
 	switch (task.status) {
 		case "verified":
 			if (task.pullRequest) return task.pullRequest.url;
-			return `${task.branch}${task.commit ? "" : " (no changes)"}${task.publishError ? "  (pull request failed)" : ""}`;
+			return `${task.branch}${task.publishError ? "  (pull request failed)" : ""}`;
 		case "parked":
 			return task.parkedReason ?? "";
 		case "running":
@@ -468,19 +602,6 @@ function describeTask(task: Task): string {
 			return task.attempts > 0 ? "retrying" : "";
 		default:
 			return "";
-	}
-}
-
-function describeStop(reason: StopReason): string {
-	switch (reason) {
-		case "drained":
-			return "nothing left to run";
-		case "until":
-			return "the --until time was reached";
-		case "spend_cap":
-			return "the spend cap was reached";
-		case "stopped":
-			return "stopped";
 	}
 }
 
@@ -516,10 +637,6 @@ function positiveNumber(value: string, flag: string): number {
 
 function truncate(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 3)}...` : text;
-}
-
-function formatUsd(value: number): string {
-	return `$${value.toFixed(2)}`;
 }
 
 function log(line: string): void {

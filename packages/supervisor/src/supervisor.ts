@@ -1,17 +1,22 @@
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
 import type { RunEventLog } from "./events.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
 	addDetachedWorktree,
+	changedFilesBetween,
 	changedFilesSince,
 	checkoutBranchAtHead,
 	commitAll,
-	commitsAhead,
+	commitFiles,
 	ensureWorktree,
 	headCommit,
 	removeWorktree,
 } from "./git.js";
+import { renderTaskReport, type TaskReportContext, taskReportPath } from "./report.js";
+import { checkScope, describeScopeViolations } from "./scope.js";
 import type { QueueStore } from "./store.js";
 import type {
 	AttemptOutcome,
@@ -29,8 +34,9 @@ import type {
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_HISTORY_DETAIL_CHARS = 2000;
+const DEFAULT_SCOPE: BlueprintScope = { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] };
 
-/** The blueprint's commands, as the supervisor runs them. */
+/** The blueprint's commands and scope, as the supervisor applies them. */
 export interface QueueCommands {
 	/** Once per new worktree, and first in every clean checkout. */
 	initialize: string[];
@@ -40,6 +46,8 @@ export interface QueueCommands {
 	gates: string[];
 	/** Where the commands run, relative to the repository root. */
 	workingDirectory?: string;
+	/** Which files a task may change (D-10). Absent means the default scope. */
+	scope?: BlueprintScope;
 }
 
 export interface SupervisorOptions {
@@ -48,6 +56,8 @@ export interface SupervisorOptions {
 	runner: TaskRunner;
 	commands: QueueCommands;
 	worktreesDir: string;
+	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
+	fullName?: string;
 	/** Receives every run and task state change. */
 	events?: RunEventLog;
 	/** Also told about every task state change, for example to record it in the task's session. Failures are logged, never fatal. */
@@ -158,6 +168,12 @@ async function runAttempt(
 	const startedAt = Date.now();
 	const worktree = join(options.worktreesDir, task.id);
 	const commandOptions = { timeoutMs: options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS, signal, env: options.env };
+	const reportContext = (changedFiles: readonly string[], gates: readonly GateResult[]): TaskReportContext => ({
+		base,
+		changedFiles,
+		gates,
+		...(options.fullName ? { fullName: options.fullName } : {}),
+	});
 	let costUsd: number | undefined;
 	let turns: number | undefined;
 	const record = (outcome: AttemptOutcome, extra: Partial<AttemptRecord> = {}): AttemptRecord => ({
@@ -179,6 +195,7 @@ async function runAttempt(
 	let failingCommand: string | undefined;
 	let gates: GateResult[] | undefined;
 	let commit: string | undefined;
+	let changedFiles: string[] | undefined;
 	try {
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
@@ -217,57 +234,42 @@ async function runAttempt(
 			await checkoutBranchAtHead(worktree, task.branch);
 			await commitAll(worktree, commitMessage(task, attempt));
 			const head = await headCommit(worktree);
-			const verification = await verifyCommit(options, task, head, commandOptions);
-			signal?.throwIfAborted();
-			gates = verification.gates;
-			if (verification.failure === undefined) {
-				const changed = (await commitsAhead(options.repo, base, head).catch(() => 1)) > 0;
-				const verifiedCommit = changed ? head : undefined;
-				await removeWorktree(options.repo, worktree).catch((error: unknown) => {
-					log(`${task.id} could not remove its worktree ${worktree}: ${errorMessage(error)}`);
-				});
-				const passed = record("verified", {
-					detail: verifiedCommit ? `commit ${verifiedCommit}` : "verified with no changes",
-					gates: verification.gates,
-					...(verifiedCommit ? { commit: verifiedCommit } : {}),
-				});
-				const published = await publish(
-					options,
-					{ ...task, attempts: attempt, commit: verifiedCommit, history: [...task.history, passed] },
-					{ gates: verification.gates, baseBranch: base },
-				);
-				const saved = await store.update(task.id, (current) => {
-					current.status = "verified";
-					current.attempts = attempt;
-					current.commit = verifiedCommit;
-					current.lastFailure = undefined;
-					current.initialized = undefined;
-					current.pullRequest = published.pullRequest;
-					current.publishError = published.error;
-					current.finishedAt = Date.now();
-					current.history.push(passed);
-				});
-				summary.verified++;
-				await emit(options, log, saved, {
-					type: "task.verified",
-					attempt,
-					commit: verifiedCommit,
-					pullRequest: published.pullRequest?.url,
-					publishError: published.error,
-				});
-				const where = published.pullRequest
-					? published.pullRequest.url
-					: `${task.branch}${verifiedCommit ? ` (${verifiedCommit.slice(0, 10)})` : " (no changes)"}`;
-				log(`${task.id} verified: ${where}`);
-				if (published.error) {
-					log(`${task.id} is verified and committed, but opening the pull request failed: ${published.error}`);
+			changedFiles = await changedFilesBetween(options.repo, base, head);
+			if (changedFiles.length === 0) {
+				// D-34: nothing changed means nothing was done, however calmly the session said it was finished.
+				outcome = "no_changes";
+				failure = `The attempt changed nothing: ${task.branch} has no changes compared with ${base}.`;
+			} else {
+				commit = head;
+				const violations = checkScope(changedFiles, commands.scope ?? DEFAULT_SCOPE);
+				if (violations.length > 0) {
+					outcome = "scope_failed";
+					failure = describeScopeViolations(violations, `commit ${head.slice(0, 12)}`);
+				} else {
+					const verification = await verifyCommit(options, task, head, commandOptions);
+					signal?.throwIfAborted();
+					gates = verification.gates;
+					if (verification.failure === undefined) {
+						await finishVerified(task, options, summary, log, {
+							attempt,
+							base,
+							head,
+							worktree,
+							changedFiles,
+							passed: record("verified", {
+								detail: `commit ${head}`,
+								gates: verification.gates,
+								commit: head,
+							}),
+							reportContext: reportContext(changedFiles, verification.gates),
+						});
+						return;
+					}
+					outcome = "gate_failed";
+					failure = verification.failure;
+					failingCommand = verification.failingCommand;
 				}
-				return;
 			}
-			outcome = "gate_failed";
-			failure = verification.failure;
-			failingCommand = verification.failingCommand;
-			commit = head;
 		}
 	} catch (error) {
 		if (signal?.aborted) {
@@ -288,6 +290,25 @@ async function runAttempt(
 	}
 
 	const exhausted = attempt >= task.maxAttempts;
+	const failed = record(outcome, {
+		detail: failure,
+		...(gates ? { gates } : {}),
+		...(commit ? { commit } : {}),
+		...(failingCommand ? { failingCommand } : {}),
+	});
+	let reportPath: string | undefined;
+	if (exhausted && existsSync(join(worktree, ".git"))) {
+		const parked: Task = {
+			...task,
+			status: "parked",
+			attempts: attempt,
+			lastFailure: failure,
+			parkedReason: parkReason(failure, attempt, task.maxAttempts),
+			history: [...task.history, failed],
+		};
+		const files = changedFiles ?? (await changedFilesSince(worktree, base).catch(() => []));
+		reportPath = await commitTaskReport(worktree, parked, reportContext(files, gates ?? []), log);
+	}
 	const saved = await store.update(task.id, (current) => {
 		current.attempts = attempt;
 		current.status = exhausted ? "parked" : "queued";
@@ -296,14 +317,10 @@ async function runAttempt(
 			current.parkedReason = parkReason(failure, attempt, task.maxAttempts);
 			current.finishedAt = Date.now();
 		}
-		current.history.push(
-			record(outcome, {
-				detail: failure,
-				...(gates ? { gates } : {}),
-				...(commit ? { commit } : {}),
-				...(failingCommand ? { failingCommand } : {}),
-			}),
-		);
+		if (reportPath) {
+			current.reportPath = reportPath;
+		}
+		current.history.push(failed);
 	});
 	if (exhausted) {
 		summary.parked++;
@@ -313,6 +330,86 @@ async function runAttempt(
 		summary.retried++;
 		await emit(options, log, saved, { type: "task.retry", attempt, outcome, failingCommand });
 		log(`${task.id} attempt ${attempt} not verified (${outcome}); it gets one more`);
+	}
+}
+
+/** Commits the report on the branch, publishes, and records the task as verified. */
+async function finishVerified(
+	task: Task,
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	done: {
+		attempt: number;
+		base: string;
+		head: string;
+		worktree: string;
+		changedFiles: string[];
+		passed: AttemptRecord;
+		reportContext: TaskReportContext;
+	},
+): Promise<void> {
+	const { attempt, base, head, worktree, changedFiles, passed } = done;
+	const verified: Task = {
+		...task,
+		status: "verified",
+		attempts: attempt,
+		commit: head,
+		history: [...task.history, passed],
+	};
+	delete verified.lastFailure;
+	// D-35: the gates ran on `head`; the report is its own commit on top, so the pull request carries it.
+	const reportPath = await commitTaskReport(worktree, verified, done.reportContext, log);
+	await removeWorktree(options.repo, worktree).catch((error: unknown) => {
+		log(`${task.id} could not remove its worktree ${worktree}: ${errorMessage(error)}`);
+	});
+	const published = await publish(options, verified, { gates: passed.gates ?? [], baseBranch: base, changedFiles });
+	const saved = await options.store.update(task.id, (current) => {
+		current.status = "verified";
+		current.attempts = attempt;
+		current.commit = head;
+		current.lastFailure = undefined;
+		current.initialized = undefined;
+		current.pullRequest = published.pullRequest;
+		current.publishError = published.error;
+		current.finishedAt = Date.now();
+		if (reportPath) {
+			current.reportPath = reportPath;
+		}
+		current.history.push(passed);
+	});
+	summary.verified++;
+	await emit(options, log, saved, {
+		type: "task.verified",
+		attempt,
+		commit: head,
+		pullRequest: published.pullRequest?.url,
+		publishError: published.error,
+	});
+	log(
+		`${task.id} verified: ${published.pullRequest ? published.pullRequest.url : `${task.branch} (${head.slice(0, 10)})`}`,
+	);
+	if (published.error) {
+		log(`${task.id} is verified and committed, but opening the pull request failed: ${published.error}`);
+	}
+}
+
+/** Writes the task's report into its worktree and commits only that file. Returns its path, or undefined if it failed. */
+async function commitTaskReport(
+	worktree: string,
+	task: Task,
+	context: TaskReportContext,
+	log: (line: string) => void,
+): Promise<string | undefined> {
+	const path = taskReportPath(task, new Date());
+	try {
+		await mkdir(dirname(join(worktree, path)), { recursive: true });
+		await writeFile(join(worktree, path), renderTaskReport(task, context));
+		await commitFiles(worktree, [path], `Add the relay queue report for ${task.slug}`);
+		return path;
+	} catch (error) {
+		log(`${task.id} could not commit its report: ${errorMessage(error)}`);
+		return undefined;
 	}
 }
 
@@ -451,7 +548,7 @@ async function publish(
 	task: Task,
 	context: PublishContext,
 ): Promise<{ pullRequest?: PullRequestRef; error?: string }> {
-	if (!options.publisher || !task.commit) {
+	if (!options.publisher) {
 		return {};
 	}
 	try {
