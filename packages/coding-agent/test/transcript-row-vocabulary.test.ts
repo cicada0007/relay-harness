@@ -83,7 +83,7 @@ describe("the transcript speaks one language about tool state", () => {
 
 	/* `bashMode` resolves to `success`, so a command was painted in the exact
 	   colour that means "this passed" — including a command that had not run. */
-	test("a command is content, not a verdict, so it is not painted in the success colour", () => {
+	test("a command is content, not an outcome, so it is not painted in the success colour", () => {
 		const row = cell("!node scripts/mutate.js --file limiter.ts", { durationMs: 2300, stdout: "ok" });
 
 		expect(stripAnsi(row)).toContain("!node scripts/mutate.js --file limiter.ts");

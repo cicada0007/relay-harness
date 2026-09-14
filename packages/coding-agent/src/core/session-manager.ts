@@ -994,7 +994,7 @@ async function scanSessionInfo(filePath: string, stats: Awaited<ReturnType<typeo
 					state = { status };
 				}
 			}
-			// Keep the latest recap/verdict so off-daemon sessions don't all show as
+			// Keep the latest recap/status so off-daemon sessions don't all show as
 			// unjudged in the agents view. Append-only, so last seen wins.
 			if (entry.type === "agent_status") {
 				agentStatus = (entry as AgentStatusEntry).status;

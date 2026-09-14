@@ -30,12 +30,12 @@ import {
 	type AgentFamilyRosterResult,
 	type AgentSessionMessageAgentSummary,
 	type AgentSessionMessageController,
+	type AgentSessionMessageDelivery,
 	type AgentSessionMessageDeliveryStatus,
 	type AgentSessionMessageEndpoint,
 	type AgentSessionMessageListResult,
 	type AgentSessionMessagePayload,
 	AgentSessionMessageRateLimiter,
-	type AgentSessionMessageReceipt,
 	type AgentSessionMessageSender,
 	agentFamilyRelationship,
 	assertAgentFamilyReach,
@@ -43,8 +43,8 @@ import {
 	assertDirectAgentMessageTarget,
 	buildAgentFamilyRoster,
 	createAgentSessionMessage,
+	createAgentSessionMessageDelivery,
 	createAgentSessionMessageId,
-	createAgentSessionMessageReceipt,
 	DEFAULT_AGENT_MESSAGE_MAX_CHARS,
 	DEFAULT_AGENT_MESSAGE_MAX_PENDING_PER_SESSION,
 	DEFAULT_AGENT_MESSAGE_RATE_LIMIT_CAPACITY,
@@ -3680,14 +3680,14 @@ export class AgentDaemon {
 					return;
 				}
 				case "worker_deliver_message": {
-					const receipt = await this.sendAgentSessionMessage({
+					const delivery = await this.sendAgentSessionMessage({
 						targetSelector: command.targetActiveSessionId,
 						message: command.message,
 						sender: command.sender,
 						senderKey: command.sender.activeSessionId ?? `client:${command.sender.clientId}`,
 						origin: "agent",
 					});
-					this.writeWorkerSuccess(client, command, receipt);
+					this.writeWorkerSuccess(client, command, delivery);
 					return;
 				}
 				case "worker_prepare_update": {
@@ -4293,7 +4293,7 @@ export class AgentDaemon {
 				const fromState = command.fromActiveSessionId
 					? this.getSessionState(command.fromActiveSessionId)
 					: undefined;
-				const receipt = await this.sendAgentSessionMessage({
+				const delivery = await this.sendAgentSessionMessage({
 					targetSelector: command.targetActiveSessionId,
 					message: command.message,
 					fromState,
@@ -4301,7 +4301,7 @@ export class AgentDaemon {
 					senderKey: this.createCliAgentMessageSenderKey(),
 					origin: command.agentOrigin === true ? "agent" : "cli",
 				});
-				return success(command.id, "send_message", receipt);
+				return success(command.id, "send_message", delivery);
 			}
 
 			case "agent_messages_status": {
@@ -5814,7 +5814,7 @@ export class AgentDaemon {
 		clientId?: string;
 		senderKey?: string;
 		origin: "agent" | "cli";
-	}): Promise<AgentSessionMessageReceipt> {
+	}): Promise<AgentSessionMessageDelivery> {
 		if (this.agentMessagesPaused) {
 			throw new Error("Agent messaging is paused");
 		}
@@ -5888,7 +5888,7 @@ export class AgentDaemon {
 		};
 		try {
 			const { status } = await this.acceptAgentSessionMessage(targetState, payload);
-			return createAgentSessionMessageReceipt(payload, status);
+			return createAgentSessionMessageDelivery(payload, status);
 		} catch (error) {
 			this.agentMessageRateLimiter.refund(rateLimitKey);
 			throw error;
@@ -5899,7 +5899,7 @@ export class AgentDaemon {
 		fromState: ActiveSessionState,
 		targetSelector: string,
 		message: string,
-	): Promise<AgentSessionMessageReceipt> {
+	): Promise<AgentSessionMessageDelivery> {
 		const supervisorSocketPath = this.supervisorSocketPathFromEnv();
 		if (!supervisorSocketPath) {
 			throw new Error(`Unknown active session: ${targetSelector}`);
@@ -5938,9 +5938,9 @@ export class AgentDaemon {
 				throw deserializeDaemonError(response);
 			}
 			if (!response.data || typeof response.data !== "object") {
-				throw new Error("Supervisor returned an invalid agent-message receipt");
+				throw new Error("Supervisor returned an invalid agent-message delivery");
 			}
-			return response.data as AgentSessionMessageReceipt;
+			return response.data as AgentSessionMessageDelivery;
 		} finally {
 			client.close();
 		}

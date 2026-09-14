@@ -241,13 +241,13 @@ function isEditConfirmation(text: string | undefined, diffs: readonly DiffDispla
 }
 
 /**
- * True when `text` is the `agent_message.send` receipt dict for one of the sent
- * messages already summarized above the output, so the raw receipt isn't shown.
- * Matches only a single-receipt repr — the receipt dict always starts with its
- * `id` key — so broadcast `{'receipts': [...]}` results (which can carry error
+ * True when `text` is the `agent_message.send` delivery dict for one of the sent
+ * messages already summarized above the output, so the raw delivery isn't shown.
+ * Matches only a single-delivery repr — the delivery dict always starts with its
+ * `id` key — so broadcast `{'deliveries': [...]}` results (which can carry error
  * entries with no summary line) and results that merely mention an ID still render.
  */
-function isAgentMessageReceipt(text: string | undefined, messages: readonly SentAgentMessageDisplay[]): boolean {
+function isAgentMessageDelivery(text: string | undefined, messages: readonly SentAgentMessageDisplay[]): boolean {
 	if (!text || messages.length === 0) {
 		return false;
 	}
@@ -440,12 +440,12 @@ export class IPythonCellComponent implements Component {
 
 		const hasDiffs = (details.diffs?.length ?? 0) > 0;
 		const sentMessages = details.sentAgentMessages ?? [];
-		const result = isAgentMessageReceipt(details.result, sentMessages) ? undefined : details.result;
+		const result = isAgentMessageDelivery(details.result, sentMessages) ? undefined : details.result;
 		const structured = [details.stdout, details.stderr, result, details.backgroundOutput]
 			.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
 			.join("\n");
 		const blocksText = textFromBlocks(this.state.content);
-		const fallback = isAgentMessageReceipt(blocksText, sentMessages) ? "" : blocksText;
+		const fallback = isAgentMessageDelivery(blocksText, sentMessages) ? "" : blocksText;
 		const outputText = (structured || fallback).trim();
 		const output = hasDiffs || !outputText ? 0 : outputText.split("\n").length;
 
@@ -575,7 +575,7 @@ export class IPythonCellComponent implements Component {
 			if (
 				details.result?.trim() &&
 				!isEditConfirmation(details.result, diffs) &&
-				!isAgentMessageReceipt(details.result, sentMessages)
+				!isAgentMessageDelivery(details.result, sentMessages)
 			) {
 				startOutput();
 				renderedTextOutput = true;
@@ -587,7 +587,7 @@ export class IPythonCellComponent implements Component {
 				renderedTextOutput = true;
 				this.renderOutputText(lines, width, traceback.output, "out");
 			}
-		} else if (text.trim() && !isAgentMessageReceipt(text, sentMessages)) {
+		} else if (text.trim() && !isAgentMessageDelivery(text, sentMessages)) {
 			startOutput();
 			renderedTextOutput = true;
 			this.renderOutputText(lines, width, normalizeErrorDetails(text), this.state.isError ? "err" : "out");

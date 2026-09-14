@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 /**
  * The harness installs from /harness/install.sh. The bare /install.sh on the same
- * host is a DIFFERENT PRODUCT — it installs the relayevals evidence gate into
+ * host is a DIFFERENT PRODUCT — it installs the retired relayevals gate into
  * ~/.local/bin/relayevals and never provides the `relay` command at all.
  *
  * Both URLs return 200, so a wrong link here fails silently: the user installs a
@@ -35,7 +35,7 @@ for (const file of tracked) {
 	for (const [index, line] of contents.split("\n").entries()) {
 		if (!line.includes(WRONG)) continue;
 		if (line.includes(RIGHT)) continue;
-		failures.push(`${file}:${index + 1} points at the evidence-gate installer. Use https://${RIGHT} — the bare /install.sh installs relayevals, not relay.`);
+		failures.push(`${file}:${index + 1} points at the retired relayevals installer. Use https://${RIGHT} — the bare /install.sh installs relayevals, not relay.`);
 	}
 }
 

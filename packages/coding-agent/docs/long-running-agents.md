@@ -80,13 +80,13 @@ From the Python kernel, use the preloaded `agent_message` Python skill:
 
 ```python
 roster = await agent_message.list_agents()
-receipt = await agent_message.send(
+delivery = await agent_message.send(
     "Recheck the endpoint after the latest edit",
     receiver_role="sibling",
     receiver_name="api-reviewer",
     mode="auto",
 )
-print(receipt["deliveryStatus"])
+print(delivery["deliveryStatus"])
 ```
 
 For the current parent's direct RLM children, prefer the parent-scoped registry:
@@ -107,7 +107,7 @@ Delivery modes are:
 - `steer`: intentionally inject the message into active work; and
 - `follow_up`: wait until the target's current work finishes.
 
-A receipt is `delivered` when it reached an idle target's context or `queued` when accepted for later delivery. `agent_message.send("all", message)` broadcasts only within the family roster. The daemon derives sender identity and enforces message-size, rate, and pending-queue limits.
+A delivery is `delivered` when it reached an idle target's context or `queued` when accepted for later delivery. `agent_message.send("all", message)` broadcasts only within the family roster. The daemon derives sender identity and enforces message-size, rate, and pending-queue limits.
 
 ## Heartbeats and Scheduled Prompts
 
@@ -223,7 +223,7 @@ Autonomous mode supports limits for continuations, assistant turns, tokens, and 
 Goals and autonomous mode are complementary but different:
 
 - a **goal** stores the objective and its progress state across turns;
-- **autonomous mode** decides whether to inject another continuation based on evidence, gates, and limits.
+- **autonomous mode** decides whether to inject another continuation based on progress, gates, and limits.
 
 ## Compaction and Continuity
 

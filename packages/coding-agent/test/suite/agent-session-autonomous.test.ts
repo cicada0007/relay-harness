@@ -162,12 +162,12 @@ describe("AgentSession autonomous mode", () => {
 		expect(statusMessages).toHaveLength(2);
 	});
 
-	it("continues when the assistant tries to finish without terminal evidence", async () => {
+	it("continues when the assistant tries to finish without showing the task complete", async () => {
 		const harness = await createHarness({
 			autonomous: { enabled: true, maxContinuations: 1 },
 		});
 		harnesses.push(harness);
-		harness.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("I will collect concrete evidence.")]);
+		harness.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("I will collect concrete proof.")]);
 
 		await harness.session.prompt("make the change");
 
@@ -568,14 +568,14 @@ describe("AgentSession autonomous mode", () => {
 		});
 	});
 
-	it("does not use assistant prose as terminal blocker evidence", async () => {
+	it("does not use assistant prose as proof of a blocker", async () => {
 		const state = createAutonomousRuntimeState({ enabled: true });
 
 		expect(
 			await shouldAutonomouslyContinue(state, fauxAssistantMessage("I'm blocked. What should I try next?")),
 		).toMatchObject({
 			shouldContinue: true,
-			reason: "missing_terminal_evidence",
+			reason: "missing_completion_signal",
 		});
 		expect(
 			await shouldAutonomouslyContinue(
@@ -584,7 +584,7 @@ describe("AgentSession autonomous mode", () => {
 			),
 		).toMatchObject({
 			shouldContinue: true,
-			reason: "missing_terminal_evidence",
+			reason: "missing_completion_signal",
 		});
 	});
 });

@@ -8,8 +8,8 @@ import {
 	assertDirectAgentMessageTarget,
 	buildAgentFamilyRoster,
 	createAgentMessageHostHandlers,
+	createAgentSessionMessageDelivery,
 	createAgentSessionMessagePrompt,
-	createAgentSessionMessageReceipt,
 	normalizeAgentSessionMessage,
 	parseAgentSessionMessagePromptId,
 	sessionNameReservationKey,
@@ -116,7 +116,7 @@ describe("agent session bus", () => {
 		expect(prompt).toContain("To: Worker active spoof, active worker, session session-worker");
 	});
 
-	it("normalizes messages and creates receipts", () => {
+	it("normalizes messages and creates deliveries", () => {
 		const message = normalizeAgentSessionMessage("  hello from another session  ");
 		const payload = {
 			id: "agentmsg-3",
@@ -127,10 +127,10 @@ describe("agent session bus", () => {
 				sessionId: "session-target",
 			},
 		} as const;
-		const receipt = createAgentSessionMessageReceipt(payload, "delivered", "2026-06-15T12:00:00.000Z");
+		const delivery = createAgentSessionMessageDelivery(payload, "delivered", "2026-06-15T12:00:00.000Z");
 
 		expect(message).toBe("hello from another session");
-		expect(receipt).toEqual({
+		expect(delivery).toEqual({
 			id: "agentmsg-3",
 			source: AGENT_MESSAGE_SOURCE,
 			target: {
@@ -143,11 +143,11 @@ describe("agent session bus", () => {
 			deliveredAt: "2026-06-15T12:00:00.000Z",
 			deliveryMode: "steer",
 		});
-		expect(createAgentSessionMessageReceipt(payload, "queued", "2026-06-15T12:00:00.000Z")).toMatchObject({
+		expect(createAgentSessionMessageDelivery(payload, "queued", "2026-06-15T12:00:00.000Z")).toMatchObject({
 			deliveryStatus: "queued",
 			queuedAt: "2026-06-15T12:00:00.000Z",
 		});
-		expect(createAgentSessionMessageReceipt(payload, "queued")).not.toHaveProperty("deliveredAt");
+		expect(createAgentSessionMessageDelivery(payload, "queued")).not.toHaveProperty("deliveredAt");
 		expect(() => normalizeAgentSessionMessage("  ")).toThrow("Agent session message cannot be empty");
 		expect(() => normalizeAgentSessionMessage("abcd", 3)).toThrow("Agent session message is too long");
 	});
@@ -194,7 +194,7 @@ describe("agent session bus", () => {
 
 		sendAgentMessage.mockClear();
 		await expect(handlers["agent_message.send"]!({ target: "all", message: "status" })).resolves.toMatchObject({
-			receipts: [
+			deliveries: [
 				{ id: "root", deliveryStatus: "delivered" },
 				{ id: "sibling", deliveryStatus: "delivered" },
 				{ id: "child", deliveryStatus: "delivered" },
@@ -230,7 +230,7 @@ describe("agent session bus", () => {
 		expect(sendAgentMessage).not.toHaveBeenCalled();
 	});
 
-	it("reports individual broadcast failures without rejecting successful receipts", async () => {
+	it("reports individual broadcast failures without rejecting successful deliveries", async () => {
 		const sendAgentMessage = vi.fn(async (input: { target: string; message: string }) => {
 			if (input.target === "sibling") throw new Error("rate limited");
 			return {
@@ -254,7 +254,7 @@ describe("agent session bus", () => {
 		});
 
 		await expect(handlers["agent_message.send"]!({ target: "all", message: "status" })).resolves.toMatchObject({
-			receipts: [
+			deliveries: [
 				{ id: "root", deliveryStatus: "delivered" },
 				{ target: "sibling", error: "rate limited" },
 			],

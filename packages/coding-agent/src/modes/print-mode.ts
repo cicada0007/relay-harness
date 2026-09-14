@@ -153,7 +153,7 @@ async function runPrintModeWithConnectionInternal(
 			exitCode = 1;
 		} else if (autonomousStatus.enabled && autonomousStatus.gates.commands.length === 0 && autonomousLimit) {
 			console.error(
-				`Autonomous run stopped before terminal evidence; ${describeAutonomousLimit(autonomousStatus, autonomousLimit)}`,
+				`Autonomous run stopped before the task was shown complete; ${describeAutonomousLimit(autonomousStatus, autonomousLimit)}`,
 			);
 			exitCode = 1;
 		}

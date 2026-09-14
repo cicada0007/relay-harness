@@ -16,7 +16,7 @@ Call directly from the kernel:
 children = await rlm.list_subagents()
 child = next((item for item in children if item.active_session_id), None)
 if child is not None:
-    receipt = await agent_message.send(
+    delivery = await agent_message.send(
         "Please inspect the latest result.",
         receiver_role="child",
         receiver_name=child.session_name,
@@ -38,19 +38,19 @@ if child is not None:
   resolves `receiver_role` within the current agent family; `receiver_name` is
   required for siblings and children and omitted for the unique parent.
   `send("all", message)` broadcasts only to the family roster and returns
-  `{receipts: [...]}` in roster order; successful entries are ordinary receipts
+  `{deliveries: [...]}` in roster order; successful entries are ordinary deliveries
   and failed entries contain the target id and a short `error`. One failed delivery
   does not reject successful deliveries. Messages always use steering delivery so
-  a busy target sees them during its active run. Returns a receipt with a
+  a busy target sees them during its active run. Returns a delivery result with a
   `deliveryStatus` field: `"delivered"` means the message reached an idle target's
   context; `"queued"` means a steering message was accepted and will deliver when
   the target's current work allows (`send` does not block waiting for that).
-  Delivered receipts carry `deliveredAt`, queued receipts carry `queuedAt`.
+  Delivered results carry `deliveredAt`, queued results carry `queuedAt`.
 
 ## Safety
 
 - Do not delete a child immediately after `send`: delivered follow-ups may still
-  be running and queued receipts have not run yet. Wait until observation shows
+  be running and queued deliveries have not run yet. Wait until observation shows
   the child is idle and its context is no longer needed before calling
   `await rlm.delete_subagent(child)`.
 - Reach is limited to parent, siblings, and direct children; relay through an

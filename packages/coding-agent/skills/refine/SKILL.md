@@ -5,7 +5,7 @@ description: Trigger continual harness refinement from the Python REPL. Use when
 
 # Refine
 
-Refinement analyzes the conversation trajectory and applies small, evidence-backed
+Refinement analyzes the conversation trajectory and applies small, observation-backed
 updates to the continual harness (prompts, memories, skills, subagent specs).
 The implementation lives in the host (the same one behind the user's `/refine`
 command); this skill is the kernel-side interface to it. Call it directly from

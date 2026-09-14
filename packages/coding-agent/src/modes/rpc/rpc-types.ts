@@ -7,7 +7,7 @@
 
 import type { AgentEvent, AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import type { ImageContent, Model } from "@relay/ai";
-import type { AgentSessionMessageReceipt, AgentSessionMessageSafetyStatus } from "../../core/agent-messages.js";
+import type { AgentSessionMessageDelivery, AgentSessionMessageSafetyStatus } from "../../core/agent-messages.js";
 import type { BashResult } from "../../core/bash-executor.js";
 import type { CompactionResult } from "../../core/compaction/index.js";
 import type {
@@ -241,7 +241,7 @@ export type RpcResponse =
 
 	// Messages
 	| { id?: string; type: "response"; command: "get_messages"; success: true; data: { messages: AgentMessage[] } }
-	| { id?: string; type: "response"; command: "send_message"; success: true; data: AgentSessionMessageReceipt }
+	| { id?: string; type: "response"; command: "send_message"; success: true; data: AgentSessionMessageDelivery }
 	| {
 			id?: string;
 			type: "response";

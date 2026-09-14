@@ -128,7 +128,7 @@ function cleanRecap(raw: string): string | undefined {
 	return value;
 }
 
-/** Take the content of the last `<recap>` and `<status>` tags; idle verdicts default to needs_input. */
+/** Take the content of the last `<recap>` and `<status>` tags; idle statuses default to needs_input. */
 export function parseAgentStatusResponse(text: string, isWorking: boolean): AgentStatusResult | undefined {
 	// Normalize unicode angle-bracket lookalikes (‹ › ＜ ＞) so a tag written with them still parses.
 	const cleaned = text.replace(/[‹＜]/g, "<").replace(/[›＞]/g, ">");
@@ -212,8 +212,8 @@ function isSessionWorking(state: ActiveSessionState): boolean {
 /**
  * Background status summarization for daemon-hosted sessions, top-level and
  * subagents alike. A periodic sweep refreshes working sessions; debounced
- * turn-end activity drives the idle verdict. Status lives in memory; settled
- * idle verdicts are persisted.
+ * turn-end activity drives the idle status. Status lives in memory; settled
+ * idle statuses are persisted.
  */
 export class DaemonSessionSummarizer {
 	private interval: ReturnType<typeof setInterval> | undefined;
@@ -310,15 +310,15 @@ export class DaemonSessionSummarizer {
 		const messageCount = messages.length;
 		const isWorking = isSessionWorking(state);
 		const previous = state.summaryState;
-		// Idle sessions with a current verdict need no refresh; working sessions
+		// Idle sessions with a current status need no refresh; working sessions
 		// always refresh so the recap keeps up with the in-progress turn.
 		const contentUnchanged = previous?.basedOnMessageCount === messageCount;
-		const owesIdleVerdict = !isWorking && previous?.taskState === undefined;
+		const owesIdleStatus = !isWorking && previous?.taskState === undefined;
 		// A blank recap means the model call hasn't succeeded yet (e.g. the
 		// needs_input fallback fired on a transient failure); keep retrying until a
 		// real summary lands so the recap isn't left permanently empty.
 		const owesSummary = !isWorking && !previous?.summary;
-		if (contentUnchanged && !isWorking && !owesIdleVerdict && !owesSummary) {
+		if (contentUnchanged && !isWorking && !owesIdleStatus && !owesSummary) {
 			return;
 		}
 		// Include the in-progress message so a long streaming turn gets a live recap.
@@ -339,14 +339,14 @@ export class DaemonSessionSummarizer {
 			// settle it to needs_input.
 			const result =
 				generated ??
-				(!isWorking && (owesIdleVerdict || owesSummary)
+				(!isWorking && (owesIdleStatus || owesSummary)
 					? { summary: previous?.summary ?? "", taskState: "needs_input" as const }
 					: undefined);
 			if (!result) {
 				return;
 			}
 			// Discard if the session closed, was swapped, or moved to a new turn
-			// during the async call — never write a verdict for stale state.
+			// during the async call — never write a status for stale state.
 			if (
 				controller.signal.aborted ||
 				state.runtime.session !== session ||
@@ -355,7 +355,7 @@ export class DaemonSessionSummarizer {
 			) {
 				return;
 			}
-			// A working refresh carries no verdict; keep the prior one at the same
+			// A working refresh carries no status; keep the prior one at the same
 			// message count so a still-valid needs_input isn't dropped.
 			const taskState =
 				result.taskState ?? (previous?.basedOnMessageCount === messageCount ? previous?.taskState : undefined);
@@ -366,7 +366,7 @@ export class DaemonSessionSummarizer {
 			};
 			const changed = previous?.summary !== status.summary || previous?.taskState !== status.taskState;
 			state.summaryState = status;
-			// Persist only settled idle verdicts, never mid-stream.
+			// Persist only settled idle statuses, never mid-stream.
 			if (!isWorking) {
 				try {
 					session.sessionManager.appendAgentStatus(status);

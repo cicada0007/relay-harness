@@ -18,7 +18,7 @@
  *     github-copilot-anthropic began failing with "expected 'claude-sonnet-4.6'
  *     to be 'claude-sonnet-4.5'" with no commit behind it.
  *
- * For a product whose entire claim is evidence you can re-check, a build whose
+ * For a product whose results people must be able to re-check, a build whose
  * output depends on what a third party published this morning is the wrong
  * foundation. models.generated.ts is committed and is now the build's input;
  * refreshing it is `npm run generate-models`, run deliberately, reviewed as a

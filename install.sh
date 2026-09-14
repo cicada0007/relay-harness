@@ -1639,7 +1639,7 @@ clear_stale_relay_alias() {
 #
 # Deliberately NOT fatal when the command is simply not on PATH yet: that case
 # is a shell-profile problem the caller already handles further down, and it is
-# not evidence that the install is broken.
+# not a sign that the install is broken.
 verify_relay_runs() {
 	relay_bin=$(command -v "$relay_cmd" 2>/dev/null)
 

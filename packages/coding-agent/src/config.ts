@@ -128,7 +128,7 @@ function getInferredNpmInstall(): { root: string; prefix: string } | undefined {
 	if (path.basename(rootParent) === "lib") return { root, prefix: path.dirname(rootParent) };
 	// Windows global npm prefixes use `<prefix>\\node_modules`, which is
 	// indistinguishable from local project installs by path shape alone. Do not
-	// infer unsupported Windows custom prefixes without `npm root -g` evidence.
+	// infer unsupported Windows custom prefixes without `npm root -g` output.
 	return undefined;
 }
 

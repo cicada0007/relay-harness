@@ -1130,7 +1130,7 @@ describe("AgentSession rlm recursion", () => {
 		if (!send) throw new Error("Missing agent_message.send host handler");
 
 		await expect(send({ target: "all", message: "status" })).resolves.toMatchObject({
-			receipts: [{ message: "status" }],
+			deliveries: [{ message: "status" }],
 		});
 		expect(roster).toHaveBeenCalledTimes(1);
 		expect(child.repliedToParentSinceTask).toBe(true);

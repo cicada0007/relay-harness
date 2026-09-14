@@ -46,8 +46,8 @@ import {
 	type AgentSessionMessage,
 	type AgentSessionMessageAgentSummary,
 	type AgentSessionMessageController,
+	type AgentSessionMessageDelivery,
 	type AgentSessionMessageListResult,
-	type AgentSessionMessageReceipt,
 	assertAgentMessageQueueCapacity,
 	assertAgentSessionNameAvailable,
 	assertDirectAgentMessageTarget,
@@ -943,7 +943,7 @@ function autoRefineInstructions(reason: AutoRefineReason, review: AutoRefineRevi
 		? `
 Reviewer instructions: ${review.instructions}`
 		: "";
-	return `Automatic refine review triggered by ${reason}. Only create/update/delete local harness entries if there is clear evidence that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: ${review.rationale}${detail}`;
+	return `Automatic refine review triggered by ${reason}. Only create/update/delete local harness entries if the trajectory clearly shows something that should help this session continue. Prefer an empty edits array over speculative or one-off memories. Do not promote anything global unless explicitly requested. Reviewer rationale: ${review.rationale}${detail}`;
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
@@ -3225,7 +3225,7 @@ export class AgentSession {
 		type: string,
 		payload: Record<string, unknown> = {},
 	):
-		| Promise<AgentSessionMessageListResult | AgentSessionMessageReceipt | AgentFamilyRosterResult>
+		| Promise<AgentSessionMessageListResult | AgentSessionMessageDelivery | AgentFamilyRosterResult>
 		| AgentSessionMessageListResult
 		| AgentFamilyRosterResult {
 		if (!this._agentMessageController) {
@@ -9301,10 +9301,10 @@ export class AgentSession {
 						(await this.handleAgentMessageHostRequest("agent_message.list_agents")) as AgentFamilyRosterResult,
 					awaitPendingChildPublication: (selector) => this._awaitPendingRlmChildPublication(selector),
 					sendAgentMessage: async (input) => {
-						const receipt = (await this.handleAgentMessageHostRequest("agent_message.send", {
+						const delivery = (await this.handleAgentMessageHostRequest("agent_message.send", {
 							target: input.target,
 							message: input.message,
-						})) as AgentSessionMessageReceipt;
+						})) as AgentSessionMessageDelivery;
 						if (this._rlmDepth > 0) {
 							let addressedParent = input.receiverRole === "parent";
 							if (input.receiverRole === undefined && this._agentMessageController?.roster) {
@@ -9324,7 +9324,7 @@ export class AgentSession {
 								this._parentReplyCount += 1;
 							}
 						}
-						return receipt;
+						return delivery;
 					},
 				}),
 			);

@@ -1887,7 +1887,7 @@ export class AgentsViewMode implements Component, Focusable {
 			if (this.pendingDeleteAgent?.identity === identity && this.isDeleteConfirmationVisible()) {
 				this.clearDeleteConfirmation({ render: false });
 				try {
-					// Authoritative liveness check; its narrower plain-list verdict stays local.
+					// Authoritative liveness check; its narrower plain-list status stays local.
 					const latest = expectSessionList(
 						requireDaemonData(await this.requireClient().request(createAgentsViewListCommand())),
 					);

@@ -134,7 +134,7 @@ export interface AgentSessionMessage extends CustomMessage<AgentSessionMessageDe
 	details: AgentSessionMessageDetails;
 }
 
-export interface AgentSessionMessageReceipt {
+export interface AgentSessionMessageDelivery {
 	id: string;
 	source: typeof AGENT_MESSAGE_SOURCE;
 	target: AgentSessionMessageEndpoint;
@@ -161,7 +161,7 @@ export interface AgentSessionMessageController {
 	awaitPendingChildPublication?(selector: string): Promise<string | undefined>;
 	assertSessionNameAvailable?(input: AgentSessionNameAvailabilityInput): void | Promise<void>;
 	setSessionName?(name: string): void | Promise<void>;
-	sendAgentMessage(input: AgentSessionMessageSendInput): Promise<AgentSessionMessageReceipt>;
+	sendAgentMessage(input: AgentSessionMessageSendInput): Promise<AgentSessionMessageDelivery>;
 }
 
 export interface AgentSessionMessageSafetyStatus {
@@ -447,11 +447,11 @@ export function startsAgentRun(message: AgentMessage): boolean {
 	);
 }
 
-export function createAgentSessionMessageReceipt(
+export function createAgentSessionMessageDelivery(
 	payload: AgentSessionMessagePayload,
 	status: AgentSessionMessageDeliveryStatus,
 	at = new Date().toISOString(),
-): AgentSessionMessageReceipt {
+): AgentSessionMessageDelivery {
 	return {
 		id: payload.id,
 		source: payload.source,
@@ -565,7 +565,7 @@ export function createAgentMessageHostHandlers(
 						}),
 					),
 				);
-				const receipts = results.map((result, index) =>
+				const deliveries = results.map((result, index) =>
 					result.status === "fulfilled"
 						? result.value
 						: {
@@ -573,7 +573,7 @@ export function createAgentMessageHostHandlers(
 								error: result.reason instanceof Error ? result.reason.message : String(result.reason),
 							},
 				);
-				return { receipts } as unknown as Record<string, unknown>;
+				return { deliveries } as unknown as Record<string, unknown>;
 			} else {
 				const role = payload.receiver_role;
 				if (role !== "parent" && role !== "sibling" && role !== "child") {

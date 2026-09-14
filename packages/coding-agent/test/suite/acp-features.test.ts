@@ -430,7 +430,7 @@ describe("ACP mode preserves relay features", () => {
 				id: "acp_refine_plan",
 				proposal: {
 					summary: "refined for ACP",
-					rationale: "trajectory evidence",
+					rationale: "trajectory review",
 					expectedOutcome: "ACP surfaces refinement",
 					edits: [
 						{

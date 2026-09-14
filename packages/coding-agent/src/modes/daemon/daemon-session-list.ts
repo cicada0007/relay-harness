@@ -79,7 +79,7 @@ export interface SessionSummary {
 	diagnostics?: AgentSessionRuntimeDiagnostic[];
 	/** One-line background summary of what the agent is doing or just did. */
 	summary?: string;
-	/** Completion verdict for an idle session; absent while working or unjudged. */
+	/** Completion status for an idle session; absent while working or unjudged. */
 	taskState?: AgentTaskState;
 	rosterStatus?: AgentRosterStatus;
 	statusLabel?: "queued" | "recovering" | "failed";
@@ -291,7 +291,7 @@ export function summaryForActiveSession(
 		modelFallbackMessage: activeSession.runtime.modelFallbackMessage,
 		diagnostics: [...activeSession.runtime.diagnostics],
 		// Keep the last recap visible across turns so the view never blanks, but
-		// gate the verdict on currency: a stale "completed" must not show on a turn
+		// gate the status on currency: a stale "completed" must not show on a turn
 		// that is active again.
 		summary: activeSession.summaryState?.summary,
 		...(isSummaryCurrent(activeSession) ? { taskState: activeSession.summaryState?.taskState } : {}),
@@ -347,10 +347,10 @@ export function summaryForInactiveSession(
 		firstMessage: session.firstMessage,
 		parentSessionPath: session.parentSessionPath,
 		rlmDepth: session.rlmDepth,
-		// Carry the persisted recap/verdict so an off-daemon session keeps its
+		// Carry the persisted recap/status so an off-daemon session keeps its
 		// agents-view bucket (e.g. Completed) instead of defaulting to Needs Input.
 		// Gate on message-count currency like isSummaryCurrent does for resident
-		// sessions, so a verdict from before later messages isn't shown stale.
+		// sessions, so a status from before later messages isn't shown stale.
 		...(session.agentStatus?.basedOnMessageCount === session.messageCount
 			? { summary: session.agentStatus.summary, taskState: session.agentStatus.taskState }
 			: {}),
@@ -408,7 +408,7 @@ function readMessageText(content: unknown): string {
 		.join("\n");
 }
 
-// Agent doing work, ignoring the classification verdict.
+// Agent doing work, ignoring the classification status.
 export function isActiveSessionBusy(activeSession: ActiveSessionState): boolean {
 	const session = activeSession.runtime.session;
 	// Background subagents keep the parent "working" even after its own turn ends.
@@ -419,16 +419,16 @@ export function activeActivityForSession(activeSession: ActiveSessionState): Ses
 	if (isActiveSessionBusy(activeSession)) {
 		return "working";
 	}
-	// A finished subagent is resident but never gets a summarizer verdict, so don't hold
+	// A finished subagent is resident but never gets a summarizer status, so don't hold
 	// it at "working" waiting for one — a not-busy subagent is simply idle/done.
 	if (activeSession.runtime.metadata?.kind === "subagent") {
 		return "idle";
 	}
-	// An empty session never gets a summarizer verdict; don't hold it at "working" forever.
+	// An empty session never gets a summarizer status; don't hold it at "working" forever.
 	if (activeSession.runtime.session.messages.length === 0) {
 		return "idle";
 	}
-	// Hold at "working" until the idle verdict is current, so the view never
+	// Hold at "working" until the idle status is current, so the view never
 	// buckets an unlabeled idle session.
 	return isSummaryCurrent(activeSession) ? "idle" : "working";
 }
