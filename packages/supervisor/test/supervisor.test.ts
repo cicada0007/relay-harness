@@ -1,15 +1,22 @@
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { acquireSupervisorLock, QueueStore } from "../src/store.js";
-import { runSupervisor } from "../src/supervisor.js";
-import type { RunRequest, RunResult, TaskRunner } from "../src/types.js";
-
-function git(cwd: string, ...args: string[]): string {
-	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-}
+import { RunEventLog } from "../src/events.js";
+import { ensureWorktree, pushBranch } from "../src/git.js";
+import { QueueStore } from "../src/store.js";
+import { type QueueCommands, runSupervisor } from "../src/supervisor.js";
+import type {
+	PublishContext,
+	PullRequestRef,
+	RunRequest,
+	RunResult,
+	Task,
+	TaskEvent,
+	TaskPublisher,
+	TaskRunner,
+} from "../src/types.js";
+import { configureGit, git, initRepo, localRepo, scratch } from "./helpers.js";
 
 class ScriptedRunner implements TaskRunner {
 	readonly requests: RunRequest[] = [];
@@ -20,157 +27,188 @@ class ScriptedRunner implements TaskRunner {
 	}
 }
 
-describe("supervisor", () => {
+function commands(gates: string[], extra: Partial<QueueCommands> = {}): QueueCommands {
+	return { initialize: [], maintenance: [], gates, ...extra };
+}
+
+describe("runSupervisor", () => {
 	let root: string;
 	let repo: string;
 	let worktreesDir: string;
 	let store: QueueStore;
 
 	beforeEach(async () => {
-		root = mkdtempSync(join(tmpdir(), "supervisor-test-"));
+		root = scratch("supervisor-test-");
 		repo = join(root, "repo");
 		worktreesDir = join(root, "worktrees");
-		execFileSync("git", ["init", "-q", "-b", "main", repo]);
-		git(repo, "config", "user.name", "Test");
-		git(repo, "config", "user.email", "test@example.com");
-		git(repo, "config", "commit.gpgsign", "false");
-		writeFileSync(join(repo, "README.md"), "base\n");
-		git(repo, "add", "README.md");
-		git(repo, "commit", "-q", "-m", "base");
-		store = await QueueStore.init(join(root, "state"), { baseBranch: "main" });
+		initRepo(repo);
+		store = await QueueStore.init(join(root, "state"), { repo: localRepo(repo), baseBranch: "main" });
 	});
 
 	afterEach(() => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("runs a task in its own worktree, verifies it with gates, and commits it to the task branch", async () => {
-		const task = await store.addTask({ prompt: "Create done.txt", gates: ["test -f done.txt"] });
+	it("verifies a task in its own worktree and commits it to relay/<slug>", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
 		const runner = new ScriptedRunner(({ cwd }) => {
 			writeFileSync(join(cwd, "done.txt"), "ok\n");
-			return { sessionFile: "/sessions/a.jsonl" };
+			return { sessionFile: "/sessions/a.jsonl", turns: 4 };
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+		});
 
-		expect(summary).toEqual({ done: 1, blocked: 0, retried: 0, interrupted: 0, costUsd: 0 });
+		expect(summary).toEqual({
+			verified: 1,
+			parked: 0,
+			retried: 0,
+			interrupted: 0,
+			costUsd: 0,
+			stopReason: "drained",
+		});
 		const [saved] = (await store.read()).tasks;
-		expect(saved.status).toBe("done");
-		expect(saved.attempts).toBe(1);
-		expect(saved.sessionFile).toBe("/sessions/a.jsonl");
-		expect(saved.commit).toBe(git(repo, "rev-parse", task.branch));
+		expect(saved?.status).toBe("verified");
+		expect(saved?.branch).toBe("relay/create-done-txt");
+		expect(saved?.attempts).toBe(1);
+		expect(saved?.sessionFile).toBe("/sessions/a.jsonl");
+		expect(saved?.commit).toBe(git(repo, "rev-parse", task.branch));
+		expect(saved?.history[0]).toMatchObject({ outcome: "verified", turns: 4, commit: saved?.commit });
+		expect(saved?.history[0]?.gates?.map((gate) => [gate.command, gate.exitCode])).toEqual([["test -f done.txt", 0]]);
 		expect(git(repo, "show", `${task.branch}:done.txt`)).toBe("ok");
-		expect(runner.requests[0].cwd).toBe(join(worktreesDir, task.id));
+		expect(runner.requests[0]?.cwd).toBe(join(worktreesDir, task.id));
 		expect(existsSync(join(worktreesDir, task.id))).toBe(false);
 		expect(existsSync(join(repo, "done.txt"))).toBe(false);
 	});
 
-	it("feeds gate output back to the next attempt and succeeds on retry", async () => {
-		await store.addTask({
-			prompt: "Make the gate pass",
-			gates: ["test -f done.txt || (echo missing done.txt; exit 3)"],
-		});
+	it("retries once with the gate output, the failing command and the files changed so far", async () => {
+		await store.addTask({ title: "Make the gate pass", brief: "Make the gate pass" });
+		const gate = "test -f done.txt || (echo missing done.txt; exit 3)";
 		const runner = new ScriptedRunner(({ cwd, attempt }) => {
 			writeFileSync(join(cwd, attempt === 1 ? "partial.txt" : "done.txt"), `attempt ${attempt}\n`);
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
+		const summary = await runSupervisor({ repo, store, runner, commands: commands([gate]), worktreesDir });
 
-		expect(summary.done).toBe(1);
+		expect(summary.verified).toBe(1);
 		expect(summary.retried).toBe(1);
 		expect(runner.requests).toHaveLength(2);
-		expect(runner.requests[0].feedback).toBeUndefined();
-		expect(runner.requests[1].feedback).toContain("exited 3");
-		expect(runner.requests[1].feedback).toContain("missing done.txt");
+		expect(runner.requests[0]?.retry).toBeUndefined();
+		const retry = runner.requests[1]?.retry;
+		expect(retry?.failure).toContain("exited 3");
+		expect(retry?.failure).toContain("missing done.txt");
+		expect(retry?.failingCommand).toBe(gate);
+		expect(retry?.changedFiles).toEqual(["partial.txt"]);
 		const [saved] = (await store.read()).tasks;
-		expect(saved.history.map((entry) => entry.outcome)).toEqual(["gate_failed", "passed"]);
-		expect(git(repo, "show", `${saved.branch}:partial.txt`)).toBe("attempt 1");
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["gate_failed", "verified"]);
+		expect(git(repo, "show", `${saved?.branch}:partial.txt`)).toBe("attempt 1");
 	});
 
-	it("blocks a task when its attempt budget is exhausted and keeps the worktree for inspection", async () => {
-		const task = await store.addTask({ prompt: "Impossible", gates: ["false"], maxAttempts: 2 });
+	it("parks a task after its second failed attempt, keeping the worktree to look at", async () => {
+		const { task } = await store.addTask({ title: "Impossible", brief: "Impossible" });
 		const runner = new ScriptedRunner(({ cwd, attempt }) => {
 			writeFileSync(join(cwd, `try-${attempt}.txt`), "x\n");
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["false"]), worktreesDir });
 
-		expect(summary).toEqual({ done: 0, blocked: 1, retried: 1, interrupted: 0, costUsd: 0 });
+		expect(summary).toMatchObject({ verified: 0, parked: 1, retried: 1 });
 		const [saved] = (await store.read()).tasks;
-		expect(saved.status).toBe("blocked");
-		expect(saved.attempts).toBe(2);
-		expect(saved.lastFailure).toContain("Gate `false` exited 1");
+		expect(saved?.status).toBe("parked");
+		expect(saved?.attempts).toBe(2);
+		expect(saved?.parkedReason).toContain("Gate `false` exited 1");
+		expect(saved?.parkedReason).toContain("(attempt 2 of 2)");
 		expect(existsSync(join(worktreesDir, task.id, "try-2.txt"))).toBe(true);
 	});
 
-	it("stops retrying when two consecutive attempts change nothing", async () => {
-		await store.addTask({ prompt: "Stuck", gates: ["false"], maxAttempts: 10 });
-		const runner = new ScriptedRunner(() => ({}));
-
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
-
-		expect(summary.blocked).toBe(1);
-		expect(runner.requests).toHaveLength(2);
-		const [saved] = (await store.read()).tasks;
-		expect(saved.history.map((entry) => entry.outcome)).toEqual(["gate_failed", "no_progress"]);
-	});
-
-	it("treats a runner error as a failed attempt", async () => {
-		await store.addTask({ prompt: "Crashy", gates: ["true"], maxAttempts: 1 });
-		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));
-
-		await runSupervisor({ repo, store, runner, worktreesDir });
-
-		const [saved] = (await store.read()).tasks;
-		expect(saved.status).toBe("blocked");
-		expect(saved.lastFailure).toContain("provider unavailable");
-	});
-
-	it("never marks a task done without gates", async () => {
-		await store.addTask({ prompt: "No verification" });
-		const runner = new ScriptedRunner(() => ({}));
-
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
-
-		expect(summary.blocked).toBe(1);
-		expect(runner.requests).toHaveLength(0);
-		expect((await store.read()).tasks[0].lastFailure).toContain("No gates configured");
-	});
-
-	it("uses the queue default gates when a task has none", async () => {
-		await store.mutate((queue) => {
-			queue.defaultGates = ["test -f done.txt"];
-		});
-		await store.addTask({ prompt: "Uses defaults" });
-		const runner = new ScriptedRunner(({ cwd, gates }) => {
-			expect(gates).toEqual(["test -f done.txt"]);
-			writeFileSync(join(cwd, "done.txt"), "ok\n");
+	it("moves on to the next task after parking one", async () => {
+		await store.addTask({ title: "Does nothing", brief: "Does nothing" });
+		await store.addTask({ title: "Does it", brief: "Does it" });
+		const runner = new ScriptedRunner(({ cwd, task }) => {
+			if (task.title === "Does it") {
+				writeFileSync(join(cwd, "done.txt"), "ok\n");
+			}
 			return {};
 		});
 
-		expect((await runSupervisor({ repo, store, runner, worktreesDir })).done).toBe(1);
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+		});
+
+		expect(summary).toMatchObject({ verified: 1, parked: 1 });
+		expect((await store.read()).tasks.map((task) => task.status)).toEqual(["parked", "verified"]);
 	});
 
-	it("recovers tasks a dead supervisor left running", async () => {
-		const task = await store.addTask({ prompt: "Recover me", gates: ["test -f done.txt"] });
+	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
+		await store.addTask({ title: "Crashy", brief: "Crashy" });
+		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary.parked).toBe(1);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["error", "error"]);
+		expect(saved?.lastFailure).toBe("The agent run failed: provider unavailable");
+	});
+
+	it("verifies what a session did when it used up its turn budget", async () => {
+		await store.addTask({ title: "Runs out of turns", brief: "Runs out of turns" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return { stoppedAtTurnBudget: true, turns: 3 };
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+		});
+
+		expect(summary.verified).toBe(1);
+		expect((await store.read()).tasks[0]?.history[0]?.turns).toBe(3);
+	});
+
+	it("refuses to run a queue that has no gates", async () => {
+		await store.addTask({ title: "No verification", brief: "No verification" });
+		const runner = new ScriptedRunner(() => ({}));
+
+		await expect(runSupervisor({ repo, store, runner, commands: commands([]), worktreesDir })).rejects.toThrow(
+			"no test, lint or build command",
+		);
+		expect(runner.requests).toHaveLength(0);
+	});
+
+	it("recovers tasks a dead run left running", async () => {
+		await store.addTask({ title: "Recover me", brief: "Recover me" });
 		await store.claimNext();
 		const runner = new ScriptedRunner(({ cwd }) => {
 			writeFileSync(join(cwd, "done.txt"), "ok\n");
 			return {};
 		});
 
-		await runSupervisor({ repo, store, runner, worktreesDir });
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f done.txt"]), worktreesDir });
 
-		const saved = (await store.read()).tasks.find((candidate) => candidate.id === task.id);
-		expect(saved?.status).toBe("done");
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
 		expect(saved?.attempts).toBe(1);
-		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["interrupted", "passed"]);
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["interrupted", "verified"]);
 	});
 
-	it("returns an aborted attempt to the queue without spending its budget", async () => {
-		await store.addTask({ prompt: "Long task", gates: ["true"] });
+	it("returns an interrupted attempt to the queue without spending an attempt", async () => {
+		await store.addTask({ title: "Long task", brief: "Long task" });
 		const controller = new AbortController();
 		const runner = new ScriptedRunner(({ signal }) => {
 			controller.abort();
@@ -178,17 +216,24 @@ describe("supervisor", () => {
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir, signal: controller.signal });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			signal: controller.signal,
+		});
 
-		expect(summary.interrupted).toBe(1);
+		expect(summary).toMatchObject({ interrupted: 1, stopReason: "stopped" });
 		const [saved] = (await store.read()).tasks;
-		expect(saved.status).toBe("pending");
-		expect(saved.attempts).toBe(0);
+		expect(saved?.status).toBe("queued");
+		expect(saved?.attempts).toBe(0);
 	});
 
 	it("runs tasks concurrently in separate worktrees", async () => {
 		for (const name of ["a", "b", "c"]) {
-			await store.addTask({ prompt: `Create ${name}`, gates: [`test -f ${name}.txt`] });
+			await store.addTask({ title: `Create ${name}`, brief: `Create ${name}` });
 		}
 		let active = 0;
 		let maxActive = 0;
@@ -196,15 +241,21 @@ describe("supervisor", () => {
 			active++;
 			maxActive = Math.max(maxActive, active);
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			const name = task.prompt.slice(-1);
-			writeFileSync(join(cwd, `${name}.txt`), `${name}\n`);
+			writeFileSync(join(cwd, `${task.title.slice(-1)}.txt`), "x\n");
 			active--;
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir, concurrency: 3 });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["ls *.txt > /dev/null"]),
+			worktreesDir,
+			concurrency: 3,
+		});
 
-		expect(summary.done).toBe(3);
+		expect(summary.verified).toBe(3);
 		expect(maxActive).toBeGreaterThan(1);
 		expect(new Set((await store.read()).tasks.map((task) => task.commit)).size).toBe(3);
 	});
@@ -213,50 +264,50 @@ describe("supervisor", () => {
 		writeFileSync(join(repo, ".gitignore"), "generated.txt\n");
 		git(repo, "add", ".gitignore");
 		git(repo, "commit", "-q", "-m", "ignore generated.txt");
-		await store.addTask({ prompt: "Generate the file", gates: ["test -f generated.txt"], maxAttempts: 1 });
+		await store.addTask({ title: "Generate the file", brief: "Generate the file" });
 		const runner = new ScriptedRunner(({ cwd }) => {
 			writeFileSync(join(cwd, "generated.txt"), "only in this worktree\n");
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f generated.txt"]),
+			worktreesDir,
+		});
 
-		expect(summary.blocked).toBe(1);
+		expect(summary.parked).toBe(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved.lastFailure).toContain("clean checkout");
-		expect(saved.lastFailure).toContain("Gate `test -f generated.txt` exited 1");
-		expect(existsSync(join(worktreesDir, `${saved.id}.verify`))).toBe(false);
+		expect(saved?.lastFailure).toContain("Gate `test -f generated.txt` exited 1 in a clean checkout of commit");
+		expect(existsSync(join(worktreesDir, `${saved?.id}.verify`))).toBe(false);
 	});
 
 	it("keeps the work on the task branch when the agent switches branches", async () => {
-		await store.addTask({ prompt: "Wander off", gates: ["test -f wandered.txt"] });
+		await store.addTask({ title: "Wander off", brief: "Wander off" });
 		const runner = new ScriptedRunner(({ cwd }) => {
 			git(cwd, "checkout", "-q", "-b", "elsewhere");
 			writeFileSync(join(cwd, "wandered.txt"), "x\n");
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f wandered.txt"]),
+			worktreesDir,
+		});
 
-		expect(summary.done).toBe(1);
+		expect(summary.verified).toBe(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved.commit).toBe(git(repo, "rev-parse", saved.branch));
-		expect(git(repo, "show", `${saved.branch}:wandered.txt`)).toBe("x");
-	});
-
-	it("never blocks a task early for failed agent runs that changed nothing", async () => {
-		await store.addTask({ prompt: "Provider outage", gates: ["true"], maxAttempts: 3 });
-		const runner = new ScriptedRunner(() => ({ error: "overloaded" }));
-
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir });
-
-		expect(summary).toEqual({ done: 0, blocked: 1, retried: 2, interrupted: 0, costUsd: 0 });
-		const [saved] = (await store.read()).tasks;
-		expect(saved.history.map((entry) => entry.outcome)).toEqual(["error", "error", "error"]);
+		expect(saved?.commit).toBe(git(repo, "rev-parse", saved?.branch ?? ""));
+		expect(git(repo, "show", `${saved?.branch}:wandered.txt`)).toBe("x");
 	});
 
 	it("stops an agent run that outlives its attempt time and counts the attempt as failed", async () => {
-		await store.addTask({ prompt: "Hangs", gates: ["true"], maxAttempts: 1 });
+		await store.addTask({ title: "Hangs", brief: "Hangs" });
 		const runner = new ScriptedRunner(
 			({ signal }) =>
 				new Promise<RunResult>((_resolve, reject) => {
@@ -264,16 +315,23 @@ describe("supervisor", () => {
 				}),
 		);
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir, attemptTimeoutMs: 50 });
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			attemptTimeoutMs: 50,
+		});
 
-		expect(summary).toEqual({ done: 0, blocked: 1, retried: 0, interrupted: 0, costUsd: 0 });
+		expect(summary.parked).toBe(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved.history.map((entry) => entry.outcome)).toEqual(["error"]);
-		expect(saved.lastFailure).toContain("did not finish within");
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["error", "error"]);
+		expect(saved?.lastFailure).toContain("did not finish within");
 	});
 
 	it("saves the session file as soon as the runner reports it, so a stopped attempt resumes that session", async () => {
-		await store.addTask({ prompt: "Long task", gates: ["true"] });
+		await store.addTask({ title: "Long task", brief: "Long task" });
 		const controller = new AbortController();
 		const runner = new ScriptedRunner(async ({ signal, onSessionFile }) => {
 			await onSessionFile?.("/sessions/early.jsonl");
@@ -282,61 +340,331 @@ describe("supervisor", () => {
 			return {};
 		});
 
-		const summary = await runSupervisor({ repo, store, runner, worktreesDir, signal: controller.signal });
+		await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			signal: controller.signal,
+		});
 
-		expect(summary.interrupted).toBe(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved.status).toBe("pending");
-		expect(saved.sessionFile).toBe("/sessions/early.jsonl");
+		expect(saved?.status).toBe("queued");
+		expect(saved?.sessionFile).toBe("/sessions/early.jsonl");
+	});
+
+	it("initializes a worktree once, and runs maintenance before every attempt and in every clean checkout", async () => {
+		const logFile = join(root, "commands.log");
+		await store.addTask({ title: "Needs setup", brief: "Needs setup" });
+		const runner = new ScriptedRunner(({ cwd, attempt }) => {
+			writeFileSync(join(cwd, attempt === 1 ? "first.txt" : "done.txt"), "x\n");
+			return {};
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f done.txt"], {
+				initialize: ['echo "init $(basename "$PWD")" >> "$COMMANDS_LOG"'],
+				maintenance: ['echo "maint $(basename "$PWD")" >> "$COMMANDS_LOG"'],
+			}),
+			worktreesDir,
+			env: { COMMANDS_LOG: logFile },
+		});
+
+		expect(summary.verified).toBe(1);
+		expect(readFileSync(logFile, "utf8").trim().split("\n")).toEqual([
+			"init t0001",
+			"maint t0001",
+			"init t0001.verify",
+			"maint t0001.verify",
+			"maint t0001",
+			"init t0001.verify",
+			"maint t0001.verify",
+		]);
+	});
+
+	it("parks a task whose worktree cannot be initialized, without running the agent", async () => {
+		await store.addTask({ title: "Broken setup", brief: "Broken setup" });
+		const runner = new ScriptedRunner(() => ({}));
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"], { initialize: ["echo cannot install; exit 9"] }),
+			worktreesDir,
+		});
+
+		expect(summary.parked).toBe(1);
+		expect(runner.requests).toHaveLength(0);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["error", "error"]);
+		expect(saved?.lastFailure).toContain("Preparing the worktree failed during initialize");
+		expect(saved?.lastFailure).toContain("cannot install");
+		expect(saved?.history[1]?.failingCommand).toBe("echo cannot install; exit 9");
+	});
+
+	it("starts a dependent task from the branch of the task it builds on", async () => {
+		const upstream = (await store.addTask({ title: "Add a", brief: "Add a" })).task;
+		await store.addTask({ title: "Add b on top", brief: "Add b on top", dependsOn: upstream.id });
+		const sawUpstreamWork: boolean[] = [];
+		const runner = new ScriptedRunner(({ cwd, task }) => {
+			if (task.title === "Add a") {
+				writeFileSync(join(cwd, "a.txt"), "a\n");
+			} else {
+				sawUpstreamWork.push(existsSync(join(cwd, "a.txt")));
+				writeFileSync(join(cwd, "b.txt"), "b\n");
+			}
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["test -f a.txt"]), worktreesDir });
+
+		expect(summary.verified).toBe(2);
+		expect(sawUpstreamWork).toEqual([true]);
+		const [first, second] = (await store.read()).tasks;
+		execFileSync("git", ["merge-base", "--is-ancestor", first?.commit ?? "", second?.commit ?? ""], { cwd: repo });
+	});
+
+	it("parks the tasks that build on a parked task, and never runs them", async () => {
+		const upstream = (await store.addTask({ title: "Fails", brief: "Fails" })).task;
+		await store.addTask({ title: "Builds on it", brief: "Builds on it", dependsOn: upstream.id });
+		const runner = new ScriptedRunner(() => ({}));
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["false"]), worktreesDir });
+
+		expect(summary.parked).toBe(2);
+		expect(runner.requests.every((request) => request.task.id === upstream.id)).toBe(true);
+		expect((await store.read()).tasks[1]?.parkedReason).toBe("upstream t0001 parked");
+	});
+
+	it("stops claiming new attempts once the run has spent its cap, and records what each attempt spent", async () => {
+		for (const name of ["a", "b", "c"]) {
+			await store.addTask({ title: `Create ${name}`, brief: `Create ${name}` });
+		}
+		const runner = new ScriptedRunner((request) => {
+			writeFileSync(join(request.cwd, `${request.task.title.slice(-1)}.txt`), "x\n");
+			request.onCost?.(0.6);
+			return {};
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["ls *.txt > /dev/null"]),
+			worktreesDir,
+			spendCapUsd: 1,
+		});
+
+		expect(runner.requests).toHaveLength(2);
+		expect(summary).toMatchObject({ verified: 2, stopReason: "spend_cap" });
+		expect(summary.costUsd).toBeCloseTo(1.2);
+		const tasks = (await store.read()).tasks;
+		expect(tasks.map((task) => task.status)).toEqual(["verified", "verified", "queued"]);
+		expect(tasks[0]?.history.at(-1)?.costUsd).toBe(0.6);
+	});
+
+	it("starts nothing once the --until time has passed", async () => {
+		await store.addTask({ title: "Too late", brief: "Too late" });
+		const runner = new ScriptedRunner(() => ({}));
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			deadline: Date.now() - 1,
+		});
+
+		expect(summary.stopReason).toBe("until");
+		expect(runner.requests).toHaveLength(0);
+		expect((await store.read()).tasks[0]?.status).toBe("queued");
+	});
+
+	it("records every task state change in the run's event log and hands it on", async () => {
+		await store.addTask({ title: "Logged", brief: "Logged" });
+		const events = new RunEventLog(join(root, "run"), "run-1");
+		const handed: TaskEvent[] = [];
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return {};
+		});
+
+		await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+			events,
+			onTaskEvent: (_task, event) => {
+				handed.push(event);
+			},
+		});
+
+		const lines = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as TaskEvent & { run: string; ts: string });
+		expect(lines.map((line) => line.type)).toEqual(["attempt.started", "task.verified"]);
+		expect(lines.every((line) => line.run === "run-1" && line.taskId === "t0001" && Boolean(line.ts))).toBe(true);
+		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "task.verified"]);
 	});
 });
 
-describe("QueueStore", () => {
-	let dir: string;
+describe("remote bases and publishing", () => {
+	let root: string;
+	let origin: string;
+	let repo: string;
+	let worktreesDir: string;
+	let store: QueueStore;
 
-	beforeEach(() => {
-		dir = mkdtempSync(join(tmpdir(), "supervisor-store-"));
+	beforeEach(async () => {
+		root = scratch("supervisor-publish-");
+		origin = join(root, "origin.git");
+		repo = join(root, "clone");
+		worktreesDir = join(root, "worktrees");
+		const seed = join(root, "seed");
+		initRepo(seed);
+		execFileSync("git", ["clone", "-q", "--bare", seed, origin]);
+		execFileSync("git", ["clone", "-q", origin, repo]);
+		configureGit(repo);
+		store = await QueueStore.init(join(root, "state"), { repo: localRepo(repo), baseBranch: "origin/main" });
 	});
 
 	afterEach(() => {
-		rmSync(dir, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("assigns unique ids under concurrent writers", async () => {
-		const store = await QueueStore.init(dir, { baseBranch: "main" });
-		const tasks = await Promise.all(
-			Array.from({ length: 20 }, (_, index) => store.addTask({ prompt: `task ${index}`, gates: ["true"] })),
-		);
-		expect(new Set(tasks.map((task) => task.id)).size).toBe(20);
-		expect((await store.read()).tasks).toHaveLength(20);
+	function recordingPublisher(result: PullRequestRef) {
+		const published: Array<{ task: Task; context: PublishContext }> = [];
+		const publisher: TaskPublisher = {
+			async publish(task, context) {
+				await pushBranch(repo, task.branch);
+				published.push({ task, context });
+				return result;
+			},
+		};
+		return { publisher, published };
+	}
+
+	it("starts task branches from the fetched remote base", async () => {
+		const upstream = join(root, "upstream");
+		execFileSync("git", ["clone", "-q", origin, upstream]);
+		configureGit(upstream);
+		writeFileSync(join(upstream, "later.txt"), "pushed after the clone\n");
+		git(upstream, "add", "later.txt");
+		git(upstream, "commit", "-q", "-m", "later");
+		git(upstream, "push", "-q", "origin", "main");
+
+		const worktree = join(worktreesDir, "t0001");
+		expect(await ensureWorktree(repo, worktree, "relay/later", "origin/main")).toBe(true);
+		expect(existsSync(join(worktree, "later.txt"))).toBe(true);
+		expect(await ensureWorktree(repo, worktree, "relay/later", "origin/main")).toBe(false);
 	});
 
-	it("requeues a blocked task with a fresh attempt budget", async () => {
-		const store = await QueueStore.init(dir, { baseBranch: "main" });
-		const task = await store.addTask({ prompt: "retry me", gates: ["true"] });
-		await store.update(task.id, (current) => {
-			current.status = "blocked";
-			current.attempts = 4;
+	it("publishes a verified task with its final history, its gate runs and its base", async () => {
+		await store.addTask({ title: "Ship it", brief: "Ship it" });
+		const { publisher, published } = recordingPublisher({ number: 12, url: "https://github.com/acme/app/pull/12" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "shipped.txt"), "yes\n");
+			return {};
 		});
-		const requeued = await store.requeue(task.id);
-		expect(requeued.status).toBe("pending");
-		expect(requeued.attempts).toBe(0);
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f shipped.txt"]),
+			worktreesDir,
+			publisher,
+		});
+
+		expect(summary.verified).toBe(1);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.pullRequest).toEqual({ number: 12, url: "https://github.com/acme/app/pull/12" });
+		expect(published[0]?.context.baseBranch).toBe("origin/main");
+		expect(published[0]?.context.gates.map((gate) => gate.command)).toEqual(["test -f shipped.txt"]);
+		expect(published[0]?.task.commit).toBe(saved?.commit);
+		expect(published[0]?.task.history.at(-1)?.outcome).toBe("verified");
+		expect(git(origin, "rev-parse", "refs/heads/relay/ship-it")).toBe(saved?.commit);
 	});
 
-	it("refuses a second live supervisor on the same queue", async () => {
-		const sleeper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"]);
-		try {
-			writeFileSync(join(dir, "supervisor.pid"), `${sleeper.pid}\n`);
-			await expect(acquireSupervisorLock(dir)).rejects.toThrow(`pid ${sleeper.pid}`);
-		} finally {
-			sleeper.kill();
-		}
+	it("publishes work the agent committed itself", async () => {
+		await store.addTask({ title: "Commit it yourself", brief: "Commit it yourself" });
+		const { publisher, published } = recordingPublisher({ number: 7, url: "https://github.com/acme/app/pull/7" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "committed.txt"), "yes\n");
+			git(cwd, "add", "committed.txt");
+			git(cwd, "commit", "-q", "-m", "the agent committed this");
+			return {};
+		});
+
+		await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f committed.txt"]),
+			worktreesDir,
+			publisher,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		expect(published).toHaveLength(1);
+		expect(git(origin, "log", "-1", "--format=%s", "refs/heads/relay/commit-it-yourself")).toBe(
+			"the agent committed this",
+		);
 	});
 
-	it("takes over a lock left by a dead supervisor", async () => {
-		writeFileSync(join(dir, "supervisor.pid"), "999999\n");
-		const release = await acquireSupervisorLock(dir);
-		await release();
-		expect(existsSync(join(dir, "supervisor.pid"))).toBe(false);
+	it("keeps a verified task verified when publishing fails", async () => {
+		await store.addTask({ title: "Offline", brief: "Offline" });
+		const publisher: TaskPublisher = {
+			async publish() {
+				throw new Error("GitHub POST /repos/acme/app/pulls failed with 422");
+			},
+		};
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "made.txt"), "yes\n");
+			return {};
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f made.txt"]), worktreesDir, publisher });
+
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		expect(saved?.commit).toBeDefined();
+		expect(saved?.pullRequest).toBeUndefined();
+		expect(saved?.publishError).toContain("422");
+	});
+
+	it("opens no pull request for a task verified with no changes", async () => {
+		await store.addTask({ title: "Already fine", brief: "Already fine" });
+		let calls = 0;
+		const publisher: TaskPublisher = {
+			async publish() {
+				calls++;
+				return undefined;
+			},
+		};
+
+		await runSupervisor({
+			repo,
+			store,
+			runner: new ScriptedRunner(() => ({})),
+			commands: commands(["true"]),
+			worktreesDir,
+			publisher,
+		});
+
+		expect(calls).toBe(0);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		expect(saved?.commit).toBeUndefined();
 	});
 });

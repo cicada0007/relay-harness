@@ -1,11 +1,50 @@
 export {
-	type AgentLimits,
-	AgentTaskRunner,
-	type AgentTaskRunnerOptions,
-	DEFAULT_AGENT_LIMITS,
-} from "./agent-runner.js";
+	BLUEPRINT_PATH,
+	type Blueprint,
+	type BlueprintScope,
+	DEFAULT_SCOPE_ALLOW,
+	DEFAULT_SCOPE_DENY,
+	gateCommands,
+	loadBlueprint,
+	type OmittedCommand,
+	parseBlueprint,
+	renderBlueprint,
+	writeBlueprint,
+} from "./blueprint.js";
+export { type DetectBlueprintOptions, type DetectedBlueprint, detectBlueprint } from "./blueprint-detect.js";
+export { detectProject, type ProjectDetection, proposeBlueprint } from "./detect.js";
+export { newRunId, RunEventLog, runDirFor } from "./events.js";
 export { formatGateFailure, type GateReport, type GateRun, runGates } from "./gates.js";
-export { resolveSupervisorPaths, type SupervisorPaths } from "./git.js";
-export { acquireSupervisorLock, DEFAULT_MAX_ATTEMPTS, type NewTask, QueueStore } from "./store.js";
-export { runSupervisor, type SupervisorOptions, type SupervisorSummary } from "./supervisor.js";
+export { currentBranch, defaultBaseBranch, mainCheckout } from "./git.js";
+export {
+	createPullRequest,
+	GitHubError,
+	type GitHubTokenSource,
+	getIssue,
+	type IssueDetails,
+	listOpenIssuesWithLabel,
+	resolveGitHubToken,
+} from "./github.js";
+export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
+export { formatDuration, GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
+export {
+	type AddedTask,
+	acquireSupervisorLock,
+	type Claim,
+	DEFAULT_TURN_BUDGET,
+	findTask,
+	MAX_ATTEMPTS,
+	type NewTask,
+	orderedTasks,
+	QueueStore,
+	runningSupervisorPid,
+	slugify,
+} from "./store.js";
+export {
+	type QueueCommands,
+	runSupervisor,
+	type StopReason,
+	type SupervisorOptions,
+	type SupervisorSummary,
+} from "./supervisor.js";
 export type * from "./types.js";

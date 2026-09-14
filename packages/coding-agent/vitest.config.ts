@@ -6,6 +6,7 @@ const aiSrcOAuth = fileURLToPath(new URL("../ai/src/oauth.ts", import.meta.url))
 const aiSrcMcp = fileURLToPath(new URL("../ai/src/mcp.ts", import.meta.url));
 const agentSrcIndex = fileURLToPath(new URL("../agent/src/index.ts", import.meta.url));
 const tuiSrcIndex = fileURLToPath(new URL("../tui/src/index.ts", import.meta.url));
+const supervisorSrcIndex = fileURLToPath(new URL("../supervisor/src/index.ts", import.meta.url));
 
 export default defineConfig({
 	test: {
@@ -40,6 +41,7 @@ export default defineConfig({
 			{ find: /^@relay\/ai\/mcp$/, replacement: aiSrcMcp },
 			{ find: /^@relay\/agent-core$/, replacement: agentSrcIndex },
 			{ find: /^@relay\/tui$/, replacement: tuiSrcIndex },
+			{ find: /^@relay\/supervisor$/, replacement: supervisorSrcIndex },
 		],
 	},
 });

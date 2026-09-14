@@ -1,6 +1,24 @@
-export type TaskStatus = "pending" | "running" | "done" | "blocked";
+export type TaskPriority = "high" | "normal" | "low";
 
-export type AttemptOutcome = "passed" | "gate_failed" | "error" | "no_progress" | "interrupted";
+export const TASK_PRIORITIES: readonly TaskPriority[] = ["high", "normal", "low"];
+
+/**
+ * queued: waiting for an attempt. running: an attempt is in progress. verified: the supervisor's own gates passed in a
+ * clean checkout. parked: stopped with a reason, and the queue moved on. removed: taken off the queue by hand.
+ */
+export type TaskStatus = "queued" | "running" | "verified" | "parked" | "removed";
+
+export type TaskSource = { kind: "text" } | { kind: "issue"; repo: string; number: number; url: string };
+
+export type AttemptOutcome = "verified" | "gate_failed" | "error" | "interrupted";
+
+/** One command the supervisor ran in the clean checkout of an attempt's final commit. */
+export interface GateResult {
+	command: string;
+	exitCode: number | null;
+	timedOut: boolean;
+	durationMs: number;
+}
 
 export interface AttemptRecord {
 	attempt: number;
@@ -10,6 +28,14 @@ export interface AttemptRecord {
 	detail?: string;
 	/** What the attempt spent on models, in US dollars, as its runner reported. */
 	costUsd?: number;
+	/** Assistant turns the attempt used. */
+	turns?: number;
+	/** The commit that was verified, or that failed verification. */
+	commit?: string;
+	/** The supervisor's own gate runs, when verification got that far. */
+	gates?: GateResult[];
+	/** The command that failed, when one did. */
+	failingCommand?: string;
 }
 
 export interface PullRequestRef {
@@ -17,44 +43,78 @@ export interface PullRequestRef {
 	url: string;
 }
 
+export interface TaskBudgets {
+	/** Assistant turns per attempt. The runner stops the session when they are used up. */
+	turns: number;
+	/** Model spend per attempt in US dollars. Unset means only the run's spend cap applies. */
+	usd?: number;
+}
+
 export interface Task {
 	id: string;
-	prompt: string;
-	/** Shell commands that must all exit 0 before the task counts as done. Empty means the queue defaults. */
-	gates: string[];
+	/** Lowercase words from the title, unique in the queue. Names the branch and the report. */
+	slug: string;
+	title: string;
+	/** What the agent is asked to do. */
+	brief: string;
+	source: TaskSource;
+	priority: TaskPriority;
+	/** Arrival order. Within a priority, lower runs first. */
+	seq: number;
+	/** The task this one builds on. It starts from that task's branch once that task is verified. */
+	dependsOn?: string;
 	status: TaskStatus;
 	/** Completed attempts. Interrupted attempts are not counted. */
 	attempts: number;
 	maxAttempts: number;
 	branch: string;
 	sessionFile?: string;
-	commit?: string;
+	budgets: TaskBudgets;
+	history: AttemptRecord[];
+	/** Why the last attempt was not verified. */
 	lastFailure?: string;
-	/** Worktree fingerprint after the last failed attempt, used to detect attempts that changed nothing. */
-	lastFingerprint?: string;
-	/** Setup commands have completed in the task's current worktree. */
-	setupCompleted?: boolean;
+	/** Why the task stopped, once it is parked. */
+	parkedReason?: string;
+	/** The verified commit. Absent when the task was verified with no changes. */
+	commit?: string;
 	pullRequest?: PullRequestRef;
-	/** Why pushing or opening the pull request failed. The task itself stays done. */
+	/** Why pushing or opening the pull request failed. The task itself stays verified. */
 	publishError?: string;
+	reportPath?: string;
+	/** `initialize` has completed in the task's current worktree. */
+	initialized?: boolean;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
 	finishedAt?: number;
-	history: AttemptRecord[];
+}
+
+export interface RepoIdentity {
+	/** GitHub owner, or `local` for a repository without a GitHub origin. */
+	owner: string;
+	name: string;
+	/** Absolute path of the main checkout. */
+	path: string;
+	/** `owner/name` on GitHub, when origin points there. */
+	github?: string;
 }
 
 export interface QueueFile {
-	version: 1;
-	/** Branch or remote ref new task branches start from, for example `main` or `origin/main`. */
+	version: 2;
+	repo: RepoIdentity;
+	/** Branch or remote ref new task branches start from, for example `origin/main`. */
 	baseBranch: string;
-	defaultGates: string[];
-	/** Run once in each new task worktree before the agent starts, for example a dependency install. */
-	setup?: string[];
-	/** GitHub repository (`owner/name`) that done tasks are opened against as pull requests. */
-	githubRepo?: string;
-	nextId: number;
+	nextSeq: number;
 	tasks: Task[];
+}
+
+/** What a second attempt is told about the first. */
+export interface RetryBrief {
+	/** The supervisor's gate output from the attempt that was not verified. */
+	failure: string;
+	failingCommand?: string;
+	/** Files the task has changed so far, relative to the repository root. */
+	changedFiles: string[];
 }
 
 export interface RunRequest {
@@ -62,9 +122,9 @@ export interface RunRequest {
 	/** Isolated git worktree the agent must work in. */
 	cwd: string;
 	attempt: number;
+	/** The blueprint's test, lint and build commands, in that order. */
 	gates: string[];
-	/** Failure output from the previous attempt, if any. */
-	feedback?: string;
+	retry?: RetryBrief;
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */
 	onSessionFile?: (sessionFile: string) => Promise<void>;
@@ -74,13 +134,29 @@ export interface RunRequest {
 
 export interface RunResult {
 	sessionFile?: string;
+	/** Why the run failed. A run stopped at its turn budget did not fail: its work is still verified. */
 	error?: string;
+	turns?: number;
+	stoppedAtTurnBudget?: boolean;
 }
 
 export interface TaskRunner {
 	run(request: RunRequest): Promise<RunResult>;
 }
 
+export interface PublishContext {
+	/** The supervisor's gate runs on the verified commit. */
+	gates: GateResult[];
+	/** The branch the pull request targets: the base branch, or the upstream task's branch. */
+	baseBranch: string;
+}
+
 export interface TaskPublisher {
-	publish(task: Task, gates: string[]): Promise<PullRequestRef | undefined>;
+	publish(task: Task, context: PublishContext): Promise<PullRequestRef | undefined>;
+}
+
+export interface TaskEvent {
+	type: string;
+	taskId?: string;
+	[key: string]: unknown;
 }

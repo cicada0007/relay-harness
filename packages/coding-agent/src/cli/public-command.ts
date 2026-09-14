@@ -18,6 +18,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runQueueCommand } from "./queue-command.js";
 
 export interface PublicCommandResult {
 	handled: boolean;
@@ -104,6 +105,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runInternalAgentCommand("send", args.slice(1));
 		case "schedule":
 			return runNestedAgentCommand("schedule", "cron", args.slice(1));
+		case "queue":
+			return runQueue(args.slice(1));
 		case "status":
 			return runStatus(args.slice(1));
 		case "doctor":
@@ -242,6 +245,23 @@ async function runNestedAgentCommand(
 		return HANDLED;
 	}
 	await handleDaemonCommand(["daemon", internalCommand, ...args]);
+	return HANDLED;
+}
+
+async function runQueue(args: string[]): Promise<PublicCommandResult> {
+	const subcommand = args[0];
+	const children = getChildCommandSpecs(["queue"]).map((spec) => spec.path.at(-1)!);
+	if (!subcommand || !children.includes(subcommand)) {
+		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
+		return fail(
+			subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.",
+			suggestion ? `Did you mean "${APP_NAME} queue ${suggestion}"?` : `Run "${APP_NAME} help queue" for usage.`,
+		);
+	}
+	const code = await runQueueCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
 	return HANDLED;
 }
 

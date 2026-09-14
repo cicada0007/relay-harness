@@ -174,3 +174,53 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - the copy names no team, plan or pricing page, and says what a report contains.
 - **Stays removed:** `/relay`, `/connect relay`, the onboarding account step and the account line on `/session`.
 - **Coverage:** the hook sits in the runtime factory in `main.ts`, the only place sessions are created, so daemon-worker sessions report too. Step 2 queue runs therefore need no extra wiring.
+
+### D-25 A queue keeps its working files beside it
+
+- **Decision:** under `~/.relay/agent/supervisor/<owner>/<repo>/`:
+  - `queue.json` and its lock;
+  - `worktrees/<task-id>` for task worktrees, and `worktrees/<task-id>.verify` for clean checkouts while they run;
+  - `sessions/` for task sessions;
+  - `runs/<run-id>/events.jsonl` per run, and `runs/unattended.log` for detached runs.
+- **Reason:** nothing lands in the repository or next to it except the blueprint and the task branches.
+
+### D-26 Pushing with a GitHub token
+
+- **Decision:** when a token is found (D-07), the push passes a one-off github.com credential helper that reads the token from the git process's environment. The token never goes into git config, the remote URL or argv.
+- **Why not the checkout's own credentials:** an unattended run cannot answer a prompt, and the token is the one D-07 already chose for the API calls.
+
+### D-27 The base branch
+
+- **Decision:** when a queue is created, its base is origin's default branch (`origin/<name>`) if origin has one, otherwise the branch the checkout is on. A remote base is fetched before each new worktree, so tasks start from what is published.
+
+### D-28 Task text and issue text
+
+- **Text:** the first line is the title; the whole text is the brief.
+- **Issue:** the title is the issue title; the brief is the title, the body and the issue URL. The pull request body says `Closes #<n>`.
+
+### D-29 A session stopped at its turn budget is still verified
+
+- **Decision:** a session stopped at its turn budget is committed and verified like any other, and the gates decide. Only a failed run (a model error, or the attempt time limit) skips verification.
+
+### D-30 `--until`
+
+- **Decision:** `--until` takes a time of day (`07:00`, the next time it comes round, local time), a duration from now (`8h`, `90m`), or a date and time. A detached runner is handed the absolute time, so it cannot drift from what was asked.
+
+### D-31 The supervisor's tests run in CI
+
+- **Context:** the v0.6.89 `packages/supervisor` tests were not in the CI test matrix, and the package was not in the root build.
+- **Decision:** add both. coding-agent now depends on the engine, so the root build builds it before coding-agent.
+
+### D-32 Exit codes of `relay queue run`
+
+- **Decision:** exit 2 when the run parked a task, 0 when every task it finished was verified, 1 on an error that stopped the run.
+
+### D-33 How an attempt ends (corrects D-23)
+
+- **Context:** D-23 said an attempt is done when the goal is marked complete or the session's gates pass. The session code works differently: while a goal is active, every turn ends with a goal continuation, and autonomous mode checks its gates only once the goal is no longer active.
+- **Decision:** keep the goal. An attempt ends when:
+  - the model marks the goal complete and the blueprint gates then pass in the session;
+  - a model call fails;
+  - or the turn budget is used up, which in practice is the bound.
+- **After it ends:** the supervisor verifies every attempt except a failed model call.
+- **Tests:** a scripted model cannot mark a goal complete, so the end-to-end runner tests give tasks small turn budgets.
