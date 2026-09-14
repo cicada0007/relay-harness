@@ -142,6 +142,7 @@ export {
 export type { ReadonlyFooterDataProvider } from "./core/footer-data-provider.js";
 export { convertToLlm } from "./core/messages.js";
 export { ModelRegistry } from "./core/model-registry.js";
+export { findInitialModel } from "./core/model-resolver.js";
 export type {
 	PackageManager,
 	PathMetadata,
@@ -397,9 +398,11 @@ export {
 	initTheme,
 	Theme,
 	type ThemeColor,
+	theme,
 } from "./modes/interactive/theme/theme.js";
 // Clipboard utilities
 export { copyToClipboard } from "./utils/clipboard.js";
 export { parseFrontmatter, stripFrontmatter } from "./utils/frontmatter.js";
+export { openUrl } from "./utils/open-url.js";
 // Shell utilities
 export { getShellConfig } from "./utils/shell.js";

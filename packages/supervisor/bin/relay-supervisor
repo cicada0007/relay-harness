@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PACKAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$PACKAGE_DIR/../.." && pwd)"
+TSX_BIN="$REPO_ROOT/node_modules/.bin/tsx"
+if [[ ! -x "$TSX_BIN" ]]; then
+  echo "tsx not found at $TSX_BIN. Run npm install from the repo root first." >&2
+  exit 1
+fi
+
+# The root tsconfig maps @relay/* to package sources, so a source checkout runs its own code instead of
+# whatever was last built into dist. Exported so a detached supervisor resolves modules the same way.
+export TSX_TSCONFIG_PATH="$REPO_ROOT/tsconfig.json"
+exec "$TSX_BIN" --tsconfig "$TSX_TSCONFIG_PATH" "$PACKAGE_DIR/src/cli.ts" "$@"

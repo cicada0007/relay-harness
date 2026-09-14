@@ -1,0 +1,270 @@
+import { existsSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
+
+export type CommandKind = "setup" | "test" | "lint" | "typecheck" | "build";
+
+export const COMMAND_KINDS: readonly CommandKind[] = ["setup", "test", "lint", "typecheck", "build"];
+
+export interface DetectedCommand {
+	kind: CommandKind;
+	command: string;
+	/** Where the command came from, shown next to it so the user can judge it. */
+	source: string;
+}
+
+export interface ProjectDetection {
+	stack: string[];
+	runtime?: string;
+	/** Candidates in priority order; the first of each kind is the default. */
+	candidates: DetectedCommand[];
+	services: string[];
+	secrets: string[];
+	notes: string[];
+}
+
+/** Reads the project's own files to propose how to set it up and verify it. Never runs anything. */
+export async function detectProject(dir: string): Promise<ProjectDetection> {
+	const detection: ProjectDetection = { stack: [], candidates: [], services: [], secrets: [], notes: [] };
+	await detectMakefile(dir, detection);
+	await detectNode(dir, detection);
+	await detectPython(dir, detection);
+	await detectGo(dir, detection);
+	await detectRust(dir, detection);
+	await detectCi(dir, detection);
+	detection.services = await detectServices(dir);
+	detection.secrets = await detectSecrets(dir);
+	return detection;
+}
+
+export function defaultCommands(detection: ProjectDetection): Partial<Record<CommandKind, DetectedCommand>> {
+	const chosen: Partial<Record<CommandKind, DetectedCommand>> = {};
+	for (const candidate of detection.candidates) {
+		chosen[candidate.kind] ??= candidate;
+	}
+	return chosen;
+}
+
+function add(detection: ProjectDetection, kind: CommandKind, command: string, source: string): void {
+	if (!detection.candidates.some((candidate) => candidate.kind === kind && candidate.command === command)) {
+		detection.candidates.push({ kind, command, source });
+	}
+}
+
+async function detectMakefile(dir: string, detection: ProjectDetection): Promise<void> {
+	const makefile = await readText(join(dir, "Makefile"));
+	if (!makefile) return;
+	const targets = new Set([...makefile.matchAll(/^([A-Za-z0-9_.-]+)\s*:(?!=)/gm)].map((match) => match[1]));
+	const map: Array<[CommandKind, string[]]> = [
+		["setup", ["install", "setup", "deps", "bootstrap"]],
+		["test", ["test", "tests", "check"]],
+		["lint", ["lint"]],
+		["typecheck", ["typecheck", "type-check"]],
+		["build", ["build"]],
+	];
+	for (const [kind, names] of map) {
+		const target = names.find((name) => targets.has(name));
+		if (target) add(detection, kind, `make ${target}`, "Makefile");
+	}
+}
+
+async function detectNode(dir: string, detection: ProjectDetection): Promise<void> {
+	const pkg = await readJson(join(dir, "package.json"));
+	if (!pkg) return;
+	const manager = nodePackageManager(dir);
+	detection.stack.push(`Node (${manager.name})`);
+	detection.runtime ??= await nodeRuntime(dir, pkg);
+	add(detection, "setup", manager.install, manager.lockfile ?? "package.json");
+
+	const scripts = isRecord(pkg.scripts) ? pkg.scripts : {};
+	const script = (name: string) => (typeof scripts[name] === "string" ? name : undefined);
+	const test = script("test");
+	if (test && !/no test specified/.test(String(scripts.test))) {
+		add(detection, "test", `${manager.name} run test`, "package.json scripts");
+	}
+	for (const [kind, names] of [
+		["lint", ["lint"]],
+		["typecheck", ["typecheck", "type-check", "check-types", "tsc"]],
+		["build", ["build"]],
+	] as Array<[CommandKind, string[]]>) {
+		const name = names.map(script).find(Boolean);
+		if (name) add(detection, kind, `${manager.name} run ${name}`, "package.json scripts");
+	}
+	if (pkg.workspaces || existsSync(join(dir, "pnpm-workspace.yaml"))) {
+		detection.notes.push("Workspaces detected; commands run from the repository root.");
+	}
+}
+
+function nodePackageManager(dir: string): { name: string; install: string; lockfile?: string } {
+	if (existsSync(join(dir, "pnpm-lock.yaml"))) {
+		return { name: "pnpm", install: "pnpm install --frozen-lockfile", lockfile: "pnpm-lock.yaml" };
+	}
+	if (existsSync(join(dir, "bun.lock")) || existsSync(join(dir, "bun.lockb"))) {
+		return { name: "bun", install: "bun install --frozen-lockfile", lockfile: "bun.lock" };
+	}
+	if (existsSync(join(dir, "yarn.lock"))) {
+		const berry = existsSync(join(dir, ".yarnrc.yml"));
+		return {
+			name: "yarn",
+			install: berry ? "yarn install --immutable" : "yarn install --frozen-lockfile",
+			lockfile: "yarn.lock",
+		};
+	}
+	if (existsSync(join(dir, "package-lock.json"))) {
+		return { name: "npm", install: "npm ci", lockfile: "package-lock.json" };
+	}
+	return { name: "npm", install: "npm install" };
+}
+
+async function nodeRuntime(dir: string, pkg: Record<string, unknown>): Promise<string | undefined> {
+	for (const file of [".nvmrc", ".node-version"]) {
+		const version = (await readText(join(dir, file)))?.trim();
+		if (version) return `node ${version.replace(/^v/, "")}`;
+	}
+	const engines = isRecord(pkg.engines) ? pkg.engines : undefined;
+	return typeof engines?.node === "string" ? `node ${engines.node}` : undefined;
+}
+
+async function detectPython(dir: string, detection: ProjectDetection): Promise<void> {
+	const pyproject = (await readText(join(dir, "pyproject.toml"))) ?? "";
+	const requirements = (await readText(join(dir, "requirements.txt"))) ?? "";
+	const devRequirements = (await readText(join(dir, "requirements-dev.txt"))) ?? "";
+	if (!pyproject && !requirements && !existsSync(join(dir, "setup.py"))) return;
+
+	let runner = "";
+	if (existsSync(join(dir, "uv.lock"))) {
+		detection.stack.push("Python (uv)");
+		add(detection, "setup", "uv sync", "uv.lock");
+		runner = "uv run ";
+	} else if (existsSync(join(dir, "poetry.lock"))) {
+		detection.stack.push("Python (poetry)");
+		add(detection, "setup", "poetry install", "poetry.lock");
+		runner = "poetry run ";
+	} else if (requirements) {
+		detection.stack.push("Python (pip)");
+		const dev = devRequirements ? " -r requirements-dev.txt" : "";
+		add(detection, "setup", `python -m pip install -r requirements.txt${dev}`, "requirements.txt");
+		runner = "python -m ";
+	} else {
+		detection.stack.push("Python (pip)");
+		add(detection, "setup", "python -m pip install -e .", "pyproject.toml");
+		runner = "python -m ";
+	}
+	const version = (await readText(join(dir, ".python-version")))?.trim();
+	detection.runtime ??= version ? `python ${version}` : undefined;
+
+	const everything = `${pyproject}\n${requirements}\n${devRequirements}`;
+	if (/pytest/.test(everything) || existsSync(join(dir, "tests")) || existsSync(join(dir, "test"))) {
+		add(detection, "test", `${runner}pytest`, "pytest");
+	}
+	if (/\[tool\.ruff/.test(pyproject) || existsSync(join(dir, "ruff.toml")) || existsSync(join(dir, ".ruff.toml"))) {
+		add(detection, "lint", `${runner}ruff check .`, "ruff config");
+	}
+	if (/\[tool\.mypy/.test(pyproject) || existsSync(join(dir, "mypy.ini"))) {
+		add(detection, "typecheck", `${runner}mypy .`, "mypy config");
+	}
+}
+
+async function detectGo(dir: string, detection: ProjectDetection): Promise<void> {
+	const gomod = await readText(join(dir, "go.mod"));
+	if (!gomod) return;
+	detection.stack.push("Go");
+	const version = gomod.match(/^go\s+(\S+)/m)?.[1];
+	detection.runtime ??= version ? `go ${version}` : undefined;
+	add(detection, "setup", "go mod download", "go.mod");
+	add(detection, "test", "go test ./...", "go.mod");
+	add(detection, "lint", "go vet ./...", "go.mod");
+	add(detection, "build", "go build ./...", "go.mod");
+}
+
+async function detectRust(dir: string, detection: ProjectDetection): Promise<void> {
+	if (!existsSync(join(dir, "Cargo.toml"))) return;
+	detection.stack.push("Rust");
+	add(detection, "setup", "cargo fetch", "Cargo.toml");
+	add(detection, "test", "cargo test", "Cargo.toml");
+	add(detection, "typecheck", "cargo check --all-targets", "Cargo.toml");
+	add(detection, "build", "cargo build", "Cargo.toml");
+}
+
+const CI_PATTERNS: Array<[CommandKind, RegExp]> = [
+	["lint", /\b(lint|eslint|biome check|ruff|golangci-lint|clippy|flake8)\b/],
+	["typecheck", /\b(typecheck|type-check|tsc\b|mypy|pyright)\b/],
+	["test", /\b(test|tests|pytest|vitest|jest|go test|cargo test)\b/],
+	["build", /\bbuild\b/],
+];
+
+/** CI is what the team already runs, but its steps depend on CI-only context, so its commands rank last. */
+async function detectCi(dir: string, detection: ProjectDetection): Promise<void> {
+	const workflowsDir = join(dir, ".github", "workflows");
+	if (!existsSync(workflowsDir)) return;
+	for (const file of (await readdir(workflowsDir)).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+		let workflow: unknown;
+		try {
+			workflow = parseYaml((await readText(join(workflowsDir, file))) ?? "");
+		} catch {
+			continue;
+		}
+		const jobs = isRecord(workflow) && isRecord(workflow.jobs) ? Object.values(workflow.jobs) : [];
+		for (const job of jobs) {
+			const steps = isRecord(job) && Array.isArray(job.steps) ? job.steps : [];
+			for (const step of steps) {
+				if (!isRecord(step) || typeof step.run !== "string") continue;
+				for (const line of step.run.split("\n").map((part) => part.trim())) {
+					if (!line || line.includes("${{") || /^(echo|cd|export|if|fi|then|else)\b/.test(line)) continue;
+					const kind = CI_PATTERNS.find(([, pattern]) => pattern.test(line))?.[0];
+					if (kind) add(detection, kind, line, `.github/workflows/${file}`);
+				}
+			}
+		}
+	}
+}
+
+async function detectServices(dir: string): Promise<string[]> {
+	for (const file of ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"]) {
+		const text = await readText(join(dir, file));
+		if (!text) continue;
+		try {
+			const compose: unknown = parseYaml(text);
+			if (isRecord(compose) && isRecord(compose.services)) {
+				return Object.keys(compose.services).map((name) => `${name} (${file})`);
+			}
+		} catch {
+			return [];
+		}
+	}
+	return [];
+}
+
+async function detectSecrets(dir: string): Promise<string[]> {
+	for (const file of [".env.example", ".env.sample", ".env.template", "example.env"]) {
+		const text = await readText(join(dir, file));
+		if (text) {
+			return [...text.matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=/gm)].map((match) => match[1]);
+		}
+	}
+	return [];
+}
+
+async function readText(path: string): Promise<string | undefined> {
+	try {
+		return await readFile(path, "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+async function readJson(path: string): Promise<Record<string, unknown> | undefined> {
+	const text = await readText(path);
+	if (!text) return undefined;
+	try {
+		const value: unknown = JSON.parse(text);
+		return isRecord(value) ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
