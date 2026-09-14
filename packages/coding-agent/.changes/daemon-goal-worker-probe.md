@@ -1,1 +1,0 @@
-- A daemon worker running an active goal that sends nothing for two minutes, with its connection still open, now gets a request. If the request is not answered within 10 seconds, the worker is replaced as if it had crashed.

@@ -1,6 +1,6 @@
 {
 	"name": "@relay/supervisor",
-	"version": "0.6.88",
+	"version": "0.6.89",
 	"description": "Long-running task queue supervisor that drives Relay coding agents through verified, retried, isolated tasks",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -18,9 +18,9 @@
 		"test": "vitest --run"
 	},
 	"dependencies": {
-		"@relay/ai": "^0.6.88",
-		"@relay/coding-agent": "^0.6.88",
-		"@relay/tui": "^0.6.88",
+		"@relay/ai": "^0.6.89",
+		"@relay/coding-agent": "^0.6.89",
+		"@relay/tui": "^0.6.89",
 		"yaml": "^2.9.0"
 	},
 	"author": "Relay",

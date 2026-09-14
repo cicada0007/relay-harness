@@ -1,3 +1,0 @@
-- Removed the `relay ci auth` command and its GitHub OIDC attestation exchange.
-- Removed the Relay account: the first-run sign-in step, `/account` and `/relay`, `/connect relay`, session cost reporting, and the `relayUsageReporting` setting.
-- Removed the bundled `relayevals` skill.
