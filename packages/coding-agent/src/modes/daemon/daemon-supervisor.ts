@@ -5915,7 +5915,7 @@ export class DaemonSupervisor {
 	}
 
 	/**
-	 * Verdict on whether a pid is still the process we launched. Callers must
+	 * Tells whether a pid is still the process we launched. Callers must
 	 * be conservative in both directions: signal a pid only on "current"
 	 * (never SIGKILL a recycled pid), and clean up a registration only on
 	 * "gone"/"replaced" (never orphan a live worker because a transient
@@ -6061,7 +6061,7 @@ export class DaemonSupervisor {
 		// signal a recycled pid) while an unknown identity counts as alive (never
 		// clean up a possibly-live worker on a transient lookup failure). kill(0)
 		// runs on every poll; the expensive identity check is throttled.
-		let identityVerdict: "current" | "replaced" | "gone" | "unknown" = "current";
+		let identityState: "current" | "replaced" | "gone" | "unknown" = "current";
 		let identityCheckedAt = 0;
 		const isWorkerProcessAlive = () => {
 			if (directChild) {
@@ -6073,9 +6073,9 @@ export class DaemonSupervisor {
 			const now = Date.now();
 			if (now - identityCheckedAt >= LIVENESS_IDENTITY_RECHECK_MS) {
 				identityCheckedAt = now;
-				identityVerdict = this.processIdentity(entryPid, entryStartId);
+				identityState = this.processIdentity(entryPid, entryStartId);
 			}
-			return identityVerdict !== "replaced" && identityVerdict !== "gone";
+			return identityState !== "replaced" && identityState !== "gone";
 		};
 		const gracefulDeadline = Date.now() + (force ? 500 : 2000);
 		while (isWorkerProcessAlive() && Date.now() < gracefulDeadline) {
@@ -6086,7 +6086,7 @@ export class DaemonSupervisor {
 			if (directChild) {
 				sigkillSent = directChild.child.kill("SIGKILL");
 			} else if (this.processIdentity(entryPid, entryStartId) === "current") {
-				// Fresh, unthrottled check: the cached verdict may be up to 500ms
+				// Fresh, unthrottled check: the cached answer may be up to 500ms
 				// old, long enough for the pid to be recycled.
 				signalProcessGroupOrProcess(entryPid, "SIGKILL");
 				sigkillSent = true;
@@ -6156,7 +6156,7 @@ export class DaemonSupervisor {
 		// A replaced pid counts as gone (never SIGKILL a recycled pid); an
 		// unobservable identity counts as alive (never clean up a possibly-live
 		// worker). kill(0) probes every poll; ps-backed checks are throttled.
-		let stoppedVerdict = true;
+		let stoppedState = true;
 		let stoppedCanSignal = processStartId !== undefined;
 		let stoppedCheckedAt = 0;
 		const isStoppedProcessAlive = () => {
@@ -6165,23 +6165,23 @@ export class DaemonSupervisor {
 			}
 			const now = Date.now();
 			if (now - stoppedCheckedAt < LIVENESS_IDENTITY_RECHECK_MS) {
-				return stoppedVerdict;
+				return stoppedState;
 			}
 			stoppedCheckedAt = now;
 			if (!isProcessAlive(pid)) {
-				stoppedVerdict = false;
+				stoppedState = false;
 			} else if (processStartId === undefined) {
-				stoppedVerdict = true;
+				stoppedState = true;
 				// Without an identity captured while the original worker was known
 				// alive, this pid may now belong to an unrelated process. Keep
 				// waiting for it to disappear, but never escalate by pid alone.
 				stoppedCanSignal = false;
 			} else {
 				const observed = getProcessStartId(pid);
-				stoppedVerdict = observed !== processStartId ? observed === undefined : true;
+				stoppedState = observed !== processStartId ? observed === undefined : true;
 				stoppedCanSignal = observed === processStartId;
 			}
-			return stoppedVerdict;
+			return stoppedState;
 		};
 		const sigkillDeadline = Date.now() + STOP_FINALIZATION_SIGKILL_GRACE_MS;
 		let killed = false;
@@ -6194,7 +6194,7 @@ export class DaemonSupervisor {
 			}
 			if (!killed && stoppedCanSignal && Date.now() >= sigkillDeadline) {
 				// Fresh, unthrottled identity check right before signalling: the
-				// cached verdict may be up to 500ms old, long enough for the pid
+				// cached answer may be up to 500ms old, long enough for the pid
 				// to be recycled by an unrelated process. A transiently
 				// unobservable identity skips this attempt but keeps escalation
 				// armed so a wedged worker is still killed on a later pass.

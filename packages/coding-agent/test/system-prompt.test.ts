@@ -328,7 +328,7 @@ describe("buildSystemPrompt", () => {
 						id: "refinement_reviewer",
 						kind: "subagent",
 						title: "Refinement reviewer",
-						content: "Review proposed harness edits for scope, evidence, and unintended behavior.",
+						content: "Review proposed harness edits for scope, justification, and unintended behavior.",
 						path: "review",
 						reference: {},
 						arguments: {},
@@ -345,7 +345,7 @@ describe("buildSystemPrompt", () => {
 					id: "refine_1",
 					trigger: "Observed validation miss",
 					changes: ["create memory:validation"],
-					evidence: "manual test",
+					rationale: "manual test",
 					outcome: "Future runs should name npm run check.",
 					created_at: "2026-06-08T00:00:00.000Z",
 				},
@@ -644,7 +644,7 @@ describe("buildSystemPrompt", () => {
 			cwd: "/repo",
 		});
 
-		expect(prompt.indexOf("Treat harness refinement as a small, evidence-backed update")).toBeLessThan(
+		expect(prompt.indexOf("Treat continual harness refinement as a small update made after observing")).toBeLessThan(
 			prompt.indexOf("extra instruction"),
 		);
 		expect(prompt).not.toContain("Call at most one built-in tool per turn.");

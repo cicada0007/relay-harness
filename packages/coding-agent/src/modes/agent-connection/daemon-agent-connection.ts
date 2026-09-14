@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import type { ImageContent, ServiceTier, Transport } from "@relay/ai";
 import { appendRotatingLog, getAgentLogPath, getDaemonLogPath } from "../../config.js";
-import type { AgentSessionMessageReceipt, AgentSessionMessageSafetyStatus } from "../../core/agent-messages.js";
+import type { AgentSessionMessageDelivery, AgentSessionMessageSafetyStatus } from "../../core/agent-messages.js";
 import type { AgentSessionEvent } from "../../core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
@@ -865,8 +865,8 @@ export class DaemonAgentConnection implements AgentConnection {
 		return data.heartbeat ?? undefined;
 	}
 
-	async sendAgentMessage(targetActiveSessionId: string, message: string): Promise<AgentSessionMessageReceipt> {
-		return this.requestData<AgentSessionMessageReceipt>({
+	async sendAgentMessage(targetActiveSessionId: string, message: string): Promise<AgentSessionMessageDelivery> {
+		return this.requestData<AgentSessionMessageDelivery>({
 			type: "send_message",
 			targetActiveSessionId,
 			message,

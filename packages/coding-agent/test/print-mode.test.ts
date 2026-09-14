@@ -693,7 +693,7 @@ describe("runPrintMode", () => {
 
 		expect(exitCode).toBe(1);
 		expect(errorSpy).toHaveBeenCalledWith(
-			"Autonomous run stopped before terminal evidence; maxContinuations reached (3/3)",
+			"Autonomous run stopped before the task was shown complete; maxContinuations reached (3/3)",
 		);
 	});
 

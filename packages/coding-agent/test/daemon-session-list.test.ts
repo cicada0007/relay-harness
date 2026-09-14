@@ -263,7 +263,7 @@ describe("buildSessionList", () => {
 					isStreaming: false,
 					hasRunningRlmChildren: false,
 					messages: oneMessage,
-					// No current summary verdict — a resident finished subagent never gets one.
+					// No current summary status — a resident finished subagent never gets one.
 					metadata: { kind: "subagent", createdAt: 1, parentActiveSessionId: "parent", rlmChildId: "c1" },
 				}),
 			],
@@ -408,7 +408,7 @@ describe("buildSessionList", () => {
 		expect(entry?.lifecycle).toBe("live");
 	});
 
-	it("carries the persisted recap and verdict for off-daemon sessions", () => {
+	it("carries the persisted recap and status for off-daemon sessions", () => {
 		const path = resolve("/tmp/project/done.jsonl");
 		const [entry] = buildSessionList(
 			[],
@@ -425,7 +425,7 @@ describe("buildSessionList", () => {
 		expect(entry).toMatchObject({ summary: "Shipped the fix", taskState: "completed" });
 	});
 
-	it("drops a stale persisted verdict when later messages outpaced it", () => {
+	it("drops a stale persisted status when later messages outpaced it", () => {
 		const path = resolve("/tmp/project/stale.jsonl");
 		const [entry] = buildSessionList(
 			[],
@@ -435,7 +435,7 @@ describe("buildSessionList", () => {
 					id: "stale",
 					messageCount: 5,
 					state: { status: "active" },
-					// Verdict was based on an earlier turn (3 < 5), so it must not show.
+					// Status was based on an earlier turn (3 < 5), so it must not show.
 					agentStatus: { summary: "Old recap", taskState: "completed", basedOnMessageCount: 3 },
 				}),
 			],
@@ -501,7 +501,7 @@ describe("summaryForActiveSession recap currency", () => {
 		{ role: "assistant", content: "ok" },
 	] as AgentMessage[];
 
-	it("surfaces both recap and verdict while the summary matches the turn", () => {
+	it("surfaces both recap and status while the summary matches the turn", () => {
 		const summary = summaryForActiveSession(
 			makeState({
 				activeSessionId: "s1",
@@ -524,7 +524,7 @@ describe("summaryForActiveSession recap currency", () => {
 			}),
 		);
 		expect(summary.summary).toBe("Editing the router");
-		// ...but a stale "completed" verdict must not show on a turn that is active again.
+		// ...but a stale "completed" status must not show on a turn that is active again.
 		expect(summary.taskState).toBeUndefined();
 	});
 

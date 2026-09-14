@@ -18,7 +18,7 @@ function assistantMessage(text: string, tools: string[] = []): AgentMessage {
 
 describe("daemon session summarizer", () => {
 	describe("parseAgentStatusResponse", () => {
-		test("parses recap and completion verdict for an idle session", () => {
+		test("parses recap and completion status for an idle session", () => {
 			const result = parseAgentStatusResponse(
 				"<recap>Added the API reference page</recap>\n<status>COMPLETED</status>",
 				false,
@@ -34,7 +34,7 @@ describe("daemon session summarizer", () => {
 			expect(result?.taskState).toBe("needs_input");
 		});
 
-		test("omits the verdict while working and ignores any status tag", () => {
+		test("omits the status while working and ignores any status tag", () => {
 			const result = parseAgentStatusResponse(
 				"<recap>Refactoring token validation</recap>\n<status>COMPLETED</status>",
 				true,
@@ -42,7 +42,7 @@ describe("daemon session summarizer", () => {
 			expect(result).toEqual({ summary: "Refactoring token validation" });
 		});
 
-		test("falls back to needs_input on a missing or unrecognized idle verdict", () => {
+		test("falls back to needs_input on a missing or unrecognized idle status", () => {
 			expect(
 				parseAgentStatusResponse("<recap>Doing something</recap>\n<status>MAYBE</status>", false)?.taskState,
 			).toBe("needs_input");
@@ -159,7 +159,7 @@ describe("daemon session summarizer", () => {
 		test("is true when there is no previous status", () => {
 			expect(agentStatusChanged(undefined, { summary: "x" })).toBe(true);
 		});
-		test("detects summary and verdict changes", () => {
+		test("detects summary and status changes", () => {
 			expect(agentStatusChanged(base, { summary: "Working on it", taskState: "needs_input" })).toBe(false);
 			expect(agentStatusChanged(base, { summary: "Done", taskState: "needs_input" })).toBe(true);
 			expect(agentStatusChanged(base, { summary: "Working on it", taskState: "completed" })).toBe(true);

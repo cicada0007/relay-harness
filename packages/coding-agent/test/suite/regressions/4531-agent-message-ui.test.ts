@@ -230,7 +230,7 @@ describe("ENG-4531 agent message UI", () => {
 		host._lateIpythonSentAgentMessages.set("ipython_other_branch", [
 			{
 				id: "agentmsg_other_branch",
-				message: "Stale branch receipt.",
+				message: "Stale branch delivery.",
 				deliveryStatus: "delivered",
 				target: { activeSessionId: "other", sessionId: "other-session" },
 			},
@@ -536,8 +536,8 @@ describe("ENG-4531 agent message UI", () => {
 		expect(rendered).not.toContain("Agent message received");
 	});
 
-	it("expands sent messages to the message text without the receipt metadata", () => {
-		const receipt =
+	it("expands sent messages to the message text without the delivery metadata", () => {
+		const delivery =
 			"{'id': 'agentmsg_4531_delivered',\n" +
 			" 'source': 'agent_message',\n" +
 			" 'target': {'activeSessionId': 'worker-active', 'sessionId': 'worker-session'},\n" +
@@ -552,7 +552,7 @@ describe("ENG-4531 agent message UI", () => {
 			agentMessagesExpanded: true,
 			details: {
 				status: "ok",
-				result: receipt,
+				result: delivery,
 				sentAgentMessages: [
 					{
 						id: "agentmsg_4531_delivered",
@@ -583,9 +583,9 @@ describe("ENG-4531 agent message UI", () => {
 		expect(stripAnsi(component.render(120).join("\n"))).not.toContain("· Continue with shard eight.");
 	});
 
-	it("keeps broadcast receipt lists with failed deliveries visible next to sent messages", () => {
-		const receipts =
-			"{'receipts': [{'id': 'agentmsg_4531_broadcast',\n" +
+	it("keeps broadcast delivery lists with failed deliveries visible next to sent messages", () => {
+		const deliveries =
+			"{'deliveries': [{'id': 'agentmsg_4531_broadcast',\n" +
 			"   'deliveryStatus': 'delivered',\n" +
 			"   'message': 'Status check.'},\n" +
 			"  {'target': 'worker-two', 'error': 'session is inactive'}]}";
@@ -597,7 +597,7 @@ describe("ENG-4531 agent message UI", () => {
 			agentMessagesExpanded: true,
 			details: {
 				status: "ok",
-				result: receipts,
+				result: deliveries,
 				sentAgentMessages: [
 					{
 						id: "agentmsg_4531_broadcast",

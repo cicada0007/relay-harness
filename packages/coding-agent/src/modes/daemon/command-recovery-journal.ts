@@ -92,7 +92,7 @@ export class CommandRecoveryJournal {
 		const key = createCommandIdempotencyKey(clientId, commandId);
 		const entry = this.entries.get(key);
 		if (!entry) {
-			throw new Error(`Cannot record a result before command receipt: ${key}`);
+			throw new Error(`Cannot record a result before the command was received: ${key}`);
 		}
 		const record: ResultRecord = {
 			version: 1,

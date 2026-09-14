@@ -55,32 +55,32 @@ async def send(
             "receiver_role": receiver_role,
             "receiver_name": receiver_name,
         }
-    receipt = await host_request("agent_message.send", payload)
-    receipts = receipt.get("receipts") if isinstance(receipt, dict) else None
-    if isinstance(receipts, list):
-        for item in receipts:
+    delivery = await host_request("agent_message.send", payload)
+    deliveries = delivery.get("deliveries") if isinstance(delivery, dict) else None
+    if isinstance(deliveries, list):
+        for item in deliveries:
             if isinstance(item, dict) and "deliveryStatus" in item:
                 _emit_sent_message(item)
     else:
-        _emit_sent_message(receipt, receiver_role)
-    return receipt
+        _emit_sent_message(delivery, receiver_role)
+    return delivery
 
 
-def _emit_sent_message(receipt: dict[str, Any], receiver_role: str | None = None) -> None:
+def _emit_sent_message(delivery: dict[str, Any], receiver_role: str | None = None) -> None:
     try:
         from rlm import emit
 
         label = (
             "Agent message queued"
-            if receipt.get("deliveryStatus") == "queued"
+            if delivery.get("deliveryStatus") == "queued"
             else "Agent message sent"
         )
-        display_receipt = dict(receipt)
+        display_delivery = dict(delivery)
         if receiver_role in ("parent", "sibling", "child"):
-            display_receipt["receiverRole"] = receiver_role
+            display_delivery["receiverRole"] = receiver_role
         emit(
             {
-                _MESSAGE_DISPLAY_MIME: display_receipt,
+                _MESSAGE_DISPLAY_MIME: display_delivery,
                 "text/plain": label,
             }
         )

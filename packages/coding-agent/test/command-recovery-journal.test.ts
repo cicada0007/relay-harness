@@ -25,7 +25,7 @@ describe("CommandRecoveryJournal", () => {
 		expect(journal.begin("client-a", "command-a", "prompt")).toEqual({ status: "pending" });
 	});
 
-	it("looks up prior commands without inserting new receipts", () => {
+	it("looks up prior commands without inserting new records", () => {
 		const journal = new CommandRecoveryJournal(createPath());
 		expect(journal.lookup("client-a", "missing")).toBeUndefined();
 		expect(journal.begin("client-a", "pending", "prompt")).toEqual({ status: "new" });

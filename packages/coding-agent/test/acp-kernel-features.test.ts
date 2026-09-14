@@ -248,10 +248,10 @@ print(json.dumps({
 		const result = await manager.execute(`
 import json
 roster = await agent_message.list_agents()
-receipt = await agent_message.send("status update", receiver_role="child", receiver_name="reviewer")
+delivery = await agent_message.send("status update", receiver_role="child", receiver_name="reviewer")
 print(json.dumps({
     "roster": [e["name"] for e in roster["entries"]],
-    "status": receipt["deliveryStatus"],
+    "status": delivery["deliveryStatus"],
 }))
 `);
 		expect(result.status, why(result)).toBe("ok");

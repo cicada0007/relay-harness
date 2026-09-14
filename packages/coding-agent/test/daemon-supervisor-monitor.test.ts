@@ -4008,7 +4008,7 @@ describe("daemon worker supervisor monitoring", () => {
 			Object.assign(Object.create(DaemonSupervisor.prototype), {
 				log: vi.fn(),
 				assertRecoveryAllowed: vi.fn(async () => {}),
-				// The verdict a caller computed before awaiting its way in can go stale;
+				// The answer a caller computed before awaiting its way in can go stale;
 				// the signal must re-check identity at the last moment (PIDs recycle).
 				processIdentity: vi.fn(() => identity),
 			}) as {

@@ -117,7 +117,7 @@ class RefinementEvent:
     id: str
     trigger: str
     changes: list[str]
-    evidence: str = ""
+    rationale: str = ""
     outcome: str = ""
     created_at: str = field(default_factory=_now)
 
@@ -679,14 +679,14 @@ class HarnessState:
         trigger: str,
         changes: list[str] | str,
         *,
-        evidence: str = "",
+        rationale: str = "",
         outcome: str = "",
         id: str | None = None,
         global_: bool = False,
         **kwargs: Any,
     ) -> RefinementEvent:
         if target := self._global_target(global_, kwargs):
-            return target.record_refinement(trigger, changes, evidence=evidence, outcome=outcome, id=id)
+            return target.record_refinement(trigger, changes, rationale=rationale, outcome=outcome, id=id)
         self._ensure_local_writable()
         self._sync_from_disk()
         event_id = id or f"refine_{len(self.refinements) + 1:04d}"
@@ -695,7 +695,7 @@ class HarnessState:
             id=event_id,
             trigger=trigger,
             changes=normalized_changes,
-            evidence=evidence,
+            rationale=rationale,
             outcome=outcome,
         )
         self.refinements.append(event)

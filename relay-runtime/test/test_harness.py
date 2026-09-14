@@ -96,21 +96,21 @@ class HarnessStateTest(unittest.TestCase):
             )
             skill = state.create_skill(
                 "Check failures first",
-                "Inspect current failure evidence before editing code.",
+                "Inspect the current failure output before editing code.",
                 id="failure_first",
                 reference=PYTHON_REFERENCE,
-                arguments={"failure_log": {"type": "string", "description": "Current failure evidence."}},
+                arguments={"failure_log": {"type": "string", "description": "Current failure output."}},
             )
             subagent = state.create_subagent(
                 "Reviewer",
                 "Review the proposed patch for regressions and missing tests.",
                 metadata={"max_turns": 3},
             )
-            state.create_prompt_note("Refinement cadence", "Refine only after repeated evidence.")
+            state.create_prompt_note("Refinement cadence", "Refine only after repeated failures.")
             event = state.record_refinement(
                 "skill failed twice",
                 ["updated failure_first skill", "added reviewer subagent"],
-                evidence="two failed validations",
+                rationale="two failed validations",
                 outcome="next validation passed",
             )
 

@@ -43,7 +43,7 @@ export interface AgentAutonomousStatus {
 }
 
 export const DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT =
-	"No human input is available in autonomous mode. Continue working until the host evaluator, verifier, or configured autonomous limits stop the run. If you were asking the user a question, make a reasonable assumption and verify it. If you believe you are blocked, prove it with host-observable evidence, preserve that evidence, and keep looking for safe progress while budget remains. Do not end the session yourself; the verifier/evaluator decides completion when configured gates pass.";
+	"No human input is available in autonomous mode. Continue working until the host evaluator, verifier, or configured autonomous limits stop the run. If you were asking the user a question, make a reasonable assumption and verify it. If you believe you are blocked, show it with facts the host can observe, keep those facts, and keep looking for safe progress while budget remains. Do not end the session yourself; the verifier/evaluator decides completion when configured gates pass.";
 
 export const DEFAULT_AUTONOMOUS_LIMITS: Required<
 	Omit<AgentAutonomousConfig, "enabled" | "continuationPrompt" | "gates">
@@ -87,7 +87,7 @@ type AutonomousLimitState = Pick<
 
 export interface AutonomousDecision {
 	shouldContinue: boolean;
-	reason: "missing_terminal_evidence" | "gate_failed" | "not_needed" | "limit_reached";
+	reason: "missing_completion_signal" | "gate_failed" | "not_needed" | "limit_reached";
 }
 
 interface GitWorktreeSnapshot {
@@ -248,7 +248,7 @@ export async function shouldAutonomouslyContinue(
 	if (autonomousLimitReason(state, now)) {
 		return { shouldContinue: false, reason: "limit_reached" };
 	}
-	return { shouldContinue: true, reason: "missing_terminal_evidence" };
+	return { shouldContinue: true, reason: "missing_completion_signal" };
 }
 
 export function autonomousLimitReason(
@@ -355,7 +355,7 @@ export function buildAutonomousGateFailureContinuation(
 	return (
 		`Autonomous quality gate failed (attempt ${failure.attempt}/${maxRetries}): \`${failure.command}\` ${failure.exitText}.\n` +
 		(failure.output ? `\nOutput:\n${failure.output}\n` : "\n") +
-		`\nContinue working. Fix the failure, then produce terminal evidence. Timestamp: ${new Date(timestamp).toISOString()}.`
+		`\nContinue working. Fix the failure, then show the task is complete. Timestamp: ${new Date(timestamp).toISOString()}.`
 	);
 }
 

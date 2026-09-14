@@ -103,7 +103,7 @@ describe("agents view state", () => {
 		expect(
 			classifyAgentsViewSession(makeSummary({ isStreaming: true, activity: "working", taskState: "completed" })),
 		).toBe("running");
-		// Secondary completion verdicts do not create extra sections.
+		// Secondary completion statuses do not create extra sections.
 		expect(classifyAgentsViewSession(makeSummary({ activity: "idle", taskState: "needs_input" }))).toBe("idle");
 		expect(classifyAgentsViewSession(makeSummary({ activity: "idle", taskState: "completed" }))).toBe("idle");
 		expect(classifyAgentsViewSession(makeSummary({ activity: "idle", taskState: undefined }))).toBe("idle");
@@ -148,9 +148,9 @@ describe("agents view state", () => {
 		});
 	});
 
-	test("defaults an idle session with no verdict to needs-input", () => {
+	test("defaults an idle session with no status to needs-input", () => {
 		// A slow, failed, or absent classification never lingers in Working; only
-		// an explicit completed verdict moves an idle session out of needs-input.
+		// an explicit completed status moves an idle session out of needs-input.
 		expect(classifyAgentsViewSession(makeSummary({ activity: "idle", taskState: undefined }))).toBe("idle");
 	});
 

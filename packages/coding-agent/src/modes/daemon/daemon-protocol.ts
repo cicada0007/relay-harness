@@ -1,8 +1,8 @@
 import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import type { ImageContent, ServiceTier, TextContent, Transport } from "@relay/ai";
 import type {
+	AgentSessionMessageDelivery,
 	AgentSessionMessageDeliveryMode,
-	AgentSessionMessageReceipt,
 	AgentSessionMessageSafetyStatus,
 } from "../../core/agent-messages.js";
 import type { SessionActionRecoverySnapshot } from "../../core/agent-session.js";
@@ -220,7 +220,7 @@ export interface DaemonLaunchEnv {
 /**
  * The allowlist of env vars a client may forward. One shared list because it
  * is the wire contract: clients filter before sending and the daemon
- * re-filters on receipt (the socket peer is untrusted).
+ * re-filters on delivery (the socket peer is untrusted).
  */
 export const DAEMON_CLIENT_ENV_KEYS = [
 	"HERDR_ENV",
@@ -1085,7 +1085,7 @@ export type DaemonResourceSnapshot = AgentConnectionResourceSnapshot;
 
 export type DaemonCronJob = AgentCronJob;
 export type DaemonHeartbeat = AgentConnectionHeartbeat;
-export type DaemonAgentSessionMessageReceipt = AgentSessionMessageReceipt;
+export type DaemonAgentSessionMessageDelivery = AgentSessionMessageDelivery;
 export type DaemonAgentSessionMessageSafetyStatus = AgentSessionMessageSafetyStatus;
 
 export type DaemonOutbound =

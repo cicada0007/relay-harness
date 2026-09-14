@@ -903,7 +903,7 @@ async function runSend(client: DaemonClient, args: string[], json: boolean): Pro
 		printJson(data);
 		return;
 	}
-	if (isAgentMessageReceipt(data)) {
+	if (isAgentMessageDelivery(data)) {
 		const target = data.target.sessionName ?? data.target.activeSessionId;
 		console.log(data.deliveryStatus === "queued" ? `Queued for ${target}` : `Sent to ${target}`);
 		return;
@@ -1673,7 +1673,7 @@ function getCronJob(value: unknown): { id: string; nextRunAt?: string } | undefi
 	return { id: candidate.id, ...(typeof candidate.nextRunAt === "string" ? { nextRunAt: candidate.nextRunAt } : {}) };
 }
 
-function isAgentMessageReceipt(
+function isAgentMessageDelivery(
 	value: unknown,
 ): value is { target: { activeSessionId: string; sessionName?: string }; deliveryStatus?: string } {
 	if (!value || typeof value !== "object") {

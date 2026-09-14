@@ -71,10 +71,10 @@ describe("agent-message skill over the kernel host bridge", () => {
 		const result = await manager.execute(`
 import json
 agents = await agent_message.list_agents()
-receipt = await agent_message.send(
+delivery = await agent_message.send(
     "hello beta", receiver_role="sibling", receiver_name="beta"
 )
-print(json.dumps({"agents": agents, "receipt": receipt}, sort_keys=True))
+print(json.dumps({"agents": agents, "delivery": delivery}, sort_keys=True))
 `);
 
 		expect(result.status).toBe("ok");
@@ -83,7 +83,7 @@ print(json.dumps({"agents": agents, "receipt": receipt}, sort_keys=True))
 			current: { id: "session-alpha", depth: 0 },
 			entries: [{ relationship: "sibling", id: "session-beta", status: "idle" }],
 		});
-		expect(output.receipt).toMatchObject({
+		expect(output.delivery).toMatchObject({
 			id: "agentmsg-test",
 			source: "agent_message",
 			message: "hello beta",
@@ -114,12 +114,12 @@ print(json.dumps({"agents": agents, "receipt": receipt}, sort_keys=True))
 		expect(requests[1].payload).not.toHaveProperty("from");
 	});
 
-	it("emits successful broadcast receipts and leaves short errors in the result", async () => {
+	it("emits successful broadcast deliveries and leaves short errors in the result", async () => {
 		provisioner = new IpythonKernelProvisioner(tempDir, {
 			pythonSkills: [bundledAgentMessageSkill()],
 			hostHandlers: {
 				"agent_message.send": async (payload) => ({
-					receipts: [
+					deliveries: [
 						{
 							id: "agentmsg-root",
 							source: "agent_message",
@@ -138,13 +138,13 @@ print(json.dumps({"agents": agents, "receipt": receipt}, sort_keys=True))
 		const manager = await provisioner.ensure();
 		const result = await manager.execute(`
 import json
-receipt = await agent_message.send("all", "status")
-print(json.dumps(receipt, sort_keys=True))
+delivery = await agent_message.send("all", "status")
+print(json.dumps(delivery, sort_keys=True))
 `);
 
 		expect(result.status).toBe("ok");
 		expect(JSON.parse(result.stdout.trim())).toMatchObject({
-			receipts: [
+			deliveries: [
 				{ id: "agentmsg-root", deliveryStatus: "delivered" },
 				{ target: "sibling", error: "rate limited" },
 			],

@@ -1674,7 +1674,7 @@ describe("daemon mode helpers", () => {
 			},
 		} as never;
 		const remoteSelector = "remote is closing";
-		const receipt = {
+		const delivery = {
 			id: "agentmsg-remote",
 			source: "agent_message",
 			target: { activeSessionId: remoteSelector, sessionId: "session-remote" },
@@ -1683,7 +1683,7 @@ describe("daemon mode helpers", () => {
 			deliveredAt: "2026-01-01T00:00:00.000Z",
 			deliveryMode: "auto",
 		};
-		const sendRemoteAgentSessionMessage = vi.fn().mockResolvedValue(receipt);
+		const sendRemoteAgentSessionMessage = vi.fn().mockResolvedValue(delivery);
 		const internals = daemon as unknown as {
 			sessions: Map<string, ActiveSessionState>;
 			listSupervisorAgentPeers: ReturnType<typeof vi.fn>;
@@ -1728,7 +1728,7 @@ describe("daemon mode helpers", () => {
 					receiver_role: "sibling",
 					receiver_name: "Remote",
 				}),
-			).resolves.toEqual(receipt);
+			).resolves.toEqual(delivery);
 			expect(sendRemoteAgentSessionMessage).toHaveBeenCalledWith(source, "session-remote", "continue remotely");
 		} finally {
 			listAll.mockRestore();

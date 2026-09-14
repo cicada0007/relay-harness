@@ -281,7 +281,7 @@ PATTERN: <short descriptive name>
 STATUS: NEW | EXISTING
 TYPE: agents-md | skill | prompt-template
 FREQUENCY: <number of times observed>
-EVIDENCE:
+QUOTES:
 - "<exact quote 1>"
 - "<exact quote 2>"
 - "<exact quote 3>"
@@ -292,7 +292,7 @@ DRAFT:
 Rules:
 - Only include patterns that appear 2+ times
 - STATUS is NEW if not in AGENTS.md, EXISTING if already covered
-- EVIDENCE must contain exact quotes from the transcripts
+- QUOTES must contain exact quotes from the transcripts
 - DRAFT must be ready-to-use content
 - If no patterns found, write "NO PATTERNS FOUND"
 - Do not include any other text outside this format`;
@@ -363,7 +363,7 @@ Write the final summary with this structure:
 
 ## AGENTS.MD: <pattern name>
 Total Frequency: <sum across all files>
-Evidence:
+Quotes:
 - "<best quotes>"
 Draft:
 <consolidated draft>

@@ -39,7 +39,7 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 		vi.useRealTimers();
 	});
 
-	test("runs the model call after the settle debounce and records the verdict", async () => {
+	test("runs the model call after the settle debounce and records the status", async () => {
 		vi.useFakeTimers();
 		const generate = vi.fn().mockResolvedValue({ summary: "Added the health endpoint", taskState: "completed" });
 		const onStatusChanged = vi.fn();
@@ -57,7 +57,7 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 		expect(onStatusChanged).toHaveBeenCalled();
 	});
 
-	test("a failing model on an idle session settles to a needs_input fallback verdict", async () => {
+	test("a failing model on an idle session settles to a needs_input fallback status", async () => {
 		vi.useFakeTimers();
 		const generate = vi.fn().mockResolvedValue(undefined); // 404 / 401 / timeout / unparseable
 		const summarizer = new DaemonSessionSummarizer(() => [], undefined, generate);
@@ -105,9 +105,9 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 		expect(generate.mock.calls[0]?.[0]).toMatchObject({ isWorking: true });
 	});
 
-	test("a working refresh preserves a still-valid verdict at the same message count", async () => {
+	test("a working refresh preserves a still-valid status at the same message count", async () => {
 		vi.useFakeTimers();
-		const generate = vi.fn().mockResolvedValue({ summary: "Editing the router" }); // working → no verdict
+		const generate = vi.fn().mockResolvedValue({ summary: "Editing the router" }); // working → no status
 		const summarizer = new DaemonSessionSummarizer(() => [], undefined, generate);
 		const state = makeState({ working: true });
 		state.summaryState = { summary: "Asked which db", taskState: "needs_input", basedOnMessageCount: 2 };
@@ -117,7 +117,7 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 		expect(state.summaryState).toMatchObject({ summary: "Editing the router", taskState: "needs_input" });
 	});
 
-	test("discards a verdict when the session is forgotten (closed) mid-call", async () => {
+	test("discards a status when the session is forgotten (closed) mid-call", async () => {
 		vi.useFakeTimers();
 		const state = makeState({ working: false });
 		let summarizer!: DaemonSessionSummarizer;
@@ -133,7 +133,7 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 		expect(state.summaryState).toBeUndefined();
 	});
 
-	test("discards a verdict when a new turn arrives during the model call", async () => {
+	test("discards a status when a new turn arrives during the model call", async () => {
 		vi.useFakeTimers();
 		const state = makeState({ working: false });
 		const generate = vi.fn().mockImplementation(async () => {
@@ -148,7 +148,7 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 		expect(state.summaryState).toBeUndefined();
 	});
 
-	test("summarizes a subagent and persists its settled idle verdict", async () => {
+	test("summarizes a subagent and persists its settled idle status", async () => {
 		vi.useFakeTimers();
 		const generate = vi.fn().mockResolvedValue({ summary: "Auditing the migration scripts", taskState: "completed" });
 		const summarizer = new DaemonSessionSummarizer(() => [], undefined, generate);

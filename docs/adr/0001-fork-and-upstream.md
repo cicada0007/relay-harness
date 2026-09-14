@@ -2,7 +2,7 @@
 
 - **Status:** decided 2026-09-13. Execution is deferred to Step 1.
 - **Canonical record:** `docs/adr/0001-fork-and-upstream.md` in Relay's private site repository.
-  Context, options, evidence and the scratch-clone graft proof are recorded there, not here.
+  Context, options, findings and the scratch-clone graft proof are recorded there, not here.
 
 ## Decision
 

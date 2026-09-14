@@ -1,0 +1,162 @@
+# Decisions
+
+Each entry records a decision, why it was made, and what it changes. The newest entries are at the bottom. The plan these decisions serve is [ENGINEERING_PLAN.md](ENGINEERING_PLAN.md).
+
+## 2026-09-14
+
+### D-01 Step 1 is a rename, not a removal
+
+- **Context:** on `e5344cc3e`, `relay --help` already lists none of the four retired trust-layer commands the brief names. Every remaining use of the three trust-layer words in `packages/coding-agent` means something else:
+  - agent-message delivery results;
+  - the daemon summarizer's idle status;
+  - process-identity checks;
+  - autonomous prompt wording;
+  - refine rationale.
+- **Decision:** rename them so the brief's done check, a case-insensitive grep for those words over `src` and `docs` run in `packages/coding-agent`, returns nothing.
+  - The agent-message result type becomes `AgentSessionMessageDelivery`.
+  - The kernel broadcast key becomes `deliveries`, changed together with the agent-message skill's Python. They ship in the same binary, so this is not a daemon wire change.
+  - The summarizer's idle ruling becomes "status".
+  - The autonomous stop reason becomes `missing_completion_signal`.
+  - The refine justification field becomes `rationale` in TypeScript and in `relay-runtime`. Old harness entries lose the value on read, which is harmless because it is display-only text.
+  - Outside `packages/coding-agent`, comments and prompt labels in `install.sh`, `scripts/`, `packages/ai/test` and `relay-runtime` are reworded the same way.
+- **Scope of the whole-repo grep:** CHANGELOG entries stay.
+
+### D-02 `/account` reporting is restored, and nothing else from the account
+
+- **Context:** `/account`, device sign-in and usage reporting were deleted in `5c0ded559` and shipped in v0.6.89. The brief treats that path as existing and not to be deleted.
+- **Decision:** restore these from `5c0ded559^`, in a PR right after Step 1:
+  - `core/relay-account/{constants,device-login,identity,store,refresh,sign-out,status,summary,usage}`;
+  - `/account` and its existing sign-in component, unchanged;
+  - `relayUsageReporting` and the reporting hook.
+- **Stays deleted:** entitlements, `/relay`, `/connect relay`, CI auth, the onboarding account step and the relayevals skill.
+- **`sandbox_minutes`** is added with the E2B work, client and server together.
+
+### D-03 Engine in `packages/supervisor`, commands in the one binary
+
+- **Context:** `relay queue` must live in the `relay` binary (coding-agent). The v0.6.89 supervisor imports `@relay/coding-agent`, so coding-agent importing it would create a cycle.
+- **Decision:** the supervisor becomes a pure engine.
+  - The session runner moves into coding-agent behind the engine's `TaskRunner` interface.
+  - The interactive onboarding (`onboard`, `login`, `logout`, prompts, model picker) and the `relay-supervisor` binary are deleted (brief decision 6).
+  - The root build order adds supervisor before coding-agent.
+
+### D-04 No migration of v0.6.89 supervisor state
+
+- **Context:** v0.6.89 kept queues under `<git-dir>/relay-supervisor` with branches `supervisor/<id>`, released a day before this brief.
+- **Decision:** the new queue under `~/.relay/agent/supervisor/<owner>/<repo>/` ignores that state and leaves it in place. The changelog says so.
+
+### D-05 Queue identity without a GitHub origin
+
+- **Decision:** `<owner>/<repo>` comes from the `origin` remote. Without a GitHub origin, owner is `local` and repo is `<directory name>-<first 8 hex of sha256(absolute path)>`.
+- **Consequence:** those repositories get verified branches but no PRs, and the report says so.
+
+### D-06 Priority
+
+- **Decision:** `relay queue add --priority high|normal|low`, defaulting to `normal`. The order is priority, then arrival.
+- **Imported issues:** issues added with `#123` or `--from-label` take `high` or `low` from a `priority:high` or `priority:low` label, otherwise `normal`. Importing an issue already in the queue does nothing.
+
+### D-07 GitHub credentials without onboarding
+
+- **Decision:** the token comes from `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. Pushes use the v0.6.89 credential helper, which answers only for `https://github.com`.
+- **Without a token:** tasks still run and verify, publishing is skipped, and the report says why.
+
+### D-08 Turns are the budget that binds first
+
+- **Context:** autonomous turn limits only stop further continuations; they don't stop a run mid-turn.
+- **Decision:** each task gets a turn budget (`--turns`, default 80). The runner counts `turn_end` events and aborts the session at that count.
+  - Autonomous `maxTurns` is set to the same number.
+  - `maxTokens` is set to 50 million and the attempt timeout to 12 hours, so neither can bind before turns in practice.
+  - The run spend cap stays an outer limit. If it binds, the report says so.
+
+### D-09 Blueprint file
+
+- **Decision:** `.relay/blueprint.yaml` at the repository root holds `runtime`, `initialize`, `maintenance`, `test`, `lint`, `build`, `services`, `secrets` (names only), `working_directory` and `scope`.
+  - `initialize` runs once per new worktree.
+  - `maintenance` runs before every attempt, and in every clean checkout after `initialize`.
+  - `test`, `lint` and `build` are the gates, run in that order.
+- **Detection:** when the file is absent, the detector runs each detected command once in a clean checkout of the base branch. It writes the file to the main checkout without committing it. A command that fails is left out, and a comment in the file gives the reason.
+- **Dropped:** the v0.6.89 blueprint location under `~/.relay/harness/blueprints` is no longer used.
+
+### D-10 Scope policy defaults
+
+- **Decision:** when `scope` is absent, allow is `["**"]` and deny is `[".git/**", ".relay/blueprint.yaml", "**/.env", "**/.env.*", "**/*.pem", "**/*.key"]`.
+- **Check:** the diff is taken against the base branch, or against the upstream branch for dependent tasks. A path outside allow, or matching deny, fails verification, and the reason lists the paths.
+
+### D-11 Retry once, then park
+
+- **Decision:** at most two attempts. The second attempt's prompt carries the supervisor's gate output and a narrower brief. The brief is built from a fixed template: the failing command, the files already changed, and an instruction to change only what the failing check needs. The router (Step 4b) will replace the template with a Decider-written brief.
+- **Parking:**
+  - a second failure parks the task with its reason;
+  - a task downstream of a parked task is parked with the reason `upstream <id> parked`;
+  - parked tasks never block the queue.
+
+### D-12 Dependent tasks and their PRs
+
+- **Decision:** `relay queue add --after <id>` records the upstream task. The dependent task's worktree starts from the upstream branch once the upstream is verified, as brief decision 4 requires.
+- **PR base:** the PR targets the upstream task's branch, so it shows only its own diff. The body names the stack.
+
+### D-13 Step 2 acceptance fixture
+
+- **Context:** the brief asks for a backlog of three tasks giving three branches, three verified gate runs and three PRs, with one task parked. Three PRs and one parked task can't both come from three tasks.
+- **Decision:** read it as four tasks: three pass and one deliberately fails its gate.
+- **Fixture:** a new private repository, `paranormal07/relay-queue-fixture`, holding a small Node project with real test, lint and build commands.
+
+### D-14 Morning report placement before Step 4
+
+- **Decision:**
+  - each task's report is committed on its branch at `.relay/reports/<YYYY-MM-DD>-<slug>.md`;
+  - the PR body is rendered from the same data;
+  - the run report, covering all tasks, parked reasons and totals, goes to `~/.relay/agent/supervisor/<owner>/<repo>/reports/<YYYY-MM-DD>-run-<id>.md`;
+  - `relay status` prints the run report's path.
+
+### D-15 `relay status`
+
+- **Decision:** `relay status` keeps its background-service output and adds a queue section for the repository in the current directory: counts by status, the running task, and the last run report. `--json` gains a `queue` field.
+
+### D-16 docs/plan.md
+
+- **Context:** `docs/plan.md` did not exist in the repository.
+- **Decision:** create it at the start of Step 4 from the three-feature plan text supplied on 14 Sep 2026.
+- **Where the brief differs from plan.md, the brief wins:**
+  - quotas of 60 minutes per task and 600 per day;
+  - reports on the task's branch;
+  - tier names in code.
+
+### D-17 Stuck and plateau thresholds
+
+- **"Pending code units":** the task's gates have failed, or have not passed since the last code change.
+- **Stuck:** any of these counts:
+  - the same tool with the same arguments three times in a row;
+  - A-B-A-B within the last six actions;
+  - the same error text three times;
+  - zero diff over five turns while gates are failing.
+- **Plateau:** three consecutive checks with no newly passing gate and no new diff.
+- **Viability question:** asked of the task's own worker model. The Decider takes that role once Step 4b exists.
+
+### D-18 Checkpoint format and in-flight tools
+
+- **Checkpoint:** `<session>.checkpoint.json` sits next to the session file and is rewritten after every `turn_end` using temp file, fsync, rename.
+- **In-flight tools:** tool starts are journaled before they run. On resume, a started tool with no end gets the tool result "outcome unknown: the process stopped while this ran; check the environment before repeating it". It is never re-executed.
+
+### D-19 E2B access during development
+
+- **Decision:** until the broker exists, sandbox-runner integration tests may use `E2B_API_KEY` from the shell, only behind an opt-in environment variable. Shipped code talks only to the broker.
+
+### D-20 Model tiers before they are configured
+
+- **Decision:** settings `models.tiers.decider`, `models.tiers.strong` and `models.tiers.fast` hold `provider/id` values from models connected with `/login`.
+- **Unset tiers:** they fall back to the session's default model. `relay queue run` then warns once that routing is using one model.
+
+### D-21 Real-process tests run under Node 22
+
+- **Context:** on this machine the ENG-4603 supervisor fixture does not start under the default Node 25, and passes under Node 22 (observed 14 Sep).
+- **Decision:** the Step 3 kill-and-resume test uses the same kind of fixture and is run and reported under Node 22. CI already uses Node 22.
+
+### D-22 `--unattended`
+
+- **Decision:** `relay queue run --unattended` starts a detached background runner that survives the terminal closing, logging next to the queue. Without the flag, the run stays in the foreground and stops on Ctrl+C, and running attempts go back to the queue.
+
+### D-23 A task is a goal inside autonomous mode
+
+- **Decision:** each attempt's session is seeded with the task as a goal (objective: the brief and its done-criteria) and runs with autonomy on and the blueprint gates.
+- **"Done" means** the goal is marked complete or the session's gates pass. The supervisor then verifies.
+- **Reason:** a goal session is relaunched by the daemon after a worker crash, and goal accounting feeds the report.
