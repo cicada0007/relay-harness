@@ -7,7 +7,7 @@
 
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -33,21 +33,21 @@ import {
 	type RepoIdentity,
 	RunEventLog,
 	renderBlueprint,
-	renderRunReport,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	runDirFor,
 	runningSupervisor,
 	runningSupervisorPid,
-	runReportFileName,
 	runSupervisor,
 	type SupervisorSummary,
 	startSupervisorHeartbeat,
 	type Task,
 	type TaskPriority,
 	writeBlueprint,
+	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { readTaskLearning } from "../core/queue/learning.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner } from "../core/queue/task-runner.js";
 
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
@@ -136,38 +136,37 @@ export function formatQueueStatus(input: {
 	return lines;
 }
 
-/** Writes the run report (D-14) to `<queue dir>/reports/`, whatever state the run ended in. Returns its path. */
+/**
+ * Writes the run report (D-14, D-44) to `<queue dir>/reports/`, whatever state the run ended in, with what refine wrote in
+ * the task sessions since the run started. Returns its path.
+ */
 export async function writeRunReport(input: {
 	dir: string;
+	/** The main checkout. */
 	repo: string;
+	/** How the repository is named in the report, for example `acme/lib`. */
+	repoName: string;
+	fullName?: string;
 	runId: string;
 	startedAt: number;
 	store: QueueStore;
-	model?: string;
-	summary?: SupervisorSummary;
 	error?: string;
 	eventsFile?: string;
 	now?: number;
 }): Promise<string> {
-	const queue = await input.store.read();
-	const finishedAt = input.now ?? Date.now();
-	const text = renderRunReport({
+	return writeReport({
+		dir: input.dir,
 		runId: input.runId,
 		repo: input.repo,
-		baseBranch: queue.baseBranch,
-		startedAt: input.startedAt,
-		finishedAt,
-		tasks: queue.tasks,
-		...(input.model ? { model: input.model } : {}),
-		...(input.summary ? { summary: input.summary } : {}),
-		...(input.error ? { error: input.error } : {}),
+		repoName: input.repoName,
+		...(input.fullName ? { fullName: input.fullName } : {}),
+		store: input.store,
 		...(input.eventsFile ? { eventsFile: input.eventsFile } : {}),
+		startedAt: input.startedAt,
+		...(input.now === undefined ? {} : { finishedAt: input.now }),
+		...(input.error ? { error: input.error } : {}),
+		readLearning: async (task) => readTaskLearning(task.sessionFile, input.startedAt),
 	});
-	const reportsDir = join(input.dir, "reports");
-	await mkdir(reportsDir, { recursive: true });
-	const path = join(reportsDir, runReportFileName(input.runId, new Date(finishedAt)));
-	await writeFile(path, text);
-	return path;
 }
 
 async function openQueue(cwd: string): Promise<OpenQueue> {
@@ -447,6 +446,7 @@ async function runForeground(
 			...(identity.github ? { fullName: identity.github } : {}),
 			events,
 			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
+			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
@@ -469,12 +469,12 @@ async function runForeground(
 		try {
 			const path = await writeRunReport({
 				dir,
-				repo: displayName(identity),
+				repo: identity.path,
+				repoName: displayName(identity),
+				...(identity.github ? { fullName: identity.github } : {}),
 				runId,
 				startedAt,
 				store,
-				...(model ? { model } : {}),
-				...(summary ? { summary } : {}),
 				...(failure ? { error: failure } : {}),
 				...(eventsStarted ? { eventsFile: events.file } : {}),
 			});

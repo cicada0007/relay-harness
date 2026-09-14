@@ -1,0 +1,5 @@
+- `relay queue run` now writes a run report in the format of docs/plan.md's "The run report": Summary, Needs you, Tasks, Tests, Changes, Decisions and steering, Cost and models, Learning, and Timeline. Every number comes from the run's event log, its test results and git.
+- "Needs you" lists every pull request to merge, every parked task, every `BLOCKED.md` note, every failing test and every budget that ran out.
+- A task's report on its branch uses the same format, and its pull request body is that report.
+- A gate can name the JUnit file it writes under `junit` in `.relay/blueprint.yaml`. The run then lists every test that ran, and keeps the XML with the run's events.
+- The run's `events.jsonl` now records `attempt.finished` for every attempt and `check.tests` for every JUnit file.

@@ -1,0 +1,255 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { collectReport, type LoggedEvent, parseEventLog } from "../src/report/collect.js";
+import type { Task } from "../src/types.js";
+import { git, initRepo, scratch } from "./helpers.js";
+
+function task(overrides: Partial<Task> = {}): Task {
+	return {
+		id: "t0001",
+		slug: "add-a-helper",
+		title: "Add a helper",
+		brief: "Add a helper",
+		source: { kind: "text" },
+		priority: "normal",
+		seq: 1,
+		status: "verified",
+		attempts: 1,
+		maxAttempts: 2,
+		branch: "relay/add-a-helper",
+		budgets: { turns: 80 },
+		history: [],
+		createdAt: 0,
+		updatedAt: 0,
+		...overrides,
+	};
+}
+
+const at = (minute: number) => `2026-09-15T22:${String(minute).padStart(2, "0")}:00.000Z`;
+
+describe("collectReport (D-44)", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("report-collect-");
+		repo = join(root, "repo");
+		initRepo(repo);
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("reads attempts, tests, changes, commits, steering and a timeline from the log, the artifacts and git", async () => {
+		git(repo, "checkout", "-q", "-b", "relay/add-a-helper");
+		mkdirSync(join(repo, "src"), { recursive: true });
+		writeFileSync(join(repo, "src", "helper.js"), "export const helper = 1;\n");
+		writeFileSync(join(repo, "helper.test.js"), "test\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "Add a helper");
+		mkdirSync(join(repo, ".relay", "reports"), { recursive: true });
+		writeFileSync(join(repo, ".relay", "reports", "2026-09-15-add-a-helper.md"), "report\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "Add the relay queue report for add-a-helper");
+		git(repo, "checkout", "-q", "main");
+		const runDir = join(root, "run");
+		mkdirSync(join(runDir, "artifacts"), { recursive: true });
+		writeFileSync(
+			join(runDir, "artifacts", "d1.xml"),
+			'<testsuites><testcase classname="helper" name="works" time="0.004"/><testcase classname="helper" name="fails"><failure message="no"/></testcase></testsuites>',
+		);
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "openai-codex/gpt-5.6-sol", base: "main" },
+			{
+				ts: at(1),
+				run: "r1",
+				type: "attempt.started",
+				taskId: "t0001",
+				attempt: 1,
+				branch: "relay/add-a-helper",
+				base: "main",
+			},
+			{ ts: at(2), run: "r1", type: "attempt.progress", taskId: "t0001", attempt: 1, turn: 1 },
+			{
+				ts: at(3),
+				run: "r1",
+				type: "attempt.stuck",
+				taskId: "t0001",
+				attempt: 1,
+				signal: "idle",
+				detail: "3 turns in a row without a tool call",
+				turn: 3,
+			},
+			{
+				ts: at(4),
+				run: "r1",
+				type: "attempt.viability",
+				taskId: "t0001",
+				attempt: 1,
+				viable: true,
+				reason: "It is close.",
+				nextStep: "Run the tests.",
+			},
+			{ ts: at(5), run: "r1", type: "attempt.handoff", taskId: "t0001", attempt: 1, handoff: 1, turn: 3 },
+			{
+				ts: at(6),
+				run: "r1",
+				type: "check.tests",
+				taskId: "t0001",
+				attempt: 1,
+				command: "npm test",
+				artifact: "artifacts/d1.xml",
+				digest: "d1",
+				tests: 2,
+				failed: 1,
+				skipped: 0,
+			},
+			{
+				ts: at(7),
+				run: "r1",
+				type: "attempt.finished",
+				taskId: "t0001",
+				attempt: 1,
+				outcome: "verified",
+				startedAt: 1,
+				finishedAt: 2,
+				turns: 9,
+				costUsd: 0.4,
+				budget: "turns",
+				gates: [{ command: "npm test", exitCode: 0, timedOut: false, durationMs: 50 }],
+			},
+			{
+				ts: at(8),
+				run: "r1",
+				type: "task.verified",
+				taskId: "t0001",
+				attempt: 1,
+				pullRequest: "https://github.com/acme/lib/pull/5",
+			},
+			{
+				ts: at(9),
+				run: "r1",
+				type: "run.finished",
+				verified: 1,
+				parked: 0,
+				retried: 0,
+				interrupted: 0,
+				costUsd: 0.4,
+				stopReason: "drained",
+			},
+		];
+
+		const data = await collectReport({
+			events,
+			runDir,
+			repo,
+			repoName: "acme/lib",
+			fullName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task(), task({ id: "t0002", title: "Later", status: "queued", branch: "relay/later" })],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(9)),
+			readLearning: async () => [{ at: Date.parse(at(5)), summary: "Remember it", expected: "Less", edits: [] }],
+		});
+
+		expect(data).toMatchObject({
+			title: "Add a helper",
+			model: "openai-codex/gpt-5.6-sol",
+			stopReason: "drained",
+			base: "main",
+			waiting: [{ id: "t0002", title: "Later", status: "queued" }],
+		});
+		const [collected] = data.tasks;
+		expect(collected).toMatchObject({
+			id: "t0001",
+			state: "verified",
+			outcome: "verified",
+			pullRequest: "https://github.com/acme/lib/pull/5",
+			attempts: [
+				{
+					attempt: 1,
+					outcome: "verified",
+					turns: 9,
+					costUsd: 0.4,
+					budget: "turns",
+					gates: [{ command: "npm test" }],
+				},
+			],
+		});
+		expect(collected?.checks[0]?.tests.map((test) => [test.name, test.status])).toEqual([
+			["works", "pass"],
+			["fails", "fail"],
+		]);
+		expect(collected?.changes).toEqual([
+			{ path: "helper.test.js", status: "added", major: false, reason: "tests" },
+			{ path: "src/helper.js", status: "added", major: true, reason: "source, so behaviour may change" },
+		]);
+		expect(collected?.commits.map((commit) => commit.subject)).toEqual([
+			"Add a helper",
+			"Add the relay queue report for add-a-helper",
+		]);
+		expect(collected?.steering.map((line) => line.text)).toEqual([
+			"looked stuck at turn 3: 3 turns in a row without a tool call",
+			"its model was asked whether the task can still be finished and said yes: It is close. Suggested next step: Run the tests.",
+			"a fresh session took over, starting from a handoff note",
+		]);
+		expect(collected?.learning).toHaveLength(1);
+		expect(data.timeline.some((line) => line.text.includes("progress"))).toBe(false);
+		expect(data.timeline[0]?.text).toBe("run started with openai-codex/gpt-5.6-sol on main");
+		expect(data.timeline.at(-1)?.text).toBe("run finished: 1 verified, 0 parked, 0 retried, $0.40 spent");
+	});
+
+	it("reports one task with the attempt that just ended, before its record reaches the log", async () => {
+		const record = {
+			attempt: 1,
+			outcome: "blocked" as const,
+			startedAt: 10,
+			finishedAt: 20,
+			turns: 4,
+			costUsd: 0.05,
+			detail: "The agent reported it is blocked: no network.\n\nDetails follow.",
+		};
+
+		const data = await collectReport({
+			events: [],
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task({ status: "running" })],
+			startedAt: 10,
+			finishedAt: 30,
+			taskId: "t0001",
+			pending: {
+				record,
+				state: "parked",
+				parkedReason: "The agent reported it is blocked: no network. (attempt 1 of 2)",
+			},
+		});
+
+		expect(data).toMatchObject({ title: "Add a helper", branch: "relay/add-a-helper", waiting: [] });
+		expect(data.tasks[0]).toMatchObject({
+			state: "parked",
+			outcome: "blocked",
+			parkedReason: "The agent reported it is blocked: no network. (attempt 1 of 2)",
+			attempts: [{ attempt: 1, outcome: "blocked", turns: 4, detail: record.detail }],
+			changes: [],
+			commits: [],
+		});
+		expect(data.tasks[0]?.steering.map((line) => line.text)).toEqual([
+			"the agent wrote BLOCKED.md, and the task was parked: The agent reported it is blocked: no network. (attempt 1 of 2)",
+		]);
+		expect(data.timeline.map((line) => line.text)).toEqual(["t0001 attempt 1 ended: blocked"]);
+	});
+
+	it("reads an event log line by line, skipping a torn last line", () => {
+		expect(
+			parseEventLog('{"type":"run.started","ts":"x"}\n\n{"type":"task.verified","taskId":"t1"}\n{"type":"att').map(
+				(event) => event.type,
+			),
+		).toEqual(["run.started", "task.verified"]);
+	});
+});

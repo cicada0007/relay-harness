@@ -92,10 +92,11 @@ describe("runSupervisor", () => {
 		expect(git(repo, "diff", "--name-only", `${task.branch}~1`, task.branch)).toBe(saved?.reportPath);
 		expect(git(repo, "log", "-1", "--format=%s", task.branch)).toBe("Add the relay queue report for create-done-txt");
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-		expect(report).toContain("# Create done.txt");
-		expect(report).toContain("| Status | verified |");
-		expect(report).toContain("| `test -f done.txt` | passed |");
-		expect(report).toContain("- `done.txt`");
+		expect(report).toContain("# Run report: Create done.txt\n");
+		expect(report).toContain("t0001 Create done.txt was verified in a clean checkout of");
+		expect(report).toContain("- [ ] Review and merge `relay/create-done-txt` for t0001 Create done.txt");
+		expect(report).toContain("- `test -f done.txt` passed in 0s, local, not sandboxed.");
+		expect(report).toContain("- `done.txt`: added; docs");
 	});
 
 	it("retries once with the gate output, the failing command and the files changed so far", async () => {
@@ -140,9 +141,13 @@ describe("runSupervisor", () => {
 		expect(existsSync(join(worktreesDir, task.id, "try-2.txt"))).toBe(true);
 		expect(saved?.reportPath).toMatch(REPORT_PATH);
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-		expect(report).toContain("| Status | parked: Gate `false` exited 1");
-		expect(report).toContain("## Why it was parked");
-		expect(report).toContain("| `false` | exited 1 |");
+		expect(report).toContain("# Run report: Impossible\n");
+		expect(report).toContain("t0001 Impossible was parked: Gate `false` exited 1");
+		expect(report).toContain(
+			"- [ ] Decide what to do with t0001 Impossible, which was parked: Gate `false` exited 1",
+		);
+		expect(report).toContain("Why t0001 was parked:");
+		expect(report).toContain("- `false` exited 1 in 0s, local, not sandboxed.");
 	});
 
 	it("does not verify a change that touches files outside the scope, and says which", async () => {
@@ -668,9 +673,9 @@ describe("runSupervisor", () => {
 		const [first, second] = (await store.read()).tasks;
 		execFileSync("git", ["merge-base", "--is-ancestor", first?.commit ?? "", second?.commit ?? ""], { cwd: repo });
 		// The dependent's report names only what it changed, not what it inherited.
-		expect(
-			git(repo, "show", `${second?.branch}:${second?.reportPath}`).endsWith("## Changed files\n\n- `b.txt`"),
-		).toBe(true);
+		const report = git(repo, "show", `${second?.branch}:${second?.reportPath}`);
+		expect(report).toContain("- `b.txt`: added; docs");
+		expect(report).not.toContain("`a.txt`");
 	});
 
 	it("parks the tasks that build on a parked task, and never runs them", async () => {
@@ -839,7 +844,10 @@ describe("remote bases and publishing", () => {
 		expect(published[0]?.task.commit).toBe(saved?.commit);
 		expect(published[0]?.task.history.at(-1)?.outcome).toBe("verified");
 		expect(git(origin, "rev-parse", "refs/heads/relay/ship-it~1")).toBe(saved?.commit);
-		expect(git(origin, "show", `refs/heads/relay/ship-it:${saved?.reportPath}`)).toContain("# Ship it");
+		const report = git(origin, "show", `refs/heads/relay/ship-it:${saved?.reportPath}`);
+		expect(report).toContain("# Run report: Ship it\n");
+		// The pull request body is the report committed on the branch (D-44).
+		expect(published[0]?.context.report?.trim()).toBe(report);
 	});
 
 	it("publishes work the agent committed itself", async () => {
