@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { classifyChange } from "../src/report/classify.js";
-import { formatDuration, formatSpan, runReportFileName, taskReportPath } from "../src/report/format.js";
+import {
+	formatDuration,
+	formatSpan,
+	runReportFileName,
+	shortCommand,
+	shortTitle,
+	taskReportPath,
+} from "../src/report/format.js";
 import type { ReportData, ReportTask } from "../src/report/model.js";
 import { MAX_TABLE_ROWS, type NeedsKind, needsYou, renderReport, summarize } from "../src/report/render.js";
 
@@ -346,5 +353,25 @@ describe("report names and times", () => {
 		expect(formatDuration(7_260_000)).toBe("2h 1m");
 		expect(formatSpan(startedAt, startedAt + 600_000)).toBe("2026-09-15 22:00 to 22:10 UTC");
 		expect(formatSpan(startedAt, finishedAt)).toBe("2026-09-15 22:00 UTC to 2026-09-16 01:30 UTC");
+	});
+
+	it("shortens a title to its first sentence, or at a word, and drops a closing period", () => {
+		expect(shortTitle("Add a capitalize helper")).toBe("Add a capitalize helper");
+		expect(shortTitle("Describe each export in the README.")).toBe("Describe each export in the README");
+		expect(
+			shortTitle(
+				"Add repeat(text, times) to the strings module. It returns text repeated the given number of times, and throws a RangeError when times is negative.",
+			),
+		).toBe("Add repeat(text, times) to the strings module");
+		expect(shortTitle(`Make ${"every ".repeat(20)}thing faster`)).toBe(`Make ${"every ".repeat(10).trimEnd()}...`);
+	});
+
+	it("shows a long gate command by its last step, without the variables set for it", () => {
+		expect(shortCommand("cd web && npm test")).toBe("cd web && npm test");
+		expect(
+			shortCommand(
+				'mkdir -p .relay/junit && NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.relay/junit/test.xml" npm run test',
+			),
+		).toBe("npm run test");
 	});
 });

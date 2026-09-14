@@ -1,5 +1,6 @@
 import { pushBranch } from "./git.js";
 import { createPullRequest, ENV_CREDENTIAL_HELPER } from "./github.js";
+import { shortTitle } from "./report/format.js";
 import type { PublishContext, PullRequestRef, Task, TaskPublisher } from "./types.js";
 
 export interface GitHubPublisherOptions {
@@ -36,7 +37,7 @@ export class GitHubPublisher implements TaskPublisher {
 }
 
 export function pullRequestTitle(task: Task): string {
-	return task.title.length > 72 ? `${task.title.slice(0, 69)}...` : task.title;
+	return shortTitle(task.title);
 }
 
 /**

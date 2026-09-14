@@ -73,6 +73,46 @@ export function firstLine(text: string): string {
 	return (text.split("\n", 1)[0] ?? "").trim();
 }
 
+const MAX_TITLE_CHARS = 72;
+
+/** Past this length a gate command is shown by its last step, which is the command people know. */
+const MAX_COMMAND_CHARS = 60;
+
+/**
+ * A task's title for its pull request, commit subject and reports. The title of a task added as text is the first line of
+ * the brief, often the whole brief, so past 72 characters it is cut to its first sentence when that fits, and otherwise
+ * at a word. A closing period goes, so the title reads as a heading and can be followed by a colon.
+ */
+export function shortTitle(title: string): string {
+	const line = firstLine(title);
+	if (line.length <= MAX_TITLE_CHARS) {
+		return withoutPeriod(line);
+	}
+	const sentence = line.match(/^(.+?[.!?])\s/u)?.[1];
+	if (sentence && sentence.length <= MAX_TITLE_CHARS) {
+		return withoutPeriod(sentence);
+	}
+	const cut = line.slice(0, MAX_TITLE_CHARS - 3);
+	const space = cut.lastIndexOf(" ");
+	return `${space > MAX_TITLE_CHARS / 2 ? cut.slice(0, space) : cut}...`;
+}
+
+/**
+ * `npm run test` for `mkdir -p .relay/junit && NODE_OPTIONS="..." npm run test`: a long command's last step, without the
+ * variables set for it. A command of 60 characters or fewer is shown whole.
+ */
+export function shortCommand(command: string): string {
+	if (command.length <= MAX_COMMAND_CHARS) {
+		return command;
+	}
+	const last = command.split(" && ").at(-1) ?? command;
+	return last.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/u, "").trim() || command;
+}
+
+function withoutPeriod(text: string): string {
+	return text.replace(/(?<!\.)\.$/u, "");
+}
+
 export function endSentence(text: string): string {
 	const trimmed = text.trim();
 	return /[.!?]$/u.test(trimmed) ? trimmed : `${trimmed}.`;

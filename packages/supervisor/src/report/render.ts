@@ -15,6 +15,7 @@ import {
 	formatUsd,
 	OUTCOME_LABELS,
 	plural,
+	shortCommand,
 } from "./format.js";
 import type { TestRecord } from "./junit.js";
 import type { ReportData, ReportTask } from "./model.js";
@@ -320,7 +321,7 @@ function testsLines(data: ReportData, collapse: Collapse): string[] {
 		for (const gate of gates) {
 			if (!checks.some((check) => check.command === gate.command)) {
 				notes.push(
-					`- ${prefix}\`${gate.command}\` ${describeGate(gate)} in ${formatDuration(gate.durationMs)}, ${WHERE_CHECKS_RAN}. It has no per-test results: name its JUnit output under \`junit\` in .relay/blueprint.yaml to list its tests.`,
+					`- ${prefix}\`${shortCommand(gate.command)}\` ${describeGate(gate)} in ${formatDuration(gate.durationMs)}, ${WHERE_CHECKS_RAN}. It has no per-test results: name its JUnit output under \`junit\` in .relay/blueprint.yaml to list its tests.`,
 				);
 			}
 		}
@@ -418,7 +419,7 @@ function costLines(data: ReportData): string[] {
 		),
 		"",
 		"One model did every turn, so there is no comparison with an all-frontier run yet.",
-		`Sandbox minutes: 0. Checks ran ${WHERE_CHECKS_RAN}.`,
+		`Sandbox minutes: 0. Where checks ran: ${WHERE_CHECKS_RAN}.`,
 	];
 }
 

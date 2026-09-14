@@ -10,7 +10,7 @@ import { commitsBetween, fileChangesBetween } from "../git.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from "../types.js";
 import { classifyChange } from "./classify.js";
-import { formatUsd, OUTCOME_LABELS, plural, TASK_REPORTS_DIR } from "./format.js";
+import { formatUsd, OUTCOME_LABELS, plural, shortCommand, shortTitle, TASK_REPORTS_DIR } from "./format.js";
 import { parseJUnit } from "./junit.js";
 import type {
 	DatedLine,
@@ -141,7 +141,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 			? []
 			: options.tasks
 					.filter((task) => (task.status === "queued" || task.status === "running") && !ids.includes(task.id))
-					.map((task) => ({ id: task.id, title: task.title, status: task.status })),
+					.map((task) => ({ id: task.id, title: shortTitle(task.title), status: task.status })),
 		timeline,
 	};
 }
@@ -203,7 +203,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 	const publishError = text(verified?.publishError);
 	return {
 		id: task.id,
-		title: task.title,
+		title: shortTitle(task.title),
 		branch: task.branch,
 		base,
 		source: task.source,
@@ -316,7 +316,7 @@ function describeEvent(event: LoggedEvent): string {
 			const tests = number(event.tests) ?? 0;
 			const failed = number(event.failed) ?? 0;
 			const skipped = number(event.skipped) ?? 0;
-			return `${task} tests from \`${text(event.command) ?? "a gate"}\`: ${tests - failed - skipped} pass, ${failed} fail, ${skipped} skipped`;
+			return `${task} tests from \`${shortCommand(text(event.command) ?? "a gate")}\`: ${tests - failed - skipped} pass, ${failed} fail, ${skipped} skipped`;
 		}
 		case "task.verified":
 			return `${task} verified${text(event.pullRequest) ? `: ${text(event.pullRequest)}` : ""}`;

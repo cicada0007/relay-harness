@@ -18,7 +18,7 @@ import {
 	removeWorktree,
 } from "./git.js";
 import { collectReport, type PendingAttempt, parseEventLog } from "./report/collect.js";
-import { taskReportPath } from "./report/format.js";
+import { shortTitle, taskReportPath } from "./report/format.js";
 import { parseJUnit, totalsOf } from "./report/junit.js";
 import type { LearningEntry } from "./report/model.js";
 import { renderReport } from "./report/render.js";
@@ -815,7 +815,7 @@ function commandDir(root: string, workingDirectory: string | undefined): string 
 }
 
 function commitMessage(task: Task, attempt: number): string {
-	const subject = task.title.length > 72 ? `${task.title.slice(0, 69)}...` : task.title;
+	const subject = shortTitle(task.title);
 	return `${subject}\n\n${task.brief}\n\nRelay queue task ${task.id}, attempt ${attempt} of ${task.maxAttempts}.`;
 }
 
