@@ -1785,6 +1785,118 @@ describe("daemon worker supervisor monitoring", () => {
 		}
 	});
 
+	it("replaces a goal worker that went silent and does not answer a probe", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "relay-silent-goal-"));
+		try {
+			const recoveryJournalPath = join(dir, "worker.recovery.jsonl");
+			new WorkerRecoveryJournal(recoveryJournalPath).record({
+				activeSessionId: "active-root",
+				sessionId: "session-root",
+				busy: false,
+				operation: "turn_end",
+				goalActive: true,
+			});
+			const client = {
+				request: vi.fn(async () => {
+					throw new Error("Timed out waiting for worker response");
+				}),
+				close: vi.fn(),
+			};
+			const worker = {
+				descriptor: {
+					workerId: "silent-goal-worker",
+					rootActiveSessionId: "active-root",
+					recoveryJournalPath,
+					lifecycle: "ready",
+				},
+				client,
+				lastFrameAt: Date.now() - 3 * 60_000,
+				intentionalStop: false,
+			};
+			const handleWorkerClose = vi.fn(async () => {});
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				workers: new Map([[worker.descriptor.workerId, worker]]),
+				shuttingDown: false,
+				handleWorkerClose,
+				log: vi.fn(),
+			}) as { probeSilentGoalWorkers(now?: number): void };
+
+			supervisor.probeSilentGoalWorkers();
+			await vi.waitFor(() => expect(handleWorkerClose).toHaveBeenCalledTimes(1));
+
+			expect(client.request).toHaveBeenCalledWith({ type: "list" }, 10_000);
+			expect(client.close).toHaveBeenCalledTimes(1);
+			expect(handleWorkerClose).toHaveBeenCalledWith(worker, client, expect.any(Error));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves a silent worker alone when it answers the probe, or when it has no active goal", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "relay-silent-goal-"));
+		try {
+			const goalJournalPath = join(dir, "goal.recovery.jsonl");
+			const plainJournalPath = join(dir, "plain.recovery.jsonl");
+			new WorkerRecoveryJournal(goalJournalPath).record({
+				activeSessionId: "active-goal",
+				sessionId: "session-goal",
+				busy: false,
+				operation: "turn_end",
+				goalActive: true,
+			});
+			new WorkerRecoveryJournal(plainJournalPath).record({
+				activeSessionId: "active-plain",
+				sessionId: "session-plain",
+				busy: false,
+				operation: "turn_end",
+			});
+			const silentSince = Date.now() - 3 * 60_000;
+			const answering = {
+				descriptor: {
+					workerId: "answering-worker",
+					rootActiveSessionId: "active-goal",
+					recoveryJournalPath: goalJournalPath,
+					lifecycle: "ready",
+				},
+				client: { request: vi.fn(async () => ({ success: true })), close: vi.fn() },
+				lastFrameAt: silentSince,
+				intentionalStop: false,
+				silenceProbe: undefined as Promise<void> | undefined,
+			};
+			const withoutGoal = {
+				descriptor: {
+					workerId: "plain-worker",
+					rootActiveSessionId: "active-plain",
+					recoveryJournalPath: plainJournalPath,
+					lifecycle: "ready",
+				},
+				client: { request: vi.fn(async () => ({ success: true })), close: vi.fn() },
+				lastFrameAt: silentSince,
+				intentionalStop: false,
+			};
+			const handleWorkerClose = vi.fn(async () => {});
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				workers: new Map<string, object>([
+					[answering.descriptor.workerId, answering],
+					[withoutGoal.descriptor.workerId, withoutGoal],
+				]),
+				shuttingDown: false,
+				handleWorkerClose,
+				log: vi.fn(),
+			}) as { probeSilentGoalWorkers(now?: number): void };
+
+			supervisor.probeSilentGoalWorkers();
+			await answering.silenceProbe;
+
+			expect(answering.client.request).toHaveBeenCalledTimes(1);
+			expect(withoutGoal.client.request).not.toHaveBeenCalled();
+			expect(handleWorkerClose).not.toHaveBeenCalled();
+			expect(answering.client.close).not.toHaveBeenCalled();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("rejects create reuse when a failed worker cannot be safely reclaimed", async () => {
 		const worker = {
 			descriptor: {

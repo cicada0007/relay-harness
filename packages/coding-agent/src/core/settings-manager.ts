@@ -143,6 +143,7 @@ export interface Settings {
 	defaultThinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 	defaultServiceTier?: ServiceTier;
 	rlmMaxDepth?: number; // default for new sessions; unset falls through to RLM_MAX_DEPTH, then 2
+	rlmChildIdleTimeoutMs?: number; // a subagent silent this long is stopped; default: 1800000, 0 disables
 	idleEvictionMinutes?: number | "off"; // global daemon policy; default: 90
 	transport?: TransportSetting; // default: "auto"
 	steeringMode?: "all" | "one-at-a-time";
@@ -805,6 +806,12 @@ export class SettingsManager {
 
 	getRlmMaxDepth(): number | undefined {
 		return this.globalSettings.rlmMaxDepth;
+	}
+
+	/** How long a subagent may send nothing before it is stopped. 0 disables the limit. */
+	getRlmChildIdleTimeoutMs(): number {
+		const timeoutMs = this.settings.rlmChildIdleTimeoutMs;
+		return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : 30 * 60 * 1000;
 	}
 
 	setRlmMaxDepth(maxDepth: number): void {

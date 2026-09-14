@@ -1383,6 +1383,51 @@ describe("AgentSession rlm recursion", () => {
 		);
 	});
 
+	it("stops a child that goes silent past the idle limit, tells the parent, and releases it", async () => {
+		let streamCalls = 0;
+		const root = createSession({
+			settingsManager: SettingsManager.inMemory({ rlmChildIdleTimeoutMs: 300 }),
+			// The child's request never sends anything; later requests answer the parent's notice turn.
+			streamFn: () => (streamCalls++ === 0 ? createAssistantMessageEventStream() : streamAnswer("noted")),
+		});
+
+		await root.runRlmChild("hang forever", { name: "silent-hang" });
+		await vi.waitFor(
+			() => {
+				expect(root.messages).toContainEqual(
+					expect.objectContaining({
+						role: "custom",
+						customType: "rlm_child_failure",
+						content: expect.stringContaining("Stalled: no activity for 300 ms"),
+					}),
+				);
+			},
+			{ timeout: 10_000 },
+		);
+		await root.waitForRlmQuiescence();
+		expect(
+			root.messages.filter(
+				(message) => message.role === "custom" && message.customType === "rlm_child_terminal_notice",
+			),
+		).toEqual([]);
+	});
+
+	it("never stops a silent child when the idle limit is 0", async () => {
+		const root = createSession({
+			settingsManager: SettingsManager.inMemory({ rlmChildIdleTimeoutMs: 0 }),
+			streamFn: () => createAssistantMessageEventStream(),
+		});
+
+		const spawned = await root.runRlmChild("hang forever", { name: "silent-kept" });
+		await sleep(600);
+
+		expect(root.getRlmChildRunStatus(spawned.rlm_child_id)).not.toBe("cancelled");
+		expect(
+			root.messages.some((message) => message.role === "custom" && message.customType === "rlm_child_failure"),
+		).toBe(false);
+		root.cancelRlmChildRun(spawned.rlm_child_id);
+	});
+
 	it("suppresses a done child's unsettled fallback notice at the cancellation cut", async () => {
 		const root = createSession();
 		let suppressed = false;

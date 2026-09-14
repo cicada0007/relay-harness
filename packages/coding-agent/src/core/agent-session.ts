@@ -884,6 +884,8 @@ type AutonomousRuntimeSnapshot = Pick<
 interface RlmChildRun {
 	id: string;
 	prompt: string;
+	/** Last time the child sent any event, which the idle watchdog compares against its limit. */
+	lastActivityAt: number;
 	sessionName: string;
 	sessionDir: string;
 	model: Model<Api>;
@@ -1175,6 +1177,8 @@ export class AgentSession {
 	private _subagentRuntimeHost?: SubagentRuntimeHost;
 	private _activeRlmChildRuns = new Map<string, RlmChildRun>();
 	private _unsettledRlmChildRuns = new Set<RlmChildRun>();
+	/** Stops child runs that go silent. It runs only while this session has child runs in flight. */
+	private _rlmChildIdleWatchdog: ReturnType<typeof setInterval> | undefined = undefined;
 	private _abandonedRlmQuiescenceChildIds = new Set<string>();
 	private _rlmQuiescenceWaitAborts = new Set<AbortController>();
 	private _pendingRlmSubagentSessionNames = new Set<string>();
@@ -9633,6 +9637,71 @@ export class AgentSession {
 		return true;
 	}
 
+	/** Starts the idle watchdog while this session has child runs in flight. The limit is `rlmChildIdleTimeoutMs`. */
+	private _ensureRlmChildIdleWatchdog(): void {
+		const timeoutMs = this.settingsManager.getRlmChildIdleTimeoutMs();
+		if (this._rlmChildIdleWatchdog !== undefined || timeoutMs <= 0) {
+			return;
+		}
+		this._rlmChildIdleWatchdog = setInterval(
+			() => this._stopStalledRlmChildRuns(timeoutMs),
+			Math.max(50, Math.min(60_000, Math.floor(timeoutMs / 4))),
+		);
+		this._rlmChildIdleWatchdog.unref?.();
+	}
+
+	/**
+	 * Stops every child run that has sent nothing for `timeoutMs`. A child waiting on its own running children is left to
+	 * their watchdogs, so the innermost silent child stops first. The watchdog ends once no child run is in flight.
+	 */
+	private _stopStalledRlmChildRuns(timeoutMs: number, now = Date.now()): void {
+		const inFlight = [...this._activeRlmChildRuns.values()].filter(
+			(run) => (run.status === "queued" || run.status === "running") && !run.settled,
+		);
+		if (this._disposed || this._disposing || inFlight.length === 0) {
+			clearInterval(this._rlmChildIdleWatchdog);
+			this._rlmChildIdleWatchdog = undefined;
+			return;
+		}
+		const limit =
+			timeoutMs >= 60_000
+				? `${Math.round(timeoutMs / 60_000)} min`
+				: timeoutMs >= 1000
+					? `${Math.round(timeoutMs / 1000)} s`
+					: `${timeoutMs} ms`;
+		for (const run of inFlight) {
+			if (run.detachedDeletion || now - run.lastActivityAt < timeoutMs || run.session?.hasRunningRlmChildren()) {
+				continue;
+			}
+			void this._stopStalledRlmChildRun(run, `Stalled: no activity for ${limit}`).catch(() => undefined);
+		}
+	}
+
+	/**
+	 * Cancels a silent child, tells the parent why, and stops the parent waiting on it. A child stuck in a tool or a
+	 * Python cell may never unwind far enough to deliver its own notice.
+	 */
+	private async _stopStalledRlmChildRun(run: RlmChildRun, reason: string): Promise<void> {
+		const notify = !run.suppressTerminalNotice;
+		if (!this._cancelRlmChildRun(run, reason)) {
+			return;
+		}
+		// This failure notice replaces the cancellation notice the run would send if it unwinds later.
+		run.suppressTerminalNotice = true;
+		if (notify) {
+			await this._deferRlmTerminalNotice(
+				createRlmChildFailureMessage({
+					childId: run.id,
+					sessionName: run.session?.sessionName ?? run.sessionName,
+					error: reason,
+				}),
+			);
+		}
+		if (!run.settled && !run.abandonedForQuiescence) {
+			this._abandonRlmRunForQuiescence(run);
+		}
+	}
+
 	getRlmChildRunStatus(childId: string): RlmChildAgentStatus | undefined {
 		return this._activeRlmChildRuns.get(childId)?.status;
 	}
@@ -10492,6 +10561,7 @@ export class AgentSession {
 		const run: RlmChildRun = {
 			id: childNodeId,
 			prompt,
+			lastActivityAt: startedAt,
 			sessionName,
 			sessionDir: childSessionDir,
 			model: modelSelection.model,
@@ -10508,6 +10578,7 @@ export class AgentSession {
 		};
 		this._activeRlmChildRuns.set(run.id, run);
 		this._unsettledRlmChildRuns.add(run);
+		this._ensureRlmChildIdleWatchdog();
 		const emitChildUpdate = () => {
 			this._emit({ type: "rlm_child_update", child: this._rlmChildSnapshotForRun(run) });
 		};
@@ -10587,6 +10658,7 @@ export class AgentSession {
 				run.status = "running";
 				emitChildUpdate();
 				const unsubscribeChildEvents = child.subscribe((event) => {
+					run.lastActivityAt = Date.now();
 					if (event.type === "rlm_child_update") {
 						this._emit(event);
 						return;

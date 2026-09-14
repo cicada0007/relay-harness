@@ -209,6 +209,7 @@ Normally the package manager's global modules location is queried using `root -g
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `idleEvictionMinutes` | number or `"off"` | `90` | Idle threshold in minutes for whole-tree worker eviction and individual idle-child passivation; `"off"` disables both. |
+| `rlmChildIdleTimeoutMs` | number | `1800000` | A subagent that sends nothing for this many milliseconds is stopped, and its parent gets a failure notice and stops waiting on it. `0` disables the limit. |
 
 `idleEvictionMinutes` is a global daemon policy and is read only from `~/.relay/agent/settings.json`. Set it to a positive number to configure the idle threshold.
 
