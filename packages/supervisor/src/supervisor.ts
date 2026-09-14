@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
 import type { RunEventLog } from "./events.js";
@@ -35,6 +35,9 @@ import type {
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_HISTORY_DETAIL_CHARS = 2000;
 const DEFAULT_SCOPE: BlueprintScope = { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] };
+
+/** The note an agent leaves at the root of its worktree when something outside the worktree blocks it (D-38). */
+export const BLOCKED_NOTE = "BLOCKED.md";
 
 /** The blueprint's commands and scope, as the supervisor applies them. */
 export interface QueueCommands {
@@ -235,7 +238,12 @@ async function runAttempt(
 			await commitAll(worktree, commitMessage(task, attempt));
 			const head = await headCommit(worktree);
 			changedFiles = await changedFilesBetween(options.repo, base, head);
-			if (changedFiles.length === 0) {
+			if (changedFiles.includes(BLOCKED_NOTE)) {
+				// D-38: the agent says something outside the worktree stops it, and a second attempt would meet the same wall.
+				outcome = "blocked";
+				commit = head;
+				failure = describeBlocked(await readFile(join(worktree, BLOCKED_NOTE), "utf8").catch(() => ""));
+			} else if (changedFiles.length === 0) {
 				// D-34: nothing changed means nothing was done, however calmly the session said it was finished.
 				outcome = "no_changes";
 				failure = `The attempt changed nothing: ${task.branch} has no changes compared with ${base}.`;
@@ -289,7 +297,7 @@ async function runAttempt(
 		}
 	}
 
-	const exhausted = attempt >= task.maxAttempts;
+	const exhausted = attempt >= task.maxAttempts || outcome === "blocked";
 	const failed = record(outcome, {
 		detail: failure,
 		...(gates ? { gates } : {}),
@@ -566,6 +574,17 @@ function describeFailedRun(report: GateReport, where?: string): string {
 	}
 	const how = failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`;
 	return `Gate \`${failed.command}\` ${how}${where ? ` in ${where}` : ""}.\n\n${failed.output}`.trimEnd();
+}
+
+/** The agent's own account of what blocks it (D-38): the first line that says something, then the whole note. */
+function describeBlocked(note: string): string {
+	const body = note.trim();
+	const reason =
+		body
+			.split("\n")
+			.map((line) => line.replace(/^#+\s*/u, "").trim())
+			.find((line) => line.length > 0 && !/^blocked\.?$/iu.test(line)) ?? "no reason given in BLOCKED.md";
+	return `The agent reported it is blocked: ${reason}\n\n${body.slice(0, 1800)}`;
 }
 
 function parkReason(failure: string, attempt: number, maxAttempts: number): string {

@@ -247,3 +247,13 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 - **Repository:** `paranormal07/relay-queue-fixture`, private, with a local clone beside the harness at `relay_harness/relay-queue-fixture`. It is a small JavaScript library with no dependencies; `npm test`, `npm run lint` and `npm run build` each take seconds.
 - **Backlog:** issues #1 to #4, all labelled `relay`. Issue #4 asks for a network call in `src/`, which the project's lint rule forbids, and for a test against an address that cannot resolve (`.invalid`). It cannot be verified, so the queue should park it.
 - **Model:** `openai-codex/gpt-5.6-sol` through the ChatGPT login saved on this machine. The run removes model API keys from its environment, so it never uses a key from the shell.
+
+### D-38 A task the agent reports as blocked is parked at once
+
+- **Context:** on the first fixture run, issue #4 could not be done: its address cannot resolve, and the project's lint rule forbids network use in `src/`. The agent said so in `BLOCKED.md`, as the attempt prompt asks. That file was the only change, the gates passed on the unchanged code, and the task was verified and got a pull request. The session had also used all 80 of its turns first.
+- **Decision:**
+  - an attempt whose changes include a root `BLOCKED.md` is not verified;
+  - it is parked straight away, with the note's first line as the reason, because a second attempt would meet the same blocker;
+  - the runner stops the session at the end of the turn in which `BLOCKED.md` appears;
+  - the attempt prompt tells the agent both.
+- **The fixture:** its README no longer says that one issue should be parked. The agent read that sentence and cited it.

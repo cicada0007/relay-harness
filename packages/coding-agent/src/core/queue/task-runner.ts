@@ -11,8 +11,16 @@
  */
 
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
-import type { RunRequest, RunResult, Task, TaskEvent, TaskRunner } from "@relay/supervisor";
+import {
+	BLOCKED_NOTE,
+	type RunRequest,
+	type RunResult,
+	type Task,
+	type TaskEvent,
+	type TaskRunner,
+} from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
@@ -151,12 +159,21 @@ export class QueueTaskRunner implements TaskRunner {
 		let turns = 0;
 		let outOfTurns = false;
 		let overBudget = false;
+		const blockedNote = join(cwd, BLOCKED_NOTE);
+		const blockedAtStart = existsSync(blockedNote);
+		let blocked = false;
 		const abort = () => {
 			void runtime.session.abort();
 		};
 		const unsubscribe = runtime.session.subscribe((event) => {
 			if (event.type === "turn_end") {
 				turns++;
+				// D-38: a BLOCKED.md written this turn ends the attempt now, not when its turns run out.
+				if (!blocked && !blockedAtStart && existsSync(blockedNote)) {
+					blocked = true;
+					abort();
+					return;
+				}
 				if (!outOfTurns && turns >= turnBudget) {
 					outOfTurns = true;
 					abort();
@@ -187,7 +204,7 @@ export class QueueTaskRunner implements TaskRunner {
 				await connection.promptAndWait(buildAttemptPrompt(request, resuming));
 				await connection.waitForHeadlessCompletion();
 			} catch (error) {
-				if (!overBudget && !outOfTurns) {
+				if (!overBudget && !outOfTurns && !blocked) {
 					throw error;
 				}
 			}
@@ -198,6 +215,9 @@ export class QueueTaskRunner implements TaskRunner {
 					turns,
 					error: `it spent ${formatUsd(spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
 				};
+			}
+			if (blocked) {
+				return { ...(sessionFile ? { sessionFile } : {}), turns, blocked: true };
 			}
 			if (outOfTurns) {
 				return { ...(sessionFile ? { sessionFile } : {}), turns, stoppedAtTurnBudget: true };
@@ -297,7 +317,7 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean): stri
 		`Work only in ${cwd}. It is an isolated git worktree on branch ${task.branch}. Do not push; the supervisor commits your work and publishes it once verification passes.`,
 		narrower,
 		acceptance,
-		`${rules} If something outside the worktree blocks you, leave a short BLOCKED.md in the worktree explaining exactly what and why.`,
+		`${rules} If something outside the worktree blocks you, write a short BLOCKED.md at the root of the worktree explaining exactly what and why, and stop: the task is then parked with your note instead of being retried.`,
 	]
 		.filter(Boolean)
 		.join("\n\n");

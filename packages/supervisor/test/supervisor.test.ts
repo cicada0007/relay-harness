@@ -209,6 +209,28 @@ describe("runSupervisor", () => {
 		expect(runner.requests[1]?.retry?.failure).toContain("The attempt changed nothing");
 	});
 
+	it("parks a task at once when the agent reports it is blocked, with its note as the reason", async () => {
+		await store.addTask({ title: "Needs a real service", brief: "Needs a real service" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(
+				join(cwd, "BLOCKED.md"),
+				"# Blocked\n\nThe service address can never resolve.\n\nDetails follow.\n",
+			);
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary).toMatchObject({ verified: 0, parked: 1, retried: 0 });
+		expect(runner.requests).toHaveLength(1);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked"]);
+		expect(saved?.parkedReason).toBe(
+			"The agent reported it is blocked: The service address can never resolve. (attempt 1 of 2)",
+		);
+		expect(git(repo, "show", `${saved?.branch}:${saved?.reportPath}`)).toContain("Details follow.");
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));

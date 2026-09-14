@@ -169,6 +169,31 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(git(repo, "show", `${saved?.branch}:marker.txt`)).toBe("created");
 	});
 
+	it("stops a session at the end of the turn in which BLOCKED.md appears, and the task is parked with it", async () => {
+		faux.setResponses(replies(10));
+		await store.addTask({ title: "Cannot be done", brief: "Cannot be done", budgets: { turns: 8 } });
+		const inner = createRunner();
+		const runner: TaskRunner = {
+			async run(request) {
+				return inner.run({
+					...request,
+					onSessionFile: async (file) => {
+						// Written once the session exists, as the session itself would write it.
+						writeFileSync(join(request.cwd, "BLOCKED.md"), "# Blocked\n\nThe service cannot be reached.\n");
+						await request.onSessionFile?.(file);
+					},
+				});
+			},
+		};
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["blocked", 1]]);
+		expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
+	});
+
 	it("counts a failed model call as a failed attempt", async () => {
 		faux.setResponses([
 			fauxAssistantMessage("", { stopReason: "error", errorMessage: "upstream exploded" }),

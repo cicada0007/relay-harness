@@ -50,9 +50,10 @@ Running attempts finish either way. `--until` takes a time of day (`07:00`, the 
 2. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
 3. **Session.** The agent works in one autonomous session. The task is its goal, the blueprint's test, lint and build are its gates, and the turn budget is its limit.
 4. **Checks.** The supervisor commits the worktree, then checks the commit:
-   1. It must change something. An attempt that leaves no changes is not verified.
-   2. Every changed file must be inside the blueprint's scope.
-   3. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a clean checkout of the commit; files git ignores are not there, so the session's own view of its work does not count.
+   1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
+   2. It must change something. An attempt that leaves no changes is not verified.
+   3. Every changed file must be inside the blueprint's scope.
+   4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a clean checkout of the commit; files git ignores are not there, so the session's own view of its work does not count.
 5. **Verified.** The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 6. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
