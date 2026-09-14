@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -191,6 +192,21 @@ export async function addDetachedWorktree(repo: string, path: string, base: stri
 
 export async function removeWorktree(repo: string, path: string): Promise<void> {
 	await git(repo, ["worktree", "remove", "--force", path]);
+}
+
+/**
+ * Adds `pattern` to the repository's `info/exclude`, which every worktree of it shares, unless it is there already. It is
+ * for files relay's own commands write that no commit should carry (D-45).
+ */
+export async function excludeFromCommits(repo: string, pattern: string): Promise<void> {
+	const commonDir = resolve(repo, await git(repo, ["rev-parse", "--git-common-dir"]));
+	const file = join(commonDir, "info", "exclude");
+	const current = await readFile(file, "utf8").catch(() => "");
+	if (current.split("\n").some((line) => line.trim() === pattern)) {
+		return;
+	}
+	await mkdir(dirname(file), { recursive: true });
+	await appendFile(file, `${current && !current.endsWith("\n") ? "\n" : ""}${pattern}\n`);
 }
 
 export interface PushCredential {

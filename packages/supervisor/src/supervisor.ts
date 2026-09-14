@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
+import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
 import type { RunEventLog } from "./events.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
@@ -13,6 +13,7 @@ import {
 	commitAll,
 	commitFiles,
 	ensureWorktree,
+	excludeFromCommits,
 	headCommit,
 	removeWorktree,
 } from "./git.js";
@@ -134,6 +135,10 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 		stopReason: "drained",
 	};
 	const log = options.log ?? (() => {});
+	// D-45: JUnit output the gates write, in a task's worktree as in a clean checkout, never lands in a commit.
+	await excludeFromCommits(options.repo, `/${JUNIT_DIR}/`).catch((error: unknown) => {
+		log(`could not keep ${JUNIT_DIR} out of commits: ${errorMessage(error)}`);
+	});
 	const recovered = await options.store.recoverInterrupted();
 	for (const task of recovered.requeued) {
 		log(`${task.id} back in the queue: a previous run stopped mid-attempt`);

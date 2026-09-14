@@ -346,3 +346,5 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - **Vitest:** `--reporter=junit --outputFile.junit`.
   - **pytest:** `--junitxml`.
   - **Jest** (which needs `jest-junit`), **Go** and **Cargo** get none.
+  - A JUnit variant that fails, or writes no file, is replaced by the plain command, which is tried in turn. A quirk in how a runner takes reporter flags never costs a project its test gate.
+- **Never committed:** the supervisor adds `/.relay/junit/` to the repository's `info/exclude`, which every worktree shares. The same gates also run inside a task's session, and their JUnit output there never lands in the task's commit.

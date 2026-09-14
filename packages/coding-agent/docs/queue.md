@@ -92,15 +92,28 @@ A failing gate is handled separately. Autonomous mode stops after three failed g
 
 ## Reports
 
-- **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch. It gives:
-  - the status, and the reason for a parked task;
-  - the source and branch;
-  - the commit the gates passed on;
-  - each gate the supervisor ran;
-  - every attempt with its turns, spend and time;
-  - the files the task changed.
-- **Run report:** each run writes one under the queue's `reports/` folder, including a run that an error stopped. It gives the totals, what each finished task came to, and what is still waiting.
-- **Status:** `relay status` shows the queue for the repository you are in. That is tasks by status, what is running, and where the last run report is.
+Every report has the same sections, from docs/plan.md's "The run report":
+
+- **Summary:** what the run was asked to do, what it delivered, and what it did not.
+- **Needs you:** a checklist of what the run left for you:
+  - every pull request to review and merge;
+  - every parked task, with its reason;
+  - every `BLOCKED.md` note;
+  - every failing test;
+  - every budget that ran out.
+- **Tasks:** each task's model, outcome, turns, spend and pull request. A parked task's failure follows the table.
+- **Tests:** every test that ran, from the JUnit files the blueprint names, and where it ran. A gate without JUnit output shows only whether it passed.
+- **Changes:** every changed file, sorted into major or minor by file type, followed by each task's commits.
+- **Decisions and steering:** stuck signals, the model's answers, fresh sessions, and `BLOCKED.md` notes.
+- **Cost and models**, and **Learning**: what refine wrote in the task sessions.
+- **Timeline:** every state change, in UTC.
+
+**Where the numbers come from:** the run's `events.jsonl`, its test files and git. A table longer than 50 rows becomes a count, and the full table goes in a file beside the report.
+
+**Where reports go:**
+- **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch, and its pull request body is the same text.
+- **Run report:** each run writes one under the queue's `reports/` folder, including a run that an error stopped.
+- **Status:** `relay status` shows the queue for the repository you are in: tasks by status, what is running, and where the last run report is.
 
 ## The blueprint
 
@@ -123,12 +136,19 @@ secrets:
 scope:
   allow: ["**"]
   deny: [".git/**", ".relay/blueprint.yaml", "**/.env", "**/.env.*", "**/*.pem", "**/*.key"]
+junit:
+  npm test: .relay/junit/test.xml
 ```
 
 - **Command fields:** each takes one command or a list. `working_directory` runs every command in a subdirectory.
 - **`secrets`:** names only. The values come from your environment.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
-- **No blueprint:** the first `relay queue run` without one reads the Makefile, package manifests, lockfiles and CI workflows. It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed. A comment in the file says which commands were left out and why. The file is not committed.
+- **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
+- **No blueprint:** the first `relay queue run` without one reads the Makefile, package manifests, lockfiles and CI workflows.
+  - It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed.
+  - For Node's test runner, Vitest and pytest, it also asks the test command to write JUnit output to `.relay/junit/test.xml`, and keeps that only when the file appears.
+  - A comment in the file says which commands were left out and why.
+  - The file is not committed.
 - **No gates:** a queue whose blueprint has no test, lint or build command does not run, because nothing could be verified.
 
 ## GitHub

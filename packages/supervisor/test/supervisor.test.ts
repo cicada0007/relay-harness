@@ -388,6 +388,23 @@ describe("runSupervisor", () => {
 		]);
 	});
 
+	it("keeps JUnit output under .relay/junit out of the task's commits (D-45)", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			// As the session's own gates would leave it.
+			mkdirSync(join(cwd, ".relay", "junit"), { recursive: true });
+			writeFileSync(join(cwd, ".relay", "junit", "test.xml"), "<testsuites/>\n");
+			return {};
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f done.txt"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		expect(git(repo, "show", "--name-only", "--format=", `${task.branch}~1`)).toBe("done.txt");
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));

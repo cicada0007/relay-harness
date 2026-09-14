@@ -5,6 +5,11 @@ import { parse, stringify } from "yaml";
 /** Where a repository describes how relay prepares and verifies it, relative to the repository root. */
 export const BLUEPRINT_PATH = ".relay/blueprint.yaml";
 
+/** Where detected test commands write their JUnit output, relative to the working directory. Never committed (D-45). */
+export const JUNIT_DIR = ".relay/junit";
+
+export const DEFAULT_JUNIT_PATH = `${JUNIT_DIR}/test.xml`;
+
 export const DEFAULT_SCOPE_ALLOW: readonly string[] = ["**"];
 
 /** What no task may change unless the blueprint says otherwise (D-10). */
