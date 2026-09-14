@@ -146,6 +146,7 @@ import {
 	SESSION_LEASE_OWNER_ID_ENV,
 	SESSION_LEASES_ENABLED_ENV,
 } from "./daemon-worker-protocol.js";
+import { GOAL_RELAUNCH_DELAYS_MS, goalRelaunchCommand, nextGoalRelaunch, rootGoalWasActive } from "./goal-relaunch.js";
 import { MutationDrainLatch } from "./mutation-drain-latch.js";
 import {
 	createRlmLedgerRegistrySeedSource,
@@ -2826,12 +2827,14 @@ export class DaemonSupervisor {
 				rootActiveSessionId,
 				ownerClientId: existing?.descriptor.ownerClientId ?? ownerClientId,
 				sessionDir: createCommand.config?.sessionDir,
+				cwd: createCommand.config?.cwd ?? existing?.descriptor.cwd,
 				telemetryDisabled: createCommand.config?.telemetryDisabled,
 				createdAt: existing?.descriptor.createdAt ?? now,
 				updatedAt: now,
 				lifecycle: "starting",
 				createCommand: durableDaemonCreateCommand(createCommand),
 				consecutiveFailures: existing?.descriptor.consecutiveFailures ?? 0,
+				goalRelaunchedAt: existing?.descriptor.goalRelaunchedAt,
 			};
 			worker = existing ?? {
 				descriptor,
@@ -3505,7 +3508,22 @@ export class DaemonSupervisor {
 						);
 					}
 					const recoveryCommand = worker.descriptor.ownerClientId ? worker.transientCreateCommand : undefined;
+					const safeToKillWorkerProcess =
+						processAlive && processIdentityMatches && worker.descriptor.processStartId !== undefined;
 					if (!recoveryCommand || !worker.launchEnv) {
+						const goalRelaunch = worker.descriptor.ownerClientId ? undefined : this.claimGoalRelaunch(worker);
+						if (goalRelaunch) {
+							await this.recoverUncertainWorkerOperations(worker, safeToKillWorkerProcess);
+							this.log(
+								`Relaunching worker ${worker.descriptor.workerId} in ${goalRelaunch.delayMs} ms to keep its active goal running`,
+							);
+							await unrefDelay(goalRelaunch.delayMs);
+							if (this.isWorkerRecoveryCancelled(worker)) {
+								return;
+							}
+							await this.launchWorker(goalRelaunch.command, worker);
+							return;
+						}
 						await this.recoverUncertainWorkerOperations(worker, false);
 						worker.descriptor.lifecycle = "failed";
 						worker.descriptor.lastError = "Waiting for a client with fresh runtime context";
@@ -3513,8 +3531,6 @@ export class DaemonSupervisor {
 						this.markWorkerRosterEntries(worker, "failed");
 						return;
 					}
-					const safeToKillWorkerProcess =
-						processAlive && processIdentityMatches && worker.descriptor.processStartId !== undefined;
 					await this.recoverUncertainWorkerOperations(worker, safeToKillWorkerProcess);
 					if (this.isWorkerRecoveryCancelled(worker)) {
 						return;
@@ -3560,6 +3576,37 @@ export class DaemonSupervisor {
 			worker.descriptor.stopRequestedAt !== undefined ||
 			this.workers.get(worker.descriptor.workerId) !== worker
 		);
+	}
+
+	/**
+	 * A resident worker whose root session had an active goal is relaunched without waiting for a client, so the goal
+	 * keeps running. Relaunches back off and are capped per rolling hour. The relaunch times are persisted, so a crash
+	 * loop stays capped across supervisor restarts. Returns undefined when the worker should wait for a client instead.
+	 */
+	private claimGoalRelaunch(worker: ResidentWorker): { command: DaemonCreateCommand; delayMs: number } | undefined {
+		const command = goalRelaunchCommand(worker.descriptor);
+		if (!command) {
+			return undefined;
+		}
+		try {
+			const records = WorkerRecoveryJournal.readLatest(worker.descriptor.recoveryJournalPath);
+			if (!rootGoalWasActive(records, worker.descriptor.rootActiveSessionId)) {
+				return undefined;
+			}
+		} catch (error) {
+			this.log(`Could not read the recovery journal of worker ${worker.descriptor.workerId}: ${String(error)}`);
+			return undefined;
+		}
+		const next = nextGoalRelaunch(worker.descriptor.goalRelaunchedAt, Date.now());
+		if (!next) {
+			this.log(
+				`Worker ${worker.descriptor.workerId} was relaunched ${GOAL_RELAUNCH_DELAYS_MS.length} times in the last hour for its goal; waiting for a client instead`,
+			);
+			return undefined;
+		}
+		worker.descriptor.goalRelaunchedAt = next.relaunchedAt;
+		this.persistWorker(worker);
+		return { command, delayMs: next.delayMs };
 	}
 
 	private async recoverUncertainWorkerOperations(worker: ResidentWorker, killWorkerProcess = true): Promise<void> {
@@ -3628,6 +3675,7 @@ export class DaemonSupervisor {
 				...(record.sessionFile ? { sessionFile: record.sessionFile } : {}),
 				busy: false,
 				operation: "recovery_hold",
+				...(record.goalActive ? { goalActive: true } : {}),
 			});
 		}
 		this.log(
@@ -3684,6 +3732,7 @@ export class DaemonSupervisor {
 				if ((worker.rosterEpoch ?? 0) !== epochAtStart) return;
 				worker.descriptor.rootSessionId = root.sessionId;
 				worker.descriptor.sessionFile = root.sessionFile;
+				worker.descriptor.cwd = root.cwd;
 				worker.descriptor.createCommand = durableDaemonCreateCommand({
 					type: "create",
 					sessionPath: root.sessionFile,
@@ -4055,12 +4104,14 @@ export class DaemonSupervisor {
 		if (summary.activeSessionId !== worker.descriptor.rootActiveSessionId) return;
 		if (
 			worker.descriptor.rootSessionId === summary.sessionId &&
-			worker.descriptor.sessionFile === summary.sessionFile
+			worker.descriptor.sessionFile === summary.sessionFile &&
+			worker.descriptor.cwd === summary.cwd
 		) {
 			return;
 		}
 		worker.descriptor.rootSessionId = summary.sessionId;
 		worker.descriptor.sessionFile = summary.sessionFile;
+		worker.descriptor.cwd = summary.cwd;
 		worker.descriptor.createCommand = durableDaemonCreateCommand({
 			type: "create",
 			sessionPath: summary.sessionFile,

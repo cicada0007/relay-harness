@@ -1342,6 +1342,47 @@ describe("AgentSession rlm recursion", () => {
 		});
 	});
 
+	it("reports a child whose model request failed as a failure, not as completed without a reply", async () => {
+		const root = createSession({
+			settingsManager: SettingsManager.inMemory({ retry: { enabled: false } }),
+			streamFn: () => {
+				const stream = createAssistantMessageEventStream();
+				queueMicrotask(() => {
+					const failed: AssistantMessage = {
+						...assistantMessage(""),
+						stopReason: "error",
+						errorMessage: "provider rejected the request",
+					};
+					stream.push({ type: "error", reason: "error", error: failed });
+					stream.end(failed);
+				});
+				return stream;
+			},
+		});
+
+		const spawned = await root.runRlmChild("doomed child", { name: "doomed-worker" });
+		await vi.waitFor(
+			() => {
+				expect(root.messages).toContainEqual(
+					expect.objectContaining({
+						role: "custom",
+						customType: "rlm_child_failure",
+						content: expect.stringContaining("provider rejected the request"),
+					}),
+				);
+			},
+			{ timeout: 20_000 },
+		);
+		expect(
+			root.messages.filter(
+				(message) => message.role === "custom" && message.customType === "rlm_child_terminal_notice",
+			),
+		).toEqual([]);
+		expect((await root.listRlmSubagents()).subagents).toContainEqual(
+			expect.objectContaining({ rlm_child_id: spawned.rlm_child_id, status: "error" }),
+		);
+	});
+
 	it("suppresses a done child's unsettled fallback notice at the cancellation cut", async () => {
 		const root = createSession();
 		let suppressed = false;

@@ -14,6 +14,8 @@ export const DAEMON_WORKER_ACTIVE_SESSION_ID_ENV = "RELAY_INTERNAL_DAEMON_WORKER
 export const DAEMON_WORKER_SUPERVISOR_SOCKET_ENV = "RELAY_INTERNAL_DAEMON_SUPERVISOR_SOCKET";
 export const DAEMON_WORKER_RECOVERY_JOURNAL_ENV = "RELAY_INTERNAL_DAEMON_WORKER_RECOVERY_JOURNAL";
 export const DAEMON_WORKER_STARTUP_GATE_FD_ENV = "RELAY_INTERNAL_DAEMON_WORKER_STARTUP_GATE_FD";
+/** Set only when the supervisor relaunches a crashed worker whose session had an active goal. */
+export const DAEMON_WORKER_RESUME_GOAL_ENV = "RELAY_INTERNAL_DAEMON_WORKER_RESUME_GOAL";
 export const DAEMON_WORKER_STARTUP_GATE_COMMIT = "start\n";
 export type DaemonWorkerLifecycle = "starting" | "ready" | "recovering" | "stopping" | "failed";
 
@@ -160,6 +162,10 @@ export interface DaemonWorkerDescriptor {
 	rootSessionId?: string;
 	sessionFile?: string;
 	sessionDir?: string;
+	/** Working directory of the root session, so the supervisor can reopen it without a client. */
+	cwd?: string;
+	/** When the supervisor relaunched this worker to keep its goal running, within the current rolling hour. */
+	goalRelaunchedAt?: string[];
 	telemetryDisabled?: true;
 	createdAt: string;
 	updatedAt: string;
@@ -204,6 +210,8 @@ export function durableDaemonWorkerDescriptor(descriptor: DaemonWorkerDescriptor
 		...(descriptor.rootSessionId !== undefined ? { rootSessionId: descriptor.rootSessionId } : {}),
 		...(descriptor.sessionFile !== undefined ? { sessionFile: descriptor.sessionFile } : {}),
 		...(sessionDir !== undefined ? { sessionDir } : {}),
+		...(descriptor.cwd !== undefined ? { cwd: descriptor.cwd } : {}),
+		...(descriptor.goalRelaunchedAt?.length ? { goalRelaunchedAt: [...descriptor.goalRelaunchedAt] } : {}),
 		...(telemetryDisabled ? { telemetryDisabled: true as const } : {}),
 		createdAt: descriptor.createdAt,
 		updatedAt: descriptor.updatedAt,

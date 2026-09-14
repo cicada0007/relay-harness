@@ -2117,6 +2117,42 @@ export class AgentSession {
 		this._admitSessionInput(action, { front: true, wake: false });
 	}
 
+	/**
+	 * Continues an active goal in a session reopened after its process stopped unexpectedly: queues one goal
+	 * continuation, which starts at once when the session is idle. Returns false when no goal is active or the
+	 * continuation could not be queued.
+	 */
+	resumeActiveGoal(): boolean {
+		if (this._disposed || this._disposing || this._goalState.status !== "active" || !this._goalState.objective) {
+			return false;
+		}
+		const goalBeforeResume = this._goalState;
+		try {
+			this._ensureGoalRuntimeActive();
+			this._setGoalState({
+				...this._goalState,
+				continuationsUsed: this._goalState.continuationsUsed + 1,
+				lastReason: undefined,
+				lastError: undefined,
+			});
+			const message = createGoalContextMessage(this._goalState, "continuation");
+			const normalized = normalizeMessageContent(message.content);
+			const admitted = this._admitSessionInput(
+				this._createPreparedTurnAction("followUp", normalized.text, normalized.images, {
+					message,
+					resumeIfIdle: true,
+				}),
+			).accepted;
+			if (!admitted) {
+				this._setGoalState(goalBeforeResume);
+			}
+			return admitted;
+		} catch {
+			this._setGoalState(goalBeforeResume);
+			return false;
+		}
+	}
+
 	private async _handleGoalSlashCommand(text: string, images: ImageContent[] | undefined): Promise<boolean> {
 		const command = this._parseGoalSlashCommand(text);
 		if (!command) {
@@ -10641,6 +10677,17 @@ export class AgentSession {
 				});
 				await child.waitForRlmQuiescence();
 				if (run.error) throw new Error(run.error);
+				// A model request that still fails after its retries ends the run with an error message, not an exception.
+				const childMessages = child.messages;
+				for (let index = childMessages.length - 1; index >= 0; index--) {
+					const message = childMessages[index];
+					if (message.role !== "assistant") continue;
+					const assistant = message as AssistantMessage;
+					if (assistant.stopReason === "error") {
+						throw new Error(assistant.errorMessage ?? "the model request failed");
+					}
+					break;
+				}
 				run.status = "done";
 				run.durationMs = Date.now() - startedAt;
 				run.activity = undefined;

@@ -853,6 +853,65 @@ describe("ENG-4603 worker recovery convergence", () => {
 		await terminateTrackedFixtureProcess(predecessor);
 	}, 150_000);
 
+	it("relaunches a crashed resident worker whose session had an active goal, without waiting for a client", async () => {
+		if (process.platform === "win32") return;
+		const paths = await createPaths();
+		const supervisor = spawnSupervisor(paths);
+		await waitForType(supervisor, "booted");
+		supervisor.child.send({ type: "go" });
+		await waitForType(supervisor, "ready", 60_000);
+		const client = await connectEventually(paths.socketPath);
+		const summary = await createResidentSession(client, paths.agentDir);
+		const originalWorkerPid = summary.workerPid;
+		if (!originalWorkerPid || !summary.sessionFile) throw new Error("Resident worker did not expose its identity");
+		const originalWorkerStartId = getProcessStartId(originalWorkerPid);
+		const originalWorkerIdentity = registerFixtureProcess(originalWorkerPid, originalWorkerStartId, "worker")!;
+		const original = readWorkerDescriptor(paths.descriptorDir);
+		expect(original.cwd).toBe(paths.agentDir);
+		// Record the active goal as the worker would after /goal; this fixture session has no goal tools of its own.
+		writeFileSync(
+			original.recoveryJournalPath,
+			`${JSON.stringify({
+				version: 1,
+				activeSessionId: original.rootActiveSessionId,
+				sessionId: summary.sessionId ?? "goal-session",
+				sessionFile: summary.sessionFile,
+				busy: false,
+				operation: "goal_update",
+				goalActive: true,
+				recordedAt: new Date().toISOString(),
+			})}\n`,
+			{ flag: "a" },
+		);
+
+		await terminateFixtureProcessTree(originalWorkerIdentity);
+		await waitForExactProcessExit(originalWorkerPid, originalWorkerStartId);
+
+		let relaunched: DaemonWorkerDescriptor | undefined;
+		const relaunchDeadline = Date.now() + 60_000;
+		while (Date.now() < relaunchDeadline) {
+			const candidate = readWorkerDescriptor(paths.descriptorDir);
+			if (candidate.pid !== originalWorkerPid && candidate.lifecycle === "ready") {
+				relaunched = candidate;
+				break;
+			}
+			await delay(50);
+		}
+		if (!relaunched) throw new Error("The supervisor did not relaunch the goal session's worker");
+		expect(relaunched).toMatchObject({
+			workerId: original.workerId,
+			rootActiveSessionId: original.rootActiveSessionId,
+			cwd: paths.agentDir,
+		});
+		expect(relaunched.goalRelaunchedAt).toHaveLength(1);
+		expect(exactProcessIsAlive(relaunched.pid, relaunched.processStartId)).toBe(true);
+
+		await client.request({ type: "shutdown", force: true }, 10_000);
+		client.close();
+		await waitForExit(supervisor);
+		await waitForExactProcessExit(relaunched.pid, relaunched.processStartId);
+	}, 150_000);
+
 	it("rejects stale commands at worker receipt and before public journal insertion", async () => {
 		if (process.platform === "win32") return;
 		const workerPaths = await createPaths();

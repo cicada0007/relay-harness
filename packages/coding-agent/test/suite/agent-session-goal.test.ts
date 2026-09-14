@@ -859,6 +859,38 @@ describe("AgentSession goals", () => {
 		});
 	});
 
+	it("resumes an active goal in a reopened session with one continuation", async () => {
+		const harness = await createGoalHarness();
+		harness.setResponses([fauxAssistantMessage("", { stopReason: "aborted" })]);
+		await harness.session.prompt("/goal finish the task");
+		expect(harness.session.goalState.status).toBe("active");
+		const continuationsBefore = harness.session.goalState.continuationsUsed;
+
+		harness.setResponses([
+			fauxAssistantMessage(fauxToolCall("ipython", COMPLETE_GOAL_CELL), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Goal complete."),
+		]);
+		expect(harness.session.resumeActiveGoal()).toBe(true);
+		for (let attempt = 0; attempt < 500 && harness.session.goalState.status !== "complete"; attempt++) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+
+		expect(harness.session.goalState).toMatchObject({
+			status: "complete",
+			continuationsUsed: continuationsBefore + 1,
+		});
+		expect(harness.getPendingResponseCount()).toBe(0);
+	});
+
+	it("does not resume anything without an active goal", async () => {
+		const harness = await createGoalHarness();
+		harness.setResponses([fauxAssistantMessage("should not run")]);
+
+		expect(harness.session.resumeActiveGoal()).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(harness.getPendingResponseCount()).toBe(1);
+	});
+
 	it("reports status without consuming a provider response", async () => {
 		const harness = await createHarness();
 		harnesses.push(harness);

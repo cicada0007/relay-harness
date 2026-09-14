@@ -18,6 +18,8 @@ export interface WorkerRecoveryRecord {
 	sessionFile?: string;
 	busy: boolean;
 	operation: string;
+	/** The session had an active goal, so the supervisor relaunches its worker after a crash instead of waiting. */
+	goalActive?: boolean;
 	recordedAt: string;
 }
 
@@ -68,7 +70,8 @@ export class WorkerRecoveryJournal {
 		if (
 			previous?.busy === input.busy &&
 			previous.operation === input.operation &&
-			previous.sessionFile === input.sessionFile
+			previous.sessionFile === input.sessionFile &&
+			previous.goalActive === input.goalActive
 		) {
 			return;
 		}

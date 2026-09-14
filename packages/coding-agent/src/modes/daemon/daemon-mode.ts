@@ -191,6 +191,7 @@ import {
 	DAEMON_WORKER_ACTIVE_SESSION_ID_ENV,
 	DAEMON_WORKER_PEER_TRANSPORT_CAPABILITY,
 	DAEMON_WORKER_RECOVERY_JOURNAL_ENV,
+	DAEMON_WORKER_RESUME_GOAL_ENV,
 	DAEMON_WORKER_ROLE_ENV,
 	DAEMON_WORKER_ROSTER_CAPABILITY,
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
@@ -382,6 +383,7 @@ const RECOVERY_CHECKPOINT_EVENTS: ReadonlySet<string> = new Set([
 	"bash_end",
 	"session_action_update",
 	"rlm_child_update",
+	"goal_update",
 ]);
 
 function delay(ms: number): Promise<void> {
@@ -564,6 +566,8 @@ export class AgentDaemon {
 		},
 	);
 	private readonly recoveryJournal?: WorkerRecoveryJournal;
+	/** This worker was relaunched to keep its root session's goal running, so the first create resumes the goal. */
+	private resumeGoalOnCreate = false;
 	private readonly rosterReporter: WorkerRosterReporterState = {
 		lastComposed: new Map(),
 		lastComposedJson: new Map(),
@@ -593,6 +597,9 @@ export class AgentDaemon {
 		if (options.worker && recoveryJournalPath) {
 			this.recoveryJournal = new WorkerRecoveryJournal(recoveryJournalPath);
 		}
+		// Read once and removed, so tool processes this worker starts never inherit it.
+		this.resumeGoalOnCreate = options.worker !== undefined && process.env[DAEMON_WORKER_RESUME_GOAL_ENV] === "1";
+		delete process.env[DAEMON_WORKER_RESUME_GOAL_ENV];
 		this.cronScheduler = new AgentCronScheduler(this.cronStore, {
 			runJob: (job) => this.runCronJob(job),
 			beginDispatch: () => {
@@ -3846,6 +3853,12 @@ export class AgentDaemon {
 
 			case "create": {
 				const state = await this.createRuntime(command);
+				if (this.resumeGoalOnCreate) {
+					this.resumeGoalOnCreate = false;
+					if (state.runtime.session.resumeActiveGoal()) {
+						this.log(`resumed the active goal of ${state.activeSessionId} after the worker was relaunched`);
+					}
+				}
 				return success(command.id, "create", summaryForActiveSession(state));
 			}
 
@@ -6946,6 +6959,7 @@ export class AgentDaemon {
 				...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),
 				busy,
 				operation,
+				...(session.goalState.status === "active" ? { goalActive: true } : {}),
 			});
 		} catch (error) {
 			this.log(`could not checkpoint worker operation state: ${String(error)}`);
