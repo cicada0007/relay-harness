@@ -68,6 +68,7 @@ export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 		services: [...detection.services],
 		secrets: [...detection.secrets],
 		scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+		junit: {},
 	};
 }
 

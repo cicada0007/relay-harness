@@ -74,6 +74,7 @@ describe("detectProject", () => {
 			services: [],
 			secrets: ["DATABASE_URL"],
 			scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+			junit: {},
 		});
 		expect(detectionSources(detection)).toEqual(["pnpm-lock.yaml", "package.json scripts"]);
 	});

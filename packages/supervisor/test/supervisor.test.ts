@@ -348,6 +348,41 @@ describe("runSupervisor", () => {
 		expect(saved?.lastFailure).toContain("What showed it was stuck: 3 turns in a row without a tool call.");
 	});
 
+	it("copies each gate's JUnit output into the run's artifacts, and logs its counts and every attempt (D-44, D-45)", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = new ScriptedRunner(({ cwd, onCost }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			onCost?.(0.02);
+			return { turns: 2 };
+		});
+		const xml =
+			'<testsuites><testsuite name="done"><testcase name="exists" time="0.01"/><testcase name="is ok"><failure message="nope"/></testcase><testcase name="later"><skipped/></testcase></testsuite></testsuites>';
+		const gate = `mkdir -p reports && printf '%s' '${xml}' > reports/junit.xml`;
+
+		await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands([gate], { junit: { [gate]: "reports/junit.xml" } }),
+			worktreesDir,
+			events,
+		});
+
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		const tests = logged.filter((event) => event.type === "check.tests");
+		expect(tests).toEqual([
+			expect.objectContaining({ taskId: task.id, attempt: 1, command: gate, tests: 3, failed: 1, skipped: 1 }),
+		]);
+		expect(readFileSync(join(root, "run", String(tests[0]?.artifact)), "utf8")).toBe(xml);
+		expect(logged.filter((event) => event.type === "attempt.finished")).toEqual([
+			expect.objectContaining({ taskId: task.id, attempt: 1, outcome: "verified", turns: 2, costUsd: 0.02 }),
+		]);
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));
@@ -720,9 +755,9 @@ describe("runSupervisor", () => {
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as TaskEvent & { run: string; ts: string });
-		expect(lines.map((line) => line.type)).toEqual(["attempt.started", "task.verified"]);
+		expect(lines.map((line) => line.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
 		expect(lines.every((line) => line.run === "run-1" && line.taskId === "t0001" && Boolean(line.ts))).toBe(true);
-		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "task.verified"]);
+		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
 	});
 });
 

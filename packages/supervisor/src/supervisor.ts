@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
 import type { RunEventLog } from "./events.js";
@@ -15,12 +16,14 @@ import {
 	headCommit,
 	removeWorktree,
 } from "./git.js";
+import { parseJUnit, totalsOf } from "./report/junit.js";
 import { renderTaskReport, type TaskReportContext, taskReportPath } from "./report.js";
 import { checkScope, describeScopeViolations } from "./scope.js";
 import type { QueueStore } from "./store.js";
 import type {
 	AttemptOutcome,
 	AttemptRecord,
+	CollectedTests,
 	GateResult,
 	PublishContext,
 	PullRequestRef,
@@ -53,6 +56,8 @@ export interface QueueCommands {
 	workingDirectory?: string;
 	/** Which files a task may change (D-10). Absent means the default scope. */
 	scope?: BlueprintScope;
+	/** The JUnit file or folder each gate command writes, relative to the working directory (D-45). */
+	junit?: Readonly<Record<string, string>>;
 }
 
 export interface SupervisorOptions {
@@ -281,6 +286,9 @@ async function runAttempt(
 					const verification = await verifyCommit(options, task, head, commandOptions);
 					signal?.throwIfAborted();
 					gates = verification.gates;
+					for (const tests of verification.tests) {
+						await emit(options, log, task, { type: "check.tests", attempt, ...tests });
+					}
 					if (verification.failure === undefined) {
 						await finishVerified(task, options, summary, log, {
 							attempt,
@@ -305,11 +313,13 @@ async function runAttempt(
 		}
 	} catch (error) {
 		if (signal?.aborted) {
+			const stopped = record("interrupted", { detail: "the run was stopped" });
 			const saved = await store.update(task.id, (current) => {
 				current.status = "queued";
-				current.history.push(record("interrupted", { detail: "the run was stopped" }));
+				current.history.push(stopped);
 			});
 			summary.interrupted++;
+			await emit(options, log, saved, attemptFinished(stopped));
 			await emit(options, log, saved, { type: "task.interrupted", attempt });
 			log(`${task.id} interrupted, back in the queue`);
 			return;
@@ -355,6 +365,7 @@ async function runAttempt(
 		}
 		current.history.push(failed);
 	});
+	await emit(options, log, saved, attemptFinished(failed));
 	if (exhausted) {
 		summary.parked++;
 		await emit(options, log, saved, { type: "task.parked", attempt, outcome, reason: saved.parkedReason });
@@ -447,6 +458,7 @@ async function finishVerified(
 		}
 		current.history.push(passed);
 	});
+	await emit(options, log, saved, attemptFinished(passed));
 	summary.verified++;
 	await emit(options, log, saved, {
 		type: "task.verified",
@@ -551,7 +563,7 @@ async function verifyCommit(
 	task: Task,
 	head: string,
 	commandOptions: { timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> },
-): Promise<{ gates: GateResult[]; failure?: string; failingCommand?: string }> {
+): Promise<{ gates: GateResult[]; failure?: string; failingCommand?: string; tests: CollectedTests[] }> {
 	const { commands } = options;
 	const dir = join(options.worktreesDir, `${task.id}.verify`);
 	const where = `a clean checkout of commit ${head.slice(0, 12)}`;
@@ -572,23 +584,70 @@ async function verifyCommit(
 					gates: [],
 					failure: `Preparing ${where} failed during ${stage}.\n\n${describeFailedRun(report)}`,
 					failingCommand: report.runs.at(-1)?.command,
+					tests: [],
 				};
 			}
 		}
 		const report = await runGates(commands.gates, workDir, commandOptions);
 		const gates = report.runs.map(toGateResult);
+		const tests = await collectTests(options, report.runs, workDir);
 		if (report.passed) {
-			return { gates };
+			return { gates, tests };
 		}
 		const failed = report.runs.at(-1);
 		return {
 			gates,
+			tests,
 			failure: `${describeFailedRun(report, where)}\nThat checkout holds only committed files; anything git ignores in the worktree is not there.`,
 			failingCommand: failed?.command,
 		};
 	} finally {
 		await discardWorktree(options.repo, dir);
 	}
+}
+
+/** Copies each gate's JUnit output out of the clean checkout into the run's artifacts, and counts its tests (D-45). */
+async function collectTests(
+	options: SupervisorOptions,
+	runs: readonly GateRun[],
+	workDir: string,
+): Promise<CollectedTests[]> {
+	const { events } = options;
+	const junit = options.commands.junit ?? {};
+	if (!events) {
+		return [];
+	}
+	const collected: CollectedTests[] = [];
+	for (const run of runs) {
+		const declared = junit[run.command];
+		if (!declared) {
+			continue;
+		}
+		for (const file of await junitFiles(join(workDir, declared))) {
+			const xml = await readFile(file, "utf8");
+			const digest = createHash("sha256").update(xml).digest("hex");
+			const artifact = `artifacts/${digest}.xml`;
+			await mkdir(join(events.dir, "artifacts"), { recursive: true });
+			await writeFile(join(events.dir, artifact), xml);
+			collected.push({ command: run.command, artifact, digest, ...totalsOf(parseJUnit(xml)) });
+		}
+	}
+	return collected;
+}
+
+/** The JUnit file at `path`, or the XML files in the folder at `path`; none when nothing is there. */
+async function junitFiles(path: string): Promise<string[]> {
+	const info = await stat(path).catch(() => undefined);
+	if (info?.isFile()) {
+		return [path];
+	}
+	if (!info?.isDirectory()) {
+		return [];
+	}
+	return (await readdir(path))
+		.filter((name) => name.endsWith(".xml"))
+		.sort()
+		.map((name) => join(path, name));
 }
 
 async function retryBrief(worktree: string, base: string, task: Task): Promise<RetryBrief | undefined> {
@@ -689,6 +748,22 @@ function describeStuck(stuck: StuckReport): string {
 		return `The agent was still stuck after a fresh start: ${stuck.detail}.\n\nIts model's view before the fresh start: ${stuck.reason}`;
 	}
 	return `The agent was stuck and its model judged that the task cannot be finished: ${stuck.reason}\n\nWhat showed it was stuck: ${stuck.detail}.`;
+}
+
+/** An attempt's record as an event, so the report reads what each attempt used from the log (D-44). */
+function attemptFinished(record: AttemptRecord): TaskEvent {
+	return {
+		type: "attempt.finished",
+		attempt: record.attempt,
+		outcome: record.outcome,
+		startedAt: record.startedAt,
+		finishedAt: record.finishedAt,
+		...(record.turns === undefined ? {} : { turns: record.turns }),
+		...(record.costUsd === undefined ? {} : { costUsd: record.costUsd }),
+		...(record.commit ? { commit: record.commit } : {}),
+		...(record.failingCommand ? { failingCommand: record.failingCommand } : {}),
+		...(record.detail ? { detail: record.detail.split("\n", 1)[0] } : {}),
+	};
 }
 
 function parkReason(failure: string, attempt: number, maxAttempts: number): string {

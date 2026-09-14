@@ -27,6 +27,7 @@ export {
 } from "./github.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
 export { GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
+export { parseJUnit, type TestRecord, type TestStatus, type TestTotals, totalsOf } from "./report/junit.js";
 export {
 	describeStopReason,
 	formatDuration,

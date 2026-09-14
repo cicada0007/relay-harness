@@ -36,6 +36,19 @@ export interface GateResult {
 	durationMs: number;
 }
 
+/** A gate's JUnit output, copied into the run's artifacts (D-45). */
+export interface CollectedTests {
+	command: string;
+	/** Where the copy is, relative to the run's folder. */
+	artifact: string;
+	/** SHA-256 of the XML. */
+	digest: string;
+	tests: number;
+	/** Failures and errors. */
+	failed: number;
+	skipped: number;
+}
+
 /** One run of an attempt. An attempt that was interrupted and resumed has a record for each run (D-42). */
 export interface AttemptRecord {
 	attempt: number;

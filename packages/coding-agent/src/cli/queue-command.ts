@@ -440,6 +440,7 @@ async function runForeground(
 				maintenance: blueprint.maintenance,
 				gates,
 				scope: blueprint.scope,
+				junit: blueprint.junit,
 				...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 			},
 			worktreesDir: join(dir, "worktrees"),

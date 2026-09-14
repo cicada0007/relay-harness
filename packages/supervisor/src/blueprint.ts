@@ -40,6 +40,8 @@ export interface Blueprint {
 	/** Where every command runs, relative to the repository root. */
 	workingDirectory?: string;
 	scope: BlueprintScope;
+	/** The JUnit output of a gate command: a file, or a folder of files, relative to the working directory (D-45). */
+	junit: Record<string, string>;
 }
 
 /** A detected command that failed when it was tried, and so was left out of the file. */
@@ -57,6 +59,7 @@ const KNOWN_FIELDS = new Set<string>([
 	"secrets",
 	"working_directory",
 	"scope",
+	"junit",
 ]);
 
 /** The commands a task must pass, in order. */
@@ -144,6 +147,25 @@ export function parseBlueprint(text: string, source = BLUEPRINT_PATH): Blueprint
 		}
 	}
 
+	const junit: Record<string, string> = {};
+	const rawJunit = record.junit;
+	if (rawJunit !== undefined && rawJunit !== null) {
+		if (isRecord(rawJunit)) {
+			for (const [command, rawPath] of Object.entries(rawJunit)) {
+				const path = typeof rawPath === "string" ? rawPath.trim() : "";
+				if (!path) {
+					problems.push(`"junit" must map each command to a file or folder path`);
+				} else if (isAbsolute(path) || path.split(/[\\/]/u).includes("..")) {
+					problems.push(`"junit" paths must be inside the repository`);
+				} else {
+					junit[command.trim()] = path;
+				}
+			}
+		} else {
+			problems.push(`"junit" must be a mapping from a gate command to the JUnit file or folder it writes`);
+		}
+	}
+
 	const blueprint: Blueprint = {
 		initialize: strings("initialize"),
 		maintenance: strings("maintenance"),
@@ -153,6 +175,7 @@ export function parseBlueprint(text: string, source = BLUEPRINT_PATH): Blueprint
 		services: strings("services"),
 		secrets: strings("secrets"),
 		scope,
+		junit,
 	};
 	const runtime = optionalString("runtime");
 	if (runtime) {
@@ -160,6 +183,12 @@ export function parseBlueprint(text: string, source = BLUEPRINT_PATH): Blueprint
 	}
 	if (workingDirectory) {
 		blueprint.workingDirectory = workingDirectory;
+	}
+	const gates = new Set(gateCommands(blueprint));
+	for (const command of Object.keys(junit)) {
+		if (!gates.has(command)) {
+			problems.push(`"junit" names \`${command}\`, which is not a test, lint or build command`);
+		}
 	}
 	if (problems.length > 0) {
 		throw new Error(`${source}: ${problems.join("; ")}.`);
@@ -197,6 +226,9 @@ export function renderBlueprint(
 		document.working_directory = blueprint.workingDirectory;
 	}
 	document.scope = blueprint.scope;
+	if (Object.keys(blueprint.junit).length > 0) {
+		document.junit = blueprint.junit;
+	}
 	return `${header.join("\n")}\n${stringify(document)}`;
 }
 
