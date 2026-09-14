@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.89] - 2026-09-14
+
+- The faux provider now keeps the cost a scripted response carries, where it used to report $0, so tests can exercise cost limits.
+
 ## [0.6.88] - 2026-09-13
 
 - Refreshed the model catalogue from the upstream provider registries.

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.89] - 2026-09-14
+
+- Removed the `relay ci auth` command and its GitHub OIDC attestation exchange.
+- Removed the Relay account: the first-run sign-in step, `/account` and `/relay`, `/connect relay`, session cost reporting, and the `relayUsageReporting` setting.
+- Removed the bundled `relayevals` skill.
+- Added `retry.provider.idleTimeoutMs` (default 5 minutes): a model response that sends nothing for that long is stopped and retried, instead of waiting on the provider's own timeout.
+- Changed retries in autonomous mode and while a goal is active: transient provider failures keep being retried, with the wait capped by `retry.maxDelayMs` (5 minutes), until `retry.unattendedBudgetMs` (2 hours) or an autonomous limit runs out, instead of stopping after `retry.maxRetries`.
+- Added `theme`, `openUrl` and `findInitialModel` to the package exports.
+- A daemon session with an active goal no longer waits for a client after its worker process crashes. The daemon relaunches the worker and the goal continues. Relaunches wait 2 seconds at first and up to 5 minutes later, and stop after 5 in an hour; the session then waits for a client as before.
+- Fixed a subagent whose model request failed being reported to its parent as "completed without sending a reply". The parent now receives a failure notice that includes the error.
+- A daemon worker running an active goal that sends nothing for two minutes, with its connection still open, now gets a request. If the request is not answered within 10 seconds, the worker is replaced as if it had crashed.
+- Added `rlmChildIdleTimeoutMs` (default 30 minutes, 0 disables). A subagent that sends nothing for that long is stopped. Its parent receives a failure notice saying so, and stops waiting on the subagent, even if the subagent never unwinds.
+
 ## [0.6.88] - 2026-09-13
 
 - Fixed every documented install command pointing at the wrong product. The README and all five docs pages fetched the bare `/install.sh` path, which installs the evidence-gate CLI rather than the harness — then handed you `relay` commands that binary does not have. They now fetch the harness installer, and `npm run check` fails if one drifts back.

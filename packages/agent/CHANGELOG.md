@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.89] - 2026-09-14
+
+- Added `streamIdleTimeoutMs`, which stops a model response whose stream goes silent and ends it as a retryable error.
+
 ## [0.8.0] - 2026-08-21
 
 - Added `AgentContinueError` with stable codes (`busy`, `nothing-to-continue`) for `Agent.continue()` precondition failures, so callers classify without matching message text.
