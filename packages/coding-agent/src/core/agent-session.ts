@@ -86,6 +86,7 @@ import {
 	type AutonomousRuntimeState,
 	addAutonomousContinuation,
 	addAutonomousUsage,
+	autonomousLimitReason,
 	autonomousStatus,
 	createAutonomousRuntimeState,
 	nextAutonomousContinuation,
@@ -213,6 +214,7 @@ import {
 } from "./refinement/index.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
+import { retriesUnattended, retryDelayMs, unattendedRetryLimit } from "./retry-schedule.js";
 import {
 	type CreateRlmSubagentRuntimeOptions,
 	createDefaultRlmSubagentSessionName,
@@ -1105,6 +1107,7 @@ export class AgentSession {
 
 	private _retryAbortController: AbortController | undefined = undefined;
 	private _retryAttempt = 0;
+	private _retryStreakStartedAt: number | undefined = undefined;
 	private _retryPromise: Promise<void> | undefined = undefined;
 	private _retryResolve: (() => void) | undefined = undefined;
 	private _retryAuthFailureSources: AuthSourceToken[] = [];
@@ -10979,8 +10982,20 @@ export class AgentSession {
 		}
 
 		this._retryAttempt++;
+		if (this._retryAttempt === 1) {
+			this._retryStreakStartedAt = Date.now();
+		}
+		const unattended = retriesUnattended(settings, {
+			autonomous: this._autonomousState.enabled,
+			goalActive: this._goalState.status === "active",
+		});
+		const retryLimit = unattended ? unattendedRetryLimit(settings) : settings.maxRetries;
+		const unattendedBudgetSpent =
+			unattended && Date.now() - (this._retryStreakStartedAt ?? Date.now()) >= settings.unattendedBudgetMs;
+		const autonomousLimitReached =
+			unattended && this._autonomousState.enabled && autonomousLimitReason(this._autonomousState) !== undefined;
 
-		if (this._retryAttempt > settings.maxRetries) {
+		if (this._retryAttempt > retryLimit || unattendedBudgetSpent || autonomousLimitReached) {
 			this._markProviderAuthStaleForRetryFailure(message, options);
 			this._emit({
 				type: "auto_retry_end",
@@ -10994,12 +11009,12 @@ export class AgentSession {
 			return false;
 		}
 
-		const delayMs = settings.baseDelayMs * 2 ** (this._retryAttempt - 1);
+		const delayMs = retryDelayMs(settings, this._retryAttempt);
 
 		this._emit({
 			type: "auto_retry_start",
 			attempt: this._retryAttempt,
-			maxAttempts: settings.maxRetries,
+			maxAttempts: retryLimit,
 			delayMs,
 			errorMessage: message.errorMessage || "Unknown error",
 		});

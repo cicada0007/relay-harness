@@ -140,6 +140,8 @@ relay --offline
 | `retry.enabled` | boolean | `true` | Enable automatic agent-level retry on transient errors |
 | `retry.maxRetries` | number | `3` | Maximum agent-level retry attempts |
 | `retry.baseDelayMs` | number | `2000` | Base delay for agent-level exponential backoff (2s, 4s, 8s) |
+| `retry.maxDelayMs` | number | `300000` | Longest wait between retries (5 min) |
+| `retry.unattendedBudgetMs` | number | `7200000` | How long an autonomous run or an active goal keeps retrying transient failures (2 h). `0` stops at `retry.maxRetries`, as an attended session does |
 | `retry.provider.timeoutMs` | number | SDK default | Provider/SDK request timeout in milliseconds |
 | `retry.provider.maxRetries` | number | SDK default | Provider/SDK retry attempts |
 | `retry.provider.maxRetryDelayMs` | number | `60000` | Max server-requested delay before failing (60s) |
@@ -148,6 +150,8 @@ relay --offline
 When a provider requests a retry delay longer than `retry.provider.maxRetryDelayMs` (e.g., Google's "quota will reset after 5h"), the request fails immediately with an informative error instead of waiting silently. Set to `0` to disable the cap.
 
 `retry.provider.idleTimeoutMs` measures silence, not length. The clock starts when the request is sent and restarts on every streamed event, so a long response that keeps streaming is never cut, while a provider that never answers, or a stream that goes quiet partway, is stopped and retried like any other transient error.
+
+An attended session stops retrying after `retry.maxRetries`. A session nobody is watching, in autonomous mode or with an active goal, keeps retrying transient failures for `retry.unattendedBudgetMs` instead, waiting at most `retry.maxDelayMs` between attempts, and stops sooner when an autonomous limit is reached. A provider outage of a few minutes no longer ends an unattended run.
 
 ```json
 {
