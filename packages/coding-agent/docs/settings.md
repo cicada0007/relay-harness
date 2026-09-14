@@ -143,8 +143,11 @@ relay --offline
 | `retry.provider.timeoutMs` | number | SDK default | Provider/SDK request timeout in milliseconds |
 | `retry.provider.maxRetries` | number | SDK default | Provider/SDK retry attempts |
 | `retry.provider.maxRetryDelayMs` | number | `60000` | Max server-requested delay before failing (60s) |
+| `retry.provider.idleTimeoutMs` | number | `300000` | Stop a model response that sends nothing for this long, and retry it (5 min). `0` disables it |
 
 When a provider requests a retry delay longer than `retry.provider.maxRetryDelayMs` (e.g., Google's "quota will reset after 5h"), the request fails immediately with an informative error instead of waiting silently. Set to `0` to disable the cap.
+
+`retry.provider.idleTimeoutMs` measures silence, not length. The clock starts when the request is sent and restarts on every streamed event, so a long response that keeps streaming is never cut, while a provider that never answers, or a stream that goes quiet partway, is stopped and retried like any other transient error.
 
 ```json
 {
@@ -155,7 +158,8 @@ When a provider requests a retry delay longer than `retry.provider.maxRetryDelay
     "provider": {
       "timeoutMs": 3600000,
       "maxRetries": 0,
-      "maxRetryDelayMs": 60000
+      "maxRetryDelayMs": 60000,
+      "idleTimeoutMs": 300000
     }
   }
 }

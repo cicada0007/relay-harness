@@ -146,6 +146,80 @@ function createAbortedAssistantMessage(
 	};
 }
 
+const STREAM_IDLE_TIMEOUT_DIAGNOSTIC = "stream_idle_timeout";
+
+function formatIdleTimeout(timeoutMs: number): string {
+	return timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`;
+}
+
+function createStalledAssistantMessage(
+	config: AgentLoopConfig,
+	partialMessage: AssistantMessage | null,
+	timeoutMs: number,
+): AssistantMessage {
+	const timestamp = Date.now();
+	return {
+		role: "assistant",
+		content: partialMessage ? cloneAssistantContent(partialMessage.content) : [{ type: "text", text: "" }],
+		api: partialMessage?.api ?? config.model.api,
+		provider: partialMessage?.provider ?? config.model.provider,
+		model: partialMessage?.model ?? config.model.id,
+		usage: cloneUsage(partialMessage?.usage ?? EMPTY_USAGE),
+		stopReason: "error",
+		errorMessage: `The model stream sent nothing for ${formatIdleTimeout(timeoutMs)}, so the request was stopped`,
+		diagnostics: [{ type: STREAM_IDLE_TIMEOUT_DIAGNOSTIC, timestamp, details: { idleTimeoutMs: timeoutMs } }],
+		timestamp,
+	};
+}
+
+/**
+ * The signal a provider request runs under when an idle timeout is set. It aborts when the caller aborts, or when
+ * the loop has waited on the provider for `timeoutMs` without an event. Only waiting on the provider is timed: the
+ * clock is paused while the loop hands an event to listeners.
+ */
+class StreamIdleGuard {
+	private readonly controller = new AbortController();
+	private timer: ReturnType<typeof setTimeout> | undefined;
+	private readonly abortWithCaller = () => this.controller.abort();
+	timedOut = false;
+
+	constructor(
+		readonly timeoutMs: number,
+		private readonly callerSignal: AbortSignal | undefined,
+	) {
+		if (callerSignal?.aborted) {
+			this.controller.abort();
+		} else {
+			callerSignal?.addEventListener("abort", this.abortWithCaller, { once: true });
+		}
+	}
+
+	get signal(): AbortSignal {
+		return this.controller.signal;
+	}
+
+	resume(): void {
+		if (this.controller.signal.aborted) return;
+		this.pause();
+		this.timer = setTimeout(() => {
+			this.timedOut = true;
+			this.controller.abort();
+		}, this.timeoutMs);
+	}
+
+	pause(): void {
+		if (this.timer !== undefined) {
+			clearTimeout(this.timer);
+			this.timer = undefined;
+		}
+	}
+
+	dispose(): void {
+		this.pause();
+		this.callerSignal?.removeEventListener("abort", this.abortWithCaller);
+	}
+}
+
 function getTerminalMessage(event: Extract<AssistantMessageEvent, { type: "done" | "error" }>): AssistantMessage {
 	return event.type === "done" ? event.message : event.error;
 }
@@ -457,8 +531,8 @@ async function streamAssistantResponse(
 ): Promise<AssistantMessage> {
 	let partialMessage: AssistantMessage | null = null;
 	let addedPartial = false;
-	const finishAbortedMessage = async () => {
-		const finalMessage = createAbortedAssistantMessage(config, partialMessage);
+	let idleGuard: StreamIdleGuard | undefined;
+	const finishWithoutResponse = async (finalMessage: AssistantMessage) => {
 		if (addedPartial) {
 			context.messages[context.messages.length - 1] = finalMessage;
 		} else {
@@ -491,24 +565,33 @@ async function streamAssistantResponse(
 			tools: context.tools,
 		};
 
+		if (config.streamIdleTimeoutMs !== undefined && config.streamIdleTimeoutMs > 0) {
+			idleGuard = new StreamIdleGuard(config.streamIdleTimeoutMs, signal);
+		}
+		const streamSignal = idleGuard?.signal ?? signal;
+
+		idleGuard?.resume();
 		const response = await maybePromiseWithAbort(
 			streamFunction(config.model, llmContext, {
 				...config,
 				apiKey: resolvedApiKey,
-				signal,
+				signal: streamSignal,
 			}),
-			signal,
+			streamSignal,
 		);
+		idleGuard?.pause();
 		const iterator = response[Symbol.asyncIterator]();
 		const closeIterator = () => {
 			void Promise.resolve(iterator.return?.()).catch(() => undefined);
 		};
 		while (true) {
+			idleGuard?.resume();
 			const next = await raceWithAbort<IteratorResult<AssistantMessageEvent>>(
 				iterator.next(),
-				signal,
+				streamSignal,
 				closeIterator,
 			);
+			idleGuard?.pause();
 			if (next.done) {
 				break;
 			}
@@ -576,9 +659,14 @@ async function streamAssistantResponse(
 		return finalMessage;
 	} catch (error) {
 		if (signal?.aborted && isAbortError(error)) {
-			return finishAbortedMessage();
+			return finishWithoutResponse(createAbortedAssistantMessage(config, partialMessage));
+		}
+		if (idleGuard?.timedOut && isAbortError(error)) {
+			return finishWithoutResponse(createStalledAssistantMessage(config, partialMessage, idleGuard.timeoutMs));
 		}
 		throw error;
+	} finally {
+		idleGuard?.dispose();
 	}
 }
 

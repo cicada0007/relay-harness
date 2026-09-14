@@ -98,6 +98,7 @@ export function startSideQuestion(
 		thinkingBudgets: parent.thinkingBudgets,
 		transport: "sse",
 		maxRetryDelayMs: parent.maxRetryDelayMs,
+		streamIdleTimeoutMs: parent.streamIdleTimeoutMs,
 		toolExecution: parent.toolExecution,
 	});
 

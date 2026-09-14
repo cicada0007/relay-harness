@@ -9525,6 +9525,7 @@ export class AgentSession {
 			thinkingBudgets: this.settingsManager.getThinkingBudgets(),
 			transport: this.settingsManager.getTransport(),
 			maxRetryDelayMs: this.settingsManager.getProviderRetrySettings().maxRetryDelayMs,
+			streamIdleTimeoutMs: this.settingsManager.getProviderRetrySettings().idleTimeoutMs,
 			toolExecution: this.agent.toolExecution,
 		});
 

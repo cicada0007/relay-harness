@@ -182,6 +182,13 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
 
 	/**
+	 * Stops a model response that produces no stream event for this many milliseconds and ends it as a
+	 * retryable error. The clock starts with the request and restarts on every event, so it catches a
+	 * provider that never answers as well as a stream that goes quiet partway. Unset or 0 disables it.
+	 */
+	streamIdleTimeoutMs?: number;
+
+	/**
 	 * Called after each turn fully completes and `turn_end` has been emitted.
 	 *
 	 * If it returns true, the loop emits `agent_end` and exits before polling steering or follow-up queues,
