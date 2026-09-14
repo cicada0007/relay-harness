@@ -118,29 +118,49 @@ Written 2026-09-14 against relay-harness `main` at `e5344cc3e` (v0.6.89). Decisi
    - One unattended run yields three `relay/<slug>` branches, three supervisor-verified gate runs, three PRs, and the fourth task parked with its reason.
    - Links to the three branches, gate runs and PRs, and the parked reason, go in the PR description.
 
-## Step 3: longer autonomous sessions (after Step 2 opens PRs)
+## Step 3: longer autonomous sessions (two PRs)
 
-1. **Turn checkpoint.** `core/turn-checkpoint.ts` writes `<session>.checkpoint.json` after every `turn_end` using temp file, fsync, rename (D-18). It records:
-   - the persisted entry count and byte offset of the session file;
-   - the git HEAD and a dirty-tree fingerprint;
-   - the kernel snapshot path and digest;
-   - copies of the autonomous, goal and task budgets.
-2. **In-flight tools.** A tool-start journal entry is written before a tool runs and closed when it ends.
-3. **Resume on daemon start and `relay --continue`**
-   - Load the checkpoint and report any git drift.
-   - Restore the kernel from its snapshot and carry the budgets over.
-   - Close any tool call left in flight with an "outcome unknown" result instead of re-executing it, then continue with an instruction to observe the environment first.
-4. **Stuck detection at each check** (D-17)
-   - The same action three times in a row.
-   - A-B-A-B within the last six actions.
-   - The same error three times.
-   - Zero diff for five turns while gates are failing.
-   - On detection, one viability question to the task's worker model. If the answer is not viable, a handoff note is written and the task's session restarts from it, in the same worktree with budgets carried.
-5. **Plateau.** Three consecutive checks with no new passing gate and no new diff pause the session with a needs-input note. The queue parks the task with that note as its reason.
-6. **Done checks**
-   - A real daemon worker is killed mid-turn while a faux-scripted file-write tool is in flight. After restart the file is written exactly once and the task continues.
+Revised 2026-09-15 after the Step 2 fixture runs (D-39, D-40). Queue attempts run in-process in `relay queue run`, not in daemon workers, so resume starts there.
+
+### PR 3a: checkpoints and resume
+
+1. **Tool calls reach the session file before they run.** The session drains its event queue in its before-tool hook (D-40).
+2. **Turn checkpoint.** `core/turn-checkpoint.ts` writes `<session>.checkpoint.json` after every turn, using temp file, fsync, rename (D-18). It records:
+   - the attempt, turns, spend and elapsed time;
+   - the session file's size;
+   - git HEAD and a digest of uncommitted changes.
+3. **Queue resume** (D-40)
+   - An interrupted attempt reopens its session. A tool call with no result gets the "outcome unknown" result and is never run again (`core/in-flight-tools.ts`).
+   - A checkpoint from the same attempt carries its turns, spend and time into the budgets.
+   - The prompt says the run stopped, how many calls were closed, whether the worktree moved, and that the Python kernel may have lost variables.
+4. **Crash cap.** An attempt survives two runs that died; a third parks the task (D-41).
+5. **Heartbeat.** The run touches its lock every 30 seconds. `relay status` and `relay queue list` report a live run whose lock is untouched for 5 minutes as not responding (D-41).
+6. **Progress.** Each turn appends `attempt.progress` to the run's events.jsonl.
+7. **Usage.** Each history record holds its own run's usage (D-42).
+8. **Left out:**
+   - closing in-flight calls on `relay --continue` and the daemon's goal relaunch (D-40);
+   - commits during an attempt, and kernel snapshots in the checkpoint (D-41).
+9. **Done checks**
+   - A real process running the supervisor and the task runner is killed with SIGKILL while a scripted tool call is in flight. After a second run, the file the tool wrote has exactly one line, the attempt count is unchanged, the turns add up to the budget, and the task is verified.
+   - A third dead run parks the task.
+   - Both run under Node 22 (D-21).
+
+### PR 3b: stuck and plateau detection
+
+1. **Signals** (D-17, D-39), computed per turn by pure code in `packages/supervisor/src/stuck.ts`:
+   - three turns in a row with no tool call while the goal is active;
+   - the same tool with the same arguments three times in a row;
+   - A-B-A-B within the last six actions;
+   - the same error text three times, with numbers and paths stripped;
+   - no diff for five turns while gates are failing.
+2. **Plateau.** Three consecutive gate checks with no newly passing gate and no new diff park the task with a needs-input note.
+3. **Viability question** to the task's own model. It gets the brief, a summary of the last three turns, the diff stat and the failing check.
+   - Not viable: the attempt ends as `stuck`, and the task is parked with the model's reason.
+   - Viable: the session restarts once from a handoff note, in the same worktree with budgets carried. If it gets stuck again, the task is parked.
+4. **Done checks**
+   - The first fixture run's t0004 sequence is flagged by turn 25, and the t0005–t0008 sessions are not flagged.
    - An injected A-B-A loop is detected and broken.
-   - Runs under Node 22; D-21 explains why.
+   - A scripted "not viable" answer parks the task, and a "viable" answer causes exactly one handoff restart.
 
 ## Step 4: features from docs/plan.md
 

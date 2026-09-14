@@ -24,6 +24,7 @@ import type {
 	GateResult,
 	PublishContext,
 	PullRequestRef,
+	ResumedUsage,
 	RetryBrief,
 	RunResult,
 	Task,
@@ -122,9 +123,17 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 		stopReason: "drained",
 	};
 	const log = options.log ?? (() => {});
-	for (const task of await options.store.recoverInterrupted()) {
+	const recovered = await options.store.recoverInterrupted();
+	for (const task of recovered.requeued) {
 		log(`${task.id} back in the queue: a previous run stopped mid-attempt`);
 		await emit(options, log, task, { type: "task.requeued", reason: "a previous run stopped mid-attempt" });
+	}
+	for (const task of recovered.parked) {
+		// D-41: runs kept stopping during this attempt, so it no longer holds the queue.
+		summary.parked++;
+		await commitRecoveredTaskReport(task, options, log);
+		log(`${task.id} parked: ${task.parkedReason}`);
+		await emit(options, log, task, { type: "task.parked", reason: task.parkedReason });
 	}
 	const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 1));
 	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log)));
@@ -227,6 +236,13 @@ async function runAttempt(
 		});
 		signal?.throwIfAborted();
 		turns = result.turns;
+		if (result.resumed) {
+			// D-42: a run that died left no record of what it used, but its checkpoint did. This record takes the part no
+			// earlier record of the attempt holds.
+			const unrecorded = unrecordedUsage(task, attempt, result.resumed);
+			costUsd = (costUsd ?? 0) + unrecorded.costUsd;
+			turns = (turns ?? 0) + unrecorded.turns;
+		}
 		if (result.error) {
 			outcome = "error";
 			failure = `The agent run failed: ${result.error}`;
@@ -319,6 +335,7 @@ async function runAttempt(
 	}
 	const saved = await store.update(task.id, (current) => {
 		current.attempts = attempt;
+		current.recoveries = undefined;
 		current.status = exhausted ? "parked" : "queued";
 		current.lastFailure = failure;
 		if (exhausted) {
@@ -338,6 +355,41 @@ async function runAttempt(
 		summary.retried++;
 		await emit(options, log, saved, { type: "task.retry", attempt, outcome, failingCommand });
 		log(`${task.id} attempt ${attempt} not verified (${outcome}); it gets one more`);
+	}
+}
+
+/** What a resumed attempt had used by its checkpoint, less what earlier records of the attempt already hold. */
+function unrecordedUsage(task: Task, attempt: number, resumed: ResumedUsage): ResumedUsage {
+	const earlier = task.history.filter((entry) => entry.attempt === attempt);
+	const turns = earlier.reduce((total, entry) => total + (entry.turns ?? 0), 0);
+	const costUsd = earlier.reduce((total, entry) => total + (entry.costUsd ?? 0), 0);
+	return { turns: Math.max(0, resumed.turns - turns), costUsd: Math.max(0, resumed.costUsd - costUsd) };
+}
+
+/** Commits the report of a task parked because runs kept stopping during its attempt, when its worktree is still there. */
+async function commitRecoveredTaskReport(
+	task: Task,
+	options: SupervisorOptions,
+	log: (line: string) => void,
+): Promise<void> {
+	const worktree = join(options.worktreesDir, task.id);
+	if (!existsSync(join(worktree, ".git"))) {
+		return;
+	}
+	const queue = await options.store.read();
+	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
+	const base = upstream ? upstream.branch : queue.baseBranch;
+	const changedFiles = await changedFilesSince(worktree, base).catch((): string[] => []);
+	const reportPath = await commitTaskReport(
+		worktree,
+		task,
+		{ base, changedFiles, gates: [], ...(options.fullName ? { fullName: options.fullName } : {}) },
+		log,
+	);
+	if (reportPath) {
+		await options.store.update(task.id, (current) => {
+			current.reportPath = reportPath;
+		});
 	}
 }
 
@@ -375,6 +427,7 @@ async function finishVerified(
 	const saved = await options.store.update(task.id, (current) => {
 		current.status = "verified";
 		current.attempts = attempt;
+		current.recoveries = undefined;
 		current.commit = head;
 		current.lastFailure = undefined;
 		current.initialized = undefined;
@@ -436,6 +489,7 @@ async function runAgent(
 	const runSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
 	const outOfTime = `it did not finish within ${describeDuration(attemptTimeoutMs ?? 0)} and was stopped`;
 	let sessionFile = task.sessionFile;
+	let progress: Promise<void> = Promise.resolve();
 	const saveSessionFile = async (file: string) => {
 		if (file === sessionFile) {
 			return;
@@ -455,6 +509,15 @@ async function runAgent(
 			signal: runSignal,
 			onSessionFile: saveSessionFile,
 			onCost,
+			onProgress: (update) => {
+				const events = options.events;
+				if (events) {
+					// In order, and awaited before the attempt is recorded, so the log never ends a turn short.
+					progress = progress
+						.then(() => events.append({ type: "attempt.progress", taskId: task.id, attempt, ...update }))
+						.catch(() => {});
+				}
+			},
 		});
 		if (result.sessionFile) {
 			await saveSessionFile(result.sessionFile);
@@ -467,6 +530,7 @@ async function runAgent(
 		return { error: outOfTime };
 	} finally {
 		clearTimeout(timer);
+		await progress;
 	}
 }
 

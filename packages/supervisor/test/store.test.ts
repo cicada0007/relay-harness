@@ -155,11 +155,32 @@ describe("QueueStore", () => {
 
 		const recovered = await store.recoverInterrupted();
 
-		expect(recovered).toHaveLength(1);
+		expect(recovered.requeued).toHaveLength(1);
+		expect(recovered.parked).toEqual([]);
 		const [task] = (await store.read()).tasks;
 		expect(task?.status).toBe("queued");
 		expect(task?.attempts).toBe(0);
+		expect(task?.recoveries).toBe(1);
 		expect(task?.history.map((entry) => entry.outcome)).toEqual(["interrupted"]);
+	});
+
+	it("parks a task when a third run dies during the same attempt", async () => {
+		await store.addTask({ title: "keeps stopping", brief: "x" });
+		// Two dead runs are recovered (D-41).
+		for (let run = 1; run <= 2; run++) {
+			await store.claimNext();
+			expect((await store.recoverInterrupted()).requeued).toHaveLength(1);
+		}
+		await store.claimNext();
+
+		const recovered = await store.recoverInterrupted();
+
+		expect(recovered.requeued).toEqual([]);
+		expect(recovered.parked.map((task) => task.parkedReason)).toEqual(["runs stopped during attempt 1 3 times"]);
+		const [task] = (await store.read()).tasks;
+		expect(task?.status).toBe("parked");
+		expect(task?.attempts).toBe(0);
+		expect(task?.history.map((entry) => entry.outcome)).toEqual(["interrupted", "interrupted", "interrupted"]);
 	});
 
 	it("keeps its base branch when opened again, but follows the checkout if it moved", async () => {

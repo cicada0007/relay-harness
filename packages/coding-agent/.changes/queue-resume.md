@@ -1,0 +1,5 @@
+- `relay queue run` now resumes an attempt that a crash or a stop cut short. The attempt carries on in the same session, with the turns, spend and time it had already used counted against its budgets. A tool call that was still running gets an "outcome unknown" result instead of running a second time.
+- A task whose attempt is cut short three times is parked, so it cannot hold the queue.
+- `relay status` and `relay queue list` say when a run's process is alive but has stopped responding.
+- Each turn of a queue attempt adds an `attempt.progress` line to the run's `events.jsonl`: turns and spend so far, tool calls, and whether the worktree changed.
+- A session now writes each tool call to its session file before the tool starts, so a call cut short by a crash is known on resume.

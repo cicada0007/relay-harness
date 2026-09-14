@@ -72,6 +72,30 @@ describe("the task report", () => {
 		expect(report).not.toMatch(/\/Users\/|\/home\//u);
 	});
 
+	it("counts the turns and spend of a run that was interrupted before its attempt resumed", () => {
+		const report = renderTaskReport(
+			task({
+				history: [
+					{ attempt: 1, startedAt: 0, finishedAt: 60_000, outcome: "interrupted", turns: 3, costUsd: 0.1 },
+					{
+						attempt: 1,
+						startedAt: 70_000,
+						finishedAt: 185_000,
+						outcome: "verified",
+						turns: 11,
+						costUsd: 0.32,
+						commit: "0123456789abcdef0123",
+					},
+				],
+			}),
+			{ base: "origin/main", changedFiles: ["src/strings.js"], gates: GATES },
+		);
+
+		expect(report).toContain("| Attempts | 1 of 2 |");
+		expect(report).toContain("| Turns | 14 |");
+		expect(report).toContain("| Model spend | $0.42 |");
+	});
+
 	it("says why a parked task stopped, with the failure it was parked for", () => {
 		const parked = task({
 			status: "parked",

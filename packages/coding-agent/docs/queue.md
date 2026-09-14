@@ -57,6 +57,20 @@ Running attempts finish either way. `--until` takes a time of day (`07:00`, the 
 5. **Verified.** The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 6. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
+## When a run stops
+
+A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, or the machine going down. The next `relay queue run` picks the attempt up where it was.
+
+- **The session continues.** A tool call that was still running gets the result "outcome unknown", and the agent is told to check whether it took effect. The call is never run a second time.
+- **Budgets carry over.** The turns, spend and time the attempt had used count against its budgets. After every turn, the session writes them, with the state of the worktree, to `<session>.checkpoint.json` beside the session file.
+- **The agent is told about changes.** If the worktree changed after its last completed turn, the resume prompt says so.
+- **Stops don't use up attempts.** Ctrl+C and `kill` put the attempt back in the queue without using an attempt. When runs die three times during the same attempt, the task is parked.
+
+**Liveness:**
+- While a run works, it touches its lock every 30 seconds.
+- `relay status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
+- Every turn also adds an `attempt.progress` line to the run's `events.jsonl`.
+
 ## Reports
 
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch. It gives:

@@ -47,8 +47,9 @@ export function runReportFileName(runId: string, date: Date): string {
  */
 export function renderTaskReport(task: Task, context: TaskReportContext): string {
 	const attempts = task.history.filter((entry) => entry.outcome !== "interrupted");
-	const turns = attempts.reduce((total, entry) => total + (entry.turns ?? 0), 0);
-	const spend = attempts.reduce((total, entry) => total + (entry.costUsd ?? 0), 0);
+	// An interrupted run's turns and spend belong to the task too: a resumed attempt's record holds only its own part (D-42).
+	const turns = task.history.reduce((total, entry) => total + (entry.turns ?? 0), 0);
+	const spend = task.history.reduce((total, entry) => total + (entry.costUsd ?? 0), 0);
 	const time = attempts.reduce((total, entry) => total + Math.max(0, entry.finishedAt - entry.startedAt), 0);
 	const last = attempts.at(-1);
 

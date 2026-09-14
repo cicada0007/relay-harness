@@ -46,12 +46,18 @@ export {
 	type Claim,
 	DEFAULT_TURN_BUDGET,
 	findTask,
+	HEARTBEAT_INTERVAL_MS,
+	HEARTBEAT_STALE_MS,
 	MAX_ATTEMPTS,
+	MAX_RECOVERIES,
 	type NewTask,
 	orderedTasks,
 	QueueStore,
+	runningSupervisor,
 	runningSupervisorPid,
+	type SupervisorRun,
 	slugify,
+	startSupervisorHeartbeat,
 } from "./store.js";
 export {
 	BLOCKED_NOTE,
