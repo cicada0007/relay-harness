@@ -60,6 +60,16 @@ export {
 	startSupervisorHeartbeat,
 } from "./store.js";
 export {
+	DEFAULT_STUCK_THRESHOLDS,
+	normalizeErrorText,
+	StuckDetector,
+	type StuckFinding,
+	type StuckSignal,
+	type StuckThresholds,
+	type ToolAction,
+	type TurnSummary,
+} from "./stuck.js";
+export {
 	BLOCKED_NOTE,
 	type QueueCommands,
 	runSupervisor,

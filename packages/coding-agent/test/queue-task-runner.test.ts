@@ -12,6 +12,7 @@ import { join } from "node:path";
 import {
 	type AssistantMessage,
 	type FauxProviderRegistration,
+	type FauxResponseFactory,
 	fauxAssistantMessage,
 	fauxToolCall,
 	registerFauxProvider,
@@ -27,6 +28,7 @@ import {
 	QUEUE_EVENT_CUSTOM_TYPE,
 	QueueTaskRunner,
 } from "../src/core/queue/task-runner.js";
+import { VIABILITY_SYSTEM_PROMPT } from "../src/core/queue/unstick.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { readTurnCheckpoint } from "../src/core/turn-checkpoint.js";
 
@@ -94,15 +96,31 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		rmSync(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
 	});
 
-	function createRunner(customTools?: ToolDefinition[]): QueueTaskRunner {
+	// Scripted replies without tool calls read as idle turns (D-39), so stuck detection is on only in the tests about it.
+	function createRunner(customTools?: ToolDefinition[], detectStuck = false): QueueTaskRunner {
 		const model = faux.getModel();
 		return new QueueTaskRunner({
 			agentDir,
 			sessionDir: join(stateDir, "sessions"),
 			model: `${model.provider}/${model.id}`,
 			limits: { gateRetries: 1 },
+			detectStuck,
 			...(customTools ? { customTools } : {}),
 		});
+	}
+
+	/** Plain replies for the session, and `verdict` for each viability question, which it counts. */
+	function scriptStuckSession(verdict: string): { questions: string[] } {
+		const questions: string[] = [];
+		const respond: FauxResponseFactory = (context) => {
+			if (context.systemPrompt !== VIABILITY_SYSTEM_PROMPT) {
+				return fauxAssistantMessage("I am still thinking about how to start.");
+			}
+			questions.push(JSON.stringify(context.messages));
+			return fauxAssistantMessage(verdict);
+		};
+		faux.setResponses(Array.from({ length: 16 }, () => respond));
+		return { questions };
 	}
 
 	const commands = (gates: string[]) => ({ initialize: [], maintenance: [], gates });
@@ -373,6 +391,58 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(transcript).toContain(`stopped part-way through attempt 1 of 2, after ${carried?.turns} of its 8 turns`);
 		expect(transcript).toContain("One tool call was still running when it stopped");
 		expect(transcript).toContain(IN_FLIGHT_TOOL_RESULT);
+	});
+
+	it("parks a task whose stuck session its own model judges cannot be finished (D-43)", async () => {
+		const { questions } = scriptStuckSession(
+			'{"viable": false, "reason": "The service it needs can never be reached.", "next_step": ""}',
+		);
+		await store.addTask({ title: "Fetch the greeting", brief: "Fetch the greeting", budgets: { turns: 10 } });
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: createRunner(undefined, true),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["stuck", 3]]);
+		expect(saved?.parkedReason).toBe(
+			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (attempt 1 of 2)",
+		);
+		expect(questions).toHaveLength(1);
+		expect(questions[0]).toContain("3 turns in a row without a tool call");
+	});
+
+	it("gives a stuck session its model thinks can finish one fresh start, and parks the task if it is stuck again (D-43)", async () => {
+		const { questions } = scriptStuckSession(
+			'{"viable": true, "reason": "It keeps restating its plan.", "next_step": "Write marker.txt and run the tests."}',
+		);
+		await store.addTask({ title: "Create marker.txt", brief: "Create marker.txt", budgets: { turns: 20 } });
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: createRunner(undefined, true),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
+		expect(questions).toHaveLength(1);
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["stuck", 6]]);
+		expect(saved?.parkedReason).toBe(
+			"The agent was still stuck after a fresh start: 3 turns in a row without a tool call. (attempt 1 of 2)",
+		);
+		expect(sessionFiles()).toHaveLength(2);
+		const fresh = readFileSync(saved?.sessionFile ?? "", "utf8");
+		expect(fresh).toContain("An earlier session of this attempt got stuck (3 turns in a row without a tool call)");
+		expect(fresh).toContain("Suggested next step: Write marker.txt and run the tests.");
+		expect(readTurnCheckpoint(saved?.sessionFile ?? "")).toMatchObject({ attempt: 1, turns: 6, handoffs: 1 });
 	});
 });
 

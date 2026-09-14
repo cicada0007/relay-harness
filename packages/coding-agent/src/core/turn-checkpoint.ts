@@ -34,6 +34,8 @@ export interface TurnCheckpoint {
 	/** Size of the session file when the turn ended. */
 	sessionBytes: number;
 	worktree?: WorktreeState;
+	/** Fresh sessions the attempt has started after a stuck one (D-43). */
+	handoffs?: number;
 }
 
 export function checkpointPathFor(sessionFile: string): string {

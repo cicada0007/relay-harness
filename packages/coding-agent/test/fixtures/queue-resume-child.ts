@@ -69,6 +69,8 @@ async function main(): Promise<void> {
 			sessionDir: join(root, "state", "sessions"),
 			model: `${model.provider}/${model.id}`,
 			customTools: [appendMarker],
+			// Its scripted replies have no tool calls, which read as idle turns.
+			detectStuck: false,
 		}),
 		commands: { initialize: [], maintenance: [], gates: ["test -f marker.txt"] },
 		worktreesDir: join(root, "worktrees"),

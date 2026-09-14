@@ -321,6 +321,33 @@ describe("runSupervisor", () => {
 		]);
 	});
 
+	it("parks a task at once when its runner gave up on a stuck session, saying why (D-43)", async () => {
+		await store.addTask({ title: "Needs a real service", brief: "Needs a real service" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "notes.txt"), "tried\n");
+			return {
+				turns: 3,
+				stuck: {
+					signal: "idle",
+					detail: "3 turns in a row without a tool call",
+					reason: "The service it needs can never be reached.",
+					handoffs: 0,
+				},
+			};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary).toMatchObject({ verified: 0, parked: 1, retried: 0 });
+		expect(runner.requests).toHaveLength(1);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["stuck"]);
+		expect(saved?.parkedReason).toBe(
+			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (attempt 1 of 2)",
+		);
+		expect(saved?.lastFailure).toContain("What showed it was stuck: 3 turns in a row without a tool call.");
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));

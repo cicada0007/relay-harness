@@ -1,0 +1,3 @@
+- `relay queue run` now notices a stuck agent. The signs are three turns in a row without a tool call, the same tool call three times in a row, two calls alternating, or the same error three times within eight turns.
+- When it notices one, it asks the task's model whether the task can still be finished. If not, the task is parked with the model's reason. If so, the attempt continues once in a fresh session; if that session gets stuck too, the task is parked.
+- The run's `events.jsonl` now records `attempt.stuck`, `attempt.viability` and `attempt.handoff`.

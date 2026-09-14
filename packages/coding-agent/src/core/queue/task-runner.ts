@@ -12,6 +12,10 @@
  * A run that stops mid-attempt, from a crash or a signal, leaves the attempt to resume (D-40). Each turn writes a
  * checkpoint beside the session. The next run reopens the session and gives any tool call still running when the run
  * stopped an "outcome unknown" result. The turns, spend and time in the checkpoint count against the attempt's budgets.
+ *
+ * A session that shows a stuck signal is stopped at the end of that turn, and the task's model is asked whether the
+ * task can still be finished (D-43). If not, the attempt ends stuck. If so, the attempt goes on once in a fresh session
+ * from a handoff note, with its budgets carried; stuck again, it ends stuck.
  */
 
 import { existsSync } from "node:fs";
@@ -22,6 +26,8 @@ import {
 	type ResumedUsage,
 	type RunRequest,
 	type RunResult,
+	StuckDetector,
+	type StuckFinding,
 	type Task,
 	type TaskEvent,
 	type TaskRunner,
@@ -48,12 +54,34 @@ import {
 	type WorktreeState,
 	writeTurnCheckpoint,
 } from "../turn-checkpoint.js";
+import {
+	askViability,
+	describeWorktreeChanges,
+	formatRecentTurns,
+	type RecentTurn,
+	recentTurn,
+	summarizeTurn,
+	type ViabilityAnswer,
+} from "./unstick.js";
 
 /** Custom entry type for queue state changes recorded in a task's session. */
 export const QUEUE_EVENT_CUSTOM_TYPE = "relay.queue";
 
 /** The least wall clock a resumed attempt gets, however much of its timeout the stopped run used. */
 const MIN_RESUMED_TIMEOUT_MS = 60_000;
+
+/** Fresh sessions a stuck attempt may start before it ends stuck (D-43). */
+const MAX_HANDOFFS = 1;
+
+/** Turns the viability question and the handoff note describe. */
+const RECENT_TURNS = 3;
+
+const UNATTENDED =
+	"You are running unattended as one task in a work queue. No human will answer questions; make reasonable assumptions and verify them.";
+const RULES =
+	"Run the gates yourself before you stop. Do not weaken, skip, or delete tests or gates to make them pass.";
+const BLOCKED_RULE =
+	"If something outside the worktree blocks you, write a short BLOCKED.md at the root of the worktree explaining exactly what and why, and stop: the task is then parked with your note instead of being retried.";
 
 export interface QueueAgentLimits {
 	/** Non-cached tokens per attempt. Far above what a turn budget uses, so turns bind first. */
@@ -81,6 +109,8 @@ export interface QueueTaskRunnerOptions {
 	limits?: Partial<QueueAgentLimits>;
 	/** Tools every task session gets beside the default ones. */
 	customTools?: ToolDefinition[];
+	/** Whether to watch sessions for stuck signals (D-43). On unless set to false. */
+	detectStuck?: boolean;
 	log?: (line: string) => void;
 }
 
@@ -92,6 +122,16 @@ export interface ResumeNote {
 	closedToolCalls: number;
 	/** How the worktree changed after the last completed turn. */
 	drift?: string;
+}
+
+/** What the fresh session of a stuck attempt is told about the session before it (D-43). */
+export interface HandoffNote {
+	finding: StuckFinding;
+	answer: ViabilityAnswer;
+	/** Turns the attempt has used. */
+	turns: number;
+	worktreeChanges: string;
+	recentTurns: readonly RecentTurn[];
 }
 
 /**
@@ -115,6 +155,35 @@ export class AttemptSpend {
 		}
 		return total;
 	}
+}
+
+/** What one run of an attempt keeps across the sessions it starts. */
+interface AttemptRunState {
+	/** Turns, spend and time the attempt had used before this run. */
+	carried: { turns: number; costUsd: number; elapsedMs: number };
+	startedAt: number;
+	/** Turns the attempt has used, this run's included. */
+	turns: number;
+	/** What this run spent. */
+	spend: AttemptSpend;
+	handoffs: number;
+	lastState: WorktreeState | undefined;
+	checkpoints: Promise<void>;
+}
+
+/** How one session of an attempt ended. */
+interface SessionEnd {
+	sessionFile?: string;
+	error?: string;
+	blocked?: boolean;
+	stoppedAtTurnBudget?: boolean;
+	stuck?: {
+		finding: StuckFinding;
+		/** Absent when the model was not asked again, after a fresh start. */
+		answer?: ViabilityAnswer;
+		recentTurns: RecentTurn[];
+		worktreeChanges: string;
+	};
 }
 
 export class QueueTaskRunner implements TaskRunner {
@@ -151,15 +220,12 @@ export class QueueTaskRunner implements TaskRunner {
 	}
 
 	async run(request: RunRequest): Promise<RunResult> {
-		const { task, cwd, gates, signal } = request;
+		const { task, cwd, signal } = request;
 		const resuming = task.sessionFile !== undefined && existsSync(task.sessionFile);
-		const sessionManager =
+		let sessionManager =
 			resuming && task.sessionFile
 				? SessionManager.open(task.sessionFile, this.options.sessionDir, cwd)
 				: SessionManager.create(cwd, this.options.sessionDir);
-		const limits = this.limits;
-		const turnBudget = task.budgets.turns;
-		const modelSpec = this.options.model;
 
 		// D-40: an attempt a stopped run cut short goes on with what its checkpoint says it had used. A checkpoint of an
 		// earlier attempt is ignored: each attempt has its own budgets.
@@ -167,25 +233,91 @@ export class QueueTaskRunner implements TaskRunner {
 		const carried = saved?.attempt === request.attempt ? saved : undefined;
 		const closedToolCalls = resuming ? closeInFlightToolCalls(sessionManager).length : 0;
 		const startState = await readWorktreeState(cwd, signal);
-		const usedTurns = carried?.turns ?? 0;
-		const usedCostUsd = carried?.costUsd ?? 0;
-		const usedMs = carried?.elapsedMs ?? 0;
-		const resumed: ResumedUsage | undefined = carried ? { turns: usedTurns, costUsd: usedCostUsd } : undefined;
+		const state: AttemptRunState = {
+			carried: { turns: carried?.turns ?? 0, costUsd: carried?.costUsd ?? 0, elapsedMs: carried?.elapsedMs ?? 0 },
+			startedAt: Date.now(),
+			turns: carried?.turns ?? 0,
+			spend: new AttemptSpend(),
+			handoffs: carried?.handoffs ?? 0,
+			lastState: startState,
+			checkpoints: Promise.resolve(),
+		};
+		const resumed: ResumedUsage | undefined = carried
+			? { turns: state.carried.turns, costUsd: state.carried.costUsd }
+			: undefined;
 		const drift = carried ? describeWorktreeDrift(carried.worktree, startState) : undefined;
 		const resume: ResumeNote | undefined =
 			carried || closedToolCalls > 0
-				? { turns: usedTurns, closedToolCalls, ...(drift ? { drift } : {}) }
+				? { turns: state.carried.turns, closedToolCalls, ...(drift ? { drift } : {}) }
 				: undefined;
-		const remainingTurns = turnBudget - usedTurns;
-		if (remainingTurns <= 0) {
+		const result = (end: SessionEnd, extra: Pick<RunResult, "stuck"> = {}): RunResult => ({
+			...(end.sessionFile ? { sessionFile: end.sessionFile } : {}),
+			turns: state.turns - state.carried.turns,
+			...(resumed ? { resumed } : {}),
+			...(end.error ? { error: end.error } : {}),
+			...(end.blocked ? { blocked: true } : {}),
+			...(end.stoppedAtTurnBudget ? { stoppedAtTurnBudget: true } : {}),
+			...extra,
+		});
+		if (task.budgets.turns - state.turns <= 0) {
 			// The turns ran out as the run stopped. What is left is to verify the work.
-			return {
-				...(task.sessionFile ? { sessionFile: task.sessionFile } : {}),
-				turns: 0,
-				stoppedAtTurnBudget: true,
-				...(resumed ? { resumed } : {}),
-			};
+			return result({ ...(task.sessionFile ? { sessionFile: task.sessionFile } : {}), stoppedAtTurnBudget: true });
 		}
+
+		let prompt = buildAttemptPrompt(request, resuming, resume);
+		let opening = resume ? `resuming attempt ${request.attempt} after ${state.carried.turns} turns` : undefined;
+		let lastAnswer: ViabilityAnswer | undefined;
+		try {
+			while (true) {
+				const end = await this.runSession(request, sessionManager, prompt, opening, state);
+				if (!end.stuck) {
+					return result(end);
+				}
+				const { finding, answer } = end.stuck;
+				lastAnswer = answer ?? lastAnswer;
+				if (answer?.viable && state.handoffs < MAX_HANDOFFS) {
+					state.handoffs++;
+					request.onEvent?.({ type: "attempt.handoff", handoff: state.handoffs, turn: state.turns });
+					sessionManager = SessionManager.create(cwd, this.options.sessionDir);
+					prompt = buildHandoffPrompt(request, {
+						finding,
+						answer,
+						turns: state.turns,
+						worktreeChanges: end.stuck.worktreeChanges,
+						recentTurns: end.stuck.recentTurns,
+					});
+					opening = "a fresh start after the session before it was stuck";
+					continue;
+				}
+				return result(end, {
+					stuck: {
+						signal: finding.signal,
+						detail: finding.detail,
+						reason: lastAnswer?.reason ?? "its model was not asked again after the fresh start",
+						handoffs: state.handoffs,
+					},
+				});
+			}
+		} finally {
+			await state.checkpoints;
+			request.onCost?.(state.spend.costUsd);
+		}
+	}
+
+	/** Runs one session of the attempt until it finishes, is stopped, or shows a stuck signal. */
+	private async runSession(
+		request: RunRequest,
+		sessionManager: SessionManager,
+		prompt: string,
+		opening: string | undefined,
+		state: AttemptRunState,
+	): Promise<SessionEnd> {
+		const { task, cwd, gates, signal } = request;
+		const limits = this.limits;
+		const turnBudget = task.budgets.turns;
+		const remainingTurns = turnBudget - state.turns;
+		const modelSpec = this.options.model;
+		const usedMs = state.carried.elapsedMs + (Date.now() - state.startedAt);
 
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
 			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
@@ -212,27 +344,27 @@ export class QueueTaskRunner implements TaskRunner {
 
 		const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir: this.agentDir, sessionManager });
 		const connection = new InProcessAgentConnection(runtime);
-		const spend = new AttemptSpend();
-		const startedAt = Date.now();
-		let turns = usedTurns;
+		const detector = this.options.detectStuck === false ? undefined : new StuckDetector();
+		const recentTurns: RecentTurn[] = [];
+		const stopped: { stuck?: StuckFinding } = {};
+		let sessionTurn = 0;
 		let outOfTurns = false;
 		let overBudget = false;
 		const blockedNote = join(cwd, BLOCKED_NOTE);
 		const blockedAtStart = existsSync(blockedNote);
 		let blocked = false;
-		let lastState: WorktreeState | undefined = startState;
-		let checkpoints: Promise<void> = Promise.resolve();
 		const abort = () => {
 			void runtime.session.abort();
 		};
 		// D-18: after every turn, what the attempt has used and the state of its worktree, written beside the session.
 		const recordTurn = (turn: number, toolCalls: number) => {
 			const sessionFile = runtime.session.sessionFile;
-			const costUsd = usedCostUsd + spend.costUsd;
-			const elapsedMs = usedMs + (Date.now() - startedAt);
-			checkpoints = checkpoints
+			const costUsd = state.carried.costUsd + state.spend.costUsd;
+			const elapsedMs = state.carried.elapsedMs + (Date.now() - state.startedAt);
+			const handoffs = state.handoffs;
+			state.checkpoints = state.checkpoints
 				.then(async () => {
-					const state = await readWorktreeState(cwd);
+					const worktree = await readWorktreeState(cwd);
 					if (sessionFile) {
 						writeTurnCheckpoint(sessionFile, {
 							version: 1,
@@ -242,11 +374,12 @@ export class QueueTaskRunner implements TaskRunner {
 							costUsd,
 							elapsedMs,
 							sessionBytes: sessionFileBytes(sessionFile),
-							...(state ? { worktree: state } : {}),
+							...(worktree ? { worktree } : {}),
+							...(handoffs > 0 ? { handoffs } : {}),
 						});
 					}
-					const changed = state && lastState ? !sameWorktree(state, lastState) : undefined;
-					lastState = state ?? lastState;
+					const changed = worktree && state.lastState ? !sameWorktree(worktree, state.lastState) : undefined;
+					state.lastState = worktree ?? state.lastState;
 					request.onProgress?.({ turn, costUsd, toolCalls, ...(changed === undefined ? {} : { changed }) });
 				})
 				.catch((error: unknown) => {
@@ -257,16 +390,35 @@ export class QueueTaskRunner implements TaskRunner {
 		};
 		const unsubscribe = runtime.session.subscribe((event) => {
 			if (event.type === "turn_end") {
-				turns++;
-				recordTurn(turns, event.toolResults.length);
+				state.turns++;
+				sessionTurn++;
+				recordTurn(state.turns, event.toolResults.length);
 				// D-38: a BLOCKED.md written this turn ends the attempt now, not when its turns run out.
 				if (!blocked && !blockedAtStart && existsSync(blockedNote)) {
 					blocked = true;
 					abort();
 					return;
 				}
-				if (!outOfTurns && turns >= turnBudget) {
+				if (!outOfTurns && state.turns >= turnBudget) {
 					outOfTurns = true;
+					abort();
+					return;
+				}
+				if (event.message.role !== "assistant") {
+					return;
+				}
+				const message = event.message as AssistantMessage;
+				if (message.stopReason === "error" || message.stopReason === "aborted") {
+					return;
+				}
+				recentTurns.push(recentTurn(sessionTurn, message));
+				if (recentTurns.length > RECENT_TURNS) {
+					recentTurns.shift();
+				}
+				// D-43: a stuck signal stops the session at the end of this turn.
+				const finding = detector?.observe(summarizeTurn(message, event.toolResults));
+				if (finding && !stopped.stuck) {
+					stopped.stuck = finding;
 					abort();
 				}
 				return;
@@ -274,9 +426,9 @@ export class QueueTaskRunner implements TaskRunner {
 			if (event.type !== "message_end" || event.message.role !== "assistant") {
 				return;
 			}
-			spend.add(event.message as AssistantMessage);
+			state.spend.add(event.message as AssistantMessage);
 			const usdBudget = task.budgets.usd;
-			if (usdBudget !== undefined && !overBudget && usedCostUsd + spend.costUsd >= usdBudget) {
+			if (usdBudget !== undefined && !overBudget && state.carried.costUsd + state.spend.costUsd >= usdBudget) {
 				overBudget = true;
 				abort();
 			}
@@ -284,40 +436,40 @@ export class QueueTaskRunner implements TaskRunner {
 		signal.addEventListener("abort", abort, { once: true });
 		this.live.set(task.id, runtime.session.sessionManager);
 		const sessionFile = runtime.session.sessionFile;
-		const finish = (result: Pick<RunResult, "error" | "stoppedAtTurnBudget" | "blocked"> = {}): RunResult => ({
-			...(sessionFile ? { sessionFile } : {}),
-			turns: turns - usedTurns,
-			...(resumed ? { resumed } : {}),
-			...result,
-		});
+		const end: SessionEnd = sessionFile ? { sessionFile } : {};
 		try {
-			this.options.log?.(
-				`${task.id} session ${sessionFile ?? "(in memory)"}${resume ? `, resuming attempt ${request.attempt} after ${usedTurns} turns` : ""}`,
-			);
+			this.options.log?.(`${task.id} session ${sessionFile ?? "(in memory)"}${opening ? `, ${opening}` : ""}`);
 			if (sessionFile) {
 				await request.onSessionFile?.(sessionFile);
 			}
 			await connection.bindHeadlessExtensions();
 			signal.throwIfAborted();
 			try {
-				await connection.promptAndWait(buildAttemptPrompt(request, resuming, resume));
+				await connection.promptAndWait(prompt);
 				await connection.waitForHeadlessCompletion();
 			} catch (error) {
-				if (!overBudget && !outOfTurns && !blocked) {
+				if (!overBudget && !outOfTurns && !blocked && !stopped.stuck) {
 					throw error;
 				}
 			}
 			signal.throwIfAborted();
 			if (overBudget) {
-				return finish({
-					error: `it spent ${formatUsd(usedCostUsd + spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
-				});
+				return {
+					...end,
+					error: `it spent ${formatUsd(state.carried.costUsd + state.spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
+				};
 			}
 			if (blocked) {
-				return finish({ blocked: true });
+				return { ...end, blocked: true };
 			}
 			if (outOfTurns) {
-				return finish({ stoppedAtTurnBudget: true });
+				return { ...end, stoppedAtTurnBudget: true };
+			}
+			if (stopped.stuck) {
+				return {
+					...end,
+					stuck: await this.judgeStuck(request, runtime.session, stopped.stuck, recentTurns, state),
+				};
 			}
 			const messages = await connection.getMessages();
 			for (let index = messages.length - 1; index >= 0; index--) {
@@ -326,19 +478,60 @@ export class QueueTaskRunner implements TaskRunner {
 					continue;
 				}
 				if (message.stopReason === "error" || message.stopReason === "aborted") {
-					return finish({ error: message.errorMessage ?? `the agent stopped with ${message.stopReason}` });
+					return { ...end, error: message.errorMessage ?? `the agent stopped with ${message.stopReason}` };
 				}
 				break;
 			}
-			return finish();
+			return end;
 		} finally {
 			this.live.delete(task.id);
 			unsubscribe();
 			signal.removeEventListener("abort", abort);
-			await checkpoints;
-			request.onCost?.(spend.costUsd);
+			await state.checkpoints;
 			await connection.dispose();
 		}
+	}
+
+	/**
+	 * Records the stuck signal, and asks the task's model whether the task can still be finished, unless the attempt has
+	 * already had its fresh start (D-43).
+	 */
+	private async judgeStuck(
+		request: RunRequest,
+		session: { model: Model<Api> | undefined; modelRegistry: ModelRegistry },
+		finding: StuckFinding,
+		recentTurns: readonly RecentTurn[],
+		state: AttemptRunState,
+	): Promise<NonNullable<SessionEnd["stuck"]>> {
+		const { task, cwd, signal } = request;
+		const worktreeChanges = await describeWorktreeChanges(cwd, signal);
+		request.onEvent?.({ type: "attempt.stuck", signal: finding.signal, detail: finding.detail, turn: state.turns });
+		const stuck = { finding, recentTurns: [...recentTurns], worktreeChanges };
+		if (state.handoffs >= MAX_HANDOFFS) {
+			this.options.log?.(`${task.id} is stuck again after a fresh start, at turn ${state.turns}: ${finding.detail}`);
+			return stuck;
+		}
+		this.options.log?.(
+			`${task.id} looks stuck at turn ${state.turns}: ${finding.detail}; asking its model whether the task can still be finished`,
+		);
+		const answer = await askViability({
+			model: session.model,
+			registry: session.modelRegistry,
+			question: { brief: task.brief, finding, recentTurns, worktreeChanges },
+			signal,
+			onMessage: (message) => state.spend.add(message),
+		});
+		signal.throwIfAborted();
+		request.onEvent?.({
+			type: "attempt.viability",
+			viable: answer.viable,
+			reason: answer.reason,
+			...(answer.nextStep ? { nextStep: answer.nextStep } : {}),
+		});
+		this.options.log?.(
+			`${task.id} ${answer.viable ? "can still be finished" : "cannot be finished"}, its model says: ${answer.reason}`,
+		);
+		return { ...stuck, answer };
 	}
 
 	/** Records a queue state change in the task's session as a `relay.queue` entry, when the task has a session. */
@@ -377,45 +570,71 @@ export function goalObjective(task: Task): string {
 }
 
 export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resume?: ResumeNote): string {
-	const { task, cwd, attempt, gates, retry } = request;
-	const gateList = gates.map((gate) => `- \`${gate}\``).join("\n");
-	const acceptance = `When you stop, the supervisor commits the worktree and accepts the task only when every one of these commands exits 0 in a clean checkout of that commit:\n${gateList}\nFiles git ignores are not in that checkout, so the commands must not depend on them.`;
-	const rules =
-		"Run the gates yourself before you stop. Do not weaken, skip, or delete tests or gates to make them pass.";
-
-	// The narrower brief of a second attempt (D-11): the failing command, what has changed, and to change only what it needs.
-	const narrower = retry
-		? [
-				`The supervisor did not accept attempt ${attempt - 1}:`,
-				"<failure>",
-				retry.failure,
-				"</failure>",
-				"",
-				`Change only what ${retry.failingCommand ? `\`${retry.failingCommand}\`` : "the failing check"} needs to pass.${
-					retry.changedFiles.length > 0
-						? ` Files this task has changed so far:\n${retry.changedFiles.map((file) => `- ${file}`).join("\n")}`
-						: ""
-				}`,
-			].join("\n")
-		: "";
-
+	const { task, attempt } = request;
 	if (resuming) {
 		const opening = resume
 			? describeResume(request, resume)
 			: `Attempt ${attempt} of ${task.maxAttempts} for this task.`;
-		return [opening, narrower, acceptance, rules].filter(Boolean).join("\n\n");
+		return [opening, retryText(request), acceptanceText(request.gates), RULES].filter(Boolean).join("\n\n");
 	}
 
 	return [
-		"You are running unattended as one task in a work queue. No human will answer questions; make reasonable assumptions and verify them.",
+		UNATTENDED,
 		`<task>\n${task.brief}\n</task>`,
-		`Work only in ${cwd}. It is an isolated git worktree on branch ${task.branch}. Do not push; the supervisor commits your work and publishes it once verification passes.`,
-		narrower,
-		acceptance,
-		`${rules} If something outside the worktree blocks you, write a short BLOCKED.md at the root of the worktree explaining exactly what and why, and stop: the task is then parked with your note instead of being retried.`,
+		worktreeText(request),
+		retryText(request),
+		acceptanceText(request.gates),
+		`${RULES} ${BLOCKED_RULE}`,
 	]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+/** The first prompt of a fresh session, for an attempt whose session was stuck (D-43). */
+export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): string {
+	const { task } = request;
+	return [
+		UNATTENDED,
+		`An earlier session of this attempt got stuck (${note.finding.detail}) and was stopped. This is a fresh session in the same worktree, and the ${note.turns} turns it used count against this attempt's ${task.budgets.turns}.`,
+		`<task>\n${task.brief}\n</task>`,
+		`Asked whether the task can still be finished, the model said: ${note.answer.reason}${note.answer.nextStep ? ` Suggested next step: ${note.answer.nextStep}` : ""}`,
+		`Uncommitted changes the earlier session left in the worktree:\n${note.worktreeChanges}`,
+		`Its last turns:\n${formatRecentTurns(note.recentTurns)}`,
+		worktreeText(request),
+		retryText(request),
+		acceptanceText(request.gates),
+		`${RULES} ${BLOCKED_RULE}`,
+	]
+		.filter(Boolean)
+		.join("\n\n");
+}
+
+function worktreeText({ cwd, task }: RunRequest): string {
+	return `Work only in ${cwd}. It is an isolated git worktree on branch ${task.branch}. Do not push; the supervisor commits your work and publishes it once verification passes.`;
+}
+
+function acceptanceText(gates: readonly string[]): string {
+	const gateList = gates.map((gate) => `- \`${gate}\``).join("\n");
+	return `When you stop, the supervisor commits the worktree and accepts the task only when every one of these commands exits 0 in a clean checkout of that commit:\n${gateList}\nFiles git ignores are not in that checkout, so the commands must not depend on them.`;
+}
+
+/** The narrower brief of a second attempt (D-11): the failing command, what has changed, and to change only what it needs. */
+function retryText({ attempt, retry }: RunRequest): string {
+	if (!retry) {
+		return "";
+	}
+	return [
+		`The supervisor did not accept attempt ${attempt - 1}:`,
+		"<failure>",
+		retry.failure,
+		"</failure>",
+		"",
+		`Change only what ${retry.failingCommand ? `\`${retry.failingCommand}\`` : "the failing check"} needs to pass.${
+			retry.changedFiles.length > 0
+				? ` Files this task has changed so far:\n${retry.changedFiles.map((file) => `- ${file}`).join("\n")}`
+				: ""
+		}`,
+	].join("\n");
 }
 
 /** Tells a resumed session that the run before it stopped, and what that may have left behind (D-40). */
