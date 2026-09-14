@@ -44,12 +44,12 @@ Written 2026-09-14 against relay-harness `main` at `e5344cc3e` (v0.6.89). Decisi
 
 ## Step 1b: restore `/account` reporting (one PR)
 
-1. **Restore from `5c0ded559^`**
-   - `core/relay-account/{constants,device-login,identity,store,refresh,sign-out,status,summary,usage}.ts`;
-   - the `/account` slash command and its sign-in component, unchanged;
+1. **Restore from `5c0ded559^`** (D-24)
+   - `core/relay-account/{constants,device-login,identity,store,sign-out,status,summary,usage}.ts`, without the team and plan lookup;
+   - the `/account` slash command and its sign-in screen;
    - the `relayUsageReporting` setting and the reporting hook in `main.ts`;
    - their tests.
-2. **Do not restore** entitlements, `/relay`, `/connect relay`, CI auth, the onboarding account step, or the relayevals skill (D-02).
+2. **Do not restore** entitlements, `refresh`, `/relay`, `/connect relay`, CI auth, the onboarding account step, or the relayevals skill (D-02, D-24).
 3. **Done check:** tests pass, `/account` shows device sign-in, and reporting sends the existing numeric payload.
 
 ## Step 2: supervisor, tasks to PRs (two PRs)

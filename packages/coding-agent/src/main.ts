@@ -60,6 +60,7 @@ import { installFileLogSink, setLogContext } from "./core/logging.js";
 import type { ModelRegistry } from "./core/model-registry.js";
 import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
+import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
 	formatMissingSessionCwdPrompt,
@@ -1292,6 +1293,17 @@ export async function main(args: string[], options?: MainOptions) {
 			services,
 			sessionManager,
 			sessionStartEvent,
+			/* Wired HERE, at the composition root, and nowhere deeper. Core
+			   describes what a finished session cost and hands it to a port; the
+			   account layer knows how to report it. Sends nothing when signed out
+			   or opted out, and never delays the session either way. */
+			onSessionUsage: (usage) => {
+				reportSessionUsageInBackground({
+					agentDir: services.agentDir,
+					settingsManager: services.settingsManager,
+					usage,
+				});
+			},
 			...resolvedSessionOptions,
 			// Main agents boot their kernel in the background at session creation;
 			// subagent sessions (rlmDepth > 0) keep the lazy first-call start.

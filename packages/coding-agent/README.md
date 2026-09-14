@@ -148,6 +148,7 @@ Completion shows a short front page first:
 | `/unattended [status\|on\|off]` | Let Relay keep working while you are away |
 | `/model [thinking\|priority\|shortlist\|search]` | Pick the model and how hard it thinks |
 | `/connect [providers\|tools]` | Add providers, connect tools |
+| `/account [status\|login\|logout\|reporting]` | Sign in to Relay with GitHub and report what chats cost |
 | `/settings` | How Relay looks and behaves |
 | `/help` | What every command does |
 | `/quit` | Leave Relay |

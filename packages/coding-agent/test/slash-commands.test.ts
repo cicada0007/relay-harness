@@ -20,7 +20,7 @@ import {
 } from "../src/core/slash-commands.js";
 
 describe("the list a bare slash answers with", () => {
-	test("is twelve commands, flat, in the order it was written, with no headings", () => {
+	test("is thirteen commands, flat, in the order it was written, with no headings", () => {
 		expect(SLASH_COMMAND_SURFACE.map((row) => row.name)).toEqual([
 			"new",
 			"resume",
@@ -28,6 +28,7 @@ describe("the list a bare slash answers with", () => {
 			"compact",
 			"usage",
 			"login",
+			"account",
 			"logout",
 			"model",
 			"mcp",
@@ -35,7 +36,7 @@ describe("the list a bare slash answers with", () => {
 			"help",
 			"quit",
 		]);
-		expect(SLASH_COMMAND_SURFACE).toHaveLength(12);
+		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
 	});
 
 	test("says what each command does in one short sentence", () => {
@@ -46,6 +47,7 @@ describe("the list a bare slash answers with", () => {
 			"/compact Shorten this chat to free up room",
 			"/usage Tokens, cost, and how full this chat is",
 			"/login Connect a provider: Anthropic, ChatGPT, Copilot, or an API key",
+			"/account Sign in to Relay with GitHub and report what chats cost",
 			"/logout Sign out of a provider or a connected service",
 			"/model Pick the model and how hard it thinks",
 			"/mcp Connect and manage MCP tools",
@@ -208,7 +210,12 @@ describe("built-in slash commands", () => {
 			description: "Sign out of a provider or a connected service",
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "connect")).toBeUndefined();
-		expect(isBuiltinSlashCommandName("account")).toBe(false);
+		// Sign-in and session cost reporting came back under /account; /relay did not.
+		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "account")).toMatchObject({
+			description: "Sign in to Relay with GitHub and report what chats cost",
+			argumentHint: "[status|login|logout|reporting]",
+			takesArgument: true,
+		});
 		expect(isBuiltinSlashCommandName("relay")).toBe(false);
 	});
 
@@ -247,6 +254,7 @@ describe("built-in slash commands", () => {
 		expect(builtinSlashCommandTakesArgument("resume")).toBe(true);
 		expect(builtinSlashCommandTakesArgument("login")).toBe(false);
 		expect(builtinSlashCommandTakesArgument("logout")).toBe(false);
+		expect(builtinSlashCommandTakesArgument("account")).toBe(true);
 	});
 });
 
@@ -520,7 +528,7 @@ describe("what /help has to answer with", () => {
 				.map((command) => command.name)
 				.sort(),
 		);
-		expect(SLASH_COMMAND_SURFACE).toHaveLength(12);
+		expect(SLASH_COMMAND_SURFACE).toHaveLength(13);
 		expect(help.more).toHaveLength(16);
 		for (const row of [...help.more, ...help.ungrouped, ...help.surfaced.flatMap((group) => group.commands)]) {
 			expect(row.description.length).toBeGreaterThan(0);
@@ -532,7 +540,7 @@ describe("what /help has to answer with", () => {
 
 		expect(help.surfaced.map((group) => [group.label, group.commands.map((row) => row.name)])).toEqual([
 			["chat", ["new", "resume", "rewind", "compact", "usage"]],
-			["connect", ["login", "logout", "mcp"]],
+			["connect", ["login", "account", "logout", "mcp"]],
 			["model", ["model", "settings"]],
 		]);
 		expect(help.ungrouped.map((row) => row.name)).toEqual(["help", "quit"]);
@@ -600,10 +608,10 @@ describe("what /help has to answer with", () => {
 		expect(byName.get("autonomous")).toBeUndefined();
 		expect(byName.get("refine")).toBeUndefined();
 		expect(byName.get("chats")).toBeUndefined();
-		expect(displayed.slice(0, 12).map((command) => command.name)).toEqual(
+		expect(displayed.slice(0, 13).map((command) => command.name)).toEqual(
 			SLASH_COMMAND_SURFACE.map((row) => row.name),
 		);
-		expect(displayed.slice(0, 12).every((command) => command.onSurface === true)).toBe(true);
-		expect(displayed.slice(12).every((command) => command.onSurface === undefined)).toBe(true);
+		expect(displayed.slice(0, 13).every((command) => command.onSurface === true)).toBe(true);
+		expect(displayed.slice(13).every((command) => command.onSurface === undefined)).toBe(true);
 	});
 });
