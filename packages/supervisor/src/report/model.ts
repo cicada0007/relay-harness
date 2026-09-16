@@ -28,6 +28,8 @@ export interface ReportData {
 	stopReason?: StopReason;
 	/** The error that stopped the run, when one did. */
 	error?: string;
+	/** The usage limit that stopped the run, when one did. */
+	providerLimit?: { message: string; retryAt?: number };
 	spendCapUsd?: number;
 	/** The Decider's review of the run, once the run ended (D-49). */
 	review?: ReportReview;

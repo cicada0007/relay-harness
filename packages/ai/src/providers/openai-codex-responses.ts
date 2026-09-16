@@ -40,6 +40,7 @@ import {
 } from "../utils/diagnostics.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { headersToRecord } from "../utils/headers.js";
+import { recordStreamFailure } from "../utils/stream-failure.js";
 import { convertResponsesMessages, convertResponsesTools, processResponsesStream } from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
 
@@ -88,6 +89,10 @@ interface RequestBody {
 }
 
 function isRetryableError(status: number, errorText: string): boolean {
+	// A plan's usage limit lifts at a stated time, often days away; retrying now only fails again.
+	if (USAGE_LIMIT_CODES.test(errorText)) {
+		return false;
+	}
 	if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
 		return true;
 	}
@@ -247,7 +252,11 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 						statusText: response.statusText,
 					});
 					const info = await parseErrorResponse(fakeResponse);
-					throw new Error(info.friendlyMessage || info.message);
+					throw new CodexApiError(info.friendlyMessage || info.message, {
+						...(info.code ? { code: info.code } : {}),
+						status: response.status,
+						...(info.retryAt === undefined ? {} : { retryAt: info.retryAt }),
+					});
 				} catch (error) {
 					if (error instanceof Error) {
 						if (error.name === "AbortError" || error.message === "Request was aborted") {
@@ -288,6 +297,10 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = error instanceof Error ? error.message : String(error);
+			if (error instanceof CodexApiError) {
+				// The server's own code, so a session can tell a usage limit from a failure worth retrying.
+				recordStreamFailure(model, output, error);
+			}
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
 		}
@@ -437,15 +450,85 @@ async function processStream(
 
 class CodexApiError extends Error {
 	readonly code?: string;
+	readonly status?: number;
+	/** When a usage limit lifts, in epoch milliseconds, as the server said. */
+	readonly retryAt?: number;
 	readonly payload?: Record<string, unknown>;
 
-	constructor(message: string, options?: { code?: string; payload?: Record<string, unknown>; cause?: unknown }) {
+	constructor(
+		message: string,
+		options?: {
+			code?: string;
+			status?: number;
+			retryAt?: number;
+			payload?: Record<string, unknown>;
+			cause?: unknown;
+		},
+	) {
 		super(message);
 		this.name = "CodexApiError";
 		this.code = options?.code;
+		this.status = options?.status;
+		this.retryAt = options?.retryAt;
 		this.payload = options?.payload;
 		this.cause = options?.cause;
 	}
+}
+
+const USAGE_LIMIT_CODES = /usage_limit_reached|usage_not_included/i;
+
+/** A Codex error's fields, whether the server put them at the top level or under `error`. */
+function codexErrorFields(value: unknown): { code: string; message: string; plan?: string; retryAt?: number } {
+	const outer = isPlainObject(value) ? value : {};
+	const inner = isPlainObject(outer.error) ? outer.error : {};
+	const text = (record: Record<string, unknown>, key: string): string =>
+		typeof record[key] === "string" ? record[key] : "";
+	const code = text(inner, "code") || text(inner, "type") || text(outer, "code");
+	const message = text(inner, "message") || text(outer, "message");
+	const plan = text(inner, "plan_type");
+	const retryAt =
+		typeof inner.resets_at === "number"
+			? inner.resets_at * 1000
+			: typeof inner.resets_in_seconds === "number"
+				? Date.now() + inner.resets_in_seconds * 1000
+				: undefined;
+	return { code, message, ...(plan ? { plan } : {}), ...(retryAt === undefined ? {} : { retryAt }) };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** "You have hit your ChatGPT usage limit (free plan).", with when it lifts: minutes when soon, else the time. */
+export function usageLimitMessage(plan: string | undefined, retryAt: number | undefined, now = Date.now()): string {
+	const base = `You have hit your ChatGPT usage limit${plan ? ` (${plan.toLowerCase()} plan)` : ""}.`;
+	if (retryAt === undefined) {
+		return base;
+	}
+	const minutes = Math.max(0, Math.round((retryAt - now) / 60_000));
+	if (minutes <= 90) {
+		return `${base} Try again in ~${minutes} min.`;
+	}
+	return `${base} It resets at ${new Date(retryAt).toISOString().slice(0, 16).replace("T", " ")} UTC.`;
+}
+
+/** A websocket `error` event as an error, never with the response headers the event can carry. */
+function codexEventError(event: Record<string, unknown>): CodexApiError {
+	const fields = codexErrorFields(event);
+	const status = typeof event.status_code === "number" ? event.status_code : undefined;
+	const options = {
+		...(fields.code ? { code: fields.code } : {}),
+		...(status === undefined ? {} : { status }),
+		payload: event,
+	};
+	if (USAGE_LIMIT_CODES.test(fields.code)) {
+		return new CodexApiError(usageLimitMessage(fields.plan, fields.retryAt), {
+			...options,
+			...(fields.retryAt === undefined ? {} : { retryAt: fields.retryAt }),
+		});
+	}
+	const shown = Object.fromEntries(Object.entries(event).filter(([key]) => key !== "headers"));
+	return new CodexApiError(`Codex error: ${fields.message || fields.code || JSON.stringify(shown)}`, options);
 }
 
 class CodexProtocolError extends Error {
@@ -469,12 +552,7 @@ async function* mapCodexEvents(events: AsyncIterable<Record<string, unknown>>): 
 		if (!type) continue;
 
 		if (type === "error") {
-			const code = (event as { code?: string }).code || "";
-			const message = (event as { message?: string }).message || "";
-			throw new CodexApiError(`Codex error: ${message || code || JSON.stringify(event)}`, {
-				code: code || undefined,
-				payload: event,
-			});
+			throw codexEventError(event);
 		}
 
 		if (type === "response.failed") {
@@ -1183,33 +1261,36 @@ async function processWebSocketStream(
 	}
 }
 
-async function parseErrorResponse(response: Response): Promise<{ message: string; friendlyMessage?: string }> {
+async function parseErrorResponse(
+	response: Response,
+): Promise<{ message: string; friendlyMessage?: string; code?: string; retryAt?: number }> {
 	const raw = await response.text();
 	let message = raw || response.statusText || "Request failed";
 	let friendlyMessage: string | undefined;
+	let fields: ReturnType<typeof codexErrorFields> | undefined;
 
 	try {
-		const parsed = JSON.parse(raw) as {
-			error?: { code?: string; type?: string; message?: string; plan_type?: string; resets_at?: number };
-		};
-		const err = parsed?.error;
-		if (err) {
-			const code = err.code || err.type || "";
-			if (/usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(code) || response.status === 429) {
-				const plan = err.plan_type ? ` (${err.plan_type.toLowerCase()} plan)` : "";
-				const mins = err.resets_at
-					? Math.max(0, Math.round((err.resets_at * 1000 - Date.now()) / 60000))
-					: undefined;
-				const when = mins !== undefined ? ` Try again in ~${mins} min.` : "";
-				friendlyMessage = `You have hit your ChatGPT usage limit${plan}.${when}`.trim();
+		const parsed: unknown = JSON.parse(raw);
+		if (isPlainObject(parsed) && isPlainObject(parsed.error)) {
+			fields = codexErrorFields(parsed);
+			if (
+				/usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(fields.code) ||
+				response.status === 429
+			) {
+				friendlyMessage = usageLimitMessage(fields.plan, fields.retryAt);
 			}
-			message = err.message || friendlyMessage || message;
+			message = fields.message || friendlyMessage || message;
 		}
 	} catch {
 		// Unparseable error body: fall back to the raw message.
 	}
 
-	return { message, friendlyMessage };
+	return {
+		message,
+		...(friendlyMessage ? { friendlyMessage } : {}),
+		...(fields?.code ? { code: fields.code } : {}),
+		...(fields?.retryAt !== undefined && USAGE_LIMIT_CODES.test(fields.code) ? { retryAt: fields.retryAt } : {}),
+	};
 }
 
 function extractAccountId(token: string): string {

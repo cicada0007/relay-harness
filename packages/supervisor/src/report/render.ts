@@ -11,6 +11,7 @@ import {
 	endSentence,
 	firstLine,
 	formatDuration,
+	formatInstant,
 	formatSpan,
 	formatTime,
 	formatUsd,
@@ -293,6 +294,13 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		});
 	} else if (data.stopReason === "until") {
 		items.push({ kind: "budget", text: `The run reached its --until time${waiting}` });
+	} else if (data.stopReason === "provider_limit") {
+		const limit = data.providerLimit;
+		const after = limit?.retryAt === undefined ? "once it lifts" : `after ${formatInstant(limit.retryAt)}`;
+		items.push({
+			kind: "run",
+			text: `The model provider's usage limit stopped the run${waiting}. Run \`relay queue run\` again ${after}, or sign in with an account that has allowance left${limit ? `. The provider said: ${firstLine(limit.message)}` : ""}`,
+		});
 	} else if (data.waiting.length > 0 && (data.stopReason === "stopped" || data.error)) {
 		items.push({ kind: "run", text: `Run \`relay queue run\` again: the run stopped${waiting}` });
 	}
@@ -379,8 +387,13 @@ function testsLines(data: ReportData, collapse: Collapse): string[] {
 		const gates = task.attempts.find((attempt) => attempt.attempt === last)?.gates ?? [];
 		for (const gate of gates) {
 			if (!checks.some((check) => check.command === gate.command)) {
+				// Lint and build have no tests to list, so only a test gate is asked for JUnit output.
+				const hint =
+					gate.test === false
+						? ""
+						: " It has no per-test results: name its JUnit output under `junit` in .relay/blueprint.yaml to list its tests.";
 				notes.push(
-					`- ${prefix}\`${shortCommand(gate.command)}\` ${describeGate(gate)} in ${formatDuration(gate.durationMs)}, ${gate.where ?? LOCAL_CHECKS}. It has no per-test results: name its JUnit output under \`junit\` in .relay/blueprint.yaml to list its tests.`,
+					`- ${prefix}\`${shortCommand(gate.command)}\` ${describeGate(gate)} in ${formatDuration(gate.durationMs)}, ${gate.where ?? LOCAL_CHECKS}.${hint}`,
 				);
 			}
 		}

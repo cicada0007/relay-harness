@@ -13,6 +13,7 @@ export type StreamFailureKind =
 	| "safety"
 	| "overloaded"
 	| "rate_limit"
+	| "quota"
 	| "server_error"
 	| "auth"
 	| "invalid_request"
@@ -27,6 +28,8 @@ export interface StreamFailureInfo {
 	requestId?: string;
 	/** Truncated raw provider payload for post-mortems. */
 	raw?: string;
+	/** When a usage limit lifts, in epoch milliseconds, when the provider said. */
+	retryAt?: number;
 }
 
 export class StreamFailureError extends Error {
@@ -44,6 +47,7 @@ const KIND_MESSAGES: Record<StreamFailureKind, string> = {
 	safety: "Response blocked by provider safety filters",
 	overloaded: "Provider overloaded",
 	rate_limit: "Provider rate limit exceeded",
+	quota: "Provider usage limit reached",
 	server_error: "Provider server error",
 	auth: "Provider authentication failed",
 	invalid_request: "Provider rejected the request",
@@ -70,6 +74,8 @@ export function classifyStreamFailure(providerErrorType?: string, status?: numbe
 		return "safety";
 	}
 	if (type.includes("overloaded") || status === 529) return "overloaded";
+	// A plan's allowance or a billing quota: it lifts at a stated time, or not by waiting at all.
+	if (/usage_limit|usage_not_included|insufficient_quota/.test(type)) return "quota";
 	if (type.includes("rate_limit") || type.includes("throttl") || status === 429) return "rate_limit";
 	if (/authentication|permission|unauthorized/.test(type) || status === 401 || status === 403) return "auth";
 	if (type.includes("invalid_request") || type.includes("not_found_error") || status === 400 || status === 404) {
@@ -126,6 +132,7 @@ function extractStreamFailureParts(error: unknown): { info: StreamFailureInfo; d
 		request_id?: unknown;
 		headers?: unknown;
 		error?: unknown;
+		retryAt?: unknown;
 		$metadata?: { requestId?: unknown };
 	};
 
@@ -166,6 +173,7 @@ function extractStreamFailureParts(error: unknown): { info: StreamFailureInfo; d
 			providerErrorType,
 			status,
 			requestId,
+			...(typeof err.retryAt === "number" ? { retryAt: err.retryAt } : {}),
 		},
 		detail: typeof bodyMessage === "string" ? bodyMessage : undefined,
 	};

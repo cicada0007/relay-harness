@@ -493,6 +493,7 @@ describe("the Decider's reviews (D-49)", () => {
 				deciderShare: 0.15,
 			},
 			version: "abc123def456",
+			priceWarnings: [],
 			defaultModel: worker,
 			unset: [],
 			oneModel,

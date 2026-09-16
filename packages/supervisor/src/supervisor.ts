@@ -41,6 +41,7 @@ import type {
 	AttemptRecord,
 	CollectedTests,
 	GateResult,
+	ProviderLimit,
 	PublishContext,
 	PullRequestRef,
 	ResumedUsage,
@@ -81,6 +82,8 @@ export interface QueueCommands {
 	scope?: BlueprintScope;
 	/** The JUnit file or folder each gate command writes, relative to the working directory (D-45). */
 	junit?: Readonly<Record<string, string>>;
+	/** The gates the blueprint lists under `test`. The report asks only these for JUnit output. */
+	tests?: readonly string[];
 }
 
 export interface SupervisorOptions {
@@ -120,7 +123,7 @@ export interface SupervisorOptions {
 }
 
 /** Why a run stopped claiming tasks. */
-export type StopReason = "drained" | "until" | "spend_cap" | "stopped";
+export type StopReason = "drained" | "until" | "spend_cap" | "stopped" | "provider_limit";
 
 export interface SupervisorSummary {
 	verified: number;
@@ -130,6 +133,8 @@ export interface SupervisorSummary {
 	/** What this run's attempts spent on models, in US dollars. */
 	costUsd: number;
 	stopReason: StopReason;
+	/** The usage limit that stopped the run, when one did. */
+	providerLimit?: ProviderLimit;
 }
 
 class PreparationFailed extends Error {
@@ -196,6 +201,9 @@ async function work(
 	worked: string[],
 ) {
 	while (!options.signal?.aborted) {
+		if (summary.stopReason === "provider_limit") {
+			return;
+		}
 		if (options.deadline !== undefined && Date.now() >= options.deadline) {
 			summary.stopReason = "until";
 			return;
@@ -316,6 +324,19 @@ async function runAttempt(
 			costUsd = (costUsd ?? 0) + unrecorded.costUsd;
 			turns = (turns ?? 0) + unrecorded.turns;
 		}
+		if (result.providerLimit) {
+			await holdForProviderLimit(
+				options,
+				summary,
+				log,
+				task,
+				result.providerLimit,
+				record("interrupted", {
+					detail: `the model provider's usage limit: ${result.providerLimit.message}`,
+				}),
+			);
+			return;
+		}
 		if (result.error) {
 			outcome = "error";
 			failure = `The agent run failed: ${result.error}`;
@@ -435,6 +456,33 @@ async function runAttempt(
 		await emit(options, log, saved, { type: "task.retry", attempt, outcome, failingCommand });
 		log(`${task.id} attempt ${attempt} not verified (${outcome}); it gets one more`);
 	}
+}
+
+/**
+ * A provider's usage limit ends the run. The task did nothing wrong, so it goes back to the queue without spending its
+ * attempt, and resumes its session in the next run. Every task after it would meet the same limit, so none starts.
+ */
+async function holdForProviderLimit(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	task: Task,
+	limit: ProviderLimit,
+	held: AttemptRecord,
+): Promise<void> {
+	const saved = await options.store.update(task.id, (current) => {
+		current.status = "queued";
+		current.history.push(held);
+	});
+	summary.interrupted++;
+	summary.stopReason = "provider_limit";
+	summary.providerLimit = limit;
+	await emit(options, log, saved, attemptFinished(held));
+	await emit(options, log, saved, {
+		type: "task.requeued",
+		reason: `the model provider's usage limit: ${limit.message}`,
+	});
+	log(`${task.id} back in the queue, and the run stops: ${limit.message}`);
 }
 
 /** The Decider's review of a verified task (D-49), logged as `review.final` before its report is written. */
@@ -858,7 +906,12 @@ async function verifyCommit(
 			...(failed ? { failingCommand: failed.command } : {}),
 		};
 	}
-	kept.gates = result.report.runs.map((run) => ({ ...toGateResult(run), where: result.where }));
+	const tests = options.commands.tests;
+	kept.gates = result.report.runs.map((run) => ({
+		...toGateResult(run),
+		where: result.where,
+		...(tests ? { test: tests.includes(run.command) } : {}),
+	}));
 	if (result.report.passed) {
 		return kept;
 	}

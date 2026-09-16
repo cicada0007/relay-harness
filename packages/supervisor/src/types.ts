@@ -39,6 +39,8 @@ export interface GateResult {
 	durationMs: number;
 	/** Where it ran: `local, not sandboxed`, or `sandbox <id>` (D-50). */
 	where?: string;
+	/** Whether the blueprint lists it under `test`. Absent in records that did not say. */
+	test?: boolean;
 }
 
 /** A gate's JUnit output, copied into the run's artifacts (D-45). */
@@ -223,10 +225,20 @@ export interface StuckReport {
 	handoffs: number;
 }
 
+/** A model provider's usage limit: a plan's allowance or a billing quota, not a brief rate limit. */
+export interface ProviderLimit {
+	/** The provider's message, as the session showed it. */
+	message: string;
+	/** When the limit lifts, in epoch milliseconds, when the provider said. */
+	retryAt?: number;
+}
+
 export interface RunResult {
 	sessionFile?: string;
 	/** Why the run failed. A run stopped at its turn budget did not fail: its work is still verified. */
 	error?: string;
+	/** Set when the session ended on its provider's usage limit, which every later task would meet too. */
+	providerLimit?: ProviderLimit;
 	/** Turns this run used. */
 	turns?: number;
 	stoppedAtTurnBudget?: boolean;

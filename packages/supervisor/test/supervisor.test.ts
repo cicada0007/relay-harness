@@ -374,7 +374,7 @@ describe("runSupervisor", () => {
 			repo,
 			store,
 			runner,
-			commands: commands([gate], { junit: { [gate]: "reports/junit.xml" } }),
+			commands: commands([gate, "true"], { junit: { [gate]: "reports/junit.xml" }, tests: [gate] }),
 			worktreesDir,
 			events,
 		});
@@ -389,7 +389,18 @@ describe("runSupervisor", () => {
 		]);
 		expect(readFileSync(join(root, "run", String(tests[0]?.artifact)), "utf8")).toBe(xml);
 		expect(logged.filter((event) => event.type === "attempt.finished")).toEqual([
-			expect.objectContaining({ taskId: task.id, attempt: 1, outcome: "verified", turns: 2, costUsd: 0.02 }),
+			expect.objectContaining({
+				taskId: task.id,
+				attempt: 1,
+				outcome: "verified",
+				turns: 2,
+				costUsd: 0.02,
+				// The blueprint's test gates are marked, so the report asks only them for JUnit output.
+				gates: [
+					expect.objectContaining({ command: gate, test: true }),
+					expect.objectContaining({ command: "true", test: false }),
+				],
+			}),
 		]);
 	});
 

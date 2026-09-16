@@ -299,6 +299,9 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
 	const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
 	const decider = routing.policy.tiers.decider;
+	for (const warning of routing.priceWarnings) {
+		console.error(`Warning: ${warning}.`);
+	}
 	console.log(`Asking ${decider} to plan the request...`);
 	const answer = await planRequest(
 		{ model: resolveModel(routing.registry, decider), registry: routing.registry },
@@ -624,6 +627,14 @@ async function runForeground(
 			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.join(" && ")}`,
 		);
 		log(checks.note);
+		for (const warning of routing.priceWarnings) {
+			log(warning);
+		}
+		if (services.settingsManager.getDefaultServiceTier() === "priority") {
+			log(
+				"workers run at the standard service tier: priority processing (/fast) is for sessions someone is waiting on, and costs 2 to 2.5 times as much per token",
+			);
+		}
 		if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
@@ -656,6 +667,7 @@ async function runForeground(
 				gates,
 				scope: blueprint.scope,
 				junit: blueprint.junit,
+				tests: blueprint.test,
 				...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 			},
 			worktreesDir: join(dir, "worktrees"),
@@ -674,7 +686,8 @@ async function runForeground(
 		log(
 			`finished (${describeStopReason(summary.stopReason)}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${formatUsd(summary.costUsd)} spent`,
 		);
-		return summary.parked > 0 ? 2 : 0;
+		// 3: the provider's usage limit stopped the run, and nothing is wrong with the tasks.
+		return summary.parked > 0 ? 2 : summary.stopReason === "provider_limit" ? 3 : 0;
 	} catch (error) {
 		failure = error instanceof Error ? error.message : String(error);
 		throw error;

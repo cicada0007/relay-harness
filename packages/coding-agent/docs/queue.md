@@ -57,13 +57,16 @@ relay queue run --unattended --until 07:00 --spend-cap 25
 A run stops starting new attempts when:
 - the queue is empty;
 - the `--until` time is reached;
-- or model spend reaches `--spend-cap` US dollars.
+- model spend reaches `--spend-cap` US dollars;
+- or the model provider refuses a session for its usage limit, such as a ChatGPT plan's allowance. That task goes back to the queue without spending its attempt, and resumes its session in the next run. The report's Needs you says when the limit lifts, when the provider said.
 
-Running attempts finish either way. `--until` takes a time of day (`07:00`, the next time it comes round), a duration (`8h`, `90m`), or a date and time (`2026-09-16T07:00`).
+Workers always run at the standard service tier, even when `/fast` made priority processing your default: nobody waits on a queue session, and priority costs 2 to 2.5 times as much per token.
+
+Running attempts finish either way. A session waits for a usage limit only when it lifts within the retry budget (`retry.unattendedBudgetMs`, two hours by default), and then waits until that time. `--until` takes a time of day (`07:00`, the next time it comes round), a duration (`8h`, `90m`), or a date and time (`2026-09-16T07:00`).
 
 `--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file; stop it with `kill <pid>`. Ctrl+C stops a foreground run. In both cases, running attempts go back to the queue.
 
-`relay queue run` exits with 0 when every task it finished was verified, and 2 when it parked one. When it finishes, it writes the run report and prints the queue's status.
+`relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, and 3 when the model provider's usage limit stopped it. When it finishes, it writes the run report and prints the queue's status.
 
 ## Routing
 
@@ -86,6 +89,7 @@ Each task runs on one model, chosen once, just before its first attempt.
 **Rules:**
 - **The route is fixed.** Retries, resumed runs and later runs keep it. A task's subagents use its model and no other.
 - **Unset tiers** use the default model. When every tier is the same model, the run says so once and asks the Decider nothing.
+- **Prices.** The Decider should be the dearest model and the fast tier the cheapest. When a tier's model costs more per token than the tier above it, `queue plan` and `queue run` say so at the start: workers do most of the work, so a strong tier dearer than the Decider makes the run cost more while the Decider's share of spend looks small.
 - **Decider budget:** `models.deciderShare` of `--spend-cap`, 15 percent by default.
   - Its spend counts toward the cap. Without `--spend-cap`, the Decider has no limit.
   - Once the budget is used up, a task without a profile goes to the strong tier, and the report lists it under Needs you.

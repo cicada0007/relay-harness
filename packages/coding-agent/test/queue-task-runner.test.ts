@@ -240,6 +240,69 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(saved?.lastFailure).toContain("upstream exploded");
 	});
 
+	it("puts a task back without spending its attempt, and stops the run, at the provider's usage limit", async () => {
+		// Retries on, as in a real run: a limit that lifts in 30 days is not waited for, so this does not hang.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { enabled: true, baseDelayMs: 1 } }));
+		const retryAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+		const message = "You have hit your ChatGPT usage limit (free plan).";
+		const limited: AssistantMessage = {
+			...fauxAssistantMessage("", { stopReason: "error", errorMessage: message }),
+			diagnostics: [{ type: "provider_stream_failure", timestamp: Date.now(), details: { kind: "quota", retryAt } }],
+		};
+		faux.setResponses([limited, fauxAssistantMessage("never reached")]);
+		await store.addTask({ title: "First", brief: "First" });
+		await store.addTask({ title: "Second", brief: "Second" });
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: createRunner(),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		expect(summary).toMatchObject({
+			verified: 0,
+			parked: 0,
+			interrupted: 1,
+			stopReason: "provider_limit",
+			providerLimit: { message, retryAt },
+		});
+		expect(faux.state.callCount).toBe(1);
+		const [first, second] = (await store.read()).tasks;
+		expect(first).toMatchObject({ status: "queued", attempts: 0 });
+		expect(first?.history.map((entry) => entry.outcome)).toEqual(["interrupted"]);
+		expect(second).toMatchObject({ status: "queued", attempts: 0, history: [] });
+		const requeued = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type: string; reason?: string })
+			.filter((event) => event.type === "task.requeued");
+		expect(requeued).toEqual([expect.objectContaining({ reason: `the model provider's usage limit: ${message}` })]);
+	});
+
+	it("runs its sessions at the standard service tier, whatever /fast made the default", async () => {
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({ retry: { enabled: false }, defaultServiceTier: "priority" }),
+		);
+		faux.setResponses([fauxAssistantMessage("Nothing to change."), ...replies(2)]);
+		await store.addTask({ title: "Anything", brief: "Anything", budgets: { turns: 1 } });
+
+		await runSupervisor({ repo, store, runner: createRunner(), commands: commands(["true"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		const tiers = readFileSync(saved?.sessionFile ?? "", "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type: string; serviceTier?: string })
+			.filter((entry) => entry.type === "service_tier_change")
+			.map((entry) => entry.serviceTier);
+		expect(tiers).toEqual(["default"]);
+	});
+
 	it("stops an attempt that reaches the task's spend budget and records what it spent", async () => {
 		faux.setResponses([pricedMessage("Working on it.", 0.6), pricedMessage("Still working.", 0.6)]);
 		await store.addTask({ title: "Spend too much", brief: "Spend too much", budgets: { usd: 0.5 } });
