@@ -36,6 +36,13 @@ export const TEMPLATE_BASE = "base";
 /** Bumped when the way a template is built changes, so old snapshots stop matching. */
 export const TEMPLATE_RECIPE = 1;
 
+/**
+ * Runs first in every sandbox, as root through sudo. E2B's base sandbox has about 500 MB and no swap, and under the
+ * kernel's heuristic overcommit Chromium's V8 cannot reserve its code range, so every browser page crashes (D-50).
+ */
+export const SANDBOX_SETUP =
+	"if [ -e /proc/sys/vm/overcommit_memory ]; then sudo -n sysctl -q -w vm.overcommit_memory=1; fi";
+
 /** Files whose contents decide what `initialize` installs (D-50). */
 export const LOCKFILES = [
 	"package-lock.json",
@@ -167,6 +174,7 @@ export class SandboxCheckRunner implements CheckRunner {
 	private async build(connection: SandboxConnection, request: CheckRequest, timeoutMs: number): Promise<void> {
 		const envd = new EnvdClient(connection, this.options.fetch);
 		const { signal } = request;
+		await this.setUp(envd, request);
 		await envd.upload("/home/user/relay-tree.tar.gz", await gitArchive(this.options.repo, request.head), signal);
 		const unpacked = await envd.run(
 			[
@@ -216,6 +224,7 @@ export class SandboxCheckRunner implements CheckRunner {
 		const id = started.sandbox.sandboxId;
 		const where = `sandbox ${id}`;
 		const place = `a fresh sandbox (${id}) at commit ${request.head.slice(0, 12)}`;
+		await this.setUp(envd, request);
 		await this.bringToCommit(envd, template, request);
 		const workDir = workDirOf(request.commands);
 		const timeoutMs = Math.min(request.timeoutMs, started.timeoutMs);
@@ -243,6 +252,18 @@ export class SandboxCheckRunner implements CheckRunner {
 			return run;
 		});
 		return { where, place, report, files: capFiles(files) };
+	}
+
+	/** Lets browsers run (see SANDBOX_SETUP). A sandbox that refuses is still used; only browser tests suffer. */
+	private async setUp(envd: EnvdClient, request: CheckRequest): Promise<void> {
+		const run = await envd.run(SANDBOX_SETUP, {
+			cwd: "/home/user",
+			timeoutMs: LISTING_TIMEOUT_MS,
+			...(request.signal ? { signal: request.signal } : {}),
+		});
+		if (run.exitCode !== 0) {
+			this.options.log?.(`preparing the sandbox for browsers failed: ${describeRun(run)}`);
+		}
 	}
 
 	/** The diff from the template's commit when this repository has it, otherwise the whole tree. */

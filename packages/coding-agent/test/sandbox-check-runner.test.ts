@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { type CheckRequest, LOCAL_CHECKS, type QueueCommands, QueueStore } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BrokerClient } from "../src/core/sandbox/broker.js";
-import { SandboxCheckRunner, type SandboxCheckRunnerOptions } from "../src/core/sandbox/check-runner.js";
+import { SANDBOX_SETUP, SandboxCheckRunner, type SandboxCheckRunnerOptions } from "../src/core/sandbox/check-runner.js";
 import { frame } from "../src/core/sandbox/envd.js";
 
 const SERVER = "https://relay.test";
@@ -112,7 +112,11 @@ class FakeE2B {
 			};
 			const command = started.args.at(-1) ?? "";
 			this.processes.push({ sandbox: sandbox.id, command, cwd: started.cwd, envs: started.envs });
-			const body = await runProcess(sandbox, command, started, Number(headers.get("connect-timeout-ms")));
+			// Never run sudo on the machine running the tests.
+			const body =
+				command === SANDBOX_SETUP
+					? streamOf([exited(0)])
+					: await runProcess(sandbox, command, started, Number(headers.get("connect-timeout-ms")));
 			return new Response(body, { headers: { "content-type": "application/connect+json" } });
 		}
 		return new Response("not found", { status: 404 });
@@ -121,6 +125,25 @@ class FakeE2B {
 
 function localPath(sandbox: FakeSandbox, path: string): string {
 	return path.startsWith("/home/user") ? `${sandbox.home}${path.slice("/home/user".length)}` : path;
+}
+
+function exited(exitCode: number): Uint8Array {
+	return frame({ event: { end: { ...(exitCode ? { exitCode } : {}), exited: true } } });
+}
+
+function streamOf(frames: Uint8Array[]): ReadableStream<Uint8Array> {
+	const bytes = Buffer.concat([...frames, frame({}, 2)]);
+	let offset = 0;
+	return new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (offset >= bytes.length) {
+				controller.close();
+				return;
+			}
+			controller.enqueue(new Uint8Array(bytes.subarray(offset, offset + 16)));
+			offset += 16;
+		},
+	});
 }
 
 /** Runs the command to its end or its deadline, and answers as envd's Connect stream does, in small pieces. */
@@ -453,6 +476,10 @@ describe("SandboxCheckRunner (D-50, D-51)", () => {
 		expect(e2b.processes.flatMap((call) => Object.keys(call.envs)).every((name) => name === "RELAY_JUNIT")).toBe(
 			true,
 		);
+		// Every sandbox is readied for browsers before anything else runs in it.
+		for (const id of ["sbx-1", "sbx-2", "sbx-3"]) {
+			expect(e2b.processes.find((call) => call.sandbox === id)?.command).toBe(SANDBOX_SETUP);
+		}
 	});
 
 	it("sends the whole tree when this repository does not have the template's commit", async () => {

@@ -461,6 +461,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - A snapshot took 0.6 s, and a new sandbox started from it in 0.7 s with the file in place.
   - E2B's `base` image has Node 20, git 2.39 and x86_64.
   - Snapshot ids end in a tag (`…:default`). Deleting one takes the bare id.
+  - **Chromium needs overcommit there.** The base sandbox has about 480 MB and no swap, and uses the kernel's heuristic overcommit (`vm.overcommit_memory=0`). Under it, V8 cannot reserve its code range, so every Playwright page crashed with "Target crashed". With `sudo sysctl -w vm.overcommit_memory=1` the same suite passed. The runner therefore sets this first in every sandbox, and a sandbox that refuses is still used.
 - **Decision: the control plane is in the broker.** It lives in `relay_reliable/apps/web`, holds Relay's key and calls E2B's REST API with plain `fetch`, with no SDK in the Worker. It does four things:
   - creates secured sandboxes;
   - snapshots them;
