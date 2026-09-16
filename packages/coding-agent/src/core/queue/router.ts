@@ -50,11 +50,18 @@ export async function loadRouting(options: {
 	const { settings, registry } = options;
 	const fallback = modelName(await resolveDefaultModel(settings, registry, options.model));
 	const configured = settings.getModelsSettings();
+	const cannotRun = await unrunnable(registry);
 	const unset: ModelTier[] = [];
 	const resolveTier = (tier: ModelTier): string => {
 		const spec: unknown = configured.tiers?.[tier];
 		if (spec === undefined || spec === null || spec === "") {
 			unset.push(tier);
+			const refused = cannotRun(fallback);
+			if (refused) {
+				throw new Error(
+					`models.tiers.${tier} is unset, so it uses the default model ${fallback}, which ${refused} Set models.tiers.${tier} or the default model.`,
+				);
+			}
 			return fallback;
 		}
 		if (typeof spec !== "string") {
@@ -70,6 +77,10 @@ export async function loadRouting(options: {
 			throw new Error(
 				`models.tiers.${tier} is ${spec.trim()}, which has no credentials. Connect it with /login, or change the setting.`,
 			);
+		}
+		const refused = cannotRun(modelName(model));
+		if (refused) {
+			throw new Error(`models.tiers.${tier} is ${modelName(model)}, which ${refused}`);
 		}
 		return modelName(model);
 	};
@@ -183,6 +194,23 @@ export class QueueRouter implements TaskRouter {
 			...(note ? { note } : {}),
 		};
 	}
+}
+
+/**
+ * Says why a model cannot run, when the account's own catalog lists other models of its provider and not this one: a
+ * ChatGPT account, for one, runs only some Codex models. A provider with no runnable model at all is not judged, since
+ * its catalog may simply have failed to load.
+ */
+async function unrunnable(registry: ModelRegistry): Promise<(name: string) => string | undefined> {
+	const runnable = (await registry.getExecutableModels()).map(modelName);
+	return (name) => {
+		const provider = name.slice(0, name.indexOf("/") + 1);
+		const sameProvider = runnable.filter((candidate) => candidate.startsWith(provider));
+		if (sameProvider.length === 0 || sameProvider.includes(name)) {
+			return undefined;
+		}
+		return `this account cannot run now. It can run ${sameProvider.join(", ")}.`;
+	};
 }
 
 function modelName(model: Model<Api>): string {

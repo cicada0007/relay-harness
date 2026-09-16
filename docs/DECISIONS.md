@@ -374,6 +374,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - A task added as text or from an issue gets one from the Decider, with done-criteria and a suggested tier. Its title and brief stay as written (D-28).
   - There is no call when every tier resolves to one model, or when the Decider budget is used up. The task then takes row `unprofiled`: strong.
 - **Unset tiers** resolve to the default model (D-20). When all three resolve to one model, the run says once that routing is using one model.
+- **Runnable models only:** a tier whose model the account's own catalog leaves out stops the run or plan at the start, and the message names the models the account can run. A ChatGPT account, for one, runs only some Codex models (on 16 Sep it no longer ran `gpt-5.6-sol`). A provider whose catalog lists nothing is not judged, because its catalog may have failed to load.
 - **The worker model is fixed:**
   - the task's session is created with the route's model;
   - a session created with a fixed model refuses any other model for its subagents, at every depth;

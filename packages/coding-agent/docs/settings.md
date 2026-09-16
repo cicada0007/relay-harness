@@ -293,7 +293,7 @@ How `relay queue` picks a model for each task (see [queue.md](queue.md#routing))
 
 - **Row conditions:** `size` (S, M, L), `risk` (low, medium, high) and `kind` (code, tests, research) each take one value or a list. `crossFile`, `singleLanguage` and `testsExist` take true or false. A row with a list of conditions matches when any of them holds.
 - **Project settings:** a project's `models.tiers` replace the global ones one tier at a time.
-- **Checked at start:** the settings are checked when `relay queue run` or `relay queue plan` starts, and a bad value stops it with the setting's name.
+- **Checked at start:** the settings are checked when `relay queue run` or `relay queue plan` starts, and a bad value stops it with the setting's name. So does a tier whose model your account cannot run (a ChatGPT account runs only some Codex models); the message lists the models it can run.
 ### Markdown
 
 | Setting | Type | Default | Description |

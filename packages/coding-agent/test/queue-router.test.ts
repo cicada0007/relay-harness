@@ -190,6 +190,22 @@ describe("relay queue routing (D-46, D-47)", () => {
 		await expect(routing({ suitability: [{ id: "x", when: {}, tier: "frontier" }] })).rejects.toThrow(
 			"models.suitability[0].tier must be strong or fast.",
 		);
+		const limited = Object.create(registry) as ModelRegistry;
+		limited.getExecutableModels = async () => registry.getAvailable().filter((candidate) => candidate.id !== "fast");
+		const limitedRouting = (models: Settings["models"], defaultModel?: string) =>
+			loadRouting({
+				settings: settingsWith({ ...defaults, models }),
+				registry: limited,
+				model: defaultModel ?? model,
+			});
+		await expect(limitedRouting({ tiers: { decider: name("decider"), fast: name("fast") } })).rejects.toThrow(
+			`models.tiers.fast is ${name("fast")}, which this account cannot run now. It can run ${name("decider")}, ${name("strong")}.`,
+		);
+		await expect(
+			limitedRouting({ tiers: { decider: name("decider"), strong: name("strong") } }, name("fast")),
+		).rejects.toThrow(
+			`models.tiers.fast is unset, so it uses the default model ${name("fast")}, which this account cannot run now.`,
+		);
 		await expect(routing({ deciderShare: 2 })).rejects.toThrow(
 			"models.deciderShare must be a number above 0 and no more than 1.",
 		);
