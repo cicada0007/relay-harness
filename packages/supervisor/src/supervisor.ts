@@ -123,7 +123,7 @@ export interface SupervisorOptions {
 }
 
 /** Why a run stopped claiming tasks. */
-export type StopReason = "drained" | "until" | "spend_cap" | "stopped" | "provider_limit";
+export type StopReason = "drained" | "until" | "spend_cap" | "stopped" | "provider_limit" | "paused";
 
 export interface SupervisorSummary {
 	verified: number;
@@ -213,6 +213,10 @@ async function work(
 			return;
 		}
 		const claim = await options.store.claimNext();
+		if (claim.paused) {
+			summary.stopReason = "paused";
+			return;
+		}
 		for (const parked of claim.parked) {
 			summary.parked++;
 			log(`${parked.id} parked: ${parked.parkedReason}`);

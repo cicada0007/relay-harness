@@ -3,7 +3,7 @@ import { link, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { TaskProfile, WorkerTier } from "./route.js";
-import type { QueueFile, RepoIdentity, Task, TaskBudgets, TaskPriority, TaskSource } from "./types.js";
+import type { QueueFile, QueuePause, RepoIdentity, Task, TaskBudgets, TaskPriority, TaskSource } from "./types.js";
 
 /** One attempt, and one retry with the gate output (D-11). */
 export const MAX_ATTEMPTS = 2;
@@ -49,6 +49,8 @@ export interface Claim {
 	task?: Task;
 	/** Tasks parked while looking, because a task they depend on was parked or removed. */
 	parked: Task[];
+	/** The queue is paused, so nothing was claimed. */
+	paused?: QueuePause;
 }
 
 /** Queue persisted as one JSON file. Every mutation is a locked read-modify-write, so tasks can be added while a run works the queue. */
@@ -163,6 +165,9 @@ export class QueueStore {
 	 */
 	claimNext(now = Date.now()): Promise<Claim> {
 		return this.mutate((queue) => {
+			if (queue.paused) {
+				return { parked: [], paused: { ...queue.paused } };
+			}
 			const parked = parkOrphanedDependents(queue, now);
 			for (const task of orderedTasks(queue.tasks)) {
 				if (task.status !== "queued") {
@@ -201,6 +206,92 @@ export class QueueStore {
 				}
 				task.status = "removed";
 				task.finishedAt = now;
+			},
+			now,
+		);
+	}
+
+	/** Stops the queue claiming tasks (D-54). A run already working finishes its current attempts, then stops. */
+	pause(reason?: string, now = Date.now()): Promise<QueuePause> {
+		return this.mutate((queue) => {
+			if (!queue.paused) {
+				const text = reason?.trim();
+				queue.paused = { at: now, ...(text ? { reason: text } : {}) };
+			}
+			return { ...queue.paused };
+		});
+	}
+
+	/** Lets the queue claim tasks again. Returns whether it was paused. */
+	resume(): Promise<boolean> {
+		return this.mutate((queue) => {
+			const was = queue.paused !== undefined;
+			delete queue.paused;
+			return was;
+		});
+	}
+
+	/**
+	 * Sends a parked task back to the queue for one more attempt (D-54). The attempt resumes the task's session and is
+	 * told why the last one stopped, with the person's note when there is one. Budgets may be raised on the way.
+	 */
+	async retryTask(
+		id: string,
+		input: { note?: string; budgets?: Partial<TaskBudgets> } = {},
+		now = Date.now(),
+	): Promise<Task> {
+		const turns = input.budgets?.turns;
+		if (turns !== undefined && !(Number.isInteger(turns) && turns >= 1)) {
+			throw new Error("The turn budget must be a positive whole number.");
+		}
+		const usd = input.budgets?.usd;
+		if (usd !== undefined && !(Number.isFinite(usd) && usd > 0)) {
+			throw new Error("The spend budget must be a positive number of US dollars.");
+		}
+		return this.mutate((queue) => {
+			const task = findTask(queue, id);
+			if (task.status !== "parked") {
+				throw new Error(`Task ${id} is ${task.status}; only a parked task can be retried.`);
+			}
+			if (task.dependsOn !== undefined) {
+				const upstream = findTask(queue, task.dependsOn);
+				if (upstream.status === "parked" || upstream.status === "removed") {
+					throw new Error(`Task ${id} builds on ${upstream.id}, which is ${upstream.status}. Retry that first.`);
+				}
+			}
+			const note = input.note?.trim();
+			const blocked = task.history.at(-1)?.outcome === "blocked";
+			const told = [
+				task.lastFailure ?? task.parkedReason ?? "The task was parked.",
+				note ? `A person sent the task back: ${note}` : "A person sent the task back for another attempt.",
+				blocked
+					? "Delete BLOCKED.md once what it asked for is resolved; while it is in the change, the task stays blocked."
+					: "",
+			].filter(Boolean);
+			task.status = "queued";
+			task.maxAttempts = task.attempts + 1;
+			task.lastFailure = told.join("\n\n");
+			task.budgets = {
+				turns: turns ?? task.budgets.turns,
+				...(usd !== undefined ? { usd } : task.budgets.usd !== undefined ? { usd: task.budgets.usd } : {}),
+			};
+			delete task.parkedReason;
+			delete task.finishedAt;
+			delete task.recoveries;
+			task.updatedAt = now;
+			return structuredClone(task);
+		});
+	}
+
+	/** Changes a waiting task's priority; the run takes higher priorities first. */
+	setPriority(id: string, priority: TaskPriority, now = Date.now()): Promise<Task> {
+		return this.update(
+			id,
+			(task) => {
+				if (task.status !== "queued" && task.status !== "parked") {
+					throw new Error(`Task ${id} is ${task.status}; only a waiting task's priority can change.`);
+				}
+				task.priority = priority;
 			},
 			now,
 		);

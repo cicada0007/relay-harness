@@ -159,6 +159,13 @@ export interface QueueFile {
 	baseBranch: string;
 	nextSeq: number;
 	tasks: Task[];
+	/** Set while the queue is paused (D-54): a run claims nothing more, and attempts already running finish. */
+	paused?: QueuePause;
+}
+
+export interface QueuePause {
+	at: number;
+	reason?: string;
 }
 
 /** What a second attempt is told about the first. */

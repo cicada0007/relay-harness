@@ -193,6 +193,70 @@ describe("QueueStore", () => {
 		expect(queue.repo.path).toBe("/moved");
 		expect(queue.tasks).toHaveLength(1);
 	});
+
+	it("claims nothing while paused, keeps what it had, and claims again once resumed (D-54)", async () => {
+		await store.addTask({ title: "Waiting", brief: "Waiting" });
+
+		const paused = await store.pause("  reviewing costs  ", 1_000);
+		expect(paused).toEqual({ at: 1_000, reason: "reviewing costs" });
+		// Pausing again keeps the first reason and time.
+		expect(await store.pause("other", 2_000)).toEqual({ at: 1_000, reason: "reviewing costs" });
+
+		const claim = await store.claimNext();
+		expect(claim.task).toBeUndefined();
+		expect(claim.paused).toEqual({ at: 1_000, reason: "reviewing costs" });
+		expect((await store.read()).tasks[0]?.status).toBe("queued");
+
+		expect(await store.resume()).toBe(true);
+		expect(await store.resume()).toBe(false);
+		expect((await store.claimNext()).task?.id).toBe("t0001");
+	});
+
+	it("gives a parked task one more attempt, with the person's note and raised budgets (D-54)", async () => {
+		const { task } = await store.addTask({ title: "Flaky", brief: "Flaky", budgets: { turns: 10 } });
+		await store.update(task.id, (current) => {
+			current.status = "parked";
+			current.attempts = 2;
+			current.lastFailure = "npm test failed";
+			current.parkedReason = "npm test failed (attempt 2 of 2)";
+			current.finishedAt = 5;
+			current.history.push({ attempt: 2, startedAt: 1, finishedAt: 5, outcome: "gate_failed" });
+		});
+
+		const retried = await store.retryTask(task.id, { note: "The fixture is fixed", budgets: { turns: 40, usd: 2 } });
+
+		expect(retried).toMatchObject({ status: "queued", attempts: 2, maxAttempts: 3, budgets: { turns: 40, usd: 2 } });
+		expect(retried.parkedReason).toBeUndefined();
+		expect(retried.finishedAt).toBeUndefined();
+		expect(retried.lastFailure).toBe("npm test failed\n\nA person sent the task back: The fixture is fixed");
+		await expect(store.retryTask(task.id)).rejects.toThrow("only a parked task can be retried");
+		await expect(store.retryTask(task.id, { budgets: { turns: 0 } })).rejects.toThrow("positive whole number");
+	});
+
+	it("tells a retried blocked task to delete its note, and will not retry what builds on a parked task", async () => {
+		const { task: first } = await store.addTask({ title: "Blocked", brief: "Blocked" });
+		const { task: second } = await store.addTask({ title: "After", brief: "After", dependsOn: first.id });
+		for (const id of [first.id, second.id]) {
+			await store.update(id, (current) => {
+				current.status = "parked";
+				current.attempts = 1;
+				current.parkedReason = "The agent reported it is blocked: no staging key.";
+				current.history.push({ attempt: 1, startedAt: 1, finishedAt: 2, outcome: "blocked" });
+			});
+		}
+
+		await expect(store.retryTask(second.id)).rejects.toThrow(`builds on ${first.id}, which is parked`);
+		const retried = await store.retryTask(first.id);
+		expect(retried.lastFailure).toContain("Delete BLOCKED.md once what it asked for is resolved");
+		expect(retried.maxAttempts).toBe(2);
+	});
+
+	it("changes the priority of a waiting task only", async () => {
+		const { task } = await store.addTask({ title: "Later", brief: "Later" });
+		expect((await store.setPriority(task.id, "high")).priority).toBe("high");
+		await store.claimNext();
+		await expect(store.setPriority(task.id, "low")).rejects.toThrow("only a waiting task's priority can change");
+	});
 });
 
 describe("slugify", () => {

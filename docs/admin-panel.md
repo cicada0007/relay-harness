@@ -2,6 +2,17 @@
 
 Written 17 September 2026 from the brief "Relay admin panel" (14 September). This file turns that brief into work against the code as it stands today. D-53 records the decisions it makes.
 
+**Status (17 Sep, D-54):**
+- **Shipped:**
+  - `relay panel`, with login and a first-run Get started page;
+  - Overview, Queue, Run, Account and Audit;
+  - the pause-all and stop-all brakes;
+  - queue pause, resume, stop, retry, priority and remove, in the engine and the CLI.
+- **Not yet:**
+  - the live-run control channel;
+  - split, move and `relay stop --all`;
+  - P3 onward.
+
 The brief stands for everything it does not contradict:
 - the four roles and the page list;
 - the indicators and their counter-indicators;

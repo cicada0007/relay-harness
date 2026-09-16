@@ -1,0 +1,390 @@
+/**
+ * First-run setup in `relay panel` (D-54): which models are connected, the default model, the Relay account, and the
+ * steps a new machine goes through. Every step is measured from what is on disk, never remembered.
+ *
+ * Sign-ins run here, in the panel's process, and the page follows them. Subscription sign-ins only, as in the
+ * terminal's onboarding: nobody is asked to paste an API key.
+ */
+
+import { randomBytes } from "node:crypto";
+import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
+import { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING } from "../core/anthropic-subscription.js";
+import type { AuthStorage } from "../core/auth-storage.js";
+import type { ModelRegistry } from "../core/model-registry.js";
+import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../core/provider-display-names.js";
+import { relayServerOrigin } from "../core/relay-account/constants.js";
+import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
+import { isRelayAccountLinked, loadRelayAccount } from "../core/relay-account/store.js";
+import type { SettingsManager } from "../core/settings-manager.js";
+import { getRecommendedModels, RECOMMENDED_CONNECT_PROVIDERS } from "../modes/interactive/onboarding-steps.js";
+import { RelaySignInDriver } from "../modes/interactive/relay-sign-in-flow.js";
+import type {
+	OnboardingStep,
+	PanelModel,
+	PanelProvider,
+	PanelSetup,
+	ProviderSignInView,
+	RelaySignInView,
+} from "./api-types.js";
+import type { PanelState } from "./state.js";
+
+export interface SetupServices {
+	authStorage: AuthStorage;
+	modelRegistry: ModelRegistry;
+	settingsManager: SettingsManager;
+	state: PanelState;
+	/** The account file; tests point it elsewhere. */
+	accountPath?: string;
+	env?: NodeJS.ProcessEnv;
+}
+
+/** What to know about a provider's sign-in, before it and after it. */
+const NOTICES: Record<string, { before: string; after: string }> = {
+	anthropic: {
+		before:
+			"With a Claude subscription, use by a third-party harness such as Relay draws from extra usage and is billed per token, not from your plan's limits. Manage extra usage at https://claude.ai/settings/usage.",
+		after: ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	},
+};
+
+export async function readSetup(services: SetupServices): Promise<PanelSetup> {
+	const providers = listProviders(services);
+	const available = services.modelRegistry.getAvailable();
+	// Connected means a model can run, whether through a sign-in, a stored key or the environment.
+	const connected = new Set(available.map((model) => model.provider as string));
+	const defaultProvider = services.settingsManager.getDefaultProvider();
+	const defaultModelId = services.settingsManager.getDefaultModel();
+	const defaultModel =
+		defaultProvider && defaultModelId
+			? available.find((model) => model.provider === defaultProvider && model.id === defaultModelId)
+			: undefined;
+	const account = loadRelayAccount(services.accountPath);
+	const relay = {
+		signedIn: account !== undefined && isRelayAccountLinked(services.accountPath),
+		...(account?.githubLogin ? { githubLogin: account.githubLogin } : {}),
+		server: account?.server ?? relayServerOrigin(services.env),
+		...(account?.linkedAt ? { since: account.linkedAt } : {}),
+	};
+
+	const queues = await services.state.queues();
+	const taskCount = queues.reduce((total, queue) => total + Object.values(queue.counts).reduce((a, b) => a + b, 0), 0);
+	const ranRun = queues.some((queue) => queue.lastRun !== undefined || queue.run !== undefined);
+
+	const steps: OnboardingStep[] = [
+		{
+			id: "connect",
+			title: "Connect a model",
+			detail: "Sign in with a subscription you already have. Relay uses it to plan and to write code.",
+			done: available.length > 0,
+		},
+		{
+			id: "model",
+			title: "Choose the default model",
+			detail: defaultModel
+				? `${defaultModel.provider}/${defaultModel.id}. Tasks run on it unless routing picks another tier.`
+				: "The model new sessions and tasks start on.",
+			done: defaultModel !== undefined,
+		},
+		{
+			id: "relay",
+			title: "Sign in to Relay",
+			detail: relay.signedIn
+				? `Signed in${relay.githubLogin ? ` as ${relay.githubLogin}` : ""}. Checks run in fresh sandboxes, and this machine's spend shows on ${relay.server}.`
+				: "Optional. Runs each task's checks in a fresh sandbox, and shows your machines and spend on the website. Counts and money only, never code.",
+			done: relay.signedIn,
+			optional: true,
+		},
+		{
+			id: "repo",
+			title: "Add a repository",
+			detail:
+				queues.length > 0
+					? `${queues.length} ${queues.length === 1 ? "repository" : "repositories"}.`
+					: "Point Relay at a git repository. It works out how to install, test, lint and build it.",
+			done: queues.length > 0,
+		},
+		{
+			id: "task",
+			title: "Add the first task",
+			detail: "Describe a change, or a whole request for the Decider to split into tasks.",
+			done: taskCount > 0,
+		},
+		{
+			id: "run",
+			title: "Start a run",
+			detail:
+				"Relay works the queue in the background. Each task gets its own branch and is checked before it counts.",
+			done: ranRun,
+		},
+	];
+
+	return {
+		steps,
+		complete: steps.every((step) => step.done || step.optional),
+		providers,
+		...(defaultModel ? { defaultModel: `${defaultModel.provider}/${defaultModel.id}` } : {}),
+		recommendedModels: getRecommendedModels(connected, services.modelRegistry.getAll()).map(toPanelModel),
+		relay,
+	};
+}
+
+export function listProviders(services: Pick<SetupServices, "authStorage" | "modelRegistry">): PanelProvider[] {
+	const { authStorage } = services;
+	const recommended = RECOMMENDED_CONNECT_PROVIDERS.map((entry) => entry.id);
+	// Model providers only: an MCP integration signed in through the same store is not a way to run a model.
+	const withModels = new Set(services.modelRegistry.getAll().map((model) => model.provider as string));
+	const oauth = authStorage.getOAuthProviders().map((provider) => provider.id as string);
+	const configured = [...withModels].filter((id) => authStorage.getAuthStatus(id).configured);
+	const ids = [...new Set([...recommended, ...oauth, ...authStorage.list(), ...configured])].filter(
+		(id) => recommended.includes(id) || withModels.has(id),
+	);
+	return ids.map((id) => {
+		const status = authStorage.getAuthStatus(id);
+		const stored = authStorage.get(id);
+		const via: PanelProvider["via"] = !status.configured
+			? undefined
+			: status.source === "stored"
+				? stored?.type === "oauth"
+					? "subscription"
+					: "key"
+				: status.source === "environment"
+					? "environment"
+					: "other";
+		return {
+			id,
+			name:
+				BUILT_IN_PROVIDER_DISPLAY_NAMES[id] ??
+				authStorage.getOAuthProviders().find((provider) => provider.id === id)?.name ??
+				id,
+			connected: status.configured,
+			...(via ? { via } : {}),
+			recommended: recommended.includes(id),
+			...(NOTICES[id] ? { notice: status.configured ? NOTICES[id].after : NOTICES[id].before } : {}),
+		};
+	});
+}
+
+export function setDefaultModel(services: SetupServices, spec: string): string {
+	const [provider, ...rest] = spec.split("/");
+	const id = rest.join("/");
+	const model = services.modelRegistry
+		.getAvailable()
+		.find((candidate) => candidate.provider === provider && candidate.id === id);
+	if (!provider || !id || !model) {
+		throw new Error(`${spec} is not a model this machine can use. Connect its provider first.`);
+	}
+	services.settingsManager.setDefaultModelAndProvider(model.provider, model.id);
+	return `${model.provider}/${model.id}`;
+}
+
+function toPanelModel(model: ReturnType<ModelRegistry["getAll"]>[number]): PanelModel {
+	return {
+		provider: model.provider,
+		id: model.id,
+		name: model.name,
+		reasoning: model.reasoning,
+		contextWindow: model.contextWindow,
+		costPerMillion: { input: model.cost.input, output: model.cost.output },
+	};
+}
+
+/** The Relay device sign-in, run in the panel's process and followed by the page. */
+export class RelaySignIn {
+	private view: RelaySignInView = { phase: "idle" };
+	private driver: RelaySignInDriver | undefined;
+
+	constructor(private readonly ports: DeviceLoginPorts = defaultPorts()) {}
+
+	current(): RelaySignInView {
+		return { ...this.view };
+	}
+
+	start(): RelaySignInView {
+		if (this.view.phase === "starting" || this.view.phase === "waiting") {
+			return this.current();
+		}
+		this.driver?.dispose();
+		const driver = new RelaySignInDriver({
+			ports: this.ports,
+			// The page shows the code and a button that opens the page; it opens nothing by itself.
+			openUrl: () => {},
+			setState: (state) => {
+				if (this.driver !== driver) return;
+				switch (state.phase) {
+					case "waiting":
+						this.view = {
+							phase: "waiting",
+							userCode: state.userCode,
+							verificationUri: state.verificationUri,
+							secondsRemaining: state.secondsRemaining,
+						};
+						break;
+					case "linked":
+						this.view = { phase: "linked", account: state.account };
+						break;
+					case "failed":
+						this.view = { phase: "failed", message: state.message };
+						break;
+					default:
+						this.view = { phase: state.phase };
+				}
+			},
+		});
+		this.driver = driver;
+		this.view = { phase: "starting" };
+		void driver.start();
+		return this.current();
+	}
+
+	cancel(): RelaySignInView {
+		this.driver?.cancel();
+		this.view = { phase: "idle" };
+		return this.current();
+	}
+
+	dispose(): void {
+		this.driver?.dispose();
+	}
+}
+
+interface ProviderSession {
+	view: ProviderSignInView;
+	abort: AbortController;
+	answer?: (value: string) => void;
+	finished: boolean;
+}
+
+/** Provider subscription sign-ins, one at a time per provider, followed by the page. */
+export class ProviderSignIns {
+	private readonly sessions = new Map<string, ProviderSession>();
+
+	constructor(
+		private readonly authStorage: AuthStorage,
+		private readonly onConnected: () => void,
+	) {}
+
+	start(providerId: string): ProviderSignInView {
+		const provider = this.authStorage.getOAuthProviders().find((candidate) => candidate.id === providerId);
+		if (!provider) {
+			throw new Error(`${providerId} has no subscription sign-in.`);
+		}
+		for (const session of this.sessions.values()) {
+			if (session.view.provider === providerId && !session.finished) {
+				return { ...session.view };
+			}
+		}
+		const id = randomBytes(9).toString("base64url");
+		const session: ProviderSession = {
+			view: { id, provider: providerId, phase: "starting", acceptsCode: provider.usesCallbackServer === true },
+			abort: new AbortController(),
+			finished: false,
+		};
+		this.sessions.set(id, session);
+		const ask = (prompt: { message: string; placeholder?: string }): Promise<string> =>
+			new Promise<string>((resolve, reject) => {
+				session.view = {
+					...session.view,
+					phase: "prompt",
+					prompt: { message: prompt.message, ...(prompt.placeholder ? { placeholder: prompt.placeholder } : {}) },
+				};
+				session.answer = resolve;
+				session.abort.signal.addEventListener("abort", () => reject(new Error("Sign-in cancelled.")), {
+					once: true,
+				});
+			});
+		void this.authStorage
+			.login(providerId as OAuthProviderId, {
+				signal: session.abort.signal,
+				onAuth: (info) => {
+					session.view = {
+						...session.view,
+						phase: "open",
+						url: info.url,
+						...(info.instructions ? { instructions: info.instructions } : {}),
+					};
+				},
+				onPrompt: (prompt) => ask(prompt),
+				onProgress: (message) => {
+					session.view = { ...session.view, progress: message };
+				},
+				onManualCodeInput: () =>
+					new Promise<string>((resolve, reject) => {
+						session.answer = resolve;
+						session.abort.signal.addEventListener("abort", () => reject(new Error("Sign-in cancelled.")), {
+							once: true,
+						});
+					}),
+				onSelect: (prompt: OAuthSelectPrompt) => Promise.resolve(prompt.options[0]?.id),
+			})
+			.then(
+				() => {
+					session.finished = true;
+					session.view = { ...session.view, phase: "done" };
+					this.onConnected();
+				},
+				(error: unknown) => {
+					session.finished = true;
+					session.view = {
+						...session.view,
+						phase: "failed",
+						message: error instanceof Error ? error.message : String(error),
+					};
+				},
+			);
+		return { ...session.view };
+	}
+
+	current(id: string): ProviderSignInView | undefined {
+		const session = this.sessions.get(id);
+		return session ? { ...session.view } : undefined;
+	}
+
+	/** An answer to the provider's prompt, or the code pasted from its page. */
+	answer(id: string, value: string): ProviderSignInView {
+		const session = this.sessions.get(id);
+		if (!session || session.finished) {
+			throw new Error("That sign-in has ended. Start it again.");
+		}
+		const answer = session.answer;
+		if (!answer) {
+			throw new Error("The sign-in is not waiting for an answer yet.");
+		}
+		session.answer = undefined;
+		session.view = { ...session.view, phase: "open" };
+		delete session.view.prompt;
+		answer(value);
+		return { ...session.view };
+	}
+
+	cancel(id: string): void {
+		const session = this.sessions.get(id);
+		if (session && !session.finished) {
+			session.abort.abort();
+		}
+	}
+
+	dispose(): void {
+		for (const session of this.sessions.values()) {
+			session.abort.abort();
+		}
+	}
+}
+
+function defaultPorts(): DeviceLoginPorts {
+	return {
+		fetch: globalThis.fetch,
+		now: Date.now,
+		sleep: (ms, signal) =>
+			new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, ms);
+				signal?.addEventListener(
+					"abort",
+					() => {
+						clearTimeout(timer);
+						resolve();
+					},
+					{ once: true },
+				);
+			}),
+	};
+}

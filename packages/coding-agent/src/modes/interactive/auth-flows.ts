@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@relay/ai";
 import type { OverlayHandle, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
+import { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING } from "../../core/anthropic-subscription.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../core/provider-display-names.js";
 import { SERPER_CREDENTIAL_ID, SERPER_CREDENTIAL_NAME } from "../../core/websearch-credential.js";
@@ -30,8 +31,7 @@ export type AuthenticationResult =
 
 export const BEDROCK_PROVIDER_ID = "amazon-bedrock";
 
-export const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING =
-	"Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage.";
+export { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING };
 
 function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): boolean {
 	return typeof apiKey === "string" && apiKey.startsWith("sk-ant-oat");

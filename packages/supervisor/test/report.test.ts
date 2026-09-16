@@ -632,4 +632,13 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 			text: "The checks of t0002 Fix the rounding ran local, not sandboxed: the sandbox service is not set up yet",
 		});
 	});
+
+	it("says a paused queue needs resuming", () => {
+		const data = report({ stopReason: "paused", waiting: [{ id: "t0002", title: "Later work", status: "queued" }] });
+
+		expect(needsYou(data).map((item) => item.text)).toContain(
+			"The queue is paused, with 1 task still waiting: t0002 Later work. Run `relay queue resume`, then `relay queue run`, when it should go on",
+		);
+		expect(summarize(data)).toContain("The run ended because the queue was paused");
+	});
 });

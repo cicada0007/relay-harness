@@ -294,6 +294,11 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		});
 	} else if (data.stopReason === "until") {
 		items.push({ kind: "budget", text: `The run reached its --until time${waiting}` });
+	} else if (data.stopReason === "paused") {
+		items.push({
+			kind: "run",
+			text: `The queue is paused${waiting}. Run \`relay queue resume\`, then \`relay queue run\`, when it should go on`,
+		});
 	} else if (data.stopReason === "provider_limit") {
 		const limit = data.providerLimit;
 		const after = limit?.retryAt === undefined ? "once it lifts" : `after ${formatInstant(limit.retryAt)}`;
