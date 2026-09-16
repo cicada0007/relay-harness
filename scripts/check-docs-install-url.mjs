@@ -2,20 +2,20 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 /**
- * The harness installs from /harness/install.sh. The bare /install.sh on the same
- * host is a DIFFERENT PRODUCT — it installs the retired relayevals gate into
- * ~/.local/bin/relayevals and never provides the `relay` command at all.
+ * The harness installs with `curl -fsSL https://relayevals.com/install.sh | bash`.
  *
- * Both URLs return 200, so a wrong link here fails silently: the user installs a
- * working product, it just is not this one. That shipped in six documented
- * commands across README.md and docs/ and nothing caught it.
+ * Until 17 Sep 2026 that short address served the retired relayevals installer, so
+ * the docs had to use /harness/install.sh, and this guard banned the short one.
+ * The site's router now serves the relay installer at both addresses (D-55). The
+ * docs use the short one, and this guard keeps them to one spelling, so a reader
+ * never wonders whether the two commands install different things.
  *
  * This guard reads only files git tracks, so generated copies under dist/ and
  * release/ cannot mask a source regression or trip the check on their own.
  */
 
-const WRONG = "relayevals.com/install.sh";
-const RIGHT = "relayevals.com/harness/install.sh";
+const LONG = "relayevals.com/harness/install.sh";
+const SHORT = "relayevals.com/install.sh";
 
 const failures = [];
 
@@ -30,12 +30,11 @@ for (const file of tracked) {
 	} catch {
 		continue;
 	}
-	if (!contents.includes(WRONG)) continue;
+	if (!contents.includes(LONG)) continue;
 
 	for (const [index, line] of contents.split("\n").entries()) {
-		if (!line.includes(WRONG)) continue;
-		if (line.includes(RIGHT)) continue;
-		failures.push(`${file}:${index + 1} points at the retired relayevals installer. Use https://${RIGHT} — the bare /install.sh installs relayevals, not relay.`);
+		if (!line.includes(LONG)) continue;
+		failures.push(`${file}:${index + 1} uses the long installer address. Use https://${SHORT}; both install relay, and the docs show one.`);
 	}
 }
 
@@ -49,8 +48,8 @@ for (const file of ["README.md", "packages/coding-agent/README.md"]) {
 		failures.push(`${file} is missing; the installer guard cannot verify it.`);
 		continue;
 	}
-	if (!contents.includes(RIGHT)) {
-		failures.push(`${file} documents no harness install command. Expected https://${RIGHT}.`);
+	if (!contents.includes(SHORT)) {
+		failures.push(`${file} documents no install command. Expected https://${SHORT}.`);
 	}
 }
 

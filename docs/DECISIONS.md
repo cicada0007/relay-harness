@@ -683,3 +683,12 @@ This builds the first slice of D-53's plan: P0 (in part), P1, and the brakes fro
     - the bundle's freshness.
   - Engine and CLI tests cover pause, resume, retry and priority.
   - In the browser, the panel ran against this machine's queues and against an empty agent folder. Onboarding went from nothing to a queued task: model, repository, task, pause and resume, then the audit page.
+
+### D-55 `relayevals.com/install.sh` installs relay
+
+Decided 17 Sep 2026, at the founder's request. `curl -fsSL https://relayevals.com/install.sh | bash` installed relayevals 0.6.74 and left the person's `relay` where it was, so the panel shipped in 0.6.92 never reached them.
+
+- **Router.** `/install.sh` now serves `harness/install.sh`, the object the stable release rewrites each time, so nothing changes per release. `/harness/install.sh` keeps working, and CI's pinned `/releases/<version>/install.sh` is untouched (relay_reliable `infra/cloudflare/relay-downloads-router`).
+- **What it reverses.** The Step 1 handoff said `/install.sh` must never be repointed, because older relayevals installs have no self-update and that address was their upgrade path. relayevals is retired and 0.6.74 is its last release, so that path leads nowhere newer. Its installer stays at `/releases/0.6.74/install.sh`.
+- **Docs.** The harness docs, the site, `llms.txt` and `llms-full.txt` show the short command. `scripts/check-docs-install-url.mjs` now asks for that one spelling.
+- **Order.** The router is deployed before these docs merge; until then the short command still installs relayevals.

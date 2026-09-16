@@ -7,13 +7,13 @@ This page gets you from install to a useful first Relay session.
 Install the latest stable release on Linux or macOS:
 
 ```bash
-curl -fsSL https://relayevals.com/harness/install.sh | bash
+curl -fsSL https://relayevals.com/install.sh | bash
 ```
 
 To try the latest beta built from `main`:
 
 ```bash
-curl -fsSL https://relayevals.com/harness/install.sh | bash -s -- beta
+curl -fsSL https://relayevals.com/install.sh | bash -s -- beta
 ```
 
 Both commands fetch versioned Relay release artifacts and install the `relay` command. The inherited npm workspace identifiers in the source tree are not the public install path.

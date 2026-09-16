@@ -6,7 +6,7 @@ See the repository [AGENTS.md](../../../AGENTS.md) for the current contribution 
 
 Relay requires Node.js 22.8.0 or newer.
 
-Relay is developed in a private repository. These steps assume you already have a checkout; ask a maintainer for access if you do not. To install Relay rather than build it, use the installer instead: `curl -fsSL https://relayevals.com/harness/install.sh | bash`.
+Relay is developed in a private repository. These steps assume you already have a checkout; ask a maintainer for access if you do not. To install Relay rather than build it, use the installer instead: `curl -fsSL https://relayevals.com/install.sh | bash`.
 
 ```bash
 # From the root of your Relay checkout
