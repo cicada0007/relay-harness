@@ -1,0 +1,1 @@
+- Fixed installing 0.6.90: the release now carries `@relay/supervisor` inside the package, as it does the other internal packages. 0.6.90 looked for it on the npm registry, and every fresh install stopped with a 404.

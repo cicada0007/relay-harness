@@ -34,6 +34,7 @@ const releasePackages = [
 	{ packageDir: "ai", publicName: undefined, artifactName: "relay-ai" },
 	{ packageDir: "tui", publicName: undefined, artifactName: "relay-tui" },
 	{ packageDir: "agent", publicName: undefined, artifactName: "relay-core" },
+	{ packageDir: "supervisor", publicName: undefined, artifactName: "relay-supervisor" },
 	{ packageDir: "coding-agent", publicName: publicPackageName, artifactName: publicPackageName },
 ];
 
@@ -105,6 +106,7 @@ Creates private npm tarballs for R2 distribution:
   <out-dir>/artifacts/relay-ai-<version>.tgz
   <out-dir>/artifacts/relay-core-<version>.tgz
   <out-dir>/artifacts/relay-tui-<version>.tgz
+  <out-dir>/artifacts/relay-supervisor-<version>.tgz
   <out-dir>/artifacts/SHA256SUMS
   <out-dir>/artifacts/<channel>
   <out-dir>/artifacts/latest.json (stable) or beta.json (beta)
