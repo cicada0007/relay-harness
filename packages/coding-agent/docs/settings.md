@@ -273,7 +273,7 @@ How `relay queue` picks a model for each task (see [queue.md](queue.md#routing))
 | `models.tiers.strong` | string | default model | Works large, cross-file, risky and test-writing tasks |
 | `models.tiers.fast` | string | default model | Works small, low-risk tasks that have tests, and research |
 | `models.suitability` | object[] | the table in queue.md | Rows that replace the default table; the first match wins |
-| `models.deciderShare` | number | `0.15` | The Decider's share of `relay queue run --spend-cap` |
+| `models.deciderShare` | number | `0.15` | The Decider's share of `relay queue run --spend-cap`, for routing, consults and reviews |
 
 ```json
 {

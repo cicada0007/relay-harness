@@ -458,8 +458,98 @@ describe("the run report with routing (D-46, D-47)", () => {
 
 		expect(needsYou(report({ deciderBudgetUsd: 1.5, tasks: [unprofiled] }))).toContainEqual({
 			kind: "budget",
-			text: "The Decider budget of $1.50 ran out, so t0001 Add a capitalize helper was routed to the strong tier without it. Raise `--spend-cap` or `models.deciderShare` to give it more",
+			text: "The Decider budget of $1.50 ran out: t0001 Add a capitalize helper was routed to the strong tier without it. Raise `--spend-cap` or `models.deciderShare` to give it more",
 		});
 		expect(needsYou(report({ tasks: [routed("t0001", "fast")] })).map((item) => item.kind)).toEqual(["open_pr"]);
+	});
+});
+
+describe("the run report with the Decider's consults and reviews (D-48, D-49)", () => {
+	it("takes the summary, the classification and what needs a person from the Decider's reviews", () => {
+		const reviewed = reportTask({
+			changes: [
+				{ path: "src/strings.js", status: "modified", major: false, reason: "a small refactor", byDecider: true },
+				{ path: "test/strings.test.js", status: "modified", major: false, reason: "tests", byDecider: true },
+			],
+			review: {
+				at: startedAt,
+				summary: "Adds capitalize.",
+				needsYou: ["Confirm the name."],
+				changes: [],
+				costUsd: 0.02,
+				decider: "faux/decider",
+			},
+			consults: [
+				{
+					at: startedAt,
+					attempt: 1,
+					reason: "claimed_done",
+					direction: "continue",
+					costUsd: 0.01,
+					decider: "faux/decider",
+				},
+			],
+		});
+		const data = report({
+			review: {
+				at: finishedAt,
+				summary: "The run added capitalize.",
+				needsYou: ["Plan the docs task."],
+				changes: [],
+				costUsd: 0.01,
+				decider: "faux/decider",
+			},
+			tasks: [reviewed],
+		});
+
+		const { text } = renderReport(data, "r");
+
+		expect(summarize(data)).toBe("The run added capitalize.");
+		expect(summarize(report({ branch: "relay/add-a-capitalize-helper", tasks: [reviewed] }))).toBe(
+			"Adds capitalize.",
+		);
+		expect(text.split("\n")[1]).toContain("· 1 task · 7 turns · $0.18");
+		expect(text).toContain("### Major (the Decider's classification: behaviour, API, schema, dependencies)\n\nNone.");
+		expect(text).toContain("### Minor (refactors, tests, docs, formatting)");
+		expect(text).toContain("- `src/strings.js`: modified; a small refactor (t0001)");
+		expect(text).toContain("Sorted into major and minor by the Decider, with its reason for each file.");
+		expect(text).toContain(
+			"| 1 | t0001 Add a capitalize helper | openai-codex/gpt-5.6-sol | done, checks green, 1 consult | 7 | $0.14 |",
+		);
+		expect(needsYou(data)).toEqual([
+			{ kind: "open_pr", text: expect.stringContaining("Review and merge [#9]") },
+			{ kind: "review", text: "t0001 Add a capitalize helper: Confirm the name." },
+			{ kind: "review", text: "Plan the docs task." },
+		]);
+		expect(text).toContain("| faux/decider | Decider, consults | – | $0.01 |");
+		expect(text).toContain("| faux/decider | Decider, reviews | – | $0.03 |");
+		expect(text).toContain("The Decider was 22% of this run's spend.");
+	});
+
+	it("says when a high-risk task was not checked at done, and what the Decider budget left undone", () => {
+		const risky = reportTask({
+			route: {
+				at: startedAt,
+				tier: "strong",
+				model: "faux/strong",
+				decider: "faux/decider",
+				row: "high-risk",
+				reviewAtDone: true,
+				costUsd: 0,
+			},
+			consults: [{ at: startedAt, attempt: 1, reason: "claimed_done", costUsd: 0, skipped: "budget" }],
+			review: { at: startedAt, needsYou: [], changes: [], costUsd: 0, skipped: "budget" },
+		});
+
+		const items = needsYou(report({ deciderBudgetUsd: 0.5, tasks: [risky] }));
+
+		expect(items).toContainEqual({
+			kind: "review",
+			text: "t0001 Add a capitalize helper is high risk, and the Decider did not check it when it claimed done. Review it closely before merging",
+		});
+		expect(items).toContainEqual({
+			kind: "budget",
+			text: "The Decider budget of $0.50 ran out: 1 consult went unasked and 1 review was skipped. Raise `--spend-cap` or `models.deciderShare` to give it more",
+		});
 	});
 });

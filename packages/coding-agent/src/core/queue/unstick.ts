@@ -37,6 +37,8 @@ export interface ViabilityAnswer {
 	viable: boolean;
 	reason: string;
 	nextStep?: string;
+	/** Who answered, when it was not the task's own model (D-48). */
+	by?: string;
 }
 
 export interface ViabilityQuestion {

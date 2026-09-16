@@ -402,3 +402,53 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - The run report reads it. When every task in a run comes from one plan, the report's title is the prompt's first line.
   - Decisions and steering, and Cost and models, both show the planning call.
 - **Options:** `--after`, `--priority` and `--turns` work as they do for `add`. `--after` applies to the plan's tasks that depend on nothing.
+
+### D-48 Consults: when a task's session asks the Decider, and what it does with the answer
+
+- **When:** at exactly the five points `docs/plan.md` names.
+  1. **Design choice:** the worker calls the `ask_decider` tool with its question, at most three times per attempt.
+  2. **Stuck:** a stuck signal fires (D-43). The Decider answers the question the task's own model used to answer.
+  3. **Check failing twice:** the session's own gate check fails for the second time on the same command.
+  4. **Diff size:** the task's changes pass twice the lines its size allows (S 150, M 500, L 1500). Once per attempt.
+  5. **Claimed done:** the session ends and its last gate check did not fail.
+- **The packet is fixed and small:**
+  - the brief and its done-criteria;
+  - the last three turns;
+  - `git diff --stat` against the task's base, with untracked files;
+  - the failing check, when there is one;
+  - the question, the signal or the size.
+- **The answer** is JSON, `{"direction", "instructions"}`, checked, with one retry.
+  - **continue:** the session carries on. Any instructions are sent to it as a steering message.
+  - **change_approach:** mid-run, the instructions are steered in. At done, the session is prompted again with them, at most twice per attempt. At stuck, the fresh session starts from them.
+  - **split or escalate:** the runner writes `BLOCKED.md` with the Decider's words and stops the session, so the task is parked with them (D-38). At stuck, the attempt ends stuck with them.
+- **Events:**
+  - `consult.request`: the reason, the turn and what set it off, or `skipped: "budget"`;
+  - `consult.direction`: the direction, the instructions, the Decider and the cost, or a note when the answer could not be used.
+- **Budget:** the run's Decider budget (D-46). Consult spend counts toward the spend cap, not toward the attempt's spend. Once the budget is used up, consults are logged as skipped and not asked:
+  - the stuck question goes to the task's own model, as in D-43;
+  - a design question gets the answer "decide yourself";
+  - a claim of done goes straight to verification;
+  - the report lists the skipped consults under Needs you.
+- **Off** when every tier is one model (D-20), as routing is.
+- **Delivery:**
+  - Mid-run directions are steering messages. A consult never changes the model (D-46).
+  - A direction that arrives after the session has ended is dropped; the claim-of-done consult sees the final state.
+  - When the runner stops a session, it clears queued messages first, so a queued direction cannot hold the session open.
+
+### D-49 The Decider's reviews
+
+- **Task review:** once a task is verified, and before its report is committed, the Decider reads:
+  - the request: the plan's prompt, or the task's brief;
+  - the changed files;
+  - the diff, up to 60,000 characters.
+
+  It answers with a summary, a major or minor call on every changed file with a one-line reason, and what needs a person. This is logged as `review.final` with `scope: "task"`. The task's report, and so its pull request body, takes its summary, Needs you and Changes from it.
+- **Run review:** once a run ends, unless it was stopped, the Decider reads:
+  - the requests;
+  - each worked task's state and changes;
+  - the diffs, up to 120,000 characters in all.
+
+  It answers with a summary, and with what needs a person beyond the task reviews. This is logged as `review.final` with `scope: "run"`, and the run report uses it.
+- **Fallback:** when the Decider is not asked (one model, or the budget is used up), or its answer fails its check twice, the report is built from the records as in D-44. A budget skip shows under Needs you.
+- **High-risk tasks** (`reviewAtDone`, D-46): when no claim-of-done consult happened, Needs you says to review the task closely.
+- **Why two reviews:** the pull request body is the task's report, written at verification, so the task's review has to exist by then. The run's summary covers every task, so it waits for the run to end.

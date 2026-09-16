@@ -55,6 +55,7 @@ import {
 import { APP_NAME, getAgentDir } from "../config.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
+import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { createAgentSessionServices } from "../core/sdk.js";
@@ -582,14 +583,19 @@ async function runForeground(
 			console.error(failure);
 			return 1;
 		}
-		const runner = new QueueTaskRunner({ sessionDir: join(dir, "sessions"), log });
 		const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
 		const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
 		model = routing.defaultModel;
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
 		const deciderBudgetUsd =
 			spendCapUsd === undefined ? undefined : Math.round(spendCapUsd * routing.policy.deciderShare * 1e6) / 1e6;
-		const router = new QueueRouter({ routing, budget: new DeciderBudget(deciderBudgetUsd), log });
+		// D-46, D-48, D-49: routing, consults and reviews share the Decider's budget. Consults and reviews are off when every
+		// tier is one model, as routing's questions are.
+		const budget = new DeciderBudget(deciderBudgetUsd);
+		const decider = routing.oneModel ? undefined : { model: routing.policy.tiers.decider, budget };
+		const runner = new QueueTaskRunner({ sessionDir: join(dir, "sessions"), log, ...(decider ? { decider } : {}) });
+		const router = new QueueRouter({ routing, budget, log });
+		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
 		const publisher = await publisherFor(identity);
 		log(
 			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.join(" && ")}`,
@@ -597,7 +603,7 @@ async function runForeground(
 		if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
-				`routing is using one model: every task runs on ${model}. Set models.tiers in settings to route tasks by size and risk`,
+				`routing is using one model: every task runs on ${model}, and the Decider is not consulted. Set models.tiers in settings to route tasks by size and risk`,
 			);
 		}
 		await events.append({
@@ -617,6 +623,7 @@ async function runForeground(
 			store,
 			runner,
 			router,
+			...(reviewer ? { reviewer } : {}),
 			commands: {
 				initialize: blueprint.initialize,
 				maintenance: blueprint.maintenance,

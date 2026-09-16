@@ -215,7 +215,7 @@ Revised 2026-09-15 (D-44, D-45).
 
 **Revision (16 Sep).** Two PRs:
 - **First:** tiers, the table, routing and planning (items 1 to 3; D-46, D-47).
-- **Second:** consults and the final review (items 4 and 5). The viability question moves to the Decider there.
+- **Second:** consults and the final review (items 4 and 5; D-48, D-49). The viability question moves to the Decider there.
 
 ### 4c. E2B tests (Feature 2)
 

@@ -146,6 +146,28 @@ export async function fileChangesBetween(repo: string, base: string, head: strin
 		.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }
 
+/** The unified diff `head` makes to where it left `base`, without the `exclude` paths, cut to `maxChars`. */
+export async function diffBetween(
+	repo: string,
+	base: string,
+	head: string,
+	maxChars: number,
+	exclude: readonly string[] = [],
+): Promise<string> {
+	const output = await git(repo, [
+		"diff",
+		"--no-renames",
+		"--no-color",
+		`${base}...${head}`,
+		"--",
+		".",
+		...exclude.map((path) => `:(exclude)${path}`),
+	]);
+	return output.length > maxChars
+		? `${output.slice(0, maxChars)}\n[${output.length - maxChars} more characters of the diff are left out]`
+		: output;
+}
+
 /** The commits `head` has that `base` does not, oldest first, as short sha and subject. */
 export async function commitsBetween(
 	repo: string,

@@ -30,7 +30,7 @@ const WHERE_CHECKS_RAN = "local, not sandboxed";
  * What an item in "Needs you" is about. Every task that was not verified, every open pull request, every BLOCKED.md
  * note, every failing test and every exhausted budget has at least one item.
  */
-export type NeedsKind = "unverified" | "open_pr" | "needs_input" | "failing_test" | "budget" | "run";
+export type NeedsKind = "unverified" | "open_pr" | "needs_input" | "failing_test" | "budget" | "review" | "run";
 
 export interface NeedsItem {
 	kind: NeedsKind;
@@ -101,6 +101,11 @@ export function renderReport(data: ReportData, stem: string): RenderedReport {
 
 /** Three to six sentences on what was asked, what was delivered, and what was not. */
 export function summarize(data: ReportData): string {
+	// D-49: the Decider's review, when it wrote one.
+	const reviewed = data.branch === undefined ? data.review?.summary : data.tasks[0]?.review?.summary;
+	if (reviewed) {
+		return reviewed;
+	}
 	const sentences: string[] = [];
 	const only = data.branch === undefined ? undefined : data.tasks[0];
 	if (only) {
@@ -207,6 +212,20 @@ export function needsYou(data: ReportData): NeedsItem[] {
 			});
 		}
 
+		for (const item of task.review?.needsYou ?? []) {
+			items.push({ kind: "review", text: `${label}: ${item}` });
+		}
+		if (
+			task.state === "verified" &&
+			task.route?.reviewAtDone &&
+			!(task.consults ?? []).some((consult) => consult.reason === "claimed_done" && consult.direction)
+		) {
+			items.push({
+				kind: "review",
+				text: `${label} is high risk, and the Decider did not check it when it claimed done. Review it closely before merging`,
+			});
+		}
+
 		for (const attempt of task.attempts) {
 			if (attempt.budget === "turns") {
 				items.push({
@@ -224,11 +243,30 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		}
 	}
 
+	for (const item of data.review?.needsYou ?? []) {
+		items.push({ kind: "review", text: item });
+	}
+
+	// D-46, D-48, D-49: what the Decider did not do once its budget was used up.
 	const unprofiled = data.tasks.filter((task) => task.route?.skipped === "budget");
-	if (unprofiled.length > 0) {
+	const unasked = data.tasks.reduce(
+		(total, task) => total + (task.consults ?? []).filter((consult) => consult.skipped === "budget").length,
+		0,
+	);
+	const unreviewed = [...data.tasks.map((task) => task.review), data.review].filter(
+		(review) => review?.skipped === "budget",
+	).length;
+	const missed = [
+		unprofiled.length > 0
+			? `${names(unprofiled)} ${unprofiled.length === 1 ? "was" : "were"} routed to the strong tier without it`
+			: "",
+		unasked > 0 ? `${plural(unasked, "consult")} went unasked` : "",
+		unreviewed > 0 ? `${plural(unreviewed, "review")} ${unreviewed === 1 ? "was" : "were"} skipped` : "",
+	].filter(Boolean);
+	if (missed.length > 0) {
 		items.push({
 			kind: "budget",
-			text: `The Decider budget${data.deciderBudgetUsd === undefined ? "" : ` of ${formatUsd(data.deciderBudgetUsd)}`} ran out, so ${names(unprofiled)} ${unprofiled.length === 1 ? "was" : "were"} routed to the strong tier without it. Raise \`--spend-cap\` or \`models.deciderShare\` to give it more`,
+			text: `The Decider budget${data.deciderBudgetUsd === undefined ? "" : ` of ${formatUsd(data.deciderBudgetUsd)}`} ran out: ${joinAnd(missed)}. Raise \`--spend-cap\` or \`models.deciderShare\` to give it more`,
 		});
 	}
 
@@ -254,7 +292,8 @@ export function needsYou(data: ReportData): NeedsItem[] {
 
 function headerLine(data: ReportData): string {
 	const turns = data.tasks.reduce((total, task) => total + turnsOf(task), 0);
-	const spend = data.tasks.reduce((total, task) => total + spendOf(task) + routingSpendOf(task), 0);
+	const spend =
+		data.tasks.reduce((total, task) => total + spendOf(task) + deciderSpendOf(task), 0) + (data.review?.costUsd ?? 0);
 	const where = data.branch ? `branch ${data.branch}` : `base ${data.base}`;
 	return `Run ${data.runId} on ${data.repo} · ${where} · ${formatSpan(data.startedAt, data.finishedAt)} · ${plural(data.tasks.length, "task")} · ${plural(turns, "turn")} · ${formatUsd(spend)}`;
 }
@@ -373,21 +412,28 @@ function changesLines(data: ReportData, collapse: Collapse): string[] {
 	const line = ({ task, change }: (typeof entries)[number]) =>
 		`- \`${change.path}\`: ${change.status}; ${change.reason}${single ? "" : ` (${task.id})`}`;
 	const major = entries.filter((entry) => entry.change.major).map(line);
+	const byDecider = entries.filter((entry) => entry.change.byDecider).length;
 	const minor = entries.filter((entry) => !entry.change.major).map(line);
 	const lines = [
-		"### Major (behaviour, API, schema, dependencies)",
+		byDecider > 0
+			? "### Major (the Decider's classification: behaviour, API, schema, dependencies)"
+			: "### Major (behaviour, API, schema, dependencies)",
 		"",
 		...(major.length > 0
 			? collapse("major-changes", major, major.length, `${plural(major.length, "major change")}.`)
 			: ["None."]),
 		"",
-		"### Minor (tests, docs)",
+		byDecider > 0 ? "### Minor (refactors, tests, docs, formatting)" : "### Minor (tests, docs)",
 		"",
 		...(minor.length > 0
 			? collapse("minor-changes", minor, minor.length, `${plural(minor.length, "minor change")}.`)
 			: ["None."]),
 		"",
-		"Sorted into major and minor by file type.",
+		byDecider === entries.length
+			? "Sorted into major and minor by the Decider, with its reason for each file."
+			: byDecider > 0
+				? "Sorted into major and minor by the Decider where it reviewed the task, and by file type elsewhere."
+				: "Sorted into major and minor by file type.",
 	];
 	const commits = data.tasks.filter((task) => task.commits.length > 0);
 	if (commits.length > 0) {
@@ -438,16 +484,29 @@ function costLines(data: ReportData): string[] {
 		);
 	}
 	for (const task of data.tasks) {
+		const decider = task.route?.decider ?? "the Decider";
 		if (task.route && task.route.costUsd > 0) {
 			add(task.route.decider, "Decider, routing", undefined, task.route.costUsd);
 		}
+		for (const consult of task.consults ?? []) {
+			if (consult.costUsd > 0) {
+				add(consult.decider ?? decider, "Decider, consults", undefined, consult.costUsd);
+			}
+		}
+		if (task.review && task.review.costUsd > 0) {
+			add(task.review.decider ?? decider, "Decider, reviews", undefined, task.review.costUsd);
+		}
+	}
+	if (data.review && data.review.costUsd > 0) {
+		add(data.review.decider ?? "the Decider", "Decider, reviews", undefined, data.review.costUsd);
 	}
 	const plans = plansOf(data);
 	for (const plan of plans) {
 		add(plan.decider, "Decider, planning before this run", undefined, plan.costUsd);
 	}
 	const workerSpend = data.tasks.reduce((total, task) => total + spendOf(task), 0);
-	const routingSpend = data.tasks.reduce((total, task) => total + routingSpendOf(task), 0);
+	const deciderSpend =
+		data.tasks.reduce((total, task) => total + deciderSpendOf(task), 0) + (data.review?.costUsd ?? 0);
 	const lines = [
 		...table(
 			["Model", "Role", "Turns", "Spend"],
@@ -460,12 +519,12 @@ function costLines(data: ReportData): string[] {
 		),
 		"",
 	];
-	if (plans.length === 0 && !data.tasks.some((task) => task.tier)) {
+	if (plans.length === 0 && deciderSpend === 0 && !data.tasks.some((task) => task.tier)) {
 		lines.push("One model did every turn, so there is no comparison with an all-frontier run yet.");
 	} else {
 		const planning = plans.reduce((total, plan) => total + plan.costUsd, 0);
 		lines.push(
-			`The Decider was ${percentOf(routingSpend, workerSpend + routingSpend)} of this run's spend${plans.length > 0 ? `, and planning before the run cost ${formatUsd(planning)} more` : ""}. There is no comparison with an all-frontier run yet.`,
+			`The Decider was ${percentOf(deciderSpend, workerSpend + deciderSpend)} of this run's spend${plans.length > 0 ? `, and planning before the run cost ${formatUsd(planning)} more` : ""}. There is no comparison with an all-frontier run yet.`,
 		);
 	}
 	lines.push(`Sandbox minutes: 0. Where checks ran: ${WHERE_CHECKS_RAN}.`);
@@ -506,7 +565,8 @@ function outcomeOf(task: ReportTask): string {
 	if (task.state === "verified") {
 		const last = task.attempts.at(-1);
 		const freshStarts = task.steering.filter((line) => line.text.startsWith("a fresh session")).length;
-		return `done${last && last.attempt > 1 ? ` on attempt ${last.attempt}` : ""}, checks green${freshStarts > 0 ? `, ${plural(freshStarts, "fresh start")}` : ""}`;
+		const consulted = (task.consults ?? []).filter((consult) => consult.direction).length;
+		return `done${last && last.attempt > 1 ? ` on attempt ${last.attempt}` : ""}, checks green${consulted > 0 ? `, ${plural(consulted, "consult")}` : ""}${freshStarts > 0 ? `, ${plural(freshStarts, "fresh start")}` : ""}`;
 	}
 	if (task.state === "parked") {
 		return `parked: ${task.outcome ? OUTCOME_LABELS[task.outcome] : "no reason recorded"}`;
@@ -534,9 +594,18 @@ function modelLabel(task: ReportTask, data: ReportData): string {
 	return task.tier ? `${task.model} (${task.tier})` : task.model;
 }
 
-/** What asking the Decider about the task cost in this run. */
-function routingSpendOf(task: ReportTask): number {
-	return task.route?.costUsd ?? 0;
+/** What the Decider cost for the task in this run: routing it, its consults, and its review. */
+function deciderSpendOf(task: ReportTask): number {
+	return (
+		(task.route?.costUsd ?? 0) +
+		(task.consults ?? []).reduce((total, consult) => total + consult.costUsd, 0) +
+		(task.review?.costUsd ?? 0)
+	);
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function joinAnd(items: readonly string[]): string {
+	return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
 function plansOf(data: ReportData): ReportPlan[] {

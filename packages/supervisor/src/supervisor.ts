@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
+import type { RunReview, TaskReview } from "./consult.js";
 import type { RunEventLog } from "./events.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
@@ -12,13 +13,16 @@ import {
 	checkoutBranchAtHead,
 	commitAll,
 	commitFiles,
+	diffBetween,
 	ensureWorktree,
 	excludeFromCommits,
+	fileChangesBetween,
 	headCommit,
 	removeWorktree,
 } from "./git.js";
+import { readPlanRecord } from "./plans.js";
 import { collectReport, type PendingAttempt, parseEventLog } from "./report/collect.js";
-import { shortTitle, taskReportPath } from "./report/format.js";
+import { shortTitle, TASK_REPORTS_DIR, taskReportPath } from "./report/format.js";
 import { parseJUnit, totalsOf } from "./report/junit.js";
 import type { LearningEntry } from "./report/model.js";
 import { renderReport } from "./report/render.js";
@@ -33,17 +37,23 @@ import type {
 	PullRequestRef,
 	ResumedUsage,
 	RetryBrief,
+	ReviewOutcome,
 	RunResult,
+	RunReviewInput,
 	StuckReport,
 	Task,
 	TaskEvent,
 	TaskPublisher,
+	TaskReviewer,
 	TaskRouter,
 	TaskRunner,
 } from "./types.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_HISTORY_DETAIL_CHARS = 2000;
+/** How much of a task's diff the Decider reads when it reviews the task, and of all the run's diffs for the run (D-49). */
+const TASK_REVIEW_DIFF_CHARS = 60_000;
+const RUN_REVIEW_DIFF_CHARS = 120_000;
 const DEFAULT_SCOPE: BlueprintScope = { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] };
 
 /** The note an agent leaves at the root of its worktree when something outside the worktree blocks it (D-38). */
@@ -71,6 +81,8 @@ export interface SupervisorOptions {
 	runner: TaskRunner;
 	/** Fixes each task's worker model before its first attempt (D-46). Without one, tasks run on the runner's model. */
 	router?: TaskRouter;
+	/** Reviews each verified task, and the run once it ends, with the Decider (D-49). */
+	reviewer?: TaskReviewer;
 	commands: QueueCommands;
 	worktreesDir: string;
 	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
@@ -155,14 +167,21 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 		await emit(options, log, task, { type: "task.parked", reason: task.parkedReason });
 	}
 	const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 1));
-	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log)));
+	const worked: string[] = [];
+	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log, worked)));
+	await reviewRun(options, summary, log, worked);
 	if (options.signal?.aborted) {
 		summary.stopReason = "stopped";
 	}
 	return summary;
 }
 
-async function work(options: SupervisorOptions, summary: SupervisorSummary, log: (line: string) => void) {
+async function work(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	worked: string[],
+) {
 	while (!options.signal?.aborted) {
 		if (options.deadline !== undefined && Date.now() >= options.deadline) {
 			summary.stopReason = "until";
@@ -180,6 +199,9 @@ async function work(options: SupervisorOptions, summary: SupervisorSummary, log:
 		}
 		if (!claim.task) {
 			return;
+		}
+		if (!worked.includes(claim.task.id)) {
+			worked.push(claim.task.id);
 		}
 		await runAttempt(claim.task, options, summary, log);
 	}
@@ -256,10 +278,21 @@ async function runAttempt(
 			}
 		}
 		const retry = attempt > 1 ? await retryBrief(worktree, base, task) : undefined;
-		const result = await runAgent(task, attempt, worktree, retry, options, (spent) => {
-			costUsd = spent;
-			summary.costUsd += spent;
-		});
+		const result = await runAgent(
+			task,
+			attempt,
+			worktree,
+			base,
+			retry,
+			options,
+			(spent) => {
+				costUsd = spent;
+				summary.costUsd += spent;
+			},
+			(spent) => {
+				summary.costUsd += spent;
+			},
+		);
 		signal?.throwIfAborted();
 		turns = result.turns;
 		budget = result.budget;
@@ -393,6 +426,106 @@ async function runAttempt(
 	}
 }
 
+/** The Decider's review of a verified task (D-49), logged as `review.final` before its report is written. */
+async function reviewTask(
+	options: SupervisorOptions,
+	task: Task,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	base: string,
+	head: string,
+): Promise<void> {
+	const { reviewer, signal } = options;
+	if (!reviewer) {
+		return;
+	}
+	try {
+		const changes = (await fileChangesBetween(options.repo, base, head)).filter(
+			(change) => !change.path.startsWith(`${TASK_REPORTS_DIR}/`),
+		);
+		const diff = await diffBetween(options.repo, base, head, TASK_REVIEW_DIFF_CHARS, [TASK_REPORTS_DIR]);
+		const outcome = await reviewer.reviewTask({
+			task,
+			request: await requestOf(options, task),
+			changes,
+			diff,
+			...(signal ? { signal } : {}),
+		});
+		summary.costUsd += outcome.costUsd;
+		await emit(options, log, task, { type: "review.final", scope: "task", ...reviewFields(outcome) });
+		log(
+			`${task.id} reviewed by the Decider${outcome.review ? "" : `: no review (${outcome.note ?? outcome.skipped ?? "no answer"})`}`,
+		);
+	} catch (error) {
+		signal?.throwIfAborted();
+		log(`${task.id} could not be reviewed: ${errorMessage(error)}`);
+	}
+}
+
+/** The Decider's review of what the run did (D-49), logged as `review.final` for the run report. */
+async function reviewRun(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	ids: readonly string[],
+): Promise<void> {
+	const { reviewer, signal } = options;
+	if (!reviewer || ids.length === 0 || signal?.aborted) {
+		return;
+	}
+	try {
+		const queue = await options.store.read();
+		const worked = ids.flatMap((id) => queue.tasks.filter((task) => task.id === id));
+		const requests: string[] = [];
+		const tasks: RunReviewInput["tasks"] = [];
+		for (const task of worked) {
+			const request = await requestOf(options, task);
+			if (!requests.includes(request)) {
+				requests.push(request);
+			}
+			const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
+			const base = upstream ? upstream.branch : queue.baseBranch;
+			const changes = (await fileChangesBetween(options.repo, base, task.branch).catch(() => [])).filter(
+				(change) => !change.path.startsWith(`${TASK_REPORTS_DIR}/`),
+			);
+			const diff = await diffBetween(
+				options.repo,
+				base,
+				task.branch,
+				Math.floor(RUN_REVIEW_DIFF_CHARS / worked.length),
+				[TASK_REPORTS_DIR],
+			).catch(() => "");
+			tasks.push({ task, changes, diff });
+		}
+		const outcome = await reviewer.reviewRun({ requests, tasks, ...(signal ? { signal } : {}) });
+		summary.costUsd += outcome.costUsd;
+		await options.events?.append({ type: "review.final", scope: "run", ...reviewFields(outcome) });
+		log(
+			`the Decider reviewed the run${outcome.review ? "" : `: no review (${outcome.note ?? outcome.skipped ?? "no answer"})`}`,
+		);
+	} catch (error) {
+		log(`the run could not be reviewed: ${errorMessage(error)}`);
+	}
+}
+
+/** The request a task came from: its plan's prompt (D-47), or its own brief. */
+async function requestOf(options: SupervisorOptions, task: Task): Promise<string> {
+	const plan = task.planId ? await readPlanRecord(options.store.dir, task.planId) : undefined;
+	return plan?.prompt ?? task.brief;
+}
+
+function reviewFields(outcome: ReviewOutcome<TaskReview | RunReview>): Record<string, unknown> {
+	const { review } = outcome;
+	return {
+		...(review ? { summary: review.summary, needsYou: review.needsYou } : {}),
+		...(review && "changes" in review ? { changes: review.changes } : {}),
+		...(outcome.decider ? { decider: outcome.decider } : {}),
+		costUsd: outcome.costUsd,
+		...(outcome.skipped ? { skipped: outcome.skipped } : {}),
+		...(outcome.note ? { note: outcome.note } : {}),
+	};
+}
+
 /** Fixes where a task runs, before its first attempt (D-46). What the Decider spent counts toward the run's spend cap. */
 async function routeTask(
 	task: Task,
@@ -489,6 +622,7 @@ async function finishVerified(
 		history: [...task.history, passed],
 	};
 	delete verified.lastFailure;
+	await reviewTask(options, task, summary, log, base, head);
 	// D-35: the gates ran on `head`; the report is its own commit on top, and the pull request's body is the same text.
 	const report = await commitTaskReport(options, task, worktree, base, log, { record: passed, state: "verified" });
 	const reportPath = report.path;
@@ -589,9 +723,11 @@ async function runAgent(
 	task: Task,
 	attempt: number,
 	worktree: string,
+	base: string,
 	retry: RetryBrief | undefined,
 	options: SupervisorOptions,
 	onCost: (costUsd: number) => void,
+	onDeciderCost: (costUsd: number) => void,
 ): Promise<RunResult> {
 	const { store, signal, attemptTimeoutMs } = options;
 	const deadline = new AbortController();
@@ -622,10 +758,12 @@ async function runAgent(
 			cwd: worktree,
 			attempt,
 			gates: options.commands.gates,
+			base,
 			...(retry ? { retry } : {}),
 			signal: runSignal,
 			onSessionFile: saveSessionFile,
 			onCost,
+			onDeciderCost,
 			onProgress: (update) => logEvent({ type: "attempt.progress", ...update }),
 			onEvent: logEvent,
 		});

@@ -1,3 +1,5 @@
+import type { RunReview, TaskReview } from "./consult.js";
+import type { FileChangeStatus } from "./git.js";
 import type { DeciderSkip, TaskProfile, TaskRoute, WorkerTier } from "./route.js";
 import type { StuckSignal } from "./stuck.js";
 
@@ -187,6 +189,8 @@ export interface RunRequest {
 	attempt: number;
 	/** The blueprint's test, lint and build commands, in that order. */
 	gates: string[];
+	/** The branch the task's branch started from, so the runner can describe the task's changes (D-48). */
+	base?: string;
 	retry?: RetryBrief;
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */
@@ -195,8 +199,13 @@ export interface RunRequest {
 	onCost?: (costUsd: number) => void;
 	/** Receives the attempt's progress at the end of each turn. */
 	onProgress?: (progress: AttemptProgress) => void;
-	/** Receives what happened to a stuck session: its signal, its model's answer, a fresh start (D-43). */
+	/** Receives what happened to a stuck session (D-43), and every consult of the Decider (D-48). */
 	onEvent?: (event: TaskEvent) => void;
+	/**
+	 * Receives what each call on the Decider cost, in US dollars, as it is made. It counts toward the run's spend cap, not
+	 * the attempt's spend (D-48).
+	 */
+	onDeciderCost?: (costUsd: number) => void;
 }
 
 /** Why a run gave up on an attempt whose session was stuck (D-43). */
@@ -249,6 +258,42 @@ export interface RoutedTask {
 	skipped?: DeciderSkip;
 	/** What went wrong, when the Decider's answer could not be used. */
 	note?: string;
+}
+
+/** What the Decider is shown when it reviews a verified task (D-49). */
+export interface TaskReviewInput {
+	task: Task;
+	/** The request the task came from: its plan's prompt, or its own brief. */
+	request: string;
+	changes: FileChangeStatus[];
+	/** The task's diff, cut to a size a review can read. */
+	diff: string;
+	signal?: AbortSignal;
+}
+
+/** What the Decider is shown when it reviews a finished run (D-49). */
+export interface RunReviewInput {
+	/** The requests the run's tasks came from, each once. */
+	requests: string[];
+	tasks: Array<{ task: Task; changes: FileChangeStatus[]; diff: string }>;
+	signal?: AbortSignal;
+}
+
+export interface ReviewOutcome<T> {
+	review?: T;
+	/** `provider/id` of the Decider that was asked. */
+	decider?: string;
+	/** What the review cost, in US dollars. */
+	costUsd: number;
+	/** Why the Decider was not asked, or its answer not used. */
+	skipped?: DeciderSkip;
+	note?: string;
+}
+
+/** Reviews verified tasks and finished runs with the Decider (D-49). Never throws for a failed call. */
+export interface TaskReviewer {
+	reviewTask(input: TaskReviewInput): Promise<ReviewOutcome<TaskReview>>;
+	reviewRun(input: RunReviewInput): Promise<ReviewOutcome<RunReview>>;
 }
 
 export interface PublishContext {
