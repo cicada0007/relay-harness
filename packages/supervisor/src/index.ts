@@ -1,7 +1,9 @@
 export {
+	addTestGate,
 	BLUEPRINT_PATH,
 	type Blueprint,
 	type BlueprintScope,
+	BROWSER_JUNIT_PATH,
 	DEFAULT_JUNIT_PATH,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
@@ -14,6 +16,23 @@ export {
 	writeBlueprint,
 } from "./blueprint.js";
 export { type DetectBlueprintOptions, type DetectedBlueprint, detectBlueprint } from "./blueprint-detect.js";
+export {
+	BROWSER_RESULTS_DIR,
+	browserFileKind,
+	type CheckFile,
+	type CheckFileKind,
+	type CheckRequest,
+	type CheckResult,
+	type CheckRunner,
+	capFiles,
+	collectCheckFiles,
+	LOCAL_CHECKS,
+	LocalCheckRunner,
+	MAX_CHECK_FILE_BYTES,
+	MAX_CHECK_FILES_BYTES,
+	runInOrder,
+	type SandboxUse,
+} from "./checks.js";
 export {
 	CONSULT_REASONS,
 	type ConsultAnswer,
@@ -31,9 +50,17 @@ export {
 	type RunReview,
 	type TaskReview,
 } from "./consult.js";
-export { detectProject, type ProjectDetection, proposeBlueprint } from "./detect.js";
+export { detectProject, PLAYWRIGHT_CONFIGS, type ProjectDetection, proposeBlueprint } from "./detect.js";
 export { newRunId, RunEventLog, runDirFor } from "./events.js";
-export { formatGateFailure, type GateReport, type GateRun, runGates } from "./gates.js";
+export {
+	type CommandOptions,
+	commandSucceeded,
+	formatGateFailure,
+	type GateReport,
+	type GateRun,
+	runCommand,
+	runGates,
+} from "./gates.js";
 export { currentBranch, defaultBaseBranch, type FileChangeStatus, mainCheckout } from "./git.js";
 export {
 	createPullRequest,

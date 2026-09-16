@@ -79,7 +79,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "queue <add|plan|list|rm|run>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",
 		description:
-			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run in a clean checkout of the final commit; a task that fails twice is parked and the queue moves on.",
+			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run on the final commit, in a fresh Relay sandbox when this machine is signed in and in a clean checkout otherwise; a task that fails twice is parked and the queue moves on.",
 	},
 	{
 		path: ["queue", "add"],
@@ -134,6 +134,32 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"--until <time>      Start no new attempt after 07:00, 8h from now, or 2026-09-16T07:00",
 			"--spend-cap <usd>   Start no new attempt once model spend reaches this",
 		],
+	},
+	{
+		path: ["test"],
+		usage: "test browser <init|verify>",
+		summary: "Set up and check deterministic browser tests",
+	},
+	{
+		path: ["test", "browser"],
+		usage: "test browser <init|verify>",
+		summary: "Relay's deterministic Playwright profile",
+		description:
+			"Under the profile, every browser test runs with a fixed viewport, locale, time zone and colour scheme, no animations, a frozen clock, seeded random numbers, recorded third-party responses and no retries, so the same test gives the same result on every run.",
+	},
+	{
+		path: ["test", "browser", "init"],
+		usage: "test browser init [--no-install]",
+		summary: "Add the profile to the Node project in this folder",
+		description:
+			"Writes playwright.config.ts, e2e/relay/profile.ts and an example test, pins @playwright/test with a test:browser script, and adds that script to the blueprint's tests.",
+		options: ["--no-install  Change package.json without running the package manager"],
+	},
+	{
+		path: ["test", "browser", "verify"],
+		usage: "test browser verify [--runs <n>]",
+		summary: "Run the browser suite several times and check that every run agrees",
+		options: ["--runs <n>  How many runs, from 2 to 20 (default: 5)"],
 	},
 	{
 		path: ["status"],

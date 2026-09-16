@@ -3,6 +3,7 @@
  * every task in a run; a task's report on its branch, and its pull request body, are the same rendering of one task.
  */
 
+import { LOCAL_CHECKS } from "../checks.js";
 import type { GateResult } from "../types.js";
 import {
 	cell,
@@ -22,9 +23,6 @@ import type { ReportData, ReportPlan, ReportTask } from "./model.js";
 
 /** A table or list longer than this collapses to counts, and its rows go in a file beside the report (D-44). */
 export const MAX_TABLE_ROWS = 50;
-
-/** Where checks ran, until sandboxes run them (Step 4c). */
-const WHERE_CHECKS_RAN = "local, not sandboxed";
 
 /**
  * What an item in "Needs you" is about. Every task that was not verified, every open pull request, every BLOCKED.md
@@ -112,7 +110,7 @@ export function summarize(data: ReportData): string {
 		const last = only.attempts.at(-1);
 		if (only.state === "verified") {
 			sentences.push(
-				`${only.id} ${only.title} was verified in a clean checkout${last?.commit ? ` of ${last.commit.slice(0, 12)}` : ""} on attempt ${last?.attempt ?? 1}`,
+				`${only.id} ${only.title} was verified in ${cleanPlace([only])}${last?.commit ? ` of ${last.commit.slice(0, 12)}` : ""} on attempt ${last?.attempt ?? 1}`,
 			);
 		} else if (only.state === "parked") {
 			sentences.push(`${only.id} ${only.title} was parked: ${firstLine(only.parkedReason ?? "no reason recorded")}`);
@@ -144,7 +142,7 @@ export function summarize(data: ReportData): string {
 		sentences.push(`The run worked ${plural(data.tasks.length, "task")}: ${counts.join(", ")}`);
 	}
 	if (verified.length > 0) {
-		sentences.push(`Verified in a clean checkout: ${names(verified)}`);
+		sentences.push(`Verified in ${cleanPlace(verified)}: ${names(verified)}`);
 	}
 	for (const task of parked.slice(0, 2)) {
 		sentences.push(`${task.id} ${task.title} was parked: ${firstLine(task.parkedReason ?? "no reason recorded")}`);
@@ -173,7 +171,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 			if (task.pullRequest) {
 				items.push({
 					kind: "open_pr",
-					text: `Review and merge [${pullRequestLabel(task.pullRequest, data.fullName)}](${task.pullRequest}) for ${label}: its checks passed in a clean checkout`,
+					text: `Review and merge [${pullRequestLabel(task.pullRequest, data.fullName)}](${task.pullRequest}) for ${label}: its checks passed in ${cleanPlace([task])}`,
 				});
 			} else if (task.publishError) {
 				items.push({
@@ -183,7 +181,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 			} else {
 				items.push({
 					kind: "open_pr",
-					text: `Review and merge \`${task.branch}\` for ${label}: its checks passed in a clean checkout`,
+					text: `Review and merge \`${task.branch}\` for ${label}: its checks passed in ${cleanPlace([task])}`,
 				});
 			}
 		} else if (task.state === "parked" && task.outcome === "blocked") {
@@ -223,6 +221,20 @@ export function needsYou(data: ReportData): NeedsItem[] {
 			items.push({
 				kind: "review",
 				text: `${label} is high risk, and the Decider did not check it when it claimed done. Review it closely before merging`,
+			});
+		}
+
+		// D-50: checks that ran on this machine when a sandbox was wanted.
+		const fallback = task.fallbacks?.at(-1);
+		if (fallback?.quotaExhausted) {
+			items.push({
+				kind: "budget",
+				text: `Sandbox minutes ran out, so the checks of ${label} ran ${LOCAL_CHECKS}`,
+			});
+		} else if (fallback) {
+			items.push({
+				kind: "run",
+				text: `The checks of ${label} ran ${LOCAL_CHECKS}: ${firstLine(fallback.reason)}`,
 			});
 		}
 
@@ -359,8 +371,8 @@ function testsLines(data: ReportData, collapse: Collapse): string[] {
 					test.name,
 					test.status,
 					formatTestDuration(test.durationMs),
-					WHERE_CHECKS_RAN,
-					failed ? `junit ${check.digest.slice(0, 12)}` : "",
+					check.where ?? LOCAL_CHECKS,
+					failed ? failureArtifacts(task, check) : "",
 				]);
 			}
 		}
@@ -368,7 +380,7 @@ function testsLines(data: ReportData, collapse: Collapse): string[] {
 		for (const gate of gates) {
 			if (!checks.some((check) => check.command === gate.command)) {
 				notes.push(
-					`- ${prefix}\`${shortCommand(gate.command)}\` ${describeGate(gate)} in ${formatDuration(gate.durationMs)}, ${WHERE_CHECKS_RAN}. It has no per-test results: name its JUnit output under \`junit\` in .relay/blueprint.yaml to list its tests.`,
+					`- ${prefix}\`${shortCommand(gate.command)}\` ${describeGate(gate)} in ${formatDuration(gate.durationMs)}, ${gate.where ?? LOCAL_CHECKS}. It has no per-test results: name its JUnit output under \`junit\` in .relay/blueprint.yaml to list its tests.`,
 				);
 			}
 		}
@@ -399,6 +411,10 @@ function testsLines(data: ReportData, collapse: Collapse): string[] {
 	}
 	if (notes.length > 0) {
 		lines.push(...(lines.length > 0 ? [""] : []), ...notes);
+	}
+	const browser = browserLines(data);
+	if (browser.length > 0) {
+		lines.push("", ...browser);
 	}
 	return lines;
 }
@@ -527,7 +543,11 @@ function costLines(data: ReportData): string[] {
 			`The Decider was ${percentOf(deciderSpend, workerSpend + deciderSpend)} of this run's spend${plans.length > 0 ? `, and planning before the run cost ${formatUsd(planning)} more` : ""}. There is no comparison with an all-frontier run yet.`,
 		);
 	}
-	lines.push(`Sandbox minutes: 0. Where checks ran: ${WHERE_CHECKS_RAN}.`);
+	const minutes = data.tasks.reduce(
+		(total, task) => total + (task.sandboxes ?? []).reduce((sum, sandbox) => sum + sandbox.minutes, 0),
+		0,
+	);
+	lines.push(`Sandbox minutes: ${formatMinutes(minutes)}. Where checks ran: ${wheresOf(data).join("; ")}.`);
 	return lines;
 }
 
@@ -651,6 +671,80 @@ function pullRequestLabel(url: string, fullName: string | undefined): string {
 function describeGate(gate: GateResult): string {
 	if (gate.timedOut) return "timed out";
 	return gate.exitCode === 0 ? "passed" : `exited ${gate.exitCode ?? "without a code"}`;
+}
+
+/** The browser results a task's last attempt kept (D-51): traces, screenshots and videos, by digest. */
+function browserLines(data: ReportData): string[] {
+	const single = data.branch !== undefined;
+	const lines: string[] = [];
+	for (const task of data.tasks) {
+		const artifacts = task.artifacts ?? [];
+		const last = Math.max(0, ...artifacts.map((artifact) => artifact.attempt));
+		for (const artifact of artifacts.filter((candidate) => candidate.attempt === last)) {
+			lines.push(
+				`- ${single ? "" : `${task.id}: `}${artifact.kind} \`${artifact.digest.slice(0, 12)}\`, \`${artifact.path}\` from \`${shortCommand(artifact.command)}\` (${formatBytes(artifact.bytes)}; ${artifact.artifact} in the run's folder)`,
+			);
+		}
+	}
+	return lines.length > 0 ? ["Browser results, kept by digest:", "", ...lines] : [];
+}
+
+/** `junit 1a2b3c4d5e6f; trace 7a8b..., screenshot ...` for a failed test's row. */
+function failureArtifacts(task: ReportTask, check: ReportTask["checks"][number]): string {
+	const browser = (task.artifacts ?? [])
+		.filter((artifact) => artifact.attempt === check.attempt && artifact.command === check.command)
+		.map((artifact) => `${artifact.kind} ${artifact.digest.slice(0, 12)}`);
+	return [`junit ${check.digest.slice(0, 12)}`, ...(browser.length > 0 ? [browser.join(", ")] : [])].join("; ");
+}
+
+/** Where verified tasks' last checks ran, in a sentence's words (D-50). */
+function cleanPlace(tasks: readonly ReportTask[]): string {
+	const sandboxed = tasks.filter((task) =>
+		(task.attempts.at(-1)?.gates ?? []).some((gate) => gate.where !== undefined && gate.where !== LOCAL_CHECKS),
+	).length;
+	if (sandboxed === 0) {
+		return "a clean checkout";
+	}
+	return sandboxed === tasks.length ? "a fresh sandbox" : "a clean checkout or a fresh sandbox";
+}
+
+/**
+ * Where the tasks' last checks ran (D-50): each place once. A report on several tasks counts the sandboxes rather than
+ * naming each one.
+ */
+function wheresOf(data: ReportData): string[] {
+	const counts = new Map<string, number>();
+	for (const task of data.tasks) {
+		const wheres = new Set<string>();
+		for (const gate of task.attempts.at(-1)?.gates ?? []) {
+			wheres.add(gate.where ?? LOCAL_CHECKS);
+		}
+		const last = Math.max(0, ...task.checks.map((check) => check.attempt));
+		for (const check of task.checks.filter((candidate) => candidate.attempt === last)) {
+			wheres.add(check.where ?? LOCAL_CHECKS);
+		}
+		for (const where of wheres) {
+			const key = data.tasks.length > 1 && where !== LOCAL_CHECKS ? "Relay sandboxes" : where;
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+	}
+	if (counts.size === 0) {
+		return [LOCAL_CHECKS];
+	}
+	if (data.tasks.length <= 1 || (counts.size === 1 && counts.has(LOCAL_CHECKS))) {
+		return [...counts.keys()];
+	}
+	return [...counts].map(([where, count]) => `${where} for ${plural(count, "task")}`);
+}
+
+function formatMinutes(minutes: number): string {
+	return Number.isInteger(minutes) ? String(minutes) : minutes.toFixed(1);
+}
+
+function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatTestDuration(ms: number): string {

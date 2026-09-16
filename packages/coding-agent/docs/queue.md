@@ -122,9 +122,48 @@ The Decider sees the brief and its done-criteria, the last three turns, the chan
    1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
    2. It must change something. An attempt that leaves no changes is not verified.
    3. Every changed file must be inside the blueprint's scope.
-   4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a clean checkout of the commit; files git ignores are not there, so the session's own view of its work does not count.
+   4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a fresh sandbox (see Sandbox checks) or in a clean checkout of the commit on this machine; files git ignores are not there, so the session's own view of its work does not count.
 6. **Verified.** When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
+
+## Sandbox checks
+
+When this machine is signed in to Relay with `/account login`, the supervisor checks each commit in a fresh E2B sandbox instead of a checkout on this machine. Relay's E2B key stays on Relay's server; the harness is given one sandbox at a time, with that sandbox's own access token.
+
+- **Template.** A repository's first check builds its template. A sandbox gets the commit's tracked files, runs `initialize`, installs Playwright's Chromium when `package.json` names Playwright, and is saved as a snapshot. The template is named by `initialize`, the runtime and the lockfiles, so it is built again only when one of them changes.
+- **Each check.** A new sandbox starts from the template. The supervisor sends the diff from the template's commit, or the commit's tracked files when the diff does not apply, then runs `maintenance`, test, lint and build there. It brings back the JUnit files the blueprint names, and the traces, screenshots and videos under `.relay/browser/results/`, and keeps them in the run's `artifacts/` folder by SHA-256. The sandbox is then shut down.
+- **What leaves this machine.** The commit's tracked files and its diff go to E2B. Environment variables, secret values and credentials do not.
+- **Limits.** A task may use 60 sandbox minutes, and an account 600 a day. A sandbox is shut down after 30 minutes, and a command still running then has timed out.
+- **Minutes.** A check's minutes are added to its task session's `/account` usage report, and the report's Cost section totals them.
+
+**Local, not sandboxed.** The check runs on this machine, as it does without a sign-in, when:
+- the machine is not signed in, or `sandboxChecks` is `false` in settings;
+- the blueprint names `secrets`, because their values never go to a sandbox;
+- the sandbox minutes are used up, Relay's sandbox service cannot be reached, or the sandbox fails.
+
+The report says where every check ran, and lists each check that ran on this machine under Needs you, with the reason.
+
+## Browser tests
+
+`relay test browser init` adds Relay's deterministic Playwright profile to the Node project in the current folder, when it has no Playwright set-up of its own:
+
+- `playwright.config.ts`, `e2e/relay/profile.ts`, an example test, and `e2e/fixtures/`;
+- `@playwright/test` pinned in package.json, with a `test:browser` script, then the package manager's install (skip it with `--no-install`);
+- `.relay/browser/` and `.relay/junit/` in .gitignore;
+- `<manager> run test:browser` after the blueprint's other tests, with its JUnit file. Without a blueprint, the first `relay queue run` finds the script and tries it.
+
+Tests that import `test` and `expect` from `e2e/relay/profile.ts` run under the profile:
+
+- a 1280 by 720 viewport, the `en-US` locale, the UTC time zone, the light colour scheme and reduced motion;
+- animations and transitions that finish at once;
+- a clock frozen at 2026-01-15 12:00 UTC, whose timers fire only when the test moves it on with `page.clock`;
+- `Math.random` and `crypto` from a fixed seed;
+- third-party requests answered from `e2e/fixtures/network/<spec>/<test>.har`, and refused when there is none. Record a test's file by running it with `RELAY_BROWSER_RECORD=1`;
+- test data by name from `e2e/fixtures/data/<name>.json`, through the `fixture` function;
+- no retries, one worker, and `test.only` refused, so a flaky test fails;
+- for a failed test, its trace, screenshot, video and console log under `.relay/browser/results/`, which checks bring back into the report.
+
+`relay test browser verify` runs the suite five times (`--runs <n>` for 2 to 20) and compares each test's result across the runs. A test whose result changes is reported as flaky, and the command exits 1. Each run's JUnit file is kept in `.relay/browser/verify/`.
 
 ## When a run stops
 
@@ -171,10 +210,10 @@ Every report has the same sections, from docs/plan.md's "The run report":
   - every failing test;
   - every budget that ran out.
 - **Tasks:** each task's model, outcome, turns, spend and pull request. A parked task's failure follows the table.
-- **Tests:** every test that ran, from the JUnit files the blueprint names, and where it ran. A gate without JUnit output shows only whether it passed.
+- **Tests:** every test that ran, from the JUnit files the blueprint names, and where it ran: `sandbox <id>`, or `local, not sandboxed`. A gate without JUnit output shows only whether it passed. Browser traces, screenshots and videos are listed by digest, and a failing test names the ones its gate wrote.
 - **Changes:** every changed file, sorted into major or minor by the Decider's review or, without one, by file type, followed by each task's commits.
 - **Decisions and steering:** how each task was routed, the plan it came from, each consult of the Decider and what followed, stuck signals, the model's answers, fresh sessions, and `BLOCKED.md` notes.
-- **Cost and models:** spend by model and role: each worker tier, the Decider's routing, consults and reviews, and planning before the run.
+- **Cost and models:** spend by model and role: each worker tier, the Decider's routing, consults and reviews, and planning before the run; then the sandbox minutes, and where checks ran.
 - **Learning:** what refine wrote in the task sessions.
 - **Timeline:** every state change, in UTC.
 
@@ -211,7 +250,7 @@ junit:
 ```
 
 - **Command fields:** each takes one command or a list. `working_directory` runs every command in a subdirectory.
-- **`secrets`:** names only. The values come from your environment.
+- **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
 - **No blueprint:** the first `relay queue run` without one reads the Makefile, package manifests, lockfiles and CI workflows.
@@ -242,6 +281,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |
+| `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
 | `runs/unattended.log` | Output of unattended runs |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |

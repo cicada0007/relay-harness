@@ -1,0 +1,449 @@
+/**
+ * Queue checks in Relay's E2B sandboxes (D-50). The broker, holding Relay's key, hands out one sandbox at a time; this
+ * runner drives it with that sandbox's token. A repository's template is a snapshot with `initialize` done, built on
+ * first use; each check starts a fresh sandbox from it, brings it to the commit, runs `maintenance` and the gates, and
+ * brings back JUnit files and browser results (D-51). Anything that goes wrong sends the check to this machine, labelled
+ * "local, not sandboxed" with the reason.
+ */
+
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+import {
+	browserFileKind,
+	type CheckFile,
+	type CheckRequest,
+	type CheckResult,
+	type CheckRunner,
+	capFiles,
+	type GateRun,
+	LocalCheckRunner,
+	MAX_CHECK_FILE_BYTES,
+	type QueueCommands,
+	runInOrder,
+	type Task,
+} from "@relay/supervisor";
+import type { BrokerClient, CheckSandbox, FinishedCheck } from "./broker.js";
+import { BrokerError, type TemplateRef } from "./broker.js";
+import { EnvdClient, type FetchLike, type SandboxCommandRun, type SandboxConnection, SandboxError } from "./envd.js";
+
+const execFileAsync = promisify(execFile);
+
+/** Where the repository sits in a sandbox. */
+export const SANDBOX_REPO_DIR = "/home/user/repo";
+/** The image templates are built from (D-50). */
+export const TEMPLATE_BASE = "base";
+/** Bumped when the way a template is built changes, so old snapshots stop matching. */
+export const TEMPLATE_RECIPE = 1;
+
+/**
+ * Runs first in every sandbox, as root through sudo. E2B's base sandbox has about 500 MB and no swap, and under the
+ * kernel's heuristic overcommit Chromium's V8 cannot reserve its code range, so every browser page crashes (D-50).
+ */
+export const SANDBOX_SETUP =
+	"if [ -e /proc/sys/vm/overcommit_memory ]; then sudo -n sysctl -q -w vm.overcommit_memory=1; fi";
+
+/** Files whose contents decide what `initialize` installs (D-50). */
+export const LOCKFILES = [
+	"package-lock.json",
+	"npm-shrinkwrap.json",
+	"pnpm-lock.yaml",
+	"yarn.lock",
+	"bun.lock",
+	"bun.lockb",
+	"uv.lock",
+	"poetry.lock",
+	"Pipfile.lock",
+	"requirements.txt",
+	"go.sum",
+	"Cargo.lock",
+	"Gemfile.lock",
+];
+
+const SETUP_TIMEOUT_MS = 5 * 60_000;
+const BROWSER_INSTALL_TIMEOUT_MS = 20 * 60_000;
+const LISTING_TIMEOUT_MS = 60_000;
+const MAX_LISTING_CHARS = 200_000;
+const MAX_GIT_BYTES = 512 * 1024 * 1024;
+
+export interface SandboxCheckRunnerOptions {
+	/** The main checkout, which holds every commit a check needs. */
+	repo: string;
+	worktreesDir: string;
+	/** A hash that names the repository to the service. */
+	repoKey: string;
+	broker: BrokerClient;
+	/** The blueprint's runtime, part of the template's key. */
+	runtime?: string;
+	/** The secret names the blueprint declares. Their values are never sent to a sandbox. */
+	secrets: readonly string[];
+	/** For the sandbox's own requests; tests replace it. */
+	fetch?: FetchLike;
+	log?: (line: string) => void;
+	/** Receives each finished check's minutes, for `/account` reporting. */
+	onMinutes?: (task: Task, minutes: number, durationMs: number) => void;
+}
+
+export class SandboxCheckRunner implements CheckRunner {
+	private readonly local: LocalCheckRunner;
+
+	constructor(private readonly options: SandboxCheckRunnerOptions) {
+		this.local = new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+	}
+
+	async check(request: CheckRequest): Promise<CheckResult> {
+		const { broker, repoKey, secrets } = this.options;
+		if (secrets.length > 0) {
+			return this.fallback(
+				request,
+				`the blueprint names secrets (${secrets.join(", ")}), and secret values are never sent to a sandbox`,
+			);
+		}
+		const extra = Object.keys(request.env ?? {});
+		if (extra.length > 0) {
+			return this.fallback(
+				request,
+				`the run gives its commands extra environment (${extra.join(", ")}), and environment values are never sent to a sandbox`,
+			);
+		}
+		let template: TemplateRef;
+		let started: CheckSandbox;
+		try {
+			template = await this.template(request);
+			started = await broker.startCheck(
+				{ repo: repoKey, task: request.task.id, template: template.id },
+				request.signal,
+			);
+		} catch (error) {
+			return this.fallbackFor(request, error);
+		}
+		const startedAt = Date.now();
+		let result: CheckResult | undefined;
+		let failure: unknown;
+		try {
+			result = await this.checkIn(started, template, request);
+		} catch (error) {
+			failure = error;
+		}
+		let finished: FinishedCheck | undefined;
+		try {
+			finished = await broker.finishCheck(started.id);
+			this.options.onMinutes?.(request.task, finished.minutes, Date.now() - startedAt);
+		} catch (error) {
+			this.options.log?.(`could not close sandbox check ${started.id}: ${messageOf(error)}`);
+		}
+		if (!result) {
+			request.signal?.throwIfAborted();
+			return this.fallback(request, `the sandbox check failed: ${messageOf(failure)}`);
+		}
+		return {
+			...result,
+			sandbox: {
+				id: started.sandbox.sandboxId,
+				template: template.snapshotId,
+				minutes: finished?.minutes ?? 0,
+				quota: finished?.quota ?? started.quota,
+			},
+		};
+	}
+
+	/** The repository's template: ready, or built now in a sandbox the broker hands out. */
+	private async template(request: CheckRequest): Promise<TemplateRef> {
+		const { broker, repoKey, log } = this.options;
+		const key = await templateKey(this.options.repo, request.head, request.commands, this.options.runtime);
+		const prepared = await broker.prepareTemplate({ repo: repoKey, key }, request.signal);
+		if (prepared.state === "ready") {
+			return prepared.template;
+		}
+		if (prepared.state === "building") {
+			throw new SandboxError("the repository's sandbox template is still being built by another run");
+		}
+		log?.(`building the sandbox template ${key.slice(0, 12)} in sandbox ${prepared.sandbox.sandboxId}`);
+		try {
+			await this.build(prepared.sandbox, request, prepared.timeoutMs);
+			const template = await broker.templateReady(prepared.buildId, request.head, request.signal);
+			log?.(`sandbox template ${key.slice(0, 12)} is snapshot ${template.snapshotId}`);
+			return template;
+		} catch (error) {
+			await broker.templateFailed(prepared.buildId, messageOf(error)).catch(() => undefined);
+			throw error;
+		}
+	}
+
+	/** Unpacks the commit, runs `initialize`, and installs Playwright's Chromium when the repository uses it. */
+	private async build(connection: SandboxConnection, request: CheckRequest, timeoutMs: number): Promise<void> {
+		const envd = new EnvdClient(connection, this.options.fetch);
+		const { signal } = request;
+		await this.setUp(envd, request);
+		await envd.upload("/home/user/relay-tree.tar.gz", await gitArchive(this.options.repo, request.head), signal);
+		const unpacked = await envd.run(
+			[
+				`mkdir -p ${SANDBOX_REPO_DIR}`,
+				`tar -xzf /home/user/relay-tree.tar.gz -C ${SANDBOX_REPO_DIR}`,
+				"rm -f /home/user/relay-tree.tar.gz",
+				`cd ${SANDBOX_REPO_DIR}`,
+				"git init -q",
+				"git add -A",
+				'git -c user.name=relay -c user.email=relay@localhost commit -q --allow-empty -m "relay template"',
+			].join(" && "),
+			{ cwd: "/home/user", timeoutMs: SETUP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+		);
+		if (unpacked.exitCode !== 0) {
+			throw new SandboxError(`unpacking the repository failed: ${describeRun(unpacked)}`);
+		}
+		const workDir = workDirOf(request.commands);
+		const commandTimeout = Math.min(request.timeoutMs, timeoutMs);
+		for (const command of request.commands.initialize) {
+			const run = await envd.run(command, {
+				cwd: workDir,
+				timeoutMs: commandTimeout,
+				...(signal ? { signal } : {}),
+			});
+			if (run.exitCode !== 0) {
+				throw new SandboxError(`\`${command}\` failed while building the template: ${describeRun(run)}`);
+			}
+		}
+		const browsers = await envd.run(
+			"if [ -f package.json ] && grep -qE '\"(@playwright/test|playwright)\"' package.json; then npx --yes playwright install --with-deps chromium; fi",
+			{
+				cwd: workDir,
+				timeoutMs: Math.min(BROWSER_INSTALL_TIMEOUT_MS, timeoutMs),
+				...(signal ? { signal } : {}),
+			},
+		);
+		if (browsers.exitCode !== 0) {
+			this.options.log?.(
+				`installing Playwright's Chromium in the template failed, so browser tests may fail in sandboxes: ${describeRun(browsers)}`,
+			);
+		}
+	}
+
+	/** Brings a fresh sandbox to the commit, then runs `maintenance` and the gates there. */
+	private async checkIn(started: CheckSandbox, template: TemplateRef, request: CheckRequest): Promise<CheckResult> {
+		const envd = new EnvdClient(started.sandbox, this.options.fetch);
+		const id = started.sandbox.sandboxId;
+		const where = `sandbox ${id}`;
+		const place = `a fresh sandbox (${id}) at commit ${request.head.slice(0, 12)}`;
+		await this.setUp(envd, request);
+		await this.bringToCommit(envd, template, request);
+		const workDir = workDirOf(request.commands);
+		const timeoutMs = Math.min(request.timeoutMs, started.timeoutMs);
+		const { signal } = request;
+		const runHere = async (command: string): Promise<GateRun> => {
+			const run = await envd.run(command, { cwd: workDir, timeoutMs, ...(signal ? { signal } : {}) });
+			return {
+				command,
+				exitCode: run.exitCode,
+				timedOut: run.timedOut,
+				durationMs: run.durationMs,
+				output: run.output,
+			};
+		};
+		// `initialize` ran when the template was built (D-50).
+		const maintenance = await runInOrder(request.commands.maintenance, runHere);
+		if (!maintenance.passed) {
+			return { where, place, failedStage: "maintenance", report: maintenance, files: [] };
+		}
+		const files: CheckFile[] = [];
+		const seen = new Set<string>();
+		const report = await runInOrder(request.commands.gates, async (command) => {
+			const run = await runHere(command);
+			files.push(...(await this.collect(envd, workDir, command, request, seen)));
+			return run;
+		});
+		return { where, place, report, files: capFiles(files) };
+	}
+
+	/** Lets browsers run (see SANDBOX_SETUP). A sandbox that refuses is still used; only browser tests suffer. */
+	private async setUp(envd: EnvdClient, request: CheckRequest): Promise<void> {
+		const run = await envd.run(SANDBOX_SETUP, {
+			cwd: "/home/user",
+			timeoutMs: LISTING_TIMEOUT_MS,
+			...(request.signal ? { signal: request.signal } : {}),
+		});
+		if (run.exitCode !== 0) {
+			this.options.log?.(`preparing the sandbox for browsers failed: ${describeRun(run)}`);
+		}
+	}
+
+	/** The diff from the template's commit when this repository has it, otherwise the whole tree. */
+	private async bringToCommit(envd: EnvdClient, template: TemplateRef, request: CheckRequest): Promise<void> {
+		const { repo } = this.options;
+		const { head, signal } = request;
+		if (template.commit === head) {
+			return;
+		}
+		const options = { cwd: SANDBOX_REPO_DIR, timeoutMs: SETUP_TIMEOUT_MS, ...(signal ? { signal } : {}) };
+		if (await hasCommit(repo, template.commit)) {
+			const diff = await gitDiff(repo, template.commit, head);
+			if (diff.byteLength === 0) {
+				return;
+			}
+			await envd.upload("/home/user/relay.patch", diff, signal);
+			const applied = await envd.run("git apply --whitespace=nowarn /home/user/relay.patch", options);
+			if (applied.exitCode === 0) {
+				return;
+			}
+			this.options.log?.(`the diff from ${template.commit.slice(0, 12)} did not apply; sending the whole tree`);
+		}
+		await envd.upload("/home/user/relay-tree.tar.gz", await gitArchive(repo, head), signal);
+		const replaced = await envd.run(
+			`git ls-files -z | xargs -0 -r rm -f -- && tar -xzf /home/user/relay-tree.tar.gz -C ${SANDBOX_REPO_DIR}`,
+			options,
+		);
+		if (replaced.exitCode !== 0) {
+			throw new SandboxError(`unpacking commit ${head.slice(0, 12)} failed: ${describeRun(replaced)}`);
+		}
+	}
+
+	/** The gate's JUnit output and new browser results, brought back from the sandbox (D-45, D-51). */
+	private async collect(
+		envd: EnvdClient,
+		workDir: string,
+		command: string,
+		request: CheckRequest,
+		seen: Set<string>,
+	): Promise<CheckFile[]> {
+		const declared = request.commands.junit?.[command];
+		const listing = await envd.run(LISTING_SCRIPT, {
+			cwd: workDir,
+			timeoutMs: LISTING_TIMEOUT_MS,
+			envs: { RELAY_JUNIT: declared ?? "" },
+			outputLimit: MAX_LISTING_CHARS,
+			...(request.signal ? { signal: request.signal } : {}),
+		});
+		const files: CheckFile[] = [];
+		for (const line of listing.output.split("\n")) {
+			const [source = "", size = "", path = ""] = line.split("\t");
+			if (!path || Number(size) > MAX_CHECK_FILE_BYTES) {
+				continue;
+			}
+			const kind = source === "junit" ? "junit" : source === "browser" ? browserFileKind(path) : undefined;
+			if (!kind || (kind !== "junit" && seen.has(path))) {
+				continue;
+			}
+			if (kind !== "junit") {
+				seen.add(path);
+			}
+			const relative = path.replace(/^\.\//u, "");
+			files.push({
+				command,
+				kind,
+				path: relative,
+				content: await envd.download(
+					relative.startsWith("/") ? relative : `${workDir}/${relative}`,
+					request.signal,
+				),
+			});
+		}
+		return files;
+	}
+
+	private async fallback(request: CheckRequest, reason: string, quotaExhausted = false): Promise<CheckResult> {
+		this.options.log?.(`${request.task.id} checks run locally: ${reason}`);
+		const result = await this.local.check(request);
+		return { ...result, fallback: reason, ...(quotaExhausted ? { quotaExhausted: true } : {}) };
+	}
+
+	private fallbackFor(request: CheckRequest, error: unknown): Promise<CheckResult> {
+		request.signal?.throwIfAborted();
+		if (error instanceof BrokerError && error.kind === "quota_exhausted") {
+			return this.fallback(request, error.message, true);
+		}
+		return this.fallback(request, messageOf(error));
+	}
+}
+
+/** Lists the gate's JUnit files and every browser result as `source<TAB>bytes<TAB>path` lines, in POSIX shell. */
+const LISTING_SCRIPT = [
+	'list() { while IFS= read -r file; do if [ -f "$file" ]; then printf "%s\\t%s\\t%s\\n" "$1" "$(wc -c < "$file" | tr -d " ")" "$file"; fi; done; }',
+	'if [ -n "$RELAY_JUNIT" ]; then',
+	'  if [ -f "$RELAY_JUNIT" ]; then printf "%s\\n" "$RELAY_JUNIT" | list junit;',
+	'  elif [ -d "$RELAY_JUNIT" ]; then find "$RELAY_JUNIT" -maxdepth 1 -type f -name "*.xml" | sort | list junit; fi',
+	"fi",
+	"if [ -d .relay/browser/results ]; then find .relay/browser/results -type f | sort | list browser; fi",
+	"exit 0",
+].join("\n");
+
+/** The SHA-256 that names a template: its recipe, `initialize`, and the lockfiles at the commit (D-50). */
+export async function templateKey(
+	repo: string,
+	commit: string,
+	commands: QueueCommands,
+	runtime?: string,
+): Promise<string> {
+	const hash = createHash("sha256");
+	hash.update(
+		JSON.stringify({
+			recipe: TEMPLATE_RECIPE,
+			base: TEMPLATE_BASE,
+			runtime: runtime ?? "",
+			initialize: commands.initialize,
+			workingDirectory: commands.workingDirectory ?? "",
+		}),
+	);
+	const prefix = commands.workingDirectory ? `${commands.workingDirectory.replace(/\/+$/u, "")}/` : "";
+	const paths = [...new Set(LOCKFILES.flatMap((name) => [name, `${prefix}${name}`]))];
+	let found = false;
+	for (const path of paths) {
+		const content = await gitShow(repo, commit, path);
+		if (content !== undefined) {
+			found = true;
+			hash.update(`\n${path}\n`).update(content);
+		}
+	}
+	if (!found) {
+		// Without a lockfile, what gets installed follows the manifest.
+		for (const path of [...new Set(["package.json", `${prefix}package.json`, "pyproject.toml"])]) {
+			const content = await gitShow(repo, commit, path);
+			if (content !== undefined) {
+				hash.update(`\n${path}\n`).update(content);
+			}
+		}
+	}
+	return hash.digest("hex");
+}
+
+function workDirOf(commands: QueueCommands): string {
+	return commands.workingDirectory
+		? `${SANDBOX_REPO_DIR}/${commands.workingDirectory.replace(/^\/+|\/+$/gu, "")}`
+		: SANDBOX_REPO_DIR;
+}
+
+function describeRun(run: SandboxCommandRun): string {
+	const how = run.timedOut ? "timed out" : `exited ${run.exitCode ?? "without a code"}`;
+	const output = run.output.trim();
+	return `${how}${output ? `\n${output.slice(-2000)}` : ""}`;
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+async function gitBytes(repo: string, args: string[]): Promise<Buffer> {
+	const { stdout } = await execFileAsync("git", args, {
+		cwd: repo,
+		encoding: "buffer",
+		maxBuffer: MAX_GIT_BYTES,
+	});
+	return stdout;
+}
+
+async function gitArchive(repo: string, commit: string): Promise<Uint8Array> {
+	return new Uint8Array(await gitBytes(repo, ["archive", "--format=tar.gz", commit]));
+}
+
+async function gitDiff(repo: string, from: string, to: string): Promise<Uint8Array> {
+	return new Uint8Array(await gitBytes(repo, ["diff", "--binary", "--no-color", from, to]));
+}
+
+async function gitShow(repo: string, commit: string, path: string): Promise<Buffer | undefined> {
+	return gitBytes(repo, ["show", `${commit}:${path}`]).catch(() => undefined);
+}
+
+async function hasCommit(repo: string, commit: string): Promise<boolean> {
+	return gitBytes(repo, ["cat-file", "-e", `${commit}^{commit}`]).then(
+		() => true,
+		() => false,
+	);
+}

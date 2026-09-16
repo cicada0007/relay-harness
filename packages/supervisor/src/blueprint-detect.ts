@@ -85,8 +85,13 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			if (commandSucceeded(run) && existsSync(join(dir, path))) {
 				test.push(command);
 				junit[command] = path;
-			} else {
+			} else if (plain !== command) {
 				test.push(...(await keepPassing("test", [plain])));
+			} else if (commandSucceeded(run)) {
+				// A command that writes JUnit on its own, and did not this time: kept, without a file to read.
+				test.push(command);
+			} else {
+				omitted.push({ field: "test", command, reason: describeFailure(run, options.baseBranch) });
 			}
 		}
 		const lint = await keepPassing("lint", proposal.lint);

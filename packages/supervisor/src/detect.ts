@@ -2,11 +2,28 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { type Blueprint, DEFAULT_JUNIT_PATH, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
+import {
+	type Blueprint,
+	BROWSER_JUNIT_PATH,
+	DEFAULT_JUNIT_PATH,
+	DEFAULT_SCOPE_ALLOW,
+	DEFAULT_SCOPE_DENY,
+	JUNIT_DIR,
+} from "./blueprint.js";
 
-export type CommandKind = "setup" | "test" | "lint" | "typecheck" | "build";
+/** `browser` is a browser suite under Relay's profile (D-51); it runs as a test command, after the other tests. */
+export type CommandKind = "setup" | "test" | "browser" | "lint" | "typecheck" | "build";
 
-export const COMMAND_KINDS: readonly CommandKind[] = ["setup", "test", "lint", "typecheck", "build"];
+export const COMMAND_KINDS: readonly CommandKind[] = ["setup", "test", "browser", "lint", "typecheck", "build"];
+
+/** The names Playwright looks for its configuration under. */
+export const PLAYWRIGHT_CONFIGS: readonly string[] = [
+	"playwright.config.ts",
+	"playwright.config.mts",
+	"playwright.config.js",
+	"playwright.config.mjs",
+	"playwright.config.cjs",
+];
 
 export interface DetectedCommand {
 	kind: CommandKind;
@@ -69,7 +86,7 @@ export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 		...(detection.runtime ? { runtime: detection.runtime } : {}),
 		initialize: commands("setup"),
 		maintenance: [],
-		test: commands("test"),
+		test: commands("test", "browser"),
 		lint: commands("lint", "typecheck"),
 		build: commands("build"),
 		services: [...detection.services],
@@ -129,6 +146,11 @@ async function detectNode(dir: string, detection: ProjectDetection): Promise<voi
 	if (test && !/no test specified/.test(String(scripts.test))) {
 		const command = `${manager.name} run test`;
 		add(detection, "test", command, "package.json scripts", nodeJunit(manager.name, String(scripts.test), command));
+	}
+	// D-51: a browser suite set up by `relay test browser init` writes its own JUnit file.
+	if (script("test:browser") && PLAYWRIGHT_CONFIGS.some((name) => existsSync(join(dir, name)))) {
+		const command = `${manager.name} run test:browser`;
+		add(detection, "browser", command, "package.json scripts", { command, path: BROWSER_JUNIT_PATH });
 	}
 	for (const [kind, names] of [
 		["lint", ["lint"]],

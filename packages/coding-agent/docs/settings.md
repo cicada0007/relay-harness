@@ -98,13 +98,14 @@ relay --offline
 
 Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account** with `/account login`, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured: the two are unrelated channels, so turning analytics off does not turn this off.
 
-What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, and the cost in whole micro-dollars. Every field is a number apart from an opaque session id, so there is no field a prompt, a path, a branch, a repository name or a model could travel in. The server's schema refuses anything else rather than trusting the client.
+What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, the cost in whole micro-dollars, and, for a `relay queue` task, the whole sandbox minutes its checks used. Every field is a number apart from an opaque session id, so there is no field a prompt, a path, a branch, a repository name or a model could travel in. The server's schema refuses anything else rather than trusting the client.
 
 It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped. Signing in changes nothing else about how Relay runs.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `relayUsageReporting` | boolean | `true` | Report what each session costs to the signed-in Relay account |
+| `sandboxChecks` | boolean | `true` | Run `relay queue` checks in Relay's E2B sandboxes when signed in; `false` keeps them on this machine. See [queue.md](queue.md#sandbox-checks) |
 
 Turn it off from inside Relay:
 

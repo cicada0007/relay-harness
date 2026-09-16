@@ -50,6 +50,7 @@ import {
 	createAgentSessionServices,
 } from "../sdk.js";
 import { SessionManager } from "../session-manager.js";
+import type { SessionUsage } from "../telemetry.js";
 import {
 	describeWorktreeDrift,
 	readTurnCheckpoint,
@@ -133,6 +134,8 @@ export interface QueueTaskRunnerOptions {
 	detectStuck?: boolean;
 	/** The Decider a routed task may consult, and the run's budget for it (D-48). Without one, there are no consults. */
 	decider?: DeciderAccess;
+	/** Receives what each task session cost when it ends, for `/account` reporting (D-24). */
+	onSessionUsage?: (usage: SessionUsage, task: Task) => void;
 	log?: (line: string) => void;
 }
 
@@ -371,6 +374,7 @@ export class QueueTaskRunner implements TaskRunner {
 		};
 		const customTools = [...(this.options.customTools ?? []), ...(consults ? [askDeciderTool(ask)] : [])];
 
+		const { onSessionUsage } = this.options;
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
 			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
 			const created = await createAgentSessionFromServices({
@@ -379,6 +383,7 @@ export class QueueTaskRunner implements TaskRunner {
 				sessionStartEvent: factoryOptions.sessionStartEvent,
 				model: modelSpec ? resolveModel(services.modelRegistry, modelSpec) : undefined,
 				...(customTools.length > 0 ? { customTools } : {}),
+				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
 				// Seeds only a new session; a resumed one keeps the goal it already has.
 				initialGoal: { objective: goalObjective(task) },

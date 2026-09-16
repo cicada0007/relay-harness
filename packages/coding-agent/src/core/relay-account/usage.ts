@@ -81,6 +81,8 @@ export interface UsagePayload {
 	readonly cache_read_tokens: number;
 	readonly cache_write_tokens: number;
 	readonly cost_micros: number;
+	/** Sandbox minutes a check used (D-50). Sent only when there are some, so older servers still take every other report. */
+	readonly sandbox_minutes?: number;
 }
 
 /** Whole, non-negative, and within what the server will accept. */
@@ -111,6 +113,10 @@ export function toUsagePayload(usage: SessionUsage): UsagePayload {
 		cache_write_tokens: bounded(usage.cacheWriteTokens, MAX_TOTAL),
 		// The single rounding. Dollars in, micro-dollars out.
 		cost_micros: bounded(usage.costUsd * 1_000_000, MAX_TOTAL),
+		// Whole minutes, rounded up as the service books them; absent when there are none (D-50).
+		...(usage.sandboxMinutes !== undefined && usage.sandboxMinutes > 0
+			? { sandbox_minutes: bounded(Math.ceil(usage.sandboxMinutes), MAX_COUNT) }
+			: {}),
 	};
 }
 

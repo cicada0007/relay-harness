@@ -6,6 +6,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -58,7 +59,13 @@ import { readTaskLearning } from "../core/queue/learning.js";
 import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
+import { QueueUsageReporter } from "../core/queue/usage.js";
+import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
+import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
+import { BrokerClient } from "../core/sandbox/broker.js";
+import { SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { createAgentSessionServices } from "../core/sdk.js";
+import type { SettingsManager } from "../core/settings-manager.js";
 
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
 const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -593,13 +600,30 @@ async function runForeground(
 		// tier is one model, as routing's questions are.
 		const budget = new DeciderBudget(deciderBudgetUsd);
 		const decider = routing.oneModel ? undefined : { model: routing.policy.tiers.decider, budget };
-		const runner = new QueueTaskRunner({ sessionDir: join(dir, "sessions"), log, ...(decider ? { decider } : {}) });
+		// D-24: queue sessions report what they cost, as interactive ones do; sandbox minutes go on the same rows (D-50).
+		const usageReporter = new QueueUsageReporter((usage) =>
+			reportSessionUsageInBackground({ agentDir: getAgentDir(), settingsManager: services.settingsManager, usage }),
+		);
+		const runner = new QueueTaskRunner({
+			sessionDir: join(dir, "sessions"),
+			log,
+			...(decider ? { decider } : {}),
+			onSessionUsage: (usage, task) => usageReporter.session(task, usage),
+		});
+		const checks = sandboxChecks({
+			identity,
+			dir,
+			blueprint,
+			settingsManager: services.settingsManager,
+			onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
+		});
 		const router = new QueueRouter({ routing, budget, log });
 		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
 		const publisher = await publisherFor(identity);
 		log(
 			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.join(" && ")}`,
 		);
+		log(checks.note);
 		if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
@@ -612,6 +636,7 @@ async function runForeground(
 			tiers: routing.policy.tiers,
 			policyVersion: routing.version,
 			...(deciderBudgetUsd === undefined ? {} : { deciderBudgetUsd }),
+			sandboxChecks: checks.runner !== undefined,
 			base: queue.baseBranch,
 			gates,
 			...(deadline === undefined ? {} : { until: new Date(deadline).toISOString() }),
@@ -624,6 +649,7 @@ async function runForeground(
 			runner,
 			router,
 			...(reviewer ? { reviewer } : {}),
+			...(checks.runner ? { checkRunner: checks.runner } : {}),
 			commands: {
 				initialize: blueprint.initialize,
 				maintenance: blueprint.maintenance,
@@ -679,6 +705,46 @@ async function runForeground(
 			console.log(status.join("\n"));
 		}
 	}
+}
+
+/**
+ * Sandbox checks (D-50) when this machine is signed in to Relay and they are not turned off. Returns the runner, if
+ * any, and the sentence the run logs about where checks run.
+ */
+export function sandboxChecks(input: {
+	identity: RepoIdentity;
+	dir: string;
+	blueprint: Blueprint;
+	settingsManager: SettingsManager;
+	onMinutes: (task: Task, minutes: number, durationMs: number) => void;
+}): { runner?: SandboxCheckRunner; note: string } {
+	const { identity, blueprint, settingsManager } = input;
+	if (!settingsManager.getSandboxChecks()) {
+		return { note: "checks run on this machine: sandboxChecks is off in settings" };
+	}
+	const account = loadRelayAccount(relayAccountPath(getAgentDir()));
+	if (!account?.server) {
+		return {
+			note: "checks run on this machine: sign in with /account login to run them in Relay sandboxes",
+		};
+	}
+	const repoKey = createHash("sha256")
+		.update(identity.github ? `github:${identity.github.toLowerCase()}` : `local:${identity.owner}/${identity.name}`)
+		.digest("hex");
+	const runner = new SandboxCheckRunner({
+		repo: identity.path,
+		worktreesDir: join(input.dir, "worktrees"),
+		repoKey,
+		broker: new BrokerClient({ server: account.server, token: account.token }),
+		...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
+		secrets: blueprint.secrets,
+		log,
+		onMinutes: input.onMinutes,
+	});
+	return {
+		runner,
+		note: `checks run in Relay sandboxes (${account.server}); each check sends the commit's tracked files and its diff to E2B, and falls back to this machine when a sandbox cannot be had`,
+	};
 }
 
 /** Loads the blueprint, or detects one, tries each command on the base branch, and writes what passed (D-09). */
