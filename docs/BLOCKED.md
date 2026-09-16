@@ -29,3 +29,16 @@ Items only you can provide. Work continues on everything else. Remove an item on
   1. **Rotate the E2B API key** in the E2B dashboard: create a new key and delete the old one, which was pasted into a chat and still works. Put the new key in `~/.zshenv`, then, in a new terminal in `relay_reliable/apps/web`: `printf %s "$E2B_API_KEY" | npx wrangler secret put E2B_API_KEY`.
   2. **Webhook deliveries.** E2B records the `killed` events, but no delivery reached relayevals.com in four tries over 15 minutes, although the URL answers requests from E2B's own network. Check the webhook's delivery log in the E2B dashboard, or ask E2B support. Minutes are still booked when a check finishes, or at the sandbox's timeout; the webhook only replaces that figure with E2B's own.
 - **Unblocked when:** the key is rotated and a delivery is seen (`npx wrangler tail relay-web` shows `POST /api/webhooks/e2b` with 200). A signed-in `relay queue run` logs "checks run in Relay sandboxes" once the harness PR is released.
+
+### B-04 Shipping the relayevals.com/admin control room (D-57)
+
+- **Needed by:** the founder's request that relayevals.com/admin be the admin panel, and the short install command.
+- **Done:** paranormal07/relay-harness#58 (panel) and #59 (`relay remote`), and paranormal07/relayevals#46 (install.sh) and #47 (the control room). Each has its tests and checks green on this machine. Nothing is merged or deployed.
+- **What's missing, in order:**
+  1. **Merge** the four PRs: say "merge". #59 is stacked on #58, so #58 goes first.
+  2. **Router** (serves the short install command), in a terminal in `relay_reliable/infra/cloudflare/relay-downloads-router`: `npx wrangler deploy`. Auto mode refuses this command, so it has to be run by hand.
+  3. **Migration 0018** on Neon production, in `relay_reliable/apps/web` on `main` after the merge: `npm run db:migrate`. It only adds two tables.
+  4. **relay-web**, from `main` after the merge, in the same folder: `npm run deploy:worker`. Deploying before the merge removes the new pages and routes.
+  5. **Release 0.6.93:** say "publish". Until then no machine has `relay remote`, and /admin shows every user how to connect one.
+  6. **On each machine:** `relay remote on --control`.
+- **Unblocked when:** `curl -fsSL https://relayevals.com/install.sh | head -3` shows the relay installer, and relayevals.com/admin lists a machine a minute after step 6.
