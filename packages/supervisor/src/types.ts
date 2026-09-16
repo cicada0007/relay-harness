@@ -281,6 +281,8 @@ export interface TaskReviewInput {
 	task: Task;
 	/** The request the task came from: its plan's prompt, or its own brief. */
 	request: string;
+	/** The other tasks planned from the same request (D-47). What they cover is not missing from this one. */
+	plannedWith?: Task[];
 	changes: FileChangeStatus[];
 	/** The task's diff, cut to a size a review can read. */
 	diff: string;
@@ -291,7 +293,8 @@ export interface TaskReviewInput {
 export interface RunReviewInput {
 	/** The requests the run's tasks came from, each once. */
 	requests: string[];
-	tasks: Array<{ task: Task; changes: FileChangeStatus[]; diff: string }>;
+	/** `needsYou` is what the task's own review already listed, so the run's review need not repeat it. */
+	tasks: Array<{ task: Task; changes: FileChangeStatus[]; diff: string; needsYou?: string[] }>;
 	signal?: AbortSignal;
 }
 

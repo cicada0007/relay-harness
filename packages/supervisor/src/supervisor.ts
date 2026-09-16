@@ -503,9 +503,13 @@ async function reviewTask(
 			(change) => !change.path.startsWith(`${TASK_REPORTS_DIR}/`),
 		);
 		const diff = await diffBetween(options.repo, base, head, TASK_REVIEW_DIFF_CHARS, [TASK_REPORTS_DIR]);
+		const plannedWith = task.planId
+			? (await options.store.read()).tasks.filter((other) => other.planId === task.planId && other.id !== task.id)
+			: [];
 		const outcome = await reviewer.reviewTask({
 			task,
 			request: await requestOf(options, task),
+			...(plannedWith.length > 0 ? { plannedWith } : {}),
 			changes,
 			diff,
 			...(signal ? { signal } : {}),
@@ -537,6 +541,7 @@ async function reviewRun(
 		const worked = ids.flatMap((id) => queue.tasks.filter((task) => task.id === id));
 		const requests: string[] = [];
 		const tasks: RunReviewInput["tasks"] = [];
+		const listed = await taskNeedsYou(options);
 		for (const task of worked) {
 			const request = await requestOf(options, task);
 			if (!requests.includes(request)) {
@@ -554,7 +559,8 @@ async function reviewRun(
 				Math.floor(RUN_REVIEW_DIFF_CHARS / worked.length),
 				[TASK_REPORTS_DIR],
 			).catch(() => "");
-			tasks.push({ task, changes, diff });
+			const needsYou = listed.get(task.id);
+			tasks.push({ task, changes, diff, ...(needsYou && needsYou.length > 0 ? { needsYou } : {}) });
 		}
 		const outcome = await reviewer.reviewRun({ requests, tasks, ...(signal ? { signal } : {}) });
 		summary.costUsd += outcome.costUsd;
@@ -565,6 +571,25 @@ async function reviewRun(
 	} catch (error) {
 		log(`the run could not be reviewed: ${errorMessage(error)}`);
 	}
+}
+
+/** What each task's review in this run put under Needs you, from the run's log. */
+async function taskNeedsYou(options: SupervisorOptions): Promise<Map<string, string[]>> {
+	const listed = new Map<string, string[]>();
+	if (!options.events) {
+		return listed;
+	}
+	const text = await readFile(options.events.file, "utf8").catch(() => "");
+	for (const event of parseEventLog(text)) {
+		if (event.type === "review.final" && event.scope === "task" && typeof event.taskId === "string") {
+			const items = Array.isArray(event.needsYou) ? event.needsYou : [];
+			listed.set(
+				event.taskId,
+				items.filter((item): item is string => typeof item === "string"),
+			);
+		}
+	}
+	return listed;
 }
 
 /** The request a task came from: its plan's prompt (D-47), or its own brief. */
