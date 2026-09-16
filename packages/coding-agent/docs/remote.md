@@ -34,7 +34,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its ceilings and the ones in force;
   - how many pull requests are open, and this month's spend.
 - **Each task** (every waiting, running and parked task, and those finished in the last 30 days, up to 300 per repository):
-  - its id, the first line of its title, its status and priority;
+  - its id, the first line of its title (with anything that looks like a path replaced by "…"), its status and priority;
   - its attempts, budgets, spend and turns, and the tier and model it runs on;
   - its pull request link, and the task it builds on or was split from;
   - how its last attempt ended, and why it was parked, as one line with anything that looks like a file path replaced by "…";

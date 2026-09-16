@@ -55,7 +55,7 @@ import { computeIndicators } from "../src/panel/indicators.js";
 import { renderReport } from "../src/panel/markdown.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { listProviders, RelaySignIn } from "../src/panel/setup.js";
-import { computeSpend, PanelState } from "../src/panel/state.js";
+import { computeSpend, PanelState, withRunTotal } from "../src/panel/state.js";
 
 const RUN_ID = "20260917T090000Z-abcd";
 const QUEUE_KEY = "local/tiny-1234abcd";
@@ -172,6 +172,28 @@ describe("panel spend", () => {
 		expect(spend.byRepo).toEqual({ tiny: 3.6 });
 		expect(spend.daily).toHaveLength(30);
 		expect(spend.daily.at(-1)).toEqual({ day: "2026-09-17", usd: 1.6 });
+	});
+
+	it("counts a run's total when its log itemizes nothing, as runs logged before attempt costs did", () => {
+		const now = Date.parse("2026-09-17T12:00:00Z");
+		const queue = { name: "old" } as Parameters<typeof computeSpend>[0][number]["queue"];
+		const legacy = withRunTotal([
+			{ ts: "2026-09-14T09:00:00Z", type: "run.started", model: "p/old" },
+			{ ts: "2026-09-14T09:05:00Z", type: "attempt.progress", taskId: "t1", costUsd: 5 },
+			{ ts: "2026-09-14T09:10:00Z", type: "run.finished", costUsd: 2.25 },
+		]);
+		const itemized = withRunTotal([
+			{ ts: "2026-09-15T09:00:00Z", type: "run.started", model: "p/new" },
+			{ ts: "2026-09-15T09:10:00Z", type: "attempt.finished", taskId: "t2", costUsd: 0.5 },
+			{ ts: "2026-09-15T09:20:00Z", type: "run.finished", costUsd: 0.5 },
+		]);
+		const stopped = withRunTotal([{ ts: "2026-09-16T09:00:00Z", type: "run.started", model: "p/new" }]);
+
+		expect(itemized.map((event) => event.type)).not.toContain("run.cost");
+		expect(stopped).toHaveLength(1);
+		const spend = computeSpend([{ queue, events: [...legacy, ...itemized, ...stopped] }], now);
+		expect(spend.monthUsd).toBeCloseTo(2.75);
+		expect(spend.byModel).toEqual({ "p/old": 2.25, "p/new": 0.5 });
 	});
 });
 

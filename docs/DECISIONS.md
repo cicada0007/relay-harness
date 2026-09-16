@@ -730,7 +730,7 @@ Decided 17 Sep 2026. The founder asked for the admin panel at relayevals.com/adm
 This reverses two earlier rules: D-53's "run detail stays on the machine that ran it", and the server's "no text a person wrote". It does so only for machines that opt in, and only for titles.
 
 - **What is sent** (`relay remote on`; schema `relay.fleet.snapshot/1`, about every 30 seconds). Each item has a length cap, enforced on both ends:
-  - repository names, and each task's title (its first line);
+  - repository names, and each task's title (its first line, with anything that looks like a path replaced by "…");
   - statuses, priorities, attempts, budgets, turns and spend;
   - a one-line parked reason, with anything that looks like a path replaced by "…";
   - run outcomes, models and pull request links;

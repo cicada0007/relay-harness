@@ -395,8 +395,9 @@ function cleanText(text: string, max: number): string {
 	return cap(oneLine(text), max);
 }
 
-function firstLineOf(text: string, max: number): string {
-	return cleanText(text.split(/\r?\n/u, 1)[0] ?? "", max);
+/** The first line of a title, with path-like tokens replaced: a title may name a file, and no path leaves the machine. */
+function titleLine(text: string, max: number): string {
+	return sanitizeLine(text.split(/\r?\n/u, 1)[0] ?? "", max);
 }
 
 function optionalText<K extends string>(key: K, value: string | undefined, max: number): Partial<Record<K, string>> {
@@ -581,7 +582,7 @@ function fleetTask(task: PanelTask): FleetTask | undefined {
 	const issueNumber = task.source.kind === "issue" ? task.source.number : undefined;
 	return {
 		id: task.id,
-		title: firstLineOf(task.title, 200),
+		title: titleLine(task.title, 200),
 		status: task.status,
 		priority: PRIORITIES.has(task.priority) ? task.priority : "normal",
 		attempts: count(task.attempts),

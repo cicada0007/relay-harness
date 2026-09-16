@@ -53,11 +53,20 @@ export async function spendBetween(options: {
 			if (modified === undefined || modified < fromMs) {
 				continue;
 			}
-			for (const event of parseEventLog(await readFile(file, "utf8").catch(() => ""))) {
+			const events = parseEventLog(await readFile(file, "utf8").catch(() => ""));
+			let itemized = false;
+			for (const event of events) {
 				const cost = eventCostUsd(event);
+				itemized ||= cost > 0;
 				if (cost > 0 && within(Date.parse(event.ts ?? ""))) {
 					total += cost;
 				}
+			}
+			// A run logged before attempts carried their own cost recorded it once, on run.finished.
+			const finished = itemized ? undefined : [...events].reverse().find((event) => event.type === "run.finished");
+			const runTotal = finished ? eventCostUsd({ ...finished, type: "attempt.finished" }) : 0;
+			if (finished && runTotal > 0 && within(Date.parse(finished.ts ?? ""))) {
+				total += runTotal;
 			}
 		}
 		const plansDir = join(queueDir, "plans");

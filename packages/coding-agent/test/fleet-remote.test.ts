@@ -153,7 +153,7 @@ describe("fleet snapshot", () => {
 		await store.addTask({ title: "Parked one", brief: "SECRET-BRIEF two" });
 		await store.addTask({ title: "Done one", brief: "SECRET-BRIEF three" });
 		await store.update("t0001", (task) => {
-			task.title = "Fix the login\nSECRET-SECOND-LINE";
+			task.title = "Fix the login in src/auth/login.ts\nSECRET-SECOND-LINE";
 			task.pullRequest = { number: 7, url: "https://github.com/octo/app/pull/7" };
 		});
 		await store.update("t0002", (task) => {
@@ -232,7 +232,7 @@ describe("fleet snapshot", () => {
 		expect(queue?.tasks.map((task) => task.id).sort()).toEqual(["t0001", "t0002"]);
 		const fix = queue?.tasks.find((task) => task.id === "t0001");
 		expect(fix).toMatchObject({
-			title: "Fix the login",
+			title: "Fix the login in …",
 			source: "text",
 			pullRequest: "https://github.com/octo/app/pull/7",
 		});

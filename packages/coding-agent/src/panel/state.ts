@@ -214,7 +214,7 @@ export class PanelState {
 			const events: PanelEvent[] = [];
 			for (const run of await this.runs(queue.key)) {
 				if ((run.finishedAt ?? Number.POSITIVE_INFINITY) >= sinceMs) {
-					events.push(...(await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))));
+					events.push(...withRunTotal(await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))));
 				}
 			}
 			events.push(...(await planEvents(dir)));
@@ -274,7 +274,7 @@ export class PanelState {
 			const events: PanelEvent[] = [];
 			for (const run of detail.runs) {
 				if (now - run.startedAt < 31 * DAY_MS) {
-					events.push(...(await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))));
+					events.push(...withRunTotal(await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))));
 				}
 			}
 			events.push(...(await planEvents(dir)));
@@ -465,6 +465,7 @@ export function summarizeRun(
 /** What one event spent on models, in US dollars. Worker spend is on `attempt.finished`; the Decider's on its own events. */
 export function eventCost(event: PanelEvent): number {
 	switch (event.type) {
+		case "run.cost":
 		case "attempt.finished":
 		case "route.assigned":
 		case "consult.direction":
@@ -481,7 +482,26 @@ export function eventModel(event: PanelEvent, workerModel: string | undefined): 
 	if (event.type === "attempt.finished") {
 		return workerModel ?? "unknown model";
 	}
+	if (event.type === "run.cost") {
+		return typeof event.model === "string" ? event.model : "unknown model";
+	}
 	return typeof event.decider === "string" ? event.decider : "unknown model";
+}
+
+/**
+ * One run's log, with its total added as a `run.cost` event when nothing in it is itemized. Runs logged before attempts
+ * carried their own cost recorded spend once, on `run.finished`; without this, spend and the indicators would leave
+ * those runs out while the run list counts them. A run with itemized spend is returned as it is, since its
+ * `run.finished` total repeats the items.
+ */
+export function withRunTotal(events: readonly PanelEvent[]): PanelEvent[] {
+	if (events.some((event) => eventCost(event) > 0)) return [...events];
+	const finished = [...events].reverse().find((event) => event.type === "run.finished");
+	const cost = finished ? numberOf(finished.costUsd) : undefined;
+	if (!finished || cost === undefined || cost <= 0) return [...events];
+	const started = events.find((event) => event.type === "run.started");
+	const model = typeof started?.model === "string" ? started.model : undefined;
+	return [...events, { ts: finished.ts, type: "run.cost", costUsd: cost, ...(model ? { model } : {}) }];
 }
 
 export function computeSpend(
