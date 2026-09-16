@@ -35,6 +35,8 @@ export function describeStopReason(reason: StopReason): string {
 			return "the spend cap was reached";
 		case "stopped":
 			return "it was stopped";
+		case "provider_limit":
+			return "the model provider's usage limit was reached";
 	}
 }
 
@@ -54,6 +56,12 @@ export function formatUsd(value: number): string {
 /** `20:54:27`, in UTC. */
 export function formatTime(at: number): string {
 	return new Date(at).toISOString().slice(11, 19);
+}
+
+/** `2026-10-16 10:12 UTC`. */
+export function formatInstant(at: number): string {
+	const iso = new Date(at).toISOString();
+	return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
 /** `2026-09-14 20:54 to 20:57 UTC`, or both dates when the run crossed midnight. */

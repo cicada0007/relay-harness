@@ -119,7 +119,7 @@ describe("collectReport (D-44)", () => {
 				turns: 9,
 				costUsd: 0.4,
 				budget: "turns",
-				gates: [{ command: "npm test", exitCode: 0, timedOut: false, durationMs: 50 }],
+				gates: [{ command: "npm test", exitCode: 0, timedOut: false, durationMs: 50, test: true }],
 			},
 			{
 				ts: at(8),
@@ -176,7 +176,7 @@ describe("collectReport (D-44)", () => {
 					turns: 9,
 					costUsd: 0.4,
 					budget: "turns",
-					gates: [{ command: "npm test" }],
+					gates: [{ command: "npm test", test: true }],
 				},
 			],
 		});
@@ -244,6 +244,38 @@ describe("collectReport (D-44)", () => {
 			"the agent wrote BLOCKED.md, and the task was parked: The agent reported it is blocked: no network. (attempt 1 of 2)",
 		]);
 		expect(data.timeline.map((line) => line.text)).toEqual(["t0001 attempt 1 ended: blocked"]);
+	});
+
+	it("reads the usage limit that stopped a run", async () => {
+		const retryAt = Date.parse("2026-10-16T10:12:45Z");
+		const data = await collectReport({
+			events: [
+				{
+					ts: at(1),
+					run: "r1",
+					type: "run.finished",
+					verified: 0,
+					parked: 0,
+					retried: 0,
+					interrupted: 1,
+					costUsd: 0,
+					stopReason: "provider_limit",
+					providerLimit: { message: "You have hit your ChatGPT usage limit.", retryAt },
+				},
+			],
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(1)),
+		});
+
+		expect(data).toMatchObject({
+			stopReason: "provider_limit",
+			providerLimit: { message: "You have hit your ChatGPT usage limit.", retryAt },
+		});
 	});
 
 	it("reads an event log line by line, skipping a torn last line", () => {

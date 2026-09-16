@@ -374,7 +374,7 @@ describe("runSupervisor", () => {
 			repo,
 			store,
 			runner,
-			commands: commands([gate], { junit: { [gate]: "reports/junit.xml" } }),
+			commands: commands([gate, "true"], { junit: { [gate]: "reports/junit.xml" }, tests: [gate] }),
 			worktreesDir,
 			events,
 		});
@@ -389,7 +389,18 @@ describe("runSupervisor", () => {
 		]);
 		expect(readFileSync(join(root, "run", String(tests[0]?.artifact)), "utf8")).toBe(xml);
 		expect(logged.filter((event) => event.type === "attempt.finished")).toEqual([
-			expect.objectContaining({ taskId: task.id, attempt: 1, outcome: "verified", turns: 2, costUsd: 0.02 }),
+			expect.objectContaining({
+				taskId: task.id,
+				attempt: 1,
+				outcome: "verified",
+				turns: 2,
+				costUsd: 0.02,
+				// The blueprint's test gates are marked, so the report asks only them for JUnit output.
+				gates: [
+					expect.objectContaining({ command: gate, test: true }),
+					expect.objectContaining({ command: "true", test: false }),
+				],
+			}),
 		]);
 	});
 
@@ -957,6 +968,9 @@ describe("runSupervisor", () => {
 		).toEqual([["t0001", "verified", ["done.txt"]]]);
 		expect(seen.run?.tasks[0]?.diff).toContain("+ok");
 		expect(seen.run?.tasks[0]?.diff).not.toContain(".relay/reports");
+		// What the task's review listed, so the run's review does not list it again.
+		expect(seen.run?.tasks[0]?.needsYou).toEqual(["Check the wording of done.txt."]);
+		expect(seen.task?.plannedWith).toBeUndefined();
 		const lines = readFileSync(events.file, "utf8")
 			.trim()
 			.split("\n")
@@ -994,6 +1008,38 @@ describe("runSupervisor", () => {
 		expect(runReport).toContain("- [ ] Tell the team done.txt exists.");
 		expect(runReport).toContain("- [ ] t0001 Reviewed: Check the wording of done.txt.");
 		expect(runReport).toContain("| faux/decider | Decider, reviews | – | $0.05 |");
+	});
+
+	it("shows a task's review the other tasks planned from the same request", async () => {
+		await store.addTask({ title: "Delete notes", brief: "Deleting notes", planId: "plan-1" });
+		await store.addTask({
+			title: "Search notes",
+			brief: "Searching notes",
+			planId: "plan-1",
+			doneCriteria: ["a Search box filters the list"],
+		});
+		await store.addTask({ title: "Unrelated", brief: "Something else" });
+		const planned = new Map<string, string[]>();
+		const reviewer: TaskReviewer = {
+			async reviewTask(input) {
+				planned.set(
+					input.task.id,
+					(input.plannedWith ?? []).map((other) => other.id),
+				);
+				return { costUsd: 0, skipped: "failed" };
+			},
+			async reviewRun() {
+				return { costUsd: 0, skipped: "failed" };
+			},
+		};
+		const runner = new ScriptedRunner(({ cwd, task }) => {
+			writeFileSync(join(cwd, `${task.id}.txt`), "ok\n");
+			return {};
+		});
+
+		await runSupervisor({ repo, store, runner, reviewer, commands: commands(["true"]), worktreesDir });
+
+		expect(Object.fromEntries(planned)).toEqual({ t0001: ["t0002"], t0002: ["t0001"], t0003: [] });
 	});
 
 	it("verifies a task and writes its report from the records when the Decider's review fails", async () => {

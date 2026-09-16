@@ -1,0 +1,1 @@
+- `relay queue run` runs its workers at the standard service tier. A priority default set with `/fast` no longer doubles an unattended run's cost.

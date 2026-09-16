@@ -26,7 +26,14 @@ import {
 	planRequest,
 	readPlanContext,
 } from "../src/core/queue/decider.js";
-import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../src/core/queue/router.js";
+import {
+	DeciderBudget,
+	describeTiers,
+	loadRouting,
+	QueueRouter,
+	type Routing,
+	tierPriceWarnings,
+} from "../src/core/queue/router.js";
 import { goalObjective, QueueTaskRunner, resolveModel, taskText } from "../src/core/queue/task-runner.js";
 import { InMemorySettingsStorage, type Settings, SettingsManager } from "../src/core/settings-manager.js";
 import { createHarness } from "./suite/harness.js";
@@ -168,6 +175,53 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(single.oneModel).toBe(true);
 		expect(single.unset).toEqual(["decider", "strong", "fast"]);
 		expect(describeTiers(single)).toBe(`model ${name("strong")} for every tier`);
+	});
+
+	it("warns when a worker tier costs more than the tier above it, and not when prices are unknown", async () => {
+		const priced = registerFauxProvider({
+			provider: "faux-priced",
+			models: [
+				{ id: "frontier", cost: { input: 5, output: 30, cacheRead: 0, cacheWrite: 0 } },
+				{ id: "work", cost: { input: 2.5, output: 15, cacheRead: 0, cacheWrite: 0 } },
+				{ id: "quick", cost: { input: 1, output: 6, cacheRead: 0, cacheWrite: 0 } },
+			],
+		});
+		try {
+			registry.registerProvider("faux-priced", {
+				baseUrl: priced.getModel().baseUrl,
+				apiKey: "faux-key",
+				api: priced.api,
+				models: priced.models.map((entry) => ({
+					id: entry.id,
+					name: entry.name,
+					api: entry.api,
+					reasoning: entry.reasoning,
+					input: entry.input,
+					cost: entry.cost,
+					contextWindow: entry.contextWindow,
+					maxTokens: entry.maxTokens,
+					baseUrl: entry.baseUrl,
+				})),
+			});
+			const p = (id: string) => `faux-priced/${id}`;
+
+			expect(tierPriceWarnings({ decider: p("frontier"), strong: p("work"), fast: p("quick") }, registry)).toEqual(
+				[],
+			);
+			expect(tierPriceWarnings({ decider: p("work"), strong: p("frontier"), fast: p("quick") }, registry)).toEqual([
+				"the strong tier, faux-priced/frontier ($5 in and $30 out per million tokens), costs more than the Decider, faux-priced/work ($2.5 in and $15 out per million tokens). Workers do most of the work, so this run costs more than it needs to, and the Decider's share of spend understates that. Put the dearer model on models.tiers.decider",
+			]);
+			expect(tierPriceWarnings({ decider: p("frontier"), strong: p("quick"), fast: p("work") }, registry)).toEqual([
+				"the fast tier, faux-priced/work ($2.5 in and $15 out per million tokens), costs more than the strong tier, faux-priced/quick ($1 in and $6 out per million tokens), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong",
+			]);
+			// The faux-route models carry no price, so nothing is compared.
+			expect(
+				tierPriceWarnings({ decider: name("fast"), strong: p("frontier"), fast: p("quick") }, registry),
+			).toEqual([]);
+			expect((await routing({ tiers: { decider: name("decider"), fast: name("fast") } })).priceWarnings).toEqual([]);
+		} finally {
+			priced.unregister();
+		}
 	});
 
 	it("takes the project's settings over the global ones, tier by tier", async () => {

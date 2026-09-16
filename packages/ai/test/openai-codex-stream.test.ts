@@ -7,6 +7,7 @@ import {
 	resetOpenAICodexWebSocketDebugStats,
 	streamOpenAICodexResponses,
 	streamSimpleOpenAICodexResponses,
+	usageLimitMessage,
 } from "../src/providers/openai-codex-responses.js";
 import type { Context, Model } from "../src/types.js";
 
@@ -1004,5 +1005,115 @@ describe("openai-codex streaming", () => {
 			lastDeltaInputItems: 1,
 			lastPreviousResponseId: "resp_1",
 		});
+	});
+});
+
+describe("openai-codex usage limits", () => {
+	const model: Model<"openai-codex-responses"> = {
+		id: "gpt-5.1-codex",
+		name: "GPT-5.1 Codex",
+		api: "openai-codex-responses",
+		provider: "openai-codex",
+		baseUrl: "https://chatgpt.com/backend-api",
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 400000,
+		maxTokens: 128000,
+	};
+	const context: Context = {
+		systemPrompt: "You are a helpful assistant.",
+		messages: [{ role: "user", content: "Say hello", timestamp: 1 }],
+	};
+	// 2026-10-16 10:12:45 UTC, weeks after any clock these tests run on.
+	const resetsAt = 1_792_145_565;
+	const limit = {
+		type: "usage_limit_reached",
+		message: "The usage limit has been reached",
+		plan_type: "free",
+		resets_at: resetsAt,
+	};
+
+	it("reports a websocket usage limit with its reset time, as a quota failure, without the event's headers", async () => {
+		global.fetch = vi.fn(async () => new Response("unexpected fetch", { status: 500 })) as typeof fetch;
+
+		class LimitedWebSocket {
+			private listeners = new Map<string, Set<(event: unknown) => void>>();
+
+			constructor(_url: string, _protocols?: string | string[] | { headers?: Record<string, string> }) {
+				queueMicrotask(() => this.dispatch("open", {}));
+			}
+
+			addEventListener(type: string, listener: (event: unknown) => void): void {
+				const listeners = this.listeners.get(type) ?? new Set();
+				listeners.add(listener);
+				this.listeners.set(type, listeners);
+			}
+
+			removeEventListener(type: string, listener: (event: unknown) => void): void {
+				this.listeners.get(type)?.delete(listener);
+			}
+
+			send(_data: string): void {
+				const event = { type: "error", error: limit, status_code: 429, headers: { "x-codex-plan-type": "free" } };
+				queueMicrotask(() => this.dispatch("message", { data: JSON.stringify(event) }));
+			}
+
+			close(): void {}
+
+			private dispatch(type: string, event: unknown): void {
+				for (const listener of this.listeners.get(type) ?? []) {
+					listener(event);
+				}
+			}
+		}
+		globalThis.WebSocket = LimitedWebSocket as unknown as typeof WebSocket;
+
+		const result = await streamOpenAICodexResponses(model, context, {
+			apiKey: mockToken(),
+			sessionId: "session-limited",
+			transport: "websocket",
+		}).result();
+
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toBe(
+			"You have hit your ChatGPT usage limit (free plan). It resets at 2026-10-16 10:12 UTC.",
+		);
+		expect(global.fetch).not.toHaveBeenCalled();
+		expect(
+			result.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details,
+		).toMatchObject({
+			kind: "quota",
+			providerErrorType: "usage_limit_reached",
+			status: 429,
+			retryAt: resetsAt * 1000,
+		});
+	});
+
+	it("does not retry an HTTP usage limit, and reports when it lifts", async () => {
+		const fetchMock = vi.fn(
+			async () => new Response(JSON.stringify({ error: limit }), { status: 429, statusText: "Too Many Requests" }),
+		);
+		global.fetch = fetchMock as unknown as typeof fetch;
+
+		const result = await streamOpenAICodexResponses(model, context, {
+			apiKey: mockToken(),
+			transport: "sse",
+		}).result();
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toContain("It resets at 2026-10-16 10:12 UTC.");
+		expect(
+			result.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details,
+		).toMatchObject({ kind: "quota", status: 429, retryAt: resetsAt * 1000 });
+	});
+
+	it("says how many minutes remain when the limit lifts soon", () => {
+		const now = Date.parse("2026-09-16T12:00:00Z");
+		expect(usageLimitMessage("PLUS", now + 25 * 60_000, now)).toBe(
+			"You have hit your ChatGPT usage limit (plus plan). Try again in ~25 min.",
+		);
+		expect(usageLimitMessage(undefined, undefined, now)).toBe("You have hit your ChatGPT usage limit.");
 	});
 });

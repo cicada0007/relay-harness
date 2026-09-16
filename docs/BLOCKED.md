@@ -11,8 +11,11 @@ Items only you can provide. Work continues on everything else. Remove an item on
   - the exact overnight prompt;
   - the Friday run's files (session files or supervisor state) and pull requests;
   - the browser flows they test by hand today.
+- **Done meanwhile (D-52):** the comparison ran on a stand-in request of the same shape, with the tiers in price order, and met every release criterion. It needs rerunning on the customer's prompt.
+- **Only the customer has these:**
+  - Their Friday run happened on their machine, and nothing from it reached Relay's servers.
+  - GitHub shows no pull requests from it to this account.
 - **Unblocked when:** these are placed in a folder on this machine and its path is added here.
-
 
 ### B-03 Turning on Relay's sandbox service
 

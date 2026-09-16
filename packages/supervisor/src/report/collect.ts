@@ -39,7 +39,7 @@ import type {
 	TaskState,
 } from "./model.js";
 
-const STOP_REASONS: ReadonlySet<string> = new Set(["drained", "until", "spend_cap", "stopped"]);
+const STOP_REASONS: ReadonlySet<string> = new Set(["drained", "until", "spend_cap", "stopped", "provider_limit"]);
 
 /** How much of a consult's question or direction the report quotes. */
 const MAX_CONSULT_TEXT_CHARS = 400;
@@ -143,6 +143,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 	timeline.sort((left, right) => left.at - right.at);
 
 	const stopReason = text(finished?.stopReason);
+	const providerLimit = providerLimitOf(finished?.providerLimit);
 	const model = text(started?.model);
 	const spendCapUsd = number(started?.spendCapUsd);
 	const deciderBudgetUsd = number(started?.deciderBudgetUsd);
@@ -179,6 +180,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		...(model ? { model } : {}),
 		...(stopReason && STOP_REASONS.has(stopReason) ? { stopReason: stopReason as StopReason } : {}),
 		...(options.error ? { error: options.error } : {}),
+		...(providerLimit ? { providerLimit } : {}),
 		...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 		...(deciderBudgetUsd === undefined ? {} : { deciderBudgetUsd }),
 		...(runReview ? { review: runReview } : {}),
@@ -621,6 +623,16 @@ async function planOf(queueDir: string, planId: string): Promise<ReportPlan | un
 		: undefined;
 }
 
+function providerLimitOf(value: unknown): ReportData["providerLimit"] {
+	if (!value || typeof value !== "object") {
+		return undefined;
+	}
+	const limit = value as Record<string, unknown>;
+	const message = text(limit.message);
+	const retryAt = number(limit.retryAt);
+	return message ? { message, ...(retryAt === undefined ? {} : { retryAt }) } : undefined;
+}
+
 function describePlan(plan: ReportPlan): string {
 	return `planned before this run, on ${new Date(plan.at).toISOString().slice(0, 10)}, by ${plan.decider}: ${plan.taskIds.join(", ")} from the prompt "${shortTitle(plan.prompt)}", for ${formatUsd(plan.costUsd)}`;
 }
@@ -706,6 +718,7 @@ function gatesOf(value: unknown): GateResult[] {
 				timedOut: gate.timedOut === true,
 				durationMs: number(gate.durationMs) ?? 0,
 				...(where ? { where } : {}),
+				...(typeof gate.test === "boolean" ? { test: gate.test } : {}),
 			},
 		];
 	});

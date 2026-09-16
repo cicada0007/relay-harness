@@ -493,6 +493,7 @@ describe("the Decider's reviews (D-49)", () => {
 				deciderShare: 0.15,
 			},
 			version: "abc123def456",
+			priceWarnings: [],
 			defaultModel: worker,
 			unset: [],
 			oneModel,
@@ -562,6 +563,24 @@ describe("the Decider's reviews (D-49)", () => {
 		expect(request).toContain('The task, t0001 \\"Add repeat\\"');
 		expect(request).toContain("- src/strings.js (modified)");
 		expect(request).toContain("<diff>\\n+export function repeat() {}\\n</diff>");
+		expect(request).not.toContain("The other tasks planned");
+	});
+
+	it("tells a task's review what the other tasks planned from the request cover", async () => {
+		answer(priced(JSON.stringify({ summary: "Adds repeat.", changes: [], needs_you: [] }), 0.01));
+
+		await new QueueReviewer({ routing: routing(), budget: new DeciderBudget(undefined) }).reviewTask({
+			task: verified,
+			request: "Add string helpers.",
+			plannedWith: [task({ id: "t0002", title: "Add pad", doneCriteria: ["pad pads", "pad is tested"] })],
+			changes: [],
+			diff: "",
+		});
+
+		expect(seen[0]?.systemPrompt).toContain("the parts they cover are theirs");
+		expect(text(seen[0] as Context)).toContain(
+			'The other tasks planned from this request, which cover the rest of it:\\n- t0002 \\"Add pad\\", done when: pad pads; pad is tested',
+		);
 	});
 
 	it("reviews a finished run against its requests", async () => {
@@ -578,6 +597,20 @@ describe("the Decider's reviews (D-49)", () => {
 		expect(request).toContain("Task t0001: Add repeat");
 		expect(request).toContain("State: verified, pull request https://github.com/acme/lib/pull/9");
 		expect(request).toContain("Changed files: src/strings.js");
+		expect(request).not.toContain("Already under Needs you");
+	});
+
+	it("shows a run's review what each task's review already listed", async () => {
+		answer(priced(JSON.stringify({ summary: "The run added repeat.", needs_you: [] }), 0.01));
+
+		await new QueueReviewer({ routing: routing(), budget: new DeciderBudget(undefined) }).reviewRun({
+			requests: ["Add string helpers."],
+			tasks: [{ task: verified, changes: [], diff: "", needsYou: ["Confirm the name repeat."] }],
+		});
+
+		expect(text(seen[0] as Context)).toContain(
+			"Already under Needs you, from the task reviews. Do not repeat these:\\n- t0001: Confirm the name repeat.",
+		);
 	});
 
 	it("skips a review when every tier is one model or the budget is used up, and says why an answer was not used", async () => {

@@ -10947,7 +10947,41 @@ export class AgentSession {
 			return false;
 		}
 
+		if (this._isUsageLimitBeyondRetry(message)) {
+			return false;
+		}
+
 		return true;
+	}
+
+	/** A provider's usage limit, from its structured failure, with when it lifts when the provider said. */
+	private _providerUsageLimit(message: AssistantMessage): { retryAt?: number } | undefined {
+		const details = this._getProviderStreamFailureDetails(message);
+		if (details?.kind !== "quota") {
+			return undefined;
+		}
+		return typeof details.retryAt === "number" ? { retryAt: details.retryAt } : {};
+	}
+
+	/**
+	 * Whether a usage limit outlasts what this session would wait for it. Every retry before the limit lifts fails the
+	 * same way, so only an unattended session waits, and only for a limit that lifts within its retry budget.
+	 */
+	private _isUsageLimitBeyondRetry(message: AssistantMessage): boolean {
+		const limit = this._providerUsageLimit(message);
+		if (!limit) {
+			return false;
+		}
+		const settings = this.settingsManager.getRetrySettings();
+		const unattended = retriesUnattended(settings, {
+			autonomous: this._autonomousState.enabled,
+			goalActive: this._goalState.status === "active",
+		});
+		if (limit.retryAt === undefined || !unattended) {
+			return true;
+		}
+		const streakStartedAt = this._retryAttempt > 0 ? (this._retryStreakStartedAt ?? Date.now()) : Date.now();
+		return limit.retryAt > streakStartedAt + settings.unattendedBudgetMs;
 	}
 
 	private _isFauxProviderQueueExhausted(message: AssistantMessage): boolean {
@@ -11145,7 +11179,12 @@ export class AgentSession {
 			return false;
 		}
 
-		const delayMs = retryDelayMs(settings, this._retryAttempt);
+		// A usage limit that lifts within the budget is waited out to its stated time, not guessed at with backoff.
+		const retryAt = this._providerUsageLimit(message)?.retryAt;
+		const delayMs =
+			retryAt === undefined
+				? retryDelayMs(settings, this._retryAttempt)
+				: Math.max(0, retryAt - Date.now()) + settings.baseDelayMs;
 
 		this._emit({
 			type: "auto_retry_start",

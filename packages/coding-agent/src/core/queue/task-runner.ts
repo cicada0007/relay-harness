@@ -28,6 +28,7 @@ import {
 	EXPECTED_CHANGED_LINES,
 	MAX_DESIGN_CONSULTS,
 	MAX_DONE_RETURNS,
+	type ProviderLimit,
 	type ResumedUsage,
 	type RunRequest,
 	type RunResult,
@@ -200,6 +201,8 @@ interface AttemptRunState {
 interface SessionEnd {
 	sessionFile?: string;
 	error?: string;
+	/** The provider's usage limit the session ended on, when it did. */
+	providerLimit?: ProviderLimit;
 	blocked?: boolean;
 	stoppedAtTurnBudget?: boolean;
 	/** The budget that ran out, when one did. */
@@ -267,6 +270,7 @@ export class QueueTaskRunner implements TaskRunner {
 			turns: state.turns - state.carried.turns,
 			...(resumed ? { resumed } : {}),
 			...(end.error ? { error: end.error } : {}),
+			...(end.providerLimit ? { providerLimit: end.providerLimit } : {}),
 			...(end.blocked ? { blocked: true } : {}),
 			...(end.stoppedAtTurnBudget ? { stoppedAtTurnBudget: true } : {}),
 			...(end.budget ? { budget: end.budget } : {}),
@@ -385,6 +389,8 @@ export class QueueTaskRunner implements TaskRunner {
 				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
+				// Nobody waits on a queue session, so priority processing (`/fast`) would only multiply its cost.
+				serviceTier: "default",
 				// Seeds only a new session; a resumed one keeps the goal it already has.
 				initialGoal: { objective: goalObjective(task) },
 				autonomous: {
@@ -624,7 +630,7 @@ export class QueueTaskRunner implements TaskRunner {
 				}
 				const failure = lastModelFailure(await connection.getMessages());
 				if (failure) {
-					return { ...end, error: failure };
+					return { ...end, ...failure };
 				}
 				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task.
 				if (
@@ -867,19 +873,33 @@ function viabilityFrom(answer: ConsultAnswer): ViabilityAnswer {
 	}
 }
 
-/** The last model call's failure, when the session ended on one. */
-function lastModelFailure(
-	messages: readonly { role: string; stopReason?: string; errorMessage?: string }[],
-): string | undefined {
+/**
+ * The last model call's failure, when the session ended on one. A provider's usage limit is named as such, since the
+ * session has already waited for it as long as it would (see `AgentSession`).
+ */
+export function lastModelFailure(
+	messages: readonly {
+		role: string;
+		stopReason?: string;
+		errorMessage?: string;
+		diagnostics?: readonly { type: string; details?: Record<string, unknown> }[];
+	}[],
+): { error: string; providerLimit?: ProviderLimit } | undefined {
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
 		if (message?.role !== "assistant") {
 			continue;
 		}
-		if (message.stopReason === "error" || message.stopReason === "aborted") {
-			return message.errorMessage ?? `the agent stopped with ${message.stopReason}`;
+		if (message.stopReason !== "error" && message.stopReason !== "aborted") {
+			return undefined;
 		}
-		return undefined;
+		const error = message.errorMessage ?? `the agent stopped with ${message.stopReason}`;
+		const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details;
+		if (message.stopReason !== "error" || failure?.kind !== "quota") {
+			return { error };
+		}
+		const retryAt = typeof failure.retryAt === "number" ? failure.retryAt : undefined;
+		return { error, providerLimit: { message: error, ...(retryAt === undefined ? {} : { retryAt }) } };
 	}
 	return undefined;
 }

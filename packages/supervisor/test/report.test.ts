@@ -123,6 +123,51 @@ describe("the run report (D-44)", () => {
 		);
 	});
 
+	it("says when to run again after the provider's usage limit stopped the run", () => {
+		const data = report({
+			stopReason: "provider_limit",
+			providerLimit: {
+				message: "You have hit your ChatGPT usage limit (free plan). It resets at 2026-10-16 10:12 UTC.",
+				retryAt: Date.parse("2026-10-16T10:12:45Z"),
+			},
+			waiting: [{ id: "t0002", title: "Later work", status: "queued" }],
+		});
+		const { text } = renderReport(data, "r");
+
+		expect(needsYou(data).map((item) => item.text)).toContain(
+			"The model provider's usage limit stopped the run, with 1 task still waiting: t0002 Later work. Run `relay queue run` again after 2026-10-16 10:12 UTC, or sign in with an account that has allowance left. The provider said: You have hit your ChatGPT usage limit (free plan). It resets at 2026-10-16 10:12 UTC.",
+		);
+		expect(summarize(data)).toContain("The run ended because the model provider's usage limit was reached");
+		expect(text).toContain("Run `relay queue run` again after 2026-10-16 10:12 UTC");
+	});
+
+	it("asks a test gate without per-test results for its JUnit output, and not lint or build", () => {
+		const task = reportTask({
+			attempts: [
+				{
+					attempt: 1,
+					outcome: "verified",
+					startedAt,
+					finishedAt: startedAt + 185_000,
+					turns: 7,
+					costUsd: 0.14,
+					commit: "334e18d3307b1111",
+					gates: [
+						{ command: "npm run test", exitCode: 0, timedOut: false, durationMs: 1200, test: true },
+						{ command: "npm run e2e", exitCode: 0, timedOut: false, durationMs: 300, test: true },
+						{ command: "npm run lint", exitCode: 0, timedOut: false, durationMs: 300, test: false },
+					],
+				},
+			],
+		});
+		const { text } = renderReport(report({ tasks: [task] }), "r");
+
+		expect(text).toContain(
+			"- t0001: `npm run e2e` passed in 0s, local, not sandboxed. It has no per-test results: name its JUnit output",
+		);
+		expect(text).toContain("- t0001: `npm run lint` passed in 0s, local, not sandboxed.\n");
+	});
+
 	it("has a Needs you item for every task not verified, open pull request, BLOCKED.md note, failing test and exhausted budget", () => {
 		const data = report({
 			stopReason: "spend_cap",

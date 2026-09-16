@@ -39,6 +39,8 @@ export interface GateResult {
 	durationMs: number;
 	/** Where it ran: `local, not sandboxed`, or `sandbox <id>` (D-50). */
 	where?: string;
+	/** Whether the blueprint lists it under `test`. Absent in records that did not say. */
+	test?: boolean;
 }
 
 /** A gate's JUnit output, copied into the run's artifacts (D-45). */
@@ -223,10 +225,20 @@ export interface StuckReport {
 	handoffs: number;
 }
 
+/** A model provider's usage limit: a plan's allowance or a billing quota, not a brief rate limit. */
+export interface ProviderLimit {
+	/** The provider's message, as the session showed it. */
+	message: string;
+	/** When the limit lifts, in epoch milliseconds, when the provider said. */
+	retryAt?: number;
+}
+
 export interface RunResult {
 	sessionFile?: string;
 	/** Why the run failed. A run stopped at its turn budget did not fail: its work is still verified. */
 	error?: string;
+	/** Set when the session ended on its provider's usage limit, which every later task would meet too. */
+	providerLimit?: ProviderLimit;
 	/** Turns this run used. */
 	turns?: number;
 	stoppedAtTurnBudget?: boolean;
@@ -269,6 +281,8 @@ export interface TaskReviewInput {
 	task: Task;
 	/** The request the task came from: its plan's prompt, or its own brief. */
 	request: string;
+	/** The other tasks planned from the same request (D-47). What they cover is not missing from this one. */
+	plannedWith?: Task[];
 	changes: FileChangeStatus[];
 	/** The task's diff, cut to a size a review can read. */
 	diff: string;
@@ -279,7 +293,8 @@ export interface TaskReviewInput {
 export interface RunReviewInput {
 	/** The requests the run's tasks came from, each once. */
 	requests: string[];
-	tasks: Array<{ task: Task; changes: FileChangeStatus[]; diff: string }>;
+	/** `needsYou` is what the task's own review already listed, so the run's review need not repeat it. */
+	tasks: Array<{ task: Task; changes: FileChangeStatus[]; diff: string; needsYou?: string[] }>;
 	signal?: AbortSignal;
 }
 

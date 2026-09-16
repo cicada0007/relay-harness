@@ -39,6 +39,9 @@ describe("classifyStreamFailure", () => {
 		[undefined, 529, "overloaded"],
 		["rate_limit_error", undefined, "rate_limit"],
 		[undefined, 429, "rate_limit"],
+		["usage_limit_reached", 429, "quota"],
+		["usage_not_included", undefined, "quota"],
+		["insufficient_quota", 429, "quota"],
 		["refusal", undefined, "refusal"],
 		["sensitive", undefined, "safety"],
 		["SAFETY", undefined, "safety"],
@@ -92,6 +95,21 @@ describe("extractStreamFailureInfo", () => {
 			status: 529,
 			requestId: "req_sdk",
 		});
+	});
+
+	test("carries when a usage limit lifts, when the error says", () => {
+		const limited = Object.assign(new Error("You have hit your ChatGPT usage limit."), {
+			code: "usage_limit_reached",
+			status: 429,
+			retryAt: 1_792_145_565_000,
+		});
+		expect(extractStreamFailureInfo(limited)).toMatchObject({
+			kind: "quota",
+			providerErrorType: "usage_limit_reached",
+			status: 429,
+			retryAt: 1_792_145_565_000,
+		});
+		expect(extractStreamFailureInfo(new Error("rate limited"))).not.toHaveProperty("retryAt");
 	});
 
 	test("extracts AWS SDK request id and exception name", () => {

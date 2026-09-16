@@ -1,6 +1,6 @@
 /**
  * The files `relay test browser init` writes (D-51). They were run with Playwright 1.63.0 before being copied here;
- * keep them free of backticks and `${`, and keep String.raw on any that holds a backslash.
+ * keep them free of backticks and `${` so they stay plain raw strings.
  */
 
 /** The Playwright release the profile pins. Its Chromium is the one sandbox templates install. */
@@ -37,22 +37,29 @@ export default defineConfig({
 	},
 	projects: [{ name: "chromium", use: { browserName: "chromium" } }],
 	// Start the app the tests visit, for example:
-	// webServer: { command: "npm run start", url: "http://127.0.0.1:3000", reuseExistingServer: false },
+	// webServer: {
+	// 	command: "npm run start",
+	// 	url: "http://127.0.0.1:3000",
+	// 	reuseExistingServer: false,
+	// },
 });
 `;
 
 export const PROFILE_MODULE = String.raw`/**
  * Relay's deterministic browser profile, added by "relay test browser init".
  *
- * Import test and expect from this file instead of from @playwright/test. Every test then runs with:
+ * Import test and expect from this file instead of from @playwright/test. Every test then
+ * runs with:
  * - a fixed viewport, locale, time zone and colour scheme, and reduced motion;
  * - animations and transitions finished at once;
- * - the clock frozen at PROFILE.frozenAt, with timers that fire only when the test moves the clock on;
+ * - the clock frozen at PROFILE.frozenAt, with timers that fire only when the test moves
+ *   the clock on;
  * - Math.random and crypto seeded from PROFILE.seed;
- * - third-party requests answered from the fixtures under e2e/fixtures/network, and refused when there is none.
- *   Record them with RELAY_BROWSER_RECORD=1.
+ * - third-party requests answered from the fixtures under e2e/fixtures/network, and refused
+ *   when there is none. Record them with RELAY_BROWSER_RECORD=1.
  *
- * A failed test keeps its trace, screenshot, video and console log under .relay/browser/results.
+ * A failed test keeps its trace, screenshot, video and console log under
+ * .relay/browser/results.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -87,9 +94,10 @@ export const test = base.extend<{ fixture: <T>(name: string) => T }>({
 		const lines: string[] = [];
 		page.on("console", (message) => lines.push("[" + message.type() + "] " + message.text()));
 		page.on("pageerror", (error) => lines.push("[pageerror] " + error.message));
-		page.on("requestfailed", (request) =>
-			lines.push("[requestfailed] " + request.method() + " " + request.url() + " " + (request.failure()?.errorText ?? "")),
-		);
+		page.on("requestfailed", (request) => {
+			const reason = request.failure()?.errorText ?? "";
+			lines.push("[requestfailed] " + request.method() + " " + request.url() + " " + reason);
+		});
 		await use(page);
 		if (testInfo.status !== testInfo.expectedStatus && lines.length > 0) {
 			// Beside the trace, where Relay collects it; an attachment would be a second copy.
@@ -114,16 +122,26 @@ async function freezeClock(context: BrowserContext): Promise<void> {
 	await context.clock.pauseAt(frozenAt);
 }
 
-async function answerThirdParty(context: BrowserContext, baseURL: string | undefined, testInfo: TestInfo): Promise<void> {
+async function answerThirdParty(
+	context: BrowserContext,
+	baseURL: string | undefined,
+	testInfo: TestInfo,
+): Promise<void> {
 	const hosts = [...OWN_HOSTS];
 	if (baseURL) {
-		hosts.push(new URL(baseURL).hostname.replace(/[^a-z0-9-]/g, (character) => "\\" + character));
+		const host = new URL(baseURL).hostname;
+		hosts.push(host.replace(/[^a-z0-9-]/g, (character) => "\\" + character));
 	}
 	const thirdParty = new RegExp("^https?://(?!(?:" + hosts.join("|") + ")(?::\\d+)?/)");
 	const har = networkFixture(testInfo);
 	if (process.env.RELAY_BROWSER_RECORD === "1") {
 		mkdirSync(dirname(har), { recursive: true });
-		await context.routeFromHAR(har, { url: thirdParty, update: true, updateContent: "embed", updateMode: "minimal" });
+		await context.routeFromHAR(har, {
+			url: thirdParty,
+			update: true,
+			updateContent: "embed",
+			updateMode: "minimal",
+		});
 	} else if (existsSync(har)) {
 		await context.routeFromHAR(har, { url: thirdParty, notFound: "abort" });
 	} else {
@@ -170,16 +188,18 @@ function seedRandom(seed: number): void {
 			bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
 			bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
 			const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-			return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+			const parts = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20)];
+			return [...parts, hex.slice(20)].join("-");
 		}) as typeof crypto.randomUUID;
 	}
 }
 
-/** Runs in the page: animations and transitions end as soon as they start, and the caret does not blink. */
+/** Runs in the page: animations and transitions end at once, and the caret does not blink. */
 function finishAnimations(): void {
 	const css =
-		"*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;" +
-		"transition-duration:0s!important;transition-delay:0s!important;scroll-behavior:auto!important;" +
+		"*,*::before,*::after{animation-duration:0s!important;" +
+		"animation-delay:0s!important;transition-duration:0s!important;" +
+		"transition-delay:0s!important;scroll-behavior:auto!important;" +
 		"caret-color:transparent!important}";
 	const add = (): void => {
 		const style = document.createElement("style");
@@ -196,7 +216,8 @@ function finishAnimations(): void {
 `;
 
 export const PROFILE_SPEC = `/**
- * Checks that Relay's browser profile is in force. Safe to delete once the suite has tests of its own.
+ * Checks that Relay's browser profile is in force. Safe to delete once the suite has tests
+ * of its own.
  */
 
 import { expect, PROFILE, test } from "./relay/profile";
@@ -238,7 +259,11 @@ test("timers wait for the test to move the clock", async ({ page }) => {
 });
 
 test("random numbers repeat from page to page", async ({ context, page }) => {
-	const draw = () => [Math.random(), Math.random(), Array.from(crypto.getRandomValues(new Uint8Array(4)))];
+	const draw = () => [
+		Math.random(),
+		Math.random(),
+		Array.from(crypto.getRandomValues(new Uint8Array(4))),
+	];
 	await page.goto(PAGE);
 	const first = await page.evaluate(draw);
 	const other = await context.newPage();
@@ -258,5 +283,13 @@ test("third-party requests without a recorded fixture are refused", async ({ pag
 });
 `;
 
-export const FIXTURES_README =
-	"# Browser test fixtures\n\nRelay's browser profile (e2e/relay/profile.ts) reads two kinds of fixture from here.\n\n- **network/<spec file>/<test title>.har**: the third-party responses a test gets. A test's requests to hosts other\n  than the app's are answered from its file, and refused when the file has none. Record a test's file by running it\n  with RELAY_BROWSER_RECORD=1, then commit it.\n- **data/<name>.json**: test data a test asks for by name, with the fixture function: fixture(\"customer\").\n";
+export const FIXTURES_README = `# Browser test fixtures
+
+Relay's browser profile (e2e/relay/profile.ts) reads two kinds of fixture from here.
+
+- **network/<spec file>/<test title>.har**: the third-party responses a test gets. A test's
+  requests to hosts other than the app's are answered from its file, and refused when the
+  file has none. Record a test's file by running it with RELAY_BROWSER_RECORD=1, then commit it.
+- **data/<name>.json**: test data a test asks for by name, with the fixture function:
+  fixture("customer").
+`;

@@ -515,3 +515,78 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 - **`relay test browser verify --runs 5`** runs the project's own `playwright test` with `CI=1` and compares each test's JUnit result across runs. A test with more than one result, or missing from a run, is flaky, and the command exits 1. A test that fails every time is reported, but it is not a disagreement.
 - **Detection** proposes `<manager> run test:browser` after the other tests when package.json has that script and a Playwright config exists. As a command that writes its own JUnit, it is tried once. A failure leaves it out with the reason.
 - **Checked** on 16 Sep with Playwright 1.63.0 and its cached Chromium: the example spec passed five runs in a row through `verify`, a hand-written HAR answered a third-party fetch, and a failing test left a trace, screenshot, video and console log.
+
+### D-52 The Step 4 release comparison, run on a stand-in
+
+- **Why a stand-in:** the customer's overnight prompt, Friday run and hand-tested browser flows (B-02) are not on this machine. The founder's Friday sessions are infrastructure work, not a customer run. So the comparison ran on a request written to the same shape, and the gate stays open until it runs on the real one.
+- **The stand-in:**
+  - **Repository:** a small notes app with a seeded bug, tests, lint, build, and Relay's browser profile.
+  - **Request:** six parts in one prompt: delete, search, relative times, title validation, the header count bug, and API docs. It also asks that every change has unit tests and that browser tests import Relay's profile.
+  - **Hidden judge:** it merges each arm's verified branches onto main, runs the gates, and checks each part through the API and plain Playwright. It scores 0 of 6 on the base and 6 of 6 on a reference solution. A separate check tests the request's "how" rules (a pure formatter in `src/` with its own tests, and specs that import the profile). That check is not scored; each miss should appear under Needs you.
+- **Arms:**
+  - **Baseline:** the Friday shape. One model does everything, the whole request is one task, checks run on this machine, and there is no Decider.
+  - **Routed:** everything on. The Decider plans, routes, consults and reviews; workers run on the strong and fast tiers; checks run in Relay's E2B sandboxes.
+- **Pair 1 (16 Sep; tiers in the wrong price order):** the Decider was gpt-5.6-terra ($2.50 in, $15 out per million tokens) and the strong tier was gpt-5.5 ($5 and $30).
+
+  | | Baseline (terra) | Routed |
+  | --- | --- | --- |
+  | Resolved, hidden judge | 6 of 6 | 6 of 6 |
+  | "How" rules | all kept | formatter only re-exported from `src/` |
+  | Tasks | 1, verified at the first attempt | 3 in a chain, each verified at the first attempt |
+  | Tests in the final suite | 22 | 24 (58 counting each check) |
+  | Where checks ran | this machine | 3 sandboxes, 4 minutes, no fallback |
+  | Spend at standard rates | $0.66 | $1.69: $1.57 workers, $0.11 Decider |
+  | Decider share | none | 6.7% |
+  | Needs you | merge the branch | 3 merges and 4 review items, one of them the `src/` miss |
+
+  - **Browser tests:** in both merged results they agree across five runs of `relay test browser verify` (8 tests and 9 tests).
+  - **Recorded spend** was $1.31 and $4.05. The workers ran at priority processing (see the service-tier bullet below), which costs 2× for terra and 2.5× for gpt-5.5. The standard figures above re-price the same recorded tokens.
+- **Pair 1, re-priced in the right order:** these are estimates on the same tokens, not measurements. All on gpt-5.5, the baseline would cost $1.31. The routed arm, with terra workers and a gpt-5.5 Decider, would cost $1.01: 23% less, with the Decider at 22% of spend.
+- **Pair 2** was meant to rerun this with the Codex tiers in price order. It could not run: from 15:53 UTC the Codex login's free ChatGPT plan refused every call with `usage_limit_reached`, until 16 Oct 10:12 UTC.
+- **Pair 3 (16 Sep; tiers in price order):** this pair used the machine's Anthropic sign-in (OAuth) instead.
+  - **Baseline:** Opus 5 ($5 in, $25 out) for everything.
+  - **Routed:** Opus 5 as the Decider, Sonnet 5 ($2 and $10, now its standard price) as the strong tier, and Haiku 4.5 as the fast tier.
+  - **Fable 5.1:** it was the first choice for the frontier model, but the sign-in path refuses it. The provider identifies itself to the API as Claude Code 2.1.75, and Fable 5.1 needs 2.1.251 or newer. That identity string was left as it is.
+
+  | | Baseline (Opus 5) | Routed, first run | Routed, with the review fix |
+  | --- | --- | --- | --- |
+  | Resolved, hidden judge | 6 of 6 | 6 of 6 | 6 of 6 |
+  | "How" rules | all kept | all kept | all kept |
+  | Tasks | 1, first attempt | 2 in a chain, each at the first attempt | 2 in a chain, each at the first attempt |
+  | Worker turns | 21 | 75 | 64 |
+  | Tests in the final suite | 39 | 33 | 36 |
+  | Where checks ran | this machine | 2 sandboxes, 1 minute each | 2 sandboxes, 1 minute each |
+  | Spend | $1.20 | $2.05 | $1.25 |
+  | Frontier (Opus 5) spend | $1.20, 100% | $0.34, 16.7% | $0.31, 24.6% |
+  | Browser tests, 5 runs of `verify` | 11 agree | 11 agree | 13 agree |
+
+  - **Spend:** routing cut frontier spend by about 72%. Total spend was 4% to 71% higher, because Sonnet takes about three times Opus's turns on this request.
+  - **Frontier share:** on a request this small, the Decider's fixed costs (plan, consults, two task reviews and a run review) come to about $0.31. That is why the share lands near 25%. On a larger overnight request, worker spend grows and that share falls.
+- **Needs you:**
+  - **Both arms were complete:** nothing the hidden judge or the rules check found was missing.
+  - **Noise in the first routed run:**
+    - one task's review asked about work its sibling task covered;
+    - the run review restated four task items.
+  - **Checked by hand:** a route the review flagged, `/src/*` serving the whole `src/` folder, is not open to path traversal. URL parsing collapses `..` segments and leaves encoded slashes encoded, and every probe answered 404.
+- **Gate status on the stand-in:** every criterion is measured and met.
+  - resolved rate unchanged, 6 of 6;
+  - frontier share under 25% in both routed runs;
+  - browser tests deterministic across five runs in all three results;
+  - Needs you complete.
+- **Still open (B-02):** the same comparison on the customer's own prompt, against their Friday run.
+  - That run happened on the customer's machine.
+  - This version did not report sessions, and nothing from 11 Sep is in `agent_sessions`.
+  - The prompt, files and pull requests can only come from the customer.
+- **What the comparison found, all fixed with tests in the release-gate PR:**
+  - **Retries on a usage limit.** An unattended session kept retrying a usage limit for its whole two-hour budget, twice per task. An overnight queue would have spent the night on retries.
+    - Codex errors now carry the provider's code, so a usage limit is a `quota` failure with the time it lifts.
+    - An unattended session waits only when that time is inside its retry budget, and then until that time. Otherwise it stops at once. An attended session never retries one.
+    - The queue puts the task back without spending its attempt, stops with `provider_limit`, and exits 3. The report's Needs you says when to run again.
+  - **Priority tier.** Queue workers inherited the interactive `defaultServiceTier: priority` (`/fast`). Nobody waits on a queue session, so workers now run at the standard tier, and the run says so when the default is priority.
+  - **Price order.** `queue plan` and `queue run` warn when a tier costs more per token than the tier above it.
+  - **JUnit note.** The report no longer tells lint and build commands to add JUnit output. The blueprint's `test` gates are marked, and only they get the note.
+  - **Line width.** The browser profile's generated files keep lines within 100 columns, since the stand-in's own lint rejected them.
+  - **Review context.**
+    - A task's review now sees the other tasks planned from the same request, and treats what they cover as theirs.
+    - The run review now sees every task review's Needs you, at the end of its request, and must not repeat or reword those items.
+    - Replayed twice on the routed run's real inputs, the run review listed only new items: merge order, an untested build path, and search logic without unit tests.

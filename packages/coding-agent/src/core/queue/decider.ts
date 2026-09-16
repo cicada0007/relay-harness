@@ -184,13 +184,14 @@ export const TASK_REVIEW_SYSTEM_PROMPT = [
 	"- summary: three to six sentences on what was asked, what the change does, and what it leaves undone.",
 	"- changes: every changed file, once. major is true for a change to behaviour, a public API, a schema or migration, or dependencies, and false for refactors, tests, docs and formatting. reason is one short line.",
 	'- needs_you: what a person must do or check before merging, such as a secret to set, a migration to apply, or a choice the change made that they should confirm. Leave it empty when there is nothing; do not list "review and merge".',
+	"When other tasks were planned from the same request, the parts they cover are theirs: do not list them as left undone or as needing a person.",
 ].join("\n");
 
 export const RUN_REVIEW_SYSTEM_PROMPT = [
 	"You are the Decider for an unattended coding queue. The run below has ended. Review what it delivered against what was asked, for the person who reads its report in the morning.",
 	'Answer with one JSON object and nothing else: {"summary": "...", "needs_you": ["..."]}.',
 	"- summary: three to six sentences on what was asked, what was delivered, and what was not.",
-	"- needs_you: what a person must do that the review of each task would not say already: work that is missing, tasks whose branches will conflict, follow-up tasks worth adding. Leave it empty when there is nothing, and do not list merging each pull request.",
+	"- needs_you: only what no task review lists already: work missing from every task, tasks whose branches will conflict, follow-up tasks worth adding. The task reviews' items are at the end of the request, and the report shows them; do not repeat one, reword one, or fold one into a new item. Leave it empty when there is nothing new, and do not list merging each pull request.",
 ].join("\n");
 
 /** What a consult shows the Decider (D-48): a fixed, small packet. */
@@ -240,6 +241,19 @@ export function buildTaskReviewRequest(input: TaskReviewInput): string {
 		...(text.trim() === input.request.trim()
 			? []
 			: [`The task, ${task.id} "${task.title}":\n<task>\n${cut(text, MAX_BRIEF_CHARS)}\n</task>`]),
+		...(input.plannedWith && input.plannedWith.length > 0
+			? [
+					`The other tasks planned from this request, which cover the rest of it:\n${cut(
+						input.plannedWith
+							.map(
+								(other) =>
+									`- ${other.id} "${other.title}"${other.doneCriteria?.length ? `, done when: ${other.doneCriteria.join("; ")}` : ""}`,
+							)
+							.join("\n"),
+						MAX_BRIEF_CHARS,
+					)}`,
+				]
+			: []),
 		`The changed files:\n${input.changes.map((change) => `- ${change.path} (${change.status})`).join("\n") || "- none"}`,
 		`The diff:\n<diff>\n${input.diff}\n</diff>`,
 	].join("\n\n");
@@ -272,6 +286,11 @@ export function buildRunReviewRequest(input: RunReviewInput): string {
 				`<diff>\n${diff}\n</diff>`,
 			].join("\n"),
 		);
+	}
+	const listed = input.tasks.flatMap(({ task, needsYou }) => (needsYou ?? []).map((item) => `- ${task.id}: ${item}`));
+	if (listed.length > 0) {
+		// Last, so the list the answer must not repeat is the nearest thing to the answer.
+		sections.push(`Already under Needs you, from the task reviews. Do not repeat these:\n${listed.join("\n")}`);
 	}
 	return sections.join("\n\n");
 }
