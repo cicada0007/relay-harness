@@ -37,24 +37,10 @@ export class FleetReader {
 		} catch (error) {
 			daemonsNote = `Daemons could not be listed: ${error instanceof Error ? error.message : String(error)}`;
 		}
-		const queueRuns: PanelFleet["queueRuns"] = [];
+		const queueRuns = await this.queueRuns(now);
 		const providerWaits: PanelFleet["providerWaits"] = [];
 		for (const queue of await this.state.queues()) {
 			const runs = await this.state.runs(queue.key);
-			if (queue.run) {
-				const latest = runs.find((run) => run.finishedAt === undefined);
-				const events = latest ? await this.state.runEvents(queue.key, latest.id) : [];
-				const until = events.find((event) => event.type === "run.started")?.until;
-				queueRuns.push({
-					queueKey: queue.key,
-					queueName: queue.name,
-					pid: queue.run.pid,
-					heartbeatAt: queue.run.heartbeatAt,
-					responding: now - queue.run.heartbeatAt < HEARTBEAT_STALE_MS,
-					...(latest ? { runId: latest.id, startedAt: latest.startedAt } : {}),
-					...(typeof until === "string" && Number.isFinite(Date.parse(until)) ? { until: Date.parse(until) } : {}),
-				});
-			}
 			for (const run of runs.slice(0, 20)) {
 				if (run.stopReason !== "provider_limit") continue;
 				const finished = [...(await this.state.runEvents(queue.key, run.id))]
@@ -87,6 +73,36 @@ export class FleetReader {
 			providerWaits: providerWaits.slice(0, 20),
 			capacity: { concurrentTasksPerRun: 1 },
 		};
+	}
+
+	/** The queue runs working this machine's repositories, with their heartbeats and when each stops starting tasks. */
+	async queueRuns(now = Date.now()): Promise<PanelFleet["queueRuns"]> {
+		const queueRuns: PanelFleet["queueRuns"] = [];
+		for (const queue of await this.state.queues()) {
+			if (!queue.run) continue;
+			const latest = (await this.state.runs(queue.key)).find((run) => run.finishedAt === undefined);
+			const events = latest ? await this.state.runEvents(queue.key, latest.id) : [];
+			const until = events.find((event) => event.type === "run.started")?.until;
+			queueRuns.push({
+				queueKey: queue.key,
+				queueName: queue.name,
+				pid: queue.run.pid,
+				heartbeatAt: queue.run.heartbeatAt,
+				responding: now - queue.run.heartbeatAt < HEARTBEAT_STALE_MS,
+				...(latest ? { runId: latest.id, startedAt: latest.startedAt } : {}),
+				...(typeof until === "string" && Number.isFinite(Date.parse(until)) ? { until: Date.parse(until) } : {}),
+			});
+		}
+		return queueRuns;
+	}
+
+	/** Daemons that answer with this version's protocol. None when they cannot be listed. */
+	async runningDaemons(): Promise<number> {
+		try {
+			return (await this.discovered()).filter((daemon) => daemon.status === "current").length;
+		} catch {
+			return 0;
+		}
 	}
 
 	/** Interactive sessions the daemons hold, for the Runs page. */

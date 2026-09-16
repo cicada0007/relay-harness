@@ -1,0 +1,566 @@
+/**
+ * The controls `relay panel` and `relay remote` share (D-56, D-57). Each is one engine call, or a command on the control
+ * channel of the run working a queue, so a command sent from relayevals.com can do nothing the panel cannot, and is held
+ * to the same ceilings. These act; the caller writes the audit line.
+ *
+ * A refusal is an HttpError: the panel answers with its status, and `relay remote` acks the command as refused with its
+ * message. Engine refusals keep the engine's own words.
+ */
+
+import {
+	type ControlCommand,
+	formatUsd,
+	type QueueFile,
+	type QueuePause,
+	type QueueQuarantine,
+	QueueStore,
+	type RepoPolicy,
+	runningSupervisor,
+	sendControl,
+	type Task,
+	type TaskBudgets,
+} from "@relay/supervisor";
+import { APP_NAME } from "../../config.js";
+import type { AuditLog } from "../../panel/audit.js";
+import {
+	HttpError,
+	optionalInteger,
+	optionalNumber,
+	optionalText,
+	priorityOf,
+	refused,
+	refusedAsync,
+	stringList,
+	text,
+} from "../../panel/http.js";
+import { repoPolicyFrom, saveOrgPolicy } from "../../panel/policies-view.js";
+import type { PanelState } from "../../panel/state.js";
+import { startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
+import {
+	checkTaskBudgets,
+	type EffectivePolicy,
+	effectivePolicy,
+	type OrgPolicy,
+	readOrgPolicy,
+} from "../queue/policy.js";
+import type { SettingsManager } from "../settings-manager.js";
+import { FLEET_ACTIONS, type FleetAction, type FleetCommand } from "./snapshot.js";
+
+/** A request body or a command's arguments: untrusted fields, checked by each action. */
+export type ActionArgs = Readonly<Record<string, unknown>>;
+
+export interface QueueScope {
+	key: string;
+	dir: string;
+	store: QueueStore;
+	file: QueueFile;
+	agentDir: string;
+}
+
+export async function openQueueScope(state: PanelState, agentDir: string, key: string): Promise<QueueScope> {
+	const dir = state.queueDir(key);
+	const file = await state.readQueueFile(key);
+	if (!dir || !file) throw new HttpError(404, "No such queue on this machine.");
+	return { key, dir, store: new QueueStore(dir), file, agentDir };
+}
+
+/** The ceilings in force, read at the moment of the change, since either layer may have changed since the scope opened. */
+export async function queueCeilings(scope: QueueScope): Promise<EffectivePolicy> {
+	return effectivePolicy(await readOrgPolicy(scope.agentDir), (await scope.store.read()).policy);
+}
+
+export async function findQueueTask(scope: QueueScope, id: string): Promise<Task> {
+	const task = (await scope.store.read()).tasks.find((candidate) => candidate.id === id);
+	if (!task) throw new HttpError(404, `No task ${id} in this queue.`);
+	return task;
+}
+
+/** A run reads only the commands sent after it started, so a command reaches an attempt only while a run works it. */
+export async function isTaskLive(scope: QueueScope, task: Task): Promise<boolean> {
+	return task.status === "running" && (await runningSupervisor(scope.dir)) !== undefined;
+}
+
+function notLive(task: Task, what: string): HttpError {
+	return new HttpError(
+		409,
+		task.status === "running"
+			? `Task ${task.id} stopped mid-attempt and no run is working it, so ${what} would never arrive. Start the run first.`
+			: `Task ${task.id} is ${task.status}. ${what[0]?.toUpperCase()}${what.slice(1)} reaches only a running task.`,
+	);
+}
+
+function budgetsFrom(args: ActionArgs): Partial<TaskBudgets> {
+	const turns = optionalInteger(args.turns, "turns");
+	const usd = optionalNumber(args.usd, "usd");
+	return { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) };
+}
+
+export async function addQueueTask(
+	scope: QueueScope,
+	args: ActionArgs,
+): Promise<{ task: Task; budgets: Partial<TaskBudgets> }> {
+	const brief = text(args.text, "text");
+	const priority = priorityOf(args.priority);
+	const budgets = budgetsFrom(args);
+	const ceilings = await queueCeilings(scope);
+	refused(() => checkTaskBudgets(ceilings, budgets));
+	const added = await refusedAsync(() =>
+		scope.store.addTask({
+			title: brief,
+			brief,
+			...(priority ? { priority } : {}),
+			...(Object.keys(budgets).length > 0 ? { budgets } : {}),
+		}),
+	);
+	return { task: added.task, budgets };
+}
+
+export async function retryQueueTask(
+	scope: QueueScope,
+	id: string,
+	args: ActionArgs,
+): Promise<{ task: Task; budgets: Partial<TaskBudgets>; note?: string }> {
+	const budgets = budgetsFrom(args);
+	const note = optionalText(args.note);
+	const ceilings = await queueCeilings(scope);
+	refused(() => checkTaskBudgets(ceilings, budgets));
+	const task = await refusedAsync(() => scope.store.retryTask(id, { ...(note ? { note } : {}), budgets }));
+	return { task, budgets, ...(note ? { note } : {}) };
+}
+
+export async function setQueueTaskPriority(
+	scope: QueueScope,
+	id: string,
+	args: ActionArgs,
+): Promise<{ task: Task; priority: Task["priority"] }> {
+	const priority = priorityOf(args.priority);
+	if (!priority) throw new HttpError(400, "Priority is high, normal or low.");
+	const task = await refusedAsync(() => scope.store.setPriority(id, priority));
+	return { task, priority };
+}
+
+export type TaskMove = { before: string } | { position: "top" | "bottom" };
+
+export async function moveQueueTask(
+	scope: QueueScope,
+	id: string,
+	args: ActionArgs,
+): Promise<{ task: Task; to: TaskMove }> {
+	const before = optionalText(args.before);
+	const position = args.position === "top" || args.position === "bottom" ? args.position : undefined;
+	if (!before && !position) throw new HttpError(400, "Say where to move the task: before a task, top or bottom.");
+	const to: TaskMove = before ? { before } : { position: position ?? "top" };
+	const task = await refusedAsync(() => scope.store.moveTask(id, to));
+	return { task, to };
+}
+
+/** Saves the budgets for the next attempt, and sends them to a running attempt when a run works it. */
+export async function budgetQueueTask(
+	scope: QueueScope,
+	id: string,
+	args: ActionArgs,
+): Promise<{ task: Task; before: Task; command?: ControlCommand }> {
+	const budgets = budgetsFrom(args);
+	if (budgets.turns === undefined && budgets.usd === undefined) {
+		throw new HttpError(400, "Give turns, a spend budget, or both.");
+	}
+	const ceilings = await queueCeilings(scope);
+	refused(() => checkTaskBudgets(ceilings, budgets));
+	const before = await findQueueTask(scope, id);
+	const task = await refusedAsync(() => scope.store.setBudgets(id, budgets));
+	const command = (await isTaskLive(scope, before))
+		? await sendControl(scope.dir, { action: "budget", taskId: id, ...budgets })
+		: undefined;
+	return { task, before, ...(command ? { command } : {}) };
+}
+
+export async function splitQueueTask(scope: QueueScope, id: string, args: ActionArgs): Promise<Task[]> {
+	const parts = stringList(args.parts, "parts")
+		.map((part) => part.trim())
+		.filter(Boolean);
+	return refusedAsync(() => scope.store.splitTask(id, parts));
+}
+
+export type CancelResult = { command: ControlCommand; note?: string } | { task: Task; note?: string };
+
+/** A waiting task is removed; a running one is cancelled through its run's control channel, and only while a run works it. */
+export async function cancelQueueTask(scope: QueueScope, id: string, args: ActionArgs): Promise<CancelResult> {
+	const note = optionalText(args.note);
+	const task = await findQueueTask(scope, id);
+	if (task.status === "running") {
+		if (!(await isTaskLive(scope, task))) throw notLive(task, "a cancel");
+		const command = await sendControl(scope.dir, { action: "cancel", taskId: id, ...(note ? { note } : {}) });
+		return { command, ...(note ? { note } : {}) };
+	}
+	const cancelled = await refusedAsync(() => scope.store.cancelTask(id, note));
+	return { task: cancelled, ...(note ? { note } : {}) };
+}
+
+export async function messageQueueTask(scope: QueueScope, id: string, args: ActionArgs): Promise<ControlCommand> {
+	const message = text(args.text, "text").trim();
+	const task = await findQueueTask(scope, id);
+	if (!(await isTaskLive(scope, task))) throw notLive(task, "a message");
+	return sendControl(scope.dir, { action: "message", taskId: id, text: message });
+}
+
+export function pauseQueue(scope: QueueScope, reason: string): Promise<QueuePause> {
+	return scope.store.pause(reason);
+}
+
+export function resumeQueue(scope: QueueScope): Promise<boolean> {
+	return refusedAsync(() => scope.store.resume());
+}
+
+/** The pid signalled, or undefined when no run was working the queue. */
+export function stopQueue(scope: QueueScope): Promise<number | undefined> {
+	return stopQueueRun(scope.dir);
+}
+
+export async function runQueue(
+	scope: QueueScope,
+	input: { hours?: number; spendCapUsd?: number },
+	start: typeof startUnattendedRun = startUnattendedRun,
+): Promise<UnattendedStart> {
+	const queue = await scope.store.read();
+	if (queue.quarantined) throw new HttpError(409, "The repository is quarantined. Lift the quarantine first.");
+	if (queue.paused) throw new HttpError(409, "The queue is paused. Resume it first.");
+	return start({
+		repoPath: scope.file.repo.path,
+		queueDir: scope.dir,
+		...(input.hours === undefined ? {} : { deadline: Date.now() + input.hours * 3_600_000 }),
+		...(input.spendCapUsd === undefined ? {} : { spendCapUsd: input.spendCapUsd }),
+	});
+}
+
+/** Pauses the queue until a person lifts the quarantine, and stops the run working it. */
+export async function quarantineQueue(
+	dir: string,
+	reason: string | undefined,
+): Promise<{ quarantined: QueueQuarantine; stopped?: number }> {
+	const quarantined = await new QueueStore(dir).quarantine(reason);
+	const stopped = await stopQueueRun(dir);
+	return { quarantined, ...(stopped ? { stopped } : {}) };
+}
+
+export function unquarantineQueue(scope: QueueScope): Promise<boolean> {
+	return scope.store.liftQuarantine();
+}
+
+/** Replaces the repository's ceilings, which must stay at or below the organization's. */
+export async function setQueuePolicy(
+	scope: QueueScope,
+	args: ActionArgs,
+): Promise<{ before?: RepoPolicy; saved?: RepoPolicy }> {
+	const next = await refusedAsync(() => repoPolicyFrom(scope.agentDir, args));
+	const before = (await scope.store.read()).policy;
+	const saved = await refusedAsync(() => scope.store.setPolicy(next));
+	return { ...(before ? { before } : {}), ...(saved ? { saved } : {}) };
+}
+
+/** Replaces the organization's ceilings. */
+export async function setOrganizationPolicy(
+	agentDir: string,
+	args: ActionArgs,
+): Promise<{ before: OrgPolicy; saved: OrgPolicy }> {
+	const before = await readOrgPolicy(agentDir);
+	const saved = await refusedAsync(() => saveOrgPolicy(agentDir, args));
+	return { before, saved };
+}
+
+export async function setLearningEnabled(
+	settings: Pick<SettingsManager, "setAutoRefineEnabled" | "flush">,
+	enabled: boolean,
+): Promise<void> {
+	settings.setAutoRefineEnabled(enabled);
+	await settings.flush();
+}
+
+/** Every queue stops taking tasks; running attempts finish. */
+export async function pauseAllQueues(state: PanelState, reason: string): Promise<string[]> {
+	const keys = await state.queueKeys();
+	for (const key of keys) {
+		const dir = state.queueDir(key);
+		if (dir) await new QueueStore(dir).pause(reason);
+	}
+	return keys;
+}
+
+/** Every queue pauses and every queue run stops; their attempts go back to their queues. */
+export async function stopAllQueues(state: PanelState, reason: string): Promise<{ keys: string[]; stopped: number[] }> {
+	const keys = await state.queueKeys();
+	const stopped: number[] = [];
+	for (const key of keys) {
+		const dir = state.queueDir(key);
+		if (!dir) continue;
+		await new QueueStore(dir).pause(reason);
+		const pid = await stopQueueRun(dir);
+		if (pid) stopped.push(pid);
+	}
+	return { keys, stopped };
+}
+
+// ---------------------------------------------------------------------------
+// Commands from relayevals.com (D-57)
+// ---------------------------------------------------------------------------
+
+/** A command older than this when it arrives is refused: whoever sent it has stopped waiting for it. */
+export const COMMAND_TTL_MS = 10 * 60 * 1000;
+
+export const CONTROL_OFF_MESSAGE = `This machine does not take commands from relayevals.com. Turn it on with \`${APP_NAME} remote on --control\`.`;
+
+const COMMAND_ID = /^fc_[0-9a-f]{24}$/;
+const TASK_ID = /^t\d{4,}$/;
+const QUEUE_ACTIONS = new Set<FleetAction>([
+	"queue.pause",
+	"queue.resume",
+	"queue.stop",
+	"queue.run",
+	"queue.quarantine",
+	"queue.unquarantine",
+	"queue.add",
+	"policy.repo",
+]);
+
+export interface FleetCommandDeps {
+	agentDir: string;
+	state: PanelState;
+	settingsManager: Pick<SettingsManager, "setAutoRefineEnabled" | "flush">;
+	audit: AuditLog;
+	/** Whether this machine takes commands, as `remote.json` says now. */
+	controlEnabled: boolean;
+	/** When the sync that carried the command was answered. */
+	receivedAt: number;
+	/** Starts a queue run in the background; tests replace it. */
+	startRun?: typeof startUnattendedRun;
+}
+
+export interface FleetCommandResult {
+	status: "applied" | "refused";
+	message: string;
+}
+
+/**
+ * A command as the server sent it, or undefined when it is not one this machine can read or ack. An unknown action is
+ * kept, so it can be refused by name.
+ */
+export function readFleetCommand(value: unknown): FleetCommand | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const record = value as Record<string, unknown>;
+	const { id, createdAt, createdBy, queueKey, taskId, action, args } = record;
+	if (typeof id !== "string" || !COMMAND_ID.test(id)) return undefined;
+	if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return undefined;
+	if (typeof action !== "string") return undefined;
+	return {
+		id,
+		createdAt,
+		createdBy: typeof createdBy === "string" ? createdBy.slice(0, 60) : "unknown",
+		...(typeof queueKey === "string" ? { queueKey } : {}),
+		...(typeof taskId === "string" ? { taskId } : {}),
+		// Checked against FLEET_ACTIONS before anything is applied, and refused by name when it is not one of them.
+		action: action as FleetAction,
+		args: args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {},
+	};
+}
+
+/**
+ * Applies one command through the same functions as the panel, and writes it to the audit log as `remote.<action>`.
+ * Resolves with what happened; never rejects.
+ */
+export async function applyFleetCommand(command: FleetCommand, deps: FleetCommandDeps): Promise<FleetCommandResult> {
+	let result: FleetCommandResult;
+	try {
+		result = await decide(command, deps);
+	} catch (error) {
+		result = { status: "refused", message: error instanceof Error ? error.message : String(error) };
+	}
+	const known = isFleetAction(command.action);
+	const target = known ? [command.queueKey, command.taskId].filter(Boolean).join(" ") : "";
+	try {
+		await deps.audit.append(`remote.${known ? command.action : "unknown"}`, target || undefined, {
+			command: command.id,
+			by: command.createdBy,
+			status: result.status,
+		});
+	} catch (error) {
+		result = {
+			...result,
+			message: `${result.message} The audit log could not be written: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+	return result;
+}
+
+function isFleetAction(value: string): value is FleetAction {
+	return FLEET_ACTIONS.some((action) => action === value);
+}
+
+const applied = (message: string): FleetCommandResult => ({ status: "applied", message });
+const refusal = (message: string): FleetCommandResult => ({ status: "refused", message });
+
+async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<FleetCommandResult> {
+	if (!deps.controlEnabled) return refusal(CONTROL_OFF_MESSAGE);
+	if (deps.receivedAt - command.createdAt > COMMAND_TTL_MS) {
+		return refusal("The command expired: it was sent more than 10 minutes before this machine received it.");
+	}
+	if (!isFleetAction(command.action)) {
+		return refusal(`This version of Relay does not know the action ${command.action}. Update Relay on this machine.`);
+	}
+	const problem = checkArgs(command);
+	if (problem) return refusal(problem);
+	const { args, createdBy } = command;
+	const by = createdBy.replace(/[^A-Za-z0-9-]/gu, "") || "someone";
+	switch (command.action) {
+		case "learning.pause":
+		case "learning.resume":
+			await setLearningEnabled(deps.settingsManager, command.action === "learning.resume");
+			return applied(
+				command.action === "learning.resume"
+					? "Resumed learning; refine writes again from the next session."
+					: "Paused learning; sessions still read what refine wrote.",
+			);
+		case "fleet.pause-all": {
+			const keys = await pauseAllQueues(deps.state, `paused from relayevals.com by ${by}: pause all`);
+			return applied(`Paused ${plural(keys.length, "queue")}; running attempts finish.`);
+		}
+		case "fleet.stop-all": {
+			const { keys, stopped } = await stopAllQueues(deps.state, `paused from relayevals.com by ${by}: stop all`);
+			return applied(`Paused ${plural(keys.length, "queue")} and stopped ${plural(stopped.length, "run")}.`);
+		}
+		case "policy.org": {
+			await setOrganizationPolicy(deps.agentDir, args);
+			return applied("Saved the organization's ceilings. Every queue is held to them from its next task.");
+		}
+		default:
+			break;
+	}
+	if (!command.queueKey) return refusal("The command names no queue.");
+	const scope = await openQueueScope(deps.state, deps.agentDir, command.queueKey);
+	switch (command.action) {
+		case "queue.pause":
+			await pauseQueue(scope, `paused from relayevals.com by ${by}`);
+			return applied("Paused the queue; running attempts finish.");
+		case "queue.resume":
+			return applied((await resumeQueue(scope)) ? "Resumed the queue." : "The queue was not paused.");
+		case "queue.stop": {
+			const pid = await stopQueue(scope);
+			return applied(
+				pid
+					? `Stopped the run (pid ${pid}); its running attempts go back to the queue.`
+					: "No run was working the queue.",
+			);
+		}
+		case "queue.run": {
+			const started = await runQueue(
+				scope,
+				{
+					...numberArg("hours", optionalNumber(args.hours, "hours")),
+					...numberArg("spendCapUsd", optionalNumber(args.spendCapUsd, "spendCapUsd")),
+				},
+				deps.startRun,
+			);
+			return applied(
+				started.alreadyRunning
+					? `A run is already working the queue (pid ${started.alreadyRunning}).`
+					: `Started a run${started.pid ? ` (pid ${started.pid})` : ""}.`,
+			);
+		}
+		case "queue.quarantine": {
+			const { stopped } = await quarantineQueue(scope.dir, optionalText(args.reason));
+			return applied(`Quarantined the queue${stopped ? ` and stopped its run (pid ${stopped})` : ""}.`);
+		}
+		case "queue.unquarantine":
+			return applied((await unquarantineQueue(scope)) ? "Lifted the quarantine." : "The queue was not quarantined.");
+		case "queue.add": {
+			const { task } = await addQueueTask(scope, args);
+			return applied(`Added ${task.id}.`);
+		}
+		case "policy.repo":
+			await setQueuePolicy(scope, args);
+			return applied("Saved the repository's ceilings.");
+		default:
+			break;
+	}
+	const id = command.taskId;
+	if (!id) return refusal("The command names no task.");
+	await findQueueTask(scope, id);
+	switch (command.action) {
+		case "task.retry":
+			await retryQueueTask(scope, id, args);
+			return applied(`Sent ${id} back to the queue for one more attempt.`);
+		case "task.priority": {
+			const { priority } = await setQueueTaskPriority(scope, id, args);
+			return applied(`${id} is now ${priority} priority.`);
+		}
+		case "task.move": {
+			const { to } = await moveQueueTask(scope, id, args);
+			return applied("before" in to ? `Moved ${id} before ${to.before}.` : `Moved ${id} to the ${to.position}.`);
+		}
+		case "task.budget": {
+			const { task, command: sent } = await budgetQueueTask(scope, id, args);
+			const budget = `${plural(task.budgets.turns, "turn")}${task.budgets.usd === undefined ? "" : ` and ${formatUsd(task.budgets.usd)}`}`;
+			return applied(
+				`Set ${id}'s budget to ${budget}${sent ? "; the running attempt gets it at the end of its turn" : ""}.`,
+			);
+		}
+		case "task.split": {
+			const parts = await splitQueueTask(scope, id, args);
+			return applied(`Split ${id} into ${parts.map((part) => part.id).join(", ")}.`);
+		}
+		case "task.cancel": {
+			const result = await cancelQueueTask(scope, id, args);
+			return applied(
+				"command" in result ? `Asked the run to cancel ${id} at the end of its turn.` : `Cancelled ${id}.`,
+			);
+		}
+		case "task.message":
+			await messageQueueTask(scope, id, args);
+			return applied(`Sent the message to ${id}; the run reads it at the end of its turn.`);
+		default:
+			return refusal(`The action ${command.action} is not one this machine applies.`);
+	}
+}
+
+/** The contract's limits on what a command may carry, checked again here: the server is not the only line. */
+function checkArgs(command: FleetCommand): string | undefined {
+	const { action, args } = command;
+	const needsQueue = QUEUE_ACTIONS.has(action) || action.startsWith("task.");
+	if (needsQueue && (typeof command.queueKey !== "string" || command.queueKey.length > 120)) {
+		return "The command names no queue.";
+	}
+	if (action.startsWith("task.") && (typeof command.taskId !== "string" || !TASK_ID.test(command.taskId))) {
+		return "The command names no task.";
+	}
+	const longer = (field: string, max: number): string | undefined => {
+		const value = args[field];
+		return typeof value === "string" && value.length > max ? `${field} is longer than ${max} characters.` : undefined;
+	};
+	switch (action) {
+		case "queue.add":
+		case "task.message":
+			return longer("text", 2000);
+		case "task.retry":
+		case "task.cancel":
+			return longer("note", 500);
+		case "queue.quarantine":
+			return longer("reason", 120);
+		case "task.split": {
+			const parts = args.parts;
+			if (!Array.isArray(parts) || parts.length < 2 || parts.length > 10) {
+				return "A task splits into 2 to 10 parts.";
+			}
+			return parts.some((part) => typeof part !== "string" || part.length > 500)
+				? "Each part is text of at most 500 characters."
+				: undefined;
+		}
+		default:
+			return undefined;
+	}
+}
+
+function numberArg<K extends string>(key: K, value: number | undefined): Partial<Record<K, number>> {
+	return value === undefined ? {} : ({ [key]: value } as Partial<Record<K, number>>);
+}
+
+function plural(count: number, word: string): string {
+	return `${count} ${word}${count === 1 ? "" : "s"}`;
+}

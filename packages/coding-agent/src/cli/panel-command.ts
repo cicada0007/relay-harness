@@ -7,10 +7,12 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { APP_NAME, getAgentDir } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
+import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelRegistry } from "../core/model-registry.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { createPanelAccess } from "../panel/access.js";
-import { createPanelServer, panelAuditFile } from "../panel/server.js";
+import { panelAuditFile } from "../panel/audit.js";
+import { createPanelServer } from "../panel/server.js";
 import { PanelState } from "../panel/state.js";
 import { openUrl } from "../utils/open-url.js";
 import { supervisorHome } from "./queue-command.js";
@@ -55,6 +57,9 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 		port = await panel.listen(0);
 		console.log(`Port ${requested} is in use, so the panel took ${port}.`);
 	}
+
+	// Sync with relayevals.com resumes with the panel when it is on (D-57). Never fatal.
+	await ensureRemoteAgent({ agentDir });
 
 	const link = `http://127.0.0.1:${port}/login?token=${access.token}`;
 	console.log("Relay panel is running on this machine.");

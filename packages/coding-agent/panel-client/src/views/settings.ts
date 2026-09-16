@@ -1,12 +1,12 @@
 /**
- * Settings: the Relay account, retention and pruning, integrations, notifications, and the benchmark folder the
- * Experiments page reads.
+ * Settings: the Relay account, sync with relayevals.com's control room, retention and pruning, integrations,
+ * notifications, and the benchmark folder the Experiments page reads.
  */
 
 import type { PanelSettingsView } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
 import { confirmButton, h, replace } from "../dom.js";
-import { bytes, DASH, dateTime } from "../format.js";
+import { ago, bytes, DASH, dateTime } from "../format.js";
 import { act, FieldSet, flag, kv, pageHead, section, table } from "../ui.js";
 import type { View, ViewContext } from "./types.js";
 
@@ -97,6 +97,7 @@ export function settingsView(context: ViewContext): View {
 					),
 				),
 			),
+			remoteSection(settings),
 			section(
 				"Retention",
 				h(
@@ -187,6 +188,92 @@ export function settingsView(context: ViewContext): View {
 					),
 				),
 				h("p", { class: "faint small" }, settings.benchDir ? `Now: ${settings.benchDir}` : `Now: ${DASH}`),
+			),
+		);
+	}
+
+	/** `relay remote`: the same switches as the terminal, with control needing a second click to turn on. */
+	function remoteSection(settings: PanelSettingsView): HTMLElement {
+		const remote = settings.remote;
+		const change = (body: { enabled?: boolean; control?: boolean }, done: string) =>
+			act(
+				() => api.put<PanelSettingsView>("settings/remote", body),
+				done,
+				(next) => {
+					data = next;
+					render();
+				},
+			);
+		return section(
+			"relayevals.com control room",
+			h(
+				"p",
+				{ class: "muted small" },
+				"When sync is on, this machine sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds. Never a brief, a log, a diff, a file path, a command, a report or a prompt. With control on, commands sent from relayevals.com are applied through the same checks as this panel, and each is written to the audit log.",
+			),
+			kv([
+				["sync", remote.enabled ? flag("on", "on") : flag("off", "off")],
+				["control", remote.control ? flag("warn", "takes commands") : flag("off", "off")],
+				["label", remote.label ?? DASH],
+				["agent", remote.running ? `running, pid ${remote.pid ?? DASH}` : "not running"],
+				[
+					"last sync",
+					remote.lastSyncAt === undefined ? "never" : `${dateTime(remote.lastSyncAt)} (${ago(remote.lastSyncAt)})`,
+				],
+				["last error", remote.lastError ?? DASH],
+				["to send", remote.pendingAcks === 0 ? DASH : `${remote.pendingAcks} command results`],
+			]),
+			remote.signedIn
+				? null
+				: h(
+						"p",
+						{ class: "muted small" },
+						"Sync needs the Relay account. ",
+						h("a", { href: "#/setup" }, "Sign in from Get started"),
+						".",
+					),
+			h(
+				"div",
+				{ class: "row" },
+				remote.enabled
+					? confirmButton("Turn sync off", "Click again to turn sync off", () =>
+							change({ enabled: false }, "Sync is off. Nothing more is sent."),
+						)
+					: h(
+							"button",
+							{
+								type: "button",
+								class: "primary",
+								disabled: !remote.signedIn,
+								onclick: () => change({ enabled: true }, "Sync is on. The first snapshot goes out now."),
+							},
+							"Turn sync on",
+						),
+				remote.control
+					? h(
+							"button",
+							{
+								type: "button",
+								onclick: () =>
+									change({ control: false }, "Control is off. Commands from relayevals.com are refused."),
+							},
+							"Turn control off",
+						)
+					: confirmButton(
+							"Turn control on",
+							"Click again to let relayevals.com change this machine",
+							() =>
+								change(
+									{ control: true },
+									"Control is on. Commands from relayevals.com are applied and audited.",
+								),
+							"",
+						),
+			),
+			h(
+				"p",
+				{ class: "faint small" },
+				"The same from the terminal: relay remote on [--control], relay remote off [--forget], relay remote status.",
 			),
 		);
 	}

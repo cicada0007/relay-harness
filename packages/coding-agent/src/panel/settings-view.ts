@@ -3,7 +3,8 @@
  *
  * The panel's own preference, the benchmark folder, lives in `<agentDir>/panel.json`. Everything else on the page is the
  * engine's: retention is the org policy's `retentionDays`, which `relay queue run` enforces at start and `relay queue
- * prune` applies by hand; learning is the `autoRefine` setting.
+ * prune` applies by hand; learning is the `autoRefine` setting; sync with relayevals.com is `relay remote`'s
+ * `remote.json`.
  */
 
 import { randomBytes } from "node:crypto";
@@ -11,6 +12,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pruneQueueHistory, resolveGitHubToken } from "@relay/supervisor";
+import { readRemoteStatus } from "../core/fleet/remote-files.js";
 import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
 import { loadRelayAccount } from "../core/relay-account/store.js";
 import type { PanelEvent, PanelSafety, PanelSettingsView } from "./api-types.js";
@@ -123,6 +125,10 @@ export async function readSettingsView(
 			},
 		],
 		autoRefine: services.settingsManager.getAutoRefineSettings().enabled,
+		remote: await readRemoteStatus(agentDir, {
+			...(services.accountPath ? { accountPath: services.accountPath } : {}),
+			env: services.env ?? env,
+		}),
 	};
 }
 

@@ -15,8 +15,10 @@ import { orderedTasks, QueueStore } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
+import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
+import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import {
 	allowedHost,
@@ -206,6 +208,17 @@ describe("relay panel server", () => {
 	let cookie: string;
 	let previousAgentDir: string | undefined;
 	const access = createPanelAccess("test-token");
+	const remoteCalls: string[] = [];
+	const remoteAgent: RemoteAgentControl = {
+		start: async (dir) => {
+			remoteCalls.push(`start ${dir}`);
+			return { pid: 4242, logFile: join(dir, "remote.log") };
+		},
+		stop: async (dir) => {
+			remoteCalls.push(`stop ${dir}`);
+			return undefined;
+		},
+	};
 
 	const writes = (extra: Record<string, string> = {}) => ({ cookie, origin: `http://127.0.0.1:${port}`, ...extra });
 	const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
@@ -305,7 +318,9 @@ describe("relay panel server", () => {
 			relaySignIn: new RelaySignIn(fakeDevicePorts()),
 			github: { history: async () => ({ ok: false, reason: "No GitHub in tests." }) },
 			fleet: new FleetReader(new PanelState(home), join(root, "agent"), async () => []),
+			remoteAgent,
 		});
+		remoteCalls.length = 0;
 		port = await panel.listen(0);
 		const login = await send(port, "GET", "/login?token=test-token");
 		const setCookie = login.headers["set-cookie"];
@@ -706,6 +721,49 @@ describe("relay panel server", () => {
 			before: { version: 1 },
 			after: { maxTurnsPerTask: 50, autonomy: "propose" },
 		});
+	});
+
+	it("turns remote sync and control on and off from Settings, through the CLI's function, and audits each", async () => {
+		const agentDir = join(root, "agent");
+		const before = await api<PanelSettingsView>("GET", "settings");
+		expect(before.remote).toEqual({
+			enabled: false,
+			control: false,
+			server: "https://relayevals.com",
+			signedIn: false,
+			running: false,
+			pendingAcks: 0,
+		});
+		const signedOut = await send(port, "PUT", "/api/settings/remote", { headers: writes(), body: { enabled: true } });
+		expect(signedOut.status).toBe(400);
+		expect(signedOut.text).toContain("not signed in to Relay");
+		const empty = await send(port, "PUT", "/api/settings/remote", { headers: writes(), body: { enabled: "yes" } });
+		expect(empty.status).toBe(400);
+		expect(remoteCalls).toEqual([]);
+
+		saveRelayAccount(
+			{ server: "https://relay.test", producerId: "p1", token: "t", githubLogin: "octo", linkedAt: "" },
+			relayAccountPath(agentDir),
+		);
+		const on = await api<PanelSettingsView>("PUT", "settings/remote", { enabled: true });
+		expect(on.remote).toMatchObject({ enabled: true, control: false, signedIn: true, server: "https://relay.test" });
+		const control = await api<PanelSettingsView>("PUT", "settings/remote", { control: true });
+		expect(control.remote).toMatchObject({ enabled: true, control: true });
+		const off = await api<PanelSettingsView>("PUT", "settings/remote", { enabled: false, control: false });
+		expect(off.remote).toMatchObject({ enabled: false, control: false });
+		expect(remoteCalls).toEqual([`start ${agentDir}`, `start ${agentDir}`, `stop ${agentDir}`]);
+		expect(JSON.parse(readFileSync(join(agentDir, "remote.json"), "utf8"))).toEqual({
+			version: 1,
+			enabled: false,
+			control: false,
+		});
+
+		const audit = await api<{ entries: Array<{ action: string; detail?: Record<string, unknown> }> }>("GET", "audit");
+		expect(audit.entries.map((entry) => [entry.action, entry.detail]).reverse()).toEqual([
+			["settings.remote", { before: { enabled: false, control: false }, after: { enabled: true, control: false } }],
+			["settings.remote", { before: { enabled: true, control: false }, after: { enabled: true, control: true } }],
+			["settings.remote", { before: { enabled: true, control: true }, after: { enabled: false, control: false } }],
+		]);
 	});
 
 	it("exports the audit log as a download", async () => {

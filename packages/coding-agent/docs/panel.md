@@ -97,7 +97,7 @@ This machine:
 - runs that stopped on a provider's usage limit, and when the limit lifts;
 - what the history takes on disk.
 
-A view across machines comes with the hosted control plane.
+A view across machines is on relayevals.com, once a machine turns on [remote sync](remote.md).
 
 ### Models
 
@@ -169,6 +169,7 @@ Every change made from the panel, newest first, with before and after where ther
 ### Settings
 
 - The Relay account, with sign-out.
+- The relayevals.com control room: whether this machine syncs with it and takes its commands, the last sync and its error, and switches for both. See [Remote sync](remote.md).
 - Retention, and what is older than it in each repository, with Prune now.
 - Integrations: GitHub, sandboxed checks, environment keys.
 - Notifications: what exists, and what does not yet.
@@ -185,7 +186,7 @@ Every change made from the panel, newest first, with before and after where ther
 
 ## The audit log
 
-Every change made from the panel is one line in `~/.relay/agent/audit.jsonl`. Each line holds:
+Every change made from the panel, and every command from relayevals.com that [remote sync](remote.md) applied or refused, is one line in `~/.relay/agent/audit.jsonl`. Each line holds:
 - who made it (the machine's user);
 - what it was and what it touched;
 - when.

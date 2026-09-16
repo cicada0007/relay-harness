@@ -454,6 +454,7 @@ export function summarizeRun(
 		...(typeof finished?.stopReason === "string" ? { stopReason: finished.stopReason } : {}),
 		...(finished && numberOf(finished.verified) !== undefined ? { verified: numberOf(finished.verified) } : {}),
 		...(finished && numberOf(finished.parked) !== undefined ? { parked: numberOf(finished.parked) } : {}),
+		...(finished && numberOf(finished.cancelled) !== undefined ? { cancelled: numberOf(finished.cancelled) } : {}),
 		costUsd: finishedCost ?? costUsd,
 		taskIds,
 		...(typeof started?.sandboxChecks === "boolean" ? { sandboxChecks: started.sandboxChecks } : {}),

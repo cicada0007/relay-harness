@@ -54,6 +54,7 @@ import {
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
@@ -838,6 +839,8 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			`The queue is quarantined${quarantined.reason ? ` (${quarantined.reason})` : ""}, so it cannot run. Lift the quarantine with ${APP_NAME} queue unquarantine first.`,
 		);
 	}
+	// Sync with relayevals.com resumes with a run when it is on (D-57). Never fatal.
+	await ensureRemoteAgent();
 	if (values.unattended) {
 		return startUnattended(queue, deadline, spendCapUsd);
 	}

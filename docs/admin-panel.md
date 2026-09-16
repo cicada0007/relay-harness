@@ -2,15 +2,16 @@
 
 Written 17 September 2026 from the brief "Relay admin panel" (14 September). This file turns that brief into work against the code as it stands today. D-53 records the decisions it makes.
 
-**Status (17 Sep, D-56):**
+**Status (17 Sep, D-56, D-57):**
 - **Shipped:** the brief's twelve pages and the engine controls under them. D-54 built login, onboarding and the first pages; D-56 added the rest:
   - the queue controls (move, budget, split, cancel, quarantine), the live-run control channel, and the ceilings with draft pull requests;
   - retention, learning snapshots, and the indicators that can be measured.
+- **Hosted (D-57):** the same twelve pages at relayevals.com/admin, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. D-57 replaces the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
   - triggers beyond label import, notifications, and a shell deny-list;
   - the observe and merge autonomy levels;
-  - GitHub-derived roles and the hosted view (P9).
+  - GitHub-derived roles.
 
 The brief stands for everything it does not contradict:
 - the four roles and the page list;
@@ -42,7 +43,7 @@ Two rules from earlier work bind every page:
 - It is its own process. Queue runs and the daemon never wait on it, and closing it changes nothing about a run.
 - It reads what the engine already writes on this machine, and it acts only through engine commands that exist, and are tested, before the button does.
 
-**Not `relayevals.com/admin`.** That path is Relay's staff admin (`apps/web/app/admin`, allowlisted by GitHub id, 404 for everyone else), and it stays that way.
+**Not `relayevals.com/admin`** (superseded by D-57, which put the control room there and moved the staff pages to `/admin/business`). That path is Relay's staff admin (`apps/web/app/admin`, allowlisted by GitHub id, 404 for everyone else), and it stays that way.
 
 **The hosted view is a later phase (P9), and it goes in the team console** (`/teams/[slug]`, which already has Machines, Runs, Analytics, Members, Audit and Billing). It shows only what the server already holds:
 - machines;
