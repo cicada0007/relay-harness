@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.92] - 2026-09-17
+
+- New `relay queue stop`, `pause`, `resume`, `retry` and `priority`. A paused queue claims no more tasks and a run working it stops after its current attempts; a parked task can be sent back for one more attempt with raised budgets and a note.
+- New `relay panel` opens a local control panel in the browser: first-run setup (model sign-in, default model, Relay sign-in, adding a repository, a first task and run), live queues and runs, spend, parked tasks with retry, pause-all and stop-all brakes, and an audit log of every change. It listens on 127.0.0.1 only, signs a browser in from the link it prints, and changes nothing the CLI cannot.
+
 ## [0.6.91] - 2026-09-17
 
 - Fixed installing 0.6.90: the release now carries `@relay/supervisor` inside the package, as it does the other internal packages. 0.6.90 looked for it on the npm registry, and every fresh install stopped with a 404.
