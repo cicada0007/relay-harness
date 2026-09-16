@@ -69,6 +69,17 @@ describe("the browser profile's files", () => {
 		expect(PROFILE_SPEC).toContain('from "./relay/profile"');
 		expect(PLAYWRIGHT_VERSION).toMatch(/^\d+\.\d+\.\d+$/u);
 	});
+
+	it("keep every line within 100 columns, so a project's own lint accepts them", () => {
+		const long = Object.entries(PROFILE_FILES).flatMap(([path, content]) =>
+			content
+				.split("\n")
+				.map((line, index) => ({ at: `${path}:${index + 1}`, width: line.replace(/\t/gu, "    ").length }))
+				.filter((line) => line.width > 100),
+		);
+
+		expect(long).toEqual([]);
+	});
 });
 
 describe("initBrowserProfile", () => {

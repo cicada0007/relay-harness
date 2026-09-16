@@ -1,0 +1,1 @@
+- Files written by `relay test browser init` keep every line within 100 columns, so a project's own line-length lint accepts them.
