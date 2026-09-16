@@ -1,1 +1,0 @@
-- New `relay queue stop`, `pause`, `resume`, `retry` and `priority`. A paused queue claims no more tasks and a run working it stops after its current attempts; a parked task can be sent back for one more attempt with raised budgets and a note.
