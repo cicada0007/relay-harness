@@ -239,7 +239,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		.map((change) => {
 			const decided = classified.get(change.path);
 			return decided
-				? { ...change, major: decided.major, reason: decided.reason, byDecider: true }
+				? { ...change, major: decided.major, reason: decided.reason.replace(/(?<!\.)\.$/u, ""), byDecider: true }
 				: { ...change, ...classifyChange(change.path) };
 		});
 	const commits = await commitsBetween(options.repo, base, task.branch).catch(() => []);

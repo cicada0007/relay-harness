@@ -426,7 +426,7 @@ describe("collectReport with consults and reviews (D-48, D-49)", () => {
 				attempt: 1,
 				scope: "task",
 				summary: "Adds the helper.",
-				changes: [{ path: "src/helper.js", major: true, reason: "a new helper" }],
+				changes: [{ path: "src/helper.js", major: true, reason: "a new helper." }],
 				needsYou: ["Check the helper's name."],
 				decider: "faux/decider",
 				costUsd: 0.02,
