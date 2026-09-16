@@ -1,6 +1,0 @@
-- When this machine is signed in to Relay, `relay queue run` checks each commit in a fresh E2B sandbox. A repository's template, with `initialize` done, is built once and rebuilt only when `initialize`, the runtime or a lockfile changes. Each check sends only the diff from the template's commit.
-- Relay's E2B key stays on Relay's server. The harness gets one sandbox at a time with that sandbox's token, and never sends environment variables or secret values.
-- Checks run on this machine, labelled "local, not sandboxed", when the machine is not signed in, `sandboxChecks` is `false`, the blueprint names secrets, the sandbox minutes are used up, or a sandbox cannot be had. The run report lists each such check under Needs you, with its reason.
-- Sandbox checks bring back JUnit files and the traces, screenshots and videos under `.relay/browser/results/`, and keep them in the run's `artifacts/` folder by SHA-256. The report lists them by digest.
-- Each check's sandbox minutes are added to its task session's `/account` usage report as `sandbox_minutes`, and queue sessions now report their usage as interactive sessions do.
-- New setting `sandboxChecks` (default `true`).

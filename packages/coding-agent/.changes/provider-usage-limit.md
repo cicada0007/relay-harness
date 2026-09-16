@@ -1,1 +1,0 @@
-- A usage limit from the model provider no longer keeps an unattended session retrying for two hours: it waits only for a limit that lifts within its retry budget, and an attended session never retries one. `relay queue run` puts the task back without spending its attempt, stops, says in the report when to run again, and exits with 3.

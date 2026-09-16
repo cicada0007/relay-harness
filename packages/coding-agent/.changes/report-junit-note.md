@@ -1,1 +1,0 @@
-- The run report asks only test commands to name their JUnit output. Lint and build commands are listed without the note.

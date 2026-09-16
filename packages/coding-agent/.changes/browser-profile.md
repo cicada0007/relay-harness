@@ -1,3 +1,0 @@
-- New `relay test browser init` adds a deterministic Playwright profile to a Node project: a fixed viewport, locale, time zone and colour scheme, finished animations, a frozen clock, seeded random numbers, recorded third-party responses, no retries, and a trace, screenshot, video and console log for every failure. It pins `@playwright/test`, adds a `test:browser` script, and adds that script to the blueprint's tests.
-- New `relay test browser verify` runs the browser suite five times, or `--runs <n>`, and reports any test whose result changes between runs as flaky.
-- Blueprint detection now proposes `<manager> run test:browser`, with JUnit at `.relay/junit/browser.xml`, for a project with that script and a Playwright config.

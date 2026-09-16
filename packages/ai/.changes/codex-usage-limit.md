@@ -1,1 +1,0 @@
-- The Codex provider reports a ChatGPT usage limit as a `quota` failure with the time it lifts, from websocket and HTTP errors alike, and no longer retries it or prints the response headers.
