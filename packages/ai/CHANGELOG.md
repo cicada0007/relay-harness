@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.90] - 2026-09-16
+
+- The Codex provider reports a ChatGPT usage limit as a `quota` failure with the time it lifts, from websocket and HTTP errors alike, and no longer retries it or prints the response headers.
+
 ## [0.6.89] - 2026-09-14
 
 - The faux provider now keeps the cost a scripted response carries, where it used to report $0, so tests can exercise cost limits.

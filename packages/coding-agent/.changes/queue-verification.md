@@ -1,4 +1,0 @@
-- `relay queue` now checks every file a task changed against the scope in `.relay/blueprint.yaml`. A task that touches a file outside the scope, or changes nothing at all, is not verified: it gets one more attempt, then it is parked with its reason.
-- A task whose agent writes `BLOCKED.md` is parked at once with the agent's note as its reason, instead of being verified or retried. The session stops at the end of the turn in which the note appears.
-- Each task's report is committed on its branch at `.relay/reports/<date>-<slug>.md`, and the same report is its pull request body. Every run also writes a report under the queue's `reports/` folder, including a run that an error stopped.
-- `relay status` shows the queue for the repository you are in: tasks by status, what is running, and the last run report.

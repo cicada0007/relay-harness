@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.6.90] - 2026-09-16
+
+- Renamed the last trust-layer wording. A broadcast from `agent_message.send` now lists each message under `deliveries`, and the TypeScript type is `AgentSessionMessageDelivery`. Refinement records keep their justification in `rationale`; a record written by an older version loses that text when read. An autonomous run that stops before showing the task is complete reports `missing_completion_signal`.
+- Brought back `/account`. `/account login` signs this machine in to Relay with GitHub, `/account` shows who it is signed in as, and `/account logout` signs it out. A signed-in machine reports what each session costs to its account: counts and money only, never code, file names or prompts. Turn that off with `/account reporting off` or the `relayUsageReporting` setting. Signing in changes nothing else about how Relay runs.
+- Added `relay queue`, which works a backlog of coding tasks into verified branches and pull requests. `relay queue add` takes task text, a GitHub issue (`#42`), or every open issue with a label (`--from-label`), with `--priority`, `--after <id>` and `--turns`. `relay queue list` shows the order tasks run in, and `relay queue rm` takes one off. `relay queue run` works the queue, stopping at `--until` or `--spend-cap`; add `--unattended` to keep it going after the terminal closes.
+- Each task runs in its own worktree on `relay/<slug>`, as one autonomous session with the task as its goal and a turn budget. The repository's test, lint and build then run again in a clean checkout of the final commit. A verified task is pushed and gets one pull request. A task that fails is retried once with the gate output, then parked with its reason, and the queue moves on.
+- How a repository is prepared and verified is read from `.relay/blueprint.yaml`. When the file is missing, `relay queue run` detects the commands, tries each one on the base branch, and writes the ones that pass.
+- The `relay-supervisor` command and its interactive onboarding are gone; `relay queue` replaces them. Queues created with `relay-supervisor` are not carried over.
+- `relay queue` now checks every file a task changed against the scope in `.relay/blueprint.yaml`. A task that touches a file outside the scope, or changes nothing at all, is not verified: it gets one more attempt, then it is parked with its reason.
+- A task whose agent writes `BLOCKED.md` is parked at once with the agent's note as its reason, instead of being verified or retried. The session stops at the end of the turn in which the note appears.
+- Each task's report is committed on its branch at `.relay/reports/<date>-<slug>.md`, and the same report is its pull request body. Every run also writes a report under the queue's `reports/` folder, including a run that an error stopped.
+- `relay status` shows the queue for the repository you are in: tasks by status, what is running, and the last run report.
+- `relay queue run` now resumes an attempt that a crash or a stop cut short. The attempt carries on in the same session, with the turns, spend and time it had already used counted against its budgets. A tool call that was still running gets an "outcome unknown" result instead of running a second time.
+- A task whose attempt is cut short three times is parked, so it cannot hold the queue.
+- `relay status` and `relay queue list` say when a run's process is alive but has stopped responding.
+- Each turn of a queue attempt adds an `attempt.progress` line to the run's `events.jsonl`: turns and spend so far, tool calls, and whether the worktree changed.
+- A session now writes each tool call to its session file before the tool starts, so a call cut short by a crash is known on resume.
+- `relay queue run` now notices a stuck agent. The signs are three turns in a row without a tool call, the same tool call three times in a row, two calls alternating, or the same error three times within eight turns.
+- When it notices one, it asks the task's model whether the task can still be finished. If not, the task is parked with the model's reason. If so, the attempt continues once in a fresh session; if that session gets stuck too, the task is parked.
+- The run's `events.jsonl` now records `attempt.stuck`, `attempt.viability` and `attempt.handoff`.
+- `relay queue run` now writes a run report in the format of docs/plan.md's "The run report": Summary, Needs you, Tasks, Tests, Changes, Decisions and steering, Cost and models, Learning, and Timeline. Every number comes from the run's event log, its test results and git.
+- "Needs you" lists every pull request to merge, every parked task, every `BLOCKED.md` note, every failing test and every budget that ran out.
+- A task's report on its branch uses the same format, and its pull request body is that report.
+- A task title longer than 72 characters is cut to its first sentence, when that fits, in pull request titles, commit subjects and reports.
+- A gate can name the JUnit file it writes under `junit` in `.relay/blueprint.yaml`. The run then lists every test that ran, and keeps the XML with the run's events.
+- A blueprint detected for Node's test runner, Vitest or pytest asks the test command to write JUnit output to `.relay/junit/test.xml`. It keeps that only when the file appears on the trial run. `.relay/junit/` is kept out of every commit.
+- The run's `events.jsonl` now records `attempt.finished` for every attempt and `check.tests` for every JUnit file.
+- `relay queue plan "<request>"` (or `--file <path>`) has the Decider split a request into tasks. Each task gets a brief, done-criteria, a size, a risk and a suggested tier, and builds on at most one earlier task. The plan is printed with the tier each task would run on, then added; `--dry-run` only prints it.
+- `relay queue run` routes each task once, before its first attempt. The plan's suitability table sends it to the strong or fast tier, and the task keeps that model for every attempt. A task added as text or from an issue is sized up by the Decider first.
+- New `models` settings: `tiers.decider`, `tiers.strong` and `tiers.fast`, a `suitability` table that replaces the default, and `deciderShare`, the Decider's part of `--spend-cap` (15 percent by default). Unset tiers use the default model, and a run where every tier is one model says so once.
+- A queue task's subagents use the task's model and no other.
+- Run reports show each task's model and tier, how it was routed, the plan it came from, and spend by model and role. When the Decider budget runs out, Needs you says which tasks were routed without it.
+- `relay queue list` has a tier column.
+- `relay queue` tasks consult the Decider at five points: a design choice the task leaves open (the worker's new `ask_decider` tool), a stuck session, a check failing twice, changes past twice the expected size, and a claim of done. The Decider says to carry on, change approach, split the task, or ask a person. A change of approach is sent to the session, and a split or a question for a person parks the task with the Decider's words.
+- The Decider reviews each verified task, and each run once it ends. The task's report and pull request take their summary, Needs you items and major/minor calls from that review, and the run report takes its summary from the run review.
+- Consults and reviews share the Decider's budget with routing (`models.deciderShare` of `--spend-cap`), and are off when every tier is one model. Run reports list each consult, with its direction and what followed, and show what the Decider spent on consults and reviews.
+- New `relay test browser init` adds a deterministic Playwright profile to a Node project: a fixed viewport, locale, time zone and colour scheme, finished animations, a frozen clock, seeded random numbers, recorded third-party responses, no retries, and a trace, screenshot, video and console log for every failure. It pins `@playwright/test`, adds a `test:browser` script, and adds that script to the blueprint's tests.
+- New `relay test browser verify` runs the browser suite five times, or `--runs <n>`, and reports any test whose result changes between runs as flaky.
+- Blueprint detection now proposes `<manager> run test:browser`, with JUnit at `.relay/junit/browser.xml`, for a project with that script and a Playwright config.
+- When this machine is signed in to Relay, `relay queue run` checks each commit in a fresh E2B sandbox. A repository's template, with `initialize` done, is built once and rebuilt only when `initialize`, the runtime or a lockfile changes. Each check sends only the diff from the template's commit.
+- Relay's E2B key stays on Relay's server. The harness gets one sandbox at a time with that sandbox's token, and never sends environment variables or secret values.
+- Checks run on this machine, labelled "local, not sandboxed", when the machine is not signed in, `sandboxChecks` is `false`, the blueprint names secrets, the sandbox minutes are used up, or a sandbox cannot be had. The run report lists each such check under Needs you, with its reason.
+- Sandbox checks bring back JUnit files and the traces, screenshots and videos under `.relay/browser/results/`, and keep them in the run's `artifacts/` folder by SHA-256. The report lists them by digest.
+- Each check's sandbox minutes are added to its task session's `/account` usage report as `sandbox_minutes`, and queue sessions now report their usage as interactive sessions do.
+- New setting `sandboxChecks` (default `true`).
+- Files written by `relay test browser init` keep every line within 100 columns, so a project's own line-length lint accepts them.
+- A usage limit from the model provider no longer keeps an unattended session retrying for two hours: it waits only for a limit that lifts within its retry budget, and an attended session never retries one. `relay queue run` puts the task back without spending its attempt, stops, says in the report when to run again, and exits with 3.
+- `relay queue run` runs its workers at the standard service tier. A priority default set with `/fast` no longer doubles an unattended run's cost.
+- `relay queue plan` and `relay queue run` warn when a tier's model costs more per token than the tier above it: a strong tier dearer than the Decider makes a run cost more while the Decider's share of spend looks small.
+- The run report asks only test commands to name their JUnit output. Lint and build commands are listed without the note.
+- A task's review in `relay queue run` is shown the other tasks planned from the same request, and the run's review what each task's review already listed, so Needs you no longer asks about work a sibling task covers or repeats an item.
+
 ## [0.6.89] - 2026-09-14
 
 - Removed the `relay ci auth` command and its GitHub OIDC attestation exchange.

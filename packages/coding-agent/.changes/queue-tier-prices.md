@@ -1,1 +1,0 @@
-- `relay queue plan` and `relay queue run` warn when a tier's model costs more per token than the tier above it: a strong tier dearer than the Decider makes a run cost more while the Decider's share of spend looks small.
