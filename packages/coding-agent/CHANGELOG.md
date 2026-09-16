@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.91] - 2026-09-17
+
+- Fixed installing 0.6.90: the release now carries `@relay/supervisor` inside the package, as it does the other internal packages. 0.6.90 looked for it on the npm registry, and every fresh install stopped with a 404.
+
 ## [0.6.90] - 2026-09-16
 
 - Renamed the last trust-layer wording. A broadcast from `agent_message.send` now lists each message under `deliveries`, and the TypeScript type is `AgentSessionMessageDelivery`. Refinement records keep their justification in `rationale`; a record written by an older version loses that text when read. An autonomous run that stops before showing the task is complete reports `missing_completion_signal`.
