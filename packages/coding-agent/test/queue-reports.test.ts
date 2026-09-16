@@ -142,7 +142,8 @@ describe("run reports and the status section", () => {
 
 		const path = await writeRunReport({
 			dir,
-			repo: "acme/lib",
+			repo,
+			repoName: "acme/lib",
 			runId: "20260916T003000Z-cccc",
 			startedAt: Date.parse("2026-09-16T00:30:00Z"),
 			store,
@@ -152,8 +153,10 @@ describe("run reports and the status section", () => {
 
 		expect(path).toBe(join(dir, "reports", "2026-09-16-run-20260916T003000Z-cccc.md"));
 		const report = readFileSync(path, "utf8");
-		expect(report).toContain("# Queue run 20260916T003000Z-cccc");
-		expect(report).toContain("stopped by an error: No model with credentials.");
-		expect(report).toContain("- t0001 Fix the flaky login test: queued");
+		expect(report).toContain("# Run report: queue run 20260916T003000Z-cccc");
+		expect(report).toContain("The run stopped on an error: No model with credentials.");
+		expect(report).toContain(
+			"- [ ] Run `relay queue run` again: the run stopped, with 1 task still waiting: t0001 Fix the flaky login test.",
+		);
 	});
 });

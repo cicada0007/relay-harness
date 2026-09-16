@@ -42,6 +42,7 @@ describe("parseBlueprint", () => {
 			secrets: ["DATABASE_URL"],
 			workingDirectory: "app",
 			scope: DEFAULT_SCOPE,
+			junit: {},
 		});
 	});
 
@@ -71,6 +72,7 @@ describe("parseBlueprint", () => {
 			services: [],
 			secrets: [],
 			scope: DEFAULT_SCOPE,
+			junit: {},
 		});
 	});
 
@@ -113,6 +115,7 @@ describe("the file relay writes", () => {
 		services: [],
 		secrets: ["DATABASE_URL"],
 		scope: DEFAULT_SCOPE,
+		junit: {},
 	};
 
 	it("says where it came from and why a command was left out, and reads back as written", () => {

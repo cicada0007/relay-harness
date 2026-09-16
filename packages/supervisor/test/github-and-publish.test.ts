@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { newRunId, RunEventLog } from "../src/events.js";
 import { createPullRequest, getIssue, listOpenIssuesWithLabel, resolveGitHubToken } from "../src/github.js";
 import { pullRequestBody, pullRequestTitle } from "../src/publish.js";
-import { formatDuration } from "../src/report.js";
+import { formatDuration } from "../src/report/format.js";
 import type { Task } from "../src/types.js";
 import { scratch } from "./helpers.js";
 
@@ -205,27 +205,20 @@ describe("pull request text", () => {
 		],
 	};
 
-	it("titles with the task title, is the task's report, and closes the issue it came from", () => {
-		const body = pullRequestBody(task, context, "acme/app");
+	it("titles with the task title, is the report committed on the branch, and closes the issue it came from", () => {
+		const report =
+			"# Run report: Fix the session expiry off-by-one\nRun r1 on acme/app · branch relay/fix-the-session-expiry-off-by-one\n";
+		const body = pullRequestBody(task, { ...context, report }, "acme/app");
 
 		expect(pullRequestTitle(task)).toBe("Fix the session expiry off-by-one");
-		expect(body.startsWith("# Fix the session expiry off-by-one\n")).toBe(true);
-		expect(body).toContain("| Status | verified |");
+		expect(body.startsWith(report)).toBe(true);
 		expect(body).toContain("Closes #42.");
 		expect(body.endsWith("Opened by `relay queue`. Nothing was merged; review before merging.\n")).toBe(true);
-		expect(pullRequestBody(task, context, "someone/else")).toContain("Closes acme/app#42.");
+		expect(pullRequestBody(task, { ...context, report }, "someone/else")).toContain("Closes acme/app#42.");
 	});
 
-	it("lists the gates the supervisor ran, every counted attempt, and the changed files", () => {
-		const body = pullRequestBody(task, context, "acme/app");
-
-		expect(body).toContain("The supervisor ran each command in a clean checkout of commit 0123456789ab:");
-		expect(body).toContain("| `npm test` | passed | 42s |");
-		expect(body).toContain("| `npm run lint \\| tee lint.log` | passed | 3s |");
-		expect(body).toContain("| 1 | gate failed | 31 | - | 2m 5s |");
-		expect(body).toContain("| 2 | verified | 12 | - | 1h 3m |");
-		expect(body).toContain("- `src/session.ts`\n- `test/session.test.ts`");
-		expect(body).not.toContain("interrupted");
+	it("falls back to the task's title when no report could be written", () => {
+		expect(pullRequestBody(task, context, "acme/app").startsWith("# Fix the session expiry off-by-one\n")).toBe(true);
 	});
 
 	it("formats durations", () => {

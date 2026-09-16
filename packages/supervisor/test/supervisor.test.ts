@@ -92,10 +92,11 @@ describe("runSupervisor", () => {
 		expect(git(repo, "diff", "--name-only", `${task.branch}~1`, task.branch)).toBe(saved?.reportPath);
 		expect(git(repo, "log", "-1", "--format=%s", task.branch)).toBe("Add the relay queue report for create-done-txt");
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-		expect(report).toContain("# Create done.txt");
-		expect(report).toContain("| Status | verified |");
-		expect(report).toContain("| `test -f done.txt` | passed |");
-		expect(report).toContain("- `done.txt`");
+		expect(report).toContain("# Run report: Create done.txt\n");
+		expect(report).toContain("t0001 Create done.txt was verified in a clean checkout of");
+		expect(report).toContain("- [ ] Review and merge `relay/create-done-txt` for t0001 Create done.txt");
+		expect(report).toContain("- `test -f done.txt` passed in 0s, local, not sandboxed.");
+		expect(report).toContain("- `done.txt`: added; docs");
 	});
 
 	it("retries once with the gate output, the failing command and the files changed so far", async () => {
@@ -140,9 +141,13 @@ describe("runSupervisor", () => {
 		expect(existsSync(join(worktreesDir, task.id, "try-2.txt"))).toBe(true);
 		expect(saved?.reportPath).toMatch(REPORT_PATH);
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
-		expect(report).toContain("| Status | parked: Gate `false` exited 1");
-		expect(report).toContain("## Why it was parked");
-		expect(report).toContain("| `false` | exited 1 |");
+		expect(report).toContain("# Run report: Impossible\n");
+		expect(report).toContain("t0001 Impossible was parked: Gate `false` exited 1");
+		expect(report).toContain(
+			"- [ ] Decide what to do with t0001 Impossible, which was parked: Gate `false` exited 1",
+		);
+		expect(report).toContain("Why t0001 was parked:");
+		expect(report).toContain("- `false` exited 1 in 0s, local, not sandboxed.");
 	});
 
 	it("does not verify a change that touches files outside the scope, and says which", async () => {
@@ -346,6 +351,58 @@ describe("runSupervisor", () => {
 			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (attempt 1 of 2)",
 		);
 		expect(saved?.lastFailure).toContain("What showed it was stuck: 3 turns in a row without a tool call.");
+	});
+
+	it("copies each gate's JUnit output into the run's artifacts, and logs its counts and every attempt (D-44, D-45)", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = new ScriptedRunner(({ cwd, onCost }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			onCost?.(0.02);
+			return { turns: 2 };
+		});
+		const xml =
+			'<testsuites><testsuite name="done"><testcase name="exists" time="0.01"/><testcase name="is ok"><failure message="nope"/></testcase><testcase name="later"><skipped/></testcase></testsuite></testsuites>';
+		const gate = `mkdir -p reports && printf '%s' '${xml}' > reports/junit.xml`;
+
+		await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands([gate], { junit: { [gate]: "reports/junit.xml" } }),
+			worktreesDir,
+			events,
+		});
+
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		const tests = logged.filter((event) => event.type === "check.tests");
+		expect(tests).toEqual([
+			expect.objectContaining({ taskId: task.id, attempt: 1, command: gate, tests: 3, failed: 1, skipped: 1 }),
+		]);
+		expect(readFileSync(join(root, "run", String(tests[0]?.artifact)), "utf8")).toBe(xml);
+		expect(logged.filter((event) => event.type === "attempt.finished")).toEqual([
+			expect.objectContaining({ taskId: task.id, attempt: 1, outcome: "verified", turns: 2, costUsd: 0.02 }),
+		]);
+	});
+
+	it("keeps JUnit output under .relay/junit out of the task's commits (D-45)", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			// As the session's own gates would leave it.
+			mkdirSync(join(cwd, ".relay", "junit"), { recursive: true });
+			writeFileSync(join(cwd, ".relay", "junit", "test.xml"), "<testsuites/>\n");
+			return {};
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f done.txt"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		expect(git(repo, "show", "--name-only", "--format=", `${task.branch}~1`)).toBe("done.txt");
 	});
 
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
@@ -633,9 +690,9 @@ describe("runSupervisor", () => {
 		const [first, second] = (await store.read()).tasks;
 		execFileSync("git", ["merge-base", "--is-ancestor", first?.commit ?? "", second?.commit ?? ""], { cwd: repo });
 		// The dependent's report names only what it changed, not what it inherited.
-		expect(
-			git(repo, "show", `${second?.branch}:${second?.reportPath}`).endsWith("## Changed files\n\n- `b.txt`"),
-		).toBe(true);
+		const report = git(repo, "show", `${second?.branch}:${second?.reportPath}`);
+		expect(report).toContain("- `b.txt`: added; docs");
+		expect(report).not.toContain("`a.txt`");
 	});
 
 	it("parks the tasks that build on a parked task, and never runs them", async () => {
@@ -720,9 +777,9 @@ describe("runSupervisor", () => {
 			.trim()
 			.split("\n")
 			.map((line) => JSON.parse(line) as TaskEvent & { run: string; ts: string });
-		expect(lines.map((line) => line.type)).toEqual(["attempt.started", "task.verified"]);
+		expect(lines.map((line) => line.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
 		expect(lines.every((line) => line.run === "run-1" && line.taskId === "t0001" && Boolean(line.ts))).toBe(true);
-		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "task.verified"]);
+		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
 	});
 });
 
@@ -804,7 +861,10 @@ describe("remote bases and publishing", () => {
 		expect(published[0]?.task.commit).toBe(saved?.commit);
 		expect(published[0]?.task.history.at(-1)?.outcome).toBe("verified");
 		expect(git(origin, "rev-parse", "refs/heads/relay/ship-it~1")).toBe(saved?.commit);
-		expect(git(origin, "show", `refs/heads/relay/ship-it:${saved?.reportPath}`)).toContain("# Ship it");
+		const report = git(origin, "show", `refs/heads/relay/ship-it:${saved?.reportPath}`);
+		expect(report).toContain("# Run report: Ship it\n");
+		// The pull request body is the report committed on the branch (D-44).
+		expect(published[0]?.context.report?.trim()).toBe(report);
 	});
 
 	it("publishes work the agent committed itself", async () => {

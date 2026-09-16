@@ -177,6 +177,8 @@ interface SessionEnd {
 	error?: string;
 	blocked?: boolean;
 	stoppedAtTurnBudget?: boolean;
+	/** The budget that ran out, when one did. */
+	budget?: "turns" | "spend";
 	stuck?: {
 		finding: StuckFinding;
 		/** Absent when the model was not asked again, after a fresh start. */
@@ -257,11 +259,16 @@ export class QueueTaskRunner implements TaskRunner {
 			...(end.error ? { error: end.error } : {}),
 			...(end.blocked ? { blocked: true } : {}),
 			...(end.stoppedAtTurnBudget ? { stoppedAtTurnBudget: true } : {}),
+			...(end.budget ? { budget: end.budget } : {}),
 			...extra,
 		});
 		if (task.budgets.turns - state.turns <= 0) {
 			// The turns ran out as the run stopped. What is left is to verify the work.
-			return result({ ...(task.sessionFile ? { sessionFile: task.sessionFile } : {}), stoppedAtTurnBudget: true });
+			return result({
+				...(task.sessionFile ? { sessionFile: task.sessionFile } : {}),
+				stoppedAtTurnBudget: true,
+				budget: "turns",
+			});
 		}
 
 		let prompt = buildAttemptPrompt(request, resuming, resume);
@@ -456,6 +463,7 @@ export class QueueTaskRunner implements TaskRunner {
 			if (overBudget) {
 				return {
 					...end,
+					budget: "spend",
 					error: `it spent ${formatUsd(state.carried.costUsd + state.spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
 				};
 			}
@@ -463,7 +471,7 @@ export class QueueTaskRunner implements TaskRunner {
 				return { ...end, blocked: true };
 			}
 			if (outOfTurns) {
-				return { ...end, stoppedAtTurnBudget: true };
+				return { ...end, stoppedAtTurnBudget: true, budget: "turns" };
 			}
 			if (stopped.stuck) {
 				return {

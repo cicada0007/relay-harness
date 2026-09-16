@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { type Blueprint, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
+import { type Blueprint, DEFAULT_JUNIT_PATH, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
 
 export type CommandKind = "setup" | "test" | "lint" | "typecheck" | "build";
 
@@ -13,6 +13,8 @@ export interface DetectedCommand {
 	command: string;
 	/** Where the command came from, so a reader can judge it. */
 	source: string;
+	/** The same command asked to write JUnit output as well, and where that goes (D-45). */
+	junit?: { command: string; path: string };
 }
 
 export interface ProjectDetection {
@@ -53,9 +55,14 @@ export function defaultCommands(detection: ProjectDetection): Partial<Record<Com
  */
 export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 	const chosen = defaultCommands(detection);
+	const junit: Record<string, string> = {};
 	const commands = (...kinds: CommandKind[]) =>
 		kinds.flatMap((kind) => {
 			const command = chosen[kind];
+			if (command?.junit) {
+				junit[command.junit.command] = command.junit.path;
+				return [command.junit.command];
+			}
 			return command ? [command.command] : [];
 		});
 	return {
@@ -68,6 +75,7 @@ export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 		services: [...detection.services],
 		secrets: [...detection.secrets],
 		scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+		junit,
 	};
 }
 
@@ -78,9 +86,15 @@ export function detectionSources(detection: ProjectDetection): string[] {
 	];
 }
 
-function add(detection: ProjectDetection, kind: CommandKind, command: string, source: string): void {
+function add(
+	detection: ProjectDetection,
+	kind: CommandKind,
+	command: string,
+	source: string,
+	junit?: DetectedCommand["junit"],
+): void {
 	if (!detection.candidates.some((candidate) => candidate.kind === kind && candidate.command === command)) {
-		detection.candidates.push({ kind, command, source });
+		detection.candidates.push({ kind, command, source, ...(junit ? { junit } : {}) });
 	}
 }
 
@@ -113,7 +127,8 @@ async function detectNode(dir: string, detection: ProjectDetection): Promise<voi
 	const script = (name: string) => (typeof scripts[name] === "string" ? name : undefined);
 	const test = script("test");
 	if (test && !/no test specified/.test(String(scripts.test))) {
-		add(detection, "test", `${manager.name} run test`, "package.json scripts");
+		const command = `${manager.name} run test`;
+		add(detection, "test", command, "package.json scripts", nodeJunit(manager.name, String(scripts.test), command));
 	}
 	for (const [kind, names] of [
 		["lint", ["lint"]],
@@ -126,6 +141,27 @@ async function detectNode(dir: string, detection: ProjectDetection): Promise<voi
 	if (pkg.workspaces || existsSync(join(dir, "pnpm-workspace.yaml"))) {
 		detection.notes.push("Workspaces detected; commands run from the repository root.");
 	}
+}
+
+/**
+ * The test script's command asked to write JUnit output as well, for runners that take reporters this way (D-45). Node's
+ * test runner ignores reporter flags placed after its file pattern, so they go in NODE_OPTIONS, which reaches it
+ * through the package manager.
+ */
+function nodeJunit(manager: string, script: string, command: string): DetectedCommand["junit"] {
+	if (/\bnode\b[^|;&]*\s--test\b/u.test(script)) {
+		const reporters = `--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${DEFAULT_JUNIT_PATH}`;
+		return { command: `mkdir -p ${JUNIT_DIR} && NODE_OPTIONS="${reporters}" ${command}`, path: DEFAULT_JUNIT_PATH };
+	}
+	if (/\bvitest\b/u.test(script)) {
+		// npm passes arguments to a script only after `--`; the other managers pass them straight through.
+		const separator = manager === "npm" ? " --" : "";
+		return {
+			command: `${command}${separator} --reporter=default --reporter=junit --outputFile.junit=${DEFAULT_JUNIT_PATH}`,
+			path: DEFAULT_JUNIT_PATH,
+		};
+	}
+	return undefined;
 }
 
 function nodePackageManager(dir: string): { name: string; install: string; lockfile?: string } {
@@ -188,7 +224,10 @@ async function detectPython(dir: string, detection: ProjectDetection): Promise<v
 
 	const everything = `${pyproject}\n${requirements}\n${devRequirements}`;
 	if (/pytest/.test(everything) || existsSync(join(dir, "tests")) || existsSync(join(dir, "test"))) {
-		add(detection, "test", `${runner}pytest`, "pytest");
+		add(detection, "test", `${runner}pytest`, "pytest", {
+			command: `${runner}pytest --junitxml=${DEFAULT_JUNIT_PATH}`,
+			path: DEFAULT_JUNIT_PATH,
+		});
 	}
 	if (/\[tool\.ruff/.test(pyproject) || existsSync(join(dir, "ruff.toml")) || existsSync(join(dir, ".ruff.toml"))) {
 		add(detection, "lint", `${runner}ruff check .`, "ruff config");

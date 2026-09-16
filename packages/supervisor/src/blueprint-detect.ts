@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Blueprint, OmittedCommand } from "./blueprint.js";
-import { detectionSources, detectProject, proposeBlueprint } from "./detect.js";
+import { defaultCommands, detectionSources, detectProject, proposeBlueprint } from "./detect.js";
 import { commandSucceeded, type GateRun, runCommand } from "./gates.js";
 import { addDetachedWorktree, removeWorktree } from "./git.js";
 
@@ -57,11 +58,41 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			return kept;
 		};
 		const initialize = await keepPassing("initialize", proposal.initialize);
-		const test = await keepPassing("test", proposal.test);
+		// D-45: a test command's JUnit variant stays only when it passes and writes its file. Otherwise the plain command is
+		// tried in its place.
+		const plainCommands = new Map<string, string>();
+		for (const candidate of Object.values(defaultCommands(detection))) {
+			if (candidate?.junit) {
+				plainCommands.set(candidate.junit.command, candidate.command);
+			}
+		}
+		const junit: Record<string, string> = {};
+		const test: string[] = [];
+		for (const command of proposal.test) {
+			const path = proposal.junit[command];
+			const plain = plainCommands.get(command);
+			if (!path || !plain) {
+				test.push(...(await keepPassing("test", [command])));
+				continue;
+			}
+			options.signal?.throwIfAborted();
+			options.log?.(`trying test with JUnit output: ${command}`);
+			const run = await runCommand(command, dir, {
+				timeoutMs: options.timeoutMs,
+				signal: options.signal,
+				env: options.env,
+			});
+			if (commandSucceeded(run) && existsSync(join(dir, path))) {
+				test.push(command);
+				junit[command] = path;
+			} else {
+				test.push(...(await keepPassing("test", [plain])));
+			}
+		}
 		const lint = await keepPassing("lint", proposal.lint);
 		const build = await keepPassing("build", proposal.build);
 		return {
-			blueprint: { ...proposal, initialize, test, lint, build },
+			blueprint: { ...proposal, initialize, test, lint, build, junit },
 			omitted,
 			sources: detectionSources(detection),
 		};

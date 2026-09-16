@@ -163,26 +163,36 @@ Revised 2026-09-15 after the Step 2 fixture runs (D-39, D-40). Queue attempts ru
 
 ## Step 4: features from docs/plan.md
 
-`docs/plan.md` is created at the start of Step 4 from the three-feature plan text supplied on 14 Sep. Where it differs from the brief, the brief wins (D-16).
+`docs/plan.md` holds the three-feature plan text supplied on 14 Sep. Where it differs from the brief, the brief wins (D-16).
 
 ### 4a. Run report (Feature 3)
 
-1. **Generator**
-   - Lives in `packages/supervisor/src/report/`, split into `collect`, `render` and `write`.
-   - Reads the event log, session files, git, test records and refine entries only. Nothing is written from memory.
-   - Sections follow plan.md exactly, with "Needs you" first after the summary.
-   - The PR body is rendered from the same data.
-   - Written on success, failure and stop.
-2. **Needs-you completeness is enforced by a generator test.** Each of these must yield at least one item:
-   - every task that isn't verified;
-   - every open PR;
-   - every unresolved needs-input note;
-   - every failing test;
-   - every exhausted budget.
-3. **Test results need JUnit collection**, since gates keep no per-test results today.
-   - Blueprint `test`, `lint` and `build` entries may name a JUnit report path.
-   - Defaults come from the detected stack.
-   - The parser produces per-test records.
+Revised 2026-09-15 (D-44, D-45).
+
+1. **Per-test results** (D-45)
+   - The blueprint's `junit` maps a gate command to the JUnit file or folder it writes.
+   - After the gates run in the clean checkout, the supervisor copies that XML into the run's `artifacts/` by SHA-256, and appends `check.tests` with the counts.
+   - Detection adds JUnit output for Node's test runner (through `NODE_OPTIONS`), Vitest and pytest. It keeps that output only when the file appears on the trial run.
+2. **Attempt events.** `attempt.finished` carries each attempt's outcome, turns, spend, commit and failing command, so the report reads usage from the event log.
+3. **Generator** in `packages/supervisor/src/report/`:
+   - `collect` reads:
+     - the run's events and its test artifacts;
+     - git, for the files and commits of each task branch;
+     - learning entries from the task sessions, through a reader the CLI passes in.
+   - `render` writes the Feature 3 sections in order: Summary, Needs you, Tasks, Tests, Changes, Decisions and steering, Cost and models, Learning, Timeline.
+   - `write` saves the run report under the queue's `reports/`. A table over 50 rows becomes counts, and the full table is saved in a file beside the report.
+4. **One source.** The run report covers every task in the run. Each task's report on its branch, and its PR body, are the same renderer over that task alone.
+5. **Before the router (D-44).** The summary is written from the records, and changes are sorted into major and minor by file type, until the Decider's final review in 4b.
+6. **Needs you** has at least one item for each of these, and a generator test checks every kind:
+   - a task that was not verified;
+   - an open PR;
+   - a `BLOCKED.md` note;
+   - a failing test;
+   - an exhausted budget.
+7. **Done checks**
+   - The generator tests above pass.
+   - A report is written for a run that failed and for one that was stopped.
+   - On the fixture, the report lists every test that ran and every changed file. It has a needs-you item for each open PR and for each parked task.
 
 ### 4b. Router (Feature 1)
 

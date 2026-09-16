@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -120,6 +121,47 @@ export async function changedFilesBetween(repo: string, base: string, head: stri
 	return output.split("\n").filter(Boolean).sort();
 }
 
+export interface FileChangeStatus {
+	path: string;
+	status: "added" | "modified" | "deleted" | "changed";
+}
+
+/** Paths `head` changes compared with where it left `base`, with how each changed, sorted by path. */
+export async function fileChangesBetween(repo: string, base: string, head: string): Promise<FileChangeStatus[]> {
+	const output = await git(repo, ["diff", "--name-status", "--no-renames", `${base}...${head}`]);
+	return output
+		.split("\n")
+		.filter(Boolean)
+		.map((line): FileChangeStatus => {
+			const [code = "", ...rest] = line.split("\t");
+			const status = code.startsWith("A")
+				? "added"
+				: code.startsWith("D")
+					? "deleted"
+					: code.startsWith("M")
+						? "modified"
+						: "changed";
+			return { path: rest.join("\t"), status };
+		})
+		.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+}
+
+/** The commits `head` has that `base` does not, oldest first, as short sha and subject. */
+export async function commitsBetween(
+	repo: string,
+	base: string,
+	head: string,
+): Promise<Array<{ sha: string; subject: string }>> {
+	const output = await git(repo, ["log", "--reverse", "--format=%h%x09%s", `${base}..${head}`]);
+	return output
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const [sha = "", ...subject] = line.split("\t");
+			return { sha, subject: subject.join("\t") };
+		});
+}
+
 /**
  * Commits only `paths`, even when git ignores them and whatever else is staged or changed. Returns the new commit.
  * The supervisor uses it for files it writes itself, such as a task's report.
@@ -150,6 +192,21 @@ export async function addDetachedWorktree(repo: string, path: string, base: stri
 
 export async function removeWorktree(repo: string, path: string): Promise<void> {
 	await git(repo, ["worktree", "remove", "--force", path]);
+}
+
+/**
+ * Adds `pattern` to the repository's `info/exclude`, which every worktree of it shares, unless it is there already. It is
+ * for files relay's own commands write that no commit should carry (D-45).
+ */
+export async function excludeFromCommits(repo: string, pattern: string): Promise<void> {
+	const commonDir = resolve(repo, await git(repo, ["rev-parse", "--git-common-dir"]));
+	const file = join(commonDir, "info", "exclude");
+	const current = await readFile(file, "utf8").catch(() => "");
+	if (current.split("\n").some((line) => line.trim() === pattern)) {
+		return;
+	}
+	await mkdir(dirname(file), { recursive: true });
+	await appendFile(file, `${current && !current.endsWith("\n") ? "\n" : ""}${pattern}\n`);
 }
 
 export interface PushCredential {

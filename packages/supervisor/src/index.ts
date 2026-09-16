@@ -2,9 +2,11 @@ export {
 	BLUEPRINT_PATH,
 	type Blueprint,
 	type BlueprintScope,
+	DEFAULT_JUNIT_PATH,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
 	gateCommands,
+	JUNIT_DIR,
 	loadBlueprint,
 	type OmittedCommand,
 	parseBlueprint,
@@ -27,18 +29,47 @@ export {
 } from "./github.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
 export { GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
+export { classifyChange } from "./report/classify.js";
+export {
+	type CollectOptions,
+	collectReport,
+	type LoggedEvent,
+	type PendingAttempt,
+	parseEventLog,
+} from "./report/collect.js";
 export {
 	describeStopReason,
 	formatDuration,
 	formatUsd,
-	type RunReportInput,
-	renderRunReport,
-	renderTaskReport,
+	OUTCOME_LABELS,
 	runReportFileName,
 	TASK_REPORTS_DIR,
-	type TaskReportContext,
 	taskReportPath,
-} from "./report.js";
+} from "./report/format.js";
+export { parseJUnit, type TestRecord, type TestStatus, type TestTotals, totalsOf } from "./report/junit.js";
+export type {
+	DatedLine,
+	FileStatus,
+	LearningEntry,
+	ReportAttempt,
+	ReportChange,
+	ReportCheck,
+	ReportCommit,
+	ReportData,
+	ReportTask,
+	TaskState,
+	WaitingTask,
+} from "./report/model.js";
+export {
+	MAX_TABLE_ROWS,
+	type NeedsItem,
+	type NeedsKind,
+	needsYou,
+	type RenderedReport,
+	renderReport,
+	summarize,
+} from "./report/render.js";
+export { type RunReportOptions, writeReportFiles, writeRunReport } from "./report/write.js";
 export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
 export {
 	type AddedTask,

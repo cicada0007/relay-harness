@@ -36,6 +36,19 @@ export interface GateResult {
 	durationMs: number;
 }
 
+/** A gate's JUnit output, copied into the run's artifacts (D-45). */
+export interface CollectedTests {
+	command: string;
+	/** Where the copy is, relative to the run's folder. */
+	artifact: string;
+	/** SHA-256 of the XML. */
+	digest: string;
+	tests: number;
+	/** Failures and errors. */
+	failed: number;
+	skipped: number;
+}
+
 /** One run of an attempt. An attempt that was interrupted and resumed has a record for each run (D-42). */
 export interface AttemptRecord {
 	attempt: number;
@@ -53,6 +66,8 @@ export interface AttemptRecord {
 	gates?: GateResult[];
 	/** The command that failed, when one did. */
 	failingCommand?: string;
+	/** The budget that ran out during this run, when one did. */
+	budget?: "turns" | "spend" | "time";
 }
 
 export interface PullRequestRef {
@@ -197,6 +212,8 @@ export interface RunResult {
 	resumed?: ResumedUsage;
 	/** Set when the run gave up on a stuck session (D-43). */
 	stuck?: StuckReport;
+	/** The budget that ran out: the runner's turns or spend, or the supervisor's time limit. */
+	budget?: "turns" | "spend" | "time";
 }
 
 export interface TaskRunner {
@@ -210,6 +227,8 @@ export interface PublishContext {
 	baseBranch: string;
 	/** Files the task changed, relative to the repository root. */
 	changedFiles: string[];
+	/** The task's report as committed on its branch, which becomes the pull request body (D-35, D-44). */
+	report?: string;
 }
 
 export interface TaskPublisher {

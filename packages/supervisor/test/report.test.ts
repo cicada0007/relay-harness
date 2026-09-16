@@ -1,47 +1,345 @@
 import { describe, expect, it } from "vitest";
-import { renderRunReport, renderTaskReport, runReportFileName, taskReportPath } from "../src/report.js";
-import type { Task } from "../src/types.js";
+import { classifyChange } from "../src/report/classify.js";
+import {
+	formatDuration,
+	formatSpan,
+	runReportFileName,
+	shortCommand,
+	shortTitle,
+	taskReportPath,
+} from "../src/report/format.js";
+import type { ReportData, ReportTask } from "../src/report/model.js";
+import { MAX_TABLE_ROWS, type NeedsKind, needsYou, renderReport, summarize } from "../src/report/render.js";
 
-function task(overrides: Partial<Task> = {}): Task {
+const startedAt = Date.parse("2026-09-15T22:00:00Z");
+const finishedAt = Date.parse("2026-09-16T01:30:00Z");
+
+function reportTask(overrides: Partial<ReportTask> = {}): ReportTask {
 	return {
 		id: "t0001",
-		slug: "add-a-capitalize-helper",
 		title: "Add a capitalize helper",
-		brief: "Add `capitalize(text)` to src/strings.js.",
-		source: { kind: "issue", repo: "acme/lib", number: 1, url: "https://github.com/acme/lib/issues/1" },
-		priority: "normal",
-		seq: 1,
-		status: "verified",
-		attempts: 1,
-		maxAttempts: 2,
 		branch: "relay/add-a-capitalize-helper",
+		base: "origin/main",
+		source: { kind: "issue", repo: "acme/lib", number: 1, url: "https://github.com/acme/lib/issues/1" },
+		state: "verified",
+		outcome: "verified",
+		pullRequest: "https://github.com/acme/lib/pull/9",
 		budgets: { turns: 80 },
-		commit: "0123456789abcdef0123",
-		history: [
+		attempts: [
 			{
 				attempt: 1,
-				startedAt: 0,
-				finishedAt: 185_000,
 				outcome: "verified",
-				turns: 14,
-				costUsd: 0.42,
-				commit: "0123456789abcdef0123",
+				startedAt,
+				finishedAt: startedAt + 185_000,
+				turns: 7,
+				costUsd: 0.14,
+				commit: "334e18d3307b1111",
+				gates: [
+					{ command: "npm run test", exitCode: 0, timedOut: false, durationMs: 1200 },
+					{ command: "npm run lint", exitCode: 0, timedOut: false, durationMs: 300 },
+				],
 			},
 		],
-		createdAt: 0,
-		updatedAt: 1000,
+		checks: [
+			{
+				attempt: 1,
+				command: "npm run test",
+				artifact: "artifacts/abc.xml",
+				digest: "abcdef0123456789",
+				tests: [{ suite: "test/strings.test.js", name: "capitalizes a word", status: "pass", durationMs: 12 }],
+			},
+		],
+		changes: [
+			{ path: "src/strings.js", status: "modified", major: true, reason: "source, so behaviour may change" },
+			{ path: "test/strings.test.js", status: "modified", major: false, reason: "tests" },
+		],
+		commits: [{ sha: "334e18d", subject: "Add a capitalize helper" }],
+		steering: [],
+		learning: [],
 		...overrides,
 	};
 }
 
-const GATES = [
-	{ command: "npm test", exitCode: 0, timedOut: false, durationMs: 3_000 },
-	{ command: "npm run lint", exitCode: 0, timedOut: false, durationMs: 1_000 },
-];
+function report(overrides: Partial<ReportData> = {}): ReportData {
+	return {
+		title: "Add a capitalize helper",
+		runId: "20260915T220000Z-ab12",
+		repo: "acme/lib",
+		fullName: "acme/lib",
+		base: "origin/main",
+		startedAt,
+		finishedAt,
+		model: "openai-codex/gpt-5.6-sol",
+		stopReason: "drained",
+		tasks: [reportTask()],
+		waiting: [],
+		timeline: [{ at: startedAt, text: "run started with openai-codex/gpt-5.6-sol on origin/main" }],
+		...overrides,
+	};
+}
 
-describe("the task report", () => {
-	it("is dated in UTC under .relay/reports", () => {
-		expect(taskReportPath(task(), new Date("2026-09-15T23:30:00Z"))).toBe(
+describe("the run report (D-44)", () => {
+	it("has the Feature 3 sections in order, with Needs you straight after the summary", () => {
+		const { text } = renderReport(report(), "2026-09-16-run-x");
+
+		expect(text.split("\n").filter((line) => line.startsWith("#"))).toEqual([
+			"# Run report: Add a capitalize helper",
+			"## Summary",
+			"## Needs you",
+			"## Tasks",
+			"## Tests",
+			"## Changes",
+			"### Major (behaviour, API, schema, dependencies)",
+			"### Minor (tests, docs)",
+			"## Decisions and steering",
+			"## Cost and models",
+			"## Learning",
+			"## Timeline",
+		]);
+		expect(text.split("\n")[1]).toBe(
+			"Run 20260915T220000Z-ab12 on acme/lib · base origin/main · 2026-09-15 22:00 UTC to 2026-09-16 01:30 UTC · 1 task · 7 turns · $0.14",
+		);
+	});
+
+	it("lists every task, every test that ran, every changed file and the timeline from its data", () => {
+		const { text } = renderReport(report(), "r");
+
+		expect(text).toContain(
+			"| 1 | t0001 Add a capitalize helper | openai-codex/gpt-5.6-sol | done, checks green | 7 | $0.14 | [#9](https://github.com/acme/lib/pull/9) |",
+		);
+		expect(text).toContain(
+			"| t0001 | test/strings.test.js | capitalizes a word | pass | 12 ms | local, not sandboxed |  |",
+		);
+		expect(text).toContain("Totals: 1 pass, 0 fail, 0 flaky, 0 skipped.");
+		expect(text).toContain("- t0001: `npm run lint` passed in 0s, local, not sandboxed. It has no per-test results");
+		expect(text).toContain("- `src/strings.js`: modified; source, so behaviour may change (t0001)");
+		expect(text).toContain("- `test/strings.test.js`: modified; tests (t0001)");
+		expect(text).toContain("- t0001 on `relay/add-a-capitalize-helper`: `334e18d` Add a capitalize helper");
+		expect(text).toContain("| openai-codex/gpt-5.6-sol | every turn | 7 | $0.14 |");
+		expect(text).toContain("- 22:00:00 run started with openai-codex/gpt-5.6-sol on origin/main");
+		expect(summarize(report())).toBe(
+			"The run worked 1 task: 1 verified. Verified in a clean checkout: t0001 Add a capitalize helper. The run ended because nothing left to run, after 3h 30m.",
+		);
+	});
+
+	it("has a Needs you item for every task not verified, open pull request, BLOCKED.md note, failing test and exhausted budget", () => {
+		const data = report({
+			stopReason: "spend_cap",
+			spendCapUsd: 5,
+			waiting: [{ id: "t0009", title: "Later work", status: "queued" }],
+			tasks: [
+				reportTask(),
+				reportTask({
+					id: "t0002",
+					title: "Fix the flaky test",
+					state: "parked",
+					outcome: "gate_failed",
+					pullRequest: undefined,
+					parkedReason: "Gate `npm run test` exited 1 (attempt 2 of 2)",
+					attempts: [
+						{
+							attempt: 2,
+							outcome: "gate_failed",
+							startedAt,
+							finishedAt,
+							turns: 80,
+							budget: "turns",
+							detail: "Gate `npm run test` exited 1.\n\nrounds up cents: expected 3",
+							gates: [{ command: "npm run test", exitCode: 1, timedOut: false, durationMs: 4100 }],
+						},
+					],
+					checks: [
+						{
+							attempt: 2,
+							command: "npm run test",
+							artifact: "artifacts/f.xml",
+							digest: "ffff0000aaaa1111",
+							tests: [
+								{
+									suite: "billing",
+									name: "rounds up cents",
+									status: "fail",
+									durationMs: 4100,
+									message: "expected 3",
+								},
+							],
+						},
+					],
+				}),
+				reportTask({
+					id: "t0003",
+					title: "Fetch the greeting",
+					state: "parked",
+					outcome: "blocked",
+					pullRequest: undefined,
+					parkedReason: "The agent reported it is blocked: the service cannot be reached. (attempt 1 of 2)",
+				}),
+				reportTask({
+					id: "t0004",
+					title: "Half done",
+					state: "unfinished",
+					outcome: "interrupted",
+					pullRequest: undefined,
+				}),
+			],
+		});
+
+		const items = needsYou(data);
+
+		const kinds = new Set(items.map((item) => item.kind));
+		for (const kind of ["unverified", "open_pr", "needs_input", "failing_test", "budget"] satisfies NeedsKind[]) {
+			expect(kinds, kind).toContain(kind);
+		}
+		for (const task of data.tasks) {
+			expect(
+				items.some((item) => item.text.includes(task.id)),
+				task.id,
+			).toBe(true);
+		}
+		const { text } = renderReport(data, "r");
+		expect(text).toContain(
+			"- [ ] Review and merge [#9](https://github.com/acme/lib/pull/9) for t0001 Add a capitalize helper: its checks passed in a clean checkout.",
+		);
+		expect(text).toContain(
+			"- [ ] Decide what to do with t0002 Fix the flaky test, which was parked: Gate `npm run test` exited 1 (attempt 2 of 2).",
+		);
+		expect(text).toContain("- [ ] 1 test failed in t0002 Fix the flaky test: billing › rounds up cents (see Tests).");
+		expect(text).toContain("- [ ] t0002 Fix the flaky test used all 80 of its turns in attempt 2.");
+		expect(text).toContain("- [ ] Unblock t0003 Fetch the greeting, then add it again.");
+		expect(text).toContain("- [ ] Finish t0004 Half done: the run ended before it did.");
+		expect(text).toContain(
+			"- [ ] The run reached its spend cap of $5.00, with 1 task still waiting: t0009 Later work.",
+		);
+		expect(text).toContain(
+			"Why t0002 was parked:\n\n~~~text\nGate `npm run test` exited 1.\n\nrounds up cents: expected 3\n~~~",
+		);
+		expect(text).toContain(
+			"| t0002 | billing | rounds up cents | fail | 4.1 s | local, not sandboxed | junit ffff0000aaaa |",
+		);
+	});
+
+	it("collapses a table of more than 50 rows to counts, with every row in a file beside the report", () => {
+		const tests = Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, index) => ({
+			suite: "suite",
+			name: `test ${index}`,
+			status: "pass" as const,
+			durationMs: 1,
+		}));
+
+		const rendered = renderReport(
+			report({
+				tasks: [
+					reportTask({ checks: [{ attempt: 1, command: "npm run test", artifact: "a.xml", digest: "d", tests }] }),
+				],
+			}),
+			"2026-09-16-run-x",
+		);
+
+		expect(rendered.text).toContain("51 tests ran. All 51 are in `2026-09-16-run-x-tests.md`, beside this report.");
+		expect(rendered.text).toContain("Totals: 51 pass, 0 fail, 0 flaky, 0 skipped.");
+		expect(rendered.overflow.map((file) => file.name)).toEqual(["2026-09-16-run-x-tests.md"]);
+		expect(rendered.overflow[0]?.text).toContain("| t0001 | suite | test 50 | pass | 1 ms |");
+	});
+
+	it("reports one task the way its branch and pull request carry it, with no machine paths", () => {
+		const data = report({
+			branch: "relay/add-a-capitalize-helper",
+			stopReason: undefined,
+			tasks: [reportTask({ pullRequest: undefined })],
+			timeline: [],
+		});
+
+		const { text } = renderReport(data, "2026-09-16-add-a-capitalize-helper");
+
+		expect(
+			text.startsWith(
+				"# Run report: Add a capitalize helper\nRun 20260915T220000Z-ab12 on acme/lib · branch relay/add-a-capitalize-helper ·",
+			),
+		).toBe(true);
+		expect(summarize(data)).toBe(
+			"t0001 Add a capitalize helper was verified in a clean checkout of 334e18d3307b on attempt 1. It used 7 turns and $0.14 over 1 attempt. It changed 2 files, 1 of them major.",
+		);
+		expect(text).toContain(
+			"- [ ] Review and merge `relay/add-a-capitalize-helper` for t0001 Add a capitalize helper: its checks passed in a clean checkout.",
+		);
+		expect(text).toContain("| test/strings.test.js | capitalizes a word | pass | 12 ms | local, not sandboxed |  |");
+		expect(text).toContain("- `src/strings.js`: modified; source, so behaviour may change\n");
+		expect(text).not.toMatch(/\/Users\/|\/home\//u);
+	});
+
+	it("is written for a run an error stopped, and says what is left", () => {
+		const data = report({
+			title: "queue run r2",
+			tasks: [],
+			stopReason: undefined,
+			error: "No model with credentials.\nStart relay and connect one with /login.",
+			waiting: [{ id: "t0001", title: "Fix the flaky login test", status: "queued" }],
+			timeline: [],
+		});
+
+		const { text } = renderReport(data, "r2");
+
+		expect(summarize(data)).toBe("The run worked no tasks. The run stopped on an error: No model with credentials.");
+		expect(text).toContain(
+			"- [ ] Run `relay queue run` again: the run stopped, with 1 task still waiting: t0001 Fix the flaky login test.",
+		);
+		expect(text).toContain("- [ ] Look into the error that stopped the run: No model with credentials.");
+		expect(text).toContain("## Tasks\n\nNo task ran.");
+		expect(text).toContain("## Tests\n\nNo checks ran.");
+	});
+
+	it("shows steering and learning with their times", () => {
+		const at = Date.parse("2026-09-15T22:40:00Z");
+
+		const { text } = renderReport(
+			report({
+				tasks: [
+					reportTask({
+						steering: [{ at, text: "looked stuck at turn 25: 3 turns in a row without a tool call" }],
+						learning: [
+							{
+								at,
+								summary: "Remember the blocker",
+								expected: "Fewer repeated checks",
+								edits: [{ action: "create", kind: "memory", title: "Issue #4 is blocked" }],
+							},
+						],
+					}),
+				],
+			}),
+			"r",
+		);
+
+		expect(text).toContain("- 22:40:00, t0001: looked stuck at turn 25: 3 turns in a row without a tool call.");
+		expect(text).toContain(
+			'- 22:40:00, t0001: Remember the blocker. Expected: Fewer repeated checks. Wrote create memory "Issue #4 is blocked".',
+		);
+	});
+});
+
+describe("classifyChange (D-44)", () => {
+	it("calls source, dependencies, schema, CI and configuration major, and tests and docs minor", () => {
+		expect(classifyChange("src/api/rateLimit.ts")).toEqual({
+			major: true,
+			reason: "source, so behaviour may change",
+		});
+		expect(classifyChange("package-lock.json")).toEqual({ major: true, reason: "dependencies" });
+		expect(classifyChange("requirements-dev.txt")).toEqual({ major: true, reason: "dependencies" });
+		expect(classifyChange("migrations/0042_invoice_rounding.sql")).toEqual({
+			major: true,
+			reason: "schema or migration",
+		});
+		expect(classifyChange(".github/workflows/ci.yml")).toEqual({ major: true, reason: "CI workflow" });
+		expect(classifyChange("tsconfig.json")).toEqual({ major: true, reason: "configuration" });
+		expect(classifyChange("src/auth/session.test.ts")).toEqual({ major: false, reason: "tests" });
+		expect(classifyChange("tests/test_invoice.py")).toEqual({ major: false, reason: "tests" });
+		expect(classifyChange("README.md")).toEqual({ major: false, reason: "docs" });
+	});
+});
+
+describe("report names and times", () => {
+	it("dates report names in UTC", () => {
+		expect(taskReportPath({ slug: "add-a-capitalize-helper" }, new Date("2026-09-15T23:30:00Z"))).toBe(
 			".relay/reports/2026-09-15-add-a-capitalize-helper.md",
 		);
 		expect(runReportFileName("20260915T230000Z-ab12", new Date("2026-09-15T23:30:00Z"))).toBe(
@@ -49,156 +347,31 @@ describe("the task report", () => {
 		);
 	});
 
-	it("says what a verified task came to: status, source, branch, commit, gates, attempts and files", () => {
-		const report = renderTaskReport(task(), {
-			base: "origin/main",
-			changedFiles: ["src/strings.js", "test/strings.test.js"],
-			gates: GATES,
-			fullName: "acme/lib",
-		});
-
-		expect(report.startsWith("# Add a capitalize helper\n")).toBe(true);
-		expect(report).toContain("| Status | verified |");
-		expect(report).toContain("| Source | issue #1 (https://github.com/acme/lib/issues/1) |");
-		expect(report).toContain("| Branch | `relay/add-a-capitalize-helper` from `origin/main` |");
-		expect(report).toContain("| Verified commit | `0123456789ab` |");
-		expect(report).toContain("| Attempts | 1 of 2 |");
-		expect(report).toContain("| Turns | 14 |");
-		expect(report).toContain("| Model spend | $0.42 |");
-		expect(report).toContain("| Time | 3m 5s |");
-		expect(report).toContain("| `npm test` | passed | 3s |");
-		expect(report).toContain("| 1 | verified | 14 | $0.42 | 3m 5s |");
-		expect(report).toContain("- `src/strings.js`\n- `test/strings.test.js`");
-		expect(report).not.toMatch(/\/Users\/|\/home\//u);
+	it("formats durations, and a span within a day or across midnight", () => {
+		expect(formatDuration(0)).toBe("0s");
+		expect(formatDuration(61_000)).toBe("1m 1s");
+		expect(formatDuration(7_260_000)).toBe("2h 1m");
+		expect(formatSpan(startedAt, startedAt + 600_000)).toBe("2026-09-15 22:00 to 22:10 UTC");
+		expect(formatSpan(startedAt, finishedAt)).toBe("2026-09-15 22:00 UTC to 2026-09-16 01:30 UTC");
 	});
 
-	it("counts the turns and spend of a run that was interrupted before its attempt resumed", () => {
-		const report = renderTaskReport(
-			task({
-				history: [
-					{ attempt: 1, startedAt: 0, finishedAt: 60_000, outcome: "interrupted", turns: 3, costUsd: 0.1 },
-					{
-						attempt: 1,
-						startedAt: 70_000,
-						finishedAt: 185_000,
-						outcome: "verified",
-						turns: 11,
-						costUsd: 0.32,
-						commit: "0123456789abcdef0123",
-					},
-				],
-			}),
-			{ base: "origin/main", changedFiles: ["src/strings.js"], gates: GATES },
-		);
-
-		expect(report).toContain("| Attempts | 1 of 2 |");
-		expect(report).toContain("| Turns | 14 |");
-		expect(report).toContain("| Model spend | $0.42 |");
+	it("shortens a title to its first sentence, or at a word, and drops a closing period", () => {
+		expect(shortTitle("Add a capitalize helper")).toBe("Add a capitalize helper");
+		expect(shortTitle("Describe each export in the README.")).toBe("Describe each export in the README");
+		expect(
+			shortTitle(
+				"Add repeat(text, times) to the strings module. It returns text repeated the given number of times, and throws a RangeError when times is negative.",
+			),
+		).toBe("Add repeat(text, times) to the strings module");
+		expect(shortTitle(`Make ${"every ".repeat(20)}thing faster`)).toBe(`Make ${"every ".repeat(10).trimEnd()}...`);
 	});
 
-	it("says why a parked task stopped, with the failure it was parked for", () => {
-		const parked = task({
-			status: "parked",
-			attempts: 2,
-			commit: undefined,
-			parkedReason: "Gate `npm run lint` exited 1 in a clean checkout of commit abc. (attempt 2 of 2)",
-			lastFailure:
-				"Gate `npm run lint` exited 1 in a clean checkout of commit abc.\n\nsrc/greeting.js:3: src must not use the network",
-			history: [
-				{ attempt: 1, startedAt: 0, finishedAt: 60_000, outcome: "gate_failed", turns: 20 },
-				{ attempt: 2, startedAt: 0, finishedAt: 30_000, outcome: "gate_failed", turns: 9 },
-			],
-		});
-
-		const report = renderTaskReport(parked, {
-			base: "main",
-			changedFiles: ["src/greeting.js"],
-			gates: [GATES[0] ?? GATES[1]!, { command: "npm run lint", exitCode: 1, timedOut: false, durationMs: 900 }],
-			fullName: "someone/else",
-		});
-
-		expect(report).toContain("| Status | parked: Gate `npm run lint` exited 1");
-		expect(report).toContain("| Source | issue acme/lib#1");
-		expect(report).not.toContain("Verified commit");
-		expect(report).toContain("| `npm run lint` | exited 1 | 1s |");
-		expect(report).toContain("## Why it was parked\n\n~~~text\nGate `npm run lint` exited 1");
-		expect(report).toContain("src must not use the network\n~~~");
-		expect(report).toContain("| 2 | gate failed | 9 | - | 30s |");
-	});
-
-	it("says so when no gate ran", () => {
-		const report = renderTaskReport(
-			task({
-				status: "parked",
-				lastFailure: "The attempt changed nothing: relay/x has no changes compared with main.",
-			}),
-			{ base: "main", changedFiles: [], gates: [] },
-		);
-
-		expect(report).toContain("No gate ran on the last attempt. The attempt changed nothing");
-		expect(report).toContain("## Changed files\n\nNone.");
-	});
-});
-
-describe("the run report", () => {
-	const startedAt = Date.parse("2026-09-15T22:00:00Z");
-	const finishedAt = Date.parse("2026-09-16T01:30:00Z");
-
-	it("totals the run, lists what it finished, and what is still waiting", () => {
-		const report = renderRunReport({
-			runId: "r1",
-			repo: "acme/lib",
-			baseBranch: "origin/main",
-			model: "openai-codex/gpt-5.6-sol",
-			startedAt,
-			finishedAt,
-			summary: { verified: 1, parked: 1, retried: 1, interrupted: 0, costUsd: 1.25, stopReason: "until" },
-			tasks: [
-				task({ updatedAt: startedAt + 1, pullRequest: { number: 5, url: "https://github.com/acme/lib/pull/5" } }),
-				task({
-					id: "t0002",
-					title: "Fetch the greeting",
-					status: "parked",
-					attempts: 2,
-					parkedReason: "Gate `npm run lint` exited 1 (attempt 2 of 2)",
-					updatedAt: startedAt + 2,
-				}),
-				task({ id: "t0003", title: "Old work", status: "verified", updatedAt: startedAt - 1 }),
-				task({ id: "t0004", title: "Waits its turn", status: "queued", dependsOn: "t0002", updatedAt: 0 }),
-			],
-			eventsFile: "/state/runs/r1/events.jsonl",
-		});
-
-		expect(report).toContain("# Queue run r1");
-		expect(report).toContain("acme/lib  ·  base `origin/main`  ·  model `openai-codex/gpt-5.6-sol`");
-		expect(report).toContain("(3h 30m): the --until time was reached.");
-		expect(report).toContain("| 1 | 1 | 1 | 0 | $1.25 |");
-		expect(report).toContain(
-			"| t0001 Add a capitalize helper | verified | 1/2 | https://github.com/acme/lib/pull/5 |",
-		);
-		expect(report).toContain(
-			"| t0002 Fetch the greeting | parked | 2/2 | Gate `npm run lint` exited 1 (attempt 2 of 2) |",
-		);
-		expect(report).not.toContain("Old work");
-		expect(report).toContain("- t0004 Waits its turn (after t0002): queued");
-		expect(report).toContain("Every state change is in /state/runs/r1/events.jsonl.");
-	});
-
-	it("is written for a run an error stopped, with the error and without totals", () => {
-		const report = renderRunReport({
-			runId: "r2",
-			repo: "acme/lib",
-			baseBranch: "main",
-			startedAt,
-			finishedAt,
-			error: "No model with credentials.\nStart relay and connect one with /login.",
-			tasks: [],
-		});
-
-		expect(report).toContain("stopped by an error: No model with credentials.");
-		expect(report).toContain("## Error\n\n~~~text\nNo model with credentials.");
-		expect(report).not.toContain("| Verified |");
-		expect(report).toContain("## Tasks this run finished\n\nNone.");
-		expect(report).toContain("## Still waiting\n\nNothing.");
+	it("shows a long gate command by its last step, without the variables set for it", () => {
+		expect(shortCommand("cd web && npm test")).toBe("cd web && npm test");
+		expect(
+			shortCommand(
+				'mkdir -p .relay/junit && NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.relay/junit/test.xml" npm run test',
+			),
+		).toBe("npm run test");
 	});
 });

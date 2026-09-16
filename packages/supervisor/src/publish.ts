@@ -1,6 +1,6 @@
 import { pushBranch } from "./git.js";
 import { createPullRequest, ENV_CREDENTIAL_HELPER } from "./github.js";
-import { renderTaskReport } from "./report.js";
+import { shortTitle } from "./report/format.js";
 import type { PublishContext, PullRequestRef, Task, TaskPublisher } from "./types.js";
 
 export interface GitHubPublisherOptions {
@@ -37,18 +37,15 @@ export class GitHubPublisher implements TaskPublisher {
 }
 
 export function pullRequestTitle(task: Task): string {
-	return task.title.length > 72 ? `${task.title.slice(0, 69)}...` : task.title;
+	return shortTitle(task.title);
 }
 
-/** The task's report, then the issue it closes, then who opened it (D-35). */
+/**
+ * The task's report as committed on its branch, so the pull request and the report say the same (D-35, D-44), then the
+ * issue it closes, then who opened it. Without a report, the task's title stands in.
+ */
 export function pullRequestBody(task: Task, context: PublishContext, fullName?: string): string {
-	const report = renderTaskReport(task, {
-		base: context.baseBranch,
-		changedFiles: context.changedFiles,
-		gates: context.gates,
-		...(fullName ? { fullName } : {}),
-	});
-	const lines = [report];
+	const lines = [context.report ?? `# ${task.title}\n`];
 	if (task.source.kind === "issue") {
 		const reference =
 			task.source.repo === fullName ? `#${task.source.number}` : `${task.source.repo}#${task.source.number}`;

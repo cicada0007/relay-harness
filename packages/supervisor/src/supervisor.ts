@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "./blueprint.js";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
 import type { RunEventLog } from "./events.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
@@ -12,15 +13,21 @@ import {
 	commitAll,
 	commitFiles,
 	ensureWorktree,
+	excludeFromCommits,
 	headCommit,
 	removeWorktree,
 } from "./git.js";
-import { renderTaskReport, type TaskReportContext, taskReportPath } from "./report.js";
+import { collectReport, type PendingAttempt, parseEventLog } from "./report/collect.js";
+import { shortTitle, taskReportPath } from "./report/format.js";
+import { parseJUnit, totalsOf } from "./report/junit.js";
+import type { LearningEntry } from "./report/model.js";
+import { renderReport } from "./report/render.js";
 import { checkScope, describeScopeViolations } from "./scope.js";
 import type { QueueStore } from "./store.js";
 import type {
 	AttemptOutcome,
 	AttemptRecord,
+	CollectedTests,
 	GateResult,
 	PublishContext,
 	PullRequestRef,
@@ -53,6 +60,8 @@ export interface QueueCommands {
 	workingDirectory?: string;
 	/** Which files a task may change (D-10). Absent means the default scope. */
 	scope?: BlueprintScope;
+	/** The JUnit file or folder each gate command writes, relative to the working directory (D-45). */
+	junit?: Readonly<Record<string, string>>;
 }
 
 export interface SupervisorOptions {
@@ -79,6 +88,8 @@ export interface SupervisorOptions {
 	env?: Record<string, string>;
 	/** Pushes verified tasks and opens pull requests. A failure is recorded and never undoes a verified task. */
 	publisher?: TaskPublisher;
+	/** What refine wrote in a task's session during the run, for the task's report (D-44). */
+	readLearning?: (task: Task) => Promise<LearningEntry[]>;
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 }
@@ -124,6 +135,10 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 		stopReason: "drained",
 	};
 	const log = options.log ?? (() => {});
+	// D-45: JUnit output the gates write, in a task's worktree as in a clean checkout, never lands in a commit.
+	await excludeFromCommits(options.repo, `/${JUNIT_DIR}/`).catch((error: unknown) => {
+		log(`could not keep ${JUNIT_DIR} out of commits: ${errorMessage(error)}`);
+	});
 	const recovered = await options.store.recoverInterrupted();
 	for (const task of recovered.requeued) {
 		log(`${task.id} back in the queue: a previous run stopped mid-attempt`);
@@ -181,14 +196,9 @@ async function runAttempt(
 	const startedAt = Date.now();
 	const worktree = join(options.worktreesDir, task.id);
 	const commandOptions = { timeoutMs: options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS, signal, env: options.env };
-	const reportContext = (changedFiles: readonly string[], gates: readonly GateResult[]): TaskReportContext => ({
-		base,
-		changedFiles,
-		gates,
-		...(options.fullName ? { fullName: options.fullName } : {}),
-	});
 	let costUsd: number | undefined;
 	let turns: number | undefined;
+	let budget: AttemptRecord["budget"];
 	const record = (outcome: AttemptOutcome, extra: Partial<AttemptRecord> = {}): AttemptRecord => ({
 		attempt,
 		startedAt,
@@ -196,6 +206,7 @@ async function runAttempt(
 		outcome,
 		...(costUsd === undefined ? {} : { costUsd }),
 		...(turns === undefined ? {} : { turns }),
+		...(budget ? { budget } : {}),
 		...extra,
 		...(extra.detail === undefined ? {} : { detail: extra.detail.slice(-MAX_HISTORY_DETAIL_CHARS) }),
 	});
@@ -237,6 +248,7 @@ async function runAttempt(
 		});
 		signal?.throwIfAborted();
 		turns = result.turns;
+		budget = result.budget;
 		if (result.resumed) {
 			// D-42: a run that died left no record of what it used, but its checkpoint did. This record takes the part no
 			// earlier record of the attempt holds.
@@ -281,6 +293,9 @@ async function runAttempt(
 					const verification = await verifyCommit(options, task, head, commandOptions);
 					signal?.throwIfAborted();
 					gates = verification.gates;
+					for (const tests of verification.tests) {
+						await emit(options, log, task, { type: "check.tests", attempt, ...tests });
+					}
 					if (verification.failure === undefined) {
 						await finishVerified(task, options, summary, log, {
 							attempt,
@@ -293,7 +308,6 @@ async function runAttempt(
 								gates: verification.gates,
 								commit: head,
 							}),
-							reportContext: reportContext(changedFiles, verification.gates),
 						});
 						return;
 					}
@@ -305,11 +319,13 @@ async function runAttempt(
 		}
 	} catch (error) {
 		if (signal?.aborted) {
+			const stopped = record("interrupted", { detail: "the run was stopped" });
 			const saved = await store.update(task.id, (current) => {
 				current.status = "queued";
-				current.history.push(record("interrupted", { detail: "the run was stopped" }));
+				current.history.push(stopped);
 			});
 			summary.interrupted++;
+			await emit(options, log, saved, attemptFinished(stopped));
 			await emit(options, log, saved, { type: "task.interrupted", attempt });
 			log(`${task.id} interrupted, back in the queue`);
 			return;
@@ -330,16 +346,12 @@ async function runAttempt(
 	});
 	let reportPath: string | undefined;
 	if (exhausted && existsSync(join(worktree, ".git"))) {
-		const parked: Task = {
-			...task,
-			status: "parked",
-			attempts: attempt,
-			lastFailure: failure,
+		const report = await commitTaskReport(options, task, worktree, base, log, {
+			record: failed,
+			state: "parked",
 			parkedReason: parkReason(failure, attempt, task.maxAttempts),
-			history: [...task.history, failed],
-		};
-		const files = changedFiles ?? (await changedFilesSince(worktree, base).catch(() => []));
-		reportPath = await commitTaskReport(worktree, parked, reportContext(files, gates ?? []), log);
+		});
+		reportPath = report.path;
 	}
 	const saved = await store.update(task.id, (current) => {
 		current.attempts = attempt;
@@ -355,6 +367,7 @@ async function runAttempt(
 		}
 		current.history.push(failed);
 	});
+	await emit(options, log, saved, attemptFinished(failed));
 	if (exhausted) {
 		summary.parked++;
 		await emit(options, log, saved, { type: "task.parked", attempt, outcome, reason: saved.parkedReason });
@@ -387,13 +400,7 @@ async function commitRecoveredTaskReport(
 	const queue = await options.store.read();
 	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
 	const base = upstream ? upstream.branch : queue.baseBranch;
-	const changedFiles = await changedFilesSince(worktree, base).catch((): string[] => []);
-	const reportPath = await commitTaskReport(
-		worktree,
-		task,
-		{ base, changedFiles, gates: [], ...(options.fullName ? { fullName: options.fullName } : {}) },
-		log,
-	);
+	const { path: reportPath } = await commitTaskReport(options, task, worktree, base, log);
 	if (reportPath) {
 		await options.store.update(task.id, (current) => {
 			current.reportPath = reportPath;
@@ -414,7 +421,6 @@ async function finishVerified(
 		worktree: string;
 		changedFiles: string[];
 		passed: AttemptRecord;
-		reportContext: TaskReportContext;
 	},
 ): Promise<void> {
 	const { attempt, base, head, worktree, changedFiles, passed } = done;
@@ -426,12 +432,18 @@ async function finishVerified(
 		history: [...task.history, passed],
 	};
 	delete verified.lastFailure;
-	// D-35: the gates ran on `head`; the report is its own commit on top, so the pull request carries it.
-	const reportPath = await commitTaskReport(worktree, verified, done.reportContext, log);
+	// D-35: the gates ran on `head`; the report is its own commit on top, and the pull request's body is the same text.
+	const report = await commitTaskReport(options, task, worktree, base, log, { record: passed, state: "verified" });
+	const reportPath = report.path;
 	await removeWorktree(options.repo, worktree).catch((error: unknown) => {
 		log(`${task.id} could not remove its worktree ${worktree}: ${errorMessage(error)}`);
 	});
-	const published = await publish(options, verified, { gates: passed.gates ?? [], baseBranch: base, changedFiles });
+	const published = await publish(options, verified, {
+		gates: passed.gates ?? [],
+		baseBranch: base,
+		changedFiles,
+		...(report.text ? { report: report.text } : {}),
+	});
 	const saved = await options.store.update(task.id, (current) => {
 		current.status = "verified";
 		current.attempts = attempt;
@@ -447,6 +459,7 @@ async function finishVerified(
 		}
 		current.history.push(passed);
 	});
+	await emit(options, log, saved, attemptFinished(passed));
 	summary.verified++;
 	await emit(options, log, saved, {
 		type: "task.verified",
@@ -463,22 +476,53 @@ async function finishVerified(
 	}
 }
 
-/** Writes the task's report into its worktree and commits only that file. Returns its path, or undefined if it failed. */
+/**
+ * Writes the task's report (D-44) into its worktree, with the files for any long tables, and commits only those files.
+ * The report is gathered from the run's events so far and `pending`, the attempt that just ended. Returns the report's
+ * path and text, or nothing when it could not be written.
+ */
 async function commitTaskReport(
-	worktree: string,
+	options: SupervisorOptions,
 	task: Task,
-	context: TaskReportContext,
+	worktree: string,
+	base: string,
 	log: (line: string) => void,
-): Promise<string | undefined> {
+	pending?: PendingAttempt,
+): Promise<{ path?: string; text?: string }> {
 	const path = taskReportPath(task, new Date());
 	try {
+		const { events } = options;
+		const logged = events ? parseEventLog(await readFile(events.file, "utf8").catch(() => "")) : [];
+		const firstSeen = Date.parse(logged.find((event) => event.taskId === task.id)?.ts ?? "");
+		const data = await collectReport({
+			events: logged,
+			...(events ? { runDir: events.dir } : {}),
+			repo: options.repo,
+			repoName: options.fullName ?? basename(options.repo),
+			...(options.fullName ? { fullName: options.fullName } : {}),
+			runId: events?.runId ?? "without a log",
+			baseBranch: base,
+			tasks: (await options.store.read()).tasks,
+			startedAt: Number.isFinite(firstSeen) ? firstSeen : (pending?.record.startedAt ?? Date.now()),
+			finishedAt: Date.now(),
+			taskId: task.id,
+			...(pending ? { pending } : {}),
+			...(options.readLearning ? { readLearning: options.readLearning } : {}),
+		});
+		const rendered = renderReport(data, basename(path).replace(/\.md$/u, ""));
 		await mkdir(dirname(join(worktree, path)), { recursive: true });
-		await writeFile(join(worktree, path), renderTaskReport(task, context));
-		await commitFiles(worktree, [path], `Add the relay queue report for ${task.slug}`);
-		return path;
+		await writeFile(join(worktree, path), rendered.text);
+		const paths = [path];
+		for (const table of rendered.overflow) {
+			const tablePath = `${dirname(path)}/${table.name}`;
+			await writeFile(join(worktree, tablePath), table.text);
+			paths.push(tablePath);
+		}
+		await commitFiles(worktree, paths, `Add the relay queue report for ${task.slug}`);
+		return { path, text: rendered.text };
 	} catch (error) {
 		log(`${task.id} could not commit its report: ${errorMessage(error)}`);
-		return undefined;
+		return {};
 	}
 }
 
@@ -530,12 +574,12 @@ async function runAgent(
 		if (result.sessionFile) {
 			await saveSessionFile(result.sessionFile);
 		}
-		return result.error && deadline.signal.aborted ? { ...result, error: outOfTime } : result;
+		return result.error && deadline.signal.aborted ? { ...result, error: outOfTime, budget: "time" } : result;
 	} catch (error) {
 		if (signal?.aborted || !deadline.signal.aborted) {
 			throw error;
 		}
-		return { error: outOfTime };
+		return { error: outOfTime, budget: "time" };
 	} finally {
 		clearTimeout(timer);
 		await progress;
@@ -551,7 +595,7 @@ async function verifyCommit(
 	task: Task,
 	head: string,
 	commandOptions: { timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> },
-): Promise<{ gates: GateResult[]; failure?: string; failingCommand?: string }> {
+): Promise<{ gates: GateResult[]; failure?: string; failingCommand?: string; tests: CollectedTests[] }> {
 	const { commands } = options;
 	const dir = join(options.worktreesDir, `${task.id}.verify`);
 	const where = `a clean checkout of commit ${head.slice(0, 12)}`;
@@ -572,23 +616,70 @@ async function verifyCommit(
 					gates: [],
 					failure: `Preparing ${where} failed during ${stage}.\n\n${describeFailedRun(report)}`,
 					failingCommand: report.runs.at(-1)?.command,
+					tests: [],
 				};
 			}
 		}
 		const report = await runGates(commands.gates, workDir, commandOptions);
 		const gates = report.runs.map(toGateResult);
+		const tests = await collectTests(options, report.runs, workDir);
 		if (report.passed) {
-			return { gates };
+			return { gates, tests };
 		}
 		const failed = report.runs.at(-1);
 		return {
 			gates,
+			tests,
 			failure: `${describeFailedRun(report, where)}\nThat checkout holds only committed files; anything git ignores in the worktree is not there.`,
 			failingCommand: failed?.command,
 		};
 	} finally {
 		await discardWorktree(options.repo, dir);
 	}
+}
+
+/** Copies each gate's JUnit output out of the clean checkout into the run's artifacts, and counts its tests (D-45). */
+async function collectTests(
+	options: SupervisorOptions,
+	runs: readonly GateRun[],
+	workDir: string,
+): Promise<CollectedTests[]> {
+	const { events } = options;
+	const junit = options.commands.junit ?? {};
+	if (!events) {
+		return [];
+	}
+	const collected: CollectedTests[] = [];
+	for (const run of runs) {
+		const declared = junit[run.command];
+		if (!declared) {
+			continue;
+		}
+		for (const file of await junitFiles(join(workDir, declared))) {
+			const xml = await readFile(file, "utf8");
+			const digest = createHash("sha256").update(xml).digest("hex");
+			const artifact = `artifacts/${digest}.xml`;
+			await mkdir(join(events.dir, "artifacts"), { recursive: true });
+			await writeFile(join(events.dir, artifact), xml);
+			collected.push({ command: run.command, artifact, digest, ...totalsOf(parseJUnit(xml)) });
+		}
+	}
+	return collected;
+}
+
+/** The JUnit file at `path`, or the XML files in the folder at `path`; none when nothing is there. */
+async function junitFiles(path: string): Promise<string[]> {
+	const info = await stat(path).catch(() => undefined);
+	if (info?.isFile()) {
+		return [path];
+	}
+	if (!info?.isDirectory()) {
+		return [];
+	}
+	return (await readdir(path))
+		.filter((name) => name.endsWith(".xml"))
+		.sort()
+		.map((name) => join(path, name));
 }
 
 async function retryBrief(worktree: string, base: string, task: Task): Promise<RetryBrief | undefined> {
@@ -691,6 +782,24 @@ function describeStuck(stuck: StuckReport): string {
 	return `The agent was stuck and its model judged that the task cannot be finished: ${stuck.reason}\n\nWhat showed it was stuck: ${stuck.detail}.`;
 }
 
+/** An attempt's record as an event, so the report reads what each attempt used from the log (D-44). */
+function attemptFinished(record: AttemptRecord): TaskEvent {
+	return {
+		type: "attempt.finished",
+		attempt: record.attempt,
+		outcome: record.outcome,
+		startedAt: record.startedAt,
+		finishedAt: record.finishedAt,
+		...(record.turns === undefined ? {} : { turns: record.turns }),
+		...(record.costUsd === undefined ? {} : { costUsd: record.costUsd }),
+		...(record.commit ? { commit: record.commit } : {}),
+		...(record.failingCommand ? { failingCommand: record.failingCommand } : {}),
+		...(record.budget ? { budget: record.budget } : {}),
+		...(record.gates && record.gates.length > 0 ? { gates: record.gates } : {}),
+		...(record.detail ? { detail: record.detail.split("\n", 1)[0] } : {}),
+	};
+}
+
 function parkReason(failure: string, attempt: number, maxAttempts: number): string {
 	const first = (failure.split("\n", 1)[0] ?? "").trim();
 	const reason = first.length > 200 ? `${first.slice(0, 197)}...` : first;
@@ -706,7 +815,7 @@ function commandDir(root: string, workingDirectory: string | undefined): string 
 }
 
 function commitMessage(task: Task, attempt: number): string {
-	const subject = task.title.length > 72 ? `${task.title.slice(0, 69)}...` : task.title;
+	const subject = shortTitle(task.title);
 	return `${subject}\n\n${task.brief}\n\nRelay queue task ${task.id}, attempt ${attempt} of ${task.maxAttempts}.`;
 }
 

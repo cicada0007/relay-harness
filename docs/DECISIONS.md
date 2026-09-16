@@ -313,3 +313,38 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - An answer that cannot be had or read counts as viable, so no task is parked because a call failed.
 - **Resume:** the checkpoint records the fresh start, so a resumed attempt does not get a second one. The signals start counting again from the resume.
 - **Tests with scripted replies** turn detection off, because replies without tool calls are idle turns.
+
+### D-44 The run report before the router exists
+
+- **Context:** `docs/plan.md` Feature 3 fills three parts of the report from the Decider: the summary, the major/minor classification, and consults. The Decider arrives in Step 4b. A queue run also has no single prompt and no single branch.
+- **Decision:** the report keeps the Feature 3 sections and order, and fills them from the run's records.
+  - **Title and header:** the first task's title (followed by "and N more" when the run worked several tasks), and the base branch.
+  - **Summary:** sentences built from the records, until the Decider's final review replaces them.
+  - **Major or minor, by file type:**
+    - major: source files (behaviour may change), dependency manifests and lockfiles, migrations and schema files, CI workflows, the blueprint;
+    - minor: tests, docs, and other text.
+    - Each file carries its one-line reason.
+  - **Decisions and steering:** stuck signals, the model's answers and fresh starts (D-43), and `BLOCKED.md` notes.
+  - **Cost and models:**
+    - spend by task and by the one model the run used;
+    - the all-frontier comparison waits for tiers;
+    - checks show as "local, not sandboxed" until Step 4c.
+  - **Learning:** refine entries from the task sessions, labelled "expected" with their expected outcome. Sessions record no observed outcome, and the harness has no Learning page to link to.
+  - **Times** are in UTC.
+  - **Long tables:** over 50 rows, a table collapses to counts, and the full table goes in a file beside the report.
+- **One source:** the run report covers every task in the run. A task's report on its branch and its pull request body come from the same renderer, over that task alone.
+
+### D-45 Per-test results come from JUnit files the blueprint names
+
+- **Context:** gates keep only an exit code and the tail of their output, but the report lists every test.
+- **Decision:**
+  - The blueprint's `junit` maps a gate command to the JUnit file, or folder of files, that it writes, relative to the working directory.
+  - After that gate runs in the clean checkout, the supervisor copies the XML into the run's `artifacts/`, named by SHA-256, and appends `check.tests` with the counts.
+  - A command with no `junit` shows only whether it passed, with a pointer to add one.
+- **Detection defaults**, each kept only when the file appears on its trial run:
+  - **Node's test runner:** reporters are set through `NODE_OPTIONS`. Flags after the file pattern (`npm run test -- ...`) are ignored by the runner, while `NODE_OPTIONS` reaches it through npm (tried 15 Sep on Node 22).
+  - **Vitest:** `--reporter=junit --outputFile.junit`.
+  - **pytest:** `--junitxml`.
+  - **Jest** (which needs `jest-junit`), **Go** and **Cargo** get none.
+  - A JUnit variant that fails, or writes no file, is replaced by the plain command, which is tried in turn. A quirk in how a runner takes reporter flags never costs a project its test gate.
+- **Never committed:** the supervisor adds `/.relay/junit/` to the repository's `info/exclude`, which every worktree shares. The same gates also run inside a task's session, and their JUnit output there never lands in the task's commit.

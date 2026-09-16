@@ -7,6 +7,10 @@ import { detectBlueprint } from "../src/blueprint-detect.js";
 import { defaultCommands, detectionSources, detectProject, proposeBlueprint } from "../src/detect.js";
 import { git, initRepo, scratch } from "./helpers.js";
 
+const VITEST_JUNIT = "pnpm run test --reporter=default --reporter=junit --outputFile.junit=.relay/junit/test.xml";
+const NODE_TEST_JUNIT =
+	'mkdir -p .relay/junit && NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.relay/junit/test.xml" npm run test';
+
 describe("detectProject", () => {
 	let dir: string;
 
@@ -68,14 +72,40 @@ describe("detectProject", () => {
 			runtime: "node 22",
 			initialize: ["pnpm install --frozen-lockfile"],
 			maintenance: [],
-			test: ["pnpm run test"],
+			test: [VITEST_JUNIT],
 			lint: ["pnpm run lint", "pnpm run typecheck"],
 			build: ["pnpm run build"],
 			services: [],
 			secrets: ["DATABASE_URL"],
 			scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+			junit: { [VITEST_JUNIT]: ".relay/junit/test.xml" },
 		});
 		expect(detectionSources(detection)).toEqual(["pnpm-lock.yaml", "package.json scripts"]);
+	});
+
+	it("asks Node's test runner, Vitest and pytest to write JUnit output, and no other runner (D-45)", async () => {
+		write("package.json", JSON.stringify({ scripts: { test: "node --test test/*.test.js" } }));
+		write("package-lock.json", "{}");
+		expect(defaultCommands(await detectProject(dir)).test?.junit).toEqual({
+			command: NODE_TEST_JUNIT,
+			path: ".relay/junit/test.xml",
+		});
+
+		write("package.json", JSON.stringify({ scripts: { test: "vitest run" } }));
+		expect(defaultCommands(await detectProject(dir)).test?.junit?.command).toBe(
+			"npm run test -- --reporter=default --reporter=junit --outputFile.junit=.relay/junit/test.xml",
+		);
+
+		write("package.json", JSON.stringify({ scripts: { test: "jest" } }));
+		expect(defaultCommands(await detectProject(dir)).test?.junit).toBeUndefined();
+
+		rmSync(join(dir, "package.json"));
+		rmSync(join(dir, "package-lock.json"));
+		write("requirements.txt", "pytest\n");
+		expect(defaultCommands(await detectProject(dir)).test?.junit).toEqual({
+			command: "python -m pytest --junitxml=.relay/junit/test.xml",
+			path: ".relay/junit/test.xml",
+		});
 	});
 
 	it("ignores npm's placeholder test script and uses npm ci with a lockfile", async () => {
@@ -220,5 +250,71 @@ describe("detectBlueprint", () => {
 		expect(
 			execFileSync("git", ["worktree", "list"], { cwd: repo, encoding: "utf8" }).trim().split("\n"),
 		).toHaveLength(1);
+	});
+});
+
+describe("detectBlueprint with JUnit output (D-45)", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("detect-junit-");
+		repo = join(root, "repo");
+		initRepo(repo);
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const commitProject = (files: Record<string, string>) => {
+		for (const [path, content] of Object.entries(files)) {
+			mkdirSync(dirname(join(repo, path)), { recursive: true });
+			writeFileSync(join(repo, path), content);
+		}
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "project");
+	};
+	const lockfile = JSON.stringify({
+		name: "fixture",
+		lockfileVersion: 3,
+		requires: true,
+		packages: { "": { name: "fixture" } },
+	});
+
+	it("keeps Node's test runner writing JUnit output when the file appears", async () => {
+		commitProject({
+			"package.json": JSON.stringify({ name: "fixture", private: true, scripts: { test: "node --test" } }),
+			"package-lock.json": lockfile,
+			"test/works.test.js": 'const test = require("node:test");\ntest("works", () => {});\n',
+		});
+
+		const detected = await detectBlueprint({
+			repo,
+			baseBranch: "main",
+			scratchDir: join(root, "scratch"),
+			timeoutMs: 120_000,
+		});
+
+		const [command = ""] = detected.blueprint.test;
+		expect(command).toContain('NODE_OPTIONS="--test-reporter=spec');
+		expect(detected.blueprint.junit).toEqual({ [command]: ".relay/junit/test.xml" });
+	});
+
+	it("falls back to the plain test command when its JUnit variant writes no file", async () => {
+		commitProject({
+			"package.json": JSON.stringify({ name: "fixture", private: true, scripts: { test: "vitest run || true" } }),
+			"package-lock.json": lockfile,
+		});
+
+		const detected = await detectBlueprint({
+			repo,
+			baseBranch: "main",
+			scratchDir: join(root, "scratch"),
+			timeoutMs: 120_000,
+		});
+
+		expect(detected.blueprint.test).toEqual(["npm run test"]);
+		expect(detected.blueprint.junit).toEqual({});
 	});
 });
