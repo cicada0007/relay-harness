@@ -19,6 +19,7 @@ import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
+import { runTestCommand } from "./test-command.js";
 
 export interface PublicCommandResult {
 	handled: boolean;
@@ -107,6 +108,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runNestedAgentCommand("schedule", "cron", args.slice(1));
 		case "queue":
 			return runQueue(args.slice(1));
+		case "test":
+			return runTest(args.slice(1));
 		case "status":
 			return runStatus(args.slice(1));
 		case "doctor":
@@ -259,6 +262,33 @@ async function runQueue(args: string[]): Promise<PublicCommandResult> {
 		);
 	}
 	const code = await runQueueCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
+	return HANDLED;
+}
+
+async function runTest(args: string[]): Promise<PublicCommandResult> {
+	const [group, subcommand] = args;
+	const groups = getChildCommandSpecs(["test"]).map((spec) => spec.path.at(-1)!);
+	if (!group || !groups.includes(group)) {
+		const suggestion = group ? findCommandSuggestion(group, groups) : undefined;
+		return fail(
+			group ? `Unknown test command: ${group}` : "Missing test command.",
+			suggestion ? `Did you mean "${APP_NAME} test ${suggestion}"?` : `Run "${APP_NAME} help test" for usage.`,
+		);
+	}
+	const children = getChildCommandSpecs(["test", group]).map((spec) => spec.path.at(-1)!);
+	if (!subcommand || !children.includes(subcommand)) {
+		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
+		return fail(
+			subcommand ? `Unknown test ${group} command: ${subcommand}` : `Missing test ${group} command.`,
+			suggestion
+				? `Did you mean "${APP_NAME} test ${group} ${suggestion}"?`
+				: `Run "${APP_NAME} help test ${group}" for usage.`,
+		);
+	}
+	const code = await runTestCommand(args);
 	if (code !== 0) {
 		process.exitCode = code;
 	}

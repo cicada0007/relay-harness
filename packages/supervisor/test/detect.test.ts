@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "../src/blueprint.js";
@@ -53,6 +53,18 @@ describe("detectProject", () => {
 			typecheck: "pnpm run typecheck",
 			build: "pnpm run build",
 		});
+	});
+
+	it("runs a browser suite under Relay's profile after the tests, and only with a Playwright config (D-51)", async () => {
+		write("package.json", JSON.stringify({ scripts: { test: "jest", "test:browser": "playwright test" } }));
+
+		expect((await defaults()).browser).toBeUndefined();
+
+		write("playwright.config.ts", "export default {};\n");
+		const proposal = proposeBlueprint(await detectProject(dir));
+
+		expect(proposal.test).toEqual(["npm run test", "npm run test:browser"]);
+		expect(proposal.junit).toEqual({ "npm run test:browser": ".relay/junit/browser.xml" });
 	});
 
 	it("proposes a blueprint: setup initializes, and a type check joins lint", async () => {
@@ -316,5 +328,53 @@ describe("detectBlueprint with JUnit output (D-45)", () => {
 
 		expect(detected.blueprint.test).toEqual(["npm run test"]);
 		expect(detected.blueprint.junit).toEqual({});
+	});
+
+	it("keeps a browser suite under Relay's profile after the other tests, with its own JUnit file (D-51)", async () => {
+		commitProject({
+			"package.json": JSON.stringify({
+				name: "fixture",
+				private: true,
+				scripts: {
+					"test:browser": "mkdir -p .relay/junit && printf '<testsuites/>' > .relay/junit/browser.xml",
+				},
+			}),
+			"package-lock.json": lockfile,
+			"playwright.config.ts": "export default {};\n",
+		});
+
+		const detected = await detectBlueprint({
+			repo,
+			baseBranch: "main",
+			scratchDir: join(root, "scratch"),
+			timeoutMs: 120_000,
+		});
+
+		expect(detected.blueprint.test).toEqual(["npm run test:browser"]);
+		expect(detected.blueprint.junit).toEqual({ "npm run test:browser": ".relay/junit/browser.xml" });
+	});
+
+	it("tries a failing browser suite once, and leaves it out with the reason", async () => {
+		const tries = join(root, "tries");
+		commitProject({
+			"package.json": JSON.stringify({
+				name: "fixture",
+				private: true,
+				scripts: { "test:browser": `echo try >> ${tries} && echo no browser && exit 3` },
+			}),
+			"package-lock.json": lockfile,
+			"playwright.config.ts": "export default {};\n",
+		});
+
+		const detected = await detectBlueprint({
+			repo,
+			baseBranch: "main",
+			scratchDir: join(root, "scratch"),
+			timeoutMs: 120_000,
+		});
+
+		expect(detected.blueprint.test).toEqual([]);
+		expect(detected.omitted).toEqual([expect.objectContaining({ field: "test", command: "npm run test:browser" })]);
+		expect(readFileSync(tries, "utf8")).toBe("try\n");
 	});
 });

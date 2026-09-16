@@ -118,6 +118,26 @@ describe("public command routing", () => {
 		});
 	});
 
+	it("routes the browser test commands, and suggests the nearest one for a typo", async () => {
+		await expect(handlePublicCommand(["test", "browser", "verfy"])).resolves.toMatchObject({ handled: true });
+		expect(process.exitCode).toBe(1);
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Unknown test browser command: verfy"));
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining(`Did you mean "${APP_NAME} test browser verify"?`),
+		);
+
+		process.exitCode = undefined;
+		await expect(handlePublicCommand(["test", "browser", "--help"])).resolves.toMatchObject({ handled: true });
+		const help = vi
+			.mocked(console.log)
+			.mock.calls.map((call) => String(call[0]))
+			.join("\n");
+		expect(help).toContain(`${APP_NAME} test browser <init|verify>`);
+		expect(help).toMatch(/init\s+Add the profile to the Node project in this folder/u);
+		expect(help).toMatch(/verify\s+Run the browser suite several times/u);
+		expect(process.exitCode).toBeUndefined();
+	});
+
 	it("routes MCP management without entering agent startup", async () => {
 		await expect(
 			handlePublicCommand(["mcp", "add", "local", "--", "node", "server file.js", "--stdio"]),

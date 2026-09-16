@@ -25,13 +25,16 @@ import { parseJUnit } from "./junit.js";
 import type {
 	DatedLine,
 	LearningEntry,
+	ReportArtifact,
 	ReportAttempt,
 	ReportCheck,
 	ReportConsult,
 	ReportData,
+	ReportFallback,
 	ReportPlan,
 	ReportReview,
 	ReportRoute,
+	ReportSandbox,
 	ReportTask,
 	TaskState,
 } from "./model.js";
@@ -128,7 +131,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 				)),
 		...events.filter((event) => event.taskId !== undefined),
 	]
-		.filter((event) => event.type !== "attempt.progress")
+		.filter((event) => !["attempt.progress", "check.artifact", "quota.tick"].includes(event.type))
 		.map((event) => ({ at: timeOf(event), text: describeEvent(event) }));
 	const pending = taskId ? options.pending : undefined;
 	if (taskId && pending) {
@@ -231,8 +234,56 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 			artifact,
 			digest: text(event.digest) ?? "",
 			tests: parseJUnit(xml),
+			...(event.where && typeof event.where === "string" ? { where: event.where } : {}),
 		});
 	}
+
+	const artifacts: ReportArtifact[] = events.flatMap((event) => {
+		const digest = text(event.digest);
+		const artifact = text(event.artifact);
+		const command = text(event.command);
+		const kind = text(event.kind);
+		const path = text(event.path);
+		return event.type === "check.artifact" && digest && artifact && command && kind && path
+			? [
+					{
+						attempt: number(event.attempt) ?? 0,
+						command,
+						kind,
+						path,
+						digest,
+						artifact,
+						bytes: number(event.bytes) ?? 0,
+					},
+				]
+			: [];
+	});
+	const sandboxes: ReportSandbox[] = events.flatMap((event) => {
+		const id = text(event.sandboxId);
+		return event.type === "check.sandbox" && id
+			? [
+					{
+						at: timeOf(event),
+						attempt: number(event.attempt) ?? 0,
+						id,
+						template: text(event.template) ?? "",
+						minutes: number(event.minutes) ?? 0,
+					},
+				]
+			: [];
+	});
+	const fallbacks: ReportFallback[] = events.flatMap((event) =>
+		event.type === "check.fallback"
+			? [
+					{
+						at: timeOf(event),
+						attempt: number(event.attempt) ?? 0,
+						reason: text(event.reason) ?? "no reason recorded",
+						quotaExhausted: event.quotaExhausted === true,
+					},
+				]
+			: [],
+	);
 
 	const changes = (await fileChangesBetween(options.repo, base, task.branch).catch(() => []))
 		.filter((change) => !change.path.startsWith(`${TASK_REPORTS_DIR}/`))
@@ -270,6 +321,9 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		...(plan ? { plan } : {}),
 		...(review ? { review } : {}),
 		...(consults.length > 0 ? { consults } : {}),
+		...(artifacts.length > 0 ? { artifacts } : {}),
+		...(sandboxes.length > 0 ? { sandboxes } : {}),
+		...(fallbacks.length > 0 ? { fallbacks } : {}),
 		state,
 		...(outcome ? { outcome } : {}),
 		...(parkedReason ? { parkedReason } : {}),
@@ -594,6 +648,10 @@ function describeEvent(event: LoggedEvent): string {
 			const cost = number(event.costUsd);
 			return `${task} attempt ${number(event.attempt) ?? "?"} ended: ${outcome && outcome in OUTCOME_LABELS ? OUTCOME_LABELS[outcome as AttemptOutcome] : "unknown"}${turns === undefined ? "" : `, ${plural(turns, "turn")}`}${cost === undefined ? "" : `, ${formatUsd(cost)}`}`;
 		}
+		case "check.sandbox":
+			return `${task} checks ran in sandbox ${text(event.sandboxId) ?? "?"} for ${number(event.minutes) ?? 0} min`;
+		case "check.fallback":
+			return `${task} checks ran local, not sandboxed: ${text(event.reason) ?? "no reason recorded"}`;
 		case "check.tests": {
 			const tests = number(event.tests) ?? 0;
 			const failed = number(event.failed) ?? 0;
@@ -640,12 +698,14 @@ function gatesOf(value: unknown): GateResult[] {
 			return [];
 		}
 		const exitCode = number(gate.exitCode);
+		const where = text(gate.where);
 		return [
 			{
 				command,
 				exitCode: exitCode ?? null,
 				timedOut: gate.timedOut === true,
 				durationMs: number(gate.durationMs) ?? 0,
+				...(where ? { where } : {}),
 			},
 		];
 	});

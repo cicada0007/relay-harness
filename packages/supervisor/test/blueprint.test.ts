@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	addTestGate,
 	type Blueprint,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
@@ -138,5 +139,57 @@ describe("the file relay writes", () => {
 
 		expect(path.endsWith(".relay/blueprint.yaml")).toBe(true);
 		expect(await loadBlueprint(dir)).toEqual(blueprint);
+	});
+});
+
+describe("addTestGate (D-51)", () => {
+	const text = [
+		"# How relay prepares and verifies this repository.",
+		"initialize:",
+		"  - npm ci # dependencies",
+		"maintenance: []",
+		"test:",
+		"  - npm test",
+		"lint: npm run lint",
+		"build: []",
+		"services: []",
+		"secrets: []",
+		"junit:",
+		"  npm test: .relay/junit/test.xml",
+		"",
+	].join("\n");
+
+	it("adds the command after the other tests and names its JUnit file, keeping the rest of the file", () => {
+		const updated = addTestGate(text, "npm run test:browser", ".relay/junit/browser.xml");
+
+		expect(updated).toContain("# How relay prepares and verifies this repository.");
+		expect(updated).toContain("  - npm ci # dependencies");
+		const blueprint = parseBlueprint(updated);
+		expect(blueprint.test).toEqual(["npm test", "npm run test:browser"]);
+		expect(blueprint.junit).toEqual({
+			"npm test": ".relay/junit/test.xml",
+			"npm run test:browser": ".relay/junit/browser.xml",
+		});
+		expect(blueprint.lint).toEqual(["npm run lint"]);
+	});
+
+	it("turns a single test command into a list, and adds a junit map when there is none", () => {
+		const updated = addTestGate(
+			"test: npm test\nlint: []\nbuild: []\n",
+			"npm run test:browser",
+			".relay/junit/browser.xml",
+		);
+
+		expect(parseBlueprint(updated)).toMatchObject({
+			test: ["npm test", "npm run test:browser"],
+			junit: { "npm run test:browser": ".relay/junit/browser.xml" },
+		});
+	});
+
+	it("leaves a blueprint that already runs the command as it was, and refuses one it cannot read", () => {
+		const once = addTestGate(text, "npm run test:browser", ".relay/junit/browser.xml");
+
+		expect(addTestGate(once, "npm run test:browser", ".relay/junit/browser.xml")).toBe(once);
+		expect(() => addTestGate("test: [npm test]\nextra: 1\n", "x", "y")).toThrow();
 	});
 });

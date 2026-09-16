@@ -1,13 +1,21 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
+import {
+	BROWSER_RESULTS_DIR,
+	type CheckFileKind,
+	type CheckResult,
+	type CheckRunner,
+	LOCAL_CHECKS,
+	LocalCheckRunner,
+	type SandboxUse,
+} from "./checks.js";
 import type { RunReview, TaskReview } from "./consult.js";
 import type { RunEventLog } from "./events.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
-	addDetachedWorktree,
 	changedFilesBetween,
 	changedFilesSince,
 	checkoutBranchAtHead,
@@ -83,6 +91,8 @@ export interface SupervisorOptions {
 	router?: TaskRouter;
 	/** Reviews each verified task, and the run once it ends, with the Decider (D-49). */
 	reviewer?: TaskReviewer;
+	/** Where verification runs (D-50). Without one, in a clean checkout beside the queue. */
+	checkRunner?: CheckRunner;
 	commands: QueueCommands;
 	worktreesDir: string;
 	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
@@ -151,9 +161,12 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 	};
 	const log = options.log ?? (() => {});
 	// D-45: JUnit output the gates write, in a task's worktree as in a clean checkout, never lands in a commit.
-	await excludeFromCommits(options.repo, `/${JUNIT_DIR}/`).catch((error: unknown) => {
-		log(`could not keep ${JUNIT_DIR} out of commits: ${errorMessage(error)}`);
-	});
+	// D-51: nor do the traces, screenshots and videos browser tests leave.
+	for (const dir of [JUNIT_DIR, BROWSER_RESULTS_DIR]) {
+		await excludeFromCommits(options.repo, `/${dir}/`).catch((error: unknown) => {
+			log(`could not keep ${dir} out of commits: ${errorMessage(error)}`);
+		});
+	}
 	const recovered = await options.store.recoverInterrupted();
 	for (const task of recovered.requeued) {
 		log(`${task.id} back in the queue: a previous run stopped mid-attempt`);
@@ -337,12 +350,10 @@ async function runAttempt(
 					outcome = "scope_failed";
 					failure = describeScopeViolations(violations, `commit ${head.slice(0, 12)}`);
 				} else {
-					const verification = await verifyCommit(options, task, head, commandOptions);
+					const verification = await verifyCommit(options, task, attempt, head, base, commandOptions);
 					signal?.throwIfAborted();
 					gates = verification.gates;
-					for (const tests of verification.tests) {
-						await emit(options, log, task, { type: "check.tests", attempt, ...tests });
-					}
+					await recordCheck(options, log, task, attempt, verification);
 					if (verification.failure === undefined) {
 						await finishVerified(task, options, summary, log, {
 							attempt,
@@ -782,100 +793,163 @@ async function runAgent(
 	}
 }
 
-/**
- * Runs initialize, maintenance and the gates in a clean checkout of `head`, so only committed work is verified: files
- * git ignores in the task worktree are not there.
- */
+/** What verifying a commit found, and what it kept (D-45, D-50, D-51). */
+interface Verification {
+	gates: GateResult[];
+	failure?: string;
+	failingCommand?: string;
+	tests: CollectedTests[];
+	artifacts: StoredArtifact[];
+	/** Where the checks ran, as the report shows it. */
+	where: string;
+	sandbox?: SandboxUse;
+	fallback?: string;
+	quotaExhausted?: boolean;
+}
+
+/** A browser result a check handed back, kept in the run's `artifacts/` by SHA-256 (D-51). */
+interface StoredArtifact {
+	command: string;
+	kind: CheckFileKind;
+	/** Where the gate wrote it, relative to the working directory. */
+	path: string;
+	digest: string;
+	/** Where the copy is, relative to the run's folder. */
+	artifact: string;
+	bytes: number;
+}
+
+/** Runs the blueprint's preparation and gates on `head` through the check runner (D-50), and keeps what they wrote. */
 async function verifyCommit(
 	options: SupervisorOptions,
 	task: Task,
+	attempt: number,
 	head: string,
+	base: string,
 	commandOptions: { timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> },
-): Promise<{ gates: GateResult[]; failure?: string; failingCommand?: string; tests: CollectedTests[] }> {
-	const { commands } = options;
-	const dir = join(options.worktreesDir, `${task.id}.verify`);
-	const where = `a clean checkout of commit ${head.slice(0, 12)}`;
-	await discardWorktree(options.repo, dir);
-	await addDetachedWorktree(options.repo, dir, head);
-	try {
-		const workDir = commandDir(dir, commands.workingDirectory);
-		for (const [stage, list] of [
-			["initialize", commands.initialize],
-			["maintenance", commands.maintenance],
-		] as const) {
-			if (list.length === 0) {
-				continue;
-			}
-			const report = await runGates(list, workDir, commandOptions);
-			if (!report.passed) {
-				return {
-					gates: [],
-					failure: `Preparing ${where} failed during ${stage}.\n\n${describeFailedRun(report)}`,
-					failingCommand: report.runs.at(-1)?.command,
-					tests: [],
-				};
-			}
-		}
-		const report = await runGates(commands.gates, workDir, commandOptions);
-		const gates = report.runs.map(toGateResult);
-		const tests = await collectTests(options, report.runs, workDir);
-		if (report.passed) {
-			return { gates, tests };
-		}
-		const failed = report.runs.at(-1);
+): Promise<Verification> {
+	const runner =
+		options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+	const result = await runner.check({
+		task,
+		attempt,
+		head,
+		base,
+		commands: options.commands,
+		timeoutMs: commandOptions.timeoutMs,
+		...(commandOptions.signal ? { signal: commandOptions.signal } : {}),
+		...(commandOptions.env ? { env: commandOptions.env } : {}),
+	});
+	const stored = await storeCheckFiles(options, result);
+	const kept: Verification = {
+		gates: [],
+		tests: stored.tests,
+		artifacts: stored.artifacts,
+		where: result.where,
+		...(result.sandbox ? { sandbox: result.sandbox } : {}),
+		...(result.fallback ? { fallback: result.fallback } : {}),
+		...(result.quotaExhausted ? { quotaExhausted: true } : {}),
+	};
+	const failed = result.report.runs.at(-1);
+	if (result.failedStage) {
 		return {
-			gates,
-			tests,
-			failure: `${describeFailedRun(report, where)}\nThat checkout holds only committed files; anything git ignores in the worktree is not there.`,
-			failingCommand: failed?.command,
+			...kept,
+			failure: `Preparing ${result.place} failed during ${result.failedStage}.\n\n${describeFailedRun(result.report)}`,
+			...(failed ? { failingCommand: failed.command } : {}),
 		};
-	} finally {
-		await discardWorktree(options.repo, dir);
 	}
+	kept.gates = result.report.runs.map((run) => ({ ...toGateResult(run), where: result.where }));
+	if (result.report.passed) {
+		return kept;
+	}
+	return {
+		...kept,
+		failure: `${describeFailedRun(result.report, result.place)}\nThat ${result.where === LOCAL_CHECKS ? "checkout" : "sandbox"} holds only committed files; anything git ignores in the worktree is not there.`,
+		...(failed ? { failingCommand: failed.command } : {}),
+	};
 }
 
-/** Copies each gate's JUnit output out of the clean checkout into the run's artifacts, and counts its tests (D-45). */
-async function collectTests(
+/** Keeps a check's files in the run's `artifacts/` by SHA-256: JUnit files as tests (D-45), the rest as artifacts (D-51). */
+async function storeCheckFiles(
 	options: SupervisorOptions,
-	runs: readonly GateRun[],
-	workDir: string,
-): Promise<CollectedTests[]> {
+	result: CheckResult,
+): Promise<{ tests: CollectedTests[]; artifacts: StoredArtifact[] }> {
 	const { events } = options;
-	const junit = options.commands.junit ?? {};
-	if (!events) {
-		return [];
+	const tests: CollectedTests[] = [];
+	const artifacts: StoredArtifact[] = [];
+	if (!events || result.files.length === 0) {
+		return { tests, artifacts };
 	}
-	const collected: CollectedTests[] = [];
-	for (const run of runs) {
-		const declared = junit[run.command];
-		if (!declared) {
-			continue;
-		}
-		for (const file of await junitFiles(join(workDir, declared))) {
-			const xml = await readFile(file, "utf8");
-			const digest = createHash("sha256").update(xml).digest("hex");
-			const artifact = `artifacts/${digest}.xml`;
-			await mkdir(join(events.dir, "artifacts"), { recursive: true });
-			await writeFile(join(events.dir, artifact), xml);
-			collected.push({ command: run.command, artifact, digest, ...totalsOf(parseJUnit(xml)) });
+	await mkdir(join(events.dir, "artifacts"), { recursive: true });
+	for (const file of result.files) {
+		const digest = createHash("sha256").update(file.content).digest("hex");
+		const extension = file.kind === "junit" ? ".xml" : extname(file.path).toLowerCase();
+		const artifact = `artifacts/${digest}${extension}`;
+		await writeFile(join(events.dir, artifact), file.content);
+		if (file.kind === "junit") {
+			const xml = Buffer.from(file.content).toString("utf8");
+			tests.push({ command: file.command, artifact, digest, ...totalsOf(parseJUnit(xml)), where: result.where });
+		} else {
+			artifacts.push({
+				command: file.command,
+				kind: file.kind,
+				path: file.path,
+				digest,
+				artifact,
+				bytes: file.content.byteLength,
+			});
 		}
 	}
-	return collected;
+	return { tests, artifacts };
 }
 
-/** The JUnit file at `path`, or the XML files in the folder at `path`; none when nothing is there. */
-async function junitFiles(path: string): Promise<string[]> {
-	const info = await stat(path).catch(() => undefined);
-	if (info?.isFile()) {
-		return [path];
+/** Logs where a check ran, the sandbox it used and what it kept (D-45, D-50, D-51). */
+async function recordCheck(
+	options: SupervisorOptions,
+	log: (line: string) => void,
+	task: Task,
+	attempt: number,
+	verification: Verification,
+): Promise<void> {
+	if (verification.fallback) {
+		log(`${task.id} checks ran ${LOCAL_CHECKS}: ${verification.fallback}`);
+		await emit(options, log, task, {
+			type: "check.fallback",
+			attempt,
+			reason: verification.fallback,
+			...(verification.quotaExhausted ? { quotaExhausted: true } : {}),
+		});
 	}
-	if (!info?.isDirectory()) {
-		return [];
+	const { sandbox } = verification;
+	if (sandbox) {
+		log(`${task.id} checks ran in sandbox ${sandbox.id} (${sandbox.minutes} min)`);
+		await emit(options, log, task, {
+			type: "check.sandbox",
+			attempt,
+			sandboxId: sandbox.id,
+			template: sandbox.template,
+			minutes: sandbox.minutes,
+			commands: verification.gates.map((gate) => ({
+				command: gate.command,
+				exitCode: gate.exitCode,
+				timedOut: gate.timedOut,
+				durationMs: gate.durationMs,
+			})),
+			artifacts: [
+				...verification.tests.map((tests) => tests.digest),
+				...verification.artifacts.map((artifact) => artifact.digest),
+			],
+		});
+		if (sandbox.quota) {
+			await emit(options, log, task, { type: "quota.tick", attempt, minutes: sandbox.minutes, ...sandbox.quota });
+		}
 	}
-	return (await readdir(path))
-		.filter((name) => name.endsWith(".xml"))
-		.sort()
-		.map((name) => join(path, name));
+	for (const tests of verification.tests) {
+		await emit(options, log, task, { type: "check.tests", attempt, ...tests });
+	}
+	for (const artifact of verification.artifacts) {
+		await emit(options, log, task, { type: "check.artifact", attempt, ...artifact });
+	}
 }
 
 async function retryBrief(worktree: string, base: string, task: Task): Promise<RetryBrief | undefined> {
@@ -903,11 +977,6 @@ async function emit(
 	} catch (error) {
 		log(`${task.id} could not record ${event.type}: ${errorMessage(error)}`);
 	}
-}
-
-async function discardWorktree(repo: string, dir: string): Promise<void> {
-	await removeWorktree(repo, dir).catch(() => undefined);
-	await rm(dir, { recursive: true, force: true });
 }
 
 async function publish(

@@ -37,6 +37,8 @@ export interface GateResult {
 	exitCode: number | null;
 	timedOut: boolean;
 	durationMs: number;
+	/** Where it ran: `local, not sandboxed`, or `sandbox <id>` (D-50). */
+	where?: string;
 }
 
 /** A gate's JUnit output, copied into the run's artifacts (D-45). */
@@ -50,6 +52,8 @@ export interface CollectedTests {
 	/** Failures and errors. */
 	failed: number;
 	skipped: number;
+	/** Where the gate ran (D-50). */
+	where?: string;
 }
 
 /** One run of an attempt. An attempt that was interrupted and resumed has a record for each run (D-42). */

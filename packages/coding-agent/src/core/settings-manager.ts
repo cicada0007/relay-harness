@@ -169,6 +169,7 @@ export interface Settings {
 	 * account to report to.
 	 */
 	relayUsageReporting?: boolean;
+	sandboxChecks?: boolean; // Run relay queue checks in Relay's sandboxes when signed in (D-50); default: true
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
 	npmCommand?: string[]; // Command used for npm package lookup/install operations, argv-style (e.g., ["mise", "exec", "node@20", "--", "npm"])
 	mcpServers?: Record<string, McpServerConfig>; // User-declared MCP servers (name → config); built-ins are in the ai/mcp catalog
@@ -1069,6 +1070,14 @@ export class SettingsManager {
 		this.globalSettings.quietStartup = quiet;
 		this.markModified("quietStartup");
 		this.save();
+	}
+
+	/**
+	 * Whether `relay queue` checks may run in Relay's sandboxes when this machine is signed in (D-50). Absent means on;
+	 * each sandbox check sends the commit's tracked files and its diff to E2B.
+	 */
+	getSandboxChecks(): boolean {
+		return this.settings.sandboxChecks ?? true;
 	}
 
 	/** Opt-out: absent means on. See the field's own note for why. */

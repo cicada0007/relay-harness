@@ -452,3 +452,65 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 - **Fallback:** when the Decider is not asked (one model, or the budget is used up), or its answer fails its check twice, the report is built from the records as in D-44. A budget skip shows under Needs you.
 - **High-risk tasks** (`reviewAtDone`, D-46): when no claim-of-done consult happened, Needs you says to review the task closely.
 - **Why two reviews:** the pull request body is the task's report, written at verification, so the task's review has to exist by then. The run's summary covers every task, so it waits for the run to end.
+
+### D-50 Sandbox checks: the broker creates, the harness drives (Step 4c spike)
+
+- **Spike (16 Sep, E2B API, envd 0.6.10, the shell's key under D-19):**
+  - `POST /sandboxes` with `secure: true` returned a sandbox and its own access token in about 1 s.
+  - With that token alone, the harness uploaded a file, streamed a command (stdout, stderr and exit code 3) and downloaded the file. A wrong token got 401.
+  - A snapshot took 0.6 s, and a new sandbox started from it in 0.7 s with the file in place.
+  - E2B's `base` image has Node 20, git 2.39 and x86_64.
+  - Snapshot ids end in a tag (`…:default`). Deleting one takes the bare id.
+- **Decision: the control plane is in the broker.** It lives in `relay_reliable/apps/web`, holds Relay's key and calls E2B's REST API with plain `fetch`, with no SDK in the Worker. It does four things:
+  - creates secured sandboxes;
+  - snapshots them;
+  - sets their timeout;
+  - kills them.
+- **The data plane is in the harness.** With the sandbox's own token, it uploads over envd's `/files`, runs commands over envd's streaming `process.Process/Start`, and downloads results. The harness implements this small client itself, with no SDK dependency. Relay's key never leaves the broker, and a token opens one sandbox for that sandbox's lifetime.
+- **A template is a snapshot**, cached per account, repository and lockfile hash.
+  - **The key** is the SHA-256 of the lockfiles at the commit, the runtime, `initialize` and the working directory.
+  - **The first use builds it** in a sandbox from E2B's `base` image. The harness uploads the commit's tracked files and runs `initialize`. When the repository uses Playwright, it also installs Chromium. The broker then snapshots the sandbox.
+  - **No host of our own is needed**, so B-01 is closed without Cloudflare Containers, which need the paid Workers plan.
+- **Each check:**
+  1. The broker creates a fresh sandbox from the snapshot.
+  2. The harness uploads `git diff --binary <snapshot commit> <head>` and applies it. When the snapshot commit is not in the local repository, it uploads the whole tree instead.
+  3. The harness runs `maintenance` and the gates, and downloads the JUnit files and browser results.
+  4. The broker kills the sandbox and books its minutes.
+- **Quotas** (the brief's numbers, which replace plan.md's 20 and 300):
+  - 60 minutes per task, and 600 per day per account;
+  - a hard timeout of 30 minutes per check sandbox and 45 per build;
+  - a sandbox's E2B timeout is the smallest of what remains;
+  - builds count toward the day.
+- **Booking minutes:**
+  - At finish, the broker books from its own clock.
+  - The signed `sandbox.lifecycle.killed` webhook then corrects that to E2B's `execution_time`. The signature is `base64(sha256(secret + raw body))` without padding, in `e2b-signature`, deduplicated by event id.
+  - A sandbox that is never finished counts until its timeout.
+  - Minutes are whole, rounded up per sandbox.
+  - **On `/account`:** the harness adds a check's minutes to the usage row of the task session that made the commit, and sends that row again. The server keeps the larger `sandbox_minutes`, so the two reports can arrive in either order, and a check never counts as a session of its own.
+- **Fallback:** a check runs locally, as "local, not sandboxed" with the reason, when:
+  - the broker is not configured or cannot be reached;
+  - the quota is used up (which also shows under Needs you);
+  - the template cannot be built;
+  - the sandbox fails;
+  - the blueprint names secrets. Secret values are never sent to a sandbox;
+  - the run gives its commands extra environment. No environment variable is sent to a sandbox.
+
+  Without a Relay sign-in, or with the setting `sandboxChecks: false`, checks run locally from the start and nothing is logged as a fallback.
+- **Data:** a sandbox check sends the commit's tracked files and its diff to E2B, in Relay's account. This reverses relay_reliable's `docs/E2B_EXECUTION.md`, which kept customer code out of E2B. The Step 4c brief asks for it, and that document is updated with the broker. Coding stays on the customer's machine.
+
+### D-51 Browser results
+
+- Browser tests under Relay's profile write traces, screenshots and videos to `.relay/browser/results/`, and JUnit to `.relay/junit/browser.xml`. `.relay/browser/` is kept out of every commit, as `.relay/junit/` is (D-45).
+- Checks run the gates one at a time. After each gate, the results that are new since the gates before it are handed back as that gate's. JUnit files come first, then the rest, up to 200 MB per check and 50 MB per file.
+- The supervisor keeps the results by SHA-256 in the run's `artifacts/` and logs `check.artifact`. The report lists them under Tests, and a failed test's row names the trace, screenshot, video and console log its gate left.
+- **The profile** (`relay test browser init`) is a Playwright config plus a fixtures module that tests import `test` and `expect` from, so it needs no plugin:
+  - Playwright 1.63.0 is pinned exactly in package.json. Templates install the Chromium of whatever version the lockfile holds.
+  - The context is 1280 by 720, `en-US`, UTC, light, with reduced motion, and a style that finishes animations and transitions at once.
+  - The clock is installed an hour before 2026-01-15 12:00 UTC and paused there, so `Date` is fixed and timers fire only when a test moves the clock.
+  - `Math.random` and `crypto.getRandomValues` come from a seeded mulberry32.
+  - Requests to hosts other than localhost and the base URL are served from a HAR per test, recorded with `RELAY_BROWSER_RECORD=1`, and aborted without one.
+  - Retries 0, one worker, `forbidOnly`. A failed test writes `console.log` beside its trace; an attachment would copy it.
+  - It is added only to a project with no Playwright config of its own, and it refuses a `test:browser` script it did not write. The blueprint edit keeps the file's comments, and is skipped when the blueprint runs its commands in another folder.
+- **`relay test browser verify --runs 5`** runs the project's own `playwright test` with `CI=1` and compares each test's JUnit result across runs. A test with more than one result, or missing from a run, is flaky, and the command exits 1. A test that fails every time is reported, but it is not a disagreement.
+- **Detection** proposes `<manager> run test:browser` after the other tests when package.json has that script and a Playwright config exists. As a command that writes its own JUnit, it is tried once. A failure leaves it out with the reason.
+- **Checked** on 16 Sep with Playwright 1.63.0 and its cached Chromium: the example spec passed five runs in a row through `verify`, a hand-written HAR answered a third-party fetch, and a failing test left a trace, screenshot, video and console log.

@@ -58,6 +58,12 @@ export interface ReportTask {
 	review?: ReportReview;
 	/** Every consult of the Decider during the task (D-48). */
 	consults?: ReportConsult[];
+	/** Browser results its checks kept (D-51). */
+	artifacts?: ReportArtifact[];
+	/** Sandboxes its checks ran in (D-50). */
+	sandboxes?: ReportSandbox[];
+	/** Checks that ran on this machine when a sandbox was wanted (D-50). */
+	fallbacks?: ReportFallback[];
 	state: TaskState;
 	/** How the last attempt ended. */
 	outcome?: AttemptOutcome;
@@ -98,6 +104,38 @@ export interface ReportCheck {
 	artifact: string;
 	digest: string;
 	tests: TestRecord[];
+	/** Where the gate ran (D-50). */
+	where?: string;
+}
+
+/** A browser result a check kept (D-51): a trace, a screenshot or a video. */
+export interface ReportArtifact {
+	attempt: number;
+	command: string;
+	kind: string;
+	/** Where the gate wrote it, relative to its working directory. */
+	path: string;
+	digest: string;
+	/** Where the copy is, relative to the run's folder. */
+	artifact: string;
+	bytes: number;
+}
+
+/** A sandbox a check ran in (D-50). */
+export interface ReportSandbox {
+	at: number;
+	attempt: number;
+	id: string;
+	template: string;
+	minutes: number;
+}
+
+/** A check that ran on this machine when a sandbox was wanted (D-50). */
+export interface ReportFallback {
+	at: number;
+	attempt: number;
+	reason: string;
+	quotaExhausted: boolean;
 }
 
 export type FileStatus = "added" | "modified" | "deleted" | "changed";

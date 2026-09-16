@@ -102,6 +102,8 @@ export interface SessionUsage {
 	readonly cacheReadTokens: number;
 	readonly cacheWriteTokens: number;
 	readonly costUsd: number;
+	/** Minutes of Relay sandboxes a queue check used (D-50). */
+	readonly sandboxMinutes?: number;
 }
 
 interface InstallAgentTelemetryOptions {

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { parse, stringify } from "yaml";
+import { isMap, isSeq, parse, parseDocument, stringify } from "yaml";
 
 /** Where a repository describes how relay prepares and verifies it, relative to the repository root. */
 export const BLUEPRINT_PATH = ".relay/blueprint.yaml";
@@ -9,6 +9,9 @@ export const BLUEPRINT_PATH = ".relay/blueprint.yaml";
 export const JUNIT_DIR = ".relay/junit";
 
 export const DEFAULT_JUNIT_PATH = `${JUNIT_DIR}/test.xml`;
+
+/** Where Relay's browser profile writes its JUnit output (D-51). */
+export const BROWSER_JUNIT_PATH = `${JUNIT_DIR}/browser.xml`;
 
 export const DEFAULT_SCOPE_ALLOW: readonly string[] = ["**"];
 
@@ -208,7 +211,7 @@ export function renderBlueprint(
 ): string {
 	const header = [
 		"# How relay prepares and verifies this repository.",
-		"# relay queue runs test, then lint, then build in a clean checkout of each task's final commit.",
+		"# relay queue runs test, then lint, then build on each task's final commit, in a fresh sandbox or a clean checkout.",
 		"# Edit freely. Secret values never belong here; list only their names.",
 	];
 	if (notes.detectedOn) {
@@ -235,6 +238,33 @@ export function renderBlueprint(
 		document.junit = blueprint.junit;
 	}
 	return `${header.join("\n")}\n${stringify(document)}`;
+}
+
+/**
+ * The blueprint's text with `command` added as its last test command and its JUnit output named, and everything else,
+ * comments included, as it was. The text comes back unchanged when the command is already a test command.
+ */
+export function addTestGate(text: string, command: string, junitPath: string): string {
+	const current = parseBlueprint(text);
+	if (current.test.includes(command)) {
+		return text;
+	}
+	const document = parseDocument(text);
+	const test = document.get("test", true);
+	if (isSeq(test)) {
+		test.add(document.createNode(command));
+	} else {
+		document.set("test", document.createNode([...current.test, command]));
+	}
+	const junit = document.get("junit", true);
+	if (isMap(junit)) {
+		junit.set(document.createNode(command), document.createNode(junitPath));
+	} else {
+		document.set("junit", document.createNode({ ...current.junit, [command]: junitPath }));
+	}
+	const updated = String(document);
+	parseBlueprint(updated);
+	return updated;
 }
 
 export async function writeBlueprint(repoPath: string, text: string): Promise<string> {

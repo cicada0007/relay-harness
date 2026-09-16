@@ -552,4 +552,39 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 			text: "The Decider budget of $0.50 ran out: 1 consult went unasked and 1 review was skipped. Raise `--spend-cap` or `models.deciderShare` to give it more",
 		});
 	});
+
+	it("counts sandboxes in a run report, and says why checks fell back to this machine (D-50)", () => {
+		const base = reportTask();
+		const sandboxed = reportTask({
+			attempts: base.attempts.map((attempt) => ({
+				...attempt,
+				gates: [
+					{ command: "npm run test", exitCode: 0, timedOut: false, durationMs: 1200, where: "sandbox sbx-1" },
+				],
+			})),
+			checks: base.checks.map((check) => ({ ...check, where: "sandbox sbx-1" })),
+			sandboxes: [{ at: startedAt, attempt: 1, id: "sbx-1", template: "snap:default", minutes: 1.5 }],
+		});
+		const local = reportTask({
+			id: "t0002",
+			title: "Fix the rounding",
+			pullRequest: undefined,
+			fallbacks: [
+				{ at: startedAt, attempt: 1, reason: "the sandbox service is not set up yet\nmore", quotaExhausted: false },
+			],
+		});
+
+		const data = report({ tasks: [sandboxed, local] });
+		const { text } = renderReport(data, "r");
+
+		expect(text).toContain("| t0001 | test/strings.test.js | capitalizes a word | pass | 12 ms | sandbox sbx-1 |  |");
+		expect(text).toContain(
+			"Sandbox minutes: 1.5. Where checks ran: Relay sandboxes for 1 task; local, not sandboxed for 1 task.",
+		);
+		expect(text).toContain("Verified in a clean checkout or a fresh sandbox: t0001 Add a capitalize helper");
+		expect(needsYou(data)).toContainEqual({
+			kind: "run",
+			text: "The checks of t0002 Fix the rounding ran local, not sandboxed: the sandbox service is not set up yet",
+		});
+	});
 });
