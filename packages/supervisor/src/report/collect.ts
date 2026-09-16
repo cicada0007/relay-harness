@@ -12,21 +12,34 @@ import { ROUTE_ROWS } from "../route.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from "../types.js";
 import { classifyChange } from "./classify.js";
-import { formatUsd, OUTCOME_LABELS, plural, shortCommand, shortTitle, TASK_REPORTS_DIR } from "./format.js";
+import {
+	endSentence,
+	formatUsd,
+	OUTCOME_LABELS,
+	plural,
+	shortCommand,
+	shortTitle,
+	TASK_REPORTS_DIR,
+} from "./format.js";
 import { parseJUnit } from "./junit.js";
 import type {
 	DatedLine,
 	LearningEntry,
 	ReportAttempt,
 	ReportCheck,
+	ReportConsult,
 	ReportData,
 	ReportPlan,
+	ReportReview,
 	ReportRoute,
 	ReportTask,
 	TaskState,
 } from "./model.js";
 
 const STOP_REASONS: ReadonlySet<string> = new Set(["drained", "until", "spend_cap", "stopped"]);
+
+/** How much of a consult's question or direction the report quotes. */
+const MAX_CONSULT_TEXT_CHARS = 400;
 
 export interface LoggedEvent extends TaskEvent {
 	ts?: string;
@@ -107,7 +120,12 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 	}
 
 	const timeline: DatedLine[] = [
-		...(taskId ? [] : options.events.filter((event) => event.type.startsWith("run."))),
+		...(taskId
+			? []
+			: options.events.filter(
+					(event) =>
+						event.type.startsWith("run.") || (event.type === "review.final" && event.taskId === undefined),
+				)),
 		...events.filter((event) => event.taskId !== undefined),
 	]
 		.filter((event) => event.type !== "attempt.progress")
@@ -125,6 +143,11 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 	const model = text(started?.model);
 	const spendCapUsd = number(started?.spendCapUsd);
 	const deciderBudgetUsd = number(started?.deciderBudgetUsd);
+	const runReview = taskId
+		? undefined
+		: reviewOf(
+				[...options.events].reverse().find((event) => event.type === "review.final" && event.taskId === undefined),
+			);
 	const first = tasks[0];
 	const plan = first?.plan;
 	const onePlan = plan !== undefined && tasks.every((task) => task.plan?.id === plan.id);
@@ -155,6 +178,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		...(options.error ? { error: options.error } : {}),
 		...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 		...(deciderBudgetUsd === undefined ? {} : { deciderBudgetUsd }),
+		...(runReview ? { review: runReview } : {}),
 		tasks,
 		waiting: taskId
 			? []
@@ -178,6 +202,8 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 	const model = route?.model ?? text(started?.model);
 	const tier = route?.tier ?? text(started?.tier);
 	const plan = task.planId && options.queueDir ? await planOf(options.queueDir, task.planId) : undefined;
+	const review = reviewOf(latest("review.final"));
+	const classified = new Map((review?.changes ?? []).map((change) => [change.path, change]));
 	const verified = latest("task.verified");
 	const parked = latest("task.parked");
 	const state: TaskState =
@@ -210,9 +236,16 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 
 	const changes = (await fileChangesBetween(options.repo, base, task.branch).catch(() => []))
 		.filter((change) => !change.path.startsWith(`${TASK_REPORTS_DIR}/`))
-		.map((change) => ({ ...change, ...classifyChange(change.path) }));
+		.map((change) => {
+			const decided = classified.get(change.path);
+			return decided
+				? { ...change, major: decided.major, reason: decided.reason, byDecider: true }
+				: { ...change, ...classifyChange(change.path) };
+		});
 	const commits = await commitsBetween(options.repo, base, task.branch).catch(() => []);
 	const steering = events.flatMap(steeringOf);
+	const consults = consultsOf(events, pending?.record);
+	steering.push(...consults.map((consult) => ({ at: consult.at, text: describeConsult(consult) })));
 	if (pending && (pending.record.outcome === "blocked" || pending.record.outcome === "stuck")) {
 		steering.push({
 			at: pending.record.finishedAt,
@@ -235,6 +268,8 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		...(tier ? { tier } : {}),
 		...(route ? { route } : {}),
 		...(plan ? { plan } : {}),
+		...(review ? { review } : {}),
+		...(consults.length > 0 ? { consults } : {}),
 		state,
 		...(outcome ? { outcome } : {}),
 		...(parkedReason ? { parkedReason } : {}),
@@ -329,6 +364,148 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 	}
 }
 
+/** A `review.final` event (D-49), or undefined. */
+function reviewOf(event: LoggedEvent | undefined): ReportReview | undefined {
+	if (!event) {
+		return undefined;
+	}
+	const summary = text(event.summary);
+	const decider = text(event.decider);
+	const skipped = text(event.skipped);
+	const note = text(event.note);
+	const changes = Array.isArray(event.changes)
+		? event.changes.flatMap((change: unknown) => {
+				if (typeof change !== "object" || change === null) return [];
+				const { path, major, reason } = change as Record<string, unknown>;
+				return typeof path === "string" && typeof major === "boolean"
+					? [{ path, major, reason: typeof reason === "string" ? reason : "" }]
+					: [];
+			})
+		: [];
+	const needsYou = Array.isArray(event.needsYou)
+		? event.needsYou.filter((item: unknown): item is string => typeof item === "string")
+		: [];
+	return {
+		at: timeOf(event),
+		...(summary ? { summary } : {}),
+		...(decider ? { decider } : {}),
+		needsYou,
+		changes,
+		costUsd: number(event.costUsd) ?? 0,
+		...(skipped ? { skipped } : {}),
+		...(note ? { note } : {}),
+	};
+}
+
+/**
+ * Each consult of the Decider in a task's events (D-48): what set it off, the direction it gave, and what came next. The
+ * attempt that has just ended has no `attempt.finished` yet, so its outcome comes from `pending`.
+ */
+function consultsOf(events: readonly LoggedEvent[], pending: AttemptRecord | undefined): ReportConsult[] {
+	const consults: ReportConsult[] = [];
+	events.forEach((event, index) => {
+		if (event.type !== "consult.request") {
+			return;
+		}
+		const reason = text(event.reason) ?? "unknown";
+		const attempt = number(event.attempt) ?? 0;
+		const sameAttempt = (candidate: LoggedEvent) => (number(candidate.attempt) ?? 0) === attempt;
+		const later = events.slice(index + 1);
+		const nextRequest = later.findIndex(
+			(candidate) => candidate.type === "consult.request" && sameAttempt(candidate),
+		);
+		const window = nextRequest < 0 ? later : later.slice(0, nextRequest);
+		const skipped = text(event.skipped);
+		const answer = skipped
+			? undefined
+			: window.find((candidate) => candidate.type === "consult.direction" && sameAttempt(candidate));
+		const finished = later.find((candidate) => candidate.type === "attempt.finished" && sameAttempt(candidate));
+		const outcome = text(finished?.outcome) ?? (pending?.attempt === attempt ? pending.outcome : undefined);
+		const after =
+			nextRequest >= 0
+				? "then the Decider was consulted again"
+				: outcome
+					? `then the attempt ended ${outcome in OUTCOME_LABELS ? OUTCOME_LABELS[outcome as AttemptOutcome] : outcome}`
+					: undefined;
+		const detail = text(event.detail);
+		const direction = text(answer?.direction);
+		const instructions = text(answer?.instructions);
+		const decider = text(answer?.decider);
+		const note = text(answer?.note);
+		consults.push({
+			at: timeOf(event),
+			attempt,
+			reason,
+			...(detail ? { detail } : {}),
+			...(direction ? { direction } : {}),
+			...(instructions ? { instructions } : {}),
+			...(decider ? { decider } : {}),
+			costUsd: number(answer?.costUsd) ?? 0,
+			...(skipped ? { skipped } : {}),
+			...(note ? { note } : {}),
+			...(after ? { after } : {}),
+		});
+	});
+	return consults;
+}
+
+/** "The worker claimed done. Decider ($0.01): carry on. Then the attempt ended verified." */
+function describeConsult(consult: ReportConsult): string {
+	const parts = [consultCause(consult), consultAnswer(consult)];
+	if (consult.after) {
+		parts.push(`${consult.after.charAt(0).toUpperCase()}${consult.after.slice(1)}`);
+	}
+	const sentences = parts.map((part) => (/[.!?]["”]?$/u.test(part) ? part : endSentence(part))).join(" ");
+	return sentences.charAt(0).toUpperCase() + sentences.slice(1);
+}
+
+function consultCause(consult: ReportConsult): string {
+	const detail = consult.detail ? cut(consult.detail.replace(/\s+/gu, " "), MAX_CONSULT_TEXT_CHARS) : undefined;
+	switch (consult.reason) {
+		case "design_choice":
+			return detail ? `the worker had a design question: "${detail}"` : "the worker had a design question";
+		case "stuck":
+			return `the session looked stuck${detail ? ` (${detail})` : ""}`;
+		case "check_failed_twice":
+			return `${detail ? `\`${detail}\`` : "a check"} failed twice`;
+		case "diff_size":
+			return `the diff grew past twice the expected size${detail ? ` (${detail})` : ""}`;
+		case "claimed_done":
+			return "the worker claimed done";
+		default:
+			return `the Decider was consulted (${consult.reason})`;
+	}
+}
+
+function consultAnswer(consult: ReportConsult): string {
+	if (consult.skipped === "budget") {
+		return "The Decider was not asked, because its budget was used up";
+	}
+	if (consult.skipped) {
+		return `The Decider was not asked (${consult.skipped})`;
+	}
+	const instructions = consult.instructions
+		? cut(consult.instructions.replace(/\s+/gu, " "), MAX_CONSULT_TEXT_CHARS)
+		: "";
+	const cost = consult.costUsd > 0 ? ` (${formatUsd(consult.costUsd)})` : "";
+	switch (consult.direction) {
+		case "continue":
+			return `Decider${cost}: carry on${instructions ? `. ${instructions}` : ""}`;
+		case "change_approach":
+			return `Decider${cost}: change approach. ${instructions}`;
+		case "split":
+			return `Decider${cost}: split the task. ${instructions}`;
+		case "escalate":
+			return `Decider${cost}: a person must decide. ${instructions}`;
+		default:
+			return `The Decider gave no usable direction${consult.note ? ` (${consult.note})` : ""}${cost}`;
+	}
+}
+
+function cut(value: string, max: number): string {
+	return value.length > max ? `${value.slice(0, max - 3)}...` : value;
+}
+
 function routeOf(event: LoggedEvent): ReportRoute | undefined {
 	const tier = text(event.tier);
 	const model = text(event.model);
@@ -401,6 +578,12 @@ function describeEvent(event: LoggedEvent): string {
 			return `run started with ${text(event.model) ?? "the default model"} on ${text(event.base) ?? "the base branch"}`;
 		case "run.finished":
 			return `run finished: ${number(event.verified) ?? 0} verified, ${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
+		case "consult.request":
+			return `${task} consulted the Decider: ${text(event.reason) ?? "no reason"}${text(event.skipped) ? ", not asked" : ""}`;
+		case "consult.direction":
+			return `${task} Decider's direction: ${text(event.direction) ?? "none"}`;
+		case "review.final":
+			return `${task ? `${task} ` : ""}${task ? "task" : "run"} reviewed by the Decider${text(event.summary) ? "" : ", without a review"}`;
 		case "route.assigned":
 			return `${task} routed to the ${text(event.tier) ?? "?"} tier, ${text(event.model) ?? "an unnamed model"}`;
 		case "attempt.started":

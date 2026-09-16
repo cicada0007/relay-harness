@@ -23,6 +23,11 @@ import { join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
 import {
 	BLOCKED_NOTE,
+	type ConsultAnswer,
+	type ConsultReason,
+	EXPECTED_CHANGED_LINES,
+	MAX_DESIGN_CONSULTS,
+	MAX_DONE_RETURNS,
 	type ResumedUsage,
 	type RunRequest,
 	type RunResult,
@@ -32,13 +37,12 @@ import {
 	type TaskEvent,
 	type TaskRunner,
 } from "@relay/supervisor";
-import { APP_NAME, getAgentDir } from "../../config.js";
+import { getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
 import type { ToolDefinition } from "../extensions/types.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
 import type { ModelRegistry } from "../model-registry.js";
-import { findInitialModel } from "../model-resolver.js";
 import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
@@ -46,7 +50,6 @@ import {
 	createAgentSessionServices,
 } from "../sdk.js";
 import { SessionManager } from "../session-manager.js";
-import type { SettingsManager } from "../settings-manager.js";
 import {
 	describeWorktreeDrift,
 	readTurnCheckpoint,
@@ -56,6 +59,20 @@ import {
 	writeTurnCheckpoint,
 } from "../turn-checkpoint.js";
 import {
+	askDeciderTool,
+	type DeciderAccess,
+	describeTaskChanges,
+	overExpectedSize,
+	repeatedGateFailure,
+	sendBackText,
+	steeringText,
+	stopsTask,
+	TaskConsults,
+	writeDeciderNote,
+} from "./consults.js";
+import { resolveDefaultModel, resolveModel } from "./models.js";
+import { doneCriteriaText, taskText } from "./task-text.js";
+import {
 	askViability,
 	describeWorktreeChanges,
 	formatRecentTurns,
@@ -64,6 +81,8 @@ import {
 	summarizeTurn,
 	type ViabilityAnswer,
 } from "./unstick.js";
+
+export { resolveDefaultModel, resolveModel, taskText };
 
 /** Custom entry type for queue state changes recorded in a task's session. */
 export const QUEUE_EVENT_CUSTOM_TYPE = "relay.queue";
@@ -112,6 +131,8 @@ export interface QueueTaskRunnerOptions {
 	customTools?: ToolDefinition[];
 	/** Whether to watch sessions for stuck signals (D-43). On unless set to false. */
 	detectStuck?: boolean;
+	/** The Decider a routed task may consult, and the run's budget for it (D-48). Without one, there are no consults. */
+	decider?: DeciderAccess;
 	log?: (line: string) => void;
 }
 
@@ -257,12 +278,17 @@ export class QueueTaskRunner implements TaskRunner {
 			});
 		}
 
+		// D-48: a routed task may consult the Decider, when the run has one.
+		const consults =
+			task.route && this.options.decider
+				? new TaskConsults(this.options.decider, request, this.options.log)
+				: undefined;
 		let prompt = buildAttemptPrompt(request, resuming, resume);
 		let opening = resume ? `resuming attempt ${request.attempt} after ${state.carried.turns} turns` : undefined;
 		let lastAnswer: ViabilityAnswer | undefined;
 		try {
 			while (true) {
-				const end = await this.runSession(request, sessionManager, prompt, opening, state);
+				const end = await this.runSession(request, sessionManager, prompt, opening, state, consults);
 				if (!end.stuck) {
 					return result(end);
 				}
@@ -304,6 +330,7 @@ export class QueueTaskRunner implements TaskRunner {
 		prompt: string,
 		opening: string | undefined,
 		state: AttemptRunState,
+		consults: TaskConsults | undefined,
 	): Promise<SessionEnd> {
 		const { task, cwd, gates, signal } = request;
 		const limits = this.limits;
@@ -312,6 +339,37 @@ export class QueueTaskRunner implements TaskRunner {
 		// D-46: a routed task runs on its route's model, and its subagents may use no other.
 		const modelSpec = task.route?.model ?? this.options.model;
 		const usedMs = state.carried.elapsedMs + (Date.now() - state.startedAt);
+		const recentTurns: RecentTurn[] = [];
+		let registry: ModelRegistry | undefined;
+		// D-48: the worker's own question to the Decider.
+		const ask = async (question: string, toolSignal: AbortSignal | undefined): Promise<string> => {
+			const decide = "Make the choice yourself, and say what you chose and why in your final message.";
+			if (!consults || !registry) {
+				return `The Decider cannot be asked now. ${decide}`;
+			}
+			if (consults.designConsults >= MAX_DESIGN_CONSULTS) {
+				return `You have asked the Decider ${MAX_DESIGN_CONSULTS} times in this attempt. ${decide}`;
+			}
+			consults.designConsults++;
+			const why = "the worker has a design choice the task does not settle";
+			const answer = await consults.consult(
+				"design_choice",
+				{ turn: state.turns, why, detail: question, question, recentTurns: [...recentTurns] },
+				registry,
+				toolSignal ?? signal,
+			);
+			if (!answer) {
+				return `The Decider cannot be asked now. ${decide}`;
+			}
+			if (stopsTask(answer)) {
+				await writeDeciderNote(cwd, answer, why);
+				return `The Decider says ${answer.direction === "split" ? "this task should be split" : "a person must decide"}: ${answer.instructions}\n\nBLOCKED.md now says so. Stop working on the task.`;
+			}
+			return answer.instructions
+				? `The Decider says: ${answer.instructions}`
+				: "The Decider says your approach is fine. Carry on.";
+		};
+		const customTools = [...(this.options.customTools ?? []), ...(consults ? [askDeciderTool(ask)] : [])];
 
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
 			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
@@ -320,7 +378,7 @@ export class QueueTaskRunner implements TaskRunner {
 				sessionManager: factoryOptions.sessionManager,
 				sessionStartEvent: factoryOptions.sessionStartEvent,
 				model: modelSpec ? resolveModel(services.modelRegistry, modelSpec) : undefined,
-				...(this.options.customTools ? { customTools: this.options.customTools } : {}),
+				...(customTools.length > 0 ? { customTools } : {}),
 				...(task.route ? { fixedModel: true } : {}),
 				// Seeds only a new session; a resumed one keeps the goal it already has.
 				initialGoal: { objective: goalObjective(task) },
@@ -339,8 +397,8 @@ export class QueueTaskRunner implements TaskRunner {
 
 		const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir: this.agentDir, sessionManager });
 		const connection = new InProcessAgentConnection(runtime);
+		registry = runtime.session.modelRegistry;
 		const detector = this.options.detectStuck === false ? undefined : new StuckDetector();
-		const recentTurns: RecentTurn[] = [];
 		const stopped: { stuck?: StuckFinding } = {};
 		let sessionTurn = 0;
 		let outOfTurns = false;
@@ -349,7 +407,80 @@ export class QueueTaskRunner implements TaskRunner {
 		const blockedAtStart = existsSync(blockedNote);
 		let blocked = false;
 		const abort = () => {
+			// Queued directions are cleared first, so a stopped session cannot be held open by one (D-48).
+			runtime.session.clearQueue();
 			void runtime.session.abort();
+		};
+		// D-48: consults that start mid-run. Their directions are steered in while the session runs, and dropped after.
+		let running = true;
+		const pending: Promise<void>[] = [];
+		const startConsult = (reason: ConsultReason, input: { why: string; detail: string; failingCheck?: string }) => {
+			if (!consults || !running) {
+				return;
+			}
+			pending.push(
+				consults
+					.consult(
+						reason,
+						{ ...input, turn: state.turns, recentTurns: [...recentTurns] },
+						runtime.session.modelRegistry,
+						signal,
+					)
+					.then(async (answer) => {
+						if (!answer || !running) {
+							return;
+						}
+						if (stopsTask(answer)) {
+							await writeDeciderNote(cwd, answer, input.why);
+							blocked = true;
+							abort();
+							return;
+						}
+						const text = steeringText(answer, input.why);
+						if (text) {
+							await runtime.session.steer(text, undefined, { resumeIfIdle: false });
+						}
+					})
+					.catch((error: unknown) => {
+						if (!signal.aborted) {
+							this.options.log?.(`${task.id} could not consult the Decider: ${errorText(error)}`);
+						}
+					}),
+			);
+		};
+		const checkGates = () => {
+			const failed = consults ? repeatedGateFailure(runtime.session.getAutonomousStatus()) : undefined;
+			if (failed && consults?.once(`check:${failed.command}`)) {
+				startConsult("check_failed_twice", {
+					why: `the check \`${failed.command}\` failed twice`,
+					detail: failed.command,
+					failingCheck: failed.output,
+				});
+			}
+		};
+		let sizing = false;
+		const checkSize = () => {
+			const size = task.profile?.size;
+			const active = consults;
+			if (!active || !size || sizing || active.has("diff_size")) {
+				return;
+			}
+			sizing = true;
+			pending.push(
+				describeTaskChanges(cwd, request.base, signal)
+					.then(({ changedLines }) => {
+						if (overExpectedSize(size, changedLines) && active.once("diff_size")) {
+							startConsult("diff_size", {
+								why: `the task's changes reached ${changedLines} changed lines, over twice the ${EXPECTED_CHANGED_LINES[size]} a task of size ${size} should need`,
+								detail: `${changedLines} changed lines`,
+							});
+						}
+					})
+					.catch(() => {})
+					.finally(() => {
+						sizing = false;
+					}),
+			);
 		};
 		// D-18: after every turn, what the attempt has used and the state of its worktree, written beside the session.
 		const recordTurn = (turn: number, toolCalls: number) => {
@@ -415,10 +546,21 @@ export class QueueTaskRunner implements TaskRunner {
 				if (finding && !stopped.stuck) {
 					stopped.stuck = finding;
 					abort();
+					return;
 				}
+				// D-48: a check that failed twice, or changes past twice the expected size, sets off a consult.
+				checkGates();
+				checkSize();
 				return;
 			}
-			if (event.type !== "message_end" || event.message.role !== "assistant") {
+			if (event.type !== "message_end") {
+				return;
+			}
+			if (event.message.role !== "assistant") {
+				// A failed gate reaches the model as a user message.
+				if (event.message.role === "user") {
+					checkGates();
+				}
 				return;
 			}
 			state.spend.add(event.message as AssistantMessage);
@@ -439,46 +581,72 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			await connection.bindHeadlessExtensions();
 			signal.throwIfAborted();
-			try {
-				await connection.promptAndWait(prompt);
-				await connection.waitForHeadlessCompletion();
-			} catch (error) {
-				if (!overBudget && !outOfTurns && !blocked && !stopped.stuck) {
-					throw error;
+			const work = async (text: string) => {
+				running = true;
+				try {
+					await connection.promptAndWait(text);
+					await connection.waitForHeadlessCompletion();
+				} catch (error) {
+					if (!overBudget && !outOfTurns && !blocked && !stopped.stuck) {
+						throw error;
+					}
+				} finally {
+					running = false;
+					await settle(pending);
 				}
-			}
-			signal.throwIfAborted();
-			if (overBudget) {
-				return {
-					...end,
-					budget: "spend",
-					error: `it spent ${formatUsd(state.carried.costUsd + state.spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
-				};
-			}
-			if (blocked) {
-				return { ...end, blocked: true };
-			}
-			if (outOfTurns) {
-				return { ...end, stoppedAtTurnBudget: true, budget: "turns" };
-			}
-			if (stopped.stuck) {
-				return {
-					...end,
-					stuck: await this.judgeStuck(request, runtime.session, stopped.stuck, recentTurns, state),
-				};
-			}
-			const messages = await connection.getMessages();
-			for (let index = messages.length - 1; index >= 0; index--) {
-				const message = messages[index];
-				if (message?.role !== "assistant") {
-					continue;
+			};
+			await work(prompt);
+			while (true) {
+				signal.throwIfAborted();
+				if (overBudget) {
+					return {
+						...end,
+						budget: "spend",
+						error: `it spent ${formatUsd(state.carried.costUsd + state.spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
+					};
 				}
-				if (message.stopReason === "error" || message.stopReason === "aborted") {
-					return { ...end, error: message.errorMessage ?? `the agent stopped with ${message.stopReason}` };
+				if (blocked) {
+					return { ...end, blocked: true };
 				}
-				break;
+				if (outOfTurns) {
+					return { ...end, stoppedAtTurnBudget: true, budget: "turns" };
+				}
+				if (stopped.stuck) {
+					return {
+						...end,
+						stuck: await this.judgeStuck(request, runtime.session, stopped.stuck, recentTurns, state, consults),
+					};
+				}
+				const failure = lastModelFailure(await connection.getMessages());
+				if (failure) {
+					return { ...end, error: failure };
+				}
+				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task.
+				if (
+					!consults ||
+					consults.doneReturns >= MAX_DONE_RETURNS ||
+					runtime.session.getAutonomousStatus().lastGateFailure
+				) {
+					return end;
+				}
+				const why = "the worker says the task is done, and its checks pass";
+				const answer = await consults.consult(
+					"claimed_done",
+					{ turn: state.turns, why, recentTurns: [...recentTurns] },
+					runtime.session.modelRegistry,
+					signal,
+				);
+				signal.throwIfAborted();
+				if (!answer || answer.direction === "continue") {
+					return end;
+				}
+				if (stopsTask(answer)) {
+					await writeDeciderNote(cwd, answer, why);
+					return { ...end, blocked: true };
+				}
+				consults.doneReturns++;
+				await work(sendBackText(answer));
 			}
-			return end;
 		} finally {
 			this.live.delete(task.id);
 			unsubscribe();
@@ -498,6 +666,7 @@ export class QueueTaskRunner implements TaskRunner {
 		finding: StuckFinding,
 		recentTurns: readonly RecentTurn[],
 		state: AttemptRunState,
+		consults: TaskConsults | undefined,
 	): Promise<NonNullable<SessionEnd["stuck"]>> {
 		const { task, cwd, signal } = request;
 		const worktreeChanges = await describeWorktreeChanges(cwd, signal);
@@ -506,6 +675,24 @@ export class QueueTaskRunner implements TaskRunner {
 		if (state.handoffs >= MAX_HANDOFFS) {
 			this.options.log?.(`${task.id} is stuck again after a fresh start, at turn ${state.turns}: ${finding.detail}`);
 			return stuck;
+		}
+		// D-48: the Decider takes the question when the run has one; without an answer, the task's own model does.
+		if (consults) {
+			const directed = await consults.consult(
+				"stuck",
+				{
+					turn: state.turns,
+					why: `the session looks stuck: ${finding.detail}`,
+					detail: finding.detail,
+					recentTurns,
+				},
+				session.modelRegistry,
+				signal,
+			);
+			signal.throwIfAborted();
+			if (directed) {
+				return { ...stuck, answer: viabilityFrom(directed) };
+			}
 		}
 		this.options.log?.(
 			`${task.id} looks stuck at turn ${state.turns}: ${finding.detail}; asking its model whether the task can still be finished`,
@@ -546,44 +733,6 @@ export class QueueTaskRunner implements TaskRunner {
 	}
 }
 
-export function resolveModel(registry: ModelRegistry, spec: string): Model<Api> {
-	const slash = spec.indexOf("/");
-	if (slash <= 0 || slash === spec.length - 1) {
-		throw new Error(`Model must be written as provider/model-id, got "${spec}".`);
-	}
-	const model = registry.find(spec.slice(0, slash), spec.slice(slash + 1));
-	if (!model) {
-		throw new Error(`Unknown model ${spec}.`);
-	}
-	return model;
-}
-
-/** The model a new session would use, or the one `spec` names. Throws when it has no credentials. */
-export async function resolveDefaultModel(
-	settings: SettingsManager,
-	registry: ModelRegistry,
-	spec?: string,
-): Promise<Model<Api>> {
-	const model = spec
-		? resolveModel(registry, spec)
-		: (
-				await findInitialModel({
-					scopedModels: [],
-					isContinuing: false,
-					defaultProvider: settings.getDefaultProvider(),
-					defaultModelId: settings.getDefaultModel(),
-					defaultThinkingLevel: settings.getDefaultThinkingLevel(),
-					modelRegistry: registry,
-				})
-			).model;
-	if (!model || !registry.hasConfiguredAuth(model)) {
-		throw new Error(
-			`No model with credentials${spec ? ` for ${spec}` : ""}. Start ${APP_NAME} and connect one with /login.`,
-		);
-	}
-	return model;
-}
-
 /**
  * The goal a task's session works toward: its brief and its done-criteria. The brief is cut first, so the criteria fit
  * in what a goal holds.
@@ -596,16 +745,6 @@ export function goalObjective(task: Task): string {
 		return `${whole.slice(0, MAX_THREAD_GOAL_OBJECTIVE_CHARS - 3)}...`;
 	}
 	return `${task.brief.length > room ? `${task.brief.slice(0, room - 3)}...` : task.brief}${criteria}`;
-}
-
-/** What a task asks for: its brief, then its done-criteria when the Decider wrote them (D-46). */
-export function taskText(task: Task): string {
-	return `${task.brief}${doneCriteriaText(task)}`;
-}
-
-function doneCriteriaText(task: Task): string {
-	const criteria = task.doneCriteria ?? [];
-	return criteria.length > 0 ? `\n\nDone when:\n${criteria.map((criterion) => `- ${criterion}`).join("\n")}` : "";
 }
 
 export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resume?: ResumeNote): string {
@@ -636,7 +775,7 @@ export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): stri
 		UNATTENDED,
 		`An earlier session of this attempt got stuck (${note.finding.detail}) and was stopped. This is a fresh session in the same worktree, and the ${note.turns} turns it used count against this attempt's ${task.budgets.turns}.`,
 		`<task>\n${taskText(task)}\n</task>`,
-		`Asked whether the task can still be finished, the model said: ${note.answer.reason}${note.answer.nextStep ? ` Suggested next step: ${note.answer.nextStep}` : ""}`,
+		`Asked whether the task can still be finished, ${note.answer.by ?? "the model"} said: ${note.answer.reason}${note.answer.nextStep ? ` Suggested next step: ${note.answer.nextStep}` : ""}`,
 		`Uncommitted changes the earlier session left in the worktree:\n${note.worktreeChanges}`,
 		`Its last turns:\n${formatRecentTurns(note.recentTurns)}`,
 		worktreeText(request),
@@ -697,6 +836,57 @@ function describeResume({ task, attempt }: RunRequest, resume: ResumeNote): stri
 		"Tools have started again, so the Python kernel may have lost variables from earlier cells. Look at the worktree before you change anything.",
 	);
 	return lines.join(" ");
+}
+
+/** A consult's direction as the answer to whether a stuck task can still be finished (D-43, D-48). */
+function viabilityFrom(answer: ConsultAnswer): ViabilityAnswer {
+	switch (answer.direction) {
+		case "continue":
+			return {
+				viable: true,
+				reason: "it can, carrying on as it was",
+				by: "the Decider",
+				...(answer.instructions ? { nextStep: answer.instructions } : {}),
+			};
+		case "change_approach":
+			return {
+				viable: true,
+				reason: "it can, with a change of approach",
+				by: "the Decider",
+				nextStep: answer.instructions,
+			};
+		case "split":
+			return { viable: false, reason: `the task should be split: ${answer.instructions}`, by: "the Decider" };
+		case "escalate":
+			return { viable: false, reason: `a person must decide: ${answer.instructions}`, by: "the Decider" };
+	}
+}
+
+/** The last model call's failure, when the session ended on one. */
+function lastModelFailure(
+	messages: readonly { role: string; stopReason?: string; errorMessage?: string }[],
+): string | undefined {
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index];
+		if (message?.role !== "assistant") {
+			continue;
+		}
+		if (message.stopReason === "error" || message.stopReason === "aborted") {
+			return message.errorMessage ?? `the agent stopped with ${message.stopReason}`;
+		}
+		return undefined;
+	}
+	return undefined;
+}
+
+async function settle(pending: Promise<void>[]): Promise<void> {
+	while (pending.length > 0) {
+		await Promise.allSettled(pending.splice(0));
+	}
+}
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 function sameWorktree(left: WorktreeState, right: WorktreeState): boolean {

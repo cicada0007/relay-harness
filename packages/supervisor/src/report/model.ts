@@ -3,6 +3,7 @@
  * sessions, and rendering reads nothing else, so every number and file in a report can be traced to where it came from.
  */
 
+import type { ReviewedChange } from "../consult.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, GateResult, TaskSource } from "../types.js";
 import type { TestRecord } from "./junit.js";
@@ -28,6 +29,8 @@ export interface ReportData {
 	/** The error that stopped the run, when one did. */
 	error?: string;
 	spendCapUsd?: number;
+	/** The Decider's review of the run, once the run ended (D-49). */
+	review?: ReportReview;
 	tasks: ReportTask[];
 	/** Tasks still queued or running when the run ended, which it never started. */
 	waiting: WaitingTask[];
@@ -51,6 +54,10 @@ export interface ReportTask {
 	route?: ReportRoute;
 	/** The plan the task came from (D-47). */
 	plan?: ReportPlan;
+	/** The Decider's review of the task, once it was verified (D-49). */
+	review?: ReportReview;
+	/** Every consult of the Decider during the task (D-48). */
+	consults?: ReportConsult[];
 	state: TaskState;
 	/** How the last attempt ended. */
 	outcome?: AttemptOutcome;
@@ -101,6 +108,8 @@ export interface ReportChange {
 	major: boolean;
 	/** Why the change counts as major or minor, in a few words. */
 	reason: string;
+	/** The Decider classified it (D-49); otherwise its file type did (D-44). */
+	byDecider?: boolean;
 }
 
 export interface ReportCommit {
@@ -136,6 +145,40 @@ export interface ReportRoute {
 	/** Why the Decider was not asked, or its answer not used. */
 	skipped?: string;
 	note?: string;
+}
+
+/** A `review.final` event (D-49). */
+export interface ReportReview {
+	at: number;
+	summary?: string;
+	/** `provider/id` of the Decider. */
+	decider?: string;
+	needsYou: string[];
+	/** The Decider's classification of each changed file, when it reviewed a task. */
+	changes: ReviewedChange[];
+	costUsd: number;
+	/** Why there is no review. */
+	skipped?: string;
+	note?: string;
+}
+
+/** A consult of the Decider during a task (D-48), from its `consult.request` and `consult.direction` events. */
+export interface ReportConsult {
+	at: number;
+	attempt: number;
+	reason: string;
+	/** What set it off: the question, the stuck signal, the failing command or the diff's size. */
+	detail?: string;
+	direction?: string;
+	instructions?: string;
+	decider?: string;
+	costUsd: number;
+	/** Why the Decider was not asked. */
+	skipped?: string;
+	/** Why its answer could not be used. */
+	note?: string;
+	/** What happened next. */
+	after?: string;
 }
 
 /** The plan a task came from, as `relay queue plan` kept it (D-47). */

@@ -91,6 +91,27 @@ Each task runs on one model, chosen once, just before its first attempt.
   - Once the budget is used up, a task without a profile goes to the strong tier, and the report lists it under Needs you.
 - **Settings:** tiers, the table and the Decider's share are under `models`; see [settings.md](settings.md#queue-routing).
 
+## Consults and reviews
+
+When the tiers name more than one model, the Decider also oversees each task.
+
+**Consults.** A task's session asks the Decider for a short direction when:
+- the worker has a design choice the task leaves open. It calls `ask_decider`, at most three times per attempt;
+- the session looks stuck. The Decider answers in place of the task's own model;
+- the session's own check fails twice on the same command;
+- its changes pass twice the lines its size allows: S 150, M 500, L 1500;
+- it claims done, before the supervisor verifies it.
+
+The Decider sees the brief and its done-criteria, the last three turns, the changes so far and the failing check. It tells the worker to carry on, change approach, split the task, or ask a person:
+- **Change approach:** the instructions are sent to the running session. At done, the work goes back to the session, at most twice.
+- **Split or ask a person:** the runner writes `BLOCKED.md` with the Decider's words, and the task is parked with them.
+
+**Reviews.**
+- **Each task:** once a task is verified, the Decider reviews its diff against the request. It writes a summary, calls each changed file major or minor with a reason, and lists what needs a person. The task's report and pull request use that review.
+- **The run:** once the run ends, the Decider reviews the whole run for the run report's summary.
+
+**Budget.** Consults and reviews spend from the same Decider budget as routing. Once it is used up, they are skipped, the task goes on without them, and the report says so under Needs you.
+
 ## What happens to a task
 
 1. **Routing.** The first attempt fixes the task's model (see Routing).
@@ -102,7 +123,7 @@ Each task runs on one model, chosen once, just before its first attempt.
    2. It must change something. An attempt that leaves no changes is not verified.
    3. Every changed file must be inside the blueprint's scope.
    4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a clean checkout of the commit; files git ignores are not there, so the session's own view of its work does not count.
-6. **Verified.** The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
+6. **Verified.** When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
 ## When a run stops
@@ -142,7 +163,7 @@ A failing gate is handled separately. Autonomous mode stops after three failed g
 
 Every report has the same sections, from docs/plan.md's "The run report":
 
-- **Summary:** what the run was asked to do, what it delivered, and what it did not.
+- **Summary:** what the run was asked to do, what it delivered, and what it did not. The Decider's review writes it when there is one.
 - **Needs you:** a checklist of what the run left for you:
   - every pull request to review and merge;
   - every parked task, with its reason;
@@ -151,9 +172,9 @@ Every report has the same sections, from docs/plan.md's "The run report":
   - every budget that ran out.
 - **Tasks:** each task's model, outcome, turns, spend and pull request. A parked task's failure follows the table.
 - **Tests:** every test that ran, from the JUnit files the blueprint names, and where it ran. A gate without JUnit output shows only whether it passed.
-- **Changes:** every changed file, sorted into major or minor by file type, followed by each task's commits.
-- **Decisions and steering:** how each task was routed, the plan it came from, stuck signals, the model's answers, fresh sessions, and `BLOCKED.md` notes.
-- **Cost and models:** spend by model and role: each worker tier, the Decider's routing calls, and planning before the run.
+- **Changes:** every changed file, sorted into major or minor by the Decider's review or, without one, by file type, followed by each task's commits.
+- **Decisions and steering:** how each task was routed, the plan it came from, each consult of the Decider and what followed, stuck signals, the model's answers, fresh sessions, and `BLOCKED.md` notes.
+- **Cost and models:** spend by model and role: each worker tier, the Decider's routing, consults and reviews, and planning before the run.
 - **Learning:** what refine wrote in the task sessions.
 - **Timeline:** every state change, in UTC.
 

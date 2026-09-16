@@ -21,7 +21,7 @@ import {
 import type { ModelRegistry } from "../model-registry.js";
 import type { SettingsManager } from "../settings-manager.js";
 import { assessTask } from "./decider.js";
-import { resolveDefaultModel, resolveModel } from "./task-runner.js";
+import { resolveDefaultModel, resolveModel } from "./models.js";
 
 /** The model policy a run or a plan works by, with every tier resolved. */
 export interface Routing {

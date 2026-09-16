@@ -1,6 +1,6 @@
 /**
- * The Decider's calls for `relay queue`: planning a request into tasks (D-47), and assessing one task so it can be routed
- * (D-46). Each call asks for one JSON object and checks it with the supervisor's own checks. An answer that fails is sent
+ * The Decider's calls for `relay queue`: planning a request into tasks (D-47), assessing one task so it can be routed
+ * (D-46), directing a session that consults it (D-48), and reviewing a verified task or a finished run (D-49). Each call asks for one JSON object and checks it with the supervisor's own checks. An answer that fails is sent
  * back once with its problems; a second failure is reported, never guessed around.
  */
 
@@ -19,15 +19,24 @@ import {
 import {
 	BLUEPRINT_PATH,
 	type Checked,
+	type ConsultAnswer,
 	checkAssessment,
+	checkDirection,
 	checkPlan,
+	checkRunReview,
+	checkTaskReview,
 	MAX_DONE_CRITERIA,
 	MAX_PLANNED_TASKS,
 	type PlannedTask,
+	type RunReview,
+	type RunReviewInput,
 	type Task,
 	type TaskAssessment,
+	type TaskReview,
+	type TaskReviewInput,
 } from "@relay/supervisor";
 import type { ModelRegistry } from "../model-registry.js";
+import { taskText } from "./task-text.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -153,6 +162,129 @@ export async function readPlanContext(repo: string): Promise<PlanContext> {
 		files: tracked.slice(0, MAX_PLAN_FILES),
 		fileCount: tracked.length,
 	};
+}
+
+const CONSULT_MAX_TOKENS = 1_500;
+const REVIEW_MAX_TOKENS = 4_000;
+const MAX_REQUEST_CHARS_EACH = 4_000;
+
+export const CONSULT_SYSTEM_PROMPT = [
+	"You are the Decider for an unattended coding queue. A coding agent working alone on one task has stopped to consult you. Give it a short direction.",
+	'Answer with one JSON object and nothing else: {"direction": "continue" | "change_approach" | "split" | "escalate", "instructions": "..."}.',
+	"- continue: the agent is on track. instructions may add one short note, or be empty.",
+	"- change_approach: say exactly what to do differently, in a few sentences.",
+	"- split: the task is too big or too mixed for one change. List the parts, one per line.",
+	"- escalate: only a person can settle this, such as missing access, a product decision, or a conflict in the request. Say what they must decide.",
+	"Keep instructions under 120 words, and write no code.",
+].join("\n");
+
+export const TASK_REVIEW_SYSTEM_PROMPT = [
+	"You are the Decider for an unattended coding queue. A coding agent finished a task, and the repository's own test, lint and build commands passed on it in a clean checkout. Review the change against the request, for the person who will merge it.",
+	'Answer with one JSON object and nothing else: {"summary": "...", "changes": [{"path": "...", "major": true or false, "reason": "..."}], "needs_you": ["..."]}.',
+	"- summary: three to six sentences on what was asked, what the change does, and what it leaves undone.",
+	"- changes: every changed file, once. major is true for a change to behaviour, a public API, a schema or migration, or dependencies, and false for refactors, tests, docs and formatting. reason is one short line.",
+	'- needs_you: what a person must do or check before merging, such as a secret to set, a migration to apply, or a choice the change made that they should confirm. Leave it empty when there is nothing; do not list "review and merge".',
+].join("\n");
+
+export const RUN_REVIEW_SYSTEM_PROMPT = [
+	"You are the Decider for an unattended coding queue. The run below has ended. Review what it delivered against what was asked, for the person who reads its report in the morning.",
+	'Answer with one JSON object and nothing else: {"summary": "...", "needs_you": ["..."]}.',
+	"- summary: three to six sentences on what was asked, what was delivered, and what was not.",
+	"- needs_you: what a person must do that the review of each task would not say already: work that is missing, tasks whose branches will conflict, follow-up tasks worth adding. Leave it empty when there is nothing, and do not list merging each pull request.",
+].join("\n");
+
+/** What a consult shows the Decider (D-48): a fixed, small packet. */
+export interface ConsultPacket {
+	/** Why the session consults it, in words. */
+	why: string;
+	/** The task's brief and done-criteria. */
+	task: string;
+	question?: string;
+	/** The last turns, formatted. */
+	recentTurns: string;
+	/** `git diff --stat` against the task's base, with untracked files. */
+	changes: string;
+	failingCheck?: string;
+}
+
+export async function consultDecider(call: DeciderCall, packet: ConsultPacket): Promise<DeciderAnswer<ConsultAnswer>> {
+	return askForJson(call, CONSULT_SYSTEM_PROMPT, buildConsultRequest(packet), CONSULT_MAX_TOKENS, checkDirection);
+}
+
+export function buildConsultRequest(packet: ConsultPacket): string {
+	return [
+		`Why you are consulted: ${packet.why}.`,
+		...(packet.question ? [`The agent's question:\n<question>\n${packet.question.trim()}\n</question>`] : []),
+		`The task:\n<task>\n${cut(packet.task, MAX_BRIEF_CHARS)}\n</task>`,
+		`Its latest turns:\n${packet.recentTurns}`,
+		`Its changes so far:\n${packet.changes}`,
+		...(packet.failingCheck ? [`The failing check:\n<check>\n${packet.failingCheck}\n</check>`] : []),
+	].join("\n\n");
+}
+
+export async function reviewTaskWithDecider(
+	call: DeciderCall,
+	input: TaskReviewInput,
+): Promise<DeciderAnswer<TaskReview>> {
+	const paths = input.changes.map((change) => change.path);
+	return askForJson(call, TASK_REVIEW_SYSTEM_PROMPT, buildTaskReviewRequest(input), REVIEW_MAX_TOKENS, (value) =>
+		checkTaskReview(value, paths),
+	);
+}
+
+export function buildTaskReviewRequest(input: TaskReviewInput): string {
+	const { task } = input;
+	const text = taskText(task);
+	return [
+		`The request:\n<request>\n${cut(input.request.trim(), MAX_BRIEF_CHARS)}\n</request>`,
+		...(text.trim() === input.request.trim()
+			? []
+			: [`The task, ${task.id} "${task.title}":\n<task>\n${cut(text, MAX_BRIEF_CHARS)}\n</task>`]),
+		`The changed files:\n${input.changes.map((change) => `- ${change.path} (${change.status})`).join("\n") || "- none"}`,
+		`The diff:\n<diff>\n${input.diff}\n</diff>`,
+	].join("\n\n");
+}
+
+export async function reviewRunWithDecider(
+	call: DeciderCall,
+	input: RunReviewInput,
+): Promise<DeciderAnswer<RunReview>> {
+	return askForJson(call, RUN_REVIEW_SYSTEM_PROMPT, buildRunReviewRequest(input), REVIEW_MAX_TOKENS, checkRunReview);
+}
+
+export function buildRunReviewRequest(input: RunReviewInput): string {
+	const sections = [
+		input.requests.length === 1
+			? `The request:\n<request>\n${cut((input.requests[0] ?? "").trim(), MAX_BRIEF_CHARS)}\n</request>`
+			: `The requests:\n${input.requests
+					.map(
+						(request, index) =>
+							`<request n="${index + 1}">\n${cut(request.trim(), MAX_REQUEST_CHARS_EACH)}\n</request>`,
+					)
+					.join("\n")}`,
+	];
+	for (const { task, changes, diff } of input.tasks) {
+		sections.push(
+			[
+				`Task ${task.id}: ${task.title}`,
+				`State: ${describeState(task)}`,
+				`Changed files: ${changes.map((change) => change.path).join(", ") || "none"}`,
+				`<diff>\n${diff}\n</diff>`,
+			].join("\n"),
+		);
+	}
+	return sections.join("\n\n");
+}
+
+function describeState(task: Task): string {
+	switch (task.status) {
+		case "verified":
+			return `verified${task.pullRequest ? `, pull request ${task.pullRequest.url}` : ""}`;
+		case "parked":
+			return `parked: ${(task.parkedReason ?? "no reason recorded").split("\n", 1)[0]}`;
+		default:
+			return `not finished (${task.status})`;
+	}
 }
 
 /** The JSON object in a reply, from its first `{` to its last `}`, or undefined. */

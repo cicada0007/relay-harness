@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunEventLog } from "../src/events.js";
 import { ensureWorktree, pushBranch } from "../src/git.js";
+import { writeRunReport } from "../src/report/write.js";
 import { QueueStore } from "../src/store.js";
 import { type QueueCommands, runSupervisor } from "../src/supervisor.js";
 import type {
@@ -11,9 +12,12 @@ import type {
 	PullRequestRef,
 	RunRequest,
 	RunResult,
+	RunReviewInput,
 	Task,
 	TaskEvent,
 	TaskPublisher,
+	TaskReviewer,
+	TaskReviewInput,
 	TaskRouter,
 	TaskRunner,
 } from "../src/types.js";
@@ -900,6 +904,131 @@ describe("runSupervisor", () => {
 		expect(saved?.status).toBe("queued");
 		expect(saved?.route).toBeUndefined();
 		expect(saved?.attempts).toBe(0);
+	});
+
+	it("has the Decider review each verified task before its report, and the run once it ends (D-49)", async () => {
+		await store.addTask({ title: "Reviewed", brief: "Create done.txt" });
+		const events = new RunEventLog(join(root, "run"), "run-1");
+		const seen: { task?: TaskReviewInput; run?: RunReviewInput } = {};
+		const reviewer: TaskReviewer = {
+			async reviewTask(input) {
+				seen.task = input;
+				return {
+					review: {
+						summary: "Adds done.txt, as asked.",
+						changes: [{ path: "done.txt", major: true, reason: "the file the task asked for" }],
+						needsYou: ["Check the wording of done.txt."],
+					},
+					decider: "faux/decider",
+					costUsd: 0.03,
+				};
+			},
+			async reviewRun(input) {
+				seen.run = input;
+				return {
+					review: { summary: "The run created done.txt.", needsYou: ["Tell the team done.txt exists."] },
+					decider: "faux/decider",
+					costUsd: 0.02,
+				};
+			},
+		};
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return { turns: 1 };
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			reviewer,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+			events,
+		});
+
+		expect(summary.costUsd).toBeCloseTo(0.05);
+		expect(seen.task?.request).toBe("Create done.txt");
+		expect(seen.task?.changes).toEqual([{ path: "done.txt", status: "added" }]);
+		expect(seen.task?.diff).toContain("+ok");
+		expect(seen.run?.requests).toEqual(["Create done.txt"]);
+		expect(
+			seen.run?.tasks.map((entry) => [entry.task.id, entry.task.status, entry.changes.map((c) => c.path)]),
+		).toEqual([["t0001", "verified", ["done.txt"]]]);
+		expect(seen.run?.tasks[0]?.diff).toContain("+ok");
+		expect(seen.run?.tasks[0]?.diff).not.toContain(".relay/reports");
+		const lines = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as TaskEvent);
+		expect(lines.map((line) => [line.type, line.taskId ?? null, line.scope ?? null])).toEqual([
+			["attempt.started", "t0001", null],
+			["review.final", "t0001", "task"],
+			["attempt.finished", "t0001", null],
+			["task.verified", "t0001", null],
+			["review.final", null, "run"],
+		]);
+
+		const [saved] = (await store.read()).tasks;
+		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
+		expect(report).toContain("## Summary\n\nAdds done.txt, as asked.\n");
+		expect(report).toContain("- [ ] t0001 Reviewed: Check the wording of done.txt.");
+		expect(report).toContain("### Major (the Decider's classification: behaviour, API, schema, dependencies)");
+		expect(report).toContain("- `done.txt`: added; the file the task asked for");
+		expect(report).toContain("Sorted into major and minor by the Decider, with its reason for each file.");
+		expect(report).toContain("| faux/decider | Decider, reviews | – | $0.03 |");
+
+		const runReport = readFileSync(
+			await writeRunReport({
+				dir: join(root, "state"),
+				runId: "run-1",
+				repo,
+				repoName: "local/repo",
+				store,
+				eventsFile: events.file,
+				startedAt: Date.now() - 60_000,
+			}),
+			"utf8",
+		);
+		expect(runReport).toContain("## Summary\n\nThe run created done.txt.\n");
+		expect(runReport).toContain("- [ ] Tell the team done.txt exists.");
+		expect(runReport).toContain("- [ ] t0001 Reviewed: Check the wording of done.txt.");
+		expect(runReport).toContain("| faux/decider | Decider, reviews | – | $0.05 |");
+	});
+
+	it("verifies a task and writes its report from the records when the Decider's review fails", async () => {
+		await store.addTask({ title: "Unreviewed", brief: "Create done.txt" });
+		const reviewer: TaskReviewer = {
+			async reviewTask() {
+				throw new Error("the Decider is down");
+			},
+			async reviewRun() {
+				return { costUsd: 0, skipped: "failed", note: "no answer" };
+			},
+		};
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return {};
+		});
+		const logged: string[] = [];
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			reviewer,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+			log: (line) => logged.push(line),
+		});
+
+		expect(summary.verified).toBe(1);
+		expect(logged).toContain("t0001 could not be reviewed: the Decider is down");
+		expect(logged).toContain("the Decider reviewed the run: no review (no answer)");
+		const [saved] = (await store.read()).tasks;
+		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
+		expect(report).toContain("t0001 Unreviewed was verified in a clean checkout of");
+		expect(report).toContain("Sorted into major and minor by file type.");
 	});
 });
 

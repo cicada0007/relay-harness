@@ -14,10 +14,27 @@ export {
 	writeBlueprint,
 } from "./blueprint.js";
 export { type DetectBlueprintOptions, type DetectedBlueprint, detectBlueprint } from "./blueprint-detect.js";
+export {
+	CONSULT_REASONS,
+	type ConsultAnswer,
+	type ConsultReason,
+	checkDirection,
+	checkRunReview,
+	checkTaskReview,
+	DIRECTIONS,
+	type Direction,
+	EXPECTED_CHANGED_LINES,
+	MAX_DESIGN_CONSULTS,
+	MAX_DONE_RETURNS,
+	MAX_REVIEW_NEEDS,
+	type ReviewedChange,
+	type RunReview,
+	type TaskReview,
+} from "./consult.js";
 export { detectProject, type ProjectDetection, proposeBlueprint } from "./detect.js";
 export { newRunId, RunEventLog, runDirFor } from "./events.js";
 export { formatGateFailure, type GateReport, type GateRun, runGates } from "./gates.js";
-export { currentBranch, defaultBaseBranch, mainCheckout } from "./git.js";
+export { currentBranch, defaultBaseBranch, type FileChangeStatus, mainCheckout } from "./git.js";
 export {
 	createPullRequest,
 	GitHubError,

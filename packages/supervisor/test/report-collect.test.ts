@@ -353,3 +353,162 @@ describe("collectReport with routing (D-46, D-47)", () => {
 		expect(data.timeline.map((line) => line.text)).toContain("t0001 routed to the strong tier, faux/strong");
 	});
 });
+
+describe("collectReport with consults and reviews (D-48, D-49)", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("report-collect-consult-");
+		repo = join(root, "repo");
+		initRepo(repo);
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("reads each consult, what the Decider said and what came next, and the Decider's reviews", async () => {
+		git(repo, "checkout", "-q", "-b", "relay/add-a-helper");
+		mkdirSync(join(repo, "src"), { recursive: true });
+		writeFileSync(join(repo, "src", "helper.js"), "export const helper = 1;\n");
+		git(repo, "add", "-A");
+		git(repo, "commit", "-q", "-m", "Add a helper");
+		git(repo, "checkout", "-q", "main");
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "faux/default", base: "main" },
+			{
+				ts: at(1),
+				run: "r1",
+				type: "attempt.started",
+				taskId: "t0001",
+				attempt: 1,
+				branch: "relay/add-a-helper",
+				base: "main",
+			},
+			{
+				ts: at(2),
+				run: "r1",
+				type: "consult.request",
+				taskId: "t0001",
+				attempt: 1,
+				reason: "design_choice",
+				turn: 2,
+				detail: "Middleware or gateway?",
+			},
+			{
+				ts: at(3),
+				run: "r1",
+				type: "consult.direction",
+				taskId: "t0001",
+				attempt: 1,
+				reason: "design_choice",
+				direction: "continue",
+				instructions: "Use middleware.",
+				decider: "faux/decider",
+				costUsd: 0.01,
+			},
+			{
+				ts: at(4),
+				run: "r1",
+				type: "consult.request",
+				taskId: "t0001",
+				attempt: 1,
+				reason: "claimed_done",
+				turn: 6,
+				skipped: "budget",
+			},
+			{
+				ts: at(5),
+				run: "r1",
+				type: "review.final",
+				taskId: "t0001",
+				attempt: 1,
+				scope: "task",
+				summary: "Adds the helper.",
+				changes: [{ path: "src/helper.js", major: true, reason: "a new helper" }],
+				needsYou: ["Check the helper's name."],
+				decider: "faux/decider",
+				costUsd: 0.02,
+			},
+			{
+				ts: at(6),
+				run: "r1",
+				type: "attempt.finished",
+				taskId: "t0001",
+				attempt: 1,
+				outcome: "verified",
+				startedAt: 1,
+				finishedAt: 2,
+				turns: 6,
+			},
+			{ ts: at(7), run: "r1", type: "task.verified", taskId: "t0001", attempt: 1 },
+			{
+				ts: at(8),
+				run: "r1",
+				type: "review.final",
+				scope: "run",
+				summary: "The run added a helper.",
+				needsYou: [],
+				decider: "faux/decider",
+				costUsd: 0.01,
+			},
+		];
+
+		const data = await collectReport({
+			events,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: 0,
+			finishedAt: 1,
+		});
+
+		expect(data.review).toMatchObject({ summary: "The run added a helper.", costUsd: 0.01, decider: "faux/decider" });
+		const [first] = data.tasks;
+		expect(first?.review).toMatchObject({
+			summary: "Adds the helper.",
+			needsYou: ["Check the helper's name."],
+			costUsd: 0.02,
+		});
+		expect(first?.changes).toEqual([
+			{ path: "src/helper.js", status: "added", major: true, reason: "a new helper", byDecider: true },
+		]);
+		expect(first?.consults).toEqual([
+			{
+				at: Date.parse(at(2)),
+				attempt: 1,
+				reason: "design_choice",
+				detail: "Middleware or gateway?",
+				direction: "continue",
+				instructions: "Use middleware.",
+				decider: "faux/decider",
+				costUsd: 0.01,
+				after: "then the Decider was consulted again",
+			},
+			{
+				at: Date.parse(at(4)),
+				attempt: 1,
+				reason: "claimed_done",
+				costUsd: 0,
+				skipped: "budget",
+				after: "then the attempt ended verified",
+			},
+		]);
+		expect(first?.steering.map((line) => line.text)).toEqual([
+			'The worker had a design question: "Middleware or gateway?" Decider ($0.01): carry on. Use middleware. Then the Decider was consulted again.',
+			"The worker claimed done. The Decider was not asked, because its budget was used up. Then the attempt ended verified.",
+		]);
+		expect(data.timeline.map((line) => line.text)).toEqual(
+			expect.arrayContaining([
+				"t0001 consulted the Decider: design_choice",
+				"t0001 Decider's direction: continue",
+				"t0001 consulted the Decider: claimed_done, not asked",
+				"t0001 task reviewed by the Decider",
+				"run reviewed by the Decider",
+			]),
+		);
+	});
+});
