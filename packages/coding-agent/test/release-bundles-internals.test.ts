@@ -19,7 +19,7 @@
  * shipped dependency specs are decided there.
  */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -78,5 +78,48 @@ describe("the published CLI carries its internal packages", () => {
 		   for the non-CLI packages. */
 		expect(packer).toContain("rewriteInternalDependencies");
 		expect(packer).toContain("releaseTarballUrl");
+	});
+
+	it("bundles every internal package the CLI depends on", () => {
+		/* THE DEFECT THIS IS WRITTEN AGAINST. 0.6.90 added @relay/supervisor to the
+		   CLI's dependencies, and the packer still bundled only ai, tui and agent.
+		   The tarball declared the supervisor as an ordinary dependency, so npm
+		   looked it up on the public registry, where no @relay package has ever
+		   been published:
+
+		       npm error 404 Not Found - GET https://registry.npmjs.org/@relay%2fsupervisor
+
+		   Every fresh install failed. This compares the packer's list with the
+		   CLI's own dependencies, so a new internal package cannot ship unbundled. */
+		const packagesDir = join(dirname(packerPath), "..", "packages");
+		const workspaceNames = new Map(
+			readdirSync(packagesDir, { withFileTypes: true })
+				.filter((entry) => entry.isDirectory())
+				.flatMap((entry) => {
+					try {
+						const manifest = JSON.parse(readFileSync(join(packagesDir, entry.name, "package.json"), "utf8")) as {
+							name?: string;
+						};
+						return manifest.name ? [[manifest.name, entry.name] as const] : [];
+					} catch {
+						return [];
+					}
+				}),
+		);
+		const cli = JSON.parse(readFileSync(join(packagesDir, "coding-agent", "package.json"), "utf8")) as {
+			dependencies?: Record<string, string>;
+			optionalDependencies?: Record<string, string>;
+		};
+		const internal = Object.keys({ ...cli.dependencies, ...cli.optionalDependencies })
+			.filter((name) => workspaceNames.has(name))
+			.map((name) => workspaceNames.get(name))
+			.sort();
+		const packed = [...packer.matchAll(/packageDir: "([^"]+)"/gu)]
+			.map((match) => match[1])
+			.filter((dir) => dir !== "coding-agent")
+			.sort();
+
+		expect(internal.length).toBeGreaterThan(0);
+		expect(packed).toEqual(internal);
 	});
 });
