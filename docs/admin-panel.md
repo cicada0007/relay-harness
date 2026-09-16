@@ -1,0 +1,312 @@
+# Relay admin panel: the build plan
+
+Written 17 September 2026 from the brief "Relay admin panel" (14 September). This file turns that brief into work against the code as it stands today. D-53 records the decisions it makes.
+
+The brief stands for everything it does not contradict:
+- the four roles and the page list;
+- the indicators and their counter-indicators;
+- the permissions table;
+- the design rules;
+- the refusals.
+
+Section 2 lists where the code, or a decision already made, changes the brief. Section 3 lists what the engine must gain before the panel can show or do each thing.
+
+Two rules from earlier work bind every page:
+
+- **A surface may not claim more than its data can prove** (`relay_reliable/docs/internal/plan6-control-surface.html`). The same document says never to build any of these:
+  - token graphs;
+  - agent thought streams;
+  - huge log panels;
+  - raw JSON as a UI;
+  - a confidence number with no computation behind it;
+  - any control that changes a run before the engine enforces it;
+  - any screen implying the cloud has seen your code.
+- **The last local dashboard was removed in 0.6.60** (`relay_reliable/docs/DASHBOARD-RELAY-AUDIT.md`). It "re-rendered what the terminal already showed and held the drive process open". This panel must earn its place with control and with numbers the terminal cannot give. It must never be the process a run depends on.
+
+---
+
+## 1. Where it lives and what it is
+
+**The panel is local first.**
+- `relay panel` starts a small HTTP server on `127.0.0.1` and prints a URL that carries a one-time token, as Jupyter does. The panel's pages sit under `/` on that server.
+- It is its own process. Queue runs and the daemon never wait on it, and closing it changes nothing about a run.
+- It reads what the engine already writes on this machine, and it acts only through engine commands that exist, and are tested, before the button does.
+
+**Not `relayevals.com/admin`.** That path is Relay's staff admin (`apps/web/app/admin`, allowlisted by GitHub id, 404 for everyone else), and it stays that way.
+
+**The hosted view is a later phase (P9), and it goes in the team console** (`/teams/[slug]`, which already has Machines, Runs, Analytics, Members, Audit and Billing). It shows only what the server already holds:
+- machines;
+- spend, tokens and session time (`agent_sessions`);
+- sandbox minutes (`sandbox_runs`);
+- CI checks.
+
+The server holds no task titles, prompts, file paths, branch names or run logs, and this plan keeps it that way. Run detail stays on the machine that ran it.
+
+**No database at first.** The panel builds its views in memory when it starts, from the queue folders and session files, and follows new lines in each `events.jsonl` as they are written. Nothing it holds is a second source of truth. A SQLite index comes only if start-up on a large history becomes slow, and it can be rebuilt from the logs, as the brief says.
+
+**The frontend is small and has no framework.**
+- Static HTML plus TypeScript modules, bundled by the harness's existing esbuild step (`packages/coding-agent/scripts/bundle.mjs`).
+- One stylesheet in Relay's design tokens, with light and dark themes and verdict colours only inside terminal blocks.
+- Keyboard first: j/k, /, Enter.
+- The run timeline is virtualised.
+- No React: the panel is optional and must stay small, and the last dashboard was vanilla too.
+
+## 2. Where this plan changes the brief
+
+| Brief says | Code or decision today | Plan |
+|---|---|---|
+| "No routing. A run uses the model its manifest names" | D-46: the queue routes each task once to the strong or fast tier; D-47 plans; D-48 and D-49 consult and review with the Decider | **Models** shows tiers, the suitability table, each task's route and the Decider's share. It changes tiers for future runs only, never for a task already routed. |
+| A web panel "served by the daemon" | The daemon speaks newline-delimited JSON over a Unix socket (`relay.daemon` v7) with no HTTP. A queue run is a separate process the daemon does not see. | A separate `relay panel` process. It talks to the daemon with the existing client (`modes/daemon/daemon-client.ts`) and reads queue folders directly. |
+| Login with GitHub, "same App as the CLI"; roles from GitHub org and repo permissions | There is no GitHub App. The CLI signs in with an OAuth device flow and the website with GitHub OAuth (`read:user user:email`). Nothing reads org or repo permissions. | **Local:** no login. The operator is the machine's user, and the URL token keeps other local users and browsers out. **Hosted (P9):** the existing team roles (owner, admin, member). GitHub-derived roles need `read:org` and are a later decision. |
+| `budgets.json`, run manifests | Not written. Budgets live on the task (`budgets.turns`, `budgets.usd`), in run options (`--until`, `--spend-cap`) and in `run.started`. | Budget bars read those. A run header shows what `run.started` recorded. |
+| "judged-complete runs" | No judge in the engine. A task is `verified` when its gates pass in a clean checkout or sandbox, and the Decider then reviews it. | Indicators count `verified` tasks. An external judge exists only in Experiments (the bench verifier) and is labelled so. |
+| Pause: "every run checkpoints and enters PAUSED" | No pause state. Stopping a run requeues its attempts, and the next run resumes the same session (D-40). | P0 adds a paused queue state and a control channel (section 3.1). The panel shows Pause only after that ships. |
+| "Rewind to here" from a checkpoint | A checkpoint holds turns, spend, elapsed time and a digest of the worktree, not a git ref. | P6 records a git ref per checkpoint (section 3.4). Until then, Runs shows checkpoints read-only. |
+| Revoke key: "revoked immediately" | Keys and logins live in `auth.json`. Relay cannot revoke a key at the provider. | The brake is **Sign out provider on this machine**: it removes the login and pauses runs that need it. The page links to the provider's console for real revocation. |
+| Merge on green | The queue never merges; its PR body says so. | A separate step after P8. It is off at every ceiling, needs an owner, a named repo and a scope policy, and shows the revert rate beside the toggle. |
+| Triggers: run on label, failing CI, schedule, PR comment | `relay queue add --from-label` imports by label. `relay schedule` is cron for agent prompts, not for the queue. | Repos shows the triggers that exist. New triggers are a later step with their own decision. |
+| Dark and light | The website console is light only. | The local panel has both, from the same tokens. |
+| Spend shown against the customer's price sheet, never metered by Relay | True for model spend. Sandbox minutes are Relay's, metered against quotas (60 per task, 600 per day). | Model spend in dollars from the dated price sheet. Sandbox minutes as quota used, never as money. |
+
+## 3. What the engine must gain first
+
+The plan6 rule says no control before the engine enforces it. Each item here is engine work with tests, merged before the page that uses it.
+
+### 3.1 Queue control (P0)
+
+These are new `relay queue` subcommands, each a locked transition in `QueueStore.mutate`:
+
+| Command | Effect | Notes |
+|---|---|---|
+| `pause` / `resume` | `queue.json` gains `paused {at, by, reason}`. The work loop checks it before claiming a task and stops with a new `stopReason` of `paused`. | Running attempts finish their current turn (below). |
+| `stop` | Sends SIGTERM to the pid in `supervisor.pid`, as `kill <pid>` does today. | Attempts go back to the queue (D-40). |
+| `cancel <id>` | Queued: status becomes `removed`, keeping the branch. Running: the task is marked for cancel, and the attempt stops at the next turn boundary. | The checkpoint and branch are kept, as the brief asks. |
+| `retry <id> [--turns n] [--usd x]` | A parked task goes back to `queued` with its attempts reset and its budgets raised. | "Resume with the fix applied." |
+| `split <id> "<part>"…` | A parked task becomes its parts, each depending on the one before (D-47's single-dependency chain). | "Narrower scope." |
+| `move <id> --before <id>` / `priority <id> <level>` | Reorders the backlog. | The scheduler still decides what runs. |
+
+**A control channel for a live run.** A queue run already touches `supervisor.pid` every 30 seconds.
+- It will also read `<queueDir>/control.jsonl` at each turn end and each heartbeat.
+- Each line is one of:
+  - `{id, at, action: "pause" | "stop" | "cancel", taskId?}`;
+  - `{id, at, action: "message", taskId, text}`, which reaches the session as a steer and shows as a wake reason;
+  - `{id, at, action: "budget", taskId, turns?, usd?}`.
+- The run appends `control.applied {id}` to its `events.jsonl`, so the panel shows when a command took effect, not just when it was sent.
+
+**"Stop everything"** stops every live queue run (all `supervisor.pid` files under `~/.relay/agent/supervisor`) and every daemon (`relay shutdown`). Today `relay shutdown` does not reach queue runs. New command: `relay stop --all`.
+
+### 3.2 Runs (P1)
+
+- **Handoff chain.** A fresh session after a stuck handoff overwrites `task.sessionFile`, so earlier sessions are lost from the record. `AttemptRecord` gains `sessions: string[]`, and `attempt.handoff` gains `from` and `to`.
+- **Attempt to session.** `attempt.started` gains `sessionFile`, so the timeline can open the session that made each attempt.
+
+### 3.3 Budgets and ceilings (P3)
+
+- **Three layers:**
+  - the machine's `~/.relay/agent/policies.json` (the org layer, until P9);
+  - the repo's `.relay/agent/settings.json`;
+  - the task's budgets.
+
+  `queue add`, `queue plan` and `queue run` refuse a value above the layer over it, and say which layer set the limit.
+- **Spend per day and per month** come from a local ledger: `run.finished` and `attempt.finished` across all queues, by UTC day. A run checks the ledger before each task and stops with `stopReason` `ceiling`.
+- **Autonomy levels on a task:**
+
+  | Level | Worker's tools | What happens to the work |
+  |---|---|---|
+  | `observe` | read-only | no commit, a plan in the report |
+  | `propose` | full | a draft PR |
+  | `deliver` | full | a ready PR (today's behaviour) |
+  | `merge` | full | reserved; refused until its step ships |
+
+  The publisher gains `draft`.
+- **Scope policy.** The blueprint's `scope.allow` and `scope.deny` exist. New keys:
+  - `dependencies: allow | deny`, checked against lockfile changes;
+  - `migrations: allow | deny`, checked against the blueprint's named migration paths.
+
+  Force-push is never allowed.
+- **Shell deny-list.** Nothing stops a destructive shell command today. Queue sessions gain a deny-list, checked by the bash tool before a command runs: force-push, `git reset --hard` outside the task's worktree, `rm -rf` outside it, and the blueprint's own additions. A refused command is logged as `policy.block`.
+
+### 3.4 Learning (P6)
+
+- **Provenance.** Refine writes to `harness_state.json` and `refinements.jsonl` with no run, task or turn. `RefinementResult` gains `{sessionId, turn, taskId?, runId?}`, and the queue logs `learning.write {id, kinds, expected}`.
+- **Observed outcome.** The next attempt, or run, that loads a refined entry records `learning.used {id}`. The outcome is joined from that attempt's result, and each entry is labelled "expected" until one exists.
+- **Snapshot and freeze.** `relay refine snapshot` copies the harness state to `harness/snapshots/<id>/`. `relay refine freeze <id>` makes runs read that snapshot and makes refine write nothing. `autoRefine.enabled=false` already pauses writing, and rollback already exists.
+- **Checkpoint refs for rewind.** At each turn checkpoint in a queue attempt, write `refs/relay/checkpoints/<task>/<turn>`: a commit of the worktree, including uncommitted changes, made with a temporary index. "Rewind to here" starts a new task from that ref on a new branch. The original is never rewritten.
+
+### 3.5 Indicators (P5, P6)
+
+These definitions are as the brief wrote them, applied to this engine.
+
+- **Cost per resolved task.** Spend at the dated price sheet over `verified` tasks in the window, per model family, where spend is the attempts' `costUsd` plus the task's share of Decider spend. It is computable today.
+- **Unattended share and revert rate.**
+  - The panel reads merged PRs and reverts through the GitHub API, with the token the publisher already uses (`GH_TOKEN`, `GITHUB_TOKEN` or `gh`).
+  - A PR counts as Relay's when its head branch is a task's `relay/<slug>` and every commit before merge is the task's.
+  - The window is 30 days. A PR counts as reverted when it is reverted within 14 days.
+  - It is computable once the panel has that read.
+- **Task horizon at 50 and 80 percent.** It needs a calibrated function from turns, files and lines to human-equivalent time, and a timed set to calibrate against. Until both exist, the tile says **not yet measurable** and shows the parked-task rate beneath.
+- **Continual learning.**
+  - The brief's arms are off, on and frozen. On the organisation's own task stream, each new task is assigned to an arm at random: the arm's settings apply, and the arm is recorded in `route.assigned`.
+  - "On beats off" means non-overlapping 95 percent Wilson intervals on the resolved rate, at the same or lower cost. The interval code is `relay_reliable/scripts/bench/reliability/runner/bench-stats.mjs`, to be copied with its tests.
+  - Until the arms separate, the tile says **not yet measurable**.
+
+## 4. Pages, as built
+
+Each page lists what P1 can show from today's data, and what later phases add.
+
+**Overview**
+- **P1:** a live strip of running tasks per repo (task, turn, minutes, spend, last event), parked tasks with their reasons, spend for today, this week and this month by repo and by model, and the latest run report.
+- **P5:** the four indicator tiles, each with its counter-indicator and a link to the runs behind it.
+
+**Queue**
+- **P1:** backlog, running, parked, and done in the last 7 days, from every queue folder. A task card shows:
+  - title, source, repo and priority;
+  - budgets and attempts;
+  - route (tier, model, row);
+  - branch and PR;
+  - the last failure.
+
+  Parked cards show the reason from `parkedReason` and the attempt's outcome (`gate_failed`, `scope_failed`, `no_changes`, `blocked`, `stuck`, `error`), with the failing command and its output.
+- **P2:** add, from text, an issue, a label or a plan. Also reorder, priority, retry, split, cancel, pause queue, and "run until", which starts `relay queue run --unattended --until`.
+
+**Runs**
+- **P1:** one row per queue run (from `runs/<id>`) and per daemon session (from the daemon's `list`). Run detail shows:
+  - the header from `run.started`, with budget bars;
+  - a timeline of the typed events, where tool calls show name and outcome and expand to their output, loaded on demand;
+  - checks, with JUnit tests and browser artifacts by digest;
+  - consults, with question and direction;
+  - the Decider's reviews;
+  - the diff per commit, from git;
+  - the task report and the run report, rendered.
+
+  No model thinking is shown, and no raw JSON.
+- **P2:** pause, stop, message and raise budget, through the control channel.
+- **P6:** rewind.
+
+**Repos**
+- **P1:**
+  - blueprint status, from `.relay/blueprint.yaml` and the last run's gates;
+  - worktrees, with prune;
+  - open Relay PRs;
+  - spend this month.
+- **P4:**
+  - the blueprint editor, which keeps comments (the browser profile's YAML edit already does);
+  - "Verify now", which runs the blueprint's commands in a clean worktree, as `relay queue run` does on first use;
+  - secret names;
+  - scope policy;
+  - version history, from git log of the blueprint.
+- **Later:** triggers.
+
+**Fleet**
+- **P7:**
+  - daemons, found as `relay status` finds them (`daemon-ps.ts`), with version, uptime and sessions;
+  - queue runs, from `supervisor.pid` and heartbeat age;
+  - provider waits, from `provider_limit` stops, with the reset time when the provider gave one. A queue run's retries stay inside its sessions today, so P7 also logs `provider.wait {provider, kind, retryAt?}` to `events.jsonl`.
+- **Actions:** drain (pause that queue), restart daemon (`restart`), stop.
+
+**Models**
+- **P7:**
+  - providers and how each is signed in (source and type only, never a value);
+  - tiers, the suitability table and `deciderShare`;
+  - the dated price sheet from the model registry;
+  - a per-model scoreboard from verified tasks: resolved rate, cost per resolved task, median turns;
+  - the tier price-order warning (D-52).
+
+**Budgets and policies**
+- **P3:** the three layers side by side, autonomy levels, and scope policy. Every change is an audit event.
+
+**Learning**
+- **P6:** entries with provenance, with pin, edit and delete; snapshot, freeze and roll back; the arms, with their intervals.
+
+**Experiments**
+- **P8:** reads bench `results.jsonl` (`relay.bench.reliability/1`) from a folder set in Settings. It shows arms, cells, reps, Wilson intervals, cost per resolved task and the manifest behind each number. "Re-run 5 random tasks" calls the bench runner. The bench lives in `relay_reliable`, so this page reads its artifacts and does not import its code.
+
+**Brakes**
+- **P2:** pause all (every queue's `pause`), and stop all (`relay stop --all`).
+- **P3:** quarantine a repo (pause its queue and refuse `queue run` there until lifted).
+- **P7:** sign out a provider.
+- Every brake asks twice and writes an audit event. The standing safety view is listed under **Audit**.
+
+**Audit**
+- **P2:** `~/.relay/agent/audit.jsonl`, one line per panel or CLI control action with actor (the OS user), before, after and time, chained by SHA-256 as the website's audit log is.
+- The standing safety view, readable by an owner once a week, shows:
+  - what runs at the highest autonomy level, where, and who enabled it;
+  - recent reverts of Relay PRs;
+  - recent policy blocks;
+  - stuck and parked tasks in the last 24 hours.
+
+**Settings**
+- **P7:** retention for run folders, artifacts and sessions (default 12 months), with the job that enforces it; the morning report's destination; alerts; the bench folder.
+
+## 5. API
+
+These routes are local and bound to 127.0.0.1. Every request carries the session token. The CLI does the same things through the same engine functions.
+
+```
+GET  /api/queues                           every queue folder with counts and run state
+GET  /api/queues/{repo}/tasks
+POST /api/queues/{repo}/tasks              add (text | issue | label | plan)        P2
+PATCH /api/queues/{repo}/tasks/{id}        priority, move, budgets                  P2
+POST /api/queues/{repo}/tasks/{id}/retry | split | cancel                           P2
+POST /api/queues/{repo}/pause | resume | run | stop                                 P2
+GET  /api/runs?repo=&state=&since=
+GET  /api/runs/{repo}/{runId}              run.started, tasks, costs, report
+GET  /api/runs/{repo}/{runId}/events?since=offset
+GET  /api/sessions, /api/sessions/{id}     through the daemon client
+POST /api/runs/{repo}/{runId}/control      pause | stop | message | budget          P2
+GET  /api/repos, /api/repos/{repo}/blueprint
+PUT  /api/repos/{repo}/blueprint; POST /api/repos/{repo}/verify                     P4
+GET  /api/policies; PUT /api/policies                                               P3
+GET  /api/indicators?window=30d                                                     P5
+GET  /api/learning; POST /api/learning/snapshot | freeze | rollback                 P6
+GET  /api/fleet, /api/models                                                        P7
+GET  /api/experiments                                                               P8
+POST /api/brakes/pause-all | stop-all | quarantine | sign-out                       P2, P3, P7
+GET  /api/audit                                                                     P2
+GET  /api/stream                           server-sent events: new event lines, queue changes, daemon roster
+```
+
+## 6. Build order
+
+Each phase ships on its own, with tests.
+
+- **P0: engine control.** Section 3.1: pause and resume, stop, cancel, retry, split, move and priority, the control channel, `relay stop --all`, and the audit log.
+  - **Done when:** a test run is paused, messaged, given more budget and stopped through `control.jsonl`, and `control.applied` lands in its log.
+- **P1: `relay panel`, read only.** The server, token, SSE tail, daemon bridge and the Overview live strip, plus Queue, Runs and Repos as listed in section 4. Also the handoff and session fields (section 3.2).
+  - **Done when:** it opens on this machine's queues, follows a live run turn by turn, and closing the panel changes nothing about the run.
+  - This phase alone is worth shipping.
+- **P2: actions.** Queue actions, run controls, pause all and stop all, and the audit view.
+- **P3: ceilings.** Policies, the spend ledger, autonomy levels (draft PRs), scope keys, and quarantine.
+- **P4: repos.** The blueprint editor and verify, secret names, and history.
+- **P5: indicators.** Cost per resolved task first, then unattended share and revert rate, then parked rate. Task horizon stays "not yet measurable" until calibrated.
+- **P6: learning.** Provenance, snapshot and freeze, the arms, checkpoint refs and rewind.
+- **P7:** Models, Fleet, sign-out, Settings and retention.
+- **P8:** Experiments.
+- **P9: hosted.** Team console rollups from `agent_sessions` and `sandbox_runs`. Run detail stays local unless a separate, opt-in decision says otherwise.
+- **Merge on green** is its own step after P8.
+
+## 7. How each phase is checked
+
+- Engine controls are tested at the store and supervisor level, as the queue already is (`packages/supervisor/test`), and end to end with faux providers (`queue-task-runner.test.ts`).
+- Panel routes are tested against a temporary queue folder written by a real faux run. Each read route has a test showing that a missing field renders as a dash, never a zero.
+- A render test pins the plan6 rules:
+  - no inline JSON dump;
+  - no assistant thinking text in the timeline;
+  - verdict colours only inside terminal blocks.
+- Before a phase ships, the panel runs against a real queue run on this machine, as D-52's arms did, and the timeline, spend and parked reasons are checked against the run report.
+- The panel process is killed during a run to show the run does not notice.
+
+## 8. What stays refused
+
+The brief's section 9 stands. The panel will not:
+- show a Relay token bill;
+- route on its own (routing stays the engine's recorded decision);
+- enable merge on green without an owner, a repo and a scope policy;
+- delete logs outside retention;
+- show an indicator without its counter-indicator;
+- say the loop is improving before the arms separate.
+
+The plan6 exclusions add these:
+- no agent thought streams;
+- no raw JSON as a UI;
+- no control before the engine enforces it;
+- no screen that implies the cloud has seen the code.

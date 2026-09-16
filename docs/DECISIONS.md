@@ -590,3 +590,36 @@ Each entry records a decision, why it was made, and what it changes. The newest 
     - A task's review now sees the other tasks planned from the same request, and treats what they cover as theirs.
     - The run review now sees every task review's Needs you, at the end of its request, and must not repeat or reword those items.
     - Replayed twice on the routed run's real inputs, the run review listed only new items: merge order, an untested build path, and search logic without unit tests.
+
+## 2026-09-17
+
+### D-53 The admin panel is local first, and every control ships in the engine before its button
+
+The brief "Relay admin panel" (14 Sep) becomes a build plan in `docs/admin-panel.md`.
+
+- **Where.**
+  - `relay panel` is its own process: an HTTP server on 127.0.0.1, with a token in the URL, reading this machine's queue folders and session files and talking to the daemon over its socket.
+  - It is not `relayevals.com/admin`, which stays Relay's staff admin.
+  - A hosted view comes later, in the team console, and shows only what the server already holds: machines, spend, sandbox minutes and CI checks.
+  - Run detail stays on the machine that ran it.
+- **Why local.**
+  - The engine writes everything a panel needs on this machine (about twenty event types in `events.jsonl`, plus sessions and reports). The server holds no task titles, prompts, paths or logs, and should not start holding them for a dashboard.
+  - The daemon cannot see queue runs, so it cannot serve the panel.
+  - The last local dashboard (removed in 0.6.60) held the drive process open, so this one is a separate process that no run depends on.
+- **Controls follow the engine** (the plan6 rule).
+  - P0 adds, with tests, before any button:
+    - queue pause, resume, stop, cancel, retry, split, move and priority;
+    - a `control.jsonl` channel that a live run reads at turn ends and heartbeats, and acknowledges with `control.applied`;
+    - `relay stop --all`, which also reaches queue runs;
+    - a local audit log.
+- **Where the brief is changed.**
+  - Routing stays (D-46), and the Models page shows it.
+  - "Judged-complete" means `verified`.
+  - The key brake signs a provider out on this machine; it cannot revoke a key at the provider.
+  - Pause, rewind, ceilings, autonomy levels, a shell deny-list and learning provenance are engine work, each in a named phase.
+  - Merge on green is its own step after P8.
+- **Indicators.**
+  - Cost per resolved task can ship first.
+  - Unattended share and revert rate need a GitHub read of merged PRs.
+  - Task horizon and continual learning show "not yet measurable" until their calibration and their arms exist.
+- **No database and no frontend framework at first.** Views are rebuilt from the logs at start and follow new lines. The UI is plain TypeScript bundled with the existing esbuild step, in Relay's tokens, with light and dark themes.
