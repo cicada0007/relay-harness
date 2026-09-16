@@ -18,7 +18,7 @@ import {
 	shortCommand,
 } from "./format.js";
 import type { TestRecord } from "./junit.js";
-import type { ReportData, ReportTask } from "./model.js";
+import type { ReportData, ReportPlan, ReportTask } from "./model.js";
 
 /** A table or list longer than this collapses to counts, and its rows go in a file beside the report (D-44). */
 export const MAX_TABLE_ROWS = 50;
@@ -224,6 +224,14 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		}
 	}
 
+	const unprofiled = data.tasks.filter((task) => task.route?.skipped === "budget");
+	if (unprofiled.length > 0) {
+		items.push({
+			kind: "budget",
+			text: `The Decider budget${data.deciderBudgetUsd === undefined ? "" : ` of ${formatUsd(data.deciderBudgetUsd)}`} ran out, so ${names(unprofiled)} ${unprofiled.length === 1 ? "was" : "were"} routed to the strong tier without it. Raise \`--spend-cap\` or \`models.deciderShare\` to give it more`,
+		});
+	}
+
 	const waiting =
 		data.waiting.length > 0
 			? `, with ${plural(data.waiting.length, "task")} still waiting: ${names(data.waiting)}`
@@ -246,7 +254,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 
 function headerLine(data: ReportData): string {
 	const turns = data.tasks.reduce((total, task) => total + turnsOf(task), 0);
-	const spend = data.tasks.reduce((total, task) => total + spendOf(task), 0);
+	const spend = data.tasks.reduce((total, task) => total + spendOf(task) + routingSpendOf(task), 0);
 	const where = data.branch ? `branch ${data.branch}` : `base ${data.base}`;
 	return `Run ${data.runId} on ${data.repo} · ${where} · ${formatSpan(data.startedAt, data.finishedAt)} · ${plural(data.tasks.length, "task")} · ${plural(turns, "turn")} · ${formatUsd(spend)}`;
 }
@@ -263,7 +271,7 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 	const rows = data.tasks.map((task, index) => [
 		String(index + 1),
 		`${task.id} ${task.title}`,
-		data.model ?? "–",
+		modelLabel(task, data),
 		outcomeOf(task),
 		String(turnsOf(task)),
 		formatUsd(spendOf(task)),
@@ -409,18 +417,59 @@ function steeringLines(data: ReportData): string[] {
 	);
 }
 
+/** Spend by model and role (D-46): the workers by tier, then the Decider's routing calls and any planning before the run. */
 function costLines(data: ReportData): string[] {
-	const turns = data.tasks.reduce((total, task) => total + turnsOf(task), 0);
-	const spend = data.tasks.reduce((total, task) => total + spendOf(task), 0);
-	return [
+	const rows = new Map<string, { model: string; role: string; turns?: number; spend: number }>();
+	const add = (model: string, role: string, turns: number | undefined, spend: number) => {
+		const key = `${model}\n${role}`;
+		const row = rows.get(key) ?? { model, role, spend: 0 };
+		if (turns !== undefined) {
+			row.turns = (row.turns ?? 0) + turns;
+		}
+		row.spend += spend;
+		rows.set(key, row);
+	};
+	for (const task of data.tasks) {
+		add(
+			task.model ?? data.model ?? "–",
+			task.tier ? `worker, ${task.tier} tier` : "every turn",
+			turnsOf(task),
+			spendOf(task),
+		);
+	}
+	for (const task of data.tasks) {
+		if (task.route && task.route.costUsd > 0) {
+			add(task.route.decider, "Decider, routing", undefined, task.route.costUsd);
+		}
+	}
+	const plans = plansOf(data);
+	for (const plan of plans) {
+		add(plan.decider, "Decider, planning before this run", undefined, plan.costUsd);
+	}
+	const workerSpend = data.tasks.reduce((total, task) => total + spendOf(task), 0);
+	const routingSpend = data.tasks.reduce((total, task) => total + routingSpendOf(task), 0);
+	const lines = [
 		...table(
 			["Model", "Role", "Turns", "Spend"],
-			[[data.model ?? "–", "every turn", String(turns), formatUsd(spend)]],
+			[...rows.values()].map((row) => [
+				row.model,
+				row.role,
+				row.turns === undefined ? "–" : String(row.turns),
+				formatUsd(row.spend),
+			]),
 		),
 		"",
-		"One model did every turn, so there is no comparison with an all-frontier run yet.",
-		`Sandbox minutes: 0. Where checks ran: ${WHERE_CHECKS_RAN}.`,
 	];
+	if (plans.length === 0 && !data.tasks.some((task) => task.tier)) {
+		lines.push("One model did every turn, so there is no comparison with an all-frontier run yet.");
+	} else {
+		const planning = plans.reduce((total, plan) => total + plan.costUsd, 0);
+		lines.push(
+			`The Decider was ${percentOf(routingSpend, workerSpend + routingSpend)} of this run's spend${plans.length > 0 ? `, and planning before the run cost ${formatUsd(planning)} more` : ""}. There is no comparison with an all-frontier run yet.`,
+		);
+	}
+	lines.push(`Sandbox minutes: 0. Where checks ran: ${WHERE_CHECKS_RAN}.`);
+	return lines;
 }
 
 function learningLines(data: ReportData): string[] {
@@ -475,6 +524,33 @@ function failingTests(task: ReportTask): TestRecord[] {
 
 function turnsOf(task: ReportTask): number {
 	return task.attempts.reduce((total, attempt) => total + (attempt.turns ?? 0), 0);
+}
+
+/** `openai-codex/gpt-5.6-sol (fast)` for a routed task, else the run's model. */
+function modelLabel(task: ReportTask, data: ReportData): string {
+	if (!task.model) {
+		return data.model ?? "–";
+	}
+	return task.tier ? `${task.model} (${task.tier})` : task.model;
+}
+
+/** What asking the Decider about the task cost in this run. */
+function routingSpendOf(task: ReportTask): number {
+	return task.route?.costUsd ?? 0;
+}
+
+function plansOf(data: ReportData): ReportPlan[] {
+	const plans = new Map<string, ReportPlan>();
+	for (const task of data.tasks) {
+		if (task.plan) {
+			plans.set(task.plan.id, task.plan);
+		}
+	}
+	return [...plans.values()];
+}
+
+function percentOf(part: number, total: number): string {
+	return `${total > 0 ? Math.round((part / total) * 100) : 0}%`;
 }
 
 function spendOf(task: ReportTask): number {

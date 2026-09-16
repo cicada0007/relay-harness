@@ -263,6 +263,37 @@ When multiple sources specify a session directory, precedence is `--session-dir`
 }
 ```
 
+### Queue routing
+
+How `relay queue` picks a model for each task (see [queue.md](queue.md#routing)). A tier holds the `provider/model-id` of a model you connected with `/login`.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `models.tiers.decider` | string | default model | Plans requests, and sizes up tasks added as text or from an issue |
+| `models.tiers.strong` | string | default model | Works large, cross-file, risky and test-writing tasks |
+| `models.tiers.fast` | string | default model | Works small, low-risk tasks that have tests, and research |
+| `models.suitability` | object[] | the table in queue.md | Rows that replace the default table; the first match wins |
+| `models.deciderShare` | number | `0.15` | The Decider's share of `relay queue run --spend-cap` |
+
+```json
+{
+  "models": {
+    "tiers": {
+      "decider": "<provider>/<model-id>",
+      "strong": "<provider>/<model-id>",
+      "fast": "<provider>/<model-id>"
+    },
+    "suitability": [
+      { "id": "risky", "when": { "risk": ["medium", "high"] }, "tier": "strong", "reviewAtDone": true },
+      { "id": "small", "when": [{ "size": "S" }, { "kind": "research" }], "tier": "fast" }
+    ]
+  }
+}
+```
+
+- **Row conditions:** `size` (S, M, L), `risk` (low, medium, high) and `kind` (code, tests, research) each take one value or a list. `crossFile`, `singleLanguage` and `testsExist` take true or false. A row with a list of conditions matches when any of them holds.
+- **Project settings:** a project's `models.tiers` replace the global ones one tier at a time.
+- **Checked at start:** the settings are checked when `relay queue run` or `relay queue plan` starts, and a bad value stops it with the setting's name.
 ### Markdown
 
 | Setting | Type | Default | Description |

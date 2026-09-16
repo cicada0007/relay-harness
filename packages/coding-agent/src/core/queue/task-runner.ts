@@ -46,6 +46,7 @@ import {
 	createAgentSessionServices,
 } from "../sdk.js";
 import { SessionManager } from "../session-manager.js";
+import type { SettingsManager } from "../settings-manager.js";
 import {
 	describeWorktreeDrift,
 	readTurnCheckpoint,
@@ -202,22 +203,7 @@ export class QueueTaskRunner implements TaskRunner {
 	/** Fails fast on a bad model or missing credentials, before any task is claimed. Returns `provider/model-id`. */
 	async preflight(cwd: string): Promise<string> {
 		const services = await createAgentSessionServices({ cwd, agentDir: this.agentDir });
-		const model = this.options.model
-			? resolveModel(services.modelRegistry, this.options.model)
-			: (
-					await findInitialModel({
-						scopedModels: [],
-						isContinuing: false,
-						defaultProvider: services.settingsManager.getDefaultProvider(),
-						defaultModelId: services.settingsManager.getDefaultModel(),
-						defaultThinkingLevel: services.settingsManager.getDefaultThinkingLevel(),
-						modelRegistry: services.modelRegistry,
-					})
-				).model;
-		if (!model || !services.modelRegistry.hasConfiguredAuth(model)) {
-			const which = this.options.model ? ` for ${this.options.model}` : "";
-			throw new Error(`No model with credentials${which}. Start ${APP_NAME} and connect one with /login.`);
-		}
+		const model = await resolveDefaultModel(services.settingsManager, services.modelRegistry, this.options.model);
 		return `${model.provider}/${model.id}`;
 	}
 
@@ -323,7 +309,8 @@ export class QueueTaskRunner implements TaskRunner {
 		const limits = this.limits;
 		const turnBudget = task.budgets.turns;
 		const remainingTurns = turnBudget - state.turns;
-		const modelSpec = this.options.model;
+		// D-46: a routed task runs on its route's model, and its subagents may use no other.
+		const modelSpec = task.route?.model ?? this.options.model;
 		const usedMs = state.carried.elapsedMs + (Date.now() - state.startedAt);
 
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
@@ -334,6 +321,7 @@ export class QueueTaskRunner implements TaskRunner {
 				sessionStartEvent: factoryOptions.sessionStartEvent,
 				model: modelSpec ? resolveModel(services.modelRegistry, modelSpec) : undefined,
 				...(this.options.customTools ? { customTools: this.options.customTools } : {}),
+				...(task.route ? { fixedModel: true } : {}),
 				// Seeds only a new session; a resumed one keeps the goal it already has.
 				initialGoal: { objective: goalObjective(task) },
 				autonomous: {
@@ -570,11 +558,54 @@ export function resolveModel(registry: ModelRegistry, spec: string): Model<Api> 
 	return model;
 }
 
-/** The goal a task's session works toward: its brief, cut to what a goal holds. */
+/** The model a new session would use, or the one `spec` names. Throws when it has no credentials. */
+export async function resolveDefaultModel(
+	settings: SettingsManager,
+	registry: ModelRegistry,
+	spec?: string,
+): Promise<Model<Api>> {
+	const model = spec
+		? resolveModel(registry, spec)
+		: (
+				await findInitialModel({
+					scopedModels: [],
+					isContinuing: false,
+					defaultProvider: settings.getDefaultProvider(),
+					defaultModelId: settings.getDefaultModel(),
+					defaultThinkingLevel: settings.getDefaultThinkingLevel(),
+					modelRegistry: registry,
+				})
+			).model;
+	if (!model || !registry.hasConfiguredAuth(model)) {
+		throw new Error(
+			`No model with credentials${spec ? ` for ${spec}` : ""}. Start ${APP_NAME} and connect one with /login.`,
+		);
+	}
+	return model;
+}
+
+/**
+ * The goal a task's session works toward: its brief and its done-criteria. The brief is cut first, so the criteria fit
+ * in what a goal holds.
+ */
 export function goalObjective(task: Task): string {
-	return task.brief.length > MAX_THREAD_GOAL_OBJECTIVE_CHARS
-		? `${task.brief.slice(0, MAX_THREAD_GOAL_OBJECTIVE_CHARS - 3)}...`
-		: task.brief;
+	const criteria = doneCriteriaText(task);
+	const room = MAX_THREAD_GOAL_OBJECTIVE_CHARS - criteria.length;
+	if (room <= 3) {
+		const whole = taskText(task);
+		return `${whole.slice(0, MAX_THREAD_GOAL_OBJECTIVE_CHARS - 3)}...`;
+	}
+	return `${task.brief.length > room ? `${task.brief.slice(0, room - 3)}...` : task.brief}${criteria}`;
+}
+
+/** What a task asks for: its brief, then its done-criteria when the Decider wrote them (D-46). */
+export function taskText(task: Task): string {
+	return `${task.brief}${doneCriteriaText(task)}`;
+}
+
+function doneCriteriaText(task: Task): string {
+	const criteria = task.doneCriteria ?? [];
+	return criteria.length > 0 ? `\n\nDone when:\n${criteria.map((criterion) => `- ${criterion}`).join("\n")}` : "";
 }
 
 export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resume?: ResumeNote): string {
@@ -588,7 +619,7 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 
 	return [
 		UNATTENDED,
-		`<task>\n${task.brief}\n</task>`,
+		`<task>\n${taskText(task)}\n</task>`,
 		worktreeText(request),
 		retryText(request),
 		acceptanceText(request.gates),
@@ -604,7 +635,7 @@ export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): stri
 	return [
 		UNATTENDED,
 		`An earlier session of this attempt got stuck (${note.finding.detail}) and was stopped. This is a fresh session in the same worktree, and the ${note.turns} turns it used count against this attempt's ${task.budgets.turns}.`,
-		`<task>\n${task.brief}\n</task>`,
+		`<task>\n${taskText(task)}\n</task>`,
 		`Asked whether the task can still be finished, the model said: ${note.answer.reason}${note.answer.nextStep ? ` Suggested next step: ${note.answer.nextStep}` : ""}`,
 		`Uncommitted changes the earlier session left in the worktree:\n${note.worktreeChanges}`,
 		`Its last turns:\n${formatRecentTurns(note.recentTurns)}`,

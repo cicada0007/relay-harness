@@ -1,0 +1,6 @@
+- `relay queue plan "<request>"` (or `--file <path>`) has the Decider split a request into tasks. Each task gets a brief, done-criteria, a size, a risk and a suggested tier, and builds on at most one earlier task. The plan is printed with the tier each task would run on, then added; `--dry-run` only prints it.
+- `relay queue run` routes each task once, before its first attempt. The plan's suitability table sends it to the strong or fast tier, and the task keeps that model for every attempt. A task added as text or from an issue is sized up by the Decider first.
+- New `models` settings: `tiers.decider`, `tiers.strong` and `tiers.fast`, a `suitability` table that replaces the default, and `deciderShare`, the Decider's part of `--spend-cap` (15 percent by default). Unset tiers use the default model, and a run where every tier is one model says so once.
+- A queue task's subagents use the task's model and no other.
+- Run reports show each task's model and tier, how it was routed, the plan it came from, and spend by model and role. When the Decider budget runs out, Needs you says which tasks were routed without it.
+- `relay queue list` has a tier column.

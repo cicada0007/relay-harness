@@ -375,3 +375,78 @@ describe("report names and times", () => {
 		).toBe("npm run test");
 	});
 });
+
+describe("the run report with routing (D-46, D-47)", () => {
+	const plan = {
+		id: "plan-20260915T210000Z-aa11",
+		at: Date.parse("2026-09-15T21:00:00Z"),
+		prompt: "Add string helpers",
+		decider: "faux/decider",
+		costUsd: 0.05,
+		taskIds: ["t0001", "t0002"],
+	};
+	const routed = (id: string, tier: "fast" | "strong", overrides: Partial<ReportTask> = {}): ReportTask =>
+		reportTask({
+			id,
+			model: `faux/${tier}`,
+			tier,
+			route: {
+				at: startedAt,
+				tier,
+				model: `faux/${tier}`,
+				decider: "faux/decider",
+				row: tier === "fast" ? "small-low-risk" : "large-or-cross-file",
+				reviewAtDone: false,
+				costUsd: 0.01,
+			},
+			plan,
+			...overrides,
+		});
+
+	it("names each task's model and tier, and splits spend between the workers and the Decider", () => {
+		const { text } = renderReport(report({ tasks: [routed("t0001", "fast"), routed("t0002", "strong")] }), "r");
+
+		expect(text.split("\n")[1]).toBe(
+			"Run 20260915T220000Z-ab12 on acme/lib · base origin/main · 2026-09-15 22:00 UTC to 2026-09-16 01:30 UTC · 2 tasks · 14 turns · $0.30",
+		);
+		expect(text).toContain(
+			"| 1 | t0001 Add a capitalize helper | faux/fast (fast) | done, checks green | 7 | $0.14 |",
+		);
+		expect(text).toContain(
+			"| 2 | t0002 Add a capitalize helper | faux/strong (strong) | done, checks green | 7 | $0.14 |",
+		);
+		expect(text).toContain(
+			[
+				"| Model | Role | Turns | Spend |",
+				"| --- | --- | --- | --- |",
+				"| faux/fast | worker, fast tier | 7 | $0.14 |",
+				"| faux/strong | worker, strong tier | 7 | $0.14 |",
+				"| faux/decider | Decider, routing | – | $0.02 |",
+				"| faux/decider | Decider, planning before this run | – | $0.05 |",
+				"",
+				"The Decider was 7% of this run's spend, and planning before the run cost $0.05 more. There is no comparison with an all-frontier run yet.",
+			].join("\n"),
+		);
+	});
+
+	it("says when the Decider budget ran out, and which tasks were routed without it", () => {
+		const unprofiled = routed("t0001", "strong", {
+			route: {
+				at: startedAt,
+				tier: "strong",
+				model: "faux/strong",
+				decider: "faux/decider",
+				row: "unprofiled",
+				reviewAtDone: false,
+				costUsd: 0,
+				skipped: "budget",
+			},
+		});
+
+		expect(needsYou(report({ deciderBudgetUsd: 1.5, tasks: [unprofiled] }))).toContainEqual({
+			kind: "budget",
+			text: "The Decider budget of $1.50 ran out, so t0001 Add a capitalize helper was routed to the strong tier without it. Raise `--spend-cap` or `models.deciderShare` to give it more",
+		});
+		expect(needsYou(report({ tasks: [routed("t0001", "fast")] })).map((item) => item.kind)).toEqual(["open_pr"]);
+	});
+});

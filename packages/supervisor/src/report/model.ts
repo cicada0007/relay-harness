@@ -19,7 +19,10 @@ export interface ReportData {
 	branch?: string;
 	startedAt: number;
 	finishedAt: number;
+	/** The run's default model. A routed task names its own. */
 	model?: string;
+	/** What the Decider may spend in this run, when the run has a spend cap (D-46). */
+	deciderBudgetUsd?: number;
 	/** Why the run stopped claiming tasks, once it has. */
 	stopReason?: StopReason;
 	/** The error that stopped the run, when one did. */
@@ -40,6 +43,14 @@ export interface ReportTask {
 	branch: string;
 	base: string;
 	source: TaskSource;
+	/** The model that did the task's turns, when the log names it. */
+	model?: string;
+	/** The task's worker tier, when it was routed (D-46). */
+	tier?: string;
+	/** How the task was routed, when this run routed it. */
+	route?: ReportRoute;
+	/** The plan the task came from (D-47). */
+	plan?: ReportPlan;
 	state: TaskState;
 	/** How the last attempt ended. */
 	outcome?: AttemptOutcome;
@@ -109,6 +120,32 @@ export interface WaitingTask {
 	id: string;
 	title: string;
 	status: string;
+}
+
+/** A task's `route.assigned` event (D-46). */
+export interface ReportRoute {
+	at: number;
+	tier: string;
+	model: string;
+	decider: string;
+	row: string;
+	suggested?: string;
+	reviewAtDone: boolean;
+	/** What asking the Decider cost, in US dollars. */
+	costUsd: number;
+	/** Why the Decider was not asked, or its answer not used. */
+	skipped?: string;
+	note?: string;
+}
+
+/** The plan a task came from, as `relay queue plan` kept it (D-47). */
+export interface ReportPlan {
+	id: string;
+	at: number;
+	prompt: string;
+	decider: string;
+	costUsd: number;
+	taskIds: string[];
 }
 
 export interface DatedLine {

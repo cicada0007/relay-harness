@@ -28,6 +28,7 @@ export {
 	resolveGitHubToken,
 } from "./github.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
+export { newPlanId, type PlanRecord, planFileFor, readPlanRecord, writePlanRecord } from "./plans.js";
 export { GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
 export { classifyChange } from "./report/classify.js";
 export {
@@ -70,6 +71,36 @@ export {
 	summarize,
 } from "./report/render.js";
 export { type RunReportOptions, writeReportFiles, writeRunReport } from "./report/write.js";
+export {
+	type Checked,
+	checkAssessment,
+	checkPlan,
+	chooseTier,
+	DEFAULT_DECIDER_SHARE,
+	DEFAULT_SUITABILITY,
+	type DeciderSkip,
+	describeProfile,
+	MAX_DONE_CRITERIA,
+	MAX_PLANNED_TASKS,
+	MODEL_TIERS,
+	type ModelPolicy,
+	type ModelTier,
+	type PlannedTask,
+	parseSuitability,
+	policyVersion,
+	ROUTE_ROWS,
+	type RouteChoice,
+	type SuitabilityCondition,
+	type SuitabilityRow,
+	type TaskAssessment,
+	type TaskKind,
+	type TaskProfile,
+	type TaskRisk,
+	type TaskRoute,
+	type TaskSize,
+	WORKER_TIERS,
+	type WorkerTier,
+} from "./route.js";
 export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
 export {
 	type AddedTask,

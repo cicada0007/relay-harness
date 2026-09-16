@@ -14,6 +14,7 @@ import type {
 	Task,
 	TaskEvent,
 	TaskPublisher,
+	TaskRouter,
 	TaskRunner,
 } from "../src/types.js";
 import { configureGit, git, initRepo, localRepo, scratch } from "./helpers.js";
@@ -780,6 +781,125 @@ describe("runSupervisor", () => {
 		expect(lines.map((line) => line.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
 		expect(lines.every((line) => line.run === "run-1" && line.taskId === "t0001" && Boolean(line.ts))).toBe(true);
 		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
+	});
+
+	it("routes a task once, before its first attempt, and keeps the route through its retry (D-46)", async () => {
+		await store.addTask({ title: "Two tries", brief: "Two tries" });
+		const events = new RunEventLog(join(root, "run"), "run-1");
+		const routed: string[] = [];
+		const router: TaskRouter = {
+			async route(task) {
+				routed.push(task.id);
+				return {
+					route: {
+						tier: "fast",
+						row: "small-low-risk",
+						reviewAtDone: false,
+						model: "faux/fast",
+						decider: "faux/decider",
+						suggested: "fast",
+						policyVersion: "abc123def456",
+						routedAt: 1,
+					},
+					profile: {
+						size: "S",
+						risk: "low",
+						kind: "code",
+						crossFile: false,
+						singleLanguage: true,
+						testsExist: true,
+					},
+					doneCriteria: ["done.txt says ok"],
+					costUsd: 0.02,
+				};
+			},
+		};
+		let runs = 0;
+		const runner = new ScriptedRunner(({ cwd }) => {
+			runs++;
+			writeFileSync(join(cwd, "done.txt"), runs === 1 ? "not yet\n" : "ok\n");
+			return { turns: 1 };
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			router,
+			commands: commands(["grep -qx ok done.txt"]),
+			worktreesDir,
+			events,
+		});
+
+		expect(routed).toEqual(["t0001"]);
+		expect(runner.requests.map((request) => request.task.route?.model)).toEqual(["faux/fast", "faux/fast"]);
+		expect(runner.requests[0]?.task.doneCriteria).toEqual(["done.txt says ok"]);
+		expect(summary.verified).toBe(1);
+		expect(summary.costUsd).toBeCloseTo(0.02);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.route).toMatchObject({ tier: "fast", model: "faux/fast", row: "small-low-risk" });
+		expect(saved?.profile?.size).toBe("S");
+		const lines = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as TaskEvent);
+		expect(lines.map((line) => line.type)).toEqual([
+			"attempt.started",
+			"route.assigned",
+			"attempt.finished",
+			"task.retry",
+			"attempt.started",
+			"attempt.finished",
+			"task.verified",
+		]);
+		expect(lines[1]).toMatchObject({
+			tier: "fast",
+			model: "faux/fast",
+			decider: "faux/decider",
+			row: "small-low-risk",
+			suggested: "fast",
+			policyVersion: "abc123def456",
+			costUsd: 0.02,
+		});
+		expect(lines[4]).toMatchObject({ attempt: 2, model: "faux/fast", tier: "fast" });
+
+		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
+		expect(report).toContain("| 1 | t0001 Two tries | faux/fast (fast) | done on attempt 2, checks green |");
+		expect(report).toContain(
+			"routed to the fast tier, faux/fast: table row small-low-risk; asking faux/decider cost $0.02.",
+		);
+		expect(report).toContain("| faux/fast | worker, fast tier | 2 | $0.00 |");
+		expect(report).toContain("| faux/decider | Decider, routing | – | $0.02 |");
+		expect(report).toContain("The Decider was 100% of this run's spend.");
+	});
+
+	it("puts a task back in the queue, unrouted, when the run stops while it is being routed", async () => {
+		await store.addTask({ title: "Stopped", brief: "Stopped" });
+		const controller = new AbortController();
+		const router: TaskRouter = {
+			async route() {
+				controller.abort();
+				throw new Error("aborted");
+			},
+		};
+		const runner = new ScriptedRunner(() => ({}));
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			router,
+			commands: commands(["true"]),
+			worktreesDir,
+			signal: controller.signal,
+		});
+
+		expect(summary).toMatchObject({ interrupted: 1, stopReason: "stopped" });
+		expect(runner.requests).toHaveLength(0);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("queued");
+		expect(saved?.route).toBeUndefined();
+		expect(saved?.attempts).toBe(0);
 	});
 });
 

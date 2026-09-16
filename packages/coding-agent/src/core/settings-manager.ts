@@ -183,6 +183,7 @@ export interface Settings {
 	terminal?: TerminalSettings;
 	images?: ImageSettings;
 	enabledModels?: string[]; // Model patterns for cycling (same format as --models CLI flag)
+	models?: ModelsSettings; // How relay queue routes tasks to models (D-46)
 	treeFilterMode?: "default" | "no-tools" | "user-only" | "labeled-only" | "all"; // Default: "user-only"
 	thinkingBudgets?: ThinkingBudgetsSettings; // Custom token budgets for thinking levels
 	editorPaddingX?: number; // Horizontal padding for input editor (default: 0)
@@ -191,6 +192,18 @@ export interface Settings {
 	markdown?: MarkdownSettings;
 	warnings?: WarningSettings;
 	sessionDir?: string; // Custom session storage directory (same format as --session-dir CLI flag)
+}
+
+/**
+ * How `relay queue` routes tasks to models (D-46). Tiers hold the `provider/id` of a model connected with /login; an
+ * unset tier uses the default model.
+ */
+export interface ModelsSettings {
+	tiers?: { decider?: string; strong?: string; fast?: string };
+	/** Rows that replace the default suitability table. Checked when a run or a plan starts. */
+	suitability?: unknown[];
+	/** The Decider's share of a run's spend cap. Default: 0.15. */
+	deciderShare?: number;
 }
 
 export interface AgentTracesSettings {
@@ -500,6 +513,13 @@ export class SettingsManager {
 			(typeof settings.telemetry !== "object" || settings.telemetry === null || Array.isArray(settings.telemetry))
 		) {
 			delete settings.telemetry;
+		}
+
+		if (
+			settings.models !== undefined &&
+			(typeof settings.models !== "object" || settings.models === null || Array.isArray(settings.models))
+		) {
+			delete settings.models;
 		}
 
 		if (
@@ -813,6 +833,23 @@ export class SettingsManager {
 		this.globalSettings.defaultServiceTier = serviceTier;
 		this.markModified("defaultServiceTier");
 		this.save();
+	}
+
+	/**
+	 * The `models` settings (D-46), the project's over the global ones key by key, so a project that sets one tier keeps
+	 * the global value of the others.
+	 */
+	getModelsSettings(): ModelsSettings {
+		const global = this.globalSettings.models;
+		const project = this.projectSettings.models;
+		const tiers = { ...global?.tiers, ...project?.tiers };
+		const suitability = project?.suitability ?? global?.suitability;
+		const deciderShare = project?.deciderShare ?? global?.deciderShare;
+		return {
+			...(Object.keys(tiers).length > 0 ? { tiers } : {}),
+			...(suitability === undefined ? {} : { suitability: structuredClone(suitability) }),
+			...(deciderShare === undefined ? {} : { deciderShare }),
+		};
 	}
 
 	getRlmMaxDepth(): number | undefined {

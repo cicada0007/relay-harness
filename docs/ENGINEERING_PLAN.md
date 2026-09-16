@@ -213,6 +213,10 @@ Revised 2026-09-15 (D-44, D-45).
    Each consult emits `consult.request` and `consult.direction`. The Decider budget defaults to 15 percent of the run spend cap.
 5. **Final review** emits `review.final` and supplies the report's summary, needs-you items and major/minor classification.
 
+**Revision (16 Sep).** Two PRs:
+- **First:** tiers, the table, routing and planning (items 1 to 3; D-46, D-47).
+- **Second:** consults and the final review (items 4 and 5). The viability question moves to the Decider there.
+
 ### 4c. E2B tests (Feature 2)
 
 1. **Spike first**

@@ -38,6 +38,7 @@ import type {
 	Task,
 	TaskEvent,
 	TaskPublisher,
+	TaskRouter,
 	TaskRunner,
 } from "./types.js";
 
@@ -68,6 +69,8 @@ export interface SupervisorOptions {
 	repo: string;
 	store: QueueStore;
 	runner: TaskRunner;
+	/** Fixes each task's worker model before its first attempt (D-46). Without one, tasks run on the runner's model. */
+	router?: TaskRouter;
 	commands: QueueCommands;
 	worktreesDir: string;
 	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
@@ -183,12 +186,13 @@ async function work(options: SupervisorOptions, summary: SupervisorSummary, log:
 }
 
 async function runAttempt(
-	task: Task,
+	claimed: Task,
 	options: SupervisorOptions,
 	summary: SupervisorSummary,
 	log: (line: string) => void,
 ): Promise<void> {
 	const { store, signal, commands } = options;
+	let task = claimed;
 	const queue = await store.read();
 	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
 	const base = upstream ? upstream.branch : queue.baseBranch;
@@ -212,7 +216,13 @@ async function runAttempt(
 	});
 
 	log(`${task.id} attempt ${attempt}/${task.maxAttempts} started on ${task.branch} from ${base}`);
-	await emit(options, log, task, { type: "attempt.started", attempt, branch: task.branch, base });
+	await emit(options, log, task, {
+		type: "attempt.started",
+		attempt,
+		branch: task.branch,
+		base,
+		...(task.route ? { model: task.route.model, tier: task.route.tier } : {}),
+	});
 
 	let outcome: AttemptOutcome;
 	let failure: string;
@@ -221,6 +231,10 @@ async function runAttempt(
 	let commit: string | undefined;
 	let changedFiles: string[] | undefined;
 	try {
+		if (options.router && !task.route) {
+			task = await routeTask(task, options.router, options, summary, log);
+			signal?.throwIfAborted();
+		}
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
 		if (commands.initialize.length > 0 && (created || !task.initialized)) {
@@ -379,6 +393,46 @@ async function runAttempt(
 	}
 }
 
+/** Fixes where a task runs, before its first attempt (D-46). What the Decider spent counts toward the run's spend cap. */
+async function routeTask(
+	task: Task,
+	router: TaskRouter,
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+): Promise<Task> {
+	const routed = await router.route(task, options.signal);
+	summary.costUsd += routed.costUsd;
+	const { route } = routed;
+	const saved = await options.store.update(task.id, (current) => {
+		current.route = route;
+		if (routed.profile && !current.profile) {
+			current.profile = routed.profile;
+		}
+		if (routed.doneCriteria && routed.doneCriteria.length > 0 && !current.doneCriteria?.length) {
+			current.doneCriteria = routed.doneCriteria;
+		}
+	});
+	log(
+		`${task.id} runs on ${route.model} (${route.tier} tier, row ${route.row})${routed.note ? `: ${routed.note}` : ""}`,
+	);
+	await emit(options, log, saved, {
+		type: "route.assigned",
+		tier: route.tier,
+		model: route.model,
+		decider: route.decider,
+		row: route.row,
+		reviewAtDone: route.reviewAtDone,
+		...(route.suggested ? { suggested: route.suggested } : {}),
+		policyVersion: route.policyVersion,
+		...(saved.profile ? { profile: saved.profile } : {}),
+		costUsd: routed.costUsd,
+		...(routed.skipped ? { skipped: routed.skipped } : {}),
+		...(routed.note ? { note: routed.note } : {}),
+	});
+	return saved;
+}
+
 /** What a resumed attempt had used by its checkpoint, less what earlier records of the attempt already hold. */
 function unrecordedUsage(task: Task, attempt: number, resumed: ResumedUsage): ResumedUsage {
 	const earlier = task.history.filter((entry) => entry.attempt === attempt);
@@ -498,6 +552,7 @@ async function commitTaskReport(
 			events: logged,
 			...(events ? { runDir: events.dir } : {}),
 			repo: options.repo,
+			queueDir: options.store.dir,
 			repoName: options.fullName ?? basename(options.repo),
 			...(options.fullName ? { fullName: options.fullName } : {}),
 			runId: events?.runId ?? "without a log",

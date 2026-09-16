@@ -460,6 +460,11 @@ export interface AgentSessionConfig {
 	 * is 0 and no persisted thread_goal_state entry exists in the branch.
 	 */
 	initialGoal?: { objective: string; tokenBudget?: number };
+	/**
+	 * When true, subagents may use only this session's model, at every depth. A `relay queue` task's model is fixed for
+	 * the whole task (D-46). Default: false.
+	 */
+	fixedModel?: boolean;
 }
 
 export interface ExtensionBindings {
@@ -1232,6 +1237,8 @@ export class AgentSession {
 	private _refineAbortController?: AbortController;
 	private readonly _autoRefineReviewer?: AutoRefineReviewer;
 	private readonly _serializedRefine: boolean;
+	/** Subagents may use only this session's model (D-46). */
+	private readonly _fixedModel: boolean;
 	private _refineInFlight?: Promise<void>;
 	private _refinePlanInFlight?: Promise<void>;
 	private _serializedPlanInFlight?: Promise<SerializedBackgroundPlanResult | undefined>;
@@ -1277,6 +1284,7 @@ export class AgentSession {
 		this._prewarmIpythonKernel = (config.prewarmIpythonKernel ?? false) && this._rlmDepth === 0;
 		this._autoRefineReviewer = config.autoRefineReviewer;
 		this._serializedRefine = config.serializedRefine ?? false;
+		this._fixedModel = config.fixedModel ?? false;
 		this._rlmSessionDir = config.rlmSessionDir;
 		this._rlmParentNodeId = config.rlmParentNodeId;
 		this._rlmParentAgent = config.rlmParentAgent;
@@ -9527,6 +9535,7 @@ export class AgentSession {
 			rlmDepth: this._rlmDepth + 1,
 			rlmMaxDepth: this._rlmMaxDepth,
 			rlmParentNodeId: options.id,
+			fixedModel: this._fixedModel,
 		};
 	}
 
@@ -9594,6 +9603,7 @@ export class AgentSession {
 			rlmParentNodeId: options.rlmParentNodeId,
 			rlmParentAgent: options.parentSession.sessionName ?? options.parentSession.sessionId,
 			sessionStartEvent: { type: "session_start", reason: "startup" },
+			fixedModel: options.fixedModel,
 		});
 		if (child.sessionName !== options.sessionName) {
 			try {
@@ -10495,6 +10505,11 @@ export class AgentSession {
 		const normalizedReference = reference.toLowerCase();
 		if (`${parentModel.provider}/${parentModel.id}`.toLowerCase() === normalizedReference) {
 			return { model: parentModel };
+		}
+		if (this._fixedModel) {
+			throw new Error(
+				`This session's model is fixed at ${parentModel.provider}/${parentModel.id}, and its subagents use it too. Leave out the model, or pass that one.`,
+			);
 		}
 		const model = (await this._authenticatedRlmModels()).find(
 			(candidate) => `${candidate.provider}/${candidate.id}`.toLowerCase() === normalizedReference,

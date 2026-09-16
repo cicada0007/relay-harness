@@ -78,6 +78,8 @@ export interface AgentSessionCreationOptions {
 	 */
 	onSessionUsage?: (usage: SessionUsage) => void;
 	initialGoal?: { objective: string; tokenBudget?: number };
+	/** Subagents may use only the session's model (D-46). */
+	fixedModel?: boolean;
 }
 
 export interface CreateAgentSessionFromServicesOptions extends AgentSessionCreationOptions {
@@ -271,6 +273,7 @@ export async function createAgentSessionFromServices(
 		autonomous: options.autonomous,
 		serializedRefine: options.serializedRefine,
 		initialGoal: options.initialGoal,
+		fixedModel: options.fixedModel,
 	});
 	if (result.session.rlmDepth === 0 && !options.telemetryDisabled) {
 		installAgentTelemetry(result.session, {

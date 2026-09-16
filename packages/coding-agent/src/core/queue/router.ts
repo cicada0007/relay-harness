@@ -1,0 +1,190 @@
+/**
+ * Routing for `relay queue` (D-46): the run's model policy from settings, what the Decider may spend, and the router that
+ * fixes each task's worker model before its first attempt. Tiers are named, never vendors: the models behind them are
+ * whatever `/login` connected (D-20).
+ */
+
+import type { Api, Model } from "@relay/ai";
+import {
+	chooseTier,
+	DEFAULT_DECIDER_SHARE,
+	DEFAULT_SUITABILITY,
+	type DeciderSkip,
+	type ModelPolicy,
+	type ModelTier,
+	parseSuitability,
+	policyVersion,
+	type RoutedTask,
+	type Task,
+	type TaskRouter,
+} from "@relay/supervisor";
+import type { ModelRegistry } from "../model-registry.js";
+import type { SettingsManager } from "../settings-manager.js";
+import { assessTask } from "./decider.js";
+import { resolveDefaultModel, resolveModel } from "./task-runner.js";
+
+/** The model policy a run or a plan works by, with every tier resolved. */
+export interface Routing {
+	policy: ModelPolicy;
+	/** The policy's version, recorded in every route. */
+	version: string;
+	/** `provider/id` of the model a new session would use. */
+	defaultModel: string;
+	/** Tiers the settings leave unset, which use the default model (D-20). */
+	unset: ModelTier[];
+	/** Every tier is the same model, so routing has nothing to choose between. */
+	oneModel: boolean;
+	registry: ModelRegistry;
+}
+
+/**
+ * Reads `models` from settings (D-46) and resolves every tier to a model with credentials. Throws a message that names the
+ * setting to fix.
+ */
+export async function loadRouting(options: {
+	settings: SettingsManager;
+	registry: ModelRegistry;
+	/** `provider/id` to use in place of the default model. */
+	model?: string;
+}): Promise<Routing> {
+	const { settings, registry } = options;
+	const fallback = modelName(await resolveDefaultModel(settings, registry, options.model));
+	const configured = settings.getModelsSettings();
+	const unset: ModelTier[] = [];
+	const resolveTier = (tier: ModelTier): string => {
+		const spec: unknown = configured.tiers?.[tier];
+		if (spec === undefined || spec === null || spec === "") {
+			unset.push(tier);
+			return fallback;
+		}
+		if (typeof spec !== "string") {
+			throw new Error(`models.tiers.${tier} must be written as provider/model-id.`);
+		}
+		let model: Model<Api>;
+		try {
+			model = resolveModel(registry, spec.trim());
+		} catch (error) {
+			throw new Error(`models.tiers.${tier}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		if (!registry.hasConfiguredAuth(model)) {
+			throw new Error(
+				`models.tiers.${tier} is ${spec.trim()}, which has no credentials. Connect it with /login, or change the setting.`,
+			);
+		}
+		return modelName(model);
+	};
+	const tiers = { decider: resolveTier("decider"), strong: resolveTier("strong"), fast: resolveTier("fast") };
+	const suitability =
+		configured.suitability === undefined ? DEFAULT_SUITABILITY : parseSuitability(configured.suitability);
+	const deciderShare: unknown = configured.deciderShare ?? DEFAULT_DECIDER_SHARE;
+	if (typeof deciderShare !== "number" || !(deciderShare > 0 && deciderShare <= 1)) {
+		throw new Error("models.deciderShare must be a number above 0 and no more than 1.");
+	}
+	const policy: ModelPolicy = { tiers, suitability, deciderShare };
+	return {
+		policy,
+		version: policyVersion(policy),
+		defaultModel: fallback,
+		unset,
+		oneModel: new Set(Object.values(tiers)).size === 1,
+		registry,
+	};
+}
+
+/** `decider a/b, strong c/d, fast e/f`, or the one model when every tier is the same. */
+export function describeTiers(routing: Routing): string {
+	const { tiers } = routing.policy;
+	if (routing.oneModel) {
+		return `model ${tiers.decider} for every tier`;
+	}
+	return `decider ${tiers.decider}, strong ${tiers.strong}, fast ${tiers.fast}`;
+}
+
+/** What the Decider may spend in one run: its share of the spend cap, and no limit without a cap (D-46). */
+export class DeciderBudget {
+	spentUsd = 0;
+	calls = 0;
+
+	constructor(readonly limitUsd: number | undefined) {}
+
+	get exhausted(): boolean {
+		return this.limitUsd !== undefined && this.spentUsd >= this.limitUsd;
+	}
+
+	record(costUsd: number, calls: number): void {
+		this.spentUsd += costUsd;
+		this.calls += calls;
+	}
+}
+
+export interface QueueRouterOptions {
+	routing: Routing;
+	budget: DeciderBudget;
+	log?: (line: string) => void;
+	now?: () => number;
+}
+
+/**
+ * Fixes a task's tier and model once (D-46). A task without a profile, one added as text or from an issue, is first
+ * assessed by the Decider, unless every tier is one model or the Decider's budget is used up.
+ */
+export class QueueRouter implements TaskRouter {
+	constructor(private readonly options: QueueRouterOptions) {}
+
+	async route(task: Task, signal?: AbortSignal): Promise<RoutedTask> {
+		const { routing, budget } = this.options;
+		const { policy } = routing;
+		let profile = task.profile;
+		let suggested = task.suggestedTier;
+		let doneCriteria: string[] | undefined;
+		let costUsd = 0;
+		let skipped: DeciderSkip | undefined;
+		let note: string | undefined;
+		if (!profile) {
+			if (routing.oneModel) {
+				skipped = "one_model";
+			} else if (budget.exhausted) {
+				skipped = "budget";
+			} else {
+				const answer = await assessTask(
+					{
+						model: resolveModel(routing.registry, policy.tiers.decider),
+						registry: routing.registry,
+						...(signal ? { signal } : {}),
+					},
+					task,
+				);
+				costUsd = answer.costUsd;
+				budget.record(answer.costUsd, answer.calls);
+				if (answer.value) {
+					profile = answer.value.profile;
+					suggested = answer.value.suggestedTier;
+					doneCriteria = answer.value.doneCriteria;
+				} else {
+					skipped = "failed";
+					note = answer.error ?? "the Decider gave no answer";
+				}
+			}
+		}
+		const choice = chooseTier(profile, suggested, policy.suitability);
+		return {
+			route: {
+				...choice,
+				model: policy.tiers[choice.tier],
+				decider: policy.tiers.decider,
+				...(suggested ? { suggested } : {}),
+				policyVersion: routing.version,
+				routedAt: (this.options.now ?? Date.now)(),
+			},
+			...(profile && !task.profile ? { profile } : {}),
+			...(doneCriteria ? { doneCriteria } : {}),
+			costUsd,
+			...(skipped ? { skipped } : {}),
+			...(note ? { note } : {}),
+		};
+	}
+}
+
+function modelName(model: Model<Api>): string {
+	return `${model.provider}/${model.id}`;
+}

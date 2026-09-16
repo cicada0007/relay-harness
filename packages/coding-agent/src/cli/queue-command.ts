@@ -7,14 +7,16 @@
 
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
 	acquireSupervisorLock,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	chooseTier,
 	defaultBaseBranch,
+	describeProfile,
 	describeStopReason,
 	detectBlueprint,
 	formatDuration,
@@ -26,8 +28,11 @@ import {
 	type IssueDetails,
 	listOpenIssuesWithLabel,
 	loadBlueprint,
+	type ModelPolicy,
+	newPlanId,
 	newRunId,
 	orderedTasks,
+	type PlannedTask,
 	QueueStore,
 	queueDirFor,
 	type RepoIdentity,
@@ -44,11 +49,15 @@ import {
 	type Task,
 	type TaskPriority,
 	writeBlueprint,
+	writePlanRecord,
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
-import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner } from "../core/queue/task-runner.js";
+import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
+import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
+import { createAgentSessionServices } from "../core/sdk.js";
 
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
 const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -63,12 +72,14 @@ interface OpenQueue {
 	store: QueueStore;
 }
 
-/** Runs `relay queue <add|list|rm|run>`. Returns the process exit code. */
+/** Runs `relay queue <add|plan|list|rm|run>`. Returns the process exit code. */
 export async function runQueueCommand(args: string[], cwd = process.cwd()): Promise<number> {
 	const [subcommand, ...rest] = args;
 	switch (subcommand) {
 		case "add":
 			return queueAdd(rest, cwd);
+		case "plan":
+			return queuePlan(rest, cwd);
 		case "list":
 			return queueList(rest, cwd);
 		case "rm":
@@ -244,6 +255,159 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 	return 0;
 }
 
+/** `relay queue plan` (D-47): the Decider splits a request into tasks, which are printed and added. */
+async function queuePlan(args: string[], cwd: string): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		allowPositionals: true,
+		strict: true,
+		options: {
+			file: { type: "string" },
+			"dry-run": { type: "boolean" },
+			priority: { type: "string" },
+			after: { type: "string" },
+			turns: { type: "string" },
+		},
+	});
+	const priority = values.priority === undefined ? undefined : parsePriority(values.priority);
+	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
+	const text = positionals.join(" ").trim();
+	if (values.file !== undefined && text) {
+		throw new Error("Give the request as text or with --file, not both.");
+	}
+	const request = values.file === undefined ? text : (await readFile(values.file, "utf8")).trim();
+	if (!request) {
+		throw new Error(`Usage: ${APP_NAME} queue plan <request | --file <path>> [--dry-run]`);
+	}
+
+	const { identity, dir, store } = await openQueue(cwd);
+	const after = values.after;
+	if (after !== undefined) {
+		const upstream = (await store.read()).tasks.find((task) => task.id === after);
+		if (!upstream || upstream.status === "removed") {
+			throw new Error(`There is no task ${after} in the queue to build on.`);
+		}
+	}
+	const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
+	const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
+	const decider = routing.policy.tiers.decider;
+	console.log(`Asking ${decider} to plan the request...`);
+	const answer = await planRequest(
+		{ model: resolveModel(routing.registry, decider), registry: routing.registry },
+		request,
+		await readPlanContext(identity.path),
+	);
+	const spent = `${formatUsd(answer.costUsd)}, ${answer.calls} ${answer.calls === 1 ? "call" : "calls"}`;
+	if (!answer.value) {
+		throw new Error(`The plan could not be used (${spent}): ${answer.error ?? "no answer"}. Nothing was added.`);
+	}
+	const planned = answer.value;
+	if (values["dry-run"]) {
+		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
+		console.log(formatPlan(planned, routing.policy, new Map(), after).join("\n"));
+		printOneModelNote(routing);
+		return 0;
+	}
+
+	const added = await addPlannedTasks({
+		store,
+		dir,
+		request,
+		decider,
+		tasks: planned,
+		costUsd: answer.costUsd,
+		calls: answer.calls,
+		...(after === undefined ? {} : { after }),
+		...(priority ? { priority } : {}),
+		...(turns === undefined ? {} : { turns }),
+	});
+	console.log(`${added.planId} from ${decider} (${spent}):`);
+	console.log(formatPlan(planned, routing.policy, added.ids, after).join("\n"));
+	printOneModelNote(routing);
+	console.log(
+		`\nAdded ${added.ids.size} ${added.ids.size === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is routed when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
+	);
+	return 0;
+}
+
+/**
+ * Adds a plan's tasks in plan order (D-47). A task builds on the task its plan names, or, when it names none, on
+ * `after`. The plan is kept beside the queue with the ids it was given.
+ */
+export async function addPlannedTasks(input: {
+	store: QueueStore;
+	/** The queue's folder. */
+	dir: string;
+	request: string;
+	decider: string;
+	tasks: readonly PlannedTask[];
+	costUsd: number;
+	calls: number;
+	after?: string;
+	priority?: TaskPriority;
+	turns?: number;
+	now?: number;
+}): Promise<{ planId: string; ids: Map<string, string>; path: string }> {
+	const now = input.now ?? Date.now();
+	const planId = newPlanId(now);
+	const ids = new Map<string, string>();
+	for (const task of input.tasks) {
+		const dependsOn = task.dependsOn === undefined ? input.after : ids.get(task.dependsOn);
+		const { task: saved } = await input.store.addTask(
+			{
+				title: task.title,
+				brief: task.brief,
+				doneCriteria: task.doneCriteria,
+				profile: task.profile,
+				suggestedTier: task.suggestedTier,
+				planId,
+				...(input.priority ? { priority: input.priority } : {}),
+				...(dependsOn === undefined ? {} : { dependsOn }),
+				...(input.turns === undefined ? {} : { budgets: { turns: input.turns } }),
+			},
+			now,
+		);
+		ids.set(task.key, saved.id);
+	}
+	const path = await writePlanRecord(input.dir, {
+		id: planId,
+		createdAt: now,
+		prompt: input.request,
+		decider: input.decider,
+		costUsd: input.costUsd,
+		calls: input.calls,
+		taskIds: [...ids.values()],
+	});
+	return { planId, ids, path };
+}
+
+/** Each planned task with the tier the table gives it (D-46), its profile and its done-criteria. */
+export function formatPlan(
+	tasks: readonly PlannedTask[],
+	policy: ModelPolicy,
+	ids: ReadonlyMap<string, string>,
+	after: string | undefined,
+): string[] {
+	return tasks.flatMap((task) => {
+		const choice = chooseTier(task.profile, task.suggestedTier, policy.suitability);
+		const upstream = task.dependsOn === undefined ? after : (ids.get(task.dependsOn) ?? task.dependsOn);
+		return [
+			`  ${ids.get(task.key) ?? task.key}  ${task.title}`,
+			`      ${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})${upstream ? `, after ${upstream}` : ""}`,
+			`      ${describeProfile(task.profile)}`,
+			...task.doneCriteria.map((criterion) => `      done when: ${criterion}`),
+		];
+	});
+}
+
+function printOneModelNote(routing: Routing): void {
+	if (routing.oneModel) {
+		console.log(
+			`Every tier is ${routing.defaultModel}, so every task runs on it. Set models.tiers in settings to route tasks by size and risk.`,
+		);
+	}
+}
+
 async function queueList(args: string[], cwd: string): Promise<number> {
 	const { values } = parseArgs({
 		args,
@@ -274,11 +438,12 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 		return 0;
 	}
 	const rows = [
-		["id", "status", "priority", "tries", "task", ""],
+		["id", "status", "priority", "tier", "tries", "task", ""],
 		...tasks.map((task) => [
 			task.id,
 			task.status,
 			task.priority,
+			task.route?.tier ?? "–",
 			`${task.attempts}/${task.maxAttempts}`,
 			truncate(task.title, MAX_TITLE_COLUMN),
 			describeTask(task),
@@ -418,12 +583,28 @@ async function runForeground(
 			return 1;
 		}
 		const runner = new QueueTaskRunner({ sessionDir: join(dir, "sessions"), log });
-		model = await runner.preflight(identity.path);
+		const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
+		const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
+		model = routing.defaultModel;
+		// D-46: the Decider's share of the spend cap, and no limit without a cap.
+		const deciderBudgetUsd = spendCapUsd === undefined ? undefined : spendCapUsd * routing.policy.deciderShare;
+		const router = new QueueRouter({ routing, budget: new DeciderBudget(deciderBudgetUsd), log });
 		const publisher = await publisherFor(identity);
-		log(`run ${runId}: model ${model}, base ${queue.baseBranch}, gates ${gates.join(" && ")}`);
+		log(
+			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.join(" && ")}`,
+		);
+		if (routing.oneModel) {
+			// D-20: said once per run.
+			log(
+				`routing is using one model: every task runs on ${model}. Set models.tiers in settings to route tasks by size and risk`,
+			);
+		}
 		await events.append({
 			type: "run.started",
 			model,
+			tiers: routing.policy.tiers,
+			policyVersion: routing.version,
+			...(deciderBudgetUsd === undefined ? {} : { deciderBudgetUsd }),
 			base: queue.baseBranch,
 			gates,
 			...(deadline === undefined ? {} : { until: new Date(deadline).toISOString() }),
@@ -434,6 +615,7 @@ async function runForeground(
 			repo: identity.path,
 			store,
 			runner,
+			router,
 			commands: {
 				initialize: blueprint.initialize,
 				maintenance: blueprint.maintenance,

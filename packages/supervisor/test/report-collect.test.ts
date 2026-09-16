@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writePlanRecord } from "../src/plans.js";
 import { collectReport, type LoggedEvent, parseEventLog } from "../src/report/collect.js";
 import type { Task } from "../src/types.js";
 import { git, initRepo, scratch } from "./helpers.js";
@@ -251,5 +252,104 @@ describe("collectReport (D-44)", () => {
 				(event) => event.type,
 			),
 		).toEqual(["run.started", "task.verified"]);
+	});
+});
+
+describe("collectReport with routing (D-46, D-47)", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("report-collect-route-");
+		repo = join(root, "repo");
+		initRepo(repo);
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("reads each task's route from the log, and its plan from beside the queue", async () => {
+		const queueDir = join(root, "queue");
+		const planId = "plan-20260915T210000Z-aa11";
+		await writePlanRecord(queueDir, {
+			id: planId,
+			createdAt: Date.parse("2026-09-15T21:00:00Z"),
+			prompt: "Add string helpers\n\nWith tests for each.",
+			decider: "faux/decider",
+			costUsd: 0.05,
+			calls: 1,
+			taskIds: ["t0001", "t0002"],
+		});
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "faux/default", base: "main", deciderBudgetUsd: 1.5 },
+			{
+				ts: at(1),
+				run: "r1",
+				type: "attempt.started",
+				taskId: "t0001",
+				attempt: 1,
+				branch: "relay/add-a-helper",
+				base: "main",
+			},
+			{
+				ts: at(2),
+				run: "r1",
+				type: "route.assigned",
+				taskId: "t0001",
+				tier: "strong",
+				model: "faux/strong",
+				decider: "faux/decider",
+				row: "unprofiled",
+				reviewAtDone: false,
+				policyVersion: "abc123def456",
+				costUsd: 0,
+				skipped: "budget",
+			},
+			{
+				ts: at(3),
+				run: "r1",
+				type: "attempt.started",
+				taskId: "t0002",
+				attempt: 2,
+				branch: "relay/second",
+				base: "main",
+				model: "faux/fast",
+				tier: "fast",
+			},
+		];
+
+		const data = await collectReport({
+			events,
+			repo,
+			queueDir,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [
+				task({ planId, status: "running" }),
+				task({ id: "t0002", slug: "second", title: "Second", branch: "relay/second", planId, status: "running" }),
+			],
+			startedAt: 0,
+			finishedAt: 1,
+		});
+
+		expect(data.title).toBe("Add string helpers");
+		expect(data.deciderBudgetUsd).toBe(1.5);
+		const [first, second] = data.tasks;
+		expect(first).toMatchObject({
+			model: "faux/strong",
+			tier: "strong",
+			route: { row: "unprofiled", skipped: "budget", costUsd: 0, decider: "faux/decider" },
+			plan: { id: planId, decider: "faux/decider", costUsd: 0.05, taskIds: ["t0001", "t0002"] },
+		});
+		expect(first?.steering.map((line) => line.text)).toEqual([
+			'planned before this run, on 2026-09-15, by faux/decider: t0001, t0002 from the prompt "Add string helpers", for $0.05',
+			"routed to the strong tier, faux/strong: the Decider budget was used up, so the Decider was not asked about it",
+		]);
+		expect(second).toMatchObject({ model: "faux/fast", tier: "fast", plan: { id: planId } });
+		expect(second?.route).toBeUndefined();
+		expect(second?.steering).toEqual([]);
+		expect(data.timeline.map((line) => line.text)).toContain("t0001 routed to the strong tier, faux/strong");
 	});
 });
