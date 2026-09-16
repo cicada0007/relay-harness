@@ -549,8 +549,10 @@ function plansOf(data: ReportData): ReportPlan[] {
 	return [...plans.values()];
 }
 
+/** `7%`, or `0.4%` for a share under one percent that is not zero. */
 function percentOf(part: number, total: number): string {
-	return `${total > 0 ? Math.round((part / total) * 100) : 0}%`;
+	const percent = total > 0 ? (part / total) * 100 : 0;
+	return percent > 0 && percent < 1 ? `${percent.toFixed(1)}%` : `${Math.round(percent)}%`;
 }
 
 function spendOf(task: ReportTask): number {

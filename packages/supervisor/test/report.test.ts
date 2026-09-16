@@ -3,6 +3,7 @@ import { classifyChange } from "../src/report/classify.js";
 import {
 	formatDuration,
 	formatSpan,
+	formatUsd,
 	runReportFileName,
 	shortCommand,
 	shortTitle,
@@ -427,6 +428,18 @@ describe("the run report with routing (D-46, D-47)", () => {
 				"The Decider was 7% of this run's spend, and planning before the run cost $0.05 more. There is no comparison with an all-frontier run yet.",
 			].join("\n"),
 		);
+	});
+
+	it("shows a routing call too cheap for cents, and a share under one percent, without rounding them to nothing", () => {
+		const cheap = routed("t0001", "fast");
+		const route = cheap.route ? { ...cheap.route, costUsd: 0.001 } : undefined;
+		const { text } = renderReport(report({ tasks: [{ ...cheap, ...(route ? { route } : {}) }] }), "r");
+
+		expect(text).toContain("| faux/decider | Decider, routing | – | <$0.01 |");
+		expect(text).toContain("The Decider was 0.7% of this run's spend");
+		expect(formatUsd(0.0023)).toBe("<$0.01");
+		expect(formatUsd(0)).toBe("$0.00");
+		expect(formatUsd(1.2)).toBe("$1.20");
 	});
 
 	it("says when the Decider budget ran out, and which tasks were routed without it", () => {

@@ -77,8 +77,8 @@ Each task runs on one model, chosen once, just before its first attempt.
    | `high-risk` | high risk | strong |
    | `tests` | the task writes tests | strong |
    | `research` | the task changes no code | fast |
-   | `large-or-cross-file` | size L, several files, or medium risk | strong |
    | `small-low-risk` | size S or M, low risk, one language, tests exist | fast |
+   | `large-or-cross-file` | size L, several files, or medium risk | strong |
 
    When no row matches, the task takes the Decider's suggested tier.
 3. **Route.** The tier's model, the row and the policy version are written into the task, and the run logs `route.assigned`.

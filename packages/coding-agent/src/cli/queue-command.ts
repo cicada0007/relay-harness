@@ -587,7 +587,8 @@ async function runForeground(
 		const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
 		model = routing.defaultModel;
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
-		const deciderBudgetUsd = spendCapUsd === undefined ? undefined : spendCapUsd * routing.policy.deciderShare;
+		const deciderBudgetUsd =
+			spendCapUsd === undefined ? undefined : Math.round(spendCapUsd * routing.policy.deciderShare * 1e6) / 1e6;
 		const router = new QueueRouter({ routing, budget: new DeciderBudget(deciderBudgetUsd), log });
 		const publisher = await publisherFor(identity);
 		log(

@@ -362,8 +362,9 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   1. `high-risk`: high risk goes to the strong tier, and the Decider reviews the task when it claims done (Step 4b, second PR).
   2. `tests`: test authoring goes to strong.
   3. `research`: work that changes no code goes to fast.
-  4. `large-or-cross-file`: size L, a change across files, or medium risk goes to strong.
-  5. `small-low-risk`: size S or M, low risk, one language and existing tests go to fast.
+  4. `small-low-risk`: size S or M, low risk, one language and existing tests go to fast.
+  5. `large-or-cross-file`: size L, a change across files, or medium risk goes to strong.
+  - **Why small-low-risk comes first,** as in `docs/plan.md`: nearly every change touches several files (the code, `src/index.js`, a test). With the rows the other way round, the fixture run on 16 Sep sent both small tasks to strong, against the Decider's suggestion of fast.
   - When no row matches, the task takes the Decider's suggested tier (row `decider`), or strong when there is none (row `default`).
 - **When:** once per task, just before its first attempt, inside the run.
   - The route is written into the task: tier, model, Decider model, row, the Decider's suggestion, and the policy version. The version is the first 12 hex digits of the SHA-256 of the policy.

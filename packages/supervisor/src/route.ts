@@ -58,12 +58,14 @@ export const DEFAULT_SUITABILITY: readonly SuitabilityRow[] = [
 	{ id: "high-risk", when: [{ risk: ["high"] }], tier: "strong", reviewAtDone: true },
 	{ id: "tests", when: [{ kind: ["tests"] }], tier: "strong" },
 	{ id: "research", when: [{ kind: ["research"] }], tier: "fast" },
-	{ id: "large-or-cross-file", when: [{ size: ["L"] }, { crossFile: true }, { risk: ["medium"] }], tier: "strong" },
+	// Before large-or-cross-file, as in docs/plan.md: a small, low-risk change with tests stays fast when it touches
+	// several files, which nearly every change does (D-46).
 	{
 		id: "small-low-risk",
 		when: [{ size: ["S", "M"], risk: ["low"], singleLanguage: true, testsExist: true }],
 		tier: "fast",
 	},
+	{ id: "large-or-cross-file", when: [{ size: ["L"] }, { crossFile: true }, { risk: ["medium"] }], tier: "strong" },
 ];
 
 /** The Decider's share of a run's spend cap (D-46). */

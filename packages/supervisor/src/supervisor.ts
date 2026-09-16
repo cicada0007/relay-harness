@@ -409,6 +409,9 @@ async function routeTask(
 		if (routed.profile && !current.profile) {
 			current.profile = routed.profile;
 		}
+		if (route.suggested && !current.suggestedTier) {
+			current.suggestedTier = route.suggested;
+		}
 		if (routed.doneCriteria && routed.doneCriteria.length > 0 && !current.doneCriteria?.length) {
 			current.doneCriteria = routed.doneCriteria;
 		}

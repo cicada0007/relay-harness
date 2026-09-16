@@ -46,8 +46,9 @@ export function formatDuration(ms: number): string {
 	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** `$1.20`; `<$0.01` for a spend too small to show in cents, so a real cost never reads as nothing. */
 export function formatUsd(value: number): string {
-	return `$${value.toFixed(2)}`;
+	return value > 0 && value < 0.005 ? "<$0.01" : `$${value.toFixed(2)}`;
 }
 
 /** `20:54:27`, in UTC. */

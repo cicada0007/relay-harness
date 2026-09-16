@@ -64,9 +64,18 @@ describe("chooseTier with the default table (D-46)", () => {
 			tier: "fast",
 			row: "research",
 		});
-		for (const larger of [profile({ size: "L" }), profile({ crossFile: true }), profile({ risk: "medium" })]) {
+		for (const larger of [
+			profile({ size: "L" }),
+			profile({ crossFile: true, testsExist: false }),
+			profile({ risk: "medium" }),
+		]) {
 			expect(chooseTier(larger, "fast", table)).toMatchObject({ tier: "strong", row: "large-or-cross-file" });
 		}
+		// A small change with tests that also touches src/index.js is still small.
+		expect(chooseTier(profile({ crossFile: true }), "strong", table)).toMatchObject({
+			tier: "fast",
+			row: "small-low-risk",
+		});
 		expect(chooseTier(profile({ size: "M" }), "strong", table)).toEqual({
 			tier: "fast",
 			row: "small-low-risk",
