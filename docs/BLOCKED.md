@@ -11,19 +11,11 @@ Items only you can provide. Work continues on everything else. Remove an item on
   - the exact overnight prompt;
   - the Friday run's files (session files or supervisor state) and pull requests;
   - the browser flows they test by hand today.
-- **Done meanwhile (D-52):** the comparison ran on a stand-in request of the same shape. It needs rerunning on the customer's prompt.
+- **Done meanwhile (D-52):** the comparison ran on a stand-in request of the same shape, with the tiers in price order, and met every release criterion. It needs rerunning on the customer's prompt.
+- **Only the customer has these:**
+  - Their Friday run happened on their machine, and nothing from it reached Relay's servers.
+  - GitHub shows no pull requests from it to this account.
 - **Unblocked when:** these are placed in a folder on this machine and its path is added here.
-
-### B-04 Model access for the price-ordered comparison
-
-- **Needed by:** the Step 4 release gate. The frontier-share figure is still an estimate (D-52).
-- **What's missing:** a model login with allowance left. The Codex login on this machine is on a free ChatGPT plan. It refuses every call with `usage_limit_reached` until 16 Oct 2026, 10:12 UTC.
-- **Unblocked when:** that date passes, or `relay` is signed in (`/login`) to a ChatGPT plan with Codex allowance. Then rerun the stand-in's second pair:
-  - baseline: all gpt-5.5;
-  - routed: gpt-5.5 as the Decider, terra as the strong tier, luna as the fast tier.
-
-  At API rates, the two runs are worth about $2.50.
-
 
 ### B-03 Turning on Relay's sandbox service
 
