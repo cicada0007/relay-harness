@@ -18,7 +18,9 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runLearningCommand } from "./learning-command.js";
 import { runPanelCommand } from "./panel-command.js";
+import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { runTestCommand } from "./test-command.js";
 
@@ -113,6 +115,10 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runTest(args.slice(1));
 		case "panel":
 			return runPanel(args.slice(1));
+		case "policy":
+			return runPolicy(args.slice(1));
+		case "learning":
+			return runLearning(args.slice(1));
 		case "status":
 			return runStatus(args.slice(1));
 		case "doctor":
@@ -273,6 +279,33 @@ async function runQueue(args: string[]): Promise<PublicCommandResult> {
 
 async function runPanel(args: string[]): Promise<PublicCommandResult> {
 	const code = await runPanelCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
+	return HANDLED;
+}
+
+async function runPolicy(args: string[]): Promise<PublicCommandResult> {
+	const code = await runPolicyCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
+	return HANDLED;
+}
+
+async function runLearning(args: string[]): Promise<PublicCommandResult> {
+	const subcommand = args[0];
+	const children = getChildCommandSpecs(["learning"]).map((spec) => spec.path.at(-1)!);
+	if (!subcommand || !children.includes(subcommand)) {
+		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
+		return fail(
+			subcommand ? `Unknown learning command: ${subcommand}` : "Missing learning command.",
+			suggestion
+				? `Did you mean "${APP_NAME} learning ${suggestion}"?`
+				: `Run "${APP_NAME} help learning" for usage.`,
+		);
+	}
+	const code = await runLearningCommand(args);
 	if (code !== 0) {
 		process.exitCode = code;
 	}

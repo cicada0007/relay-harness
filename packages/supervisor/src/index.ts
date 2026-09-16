@@ -50,6 +50,14 @@ export {
 	type RunReview,
 	type TaskReview,
 } from "./consult.js";
+export {
+	CONTROL_FILE,
+	type ControlAction,
+	type ControlCommand,
+	ControlFollower,
+	readControl,
+	sendControl,
+} from "./control.js";
 export { detectProject, PLAYWRIGHT_CONFIGS, type ProjectDetection, proposeBlueprint } from "./detect.js";
 export { newRunId, RunEventLog, runDirFor } from "./events.js";
 export {
@@ -68,12 +76,16 @@ export {
 	type GitHubTokenSource,
 	getIssue,
 	type IssueDetails,
+	listMergedPullRequests,
 	listOpenIssuesWithLabel,
+	listRevertCommits,
+	type MergedPullRequest,
+	type RevertCommit,
 	resolveGitHubToken,
 } from "./github.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
 export { newPlanId, type PlanRecord, planFileFor, readPlanRecord, writePlanRecord } from "./plans.js";
-export { GitHubPublisher, pullRequestBody, pullRequestTitle } from "./publish.js";
+export { GitHubPublisher, type GitHubPublisherOptions, pullRequestBody, pullRequestTitle } from "./publish.js";
 export { classifyChange } from "./report/classify.js";
 export {
 	type CollectOptions,
@@ -115,6 +127,7 @@ export {
 	summarize,
 } from "./report/render.js";
 export { type RunReportOptions, writeReportFiles, writeRunReport } from "./report/write.js";
+export { type PruneResult, pruneQueueHistory } from "./retention.js";
 export {
 	type Checked,
 	checkAssessment,
@@ -184,3 +197,4 @@ export {
 	type SupervisorSummary,
 } from "./supervisor.js";
 export type * from "./types.js";
+export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY } from "./types.js";

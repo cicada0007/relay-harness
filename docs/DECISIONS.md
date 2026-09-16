@@ -683,3 +683,38 @@ This builds the first slice of D-53's plan: P0 (in part), P1, and the brakes fro
     - the bundle's freshness.
   - Engine and CLI tests cover pause, resume, retry and priority.
   - In the browser, the panel ran against this machine's queues and against an empty agent folder. Onboarding went from nothing to a queued task: model, repository, task, pause and resume, then the audit page.
+
+### D-55 `relayevals.com/install.sh` installs relay
+
+Decided 17 Sep 2026, at the founder's request. `curl -fsSL https://relayevals.com/install.sh | bash` installed relayevals 0.6.74 and left the person's `relay` where it was, so the panel shipped in 0.6.92 never reached them.
+
+- **Router.** `/install.sh` now serves `harness/install.sh`, the object the stable release rewrites each time, so nothing changes per release. `/harness/install.sh` keeps working, and CI's pinned `/releases/<version>/install.sh` is untouched (relay_reliable `infra/cloudflare/relay-downloads-router`).
+- **What it reverses.** The Step 1 handoff said `/install.sh` must never be repointed, because older relayevals installs have no self-update and that address was their upgrade path. relayevals is retired and 0.6.74 is its last release, so that path leads nowhere newer. Its installer stays at `/releases/0.6.74/install.sh`.
+- **Docs.** The harness docs, the site, `llms.txt` and `llms-full.txt` show the short command. `scripts/check-docs-install-url.mjs` now asks for that one spelling.
+- **Order.** The router is deployed before these docs merge; until then the short command still installs relayevals.
+
+### D-56 The panel follows the brief: the control room
+
+Decided 17 Sep 2026, when the founder asked for the admin panel to be "like" the brief (`ADMIN_PANEL.md`, 14 Sep). D-54 had shipped five pages; the navigation is now the brief's twelve, in its order, and the engine gained every control those pages need first (the plan6 rule, D-53).
+
+- **Engine controls, with tests, before their buttons.**
+  - `QueueStore` gains `moveTask`, `setBudgets`, `splitTask`, `cancelTask`, `quarantine`, `liftQuarantine` and `setPolicy`. `queue.json` gains `quarantined` and `policy`; a task gains `removedReason` and `splitFrom`.
+  - **Control channel.** `<queue>/control.jsonl` carries `message`, `budget` and `cancel` for a live attempt. The task runner reads it at session start and after each turn, and logs `control.applied`. A run ignores commands sent before it started, so the panel refuses a message or cancel for a task that stopped mid-attempt.
+  - **Ceilings.** `~/.relay/agent/policies.json` is the organization layer (turns and spend per task, spend per day and month, highest autonomy, retention); a repository's `policy` sits under it and may not exceed it.
+    - Budgets above a ceiling are refused by `add`, `plan`, `retry`, `budget` and the panel.
+    - A run clamps each attempt to the ceilings, and stops starting tasks when a daily or monthly ceiling is reached (`stopReason: "ceiling"`, exit code 4).
+  - **Autonomy.** `propose` opens draft pull requests and `deliver` stays the default. `observe` and `merge` are refused everywhere until the engine enforces them.
+  - **Retention and learning.** `pruneQueueHistory` deletes finished runs, their reports and finished tasks' sessions past `retentionDays`, never the newest run or a live queue. `relay learning` snapshots, restores and forgets refine's entries, and pauses refine.
+  - New CLI: `relay queue move | budget | split | cancel | message | quarantine | unquarantine | policy | prune`, `relay policy` and `relay learning`.
+- **Pages.**
+  - Overview (indicators, live cards, spend against ceilings), Queue (a board across repositories with drag to reorder, and a task drawer with its changes and live controls), Runs, Repos (blueprint editor and verify now), Fleet, Models (tiers for future tasks), Budgets & Policies, Learning, Experiments (Wilson intervals from bench results), Brakes (with quarantine, provider sign-out and the standing safety view), Audit (filters, CSV and JSONL export) and Settings.
+  - Get started stays, above the list until setup is done.
+- **Indicators, as the brief defines them and no further.**
+  - Cost per resolved task divides all model spend in the window by verified tasks.
+  - Unattended share reads merged pull requests and reverts through GitHub, and counts a pull request as Relay's when its head is still the commit the queue pushed.
+  - Task horizon and continual learning say "not yet measurable" and why. Every tile carries its counter-indicator.
+- **Where the brief is still ahead of the engine.** Rewind (the engine keeps only the latest checkpoint), triggers other than label import, notifications, a shell deny-list, observe and merge on green, GitHub-derived roles and the hosted control plane. Each page says so where it applies.
+- **Checked.**
+  - Tests cover every new store method, the control channel, retention, the ceilings, learning snapshots, the runner applying commands, and the panel's routes: reads, writes, refusals, the live-run rule and the audit export.
+  - A scratch panel ran every write in the browser (add, drag, split, budget, ceilings, quarantine, verify, blueprint edit, learning, settings, audit export). That run caught Enter adding a task once per redraw, which is fixed.
+  - A panel on this machine's real queues showed every page.

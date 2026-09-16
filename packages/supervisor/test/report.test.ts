@@ -641,4 +641,46 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		);
 		expect(summarize(data)).toContain("The run ended because the queue was paused");
 	});
+
+	it("says which spending ceiling stopped the run, and how to raise it", () => {
+		const data = report({
+			stopReason: "ceiling",
+			ceiling: "today's spend of $20.40 reached the organization's daily ceiling of $20.00",
+			waiting: [{ id: "t0002", title: "Later work", status: "queued" }],
+		});
+
+		expect(needsYou(data)).toContainEqual({
+			kind: "budget",
+			text: "A spending ceiling stopped the run, with 1 task still waiting: t0002 Later work: today's spend of $20.40 reached the organization's daily ceiling of $20.00. Raise it with `relay policy` or `relay queue policy`, or wait for the next day or month, then run `relay queue run`",
+		});
+		expect(summarize(data)).toContain("The run ended because a spending ceiling was reached");
+	});
+
+	it("shows a task a person cancelled as taken off the queue, not as unfinished", () => {
+		const cancelled = reportTask({
+			id: "t0002",
+			title: "Rework the cache",
+			state: "removed",
+			outcome: "interrupted",
+			removedReason: "cancelled by a person: wrong approach",
+			pullRequest: undefined,
+		});
+		const data = report({ tasks: [reportTask(), cancelled] });
+		const { text } = renderReport(data, "r");
+
+		expect(needsYou(data).map((item) => item.text)).toContain(
+			"t0002 Rework the cache was taken off the queue (cancelled by a person: wrong approach). Its branch `relay/add-a-capitalize-helper` is kept; delete it if the work is not wanted",
+		);
+		expect(
+			needsYou(data)
+				.map((item) => item.text)
+				.join("\n"),
+		).not.toContain("Finish t0002");
+		expect(summarize(data)).toContain("The run worked 2 tasks: 1 verified, 1 taken off the queue.");
+		expect(summarize(data)).toContain("t0002 Rework the cache was taken off the queue by a person.");
+		expect(text).toContain("| removed: cancelled by a person: wrong approach |");
+		expect(summarize(report({ branch: cancelled.branch, tasks: [cancelled] }))).toContain(
+			"t0002 Rework the cache was taken off the queue: cancelled by a person: wrong approach.",
+		);
+	});
 });

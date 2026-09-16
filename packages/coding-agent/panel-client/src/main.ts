@@ -1,19 +1,55 @@
-/** The panel's shell: navigation, the brakes, the live indicator, and the router. */
+/**
+ * The panel's shell: the navigation in the brief's order, the brakes in the top bar, the live indicator, the router,
+ * and the keyboard (g then a letter to go somewhere; j and k to move through a table; Enter to open; / to search).
+ */
 
 import type { PanelQueue, PanelSetup } from "../../src/panel/api-types.js";
-import { api, followChanges, queuePath } from "./api.js";
+import { api, followChanges } from "./api.js";
 import { confirmButton, h, replace, toast } from "./dom.js";
-import { accountView } from "./views/account.js";
 import { auditView } from "./views/audit.js";
+import { boardView } from "./views/board.js";
+import { brakesView } from "./views/brakes.js";
+import { experimentsView } from "./views/experiments.js";
+import { fleetView } from "./views/fleet.js";
+import { learningView } from "./views/learning.js";
+import { modelsView } from "./views/models.js";
 import { overviewView } from "./views/overview.js";
+import { policiesView } from "./views/policies.js";
 import { queueView } from "./views/queue.js";
+import { reposView, repoView } from "./views/repos.js";
 import { runView } from "./views/run.js";
+import { runsView } from "./views/runs.js";
+import { settingsView } from "./views/settings.js";
 import { setupView } from "./views/setup.js";
 import type { View, ViewContext } from "./views/types.js";
 
 const app = document.getElementById("app");
 if (!app) throw new Error("The panel page is missing its root.");
 const version = app.dataset.version ?? "";
+
+interface Destination {
+	route: string;
+	label: string;
+	key: string;
+	/** Other first path segments that belong to this entry. */
+	also?: string[];
+}
+
+/** The brief's left navigation, in its order. */
+const DESTINATIONS: Destination[] = [
+	{ route: "", label: "Overview", key: "o" },
+	{ route: "queue", label: "Queue", key: "q", also: ["queues"] },
+	{ route: "runs", label: "Runs", key: "r" },
+	{ route: "repos", label: "Repos", key: "p" },
+	{ route: "fleet", label: "Fleet", key: "f" },
+	{ route: "models", label: "Models", key: "m" },
+	{ route: "policies", label: "Budgets & Policies", key: "b" },
+	{ route: "learning", label: "Learning", key: "l" },
+	{ route: "experiments", label: "Experiments", key: "e" },
+	{ route: "brakes", label: "Brakes", key: "x" },
+	{ route: "audit", label: "Audit", key: "u" },
+	{ route: "settings", label: "Settings", key: "s", also: ["account"] },
+];
 
 const nav = h("nav", { "aria-label": "Panel" });
 const crumb = h("span", { class: "crumb" });
@@ -42,7 +78,7 @@ replace(
 		h(
 			"aside",
 			{ class: "side" },
-			h("a", { class: "wordmark", href: "#/", style: "text-decoration: none" }, "relay"),
+			h("a", { class: "wordmark", href: "#/" }, "relay"),
 			nav,
 			h(
 				"div",
@@ -53,12 +89,12 @@ replace(
 					"span",
 					{},
 					h("span", { class: "kbd" }, "g"),
-					" then ",
-					h("span", { class: "kbd" }, "o"),
-					" ",
-					h("span", { class: "kbd" }, "q"),
-					" ",
-					h("span", { class: "kbd" }, "s"),
+					" then a letter · ",
+					h("span", { class: "kbd" }, "j"),
+					h("span", { class: "kbd" }, "k"),
+					" rows · ",
+					h("span", { class: "kbd" }, "/"),
+					" search",
 				),
 			),
 		),
@@ -90,6 +126,7 @@ replace(
 							)
 							.catch((error: Error) => toast(error.message, "error"));
 					}),
+					h("a", { class: "button quiet", href: "#/brakes" }, "More brakes"),
 				),
 			),
 			outlet,
@@ -97,40 +134,55 @@ replace(
 	),
 );
 
-function renderNav(): void {
+function routeParts(): { path: string; params: URLSearchParams; parts: string[] } {
 	const route = window.location.hash.replace(/^#\/?/, "");
+	const [path = "", query = ""] = route.split("?");
+	return { path, params: new URLSearchParams(query), parts: path.split("/").filter(Boolean).map(decodeURIComponent) };
+}
+
+function renderNav(): void {
+	const { parts } = routeParts();
+	const first = parts[0] ?? "";
 	const setupLeft = setupState ? setupState.steps.filter((step) => !step.done && !step.optional).length : 0;
-	const link = (href: string, label: string, active: boolean, count?: string) =>
+	const running = queues.filter((queue) => queue.run).length;
+	const parked = queues.reduce((sum, queue) => sum + queue.counts.parked, 0);
+	const waiting = queues.reduce((sum, queue) => sum + queue.counts.queued, 0);
+	const counts: Record<string, string> = {
+		queue: running ? `${running} ▸` : parked ? `${parked} parked` : waiting ? String(waiting) : "",
+		repos: queues.length ? String(queues.length) : "",
+		brakes: queues.some((queue) => queue.quarantined)
+			? "quarantine"
+			: queues.some((queue) => queue.paused)
+				? "paused"
+				: "",
+	};
+	const link = (href: string, label: string, active: boolean, count?: string, key?: string) =>
 		h(
 			"a",
-			{ class: "nav", href, "aria-current": active ? "page" : undefined },
+			{
+				class: "nav",
+				href,
+				"aria-current": active ? "page" : undefined,
+				"aria-keyshortcuts": key ? `g ${key}` : undefined,
+			},
 			h("span", {}, label),
 			count ? h("span", { class: "count" }, count) : null,
 		);
 	replace(
 		nav,
-		link("#/setup", "Get started", route.startsWith("setup"), setupLeft ? `${setupLeft} left` : "✓"),
-		link("#/", "Overview", route === "" || route === "overview"),
-		h("span", { class: "group eyebrow" }, "Queues"),
-		queues.length === 0
-			? h("span", { class: "nav faint" }, "none yet")
-			: queues.map((queue) =>
-					link(
-						`#/${queuePath(queue.key)}`,
-						queue.name,
-						route.startsWith(queuePath(queue.key)),
-						queue.run
-							? "▸"
-							: queue.paused
-								? "‖"
-								: queue.counts.parked
-									? `${queue.counts.parked} parked`
-									: String(queue.counts.queued || ""),
-					),
-				),
-		h("span", { class: "group eyebrow" }, "Machine"),
-		link("#/account", "Account", route.startsWith("account")),
-		link("#/audit", "Audit", route.startsWith("audit")),
+		setupState && !setupState.complete
+			? link("#/setup", "Get started", first === "setup", setupLeft ? `${setupLeft} left` : undefined, "n")
+			: null,
+		DESTINATIONS.map((destination) =>
+			link(
+				`#/${destination.route}`,
+				destination.label,
+				first === destination.route || (destination.also ?? []).includes(first),
+				counts[destination.route],
+				destination.key,
+			),
+		),
+		setupState?.complete ? link("#/setup", "Get started", first === "setup", "✓", "n") : null,
 	);
 }
 
@@ -139,43 +191,70 @@ async function loadShell(): Promise<void> {
 	renderNav();
 }
 
-function viewFor(route: string): View {
-	const [path = "", query = ""] = route.split("?");
-	const params = new URLSearchParams(query);
-	const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
-	if (parts[0] === "setup") return setupView(context);
-	if (parts[0] === "account") return accountView(context);
-	if (parts[0] === "audit") return auditView();
-	if (parts[0] === "queues" && parts[1] && parts[2]) {
-		const key = `${parts[1]}/${parts[2]}`;
-		if (parts[3] === "runs" && parts[4]) return runView(key, parts[4]);
-		return queueView(key, params.get("task") ?? undefined);
+function viewFor(parts: string[], params: URLSearchParams): View {
+	const [first, second, third, fourth, fifth] = parts;
+	switch (first) {
+		case "setup":
+			return setupView(context);
+		case "queue":
+			return boardView(params);
+		case "queues":
+			if (second && third) {
+				const key = `${second}/${third}`;
+				if (fourth === "runs" && fifth) return runView(key, fifth);
+				return queueView(key, params.get("task") ?? undefined);
+			}
+			return boardView(params);
+		case "runs":
+			return runsView(params);
+		case "repos":
+			return second && third ? repoView(`${second}/${third}`) : reposView();
+		case "fleet":
+			return fleetView();
+		case "models":
+			return modelsView(context);
+		case "policies":
+			return policiesView();
+		case "learning":
+			return learningView();
+		case "experiments":
+			return experimentsView();
+		case "brakes":
+			return brakesView(context);
+		case "audit":
+			return auditView(params);
+		case "settings":
+		case "account":
+			return settingsView(context);
+		default:
+			return overviewView();
 	}
-	return overviewView();
 }
 
 async function show(): Promise<void> {
-	const route = window.location.hash.replace(/^#\/?/, "");
+	const { path, params, parts } = routeParts();
 	// A machine with nothing to show starts at Get started.
-	if (route === "" && setupState && !setupState.complete && queues.length === 0) {
+	if (path === "" && setupState && !setupState.complete && queues.length === 0) {
 		window.location.hash = "#/setup";
 		return;
 	}
-	const key = route;
+	const key = window.location.hash;
 	pendingKey = key;
 	current?.dispose();
-	const view = viewFor(route);
+	const view = viewFor(parts, params);
 	current = view;
 	renderNav();
 	// A slow first read shows that it is reading, rather than a blank page.
 	const slow = window.setTimeout(() => {
-		if (pendingKey === key) replace(outlet, h("p", { class: "loading" }, "Reading this machine's queues…"));
+		if (pendingKey === key) replace(outlet, h("p", { class: "loading" }, "Reading this machine…"));
 	}, 200);
 	try {
 		await view.load();
 	} catch (error) {
 		window.clearTimeout(slow);
 		if (pendingKey !== key) return;
+		crumb.textContent = "";
+		document.title = "Relay panel";
 		replace(
 			outlet,
 			h(
@@ -194,31 +273,42 @@ async function show(): Promise<void> {
 	window.clearTimeout(slow);
 	if (pendingKey !== key) return;
 	crumb.textContent = view.title ?? "";
+	document.title = view.title ? `${view.title} · Relay panel` : "Relay panel";
 	replace(outlet, view.element);
+	rowCursor = -1;
 	window.scrollTo({ top: 0 });
 }
 
 let leader = false;
 let leaderTimer: number | undefined;
+let rowCursor = -1;
+
+function moveRow(step: number): void {
+	const rows = [...outlet.querySelectorAll<HTMLTableRowElement>("tr.clickable")];
+	if (rows.length === 0) return;
+	for (const row of rows) row.classList.remove("cursor");
+	rowCursor = Math.max(0, Math.min(rows.length - 1, rowCursor + step));
+	const row = rows[rowCursor];
+	if (!row) return;
+	row.classList.add("cursor");
+	row.scrollIntoView({ block: "nearest" });
+}
+
 document.addEventListener("keydown", (event) => {
 	const target = event.target as HTMLElement | null;
-	if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+	if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
+		if (event.key === "Escape") target.blur();
+		return;
+	}
 	if (event.metaKey || event.ctrlKey || event.altKey) return;
 	if (leader) {
 		leader = false;
 		window.clearTimeout(leaderTimer);
-		const first = queues[0];
-		const destinations: Record<string, string> = {
-			o: "#/",
-			s: "#/setup",
-			a: "#/account",
-			u: "#/audit",
-			...(first ? { q: `#/${queuePath(first.key)}` } : {}),
-		};
-		const destination = destinations[event.key];
-		if (destination) {
+		const destination =
+			event.key === "n" ? "#/setup" : DESTINATIONS.find((candidate) => candidate.key === event.key)?.route;
+		if (destination !== undefined) {
 			event.preventDefault();
-			window.location.hash = destination;
+			window.location.hash = destination.startsWith("#") ? destination : `#/${destination}`;
 		}
 		return;
 	}
@@ -227,6 +317,27 @@ document.addEventListener("keydown", (event) => {
 		leaderTimer = window.setTimeout(() => {
 			leader = false;
 		}, 1200);
+		return;
+	}
+	if (event.key === "j" || event.key === "k") {
+		event.preventDefault();
+		moveRow(event.key === "j" ? 1 : -1);
+		return;
+	}
+	if (event.key === "Enter" && rowCursor >= 0) {
+		const row = outlet.querySelectorAll<HTMLTableRowElement>("tr.clickable")[rowCursor];
+		if (row) {
+			event.preventDefault();
+			row.click();
+		}
+		return;
+	}
+	if (event.key === "/") {
+		const search = outlet.querySelector<HTMLInputElement>('input[type="search"]');
+		if (search) {
+			event.preventDefault();
+			search.focus();
+		}
 	}
 });
 

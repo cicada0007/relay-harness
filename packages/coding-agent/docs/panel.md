@@ -1,9 +1,10 @@
 # The local panel: `relay panel`
 
-`relay panel` opens a control panel for this machine in your browser. It covers:
-- setting up Relay: a model, the default model, a Relay account, a repository, a first task and a first run;
-- following your queues and runs as they happen;
-- pausing or stopping any of them.
+`relay panel` opens a control room for this machine in your browser. It covers:
+- setting up Relay (a model, the default model, a Relay account, a repository, a first task and a first run);
+- whether the loop is improving, and what it costs;
+- the queues, runs and repositories it works on;
+- the ceilings, brakes and audit trail that keep a hand on it.
 
 ```bash
 relay panel
@@ -16,45 +17,162 @@ It prints a link and opens it. The link signs that browser in. Keep it to yourse
 
 - **It runs on your machine.** The server listens on `127.0.0.1` only, and nothing in it loads from another host.
 - **It is its own process.** Queue runs and the daemon never wait on it. Closing the panel, or pressing Ctrl+C where it runs, stops nothing else. `relay queue` works without it.
-- **It keeps nothing of its own.** Every page is read from the files the engine writes: each queue's `queue.json`, each run's `events.jsonl` and report, and the settings, sign-ins and account files. Change a queue from the terminal and the panel shows it within a second.
-- **It changes things only the way the CLI does.** Adding a task, pausing, resuming, retrying, changing a priority, removing a task, starting or stopping a run, and planning a request all go through the same engine calls as `relay queue`. Nothing the panel does is out of reach of the terminal.
+- **It keeps nothing of its own** beyond its audit log and one preference: the benchmark folder, in `~/.relay/agent/panel.json`. Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
+- **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal.
 
 ## Pages
 
-- **Get started.** Six steps, each ticked from what is on disk, not from what you clicked:
-  1. connect a model;
-  2. choose the default model;
-  3. sign in to Relay (optional);
-  4. add a repository;
-  5. add the first task;
-  6. start a run.
-  - **Connecting a model** offers subscription sign-ins only: Claude, ChatGPT and GitHub Copilot. A key still works from the terminal (`relay`, then `/login`).
-  - **Signing in with a Claude subscription:** the panel says, before and after, that a third-party harness draws from extra usage, billed per token.
-  - **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use, and shows each command as it is tried.
-- **Overview.** It shows:
-  - what is running;
-  - what stopped mid-attempt (it resumes when its queue runs again);
-  - what is parked and why, with a Retry button;
-  - spend for today, 7 days and 30 days, by repository and by model;
-  - cost per verified task.
-- **Queue** (one per repository). It shows:
-  - the run working it, with Start, Stop, Pause and Resume;
-  - a box to add work as one task or plan it into several;
-  - the tasks in the order they run;
-  - past runs.
+The left navigation follows the brief's order. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `p` Repos, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
 
-  Clicking a task opens its detail, where a parked task can be sent back with more turns, a spend budget and a note.
-- **Run.** Every event of the run, in words, followed live. Turns are grouped, and the checks, consults and Decider reviews open for detail. The **Report** tab shows the run report.
-- **Account.** Which model providers are connected and how (a subscription, a key, or the environment; never the value), the default model, and the Relay account with sign-out.
-- **Audit.** Every change made from the panel, newest first (see below).
+### Get started
 
-**Brakes.** The top bar has two:
-- **Pause all** pauses every queue. Running attempts finish, and nothing new starts.
-- **Stop all** pauses every queue and stops every run working one. Their attempts go back to the queue and resume on the next run.
+Six steps, each ticked from what is on disk, not from what you clicked:
+1. connect a model;
+2. choose the default model;
+3. sign in to Relay (optional);
+4. add a repository;
+5. add the first task;
+6. start a run.
 
-Both ask for a second click.
+- **Connecting a model** offers subscription sign-ins only: Claude, ChatGPT and GitHub Copilot. A key still works from the terminal (`relay`, then `/login`).
+- **Signing in with a Claude subscription:** the panel says, before and after, that a third-party harness draws from extra usage, billed per token.
+- **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use, and shows each command as it is tried.
 
-**Keyboard shortcuts:** `g` then `o` for Overview, `q` for the first queue, `s` for Get started, `a` for Account, and `u` for Audit.
+### Overview
+
+- **Is it improving:** four indicators, each with its counter-indicator beside it.
+  - **Cost per resolved task.** Model spend in the last 30 days, failed attempts and the Decider included, divided by the tasks verified. Shown with its change against the 30 days before, a daily trend, and a breakdown by worker model. Its counter is the number of tasks resolved.
+  - **Unattended share.** Merged pull requests the queue opened whose head is still the commit Relay pushed, over all pull requests merged in the connected repositories. Its counter is the share of those reverted within 14 days. It needs a GitHub token; without one, the tile says so.
+  - **Task horizon** and **continual learning** say **not yet measurable**, and why: the horizon needs a calibrated estimate of human time, and learning needs tasks split between learning on, off and frozen. Their counters (the parked-task rate, and refinements written) are shown anyway.
+- **Running now:** a card per running task, with its repository, turn, time, spend, model, the last thing it did, and when its run stops starting tasks.
+- **Stopped mid-attempt** (resumes when its queue runs) and **parked, waiting on you** (with Retry).
+- **What it cost:** today, 7 days and 30 days against the ceilings, by repository and by model.
+
+### Queue
+
+Every task on the machine in four columns: backlog, running, parked, and done in the last seven days. Filter by repository.
+
+- **Reorder** a waiting task by dragging it onto another in the same repository, or with its arrows and Top. The run still takes higher priorities first, and nothing can be dragged into Running: the scheduler decides.
+- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog unattended for a number of hours, and pause or resume the queue.
+- A card opens the task in its repository's queue page. The task drawer has three tabs:
+  - **Task:** its details, its budget bars while it runs, why it stopped, and **Resume with the fix applied** for a parked task (more turns, a spend budget, a note).
+  - **Changes:** the task's commits, the files it changed and the patch, against the branch it started from.
+  - **Controls:**
+    - for a waiting or parked task: priority, order, edit the budget, **split into narrower tasks**, and cancel;
+    - for a running task: send a message, change the budget of this attempt, cancel, and its latest checkpoint;
+    - every command sent to the task, and when the run applied it.
+
+A running attempt is reached through the queue's control channel (`control.jsonl`). The run reads it at the end of each turn and logs `control.applied`, so the drawer shows when a command took effect, not just when it was sent. A command reaches an attempt only while a run works it. For a task that stopped mid-attempt, the panel refuses a message or cancel, and saves a new budget for the next attempt.
+
+### Runs
+
+Every queue run on the machine, filterable by repository, state, model and date, and the interactive sessions the daemons hold. A run opens on:
+- **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail.
+- **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, and the Decider's review.
+- **Report:** the run report.
+
+A live run can be stopped from its header.
+
+### Repos
+
+Each repository with a queue:
+- whether its blueprint is verified, stale (changed since its commands last passed) or missing;
+- its open pull requests, spend and autonomy level.
+
+A repository opens on:
+- **Blueprint:** its commands, with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result and its time;
+- **Secrets:** names only;
+- **Scope:** the files a task may change;
+- **Worktrees:** with prune for those whose folders are gone;
+- **Knowledge:** `AGENTS.md` and `CLAUDE.md`, with who last changed them;
+- **Triggers:** which exist, and which do not yet;
+- **Blueprint history:** from git.
+
+### Fleet
+
+This machine:
+- its Relay and Node versions;
+- the queue runs working it, with their heartbeats, and Drain (pause its queue) or Stop;
+- its daemons, with Restart or Shut down;
+- runs that stopped on a provider's usage limit, and when the limit lifts;
+- what the history takes on disk.
+
+A view across machines comes with the hosted control plane.
+
+### Models
+
+- **Providers:** how each is connected (a subscription, a key or the environment; never the value).
+- **Default model.**
+- **The queue's tiers** (Decider, strong, fast), which can be changed for tasks routed from now on, and the table that routes tasks between them. A task already routed keeps its model; the panel never routes on its own.
+- **The price sheet.**
+- **How each model did here:** its tasks, verified tasks, resolved rate, cost per resolved task and median turns.
+
+### Budgets & Policies
+
+Ceilings in three layers: the organization (kept on this machine, in `~/.relay/agent/policies.json`), each repository (in its `queue.json`), then each task.
+- **Organization:** turns per task, spend per task, per day and per month, the highest autonomy level, and how many days of history to keep.
+- **Repository:** turns per task, spend per task and per day, and autonomy. It can never be above the organization's.
+- **Every table cell** shows the ceiling that applies, then the organization's and the repository's.
+- **Refusals and stops:**
+  - `relay queue add`, `plan`, `retry` and `budget`, and the panel, refuse a budget above a ceiling.
+  - A run holds each attempt to the ceilings in force.
+  - A run stops starting tasks once a daily or monthly ceiling is reached (stop reason `ceiling`, exit code 4).
+- **Autonomy:**
+  - `propose` opens draft pull requests, and `deliver` (the default) opens ready ones.
+  - `observe` and `merge` are shown and refused: the engine does not enforce them yet.
+  - Merge on green is off everywhere.
+- **Scope:** each repository's allow and deny lists.
+
+The same settings from the terminal:
+
+```bash
+relay policy --turns 120 --day-usd 25 --month-usd 400 --autonomy propose --retention-days 90
+relay queue policy --turns 80 --usd 5
+```
+
+### Learning
+
+- **What refine has written:** each entry with its kind, scope and source, and Forget, which takes a snapshot first.
+- **What each refinement expected:** labelled as expected, because no run records an observed outcome yet.
+- **Snapshots:** take one, or restore one. Restoring takes a snapshot of the current state first, so it can be undone.
+- **Pause learning:** refine stops writing, and sessions still read what it wrote.
+- **Did it help** stays **not yet measurable** until learning arms exist.
+
+### Experiments
+
+Benchmark studies read from the folder set in Settings (each study's `results.jsonl`, schema `relay.bench.reliability/1`).
+- **Each arm:** its resolved rate with a Wilson 95% interval, its cost per resolved task, and its runs that were not scored.
+- **Separated arms:** two arms count as different only when their intervals do not overlap.
+- **Re-run:** each study offers the command that re-runs five of its tasks, picked at random, with the bench in relay_reliable. The panel does not run it.
+
+### Brakes
+
+Pause all and Stop all are in the top bar on every page; the Brakes page has four:
+- **Pause all:** every queue stops taking tasks, and running attempts finish.
+- **Stop all:** every queue pauses and every queue run stops. Attempts go back to their queues and resume on the next run.
+- **Quarantine a repository:** its run stops, its queue pauses, and nothing runs there, from the panel or the terminal, until the quarantine is lifted on its queue page (`relay queue quarantine`, `relay queue unquarantine`).
+- **Sign a provider out:** removes this machine's sign-in or stored key and pauses the queues whose last run used it. Relay cannot revoke a key at the provider; do that in the provider's console.
+
+Each brake asks for a second click and is written to the audit log.
+
+Below them is the **standing safety view:**
+- the autonomy level in force in each repository, and what set it;
+- quarantined repositories;
+- pull requests the queue opened that were reverted;
+- tasks that got stuck or parked in the last 24 hours;
+- policy blocks.
+
+### Audit
+
+Every change made from the panel, newest first, with before and after where there is one. Filter by area, search, and export as CSV or JSONL.
+
+### Settings
+
+- The Relay account, with sign-out.
+- Retention, and what is older than it in each repository, with Prune now.
+- Integrations: GitHub, sandboxed checks, environment keys.
+- Notifications: what exists, and what does not yet.
+- The benchmark folder.
 
 ## Safety
 
@@ -82,6 +200,14 @@ relay queue resume
 relay queue stop                      # stop the run working this queue; its attempts go back to the queue
 relay queue retry t0003 --turns 120 --usd 5 --note "The staging key is set now"
 relay queue priority t0004 high
+relay queue move t0006 --before t0004
+relay queue budget t0005 --turns 60   # a running task gets it at the end of its turn
+relay queue split t0007 "Move the loader" "Test the loader"
+relay queue message t0005 "Use the fixture in test/data"
+relay queue cancel t0008 --note "Not needed"
+relay queue quarantine "a leaked key"
+relay queue prune --days 90
+relay learning snapshot "before the refactor"
 ```
 
 See [Working a backlog](queue.md).

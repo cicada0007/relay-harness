@@ -1,0 +1,227 @@
+/**
+ * The Fleet page (D-56): this machine, the daemons it runs, the queue runs working its repositories, what their
+ * history takes on disk, and runs that stopped on a provider's usage limit. The panel is local, so the fleet is one
+ * machine; a hosted view of several is a later phase (D-53).
+ */
+
+import { readdir, stat } from "node:fs/promises";
+import { cpus, hostname, platform } from "node:os";
+import { join } from "node:path";
+import { type DaemonInfo, discoverDaemons } from "../cli/daemon-ps.js";
+import { VERSION } from "../config.js";
+import { DaemonClient } from "../modes/daemon/daemon-client.js";
+import type { PanelDaemon, PanelFleet, PanelSessionRow } from "./api-types.js";
+import type { PanelState } from "./state.js";
+
+const DISCOVERY_CACHE_MS = 10_000;
+const DISK_CACHE_MS = 60_000;
+const DAEMON_TIMEOUT_MS = 3_000;
+const HEARTBEAT_STALE_MS = 5 * 60 * 1000;
+
+export class FleetReader {
+	private daemons: { at: number; value: Promise<DaemonInfo[]> } | undefined;
+	private disk: { at: number; value: Promise<PanelFleet["disk"]> } | undefined;
+
+	constructor(
+		private readonly state: PanelState,
+		private readonly agentDir: string,
+		private readonly discover: () => Promise<DaemonInfo[]> = discoverDaemons,
+	) {}
+
+	async fleet(): Promise<PanelFleet> {
+		const now = Date.now();
+		let daemons: PanelDaemon[] = [];
+		let daemonsNote: string | undefined;
+		try {
+			daemons = (await this.discovered()).map(toPanelDaemon);
+		} catch (error) {
+			daemonsNote = `Daemons could not be listed: ${error instanceof Error ? error.message : String(error)}`;
+		}
+		const queueRuns: PanelFleet["queueRuns"] = [];
+		const providerWaits: PanelFleet["providerWaits"] = [];
+		for (const queue of await this.state.queues()) {
+			const runs = await this.state.runs(queue.key);
+			if (queue.run) {
+				const latest = runs.find((run) => run.finishedAt === undefined);
+				const events = latest ? await this.state.runEvents(queue.key, latest.id) : [];
+				const until = events.find((event) => event.type === "run.started")?.until;
+				queueRuns.push({
+					queueKey: queue.key,
+					queueName: queue.name,
+					pid: queue.run.pid,
+					heartbeatAt: queue.run.heartbeatAt,
+					responding: now - queue.run.heartbeatAt < HEARTBEAT_STALE_MS,
+					...(latest ? { runId: latest.id, startedAt: latest.startedAt } : {}),
+					...(typeof until === "string" && Number.isFinite(Date.parse(until)) ? { until: Date.parse(until) } : {}),
+				});
+			}
+			for (const run of runs.slice(0, 20)) {
+				if (run.stopReason !== "provider_limit") continue;
+				const finished = [...(await this.state.runEvents(queue.key, run.id))]
+					.reverse()
+					.find((event) => event.type === "run.finished");
+				const limit = finished?.providerLimit as { message?: unknown; retryAt?: unknown } | undefined;
+				providerWaits.push({
+					queueKey: queue.key,
+					queueName: queue.name,
+					runId: run.id,
+					at: run.finishedAt ?? run.startedAt,
+					message: typeof limit?.message === "string" ? limit.message : "the model provider's usage limit",
+					...(typeof limit?.retryAt === "number" ? { retryAt: limit.retryAt } : {}),
+				});
+			}
+		}
+		providerWaits.sort((left, right) => right.at - left.at);
+		return {
+			machine: {
+				hostname: hostname(),
+				platform: platform(),
+				cpus: cpus().length,
+				relayVersion: VERSION,
+				nodeVersion: process.versions.node,
+			},
+			daemons,
+			...(daemonsNote ? { daemonsNote } : {}),
+			queueRuns,
+			disk: await this.diskUse(),
+			providerWaits: providerWaits.slice(0, 20),
+			capacity: { concurrentTasksPerRun: 1 },
+		};
+	}
+
+	/** Interactive sessions the daemons hold, for the Runs page. */
+	async sessions(): Promise<{ sessions: PanelSessionRow[]; note?: string }> {
+		let daemons: DaemonInfo[];
+		try {
+			daemons = await this.discovered();
+		} catch (error) {
+			return {
+				sessions: [],
+				note: `Daemons could not be listed: ${error instanceof Error ? error.message : String(error)}`,
+			};
+		}
+		const sessions: PanelSessionRow[] = [];
+		for (const daemon of daemons.filter((candidate) => candidate.status === "current")) {
+			const client = new DaemonClient(daemon.socketPath);
+			try {
+				await client.connect(DAEMON_TIMEOUT_MS);
+				await client.waitForHello(DAEMON_TIMEOUT_MS);
+				const response = await client.request({ type: "list" }, DAEMON_TIMEOUT_MS);
+				const listed =
+					response.success && response.data && typeof response.data === "object"
+						? (response.data as { sessions?: unknown }).sessions
+						: undefined;
+				for (const entry of Array.isArray(listed) ? listed : []) {
+					const summary = entry as {
+						sessionId?: unknown;
+						sessionName?: unknown;
+						cwd?: unknown;
+						model?: { provider?: unknown; id?: unknown };
+						isStreaming?: unknown;
+						lifecycle?: unknown;
+						lastActivityAt?: unknown;
+					};
+					if (typeof summary.sessionId !== "string") continue;
+					const lastActivity =
+						typeof summary.lastActivityAt === "string" ? Date.parse(summary.lastActivityAt) : Number.NaN;
+					sessions.push({
+						id: summary.sessionId,
+						...(typeof summary.sessionName === "string" ? { title: summary.sessionName } : {}),
+						...(typeof summary.cwd === "string" ? { cwd: summary.cwd } : {}),
+						...(typeof summary.model?.provider === "string" && typeof summary.model.id === "string"
+							? { model: `${summary.model.provider}/${summary.model.id}` }
+							: {}),
+						state:
+							summary.isStreaming === true
+								? "working"
+								: typeof summary.lifecycle === "string"
+									? summary.lifecycle
+									: "idle",
+						...(Number.isFinite(lastActivity) ? { updatedAt: lastActivity } : {}),
+						...(daemon.pid ? { daemonPid: daemon.pid } : {}),
+					});
+				}
+			} catch {
+				// A daemon that does not answer is shown on the Fleet page; its sessions are skipped here.
+			} finally {
+				client.close();
+			}
+		}
+		return { sessions };
+	}
+
+	/** Sends `restart` or `shutdown` to one daemon, found by its socket. */
+	async command(socketPath: string, action: "restart" | "shutdown"): Promise<void> {
+		const known = (await this.discovered()).find((daemon) => daemon.socketPath === socketPath);
+		if (!known) throw new Error("No daemon listens on that socket.");
+		const client = new DaemonClient(socketPath);
+		try {
+			await client.connect(DAEMON_TIMEOUT_MS);
+			await client.waitForHello(DAEMON_TIMEOUT_MS);
+			const response = await client.request({ type: action }, 10_000);
+			if (!response.success) throw new Error(response.error);
+		} finally {
+			client.close();
+			this.daemons = undefined;
+		}
+	}
+
+	private discovered(): Promise<DaemonInfo[]> {
+		const now = Date.now();
+		if (!this.daemons || now - this.daemons.at > DISCOVERY_CACHE_MS) {
+			const value = this.discover();
+			value.catch(() => {
+				this.daemons = undefined;
+			});
+			this.daemons = { at: now, value };
+		}
+		return this.daemons.value;
+	}
+
+	private diskUse(): Promise<PanelFleet["disk"]> {
+		const now = Date.now();
+		if (!this.disk || now - this.disk.at > DISK_CACHE_MS) {
+			const places: Array<[string, string]> = [
+				["Queues: runs, sessions, worktrees", join(this.agentDir, "supervisor")],
+				["Interactive sessions", join(this.agentDir, "sessions")],
+				["Learning", join(this.agentDir, "harness")],
+			];
+			this.disk = {
+				at: now,
+				value: Promise.all(places.map(async ([label, path]) => ({ label, path, bytes: await folderBytes(path) }))),
+			};
+		}
+		return this.disk.value;
+	}
+}
+
+function toPanelDaemon(info: DaemonInfo): PanelDaemon {
+	return {
+		socketPath: info.socketPath,
+		...(info.pid === undefined ? {} : { pid: info.pid }),
+		...(info.version === undefined ? {} : { version: info.version }),
+		...(info.uptimeSeconds === undefined ? {} : { uptimeSeconds: info.uptimeSeconds }),
+		...(info.sessionCount === undefined ? {} : { sessionCount: info.sessionCount }),
+		status: info.status,
+		isDefault: info.isDefault,
+	};
+}
+
+/** Bytes under a folder, not following links. Git objects inside worktrees are counted where they sit. */
+export async function folderBytes(path: string): Promise<number> {
+	let total = 0;
+	const pending = [path];
+	while (pending.length > 0) {
+		const current = pending.pop() as string;
+		const entries = await readdir(current, { withFileTypes: true }).catch(() => []);
+		for (const entry of entries) {
+			const child = join(current, entry.name);
+			if (entry.isDirectory()) {
+				pending.push(child);
+			} else if (entry.isFile()) {
+				total += (await stat(child).catch(() => undefined))?.size ?? 0;
+			}
+		}
+	}
+	return total;
+}

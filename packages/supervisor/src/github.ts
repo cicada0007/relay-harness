@@ -4,6 +4,8 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const USER_AGENT = "relay-queue";
 const MAX_ISSUE_PAGES = 5;
+/** Pages of 100 read when looking back over merged pull requests or commits. */
+const MAX_HISTORY_PAGES = 5;
 
 export const GITHUB_API = "https://api.github.com";
 
@@ -131,11 +133,11 @@ export async function listOpenIssuesWithLabel(
 	return issues;
 }
 
-/** Opens a pull request, or returns the one already open for the branch. */
+/** Opens a pull request, or returns the one already open for the branch. A draft is opened only when `draft` is true. */
 export async function createPullRequest(
 	token: string,
 	fullName: string,
-	pull: { title: string; head: string; base: string; body: string },
+	pull: { title: string; head: string; base: string; body: string; draft?: boolean },
 	api?: string,
 ): Promise<{ number: number; url: string }> {
 	const [owner] = fullName.split("/");
@@ -150,8 +152,129 @@ export async function createPullRequest(
 	}
 	const created = await request<{ number: number; html_url: string }>(token, `/repos/${fullName}/pulls`, {
 		method: "POST",
-		body: pull,
+		body: {
+			title: pull.title,
+			head: pull.head,
+			base: pull.base,
+			body: pull.body,
+			...(pull.draft ? { draft: true } : {}),
+		},
 		api,
 	});
 	return { number: created.number, url: created.html_url };
+}
+
+export interface MergedPullRequest {
+	number: number;
+	url: string;
+	title: string;
+	/** The branch the pull request was opened from. */
+	headRef: string;
+	headSha: string;
+	/** The commit the merge made on the base branch. */
+	mergeSha: string;
+	mergedAt: number;
+}
+
+interface PullResponse {
+	number: number;
+	html_url: string;
+	title: string;
+	updated_at: string;
+	merged_at: string | null;
+	merge_commit_sha: string | null;
+	head: { ref: string; sha: string };
+}
+
+/**
+ * Pull requests merged at or after `sinceMs`, most recently updated first. A merged pull request's last update is at or
+ * after its merge, so the listing stops at the first one last updated before `sinceMs`.
+ */
+export async function listMergedPullRequests(
+	token: string,
+	fullName: string,
+	sinceMs: number,
+	api?: string,
+): Promise<MergedPullRequest[]> {
+	const merged: MergedPullRequest[] = [];
+	for (let page = 1; page <= MAX_HISTORY_PAGES; page++) {
+		const data = await request<PullResponse[]>(
+			token,
+			`/repos/${fullName}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`,
+			{ api },
+		);
+		let older = false;
+		for (const pull of data) {
+			if (Date.parse(pull.updated_at) < sinceMs) {
+				older = true;
+				break;
+			}
+			const mergedAt = pull.merged_at === null ? Number.NaN : Date.parse(pull.merged_at);
+			if (!(mergedAt >= sinceMs)) {
+				continue;
+			}
+			merged.push({
+				number: pull.number,
+				url: pull.html_url,
+				title: pull.title,
+				headRef: pull.head.ref,
+				headSha: pull.head.sha,
+				mergeSha: pull.merge_commit_sha ?? "",
+				mergedAt,
+			});
+		}
+		if (older || data.length < 100) {
+			break;
+		}
+	}
+	return merged;
+}
+
+export interface RevertCommit {
+	sha: string;
+	/** The commits it says it reverts. */
+	reverts: string[];
+	date: number;
+}
+
+interface CommitResponse {
+	sha: string;
+	commit: {
+		message: string;
+		committer: { date?: string } | null;
+		author: { date?: string } | null;
+	};
+}
+
+/** Commits on the default branch since `sinceMs` whose message says "This reverts commit <sha>". */
+export async function listRevertCommits(
+	token: string,
+	fullName: string,
+	sinceMs: number,
+	api?: string,
+): Promise<RevertCommit[]> {
+	const since = encodeURIComponent(new Date(sinceMs).toISOString());
+	const reverts: RevertCommit[] = [];
+	for (let page = 1; page <= MAX_HISTORY_PAGES; page++) {
+		// Without `sha`, GitHub lists the default branch.
+		const data = await request<CommitResponse[]>(
+			token,
+			`/repos/${fullName}/commits?since=${since}&per_page=100&page=${page}`,
+			{ api },
+		);
+		for (const item of data) {
+			const shas = [...item.commit.message.matchAll(/This reverts commit ([0-9a-f]{7,40})/giu)].flatMap((match) =>
+				match[1] ? [match[1].toLowerCase()] : [],
+			);
+			if (shas.length === 0) {
+				continue;
+			}
+			const date = Date.parse(item.commit.committer?.date ?? item.commit.author?.date ?? "");
+			reverts.push({ sha: item.sha, reverts: [...new Set(shas)], date: Number.isFinite(date) ? date : 0 });
+		}
+		if (data.length < 100) {
+			break;
+		}
+	}
+	return reverts;
 }

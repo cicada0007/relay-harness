@@ -304,6 +304,52 @@ describe("SettingsManager", () => {
 			expect(settings.turnInterval).toBe(5);
 			expect(settings.cooldownMs).toBe(1000);
 		});
+
+		it("turns refinement off and on, keeping the other autoRefine settings", async () => {
+			const settingsPath = join(agentDir, "settings.json");
+			writeFileSync(settingsPath, JSON.stringify({ autoRefine: { turnInterval: 5, compact: false } }));
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			manager.setAutoRefineEnabled(false);
+			await manager.flush();
+
+			expect(JSON.parse(readFileSync(settingsPath, "utf-8")).autoRefine).toEqual({
+				turnInterval: 5,
+				compact: false,
+				enabled: false,
+			});
+			expect(manager.getAutoRefineSettings()).toMatchObject({ enabled: false, turnInterval: 5, compact: false });
+			manager.setAutoRefineEnabled(true);
+			await manager.flush();
+			expect(SettingsManager.create(projectDir, agentDir).getAutoRefineSettings().enabled).toBe(true);
+		});
+	});
+
+	describe("model tiers", () => {
+		it("replaces the global tiers, drops empty ones, and keeps the rest of the models settings", async () => {
+			const settingsPath = join(agentDir, "settings.json");
+			writeFileSync(
+				settingsPath,
+				JSON.stringify({ models: { tiers: { fast: "old/fast" }, deciderShare: 0.2 }, theme: "dark" }),
+			);
+			const manager = SettingsManager.create(projectDir, agentDir);
+
+			manager.setModelTiers({ decider: " openai/gpt-5.6 ", strong: "anthropic/opus", fast: "" });
+			await manager.flush();
+
+			const saved = JSON.parse(readFileSync(settingsPath, "utf-8"));
+			expect(saved.models).toEqual({
+				tiers: { decider: "openai/gpt-5.6", strong: "anthropic/opus" },
+				deciderShare: 0.2,
+			});
+			expect(saved.theme).toBe("dark");
+			expect(manager.getModelsSettings().tiers).toEqual({ decider: "openai/gpt-5.6", strong: "anthropic/opus" });
+
+			manager.setModelTiers({});
+			await manager.flush();
+			expect(JSON.parse(readFileSync(settingsPath, "utf-8")).models).toEqual({ deciderShare: 0.2 });
+			expect(manager.getModelsSettings().tiers).toBeUndefined();
+		});
 	});
 
 	describe("recentModels", () => {

@@ -30,6 +30,8 @@ export interface ReportData {
 	error?: string;
 	/** The usage limit that stopped the run, when one did. */
 	providerLimit?: { message: string; retryAt?: number };
+	/** The spending ceiling that stopped the run, when one did. */
+	ceiling?: string;
 	spendCapUsd?: number;
 	/** The Decider's review of the run, once the run ended (D-49). */
 	review?: ReportReview;
@@ -39,8 +41,11 @@ export interface ReportData {
 	timeline: DatedLine[];
 }
 
-/** verified and parked are final; unfinished is a task the run started and did not finish. */
-export type TaskState = "verified" | "parked" | "unfinished";
+/**
+ * verified and parked are final; removed is a task a person took off the queue, by cancelling or splitting it;
+ * unfinished is a task the run started and did not finish.
+ */
+export type TaskState = "verified" | "parked" | "removed" | "unfinished";
 
 export interface ReportTask {
 	id: string;
@@ -70,6 +75,8 @@ export interface ReportTask {
 	/** How the last attempt ended. */
 	outcome?: AttemptOutcome;
 	parkedReason?: string;
+	/** Why a person took the task off the queue, once it is removed. */
+	removedReason?: string;
 	/** The pull request's URL. */
 	pullRequest?: string;
 	publishError?: string;

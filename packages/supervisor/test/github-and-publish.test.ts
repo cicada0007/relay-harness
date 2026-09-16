@@ -4,7 +4,14 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { newRunId, RunEventLog } from "../src/events.js";
-import { createPullRequest, getIssue, listOpenIssuesWithLabel, resolveGitHubToken } from "../src/github.js";
+import {
+	createPullRequest,
+	getIssue,
+	listMergedPullRequests,
+	listOpenIssuesWithLabel,
+	listRevertCommits,
+	resolveGitHubToken,
+} from "../src/github.js";
 import { pullRequestBody, pullRequestTitle } from "../src/publish.js";
 import { formatDuration } from "../src/report/format.js";
 import type { Task } from "../src/types.js";
@@ -148,6 +155,120 @@ describe("GitHub client", () => {
 		});
 		await expect(createPullRequest("tok", "acme/app", pull, api)).rejects.toThrow("422");
 		expect(JSON.parse(seen[1]?.body ?? "")).toEqual(pull);
+	});
+
+	it("opens a draft only when asked", async () => {
+		handler = (request, _body, response) => {
+			if (request.method === "GET") {
+				json(response, 200, []);
+				return;
+			}
+			json(response, 201, { number: 8, html_url: "https://github.com/acme/app/pull/8" });
+		};
+		const pull = { title: "t", head: "h", base: "main", body: "b" };
+
+		await createPullRequest("tok", "acme/app", { ...pull, draft: true }, api);
+		await createPullRequest("tok", "acme/app", { ...pull, draft: false }, api);
+
+		const posts = seen.filter((request) => request.method === "POST").map((request) => JSON.parse(request.body));
+		expect(posts).toEqual([{ ...pull, draft: true }, pull]);
+	});
+
+	it("lists pull requests merged since a time, stopping at the first one updated before it", async () => {
+		const since = Date.parse("2026-09-10T00:00:00Z");
+		const pull = (number: number, updated: string, merged: string | null) => ({
+			number,
+			html_url: `https://github.com/acme/app/pull/${number}`,
+			title: `PR ${number}`,
+			updated_at: updated,
+			merged_at: merged,
+			merge_commit_sha: merged ? `m${number}` : null,
+			head: { ref: `relay/pr-${number}`, sha: `h${number}` },
+		});
+		handler = (request, _body, response) => {
+			const page = new URL(request.url ?? "", "http://x").searchParams.get("page");
+			if (page === "1") {
+				json(response, 200, [
+					pull(1, "2026-09-12T00:00:00Z", "2026-09-11T00:00:00Z"),
+					pull(2, "2026-09-11T00:00:00Z", null),
+					// Merged before the window, updated inside it.
+					pull(3, "2026-09-11T00:00:00Z", "2026-09-01T00:00:00Z"),
+					...Array.from({ length: 97 }, (_, index) =>
+						pull(10 + index, "2026-09-10T12:00:00Z", "2026-09-10T06:00:00Z"),
+					),
+				]);
+				return;
+			}
+			json(response, 200, [
+				pull(200, "2026-09-10T01:00:00Z", "2026-09-10T00:00:00Z"),
+				pull(201, "2026-09-09T00:00:00Z", "2026-09-09T00:00:00Z"),
+				pull(202, "2026-09-11T00:00:00Z", "2026-09-11T00:00:00Z"),
+			]);
+		};
+
+		const merged = await listMergedPullRequests("tok", "acme/app", since, api);
+
+		expect(merged[0]).toEqual({
+			number: 1,
+			url: "https://github.com/acme/app/pull/1",
+			title: "PR 1",
+			headRef: "relay/pr-1",
+			headSha: "h1",
+			mergeSha: "m1",
+			mergedAt: Date.parse("2026-09-11T00:00:00Z"),
+		});
+		expect(merged.map((item) => item.number)).not.toContain(2);
+		expect(merged.map((item) => item.number)).not.toContain(3);
+		expect(merged.at(-1)?.number).toBe(200);
+		expect(merged).toHaveLength(99);
+		expect(seen).toHaveLength(2);
+		const query = new URL(seen[0]?.url ?? "", "http://x").searchParams;
+		expect(Object.fromEntries(query)).toMatchObject({
+			state: "closed",
+			sort: "updated",
+			direction: "desc",
+			per_page: "100",
+		});
+	});
+
+	it("finds commits on the default branch that revert other commits", async () => {
+		handler = (_request, _body, response) => {
+			json(response, 200, [
+				{
+					sha: "r1",
+					commit: {
+						message:
+							'Revert "Add a helper"\n\nThis reverts commit ABCDEF1234567.\nThis reverts commit abcdef1234567.',
+						committer: { date: "2026-09-12T08:00:00Z" },
+						author: null,
+					},
+				},
+				{ sha: "c2", commit: { message: "Fix the build", committer: null, author: null } },
+				{
+					sha: "r3",
+					commit: {
+						message: "Undo it\n\nThis reverts commit 0123456789abcdef0123456789abcdef01234567.",
+						committer: null,
+						author: { date: "2026-09-11T08:00:00Z" },
+					},
+				},
+			]);
+		};
+
+		const reverts = await listRevertCommits("tok", "acme/app", Date.parse("2026-09-10T00:00:00Z"), api);
+
+		expect(reverts).toEqual([
+			{ sha: "r1", reverts: ["abcdef1234567"], date: Date.parse("2026-09-12T08:00:00Z") },
+			{
+				sha: "r3",
+				reverts: ["0123456789abcdef0123456789abcdef01234567"],
+				date: Date.parse("2026-09-11T08:00:00Z"),
+			},
+		]);
+		const url = new URL(seen[0]?.url ?? "", "http://x");
+		expect(url.pathname).toBe("/repos/acme/app/commits");
+		expect(url.searchParams.get("since")).toBe("2026-09-10T00:00:00.000Z");
+		expect(url.searchParams.has("sha")).toBe(false);
 	});
 });
 

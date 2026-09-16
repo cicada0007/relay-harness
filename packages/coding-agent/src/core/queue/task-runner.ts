@@ -16,6 +16,10 @@
  * A session that shows a stuck signal is stopped at the end of that turn, and the task's model is asked whether the
  * task can still be finished (D-43). If not, the attempt ends stuck. If so, the attempt goes on once in a fresh session
  * from a handoff note, with its budgets carried; stuck again, it ends stuck.
+ *
+ * A person can steer a live attempt through the queue's control channel: a message is steered into the session, a new
+ * budget takes effect at once, and a cancel stops the session at the end of its turn. Commands are read at the start of
+ * each session and after each turn.
  */
 
 import { existsSync } from "node:fs";
@@ -25,6 +29,8 @@ import {
 	BLOCKED_NOTE,
 	type ConsultAnswer,
 	type ConsultReason,
+	type ControlCommand,
+	ControlFollower,
 	EXPECTED_CHANGED_LINES,
 	MAX_DESIGN_CONSULTS,
 	MAX_DONE_RETURNS,
@@ -137,6 +143,12 @@ export interface QueueTaskRunnerOptions {
 	decider?: DeciderAccess;
 	/** Receives what each task session cost when it ends, for `/account` reporting (D-24). */
 	onSessionUsage?: (usage: SessionUsage, task: Task) => void;
+	/** The queue folder whose control channel live attempts follow. Without one, nothing steers a running attempt. */
+	controlDir?: string;
+	/** Commands sent before this time are ignored. Default: when the runner was made. */
+	controlSince?: number;
+	/** The ceilings in force when an attempt starts (D-56). Its budgets are held to them. */
+	ceilings?: () => { turns?: number; usd?: number };
 	log?: (line: string) => void;
 }
 
@@ -207,6 +219,8 @@ interface SessionEnd {
 	stoppedAtTurnBudget?: boolean;
 	/** The budget that ran out, when one did. */
 	budget?: "turns" | "spend";
+	/** A person cancelled the attempt: their note, or "" when they left none. */
+	cancelled?: string;
 	stuck?: {
 		finding: StuckFinding;
 		/** Absent when the model was not asked again, after a fresh start. */
@@ -221,10 +235,17 @@ export class QueueTaskRunner implements TaskRunner {
 	private readonly limits: QueueAgentLimits;
 	/** Session managers of attempts in progress, so a queue event lands in the live session instead of racing it. */
 	private readonly live = new Map<string, SessionManager>();
+	/** One reader of the control channel for every attempt this runner works. */
+	private readonly control: ControlFollower | undefined;
+	/** Commands read for tasks other than the one that read them, kept until that task's session looks. */
+	private readonly unread = new Map<string, ControlCommand[]>();
 
 	constructor(private readonly options: QueueTaskRunnerOptions) {
 		this.agentDir = options.agentDir ?? getAgentDir();
 		this.limits = { ...DEFAULT_QUEUE_LIMITS, ...options.limits };
+		this.control = options.controlDir
+			? new ControlFollower(options.controlDir, options.controlSince ?? Date.now())
+			: undefined;
 	}
 
 	/** Fails fast on a bad model or missing credentials, before any task is claimed. Returns `provider/model-id`. */
@@ -236,6 +257,11 @@ export class QueueTaskRunner implements TaskRunner {
 
 	async run(request: RunRequest): Promise<RunResult> {
 		const { task, cwd, signal } = request;
+		const ceilings = this.options.ceilings?.();
+		if (ceilings) {
+			// D-56: an attempt never has more to use than the ceilings in force now allow.
+			task.budgets = clampToCeilings(task.budgets, ceilings);
+		}
 		const resuming = task.sessionFile !== undefined && existsSync(task.sessionFile);
 		let sessionManager =
 			resuming && task.sessionFile
@@ -274,6 +300,7 @@ export class QueueTaskRunner implements TaskRunner {
 			...(end.blocked ? { blocked: true } : {}),
 			...(end.stoppedAtTurnBudget ? { stoppedAtTurnBudget: true } : {}),
 			...(end.budget ? { budget: end.budget } : {}),
+			...(end.cancelled === undefined ? {} : { cancelled: end.cancelled }),
 			...extra,
 		});
 		if (task.budgets.turns - state.turns <= 0) {
@@ -341,7 +368,9 @@ export class QueueTaskRunner implements TaskRunner {
 	): Promise<SessionEnd> {
 		const { task, cwd, gates, signal } = request;
 		const limits = this.limits;
-		const turnBudget = task.budgets.turns;
+		// A person may change both while the session runs (see `applyControl`).
+		let turnBudget = task.budgets.turns;
+		let usdBudget = task.budgets.usd;
 		const remainingTurns = turnBudget - state.turns;
 		// D-46: a routed task runs on its route's model, and its subagents may use no other.
 		const modelSpec = task.route?.model ?? this.options.model;
@@ -417,13 +446,88 @@ export class QueueTaskRunner implements TaskRunner {
 		const blockedNote = join(cwd, BLOCKED_NOTE);
 		const blockedAtStart = existsSync(blockedNote);
 		let blocked = false;
+		let cancelled: string | undefined;
 		const abort = () => {
 			// Queued directions are cleared first, so a stopped session cannot be held open by one (D-48).
 			runtime.session.clearQueue();
 			void runtime.session.abort();
 		};
+		const spent = () => state.carried.costUsd + state.spend.costUsd;
+		const applied = (command: ControlCommand, details: Record<string, unknown>) => {
+			this.options.log?.(`${task.id} applied ${command.action} ${command.id} from the control channel`);
+			request.onEvent?.({ type: "control.applied", commandId: command.id, action: command.action, ...details });
+		};
+		// Messages that arrived while the session was not running go with its next prompt: steering an idle session
+		// would start a turn of its own.
+		const held: Array<ControlCommand & { action: "message" }> = [];
+		const withHeld = (text: string): string => {
+			const told = held.splice(0);
+			for (const command of told) {
+				applied(command, { text: command.text });
+			}
+			return [text, ...told.map((command) => personSays(command.text))].join("\n\n");
+		};
+		// A person's command from the control channel, applied to this session.
+		const applyControl = async (command: ControlCommand) => {
+			let details: Record<string, unknown>;
+			switch (command.action) {
+				case "message":
+					if (!running) {
+						held.push(command);
+						return;
+					}
+					details = { text: command.text };
+					await runtime.session.steer(personSays(command.text), undefined, { resumeIfIdle: false });
+					break;
+				case "budget": {
+					details = {};
+					if (command.turns !== undefined) {
+						// Never below what is already used: the turn in progress gets to end.
+						const turns = Math.max(command.turns, state.turns + 1);
+						if (turns > turnBudget) {
+							runtime.session.extendAutonomousTurns(turns - turnBudget);
+						}
+						turnBudget = turns;
+						details.turns = turns;
+					}
+					if (command.usd !== undefined) {
+						usdBudget = command.usd;
+						details.usd = command.usd;
+					}
+					task.budgets = { turns: turnBudget, ...(usdBudget === undefined ? {} : { usd: usdBudget }) };
+					if (usdBudget !== undefined && !overBudget && spent() >= usdBudget) {
+						overBudget = true;
+						abort();
+					}
+					break;
+				}
+				case "cancel":
+					details = command.note ? { note: command.note } : {};
+					if (cancelled === undefined) {
+						cancelled = command.note ?? "";
+						abort();
+					}
+					break;
+			}
+			applied(command, details);
+		};
+		// A channel that cannot be read is logged, never fatal: the attempt goes on as it was.
+		const readControl = async () => {
+			try {
+				for (const command of await this.takeControl(task.id)) {
+					await applyControl(command);
+				}
+			} catch (error) {
+				this.options.log?.(`${task.id} could not apply the control channel: ${errorText(error)}`);
+			}
+		};
+		const pollControl = () => {
+			if (this.control) {
+				pending.push(readControl());
+			}
+		};
 		// D-48: consults that start mid-run. Their directions are steered in while the session runs, and dropped after.
-		let running = true;
+		let running = false;
 		const pending: Promise<void>[] = [];
 		const startConsult = (reason: ConsultReason, input: { why: string; detail: string; failingCheck?: string }) => {
 			if (!consults || !running) {
@@ -530,6 +634,8 @@ export class QueueTaskRunner implements TaskRunner {
 				state.turns++;
 				sessionTurn++;
 				recordTurn(state.turns, event.toolResults.length);
+				// Read now, applied as soon as it is read: a raised budget or a cancel is settled before the session ends.
+				pollControl();
 				// D-38: a BLOCKED.md written this turn ends the attempt now, not when its turns run out.
 				if (!blocked && !blockedAtStart && existsSync(blockedNote)) {
 					blocked = true;
@@ -575,8 +681,7 @@ export class QueueTaskRunner implements TaskRunner {
 				return;
 			}
 			state.spend.add(event.message as AssistantMessage);
-			const usdBudget = task.budgets.usd;
-			if (usdBudget !== undefined && !overBudget && state.carried.costUsd + state.spend.costUsd >= usdBudget) {
+			if (usdBudget !== undefined && !overBudget && spent() >= usdBudget) {
 				overBudget = true;
 				abort();
 			}
@@ -592,13 +697,17 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			await connection.bindHeadlessExtensions();
 			signal.throwIfAborted();
+			if (this.control) {
+				// What was sent while the attempt was being prepared, before the first model call.
+				await readControl();
+			}
 			const work = async (text: string) => {
 				running = true;
 				try {
-					await connection.promptAndWait(text);
+					await connection.promptAndWait(withHeld(text));
 					await connection.waitForHeadlessCompletion();
 				} catch (error) {
-					if (!overBudget && !outOfTurns && !blocked && !stopped.stuck) {
+					if (!overBudget && !outOfTurns && !blocked && !stopped.stuck && cancelled === undefined) {
 						throw error;
 					}
 				} finally {
@@ -606,20 +715,33 @@ export class QueueTaskRunner implements TaskRunner {
 					await settle(pending);
 				}
 			};
-			await work(prompt);
+			if (cancelled === undefined) {
+				await work(prompt);
+			}
 			while (true) {
 				signal.throwIfAborted();
+				if (cancelled !== undefined) {
+					return { ...end, cancelled };
+				}
 				if (overBudget) {
 					return {
 						...end,
 						budget: "spend",
-						error: `it spent ${formatUsd(state.carried.costUsd + state.spend.costUsd)}, reaching its limit of ${formatUsd(task.budgets.usd ?? 0)} per attempt`,
+						error: `it spent ${formatUsd(spent())}, reaching its limit of ${formatUsd(usdBudget ?? 0)} per attempt`,
 					};
 				}
 				if (blocked) {
 					return { ...end, blocked: true };
 				}
 				if (outOfTurns) {
+					if (state.turns < turnBudget) {
+						// A person raised the turn budget as the old one ran out: the attempt goes on.
+						outOfTurns = false;
+						await work(
+							`A person raised this attempt's turn budget to ${turnBudget}. Carry on with the task from where you stopped.`,
+						);
+						continue;
+					}
 					return { ...end, stoppedAtTurnBudget: true, budget: "turns" };
 				}
 				if (stopped.stuck) {
@@ -659,6 +781,10 @@ export class QueueTaskRunner implements TaskRunner {
 				await work(sendBackText(answer));
 			}
 		} finally {
+			if (held.length > 0) {
+				// Not delivered in this session: the attempt's next session, or the task's next attempt, gets them.
+				this.unread.set(task.id, [...held, ...(this.unread.get(task.id) ?? [])]);
+			}
 			this.live.delete(task.id);
 			unsubscribe();
 			signal.removeEventListener("abort", abort);
@@ -726,6 +852,21 @@ export class QueueTaskRunner implements TaskRunner {
 			`${task.id} ${answer.viable ? "can still be finished" : "cannot be finished"}, its model says: ${answer.reason}`,
 		);
 		return { ...stuck, answer };
+	}
+
+	/** The control commands for `taskId` read so far and not yet applied. Commands for other tasks are kept for them. */
+	private async takeControl(taskId: string): Promise<ControlCommand[]> {
+		if (!this.control) {
+			return [];
+		}
+		for (const command of await this.control.next()) {
+			const kept = this.unread.get(command.taskId) ?? [];
+			kept.push(command);
+			this.unread.set(command.taskId, kept);
+		}
+		const mine = this.unread.get(taskId) ?? [];
+		this.unread.delete(taskId);
+		return mine;
 	}
 
 	/** Records a queue state change in the task's session as a `relay.queue` entry, when the task has a session. */
@@ -902,6 +1043,17 @@ export function lastModelFailure(
 		return { error, providerLimit: { message: error, ...(retryAt === undefined ? {} : { retryAt }) } };
 	}
 	return undefined;
+}
+
+function personSays(text: string): string {
+	return `A person watching the run says: ${text}`;
+}
+
+/** The budgets held to the ceilings: the lower of each, and the spend ceiling for a task without a spend budget. */
+function clampToCeilings(budgets: Task["budgets"], ceilings: { turns?: number; usd?: number }): Task["budgets"] {
+	const turns = ceilings.turns === undefined ? budgets.turns : Math.min(budgets.turns, ceilings.turns);
+	const usd = ceilings.usd === undefined ? budgets.usd : Math.min(budgets.usd ?? ceilings.usd, ceilings.usd);
+	return { turns, ...(usd === undefined ? {} : { usd }) };
 }
 
 async function settle(pending: Promise<void>[]): Promise<void> {

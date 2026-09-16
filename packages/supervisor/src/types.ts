@@ -136,6 +136,10 @@ export interface Task {
 	initialized?: boolean;
 	/** Runs that died during the current attempt. Cleared when an attempt finishes (D-41). */
 	recoveries?: number;
+	/** Why a person took the task off the queue: cancelled, with their note, or split into other tasks. */
+	removedReason?: string;
+	/** The task this one is a part of, when a person split that task. */
+	splitFrom?: string;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -161,11 +165,42 @@ export interface QueueFile {
 	tasks: Task[];
 	/** Set while the queue is paused (D-54): a run claims nothing more, and attempts already running finish. */
 	paused?: QueuePause;
+	/** Set while the queue is quarantined: it stays paused, and cannot be resumed or run until a person lifts it. */
+	quarantined?: QueueQuarantine;
+	/** The repository's own ceilings, which may only be at or below the organization's. */
+	policy?: RepoPolicy;
 }
 
 export interface QueuePause {
 	at: number;
 	reason?: string;
+}
+
+export interface QueueQuarantine {
+	at: number;
+	reason?: string;
+}
+
+/**
+ * How far the engine may carry a task on its own. observe: report only. propose: open draft pull requests. deliver:
+ * open pull requests ready for review. merge: merge them once checks pass.
+ */
+export type AutonomyLevel = "observe" | "propose" | "deliver" | "merge";
+
+export const AUTONOMY_LEVELS: readonly AutonomyLevel[] = ["observe", "propose", "deliver", "merge"];
+
+/** The levels the engine enforces today: propose opens draft pull requests, deliver opens ready ones. */
+export const ENFORCED_AUTONOMY: readonly AutonomyLevel[] = ["propose", "deliver"];
+
+/** A repository's ceilings on what its tasks may use. Unset fields leave the organization's ceiling in force. */
+export interface RepoPolicy {
+	/** Assistant turns per attempt. */
+	maxTurnsPerTask?: number;
+	/** Model spend per attempt, in US dollars. */
+	maxUsdPerTask?: number;
+	/** Model spend across this queue's runs in one UTC day, in US dollars. */
+	maxUsdPerDay?: number;
+	autonomy?: AutonomyLevel;
 }
 
 /** What a second attempt is told about the first. */
@@ -257,6 +292,8 @@ export interface RunResult {
 	stuck?: StuckReport;
 	/** The budget that ran out: the runner's turns or spend, or the supervisor's time limit. */
 	budget?: "turns" | "spend" | "time";
+	/** Set when a person cancelled the run through the control channel: their note, or "" when they left none. */
+	cancelled?: string;
 }
 
 export interface TaskRunner {

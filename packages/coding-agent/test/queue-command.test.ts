@@ -5,12 +5,13 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	DEFAULT_SUITABILITY,
 	type ModelPolicy,
+	orderedTasks,
 	type PlannedTask,
 	QueueStore,
 	queueDirFor,
@@ -29,6 +30,7 @@ import {
 	supervisorHome,
 } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
+import { writeOrgPolicy } from "../src/core/queue/policy.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -182,6 +184,142 @@ describe("relay queue add, list and rm", () => {
 
 		expect(await runQueueCommand(["stop"], repo)).toBe(0);
 		expect(printed()).toContain("No run is working this queue.");
+	});
+
+	it("moves, re-budgets, splits and cancels waiting tasks, and messages only a running one", async () => {
+		await runQueueCommand(["add", "First task"], repo);
+		await runQueueCommand(["add", "Second task", "--usd", "2"], repo);
+		await runQueueCommand(["add", "Third task"], repo);
+		const identity = await resolveRepoIdentity(repo);
+		const store = new QueueStore(queueDirFor(supervisorHome(), identity));
+		const order = async () =>
+			orderedTasks((await store.read()).tasks)
+				.filter((task) => task.status === "queued")
+				.map((task) => task.id);
+		logSpy.mockClear();
+
+		expect(await runQueueCommand(["move", "t0003", "--before", "t0001"], repo)).toBe(0);
+		expect(printed()).toContain("t0003 moved before t0001 of the normal priority tasks  Third task");
+		expect(await order()).toEqual(["t0003", "t0001", "t0002"]);
+		expect(await runQueueCommand(["move", "t0003", "--bottom"], repo)).toBe(0);
+		expect(await order()).toEqual(["t0001", "t0002", "t0003"]);
+		await expect(runQueueCommand(["move", "t0001"], repo)).rejects.toThrow("Usage: relay queue move");
+		await expect(runQueueCommand(["move", "t0001", "--top", "--bottom"], repo)).rejects.toThrow("Usage");
+
+		expect(await runQueueCommand(["budget", "t0002", "--turns", "40"], repo)).toBe(0);
+		expect(printed()).toContain("t0002 budgets: 40 turns and $2.00 per attempt  Second task");
+		await expect(runQueueCommand(["budget", "t0002"], repo)).rejects.toThrow("Usage: relay queue budget");
+		await expect(runQueueCommand(["budget", "t0002", "--usd", "0"], repo)).rejects.toThrow("--usd takes");
+
+		expect(await runQueueCommand(["split", "t0001", "Write the parser", "Wire it in"], repo)).toBe(0);
+		expect(printed()).toContain("t0001 split into t0004, t0005, which run in this order:");
+		expect(printed()).toContain("  t0005  queued  normal  Wire it in  (after t0004)");
+		await expect(runQueueCommand(["split", "t0002", "only one"], repo)).rejects.toThrow("Usage: relay queue split");
+
+		expect(await runQueueCommand(["cancel", "t0002", "--note", "not needed"], repo)).toBe(0);
+		expect(printed()).toContain("t0002 cancelled by a person: not needed  Second task");
+		expect((await store.read()).tasks.find((task) => task.id === "t0002")?.status).toBe("removed");
+
+		await expect(runQueueCommand(["message", "t0003", "hello"], repo)).rejects.toThrow(
+			"is not running in a live run",
+		);
+		await expect(runQueueCommand(["message", "t0003"], repo)).rejects.toThrow("Usage: relay queue message");
+		await store.update("t0003", (task) => {
+			task.status = "running";
+		});
+		// Marked running, but no run is alive to read a command.
+		await expect(runQueueCommand(["cancel", "t0003"], repo)).rejects.toThrow("no run is working the queue");
+	});
+
+	it("holds budgets to the organization's and the repository's ceilings, and shows which sets each (D-56)", async () => {
+		await writeOrgPolicy({ maxTurnsPerTask: 50, maxUsdPerTask: 3 }, join(root, "agent"));
+		await runQueueCommand(["add", "Small task", "--turns", "20"], repo);
+		const identity = await resolveRepoIdentity(repo);
+		const store = new QueueStore(queueDirFor(supervisorHome(), identity));
+		logSpy.mockClear();
+
+		await expect(runQueueCommand(["add", "Big task", "--turns", "60"], repo)).rejects.toThrow(
+			"The turn budget 60 is above the organization ceiling of 50. Give 50 or fewer, or raise the ceiling with `relay policy --turns <n>` or in the panel's Budgets & Policies.",
+		);
+		await expect(runQueueCommand(["add", "Pricey task", "--usd", "5"], repo)).rejects.toThrow(
+			"The spend budget of $5.00 is above the organization ceiling of $3.00 per task.",
+		);
+		await expect(runQueueCommand(["plan", "Split this up", "--turns", "60"], repo)).rejects.toThrow(
+			"above the organization ceiling of 50",
+		);
+
+		expect(await runQueueCommand(["policy", "--turns", "30", "--day-usd", "10"], repo)).toBe(0);
+		expect(printed()).toContain("Saved the repository's ceilings.");
+		expect(printed()).toMatch(/^ {2}turns per task\s+30 \(repository\)$/mu);
+		expect(printed()).toMatch(/^ {2}spend per task\s+\$3\.00 \(organization\)$/mu);
+		expect(printed()).toMatch(/^ {2}spend per day\s+\$10\.00 \(repository\)$/mu);
+		expect(printed()).toMatch(/^ {2}autonomy\s+deliver \(default\)$/mu);
+		expect((await store.read()).policy).toEqual({ maxTurnsPerTask: 30, maxUsdPerDay: 10 });
+
+		await expect(runQueueCommand(["budget", "t0001", "--turns", "40"], repo)).rejects.toThrow(
+			"above the repository ceiling of 30. Give 30 or fewer, or raise the ceiling with `relay queue policy --turns <n>` or in the panel's Budgets & Policies.",
+		);
+		await expect(runQueueCommand(["retry", "t0001", "--turns", "40"], repo)).rejects.toThrow(
+			"above the repository ceiling of 30",
+		);
+		await expect(runQueueCommand(["policy", "--turns", "80"], repo)).rejects.toThrow(
+			"The repository's turn ceiling of 80 turns is above the organization's ceiling of 50 turns.",
+		);
+		await expect(runQueueCommand(["policy", "--autonomy", "merge"], repo)).rejects.toThrow("not enforced yet");
+		await expect(runQueueCommand(["policy", "--autonomy", "yolo"], repo)).rejects.toThrow("--autonomy takes");
+		await expect(runQueueCommand(["policy", "--clear", "--turns", "5"], repo)).rejects.toThrow("not both");
+
+		expect(await runQueueCommand(["policy", "--autonomy", "propose"], repo)).toBe(0);
+		expect((await store.read()).policy).toEqual({ maxTurnsPerTask: 30, maxUsdPerDay: 10, autonomy: "propose" });
+		expect(await runQueueCommand(["policy", "--clear"], repo)).toBe(0);
+		expect((await store.read()).policy).toBeUndefined();
+		logSpy.mockClear();
+		expect(await runQueueCommand(["policy"], repo)).toBe(0);
+		expect(printed()).toMatch(/^ {2}turns per task\s+50 \(organization\)$/mu);
+		expect(printed()).toMatch(/^ {2}spend per day\s+none$/mu);
+	});
+
+	it("quarantines a queue so it cannot be resumed or run, and prunes its old history (D-56)", async () => {
+		await runQueueCommand(["add", "First task"], repo);
+		const identity = await resolveRepoIdentity(repo);
+		const dir = queueDirFor(supervisorHome(), identity);
+		const store = new QueueStore(dir);
+		logSpy.mockClear();
+
+		expect(await runQueueCommand(["quarantine", "leaked", "a", "key"], repo)).toBe(0);
+		expect(printed()).toContain("Queue quarantined: leaked a key.");
+		expect((await store.read()).quarantined?.reason).toBe("leaked a key");
+		await expect(runQueueCommand(["resume"], repo)).rejects.toThrow("The queue is quarantined.");
+		await expect(runQueueCommand(["run"], repo)).rejects.toThrow(
+			"The queue is quarantined (leaked a key), so it cannot run.",
+		);
+		await expect(runQueueCommand(["run", "--unattended"], repo)).rejects.toThrow("quarantined");
+		expect(await runQueueCommand(["unquarantine"], repo)).toBe(0);
+		expect(printed()).toContain("Quarantine lifted.");
+		expect(await runQueueCommand(["unquarantine"], repo)).toBe(0);
+		expect(printed()).toContain("The queue was not quarantined.");
+		expect((await store.read()).paused).toBeUndefined();
+
+		await expect(runQueueCommand(["prune"], repo)).rejects.toThrow("Give --days <n>");
+		const longAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+		for (const runId of ["20260101T000000Z-aaaa", "20260102T000000Z-bbbb"]) {
+			mkdirSync(join(dir, "runs", runId), { recursive: true });
+			writeFileSync(
+				join(dir, "runs", runId, "events.jsonl"),
+				`${JSON.stringify({ ts: longAgo, type: "run.finished" })}\n`,
+			);
+		}
+		logSpy.mockClear();
+		expect(await runQueueCommand(["prune", "--days", "30", "--dry-run"], repo)).toBe(0);
+		expect(printed()).toMatch(
+			/^Would delete 1 run, 0 run reports and 0 task sessions older than 30 days, freeing \d+ B\.$/mu,
+		);
+		expect(existsSync(join(dir, "runs", "20260101T000000Z-aaaa"))).toBe(true);
+		await writeOrgPolicy({ retentionDays: 30 }, join(root, "agent"));
+		expect(await runQueueCommand(["prune"], repo)).toBe(0);
+		expect(printed()).toMatch(/^Deleted 1 run, .* older than 30 days, which freed \d+ B\.$/mu);
+		expect(existsSync(join(dir, "runs", "20260101T000000Z-aaaa"))).toBe(false);
+		expect(existsSync(join(dir, "runs", "20260102T000000Z-bbbb"))).toBe(true);
 	});
 
 	it("refuses to import an issue from a repository whose origin is not GitHub", async () => {
@@ -349,11 +487,29 @@ describe("relay queue on the command line", () => {
 	it("names its subcommands in help", () => {
 		const help = formatCommandHelp(["queue"]) ?? "";
 
-		for (const subcommand of ["add", "plan", "list", "rm", "run"]) {
+		for (const subcommand of [
+			"add",
+			"plan",
+			"list",
+			"rm",
+			"run",
+			"move",
+			"budget",
+			"split",
+			"cancel",
+			"message",
+			"quarantine",
+			"unquarantine",
+			"policy",
+			"prune",
+		]) {
 			expect(help).toMatch(new RegExp(`^\\s+${subcommand}\\s`, "mu"));
 		}
 		expect(formatCommandHelp(["queue", "run"])).toContain("--unattended");
 		expect(formatCommandHelp(["queue", "plan"])).toContain("--dry-run");
+		expect(formatCommandHelp(["queue", "add"])).toContain("--usd <amount>");
+		expect(formatCommandHelp(["policy"])).toContain("--retention-days <n>");
+		expect(formatCommandHelp(["learning"])).toMatch(/^\s+forget\s/mu);
 	});
 
 	it("suggests the subcommand that was probably meant", async () => {
@@ -361,6 +517,14 @@ describe("relay queue on the command line", () => {
 
 		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Unknown queue command: lsit"));
 		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("queue list"));
+		expect(process.exitCode).toBe(1);
+	});
+
+	it("suggests the learning subcommand that was probably meant", async () => {
+		await handlePublicCommand(["learning", "snapshto"]);
+
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Unknown learning command: snapshto"));
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("learning snapshot"));
 		expect(process.exitCode).toBe(1);
 	});
 });

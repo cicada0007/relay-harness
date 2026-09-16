@@ -10,6 +10,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
+	AUTONOMY_LEVELS,
+	type AutonomyLevel,
 	acquireSupervisorLock,
 	BLUEPRINT_PATH,
 	type Blueprint,
@@ -30,9 +32,12 @@ import {
 	newRunId,
 	orderedTasks,
 	type PlannedTask,
+	pruneQueueHistory,
+	type QueueFile,
 	QueueStore,
 	queueDirFor,
 	type RepoIdentity,
+	type RepoPolicy,
 	RunEventLog,
 	resolveGitHubToken,
 	resolveRepoIdentity,
@@ -40,8 +45,10 @@ import {
 	runningSupervisor,
 	runSupervisor,
 	type SupervisorSummary,
+	sendControl,
 	startSupervisorHeartbeat,
 	type Task,
+	type TaskBudgets,
 	type TaskPriority,
 	writePlanRecord,
 	writeRunReport as writeReport,
@@ -50,6 +57,17 @@ import { APP_NAME, getAgentDir } from "../config.js";
 import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
+import { ceilingReached } from "../core/queue/ledger.js";
+import {
+	type Ceiling,
+	checkAutonomyEnforced,
+	checkRepoPolicy,
+	checkTaskBudgets,
+	type EffectivePolicy,
+	effectivePolicy,
+	type OrgPolicy,
+	readOrgPolicy,
+} from "../core/queue/policy.js";
 import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
@@ -66,6 +84,7 @@ const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal",
 const ATTEMPT_GRACE_MS = 10 * 60 * 1000;
 const MAX_TITLE_COLUMN = 56;
 const STATUS_ORDER = ["running", "queued", "verified", "parked"] as const;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface OpenQueue {
 	identity: RepoIdentity;
@@ -73,7 +92,10 @@ interface OpenQueue {
 	store: QueueStore;
 }
 
-/** Runs `relay queue <add|plan|list|rm|run|stop|pause|resume|retry|priority>`. Returns the process exit code. */
+/**
+ * Runs `relay queue <add|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|
+ * unquarantine|policy|prune>`. Returns the process exit code.
+ */
 export async function runQueueCommand(args: string[], cwd = process.cwd()): Promise<number> {
 	const [subcommand, ...rest] = args;
 	switch (subcommand) {
@@ -97,6 +119,24 @@ export async function runQueueCommand(args: string[], cwd = process.cwd()): Prom
 			return queueRetry(rest, cwd);
 		case "priority":
 			return queuePriority(rest, cwd);
+		case "move":
+			return queueMove(rest, cwd);
+		case "budget":
+			return queueBudget(rest, cwd);
+		case "split":
+			return queueSplit(rest, cwd);
+		case "cancel":
+			return queueCancel(rest, cwd);
+		case "message":
+			return queueMessage(rest, cwd);
+		case "quarantine":
+			return queueQuarantine(rest, cwd);
+		case "unquarantine":
+			return queueUnquarantine(rest, cwd);
+		case "policy":
+			return queuePolicy(rest, cwd);
+		case "prune":
+			return queuePrune(rest, cwd);
 		default:
 			throw new Error(subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.");
 	}
@@ -212,11 +252,13 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 			priority: { type: "string" },
 			after: { type: "string" },
 			turns: { type: "string" },
+			usd: { type: "string" },
 			"from-label": { type: "string" },
 		},
 	});
 	const priority = values.priority === undefined ? undefined : parsePriority(values.priority);
 	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
+	const usd = values.usd === undefined ? undefined : positiveNumber(values.usd, "--usd");
 	const label = values["from-label"];
 	const text = positionals.join(" ").trim();
 	if (label !== undefined && text) {
@@ -227,9 +269,12 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 	}
 
 	const { identity, store } = await openQueue(cwd);
+	const budgets = givenBudgets(turns, usd);
+	// D-56: a budget above a ceiling in force is refused before anything is added.
+	checkTaskBudgets(await policyOf(await store.read()), budgets);
 	const shared = {
 		...(values.after === undefined ? {} : { dependsOn: values.after }),
-		...(turns === undefined ? {} : { budgets: { turns } }),
+		...(Object.keys(budgets).length > 0 ? { budgets } : {}),
 	};
 	const issueNumber = text.match(/^#(\d+)$/u)?.[1];
 	if (label === undefined && issueNumber === undefined) {
@@ -292,6 +337,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	}
 
 	const { identity, dir, store } = await openQueue(cwd);
+	checkTaskBudgets(await policyOf(await store.read()), givenBudgets(turns, undefined));
 	const after = values.after;
 	if (after !== undefined) {
 		const upstream = (await store.read()).tasks.find((task) => task.id === after);
@@ -542,9 +588,11 @@ async function queueRetry(args: string[], cwd: string): Promise<number> {
 	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
 	const usd = values.usd === undefined ? undefined : positiveNumber(values.usd, "--usd");
 	const { store } = await openQueue(cwd);
+	const budgets = givenBudgets(turns, usd);
+	checkTaskBudgets(await policyOf(await store.read()), budgets);
 	const task = await store.retryTask(id, {
 		...(values.note === undefined ? {} : { note: values.note }),
-		budgets: { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) },
+		budgets,
 	});
 	console.log(`${task.id} back in the queue for attempt ${task.attempts + 1}  ${task.title}`);
 	return 0;
@@ -559,6 +607,213 @@ async function queuePriority(args: string[], cwd: string): Promise<number> {
 	const { store } = await openQueue(cwd);
 	const task = await store.setPriority(id, parsePriority(level));
 	console.log(`${task.id} priority ${task.priority}  ${task.title}`);
+	return 0;
+}
+
+async function queueMove(args: string[], cwd: string): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { before: { type: "string" }, top: { type: "boolean" }, bottom: { type: "boolean" } },
+	});
+	const [id, ...extra] = positionals;
+	const chosen = [values.before !== undefined, values.top === true, values.bottom === true].filter(Boolean).length;
+	if (!id || extra.length > 0 || chosen !== 1) {
+		throw new Error(`Usage: ${APP_NAME} queue move <id> (--before <id> | --top | --bottom)`);
+	}
+	const { store } = await openQueue(cwd);
+	const task = await store.moveTask(
+		id,
+		values.before !== undefined ? { before: values.before } : { position: values.top ? "top" : "bottom" },
+	);
+	const where = values.before !== undefined ? `before ${values.before}` : `to the ${values.top ? "top" : "bottom"}`;
+	console.log(`${task.id} moved ${where} of the ${task.priority} priority tasks  ${task.title}`);
+	return 0;
+}
+
+async function queueBudget(args: string[], cwd: string): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { turns: { type: "string" }, usd: { type: "string" } },
+	});
+	const [id, ...extra] = positionals;
+	if (!id || extra.length > 0 || (values.turns === undefined && values.usd === undefined)) {
+		throw new Error(`Usage: ${APP_NAME} queue budget <id> [--turns <n>] [--usd <amount>]`);
+	}
+	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
+	const usd = values.usd === undefined ? undefined : positiveNumber(values.usd, "--usd");
+	const { dir, store } = await openQueue(cwd);
+	const budgets = givenBudgets(turns, usd);
+	checkTaskBudgets(await policyOf(await store.read()), budgets);
+	const task = await store.setBudgets(id, budgets);
+	console.log(`${task.id} budgets: ${describeBudgets(task.budgets)}  ${task.title}`);
+	if (task.status === "running") {
+		// The attempt in progress started with the old budgets; the run applies these at the end of its turn.
+		if (await runningSupervisor(dir)) {
+			await sendControl(dir, { action: "budget", taskId: task.id, ...budgets });
+			console.log("Sent to the run: the running attempt uses them from the end of its current turn.");
+		} else {
+			console.log("No run is working the queue, so the attempt uses them when it resumes.");
+		}
+	}
+	return 0;
+}
+
+async function queueSplit(args: string[], cwd: string): Promise<number> {
+	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const [id, ...parts] = positionals;
+	if (!id || parts.length < 2) {
+		throw new Error(`Usage: ${APP_NAME} queue split <id> <part> <part> [<part>...]`);
+	}
+	const { store } = await openQueue(cwd);
+	const created = await store.splitTask(id, parts);
+	console.log(`${id} split into ${created.map((task) => task.id).join(", ")}, which run in this order:`);
+	for (const task of created) {
+		console.log(`  ${formatAdded(task, true)}`);
+	}
+	return 0;
+}
+
+async function queueCancel(args: string[], cwd: string): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { note: { type: "string" } },
+	});
+	const [id, ...extra] = positionals;
+	if (!id || extra.length > 0) {
+		throw new Error(`Usage: ${APP_NAME} queue cancel <id> [--note <text>]`);
+	}
+	const { dir, store } = await openQueue(cwd);
+	const current = await taskIn(store, id);
+	if (current.status !== "running") {
+		const task = await store.cancelTask(id, values.note);
+		console.log(`${task.id} ${task.removedReason ?? "cancelled"}  ${task.title}`);
+		return 0;
+	}
+	const run = await runningSupervisor(dir);
+	if (!run) {
+		throw new Error(
+			`Task ${id} is marked running, but no run is working the queue. The next run puts it back in the queue; cancel it then.`,
+		);
+	}
+	const note = values.note?.trim();
+	await sendControl(dir, { action: "cancel", taskId: id, ...(note ? { note } : {}) });
+	console.log(
+		`Cancelling ${id}: the run (pid ${run.pid}) stops its attempt at the end of the current turn and takes the task off the queue. Its worktree and branch are kept.`,
+	);
+	return 0;
+}
+
+async function queueMessage(args: string[], cwd: string): Promise<number> {
+	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const [id, ...words] = positionals;
+	const text = words.join(" ").trim();
+	if (!id || !text) {
+		throw new Error(`Usage: ${APP_NAME} queue message <id> <text>`);
+	}
+	const { dir, store } = await openQueue(cwd);
+	const task = await taskIn(store, id);
+	if (task.status !== "running" || !(await runningSupervisor(dir))) {
+		throw new Error(
+			`Task ${id} is not running in a live run, so nothing would read the message. Give it to the task's next attempt with ${APP_NAME} queue retry ${id} --note <text> once it is parked.`,
+		);
+	}
+	await sendControl(dir, { action: "message", taskId: id, text });
+	console.log(`Sent to ${id}: the session reads it at the end of its current turn.`);
+	return 0;
+}
+
+async function queueQuarantine(args: string[], cwd: string): Promise<number> {
+	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const { dir, store } = await openQueue(cwd);
+	const quarantined = await store.quarantine(positionals.join(" "));
+	console.log(
+		`Queue quarantined${quarantined.reason ? `: ${quarantined.reason}` : ""}. It cannot be resumed or run until the quarantine is lifted with ${APP_NAME} queue unquarantine.`,
+	);
+	const pid = await stopQueueRun(dir);
+	if (pid !== undefined) {
+		console.log(`Stopping the run working it (pid ${pid}); its running attempts go back to the queue.`);
+	}
+	return 0;
+}
+
+async function queueUnquarantine(args: string[], cwd: string): Promise<number> {
+	parseArgs({ args, strict: true, allowPositionals: false, options: {} });
+	const { store } = await openQueue(cwd);
+	const was = await store.liftQuarantine();
+	console.log(
+		was ? `Quarantine lifted. Start the queue with ${APP_NAME} queue run.` : "The queue was not quarantined.",
+	);
+	return 0;
+}
+
+/** `relay queue policy` (D-56): the repository's ceilings, under the organization's. Without flags, prints them. */
+async function queuePolicy(args: string[], cwd: string): Promise<number> {
+	const { values } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: false,
+		options: {
+			turns: { type: "string" },
+			usd: { type: "string" },
+			"day-usd": { type: "string" },
+			autonomy: { type: "string" },
+			clear: { type: "boolean" },
+		},
+	});
+	const given: RepoPolicy = {
+		...(values.turns === undefined ? {} : { maxTurnsPerTask: positiveInteger(values.turns, "--turns") }),
+		...(values.usd === undefined ? {} : { maxUsdPerTask: positiveNumber(values.usd, "--usd") }),
+		...(values["day-usd"] === undefined ? {} : { maxUsdPerDay: positiveNumber(values["day-usd"], "--day-usd") }),
+		...(values.autonomy === undefined ? {} : { autonomy: parseAutonomy(values.autonomy) }),
+	};
+	const changing = Object.keys(given).length > 0;
+	if (values.clear && changing) {
+		throw new Error("Give --clear alone, or the ceilings to set, not both.");
+	}
+	if (given.autonomy) {
+		checkAutonomyEnforced(given.autonomy);
+	}
+	const { identity, store } = await openQueue(cwd);
+	const org = await readOrgPolicy();
+	if (values.clear) {
+		await store.setPolicy(undefined);
+		console.log("Cleared the repository's ceilings; the organization's still apply.");
+	} else if (changing) {
+		const merged: RepoPolicy = { ...(await store.read()).policy, ...given };
+		checkRepoPolicy(org, merged);
+		await store.setPolicy(merged);
+		console.log("Saved the repository's ceilings.");
+	}
+	console.log(formatEffectivePolicy(displayName(identity), org, (await store.read()).policy).join("\n"));
+	return 0;
+}
+
+async function queuePrune(args: string[], cwd: string): Promise<number> {
+	const { values } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: false,
+		options: { days: { type: "string" }, "dry-run": { type: "boolean" } },
+	});
+	const org = await readOrgPolicy();
+	const days = values.days === undefined ? org.retentionDays : positiveInteger(values.days, "--days");
+	if (days === undefined) {
+		throw new Error(
+			`Give --days <n>, or set how long queues keep their history with ${APP_NAME} policy --retention-days <n>.`,
+		);
+	}
+	const { dir } = await openQueue(cwd);
+	const dryRun = values["dry-run"] === true;
+	const result = await pruneQueueHistory(dir, { olderThanMs: days * DAY_MS, dryRun });
+	console.log(
+		`${dryRun ? "Would delete" : "Deleted"} ${plural(result.runs, "run")}, ${plural(result.reports, "run report")} and ${plural(result.sessions, "task session")} older than ${plural(days, "day")}, ${dryRun ? "freeing" : "which freed"} ${formatBytes(result.bytes)}.`,
+	);
 	return 0;
 }
 
@@ -577,6 +832,12 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	const spendCapUsd =
 		values["spend-cap"] === undefined ? undefined : positiveNumber(values["spend-cap"], "--spend-cap");
 	const queue = await openQueue(cwd);
+	const { quarantined } = await queue.store.read();
+	if (quarantined) {
+		throw new Error(
+			`The queue is quarantined${quarantined.reason ? ` (${quarantined.reason})` : ""}, so it cannot run. Lift the quarantine with ${APP_NAME} queue unquarantine first.`,
+		);
+	}
 	if (values.unattended) {
 		return startUnattended(queue, deadline, spendCapUsd);
 	}
@@ -611,6 +872,25 @@ async function runForeground(
 	deadline: number | undefined,
 	spendCapUsd: number | undefined,
 ): Promise<number> {
+	let policy = await policyOf(await store.read());
+	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
+	checkAutonomyEnforced(policy.autonomy.value);
+	const { retentionDays } = await readOrgPolicy();
+	if (retentionDays !== undefined) {
+		// D-56: before this run's lock is taken, since pruning refuses a queue a live run works. Never fatal.
+		await pruneQueueHistory(dir, { olderThanMs: retentionDays * DAY_MS }).then(
+			(pruned) => {
+				if (pruned.runs + pruned.reports + pruned.sessions > 0) {
+					log(
+						`pruned history older than ${plural(retentionDays, "day")}: ${plural(pruned.runs, "run")}, ${plural(pruned.reports, "report")} and ${plural(pruned.sessions, "session")}, ${formatBytes(pruned.bytes)}`,
+					);
+				}
+			},
+			(error: unknown) => {
+				log(`could not prune old history: ${error instanceof Error ? error.message : String(error)}`);
+			},
+		);
+	}
 	const release = await acquireSupervisorLock(dir);
 	const stopHeartbeat = startSupervisorHeartbeat(dir);
 	const controller = new AbortController();
@@ -661,6 +941,13 @@ async function runForeground(
 			log,
 			...(decider ? { decider } : {}),
 			onSessionUsage: (usage, task) => usageReporter.session(task, usage),
+			// D-56: people steer live attempts through the queue's control channel, and ceilings hold each attempt.
+			controlDir: dir,
+			controlSince: startedAt,
+			ceilings: () => ({
+				...(policy.maxTurnsPerTask ? { turns: policy.maxTurnsPerTask.value } : {}),
+				...(policy.maxUsdPerTask ? { usd: policy.maxUsdPerTask.value } : {}),
+			}),
 		});
 		const checks = sandboxChecks({
 			identity,
@@ -671,7 +958,8 @@ async function runForeground(
 		});
 		const router = new QueueRouter({ routing, budget, log });
 		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
-		const publisher = await publisherFor(identity);
+		const draft = policy.autonomy.value === "propose";
+		const publisher = await publisherFor(identity, { draft });
 		log(
 			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.join(" && ")}`,
 		);
@@ -684,6 +972,9 @@ async function runForeground(
 				"workers run at the standard service tier: priority processing (/fast) is for sessions someone is waiting on, and costs 2 to 2.5 times as much per token",
 			);
 		}
+		log(
+			`autonomy ${policy.autonomy.value} (${describeLayer(policy.autonomy.from)}): verified tasks open ${draft ? "draft pull requests" : "pull requests ready for review"}; ${describeCeilings(policy)}`,
+		);
 		if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
@@ -701,6 +992,8 @@ async function runForeground(
 			gates,
 			...(deadline === undefined ? {} : { until: new Date(deadline).toISOString() }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+			autonomy: policy.autonomy.value,
+			ceilings: ceilingsOf(policy),
 		});
 		eventsStarted = true;
 		summary = await runSupervisor({
@@ -728,15 +1021,27 @@ async function runForeground(
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
 			...(publisher ? { publisher } : {}),
+			// D-56: the ceilings are read again before each task, so a change made during the run holds at once.
+			beforeClaim: async () => {
+				policy = await policyOf(await store.read());
+				return ceilingReached({ home: supervisorHome(), queueDir: dir, policy });
+			},
 			signal: controller.signal,
 			log,
 		});
 		await events.append({ type: "run.finished", ...summary });
+		const why = `${describeStopReason(summary.stopReason)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
 		log(
-			`finished (${describeStopReason(summary.stopReason)}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${formatUsd(summary.costUsd)} spent`,
+			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
-		// 3: the provider's usage limit stopped the run, and nothing is wrong with the tasks.
-		return summary.parked > 0 ? 2 : summary.stopReason === "provider_limit" ? 3 : 0;
+		// 3: the provider's usage limit stopped the run, and nothing is wrong with the tasks. 4: a spending ceiling did.
+		return summary.parked > 0
+			? 2
+			: summary.stopReason === "provider_limit"
+				? 3
+				: summary.stopReason === "ceiling"
+					? 4
+					: 0;
 	} catch (error) {
 		failure = error instanceof Error ? error.message : String(error);
 		throw error;
@@ -826,7 +1131,7 @@ async function ensureBlueprint(
 	return prepared.blueprint;
 }
 
-async function publisherFor(identity: RepoIdentity): Promise<GitHubPublisher | undefined> {
+async function publisherFor(identity: RepoIdentity, options: { draft: boolean }): Promise<GitHubPublisher | undefined> {
 	if (!identity.github) {
 		log("origin is not a GitHub repository: verified tasks keep their branches, and no pull requests are opened");
 		return undefined;
@@ -838,8 +1143,15 @@ async function publisherFor(identity: RepoIdentity): Promise<GitHubPublisher | u
 		);
 		return undefined;
 	}
-	log(`verified tasks open pull requests on ${identity.github} (token from ${resolved.source})`);
-	return new GitHubPublisher({ repo: identity.path, fullName: identity.github, token: async () => resolved.token });
+	log(
+		`verified tasks open ${options.draft ? "draft " : ""}pull requests on ${identity.github} (token from ${resolved.source})`,
+	);
+	return new GitHubPublisher({
+		repo: identity.path,
+		fullName: identity.github,
+		token: async () => resolved.token,
+		...(options.draft ? { draft: true } : {}),
+	});
 }
 
 /**
@@ -933,6 +1245,88 @@ function formatAdded(task: Task, created: boolean): string {
 	return `${task.id}  queued  ${task.priority}  ${task.title}${task.dependsOn ? `  (after ${task.dependsOn})` : ""}`;
 }
 
+/** The ceilings in force for the queue: the organization's policy over the repository's (D-56). */
+async function policyOf(queue: QueueFile): Promise<EffectivePolicy> {
+	return effectivePolicy(await readOrgPolicy(), queue.policy);
+}
+
+function givenBudgets(turns: number | undefined, usd: number | undefined): Partial<TaskBudgets> {
+	return { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) };
+}
+
+async function taskIn(store: QueueStore, id: string): Promise<Task> {
+	const task = (await store.read()).tasks.find((candidate) => candidate.id === id);
+	if (!task) {
+		throw new Error(`Unknown task: ${id}`);
+	}
+	return task;
+}
+
+function describeBudgets(budgets: TaskBudgets): string {
+	return `${plural(budgets.turns, "turn")}${budgets.usd === undefined ? "" : ` and ${formatUsd(budgets.usd)}`} per attempt`;
+}
+
+/** The ceilings a run started under, for its `run.started` event. */
+function ceilingsOf(policy: EffectivePolicy): Record<string, number> {
+	return {
+		...(policy.maxTurnsPerTask ? { turnsPerTask: policy.maxTurnsPerTask.value } : {}),
+		...(policy.maxUsdPerTask ? { usdPerTask: policy.maxUsdPerTask.value } : {}),
+		...(policy.repoMaxUsdPerDay === undefined ? {} : { repoUsdPerDay: policy.repoMaxUsdPerDay }),
+		...(policy.orgMaxUsdPerDay === undefined ? {} : { orgUsdPerDay: policy.orgMaxUsdPerDay }),
+		...(policy.maxUsdPerMonth ? { usdPerMonth: policy.maxUsdPerMonth.value } : {}),
+	};
+}
+
+function describeCeilings(policy: EffectivePolicy): string {
+	const parts = [
+		policy.maxTurnsPerTask ? `${plural(policy.maxTurnsPerTask.value, "turn")} per task` : "",
+		policy.maxUsdPerTask ? `${formatUsd(policy.maxUsdPerTask.value)} per task` : "",
+		policy.maxUsdPerDay ? `${formatUsd(policy.maxUsdPerDay.value)} per day` : "",
+		policy.maxUsdPerMonth ? `${formatUsd(policy.maxUsdPerMonth.value)} per month` : "",
+	].filter(Boolean);
+	return parts.length > 0 ? `ceilings: ${parts.join(", ")}` : "no ceilings";
+}
+
+function describeLayer(from: EffectivePolicy["autonomy"]["from"]): string {
+	return from === "org" ? "organization" : from === "repo" ? "repository" : "default";
+}
+
+/** The ceilings in force for a repository, and the layer that sets each. */
+export function formatEffectivePolicy(name: string, org: OrgPolicy, repo: RepoPolicy | undefined): string[] {
+	const effective = effectivePolicy(org, repo);
+	const row = (label: string, ceiling: Ceiling<number> | undefined, format: (value: number) => string) =>
+		`  ${label.padEnd(18)}${ceiling ? `${format(ceiling.value)} (${describeLayer(ceiling.from)})` : "none"}`;
+	return [
+		`Ceilings for ${name}:`,
+		row("turns per task", effective.maxTurnsPerTask, String),
+		row("spend per task", effective.maxUsdPerTask, formatUsd),
+		row("spend per day", effective.maxUsdPerDay, formatUsd),
+		row("spend per month", effective.maxUsdPerMonth, formatUsd),
+		`  ${"autonomy".padEnd(18)}${effective.autonomy.value} (${describeLayer(effective.autonomy.from)})`,
+		`Change this repository's with ${APP_NAME} queue policy, and the organization's with ${APP_NAME} policy.`,
+	];
+}
+
+/** An autonomy level, as a flag gives it. */
+export function parseAutonomy(value: string): AutonomyLevel {
+	const level = AUTONOMY_LEVELS.find((candidate) => candidate === value);
+	if (!level) {
+		throw new Error(`--autonomy takes ${AUTONOMY_LEVELS.join(", ")}.`);
+	}
+	return level;
+}
+
+function plural(count: number, word: string): string {
+	return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
 function parsePriority(value: string): TaskPriority {
 	if (!PRIORITIES.has(value)) {
 		throw new Error("--priority takes high, normal or low.");
@@ -940,7 +1334,7 @@ function parsePriority(value: string): TaskPriority {
 	return value as TaskPriority;
 }
 
-function positiveInteger(value: string, flag: string): number {
+export function positiveInteger(value: string, flag: string): number {
 	const parsed = Number(value);
 	if (!Number.isInteger(parsed) || parsed < 1) {
 		throw new Error(`${flag} takes a positive whole number.`);
@@ -948,7 +1342,7 @@ function positiveInteger(value: string, flag: string): number {
 	return parsed;
 }
 
-function positiveNumber(value: string, flag: string): number {
+export function positiveNumber(value: string, flag: string): number {
 	const parsed = Number(value);
 	if (!Number.isFinite(parsed) || parsed <= 0) {
 		throw new Error(`${flag} takes a positive number.`);

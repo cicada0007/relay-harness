@@ -74,6 +74,26 @@ describe("AgentSession autonomous mode", () => {
 		});
 	});
 
+	it("raises a live session's turn and continuation limits together", async () => {
+		const harness = await createHarness({
+			autonomous: { enabled: true, maxTurns: 1, maxContinuations: 1 },
+		});
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage("Which package manager should I use?"),
+			fauxAssistantMessage("I inspected the repo and used npm."),
+			fauxAssistantMessage("Done."),
+		]);
+
+		harness.session.extendAutonomousTurns(2);
+
+		expect(harness.session.getAutonomousStatus().limits).toMatchObject({ maxTurns: 3, maxContinuations: 3 });
+		await harness.session.prompt("fix the project");
+		expect(getAssistantTexts(harness)).toContain("I inspected the repo and used npm.");
+		expect(() => harness.session.extendAutonomousTurns(0)).toThrow("positive whole number");
+		expect(() => harness.session.extendAutonomousTurns(1.5)).toThrow("positive whole number");
+	});
+
 	it("continues through a claimed external blocker instead of trusting prose", async () => {
 		const harness = await createHarness({
 			autonomous: { enabled: true, maxContinuations: 1 },

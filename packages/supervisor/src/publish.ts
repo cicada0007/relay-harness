@@ -10,6 +10,8 @@ export interface GitHubPublisherOptions {
 	fullName: string;
 	token: () => Promise<string>;
 	api?: string;
+	/** Opens pull requests as drafts, as the `propose` autonomy level asks. */
+	draft?: boolean;
 }
 
 /** Pushes a verified task's branch and opens (or reuses) its pull request. */
@@ -30,6 +32,7 @@ export class GitHubPublisher implements TaskPublisher {
 				head: task.branch,
 				base: context.baseBranch.replace(/^origin\//u, ""),
 				body: pullRequestBody(task, context, this.options.fullName),
+				...(this.options.draft ? { draft: true } : {}),
 			},
 			this.options.api,
 		);

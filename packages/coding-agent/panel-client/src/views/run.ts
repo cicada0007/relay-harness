@@ -3,11 +3,14 @@
  * nothing here shows raw JSON or a model's thinking.
  */
 
-import type { PanelEvent, PanelRunDetail } from "../../../src/panel/api-types.js";
+import type { PanelEvent, PanelQueueDetail, PanelRunDetail } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
-import { type Child, h, replace, statusChip } from "../dom.js";
-import { clock, DASH, dateTime, duration, firstLine, shortModel, usd } from "../format.js";
+import { type Child, confirmButton, h, replace, statusChip } from "../dom.js";
+import { clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
+import { act, FieldSet, meter, table } from "../ui.js";
 import type { View } from "./types.js";
+
+type RunTab = "timeline" | "tasks" | "report";
 
 const MAJOR = new Set([
 	"run.started",
@@ -22,18 +25,33 @@ export function runView(key: string, runId: string): View {
 	const root = h("div", { class: "content" });
 	const timeline = h("ol", { class: "timeline" });
 	const reportBox = h("div", { class: "report card" });
+	const tasksBox = h("div", { class: "stack" });
+	const fields = new FieldSet();
+	const search = fields.input("search", {
+		type: "search",
+		placeholder: "Search this run",
+		"aria-label": "Search this run",
+	});
+	search.addEventListener("input", () => renderTimeline());
 	let detail: PanelRunDetail | undefined;
-	let tab: "timeline" | "report" = "timeline";
+	let queue: PanelQueueDetail | undefined;
+	let tab: RunTab = "timeline";
 	let taskFilter = "";
 	const events: PanelEvent[] = [];
 	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
 
 	async function refresh(): Promise<void> {
-		const next = await api.get<PanelRunDetail>(`${path}?from=${events.length}`);
+		const [next, queueDetail] = await Promise.all([
+			api.get<PanelRunDetail>(`${path}?from=${events.length}`),
+			api.get<PanelQueueDetail>(queuePath(key)).catch(() => undefined),
+		]);
 		events.push(...next.events);
 		detail = next;
+		queue = queueDetail;
 		render();
 	}
+
+	const live = () => detail !== undefined && detail.run.finishedAt === undefined && queue?.queue.run !== undefined;
 
 	function render(): void {
 		if (!detail) return;
@@ -64,9 +82,22 @@ export function runView(key: string, runId: string): View {
 				h(
 					"div",
 					{ class: "row" },
-					run.finishedAt ? statusChip("verified", run.stopReason ?? "finished") : statusChip("running", "running"),
+					run.finishedAt
+						? statusChip("verified", (run.stopReason ?? "finished").replaceAll("_", " "))
+						: live()
+							? statusChip("running", "running")
+							: statusChip("paused", "stopped without finishing"),
 					h("span", { class: "pill" }, `${usd(run.costUsd)} spent`),
 					h("span", { class: "pill" }, run.finishedAt ? duration(run.finishedAt - run.startedAt) : "live"),
+					live()
+						? confirmButton("Stop the run", "Click again to stop", () =>
+								act(
+									() => api.post(`${queuePath(key)}/stop`),
+									"Stopping. Running attempts go back to the queue.",
+									refresh,
+								),
+							)
+						: null,
 				),
 			),
 			h(
@@ -82,6 +113,17 @@ export function runView(key: string, runId: string): View {
 						onclick: () => setTab("timeline"),
 					},
 					"Timeline",
+				),
+				h(
+					"button",
+					{
+						type: "button",
+						role: "tab",
+						class: tab === "tasks" ? "primary" : "",
+						"aria-selected": String(tab === "tasks"),
+						onclick: () => setTab("tasks"),
+					},
+					`Tasks · ${tasks.length}`,
 				),
 				h(
 					"button",
@@ -111,20 +153,127 @@ export function runView(key: string, runId: string): View {
 							tasks.map((task) => h("option", { value: task, selected: task === taskFilter }, task)),
 						)
 					: null,
+				tab === "timeline" ? search : null,
 			),
-			tab === "timeline" ? h("div", { class: "card" }, timeline) : reportBox,
+			tab === "timeline" ? h("div", { class: "card" }, timeline) : tab === "tasks" ? tasksBox : reportBox,
 		);
 		if (tab === "timeline") renderTimeline();
+		else if (tab === "tasks") renderTasks();
 		else renderReport();
 	}
 
-	function setTab(next: "timeline" | "report"): void {
+	function renderTasks(): void {
+		if (!detail) return;
+		const byId = new Map((queue?.tasks ?? []).map((task) => [task.id, task]));
+		const rows = detail.run.taskIds.map((id) => ({ id, task: byId.get(id), usage: usageOf(events, id) }));
+		replace(
+			tasksBox,
+			table(
+				[
+					{
+						label: "Task",
+						cell: (row: (typeof rows)[number]) => [
+							h(
+								"div",
+								{ class: "row" },
+								row.task
+									? statusChip(
+											row.task.stopped ? "paused" : row.task.status,
+											row.task.stopped ? "stopped" : row.task.status,
+										)
+									: null,
+								h(
+									"a",
+									{ class: "title", href: `#/${queuePath(key)}?task=${encodeURIComponent(row.id)}` },
+									row.task?.title ?? row.id,
+								),
+							),
+							h(
+								"div",
+								{ class: "sub" },
+								[
+									row.id,
+									row.task?.route ? `${row.task.route.tier} · ${shortModel(row.task.route.model)}` : undefined,
+								]
+									.filter(Boolean)
+									.join(" · "),
+							),
+						],
+					},
+					{
+						label: "Turns",
+						cell: (row) =>
+							budgetCell(
+								`${row.usage.turns ?? 0} of ${row.task?.budgets.turns ?? DASH}`,
+								row.usage.turns,
+								row.task?.budgets.turns,
+							),
+					},
+					{
+						label: "Spend",
+						cell: (row) =>
+							row.task?.budgets.usd
+								? budgetCell(
+										`${usd(row.usage.costUsd)} of ${usd(row.task.budgets.usd)}`,
+										row.usage.costUsd,
+										row.task.budgets.usd,
+									)
+								: h("span", { class: "num" }, usd(row.usage.costUsd)),
+					},
+					{
+						label: "In this run",
+						class: "small",
+						cell: (row) =>
+							[
+								row.usage.attempts ? plural(row.usage.attempts, "attempt") : undefined,
+								row.usage.handoffs ? plural(row.usage.handoffs, "fresh session") : undefined,
+								row.usage.consults ? plural(row.usage.consults, "consult") : undefined,
+								row.usage.controls ? plural(row.usage.controls, "command") : undefined,
+								row.usage.outcome ? `ended ${row.usage.outcome.replaceAll("_", " ")}` : undefined,
+							]
+								.filter(Boolean)
+								.join(" · ") || DASH,
+					},
+					{
+						label: "Judge",
+						cell: (row) =>
+							row.usage.review
+								? h("span", { class: "small" }, firstLine(row.usage.review, 120))
+								: h("span", { class: "faint small" }, "not reviewed"),
+					},
+					{
+						label: "",
+						cell: (row) =>
+							row.task?.status === "running" && live()
+								? h(
+										"a",
+										{ class: "button", href: `#/${queuePath(key)}?task=${encodeURIComponent(row.id)}` },
+										"Controls",
+									)
+								: null,
+					},
+				],
+				rows,
+				{ empty: "No task has started in this run yet." },
+			),
+			h(
+				"p",
+				{ class: "faint small" },
+				"The judge is the Decider's review of a verified task. A running task's controls (message, budget, cancel) are in its queue drawer.",
+			),
+		);
+	}
+
+	function setTab(next: RunTab): void {
 		tab = next;
 		render();
 	}
 
 	function renderTimeline(): void {
-		const shown = taskFilter ? events.filter((event) => !event.taskId || event.taskId === taskFilter) : events;
+		const needle = search.value.trim().toLowerCase();
+		const shown = (
+			taskFilter ? events.filter((event) => !event.taskId || event.taskId === taskFilter) : events
+		).filter((event) => !needle || `${event.taskId ?? ""} ${describe(event)}`.toLowerCase().includes(needle));
 		replace(
 			timeline,
 			groupProgress(shown).map((entry) =>
@@ -161,10 +310,50 @@ export function runView(key: string, runId: string): View {
 		},
 		load: refresh,
 		onChange() {
-			void refresh();
+			if (!fields.focused) void refresh();
 		},
 		dispose() {},
 	};
+}
+
+interface TaskUsage {
+	turns?: number;
+	costUsd?: number;
+	attempts: number;
+	handoffs: number;
+	consults: number;
+	controls: number;
+	outcome?: string;
+	review?: string;
+}
+
+/** What one task used and met in this run, from its events. */
+function usageOf(events: readonly PanelEvent[], taskId: string): TaskUsage {
+	const usage: TaskUsage = { attempts: 0, handoffs: 0, consults: 0, controls: 0 };
+	for (const event of events) {
+		if (event.taskId !== taskId) continue;
+		if (event.type === "attempt.progress") {
+			usage.turns = num(event.turn) ?? usage.turns;
+			usage.costUsd = num(event.costUsd) ?? usage.costUsd;
+		} else if (event.type === "attempt.started") {
+			usage.attempts++;
+		} else if (event.type === "attempt.handoff") {
+			usage.handoffs++;
+		} else if (event.type === "consult.request") {
+			usage.consults++;
+		} else if (event.type === "control.applied") {
+			usage.controls++;
+		} else if (event.type === "attempt.finished") {
+			usage.outcome = text(event.outcome);
+		} else if (event.type === "review.final") {
+			usage.review = text(event.summary) || (event.skipped ? "review skipped" : "reviewed");
+		}
+	}
+	return usage;
+}
+
+function budgetCell(label: string, used: number | undefined, limit: number | undefined): HTMLElement {
+	return h("div", { class: "meter-cell" }, h("span", { class: "num small" }, label), meter(used, limit, label));
 }
 
 function text(value: unknown): string {
@@ -233,8 +422,32 @@ export function describe(event: PanelEvent): string {
 			return `Back in the queue: ${firstLine(text(event.reason))}`;
 		case "task.interrupted":
 			return "Interrupted; back in the queue";
+		case "task.cancelled":
+			return `Cancelled by a person${text(event.note) ? `: ${firstLine(text(event.note))}` : ""}`;
+		case "control.applied":
+			return describeControl(event);
+		case "policy.block":
+			return `A policy refused an action${text(event.command) ? `: ${firstLine(text(event.command))}` : ""}`;
 		default:
 			return event.type.replaceAll(".", " ");
+	}
+}
+
+function describeControl(event: PanelEvent): string {
+	switch (text(event.action)) {
+		case "message":
+			return "Received a person's message";
+		case "budget": {
+			const parts = [
+				num(event.turns) ? `${num(event.turns)} turns` : "",
+				num(event.usd) ? usd(num(event.usd)) : "",
+			].filter(Boolean);
+			return `A person changed the budget${parts.length ? ` to ${parts.join(" and ")}` : ""}`;
+		}
+		case "cancel":
+			return "A person cancelled the task; stopping at the end of the turn";
+		default:
+			return "Applied a person's command";
 	}
 }
 

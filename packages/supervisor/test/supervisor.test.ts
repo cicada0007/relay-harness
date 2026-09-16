@@ -439,6 +439,103 @@ describe("runSupervisor", () => {
 		expect(tasks.map((task) => task.status)).toEqual(["verified", "queued"]);
 	});
 
+	it("stops claiming when a spending ceiling is reached, and says which", async () => {
+		await store.addTask({ title: "First", brief: "Create first.txt" });
+		await store.addTask({ title: "Second", brief: "Create second.txt" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return {};
+		});
+		let checks = 0;
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			beforeClaim: async () => (++checks > 1 ? "the organization's daily ceiling of $20.00 was reached" : undefined),
+		});
+
+		expect(summary).toMatchObject({
+			verified: 1,
+			stopReason: "ceiling",
+			ceiling: "the organization's daily ceiling of $20.00 was reached",
+		});
+		expect(runner.requests).toHaveLength(1);
+		expect((await store.read()).tasks.map((task) => task.status)).toEqual(["verified", "queued"]);
+	});
+
+	it("stops the run when the ceilings cannot be checked", async () => {
+		await store.addTask({ title: "First", brief: "Create first.txt" });
+		const runner = new ScriptedRunner(() => ({}));
+		const lines: string[] = [];
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			beforeClaim: async () => {
+				throw new Error("policies.json is not valid JSON");
+			},
+			log: (line) => lines.push(line),
+		});
+
+		expect(summary).toMatchObject({
+			stopReason: "ceiling",
+			ceiling: "the spending ceilings could not be checked: policies.json is not valid JSON",
+		});
+		expect(runner.requests).toHaveLength(0);
+		expect(lines).toContain("could not check the spending ceilings: policies.json is not valid JSON");
+	});
+
+	it("takes a task a person cancelled off the queue, keeping its worktree and recording the note", async () => {
+		const { task } = await store.addTask({ title: "Cancelled", brief: "Cancelled" });
+		await store.addTask({ title: "Next", brief: "Next" });
+		const runner = new ScriptedRunner(({ cwd, attempt, task: running }) => {
+			writeFileSync(join(cwd, "partial.txt"), `${running.id} attempt ${attempt}\n`);
+			return running.id === task.id ? { turns: 3, cancelled: "wrong approach" } : {};
+		});
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const seen: TaskEvent[] = [];
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+			onTaskEvent: (_task, event) => {
+				seen.push(event);
+			},
+		});
+
+		expect(summary).toMatchObject({ verified: 1, parked: 0, cancelled: 1 });
+		const [saved] = (await store.read()).tasks;
+		expect(saved).toMatchObject({
+			status: "removed",
+			removedReason: "cancelled by a person: wrong approach",
+			attempts: 0,
+		});
+		expect(saved?.finishedAt).toBeTypeOf("number");
+		expect(saved?.history).toEqual([
+			expect.objectContaining({ outcome: "interrupted", turns: 3, detail: "cancelled by a person: wrong approach" }),
+		]);
+		expect(readFileSync(join(worktreesDir, task.id, "partial.txt"), "utf8")).toBe("t0001 attempt 1\n");
+		expect(seen.filter((event) => event.taskId === task.id).map((event) => event.type)).toEqual([
+			"attempt.started",
+			"attempt.finished",
+			"task.cancelled",
+		]);
+		expect(seen.find((event) => event.type === "task.cancelled")).toMatchObject({
+			attempt: 1,
+			note: "wrong approach",
+		});
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));

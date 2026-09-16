@@ -39,6 +39,7 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 			modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
 			settingsManager: SettingsManager.create(cwd, agentDir),
 		},
+		agentDir,
 		auditFile: panelAuditFile(agentDir),
 		log: (line) => console.error(line),
 	});

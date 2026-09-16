@@ -6,10 +6,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { QueueStore, type TaskPriority } from "@relay/supervisor";
 import { VERSION } from "../config.js";
-import { startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
-import { signOutOfRelay } from "../core/relay-account/sign-out.js";
 import {
 	allowedHost,
 	cookieValue,
@@ -22,24 +19,32 @@ import {
 import { AuditLog } from "./audit.js";
 import { CliJobs } from "./cli-jobs.js";
 import { PANEL_CLIENT_JS } from "./client-bundle.generated.js";
+import { FleetReader } from "./fleet.js";
+import { type GitHubHistorySource, GitHubReader } from "./github-reader.js";
+import { HttpError } from "./http.js";
 import { PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
 import { RepoJobs } from "./repos.js";
-import { ProviderSignIns, RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
+import { VerifyJobs } from "./repos-view.js";
+import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
+import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
 
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 256 * 1024;
 const STREAM_POLL_MS = 1000;
 const STREAM_KEEPALIVE_MS = 15_000;
-const PRIORITIES = new Set<TaskPriority>(["high", "normal", "low"]);
 
 export interface PanelServerOptions {
 	access: PanelAccess;
 	state: PanelState;
 	setup: Omit<SetupServices, "state">;
+	/** The agent folder: the org policy, learning, and the panel's own preferences live here. */
+	agentDir: string;
 	auditFile: string;
-	/** Tests replace the Relay sign-in and the CLI jobs. */
+	/** Tests replace the Relay sign-in, the CLI jobs, GitHub and the fleet. */
 	relaySignIn?: RelaySignIn;
 	cliJobs?: CliJobs;
+	github?: GitHubHistorySource;
+	fleet?: FleetReader;
 	log?: (line: string) => void;
 }
 
@@ -52,15 +57,6 @@ export interface PanelServer {
 	close(): Promise<void>;
 }
 
-class HttpError extends Error {
-	constructor(
-		readonly status: number,
-		message: string,
-	) {
-		super(message);
-	}
-}
-
 export function createPanelServer(options: PanelServerOptions): PanelServer {
 	const { access, state } = options;
 	const setup: SetupServices = { ...options.setup, state };
@@ -68,7 +64,20 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 	const relaySignIn = options.relaySignIn ?? new RelaySignIn();
 	const providerSignIns = new ProviderSignIns(setup.authStorage, () => setup.modelRegistry.refresh());
 	const repoJobs = new RepoJobs(state.home);
-	const cliJobs = options.cliJobs ?? new CliJobs();
+	const verifyJobs = new VerifyJobs();
+	const services: RouteServices = {
+		state,
+		setup,
+		agentDir: options.agentDir,
+		audit,
+		relaySignIn,
+		providerSignIns,
+		repoJobs,
+		cliJobs: options.cliJobs ?? new CliJobs(),
+		github: options.github ?? new GitHubReader(),
+		verifyJobs,
+		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
+	};
 	const streams = new Set<ServerResponse>();
 	let port = 0;
 
@@ -134,235 +143,26 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			openStream(request, response);
 			return;
 		}
-		if (url.pathname.startsWith("/api/")) {
-			const body = method === "GET" || method === "HEAD" ? {} : await readJson(request);
-			const result = await route(method, url, body);
-			sendJson(response, 200, result);
+		if (url.pathname === "/api/audit/export" && method === "GET") {
+			const format = url.searchParams.get("format") === "jsonl" ? "jsonl" : "csv";
+			const { entries } = await audit.read(Number.MAX_SAFE_INTEGER);
+			const oldestFirst = [...entries].reverse();
+			response.writeHead(200, {
+				"content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/x-ndjson; charset=utf-8",
+				"content-disposition": `attachment; filename="${auditFileName(format)}"`,
+			});
+			response.end(
+				format === "csv"
+					? auditCsv(oldestFirst)
+					: oldestFirst.map((entry) => JSON.stringify(entry)).join("\n") + (oldestFirst.length > 0 ? "\n" : ""),
+			);
 			return;
 		}
-		throw new HttpError(404, "Not found.");
-	}
-
-	async function route(method: string, url: URL, body: Record<string, unknown>): Promise<unknown> {
-		const parts = url.pathname.split("/").filter(Boolean).slice(1).map(decodeURIComponent);
-		const [area, ...rest] = parts;
-		switch (area) {
-			case "overview":
-				return state.overview();
-			case "setup":
-				if (rest.length === 0 && method === "GET") return readSetup(setup);
-				if (rest[0] === "model" && method === "POST") {
-					const model = refused(() => setDefaultModel(setup, text(body.model, "model")));
-					await audit.append("model.default", model);
-					return readSetup(setup);
-				}
-				break;
-			case "relay":
-				if (rest[0] === "sign-out" && method === "POST") {
-					const result = signOutOfRelay(setup.accountPath);
-					await audit.append("relay.sign-out");
-					return result;
-				}
-				if (rest[0] === "sign-in") {
-					if (method === "GET") return relaySignIn.current();
-					if (method === "POST") return relaySignIn.start();
-					if (method === "DELETE") return relaySignIn.cancel();
-				}
-				break;
-			case "providers":
-				if (rest.length === 2 && rest[1] === "sign-in" && method === "POST") {
-					const view = refused(() => providerSignIns.start(rest[0] ?? ""));
-					await audit.append("provider.sign-in", rest[0]);
-					return view;
-				}
-				break;
-			case "sign-ins": {
-				const id = rest[0] ?? "";
-				if (rest.length === 1 && method === "GET") return providerSignIns.current(id) ?? notFound("sign-in");
-				if (rest.length === 2 && rest[1] === "answer" && method === "POST") {
-					return refused(() => providerSignIns.answer(id, text(body.value, "value", { allowEmpty: true })));
-				}
-				if (rest.length === 1 && method === "DELETE") {
-					providerSignIns.cancel(id);
-					return { ok: true };
-				}
-				break;
-			}
-			case "repos":
-				if (rest.length === 0 && method === "POST") {
-					const job = refused(() => repoJobs.start(text(body.path, "path")));
-					await audit.append("repo.add", job.path);
-					return job;
-				}
-				if (rest[0] === "jobs" && rest.length === 2 && method === "GET") {
-					return repoJobs.current(rest[1] ?? "") ?? notFound("job");
-				}
-				break;
-			case "jobs":
-				if (rest.length === 1 && method === "GET") return cliJobs.current(rest[0] ?? "") ?? notFound("job");
-				break;
-			case "queues":
-				return queueRoute(method, rest, body, url);
-			case "brakes":
-				return brakes(method, rest[0]);
-			case "audit":
-				if (method === "GET") return audit.read();
-				break;
-		}
-		throw new HttpError(404, "Not found.");
-	}
-
-	async function queueRoute(
-		method: string,
-		rest: string[],
-		body: Record<string, unknown>,
-		url: URL,
-	): Promise<unknown> {
-		if (rest.length === 0 && method === "GET") {
-			return state.queues();
-		}
-		const [owner, name, section, id, action] = rest;
-		const key = `${owner}/${name}`;
-		const dir = state.queueDir(key);
-		const file = await state.readQueueFile(key);
-		if (!dir || !file) {
-			throw new HttpError(404, "No such queue on this machine.");
-		}
-		const store = openStore(dir);
-		if (section === undefined && method === "GET") {
-			return (await state.queueDetail(key)) ?? notFound("queue");
-		}
-		switch (section) {
-			case "tasks": {
-				if (id === undefined && method === "POST") {
-					const brief = text(body.text, "text");
-					const priority = priorityOf(body.priority);
-					const turns = optionalInteger(body.turns, "turns");
-					const added = await refusedAsync(() =>
-						store.addTask({
-							title: brief,
-							brief,
-							...(priority ? { priority } : {}),
-							...(turns === undefined ? {} : { budgets: { turns } }),
-						}),
-					);
-					await audit.append("task.add", `${key} ${added.task.id}`, { title: added.task.title });
-					return added.task;
-				}
-				if (id && action === "retry" && method === "POST") {
-					const turns = optionalInteger(body.turns, "turns");
-					const usd = optionalNumber(body.usd, "usd");
-					const note = typeof body.note === "string" ? body.note : undefined;
-					const task = await refusedAsync(() =>
-						store.retryTask(id, {
-							...(note ? { note } : {}),
-							budgets: { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) },
-						}),
-					);
-					await audit.append("task.retry", `${key} ${id}`, {
-						...(note ? { note } : {}),
-						...(turns ? { turns } : {}),
-						...(usd ? { usd } : {}),
-					});
-					return task;
-				}
-				if (id && action === "priority" && method === "POST") {
-					const priority = priorityOf(body.priority);
-					if (!priority) throw new HttpError(400, "Priority is high, normal or low.");
-					const task = await refusedAsync(() => store.setPriority(id, priority));
-					await audit.append("task.priority", `${key} ${id}`, { priority });
-					return task;
-				}
-				if (id && action === undefined && method === "DELETE") {
-					const task = await refusedAsync(() => store.removeTask(id));
-					await audit.append("task.remove", `${key} ${id}`);
-					return task;
-				}
-				break;
-			}
-			case "plan":
-				if (method === "POST") {
-					const job = await refusedAsync(() => cliJobs.plan(file.repo.path, text(body.text, "text")));
-					await audit.append("queue.plan", key);
-					return job;
-				}
-				break;
-			case "pause":
-				if (method === "POST") {
-					const paused = await store.pause(
-						typeof body.reason === "string" ? body.reason : "paused from the panel",
-					);
-					await audit.append("queue.pause", key, { ...(paused.reason ? { reason: paused.reason } : {}) });
-					return paused;
-				}
-				break;
-			case "resume":
-				if (method === "POST") {
-					const resumed = await store.resume();
-					await audit.append("queue.resume", key);
-					return { resumed };
-				}
-				break;
-			case "stop":
-				if (method === "POST") {
-					const pid = await stopQueueRun(dir);
-					await audit.append("queue.stop", key, { ...(pid ? { pid } : {}) });
-					return { pid: pid ?? null };
-				}
-				break;
-			case "run":
-				if (method === "POST") {
-					if ((await store.read()).paused) {
-						throw new HttpError(409, "The queue is paused. Resume it first.");
-					}
-					const hours = optionalNumber(body.hours, "hours");
-					const spendCapUsd = optionalNumber(body.spendCap, "spendCap");
-					const started = await startUnattendedRun({
-						repoPath: file.repo.path,
-						queueDir: dir,
-						...(hours === undefined ? {} : { deadline: Date.now() + hours * 3_600_000 }),
-						...(spendCapUsd === undefined ? {} : { spendCapUsd }),
-					});
-					await audit.append("queue.run", key, {
-						...(hours ? { hours } : {}),
-						...(spendCapUsd ? { spendCapUsd } : {}),
-						...(started.pid ? { pid: started.pid } : {}),
-					});
-					return started;
-				}
-				break;
-			case "runs":
-				if (id && method === "GET") {
-					const from = Number.parseInt(url.searchParams.get("from") ?? "0", 10);
-					return (await state.runDetail(key, id, Number.isFinite(from) ? from : 0)) ?? notFound("run");
-				}
-				break;
-		}
-		throw new HttpError(404, "Not found.");
-	}
-
-	async function brakes(method: string, which: string | undefined): Promise<unknown> {
-		if (method !== "POST") throw new HttpError(404, "Not found.");
-		const keys = await state.queueKeys();
-		if (which === "pause-all") {
-			for (const key of keys) {
-				const dir = state.queueDir(key);
-				if (dir) await openStore(dir).pause("paused from the panel: pause all");
-			}
-			await audit.append("brake.pause-all", undefined, { queues: keys.length });
-			return { paused: keys.length };
-		}
-		if (which === "stop-all") {
-			const stopped: number[] = [];
-			for (const key of keys) {
-				const dir = state.queueDir(key);
-				if (!dir) continue;
-				await openStore(dir).pause("paused from the panel: stop all");
-				const pid = await stopQueueRun(dir);
-				if (pid) stopped.push(pid);
-			}
-			await audit.append("brake.stop-all", undefined, { queues: keys.length, stopped });
-			return { paused: keys.length, stopped };
+		if (url.pathname.startsWith("/api/")) {
+			const body = method === "GET" || method === "HEAD" ? {} : await readJson(request);
+			const result = await route(services, method, url, body);
+			sendJson(response, 200, result);
+			return;
 		}
 		throw new HttpError(404, "Not found.");
 	}
@@ -420,62 +220,11 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			relaySignIn.dispose();
 			providerSignIns.dispose();
 			repoJobs.dispose();
+			verifyJobs.dispose();
 			for (const stream of streams) stream.end();
 			return new Promise<void>((resolve) => server.close(() => resolve()));
 		},
 	};
-}
-
-function openStore(dir: string): QueueStore {
-	return new QueueStore(dir);
-}
-
-/** What the engine refuses (a task in the wrong state, a folder that is not a repository) is the caller's to fix: 400. */
-function refused<T>(action: () => T): T {
-	try {
-		return action();
-	} catch (error) {
-		if (error instanceof HttpError) throw error;
-		throw new HttpError(400, error instanceof Error ? error.message : String(error));
-	}
-}
-
-async function refusedAsync<T>(action: () => Promise<T>): Promise<T> {
-	try {
-		return await action();
-	} catch (error) {
-		if (error instanceof HttpError) throw error;
-		throw new HttpError(400, error instanceof Error ? error.message : String(error));
-	}
-}
-
-function notFound(what: string): never {
-	throw new HttpError(404, `No such ${what}.`);
-}
-
-function text(value: unknown, field: string, options: { allowEmpty?: boolean } = {}): string {
-	if (typeof value !== "string" || (!options.allowEmpty && !value.trim())) {
-		throw new HttpError(400, `${field} is required.`);
-	}
-	return value;
-}
-
-function optionalInteger(value: unknown, field: string): number | undefined {
-	if (value === undefined || value === null || value === "") return undefined;
-	const number = typeof value === "number" ? value : Number(value);
-	if (!Number.isInteger(number) || number < 1) throw new HttpError(400, `${field} must be a positive whole number.`);
-	return number;
-}
-
-function optionalNumber(value: unknown, field: string): number | undefined {
-	if (value === undefined || value === null || value === "") return undefined;
-	const number = typeof value === "number" ? value : Number(value);
-	if (!Number.isFinite(number) || number <= 0) throw new HttpError(400, `${field} must be a positive number.`);
-	return number;
-}
-
-function priorityOf(value: unknown): TaskPriority | undefined {
-	return typeof value === "string" && PRIORITIES.has(value as TaskPriority) ? (value as TaskPriority) : undefined;
 }
 
 function setCommonHeaders(response: ServerResponse): void {

@@ -4347,6 +4347,18 @@ export class AgentSession {
 		addAutonomousContinuation(this._autonomousState);
 	}
 
+	/**
+	 * Raises a live session's autonomous turn and continuation limits by `extra`, as when a person raises a running
+	 * queue attempt's turn budget. Every continuation is at least one turn, so both move together.
+	 */
+	extendAutonomousTurns(extra: number): void {
+		if (!Number.isInteger(extra) || extra < 1) {
+			throw new Error("Extra turns must be a positive whole number.");
+		}
+		this._autonomousState.limits.maxTurns += extra;
+		this._autonomousState.limits.maxContinuations += extra;
+	}
+
 	async refreshAutonomousGates(): Promise<void> {
 		await refreshAutonomousQualityGates(this._autonomousState, {
 			cwd: this._cwd,

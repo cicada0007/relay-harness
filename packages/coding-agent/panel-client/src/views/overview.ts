@@ -1,94 +1,75 @@
-/** The fleet at a glance: what is running, what is parked and why, and what it cost. Every number links to its runs. */
+/**
+ * The loop at a glance (D-56): the four indicators with their counter-indicators, what is running, what waits on a
+ * person, and what it cost against the ceilings. Every number links to the page that shows the runs behind it.
+ */
 
-import type { PanelOverview, PanelQueue, PanelTask } from "../../../src/panel/api-types.js";
-import { api, queuePath } from "../api.js";
-import { type Child, h, replace, statusChip, toast } from "../dom.js";
-import { ago, DASH, firstLine, plural, shortModel, usd } from "../format.js";
+import type {
+	IndicatorTile,
+	LiveCard,
+	PanelIndicators,
+	PanelOverview,
+	PanelQueue,
+	PanelTask,
+} from "../../../src/panel/api-types.js";
+import { api, queuePath, taskPath } from "../api.js";
+import { type Child, h, replace, statusChip } from "../dom.js";
+import {
+	ago,
+	DASH,
+	dateTime,
+	duration,
+	firstLine,
+	plural,
+	points,
+	share,
+	shortModel,
+	until,
+	usd,
+	usdChange,
+} from "../format.js";
+import { act, pageHead, section, sparkline, table, tile } from "../ui.js";
 import type { View } from "./types.js";
 
 export function overviewView(): View {
 	const root = h("div", { class: "content" });
 	let data: PanelOverview | undefined;
+	let indicators: PanelIndicators | undefined;
+	let indicatorError: string | undefined;
 
 	async function refresh(): Promise<void> {
 		data = await api.get<PanelOverview>("overview");
 		render();
 	}
 
+	function loadIndicators(): void {
+		api.get<PanelIndicators>("indicators")
+			.then((result) => {
+				indicators = result;
+				indicatorError = undefined;
+				render();
+			})
+			.catch((error: Error) => {
+				indicatorError = error.message;
+				render();
+			});
+	}
+
 	function render(): void {
 		if (!data) return;
-		const { spend, resolved } = data;
-		const max = Math.max(...spend.daily.map((day) => day.usd), 0.0001);
 		replace(
 			root,
-			h(
-				"div",
-				{ class: "page-head" },
-				h(
-					"div",
-					{},
-					h("p", { class: "eyebrow" }, "Overview"),
-					h("h1", {}, headline(data)),
-					h(
-						"p",
-						{ class: "lede" },
-						"Read from the queues and run logs on this machine. Nothing here is a second copy.",
-					),
-				),
+			pageHead(
+				"Overview",
+				headline(data),
+				"Is the loop improving, what is it doing, and what is it costing. Read from this machine's queues and run logs.",
 			),
-			h(
-				"div",
-				{ class: "tiles" },
-				tile(
-					"Running now",
-					String(data.running.length),
-					data.running.length ? "sessions working tasks" : "nothing is working",
-				),
-				tile(
-					"Parked",
-					String(data.parked.length),
-					data.parked.length ? "waiting on a person" : "nothing waits on you",
-				),
-				h(
-					"div",
-					{ class: "tile" },
-					h("span", { class: "eyebrow" }, "Spend · 30 days"),
-					h("span", { class: "value" }, usd(spend.monthUsd)),
-					h("span", { class: "note num" }, `today ${usd(spend.todayUsd)} · 7 days ${usd(spend.weekUsd)}`),
-					h(
-						"div",
-						{ class: "spark", "aria-label": "Spend per day for the last 30 days" },
-						spend.daily.map((day, index) =>
-							h("span", {
-								class: index === spend.daily.length - 1 ? "today" : "",
-								style: `height: ${Math.max(2, (day.usd / max) * 100)}%`,
-								title: `${day.day}: ${usd(day.usd)}`,
-							}),
-						),
-					),
-				),
-				tile(
-					"Cost per resolved task",
-					resolved.costPerTaskUsd === undefined ? DASH : usd(resolved.costPerTaskUsd),
-					resolved.count
-						? `${plural(resolved.count, "task")} verified in 30 days`
-						: "no task verified in 30 days yet",
-				),
+			section(
+				"Is it improving",
+				indicators
+					? h("div", { class: "indicators" }, indicators.tiles.map(indicatorTile))
+					: h("p", { class: "loading" }, indicatorError ?? "Measuring the last 30 days…"),
 			),
-			data.running.length > 0
-				? section(
-						"Running",
-						taskRows(data.running, data.queues, (entry) => [
-							h(
-								"span",
-								{ class: "meta nowrap" },
-								entry.task.progress
-									? `turn ${entry.task.progress.turn} · ${usd(entry.task.progress.costUsd)} · ${ago(entry.task.progress.at)}`
-									: "starting",
-							),
-						]),
-					)
-				: null,
+			liveSection(data, refresh),
 			data.stopped.length > 0
 				? section(
 						"Stopped mid-attempt",
@@ -97,23 +78,21 @@ export function overviewView(): View {
 							{ class: "muted" },
 							"A run stopped while these were working. Each resumes where it left off when its queue runs again.",
 						),
-						taskRows(data.stopped, data.queues, (entry) => [
+						taskRows(data.stopped, data.queues, (entry) =>
 							h(
 								"button",
 								{
 									type: "button",
-									onclick: () => {
-										api.post(`${queuePath(entry.queueKey)}/run`)
-											.then(() => {
-												toast("The run started; the attempt resumes.");
-												return refresh();
-											})
-											.catch((error: Error) => toast(error.message, "error"));
-									},
+									onclick: () =>
+										act(
+											() => api.post(`${queuePath(entry.queueKey)}/run`),
+											"The run started; the attempt resumes.",
+											refresh,
+										),
 								},
 								"Resume",
 							),
-						]),
+						),
 					)
 				: null,
 			data.parked.length > 0
@@ -124,19 +103,23 @@ export function overviewView(): View {
 							data.queues,
 							(entry) => [
 								h(
+									"a",
+									{
+										class: "button quiet",
+										href: `#/${queuePath(entry.queueKey)}?task=${encodeURIComponent(entry.task.id)}`,
+									},
+									"Fix and retry",
+								),
+								h(
 									"button",
 									{
 										type: "button",
-										onclick: () => {
-											api.post(
-												`${queuePath(entry.queueKey)}/tasks/${encodeURIComponent(entry.task.id)}/retry`,
-											)
-												.then(() => {
-													toast(`${entry.task.id} is back in the queue.`);
-													return refresh();
-												})
-												.catch((error: Error) => toast(error.message, "error"));
-										},
+										onclick: () =>
+											act(
+												() => api.post(`${taskPath(entry.queueKey, entry.task.id)}/retry`),
+												`${entry.task.id} is back in the queue.`,
+												refresh,
+											),
 									},
 									"Retry",
 								),
@@ -145,37 +128,35 @@ export function overviewView(): View {
 						),
 					)
 				: null,
-			section("Repositories", queueTable(data.queues)),
-			Object.keys(spend.byModel).length > 0
-				? section(
-						"Spend by model · 30 days",
-						h(
-							"div",
-							{ class: "card flush table-wrap" },
+			spendSection(data),
+			section(
+				"Repositories",
+				queueTable(data.queues),
+				data.latestRun
+					? h(
+							"p",
+							{ class: "muted" },
+							"Latest run: ",
 							h(
-								"table",
-								{},
-								h("thead", {}, h("tr", {}, h("th", {}, "Model"), h("th", {}, "Spend"))),
-								h(
-									"tbody",
-									{},
-									Object.entries(spend.byModel)
-										.sort((left, right) => right[1] - left[1])
-										.map(([model, value]) =>
-											h("tr", {}, h("td", { class: "mono" }, model), h("td", { class: "num" }, usd(value))),
-										),
-								),
+								"a",
+								{
+									href: `#/${queuePath(data.latestRun.queueKey)}/runs/${encodeURIComponent(data.latestRun.id)}`,
+								},
+								`${dateTime(data.latestRun.startedAt)}, ${usd(data.latestRun.costUsd)}`,
 							),
-						),
-					)
-				: null,
+						)
+					: null,
+			),
 		);
 	}
 
 	return {
 		element: root,
 		title: "Overview",
-		load: refresh,
+		async load() {
+			await refresh();
+			loadIndicators();
+		},
 		onChange() {
 			void refresh();
 		},
@@ -191,18 +172,231 @@ function headline(data: PanelOverview): string {
 	return "All quiet";
 }
 
-function tile(label: string, value: string, note: string): HTMLElement {
+function indicatorTile(indicator: IndicatorTile): HTMLElement {
+	const measured = indicator.status === "measured" && indicator.value !== undefined;
+	const value = measured ? (indicator.unit === "usd" ? usd(indicator.value) : share(indicator.value)) : undefined;
+	const change =
+		indicator.change === undefined
+			? undefined
+			: indicator.unit === "usd"
+				? usdChange(indicator.change)
+				: points(indicator.change);
+	const counterValue =
+		indicator.counter.value === undefined
+			? DASH
+			: indicator.counter.unit === "usd"
+				? usd(indicator.counter.value)
+				: indicator.counter.unit === "share"
+					? share(indicator.counter.value)
+					: String(indicator.counter.value);
+	const hasSeries = indicator.series.some((point) => point !== null);
 	return h(
-		"div",
-		{ class: "tile" },
-		h("span", { class: "eyebrow" }, label),
-		h("span", { class: "value" }, value),
-		h("span", { class: "note" }, note),
+		"article",
+		{ class: `indicator ${indicator.status}` },
+		h(
+			"div",
+			{ class: "row between" },
+			h("span", { class: "eyebrow" }, indicator.title),
+			h("a", { class: "more", href: indicator.href }, "runs →"),
+		),
+		value
+			? h(
+					"div",
+					{ class: "row baseline" },
+					h("span", { class: "value" }, value),
+					change ? h("span", { class: "change num" }, `${change} vs the 30 days before`) : null,
+				)
+			: h(
+					"span",
+					{ class: "unmeasured" },
+					indicator.status === "not_measurable" ? "Not yet measurable" : "No number yet",
+				),
+		hasSeries
+			? sparkline(indicator.series, `${indicator.title}, trailing 7 days, for each of the last 30 days`)
+			: null,
+		h("p", { class: "note" }, indicator.note),
+		indicator.breakdown
+			? h(
+					"ul",
+					{ class: "breakdown" },
+					indicator.breakdown
+						.slice(0, 4)
+						.map((row) =>
+							h(
+								"li",
+								{},
+								h("span", { class: "mono" }, shortModel(row.label)),
+								h("span", { class: "num" }, `${usd(row.value)} · ${row.resolved} resolved`),
+							),
+						),
+				)
+			: null,
+		h("p", { class: "improving" }, `Improving: ${indicator.improving}`),
+		h(
+			"div",
+			{ class: "counter" },
+			h(
+				"div",
+				{ class: "row between" },
+				h("span", { class: "eyebrow" }, indicator.counter.title),
+				h("span", { class: "counter-value num" }, counterValue),
+			),
+			h("p", { class: "note" }, indicator.counter.note),
+		),
 	);
 }
 
-function section(title: string, ...children: Child[]): HTMLElement {
-	return h("section", { class: "stack" }, h("h2", {}, title), ...children);
+function liveSection(data: PanelOverview, refresh: () => Promise<void>): HTMLElement {
+	return section(
+		"Running now",
+		data.live.length === 0
+			? h(
+					"div",
+					{ class: "empty" },
+					h(
+						"p",
+						{},
+						data.queues.length === 0 ? "Add a repository to start." : "Nothing is working a task right now.",
+					),
+					data.queues.length === 0
+						? h("a", { class: "button primary", href: "#/setup" }, "Get started")
+						: h("a", { class: "button", href: "#/queue" }, "Open the queue"),
+				)
+			: h(
+					"div",
+					{ class: "live-cards" },
+					data.live.map((card) => liveCard(card, refresh)),
+				),
+	);
+}
+
+function liveCard(card: LiveCard, refresh: () => Promise<void>): HTMLElement {
+	const progress = card.task.progress;
+	return h(
+		"article",
+		{ class: "live-card" },
+		h(
+			"div",
+			{ class: "row between" },
+			h("span", { class: "mono faint" }, card.queueName),
+			statusChip("running", "running"),
+		),
+		h(
+			"a",
+			{ class: "title", href: `#/${queuePath(card.queueKey)}?task=${encodeURIComponent(card.task.id)}` },
+			card.task.title,
+		),
+		h(
+			"dl",
+			{ class: "facts" },
+			h("dt", {}, "turn"),
+			h("dd", { class: "num" }, progress ? `${progress.turn} of ${card.task.budgets.turns}` : "starting"),
+			h("dt", {}, "time"),
+			h("dd", { class: "num" }, card.minutes === undefined ? DASH : duration(card.minutes * 60_000)),
+			h("dt", {}, "spend"),
+			h(
+				"dd",
+				{ class: "num" },
+				`${usd(progress?.costUsd)}${card.task.budgets.usd ? ` of ${usd(card.task.budgets.usd)}` : ""}`,
+			),
+			h("dt", {}, "model"),
+			h("dd", { class: "mono" }, shortModel(card.task.route?.model)),
+		),
+		h(
+			"p",
+			{ class: "note" },
+			card.lastAction ? `Last: ${card.lastAction}, ${ago(progress?.at)}` : "No turn has finished yet.",
+		),
+		card.until
+			? h("p", { class: "note" }, `The run starts no new task after ${dateTime(card.until)} (${until(card.until)}).`)
+			: null,
+		h(
+			"div",
+			{ class: "row" },
+			h(
+				"a",
+				{ class: "button", href: `#/${queuePath(card.queueKey)}?task=${encodeURIComponent(card.task.id)}` },
+				"Message or budget",
+			),
+			h(
+				"button",
+				{
+					type: "button",
+					class: "quiet",
+					onclick: () =>
+						act(
+							() => api.post(`${queuePath(card.queueKey)}/stop`),
+							"Stopping the run. The attempt goes back to the queue.",
+							refresh,
+						),
+				},
+				"Stop run",
+			),
+		),
+	);
+}
+
+function spendSection(data: PanelOverview): HTMLElement {
+	const { spend, ceilings } = data;
+	const against = (value: number, ceiling: number | undefined) =>
+		ceiling === undefined
+			? "no ceiling set"
+			: `${Math.round((value / ceiling) * 100)}% of the ${usd(ceiling)} ceiling`;
+	const byRepo = Object.entries(spend.byRepo).sort((left, right) => right[1] - left[1]);
+	const byModel = Object.entries(spend.byModel).sort((left, right) => right[1] - left[1]);
+	return section(
+		"What it cost",
+		h(
+			"div",
+			{ class: "tiles" },
+			tile("Today", usd(spend.todayUsd), against(spend.todayUsd, ceilings.dayUsd)),
+			tile("7 days", usd(spend.weekUsd), "model spend, as the run logs recorded it"),
+			tile(
+				"30 days",
+				usd(spend.monthUsd),
+				against(spend.monthUsd, ceilings.monthUsd),
+				sparkline(
+					spend.daily.map((day) => day.usd),
+					"Spend per day for the last 30 days",
+				),
+			),
+			tile(
+				"Tasks verified · 30 days",
+				String(data.resolved.count),
+				data.resolved.count ? "cost per resolved task is under Is it improving" : "no task verified in 30 days yet",
+			),
+		),
+		h(
+			"div",
+			{ class: "split" },
+			table(
+				[
+					{ label: "Repository", cell: (row: [string, number]) => row[0] },
+					{ label: "30 days", class: "num", cell: (row) => usd(row[1]) },
+				],
+				byRepo,
+				{
+					empty: "No spend recorded in 30 days.",
+				},
+			),
+			table(
+				[
+					{ label: "Model", class: "mono", cell: (row: [string, number]) => row[0] },
+					{ label: "30 days", class: "num", cell: (row) => usd(row[1]) },
+				],
+				byModel,
+				{
+					empty: "No spend recorded in 30 days.",
+				},
+			),
+		),
+		h(
+			"p",
+			{ class: "faint note" },
+			"Spend is what your providers charge, from their price sheets. Relay meters nothing. ",
+			h("a", { href: "#/policies" }, "Set ceilings →"),
+		),
+	);
 }
 
 function taskRows(
@@ -221,7 +415,7 @@ function taskRows(
 				{},
 				h(
 					"div",
-					{ class: "stack", style: "gap: 4px; min-width: 0" },
+					{ class: "stack tight" },
 					h(
 						"div",
 						{ class: "line" },
@@ -246,6 +440,7 @@ function taskRows(
 							entry.task.id,
 							entry.task.route ? `${entry.task.route.tier} · ${shortModel(entry.task.route.model)}` : undefined,
 							`attempt ${Math.max(entry.task.attempts, 1)} of ${entry.task.maxAttempts}`,
+							entry.task.lastOutcome ? entry.task.lastOutcome.replaceAll("_", " ") : undefined,
 						]
 							.filter(Boolean)
 							.join(" · "),
@@ -267,50 +462,34 @@ function queueTable(queues: PanelQueue[]): HTMLElement {
 			h("a", { class: "button primary", href: "#/setup" }, "Add a repository"),
 		);
 	}
-	return h(
-		"div",
-		{ class: "card flush table-wrap" },
-		h(
-			"table",
-			{},
-			h(
-				"thead",
-				{},
-				h("tr", {}, h("th", {}, "Repository"), h("th", {}, "State"), h("th", {}, "Tasks"), h("th", {}, "Last run")),
-			),
-			h(
-				"tbody",
-				{},
-				queues.map((queue) =>
-					h(
-						"tr",
-						{
-							class: "clickable",
-							onclick: () => {
-								window.location.hash = `#/${queuePath(queue.key)}`;
-							},
-						},
-						h(
-							"td",
-							{},
-							h("a", { class: "title", href: `#/${queuePath(queue.key)}` }, queue.name),
-							h("div", { class: "sub" }, queue.displayPath),
-						),
-						h("td", {}, queueState(queue)),
-						h(
-							"td",
-							{ class: "mono nowrap" },
-							`${queue.counts.queued} waiting · ${queue.counts.verified} verified${queue.counts.parked ? ` · ${queue.counts.parked} parked` : ""}`,
-						),
-						h(
-							"td",
-							{ class: "mono nowrap" },
-							queue.lastRun ? `${ago(queue.lastRun.startedAt)} · ${usd(queue.lastRun.costUsd)}` : DASH,
-						),
-					),
-				),
-			),
-		),
+	return table(
+		[
+			{
+				label: "Repository",
+				cell: (queue: PanelQueue) => [
+					h("a", { class: "title", href: `#/repos/${queue.key}` }, queue.name),
+					h("div", { class: "sub" }, queue.displayPath),
+				],
+			},
+			{ label: "State", cell: (queue) => queueState(queue) },
+			{
+				label: "Tasks",
+				class: "mono nowrap",
+				cell: (queue) =>
+					`${queue.counts.queued} waiting · ${queue.counts.verified} verified${queue.counts.parked ? ` · ${queue.counts.parked} parked` : ""}`,
+			},
+			{
+				label: "Last run",
+				class: "mono nowrap",
+				cell: (queue) => (queue.lastRun ? `${ago(queue.lastRun.startedAt)} · ${usd(queue.lastRun.costUsd)}` : DASH),
+			},
+		],
+		queues,
+		{
+			onRow: (queue) => {
+				window.location.hash = `#/${queuePath(queue.key)}`;
+			},
+		},
 	);
 }
 

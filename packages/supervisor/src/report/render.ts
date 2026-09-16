@@ -115,6 +115,8 @@ export function summarize(data: ReportData): string {
 			);
 		} else if (only.state === "parked") {
 			sentences.push(`${only.id} ${only.title} was parked: ${firstLine(only.parkedReason ?? "no reason recorded")}`);
+		} else if (only.state === "removed") {
+			sentences.push(`${only.id} ${only.title} was taken off the queue: ${removedReason(only)}`);
 		} else {
 			sentences.push(`${only.id} ${only.title} has not finished`);
 		}
@@ -132,6 +134,7 @@ export function summarize(data: ReportData): string {
 	const verified = data.tasks.filter((task) => task.state === "verified");
 	const parked = data.tasks.filter((task) => task.state === "parked");
 	const unfinished = data.tasks.filter((task) => task.state === "unfinished");
+	const removed = data.tasks.filter((task) => task.state === "removed");
 	if (data.tasks.length === 0) {
 		sentences.push("The run worked no tasks");
 	} else {
@@ -139,6 +142,7 @@ export function summarize(data: ReportData): string {
 			verified.length > 0 ? `${verified.length} verified` : "",
 			parked.length > 0 ? `${parked.length} parked` : "",
 			unfinished.length > 0 ? `${unfinished.length} not finished` : "",
+			removed.length > 0 ? `${removed.length} taken off the queue` : "",
 		].filter(Boolean);
 		sentences.push(`The run worked ${plural(data.tasks.length, "task")}: ${counts.join(", ")}`);
 	}
@@ -153,6 +157,9 @@ export function summarize(data: ReportData): string {
 	}
 	if (unfinished.length > 0) {
 		sentences.push(`${names(unfinished)} did not finish`);
+	}
+	if (removed.length > 0) {
+		sentences.push(`${names(removed)} ${removed.length === 1 ? "was" : "were"} taken off the queue by a person`);
 	}
 	if (data.error) {
 		sentences.push(`The run stopped on an error: ${firstLine(data.error)}`);
@@ -194,6 +201,11 @@ export function needsYou(data: ReportData): NeedsItem[] {
 			items.push({
 				kind: "unverified",
 				text: `Decide what to do with ${label}, which was parked: ${firstLine(task.parkedReason ?? "no reason recorded")}`,
+			});
+		} else if (task.state === "removed") {
+			items.push({
+				kind: "unverified",
+				text: `${label} was taken off the queue (${removedReason(task)}). Its branch \`${task.branch}\` is kept; delete it if the work is not wanted`,
 			});
 		} else {
 			items.push({
@@ -298,6 +310,11 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		items.push({
 			kind: "run",
 			text: `The queue is paused${waiting}. Run \`relay queue resume\`, then \`relay queue run\`, when it should go on`,
+		});
+	} else if (data.stopReason === "ceiling") {
+		items.push({
+			kind: "budget",
+			text: `A spending ceiling stopped the run${waiting}${data.ceiling ? `: ${firstLine(data.ceiling)}` : ""}. Raise it with \`relay policy\` or \`relay queue policy\`, or wait for the next day or month, then run \`relay queue run\``,
 		});
 	} else if (data.stopReason === "provider_limit") {
 		const limit = data.providerLimit;
@@ -609,7 +626,14 @@ function outcomeOf(task: ReportTask): string {
 	if (task.state === "parked") {
 		return `parked: ${task.outcome ? OUTCOME_LABELS[task.outcome] : "no reason recorded"}`;
 	}
+	if (task.state === "removed") {
+		return `removed: ${removedReason(task)}`;
+	}
 	return "not finished";
+}
+
+function removedReason(task: ReportTask): string {
+	return firstLine(task.removedReason ?? "by a person");
 }
 
 function failingTests(task: ReportTask): TestRecord[] {

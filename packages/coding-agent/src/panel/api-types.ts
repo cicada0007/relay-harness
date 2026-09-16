@@ -23,6 +23,10 @@ export interface PanelTask {
 	pullRequest?: string;
 	lastFailure?: string;
 	parkedReason?: string;
+	/** Why a person removed it: cancelled, or split into other tasks. */
+	removedReason?: string;
+	/** The task it was split from. */
+	splitFrom?: string;
 	/** How the last attempt ended. */
 	lastOutcome?: string;
 	failingCommand?: string;
@@ -53,6 +57,7 @@ export interface PanelQueue {
 	run?: { pid: number; heartbeatAt: number; responding: boolean };
 	lastRun?: PanelRunSummary;
 	blueprint: boolean;
+	quarantined?: { at: number; reason?: string };
 }
 
 export interface PanelRunSummary {
@@ -102,6 +107,10 @@ export interface PanelOverview {
 	/** Verified tasks in the last 30 days, and what each cost on average. */
 	resolved: { count: number; costPerTaskUsd?: number };
 	latestRun?: PanelRunSummary;
+	/** Each running task, with what it is doing. */
+	live: LiveCard[];
+	/** The org policy's spend ceilings, when it sets them. */
+	ceilings: SpendCeilings;
 }
 
 export interface PanelQueueDetail {
@@ -197,4 +206,380 @@ export interface RepoJobView {
 	queueKey?: string;
 	blueprintWritten?: string;
 	message?: string;
+}
+
+// ---------------------------------------------------------------------------
+// The control room (D-56): the brief's page list, beyond the first slice.
+// ---------------------------------------------------------------------------
+
+export type AutonomyLevelView = "observe" | "propose" | "deliver" | "merge";
+
+/** One of the four Overview indicators, with the counter-indicator the brief requires beside it. */
+export interface IndicatorTile {
+	id: "horizon" | "unattended" | "learning" | "cost";
+	title: string;
+	status: "measured" | "not_measurable" | "unavailable";
+	unit: "usd" | "share";
+	/** The trailing 30-day value. Absent unless measured. */
+	value?: number;
+	/** The value's change against the 30 days before. Absent when there is nothing to compare. */
+	change?: number;
+	/** One point per day, oldest first, from a trailing 7-day window; null where there was nothing to count. */
+	series: Array<number | null>;
+	/** Where the number comes from, or why there is none. */
+	note: string;
+	/** What would read as improving. */
+	improving: string;
+	counter: { title: string; unit: "usd" | "share" | "count"; value?: number; note: string };
+	/** The page that shows the runs behind it. */
+	href: string;
+	/** Per model, for cost per resolved task. */
+	breakdown?: Array<{ label: string; value: number; resolved: number }>;
+}
+
+export interface PanelIndicators {
+	windowDays: number;
+	computedAt: number;
+	tiles: IndicatorTile[];
+}
+
+export interface LiveCard {
+	queueKey: string;
+	queueName: string;
+	task: PanelTask;
+	/** Minutes since the attempt started. */
+	minutes?: number;
+	/** The last thing the run logged about the task, in words. */
+	lastAction?: string;
+	/** When the run working it stops starting tasks, if it was given a time. */
+	until?: number;
+}
+
+export interface SpendCeilings {
+	dayUsd?: number;
+	monthUsd?: number;
+}
+
+export interface PanelBoard {
+	repos: Array<{
+		key: string;
+		name: string;
+		paused: boolean;
+		running: boolean;
+		quarantined: boolean;
+		github?: string;
+	}>;
+	/** Every task that is waiting, running or parked, and those verified in the last seven days. */
+	tasks: Array<{ queueKey: string; queueName: string; task: PanelTask }>;
+}
+
+export interface PanelRunRow extends PanelRunSummary {
+	queueName: string;
+	/** The worker models the run's attempts used. */
+	models: string[];
+	state: "running" | "finished" | "stopped";
+}
+
+export interface PanelRunsIndex {
+	runs: PanelRunRow[];
+	repos: Array<{ key: string; name: string }>;
+	models: string[];
+	sessions: PanelSessionRow[];
+	/** Why interactive sessions could not be listed, when they could not. */
+	sessionsNote?: string;
+}
+
+/** An interactive session a daemon holds. */
+export interface PanelSessionRow {
+	id: string;
+	title?: string;
+	cwd?: string;
+	model?: string;
+	state?: string;
+	updatedAt?: number;
+	daemonPid?: number;
+}
+
+export interface ControlCommandView {
+	id: string;
+	at: number;
+	action: "message" | "budget" | "cancel";
+	taskId: string;
+	text?: string;
+	turns?: number;
+	usd?: number;
+	note?: string;
+	/** When the run said it applied the command. */
+	appliedAt?: number;
+}
+
+export interface TaskDiffView {
+	taskId: string;
+	base: string;
+	branch: string;
+	/** `git diff --stat`, one line per file. */
+	stat: string[];
+	/** The patch, cut to a size a page can show. */
+	patch: string;
+	truncated: boolean;
+	commits: Array<{ sha: string; subject: string; at: number }>;
+}
+
+export interface CheckpointView {
+	attempt: number;
+	turns: number;
+	costUsd: number;
+	elapsedMs: number;
+	writtenAt: number;
+	handoffs?: number;
+	worktree?: string;
+}
+
+export interface BlueprintStatus {
+	state: "verified" | "stale" | "missing" | "unchecked";
+	/** Why it is in that state. */
+	note: string;
+	lastVerifiedAt?: number;
+}
+
+export interface PanelRepoRow {
+	key: string;
+	name: string;
+	path: string;
+	displayPath: string;
+	github?: string;
+	blueprint: BlueprintStatus;
+	openPullRequests: Array<{ taskId: string; url: string; title: string }>;
+	monthUsd: number;
+	counts: Record<PanelTaskStatus, number>;
+	paused?: { at: number; reason?: string };
+	quarantined?: { at: number; reason?: string };
+	running: boolean;
+	autonomy: AutonomyLevelView;
+}
+
+export interface PanelRepoDetail extends PanelRepoRow {
+	baseBranch: string;
+	blueprintText?: string;
+	blueprintError?: string;
+	commands?: {
+		runtime?: string;
+		initialize: string[];
+		maintenance: string[];
+		test: string[];
+		lint: string[];
+		build: string[];
+		services: string[];
+		workingDirectory?: string;
+	};
+	secrets: string[];
+	scope: { allow: string[]; deny: string[] };
+	history: Array<{ sha: string; subject: string; author: string; at: number }>;
+	worktrees: Array<{ path: string; branch?: string; head: string; taskId?: string; prunable: boolean }>;
+	knowledge: Array<{
+		path: string;
+		bytes: number;
+		lastChange?: { sha: string; subject: string; author: string; at: number };
+		relay: boolean;
+	}>;
+	triggers: Array<{ name: string; available: boolean; how: string }>;
+	verify?: VerifyJobView;
+}
+
+export interface VerifyJobView {
+	id: string;
+	phase: "working" | "passed" | "failed";
+	startedAt: number;
+	finishedAt?: number;
+	steps: Array<{
+		field: string;
+		command: string;
+		exitCode: number | null;
+		durationMs: number;
+		timedOut: boolean;
+		output?: string;
+	}>;
+	message?: string;
+}
+
+export interface PanelDaemon {
+	socketPath: string;
+	pid?: number;
+	version?: string;
+	uptimeSeconds?: number;
+	sessionCount?: number;
+	status: "current" | "stale" | "unreachable" | "orphan-file";
+	isDefault: boolean;
+}
+
+export interface PanelFleet {
+	machine: { hostname: string; platform: string; cpus: number; relayVersion: string; nodeVersion: string };
+	daemons: PanelDaemon[];
+	daemonsNote?: string;
+	queueRuns: Array<{
+		queueKey: string;
+		queueName: string;
+		pid: number;
+		heartbeatAt: number;
+		responding: boolean;
+		runId?: string;
+		startedAt?: number;
+		until?: number;
+	}>;
+	disk: Array<{ label: string; path: string; bytes: number }>;
+	providerWaits: Array<{
+		queueKey: string;
+		queueName: string;
+		runId: string;
+		at: number;
+		message: string;
+		retryAt?: number;
+	}>;
+	/** Queue runs work one task at a time. */
+	capacity: { concurrentTasksPerRun: number };
+}
+
+export interface PanelModelsView {
+	providers: PanelProvider[];
+	defaultModel?: string;
+	enabledModels?: string[];
+	tiers: { decider?: string; strong?: string; fast?: string };
+	tiersFrom: "settings" | "default";
+	deciderShare: number;
+	suitability: Array<{ row: string; tier: string; when: string }>;
+	priceWarnings: string[];
+	models: Array<PanelModel & { available: boolean; cacheRead: number; cacheWrite: number }>;
+	scoreboard: Array<{
+		model: string;
+		attempts: number;
+		tasks: number;
+		verified: number;
+		resolvedRate?: number;
+		costUsd: number;
+		costPerResolvedUsd?: number;
+		medianTurns?: number;
+	}>;
+}
+
+export interface CeilingView<T> {
+	org?: T;
+	repo?: T;
+	effective?: T;
+	from?: "org" | "repo";
+}
+
+export interface PanelPolicies {
+	org: {
+		maxTurnsPerTask?: number;
+		maxUsdPerTask?: number;
+		maxUsdPerDay?: number;
+		maxUsdPerMonth?: number;
+		autonomy?: AutonomyLevelView;
+		retentionDays?: number;
+		updatedAt?: number;
+	};
+	path: string;
+	repos: Array<{
+		key: string;
+		name: string;
+		policy: { maxTurnsPerTask?: number; maxUsdPerTask?: number; maxUsdPerDay?: number; autonomy?: AutonomyLevelView };
+		effective: {
+			turns: CeilingView<number>;
+			usdPerTask: CeilingView<number>;
+			usdPerDay: CeilingView<number>;
+			autonomy: { value: AutonomyLevelView; from: "org" | "repo" | "default" };
+		};
+		quarantined?: { at: number; reason?: string };
+	}>;
+	spend: { todayUsd: number; monthUsd: number };
+	autonomyLevels: Array<{ level: AutonomyLevelView; does: string; enforced: boolean }>;
+	scope: Array<{ key: string; name: string; allow: string[]; deny: string[] }>;
+	revertRate?: number;
+}
+
+export interface PanelLearningEntry {
+	kind: "prompt" | "memory" | "skill" | "subagent";
+	id: string;
+	title: string;
+	content: string;
+	scope?: string;
+	source?: string;
+	createdAt?: string;
+	updatedAt?: string;
+	version?: number;
+}
+
+export interface PanelLearning {
+	enabled: boolean;
+	statePath: string;
+	entries: PanelLearningEntry[];
+	history: Array<{
+		id: string;
+		summary?: string;
+		rationale?: string;
+		expectedOutcome?: string;
+		edits: number;
+		rollbackOf?: string;
+		scope?: string;
+	}>;
+	snapshots: Array<{ id: string; label?: string; createdAt: number; entries: number }>;
+	/** Refinements the queue's task sessions recorded, per repository, in the last 30 days. */
+	queueLearning: Array<{ key: string; name: string; writes: number }>;
+	ablation: { status: "not_measurable"; note: string };
+}
+
+export interface ExperimentArm {
+	arm: string;
+	runs: number;
+	scored: number;
+	resolved: number;
+	rate?: number;
+	low?: number;
+	high?: number;
+	costUsd: number;
+	costPerResolvedUsd?: number;
+	errors: number;
+}
+
+export interface ExperimentStudy {
+	id: string;
+	file: string;
+	startedAt?: number;
+	finishedAt?: number;
+	tasks: number;
+	reps?: number;
+	arms: ExperimentArm[];
+	/** Pairs of arms whose 95% intervals do not overlap. */
+	separated: Array<[string, string]>;
+	rows: number;
+	corrupt: number;
+	/** A command that re-runs up to five of the study's tasks, picked at random, with the bench in relay_reliable. */
+	rerun?: string;
+}
+
+export interface PanelExperiments {
+	benchDir?: string;
+	note?: string;
+	studies: ExperimentStudy[];
+}
+
+export interface PanelSafety {
+	highestAutonomy: Array<{ key: string; name: string; level: AutonomyLevelView; from: string; setAt?: number }>;
+	reverts: Array<{ queueName: string; url: string; title: string; revertedAt: number }>;
+	revertsNote?: string;
+	policyBlocks: Array<{ queueName: string; at: number; what: string }>;
+	stuck: Array<{ queueKey: string; queueName: string; taskId: string; title: string; at: number; why: string }>;
+	quarantined: Array<{ key: string; name: string; at: number; reason?: string }>;
+	providers: PanelProvider[];
+}
+
+export interface PanelSettingsView {
+	agentDir: string;
+	benchDir?: string;
+	retentionDays?: number;
+	prunable: Array<{ key: string; name: string; runs: number; reports: number; sessions: number; bytes: number }>;
+	integrations: Array<{ name: string; state: "connected" | "missing"; detail: string }>;
+	relay: PanelRelayAccount;
+	notifications: Array<{ name: string; available: boolean; detail: string }>;
+	autoRefine: boolean;
 }
