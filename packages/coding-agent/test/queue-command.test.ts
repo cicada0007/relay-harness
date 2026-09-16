@@ -8,11 +8,26 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { queueDirFor, resolveRepoIdentity } from "@relay/supervisor";
+import {
+	DEFAULT_SUITABILITY,
+	type ModelPolicy,
+	type PlannedTask,
+	QueueStore,
+	queueDirFor,
+	readPlanRecord,
+	resolveRepoIdentity,
+} from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { formatCommandHelp } from "../src/cli/command-registry.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
-import { parseUntil, priorityFromLabels, runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
+import {
+	addPlannedTasks,
+	formatPlan,
+	parseUntil,
+	priorityFromLabels,
+	runQueueCommand,
+	supervisorHome,
+} from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
 
 function git(cwd: string, ...args: string[]): string {
@@ -115,6 +130,8 @@ describe("relay queue add, list and rm", () => {
 		expect(table).toContain(`${identity.owner}/${identity.name}  ·  base main  ·  not running`);
 		expect(table.indexOf("t0002")).toBeLessThan(table.indexOf("t0001"));
 		expect(table).toContain("after t0001");
+		expect(table).toMatch(/^id\s+status\s+priority\s+tier\s+tries\s+task$/mu);
+		expect(table).toMatch(/^t0001\s+queued\s+normal\s+–\s+0\/2\s+Fix the flaky login test/mu);
 		expect(table).toContain("3 tasks: 3 queued");
 	});
 
@@ -150,7 +167,127 @@ describe("relay queue add, list and rm", () => {
 		await expect(runQueueCommand(["run", "--until", "someday"], repo)).rejects.toThrow("--until takes");
 		await expect(runQueueCommand(["run", "--spend-cap", "0"], repo)).rejects.toThrow("--spend-cap takes");
 		await expect(runQueueCommand(["list", "--verbose"], repo)).rejects.toThrow();
+		await expect(runQueueCommand(["plan"], repo)).rejects.toThrow("Usage: relay queue plan");
+		await expect(runQueueCommand(["plan", "text", "--file", "request.md"], repo)).rejects.toThrow("not both");
+		await expect(runQueueCommand(["plan", "text", "--priority", "urgent"], repo)).rejects.toThrow(
+			"--priority takes high, normal or low",
+		);
 		expect(existsSync(join(root, "agent", "supervisor"))).toBe(false);
+	});
+
+	it("adds a plan's tasks in order, each building on the task its plan names, and keeps the plan (D-47)", async () => {
+		const identity = await resolveRepoIdentity(repo);
+		const dir = queueDirFor(supervisorHome(), identity);
+		const store = await QueueStore.init(dir, { repo: identity, baseBranch: "main" });
+		await store.addTask({ title: "Groundwork", brief: "Groundwork" });
+		const profile = {
+			size: "S" as const,
+			risk: "low" as const,
+			kind: "code" as const,
+			crossFile: false,
+			singleLanguage: true,
+			testsExist: true,
+		};
+		const tasks: PlannedTask[] = [
+			{
+				key: "a",
+				title: "Add repeat",
+				brief: "Add repeat.",
+				doneCriteria: ["it repeats"],
+				profile,
+				suggestedTier: "fast",
+			},
+			{
+				key: "b",
+				title: "Document repeat",
+				brief: "Describe repeat in docs/strings.md.",
+				dependsOn: "a",
+				doneCriteria: ["docs/strings.md mentions repeat"],
+				profile: { ...profile, kind: "research" },
+				suggestedTier: "fast",
+			},
+			{
+				key: "c",
+				title: "Harden auth",
+				brief: "Harden auth.",
+				doneCriteria: ["tokens expire"],
+				profile: { ...profile, risk: "high" },
+				suggestedTier: "fast",
+			},
+		];
+		const now = Date.parse("2026-09-16T10:00:00Z");
+
+		const added = await addPlannedTasks({
+			store,
+			dir,
+			request: "Add repeat, document it, and harden auth.",
+			decider: "faux/decider",
+			tasks,
+			costUsd: 0.04,
+			calls: 1,
+			after: "t0001",
+			priority: "high",
+			turns: 20,
+			now,
+		});
+
+		expect(added.planId).toMatch(/^plan-20260916T100000Z-[0-9a-f]{4}$/u);
+		expect([...added.ids]).toEqual([
+			["a", "t0002"],
+			["b", "t0003"],
+			["c", "t0004"],
+		]);
+		const saved = (await store.read()).tasks.slice(1);
+		expect(saved.map((task) => [task.id, task.dependsOn, task.priority, task.budgets.turns, task.planId])).toEqual([
+			["t0002", "t0001", "high", 20, added.planId],
+			["t0003", "t0002", "high", 20, added.planId],
+			["t0004", "t0001", "high", 20, added.planId],
+		]);
+		expect(saved[1]).toMatchObject({
+			doneCriteria: ["docs/strings.md mentions repeat"],
+			profile: { kind: "research" },
+			suggestedTier: "fast",
+		});
+		expect(saved.every((task) => task.route === undefined)).toBe(true);
+		expect(await readPlanRecord(dir, added.planId)).toEqual({
+			id: added.planId,
+			createdAt: now,
+			prompt: "Add repeat, document it, and harden auth.",
+			decider: "faux/decider",
+			costUsd: 0.04,
+			calls: 1,
+			taskIds: ["t0002", "t0003", "t0004"],
+		});
+		expect(added.path).toBe(join(dir, "plans", `${added.planId}.json`));
+
+		const policy: ModelPolicy = {
+			tiers: { decider: "faux/decider", strong: "faux/strong", fast: "faux/fast" },
+			suitability: DEFAULT_SUITABILITY,
+			deciderShare: 0.15,
+		};
+		expect(formatPlan(tasks, policy, added.ids, "t0001")).toEqual([
+			"  t0002  Add repeat",
+			"      fast tier, faux/fast (row small-low-risk), after t0001",
+			"      size S, low risk, code, one file, one language, with tests",
+			"      done when: it repeats",
+			"  t0003  Document repeat",
+			"      fast tier, faux/fast (row research), after t0002",
+			"      size S, low risk, research, one file, one language, with tests",
+			"      done when: docs/strings.md mentions repeat",
+			"  t0004  Harden auth",
+			"      strong tier, faux/strong (row high-risk), after t0001",
+			"      size S, high risk, code, one file, one language, with tests",
+			"      done when: tokens expire",
+		]);
+		expect(formatPlan(tasks.slice(0, 2), policy, new Map(), undefined)).toContain(
+			"      fast tier, faux/fast (row research), after a",
+		);
+	});
+
+	it("refuses to plan after a task the queue does not have, before asking the Decider", async () => {
+		await expect(runQueueCommand(["plan", "Split this up", "--after", "t0042"], repo)).rejects.toThrow(
+			"There is no task t0042 in the queue to build on.",
+		);
 	});
 
 	it("is not for a directory outside a git repository", async () => {
@@ -176,10 +313,11 @@ describe("relay queue on the command line", () => {
 	it("names its subcommands in help", () => {
 		const help = formatCommandHelp(["queue"]) ?? "";
 
-		for (const subcommand of ["add", "list", "rm", "run"]) {
+		for (const subcommand of ["add", "plan", "list", "rm", "run"]) {
 			expect(help).toMatch(new RegExp(`^\\s+${subcommand}\\s`, "mu"));
 		}
 		expect(formatCommandHelp(["queue", "run"])).toContain("--unattended");
+		expect(formatCommandHelp(["queue", "plan"])).toContain("--dry-run");
 	});
 
 	it("suggests the subcommand that was probably meant", async () => {

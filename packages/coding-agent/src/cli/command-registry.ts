@@ -76,7 +76,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue"],
-		usage: "queue <add|list|rm|run>",
+		usage: "queue <add|plan|list|rm|run>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",
 		description:
 			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run in a clean checkout of the final commit; a task that fails twice is parked and the queue moves on.",
@@ -98,6 +98,21 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		],
 	},
 	{
+		path: ["queue", "plan"],
+		usage: "queue plan <request | --file <path>> [--dry-run] [--priority high|normal|low] [--after <id>] [--turns <n>]",
+		summary: "Have the Decider split a request into tasks, then add them",
+		description:
+			"The Decider (models.tiers.decider in settings) reads the request, the blueprint, AGENTS.md and the tracked files, and answers with tasks: each has a brief, done-criteria, a size, a risk and a suggested tier. The plan is printed with the tier each task would run on, then added.",
+		options: [
+			"--file <path>       Read the request from a file",
+			"--dry-run           Print the plan and add nothing",
+			"--priority <p>      high, normal (default) or low",
+			"--after <id>        Start the plan's first tasks from that task's branch once it is verified",
+			"--turns <n>         Assistant turns per attempt (default: 80)",
+		],
+		examples: ['queue plan "Add rate limiting to the public API"', "queue plan --file overnight.md --dry-run"],
+	},
+	{
 		path: ["queue", "list"],
 		usage: "queue list [--json]",
 		summary: "List the queue in the order it runs",
@@ -112,6 +127,8 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["queue", "run"],
 		usage: "queue run [--unattended] [--until <time>] [--spend-cap <usd>]",
 		summary: "Work the queue until it is empty, the time is up, or the spend cap is reached",
+		description:
+			"Before its first attempt, each task is routed once to the strong or fast tier by the suitability table and fixed there (models in settings). The Decider may spend models.deciderShare of --spend-cap, 15 percent by default.",
 		options: [
 			"--unattended        Keep working in the background after this terminal closes",
 			"--until <time>      Start no new attempt after 07:00, 8h from now, or 2026-09-16T07:00",

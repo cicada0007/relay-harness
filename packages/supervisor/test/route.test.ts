@@ -1,0 +1,242 @@
+import { describe, expect, it } from "vitest";
+import {
+	checkAssessment,
+	checkPlan,
+	chooseTier,
+	DEFAULT_DECIDER_SHARE,
+	DEFAULT_SUITABILITY,
+	describeProfile,
+	type ModelPolicy,
+	parseSuitability,
+	policyVersion,
+	type TaskProfile,
+} from "../src/route.js";
+
+function profile(overrides: Partial<TaskProfile> = {}): TaskProfile {
+	return {
+		size: "S",
+		risk: "low",
+		kind: "code",
+		crossFile: false,
+		singleLanguage: true,
+		testsExist: true,
+		...overrides,
+	};
+}
+
+function policy(overrides: Partial<ModelPolicy> = {}): ModelPolicy {
+	return {
+		tiers: { decider: "faux/decider", strong: "faux/strong", fast: "faux/fast" },
+		suitability: DEFAULT_SUITABILITY,
+		deciderShare: DEFAULT_DECIDER_SHARE,
+		...overrides,
+	};
+}
+
+function plannedTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		key: "a",
+		title: "Add repeat to the strings module",
+		brief: "Add repeat(text, times) to src/strings.js and export it.",
+		done_criteria: ["repeat('ab', 2) returns 'abab'"],
+		depends_on: null,
+		size: "S",
+		risk: "low",
+		kind: "code",
+		cross_file: false,
+		single_language: true,
+		tests_exist: true,
+		suggested_tier: "fast",
+		...overrides,
+	};
+}
+
+describe("chooseTier with the default table (D-46)", () => {
+	it("follows the rows of docs/plan.md in order", () => {
+		const table = DEFAULT_SUITABILITY;
+		expect(chooseTier(profile({ risk: "high", kind: "tests" }), "fast", table)).toEqual({
+			tier: "strong",
+			row: "high-risk",
+			reviewAtDone: true,
+		});
+		expect(chooseTier(profile({ kind: "tests" }), "fast", table)).toMatchObject({ tier: "strong", row: "tests" });
+		expect(chooseTier(profile({ kind: "research", size: "L" }), "strong", table)).toMatchObject({
+			tier: "fast",
+			row: "research",
+		});
+		for (const larger of [
+			profile({ size: "L" }),
+			profile({ crossFile: true, testsExist: false }),
+			profile({ risk: "medium" }),
+		]) {
+			expect(chooseTier(larger, "fast", table)).toMatchObject({ tier: "strong", row: "large-or-cross-file" });
+		}
+		// A small change with tests that also touches src/index.js is still small.
+		expect(chooseTier(profile({ crossFile: true }), "strong", table)).toMatchObject({
+			tier: "fast",
+			row: "small-low-risk",
+		});
+		expect(chooseTier(profile({ size: "M" }), "strong", table)).toEqual({
+			tier: "fast",
+			row: "small-low-risk",
+			reviewAtDone: false,
+		});
+	});
+
+	it("takes the Decider's suggestion when no row matches, and strong without a suggestion or a profile", () => {
+		const untested = profile({ testsExist: false });
+		expect(chooseTier(untested, "fast", DEFAULT_SUITABILITY)).toEqual({
+			tier: "fast",
+			row: "decider",
+			reviewAtDone: false,
+		});
+		expect(chooseTier(untested, undefined, DEFAULT_SUITABILITY)).toMatchObject({ tier: "strong", row: "default" });
+		expect(chooseTier(undefined, "fast", DEFAULT_SUITABILITY)).toMatchObject({ tier: "strong", row: "unprofiled" });
+	});
+
+	it("reads a table from settings, replacing the default", () => {
+		const table = parseSuitability([
+			{ id: "everything-small", when: { size: "S" }, tier: "fast" },
+			{ id: "rest", when: [{ size: ["M", "L"] }], tier: "strong", reviewAtDone: true },
+		]);
+		expect(table).toEqual([
+			{ id: "everything-small", when: [{ size: ["S"] }], tier: "fast" },
+			{ id: "rest", when: [{ size: ["M", "L"] }], tier: "strong", reviewAtDone: true },
+		]);
+		expect(chooseTier(profile({ risk: "high" }), "strong", table)).toMatchObject({
+			tier: "fast",
+			row: "everything-small",
+		});
+	});
+
+	it("names every problem in a table from settings", () => {
+		const read = () =>
+			parseSuitability([
+				{ id: "a", when: { size: "XL", colour: "red" }, tier: "fast" },
+				{ id: "a", when: [], tier: "frontier", reviewAtDone: "yes" },
+			]);
+		expect(read).toThrow(/models\.suitability\[0\]\.when\.size must be one or more of S, M, L/u);
+		expect(read).toThrow(/models\.suitability\[0\]\.when has an unknown field "colour"/u);
+		expect(read).toThrow(/models\.suitability\[1\]\.id "a" is used by an earlier row/u);
+		expect(read).toThrow(/models\.suitability\[1\]\.tier must be strong or fast/u);
+		expect(read).toThrow(/models\.suitability\[1\]\.reviewAtDone must be true or false/u);
+		expect(read).toThrow(/models\.suitability\[1\]\.when must hold at least one condition/u);
+		expect(() => parseSuitability([])).toThrow("models.suitability must be a non-empty list of rows.");
+	});
+});
+
+describe("policyVersion (D-46)", () => {
+	it("is the same for the same policy and changes with any model or row", () => {
+		const version = policyVersion(policy());
+		expect(version).toMatch(/^[0-9a-f]{12}$/u);
+		expect(policyVersion(policy({ suitability: structuredClone([...DEFAULT_SUITABILITY]) }))).toBe(version);
+		expect(
+			policyVersion(policy({ tiers: { decider: "faux/decider", strong: "faux/strong", fast: "faux/other" } })),
+		).not.toBe(version);
+		expect(policyVersion(policy({ suitability: DEFAULT_SUITABILITY.slice(1) }))).not.toBe(version);
+		expect(policyVersion(policy({ deciderShare: 0.2 }))).not.toBe(version);
+	});
+});
+
+describe("checkPlan (D-47)", () => {
+	it("reads a plan whose tasks depend on at most one earlier task", () => {
+		const checked = checkPlan({
+			tasks: [
+				plannedTask(),
+				plannedTask({
+					key: "b",
+					title: "Document repeat",
+					brief: "Describe repeat in docs/strings.md.",
+					depends_on: "a",
+					kind: "research",
+					suggested_tier: "fast",
+				}),
+			],
+		});
+		expect(checked).toEqual({
+			ok: true,
+			value: [
+				{
+					key: "a",
+					title: "Add repeat to the strings module",
+					brief: "Add repeat(text, times) to src/strings.js and export it.",
+					doneCriteria: ["repeat('ab', 2) returns 'abab'"],
+					profile: profile(),
+					suggestedTier: "fast",
+				},
+				{
+					key: "b",
+					title: "Document repeat",
+					brief: "Describe repeat in docs/strings.md.",
+					dependsOn: "a",
+					doneCriteria: ["repeat('ab', 2) returns 'abab'"],
+					profile: profile({ kind: "research" }),
+					suggestedTier: "fast",
+				},
+			],
+		});
+	});
+
+	it("lists every problem, so they can go back to the Decider at once", () => {
+		const checked = checkPlan({
+			tasks: [
+				plannedTask({ depends_on: "b" }),
+				plannedTask({ key: "b", depends_on: ["a"], size: "XL", tests_exist: "yes" }),
+				plannedTask({ key: "b", title: "", done_criteria: [] }),
+				plannedTask({ key: "c", kind: "research", brief: "Find out why the build is slow." }),
+			],
+		});
+		expect(checked.ok).toBe(false);
+		const problems = checked.ok ? [] : checked.problems;
+		expect(problems).toEqual([
+			"tasks[0].depends_on must be null or the key of an earlier task.",
+			"tasks[1].depends_on must name one task, not a list: a task starts from one upstream branch.",
+			"tasks[1].size must be one of S, M, L.",
+			"tasks[1].tests_exist must be true or false.",
+			'tasks[2].key "b" is used by an earlier task.',
+			"tasks[2].title must be one line of 1 to 120 characters.",
+			"tasks[2].done_criteria must be a list of 1 to 8 non-empty strings.",
+			"tasks[3].brief is for a research task, so it must name the Markdown file the note goes in: a task that changes no file is not accepted.",
+		]);
+	});
+
+	it("wants an object with 1 to 12 tasks", () => {
+		expect(checkPlan([plannedTask()])).toEqual({
+			ok: false,
+			problems: ['The answer must be one JSON object of the form {"tasks": [...]}.'],
+		});
+		expect(checkPlan({ tasks: [] })).toEqual({
+			ok: false,
+			problems: ['"tasks" must hold 1 to 12 tasks; it holds 0.'],
+		});
+		const many = Array.from({ length: 13 }, (_, index) => plannedTask({ key: `k${index}` }));
+		expect(checkPlan({ tasks: many })).toEqual({
+			ok: false,
+			problems: ['"tasks" must hold 1 to 12 tasks; it holds 13.'],
+		});
+	});
+});
+
+describe("checkAssessment (D-46)", () => {
+	it("reads the Decider's view of one task, and names what is wrong with a bad one", () => {
+		const { key: _key, title: _title, brief: _brief, depends_on: _dependsOn, ...answer } = plannedTask();
+		expect(checkAssessment(answer)).toEqual({
+			ok: true,
+			value: { doneCriteria: ["repeat('ab', 2) returns 'abab'"], profile: profile(), suggestedTier: "fast" },
+		});
+		expect(checkAssessment({ ...answer, suggested_tier: "decider", risk: undefined })).toEqual({
+			ok: false,
+			problems: [
+				"answer.risk must be one of low, medium, high.",
+				"answer.suggested_tier must be one of strong, fast.",
+			],
+		});
+		expect(checkAssessment("fast")).toEqual({ ok: false, problems: ["The answer must be one JSON object."] });
+	});
+
+	it("describes a profile in words", () => {
+		expect(describeProfile(profile({ crossFile: true }))).toBe(
+			"size S, low risk, code, across files, one language, with tests",
+		);
+	});
+});

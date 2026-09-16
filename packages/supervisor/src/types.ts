@@ -1,3 +1,4 @@
+import type { DeciderSkip, TaskProfile, TaskRoute, WorkerTier } from "./route.js";
 import type { StuckSignal } from "./stuck.js";
 
 export type TaskPriority = "high" | "normal" | "low";
@@ -89,12 +90,22 @@ export interface Task {
 	title: string;
 	/** What the agent is asked to do. */
 	brief: string;
+	/** What must hold for the task to be done, from the Decider (D-46, D-47). */
+	doneCriteria?: string[];
 	source: TaskSource;
 	priority: TaskPriority;
 	/** Arrival order. Within a priority, lower runs first. */
 	seq: number;
 	/** The task this one builds on. It starts from that task's branch once that task is verified. */
 	dependsOn?: string;
+	/** Size, risk and kind, from the Decider, for the suitability table (D-46). */
+	profile?: TaskProfile;
+	/** The worker tier the Decider suggested. */
+	suggestedTier?: WorkerTier;
+	/** The plan the task came from (D-47). */
+	planId?: string;
+	/** Where the task runs, fixed before its first attempt (D-46). */
+	route?: TaskRoute;
 	status: TaskStatus;
 	/** Completed attempts. Interrupted attempts are not counted. */
 	attempts: number;
@@ -218,6 +229,26 @@ export interface RunResult {
 
 export interface TaskRunner {
 	run(request: RunRequest): Promise<RunResult>;
+}
+
+/** Decides where a task runs, once, before its first attempt (D-46). */
+export interface TaskRouter {
+	/** Throws only when the signal aborts: a Decider that fails leaves the task unprofiled, not stuck. */
+	route(task: Task, signal?: AbortSignal): Promise<RoutedTask>;
+}
+
+export interface RoutedTask {
+	route: TaskRoute;
+	/** The profile the Decider gave a task that had none. */
+	profile?: TaskProfile;
+	/** Done-criteria the Decider wrote for a task that had none. */
+	doneCriteria?: string[];
+	/** What routing spent on the Decider, in US dollars. */
+	costUsd: number;
+	/** Why the Decider was not asked, or its answer not used. */
+	skipped?: DeciderSkip;
+	/** What went wrong, when the Decider's answer could not be used. */
+	note?: string;
 }
 
 export interface PublishContext {

@@ -26,6 +26,27 @@ relay queue list --json
 relay queue rm t0003      # take a task off the queue
 ```
 
+## Plan a request
+
+```bash
+relay queue plan "Add rate limiting to the public API, with tests"
+relay queue plan --file overnight.md --dry-run
+```
+
+The Decider (`models.tiers.decider` in settings) reads the request, `.relay/blueprint.yaml`, the repository's AGENTS.md or CLAUDE.md, and its first 400 tracked files. It answers with 1 to 12 tasks, each with:
+- a title and a brief;
+- done-criteria, which become part of the task's goal;
+- a size (S, M or L), a risk (low, medium or high) and a kind (code, tests or research);
+- a suggested tier;
+- at most one earlier task it builds on.
+
+The plan is printed with the tier each task would run on, then added. `--dry-run` only prints it.
+
+- **Options:** `--after`, `--priority` and `--turns` work as they do for `add`. `--after` applies to the tasks that build on nothing.
+- **Bad answers:** an answer that fails its check goes back to the Decider once, with the problems. After a second failure, nothing is added.
+- **Research tasks** name the Markdown file their note goes in, because a task that changes nothing is not verified.
+- **The plan is kept** under `plans/`, beside the queue, and the run report shows it.
+
 ## Run the queue
 
 ```bash
@@ -44,18 +65,45 @@ Running attempts finish either way. `--until` takes a time of day (`07:00`, the 
 
 `relay queue run` exits with 0 when every task it finished was verified, and 2 when it parked one. When it finishes, it writes the run report and prints the queue's status.
 
+## Routing
+
+Each task runs on one model, chosen once, just before its first attempt.
+
+1. **Profile.** A task from a plan already has a size, a risk and a kind. For a task added as text or from an issue, the Decider is asked for them, with done-criteria and a suggested tier. Its title and brief stay as you wrote them.
+2. **Tier.** The first row of the suitability table that matches sets the tier:
+
+   | Row | When | Tier |
+   |-----|------|------|
+   | `high-risk` | high risk | strong |
+   | `tests` | the task writes tests | strong |
+   | `research` | the task changes no code | fast |
+   | `small-low-risk` | size S or M, low risk, one language, tests exist | fast |
+   | `large-or-cross-file` | size L, several files, or medium risk | strong |
+
+   When no row matches, the task takes the Decider's suggested tier.
+3. **Route.** The tier's model, the row and the policy version are written into the task, and the run logs `route.assigned`.
+
+**Rules:**
+- **The route is fixed.** Retries, resumed runs and later runs keep it. A task's subagents use its model and no other.
+- **Unset tiers** use the default model. When every tier is the same model, the run says so once and asks the Decider nothing.
+- **Decider budget:** `models.deciderShare` of `--spend-cap`, 15 percent by default.
+  - Its spend counts toward the cap. Without `--spend-cap`, the Decider has no limit.
+  - Once the budget is used up, a task without a profile goes to the strong tier, and the report lists it under Needs you.
+- **Settings:** tiers, the table and the Decider's share are under `models`; see [settings.md](settings.md#queue-routing).
+
 ## What happens to a task
 
-1. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
-2. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
-3. **Session.** The agent works in one autonomous session. The task is its goal, the blueprint's test, lint and build are its gates, and the turn budget is its limit.
-4. **Checks.** The supervisor commits the worktree, then checks the commit:
+1. **Routing.** The first attempt fixes the task's model (see Routing).
+2. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
+3. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
+4. **Session.** The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, and the turn budget is its limit.
+5. **Checks.** The supervisor commits the worktree, then checks the commit:
    1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
    2. It must change something. An attempt that leaves no changes is not verified.
    3. Every changed file must be inside the blueprint's scope.
    4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a clean checkout of the commit; files git ignores are not there, so the session's own view of its work does not count.
-5. **Verified.** The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
-6. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
+6. **Verified.** The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
+7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
 ## When a run stops
 
@@ -104,8 +152,9 @@ Every report has the same sections, from docs/plan.md's "The run report":
 - **Tasks:** each task's model, outcome, turns, spend and pull request. A parked task's failure follows the table.
 - **Tests:** every test that ran, from the JUnit files the blueprint names, and where it ran. A gate without JUnit output shows only whether it passed.
 - **Changes:** every changed file, sorted into major or minor by file type, followed by each task's commits.
-- **Decisions and steering:** stuck signals, the model's answers, fresh sessions, and `BLOCKED.md` notes.
-- **Cost and models**, and **Learning**: what refine wrote in the task sessions.
+- **Decisions and steering:** how each task was routed, the plan it came from, stuck signals, the model's answers, fresh sessions, and `BLOCKED.md` notes.
+- **Cost and models:** spend by model and role: each worker tier, the Decider's routing calls, and planning before the run.
+- **Learning:** what refine wrote in the task sessions.
 - **Timeline:** every state change, in UTC.
 
 **Where the numbers come from:** the run's `events.jsonl`, its test files and git. A table longer than 50 rows becomes a count, and the full table goes in a file beside the report.
@@ -174,5 +223,6 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `runs/<run-id>/events.jsonl` | Every state change in a run |
 | `runs/unattended.log` | Output of unattended runs |
 | `reports/<date>-run-<run-id>.md` | One report per run |
+| `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
 
 A task's session also records each change to the task as a `relay.queue` entry.

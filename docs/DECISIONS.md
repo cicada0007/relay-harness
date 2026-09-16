@@ -348,3 +348,57 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - **Jest** (which needs `jest-junit`), **Go** and **Cargo** get none.
   - A JUnit variant that fails, or writes no file, is replaced by the plain command, which is tried in turn. A quirk in how a runner takes reporter flags never costs a project its test gate.
 - **Never committed:** the supervisor adds `/.relay/junit/` to the repository's `info/exclude`, which every worktree shares. The same gates also run inside a task's session, and their JUnit output there never lands in the task's commit.
+
+## 2026-09-16
+
+### D-46 Routing a task: tiers, the suitability table, and when it happens
+
+- **Settings (`models`, D-20):**
+  - `tiers.decider`, `tiers.strong` and `tiers.fast`: the `provider/id` of a model connected with `/login`.
+  - `suitability`: a list of rows that replaces the default table.
+  - `deciderShare`: the Decider's share of the run's spend cap, 0.15 by default.
+  - They are read when a run or a plan starts: first the global settings, then the repository's `.relay/agent/settings.json`, key by key. Task sessions never read them.
+- **The default table**, from `docs/plan.md`. The first matching row wins.
+  1. `high-risk`: high risk goes to the strong tier, and the Decider reviews the task when it claims done (Step 4b, second PR).
+  2. `tests`: test authoring goes to strong.
+  3. `research`: work that changes no code goes to fast.
+  4. `small-low-risk`: size S or M, low risk, one language and existing tests go to fast.
+  5. `large-or-cross-file`: size L, a change across files, or medium risk goes to strong.
+  - **Why small-low-risk comes first,** as in `docs/plan.md`: nearly every change touches several files (the code, `src/index.js`, a test). With the rows the other way round, the fixture run on 16 Sep sent both small tasks to strong, against the Decider's suggestion of fast.
+  - When no row matches, the task takes the Decider's suggested tier (row `decider`), or strong when there is none (row `default`).
+- **When:** once per task, just before its first attempt, inside the run.
+  - The route is written into the task: tier, model, Decider model, row, the Decider's suggestion, and the policy version. The version is the first 12 hex digits of the SHA-256 of the policy.
+  - The run logs `route.assigned`, and `attempt.started` carries the model. Retries, resumes and later runs keep the route.
+  - **Why not when the task is added:** adding stays offline and free, and the Decider's call is logged and budgeted in the run that makes it.
+- **The task's profile** is its size, risk and kind, and whether it spans files, uses one language and has tests.
+  - A planned task has one from its plan (D-47).
+  - A task added as text or from an issue gets one from the Decider, with done-criteria and a suggested tier. Its title and brief stay as written (D-28).
+  - There is no call when every tier resolves to one model, or when the Decider budget is used up. The task then takes row `unprofiled`: strong.
+- **Unset tiers** resolve to the default model (D-20). When all three resolve to one model, the run says once that routing is using one model.
+- **Runnable models only:** a tier whose model the account's own catalog leaves out stops the run or plan at the start, and the message names the models the account can run. A ChatGPT account, for one, runs only some Codex models (on 16 Sep it no longer ran `gpt-5.6-sol`). A provider whose catalog lists nothing is not judged, because its catalog may have failed to load.
+- **The worker model is fixed:**
+  - the task's session is created with the route's model;
+  - a session created with a fixed model refuses any other model for its subagents, at every depth;
+  - no call ever changes the model mid-task.
+- **Decider budget:** `deciderShare` times `--spend-cap`. Without a spend cap, the Decider has no limit. Decider spend counts toward the spend cap.
+- **Done-criteria** are added to the task's goal objective (D-23).
+
+### D-47 Planning a prompt
+
+- **Command:** `relay queue plan "<prompt>"`, or `--file <path>`, asks the Decider for a task graph and adds the tasks. With `--dry-run` it prints the plan and adds nothing.
+- **What the Decider is given:**
+  - the prompt;
+  - the blueprint, when there is one;
+  - the repository's AGENTS.md or CLAUDE.md;
+  - its first 400 tracked files.
+- **It answers with JSON**, which is checked before anything is added.
+  - **Size:** 1 to 12 tasks.
+  - **Fields per task:** a key, a title, a brief, 1 to 8 done-criteria, a size, a risk, a kind, the three flags and a suggested tier.
+  - **Dependencies:** at most one per task, on an earlier task, because a task starts from one upstream branch (D-12).
+  - **Research tasks** name the Markdown file their note goes in, because a task that changes nothing is not verified (D-34).
+  - **Failed checks:** an answer that fails is sent back once with its problems. If it fails again, nothing is added and the command says why.
+- **The printed plan** shows each task's tier and model as the table would choose them. Routing itself still happens in the run (D-46), under the policy in force then.
+- **The plan is kept** at `plans/<plan-id>.json` beside the queue: the prompt, the Decider, what the call cost and the task ids. Each task records its plan id.
+  - The run report reads it. When every task in a run comes from one plan, the report's title is the prompt's first line.
+  - Decisions and steering, and Cost and models, both show the planning call.
+- **Options:** `--after`, `--priority` and `--turns` work as they do for `add`. `--after` applies to the plan's tasks that depend on nothing.

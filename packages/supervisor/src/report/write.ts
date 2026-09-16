@@ -49,6 +49,7 @@ export async function writeRunReport(options: RunReportOptions): Promise<string>
 		events,
 		...(options.eventsFile ? { runDir: dirname(options.eventsFile) } : {}),
 		repo: options.repo,
+		queueDir: options.dir,
 		repoName: options.repoName,
 		...(options.fullName ? { fullName: options.fullName } : {}),
 		runId: options.runId,

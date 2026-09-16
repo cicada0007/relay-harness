@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { link, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { TaskProfile, WorkerTier } from "./route.js";
 import type { QueueFile, RepoIdentity, Task, TaskBudgets, TaskPriority, TaskSource } from "./types.js";
 
 /** One attempt, and one retry with the gate output (D-11). */
@@ -31,6 +32,11 @@ export interface NewTask {
 	priority?: TaskPriority;
 	dependsOn?: string;
 	budgets?: Partial<TaskBudgets>;
+	/** From the Decider's plan (D-47). */
+	doneCriteria?: string[];
+	profile?: TaskProfile;
+	suggestedTier?: WorkerTier;
+	planId?: string;
 }
 
 export interface AddedTask {
@@ -103,6 +109,7 @@ export class QueueStore {
 			throw new Error("The spend budget must be a positive number of US dollars.");
 		}
 		const source = input.source ?? { kind: "text" };
+		const doneCriteria = (input.doneCriteria ?? []).map((criterion) => criterion.trim()).filter(Boolean);
 		return this.mutate((queue) => {
 			if (source.kind === "issue") {
 				const existing = queue.tasks.find(
@@ -128,10 +135,14 @@ export class QueueStore {
 				slug,
 				title,
 				brief,
+				...(doneCriteria.length > 0 ? { doneCriteria } : {}),
 				source,
 				priority: input.priority ?? "normal",
 				seq,
 				...(input.dependsOn === undefined ? {} : { dependsOn: input.dependsOn }),
+				...(input.profile ? { profile: { ...input.profile } } : {}),
+				...(input.suggestedTier ? { suggestedTier: input.suggestedTier } : {}),
+				...(input.planId ? { planId: input.planId } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
