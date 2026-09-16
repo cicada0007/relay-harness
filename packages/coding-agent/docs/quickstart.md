@@ -36,6 +36,8 @@ npm ci
 
 The source runner preserves the directory from which it is invoked, so you can also call `/path/to/relay/relay.sh` from another project.
 
+Prefer a browser? `relay panel` opens a local page that walks through signing in, choosing a model, adding a repository and starting a first run. See [the local panel](panel.md).
+
 ## Authenticate
 
 Relay can use subscription providers through `/login`, or API-key providers through environment variables or its auth file.

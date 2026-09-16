@@ -37,6 +37,8 @@ export function describeStopReason(reason: StopReason): string {
 			return "it was stopped";
 		case "provider_limit":
 			return "the model provider's usage limit was reached";
+		case "paused":
+			return "the queue was paused";
 	}
 }
 

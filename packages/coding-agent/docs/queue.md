@@ -24,7 +24,10 @@ Tasks run by priority, then in the order they were added.
 relay queue list          # the queue in the order it runs
 relay queue list --json
 relay queue rm t0003      # take a task off the queue
+relay queue priority t0004 high
 ```
+
+The same queue, with its runs and spend, is in the browser with `relay panel` ([the local panel](panel.md)).
 
 ## Plan a request
 
@@ -64,7 +67,14 @@ Workers always run at the standard service tier, even when `/fast` made priority
 
 Running attempts finish either way. A session waits for a usage limit only when it lifts within the retry budget (`retry.unattendedBudgetMs`, two hours by default), and then waits until that time. `--until` takes a time of day (`07:00`, the next time it comes round), a duration (`8h`, `90m`), or a date and time (`2026-09-16T07:00`).
 
-`--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file; stop it with `kill <pid>`. Ctrl+C stops a foreground run. In both cases, running attempts go back to the queue.
+`--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file.
+
+**Stopping and pausing:**
+- `relay queue stop` stops the run working the queue, as Ctrl+C does for a foreground run. Running attempts go back to the queue and resume on the next run.
+- `relay queue pause [reason]` makes the queue claim no more tasks. A run working it finishes its current attempts and stops with "the queue was paused".
+- `relay queue resume` lifts the pause. A paused queue says so in the run report's Needs you.
+
+**Parked tasks:** `relay queue retry <id>` gives one more attempt. `--turns` and `--usd` raise its budgets, and `--note` tells the attempt what changed. The attempt resumes the task's session and is told why the last one stopped. A task parked by its `BLOCKED.md` note is told to delete the note once what it asked for is resolved.
 
 `relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, and 3 when the model provider's usage limit stopped it. When it finishes, it writes the run report and prints the queue's status.
 

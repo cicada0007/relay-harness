@@ -76,7 +76,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue"],
-		usage: "queue <add|plan|list|rm|run>",
+		usage: "queue <add|plan|list|rm|run|stop|pause|resume|retry|priority>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",
 		description:
 			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run on the final commit, in a fresh Relay sandbox when this machine is signed in and in a clean checkout otherwise; a task that fails twice is parked and the queue moves on.",
@@ -133,6 +133,48 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"--unattended        Keep working in the background after this terminal closes",
 			"--until <time>      Start no new attempt after 07:00, 8h from now, or 2026-09-16T07:00",
 			"--spend-cap <usd>   Start no new attempt once model spend reaches this",
+		],
+	},
+	{
+		path: ["queue", "stop"],
+		usage: "queue stop",
+		summary: "Stop the run working the queue; its running attempts go back to the queue",
+	},
+	{
+		path: ["queue", "pause"],
+		usage: "queue pause [reason]",
+		summary: "Stop the queue taking new tasks; a running run finishes its current attempts",
+	},
+	{
+		path: ["queue", "resume"],
+		usage: "queue resume",
+		summary: "Let a paused queue take tasks again",
+	},
+	{
+		path: ["queue", "retry"],
+		usage: "queue retry <id> [--turns <n>] [--usd <amount>] [--note <text>]",
+		summary: "Give a parked task one more attempt, optionally with more budget and a note",
+		options: [
+			"--turns <n>         Raise the turn budget for the attempt",
+			"--usd <amount>      Set a spend budget for the attempt",
+			"--note <text>       What changed, told to the attempt",
+		],
+		examples: ['queue retry t0003 --turns 120 --note "The staging key is set now"'],
+	},
+	{
+		path: ["queue", "priority"],
+		usage: "queue priority <id> <high|normal|low>",
+		summary: "Change a waiting task's priority",
+	},
+	{
+		path: ["panel"],
+		usage: "panel [--port <n>] [--no-open]",
+		summary: "Open the local control panel: setup, queues, runs, spend and brakes",
+		description:
+			"Starts a small server on 127.0.0.1 and opens a link that signs your browser in. The panel reads this machine's queues and run logs, and every change it makes goes through the same commands as relay queue. It is its own process: closing it stops nothing.",
+		options: [
+			"--port <n>     Port to listen on (default: 4417; another is chosen when it is busy)",
+			"--no-open      Print the link without opening a browser",
 		],
 	},
 	{

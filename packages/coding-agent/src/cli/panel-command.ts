@@ -1,0 +1,81 @@
+/**
+ * `relay panel`: the local control panel (D-54). Starts the panel's server on 127.0.0.1, prints the link that signs a
+ * browser in, and opens it. The panel is its own process; stopping it changes nothing about a run.
+ */
+
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { APP_NAME, getAgentDir } from "../config.js";
+import { AuthStorage } from "../core/auth-storage.js";
+import { ModelRegistry } from "../core/model-registry.js";
+import { SettingsManager } from "../core/settings-manager.js";
+import { createPanelAccess } from "../panel/access.js";
+import { createPanelServer, panelAuditFile } from "../panel/server.js";
+import { PanelState } from "../panel/state.js";
+import { openUrl } from "../utils/open-url.js";
+import { supervisorHome } from "./queue-command.js";
+
+export const DEFAULT_PANEL_PORT = 4417;
+
+export async function runPanelCommand(args: string[], cwd = process.cwd()): Promise<number> {
+	const { values } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: false,
+		options: { port: { type: "string" }, "no-open": { type: "boolean" } },
+	});
+	const requested = values.port === undefined ? DEFAULT_PANEL_PORT : Number(values.port);
+	if (!Number.isInteger(requested) || requested < 0 || requested > 65535) {
+		throw new Error("--port must be a whole number from 0 to 65535.");
+	}
+
+	const agentDir = getAgentDir();
+	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
+	const panel = createPanelServer({
+		access: createPanelAccess(),
+		state: new PanelState(supervisorHome()),
+		setup: {
+			authStorage,
+			modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
+			settingsManager: SettingsManager.create(cwd, agentDir),
+		},
+		auditFile: panelAuditFile(agentDir),
+		log: (line) => console.error(line),
+	});
+	const access = panel.access;
+
+	let port: number;
+	try {
+		port = await panel.listen(requested);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || values.port !== undefined) {
+			throw error;
+		}
+		port = await panel.listen(0);
+		console.log(`Port ${requested} is in use, so the panel took ${port}.`);
+	}
+
+	const link = `http://127.0.0.1:${port}/login?token=${access.token}`;
+	console.log("Relay panel is running on this machine.");
+	console.log("");
+	console.log(`  ${link}`);
+	console.log("");
+	console.log("That link signs a browser in; keep it to yourself. The panel reads this machine's queues and runs,");
+	console.log(`and closing it stops nothing. Press Ctrl+C to stop the panel. ${APP_NAME} queue works without it.`);
+	if (!values["no-open"]) {
+		openUrl(link);
+	}
+
+	await new Promise<void>((resolve) => {
+		const stop = () => {
+			process.off("SIGINT", stop);
+			process.off("SIGTERM", stop);
+			resolve();
+		};
+		process.on("SIGINT", stop);
+		process.on("SIGTERM", stop);
+	});
+	await panel.close();
+	console.log("Panel stopped.");
+	return 0;
+}

@@ -39,7 +39,14 @@ import type {
 	TaskState,
 } from "./model.js";
 
-const STOP_REASONS: ReadonlySet<string> = new Set(["drained", "until", "spend_cap", "stopped", "provider_limit"]);
+const STOP_REASONS: ReadonlySet<string> = new Set([
+	"drained",
+	"until",
+	"spend_cap",
+	"stopped",
+	"provider_limit",
+	"paused",
+]);
 
 /** How much of a consult's question or direction the report quotes. */
 const MAX_CONSULT_TEXT_CHARS = 400;

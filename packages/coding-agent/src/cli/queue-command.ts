@@ -5,9 +5,7 @@
  * sessions, run logs and run reports. Nothing is written into the repository except the blueprint and the task branches.
  */
 
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -19,7 +17,6 @@ import {
 	defaultBaseBranch,
 	describeProfile,
 	describeStopReason,
-	detectBlueprint,
 	formatDuration,
 	formatUsd,
 	GitHubPublisher,
@@ -28,7 +25,6 @@ import {
 	HEARTBEAT_STALE_MS,
 	type IssueDetails,
 	listOpenIssuesWithLabel,
-	loadBlueprint,
 	type ModelPolicy,
 	newPlanId,
 	newRunId,
@@ -38,22 +34,20 @@ import {
 	queueDirFor,
 	type RepoIdentity,
 	RunEventLog,
-	renderBlueprint,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	runDirFor,
 	runningSupervisor,
-	runningSupervisorPid,
 	runSupervisor,
 	type SupervisorSummary,
 	startSupervisorHeartbeat,
 	type Task,
 	type TaskPriority,
-	writeBlueprint,
 	writePlanRecord,
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { QueueReviewer } from "../core/queue/reviewer.js";
@@ -68,7 +62,6 @@ import { createAgentSessionServices } from "../core/sdk.js";
 import type { SettingsManager } from "../core/settings-manager.js";
 
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
-const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
 /** The session checks its own time limit only between turns, so an attempt gets ten more minutes to wrap up. */
 const ATTEMPT_GRACE_MS = 10 * 60 * 1000;
 const MAX_TITLE_COLUMN = 56;
@@ -80,7 +73,7 @@ interface OpenQueue {
 	store: QueueStore;
 }
 
-/** Runs `relay queue <add|plan|list|rm|run>`. Returns the process exit code. */
+/** Runs `relay queue <add|plan|list|rm|run|stop|pause|resume|retry|priority>`. Returns the process exit code. */
 export async function runQueueCommand(args: string[], cwd = process.cwd()): Promise<number> {
 	const [subcommand, ...rest] = args;
 	switch (subcommand) {
@@ -94,6 +87,16 @@ export async function runQueueCommand(args: string[], cwd = process.cwd()): Prom
 			return queueRemove(rest, cwd);
 		case "run":
 			return queueRun(rest, cwd);
+		case "stop":
+			return queueStop(rest, cwd);
+		case "pause":
+			return queuePause(rest, cwd);
+		case "resume":
+			return queueResume(rest, cwd);
+		case "retry":
+			return queueRetry(rest, cwd);
+		case "priority":
+			return queuePriority(rest, cwd);
 		default:
 			throw new Error(subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.");
 	}
@@ -495,6 +498,70 @@ async function queueRemove(args: string[], cwd: string): Promise<number> {
 	return 0;
 }
 
+async function queueStop(args: string[], cwd: string): Promise<number> {
+	parseArgs({ args, strict: true, allowPositionals: false, options: {} });
+	const { dir } = await openQueue(cwd);
+	const pid = await stopQueueRun(dir);
+	console.log(
+		pid === undefined
+			? "No run is working this queue."
+			: `Stopping the run (pid ${pid}). Its running attempts go back to the queue and resume on the next run.`,
+	);
+	return 0;
+}
+
+async function queuePause(args: string[], cwd: string): Promise<number> {
+	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const { store } = await openQueue(cwd);
+	const paused = await store.pause(positionals.join(" "));
+	console.log(
+		`Queue paused${paused.reason ? `: ${paused.reason}` : ""}. A run working it finishes its current attempts, then stops. Resume with ${APP_NAME} queue resume.`,
+	);
+	return 0;
+}
+
+async function queueResume(args: string[], cwd: string): Promise<number> {
+	parseArgs({ args, strict: true, allowPositionals: false, options: {} });
+	const { store } = await openQueue(cwd);
+	const was = await store.resume();
+	console.log(was ? `Queue resumed. Start it with ${APP_NAME} queue run.` : "The queue was not paused.");
+	return 0;
+}
+
+async function queueRetry(args: string[], cwd: string): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { turns: { type: "string" }, usd: { type: "string" }, note: { type: "string" } },
+	});
+	const [id, ...extra] = positionals;
+	if (!id || extra.length > 0) {
+		throw new Error(`Usage: ${APP_NAME} queue retry <id> [--turns <n>] [--usd <amount>] [--note <text>]`);
+	}
+	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
+	const usd = values.usd === undefined ? undefined : positiveNumber(values.usd, "--usd");
+	const { store } = await openQueue(cwd);
+	const task = await store.retryTask(id, {
+		...(values.note === undefined ? {} : { note: values.note }),
+		budgets: { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) },
+	});
+	console.log(`${task.id} back in the queue for attempt ${task.attempts + 1}  ${task.title}`);
+	return 0;
+}
+
+async function queuePriority(args: string[], cwd: string): Promise<number> {
+	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const [id, level, ...extra] = positionals;
+	if (!id || !level || extra.length > 0) {
+		throw new Error(`Usage: ${APP_NAME} queue priority <id> <high|normal|low>`);
+	}
+	const { store } = await openQueue(cwd);
+	const task = await store.setPriority(id, parsePriority(level));
+	console.log(`${task.id} priority ${task.priority}  ${task.title}`);
+	return 0;
+}
+
 async function queueRun(args: string[], cwd: string): Promise<number> {
 	const { values } = parseArgs({
 		args,
@@ -522,38 +589,20 @@ async function startUnattended(
 	deadline: number | undefined,
 	spendCapUsd: number | undefined,
 ): Promise<number> {
-	const running = await runningSupervisorPid(dir);
-	if (running) {
-		console.log(`A run is already working this queue (pid ${running}).`);
+	const started = await startUnattendedRun({
+		repoPath: identity.path,
+		queueDir: dir,
+		...(deadline === undefined ? {} : { deadline }),
+		...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+	});
+	if (started.alreadyRunning) {
+		console.log(`A run is already working this queue (pid ${started.alreadyRunning}).`);
 		return 0;
 	}
-	const entrypoint = process.argv[1];
-	if (!entrypoint) {
-		throw new Error(`Cannot find the ${APP_NAME} entry point to start an unattended run.`);
-	}
-	const logDir = join(dir, "runs");
-	mkdirSync(logDir, { recursive: true });
-	const logFile = join(logDir, "unattended.log");
-	const forwarded = [
-		...(deadline === undefined ? [] : ["--until", new Date(deadline).toISOString()]),
-		...(spendCapUsd === undefined ? [] : ["--spend-cap", String(spendCapUsd)]),
-	];
-	const output = openSync(logFile, "a");
-	try {
-		const child = spawn(process.execPath, [...process.execArgv, entrypoint, "queue", "run", ...forwarded], {
-			cwd: identity.path,
-			detached: true,
-			stdio: ["ignore", output, output],
-			env: process.env,
-		});
-		child.unref();
-		console.log(`Working the queue unattended (pid ${child.pid}). It keeps going after this terminal closes.`);
-		console.log(`  progress  ${APP_NAME} queue list`);
-		console.log(`  log       ${logFile}`);
-		console.log(`  stop      kill ${child.pid}  (running attempts go back to the queue)`);
-	} finally {
-		closeSync(output);
-	}
+	console.log(`Working the queue unattended (pid ${started.pid}). It keeps going after this terminal closes.`);
+	console.log(`  progress  ${APP_NAME} queue list`);
+	console.log(`  log       ${started.logFile}`);
+	console.log(`  stop      ${APP_NAME} queue stop  (running attempts go back to the queue)`);
 	return 0;
 }
 
@@ -767,32 +816,14 @@ async function ensureBlueprint(
 	baseBranch: string,
 	signal: AbortSignal,
 ): Promise<Blueprint> {
-	const existing = await loadBlueprint(identity.path);
-	if (existing) {
-		return existing;
+	const prepared = await prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log });
+	if (prepared.written) {
+		log(`wrote ${prepared.written}; it is not committed`);
 	}
-	log(
-		`no ${BLUEPRINT_PATH} yet: detecting how to prepare and verify the repository, trying each command on ${baseBranch}`,
-	);
-	const detected = await detectBlueprint({
-		repo: identity.path,
-		baseBranch,
-		scratchDir: join(dir, "worktrees"),
-		timeoutMs: DETECT_TIMEOUT_MS,
-		signal,
-		log,
-	});
-	const text = renderBlueprint(detected.blueprint, {
-		detectedOn: new Date().toISOString().slice(0, 10),
-		sources: detected.sources,
-		omitted: detected.omitted,
-	});
-	const path = await writeBlueprint(identity.path, text);
-	log(`wrote ${path}; it is not committed`);
-	for (const omitted of detected.omitted) {
+	for (const omitted of prepared.omitted) {
 		log(`left out of ${omitted.field}: \`${omitted.command}\` ${omitted.reason}`);
 	}
-	return detected.blueprint;
+	return prepared.blueprint;
 }
 
 async function publisherFor(identity: RepoIdentity): Promise<GitHubPublisher | undefined> {

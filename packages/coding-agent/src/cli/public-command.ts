@@ -18,6 +18,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runPanelCommand } from "./panel-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { runTestCommand } from "./test-command.js";
 
@@ -110,6 +111,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runQueue(args.slice(1));
 		case "test":
 			return runTest(args.slice(1));
+		case "panel":
+			return runPanel(args.slice(1));
 		case "status":
 			return runStatus(args.slice(1));
 		case "doctor":
@@ -262,6 +265,14 @@ async function runQueue(args: string[]): Promise<PublicCommandResult> {
 		);
 	}
 	const code = await runQueueCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
+	return HANDLED;
+}
+
+async function runPanel(args: string[]): Promise<PublicCommandResult> {
+	const code = await runPanelCommand(args);
 	if (code !== 0) {
 		process.exitCode = code;
 	}

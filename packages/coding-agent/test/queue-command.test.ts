@@ -148,6 +148,42 @@ describe("relay queue add, list and rm", () => {
 		await expect(runQueueCommand(["rm", "t0001"], repo)).rejects.toThrow("already removed");
 	});
 
+	it("pauses and resumes the queue, changes a priority, retries a parked task, and stops no run when none works it (D-54)", async () => {
+		await runQueueCommand(["add", "First task"], repo);
+		await runQueueCommand(["add", "Second task"], repo);
+		const identity = await resolveRepoIdentity(repo);
+		const store = new QueueStore(queueDirFor(supervisorHome(), identity));
+		logSpy.mockClear();
+
+		expect(await runQueueCommand(["pause", "reviewing", "spend"], repo)).toBe(0);
+		expect(printed()).toContain("Queue paused: reviewing spend.");
+		expect((await store.read()).paused?.reason).toBe("reviewing spend");
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect(printed()).toContain("Queue resumed.");
+		expect((await store.read()).paused).toBeUndefined();
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect(printed()).toContain("The queue was not paused.");
+
+		expect(await runQueueCommand(["priority", "t0002", "high"], repo)).toBe(0);
+		expect(printed()).toContain("t0002 priority high  Second task");
+		await expect(runQueueCommand(["priority", "t0002", "urgent"], repo)).rejects.toThrow();
+
+		await store.update("t0001", (task) => {
+			task.status = "parked";
+			task.attempts = 2;
+			task.lastFailure = "npm test failed";
+			task.parkedReason = "npm test failed (attempt 2 of 2)";
+		});
+		expect(await runQueueCommand(["retry", "t0001", "--turns", "30", "--note", "fixed the fixture"], repo)).toBe(0);
+		expect(printed()).toContain("t0001 back in the queue for attempt 3  First task");
+		const retried = (await store.read()).tasks.find((task) => task.id === "t0001");
+		expect(retried).toMatchObject({ status: "queued", maxAttempts: 3, budgets: { turns: 30 } });
+		await expect(runQueueCommand(["retry"], repo)).rejects.toThrow("Usage: relay queue retry");
+
+		expect(await runQueueCommand(["stop"], repo)).toBe(0);
+		expect(printed()).toContain("No run is working this queue.");
+	});
+
 	it("refuses to import an issue from a repository whose origin is not GitHub", async () => {
 		await expect(runQueueCommand(["add", "#12"], repo)).rejects.toThrow("origin is not a GitHub repository");
 		await expect(runQueueCommand(["add", "--from-label", "relay"], repo)).rejects.toThrow(

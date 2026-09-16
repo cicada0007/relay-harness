@@ -421,6 +421,24 @@ describe("runSupervisor", () => {
 		expect(git(repo, "show", "--name-only", "--format=", `${task.branch}~1`)).toBe("done.txt");
 	});
 
+	it("stops claiming once the queue is paused, and says so (D-54)", async () => {
+		await store.addTask({ title: "First", brief: "Create first.txt" });
+		await store.addTask({ title: "Second", brief: "Create second.txt" });
+		const runner = new ScriptedRunner(async ({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			// Paused while the first attempt works: it finishes, and nothing more starts.
+			await store.pause("from a test");
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary).toMatchObject({ verified: 1, stopReason: "paused" });
+		expect(runner.requests).toHaveLength(1);
+		const tasks = (await store.read()).tasks;
+		expect(tasks.map((task) => task.status)).toEqual(["verified", "queued"]);
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));
