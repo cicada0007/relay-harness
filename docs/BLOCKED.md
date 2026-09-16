@@ -16,12 +16,13 @@ Items only you can provide. Work continues on everything else. Remove an item on
 
 ### B-03 Turning on Relay's sandbox service
 
-- **Needed by:** Step 4c. Until then every queue check runs on the developer's machine, labelled "local, not sandboxed" with the reason "the sandbox service is not set up yet" or "this Relay server has no sandbox service".
-- **What's missing:** operator steps on relayevals.com that need production credentials, all from `relay_reliable/apps/web` once the broker PR is merged:
-  1. Rotate the E2B API key in the E2B dashboard. The current one was pasted into a chat and must be treated as exposed.
-  2. Set the new key as a Worker secret: `npx wrangler secret put E2B_API_KEY`.
-  3. Choose a random webhook secret of at least 32 characters, and set it the same way: `npx wrangler secret put E2B_WEBHOOK_SECRET`.
-  4. Apply migration 0017 to the production database: `psql "$DATABASE_URL" -f drizzle/0017_the_sandbox_minutes.sql`. It only adds tables, a column and a constraint, and it is safe to run twice.
-  5. Deploy the Worker: `npm run deploy:worker`.
-  6. Register the webhook, with both values in the shell: `node scripts/register-e2b-webhook.mjs`. `--list` shows what is registered.
-- **Unblocked when:** the six steps are done. A signed-in `relay queue run` then logs "checks run in Relay sandboxes", and its report shows `sandbox <id>` under Tests.
+- **Needed by:** Step 4c.
+- **Done on 16 Sep:**
+  - Migration 0017 is applied to production.
+  - `relay-web` is deployed with the sandbox routes, `E2B_API_KEY` and `E2B_WEBHOOK_SECRET`; `POST /api/sandbox/templates` answers 401 without a sign-in.
+  - The E2B webhook (`sandbox.lifecycle.killed`) points at `https://relayevals.com/api/webhooks/e2b`. Its secret was replaced after the first one was pasted into a chat, and the new one was never printed.
+  - The deploy was made from the broker branch, before paranormal07/relayevals#45 was merged. Deploying `main` before that merge would remove the routes.
+- **What's missing:**
+  1. **Rotate the E2B API key** in the E2B dashboard: create a new key and delete the old one, which was pasted into a chat and still works. Put the new key in `~/.zshenv`, then, in a new terminal in `relay_reliable/apps/web`: `printf %s "$E2B_API_KEY" | npx wrangler secret put E2B_API_KEY`.
+  2. **Webhook deliveries.** E2B records the `killed` events, but no delivery reached relayevals.com in four tries over 15 minutes, although the URL answers requests from E2B's own network. Check the webhook's delivery log in the E2B dashboard, or ask E2B support. Minutes are still booked when a check finishes, or at the sandbox's timeout; the webhook only replaces that figure with E2B's own.
+- **Unblocked when:** the key is rotated and a delivery is seen (`npx wrangler tail relay-web` shows `POST /api/webhooks/e2b` with 200). A signed-in `relay queue run` logs "checks run in Relay sandboxes" once the harness PR is released.
