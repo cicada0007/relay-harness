@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
-import { QueueStore } from "@relay/supervisor";
+import { orderedTasks, QueueStore } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -27,13 +27,29 @@ import {
 	sameSecret,
 } from "../src/panel/access.js";
 import type {
+	ControlCommandView,
+	PanelBoard,
+	PanelExperiments,
+	PanelFleet,
+	PanelIndicators,
+	PanelLearning,
+	PanelModelsView,
 	PanelOverview,
+	PanelPolicies,
 	PanelQueueDetail,
+	PanelRepoDetail,
+	PanelRepoRow,
 	PanelRunDetail,
+	PanelRunsIndex,
+	PanelSafety,
+	PanelSettingsView,
 	PanelSetup,
 	RelaySignInView,
 } from "../src/panel/api-types.js";
 import { PANEL_CLIENT_JS } from "../src/panel/client-bundle.generated.js";
+import { parseStudy, wilson } from "../src/panel/experiments.js";
+import { FleetReader } from "../src/panel/fleet.js";
+import { computeIndicators } from "../src/panel/indicators.js";
 import { renderReport } from "../src/panel/markdown.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { listProviders, RelaySignIn } from "../src/panel/setup.js";
@@ -284,8 +300,11 @@ describe("relay panel server", () => {
 				settingsManager: SettingsManager.inMemory(),
 				env: {},
 			},
+			agentDir: join(root, "agent"),
 			auditFile: join(root, "agent", "audit.jsonl"),
 			relaySignIn: new RelaySignIn(fakeDevicePorts()),
+			github: { history: async () => ({ ok: false, reason: "No GitHub in tests." }) },
+			fleet: new FleetReader(new PanelState(home), join(root, "agent"), async () => []),
 		});
 		port = await panel.listen(0);
 		const login = await send(port, "GET", "/login?token=test-token");
@@ -469,6 +488,377 @@ describe("relay panel server", () => {
 		expect(after.steps.find((step) => step.id === "relay")?.done).toBe(true);
 		expect(await api("POST", "relay/sign-out")).toEqual({ kind: "signed-out" });
 		expect((await api<PanelSetup>("GET", "setup")).relay.signedIn).toBe(false);
+	});
+
+	it("reads every page of the control room from the engine's files, and says what it cannot measure", async () => {
+		const indicators = await api<PanelIndicators>("GET", "indicators");
+		expect(indicators.tiles.map((tile) => [tile.id, tile.status])).toEqual([
+			["horizon", "not_measurable"],
+			["unattended", "unavailable"],
+			["learning", "not_measurable"],
+			["cost", "unavailable"],
+		]);
+		expect(indicators.tiles.every((tile) => tile.counter.title.length > 0)).toBe(true);
+		expect(indicators.tiles.find((tile) => tile.id === "horizon")?.value).toBeUndefined();
+
+		const board = await api<PanelBoard>("GET", "board");
+		expect(board.tasks.map((entry) => [entry.task.id, entry.task.status, entry.task.stopped ?? false])).toEqual([
+			["t0001", "queued", false],
+			["t0002", "running", true],
+		]);
+
+		const runs = await api<PanelRunsIndex>("GET", "runs");
+		expect(runs.runs.map((run) => [run.id, run.state, run.models])).toEqual([[RUN_ID, "finished", ["p/worker"]]]);
+		expect(runs.sessions).toEqual([]);
+
+		const repos = await api<PanelRepoRow[]>("GET", "repos");
+		expect(repos).toEqual([expect.objectContaining({ key: QUEUE_KEY, autonomy: "deliver", running: false })]);
+		expect(repos[0]?.blueprint.state).toBe("missing");
+		const repoDetail = await api<PanelRepoDetail>("GET", `repo/${QUEUE_KEY}`);
+		expect(repoDetail.triggers.map((trigger) => [trigger.name, trigger.available])).toEqual([
+			["Import issues by label", false],
+			["Run on a schedule", false],
+			["Run on failing CI", false],
+			["Run on a pull request comment", false],
+		]);
+		expect((await send(port, "POST", `/api/repo/${QUEUE_KEY}/verify`, { headers: writes() })).status).toBe(400);
+
+		const fleet = await api<PanelFleet>("GET", "fleet");
+		expect(fleet.queueRuns).toEqual([]);
+		expect(fleet.daemons).toEqual([]);
+		expect(fleet.disk.map((place) => place.label)).toHaveLength(3);
+
+		const models = await api<PanelModelsView>("GET", "models");
+		expect(models.scoreboard).toEqual([]);
+		expect(models.suitability.map((row) => row.row)).toContain("high-risk");
+
+		const policies = await api<PanelPolicies>("GET", "policies");
+		expect(policies.org).toEqual({});
+		expect(policies.repos[0]?.effective.autonomy).toEqual({ value: "deliver", from: "default" });
+		expect(policies.autonomyLevels.map((level) => [level.level, level.enforced])).toEqual([
+			["observe", false],
+			["propose", true],
+			["deliver", true],
+			["merge", false],
+		]);
+
+		const learning = await api<PanelLearning>("GET", "learning");
+		expect(learning.ablation.status).toBe("not_measurable");
+		expect(learning.entries).toEqual([]);
+		const snapshotted = await api<PanelLearning>("POST", "learning/snapshot", { label: "before trying" });
+		expect(snapshotted.snapshots.map((snapshot) => snapshot.label)).toEqual(["before trying"]);
+
+		expect((await api<PanelExperiments>("GET", "experiments")).note).toContain("Settings");
+		const bench = join(root, "bench", "study-1");
+		mkdirSync(bench, { recursive: true });
+		writeFileSync(join(bench, "results.jsonl"), benchRows());
+		await api("PUT", "settings/bench", { benchDir: join(root, "bench") });
+		const experiments = await api<PanelExperiments>("GET", "experiments");
+		expect(
+			experiments.studies.map((study) => [study.id, study.arms.map((arm) => [arm.arm, arm.resolved, arm.scored])]),
+		).toEqual([
+			[
+				"study-1",
+				[
+					["off", 1, 10],
+					["on", 9, 10],
+				],
+			],
+		]);
+		expect(experiments.studies[0]?.separated).toEqual([["off", "on"]]);
+		expect(experiments.studies[0]?.rerun).toContain("--reps 1");
+
+		const safety = await api<PanelSafety>("GET", "safety");
+		expect(safety.highestAutonomy).toEqual([expect.objectContaining({ key: QUEUE_KEY, level: "deliver" })]);
+		const settings = await api<PanelSettingsView>("GET", "settings");
+		expect(settings.benchDir).toBe(join(root, "bench"));
+		expect(settings.notifications.some((notification) => !notification.available)).toBe(true);
+	});
+
+	it("moves, budgets, splits and cancels tasks, and reaches a live attempt only through its control channel", async () => {
+		const third = await api<{ id: string }>("POST", `queues/${QUEUE_KEY}/tasks`, { text: "Write the changelog" });
+		expect(third.id).toBe("t0003");
+		await api("POST", `queues/${QUEUE_KEY}/tasks/t0003/move`, { before: "t0001" });
+		const store = new QueueStore(join(home, QUEUE_KEY));
+		expect(orderedTasks((await store.read()).tasks).map((task) => task.id)).toEqual(["t0003", "t0001", "t0002"]);
+
+		expect(await api("POST", `queues/${QUEUE_KEY}/tasks/t0001/budget`, { turns: 30 })).toMatchObject({
+			task: { budgets: { turns: 30 } },
+		});
+		// t0002 stopped mid-attempt: its budget is saved, and a message or cancel is refused, because no run would read it.
+		expect(await api("POST", `queues/${QUEUE_KEY}/tasks/t0002/budget`, { turns: 90 })).not.toHaveProperty("command");
+		const stoppedMessage = await send(port, "POST", `/api/queues/${QUEUE_KEY}/tasks/t0002/message`, {
+			headers: writes(),
+			body: { text: "hello" },
+		});
+		expect(stoppedMessage.status).toBe(409);
+		expect(stoppedMessage.text).toContain("Start the run first");
+		// A live run: this process stands in for it.
+		writeFileSync(join(home, QUEUE_KEY, "supervisor.pid"), `${process.pid}\n`);
+		const live = await api<{ command: { id: string; action: string } }>(
+			"POST",
+			`queues/${QUEUE_KEY}/tasks/t0002/budget`,
+			{
+				usd: 2,
+			},
+		);
+		expect(live.command.action).toBe("budget");
+		expect(
+			(
+				await api<{ command: { action: string } }>("POST", `queues/${QUEUE_KEY}/tasks/t0002/message`, {
+					text: "use the fixture",
+				})
+			).command.action,
+		).toBe("message");
+		const notRunning = await send(port, "POST", `/api/queues/${QUEUE_KEY}/tasks/t0001/message`, {
+			headers: writes(),
+			body: { text: "hello" },
+		});
+		expect(notRunning.status).toBe(409);
+		expect(
+			(await api<{ command: { action: string } }>("POST", `queues/${QUEUE_KEY}/tasks/t0002/cancel`, {})).command
+				.action,
+		).toBe("cancel");
+
+		const split = await api<{ tasks: Array<{ id: string; dependsOn?: string }> }>(
+			"POST",
+			`queues/${QUEUE_KEY}/tasks/t0003/split`,
+			{
+				parts: ["Collect the changes", "Write the entries"],
+			},
+		);
+		expect(split.tasks.map((task) => [task.id, task.dependsOn])).toEqual([
+			["t0004", undefined],
+			["t0005", "t0004"],
+		]);
+		expect(await api("POST", `queues/${QUEUE_KEY}/tasks/t0001/cancel`, { note: "not needed" })).toMatchObject({
+			task: { status: "removed" },
+		});
+
+		const control = await api<{ commands: ControlCommandView[] }>("GET", `queues/${QUEUE_KEY}/control`);
+		expect(control.commands.map((command) => [command.action, command.taskId, command.appliedAt])).toEqual([
+			["cancel", "t0002", undefined],
+			["message", "t0002", undefined],
+			["budget", "t0002", undefined],
+		]);
+		const queue = await store.read();
+		expect(queue.tasks.find((task) => task.id === "t0002")?.status).toBe("running");
+		expect(queue.tasks.find((task) => task.id === "t0003")).toMatchObject({ status: "removed" });
+		expect(queue.tasks.find((task) => task.id === "t0003")?.removedReason).toContain("split into t0004, t0005");
+
+		const audit = await api<{ entries: Array<{ action: string }> }>("GET", "audit");
+		expect(audit.entries.map((entry) => entry.action).reverse()).toEqual([
+			"task.add",
+			"task.move",
+			"task.budget",
+			"task.budget",
+			"task.budget",
+			"task.message",
+			"task.cancel",
+			"task.split",
+			"task.cancel",
+		]);
+	});
+
+	it("holds budgets under the ceilings, and keeps a quarantined repository from running", async () => {
+		await api("PUT", "policies/org", { maxTurnsPerTask: 50, autonomy: "propose" });
+		const tooMany = await send(port, "POST", `/api/queues/${QUEUE_KEY}/tasks`, {
+			headers: writes(),
+			body: { text: "Big task", turns: 80 },
+		});
+		expect(tooMany.status).toBe(400);
+		expect(tooMany.text).toContain("50");
+		expect(await api("POST", `queues/${QUEUE_KEY}/tasks`, { text: "Small task", turns: 40 })).toMatchObject({
+			budgets: { turns: 40 },
+		});
+		const merge = await send(port, "PUT", "/api/policies/org", { headers: writes(), body: { autonomy: "merge" } });
+		expect(merge.status).toBe(400);
+		const above = await send(port, "PUT", `/api/queues/${QUEUE_KEY}/policy`, {
+			headers: writes(),
+			body: { maxTurnsPerTask: 60 },
+		});
+		expect(above.status).toBe(400);
+		expect(await api("PUT", `queues/${QUEUE_KEY}/policy`, { maxTurnsPerTask: 30 })).toEqual({
+			policy: { maxTurnsPerTask: 30 },
+		});
+		const policies = await api<PanelPolicies>("GET", "policies");
+		expect(policies.repos[0]?.effective.turns).toEqual({ org: 50, repo: 30, effective: 30, from: "repo" });
+		expect(policies.repos[0]?.effective.autonomy).toEqual({ value: "propose", from: "org" });
+
+		expect(await api("POST", "brakes/quarantine", { key: QUEUE_KEY, reason: "a leaked key" })).toMatchObject({
+			stopped: null,
+		});
+		const run = await send(port, "POST", `/api/queues/${QUEUE_KEY}/run`, { headers: writes(), body: {} });
+		expect(run.status).toBe(409);
+		expect(run.text).toContain("quarantined");
+		expect(
+			(await send(port, "POST", `/api/queues/${QUEUE_KEY}/resume`, { headers: writes(), body: {} })).status,
+		).toBe(400);
+		expect(await api("DELETE", `queues/${QUEUE_KEY}/quarantine`)).toEqual({ lifted: true });
+		const signOut = await send(port, "POST", "/api/brakes/sign-out", {
+			headers: writes(),
+			body: { provider: "nobody" },
+		});
+		expect(signOut.status).toBe(400);
+		const audit = await api<{ entries: Array<{ action: string; detail?: Record<string, unknown> }> }>("GET", "audit");
+		const orgChange = audit.entries.find((entry) => entry.action === "policy.org");
+		expect(orgChange?.detail).toMatchObject({
+			before: { version: 1 },
+			after: { maxTurnsPerTask: 50, autonomy: "propose" },
+		});
+	});
+
+	it("exports the audit log as a download", async () => {
+		await api("POST", `queues/${QUEUE_KEY}/pause`, { reason: 'lunch, then "review"' });
+		const csv = await send(port, "GET", "/api/audit/export?format=csv", { headers: { cookie } });
+		expect(csv.status).toBe(200);
+		expect(String(csv.headers["content-disposition"])).toMatch(
+			/^attachment; filename="relay-audit-\d{4}-\d{2}-\d{2}\.csv"$/,
+		);
+		const lines = csv.text.trim().split("\n");
+		expect(lines[0]).toBe("at,actor,action,target,detail,hash");
+		expect(lines[1]).toContain(",queue.pause,");
+		expect(lines[1]).toContain('""review\\""');
+		const jsonl = await send(port, "GET", "/api/audit/export?format=jsonl", { headers: { cookie } });
+		expect(JSON.parse(jsonl.text.trim())).toMatchObject({ action: "queue.pause" });
+		expect((await send(port, "GET", "/api/audit/export?format=csv")).status).toBe(401);
+	});
+});
+
+function benchRows(): string {
+	const row = (fields: Record<string, unknown>) =>
+		JSON.stringify({ schema: "relay.bench.reliability/1", study_id: "study-1", ...fields });
+	const runs = (arm: string, resolved: number) =>
+		Array.from({ length: 10 }, (_, index) =>
+			row({
+				kind: "run",
+				arm,
+				status: "scored",
+				resolved: index < resolved,
+				task: { id: `task-${index}` },
+				usage: { costTotal: 0.5 },
+			}),
+		);
+	return `${[
+		row({
+			kind: "study.start",
+			started_at: "2026-09-16T10:00:00Z",
+			tasks: Array.from({ length: 10 }, (_, index) => ({ id: `task-${index}` })),
+			reps: 1,
+		}),
+		...runs("on", 9),
+		...runs("off", 1),
+		"not json",
+		row({ kind: "study.end", finished_at: "2026-09-16T11:00:00Z" }),
+	].join("\n")}\n`;
+}
+
+describe("panel measurements", () => {
+	it("puts a Wilson interval around a rate", () => {
+		const interval = wilson(8, 10);
+		expect(interval?.low).toBeCloseTo(0.4902, 3);
+		expect(interval?.high).toBeCloseTo(0.9433, 3);
+		expect(wilson(0, 0)).toBeUndefined();
+		const study = parseStudy("/x/s/results.jsonl", benchRows());
+		expect(study?.corrupt).toBe(1);
+		expect(study?.tasks).toBe(10);
+	});
+
+	it("counts unattended merges and their reverts from GitHub, and cost per resolved task from the logs", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-indicators-")));
+		try {
+			const repo = join(root, "repo");
+			mkdirSync(repo);
+			const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+			git("init", "-q", "-b", "main");
+			git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base");
+			git("branch", "relay/fix-it");
+			const tip = git("rev-parse", "relay/fix-it");
+			const now = Date.parse("2026-09-17T12:00:00Z");
+			const day = 24 * 60 * 60 * 1000;
+			const home = join(root, "supervisor");
+			const dir = join(home, "octo", "app");
+			const store = await QueueStore.init(dir, {
+				repo: { owner: "octo", name: "app", path: repo, github: "octo/app" },
+				baseBranch: "main",
+			});
+			await store.addTask({ title: "Fix it", brief: "Fix it" });
+			await store.update("t0001", (task) => {
+				task.status = "verified";
+				task.branch = "relay/fix-it";
+				task.finishedAt = now - day;
+				task.pullRequest = { number: 7, url: "https://github.com/octo/app/pull/7" };
+				task.route = {
+					tier: "fast",
+					row: "r",
+					reviewAtDone: false,
+					model: "p/fast",
+					decider: "p/d",
+					policyVersion: "v",
+					routedAt: now - day,
+				};
+			});
+			mkdirSync(join(dir, "runs", RUN_ID), { recursive: true });
+			writeFileSync(
+				join(dir, "runs", RUN_ID, "events.jsonl"),
+				`${[
+					{ ts: new Date(now - day).toISOString(), type: "run.started", model: "p/fast" },
+					{ ts: new Date(now - day).toISOString(), type: "attempt.finished", taskId: "t0001", costUsd: 2 },
+					{
+						ts: new Date(now - day).toISOString(),
+						type: "review.final",
+						taskId: "t0001",
+						decider: "p/d",
+						costUsd: 1,
+					},
+					{ ts: new Date(now - day + 1000).toISOString(), type: "run.finished", costUsd: 3 },
+				]
+					.map((event) => JSON.stringify(event))
+					.join("\n")}\n`,
+			);
+			const indicators = await computeIndicators({
+				state: new PanelState(home),
+				now,
+				learningWrites: 3,
+				github: {
+					history: async () => ({
+						ok: true,
+						readAt: now,
+						merged: [
+							{
+								number: 7,
+								url: "u7",
+								title: "Fix it",
+								headRef: "relay/fix-it",
+								headSha: tip,
+								mergeSha: "m7",
+								mergedAt: now - day,
+							},
+							{
+								number: 8,
+								url: "u8",
+								title: "A person's change",
+								headRef: "feature",
+								headSha: "abc",
+								mergeSha: "m8",
+								mergedAt: now - 2 * day,
+							},
+						],
+						reverts: [{ sha: "r1", reverts: ["m7"], date: now - day / 2 }],
+					}),
+				},
+			});
+			const unattended = indicators.tiles.find((tile) => tile.id === "unattended");
+			expect(unattended).toMatchObject({ status: "measured", value: 0.5, counter: { value: 0.5 } });
+			const cost = indicators.tiles.find((tile) => tile.id === "cost");
+			expect(cost).toMatchObject({ status: "measured", value: 3, counter: { value: 1 } });
+			expect(cost?.breakdown).toEqual([{ label: "p/fast", value: 2, resolved: 1 }]);
+			expect(cost?.series.at(-1)).toBe(3);
+			expect(indicators.tiles.find((tile) => tile.id === "learning")?.counter.value).toBe(3);
+			expect(indicators.tiles.find((tile) => tile.id === "horizon")?.counter).toMatchObject({ value: 0 });
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 

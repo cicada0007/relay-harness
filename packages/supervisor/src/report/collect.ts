@@ -46,6 +46,7 @@ const STOP_REASONS: ReadonlySet<string> = new Set([
 	"stopped",
 	"provider_limit",
 	"paused",
+	"ceiling",
 ]);
 
 /** How much of a consult's question or direction the report quotes. */
@@ -151,6 +152,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 
 	const stopReason = text(finished?.stopReason);
 	const providerLimit = providerLimitOf(finished?.providerLimit);
+	const ceiling = text(finished?.ceiling);
 	const model = text(started?.model);
 	const spendCapUsd = number(started?.spendCapUsd);
 	const deciderBudgetUsd = number(started?.deciderBudgetUsd);
@@ -188,6 +190,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		...(stopReason && STOP_REASONS.has(stopReason) ? { stopReason: stopReason as StopReason } : {}),
 		...(options.error ? { error: options.error } : {}),
 		...(providerLimit ? { providerLimit } : {}),
+		...(ceiling ? { ceiling } : {}),
 		...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 		...(deciderBudgetUsd === undefined ? {} : { deciderBudgetUsd }),
 		...(runReview ? { review: runReview } : {}),
@@ -218,15 +221,18 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 	const classified = new Map((review?.changes ?? []).map((change) => [change.path, change]));
 	const verified = latest("task.verified");
 	const parked = latest("task.parked");
+	const cancelled = latest("task.cancelled");
 	const state: TaskState =
 		pending?.state ??
 		(verified
 			? "verified"
 			: parked
 				? "parked"
-				: options.taskId && (task.status === "verified" || task.status === "parked")
-					? task.status
-					: "unfinished");
+				: cancelled || task.status === "removed"
+					? "removed"
+					: options.taskId && (task.status === "verified" || task.status === "parked")
+						? task.status
+						: "unfinished");
 	const base = text(started?.base) ?? options.baseBranch;
 
 	const checks: ReportCheck[] = [];
@@ -316,6 +322,10 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 	const outcome = attempts.at(-1)?.outcome;
 	const parkedReason =
 		pending?.parkedReason ?? text(parked?.reason) ?? (state === "parked" ? task.parkedReason : undefined);
+	const removedReason =
+		state !== "removed"
+			? undefined
+			: (task.removedReason ?? (cancelled ? describeCancel(text(cancelled.note)) : undefined));
 	const pullRequest = text(verified?.pullRequest);
 	const publishError = text(verified?.publishError);
 	return {
@@ -336,6 +346,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		state,
 		...(outcome ? { outcome } : {}),
 		...(parkedReason ? { parkedReason } : {}),
+		...(removedReason ? { removedReason } : {}),
 		...(pullRequest ? { pullRequest } : {}),
 		...(publishError ? { publishError } : {}),
 		budgets: { ...task.budgets },
@@ -415,6 +426,10 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 		}
 		case "attempt.handoff":
 			return [{ at, text: "a fresh session took over, starting from a handoff note" }];
+		case "control.applied": {
+			const line = describeControl(event);
+			return line ? [{ at, text: line }] : [];
+		}
 		case "task.parked": {
 			const outcome = text(event.outcome);
 			if (outcome === "blocked") {
@@ -640,6 +655,31 @@ function providerLimitOf(value: unknown): ReportData["providerLimit"] {
 	return message ? { message, ...(retryAt === undefined ? {} : { retryAt }) } : undefined;
 }
 
+function describeCancel(note: string | undefined): string {
+	return note ? `cancelled by a person: ${note}` : "cancelled by a person";
+}
+
+/** A command a person sent the run through the control channel, as the run applied it. */
+function describeControl(event: LoggedEvent): string | undefined {
+	switch (text(event.action)) {
+		case "message":
+			return `a person told the session: "${cut((text(event.text) ?? "").replace(/\s+/gu, " "), MAX_CONSULT_TEXT_CHARS)}"`;
+		case "budget": {
+			const turns = number(event.turns);
+			const usd = number(event.usd);
+			const set = [
+				turns === undefined ? "" : `${plural(turns, "turn")}`,
+				usd === undefined ? "" : `${formatUsd(usd)} of spend`,
+			].filter(Boolean);
+			return set.length > 0 ? `a person set the attempt's budget to ${set.join(" and ")}` : undefined;
+		}
+		case "cancel":
+			return `a person cancelled the attempt${text(event.note) ? `: ${text(event.note)}` : ""}`;
+		default:
+			return undefined;
+	}
+}
+
 function describePlan(plan: ReportPlan): string {
 	return `planned before this run, on ${new Date(plan.at).toISOString().slice(0, 10)}, by ${plan.decider}: ${plan.taskIds.join(", ")} from the prompt "${shortTitle(plan.prompt)}", for ${formatUsd(plan.costUsd)}`;
 }
@@ -649,8 +689,10 @@ function describeEvent(event: LoggedEvent): string {
 	switch (event.type) {
 		case "run.started":
 			return `run started with ${text(event.model) ?? "the default model"} on ${text(event.base) ?? "the base branch"}`;
-		case "run.finished":
-			return `run finished: ${number(event.verified) ?? 0} verified, ${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
+		case "run.finished": {
+			const cancelled = number(event.cancelled) ?? 0;
+			return `run finished: ${number(event.verified) ?? 0} verified, ${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried${cancelled > 0 ? `, ${cancelled} cancelled` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
+		}
 		case "consult.request":
 			return `${task} consulted the Decider: ${text(event.reason) ?? "no reason"}${text(event.skipped) ? ", not asked" : ""}`;
 		case "consult.direction":
@@ -685,6 +727,10 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} gets another attempt`;
 		case "task.interrupted":
 			return `${task} interrupted, back in the queue`;
+		case "task.cancelled":
+			return `${task} ${describeCancel(text(event.note))}`;
+		case "control.applied":
+			return `${task} ${describeControl(event) ?? "a control command was applied"}`;
 		case "task.requeued":
 			return `${task} back in the queue: ${text(event.reason) ?? "a previous run stopped"}`;
 		case "attempt.stuck":

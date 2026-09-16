@@ -278,6 +278,92 @@ describe("collectReport (D-44)", () => {
 		});
 	});
 
+	it("reads the ceiling that stopped a run, and a task a person cancelled mid-attempt", async () => {
+		const data = await collectReport({
+			events: [
+				{
+					ts: at(0),
+					run: "r1",
+					type: "attempt.started",
+					taskId: "t0001",
+					attempt: 1,
+					branch: "relay/add-a-helper",
+				},
+				{
+					ts: at(1),
+					run: "r1",
+					type: "control.applied",
+					taskId: "t0001",
+					attempt: 1,
+					commandId: "c-1",
+					action: "message",
+					text: "use   the v2 API",
+				},
+				{
+					ts: at(2),
+					run: "r1",
+					type: "control.applied",
+					taskId: "t0001",
+					attempt: 1,
+					commandId: "c-2",
+					action: "budget",
+					turns: 40,
+					usd: 1.5,
+				},
+				{
+					ts: at(3),
+					run: "r1",
+					type: "attempt.finished",
+					taskId: "t0001",
+					attempt: 1,
+					outcome: "interrupted",
+					startedAt: Date.parse(at(0)),
+					finishedAt: Date.parse(at(3)),
+					detail: "cancelled by a person: wrong approach",
+				},
+				{ ts: at(3), run: "r1", type: "task.cancelled", taskId: "t0001", attempt: 1, note: "wrong approach" },
+				{
+					ts: at(4),
+					run: "r1",
+					type: "run.finished",
+					verified: 0,
+					parked: 0,
+					retried: 0,
+					interrupted: 0,
+					cancelled: 1,
+					costUsd: 0,
+					stopReason: "ceiling",
+					ceiling: "the repository's daily ceiling of $5.00 was reached",
+				},
+			],
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task({ status: "removed" })],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(4)),
+		});
+
+		expect(data).toMatchObject({
+			stopReason: "ceiling",
+			ceiling: "the repository's daily ceiling of $5.00 was reached",
+		});
+		expect(data.tasks[0]).toMatchObject({ state: "removed", removedReason: "cancelled by a person: wrong approach" });
+		expect(data.tasks[0]?.steering.map((line) => line.text)).toEqual([
+			'a person told the session: "use the v2 API"',
+			"a person set the attempt's budget to 40 turns and $1.50 of spend",
+		]);
+		expect(data.timeline.map((line) => line.text)).toEqual([
+			"t0001 attempt 1 started on relay/add-a-helper",
+			't0001 a person told the session: "use the v2 API"',
+			"t0001 a person set the attempt's budget to 40 turns and $1.50 of spend",
+			"t0001 attempt 1 ended: interrupted",
+			"t0001 cancelled by a person: wrong approach",
+			"run finished: 0 verified, 0 parked, 0 retried, 1 cancelled, $0.00 spent",
+		]);
+	});
+
 	it("reads an event log line by line, skipping a torn last line", () => {
 		expect(
 			parseEventLog('{"type":"run.started","ts":"x"}\n\n{"type":"task.verified","taskId":"t1"}\n{"type":"att').map(

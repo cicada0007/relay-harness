@@ -1,6 +1,6 @@
 /**
  * `relay` commands run for the panel, as the CLI runs them, with their output followed by the page. Used for planning
- * a request, so the panel and `relay queue plan` are one code path (D-54).
+ * a request and importing issues by label, so the panel and `relay queue` are one code path (D-54, D-56).
  */
 
 import { spawn } from "node:child_process";
@@ -39,6 +39,20 @@ export class CliJobs {
 		await writeFile(file, `${text}\n`, { mode: 0o600 });
 		return this.run("Plan the request", repoPath, ["queue", "plan", "--file", file], () =>
 			rm(dir, { recursive: true, force: true }),
+		);
+	}
+
+	/** Runs `relay queue add --from-label <label>` in the repository: every open issue with the label becomes a task. */
+	importLabel(repoPath: string, label: string): CliJobView {
+		const name = label.trim();
+		if (!name || name.includes("\n")) {
+			throw new Error("Give the label to import issues by.");
+		}
+		return this.run(
+			`Import issues labelled ${name}`,
+			repoPath,
+			["queue", "add", `--from-label=${name}`],
+			async () => {},
 		);
 	}
 

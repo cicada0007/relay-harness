@@ -15,6 +15,7 @@ relay queue add --from-label relay       # every open issue with this label
 | `--priority high\|normal\|low` | Run order. Imported issues read `priority:high` and `priority:low` labels; the default is `normal`. |
 | `--after <id>` | Build on another task: start from its branch once it is verified, and open the pull request against that branch. |
 | `--turns <n>` | Assistant turns per attempt. The default is 80. |
+| `--usd <amount>` | Model spend per attempt, in US dollars. Without it, only the run's spend cap and the ceilings apply. |
 
 For task text, the first line is the title and the whole text is the brief. For an issue, the brief is its title, body and link. An issue already in the queue is not added twice.
 
@@ -26,6 +27,12 @@ relay queue list --json
 relay queue rm t0003      # take a task off the queue
 relay queue priority t0004 high
 ```
+
+**Changing waiting tasks:**
+- `relay queue move <id> --before <id>` puts a queued task just ahead of another queued task, with that task's priority. `--top` and `--bottom` move it within its own priority.
+- `relay queue budget <id> [--turns <n>] [--usd <amount>]` changes a queued, parked or running task's budgets. For a running task, the run applies them at the end of the attempt's current turn.
+- `relay queue split <id> <part> <part> [...]` replaces a queued or parked task with one task per part. The parts keep the task's priority and budgets, run one after another, and are each told which part of the original they are. The first part builds on what the original built on, and tasks that built on the original build on the last part.
+- `relay queue cancel <id> [--note <text>]` takes a queued or parked task off the queue, and keeps the note as the reason.
 
 The same queue, with its runs and spend, is in the browser with `relay panel` ([the local panel](panel.md)).
 
@@ -73,10 +80,48 @@ Running attempts finish either way. A session waits for a usage limit only when 
 - `relay queue stop` stops the run working the queue, as Ctrl+C does for a foreground run. Running attempts go back to the queue and resume on the next run.
 - `relay queue pause [reason]` makes the queue claim no more tasks. A run working it finishes its current attempts and stops with "the queue was paused".
 - `relay queue resume` lifts the pause. A paused queue says so in the run report's Needs you.
+- `relay queue quarantine [reason]` pauses the queue and stops the run working it. Until `relay queue unquarantine`, the queue cannot be resumed or run.
+
+**Steering a running task.** A run reads the queue's control channel, `control.jsonl`, when a session starts and after each turn:
+- `relay queue message <id> <text>` tells the running session something. It arrives as "A person watching the run says: ...".
+- `relay queue budget <id> ...` raises or lowers the attempt's budgets at once. A turn budget never drops below the turns already used plus one, and a raise that comes as the old budget runs out lets the attempt go on.
+- `relay queue cancel <id> [--note <text>]` stops the attempt at the end of its turn. The task is taken off the queue with the note; its worktree and branch are kept, and the report shows it as taken off the queue.
+
+Each command the run applies is logged as `control.applied` and shown under Decisions and steering. Commands sent while no run works the queue are not applied.
 
 **Parked tasks:** `relay queue retry <id>` gives one more attempt. `--turns` and `--usd` raise its budgets, and `--note` tells the attempt what changed. The attempt resumes the task's session and is told why the last one stopped. A task parked by its `BLOCKED.md` note is told to delete the note once what it asked for is resolved.
 
-`relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, and 3 when the model provider's usage limit stopped it. When it finishes, it writes the run report and prints the queue's status.
+`relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, 3 when the model provider's usage limit stopped it, and 4 when a spending ceiling did. When it finishes, it writes the run report and prints the queue's status.
+
+## Budgets and policies
+
+Ceilings come in two layers. Each task's budgets must be at or below both.
+
+- **Organization:** `relay policy` sets them for every queue on this machine, in `~/.relay/agent/policies.json`.
+- **Repository:** `relay queue policy` sets a repository's own. They may only be at or below the organization's.
+
+```bash
+relay policy --day-usd 50 --month-usd 500 --retention-days 30
+relay queue policy --turns 100 --usd 4 --day-usd 20
+relay queue policy          # the ceilings in force, and which layer sets each
+```
+
+| Option | Ceiling |
+|--------|---------|
+| `--turns <n>` | Turns per attempt |
+| `--usd <amount>` | Spend per attempt, in US dollars |
+| `--day-usd <amount>` | Spend in one UTC day: every queue together for `relay policy`, this repository's runs for `relay queue policy` |
+| `--month-usd <amount>` | Spend by every queue in one UTC month (`relay policy` only) |
+| `--autonomy <level>` | `propose` opens draft pull requests; `deliver`, the default, opens ones ready for review |
+| `--retention-days <n>` | Days a queue keeps its history (`relay policy` only; see below) |
+| `--clear` | Removes every ceiling of that layer |
+
+Flags change only what they name. The lower of the two layers applies.
+
+- **Budgets.** `add`, `plan`, `retry` and `budget` refuse a budget above a ceiling, and say which layer to raise. A run holds each attempt to the ceilings in force when it starts, and a task without a spend budget takes the per-task spend ceiling.
+- **Spend.** Before each task, a run adds up what the run logs and plans recorded today and this month. Once a daily or monthly ceiling is reached, it starts nothing more; the run ends with "a spending ceiling was reached", and the report's Needs you names the ceiling.
+- **Autonomy.** `observe` and `merge` are not enforced yet, so they cannot be set.
+- **History.** `relay queue prune [--days <n>] [--dry-run]` deletes finished runs, their reports, and the sessions of verified or removed tasks older than that. It keeps the newest run, any run that never finished, and the sessions of parked tasks. With `--retention-days` set, every `relay queue run` prunes first.
 
 ## Routing
 
@@ -299,5 +344,6 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `runs/unattended.log` | Output of unattended runs |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
+| `control.jsonl` | Messages, budgets and cancels sent to a running task |
 
 A task's session also records each change to the task as a `relay.queue` entry.

@@ -34,8 +34,19 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
 	get: <T>(path: string) => call<T>("GET", path),
 	post: <T>(path: string, body: unknown = {}) => call<T>("POST", path, body),
+	put: <T>(path: string, body: unknown = {}) => call<T>("PUT", path, body),
 	delete: <T>(path: string) => call<T>("DELETE", path),
 };
+
+/** `repo/<owner>/<name>`, the API path of a repository's detail. */
+export function repoPath(key: string): string {
+	const [owner = "", name = ""] = key.split("/");
+	return `repo/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+}
+
+export function taskPath(queueKey: string, taskId: string): string {
+	return `${queuePath(queueKey)}/tasks/${encodeURIComponent(taskId)}`;
+}
 
 export function queuePath(key: string): string {
 	const [owner = "", name = ""] = key.split("/");

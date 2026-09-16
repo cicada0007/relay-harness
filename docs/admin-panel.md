@@ -2,16 +2,15 @@
 
 Written 17 September 2026 from the brief "Relay admin panel" (14 September). This file turns that brief into work against the code as it stands today. D-53 records the decisions it makes.
 
-**Status (17 Sep, D-54):**
-- **Shipped:**
-  - `relay panel`, with login and a first-run Get started page;
-  - Overview, Queue, Run, Account and Audit;
-  - the pause-all and stop-all brakes;
-  - queue pause, resume, stop, retry, priority and remove, in the engine and the CLI.
+**Status (17 Sep, D-56):**
+- **Shipped:** the brief's twelve pages and the engine controls under them. D-54 built login, onboarding and the first pages; D-56 added the rest:
+  - the queue controls (move, budget, split, cancel, quarantine), the live-run control channel, and the ceilings with draft pull requests;
+  - retention, learning snapshots, and the indicators that can be measured.
 - **Not yet:**
-  - the live-run control channel;
-  - split, move and `relay stop --all`;
-  - P3 onward.
+  - rewind to an earlier turn;
+  - triggers beyond label import, notifications, and a shell deny-list;
+  - the observe and merge autonomy levels;
+  - GitHub-derived roles and the hosted view (P9).
 
 The brief stands for everything it does not contradict:
 - the four roles and the page list;

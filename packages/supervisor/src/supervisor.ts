@@ -118,23 +118,32 @@ export interface SupervisorOptions {
 	publisher?: TaskPublisher;
 	/** What refine wrote in a task's session during the run, for the task's report (D-44). */
 	readLearning?: (task: Task) => Promise<LearningEntry[]>;
+	/**
+	 * Asked before each claim whether the run may start another task. A returned reason, such as a daily spending
+	 * ceiling that has been reached, stops the run from claiming; attempts already running finish.
+	 */
+	beforeClaim?: () => Promise<string | undefined>;
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 }
 
 /** Why a run stopped claiming tasks. */
-export type StopReason = "drained" | "until" | "spend_cap" | "stopped" | "provider_limit" | "paused";
+export type StopReason = "drained" | "until" | "spend_cap" | "stopped" | "provider_limit" | "paused" | "ceiling";
 
 export interface SupervisorSummary {
 	verified: number;
 	parked: number;
 	retried: number;
 	interrupted: number;
+	/** Attempts a person cancelled through the control channel. Their tasks are removed. */
+	cancelled?: number;
 	/** What this run's attempts spent on models, in US dollars. */
 	costUsd: number;
 	stopReason: StopReason;
 	/** The usage limit that stopped the run, when one did. */
 	providerLimit?: ProviderLimit;
+	/** The spending ceiling that stopped the run, when one did, as `beforeClaim` described it. */
+	ceiling?: string;
 }
 
 class PreparationFailed extends Error {
@@ -210,6 +219,12 @@ async function work(
 		}
 		if (options.spendCapUsd !== undefined && summary.costUsd >= options.spendCapUsd) {
 			summary.stopReason = "spend_cap";
+			return;
+		}
+		const ceiling = await ceilingReached(options, log);
+		if (ceiling !== undefined) {
+			summary.stopReason = "ceiling";
+			summary.ceiling = ceiling;
 			return;
 		}
 		const claim = await options.store.claimNext();
@@ -327,6 +342,20 @@ async function runAttempt(
 			const unrecorded = unrecordedUsage(task, attempt, result.resumed);
 			costUsd = (costUsd ?? 0) + unrecorded.costUsd;
 			turns = (turns ?? 0) + unrecorded.turns;
+		}
+		if (result.cancelled !== undefined) {
+			await finishCancelled(
+				options,
+				summary,
+				log,
+				task,
+				result.cancelled,
+				record("interrupted", {
+					detail: result.cancelled ? `cancelled by a person: ${result.cancelled}` : "cancelled by a person",
+				}),
+				worktree,
+			);
+			return;
 		}
 		if (result.providerLimit) {
 			await holdForProviderLimit(
@@ -487,6 +516,46 @@ async function holdForProviderLimit(
 		reason: `the model provider's usage limit: ${limit.message}`,
 	});
 	log(`${task.id} back in the queue, and the run stops: ${limit.message}`);
+}
+
+/**
+ * A person cancelled the attempt through the control channel. The task is taken off the queue with their note; its
+ * worktree and branch are kept, so nothing the attempt did is lost.
+ */
+async function finishCancelled(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	task: Task,
+	note: string,
+	stopped: AttemptRecord,
+	worktree: string,
+): Promise<void> {
+	const reason = stopped.detail ?? "cancelled by a person";
+	const saved = await options.store.update(task.id, (current) => {
+		current.status = "removed";
+		current.removedReason = reason;
+		current.recoveries = undefined;
+		current.finishedAt = Date.now();
+		current.history.push(stopped);
+	});
+	summary.cancelled = (summary.cancelled ?? 0) + 1;
+	await emit(options, log, saved, attemptFinished(stopped));
+	await emit(options, log, saved, { type: "task.cancelled", attempt: stopped.attempt, note });
+	log(`${task.id} ${reason}; worktree kept at ${worktree}`);
+}
+
+/** Why the run must not claim another task, when it must not. A check that fails stops the run too. */
+async function ceilingReached(options: SupervisorOptions, log: (line: string) => void): Promise<string | undefined> {
+	if (!options.beforeClaim) {
+		return undefined;
+	}
+	try {
+		return await options.beforeClaim();
+	} catch (error) {
+		log(`could not check the spending ceilings: ${errorMessage(error)}`);
+		return `the spending ceilings could not be checked: ${errorMessage(error)}`;
+	}
 }
 
 /** The Decider's review of a verified task (D-49), logged as `review.final` before its report is written. */

@@ -17,7 +17,15 @@ import {
 	fauxToolCall,
 	registerFauxProvider,
 } from "@relay/ai";
-import { QueueStore, RunEventLog, type RunRequest, runSupervisor, type Task, type TaskRunner } from "@relay/supervisor";
+import {
+	QueueStore,
+	RunEventLog,
+	type RunRequest,
+	runSupervisor,
+	sendControl,
+	type Task,
+	type TaskRunner,
+} from "@relay/supervisor";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ToolDefinition } from "../src/core/extensions/types.js";
@@ -43,6 +51,14 @@ function pricedMessage(text: string, costUsd: number): AssistantMessage {
 
 function replies(count: number, prefix = "working"): AssistantMessage[] {
 	return Array.from({ length: count }, (_, index) => fauxAssistantMessage(`${prefix} ${index}`));
+}
+
+/** Replies that take as long as a short model call, so a command read after one turn lands before the next ends. */
+function slowReplies(messages: AssistantMessage[], delayMs = 150): FauxResponseFactory[] {
+	return messages.map((message) => async () => {
+		await new Promise((resolve) => setTimeout(resolve, delayMs));
+		return message;
+	});
 }
 
 describe("QueueTaskRunner driving real headless sessions", () => {
@@ -107,6 +123,41 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			detectStuck,
 			...(customTools ? { customTools } : {}),
 		});
+	}
+
+	/** A runner that follows the queue's control channel, from before the test sends anything. */
+	function controlledRunner(extra: { ceilings?: () => { turns?: number; usd?: number } } = {}): QueueTaskRunner {
+		const model = faux.getModel();
+		return new QueueTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: `${model.provider}/${model.id}`,
+			limits: { gateRetries: 1 },
+			detectStuck: false,
+			controlDir: stateDir,
+			controlSince: 0,
+			...extra,
+		});
+	}
+
+	/** Leaves a file in the worktree, so the attempt has something to verify, then runs `inner`. */
+	function leavingNote(inner: TaskRunner): TaskRunner & { requests: RunRequest[] } {
+		const requests: RunRequest[] = [];
+		return {
+			requests,
+			async run(request) {
+				requests.push(request);
+				writeFileSync(join(request.cwd, `${request.task.id}.txt`), "note\n");
+				return inner.run(request);
+			},
+		};
+	}
+
+	function loggedEvents(events: RunEventLog): Array<{ type: string; taskId?: string; [key: string]: unknown }> {
+		return readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type: string; taskId?: string });
 	}
 
 	/** Plain replies for the session, and `verdict` for each viability question, which it counts. */
@@ -320,6 +371,180 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.lastFailure).toContain("reaching its limit of $0.50 per attempt");
 		expect(saved?.history[0]?.costUsd).toBeCloseTo(0.6);
+	});
+
+	it("steers a person's message into the session, and keeps a command for another task until that task runs", async () => {
+		faux.setResponses(replies(6));
+		await store.addTask({ title: "First", brief: "First", budgets: { turns: 1 } });
+		await store.addTask({ title: "Second", brief: "Second", budgets: { turns: 1 } });
+		await sendControl(stateDir, { action: "message", taskId: "t0002", text: "Use the v2 API." });
+		await sendControl(stateDir, { action: "message", taskId: "t0001", text: "Keep it small." });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = leavingNote(controlledRunner());
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir, events });
+
+		const [first, second] = (await store.read()).tasks;
+		expect(summary, first?.lastFailure).toMatchObject({ verified: 2 });
+		expect(readFileSync(first?.sessionFile ?? "", "utf8")).toContain(
+			"A person watching the run says: Keep it small.",
+		);
+		const secondTranscript = readFileSync(second?.sessionFile ?? "", "utf8");
+		expect(secondTranscript).toContain("A person watching the run says: Use the v2 API.");
+		expect(secondTranscript).not.toContain("Keep it small.");
+		const applied = loggedEvents(events).filter((event) => event.type === "control.applied");
+		expect(applied.map((event) => [event.taskId, event.action, event.text, event.attempt])).toEqual([
+			["t0001", "message", "Keep it small.", 1],
+			["t0002", "message", "Use the v2 API.", 1],
+		]);
+	});
+
+	it("steers a message sent mid-attempt into the running session", async () => {
+		faux.setResponses([
+			async () => {
+				await sendControl(stateDir, { action: "message", taskId: "t0001", text: "Also update the changelog." });
+				return fauxAssistantMessage("first turn");
+			},
+			...slowReplies(replies(6)),
+		]);
+		await store.addTask({ title: "Steer me", brief: "Steer me", budgets: { turns: 3 } });
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(controlledRunner()),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1 });
+		expect(saved?.history[0]?.turns).toBe(3);
+		expect(readFileSync(saved?.sessionFile ?? "", "utf8")).toContain(
+			"A person watching the run says: Also update the changelog.",
+		);
+		expect(loggedEvents(events).filter((event) => event.type === "control.applied")).toEqual([
+			expect.objectContaining({ action: "message", text: "Also update the changelog.", taskId: "t0001" }),
+		]);
+	});
+
+	it("raises a live attempt's turn budget, even as the old one runs out", async () => {
+		faux.setResponses([
+			async () => {
+				await sendControl(stateDir, { action: "budget", taskId: "t0001", turns: 3 });
+				return fauxAssistantMessage("first turn");
+			},
+			...replies(8),
+		]);
+		await store.addTask({ title: "Needs more turns", brief: "Needs more turns", budgets: { turns: 1 } });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = leavingNote(controlledRunner());
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir, events });
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns, entry.budget])).toEqual([
+			["verified", 3, "turns"],
+		]);
+		expect(runner.requests[0]?.task.budgets).toEqual({ turns: 3 });
+		expect(readFileSync(saved?.sessionFile ?? "", "utf8")).toContain(
+			"A person raised this attempt's turn budget to 3.",
+		);
+		expect(loggedEvents(events).find((event) => event.type === "control.applied")).toMatchObject({
+			action: "budget",
+			turns: 3,
+			taskId: "t0001",
+		});
+	});
+
+	it("stops an attempt whose spend budget a person lowered below what it has spent", async () => {
+		faux.setResponses([
+			async () => {
+				await sendControl(stateDir, { action: "budget", taskId: "t0001", usd: 0.3 });
+				return pricedMessage("Working on it.", 0.4);
+			},
+			...slowReplies(Array.from({ length: 12 }, () => pricedMessage("Still working.", 0.4))),
+		]);
+		await store.addTask({ title: "Spend less", brief: "Spend less", budgets: { turns: 6, usd: 5 } });
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(controlledRunner()),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		// The command changes the live attempt only; the next attempt runs on the task's own $5.
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ retried: 1, verified: 1 });
+		expect(saved?.history[0]).toMatchObject({ outcome: "error", budget: "spend" });
+		expect(saved?.history[0]?.detail).toContain("reaching its limit of $0.30 per attempt");
+		expect(saved?.history[0]?.turns).toBeLessThanOrEqual(2);
+		expect(saved?.budgets).toEqual({ turns: 6, usd: 5 });
+	});
+
+	it("cancels a live attempt at a person's request, and the task is taken off the queue", async () => {
+		faux.setResponses([
+			fauxAssistantMessage("first turn"),
+			async () => {
+				await sendControl(stateDir, { action: "cancel", taskId: "t0001", note: "Wrong approach." });
+				return fauxAssistantMessage("second turn");
+			},
+			...slowReplies(replies(10)),
+		]);
+		const { task } = await store.addTask({ title: "Cancel me", brief: "Cancel me", budgets: { turns: 10 } });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = leavingNote(controlledRunner());
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir, events });
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary).toMatchObject({ cancelled: 1, parked: 0, verified: 0 });
+		expect(saved).toMatchObject({ status: "removed", removedReason: "cancelled by a person: Wrong approach." });
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["interrupted"]);
+		expect(saved?.history[0]?.turns).toBeGreaterThanOrEqual(2);
+		expect(saved?.history[0]?.turns).toBeLessThanOrEqual(3);
+		expect(readFileSync(join(worktreesDir, task.id, `${task.id}.txt`), "utf8")).toBe("note\n");
+		const types = loggedEvents(events).map((event) => event.type);
+		expect(types).toContain("control.applied");
+		expect(types.at(-1)).toBe("task.cancelled");
+	});
+
+	it("cancels before the first model call when the command was sent before the session started", async () => {
+		faux.setResponses(replies(4));
+		await store.addTask({ title: "Never mind", brief: "Never mind", budgets: { turns: 3 } });
+		await sendControl(stateDir, { action: "cancel", taskId: "t0001" });
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(controlledRunner()),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		expect(summary).toMatchObject({ cancelled: 1 });
+		expect(faux.state.callCount).toBe(0);
+		const [saved] = (await store.read()).tasks;
+		expect(saved).toMatchObject({ status: "removed", removedReason: "cancelled by a person" });
+		expect(saved?.history[0]).toMatchObject({ outcome: "interrupted", turns: 0 });
+	});
+
+	it("holds an attempt's budgets to the ceilings in force when it starts (D-56)", async () => {
+		faux.setResponses(replies(8));
+		await store.addTask({ title: "Big budget", brief: "Big budget", budgets: { turns: 6 } });
+		const runner = leavingNote(controlledRunner({ ceilings: () => ({ turns: 2, usd: 1.5 }) }));
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1 });
+		expect(saved?.history[0]?.turns).toBe(2);
+		expect(runner.requests[0]?.task.budgets).toEqual({ turns: 2, usd: 1.5 });
 	});
 
 	it("records queue state changes in the task's session as relay.queue entries", async () => {

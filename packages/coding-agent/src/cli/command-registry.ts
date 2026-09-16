@@ -76,19 +76,20 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue"],
-		usage: "queue <add|plan|list|rm|run|stop|pause|resume|retry|priority>",
+		usage: "queue <add|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|unquarantine|policy|prune>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",
 		description:
 			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run on the final commit, in a fresh Relay sandbox when this machine is signed in and in a clean checkout otherwise; a task that fails twice is parked and the queue moves on.",
 	},
 	{
 		path: ["queue", "add"],
-		usage: "queue add <text | #issue | --from-label <label>> [--priority high|normal|low] [--after <id>] [--turns <n>]",
+		usage: "queue add <text | #issue | --from-label <label>> [--priority high|normal|low] [--after <id>] [--turns <n>] [--usd <amount>]",
 		summary: "Add a task, a GitHub issue, or every open issue with a label",
 		options: [
 			"--priority <p>      high, normal (default) or low; issues read priority:high and priority:low labels",
 			"--after <id>        Start from that task's branch once it is verified",
 			"--turns <n>         Assistant turns per attempt (default: 80)",
+			"--usd <amount>      Model spend per attempt, in US dollars",
 			"--from-label <l>    Import every open issue carrying the label",
 		],
 		examples: [
@@ -165,6 +166,151 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["queue", "priority"],
 		usage: "queue priority <id> <high|normal|low>",
 		summary: "Change a waiting task's priority",
+	},
+	{
+		path: ["queue", "move"],
+		usage: "queue move <id> (--before <id> | --top | --bottom)",
+		summary: "Reorder a queued task",
+		description:
+			"--before puts the task just ahead of another queued task and gives it that task's priority; --top and --bottom move it within its own priority.",
+		options: [
+			"--before <id>       Run just before that queued task",
+			"--top               Run first among tasks of its priority",
+			"--bottom            Run last among tasks of its priority",
+		],
+		examples: ["queue move t0007 --before t0003", "queue move t0004 --top"],
+	},
+	{
+		path: ["queue", "budget"],
+		usage: "queue budget <id> [--turns <n>] [--usd <amount>]",
+		summary: "Change a task's turn or spend budget; a running attempt gets it at the end of its turn",
+		options: [
+			"--turns <n>         Assistant turns per attempt",
+			"--usd <amount>      Model spend per attempt, in US dollars",
+		],
+		examples: ["queue budget t0003 --turns 120 --usd 4"],
+	},
+	{
+		path: ["queue", "split"],
+		usage: "queue split <id> <part> <part> [<part>...]",
+		summary: "Replace a waiting task with parts that run one after another",
+		description:
+			"Each part becomes a task with the original's priority and budgets, told it is one part of the original. Tasks that built on the original build on the last part.",
+		examples: ['queue split t0005 "Add the CSV export" "Add the JSON export"'],
+	},
+	{
+		path: ["queue", "cancel"],
+		usage: "queue cancel <id> [--note <text>]",
+		summary: "Take a task off the queue; a running attempt is stopped at the end of its turn",
+		options: ["--note <text>       Why, kept with the task and in the run report"],
+	},
+	{
+		path: ["queue", "message"],
+		usage: "queue message <id> <text>",
+		summary: "Tell a running task's session something; it reads it at the end of its turn",
+		examples: ['queue message t0003 "The staging key is in .env.staging now"'],
+	},
+	{
+		path: ["queue", "quarantine"],
+		usage: "queue quarantine [reason]",
+		summary: "Stop the queue and keep it stopped until the quarantine is lifted",
+		description:
+			"Pauses the queue, stops the run working it (its running attempts go back to the queue), and refuses resume and run until relay queue unquarantine.",
+	},
+	{
+		path: ["queue", "unquarantine"],
+		usage: "queue unquarantine",
+		summary: "Lift a quarantine, so the queue can run again",
+	},
+	{
+		path: ["queue", "policy"],
+		usage: "queue policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--autonomy <level>] [--clear]",
+		summary: "Show or set this repository's ceilings, which stay at or below the organization's",
+		description:
+			"Without flags, prints the ceilings in force and the layer that sets each. Flags change only what they name. Budgets above a ceiling are refused, and a run stops starting tasks once today's spend reaches the daily ceiling (UTC). Autonomy propose opens draft pull requests; deliver, the default, opens ready ones.",
+		options: [
+			"--turns <n>         Most assistant turns an attempt may have",
+			"--usd <amount>      Most an attempt may spend, in US dollars",
+			"--day-usd <amount>  Most this repository's runs may spend in a UTC day",
+			"--autonomy <level>  propose or deliver",
+			"--clear             Remove this repository's ceilings",
+		],
+		examples: ["queue policy --turns 100 --day-usd 20", "queue policy --autonomy propose"],
+	},
+	{
+		path: ["queue", "prune"],
+		usage: "queue prune [--days <n>] [--dry-run]",
+		summary: "Delete finished runs, their reports, and the sessions of finished tasks older than a number of days",
+		description:
+			"The newest run, runs that never finished, and the sessions of parked tasks are kept. Without --days, the organization's retention (relay policy --retention-days) is used.",
+		options: [
+			"--days <n>          Delete what is older than this",
+			"--dry-run           Say what would go, and delete nothing",
+		],
+	},
+	{
+		path: ["policy"],
+		usage: "policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--month-usd <amount>] [--autonomy <level>] [--retention-days <n>] [--clear]",
+		summary: "Show or set the organization's ceilings, which every queue on this machine is held to",
+		description:
+			"Without flags, prints the policy. Flags change only what they name. Days and months are UTC. A repository's own ceilings (relay queue policy) may only be lower.",
+		options: [
+			"--turns <n>             Most assistant turns an attempt may have",
+			"--usd <amount>          Most an attempt may spend, in US dollars",
+			"--day-usd <amount>      Most every queue together may spend in a day",
+			"--month-usd <amount>    Most every queue together may spend in a month",
+			"--autonomy <level>      propose (draft pull requests) or deliver (ready ones)",
+			"--retention-days <n>    Days a queue keeps finished runs and sessions; runs prune at start",
+			"--clear                 Remove every ceiling",
+		],
+		examples: ["policy --day-usd 50 --month-usd 500", "policy --autonomy propose --retention-days 30"],
+	},
+	{
+		path: ["learning"],
+		usage: "learning <list|history|snapshot|snapshots|restore|forget|pause|resume>",
+		summary: "Read and manage what refine has learned on this machine",
+		description:
+			"Covers the global harness state in the agent directory. Nothing records whether a refinement helped, so history shows what each one expected.",
+	},
+	{
+		path: ["learning", "list"],
+		usage: "learning list [--json]",
+		summary: "List the prompt notes, memories, skills and subagents refine has written",
+	},
+	{
+		path: ["learning", "history"],
+		usage: "learning history [--json]",
+		summary: "List recent refinements, newest first, with what each expected",
+	},
+	{
+		path: ["learning", "snapshot"],
+		usage: "learning snapshot [label]",
+		summary: "Save a copy of what has been learned, to go back to later",
+	},
+	{
+		path: ["learning", "snapshots"],
+		usage: "learning snapshots",
+		summary: "List saved snapshots, newest first",
+	},
+	{
+		path: ["learning", "restore"],
+		usage: "learning restore <id>",
+		summary: "Put a snapshot back; what it replaces is snapshotted first",
+	},
+	{
+		path: ["learning", "forget"],
+		usage: "learning forget <prompt|memory|skill|subagent> <id>",
+		summary: "Remove one learned entry",
+	},
+	{
+		path: ["learning", "pause"],
+		usage: "learning pause",
+		summary: "Turn automatic refinement off; what was learned stays in use",
+	},
+	{
+		path: ["learning", "resume"],
+		usage: "learning resume",
+		summary: "Turn automatic refinement back on",
 	},
 	{
 		path: ["panel"],

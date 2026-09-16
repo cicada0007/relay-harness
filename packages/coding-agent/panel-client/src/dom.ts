@@ -74,14 +74,22 @@ export function confirmButton(
 	return button;
 }
 
-/** Enter in a one-line field sends its form's action, whatever the browser does about implicit submission. */
+const enterActions = new WeakMap<HTMLInputElement, () => void>();
+
+/**
+ * Enter in a one-line field sends its form's action, whatever the browser does about implicit submission. A field kept
+ * across redraws is given one listener, which runs the action of the latest redraw.
+ */
 export function onEnter(input: HTMLInputElement, action: () => void): HTMLInputElement {
-	input.addEventListener("keydown", (event) => {
-		if (event.key === "Enter" && !event.isComposing) {
-			event.preventDefault();
-			action();
-		}
-	});
+	if (!enterActions.has(input)) {
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter" && !event.isComposing) {
+				event.preventDefault();
+				enterActions.get(input)?.();
+			}
+		});
+	}
+	enterActions.set(input, action);
 	return input;
 }
 

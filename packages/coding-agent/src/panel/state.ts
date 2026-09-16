@@ -18,16 +18,19 @@ import {
 	type Task,
 } from "@relay/supervisor";
 import type {
+	LiveCard,
 	PanelEvent,
 	PanelOverview,
 	PanelQueue,
 	PanelQueueDetail,
 	PanelRunDetail,
+	PanelRunRow,
 	PanelRunSummary,
 	PanelSpend,
 	PanelTask,
 	PanelTaskStatus,
 } from "./api-types.js";
+import { lastActionOf } from "./event-words.js";
 import { renderReport } from "./markdown.js";
 
 const QUEUE_KEY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -110,6 +113,7 @@ export class PanelState {
 			...(repo.github ? { github: repo.github } : {}),
 			baseBranch: file.baseBranch,
 			...(file.paused ? { paused: { ...file.paused } } : {}),
+			...(file.quarantined ? { quarantined: { ...file.quarantined } } : {}),
 			counts,
 			...(run
 				? {
@@ -154,7 +158,7 @@ export class PanelState {
 			if (!RUN_ID.test(id)) {
 				continue;
 			}
-			const events = await this.events(join(dir, "runs", id, "events.jsonl"));
+			const events = await this.readEvents(join(dir, "runs", id, "events.jsonl"));
 			if (events.length === 0) {
 				continue;
 			}
@@ -163,12 +167,68 @@ export class PanelState {
 		return summaries.sort((left, right) => right.startedAt - left.startedAt);
 	}
 
+	/** One run's events, or none when the key or id is not one this home holds. */
+	async runEvents(key: string, runId: string): Promise<PanelEvent[]> {
+		const dir = this.queueDir(key);
+		if (!dir || !RUN_ID.test(runId)) {
+			return [];
+		}
+		return this.readEvents(join(dir, "runs", runId, "events.jsonl"));
+	}
+
+	/** Every run on this machine, newest first, with the worker models its attempts used. */
+	async allRuns(): Promise<PanelRunRow[]> {
+		const rows: PanelRunRow[] = [];
+		for (const queue of await this.queues()) {
+			const dir = this.queueDir(queue.key);
+			if (!dir) continue;
+			for (const run of await this.runs(queue.key)) {
+				const models = new Set<string>();
+				for (const event of await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))) {
+					if (
+						(event.type === "attempt.started" || event.type === "route.assigned") &&
+						typeof event.model === "string"
+					) {
+						models.add(event.model);
+					}
+				}
+				if (models.size === 0 && run.model) models.add(run.model);
+				const live = run.finishedAt === undefined && queue.run !== undefined && queue.lastRun?.id === run.id;
+				rows.push({
+					...run,
+					queueName: queue.name,
+					models: [...models].sort(),
+					state: run.finishedAt !== undefined ? "finished" : live ? "running" : "stopped",
+				});
+			}
+		}
+		return rows.sort((left, right) => right.startedAt - left.startedAt);
+	}
+
+	/** Every event of every run active since `sinceMs`, per queue, with the plan records as events. */
+	async eventsSince(sinceMs: number): Promise<Array<{ queue: PanelQueue; events: PanelEvent[] }>> {
+		const result: Array<{ queue: PanelQueue; events: PanelEvent[] }> = [];
+		for (const queue of await this.queues()) {
+			const dir = this.queueDir(queue.key);
+			if (!dir) continue;
+			const events: PanelEvent[] = [];
+			for (const run of await this.runs(queue.key)) {
+				if ((run.finishedAt ?? Number.POSITIVE_INFINITY) >= sinceMs) {
+					events.push(...(await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))));
+				}
+			}
+			events.push(...(await planEvents(dir)));
+			result.push({ queue, events });
+		}
+		return result;
+	}
+
 	async runDetail(key: string, runId: string, from = 0): Promise<PanelRunDetail | undefined> {
 		const dir = this.queueDir(key);
 		if (!dir || !RUN_ID.test(runId)) {
 			return undefined;
 		}
-		const events = await this.events(join(dir, "runs", runId, "events.jsonl"));
+		const events = await this.readEvents(join(dir, "runs", runId, "events.jsonl"));
 		if (events.length === 0) {
 			return undefined;
 		}
@@ -214,13 +274,33 @@ export class PanelState {
 			const events: PanelEvent[] = [];
 			for (const run of detail.runs) {
 				if (now - run.startedAt < 31 * DAY_MS) {
-					events.push(...(await this.events(join(dir, "runs", run.id, "events.jsonl"))));
+					events.push(...(await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))));
 				}
 			}
 			events.push(...(await planEvents(dir)));
 			spendEvents.push({ queue, events });
 		}
 		allRuns.sort((left, right) => right.startedAt - left.startedAt);
+		const live: LiveCard[] = [];
+		for (const entry of running) {
+			const queue = queues.find((candidate) => candidate.key === entry.queueKey);
+			const dir = this.queueDir(entry.queueKey);
+			const run = queue?.lastRun;
+			const events = dir && run ? await this.readEvents(join(dir, "runs", run.id, "events.jsonl")) : [];
+			const started = events.find((event) => event.type === "run.started");
+			const until = typeof started?.until === "string" ? Date.parse(started.until) : Number.NaN;
+			const lastAction = lastActionOf(events, entry.task.id);
+			live.push({
+				queueKey: entry.queueKey,
+				queueName: queue?.name ?? entry.queueKey,
+				task: entry.task,
+				...(entry.task.startedAt === undefined
+					? {}
+					: { minutes: Math.max(0, (now - entry.task.startedAt) / 60_000) }),
+				...(lastAction ? { lastAction } : {}),
+				...(Number.isFinite(until) ? { until } : {}),
+			});
+		}
 		parked.sort((left, right) => (right.task.finishedAt ?? 0) - (left.task.finishedAt ?? 0));
 		return {
 			queues,
@@ -233,6 +313,8 @@ export class PanelState {
 				...(resolvedCount > 0 ? { costPerTaskUsd: resolvedCost / resolvedCount } : {}),
 			},
 			...(allRuns[0] ? { latestRun: allRuns[0] } : {}),
+			live,
+			ceilings: {},
 		};
 	}
 
@@ -245,6 +327,7 @@ export class PanelState {
 				key,
 				String(await mtime(join(dir, "queue.json"))),
 				String(await mtime(join(dir, "supervisor.pid"))),
+				String(await mtime(join(dir, "control.jsonl"))),
 			);
 			for (const id of await listDirs(join(dir, "runs"))) {
 				const info = await stat(join(dir, "runs", id, "events.jsonl")).catch(() => undefined);
@@ -263,7 +346,7 @@ export class PanelState {
 		if (!dir || !run || run.finishedAt !== undefined) {
 			return progress;
 		}
-		for (const event of await this.events(join(dir, "runs", run.id, "events.jsonl"))) {
+		for (const event of await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))) {
 			if (event.type === "attempt.progress" && event.taskId) {
 				progress.set(event.taskId, {
 					turn: numberOf(event.turn) ?? 0,
@@ -275,7 +358,8 @@ export class PanelState {
 		return progress;
 	}
 
-	private async events(file: string): Promise<PanelEvent[]> {
+	/** A run log's events, re-read only when the file changed. */
+	async readEvents(file: string): Promise<PanelEvent[]> {
 		const info = await stat(file).catch(() => undefined);
 		if (!info) {
 			this.logs.delete(file);
@@ -319,6 +403,8 @@ export function toPanelTask(task: Task, progress?: PanelTask["progress"]): Panel
 		...(task.pullRequest ? { pullRequest: task.pullRequest.url } : {}),
 		...(task.lastFailure ? { lastFailure: task.lastFailure } : {}),
 		...(task.parkedReason ? { parkedReason: task.parkedReason } : {}),
+		...(task.removedReason ? { removedReason: task.removedReason } : {}),
+		...(task.splitFrom ? { splitFrom: task.splitFrom } : {}),
 		...(last ? { lastOutcome: last.outcome } : {}),
 		...(last?.failingCommand ? { failingCommand: last.failingCommand } : {}),
 		costUsd,
@@ -376,7 +462,7 @@ export function summarizeRun(
 }
 
 /** What one event spent on models, in US dollars. Worker spend is on `attempt.finished`; the Decider's on its own events. */
-function eventCost(event: PanelEvent): number {
+export function eventCost(event: PanelEvent): number {
 	switch (event.type) {
 		case "attempt.finished":
 		case "route.assigned":
@@ -390,7 +476,7 @@ function eventCost(event: PanelEvent): number {
 }
 
 /** Who was paid for an event's spend. */
-function eventModel(event: PanelEvent, workerModel: string | undefined): string {
+export function eventModel(event: PanelEvent, workerModel: string | undefined): string {
 	if (event.type === "attempt.finished") {
 		return workerModel ?? "unknown model";
 	}
@@ -438,7 +524,7 @@ export function computeSpend(
 }
 
 /** Plans are made before a run, so their spend is read from the plan records, as a `plan.created` event. */
-async function planEvents(dir: string): Promise<PanelEvent[]> {
+export async function planEvents(dir: string): Promise<PanelEvent[]> {
 	const events: PanelEvent[] = [];
 	const plansDir = join(dir, "plans");
 	const names = await readdir(plansDir).catch(() => [] as string[]);
@@ -476,12 +562,12 @@ async function mtime(file: string): Promise<number> {
 	return (await stat(file).catch(() => undefined))?.mtimeMs ?? 0;
 }
 
-function tildePath(path: string): string {
+export function tildePath(path: string): string {
 	const home = homedir();
 	return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
-function startOfUtcDay(at: number): number {
+export function startOfUtcDay(at: number): number {
 	return Math.floor(at / DAY_MS) * DAY_MS;
 }
 

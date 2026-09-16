@@ -3,7 +3,18 @@ import { link, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { TaskProfile, WorkerTier } from "./route.js";
-import type { QueueFile, QueuePause, RepoIdentity, Task, TaskBudgets, TaskPriority, TaskSource } from "./types.js";
+import {
+	AUTONOMY_LEVELS,
+	type QueueFile,
+	type QueuePause,
+	type QueueQuarantine,
+	type RepoIdentity,
+	type RepoPolicy,
+	type Task,
+	type TaskBudgets,
+	type TaskPriority,
+	type TaskSource,
+} from "./types.js";
 
 /** One attempt, and one retry with the gate output (D-11). */
 export const MAX_ATTEMPTS = 2;
@@ -222,13 +233,221 @@ export class QueueStore {
 		});
 	}
 
-	/** Lets the queue claim tasks again. Returns whether it was paused. */
+	/** Lets the queue claim tasks again. Returns whether it was paused. A quarantined queue stays paused. */
 	resume(): Promise<boolean> {
 		return this.mutate((queue) => {
+			if (queue.quarantined) {
+				throw new Error("The queue is quarantined. Lift the quarantine to resume it.");
+			}
 			const was = queue.paused !== undefined;
 			delete queue.paused;
 			return was;
 		});
+	}
+
+	/**
+	 * Quarantines the queue: it is paused, and stays paused until a person lifts the quarantine, so neither `resume` nor a
+	 * new run can start it by mistake. Quarantining again keeps the first reason and time.
+	 */
+	quarantine(reason?: string, now = Date.now()): Promise<QueueQuarantine> {
+		return this.mutate((queue) => {
+			if (!queue.quarantined) {
+				const text = reason?.trim();
+				queue.quarantined = { at: now, ...(text ? { reason: text } : {}) };
+				queue.paused = { at: now, reason: text ? `Quarantined: ${text}` : "Quarantined" };
+			}
+			queue.paused ??= { at: now, reason: "Quarantined" };
+			return { ...queue.quarantined };
+		});
+	}
+
+	/**
+	 * Lifts the quarantine, and the pause that came with it, so the queue can run again. Returns whether it was
+	 * quarantined; a queue that was only paused stays paused.
+	 */
+	liftQuarantine(): Promise<boolean> {
+		return this.mutate((queue) => {
+			if (!queue.quarantined) {
+				return false;
+			}
+			delete queue.quarantined;
+			delete queue.paused;
+			return true;
+		});
+	}
+
+	/** Sets the repository's ceilings, or clears them when none are given. Unset fields are dropped. */
+	async setPolicy(policy: RepoPolicy | undefined): Promise<RepoPolicy | undefined> {
+		const checked = policy === undefined ? undefined : checkPolicy(policy);
+		return this.mutate((queue) => {
+			if (checked === undefined || Object.keys(checked).length === 0) {
+				delete queue.policy;
+				return undefined;
+			}
+			queue.policy = checked;
+			return { ...checked };
+		});
+	}
+
+	/**
+	 * Moves a queued task before another queued task, taking that task's priority, or to the top or bottom of its own
+	 * priority. Only the moved task's `seq` changes, unless the gap is too fine to split, when the priority's queued tasks
+	 * are numbered again in their new order.
+	 */
+	moveTask(id: string, to: { before: string } | { position: "top" | "bottom" }, now = Date.now()): Promise<Task> {
+		return this.mutate((queue) => {
+			const task = findTask(queue, id);
+			if (task.status !== "queued") {
+				throw new Error(`Task ${id} is ${task.status}; only a queued task can move.`);
+			}
+			if ("before" in to) {
+				if (to.before === id) {
+					throw new Error(`Task ${id} cannot move before itself.`);
+				}
+				const target = findTask(queue, to.before);
+				if (target.status !== "queued") {
+					throw new Error(`Task ${target.id} is ${target.status}; a task can move only before a queued task.`);
+				}
+				task.priority = target.priority;
+				const peers = queuedPeers(queue, task);
+				const index = peers.findIndex((candidate) => candidate.id === target.id);
+				const previous = peers[index - 1];
+				const seq = previous === undefined ? target.seq - 1 : (previous.seq + target.seq) / 2;
+				if (previous === undefined || (seq > previous.seq && seq < target.seq)) {
+					task.seq = seq;
+				} else {
+					renumber([...peers.slice(0, index), task, ...peers.slice(index)]);
+				}
+			} else {
+				const peers = queuedPeers(queue, task);
+				const seqs = peers.map((candidate) => candidate.seq);
+				if (seqs.length > 0) {
+					task.seq = to.position === "top" ? Math.min(...seqs) - 1 : Math.max(...seqs) + 1;
+				}
+			}
+			task.updatedAt = now;
+			return structuredClone(task);
+		});
+	}
+
+	/**
+	 * Changes a task's budgets. A running attempt keeps the budgets it started with unless the run is told through the
+	 * control channel; the next attempt uses these.
+	 */
+	async setBudgets(id: string, budgets: Partial<TaskBudgets>, now = Date.now()): Promise<Task> {
+		if (budgets.turns === undefined && budgets.usd === undefined) {
+			throw new Error("Give a turn budget, a spend budget, or both.");
+		}
+		checkBudgets(budgets);
+		return this.update(
+			id,
+			(task) => {
+				if (task.status !== "queued" && task.status !== "parked" && task.status !== "running") {
+					throw new Error(
+						`Task ${id} is ${task.status}; only a queued, parked or running task's budgets can change.`,
+					);
+				}
+				task.budgets = {
+					turns: budgets.turns ?? task.budgets.turns,
+					...(budgets.usd !== undefined
+						? { usd: budgets.usd }
+						: task.budgets.usd !== undefined
+							? { usd: task.budgets.usd }
+							: {}),
+				};
+			},
+			now,
+		);
+	}
+
+	/**
+	 * Splits a waiting task into parts that run one after another, each a new task with the original's priority and
+	 * budgets. The first part builds on what the original built on, and anything that built on the original builds on the
+	 * last part. The original is removed. Returns the parts in order.
+	 */
+	async splitTask(id: string, parts: string[], now = Date.now()): Promise<Task[]> {
+		const texts = parts.map((part) => part.trim());
+		if (texts.length < 2 || texts.some((text) => !text)) {
+			throw new Error("A task splits into at least two parts, each with some text.");
+		}
+		return this.mutate((queue) => {
+			const original = findTask(queue, id);
+			if (original.status !== "queued" && original.status !== "parked") {
+				throw new Error(`Task ${id} is ${original.status}; only a queued or parked task can be split.`);
+			}
+			const quoted = original.brief
+				.split("\n")
+				.map((line) => (line ? `> ${line}` : ">"))
+				.join("\n");
+			const created: Task[] = [];
+			for (const [index, text] of texts.entries()) {
+				const seq = queue.nextSeq;
+				queue.nextSeq++;
+				const partId = `t${String(seq).padStart(4, "0")}`;
+				const title = firstLine(text);
+				const slug = uniqueSlug(queue, slugify(title) || partId);
+				const previous = created.at(-1);
+				const dependsOn = previous ? previous.id : original.dependsOn;
+				const task: Task = {
+					id: partId,
+					slug,
+					title,
+					brief: `${text}\n\nThis is part ${index + 1} of ${texts.length} of ${original.id}: ${original.title}, which a person split. Do only this part. The original brief:\n\n${quoted}`,
+					source: { kind: "text" },
+					priority: original.priority,
+					seq,
+					...(dependsOn === undefined ? {} : { dependsOn }),
+					status: "queued",
+					attempts: 0,
+					maxAttempts: MAX_ATTEMPTS,
+					branch: `relay/${slug}`,
+					budgets: { ...original.budgets },
+					history: [],
+					splitFrom: original.id,
+					createdAt: now,
+					updatedAt: now,
+				};
+				queue.tasks.push(task);
+				created.push(task);
+			}
+			const last = created.at(-1);
+			for (const task of queue.tasks) {
+				if (last && task.dependsOn === original.id && task.splitFrom !== original.id) {
+					task.dependsOn = last.id;
+					task.updatedAt = now;
+				}
+			}
+			original.status = "removed";
+			original.removedReason = `split into ${created.map((task) => task.id).join(", ")}`;
+			original.finishedAt = now;
+			original.updatedAt = now;
+			return created.map((task) => structuredClone(task));
+		});
+	}
+
+	/**
+	 * Takes a waiting task off the queue, recording that a person cancelled it and why. A running task is cancelled
+	 * through the run's control channel instead, so its attempt is stopped and recorded.
+	 */
+	cancelTask(id: string, note?: string, now = Date.now()): Promise<Task> {
+		const text = note?.trim();
+		return this.update(
+			id,
+			(task) => {
+				if (task.status === "running") {
+					throw new Error(
+						`Task ${id} is running. Cancel it through the run's control channel, which stops the attempt at the end of its turn.`,
+					);
+				}
+				if (task.status !== "queued" && task.status !== "parked") {
+					throw new Error(`Task ${id} is ${task.status}; only a queued or parked task can be cancelled.`);
+				}
+				task.status = "removed";
+				task.removedReason = text ? `cancelled by a person: ${text}` : "cancelled by a person";
+				task.finishedAt = now;
+			},
+			now,
+		);
 	}
 
 	/**
@@ -372,6 +591,56 @@ export function orderedTasks(tasks: readonly Task[]): Task[] {
 	return [...tasks].sort(
 		(left, right) => PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority] || left.seq - right.seq,
 	);
+}
+
+/** The other queued tasks of the task's priority, in the order a run takes them. */
+function queuedPeers(queue: QueueFile, task: Task): Task[] {
+	return orderedTasks(queue.tasks).filter(
+		(candidate) => candidate.status === "queued" && candidate.priority === task.priority && candidate.id !== task.id,
+	);
+}
+
+/** Numbers tasks one apart in the given order, from the lowest `seq` among them. */
+function renumber(tasks: Task[]): void {
+	const start = Math.floor(Math.min(...tasks.map((task) => task.seq)));
+	for (const [index, task] of tasks.entries()) {
+		task.seq = start + index;
+	}
+}
+
+function checkBudgets(budgets: Partial<TaskBudgets>): void {
+	const { turns, usd } = budgets;
+	if (turns !== undefined && !(Number.isInteger(turns) && turns >= 1)) {
+		throw new Error("The turn budget must be a positive whole number.");
+	}
+	if (usd !== undefined && !(Number.isFinite(usd) && usd > 0)) {
+		throw new Error("The spend budget must be a positive number of US dollars.");
+	}
+}
+
+/** The policy with its unset fields dropped. Throws on a value no ceiling can have. */
+function checkPolicy(policy: RepoPolicy): RepoPolicy {
+	const { maxTurnsPerTask, maxUsdPerTask, maxUsdPerDay, autonomy } = policy;
+	if (maxTurnsPerTask !== undefined && !(Number.isInteger(maxTurnsPerTask) && maxTurnsPerTask >= 1)) {
+		throw new Error("The turn ceiling must be a positive whole number.");
+	}
+	for (const [name, value] of [
+		["per-task spend ceiling", maxUsdPerTask],
+		["daily spend ceiling", maxUsdPerDay],
+	] as const) {
+		if (value !== undefined && !(Number.isFinite(value) && value > 0)) {
+			throw new Error(`The ${name} must be a positive number of US dollars.`);
+		}
+	}
+	if (autonomy !== undefined && !AUTONOMY_LEVELS.includes(autonomy)) {
+		throw new Error(`Autonomy must be one of ${AUTONOMY_LEVELS.join(", ")}.`);
+	}
+	return {
+		...(maxTurnsPerTask === undefined ? {} : { maxTurnsPerTask }),
+		...(maxUsdPerTask === undefined ? {} : { maxUsdPerTask }),
+		...(maxUsdPerDay === undefined ? {} : { maxUsdPerDay }),
+		...(autonomy === undefined ? {} : { autonomy }),
+	};
 }
 
 /** Parks every queued task whose upstream was parked or removed, repeating until a chain of dependents is all parked. */

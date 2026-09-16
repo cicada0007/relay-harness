@@ -53,3 +53,43 @@ export function shortModel(model: string | undefined): string {
 	const slash = model.indexOf("/");
 	return slash >= 0 ? model.slice(slash + 1) : model;
 }
+
+export function share(value: number | undefined): string {
+	if (value === undefined || !Number.isFinite(value)) return DASH;
+	return `${Math.round(value * 100)}%`;
+}
+
+/** A change in percentage points, with its sign. */
+export function points(change: number | undefined): string {
+	if (change === undefined || !Number.isFinite(change)) return DASH;
+	const value = Math.round(change * 100);
+	return `${value > 0 ? "+" : value < 0 ? "−" : "±"}${Math.abs(value)} pts`;
+}
+
+/** A change in dollars, with its sign. */
+export function usdChange(change: number | undefined): string {
+	if (change === undefined || !Number.isFinite(change)) return DASH;
+	const sign = change > 0 ? "+" : change < 0 ? "−" : "±";
+	return `${sign}${usd(Math.abs(change))}`;
+}
+
+export function bytes(value: number | undefined): string {
+	if (value === undefined || !Number.isFinite(value)) return DASH;
+	const units = ["B", "KB", "MB", "GB", "TB"];
+	let amount = value;
+	let unit = 0;
+	while (amount >= 1024 && unit < units.length - 1) {
+		amount /= 1024;
+		unit++;
+	}
+	return `${amount >= 10 || unit === 0 ? Math.round(amount) : amount.toFixed(1)} ${units[unit]}`;
+}
+
+export function until(at: number | undefined, now = Date.now()): string {
+	if (at === undefined || !Number.isFinite(at)) return DASH;
+	const minutes = Math.round((at - now) / 60_000);
+	if (minutes <= 0) return "now";
+	if (minutes < 60) return `in ${minutes} min`;
+	const hours = Math.round(minutes / 60);
+	return hours < 36 ? `in ${hours} h` : `in ${Math.round(hours / 24)} d`;
+}

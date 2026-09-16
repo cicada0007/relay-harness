@@ -853,6 +853,29 @@ export class SettingsManager {
 		};
 	}
 
+	/**
+	 * Replaces the global model tiers (D-46). A tier given empty is removed, so it falls back to the default model; the
+	 * rest of the `models` settings are kept.
+	 */
+	setModelTiers(tiers: { decider?: string; strong?: string; fast?: string }): void {
+		const kept: NonNullable<ModelsSettings["tiers"]> = {};
+		for (const tier of ["decider", "strong", "fast"] as const) {
+			const model = tiers[tier]?.trim();
+			if (model) {
+				kept[tier] = model;
+			}
+		}
+		const models: ModelsSettings = { ...this.globalSettings.models };
+		if (Object.keys(kept).length > 0) {
+			models.tiers = kept;
+		} else {
+			delete models.tiers;
+		}
+		this.globalSettings.models = models;
+		this.markModified("models", "tiers");
+		this.save();
+	}
+
 	getRlmMaxDepth(): number | undefined {
 		return this.globalSettings.rlmMaxDepth;
 	}
@@ -986,6 +1009,16 @@ export class SettingsManager {
 				typeof cooldownMs === "number" && Number.isFinite(cooldownMs) ? cooldownMs : 20 * 60_000,
 			),
 		};
+	}
+
+	/** Turns automatic refinement on or off globally, keeping its other settings. */
+	setAutoRefineEnabled(enabled: boolean): void {
+		if (!this.globalSettings.autoRefine) {
+			this.globalSettings.autoRefine = {};
+		}
+		this.globalSettings.autoRefine.enabled = enabled;
+		this.markModified("autoRefine", "enabled");
+		this.save();
 	}
 
 	getBranchSummarySettings(): { reserveTokens: number; skipPrompt: boolean } {

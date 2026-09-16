@@ -1,0 +1,6 @@
+- Added `relay queue move`, `budget`, `split` and `cancel` to reorder, re-budget, split and cancel waiting tasks; `budget`, `cancel` and the new `message` also reach a running attempt at the end of its turn.
+- Added `relay queue quarantine` and `unquarantine`, which stop a queue and keep it from resuming or running until the quarantine is lifted.
+- Added spending ceilings: `relay policy` sets the organization's and `relay queue policy` a repository's. Budgets above them are refused, and a run stops starting tasks once a daily or monthly ceiling is reached (exit code 4).
+- Added `--autonomy propose`, which opens draft pull requests, and `relay queue add --usd` for a per-attempt spend budget.
+- Added `relay queue prune` and `relay policy --retention-days`, which delete a queue's old runs, reports and finished task sessions.
+- Added `relay learning` to list, snapshot, restore and forget what refine has learned, and to pause or resume automatic refinement.

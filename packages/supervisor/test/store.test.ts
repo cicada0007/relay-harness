@@ -257,6 +257,172 @@ describe("QueueStore", () => {
 		await store.claimNext();
 		await expect(store.setPriority(task.id, "low")).rejects.toThrow("only a waiting task's priority can change");
 	});
+
+	it("moves a queued task before another, taking its priority, and to the top or bottom", async () => {
+		for (const title of ["a", "b", "c", "d"]) {
+			await store.addTask({ title, brief: title });
+		}
+		const { task: urgent } = await store.addTask({ title: "urgent", brief: "urgent", priority: "high" });
+		const order = async () =>
+			orderedTasks((await store.read()).tasks)
+				.filter((task) => task.status === "queued")
+				.map((task) => task.title);
+
+		const moved = await store.moveTask("t0004", { before: "t0002" }, 7);
+		expect(moved).toMatchObject({ priority: "normal", updatedAt: 7 });
+		expect(await order()).toEqual(["urgent", "a", "d", "b", "c"]);
+
+		expect((await store.moveTask("t0001", { before: urgent.id })).priority).toBe("high");
+		expect(await order()).toEqual(["a", "urgent", "d", "b", "c"]);
+
+		await store.moveTask("t0003", { position: "top" });
+		expect(await order()).toEqual(["a", "urgent", "c", "d", "b"]);
+		await store.moveTask("t0003", { position: "bottom" });
+		expect(await order()).toEqual(["a", "urgent", "d", "b", "c"]);
+
+		// Moving into the same gap again and again, past what halving it can hold, still lands each time.
+		for (let round = 0; round < 120; round++) {
+			const id = round % 2 === 0 ? "t0003" : "t0004";
+			await store.moveTask(id, { before: "t0002" });
+			const titles = await order();
+			expect(titles.at(-2)).toBe(id === "t0003" ? "c" : "d");
+			expect(titles.at(-1)).toBe("b");
+		}
+		expect(await order()).toEqual(["a", "urgent", "c", "d", "b"]);
+
+		await expect(store.moveTask("t0002", { before: "t0002" })).rejects.toThrow("cannot move before itself");
+		await store.claimNext();
+		await expect(store.moveTask("t0001", { position: "bottom" })).rejects.toThrow("only a queued task can move");
+		await expect(store.moveTask("t0002", { before: "t0001" })).rejects.toThrow("only before a queued task");
+	});
+
+	it("changes the budgets of a queued, parked or running task, keeping what is not given", async () => {
+		const { task } = await store.addTask({ title: "Budgeted", brief: "Budgeted", budgets: { turns: 10, usd: 1 } });
+
+		expect((await store.setBudgets(task.id, { turns: 20 })).budgets).toEqual({ turns: 20, usd: 1 });
+		await store.claimNext();
+		expect((await store.setBudgets(task.id, { usd: 3 })).budgets).toEqual({ turns: 20, usd: 3 });
+
+		await expect(store.setBudgets(task.id, {})).rejects.toThrow("Give a turn budget");
+		await expect(store.setBudgets(task.id, { turns: 1.5 })).rejects.toThrow("positive whole number");
+		await expect(store.setBudgets(task.id, { usd: 0 })).rejects.toThrow("positive number of US dollars");
+		await store.update(task.id, (current) => {
+			current.status = "verified";
+		});
+		await expect(store.setBudgets(task.id, { turns: 5 })).rejects.toThrow("is verified");
+	});
+
+	it("splits a waiting task into parts that run in order, and rewires what built on it", async () => {
+		const { task: upstream } = await store.addTask({ title: "Upstream", brief: "Upstream" });
+		const { task: original } = await store.addTask({
+			title: "Build the export page",
+			brief: "Build the export page\n\nWith CSV and JSON.",
+			priority: "high",
+			dependsOn: upstream.id,
+			budgets: { turns: 30, usd: 2 },
+		});
+		const { task: after } = await store.addTask({
+			title: "Document it",
+			brief: "Document it",
+			dependsOn: original.id,
+		});
+
+		const parts = await store.splitTask(original.id, ["Add the CSV export", " Add the JSON export "], 9);
+
+		expect(parts.map((part) => [part.id, part.dependsOn, part.priority, part.splitFrom])).toEqual([
+			["t0004", upstream.id, "high", original.id],
+			["t0005", "t0004", "high", original.id],
+		]);
+		expect(parts[1]).toMatchObject({
+			title: "Add the JSON export",
+			slug: "add-the-json-export",
+			branch: "relay/add-the-json-export",
+			source: { kind: "text" },
+			status: "queued",
+			budgets: { turns: 30, usd: 2 },
+			createdAt: 9,
+		});
+		expect(parts[1]?.brief).toBe(
+			"Add the JSON export\n\nThis is part 2 of 2 of t0002: Build the export page, which a person split. Do only this part. The original brief:\n\n> Build the export page\n>\n> With CSV and JSON.",
+		);
+		const queue = await store.read();
+		expect(queue.tasks.find((task) => task.id === original.id)).toMatchObject({
+			status: "removed",
+			removedReason: "split into t0004, t0005",
+			finishedAt: 9,
+		});
+		expect(queue.tasks.find((task) => task.id === after.id)?.dependsOn).toBe("t0005");
+		expect(queue.nextSeq).toBe(6);
+
+		await expect(store.splitTask(after.id, ["only one"])).rejects.toThrow("at least two parts");
+		await expect(store.splitTask(after.id, ["one", "  "])).rejects.toThrow("at least two parts");
+		await expect(store.splitTask(original.id, ["x", "y"])).rejects.toThrow("only a queued or parked task");
+	});
+
+	it("cancels a waiting task with the person's note, and refuses a running one", async () => {
+		const { task: waiting } = await store.addTask({ title: "Waiting", brief: "Waiting" });
+		const { task: running } = await store.addTask({ title: "Running", brief: "Running", priority: "high" });
+		await store.claimNext();
+
+		await expect(store.cancelTask(running.id)).rejects.toThrow("control channel");
+		const cancelled = await store.cancelTask(waiting.id, "  not needed  ", 11);
+		expect(cancelled).toMatchObject({
+			status: "removed",
+			removedReason: "cancelled by a person: not needed",
+			finishedAt: 11,
+		});
+		await expect(store.cancelTask(waiting.id)).rejects.toThrow("only a queued or parked task can be cancelled");
+		const { task: plain } = await store.addTask({ title: "Plain", brief: "Plain" });
+		expect((await store.cancelTask(plain.id)).removedReason).toBe("cancelled by a person");
+	});
+
+	it("keeps a quarantined queue paused until the quarantine is lifted", async () => {
+		await store.addTask({ title: "Waiting", brief: "Waiting" });
+
+		expect(await store.quarantine(" leaked a key ", 5)).toEqual({ at: 5, reason: "leaked a key" });
+		expect(await store.quarantine("again", 6)).toEqual({ at: 5, reason: "leaked a key" });
+		let queue = await store.read();
+		expect(queue.paused).toEqual({ at: 5, reason: "Quarantined: leaked a key" });
+		expect((await store.claimNext()).paused).toBeDefined();
+		await expect(store.resume()).rejects.toThrow("The queue is quarantined. Lift the quarantine to resume it.");
+
+		expect(await store.liftQuarantine()).toBe(true);
+		queue = await store.read();
+		expect(queue.quarantined).toBeUndefined();
+		expect(queue.paused).toBeUndefined();
+		expect(await store.liftQuarantine()).toBe(false);
+
+		// A queue that is only paused stays paused.
+		await store.pause("reviewing");
+		expect(await store.liftQuarantine()).toBe(false);
+		expect((await store.read()).paused?.reason).toBe("reviewing");
+		expect(await store.quarantine(undefined, 8)).toEqual({ at: 8 });
+		expect((await store.read()).paused?.reason).toBe("Quarantined");
+	});
+
+	it("sets the repository's ceilings, drops unset fields, and clears them", async () => {
+		expect(
+			await store.setPolicy({
+				maxTurnsPerTask: 50,
+				maxUsdPerTask: undefined,
+				maxUsdPerDay: 20,
+				autonomy: "propose",
+			}),
+		).toEqual({ maxTurnsPerTask: 50, maxUsdPerDay: 20, autonomy: "propose" });
+		expect((await store.read()).policy).toEqual({ maxTurnsPerTask: 50, maxUsdPerDay: 20, autonomy: "propose" });
+
+		await expect(store.setPolicy({ maxTurnsPerTask: 0 })).rejects.toThrow("turn ceiling");
+		await expect(store.setPolicy({ maxUsdPerTask: Number.NaN })).rejects.toThrow("per-task spend ceiling");
+		await expect(store.setPolicy({ maxUsdPerDay: -2 })).rejects.toThrow("daily spend ceiling");
+		await expect(store.setPolicy({ autonomy: "yolo" as "merge" })).rejects.toThrow("Autonomy must be one of");
+		expect((await store.read()).policy?.maxTurnsPerTask).toBe(50);
+
+		expect(await store.setPolicy({})).toBeUndefined();
+		expect((await store.read()).policy).toBeUndefined();
+		await store.setPolicy({ maxUsdPerTask: 1 });
+		expect(await store.setPolicy(undefined)).toBeUndefined();
+		expect((await store.read()).policy).toBeUndefined();
+	});
 });
 
 describe("slugify", () => {
