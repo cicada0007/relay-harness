@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writePlanRecord } from "../src/plans.js";
 import { collectReport, type LoggedEvent, parseEventLog } from "../src/report/collect.js";
+import { renderReport } from "../src/report/render.js";
 import type { Task } from "../src/types.js";
 import { git, initRepo, scratch } from "./helpers.js";
 
@@ -362,6 +363,51 @@ describe("collectReport (D-44)", () => {
 			"t0001 cancelled by a person: wrong approach",
 			"run finished: 0 verified, 0 parked, 0 retried, 1 cancelled, $0.00 spent",
 		]);
+	});
+
+	it("puts a Decider the run replaced in the run report's steering and timeline, and not in a task's report (D-61)", async () => {
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "anthropic/claude-sonnet-5", base: "main" },
+			{
+				ts: at(1),
+				run: "r1",
+				type: "attempt.started",
+				taskId: "t0001",
+				attempt: 1,
+				branch: "relay/add-a-helper",
+			},
+			{
+				ts: at(2),
+				run: "r1",
+				type: "decider.replaced",
+				from: "anthropic/claude-fable-5-1",
+				to: "anthropic/claude-fable-5",
+				reason: "Claude Code 2.1.75 does not support this model;   version 2.1.251 or newer is required.",
+			},
+			{ ts: at(3), run: "r1", type: "task.verified", taskId: "t0001" },
+		];
+		const options = {
+			events,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(3)),
+		};
+		const line =
+			"the provider refused the Decider's model anthropic/claude-fable-5-1, so anthropic/claude-fable-5 was the Decider from then on. The provider said: Claude Code 2.1.75 does not support this model; version 2.1.251 or newer is required.";
+
+		const run = await collectReport(options);
+		expect(run.steering).toEqual([{ at: Date.parse(at(2)), text: line }]);
+		expect(run.timeline.map((entry) => entry.text)).toContain(line);
+		const { text } = renderReport(run, "r1");
+		expect(text).toContain(`- 22:02:00: ${line}`);
+
+		const one = await collectReport({ ...options, taskId: "t0001" });
+		expect(one.steering).toBeUndefined();
+		expect(one.timeline.map((entry) => entry.text)).not.toContain(line);
 	});
 
 	it("reads an event log line by line, skipping a torn last line", () => {

@@ -414,7 +414,10 @@ describe("consults of the Decider from a task's session (D-48)", () => {
 
 		expect(changes.changedLines).toBe(5);
 		expect(changes.stat).toContain("README.md");
-		expect(changes.stat).toContain(" notes.txt (new, not yet committed)");
+		// The queue commits the worktree itself, so the Decider is not told a new file still needs committing.
+		expect(changes.stat).toContain(" notes.txt (new file)");
+		expect(changes.stat).not.toContain("commit");
+		expect(CONSULT_SYSTEM_PROMPT).toContain("never ask it to stage or commit anything");
 		expect(await describeTaskChanges(join(root, "not-a-repo"), "main")).toEqual({
 			stat: "unknown: git could not read the worktree",
 			changedLines: 0,
@@ -499,6 +502,7 @@ describe("the Decider's reviews (D-49)", () => {
 			auto: [],
 			oneModel,
 			registry,
+			replaceDecider: async () => undefined,
 		};
 	}
 

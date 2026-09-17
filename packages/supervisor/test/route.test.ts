@@ -40,6 +40,7 @@ function plannedTask(overrides: Record<string, unknown> = {}): Record<string, un
 		brief: "Add repeat(text, times) to src/strings.js and export it.",
 		done_criteria: ["repeat('ab', 2) returns 'abab'"],
 		depends_on: null,
+		files: ["src/strings.js", "test/strings.test.js"],
 		size: "S",
 		risk: "low",
 		kind: "code",
@@ -148,6 +149,7 @@ describe("checkPlan (D-47)", () => {
 					title: "Document repeat",
 					brief: "Describe repeat in docs/strings.md.",
 					depends_on: "a",
+					files: ["docs/strings.md"],
 					kind: "research",
 					suggested_tier: "fast",
 				}),
@@ -160,6 +162,7 @@ describe("checkPlan (D-47)", () => {
 					key: "a",
 					title: "Add repeat to the strings module",
 					brief: "Add repeat(text, times) to src/strings.js and export it.",
+					files: ["src/strings.js", "test/strings.test.js"],
 					doneCriteria: ["repeat('ab', 2) returns 'abab'"],
 					profile: profile(),
 					suggestedTier: "fast",
@@ -169,6 +172,7 @@ describe("checkPlan (D-47)", () => {
 					title: "Document repeat",
 					brief: "Describe repeat in docs/strings.md.",
 					dependsOn: "a",
+					files: ["docs/strings.md"],
 					doneCriteria: ["repeat('ab', 2) returns 'abab'"],
 					profile: profile({ kind: "research" }),
 					suggestedTier: "fast",
@@ -182,8 +186,13 @@ describe("checkPlan (D-47)", () => {
 			tasks: [
 				plannedTask({ depends_on: "b" }),
 				plannedTask({ key: "b", depends_on: ["a"], size: "XL", tests_exist: "yes" }),
-				plannedTask({ key: "b", title: "", done_criteria: [] }),
-				plannedTask({ key: "c", kind: "research", brief: "Find out why the build is slow." }),
+				plannedTask({ key: "b", title: "", done_criteria: [], files: [] }),
+				plannedTask({
+					key: "c",
+					kind: "research",
+					brief: "Find out why the build is slow.",
+					files: ["../notes.md"],
+				}),
 			],
 		});
 		expect(checked.ok).toBe(false);
@@ -195,8 +204,51 @@ describe("checkPlan (D-47)", () => {
 			"tasks[1].tests_exist must be true or false.",
 			'tasks[2].key "b" is used by an earlier task.',
 			"tasks[2].title must be one line of 1 to 120 characters.",
+			"tasks[2].files must list the files the task will change or add, relative to the repository root: 1 to 50 paths.",
 			"tasks[2].done_criteria must be a list of 1 to 8 non-empty strings.",
+			"tasks[3].files must list the files the task will change or add, relative to the repository root: 1 to 50 paths.",
 			"tasks[3].brief is for a research task, so it must name the Markdown file the note goes in: a task that changes no file is not accepted.",
+		]);
+	});
+
+	it("puts a task after the earlier tasks it shares a file with, so every branch merges cleanly (D-62)", () => {
+		const plan = (tasks: Record<string, unknown>[]) => {
+			const checked = checkPlan({ tasks });
+			if (!checked.ok) throw new Error(checked.problems.join(" "));
+			return checked.value.map((task) => [task.key, task.dependsOn ?? null, task.chainedFor ?? null]);
+		};
+		// The shape of the 0.6.95 live run: three tasks that also change public/app.js did not build on the first two.
+		expect(
+			plan([
+				plannedTask({ key: "delete", files: ["server.mjs", "public/app.js", "./e2e/delete.spec.ts"] }),
+				plannedTask({ key: "validate", depends_on: "delete", files: ["server.mjs", "public/app.js"] }),
+				plannedTask({ key: "docs", depends_on: "validate", files: ["README.md"] }),
+				plannedTask({ key: "search", files: ["public/app.js", "public/index.html", "src/notes.js"] }),
+				plannedTask({ key: "times", files: ["src/relative-time.js", "public/app.js"] }),
+				plannedTask({ key: "count", files: ["public\\app.js", "public/index.html"] }),
+				plannedTask({ key: "tests", files: ["test/strings.test.js"] }),
+			]),
+		).toEqual([
+			["delete", null, null],
+			["validate", "delete", null],
+			["docs", "validate", null],
+			["search", "validate", ["public/app.js"]],
+			["times", "search", ["public/app.js"]],
+			["count", "times", ["public/app.js", "public/index.html"]],
+			["tests", null, null],
+		]);
+
+		// A task that already builds on another line and shares a file with this one: the whole plan becomes one line.
+		expect(
+			plan([
+				plannedTask({ key: "a", files: ["src/a.js"] }),
+				plannedTask({ key: "b", files: ["src/b.js"] }),
+				plannedTask({ key: "c", depends_on: "a", files: ["src/b.js"] }),
+			]),
+		).toEqual([
+			["a", null, null],
+			["b", "a", []],
+			["c", "b", []],
 		]);
 	});
 

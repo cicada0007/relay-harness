@@ -29,6 +29,7 @@ import {
 } from "../src/core/queue/decider.js";
 import {
 	DeciderBudget,
+	type DeciderReplacement,
 	describeTiers,
 	loadRouting,
 	QueueRouter,
@@ -383,11 +384,18 @@ describe("relay queue routing (D-46, D-47)", () => {
 	});
 
 	it("plans a request, sending an answer that fails its check back once", async () => {
-		const first = { key: "a", title: "Add repeat", brief: "Add repeat to src/strings.js.", ...ASSESSMENT };
+		const first = {
+			key: "a",
+			title: "Add repeat",
+			brief: "Add repeat to src/strings.js.",
+			files: ["src/strings.js"],
+			...ASSESSMENT,
+		};
 		const second = {
 			key: "b",
 			title: "Test repeat",
 			brief: "Test repeat in test/strings.test.js.",
+			files: ["test/strings.test.js"],
 			...ASSESSMENT,
 			depends_on: "a",
 			kind: "tests",
@@ -418,6 +426,122 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(JSON.stringify(calls[1]?.messages)).toContain(
 			"tasks[0].depends_on must be null or the key of an earlier task.",
 		);
+	});
+
+	it("asks the replacement when the provider refuses the Decider's model, and nothing new for any other failure (D-61)", async () => {
+		const refusal = "Claude Code 2.1.75 does not support this model; version 2.1.251 or newer is required.";
+		const planned = {
+			key: "a",
+			title: "Add repeat",
+			brief: "Add repeat to src/strings.js.",
+			files: ["src/strings.js"],
+			...ASSESSMENT,
+		};
+		const calls = script(
+			fauxAssistantMessage("", { stopReason: "error", errorMessage: refusal }),
+			priced(JSON.stringify({ tasks: [{ ...planned, depends_on: null }] }), 0.03),
+		);
+		const refused: string[] = [];
+		const answer = await planRequest(
+			{
+				model: resolveModel(registry, name("decider")),
+				registry,
+				onRefused: async (refusedModel, why) => {
+					refused.push(`${refusedModel.provider}/${refusedModel.id}: ${why.reason}`);
+					return resolveModel(registry, name("strong"));
+				},
+			},
+			"Add a repeat helper.",
+			{ files: ["src/strings.js"], fileCount: 1 },
+		);
+
+		expect(answer.error).toBeUndefined();
+		expect(answer.model).toBe(name("strong"));
+		expect(answer.costUsd).toBeCloseTo(0.03);
+		expect(answer.value?.map((task) => task.key)).toEqual(["a"]);
+		expect(refused).toEqual([`${name("decider")}: ${refusal}`]);
+		// The replacement gets the same question, not a note that an earlier answer failed its check.
+		expect(calls.map((call) => call.model)).toEqual(["decider", "strong"]);
+		expect(calls[1]?.messages).toEqual(calls[0]?.messages);
+
+		// With no replacement, the call ends with the provider's words.
+		script(fauxAssistantMessage("", { stopReason: "error", errorMessage: refusal }));
+		const kept = await planRequest(
+			{ model: resolveModel(registry, name("decider")), registry, onRefused: async () => undefined },
+			"Add a repeat helper.",
+			{ files: [], fileCount: 0 },
+		);
+		expect(kept).toMatchObject({ model: name("decider"), error: `${name("decider")} failed: ${refusal}` });
+
+		// An overloaded provider is not a refusal, so nothing is replaced.
+		const busyCalls = script(fauxAssistantMessage("", { stopReason: "error", errorMessage: "Overloaded" }));
+		let asked = false;
+		const busy = await planRequest(
+			{
+				model: resolveModel(registry, name("decider")),
+				registry,
+				onRefused: async () => {
+					asked = true;
+					return resolveModel(registry, name("strong"));
+				},
+			},
+			"Add a repeat helper.",
+			{ files: [], fileCount: 0 },
+		);
+		expect(asked).toBe(false);
+		expect(busy.error).toBe(`${name("decider")} failed: Overloaded`);
+		expect(busyCalls).toHaveLength(1);
+	});
+
+	it("moves a refused Decider the team chose to the next candidate for the rest of the run, and keeps one set in settings (D-61)", async () => {
+		const auth = AuthStorage.inMemory();
+		auth.setRuntimeApiKey("anthropic", "anthropic-key");
+		const anthropic = ModelRegistry.inMemory(auth);
+		const health = ModelHealth.inMemory();
+		const routed = await loadRouting({
+			settings: settingsWith({ defaultProvider: "anthropic", defaultModel: "claude-haiku-4-5" }),
+			registry: anthropic,
+			health,
+		});
+		expect(routed.policy.tiers.decider).toBe("anthropic/claude-fable-5-1");
+		const moves: DeciderReplacement[] = [];
+		routed.onDeciderReplaced = (change) => {
+			moves.push(change);
+		};
+		const refusal = { until: Date.now() + 60_000, reason: "Claude Code 2.1.75 does not support this model" };
+		const fable51 = resolveModel(anthropic, "anthropic/claude-fable-5-1");
+
+		expect((await routed.replaceDecider(fable51, refusal))?.id).toBe("claude-fable-5");
+		expect(routed.policy.tiers.decider).toBe("anthropic/claude-fable-5");
+		expect(health.refusal("anthropic/claude-fable-5-1")).toBe(refusal.reason);
+		expect(moves).toEqual([
+			{ from: "anthropic/claude-fable-5-1", to: "anthropic/claude-fable-5", reason: refusal.reason },
+		]);
+
+		// A call that was already under way on the refused model goes to the new Decider, which does not move again.
+		expect((await routed.replaceDecider(fable51, refusal))?.id).toBe("claude-fable-5");
+		expect(moves).toHaveLength(1);
+
+		// When the replacement is refused too, the next candidate this sign-in can run takes over.
+		expect((await routed.replaceDecider(resolveModel(anthropic, "anthropic/claude-fable-5"), refusal))?.id).toBe(
+			"claude-opus-5",
+		);
+		expect(moves.map((move) => move.to)).toEqual(["anthropic/claude-fable-5", "anthropic/claude-opus-5"]);
+
+		// A Decider set in settings is kept, and its refusal is not recorded for the team.
+		const pinnedHealth = ModelHealth.inMemory();
+		const pinned = await loadRouting({
+			settings: settingsWith({
+				defaultProvider: "anthropic",
+				defaultModel: "claude-haiku-4-5",
+				models: { tiers: { decider: "anthropic/claude-opus-5" } },
+			}),
+			registry: anthropic,
+			health: pinnedHealth,
+		});
+		expect(await pinned.replaceDecider(resolveModel(anthropic, "anthropic/claude-opus-5"), refusal)).toBeUndefined();
+		expect(pinned.policy.tiers.decider).toBe("anthropic/claude-opus-5");
+		expect(pinnedHealth.refusal("anthropic/claude-opus-5")).toBeUndefined();
 	});
 
 	it("shows the Decider the request, AGENTS.md, the blueprint and the tracked files", async () => {

@@ -845,3 +845,58 @@ A tier set in `models.tiers` still wins. An unset tier takes the first model the
 - **Not done.**
   - GPT-5.6 Astra is not in this build's model catalog, so the list skips it until it is.
   - A per-task automatic tier for children is left to the planner, which chooses it in the prompt.
+
+### D-61 The queue's Decider moves on when its model is refused
+
+Decided 17 Sep 2026, from a live `relay queue` run on 0.6.95 with Relay's E2B sandbox checks.
+
+**Context.**
+- D-60 made an unset decider tier take the first top model this machine can run, skipping models `model-health.json` holds as refused. Only a session handled a refusal itself.
+- The queue's Decider calls (plan, routing, consults, reviews) returned the provider's error and stopped. A refusal was not recorded, and no other model was tried.
+- A hold lasts six hours. Fable 5.1's hold from D-60's live test ended at 17:48 UTC on 17 Sep. From then, `relay queue plan` would ask Fable 5.1 again, get "Claude Code 2.1.75 does not support this model", and add nothing. Consults and reviews in a run would be skipped for the same reason.
+- In the same run, when each of the six workers said it was done, the Decider told it to commit its new files. For t0006 that came as "change approach", and the attempt went from turn 25 to turn 51. The change summary called a new file "new, not yet committed", and the consult prompt never said the queue commits the worktree itself.
+
+**Decision.**
+- **A refused Decider the team chose is replaced.**
+  - Every Decider call reads the provider's error with `modelRefusal`, as sessions do.
+  - The refusal is recorded in `model-health.json`, and the next decider candidate this machine can run takes over.
+  - The same round is asked of the new model, and the new model is the Decider for the rest of the run or plan.
+  - A second call that was already under way on the refused model goes to the new Decider, without moving it again.
+- **A Decider set in `models.tiers.decider` is kept**, and its error is reported as before, as a person's own model is in a session.
+- **The move is visible.**
+  - `relay queue plan` prints it.
+  - A run logs it and writes a `decider.replaced` event.
+  - The run report shows it under Decisions and steering and in the Timeline.
+  - Consults, reviews and plans record the model that answered.
+- **Consults stop asking for commits.**
+  - The change summary calls a new file "new file".
+  - The consult prompt says the queue commits the worktree once the session ends, so uncommitted changes are expected and the agent is never asked to stage or commit.
+
+**Not done.** A worker's route stays fixed (D-46). A task routed to a model the provider then refuses is retried and parked as before, and the next run's routing skips the model once something has recorded the refusal.
+
+### D-62 A plan puts tasks that change the same file on one line
+
+Decided 17 Sep 2026, from the same live run as D-61.
+
+**Context.**
+- The run planned six tasks from the overnight tiny-notes request:
+  - three build on each other (delete, then validate, then docs);
+  - three build on nothing (search, relative times, header count).
+- All six were verified in E2B sandboxes, 108 tests passing. But four of them change `public/app.js` from the same base.
+- The hidden judge merges verified branches in plan order. The last three conflicted in `public/app.js`, so the merged result met 4 of 7 requirements; search and relative times were missing.
+- The earlier routed runs (routed4, routed5) planned two chained tasks and met all 7.
+- The Decider's run review saw the conflict and listed it under Needs you, so the person still had an integration pass to do in the morning.
+
+**Decision.**
+- **Each planned task lists `files`:** every file it will change or add, from the repository root. The plan prompt asks for it and says why: tasks that do not build on one another start from the same branch, so they must not change the same file.
+- **`checkPlan` refuses a plan without files:**
+  - it wants 1 to 50 paths, none absolute or with `..`;
+  - it normalizes `./` and backslashes.
+- **The check then puts tasks that share files on one line:**
+  - A task that builds on nothing, and shares a file with earlier tasks it does not build on, builds on the latest of them. The printed plan says "after tN (it also changes …)".
+  - If a shared file is still off the line, the whole plan becomes one line, each task building on the one before. Every dependency the Decider named still holds.
+  - No extra model call is made.
+
+**Trade-off.** A task on a line starts only once the task before it is verified, and is parked when that task is parked (D-47). A plan with no shared files keeps its independent tasks.
+
+**Not done.** The check trusts the Decider's `files`. A task that changes a file it did not list can still conflict. The run review still reads the diffs and lists conflicts under Needs you.

@@ -20,7 +20,7 @@ import {
 	shortCommand,
 } from "./format.js";
 import type { TestRecord } from "./junit.js";
-import type { ReportData, ReportPlan, ReportTask } from "./model.js";
+import type { DatedLine, ReportData, ReportPlan, ReportTask } from "./model.js";
 
 /** A table or list longer than this collapses to counts, and its rows go in a file beside the report (D-44). */
 export const MAX_TABLE_ROWS = 50;
@@ -503,14 +503,15 @@ function changesLines(data: ReportData, collapse: Collapse): string[] {
 
 function steeringLines(data: ReportData): string[] {
 	const single = data.branch !== undefined;
-	const entries = data.tasks
-		.flatMap((task) => task.steering.map((line) => ({ task, line })))
-		.sort((left, right) => left.line.at - right.line.at);
+	const entries: { task?: ReportTask; line: DatedLine }[] = [
+		...(data.steering ?? []).map((line) => ({ line })),
+		...data.tasks.flatMap((task) => task.steering.map((line) => ({ task, line }))),
+	].sort((left, right) => left.line.at - right.line.at);
 	if (entries.length === 0) {
 		return ["No consults or steering in this run."];
 	}
 	return entries.map(
-		({ task, line }) => `- ${formatTime(line.at)}${single ? "" : `, ${task.id}`}: ${endSentence(line.text)}`,
+		({ task, line }) => `- ${formatTime(line.at)}${single || !task ? "" : `, ${task.id}`}: ${endSentence(line.text)}`,
 	);
 }
 

@@ -19,7 +19,7 @@ import {
 	type TaskRouter,
 } from "@relay/supervisor";
 import type { ModelRegistry } from "../model-registry.js";
-import { chooseTeamModel, ModelHealth } from "../model-team.js";
+import { chooseTeamModel, ModelHealth, type ModelRefusal } from "../model-team.js";
 import type { SettingsManager } from "../settings-manager.js";
 import { assessTask } from "./decider.js";
 import { resolveDefaultModel, resolveModel } from "./models.js";
@@ -40,6 +40,23 @@ export interface Routing {
 	/** Tiers whose model costs more per token than the tier above it, said once at the start. */
 	priceWarnings: string[];
 	registry: ModelRegistry;
+	/**
+	 * Called when the provider refuses the Decider's model (D-61). When the team chose the Decider, the model is set aside
+	 * and the next team candidate becomes the Decider for the rest of the run, and is returned. A Decider set in settings
+	 * is kept, and undefined is returned.
+	 */
+	replaceDecider(refused: Model<Api>, refusal: ModelRefusal): Promise<Model<Api> | undefined>;
+	/** Told each time `replaceDecider` moves the Decider, so a run can log it. */
+	onDeciderReplaced?: (change: DeciderReplacement) => void | Promise<void>;
+}
+
+export interface DeciderReplacement {
+	/** `provider/id` of the refused model. */
+	from: string;
+	/** `provider/id` of the Decider from now on. */
+	to: string;
+	/** The provider's words. */
+	reason: string;
 }
 
 /**
@@ -117,7 +134,8 @@ export async function loadRouting(options: {
 		throw new Error("models.deciderShare must be a number above 0 and no more than 1.");
 	}
 	const policy: ModelPolicy = { tiers, suitability, deciderShare };
-	return {
+	const refusedDeciders = new Set<string>();
+	const routing: Routing = {
 		policy,
 		version: policyVersion(policy),
 		defaultModel: fallback,
@@ -126,7 +144,33 @@ export async function loadRouting(options: {
 		oneModel: new Set(Object.values(tiers)).size === 1,
 		priceWarnings: tierPriceWarnings(tiers, registry),
 		registry,
+		async replaceDecider(refused, refusal) {
+			const name = modelName(refused);
+			if (!auto.includes("decider")) {
+				return undefined;
+			}
+			health.markRefused(name, refusal.reason, refusal.until);
+			refusedDeciders.add(name);
+			if (policy.tiers.decider !== name) {
+				// Another call already moved the Decider off this model.
+				return refusedDeciders.has(policy.tiers.decider) ? undefined : resolveModel(registry, policy.tiers.decider);
+			}
+			const next = await chooseTeamModel("decider", {
+				registry,
+				settings,
+				health,
+				exclude: [...refusedDeciders],
+			}).catch(() => undefined);
+			if (!next) {
+				return undefined;
+			}
+			const to = modelName(next.model);
+			policy.tiers.decider = to;
+			await routing.onDeciderReplaced?.({ from: name, to, reason: refusal.reason });
+			return next.model;
+		},
 	};
+	return routing;
 }
 
 /**
@@ -224,6 +268,7 @@ export class QueueRouter implements TaskRouter {
 					{
 						model: resolveModel(routing.registry, policy.tiers.decider),
 						registry: routing.registry,
+						onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
 						...(signal ? { signal } : {}),
 					},
 					task,

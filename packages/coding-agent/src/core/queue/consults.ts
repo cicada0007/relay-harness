@@ -20,7 +20,7 @@ import { Type } from "typebox";
 import type { AgentAutonomousStatus } from "../autonomous.js";
 import { defineTool, type ToolDefinition } from "../extensions/types.js";
 import type { ModelRegistry } from "../model-registry.js";
-import { consultDecider } from "./decider.js";
+import { consultDecider, type DeciderCall } from "./decider.js";
 import { resolveModel } from "./models.js";
 import type { DeciderBudget } from "./router.js";
 import { taskText } from "./task-text.js";
@@ -38,9 +38,11 @@ export const ASK_DECIDER_TOOL = "ask_decider";
 
 /** The Decider a runner may consult, and the run's budget for it (D-46, D-48). */
 export interface DeciderAccess {
-	/** `provider/id`. */
-	model: string;
+	/** `provider/id` of the Decider now. A refusal can move the Decider during a run (D-61), so read it at each call. */
+	readonly model: string;
 	budget: DeciderBudget;
+	/** Replaces a Decider the provider refused (D-61). */
+	onRefused?: DeciderCall["onRefused"];
 }
 
 export interface ConsultInput {
@@ -109,7 +111,12 @@ export class TaskConsults {
 		log?.(`${task.id} consults the Decider at turn ${input.turn}: ${input.why}`);
 		const changes = await describeTaskChanges(request.cwd, request.base, signal);
 		const answer = await consultDecider(
-			{ model: resolveModel(registry, access.model), registry, ...(signal ? { signal } : {}) },
+			{
+				model: resolveModel(registry, access.model),
+				registry,
+				...(access.onRefused ? { onRefused: access.onRefused } : {}),
+				...(signal ? { signal } : {}),
+			},
 			{
 				why: input.why,
 				task: taskText(task),
@@ -125,7 +132,7 @@ export class TaskConsults {
 			type: "consult.direction",
 			reason,
 			...(answer.value ? { direction: answer.value.direction, instructions: answer.value.instructions } : {}),
-			decider: access.model,
+			decider: answer.model,
 			costUsd: answer.costUsd,
 			...(answer.error ? { note: answer.error } : {}),
 		});
@@ -169,7 +176,8 @@ export async function describeTaskChanges(
 		}
 		const lines = [
 			...stat.split("\n").filter(Boolean),
-			...newFiles.map((file) => ` ${file} (new, not yet committed)`),
+			// The queue commits the worktree once the session ends, so a new file is not a gap to point out.
+			...newFiles.map((file) => ` ${file} (new file)`),
 		];
 		const shown = lines.slice(0, MAX_STAT_LINES);
 		return {

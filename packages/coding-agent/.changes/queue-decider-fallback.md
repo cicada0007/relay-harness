@@ -1,0 +1,3 @@
+- `relay queue` now handles a Decider model the provider refuses, as sessions already did. When the model team chose the Decider, the refusal is recorded and the next top model takes over for the rest of the plan or run. The run log, and the run report's Decisions and steering and Timeline, say so. A Decider set in `models.tiers.decider` is kept, and its error is shown.
+- The Decider no longer tells a queue worker to stage or commit its changes. The queue commits the worktree itself when the session ends.
+- `relay queue plan` now keeps a plan's branches mergeable. The Decider lists the files each task will change. A task that shares a file with an earlier task it does not build on is made to build on it, and the printed plan says which files it shares.

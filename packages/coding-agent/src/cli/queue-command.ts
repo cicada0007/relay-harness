@@ -56,6 +56,7 @@ import {
 import { APP_NAME, getAgentDir } from "../config.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
+import type { DeciderAccess } from "../core/queue/consults.js";
 import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
@@ -353,16 +354,23 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		registry: services.modelRegistry,
 		health: ModelHealth.create(getAgentDir()),
 	});
-	const decider = routing.policy.tiers.decider;
 	for (const warning of routing.priceWarnings) {
 		console.error(`Warning: ${warning}.`);
 	}
-	console.log(`Asking ${decider} to plan the request...`);
+	console.log(`Asking ${routing.policy.tiers.decider} to plan the request...`);
+	routing.onDeciderReplaced = ({ from, to, reason }) => {
+		console.log(`${from} was refused, so ${to} plans the request instead. The provider said: ${reason}`);
+	};
 	const answer = await planRequest(
-		{ model: resolveModel(routing.registry, decider), registry: routing.registry },
+		{
+			model: resolveModel(routing.registry, routing.policy.tiers.decider),
+			registry: routing.registry,
+			onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
+		},
 		request,
 		await readPlanContext(identity.path),
 	);
+	const decider = answer.model;
 	const spent = `${formatUsd(answer.costUsd)}, ${answer.calls} ${answer.calls === 1 ? "call" : "calls"}`;
 	if (!answer.value) {
 		throw new Error(`The plan could not be used (${spent}): ${answer.error ?? "no answer"}. Nothing was added.`);
@@ -457,9 +465,16 @@ export function formatPlan(
 	return tasks.flatMap((task) => {
 		const choice = chooseTier(task.profile, task.suggestedTier, policy.suitability);
 		const upstream = task.dependsOn === undefined ? after : (ids.get(task.dependsOn) ?? task.dependsOn);
+		// D-62: say why the plan's check put a task after another.
+		const chained =
+			task.chainedFor === undefined
+				? ""
+				: task.chainedFor.length > 0
+					? ` (it also changes ${task.chainedFor.join(", ")})`
+					: " (the plan is one line, so every branch merges cleanly)";
 		return [
 			`  ${ids.get(task.key) ?? task.key}  ${task.title}`,
-			`      ${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})${upstream ? `, after ${upstream}` : ""}`,
+			`      ${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})${upstream ? `, after ${upstream}${chained}` : ""}`,
 			`      ${describeProfile(task.profile)}`,
 			...task.doneCriteria.map((criterion) => `      done when: ${criterion}`),
 		];
@@ -943,7 +958,20 @@ async function runForeground(
 		// D-46, D-48, D-49: routing, consults and reviews share the Decider's budget. Consults and reviews are off when every
 		// tier is one model, as routing's questions are.
 		const budget = new DeciderBudget(deciderBudgetUsd);
-		const decider = routing.oneModel ? undefined : { model: routing.policy.tiers.decider, budget };
+		// D-61: a refused Decider the team chose is replaced for the rest of the run, so consults read the current one.
+		const decider: DeciderAccess | undefined = routing.oneModel
+			? undefined
+			: {
+					get model() {
+						return routing.policy.tiers.decider;
+					},
+					budget,
+					onRefused: (refused, refusal) => routing.replaceDecider(refused, refusal),
+				};
+		routing.onDeciderReplaced = async ({ from, to, reason }) => {
+			log(`${from} was refused, so ${to} is the Decider for the rest of this run: ${reason}`);
+			await events.append({ type: "decider.replaced", from, to, reason });
+		};
 		// D-24: queue sessions report what they cost, as interactive ones do; sandbox minutes go on the same rows (D-50).
 		const usageReporter = new QueueUsageReporter((usage) =>
 			reportSessionUsageInBackground({ agentDir: getAgentDir(), settingsManager: services.settingsManager, usage }),
