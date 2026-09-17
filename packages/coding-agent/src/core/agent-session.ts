@@ -220,6 +220,7 @@ import {
 	reviewAutoRefine,
 	saveHarnessState,
 } from "./refinement/index.js";
+import { cachedPlan, type PlanLimits } from "./relay-account/plan.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
 import { retriesUnattended, retryDelayMs, unattendedRetryLimit } from "./retry-schedule.js";
@@ -1267,6 +1268,8 @@ export class AgentSession {
 	private readonly _fixedModel: boolean;
 	private _teamRole: TeamRole | undefined;
 	private _modelHealth: ModelHealth | undefined;
+	/** What this machine's plan allows (D-63), read from the cache once per session. */
+	private _sessionPlanLimits: PlanLimits | undefined;
 	/** Models refused during the current prompt, so one turn never tries the same model twice. */
 	private _refusedTeamModels = new Set<string>();
 	private _refineInFlight?: Promise<void>;
@@ -7183,6 +7186,19 @@ export class AgentSession {
 	}
 
 	/**
+	 * What this machine's plan lets a session do (D-63), read once per session.
+	 *
+	 * From the cache on disk, never the network: a turn may not wait on an HTTP
+	 * request, and the CLI refreshes that cache around the session. Read once so
+	 * a plan that changes mid-session does not change what a run is doing
+	 * halfway through it.
+	 */
+	private _planLimits(): PlanLimits {
+		this._sessionPlanLimits ??= cachedPlan(this._agentDir).plan.limits;
+		return this._sessionPlanLimits;
+	}
+
+	/**
 	 * When the provider refused the model the team chose, sets it aside, moves this session to the role's next candidate
 	 * and runs the turn again (D-60). A person's own choice is never replaced: their error is theirs to see.
 	 */
@@ -10619,6 +10635,12 @@ export class AgentSession {
 			// Top models plan, lighter models execute (D-60): a child without a named model runs on its tier, the
 			// worker tier unless the planner asked for another. A fixed model (a queue task) stays fixed.
 			if (this._fixedModel) return { model: parentModel };
+			/* Choosing a model per child is the router, which is part of Pro
+			   (D-63). Without it a child runs on its parent's model — the same
+			   answer a single-model machine has always given — and naming a model
+			   with `rlm(model=…)` still works, because that is a person's choice
+			   rather than the team's. */
+			if (!this._planLimits().router) return { model: parentModel };
 			const role = tier ?? "strong";
 			const choice = await chooseTeamModel(role, {
 				registry: this._modelRegistry,

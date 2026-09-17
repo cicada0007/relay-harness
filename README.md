@@ -67,10 +67,13 @@ relay agents                   # Browse running, idle, and saved sessions
 relay attach <agent>           # Reattach to a running session
 relay --resume [path|id]       # Browse sessions or resume one directly
 relay status                   # Inspect background service state
+relay plan                     # The plan this machine is on, and what it allows
 relay doctor [--fix]           # Inspect or repair background services
 relay update [--force]         # Update Relay
 relay shutdown [--force]       # Stop every agent, worker, and background service
 ```
+
+The agent is free, and no plan changes what it does in a session. Working several repositories' queues at once, keeping a queue run going after the terminal closes, choosing a model for each task, and running a task's checks in Relay's sandboxes are part of a paid plan — see [Plans](packages/coding-agent/docs/plans.md).
 
 ## Built for Long-Running Work
 Relay is built for long-running work, especially for evaluations in research. These features are available in the TUI, and when run autonomously.
@@ -90,6 +93,7 @@ Relay is built for long-running work, especially for evaluations in research. Th
 - [RLM programming model](packages/coding-agent/docs/rlm.md) — the persistent Python REPL, subagents, skills, and the trust model
 - [JSON mode](packages/coding-agent/docs/json.md) and [RPC mode](packages/coding-agent/docs/rpc.md) — headless automation and integrations
 - [Skills](packages/coding-agent/docs/skills.md) — install and create reusable capabilities
+- [Plans](packages/coding-agent/docs/plans.md) — what is free forever, what Pro and Team add, and how `relay plan` knows
 - [Provider setup](packages/coding-agent/docs/providers.md) — subscription and API-key providers
 - [Architecture overview](packages/coding-agent/docs/architecture.md) — daemon, worker, kernel, and persistence boundaries
 - [Development](packages/coding-agent/docs/development.md) — build and run from source

@@ -89,6 +89,38 @@ describe("sandboxChecks", () => {
 			onMinutes: () => {},
 		});
 
+	it("KEEPS CHECKS ON THIS MACHINE ON FREE, and says which plan runs them in a sandbox (D-63)", () => {
+		/* The agent refuses before it asks. The broker refuses too (402
+		   plan_required), and both are deliberate: this one keeps a Free run
+		   from sending a repository's files to a service that will not run
+		   them, and the broker's holds for a machine on an older build. */
+		signIn("https://relay.test");
+		const free = sandboxChecks({
+			identity,
+			dir: join(root, "queue"),
+			blueprint: BLUEPRINT,
+			settingsManager: SettingsManager.inMemory(),
+			plan: {
+				plan: {
+					plan: "free",
+					source: "none",
+					team: null,
+					trialEndsAt: null,
+					renewsAt: null,
+					limits: { queueRepositories: 1, unattended: false, router: false, sandboxChecks: false },
+					sandbox: null,
+				},
+				freshness: "server",
+			},
+			onMinutes: () => {},
+		});
+
+		expect(free.runner).toBeUndefined();
+		expect(free.note).toContain("checks run on this machine");
+		expect(free.note).toContain("is part of Pro");
+		expect(free.note).toContain("relay upgrade");
+	});
+
 	it("keeps checks on this machine when it is not signed in, or the setting is off", () => {
 		const signedOut = choose();
 		signIn("https://relay.test");

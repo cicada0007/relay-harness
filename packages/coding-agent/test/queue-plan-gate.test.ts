@@ -1,0 +1,159 @@
+/**
+ * WHAT THE QUEUE REFUSES ON FREE (D-63), and what it must never refuse.
+ *
+ * Two of the four plan limits are the queue's: one repository's queue at a
+ * time, and no unattended runs. Both are new refusals in a product that had
+ * none, so these cases are as much about the shape of the sentence as about
+ * the rule — a person meeting a limit for the first time has to be told which
+ * queue is in the way and what includes the thing they wanted.
+ */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { QueueStore, queueDirFor } from "@relay/supervisor";
+import { afterEach, describe, expect, it } from "vitest";
+import { busyQueues, secondRepositoryRefusal, unattendedRefusal } from "../src/core/queue/plan-gate.js";
+import { PLAN_LIMITS } from "../src/core/relay-account/plan.js";
+
+const dirs: string[] = [];
+
+function scratchHome(): string {
+	const dir = mkdtempSync(join(tmpdir(), "relay-plan-gate-"));
+	dirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
+});
+
+const repo = (owner: string, name: string) => ({ owner, name, path: `/tmp/${owner}/${name}` });
+
+/** A queue with one task in the given state. */
+async function seedQueue(
+	home: string,
+	owner: string,
+	name: string,
+	status: "queued" | "running" | "verified" | "parked",
+): Promise<void> {
+	const identity = repo(owner, name);
+	const store = await QueueStore.init(queueDirFor(home, identity), {
+		repo: { ...identity, github: `${owner}/${name}` },
+		baseBranch: "main",
+	});
+	const { task } = await store.addTask({ title: `Work on ${name}`, brief: "…" });
+	if (status !== "queued") {
+		await store.update(task.id, (current) => {
+			current.status = status;
+		});
+	}
+}
+
+describe("which repositories have work", () => {
+	it("counts queued and running tasks, in every repository but this one", async () => {
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "queued");
+		await seedQueue(home, "acme", "web", "running");
+		await seedQueue(home, "acme", "here", "queued");
+
+		const busy = await busyQueues(home, repo("acme", "here"));
+
+		expect(busy.map((queue) => queue.name)).toEqual(["acme/api", "acme/web"]);
+		expect(busy[0]).toMatchObject({ queued: 1, running: 0 });
+		expect(busy[1]).toMatchObject({ queued: 0, running: 1 });
+	});
+
+	it("IGNORES A QUEUE THAT IS FINISHED OR PARKED, so nobody has to delete anything to move on", async () => {
+		/* The limit is on work in flight. A queue worked to the end, or parked
+		   on a question somebody has not answered yet, is not work in flight —
+		   and making people empty old queues to start in a new repository would
+		   be a limit on housekeeping rather than on what the agent is doing. */
+		const home = scratchHome();
+		await seedQueue(home, "acme", "done", "verified");
+		await seedQueue(home, "acme", "stuck", "parked");
+
+		expect(await busyQueues(home, repo("acme", "here"))).toEqual([]);
+	});
+
+	it("is empty on a machine that has never used the queue", async () => {
+		expect(await busyQueues(join(scratchHome(), "nothing-here"), repo("acme", "here"))).toEqual([]);
+	});
+});
+
+describe("the second repository", () => {
+	it("is refused on Free, naming the queue in the way and what to do about it", async () => {
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "running");
+
+		const refusal = secondRepositoryRefusal(PLAN_LIMITS.free, await busyQueues(home, repo("acme", "here")));
+
+		expect(refusal).toContain("one repository's queue at a time");
+		expect(refusal).toContain("acme/api (1 running)");
+		expect(refusal).toContain("is part of Pro");
+		expect(refusal).toContain("relay upgrade");
+	});
+
+	it("is not refused when this is the only repository with work", async () => {
+		const home = scratchHome();
+		await seedQueue(home, "acme", "done", "verified");
+
+		expect(secondRepositoryRefusal(PLAN_LIMITS.free, await busyQueues(home, repo("acme", "here")))).toBeUndefined();
+	});
+
+	it("DOES NOT STOP A RUN FROM EMPTYING A QUEUE THAT ALREADY HAS WORK", async () => {
+		/* The deadlock this avoids: two queues with tasks in them — a plan that
+		   ended, or work added before this shipped — where each repository is
+		   refused on the grounds of the other and neither can be emptied. So
+		   `run` asks the narrower question: is another repository being worked
+		   RIGHT NOW. Adding new work still asks the wider one. */
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "queued");
+		const busy = await busyQueues(home, repo("acme", "here"));
+
+		expect(secondRepositoryRefusal(PLAN_LIMITS.free, busy, "run")).toBeUndefined();
+		expect(secondRepositoryRefusal(PLAN_LIMITS.free, busy, "add")).toContain("has work in it");
+	});
+
+	it("refuses a run while another repository is being worked, and says how to stop it", async () => {
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "running");
+
+		const refusal = secondRepositoryRefusal(PLAN_LIMITS.free, await busyQueues(home, repo("acme", "here")), "run");
+
+		expect(refusal).toContain("acme/api (1 running) is being worked now");
+		expect(refusal).toContain("relay queue stop");
+		expect(refusal).toContain("is part of Pro");
+	});
+
+	it("is never refused on a paid plan, whatever else is running", async () => {
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "running");
+		await seedQueue(home, "acme", "web", "queued");
+		const busy = await busyQueues(home, repo("acme", "here"));
+
+		for (const plan of ["pro", "team", "enterprise"] as const) {
+			expect(secondRepositoryRefusal(PLAN_LIMITS[plan], busy), plan).toBeUndefined();
+		}
+	});
+});
+
+describe("unattended runs", () => {
+	it("are refused on Free, and the refusal names the run that still works", () => {
+		const refusal = unattendedRefusal(PLAN_LIMITS.free);
+
+		expect(refusal).toContain("is part of Pro");
+		/* The important half: Free is not "no overnight runs", it is "no runs
+		   after the terminal closes". Somebody who leaves the terminal open gets
+		   the same work done, and the sentence has to say so or it reads as a
+		   bigger limit than it is. */
+		expect(refusal).toContain("A run in an open terminal works on every plan");
+		expect(refusal).toContain("--unattended");
+	});
+
+	it("are allowed on every paid plan", () => {
+		for (const plan of ["pro", "team", "enterprise"] as const) {
+			expect(unattendedRefusal(PLAN_LIMITS[plan]), plan).toBeUndefined();
+		}
+	});
+});

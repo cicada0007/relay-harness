@@ -6,6 +6,8 @@
  * terminal.
  */
 
+import { dirname, join } from "node:path";
+import { clearPlanCache } from "./plan.js";
 import { clearRelayAccount, isRelayAccountLinked, relayAccountPath } from "./store.js";
 
 export type RelaySignOut =
@@ -24,5 +26,12 @@ export type RelaySignOut =
 export function signOutOfRelay(accountPath: string = relayAccountPath()): RelaySignOut {
 	if (!isRelayAccountLinked(accountPath)) return { kind: "not-signed-in" };
 	clearRelayAccount(accountPath);
+	/* AND THE PLAN GOES WITH IT (D-63). The cached answer is about the account
+	   that just left, so keeping it would let a signed-out machine — or the next
+	   account signed in on it — run for an hour on somebody else's plan. The
+	   cache checks whose it is as well, but the file is the account's and is
+	   deleted with it. `relayAccountPath` is <agentDir>/relay-account/account.json,
+	   so the agent directory is two levels up. */
+	clearPlanCache(join(dirname(dirname(accountPath)), "plan.json"));
 	return { kind: "signed-out" };
 }

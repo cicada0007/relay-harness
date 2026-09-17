@@ -17,6 +17,24 @@ Items only you can provide. Work continues on everything else. Remove an item on
   - GitHub shows no pull requests from it to this account.
 - **Unblocked when:** these are placed in a folder on this machine and its path is added here.
 
+### B-05 The Polar products for the four plans (D-63)
+
+- **Needed by:** selling Pro and Team at all. Every checkout refuses with `billing_product_not_configured`, naming the variable, until these exist.
+- **Only you can do this:** there is no Polar token on this machine, and creating billing products is a change to what customers are charged. I will not handle a token in a chat. Put one in `apps/web/.env.local` yourself and I can create the products through the API, or make them in the Polar dashboard — either is fine.
+- **Five products, in Polar first, always** — the pricing page must never advertise a price the checkout does not charge:
+
+  | Product | Price | Kind | Worker secret |
+  |---|---|---|---|
+  | Relay Pro (monthly) | $15/month | subscription | `POLAR_PRODUCT_PRO` |
+  | Relay Pro (yearly) | $144/year | subscription | `POLAR_PRODUCT_PRO_YEARLY` |
+  | Relay Team (monthly) | $25 per seat/month | subscription, per-seat | `POLAR_PRODUCT_TEAM_SEAT` |
+  | Relay Team (yearly) | $240 per seat/year | subscription, per-seat | `POLAR_PRODUCT_TEAM_SEAT_YEARLY` |
+  | Sandbox minutes (500) | $10 | one-time | `POLAR_PRODUCT_SANDBOX_PACK` |
+
+- **Keep** `POLAR_PRODUCT_TEAM` and `POLAR_PRODUCT_TEAM_YEARLY` set: they are the $15 Team the one paying team bought, and it keeps that price and keeps Team.
+- **Then, in order:** set the five secrets on the Worker; apply migration `0019_the_four_plans`; deploy relay-web; release the harness. The agent enforces the limits only from the release, so the web must go first.
+- **Unblocked when:** `/api/billing/checkout?plan=pro&interval=year` redirects to a Polar checkout rather than answering `billing_product_not_configured`.
+
 ### B-03 Turning on Relay's sandbox service
 
 - **Needed by:** Step 4c.

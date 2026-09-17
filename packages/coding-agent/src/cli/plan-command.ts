@@ -1,0 +1,191 @@
+/**
+ * `relay plan`, `relay upgrade` and `relay downgrade` (D-63).
+ *
+ * WHAT THE AGENT WILL DO, AND WHY. `relay plan` is the answer to every refusal
+ * the four plans can produce: it prints the plan this machine is on, where that
+ * comes from, what it lets the agent do, and the month's sandbox minutes. A
+ * person who has just been told that something is part of Pro can see, in one
+ * command, whether their machine knows about the plan they are paying for.
+ *
+ * THE PLAN IS NOT SOLD IN THE TERMINAL. `upgrade` and `downgrade` open a
+ * browser and print the link; they take no card, no price and no confirmation.
+ * Checkout, seats and cancelling live on relayevals.com, where the prices are
+ * stated and Polar is the merchant.
+ */
+
+import { parseArgs } from "node:util";
+import { APP_NAME } from "../config.js";
+import { relayServerOrigin } from "../core/relay-account/constants.js";
+import {
+	cachedPlan,
+	describePlan,
+	PLAN_LABELS,
+	type PlanState,
+	refreshPlanInBackground,
+	relayPlan,
+} from "../core/relay-account/plan.js";
+import { openUrl } from "../utils/open-url.js";
+
+/** Runs `relay plan [--json] [--refresh]`. Returns the process exit code. */
+export async function runPlanCommand(args: string[]): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { json: { type: "boolean" }, refresh: { type: "boolean" } },
+	});
+	if (positionals.length > 0) {
+		throw new Error(`Usage: ${APP_NAME} plan [--json] [--refresh]`);
+	}
+	const state = await relayPlan({ refresh: values.refresh === true });
+	if (values.json === true) {
+		console.log(JSON.stringify(planJson(state), null, 2));
+		return 0;
+	}
+	for (const line of planLines(state)) {
+		console.log(line);
+	}
+	return 0;
+}
+
+/**
+ * The JSON form: the server's own answer, plus how old this machine's copy is.
+ *
+ * Shaped for a script that gates on a limit, which is why `limits` is at the
+ * top level with the server's names rather than nested under a "plan" object
+ * somebody would have to learn.
+ */
+function planJson(state: PlanState): Record<string, unknown> {
+	const { plan } = state;
+	return {
+		plan: plan.plan,
+		source: plan.source,
+		team: plan.team,
+		trial_ends_at: plan.trialEndsAt,
+		renews_at: plan.renewsAt,
+		limits: {
+			queue_repositories: plan.limits.queueRepositories,
+			unattended: plan.limits.unattended,
+			router: plan.limits.router,
+			sandbox_checks: plan.limits.sandboxChecks,
+		},
+		sandbox: plan.sandbox,
+		answer: state.freshness,
+		...(state.checkedAt ? { checked_at: state.checkedAt } : {}),
+		...(state.note ? { note: state.note } : {}),
+	};
+}
+
+export function planLines(state: PlanState): string[] {
+	const { plan } = state;
+	const lines = [`Plan: ${describePlan(state)}`, ...freshnessLines(state), "", "What the agent does on this plan:"];
+	lines.push(
+		`  queue        ${plan.limits.queueRepositories === null ? "any number of repositories" : `${plural(plan.limits.queueRepositories, "repository", "repositories")} at a time`}`,
+		`  unattended   ${plan.limits.unattended ? "runs keep going after the terminal closes" : `an open terminal (${PLAN_LABELS.pro} runs unattended)`}`,
+		`  models       ${plan.limits.router ? "a model for each task, with one model planning and reviewing" : `one model for every task (${PLAN_LABELS.pro} chooses per task)`}`,
+		`  checks       ${plan.limits.sandboxChecks ? "in Relay sandboxes, falling back to this machine" : `on this machine (${PLAN_LABELS.pro} runs them in Relay sandboxes)`}`,
+	);
+	if (plan.sandbox) {
+		const { usedMinutes, allowanceMinutes, packMinutes, availableMinutes, overageCapMinutes } = plan.sandbox;
+		lines.push(
+			"",
+			"Sandbox minutes this month:",
+			`  used         ${usedMinutes} of ${allowanceMinutes} included`,
+			`  available    ${availableMinutes}, counting ${plural(packMinutes, "pack minute")} bought and not yet used`,
+			`  pack cap     ${overageCapMinutes} a month`,
+			"When a month's minutes and packs are gone, checks run on this machine and the run report says so.",
+		);
+	}
+	lines.push("", plan.plan === "free" ? `Start Pro:    ${APP_NAME} upgrade` : `Billing:      ${APP_NAME} downgrade`);
+	return lines;
+}
+
+/** Where the answer came from, said only when it is not simply the server's. */
+function freshnessLines(state: PlanState): string[] {
+	switch (state.freshness) {
+		case "signed-out":
+			return [
+				`This machine is not signed in to Relay, so it runs as ${PLAN_LABELS.free}. Sign in with /account login inside ${APP_NAME}.`,
+				...(state.note ? [state.note] : []),
+			];
+		case "grace":
+			return [
+				`Relay could not be reached, so this is the last answer${state.checkedAt ? ` (from ${state.checkedAt})` : ""}. It holds for three days.`,
+			];
+		case "offline":
+			return [
+				`Relay could not be reached and there is no recent answer, so this machine runs as ${PLAN_LABELS.free} until it can ask again.`,
+				...(state.note ? [state.note] : []),
+			];
+		case "cache":
+			return state.checkedAt ? [`Asked ${state.checkedAt}. ${APP_NAME} plan --refresh asks again.`] : [];
+		default:
+			return [];
+	}
+}
+
+function plural(count: number, one: string, many = `${one}s`): string {
+	return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * Runs `relay upgrade [pro|team] [--yearly]`.
+ *
+ * The page decides what a person actually gets — the free trial if they have
+ * never used it, a checkout if they have — so this only carries what they
+ * asked for. Nothing here reads a card or names a price.
+ */
+export async function runUpgradeCommand(args: string[]): Promise<number> {
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { yearly: { type: "boolean" }, monthly: { type: "boolean" }, pack: { type: "boolean" } },
+	});
+	const what = positionals[0] ?? (values.pack === true ? "pack" : "pro");
+	if (positionals.length > 1 || (what !== "pro" && what !== "team" && what !== "pack")) {
+		throw new Error(`Usage: ${APP_NAME} upgrade [pro|team] [--yearly]`);
+	}
+	if (values.yearly === true && values.monthly === true) {
+		throw new Error("Choose --yearly or --monthly, not both.");
+	}
+	// Monthly unless somebody asks for the year: a mangled command should land
+	// on the smaller commitment, which is the same rule the web checkout keeps.
+	const interval = values.yearly === true ? "year" : "month";
+	const url =
+		what === "pack"
+			? `${relayServerOrigin()}/upgrade?plan=pack`
+			: `${relayServerOrigin()}/upgrade?plan=${what}&interval=${interval}`;
+	const state = cachedPlan();
+	if (what !== "pack" && state.plan.plan !== "free") {
+		console.log(`This machine is already on ${describePlan(state)}.`);
+	}
+	console.log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what]}:`);
+	console.log(`  ${url}`);
+	console.log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
+	openUrl(url);
+	// The plan will have changed by the time they come back, and the cache is an
+	// hour old at most — ask again in the background so the next command is right.
+	refreshPlanInBackground({ refresh: true });
+	return 0;
+}
+
+/** Runs `relay downgrade`: the plan page, where the billing portal cancels. */
+export async function runDowngradeCommand(args: string[]): Promise<number> {
+	if (args.length > 0) {
+		throw new Error(`Usage: ${APP_NAME} downgrade`);
+	}
+	const url = `${relayServerOrigin()}/control/plan`;
+	const state = cachedPlan();
+	console.log(`This machine is on ${describePlan(state)}.`);
+	if (state.plan.source === "team") {
+		console.log(`${state.plan.team?.name ?? "The team"} pays for it, and its owner manages the subscription.`);
+	}
+	console.log("Your plan, invoices and cancelling:");
+	console.log(`  ${url}`);
+	console.log(
+		`Cancelling keeps the plan until the period already paid for ends, and ${APP_NAME} keeps working after that.`,
+	);
+	openUrl(url);
+	return 0;
+}

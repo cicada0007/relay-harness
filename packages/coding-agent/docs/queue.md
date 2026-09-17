@@ -2,6 +2,8 @@
 
 `relay queue` turns a backlog of coding tasks into verified branches and, on GitHub, pull requests. It works on the repository you run it in, and it keeps going without you.
 
+The queue is free for one repository at a time, worked in an open terminal, on one model, with its checks on this machine. Working several repositories, running after the terminal closes, choosing a model for each task and checking in Relay's sandboxes are part of Pro — see [Plans](plans.md), or run `relay plan`.
+
 ## Add tasks
 
 ```bash
@@ -80,7 +82,7 @@ Workers always run at the standard service tier, even when `/fast` made priority
 
 Running attempts finish either way. A session waits for a usage limit only when it lifts within the retry budget (`retry.unattendedBudgetMs`, two hours by default), and then waits until that time. `--until` takes a time of day (`07:00`, the next time it comes round), a duration (`8h`, `90m`), or a date and time (`2026-09-16T07:00`).
 
-`--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file.
+`--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file. It is part of Pro ([Plans](plans.md)); without it, a run in an open terminal does the same work.
 
 **Stopping and pausing:**
 - `relay queue stop` stops the run working the queue, as Ctrl+C does for a foreground run. Running attempts go back to the queue and resume on the next run.
@@ -202,11 +204,12 @@ When this machine is signed in to Relay with `/account login`, the supervisor ch
 - **Template.** A repository's first check builds its template. A sandbox gets the commit's tracked files, runs `initialize`, installs Playwright's Chromium when `package.json` names Playwright, and is saved as a snapshot. The template is named by `initialize`, the runtime and the lockfiles, so it is built again only when one of them changes.
 - **Each check.** A new sandbox starts from the template. The supervisor sends the diff from the template's commit, or the commit's tracked files when the diff does not apply, then runs `maintenance`, test, lint and build there. It brings back the JUnit files the blueprint names, and the traces, screenshots and videos under `.relay/browser/results/`, and keeps them in the run's `artifacts/` folder by SHA-256. The sandbox is then shut down.
 - **What leaves this machine.** The commit's tracked files and its diff go to E2B. Environment variables, secret values and credentials do not.
-- **Limits.** A task may use 60 sandbox minutes, and an account 600 a day. A sandbox is shut down after 30 minutes, and a command still running then has timed out.
+- **Limits.** A task may use 60 sandbox minutes, and a sandbox is shut down after 30 minutes — a command still running then has timed out. A month's minutes come from the plan: 300 on Pro, 600 a seat on Team, 1,500 a seat on Enterprise, with packs of 500 for $10 past that ([Plans](plans.md)).
 - **Minutes.** A check's minutes are added to its task session's `/account` usage report, and the report's Cost section totals them.
 
 **Local, not sandboxed.** The check runs on this machine, as it does without a sign-in, when:
 - the machine is not signed in, or `sandboxChecks` is `false` in settings;
+- the plan does not include sandbox checks, which is what Free is;
 - the blueprint names `secrets`, because their values never go to a sandbox;
 - the sandbox minutes are used up, Relay's sandbox service cannot be reached, or the sandbox fails.
 

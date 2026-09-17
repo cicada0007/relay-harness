@@ -20,6 +20,7 @@ import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
 import { runLearningCommand } from "./learning-command.js";
 import { runPanelCommand } from "./panel-command.js";
+import { runDowngradeCommand, runPlanCommand, runUpgradeCommand } from "./plan-command.js";
 import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { runRemoteCommand } from "./remote-command.js";
@@ -120,6 +121,12 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runPolicy(args.slice(1));
 		case "learning":
 			return runLearning(args.slice(1));
+		case "plan":
+			return runPlan(args.slice(1));
+		case "upgrade":
+			return runUpgrade(args.slice(1));
+		case "downgrade":
+			return runDowngrade(args.slice(1));
 		case "remote":
 			return runRemote(args.slice(1));
 		case "status":
@@ -309,6 +316,27 @@ async function runLearning(args: string[]): Promise<PublicCommandResult> {
 		);
 	}
 	const code = await runLearningCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
+	return HANDLED;
+}
+
+/* The four plans (D-63). Each of these is one call and an exit code: the
+   commands themselves say what they print, and none of them takes a payment. */
+async function runPlan(args: string[]): Promise<PublicCommandResult> {
+	return finish(await runPlanCommand(args));
+}
+
+async function runUpgrade(args: string[]): Promise<PublicCommandResult> {
+	return finish(await runUpgradeCommand(args));
+}
+
+async function runDowngrade(args: string[]): Promise<PublicCommandResult> {
+	return finish(await runDowngradeCommand(args));
+}
+
+function finish(code: number): PublicCommandResult {
 	if (code !== 0) {
 		process.exitCode = code;
 	}

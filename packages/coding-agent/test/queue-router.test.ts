@@ -179,6 +179,59 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(describeTiers(single)).toBe(`model ${name("strong")} for every tier`);
 	});
 
+	it("PUTS EVERY TIER ON ONE MODEL WITHOUT THE ROUTER, and says the tiers were ignored (D-63)", async () => {
+		/* Free runs every task on the default model. The tiers in settings are
+		   not an error and are not obeyed: obeying them IS the router, and
+		   refusing the run over a setting somebody wrote while they were paying
+		   would take away the queue as well as the routing.
+
+		   `oneModel` is the mechanism, not a detail: it is what already turns
+		   off the Decider's routing questions, its consults and its reviews, so
+		   one plan check here closes all four. */
+		const free = await loadRouting({
+			settings: settingsWith({ ...defaults, models: { tiers: { decider: name("decider"), fast: name("fast") } } }),
+			registry,
+			model,
+			router: false,
+		});
+
+		expect(free.policy.tiers).toEqual({ decider: model, strong: model, fast: model });
+		expect(free.oneModel).toBe(true);
+		expect(free.routerWithoutPlan).toBe(true);
+		expect(free.ignoredTiers).toBe(true);
+		expect(describeTiers(free)).toBe(`model ${model} for every tier`);
+
+		// And with nothing set, there is nothing to say was ignored.
+		const plain = await loadRouting({ settings: settingsWith(defaults), registry, model, router: false });
+		expect(plain.routerWithoutPlan).toBe(true);
+		expect(plain.ignoredTiers).toBe(false);
+
+		// The same settings WITH the router route as they always did.
+		const paid = await routing({ tiers: { decider: name("decider"), fast: name("fast") } });
+		expect(paid.routerWithoutPlan).toBe(false);
+		expect(paid.oneModel).toBe(false);
+	});
+
+	it("does not fill a tier from the team without the router, since that is the same choice (D-63)", async () => {
+		/* The gap this closes: leaving the tiers unset and letting `chooseTeamModel`
+		   fill them would give a Free machine a model per tier automatically —
+		   the feature, under another name, with nobody having asked for it. */
+		const auth = AuthStorage.inMemory();
+		auth.setRuntimeApiKey("anthropic", "anthropic-key");
+		const anthropic = ModelRegistry.inMemory(auth);
+		const settings = settingsWith({ defaultProvider: "anthropic", defaultModel: "claude-haiku-4-5" });
+
+		const free = await loadRouting({ settings, registry: anthropic, router: false });
+
+		expect(free.policy.tiers).toEqual({
+			decider: "anthropic/claude-haiku-4-5",
+			strong: "anthropic/claude-haiku-4-5",
+			fast: "anthropic/claude-haiku-4-5",
+		});
+		expect(free.auto).toEqual([]);
+		expect(free.oneModel).toBe(true);
+	});
+
 	it("fills an unset tier with the team's candidate this machine can run, unless the run names a model (D-60)", async () => {
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey("anthropic", "anthropic-key");

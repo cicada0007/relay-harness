@@ -42,7 +42,14 @@ export interface FinishedCheck {
 	quota: SandboxQuota;
 }
 
-export type BrokerFailure = "signed_out" | "not_configured" | "quota_exhausted" | "unreachable" | "refused";
+export type BrokerFailure =
+	| "signed_out"
+	| "not_configured"
+	/** The account's plan does not include sandbox checks (D-63). Checks run on this machine instead. */
+	| "plan_required"
+	| "quota_exhausted"
+	| "unreachable"
+	| "refused";
 
 export class BrokerError extends Error {
 	constructor(
@@ -159,6 +166,15 @@ export class BrokerClient {
 		}
 		if (response.status === 404) {
 			throw new BrokerError("not_configured", "this Relay server has no sandbox service");
+		}
+		if (response.status === 402) {
+			/* D-63. The agent normally refuses this before asking, from the plan
+			   it already holds; this is the answer for a machine whose cached
+			   plan is out of date, and it means the same thing: check here. */
+			throw new BrokerError(
+				"plan_required",
+				"this account's plan does not include tests in Relay sandboxes; run `relay upgrade` to add them",
+			);
 		}
 		if (response.status === 429 && error === "quota_exhausted") {
 			const quota = record(parsed).quota;

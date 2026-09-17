@@ -9,6 +9,7 @@ import { ModelHealth } from "../src/core/model-team.js";
 import { createAgentSession } from "../src/core/sdk.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
+import { cacheRelayPlan } from "./utilities.js";
 
 describe("a new session plans on a top model (D-60)", () => {
 	let tempDir: string;
@@ -17,6 +18,11 @@ describe("a new session plans on a top model (D-60)", () => {
 	beforeEach(() => {
 		tempDir = join(tmpdir(), `relay-team-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		mkdirSync(tempDir, { recursive: true });
+		/* The team choosing a model for a new session is the router, and the
+		   router is part of Pro (D-63). These cases are about WHICH model it
+		   picks, so the machine is on a plan that lets it pick; the case at the
+		   end of the file is the one about not having it. */
+		cacheRelayPlan(tempDir, "pro");
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey("anthropic", "test-key");
 		registry = ModelRegistry.inMemory(auth);
@@ -71,6 +77,19 @@ describe("a new session plans on a top model (D-60)", () => {
 		expect(off.session.model?.id).toBe("claude-haiku-4-5");
 		expect(off.session.teamRole).toBeUndefined();
 		off.session.dispose();
+	});
+
+	it("STARTS ON THE SAVED DEFAULT WITHOUT THE ROUTER, which is what Free and a signed-out machine are (D-63)", async () => {
+		/* A plan the team picks for you is the router. Without it a session
+		   starts on the model in settings — the answer this gave before the
+		   model team existed — and nothing else about the session changes. */
+		cacheRelayPlan(tempDir, "free");
+
+		const { session } = await start();
+
+		expect(session.model?.id).toBe("claude-haiku-4-5");
+		expect(session.teamRole).toBeUndefined();
+		session.dispose();
 	});
 
 	it("falls back to the saved default when no top model can run", async () => {
