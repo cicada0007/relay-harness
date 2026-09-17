@@ -788,3 +788,21 @@ Decided 17 Sep 2026. After D-57 shipped, the founder said the admin panel should
   - `company-queries.test.ts` runs against Postgres, including a check that no title comes back;
   - `company-render.test.ts` renders every page;
   - `company-gate.test.ts` checks each page is a 404 for a visitor and for a signed-in non-founder.
+
+### D-59 A busy parent hears that its child finished at its next step
+
+Decided 17 Sep 2026, after the founder's "avaken the subagents" run.
+- **What happened in that run:**
+  - The parent (Haiku 4.5) spawned five children with `rlm`.
+  - Its status loop misread `agent_message.list_agents()`, which returns `{'current', 'entries'}`, as a list.
+  - It then wrote the children's files itself while they ran.
+  - Four children finished and the parent never knew. Their "completed without a reply" notices were follow-ups, which are delivered only once the parent stops, and the parent never stopped.
+- **Decision:** a child's terminal notice (completed, failed or cancelled) takes the steering lane while the parent is running, as an agent message does, so it arrives at the parent's next turn boundary. An idle parent keeps the durable follow-up.
+- **Delegation guidance now says:**
+  - a delegated task belongs to the child until it reports;
+  - each child gets its own files;
+  - parents wait for notices instead of polling;
+  - the roster's shape is `{'current', 'entries'}`.
+- **Checked by:**
+  - a new recursion test, in which a parent calls a tool that spawns a child and must see the child's notice before its next model call (it failed before the change);
+  - a live Haiku run on a separate daemon, in which both notices arrived between the parent's tool calls and it wrote its summary only after the second.

@@ -177,7 +177,7 @@ export function buildRlmPrompt(options: RlmPromptOptions): string {
 		if (hasAgentMessage) {
 			parts.push(
 				"Children reply explicitly with `await agent_message.send(message, receiver_role='parent')` when an answer is needed. Replies and follow-ups arrive as ordinary agent messages; not every task requires a reply.",
-				"Use `await agent_message.list_agents()` to discover family and `await rlm.list_subagents()` to recover direct child handles. Use `agent_message.send(..., receiver_role='child', receiver_name=child.name)` for follow-ups.",
+				"Use `await agent_message.list_agents()` to discover family; it returns a dict, `{'current': {...}, 'entries': [...]}`, so iterate `roster['entries']`. Use `await rlm.list_subagents()` to recover direct child handles. Use `agent_message.send(..., receiver_role='child', receiver_name=child.name)` for follow-ups.",
 			);
 		} else {
 			parts.push("Use `await rlm.list_subagents()` to recover direct child handles after admission.");
@@ -235,7 +235,9 @@ export function buildSubagentGuidance(
 		lines.push("Use `agent_observe` for bounded transcript inspection.");
 	}
 	lines.push(
-		"Have children write files and read those files for fan-in.",
+		"Have children write files and read those files for fan-in. Give each child its own files or directories, so no two agents write the same path.",
+		"Once work is delegated, the child owns it. Do not write its files or redo its task yourself while it runs; continue with work no child owns, or end your turn.",
+		"Do not poll or sleep in a loop while children run. When a child finishes you are told at your next turn boundary, with its last reply, and explicit replies arrive as agent messages. Then read what it wrote, check it, and integrate.",
 		"Delegate parallel context-heavy research or independent implementation; do a single known lookup, edit, or command inline.",
 	);
 	if (options.includeRefineExamples ?? true) {
