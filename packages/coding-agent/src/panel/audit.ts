@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 export interface AuditEntry {
 	at: string;
@@ -20,6 +20,11 @@ export interface AuditEntry {
 }
 
 const GENESIS = "0".repeat(64);
+
+/** Where the panel, and the commands `relay remote` applies, keep the audit log. */
+export function panelAuditFile(agentDir: string): string {
+	return join(agentDir, "audit.jsonl");
+}
 
 export class AuditLog {
 	private last: Promise<string> | undefined;

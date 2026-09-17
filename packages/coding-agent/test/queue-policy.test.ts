@@ -191,6 +191,23 @@ describe("the spend ledger", () => {
 		expect(await spendBetween({ home: join(home, "nowhere"), fromMs: 0 })).toBe(0);
 	});
 
+	it("counts a run's total when its log itemizes nothing, as runs logged before attempt costs did", async () => {
+		events("acme/legacy", "r9", [
+			{ ts: "2026-04-02T01:00:00.000Z", type: "run.started" },
+			{ ts: "2026-04-02T01:05:00.000Z", type: "attempt.progress", costUsd: 7 },
+			{ ts: "2026-04-02T02:00:00.000Z", type: "run.finished", costUsd: 3.5 },
+		]);
+		events("acme/legacy", "r10", [
+			{ ts: "2026-04-03T01:00:00.000Z", type: "attempt.finished", costUsd: 1 },
+			{ ts: "2026-04-03T02:00:00.000Z", type: "run.finished", costUsd: 1 },
+		]);
+
+		expect(await spendBetween({ home, fromMs: at("2026-04-01T00:00:00Z") })).toBeCloseTo(4.5);
+		expect(
+			await spendBetween({ home, fromMs: at("2026-04-02T01:30:00Z"), toMs: at("2026-04-02T03:00:00Z") }),
+		).toBeCloseTo(3.5);
+	});
+
 	it("skips a log last written before the window", async () => {
 		const file = events("acme/old", "r0", [{ ts: "2026-03-05T00:00:00.000Z", type: "attempt.finished", costUsd: 9 }]);
 		const before = new Date("2026-03-04T00:00:00Z");

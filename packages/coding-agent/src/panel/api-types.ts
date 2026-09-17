@@ -70,6 +70,8 @@ export interface PanelRunSummary {
 	stopReason?: string;
 	verified?: number;
 	parked?: number;
+	/** Attempts a person cancelled during the run. */
+	cancelled?: number;
 	costUsd: number;
 	taskIds: string[];
 	sandboxChecks?: boolean;
@@ -582,4 +584,24 @@ export interface PanelSettingsView {
 	relay: PanelRelayAccount;
 	notifications: Array<{ name: string; available: boolean; detail: string }>;
 	autoRefine: boolean;
+	remote: PanelRemoteView;
+}
+
+/** `relay remote` (D-57): whether this machine syncs with relayevals.com's control room, and takes commands from it. */
+export interface PanelRemoteView {
+	enabled: boolean;
+	/** Whether commands sent from relayevals.com are applied here. */
+	control: boolean;
+	label?: string;
+	server: string;
+	signedIn: boolean;
+	/** Whether the background agent is alive. */
+	running: boolean;
+	pid?: number;
+	/** When relayevals.com last took this machine's snapshot. */
+	lastSyncAt?: number;
+	lastAttemptAt?: number;
+	lastError?: string;
+	/** Commands applied or refused here whose result has not reached relayevals.com yet. */
+	pendingAcks: number;
 }

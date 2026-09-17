@@ -324,6 +324,34 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		],
 	},
 	{
+		path: ["remote"],
+		usage: "remote <on|off|status>",
+		summary: "Sync this machine with relayevals.com's control room, and optionally take commands from it",
+		description:
+			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds; never a brief, a log, a diff, a file path, a command, a report or a prompt. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log. relay panel and relay queue run start the agent again when sync is on.",
+	},
+	{
+		path: ["remote", "on"],
+		usage: "remote on [--control] [--label <name>]",
+		summary: "Turn sync on and start the background agent; without --control, commands are not applied",
+		options: [
+			"--control           Apply commands sent from relayevals.com",
+			"--label <name>      How this machine is shown there, up to 60 characters",
+		],
+		examples: ["remote on", 'remote on --control --label "build box"'],
+	},
+	{
+		path: ["remote", "off"],
+		usage: "remote off [--forget]",
+		summary: "Turn sync off and stop the background agent",
+		options: ["--forget            Also ask relayevals.com to delete this machine's snapshot and commands"],
+	},
+	{
+		path: ["remote", "status"],
+		usage: "remote status",
+		summary: "Show whether sync and control are on, the last sync and its error, and the agent",
+	},
+	{
 		path: ["test"],
 		usage: "test browser <init|verify>",
 		summary: "Set up and check deterministic browser tests",

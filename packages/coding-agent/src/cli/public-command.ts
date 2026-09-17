@@ -22,6 +22,7 @@ import { runLearningCommand } from "./learning-command.js";
 import { runPanelCommand } from "./panel-command.js";
 import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
+import { runRemoteCommand } from "./remote-command.js";
 import { runTestCommand } from "./test-command.js";
 
 export interface PublicCommandResult {
@@ -119,6 +120,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runPolicy(args.slice(1));
 		case "learning":
 			return runLearning(args.slice(1));
+		case "remote":
+			return runRemote(args.slice(1));
 		case "status":
 			return runStatus(args.slice(1));
 		case "doctor":
@@ -306,6 +309,24 @@ async function runLearning(args: string[]): Promise<PublicCommandResult> {
 		);
 	}
 	const code = await runLearningCommand(args);
+	if (code !== 0) {
+		process.exitCode = code;
+	}
+	return HANDLED;
+}
+
+async function runRemote(args: string[]): Promise<PublicCommandResult> {
+	const subcommand = args[0];
+	// `run` is the background agent's own entry point, so it is accepted without being listed in help.
+	const children = getChildCommandSpecs(["remote"]).map((spec) => spec.path.at(-1)!);
+	if (!subcommand || (subcommand !== "run" && !children.includes(subcommand))) {
+		const suggestion = subcommand ? findCommandSuggestion(subcommand, children) : undefined;
+		return fail(
+			subcommand ? `Unknown remote command: ${subcommand}` : "Missing remote command.",
+			suggestion ? `Did you mean "${APP_NAME} remote ${suggestion}"?` : `Run "${APP_NAME} help remote" for usage.`,
+		);
+	}
+	const code = await runRemoteCommand(args);
 	if (code !== 0) {
 		process.exitCode = code;
 	}

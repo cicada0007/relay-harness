@@ -1,0 +1,2 @@
+- Added `relay remote on|off|status`, an opt-in background sync that shows this machine's queues, runs and spend (titles and numbers only) on relayevals.com's control room, and with `--control` applies the commands sent from there through the same checks as `relay panel`, each written to the audit log.
+- Added a relayevals.com control room section to the Settings page of `relay panel`, with switches for remote sync and control.

@@ -1,0 +1,480 @@
+/**
+ * `relay remote` (D-57): the opt-in background sync between this machine and relayevals.com's control room.
+ *
+ * A detached agent (`relay remote run`) sends a snapshot of titles and numbers every half minute, and applies the
+ * commands the reply carries when the person turned control on. Each command goes through the same functions as
+ * `relay panel`, is written to the local audit log, and its result goes back with the next snapshot. The results are
+ * kept on disk until they are sent, so a crash loses none.
+ *
+ * Like the usage report, a failed sync costs nothing: it is retried later, backing off to five minutes, and never
+ * throws. A revoked sign-in stops the agent and turns sync off, since every later try would be refused the same way.
+ */
+
+import { spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
+import { link, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type DaemonInfo, discoverDaemons } from "../../cli/daemon-ps.js";
+import { APP_NAME, ENV_AGENT_DIR, getAgentDir } from "../../config.js";
+import { AuditLog, panelAuditFile } from "../../panel/audit.js";
+import { GitHubReader } from "../../panel/github-reader.js";
+import { PanelState } from "../../panel/state.js";
+import { AuthStorage } from "../auth-storage.js";
+import { ModelRegistry } from "../model-registry.js";
+import type { startUnattendedRun } from "../queue/control.js";
+import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-account/store.js";
+import { SettingsManager } from "../settings-manager.js";
+import { applyFleetCommand, readFleetCommand } from "./actions.js";
+import {
+	isProcessAlive,
+	type RemoteSettings,
+	readRemoteSettings,
+	readRemoteState,
+	remoteAgentPid,
+	remoteLogPath,
+	remotePidPath,
+	writeRemoteSettings,
+	writeRemoteState,
+} from "./remote-files.js";
+import { buildFleetSnapshot, type FleetAck, type FleetSnapshotServices, fleetAcks } from "./snapshot.js";
+
+const SYNC_PATH = "/api/fleet/sync";
+const MACHINES_PATH = "/api/fleet/machines";
+const DEFAULT_SYNC_SECONDS = 30;
+/** How long to wait after each failure in a row, in seconds. */
+const BACKOFF_SECONDS = [30, 60, 120, 300] as const;
+const MAX_SYNC_SECONDS = 3600;
+const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_COMMANDS = 50;
+const MAX_LOG_BYTES = 1024 * 1024;
+const DAEMON_CACHE_MS = 2 * 60 * 1000;
+const STOP_WAIT_MS = 5_000;
+
+export const SIGN_IN_FIRST = `This machine is not signed in to Relay, so there is nothing to sync with. Sign in first: start ${APP_NAME} and run /account login, or use Sign in to Relay on the Get started page of ${APP_NAME} panel. Then turn remote sync on again.`;
+export const REVOKED_MESSAGE = `The Relay sign-in was revoked; run ${APP_NAME} remote on after signing in again.`;
+export const SIGNED_OUT_MESSAGE = `This machine is signed out of Relay, so sync stopped. Sign in again and it starts with the next ${APP_NAME} panel or ${APP_NAME} queue run.`;
+
+/** Starts and stops the background agent. The CLI and the panel use the real one; tests replace it. */
+export interface RemoteAgentControl {
+	start(agentDir: string): Promise<RemoteAgentStart>;
+	stop(agentDir: string): Promise<number | undefined>;
+}
+
+export interface RemoteAgentStart {
+	/** An agent was already running, so none was started. */
+	alreadyRunning?: number;
+	pid?: number;
+	logFile: string;
+}
+
+export const remoteAgent: RemoteAgentControl = {
+	start: (agentDir) => startRemoteAgent({ agentDir }),
+	stop: (agentDir) => stopRemoteAgent(agentDir),
+};
+
+/**
+ * Starts `relay remote run` detached, logging to `remote.log`. The child claims the pid file itself, so two starts at
+ * the same moment leave one agent.
+ */
+export async function startRemoteAgent(
+	input: { agentDir?: string; entrypoint?: string; execArgv?: readonly string[]; env?: NodeJS.ProcessEnv } = {},
+): Promise<RemoteAgentStart> {
+	const agentDir = input.agentDir ?? getAgentDir();
+	const logFile = remoteLogPath(agentDir);
+	const running = await remoteAgentPid(agentDir);
+	if (running) return { alreadyRunning: running, logFile };
+	const entrypoint = input.entrypoint ?? process.argv[1];
+	if (!entrypoint) throw new Error(`Cannot find the ${APP_NAME} entry point to start the remote agent.`);
+	mkdirSync(agentDir, { recursive: true });
+	rotateLog(logFile);
+	const output = openSync(logFile, "a", 0o600);
+	try {
+		// The environment is passed on whole: a queue run this agent starts needs the same provider keys as one started
+		// from a terminal.
+		const child = spawn(process.execPath, [...(input.execArgv ?? process.execArgv), entrypoint, "remote", "run"], {
+			cwd: agentDir,
+			detached: true,
+			stdio: ["ignore", output, output],
+			env: { ...(input.env ?? process.env), [ENV_AGENT_DIR]: agentDir },
+		});
+		child.unref();
+		return { ...(child.pid === undefined ? {} : { pid: child.pid }), logFile };
+	} finally {
+		closeSync(output);
+	}
+}
+
+/** Asks the agent to stop and waits a moment for it. Returns the pid signalled, or undefined when none was running. */
+export async function stopRemoteAgent(agentDir: string = getAgentDir()): Promise<number | undefined> {
+	const pid = await remoteAgentPid(agentDir);
+	if (pid === undefined) return undefined;
+	try {
+		process.kill(pid, "SIGTERM");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ESRCH") return undefined;
+		throw error;
+	}
+	const deadline = Date.now() + STOP_WAIT_MS;
+	while (isProcessAlive(pid) && Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	if (!isProcessAlive(pid)) await releasePid(agentDir, pid);
+	return pid;
+}
+
+/**
+ * Starts the agent when sync is on, this machine is signed in, and no agent is alive. Called when `relay panel` and
+ * `relay queue run` start, so sync resumes after a restart. Never throws.
+ */
+export async function ensureRemoteAgent(
+	options: { agentDir?: string; agent?: RemoteAgentControl } = {},
+): Promise<void> {
+	try {
+		const agentDir = options.agentDir ?? getAgentDir();
+		const settings = await readRemoteSettings(agentDir);
+		if (!settings.enabled || !loadRelayAccount(relayAccountPath(agentDir))) return;
+		if (await remoteAgentPid(agentDir)) return;
+		await (options.agent ?? remoteAgent).start(agentDir);
+	} catch {
+		// Sync is optional: nothing about starting a panel or a run may wait on it or fail because of it.
+	}
+}
+
+export interface RemoteChange {
+	enabled?: boolean;
+	control?: boolean;
+	/** A new label; an empty one clears it. Absent keeps the one there is. */
+	label?: string;
+}
+
+/**
+ * Turns sync or control on or off, as `relay remote on|off` and the panel's Settings page do, and starts or stops the
+ * agent to match. Turning sync on needs the Relay account.
+ */
+export async function changeRemote(input: {
+	agentDir: string;
+	change: RemoteChange;
+	agent: RemoteAgentControl;
+	accountPath?: string;
+}): Promise<{ before: RemoteSettings; after: RemoteSettings; started?: RemoteAgentStart; stopped?: number }> {
+	const { agentDir, change } = input;
+	const before = await readRemoteSettings(agentDir);
+	const enabled = change.enabled ?? before.enabled;
+	const signedIn = loadRelayAccount(input.accountPath ?? relayAccountPath(agentDir)) !== undefined;
+	if (change.enabled && !signedIn) throw new Error(SIGN_IN_FIRST);
+	const label = change.label === undefined ? before.label : change.label.trim();
+	const after = await writeRemoteSettings(agentDir, {
+		enabled,
+		control: change.control ?? before.control,
+		...(label ? { label } : {}),
+	});
+	if (after.enabled) {
+		// Signed out since sync was turned on: the choice is kept, and the agent starts once the machine signs in again.
+		if (!signedIn) return { before, after };
+		if (change.enabled) {
+			// A fresh start clears the error a stopped agent left, so status does not show it as current.
+			const state = await readRemoteState(agentDir);
+			if (state.lastError) await writeRemoteState(agentDir, { ...state, lastError: undefined });
+		}
+		return { before, after, started: await input.agent.start(agentDir) };
+	}
+	const stopped = await input.agent.stop(agentDir);
+	return { before, after, ...(stopped === undefined ? {} : { stopped }) };
+}
+
+export type ForgetOutcome = { kind: "forgotten" } | { kind: "not-signed-in" } | { kind: "failed"; reason: string };
+
+/** Asks relayevals.com to delete this machine's snapshot and commands. */
+export async function forgetRemoteMachine(
+	account: RelayAccount,
+	fetchImpl: typeof globalThis.fetch = globalThis.fetch.bind(globalThis),
+): Promise<ForgetOutcome> {
+	try {
+		const response = await fetchImpl(
+			`${serverOf(account)}${MACHINES_PATH}/${encodeURIComponent(account.producerId)}`,
+			{
+				method: "DELETE",
+				headers: { authorization: `Bearer ${account.token}` },
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			},
+		);
+		if (response.ok || response.status === 404) return { kind: "forgotten" };
+		return { kind: "failed", reason: `relayevals.com answered ${response.status}` };
+	} catch (error) {
+		return { kind: "failed", reason: `relayevals.com could not be reached: ${errorText(error)}` };
+	}
+}
+
+export interface RemoteLoopOptions {
+	signal: AbortSignal;
+	agentDir?: string;
+	/** The supervisor home; the agent folder's `supervisor` by default. */
+	home?: string;
+	fetch?: typeof globalThis.fetch;
+	/** What the snapshot is read with; the machine's own sign-ins, models and settings by default. */
+	services?: FleetSnapshotServices;
+	sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+	now?: () => number;
+	log?: (line: string) => void;
+	/** Starts queue runs for `queue.run`; tests replace it. */
+	startRun?: typeof startUnattendedRun;
+}
+
+export type RemoteLoopEnd = "aborted" | "disabled" | "signed-out" | "revoked";
+
+/**
+ * The agent's loop: build the snapshot, send it, apply the commands the reply carries, keep their results for the next
+ * sync, and wait as long as the server asks. Resolves when aborted, when sync is turned off, or when the sign-in is gone.
+ */
+export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteLoopEnd> {
+	const agentDir = options.agentDir ?? getAgentDir();
+	const now = options.now ?? Date.now;
+	const log = options.log ?? (() => {});
+	const sleep = options.sleep ?? sleepFor;
+	const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+	const home = options.home ?? join(agentDir, "supervisor");
+	const services = options.services ?? defaultServices(agentDir, home);
+	const audit = new AuditLog(panelAuditFile(agentDir));
+	let failures = 0;
+	let lastError: string | undefined;
+	while (!options.signal.aborted) {
+		const settings = await readRemoteSettings(agentDir);
+		if (!settings.enabled) {
+			log("remote sync is off; stopping");
+			return "disabled";
+		}
+		const account = loadRelayAccount(relayAccountPath(agentDir));
+		if (!account) {
+			await recordFailure(agentDir, now(), SIGNED_OUT_MESSAGE);
+			log(SIGNED_OUT_MESSAGE);
+			return "signed-out";
+		}
+		const tick = await syncOnce({ agentDir, home, settings, account, services, fetchImpl, now, audit, options });
+		if (tick.kind === "revoked") {
+			await writeRemoteSettings(agentDir, { ...settings, enabled: false });
+			log(REVOKED_MESSAGE);
+			return "revoked";
+		}
+		let waitSeconds: number;
+		if (tick.kind === "synced") {
+			failures = 0;
+			if (lastError) log("synced again");
+			lastError = undefined;
+			if (tick.applied > 0) log(`applied or refused ${tick.applied} ${tick.applied === 1 ? "command" : "commands"}`);
+			waitSeconds = tick.nextSyncSeconds;
+		} else {
+			failures++;
+			if (tick.message !== lastError) log(`sync failed: ${tick.message}`);
+			lastError = tick.message;
+			const backoff = BACKOFF_SECONDS[Math.min(failures, BACKOFF_SECONDS.length) - 1] ?? DEFAULT_SYNC_SECONDS;
+			waitSeconds = Math.max(backoff, tick.retryAfterSeconds ?? 0);
+		}
+		await sleep(Math.min(waitSeconds, MAX_SYNC_SECONDS) * 1000, options.signal);
+	}
+	return "aborted";
+}
+
+type TickResult =
+	| { kind: "synced"; nextSyncSeconds: number; applied: number }
+	| { kind: "failed"; message: string; retryAfterSeconds?: number }
+	| { kind: "revoked" };
+
+async function syncOnce(input: {
+	agentDir: string;
+	home: string;
+	settings: RemoteSettings;
+	account: RelayAccount;
+	services: FleetSnapshotServices;
+	fetchImpl: typeof globalThis.fetch;
+	now: () => number;
+	audit: AuditLog;
+	options: RemoteLoopOptions;
+}): Promise<TickResult> {
+	const { agentDir, settings, account, services, now } = input;
+	const attemptAt = now();
+	const state = await readRemoteState(agentDir);
+	const acks = fleetAcks(state.acks);
+	let body: string;
+	try {
+		await services.settingsManager.reload();
+		services.modelRegistry.refresh();
+		const snapshot = await buildFleetSnapshot({
+			agentDir,
+			home: input.home,
+			services,
+			acks,
+			machine: { ...(settings.label ? { label: settings.label } : {}), controlEnabled: settings.control },
+			now: attemptAt,
+		});
+		body = JSON.stringify(snapshot);
+	} catch (error) {
+		return failed(agentDir, attemptAt, `The snapshot could not be read: ${errorText(error)}`);
+	}
+	let response: Response;
+	try {
+		response = await input.fetchImpl(`${serverOf(account)}${SYNC_PATH}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${account.token}` },
+			body,
+			signal: AbortSignal.any([input.options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+		});
+	} catch (error) {
+		return failed(agentDir, attemptAt, `relayevals.com could not be reached: ${errorText(error)}`);
+	}
+	if (response.status === 401) {
+		await recordFailure(agentDir, attemptAt, REVOKED_MESSAGE);
+		return { kind: "revoked" };
+	}
+	if (!response.ok) {
+		const retryAfter = Number.parseInt(response.headers.get("retry-after") ?? "", 10);
+		const message =
+			response.status === 429
+				? "relayevals.com asked this machine to sync less often."
+				: response.status === 400 || response.status === 413
+					? `relayevals.com refused the snapshot (${response.status}). Update ${APP_NAME}; this version may send something the site no longer takes.`
+					: `relayevals.com answered ${response.status}.`;
+		const result = await failed(agentDir, attemptAt, message);
+		return Number.isFinite(retryAfter) && retryAfter > 0 ? { ...result, retryAfterSeconds: retryAfter } : result;
+	}
+	const reply: unknown = await response.json().catch(() => undefined);
+	if (!reply || typeof reply !== "object") {
+		return failed(agentDir, attemptAt, "relayevals.com answered with something that is not a sync reply.");
+	}
+	// Clock differences between this machine and the server must not expire commands: the reply's own date is used.
+	const served = Date.parse(response.headers.get("date") ?? "");
+	const receivedAt = Number.isFinite(served) ? served : now();
+	const { commands: rawCommands, nextSyncSeconds } = reply as { commands?: unknown; nextSyncSeconds?: unknown };
+	const sent = new Set(acks.map((ack) => ack.id));
+	let pending: FleetAck[] = state.acks.filter((ack) => !sent.has(ack.id));
+	const saveState = (acksNow: FleetAck[]) =>
+		writeRemoteState(agentDir, { version: 1, lastSyncAt: attemptAt, lastAttemptAt: attemptAt, acks: acksNow });
+	await saveState(pending);
+	const commands = (Array.isArray(rawCommands) ? rawCommands : [])
+		.slice(0, MAX_COMMANDS)
+		.flatMap((value) => readFleetCommand(value) ?? []);
+	for (const command of commands) {
+		const result = await applyFleetCommand(command, {
+			agentDir,
+			state: services.state ?? new PanelState(input.home),
+			settingsManager: services.settingsManager,
+			audit: input.audit,
+			controlEnabled: settings.control,
+			receivedAt,
+			...(input.options.startRun ? { startRun: input.options.startRun } : {}),
+		});
+		pending = [...pending, { id: command.id, status: result.status, message: result.message, at: now() }];
+		// Kept after each command: one applied and not recorded would be reported as expired, though it happened.
+		await saveState(pending);
+	}
+	const seconds =
+		typeof nextSyncSeconds === "number" && Number.isFinite(nextSyncSeconds) && nextSyncSeconds > 0
+			? nextSyncSeconds
+			: DEFAULT_SYNC_SECONDS;
+	return { kind: "synced", nextSyncSeconds: seconds, applied: commands.length };
+}
+
+async function failed(agentDir: string, at: number, message: string): Promise<{ kind: "failed"; message: string }> {
+	await recordFailure(agentDir, at, message);
+	return { kind: "failed", message };
+}
+
+async function recordFailure(agentDir: string, at: number, message: string): Promise<void> {
+	const state = await readRemoteState(agentDir);
+	await writeRemoteState(agentDir, { ...state, lastAttemptAt: at, lastError: message });
+}
+
+/**
+ * Claims `remote.pid` for this process. Returns the pid of a live agent that already holds it instead. The pid is
+ * written to a private file and linked into place, so the file never exists without its pid.
+ */
+export async function claimRemotePid(agentDir: string): Promise<{ claimed: true } | { claimed: false; pid: number }> {
+	const file = remotePidPath(agentDir);
+	const claim = `${file}.${process.pid}.tmp`;
+	mkdirSync(agentDir, { recursive: true });
+	await writeFile(claim, `${process.pid}\n`, { mode: 0o600 });
+	try {
+		for (let tries = 0; tries < 2; tries++) {
+			try {
+				await link(claim, file);
+				return { claimed: true };
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+				const pid = Number.parseInt(await readFile(file, "utf8").catch(() => ""), 10);
+				if (pid === process.pid) return { claimed: true };
+				if (Number.isInteger(pid) && pid > 0 && isProcessAlive(pid)) return { claimed: false, pid };
+				await rm(file, { force: true });
+			}
+		}
+		throw new Error(`Could not claim ${file}.`);
+	} finally {
+		await rm(claim, { force: true });
+	}
+}
+
+/** Removes the pid file when it still names `pid`. */
+export async function releasePid(agentDir: string, pid: number = process.pid): Promise<void> {
+	const file = remotePidPath(agentDir);
+	const held = Number.parseInt(await readFile(file, "utf8").catch(() => ""), 10);
+	if (held === pid) await rm(file, { force: true });
+}
+
+function defaultServices(agentDir: string, home: string): FleetSnapshotServices {
+	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
+	return {
+		authStorage,
+		modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
+		settingsManager: SettingsManager.create(agentDir, agentDir),
+		accountPath: relayAccountPath(agentDir),
+		github: new GitHubReader(),
+		state: new PanelState(home),
+		discoverDaemons: cachedDaemons(),
+	};
+}
+
+/** Listing daemons scans processes, so the agent does it every few minutes rather than on every sync. */
+function cachedDaemons(): () => Promise<DaemonInfo[]> {
+	let cached: { at: number; value: Promise<DaemonInfo[]> } | undefined;
+	return () => {
+		if (!cached || Date.now() - cached.at > DAEMON_CACHE_MS) {
+			const value = discoverDaemons();
+			value.catch(() => {
+				cached = undefined;
+			});
+			cached = { at: Date.now(), value };
+		}
+		return cached.value;
+	};
+}
+
+function serverOf(account: RelayAccount): string {
+	return (account.server || "https://relayevals.com").replace(/\/+$/u, "");
+}
+
+function rotateLog(file: string): void {
+	try {
+		if (statSync(file).size > MAX_LOG_BYTES) renameSync(file, `${file}.1`);
+	} catch {
+		// No log yet.
+	}
+}
+
+function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal.aborted) return resolve();
+		const timer = setTimeout(done, ms);
+		function done() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", done);
+			resolve();
+		}
+		signal.addEventListener("abort", done, { once: true });
+	});
+}
+
+function errorText(error: unknown): string {
+	if (error instanceof Error) {
+		const cause = (error as Error & { cause?: unknown }).cause;
+		return cause instanceof Error ? `${error.message} (${cause.message})` : error.message;
+	}
+	return String(error);
+}

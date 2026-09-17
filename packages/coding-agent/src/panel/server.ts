@@ -5,8 +5,8 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { VERSION } from "../config.js";
+import { type RemoteAgentControl, remoteAgent } from "../core/fleet/remote.js";
 import {
 	allowedHost,
 	cookieValue,
@@ -40,11 +40,13 @@ export interface PanelServerOptions {
 	/** The agent folder: the org policy, learning, and the panel's own preferences live here. */
 	agentDir: string;
 	auditFile: string;
-	/** Tests replace the Relay sign-in, the CLI jobs, GitHub and the fleet. */
+	/** Tests replace the Relay sign-in, the CLI jobs, GitHub, the fleet and the remote agent. */
 	relaySignIn?: RelaySignIn;
 	cliJobs?: CliJobs;
 	github?: GitHubHistorySource;
 	fleet?: FleetReader;
+	/** Starts and stops `relay remote`'s background agent when Settings turns sync on or off. */
+	remoteAgent?: RemoteAgentControl;
 	log?: (line: string) => void;
 }
 
@@ -77,6 +79,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		github: options.github ?? new GitHubReader(),
 		verifyJobs,
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
+		remoteAgent: options.remoteAgent ?? remoteAgent,
 	};
 	const streams = new Set<ServerResponse>();
 	let port = 0;
@@ -268,9 +271,4 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
 	} catch {
 		throw new HttpError(400, "The request body is not valid JSON.");
 	}
-}
-
-/** Where the panel keeps its audit log. */
-export function panelAuditFile(agentDir: string): string {
-	return join(agentDir, "audit.jsonl");
 }

@@ -3,17 +3,33 @@
  * A control that changes a live run goes through the run's control channel, and the page shows when the run applied it.
  */
 
+import { pruneQueueHistory, QueueStore, readControl, type Task } from "@relay/supervisor";
 import {
-	type ControlCommand,
-	pruneQueueHistory,
-	QueueStore,
-	readControl,
-	runningSupervisor,
-	sendControl,
-	type Task,
-} from "@relay/supervisor";
-import { startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
-import { checkTaskBudgets, effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
+	addQueueTask,
+	budgetQueueTask,
+	cancelQueueTask,
+	findQueueTask,
+	messageQueueTask,
+	moveQueueTask,
+	openQueueScope,
+	pauseAllQueues,
+	pauseQueue,
+	type QueueScope,
+	quarantineQueue,
+	resumeQueue,
+	retryQueueTask,
+	runQueue,
+	setLearningEnabled,
+	setOrganizationPolicy,
+	setQueuePolicy,
+	setQueueTaskPriority,
+	splitQueueTask,
+	stopAllQueues,
+	stopQueue,
+	unquarantineQueue,
+} from "../core/fleet/actions.js";
+import { changeRemote, type RemoteAgentControl } from "../core/fleet/remote.js";
+import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
 import { signOutOfRelay } from "../core/relay-account/sign-out.js";
 import type { ControlCommandView, PanelBoard, PanelEvent, PanelOverview, PanelRunsIndex } from "./api-types.js";
@@ -22,22 +38,11 @@ import type { CliJobs } from "./cli-jobs.js";
 import { readExperiments } from "./experiments.js";
 import type { FleetReader } from "./fleet.js";
 import type { GitHubHistorySource } from "./github-reader.js";
-import {
-	HttpError,
-	notFound,
-	optionalInteger,
-	optionalNumber,
-	optionalText,
-	priorityOf,
-	refused,
-	refusedAsync,
-	stringList,
-	text,
-} from "./http.js";
+import { HttpError, notFound, optionalNumber, optionalText, refused, refusedAsync, text } from "./http.js";
 import { computeIndicators } from "./indicators.js";
 import { learningWrites, readLearningView } from "./learning-view.js";
 import { readModels, setTiers } from "./models-view.js";
-import { readPolicies, repoPolicyFrom, saveOrgPolicy } from "./policies-view.js";
+import { readPolicies } from "./policies-view.js";
 import type { RepoJobs } from "./repos.js";
 import {
 	pruneWorktrees,
@@ -67,6 +72,7 @@ export interface RouteServices {
 	github: GitHubHistorySource;
 	verifyJobs: VerifyJobs;
 	fleet: FleetReader;
+	remoteAgent: RemoteAgentControl;
 }
 
 export type Body = Record<string, unknown>;
@@ -175,8 +181,7 @@ export async function route(services: RouteServices, method: string, url: URL, b
 		case "policies":
 			if (rest.length === 0 && method === "GET") return readPolicies(state, services.agentDir);
 			if (rest[0] === "org" && method === "PUT") {
-				const before = await readOrgPolicy(services.agentDir);
-				const saved = await refusedAsync(() => saveOrgPolicy(services.agentDir, body));
+				const { before, saved } = await setOrganizationPolicy(services.agentDir, body);
 				await audit.append("policy.org", undefined, { before: { ...before }, after: { ...saved } });
 				return readPolicies(state, services.agentDir);
 			}
@@ -198,6 +203,28 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				}
 				await writePanelPreferences(services.agentDir, benchDir ? { benchDir } : {});
 				await audit.append("settings.bench", benchDir ?? "(cleared)");
+				return readSettingsView(setup, state, services.agentDir);
+			}
+			if (rest[0] === "remote" && method === "PUT") {
+				const change = {
+					...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+					...(typeof body.control === "boolean" ? { control: body.control } : {}),
+				};
+				if (Object.keys(change).length === 0) {
+					throw new HttpError(400, "Say what to change: enabled, control, or both, as true or false.");
+				}
+				const { before, after } = await refusedAsync(() =>
+					changeRemote({
+						agentDir: services.agentDir,
+						change,
+						agent: services.remoteAgent,
+						...(setup.accountPath ? { accountPath: setup.accountPath } : {}),
+					}),
+				);
+				await audit.append("settings.remote", undefined, {
+					before: { enabled: before.enabled, control: before.control },
+					after: { enabled: after.enabled, control: after.control },
+				});
 				return readSettingsView(setup, state, services.agentDir);
 			}
 			break;
@@ -312,39 +339,20 @@ async function queueRoute(
 	}
 	const [owner, name, section, id, action] = rest;
 	const key = `${owner}/${name}`;
-	const dir = state.queueDir(key);
-	const file = await state.readQueueFile(key);
-	if (!dir || !file) {
-		throw new HttpError(404, "No such queue on this machine.");
-	}
-	const store = new QueueStore(dir);
-	const policy = async () => effectivePolicy(await readOrgPolicy(services.agentDir), (await store.read()).policy);
+	const scope = await openQueueScope(state, services.agentDir, key);
+	const { dir, file } = scope;
 	if (section === undefined && method === "GET") {
 		return (await state.queueDetail(key)) ?? notFound("queue");
 	}
 	switch (section) {
 		case "tasks": {
 			if (id === undefined && method === "POST") {
-				const brief = text(body.text, "text");
-				const priority = priorityOf(body.priority);
-				const turns = optionalInteger(body.turns, "turns");
-				const usd = optionalNumber(body.usd, "usd");
-				const budgets = { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) };
-				const ceilings = await policy();
-				refused(() => checkTaskBudgets(ceilings, budgets));
-				const added = await refusedAsync(() =>
-					store.addTask({
-						title: brief,
-						brief,
-						...(priority ? { priority } : {}),
-						...(Object.keys(budgets).length > 0 ? { budgets } : {}),
-					}),
-				);
-				await audit.append("task.add", `${key} ${added.task.id}`, { title: added.task.title, ...budgets });
-				return added.task;
+				const { task, budgets } = await addQueueTask(scope, body);
+				await audit.append("task.add", `${key} ${task.id}`, { title: task.title, ...budgets });
+				return task;
 			}
 			if (!id) break;
-			return taskRoute(services, { key, dir, store, policy }, method, id, action, body);
+			return taskRoute(services, scope, method, id, action, body);
 		}
 		case "control":
 			if (method === "GET") return controlView(services, key, dir);
@@ -368,21 +376,24 @@ async function queueRoute(
 			break;
 		case "pause":
 			if (method === "POST") {
-				const paused = await store.pause(typeof body.reason === "string" ? body.reason : "paused from the panel");
+				const paused = await pauseQueue(
+					scope,
+					typeof body.reason === "string" ? body.reason : "paused from the panel",
+				);
 				await audit.append("queue.pause", key, { ...(paused.reason ? { reason: paused.reason } : {}) });
 				return paused;
 			}
 			break;
 		case "resume":
 			if (method === "POST") {
-				const resumed = await refusedAsync(() => store.resume());
+				const resumed = await resumeQueue(scope);
 				await audit.append("queue.resume", key);
 				return { resumed };
 			}
 			break;
 		case "stop":
 			if (method === "POST") {
-				const pid = await stopQueueRun(dir);
+				const pid = await stopQueue(scope);
 				await audit.append("queue.stop", key, { ...(pid ? { pid } : {}) });
 				return { pid: pid ?? null };
 			}
@@ -390,16 +401,14 @@ async function queueRoute(
 		case "quarantine":
 			if (method === "POST") return quarantine(services, key, dir, optionalText(body.reason));
 			if (method === "DELETE") {
-				const lifted = await store.liftQuarantine();
+				const lifted = await unquarantineQueue(scope);
 				await audit.append("queue.unquarantine", key);
 				return { lifted };
 			}
 			break;
 		case "policy":
 			if (method === "PUT") {
-				const next = await refusedAsync(() => repoPolicyFrom(services.agentDir, body));
-				const before = (await store.read()).policy;
-				const saved = await refusedAsync(() => store.setPolicy(next));
+				const { before, saved } = await setQueuePolicy(scope, body);
 				await audit.append("policy.repo", key, { before: { ...before }, after: { ...saved } });
 				return { policy: saved ?? {} };
 			}
@@ -418,16 +427,10 @@ async function queueRoute(
 			break;
 		case "run":
 			if (method === "POST") {
-				const queue = await store.read();
-				if (queue.quarantined)
-					throw new HttpError(409, "The repository is quarantined. Lift the quarantine first.");
-				if (queue.paused) throw new HttpError(409, "The queue is paused. Resume it first.");
 				const hours = optionalNumber(body.hours, "hours");
 				const spendCapUsd = optionalNumber(body.spendCap, "spendCap");
-				const started = await startUnattendedRun({
-					repoPath: file.repo.path,
-					queueDir: dir,
-					...(hours === undefined ? {} : { deadline: Date.now() + hours * 3_600_000 }),
+				const started = await runQueue(scope, {
+					...(hours === undefined ? {} : { hours }),
 					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 				});
 				await audit.append("queue.run", key, {
@@ -448,13 +451,6 @@ async function queueRoute(
 	throw new HttpError(404, "Not found.");
 }
 
-interface QueueScope {
-	key: string;
-	dir: string;
-	store: QueueStore;
-	policy: () => Promise<ReturnType<typeof effectivePolicy>>;
-}
-
 async function taskRoute(
 	services: RouteServices,
 	scope: QueueScope,
@@ -464,80 +460,41 @@ async function taskRoute(
 	body: Body,
 ): Promise<unknown> {
 	const { audit } = services;
-	const { key, dir, store } = scope;
+	const { key, store } = scope;
 	const target = `${key} ${id}`;
-	const current = async () => {
-		const task = (await store.read()).tasks.find((candidate) => candidate.id === id);
-		if (!task) throw new HttpError(404, `No task ${id} in this queue.`);
-		return task;
-	};
-	// A run reads only the commands sent after it started, so a command reaches an attempt only while a run works it.
-	const live = async (task: Task) => task.status === "running" && (await runningSupervisor(dir)) !== undefined;
-	const notLive = (task: Task, what: string) =>
-		new HttpError(
-			409,
-			task.status === "running"
-				? `Task ${id} stopped mid-attempt and no run is working it, so ${what} would never arrive. Start the run first.`
-				: `Task ${id} is ${task.status}. ${what[0]?.toUpperCase()}${what.slice(1)} reaches only a running task.`,
-		);
 	if (action === undefined && method === "DELETE") {
 		const task = await refusedAsync(() => store.removeTask(id));
 		await audit.append("task.remove", target);
 		return task;
 	}
 	if (method === "GET" && action === "diff") {
-		const task = await current();
+		const task = await findQueueTask(scope, id);
 		const queue = await store.read();
 		const upstream = task.dependsOn ? queue.tasks.find((candidate) => candidate.id === task.dependsOn) : undefined;
 		return taskDiff(queue.repo.path, upstream?.branch ?? queue.baseBranch, task);
 	}
 	if (method === "GET" && action === "checkpoint") {
-		return { checkpoint: taskCheckpoint(await current()) ?? null };
+		return { checkpoint: taskCheckpoint(await findQueueTask(scope, id)) ?? null };
 	}
 	if (method !== "POST") throw new HttpError(404, "Not found.");
 	switch (action) {
 		case "retry": {
-			const turns = optionalInteger(body.turns, "turns");
-			const usd = optionalNumber(body.usd, "usd");
-			const note = optionalText(body.note);
-			const budgets = { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) };
-			const ceilings = await scope.policy();
-			refused(() => checkTaskBudgets(ceilings, budgets));
-			const task = await refusedAsync(() => store.retryTask(id, { ...(note ? { note } : {}), budgets }));
+			const { task, budgets, note } = await retryQueueTask(scope, id, body);
 			await audit.append("task.retry", target, { ...(note ? { note } : {}), ...budgets });
 			return task;
 		}
 		case "priority": {
-			const priority = priorityOf(body.priority);
-			if (!priority) throw new HttpError(400, "Priority is high, normal or low.");
-			const task = await refusedAsync(() => store.setPriority(id, priority));
+			const { task, priority } = await setQueueTaskPriority(scope, id, body);
 			await audit.append("task.priority", target, { priority });
 			return task;
 		}
 		case "move": {
-			const before = optionalText(body.before);
-			const position = body.position === "top" || body.position === "bottom" ? body.position : undefined;
-			if (!before && !position)
-				throw new HttpError(400, "Say where to move the task: before a task, top or bottom.");
-			const task = await refusedAsync(() =>
-				store.moveTask(id, before ? { before } : { position: position ?? "top" }),
-			);
-			await audit.append("task.move", target, before ? { before } : { position });
+			const { task, to } = await moveQueueTask(scope, id, body);
+			await audit.append("task.move", target, { ...to });
 			return task;
 		}
 		case "budget": {
-			const turns = optionalInteger(body.turns, "turns");
-			const usd = optionalNumber(body.usd, "usd");
-			if (turns === undefined && usd === undefined) throw new HttpError(400, "Give turns, a spend budget, or both.");
-			const budgets = { ...(turns === undefined ? {} : { turns }), ...(usd === undefined ? {} : { usd }) };
-			const ceilings = await scope.policy();
-			refused(() => checkTaskBudgets(ceilings, budgets));
-			const before = await current();
-			const task = await refusedAsync(() => store.setBudgets(id, budgets));
-			let command: ControlCommand | undefined;
-			if (await live(before)) {
-				command = await sendControl(dir, { action: "budget", taskId: id, ...budgets });
-			}
+			const { task, before, command } = await budgetQueueTask(scope, id, body);
 			await audit.append("task.budget", target, {
 				before: { ...before.budgets },
 				after: { ...task.budgets },
@@ -546,32 +503,26 @@ async function taskRoute(
 			return { task, ...(command ? { command } : {}) };
 		}
 		case "split": {
-			const parts = stringList(body.parts, "parts")
-				.map((part) => part.trim())
-				.filter(Boolean);
-			const tasks = await refusedAsync(() => store.splitTask(id, parts));
+			const tasks = await splitQueueTask(scope, id, body);
 			await audit.append("task.split", target, { into: tasks.map((task) => task.id) });
 			return { tasks };
 		}
 		case "cancel": {
-			const note = optionalText(body.note);
-			const task = await current();
-			if (task.status === "running") {
-				if (!(await live(task))) throw notLive(task, "a cancel");
-				const command = await sendControl(dir, { action: "cancel", taskId: id, ...(note ? { note } : {}) });
-				await audit.append("task.cancel", target, { live: true, command: command.id, ...(note ? { note } : {}) });
-				return { command };
+			const result = await cancelQueueTask(scope, id, body);
+			const note = result.note ? { note: result.note } : {};
+			if ("command" in result) {
+				await audit.append("task.cancel", target, { live: true, command: result.command.id, ...note });
+				return { command: result.command };
 			}
-			const cancelled = await refusedAsync(() => store.cancelTask(id, note));
-			await audit.append("task.cancel", target, { ...(note ? { note } : {}) });
-			return { task: cancelled };
+			await audit.append("task.cancel", target, note);
+			return { task: result.task };
 		}
 		case "message": {
-			const message = text(body.text, "text").trim();
-			const task = await current();
-			if (!(await live(task))) throw notLive(task, "a message");
-			const command = await sendControl(dir, { action: "message", taskId: id, text: message });
-			await audit.append("task.message", target, { command: command.id, chars: message.length });
+			const command = await messageQueueTask(scope, id, body);
+			await audit.append("task.message", target, {
+				command: command.id,
+				chars: command.action === "message" ? command.text.length : 0,
+			});
 			return { command };
 		}
 	}
@@ -625,13 +576,12 @@ async function quarantine(
 	dir: string,
 	reason: string | undefined,
 ): Promise<unknown> {
-	const quarantined = await new QueueStore(dir).quarantine(reason);
-	const pid = await stopQueueRun(dir);
+	const { quarantined, stopped } = await quarantineQueue(dir, reason);
 	await services.audit.append("brake.quarantine", key, {
 		...(reason ? { reason } : {}),
-		...(pid ? { stopped: pid } : {}),
+		...(stopped ? { stopped } : {}),
 	});
-	return { quarantined, stopped: pid ?? null };
+	return { quarantined, stopped: stopped ?? null };
 }
 
 async function learningRoute(services: RouteServices, method: string, rest: string[], body: Body): Promise<unknown> {
@@ -664,8 +614,7 @@ async function learningRoute(services: RouteServices, method: string, rest: stri
 		}
 		case "pause":
 		case "resume": {
-			setup.settingsManager.setAutoRefineEnabled(rest[0] === "resume");
-			await setup.settingsManager.flush();
+			await setLearningEnabled(setup.settingsManager, rest[0] === "resume");
 			await audit.append(`learning.${rest[0]}`);
 			return view();
 		}
@@ -684,24 +633,14 @@ async function brakes(
 	const keys = await state.queueKeys();
 	switch (which) {
 		case "pause-all": {
-			for (const key of keys) {
-				const dir = state.queueDir(key);
-				if (dir) await new QueueStore(dir).pause("paused from the panel: pause all");
-			}
-			await audit.append("brake.pause-all", undefined, { queues: keys.length });
-			return { paused: keys.length };
+			const paused = await pauseAllQueues(state, "paused from the panel: pause all");
+			await audit.append("brake.pause-all", undefined, { queues: paused.length });
+			return { paused: paused.length };
 		}
 		case "stop-all": {
-			const stopped: number[] = [];
-			for (const key of keys) {
-				const dir = state.queueDir(key);
-				if (!dir) continue;
-				await new QueueStore(dir).pause("paused from the panel: stop all");
-				const pid = await stopQueueRun(dir);
-				if (pid) stopped.push(pid);
-			}
-			await audit.append("brake.stop-all", undefined, { queues: keys.length, stopped });
-			return { paused: keys.length, stopped };
+			const { keys: paused, stopped } = await stopAllQueues(state, "paused from the panel: stop all");
+			await audit.append("brake.stop-all", undefined, { queues: paused.length, stopped });
+			return { paused: paused.length, stopped };
 		}
 		case "quarantine": {
 			const key = text(body.key, "key");

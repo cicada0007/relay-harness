@@ -718,3 +718,35 @@ Decided 17 Sep 2026, when the founder asked for the admin panel to be "like" the
   - Tests cover every new store method, the control channel, retention, the ceilings, learning snapshots, the runner applying commands, and the panel's routes: reads, writes, refusals, the live-run rule and the audit export.
   - A scratch panel ran every write in the browser (add, drag, split, budget, ceilings, quarantine, verify, blueprint edit, learning, settings, audit export). That run caught Enter adding a task once per redraw, which is fixed.
   - A panel on this machine's real queues showed every page.
+
+### D-57 relayevals.com/admin is the control room, fed by opt-in machines
+
+Decided 17 Sep 2026. The founder asked for the admin panel at relayevals.com/admin, not only in `relay panel`, and chose:
+- **what leaves a machine:** titles and numbers only;
+- **commands from the web:** allowed, polled by the machine;
+- **who sees what:** each user their own machines, a team owner also their members';
+- **the staff pages:** kept, under a Business section.
+
+This reverses two earlier rules: D-53's "run detail stays on the machine that ran it", and the server's "no text a person wrote". It does so only for machines that opt in, and only for titles.
+
+- **What is sent** (`relay remote on`; schema `relay.fleet.snapshot/1`, about every 30 seconds). Each item has a length cap, enforced on both ends:
+  - repository names, and each task's title (its first line, with anything that looks like a path replaced by "…");
+  - statuses, priorities, attempts, budgets, turns and spend;
+  - a one-line parked reason, with anything that looks like a path replaced by "…";
+  - run outcomes, models and pull request links;
+  - ceilings, autonomy, the four indicators, benchmark rates, learning counts, and the machine's version and platform.
+- **What is never sent:** briefs, prompts, run logs, check output, diffs, file names or paths, blueprint commands, secrets, reports, and what refine learned. Pages say where that text is: `relay panel` on the machine.
+- **Commands** (`relay remote on --control`, off unless turned on).
+  - The site stores a command for a machine it may see, checked against that machine's latest snapshot. The machine collects it on its next sync and applies it through the same functions as `relay panel` (now shared in `core/fleet/actions.ts`), refusing what the engine refuses.
+  - The machine refuses commands older than 10 minutes, writes each one to its own audit log, and reports `applied` or `refused` on the next sync. The site shows every command and its outcome under Audit.
+  - Provider sign-out, daemon restarts and learning snapshots stay local.
+- **Access.**
+  - Control-room pages need a signed-in user, and a signed-out visitor is sent to sign in. This relaxes RELAY-ADMIN-TIERS §1 for these pages only.
+  - A user sees the machines behind their live Relay tokens; a team owner also sees their accepted members' machines. Scoping goes through `cli_tokens`, never `producers` alone.
+  - Only a machine's own account sends it commands. A team owner sees a member's machine and gets no controls on it, and the site refuses such a command with 403. The founder's answer was about seeing members' machines, and `queue.add` on a member's machine would run the owner's brief on somebody else's computer. Owner control is a separate decision, and would need the member's consent on that machine.
+  - The founders' pages moved to `/admin/business` and the pages beside it. They still 404 for everyone else, and the navigation shows them to a founder only.
+- **Storage** (migration 0018):
+  - `fleet_machines`: one row per machine with its latest snapshot;
+  - `fleet_commands`: pending, delivered, applied, refused or expired.
+  - A person can forget a machine from the page, or with `relay remote off --forget`.
+- **Not built:** notifications, triggers beyond label import, and GitHub-derived roles. The Settings and Repos pages say so.

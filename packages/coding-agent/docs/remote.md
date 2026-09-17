@@ -1,0 +1,110 @@
+# Remote sync: `relay remote`
+
+`relay remote` connects this machine to the control room on relayevals.com. There you can see your machines, their queues and what they spend, and, if you allow it, send them commands.
+
+It is off until you turn it on, and it is off for each machine separately. Control (applying commands sent from the website) is a second, separate switch, also off until you turn it on.
+
+```bash
+relay remote on                     # send this machine's snapshot
+relay remote on --control           # also apply commands sent from relayevals.com
+relay remote on --label "build box" # the name the machine is shown under
+relay remote status
+relay remote off                    # stop sending
+relay remote off --forget           # stop, and ask relayevals.com to delete what it has
+```
+
+The same switches are on the Settings page of [`relay panel`](panel.md), under **relayevals.com control room**.
+
+## Before you start
+
+Remote sync uses the Relay account this machine is signed in to. `relay remote on` refuses until it is signed in. To sign in, do one of these:
+- start `relay` and run `/account login`;
+- use **Sign in to Relay** on the Get started page of `relay panel`.
+
+Each signed-in person sees the machines they signed in. A team owner also sees the machines of the team's members, but only a machine's own account can send it commands.
+
+## What is sent
+
+While sync is on, a background agent sends a snapshot about every 30 seconds. It holds titles and numbers only:
+- **This machine:** the Relay version, the operating system and processor type, the label you chose, whether control is on, and how many daemons and queue runs are working.
+- **Each repository with a queue:** its name (the GitHub `owner/name`, or the folder's name), and whether it is paused or quarantined, with the reason in one line. Also:
+  - whether a run is working it, and when it last showed it was alive;
+  - how many tasks are in each state;
+  - whether its blueprint is verified, stale, missing or unchecked;
+  - its ceilings and the ones in force;
+  - how many pull requests are open, and this month's spend.
+- **Each task** (every waiting, running and parked task, and those finished in the last 30 days, up to 300 per repository):
+  - its id, the first line of its title (with anything that looks like a path replaced by "…"), its status and priority;
+  - its attempts, budgets, spend and turns, and the tier and model it runs on;
+  - its pull request link, and the task it builds on or was split from;
+  - how its last attempt ended, and why it was parked, as one line with anything that looks like a file path replaced by "…";
+  - the latest turn and spend of a running attempt.
+- **Each run** (the last 50 per repository): its id, state, start and finish times, why it stopped, how many tasks it verified, parked and cancelled, its spend, the models it used, and how many tasks it touched.
+- **Spend:** today, the last 7 days and the last 30 days, by repository, by model and by day.
+- **Ceilings:** the organization's turns and spend per task, spend per day and month, autonomy level, and retention.
+- **The Overview's four indicators**, with their counter-indicators, as the panel shows them.
+- **Models:** the default model, the tiers, which providers are connected and how (a subscription, a key or the environment; never the key), and how each model has done.
+- **Learning:** whether it is on, and how many entries, snapshots and recent refinements there are.
+- **Experiments:** each study's id, task count, dates, and each arm's runs, resolved rate and interval, and spend.
+- **Command results:** for each command applied or refused since the last snapshot, its id, the result, and a one-line message in Relay's words.
+
+## What is never sent
+
+- a task's brief, done-criteria or failure output;
+- a run's log lines;
+- a diff, a commit, a branch name or a file's contents;
+- a file path or folder path;
+- a blueprint command or a failing command;
+- a run report;
+- a prompt, a message sent to a task, or anything a session wrote;
+- what a learning entry says;
+- a key, token or password.
+
+The snapshot is limited to 512 KB. When a machine has more than fits, the oldest finished tasks go first, then the oldest runs; the counts stay whole.
+
+## The background agent
+
+- `relay remote on` starts it. `relay panel` and `relay queue run` start it again after a restart, while sync is on.
+- It runs apart from any terminal. Its files are in the agent folder (`~/.relay/agent`):
+  - `remote.json`: your choices;
+  - `remote-state.json`: the last sync, the last error, and command results not yet sent;
+  - `remote.pid`: the agent's process id;
+  - `remote.log`: its output.
+- `relay remote status` shows whether sync and control are on, the account, whether the agent is running, when the last sync was, the last error, and how many command results are waiting to be sent.
+- **When the site cannot be reached**, the agent waits and tries again: 30 seconds, then 1, 2 and 5 minutes. It never stops a run or the panel.
+- **When the sign-in is revoked** on relayevals.com, the agent stops and turns sync off. `relay remote status` then says: "The Relay sign-in was revoked; run relay remote on after signing in again."
+- **When you sign out** of Relay on this machine, the agent stops. It starts again with the next `relay panel` or `relay queue run` once you sign in.
+- To keep the numbers current, it reads GitHub for merged pull requests every ten minutes, as the panel does, with the token `gh` or `GH_TOKEN` gives.
+
+## Commands from relayevals.com
+
+With control on, each snapshot's reply can carry commands. The agent applies them in order, through the same functions and ceilings as `relay panel`. These are the commands:
+- **Queues:** pause, resume, stop the run, start a run (with hours and a spend cap), quarantine and lift a quarantine, and add a task.
+- **Tasks:**
+  - retry, change priority, move, change the budget, split, cancel;
+  - message a running attempt. A new budget and a cancel also reach a running attempt.
+- **Ceilings:** replace a repository's or the organization's.
+- **Learning:** pause or resume.
+- **Brakes:** pause every queue, or stop every queue and run.
+
+A command is refused, with the reason sent back, when:
+- control is off on this machine ("This machine does not take commands from relayevals.com. Turn it on with `relay remote on --control`.");
+- it was sent more than 10 minutes before the machine received it;
+- the repository or task is not on this machine;
+- the engine refuses it, for example a budget above a ceiling or a task in the wrong state (the engine's own message is sent);
+- it is a message or cancel for a task no run is working.
+
+Every command, applied or refused, is one line in the panel's audit log (`~/.relay/agent/audit.jsonl`). The line has:
+- the action as `remote.<action>`, such as `remote.queue.pause`;
+- the repository and task;
+- the command's id, the GitHub login of the person who sent it, and the result.
+
+The Audit page of `relay panel` shows these lines with the rest. relayevals.com keeps its own record of who sent what.
+
+Each result is kept on disk until a snapshot carries it, so a crash between applying a command and reporting it loses nothing.
+
+## Turning it off
+
+- `relay remote off` stops the agent, and nothing more is sent. What relayevals.com already has stays there.
+- `relay remote off --forget` also asks relayevals.com to delete this machine's snapshot and commands, and clears the local state file. You can also remove a machine from the control room on the website.
+- Turning control off (`relay remote on` without `--control`, or the Settings page) keeps sync on and refuses every command from then on.
