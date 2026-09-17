@@ -38,7 +38,7 @@ import { createSyntheticSourceInfo } from "../src/core/source-info.js";
 import type { BashOperations } from "../src/core/tools/bash.js";
 import { type ActiveSessionState, resolveActiveSessionState } from "../src/modes/daemon/active-session-state.js";
 import { AgentDaemon } from "../src/modes/daemon/daemon-mode.js";
-import { createTestExtensionsResult, createTestResourceLoader } from "./utilities.js";
+import { cacheRelayPlan, createTestExtensionsResult, createTestResourceLoader } from "./utilities.js";
 
 const model = getModel("anthropic", "claude-sonnet-4-5")!;
 
@@ -170,7 +170,7 @@ describe("AgentSession rlm recursion", () => {
 
 	beforeEach(() => {
 		tempDir = join(tmpdir(), `pi-rlm-recursion-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-		mkdirSync(tempDir, { recursive: true });
+		mkdirSync(join(tempDir, "relay-account"), { recursive: true });
 	});
 
 	afterEach(() => {
@@ -247,8 +247,18 @@ describe("AgentSession rlm recursion", () => {
 			rlmSessionDir: options.rlmSessionDir,
 			teamRole: options.teamRole,
 			fixedModel: options.fixedModel,
+			/* THE MACHINE STATE THESE SESSIONS READ IS THE SCRATCH DIRECTORY, not
+			   the one running the tests. Since D-63 a session reads the plan from
+			   `<agentDir>/plan.json`, and without this every case here would
+			   depend on which plan the developer's own laptop is signed in to. */
+			agentDir: tempDir,
 		});
 		return session;
+	}
+
+	/** The plan this scratch machine is on (D-63), which decides whether a child gets a tier's model. */
+	function cachePlan(plan: "free" | "pro"): void {
+		cacheRelayPlan(tempDir, plan);
 	}
 
 	function createAbortInsensitiveChild(): {
@@ -1493,6 +1503,8 @@ describe("AgentSession rlm recursion", () => {
 	});
 
 	it("runs each child on the tier its planner chose, the worker tier by default", async () => {
+		// Choosing a model per child is the router, which is part of Pro (D-63).
+		cachePlan("pro");
 		const hosted: AgentSession[] = [];
 		const root = createSession({
 			subagentRuntimeHost: {
@@ -1530,6 +1542,39 @@ describe("AgentSession rlm recursion", () => {
 		const fixed = createSession({ fixedModel: true });
 		const kept = await fixed.runRlmChild("fixed task", { name: "fixed" });
 		expect(kept.model).toBe("anthropic/claude-sonnet-4-5");
+	});
+
+	it("RUNS A CHILD ON ITS PARENT'S MODEL WITHOUT THE ROUTER, and still takes a model by name (D-63)", async () => {
+		/* On Free — and on a machine that is not signed in, which is the same
+		   thing — there is no team choosing a model for each child: a child runs
+		   on its parent's model, the answer this had before the model team
+		   existed. Naming a model is a person's own choice and still works, so
+		   `rlm(model=…)` is unaffected. */
+		cachePlan("free");
+		const hosted: AgentSession[] = [];
+		const root = createSession({
+			subagentRuntimeHost: {
+				createRlmSubagentRuntime: async (options) => {
+					const child = createSession({ depth: 1 });
+					child.agent.state.model = options.model;
+					hosted.push(child);
+					return { session: child };
+				},
+				deleteRlmSubagentRuntime: async () => {},
+			},
+		});
+		const parent = `${root.model?.provider}/${root.model?.id}`;
+
+		const worker = await root.runRlmChild("build the API", { name: "api" });
+		const light = await root.runRlmChild("rename a variable", { name: "rename", tier: "fast" });
+
+		expect(worker.model).toBe(parent);
+		expect(light.model).toBe(parent);
+		await vi.waitFor(() => expect(hosted).toHaveLength(2));
+		expect(hosted.map((child) => child.teamRole)).toEqual([undefined, undefined]);
+
+		const named = await root.runRlmChild("use this one", { name: "named", model: "anthropic/claude-opus-5" });
+		expect(named.model).toBe("anthropic/claude-opus-5");
 	});
 
 	it("reports a child whose model request failed as a failure, not as completed without a reply", async () => {

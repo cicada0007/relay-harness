@@ -8,6 +8,8 @@ Relay splits work between models by role. Top models plan and decide. Lighter mo
 | Worker | `models.tiers.strong` | Child agents and queue tasks: implementation, refactors, debugging | Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra |
 | Light worker | `models.tiers.fast` | Child agents and queue tasks: small, mechanical work | Haiku 4.5, GPT-5.6 Luna, GPT-5.6 Terra |
 
+Choosing a model for each piece of work is part of Pro ([Plans](plans.md)). Without it, every tier is your default model: a new session starts on it, queue tasks run on it, a child without a named model uses its parent's, and `models.tiers` is ignored with a note. Naming a model yourself always works — `--model`, `/model`, and `rlm(model="provider/id")`.
+
 ## How a model is chosen
 
 - **A tier you set** uses that model.

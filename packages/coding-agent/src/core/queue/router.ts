@@ -37,6 +37,14 @@ export interface Routing {
 	auto: ModelTier[];
 	/** Every tier is the same model, so routing has nothing to choose between. */
 	oneModel: boolean;
+	/**
+	 * The plan does not include the router (D-63), so every tier is the default model and `models.tiers` was ignored.
+	 * Distinguishes "one model because that is what is set" from "one model because this is Free", which the run says
+	 * differently — the second is a sentence about a plan, and it names how to change it.
+	 */
+	routerWithoutPlan: boolean;
+	/** `models.tiers` was set and ignored, because the plan does not include the router. Said once, never as an error. */
+	ignoredTiers: boolean;
 	/** Tiers whose model costs more per token than the tier above it, said once at the start. */
 	priceWarnings: string[];
 	registry: ModelRegistry;
@@ -70,10 +78,25 @@ export async function loadRouting(options: {
 	model?: string;
 	/** Models a provider refused recently, which a team candidate skips (D-60). */
 	health?: ModelHealth;
+	/**
+	 * Whether the plan includes the router (D-63). False puts every tier on the default model and ignores
+	 * `models.tiers`, which is what Free is: one model, and no Decider to route, consult or review. Default true, so
+	 * every caller that does not know about plans keeps the old behaviour.
+	 */
+	router?: boolean;
 }): Promise<Routing> {
 	const { settings, registry } = options;
 	const fallback = modelName(await resolveDefaultModel(settings, registry, options.model));
-	const configured = settings.getModelsSettings();
+	/* ROUTING IS PART OF PRO (D-63). On Free the settings' tiers are not an
+	   error and are not obeyed: the run says once that they were ignored, and
+	   works on one model. Reading them as unset is what makes every tier the
+	   default model without a second code path — `oneModel` then follows, and
+	   with it the Decider's silence, which is the whole of the limit. */
+	const routerAvailable = options.router !== false;
+	const configured = routerAvailable
+		? settings.getModelsSettings()
+		: { ...settings.getModelsSettings(), tiers: undefined };
+	const ignoredTiers = !routerAvailable && hasTiers(settings.getModelsSettings());
 	const cannotRun = await unrunnable(registry);
 	const unset: ModelTier[] = [];
 	const auto: ModelTier[] = [];
@@ -81,7 +104,10 @@ export async function loadRouting(options: {
 	// A tier the settings leave unset takes the first team candidate this machine can run (D-60). A `--model` for the
 	// run keeps the old meaning: every unset tier uses that model.
 	const candidates: Partial<Record<ModelTier, string>> = {};
-	if (!options.model) {
+	// Without the router, an unset tier does NOT take a team candidate: picking a
+	// model per tier is the thing the plan does not include, and doing it
+	// automatically would be the same feature under another name (D-63).
+	if (!options.model && routerAvailable) {
 		for (const tier of ["decider", "strong", "fast"] as const) {
 			const spec: unknown = configured.tiers?.[tier];
 			if (spec !== undefined && spec !== null && spec !== "") continue;
@@ -142,6 +168,8 @@ export async function loadRouting(options: {
 		unset,
 		auto,
 		oneModel: new Set(Object.values(tiers)).size === 1,
+		routerWithoutPlan: !routerAvailable,
+		ignoredTiers,
 		priceWarnings: tierPriceWarnings(tiers, registry),
 		registry,
 		async replaceDecider(refused, refusal) {
@@ -207,6 +235,14 @@ export function tierPriceWarnings(tiers: ModelPolicy["tiers"], registry: ModelRe
 		);
 	}
 	return warnings;
+}
+
+/** Whether the settings name a model for any tier — asked of the settings themselves, before the plan hides them. */
+function hasTiers(configured: { tiers?: Partial<Record<ModelTier, unknown>> }): boolean {
+	return (["decider", "strong", "fast"] as const).some((tier) => {
+		const spec: unknown = configured.tiers?.[tier];
+		return spec !== undefined && spec !== null && spec !== "";
+	});
 }
 
 /** `decider a/b, strong c/d, fast e/f`, or the one model when every tier is the same. */

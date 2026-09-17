@@ -501,6 +501,10 @@ describe("the Decider's reviews (D-49)", () => {
 			unset: [],
 			auto: [],
 			oneModel,
+			// The plan includes the router here: these cases are about what the
+			// Decider does when it is consulted, not about who may consult it.
+			routerWithoutPlan: false,
+			ignoredTiers: false,
 			registry,
 			replaceDecider: async () => undefined,
 		};

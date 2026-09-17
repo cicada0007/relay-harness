@@ -118,6 +118,52 @@ export function hasAuthForProvider(provider: string): boolean {
 export const RELAY_AGENT_DIR = join(homedir(), ".relay", "agent");
 
 /**
+ * Writes a plan into a scratch agent directory, as a signed-in machine's CLI
+ * would have cached it (D-63).
+ *
+ * Sessions read `<agentDir>/plan.json` to decide whether the model team may
+ * choose a model for them, so a test about the team has to say which plan its
+ * machine is on — otherwise it depends on which plan the developer running it
+ * happens to be signed in to, which is exactly the flake this removes.
+ */
+export function cacheRelayPlan(agentDir: string, plan: "free" | "pro" = "pro"): void {
+	mkdirSync(join(agentDir, "relay-account"), { recursive: true });
+	writeFileSync(
+		join(agentDir, "relay-account", "account.json"),
+		JSON.stringify({
+			server: "https://relayevals.com",
+			producerId: `producer:${"a".repeat(64)}`,
+			token: "tok_live_abc",
+			githubLogin: "dana",
+			linkedAt: "2026-09-01T00:00:00.000Z",
+		}),
+	);
+	const paid = plan === "pro";
+	writeFileSync(
+		join(agentDir, "plan.json"),
+		JSON.stringify({
+			server: "https://relayevals.com",
+			producerId: `producer:${"a".repeat(64)}`,
+			fetchedAt: new Date().toISOString(),
+			plan: {
+				plan,
+				source: paid ? "personal" : "none",
+				team: null,
+				trial_ends_at: null,
+				renews_at: null,
+				limits: {
+					queue_repositories: paid ? null : 1,
+					unattended: paid,
+					router: paid,
+					sandbox_checks: paid,
+				},
+				sandbox: null,
+			},
+		}),
+	);
+}
+
+/**
  * Get an AuthStorage instance backed by ~/.relay/agent/auth.json
  * Use this for tests that need real OAuth credentials.
  */

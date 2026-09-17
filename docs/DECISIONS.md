@@ -907,3 +907,94 @@ Decided 17 Sep 2026, from the same live run as D-61.
 **Also fixed, from the same run.** An attempt's history keeps the last 2,000 characters of a failure. For long gate output that cut off the line saying which gate failed, so the run log's `detail` for that attempt read "d". The history now keeps the first line, then "...", then the end of the output.
 
 **Not done.** The check trusts the Decider's `files`. A task that changes a file it did not list can still conflict. The run review still reads the diffs and lists conflicts under Needs you.
+
+### D-63 Four plans, and the agent asks which one it is on
+
+Decided 17 Sep 2026. The founder handed over `PACKAGING_PLAN.md` (Free, Pro, Team, Enterprise) and chose:
+- follow the plan, including its limits on Free inside the agent;
+- put Pro and Team on sale now, with Enterprise as "Contact sales";
+- build the packaging core first;
+- create the Polar products.
+
+**What this reverses.** The pricing page promised "The agent contains no licence or entitlement check." That is no longer true, and the page, the install page and the tests that pinned the promise change in the same release. Only 4 accounts and 1 paying team existed when this was decided.
+
+**The plans.**
+
+| | Free | Pro | Team | Enterprise |
+|---|---|---|---|---|
+| Price | $0 | $15/mo or $144/yr | $25/seat/mo or $240/seat/yr, 5 seats minimum | contract ("Contact sales") |
+| Queue | one repository with open tasks at a time | any | any | any |
+| `relay queue run --unattended` | no | yes | yes | yes |
+| Model router: the team picks models, and the Decider consults and reviews | no, one model | yes | yes | yes |
+| Tests in Relay's E2B sandboxes | no, on this machine | 300 min/month | 600 min/seat/month, pooled | 1,500 min/seat/month, pooled |
+| Minute packs ($10 = 500 min) | – | yes, cap one pack a month | yes, pooled | not sold this round |
+
+- **Pro** belongs to one person (`users.plan`).
+- **Team and Enterprise** belong to a team. `teams.plan` stays the paid/unpaid column every reader already asks through `lib/billing/lapse.ts`, and a new `teams.tier` (`team` or `enterprise`) says which paid plan it is. That keeps every existing plan check unchanged.
+- **Price lock.** A team on the $15 Team product keeps that price and gets Team.
+- **Trial.** Every account gets Pro for 14 days, once, with no card. It starts the first time the account's plan is asked for.
+- **What stays free:** everything else in the agent. Sessions, the daemon, goals and autonomous mode with gates, the Python kernel, subagents, compaction, refine, schedules, MCP, skills, recovery, blueprint detection, reports, spending ceilings, and the local browser profile.
+
+**How the agent knows its plan.**
+- **The request:** `GET /api/plan` with the machine's Relay sign-in. The answer:
+
+  ```json
+  {"plan": "free|pro|team|enterprise", "source": "none|trial|personal|team",
+   "team": {"slug": "…", "name": "…"} | null, "trial_ends_at": "…" | null, "renews_at": "…" | null,
+   "limits": {"queue_repositories": 1 | null, "unattended": bool, "router": bool, "sandbox_checks": bool},
+   "sandbox": {"period_start": "…", "used_minutes": n, "allowance_minutes": n, "pack_minutes": n,
+               "overage_cap_minutes": n} | null}
+  ```
+
+- **Cache:** the agent keeps the answer in `~/.relay/agent/plan.json` for an hour.
+- **Offline:** when the server cannot be reached, the last answer holds for 72 hours. After that the agent runs as Free until it can ask again.
+- **Signed out:** a signed-out machine is Free.
+- **Sessions:** a session reads the cache and never waits on the network. The CLI refreshes it in the background.
+
+**Where each limit is enforced.**
+- **Queue repositories.** `queue add` and `queue plan` refuse on Free while another repository's queue has queued or running tasks. Parked and verified tasks do not count.
+  - **`queue run` asks a narrower question** — is another repository being worked right now (a running task, or a live run lock) — decided while implementing this. The wider question deadlocks: a machine that arrives with two full queues, because a plan ended or the tasks predate this, would have each repository refused on the grounds of the other and could empty neither. Refusing new work in a second repository is the limit; refusing to finish work already there is a trap. One at a time still holds, which is what the limit says.
+- **Unattended runs.** `queue run --unattended` refuses on Free. A foreground `queue run`, with the terminal left open, still works.
+- **Router.**
+  - On Free, every queue tier is the default model and `models.tiers` is ignored, with a note. So the queue asks the Decider nothing.
+  - A new session starts on the default model, and `rlm(tier=…)` runs on the parent's model.
+  - An explicit `--model`, `/model` or `rlm(model=…)` is a person's choice and still works.
+  - `queue plan` works on Free, planned by the default model.
+- **Sandbox checks.**
+  - On Free the queue checks on this machine, and the report says why.
+  - The broker also refuses a Free account (402 `plan_required`), which the agent treats the same way.
+- **Minutes.**
+  - The broker counts minutes per UTC calendar month against the pool: a paid team's (Enterprise first, then most seats), else the person's own.
+  - Past the allowance it draws on packs, up to the owner's monthly overage cap (500 minutes by default). Past that, `quota_exhausted` sends checks back to this machine.
+  - The 60 minutes per task and 30 minutes per sandbox limits stay.
+- **Messages.** Each refusal is one line naming the plan that includes the feature and `relay upgrade`.
+
+**Commands.**
+- `relay plan [--json] [--refresh]` shows the plan, where it comes from, the trial or renewal date, the limits and the sandbox minutes.
+- `relay upgrade [pro|team] [--yearly]` opens `https://relayevals.com/upgrade`, which signs the person in and starts the checkout.
+- `relay downgrade` opens the plan page, where the billing portal cancels.
+
+**Billing.**
+- **Polar products:**
+  - Pro monthly and yearly (`POLAR_PRODUCT_PRO`, `POLAR_PRODUCT_PRO_YEARLY`);
+  - Team at $25/$240 (`POLAR_PRODUCT_TEAM_SEAT`, `POLAR_PRODUCT_TEAM_SEAT_YEARLY`);
+  - the sandbox pack (`POLAR_PRODUCT_SANDBOX_PACK`, one-time).
+  - The existing `POLAR_PRODUCT_TEAM` and `_YEARLY` stay, as the price-locked Team.
+- **Checkouts:**
+  - A Pro checkout's customer is `user:<id>`, and a team's stays its id.
+  - New team checkouts use the $25 products with at least five seats.
+- **Webhook:**
+  - It maps the product to the plan: Pro products set `users.plan`; either Team product sets `teams.plan`; contract products set `teams.tier = 'enterprise'`.
+  - It records the product id, so prices and revenue use the right price.
+  - A pack order adds 500 minutes to its buyer.
+
+**Not in this round** (PACKAGING_PLAN.md §14 order):
+- notifications at 80 and 100 percent of the allowance;
+- Enterprise overage billing;
+- cross-device sync;
+- report delivery by email or issue;
+- GitHub App triggers;
+- SSO and SCIM;
+- audit retention;
+- dedicated capacity;
+- the private broker.

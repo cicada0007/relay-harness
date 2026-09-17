@@ -14,6 +14,7 @@ import { convertToLlm } from "./messages.js";
 import { ModelRegistry } from "./model-registry.js";
 import { findInitialModel } from "./model-resolver.js";
 import { chooseTeamModel, ModelHealth, type TeamRole } from "./model-team.js";
+import { cachedPlan } from "./relay-account/plan.js";
 import type { ResourceLoader } from "./resource-loader.js";
 import { DefaultResourceLoader } from "./resource-loader.js";
 import { getDefaultSessionDir, SessionManager } from "./session-manager.js";
@@ -200,7 +201,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		!options.fixedModel &&
 		(options.scopedModels?.length ?? 0) === 0 &&
 		(options.rlmDepth ?? sessionManager.getHeader()?.rlmDepth ?? 0) === 0 &&
-		settingsManager.getAutoPlanner()
+		settingsManager.getAutoPlanner() &&
+		/* Choosing a model for the work is the router, and the router is part of
+		   Pro (D-63). Read from the cache, never the network: a session starting
+		   may not wait on an HTTP request, and a machine that has never asked
+		   starts on its default model, which is what Free is. */
+		cachedPlan(agentDir).plan.limits.router
 	) {
 		const planner = await chooseTeamModel("decider", {
 			registry: modelRegistry,

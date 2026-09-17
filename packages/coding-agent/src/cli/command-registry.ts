@@ -313,6 +313,36 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Turn automatic refinement back on",
 	},
 	{
+		path: ["plan"],
+		usage: "plan [--json] [--refresh]",
+		summary: "Show the plan this machine is on, what it allows and its sandbox minutes",
+		description:
+			"The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. A machine that is not signed in runs as Free. Nothing but the sign-in leaves the machine.",
+		options: [
+			"--json     Print the answer, and how old this machine's copy of it is",
+			"--refresh  Ask now rather than using the hour-old answer",
+		],
+	},
+	{
+		path: ["upgrade"],
+		usage: "upgrade [pro|team] [--yearly]",
+		summary: "Open the page that starts Pro, a team, or a pack of sandbox minutes",
+		description:
+			"Opens relayevals.com and prints the link. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it.",
+		options: [
+			"--yearly   Ask for the yearly price (monthly otherwise)",
+			"--pack     500 sandbox minutes, bought once",
+		],
+		examples: ["upgrade", "upgrade pro --yearly", "upgrade team"],
+	},
+	{
+		path: ["downgrade"],
+		usage: "downgrade",
+		summary: "Open your plan page, where invoices and cancelling are",
+		description:
+			"Cancelling keeps the plan until the period already paid for ends, and the agent keeps working afterwards on Free.",
+	},
+	{
 		path: ["panel"],
 		usage: "panel [--port <n>] [--no-open]",
 		summary: "Open the local control panel: setup, queues, runs, spend and brakes",

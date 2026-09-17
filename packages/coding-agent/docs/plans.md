@@ -1,0 +1,75 @@
+# Plans
+
+Relay is free. The agent, its sessions, the daemon, goals and autonomous runs, subagents, memory, skills, MCP, recovery, reports and your own completion gate cost nothing and always will.
+
+Four things are part of a paid plan, and all four are about doing more at once rather than doing it differently:
+
+| | Free | Pro | Team | Enterprise |
+|---|---|---|---|---|
+| The agent | everything | everything | everything | everything |
+| `relay queue` | one repository at a time | any number | any number | any number |
+| `relay queue run --unattended` | – | yes | yes | yes |
+| A model chosen for each task | – | yes | yes | yes |
+| Checks in Relay sandboxes | – | 300 min/month | 600 min/seat, pooled | 1,500 min/seat, pooled |
+
+Prices, seats and what a team adds on the web are on [relayevals.com/pricing](https://relayevals.com/pricing).
+
+```bash
+relay plan          # the plan this machine is on, and what it allows
+relay upgrade       # open the page that starts Pro or a team
+relay downgrade     # open your plan page: invoices, and cancelling
+```
+
+## How the agent knows
+
+A machine that is signed in to Relay asks `relayevals.com` which plan your account is on. A machine that is not signed in runs as Free, and asks nothing.
+
+- **Once an hour.** The answer is kept in `~/.relay/agent/plan.json` and reused.
+- **Three days offline.** When the server cannot be reached, the last answer holds for 72 hours. After that the machine runs as Free until it can ask again — it never stops working.
+- **Nothing waits on it.** A session reads the file, never the network. A queue run that cannot ask in five seconds proceeds on what it has.
+- **What is sent:** your sign-in, and nothing else. No code, no prompt, no path, no repository, no branch.
+- **Signing out** deletes the file.
+
+```bash
+relay plan --json       # the answer, and how old this machine's copy is
+relay plan --refresh    # ask now
+```
+
+## What each limit does
+
+**One repository at a time.** On Free, `relay queue add` and `relay queue plan` refuse while another repository's queue holds queued or running tasks. Finished, parked and removed tasks do not count, so a queue you have worked to the end never blocks the next repository and you never have to delete anything to move on.
+
+`relay queue run` refuses only while another repository is being worked right now, so a machine that already has two queues with tasks in them can empty both — one at a time.
+
+**Unattended runs.** On Free, `relay queue run --unattended` refuses. `relay queue run` in an open terminal works on every plan and does the same work — closing the terminal is the part that is Pro.
+
+**A model for each task.** With the router, a top model plans, routes and reviews while lighter models do the coding ([the model team](model-team.md)). Without it:
+
+- every queue tier is your default model, and `models.tiers` is ignored, with a note in the run;
+- the Decider is not consulted, and does not review;
+- a new session starts on your default model;
+- `rlm(tier=…)` runs the child on its parent's model;
+- `relay queue plan` still works, planned by your default model;
+- naming a model yourself — `--model`, `/model`, `rlm(model="provider/id")` — works on every plan.
+
+**Checks in Relay sandboxes.** With a plan, each queue task's test, lint and build run in a fresh sandbox ([the queue's checks](queue.md)). On Free they run on your machine, which is also what happens on any plan when a sandbox cannot be had. Either way the run report says where each check ran.
+
+## Sandbox minutes
+
+The one thing Relay meters. Minutes are counted from when a sandbox starts until it stops, per calendar month in UTC, against your plan's pool — your own on Pro, the team's on Team and Enterprise.
+
+- **Included:** Pro 300 a month; Team 600 per seat, shared; Enterprise 1,500 per seat, shared.
+- **More:** 500 minutes for $10, prepaid. They never expire.
+- **A cap:** by default a month draws at most 500 minutes from packs.
+- **When they run out:** checks run on your machine instead and the report says so. Work never stops for billing.
+- **Per task and per sandbox:** 60 minutes a task and 30 minutes a sandbox, on every plan.
+
+`relay plan` prints the month's minutes. Your model usage is never metered by Relay: that account is billed by whoever you connected with `/login`.
+
+## The trial
+
+Every account gets Pro for 14 days, once, with no card. It starts the first time your plan is asked for — the first time a signed-in machine runs a queue command, or when you open your plan page. Nothing is charged when it ends; the account goes back to Free and everything you ran stays as it is.
+
+## What a plan never changes
+
+A run passes when your own completion command exits zero. That command runs against your own code on every plan, and no plan, trial, outage or expiry changes what counts as done.

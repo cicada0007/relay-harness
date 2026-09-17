@@ -105,7 +105,7 @@ It never blocks, never retries and never delays a turn: if the report cannot be 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `relayUsageReporting` | boolean | `true` | Report what each session costs to the signed-in Relay account |
-| `sandboxChecks` | boolean | `true` | Run `relay queue` checks in Relay's E2B sandboxes when signed in; `false` keeps them on this machine. See [queue.md](queue.md#sandbox-checks) |
+| `sandboxChecks` | boolean | `true` | Run `relay queue` checks in Relay's E2B sandboxes when signed in and the plan includes them; `false` keeps them on this machine. See [queue.md](queue.md#sandbox-checks) and [plans.md](plans.md) |
 
 Turn it off from inside Relay:
 

@@ -61,6 +61,7 @@ import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queu
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
+import { busyQueues, secondRepositoryRefusal, unattendedRefusal } from "../core/queue/plan-gate.js";
 import {
 	type Ceiling,
 	checkAutonomyEnforced,
@@ -75,6 +76,7 @@ import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
+import { type PlanState, relayPlan, upgradeLine } from "../core/relay-account/plan.js";
 import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
@@ -234,6 +236,29 @@ export async function writeRunReport(input: {
 	});
 }
 
+/**
+ * THE PLAN, AND THE ROOM IT LEAVES (D-63).
+ *
+ * `queue add`, `queue plan` and `queue run` all start here, because all three
+ * put work into a repository's queue and Free works one repository's queue at a
+ * time. The scan of the other queues happens only when there is a limit to
+ * apply, so a paid machine pays nothing for the check.
+ *
+ * It answers with the plan as well, so the caller does not ask twice: a run
+ * needs the same answer for the router and for sandbox checks.
+ */
+async function queuePlanState(
+	identity: Pick<RepoIdentity, "owner" | "name">,
+	what: "add" | "run" = "add",
+): Promise<PlanState> {
+	const state = await relayPlan();
+	if (state.plan.limits.queueRepositories !== null) {
+		const refusal = secondRepositoryRefusal(state.plan.limits, await busyQueues(supervisorHome(), identity), what);
+		if (refusal !== undefined) throw new Error(refusal);
+	}
+	return state;
+}
+
 async function openQueue(cwd: string): Promise<OpenQueue> {
 	let identity: RepoIdentity;
 	try {
@@ -272,6 +297,7 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 	}
 
 	const { identity, store } = await openQueue(cwd);
+	await queuePlanState(identity);
 	const budgets = givenBudgets(turns, usd);
 	// D-56: a budget above a ceiling in force is refused before anything is added.
 	checkTaskBudgets(await policyOf(await store.read()), budgets);
@@ -340,6 +366,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	}
 
 	const { identity, dir, store } = await openQueue(cwd);
+	const plan = await queuePlanState(identity);
 	checkTaskBudgets(await policyOf(await store.read()), givenBudgets(turns, undefined));
 	const after = values.after;
 	if (after !== undefined) {
@@ -353,9 +380,15 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		settings: services.settingsManager,
 		registry: services.modelRegistry,
 		health: ModelHealth.create(getAgentDir()),
+		// D-63: planning works on every plan. Without the router it is the
+		// default model that splits the request, rather than the Decider tier.
+		router: plan.plan.limits.router,
 	});
 	for (const warning of routing.priceWarnings) {
 		console.error(`Warning: ${warning}.`);
+	}
+	for (const note of routerPlanNotes(routing)) {
+		console.log(note);
 	}
 	console.log(`Asking ${routing.policy.tiers.decider} to plan the request...`);
 	routing.onDeciderReplaced = ({ from, to, reason }) => {
@@ -482,11 +515,38 @@ export function formatPlan(
 }
 
 function printOneModelNote(routing: Routing): void {
+	const planNotes = routerPlanNotes(routing);
+	if (planNotes.length > 0) {
+		for (const note of planNotes) console.log(note);
+		return;
+	}
 	if (routing.oneModel) {
 		console.log(
 			`Every tier is ${routing.defaultModel}, so every task runs on it. Set models.tiers in settings to route tasks by size and risk.`,
 		);
 	}
+}
+
+/**
+ * What a run says about routing when the plan does not include it (D-63).
+ *
+ * Two different facts, and both are said or neither: every task runs on one
+ * model, and the tiers somebody wrote in settings were ignored rather than
+ * obeyed or refused. The second is only true when there were tiers to ignore,
+ * and saying it when there were none would be a puzzle rather than a note.
+ */
+function routerPlanNotes(routing: Routing): string[] {
+	if (!routing.routerWithoutPlan) return [];
+	return [
+		`Every task runs on ${routing.defaultModel}: ${lowerFirst(upgradeLine("choosing a model for each task, with one model planning and reviewing"))}`,
+		...(routing.ignoredTiers
+			? ["models.tiers is set and is not being used on this plan; nothing else in settings is affected."]
+			: []),
+	];
+}
+
+function lowerFirst(line: string): string {
+	return line.charAt(0).toLowerCase() + line.slice(1);
 }
 
 async function queueList(args: string[], cwd: string): Promise<number> {
@@ -859,12 +919,17 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			`The queue is quarantined${quarantined.reason ? ` (${quarantined.reason})` : ""}, so it cannot run. Lift the quarantine with ${APP_NAME} queue unquarantine first.`,
 		);
 	}
+	const plan = await queuePlanState(queue.identity, "run");
+	if (values.unattended) {
+		const refusal = unattendedRefusal(plan.plan.limits);
+		if (refusal !== undefined) throw new Error(refusal);
+	}
 	// Sync with relayevals.com resumes with a run when it is on (D-57). Never fatal.
 	await ensureRemoteAgent();
 	if (values.unattended) {
 		return startUnattended(queue, deadline, spendCapUsd);
 	}
-	return runForeground(queue, deadline, spendCapUsd);
+	return runForeground(queue, deadline, spendCapUsd, plan);
 }
 
 /** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
@@ -894,6 +959,8 @@ async function runForeground(
 	{ identity, dir, store }: OpenQueue,
 	deadline: number | undefined,
 	spendCapUsd: number | undefined,
+	/** The plan this machine is on (D-63): what the run may route and where its checks run. */
+	plan: PlanState,
 ): Promise<number> {
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
@@ -950,6 +1017,9 @@ async function runForeground(
 			settings: services.settingsManager,
 			registry: services.modelRegistry,
 			health: ModelHealth.create(getAgentDir()),
+			// D-63: without the router every tier is the default model, which is
+			// also what turns the Decider's routing, consults and reviews off.
+			router: plan.plan.limits.router,
 		});
 		model = routing.defaultModel;
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
@@ -994,6 +1064,7 @@ async function runForeground(
 			dir,
 			blueprint,
 			settingsManager: services.settingsManager,
+			plan,
 			onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
 		});
 		const router = new QueueRouter({ routing, budget, log });
@@ -1015,7 +1086,11 @@ async function runForeground(
 		log(
 			`autonomy ${policy.autonomy.value} (${describeLayer(policy.autonomy.from)}): verified tasks open ${draft ? "draft pull requests" : "pull requests ready for review"}; ${describeCeilings(policy)}`,
 		);
-		if (routing.oneModel) {
+		if (routing.routerWithoutPlan) {
+			// D-63: said once per run, and it names the plan rather than a setting
+			// that would change nothing on this one.
+			for (const note of routerPlanNotes(routing)) log(note);
+		} else if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
 				`routing is using one model: every task runs on ${model}, and the Decider is not consulted. Set models.tiers in settings to route tasks by size and risk`,
@@ -1123,6 +1198,8 @@ export function sandboxChecks(input: {
 	dir: string;
 	blueprint: Blueprint;
 	settingsManager: SettingsManager;
+	/** The plan this machine is on (D-63). Sandbox checks are part of Pro; Free checks here. */
+	plan?: PlanState;
 	onMinutes: (task: Task, minutes: number, durationMs: number) => void;
 }): { runner?: SandboxCheckRunner; note: string } {
 	const { identity, blueprint, settingsManager } = input;
@@ -1133,6 +1210,15 @@ export function sandboxChecks(input: {
 	if (!account?.server) {
 		return {
 			note: "checks run on this machine: sign in with /account login to run them in Relay sandboxes",
+		};
+	}
+	/* D-63: the agent refuses first, and the broker refuses too (402
+	   `plan_required`). Both, on purpose — this one keeps a Free run from
+	   sending a repository's files to a service that will not run them, and the
+	   broker's keeps the promise true for a machine running an older build. */
+	if (input.plan !== undefined && !input.plan.plan.limits.sandboxChecks) {
+		return {
+			note: `checks run on this machine: ${lowerFirst(upgradeLine("running them in Relay sandboxes"))}`,
 		};
 	}
 	const repoKey = createHash("sha256")
