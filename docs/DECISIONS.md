@@ -883,8 +883,8 @@ Decided 17 Sep 2026, from the same live run as D-61.
   - three build on each other (delete, then validate, then docs);
   - three build on nothing (search, relative times, header count).
 - All six were verified in E2B sandboxes, 108 tests passing. But four of them change `public/app.js` from the same base.
-- The hidden judge merges verified branches in plan order. The last three conflicted in `public/app.js`, so the merged result met 4 of 7 requirements; search and relative times were missing.
-- The earlier routed runs (routed4, routed5) planned two chained tasks and met all 7.
+- The hidden judge merges verified branches in plan order. The last three conflicted in `public/app.js`, so the merged result met 4 of its 6 requirements; search and relative times were missing. Its regression check (R0) passed.
+- The earlier routed runs (routed4, routed5) planned two chained tasks and met all 6.
 - The Decider's run review saw the conflict and listed it under Needs you, so the person still had an integration pass to do in the morning.
 
 **Decision.**
@@ -898,5 +898,12 @@ Decided 17 Sep 2026, from the same live run as D-61.
   - No extra model call is made.
 
 **Trade-off.** A task on a line starts only once the task before it is verified, and is parked when that task is parked (D-47). A plan with no shared files keeps its independent tasks.
+
+**Result.** The same request, planned and run on this branch (team096):
+- **Plan:** the Decider chained the five tasks that change `public/app.js`, and branched the README task after validation. The check had nothing left to move.
+- **Run:** all six tasks were verified in E2B sandboxes, with 135 tests passing, for $2.45 including planning. The branches merged with no conflict, and the judge met 6 of 6 requirements.
+- **Retry:** t0004's first attempt failed a browser test in its sandbox, although the worker had reported its checks green. The retry fixed the test.
+
+**Also fixed, from the same run.** An attempt's history keeps the last 2,000 characters of a failure. For long gate output that cut off the line saying which gate failed, so the run log's `detail` for that attempt read "d". The history now keeps the first line, then "...", then the end of the output.
 
 **Not done.** The check trusts the Decider's `files`. A task that changes a file it did not list can still conflict. The run review still reads the diffs and lists conflicts under Needs you.

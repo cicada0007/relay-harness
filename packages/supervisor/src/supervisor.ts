@@ -274,7 +274,7 @@ async function runAttempt(
 		...(turns === undefined ? {} : { turns }),
 		...(budget ? { budget } : {}),
 		...extra,
-		...(extra.detail === undefined ? {} : { detail: extra.detail.slice(-MAX_HISTORY_DETAIL_CHARS) }),
+		...(extra.detail === undefined ? {} : { detail: historyDetail(extra.detail) }),
 	});
 
 	log(`${task.id} attempt ${attempt}/${task.maxAttempts} started on ${task.branch} from ${base}`);
@@ -1214,6 +1214,20 @@ function attemptFinished(record: AttemptRecord): TaskEvent {
 		...(record.gates && record.gates.length > 0 ? { gates: record.gates } : {}),
 		...(record.detail ? { detail: record.detail.split("\n", 1)[0] } : {}),
 	};
+}
+
+/**
+ * A failure as an attempt's history keeps it: whole when short, else its first line, which says what failed, over the
+ * end of the output, which holds the error. The run log shows the first line, so cutting the start off would leave it a
+ * fragment of the output.
+ */
+export function historyDetail(detail: string): string {
+	if (detail.length <= MAX_HISTORY_DETAIL_CHARS) {
+		return detail;
+	}
+	const first = (detail.split("\n", 1)[0] ?? "").slice(0, 300);
+	const gap = "\n...\n";
+	return `${first}${gap}${detail.slice(-(MAX_HISTORY_DETAIL_CHARS - first.length - gap.length))}`;
 }
 
 function parkReason(failure: string, attempt: number, maxAttempts: number): string {

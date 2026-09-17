@@ -6,7 +6,7 @@ import { RunEventLog } from "../src/events.js";
 import { ensureWorktree, pushBranch } from "../src/git.js";
 import { writeRunReport } from "../src/report/write.js";
 import { QueueStore } from "../src/store.js";
-import { type QueueCommands, runSupervisor } from "../src/supervisor.js";
+import { historyDetail, type QueueCommands, runSupervisor } from "../src/supervisor.js";
 import type {
 	PublishContext,
 	PullRequestRef,
@@ -1190,6 +1190,20 @@ describe("runSupervisor", () => {
 		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
 		expect(report).toContain("t0001 Unreviewed was verified in a clean checkout of");
 		expect(report).toContain("Sorted into major and minor by file type.");
+	});
+});
+
+describe("an attempt's failure in its history", () => {
+	it("keeps a long failure's first line, which the run log shows, over the end of its output", () => {
+		const output = Array.from({ length: 200 }, (_, index) => `line ${index} of the browser test output`).join("\n");
+		const failure = `Gate \`npm run test:browser\` exited 1 in sandbox ibx16d2m9attj4wneceg0.\n\n${output}`;
+		const kept = historyDetail(failure);
+
+		expect(kept.length).toBeLessThanOrEqual(2000);
+		expect(kept.split("\n", 1)[0]).toBe("Gate `npm run test:browser` exited 1 in sandbox ibx16d2m9attj4wneceg0.");
+		expect(kept).toContain("\n...\n");
+		expect(kept.endsWith("line 199 of the browser test output")).toBe(true);
+		expect(historyDetail("Gate `npm test` exited 1.\n\nshort")).toBe("Gate `npm test` exited 1.\n\nshort");
 	});
 });
 
