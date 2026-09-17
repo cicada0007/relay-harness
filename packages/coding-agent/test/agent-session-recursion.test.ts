@@ -1342,6 +1342,68 @@ describe("AgentSession rlm recursion", () => {
 		});
 	});
 
+	it("tells a parent that is still working that its child finished, before its next model call", async () => {
+		// The orchestration failure seen in the field: a parent kept working after delegating, never
+		// ended its turn, and so never learned its children had finished, and redid their work.
+		const hostedChild = createSession({ streamFn: () => streamAnswer("worker finished the schema") });
+		let parent: AgentSession | undefined;
+		const noticeQueued = () =>
+			(parent as unknown as { _durableRlmTerminalNoticeActionIds: Set<string> })._durableRlmTerminalNoticeActionIds
+				.size > 0;
+		const tool = {
+			name: "delegate_then_continue",
+			description: "Spawn a worker, then keep going",
+			label: "delegate",
+			parameters: Type.Object({}),
+			execute: async () => {
+				if (!parent) throw new Error("no parent");
+				await parent.runRlmChild("build the schema", { name: "busy-worker" });
+				await waitFor(() => hostedChild.messages.some((message) => message.role === "assistant"));
+				await waitFor(noticeQueued);
+				return { content: [{ type: "text" as const, text: "delegated" }], details: {} };
+			},
+		};
+		const replies: string[] = [];
+		parent = createSession({
+			customTools: [tool],
+			subagentRuntimeHost: {
+				createRlmSubagentRuntime: async () => ({ session: hostedChild }),
+				deleteRlmSubagentRuntime: async () => {},
+			},
+			streamFn: (_model, context) => {
+				const sawNotice = JSON.stringify(context.messages).includes("busy-worker");
+				const toolResults = context.messages.filter((message) => message.role === "toolResult").length;
+				const stream = createAssistantMessageEventStream();
+				queueMicrotask(() => {
+					if (toolResults === 0 && !sawNotice) {
+						stream.push({
+							type: "done",
+							reason: "toolUse",
+							message: {
+								...assistantMessage(""),
+								content: [{ type: "toolCall" as const, id: "delegate-1", name: tool.name, arguments: {} }],
+								stopReason: "toolUse" as const,
+							},
+						});
+						return;
+					}
+					const text = sawNotice ? "the worker is done; I will not redo it" : "kept working without knowing";
+					replies.push(text);
+					stream.push({ type: "done", reason: "stop", message: assistantMessage(text) });
+				});
+				return stream;
+			},
+		});
+
+		await parent.prompt("delegate the schema");
+		await vi.waitFor(() => expect(replies).toContain("the worker is done; I will not redo it"));
+		expect(replies).not.toContain("kept working without knowing");
+		const notice = parent.messages.find(
+			(message) => message.role === "custom" && message.customType === "rlm_child_terminal_notice",
+		);
+		expect(notice).toMatchObject({ details: { kind: "completed_without_reply", sessionName: "busy-worker" } });
+	});
+
 	it("reports a child whose model request failed as a failure, not as completed without a reply", async () => {
 		const root = createSession({
 			settingsManager: SettingsManager.inMemory({ retry: { enabled: false } }),

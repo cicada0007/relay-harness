@@ -729,8 +729,9 @@ class HarnessState:
             "harness skill entries are Python REPL skills and must include a Python reference plus arguments. "
             "Spawn a subagent spec by composing a concise task prompt and calling "
             "handle = await rlm('sub-task'); admission returns immediately with rlm_child_id, name, session_dir, "
-            "and model, never the child's answer. Results arrive only through explicit agent_message replies or "
-            "files; children reply with await agent_message.send(message, receiver_role='parent'). Use "
+            "and model, never the child's answer. Results arrive through explicit agent_message replies, files, "
+            "or the notice sent when a child finishes without replying; children reply with "
+            "await agent_message.send(message, receiver_role='parent'). Do not redo a child's task while it runs. Use "
             "await rlm.list_subagents() to recover direct child handles and await agent_message.send(..., "
             "receiver_role='child', receiver_name=handle.name) for follow-ups.",
         ]

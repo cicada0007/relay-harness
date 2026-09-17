@@ -4727,7 +4727,11 @@ export class AgentSession {
 
 	private _enqueueRlmTerminalNoticeAction(message: CustomMessage): void {
 		this._assertRlmTerminalNotice(message);
-		const action = this._createPreparedTurnAction("followUp", message.content as string, undefined, {
+		// A parent that is still working hears at its next turn boundary, as it would an agent message.
+		// As a follow-up alone, a parent that kept working never learned its children had finished, and
+		// redid their work. An idle parent keeps the follow-up, which waits for the next resume.
+		const schedule: SessionInputSchedule = this.isStreaming ? "steer" : "followUp";
+		const action = this._createPreparedTurnAction(schedule, message.content as string, undefined, {
 			message,
 			suppressAutonomousContinuation: true,
 			resumeIfIdle: false,
