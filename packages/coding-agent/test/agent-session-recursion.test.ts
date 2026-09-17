@@ -24,6 +24,7 @@ import type { LoadExtensionsResult } from "../src/core/extensions/index.js";
 import { type HostRequestHandlers, ReplKernelManager } from "../src/core/kernel/index.js";
 import { convertToLlm } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import type { TeamRole } from "../src/core/model-team.js";
 import {
 	createDefaultRlmSubagentSessionName,
 	createRlmDeleteSubagentHostHandler,
@@ -190,6 +191,8 @@ describe("AgentSession rlm recursion", () => {
 			sessionManager?: SessionManager;
 			settingsManager?: SettingsManager;
 			extensionsResult?: LoadExtensionsResult;
+			teamRole?: TeamRole;
+			fixedModel?: boolean;
 		} = {},
 	): AgentSession {
 		const authStorage = AuthStorage.create(join(tempDir, "auth.json"));
@@ -242,6 +245,8 @@ describe("AgentSession rlm recursion", () => {
 			rlmDepth: options.depth,
 			rlmMaxDepth: options.maxDepth,
 			rlmSessionDir: options.rlmSessionDir,
+			teamRole: options.teamRole,
+			fixedModel: options.fixedModel,
 		});
 		return session;
 	}
@@ -1402,6 +1407,129 @@ describe("AgentSession rlm recursion", () => {
 			(message) => message.role === "custom" && message.customType === "rlm_child_terminal_notice",
 		);
 		expect(notice).toMatchObject({ details: { kind: "completed_without_reply", sessionName: "busy-worker" } });
+	});
+
+	function refusingStream(refused: string, answered: string[]): StreamFn {
+		return (streamModel) => {
+			answered.push(streamModel.id);
+			const stream = createAssistantMessageEventStream();
+			queueMicrotask(() => {
+				if (streamModel.id !== refused) {
+					stream.push({ type: "done", reason: "stop", message: assistantMessage(`planned on ${streamModel.id}`) });
+					return;
+				}
+				const failed: AssistantMessage = {
+					...assistantMessage(""),
+					model: streamModel.id,
+					stopReason: "error",
+					errorMessage:
+						"Provider rejected the request (invalid_request_error, 400): Claude Code 2.1.75 does not support this model; version 2.1.251 or newer is required.",
+					diagnostics: [
+						{
+							type: "provider_stream_failure",
+							timestamp: Date.now(),
+							details: { kind: "invalid_request", status: 400, providerErrorType: "invalid_request_error" },
+						},
+					],
+				};
+				stream.push({ type: "error", reason: "error", error: failed });
+				stream.end(failed);
+			});
+			return stream;
+		};
+	}
+
+	it("moves a planner the provider refuses to the next top model and runs the turn again", async () => {
+		const answered: string[] = [];
+		const planner = createSession({
+			settingsManager: SettingsManager.inMemory({ retry: { enabled: false } }),
+			streamFn: refusingStream("claude-fable-5-1", answered),
+			teamRole: "decider",
+		});
+		planner.agent.state.model = getModel("anthropic", "claude-fable-5-1")!;
+		const fallbacks: unknown[] = [];
+		planner.subscribe((event) => {
+			if (event.type === "model_fallback") fallbacks.push(event);
+		});
+
+		await planner.prompt("plan the platform");
+		await vi.waitFor(() => expect(answered).toEqual(["claude-fable-5-1", "claude-fable-5"]));
+		await planner.agent.waitForIdle();
+
+		expect(planner.model?.id).toBe("claude-fable-5");
+		expect(planner.teamRole).toBe("decider");
+		expect(fallbacks).toEqual([
+			expect.objectContaining({
+				from: "anthropic/claude-fable-5-1",
+				to: "anthropic/claude-fable-5",
+				role: "decider",
+				reason: expect.stringContaining("does not support this model"),
+			}),
+		]);
+		const assistants = planner.messages.filter((message) => message.role === "assistant") as AssistantMessage[];
+		expect(assistants.map((message) => message.stopReason)).toEqual(["stop"]);
+
+		// The refusal is remembered: the next run skips Fable 5.1 without asking it again.
+		await planner.prompt("plan the next part");
+		await vi.waitFor(() => expect(answered).toEqual(["claude-fable-5-1", "claude-fable-5", "claude-fable-5"]));
+	});
+
+	it("leaves a model a person chose alone, and shows its error", async () => {
+		const answered: string[] = [];
+		const own = createSession({
+			settingsManager: SettingsManager.inMemory({ retry: { enabled: false } }),
+			streamFn: refusingStream("claude-fable-5-1", answered),
+			teamRole: "decider",
+		});
+		await own.setModel(getModel("anthropic", "claude-fable-5-1")!);
+		expect(own.teamRole).toBeUndefined();
+
+		await own.prompt("plan it");
+		await own.agent.waitForIdle();
+		expect(answered).toEqual(["claude-fable-5-1"]);
+		expect(own.model?.id).toBe("claude-fable-5-1");
+		const last = own.messages.at(-1) as AssistantMessage;
+		expect(last).toMatchObject({ stopReason: "error", errorMessage: expect.stringContaining("does not support") });
+	});
+
+	it("runs each child on the tier its planner chose, the worker tier by default", async () => {
+		const hosted: AgentSession[] = [];
+		const root = createSession({
+			subagentRuntimeHost: {
+				createRlmSubagentRuntime: async (options) => {
+					const child = createSession({ depth: 1 });
+					child.agent.state.model = options.model;
+					hosted.push(child);
+					return { session: child };
+				},
+				deleteRlmSubagentRuntime: async () => {},
+			},
+		});
+
+		const worker = await root.runRlmChild("build the API", { name: "api" });
+		const light = await root.runRlmChild("rename a variable", { name: "rename", tier: "fast" });
+		const hard = await root.runRlmChild("design the schema", { name: "design", tier: "planner" });
+		expect(worker.model).toBe("anthropic/claude-sonnet-5");
+		expect(light.model).toBe("anthropic/claude-haiku-4-5");
+		expect(hard.model).toBe("anthropic/claude-fable-5-1");
+		await vi.waitFor(() => expect(hosted).toHaveLength(3));
+		expect(hosted.map((child) => child.teamRole)).toEqual(["strong", "fast", "decider"]);
+
+		const named = await root.runRlmChild("use this one", { name: "named", model: "anthropic/claude-opus-5" });
+		expect(named.model).toBe("anthropic/claude-opus-5");
+		await vi.waitFor(() => expect(hosted).toHaveLength(4));
+		expect(hosted[3]?.teamRole).toBeUndefined();
+
+		await expect(
+			root.runRlmChild("x", { name: "both", tier: "fast", model: "anthropic/claude-opus-5" }),
+		).rejects.toThrow("Pass either tier or model to rlm, not both.");
+		await expect(root.runRlmChild("x", { name: "odd", tier: "frontier" })).rejects.toThrow(
+			'rlm tier must be "strong"',
+		);
+
+		const fixed = createSession({ fixedModel: true });
+		const kept = await fixed.runRlmChild("fixed task", { name: "fixed" });
+		expect(kept.model).toBe("anthropic/claude-sonnet-4-5");
 	});
 
 	it("reports a child whose model request failed as a failure, not as completed without a reply", async () => {

@@ -496,6 +496,7 @@ describe("the Decider's reviews (D-49)", () => {
 			priceWarnings: [],
 			defaultModel: worker,
 			unset: [],
+			auto: [],
 			oneModel,
 			registry,
 		};

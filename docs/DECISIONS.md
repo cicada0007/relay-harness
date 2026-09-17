@@ -806,3 +806,42 @@ Decided 17 Sep 2026, after the founder's "avaken the subagents" run.
 - **Checked by:**
   - a new recursion test, in which a parent calls a tool that spawns a child and must see the child's notice before its next model call (it failed before the change);
   - a live Haiku run on a separate daemon, in which both notices arrived between the parent's tool calls and it wrote its summary only after the second.
+
+### D-60 Top models plan, lighter models execute
+
+Decided 17 Sep 2026. The founder asked that planning and decisions run on the top models (Fable 5.1, Fable 5, GPT-5.6 Astra, Opus 5) and execution on lighter ones (Sonnet 5, Opus 4.7, GPT-5.6 Sol, Terra), chosen smartly. They chose:
+- a new session plans on a top model unless they pick one;
+- a refused Fable 5.1 is skipped and the next model used. Relay's reported Claude Code version stays as it is.
+
+**Decision.** The queue's three tiers (D-46) become the model team for every agent:
+- decider plans;
+- strong works;
+- fast does small, mechanical work.
+
+Each tier has a best-first list (`core/model-team.ts`):
+- **decider:** Fable 5.1, Fable 5, GPT-5.6 Astra, Opus 5, GPT-5.5;
+- **strong:** Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra;
+- **fast:** Haiku 4.5, GPT-5.6 Luna, GPT-5.6 Terra.
+
+A tier set in `models.tiers` still wins. An unset tier takes the first model the machine's sign-ins can run, and the default model when none can.
+
+- **New sessions.**
+  - A new top-level session with no model chosen for it starts on the decider tier and is marked with that team role.
+  - `--model` and `/model` are a person's choice, and clear the role.
+  - The saved default model is only the fallback. `/model` saves it, so it would otherwise keep a session on whatever was last picked.
+  - `models.autoPlanner: false` restores the old start.
+- **Children.**
+  - `rlm(task)` without `model` runs on the strong tier; `tier='fast'` and `tier='decider'` are the planner's choice per child.
+  - The guidance says when to use each, and lists the models.
+  - A child of a fixed-model session (a queue task) keeps that model.
+- **Queue.** An unset tier uses its team model; `relay queue run --model` keeps its old meaning.
+- **Refusals.**
+  - A session whose model the team chose, top-level or child, handles a refusal itself: an unsupported or unknown model, a plan that excludes it, or a usage limit beyond the retry wait.
+  - It records the model in `model-health.json` for six hours, or until the provider's stated time. Then it moves to the tier's next model and runs the turn again.
+  - The terminal shows "*model* was refused … Continuing on *model*".
+  - A person's own model is never replaced.
+  - Rate limits, overload and malformed requests keep the ordinary retry.
+- **Panel.** The Models page is now "Model team": each tier's model, whether it was set or chosen, and its list.
+- **Not done.**
+  - GPT-5.6 Astra is not in this build's model catalog, so the list skips it until it is.
+  - A per-task automatic tier for children is left to the planner, which chooses it in the prompt.

@@ -136,17 +136,18 @@ await rlm.run("subtask")
 Supported `rlm.run` options are:
 
 - `name`: a unique readable child session name;
-- `model`: an exact `provider/model` selector from `rlm.find_models()`; and
+- `tier`: `strong` (default), `fast` or `decider`, which picks the child's model from the [model team](model-team.md);
+- `model`: an exact `provider/model` selector from `rlm.find_models()`, instead of `tier`; and
 - `thinking`: an explicit child reasoning level; must be valid for the resolved child model, defaults to the parent level (clamped to the child model).
 
-Unknown options fail instead of being ignored. Model search is bounded to active, non-expired credentials. If an exact selection is unavailable or fails auth preflight, spawn fails instead of silently falling back to another model. A child otherwise inherits the parent model.
+Unknown options fail instead of being ignored. Model search is bounded to active, non-expired credentials. If an exact selection is unavailable or fails auth preflight, spawn fails instead of silently falling back to another model. Without `model`, the child takes its tier's model; a session whose model is fixed (a `relay queue` task) passes its own model on. When nothing on the tier's list can run, the child inherits the parent model.
 
 ## Child Execution
 
 `AgentSession.runRlmChild()` performs the following sequence:
 
 1. Check `RLM_DEPTH < RLM_MAX_DEPTH`.
-2. Resolve the requested model or inherit the parent model.
+2. Resolve the requested model, or the tier's model, or inherit the parent model.
 3. Create a `sub-xxxxxxxx` child directory under the parent artifact directory.
 4. Admit the task into the parent registry and return its `RLMSpawnHandle`.
 5. In detached work, create a child `SessionManager`, `Agent`, and `AgentSession`.

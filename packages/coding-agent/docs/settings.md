@@ -270,9 +270,10 @@ How `relay queue` picks a model for each task (see [queue.md](queue.md#routing))
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `models.tiers.decider` | string | default model | Plans requests, and sizes up tasks added as text or from an issue |
-| `models.tiers.strong` | string | default model | Works large, cross-file, risky and test-writing tasks |
-| `models.tiers.fast` | string | default model | Works small, low-risk tasks that have tests, and research |
+| `models.tiers.decider` | string | the team's planner | Plans new sessions and requests, and sizes up tasks added as text or from an issue |
+| `models.tiers.strong` | string | the team's worker | Child agents, and large, cross-file, risky and test-writing tasks |
+| `models.tiers.fast` | string | the team's light worker | Small child tasks, and small, low-risk tasks that have tests, and research |
+| `models.autoPlanner` | boolean | `true` | A new session plans on the decider tier unless you choose its model |
 | `models.suitability` | object[] | the table in queue.md | Rows that replace the default table; the first match wins |
 | `models.deciderShare` | number | `0.15` | The Decider's share of `relay queue run --spend-cap`, for routing, consults and reviews |
 
@@ -293,6 +294,7 @@ How `relay queue` picks a model for each task (see [queue.md](queue.md#routing))
 ```
 
 - **Row conditions:** `size` (S, M, L), `risk` (low, medium, high) and `kind` (code, tests, research) each take one value or a list. `crossFile`, `singleLanguage` and `testsExist` take true or false. A row with a list of conditions matches when any of them holds.
+- **Unset tiers:** each takes the first model on its [model team](model-team.md) list that your sign-ins can run, and the default model when none can.
 - **Project settings:** a project's `models.tiers` replace the global ones one tier at a time.
 - **Checked at start:** the settings are checked when `relay queue run` or `relay queue plan` starts, and a bad value stops it with the setting's name. So does a tier whose model your account cannot run (a ChatGPT account runs only some Codex models); the message lists the models it can run.
 ### Markdown

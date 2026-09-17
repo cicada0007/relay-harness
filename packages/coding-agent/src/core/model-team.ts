@@ -1,0 +1,257 @@
+/**
+ * The model team (D-60): top models plan and decide, lighter models execute.
+ *
+ * Three roles, named as `relay queue` already names them (D-46):
+ * - `decider`, the planner: the session a person talks to, and the queue's Decider;
+ * - `strong`, the worker: a child agent doing an implementation task;
+ * - `fast`, the light worker: a child doing a small, mechanical task.
+ *
+ * A role pinned in `models.tiers` uses that model. An unpinned role takes the first candidate below that this machine's
+ * sign-ins can run and that has not been refused recently. When a provider refuses a model the team chose (an
+ * unsupported model, a model the plan does not include, a usage limit that outlasts the wait), the model is set aside for
+ * a while and the next candidate takes over, so a team keeps working without anyone editing settings.
+ */
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { Api, AssistantMessage, Model } from "@relay/ai";
+import type { ModelRegistry } from "./model-registry.js";
+import type { SettingsManager } from "./settings-manager.js";
+
+export type TeamRole = "decider" | "strong" | "fast";
+
+export const TEAM_ROLES: readonly TeamRole[] = ["decider", "strong", "fast"];
+
+/**
+ * Candidates per role, best first. A candidate the model catalog does not know, or that no sign-in on this machine can
+ * run, is skipped, so a list can name models before they reach every account.
+ */
+export const TEAM_CANDIDATES: Readonly<Record<TeamRole, readonly string[]>> = {
+	decider: [
+		"anthropic/claude-fable-5-1",
+		"anthropic/claude-fable-5",
+		"openai-codex/gpt-5.6-astra",
+		"openai/gpt-5.6-astra",
+		"anthropic/claude-opus-5",
+		"openai-codex/gpt-5.5",
+	],
+	strong: [
+		"anthropic/claude-sonnet-5",
+		"anthropic/claude-opus-4-7",
+		"openai-codex/gpt-5.6-sol",
+		"openai-codex/gpt-5.6-terra",
+	],
+	fast: ["anthropic/claude-haiku-4-5", "openai-codex/gpt-5.6-luna", "openai-codex/gpt-5.6-terra"],
+};
+
+/** What a person or a planner may write for a role. */
+const ROLE_ALIASES: Readonly<Record<string, TeamRole>> = {
+	decider: "decider",
+	planner: "decider",
+	top: "decider",
+	strong: "strong",
+	worker: "strong",
+	executor: "strong",
+	fast: "fast",
+	light: "fast",
+	small: "fast",
+};
+
+/** A role from a name or an alias, or undefined. */
+export function teamRoleFromName(value: unknown): TeamRole | undefined {
+	return typeof value === "string" ? ROLE_ALIASES[value.trim().toLowerCase()] : undefined;
+}
+
+/** How long a refused model is set aside when the provider gives no time of its own. */
+export const DEFAULT_REFUSAL_HOLD_MS = 6 * 60 * 60 * 1000;
+
+interface HealthRecord {
+	until: number;
+	reason: string;
+}
+
+interface HealthFile {
+	version: 1;
+	models: Record<string, HealthRecord>;
+}
+
+/**
+ * Models a provider refused, and until when. Kept in `model-health.json` beside the settings so every session and every
+ * child on the machine skips a refused model, not only the one that hit the refusal.
+ */
+export class ModelHealth {
+	private constructor(
+		private readonly file: string | undefined,
+		private records: Record<string, HealthRecord>,
+	) {}
+
+	static create(agentDir: string): ModelHealth {
+		const file = join(agentDir, "model-health.json");
+		return new ModelHealth(file, ModelHealth.read(file));
+	}
+
+	static inMemory(records: Record<string, HealthRecord> = {}): ModelHealth {
+		return new ModelHealth(undefined, { ...records });
+	}
+
+	private static read(file: string): Record<string, HealthRecord> {
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+			if (!parsed || typeof parsed !== "object") return {};
+			const models = (parsed as { models?: unknown }).models;
+			if (!models || typeof models !== "object") return {};
+			const records: Record<string, HealthRecord> = {};
+			for (const [name, value] of Object.entries(models as Record<string, unknown>)) {
+				const until = (value as { until?: unknown } | null)?.until;
+				const reason = (value as { reason?: unknown } | null)?.reason;
+				if (typeof until === "number" && Number.isFinite(until)) {
+					records[name] = { until, reason: typeof reason === "string" ? reason.slice(0, 300) : "" };
+				}
+			}
+			return records;
+		} catch {
+			return {};
+		}
+	}
+
+	private reload(): void {
+		if (this.file) this.records = ModelHealth.read(this.file);
+	}
+
+	/** Why a model is set aside right now, or undefined when it may be used. */
+	refusal(name: string, now = Date.now()): string | undefined {
+		this.reload();
+		const record = this.records[name];
+		return record && record.until > now ? record.reason || "refused recently" : undefined;
+	}
+
+	markRefused(name: string, reason: string, until: number, now = Date.now()): void {
+		this.reload();
+		const kept: Record<string, HealthRecord> = {};
+		for (const [key, record] of Object.entries(this.records)) {
+			if (record.until > now) kept[key] = record;
+		}
+		kept[name] = { until, reason: reason.slice(0, 300) };
+		this.records = kept;
+		if (!this.file) return;
+		try {
+			mkdirSync(dirname(this.file), { recursive: true });
+			const temp = `${this.file}.${process.pid}.tmp`;
+			const body: HealthFile = { version: 1, models: kept };
+			writeFileSync(temp, `${JSON.stringify(body, null, "\t")}\n`, { mode: 0o600 });
+			renameSync(temp, this.file);
+		} catch {
+			// A record that could not be saved still holds for this process.
+		}
+	}
+}
+
+export function modelName(model: Pick<Model<Api>, "provider" | "id">): string {
+	return `${model.provider}/${model.id}`;
+}
+
+export interface TeamChoiceOptions {
+	registry: ModelRegistry;
+	settings: SettingsManager;
+	health: ModelHealth;
+	/** Models not to choose, such as the one just refused. */
+	exclude?: readonly string[];
+	now?: number;
+}
+
+export interface TeamChoice {
+	model: Model<Api>;
+	/** "pinned" when `models.tiers` names the model, "auto" when the candidate list chose it. */
+	source: "pinned" | "auto";
+}
+
+/**
+ * The model a role uses now: the pinned one when it can run and was not refused, else the first runnable candidate.
+ * Undefined when nothing on the list can run, so the caller keeps its own fallback.
+ */
+export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions): Promise<TeamChoice | undefined> {
+	const { registry, settings, health } = options;
+	const now = options.now ?? Date.now();
+	const excluded = new Set((options.exclude ?? []).map((name) => name.toLowerCase()));
+	const executable = new Set((await registry.getExecutableModels()).map((model) => modelName(model).toLowerCase()));
+	const usable = (name: string): Model<Api> | undefined => {
+		const slash = name.indexOf("/");
+		if (slash <= 0) return undefined;
+		const model = registry.find(name.slice(0, slash), name.slice(slash + 1));
+		if (!model) return undefined;
+		const key = modelName(model).toLowerCase();
+		if (excluded.has(key) || !executable.has(key) || !registry.hasConfiguredAuth(model)) return undefined;
+		if (health.refusal(modelName(model), now)) return undefined;
+		return model;
+	};
+	const pinned = settings.getModelsSettings().tiers?.[role]?.trim();
+	if (pinned) {
+		const model = usable(pinned);
+		if (model) return { model, source: "pinned" };
+	}
+	for (const candidate of TEAM_CANDIDATES[role]) {
+		const model = usable(candidate);
+		if (model) return { model, source: "auto" };
+	}
+	return undefined;
+}
+
+const MODEL_REFUSAL =
+	/(does not|doesn't|do not|cannot|can't) (support|access|use)[^.]{0,40}model|model[^.]{0,60}(not (found|supported|available|allowed|enabled)|does not exist|unsupported|unavailable|deprecated|retired)|(unknown|unsupported|invalid|unavailable) model|model_not_found|not_found_error|no access to (this )?model/i;
+
+/**
+ * Whether an assistant error means the model itself cannot be used from here, as opposed to a transient failure the
+ * retry loop should wait out. Returns when to try the model again, or undefined when the error is not a refusal.
+ */
+export function modelRefusal(
+	message: AssistantMessage,
+	now = Date.now(),
+): { until: number; reason: string } | undefined {
+	if (message.stopReason !== "error" || !message.errorMessage) return undefined;
+	const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure");
+	const details = (failure?.details ?? {}) as {
+		kind?: unknown;
+		status?: unknown;
+		retryAt?: unknown;
+		providerErrorType?: unknown;
+	};
+	const kind = typeof details.kind === "string" ? details.kind : undefined;
+	const text = message.errorMessage;
+	const reason = text.replace(/\s+/g, " ").trim().slice(0, 300);
+	const type = typeof details.providerErrorType === "string" ? details.providerErrorType : "";
+	if (kind === "quota" || /usage_not_included/i.test(type)) {
+		// A plan that does not include the model, or an allowance spent until a stated time.
+		const retryAt = typeof details.retryAt === "number" && details.retryAt > now ? details.retryAt : undefined;
+		return { until: retryAt ?? now + DEFAULT_REFUSAL_HOLD_MS, reason };
+	}
+	if ((kind === "invalid_request" || kind === "auth" || kind === undefined) && MODEL_REFUSAL.test(text)) {
+		return { until: now + DEFAULT_REFUSAL_HOLD_MS, reason };
+	}
+	if (details.status === 404 && /model/i.test(text)) {
+		return { until: now + DEFAULT_REFUSAL_HOLD_MS, reason };
+	}
+	return undefined;
+}
+
+/** A short name for a model: "Fable 5.1", "GPT-5.6 Sol". */
+export function shortModelName(name: string): string {
+	const id = name.slice(name.indexOf("/") + 1);
+	const claude = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(id);
+	if (claude) {
+		const family = claude[1] ?? "";
+		return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ""}`;
+	}
+	const gpt = /^gpt-([\d.]+)(?:-([a-z]+))?$/.exec(id);
+	if (gpt) {
+		const variant = gpt[2] ? ` ${gpt[2].charAt(0).toUpperCase()}${gpt[2].slice(1)}` : "";
+		return `GPT-${gpt[1]}${variant}`;
+	}
+	return id;
+}
+
+/** "Sonnet 5, then Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra": a role's candidates in words. */
+export function describeCandidates(role: TeamRole): string {
+	const names = [...new Set(TEAM_CANDIDATES[role].map(shortModelName))];
+	const [first, ...rest] = names;
+	return rest.length > 0 ? `${first}, then ${rest.join(", ")}` : (first ?? "");
+}

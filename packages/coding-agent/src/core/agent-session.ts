@@ -187,6 +187,14 @@ import {
 	RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE,
 } from "./messages.js";
 import type { ModelRegistry } from "./model-registry.js";
+import {
+	chooseTeamModel,
+	ModelHealth,
+	modelName,
+	modelRefusal,
+	type TeamRole,
+	teamRoleFromName,
+} from "./model-team.js";
 import { throwIfPromptAdmissionCancelled } from "./prompt-admission.js";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.js";
 import {
@@ -355,6 +363,14 @@ export type AgentSessionEvent =
 			provider: string;
 			sourceTokens?: readonly AuthSourceToken[];
 	  }
+	| {
+			/** The provider refused the model the team chose; the session moved to the role's next candidate (D-60). */
+			type: "model_fallback";
+			from: string;
+			to: string;
+			role: TeamRole;
+			reason: string;
+	  }
 	| { type: "rlm_child_update"; child: RlmChildAgentSnapshot }
 	| { type: "recap_update"; recap: string | undefined }
 	| { type: "goal_update"; goal: GoalState }
@@ -465,6 +481,14 @@ export interface AgentSessionConfig {
 	 * the whole task (D-46). Default: false.
 	 */
 	fixedModel?: boolean;
+	/**
+	 * The team role this session's model was chosen for (D-60): a new session planning on the decider tier, or a child
+	 * running on a worker tier. A refused model is then replaced by the role's next candidate. Unset when a person chose
+	 * the model.
+	 */
+	teamRole?: TeamRole;
+	/** Where refused models are recorded. Default: `model-health.json` in the agent directory. */
+	modelHealth?: ModelHealth;
 }
 
 export interface ExtensionBindings {
@@ -935,6 +959,8 @@ interface RetainedRlmChild {
 
 interface RlmSubagentModelSelection {
 	model: Model<Api>;
+	/** The team role the model was chosen for, when the team chose it (D-60). */
+	teamRole?: TeamRole;
 }
 
 const KERNEL_STATE_LISTING_TIMEOUT_MS = 5000;
@@ -1239,6 +1265,10 @@ export class AgentSession {
 	private readonly _serializedRefine: boolean;
 	/** Subagents may use only this session's model (D-46). */
 	private readonly _fixedModel: boolean;
+	private _teamRole: TeamRole | undefined;
+	private _modelHealth: ModelHealth | undefined;
+	/** Models refused during the current prompt, so one turn never tries the same model twice. */
+	private _refusedTeamModels = new Set<string>();
 	private _refineInFlight?: Promise<void>;
 	private _refinePlanInFlight?: Promise<void>;
 	private _serializedPlanInFlight?: Promise<SerializedBackgroundPlanResult | undefined>;
@@ -1285,6 +1315,8 @@ export class AgentSession {
 		this._autoRefineReviewer = config.autoRefineReviewer;
 		this._serializedRefine = config.serializedRefine ?? false;
 		this._fixedModel = config.fixedModel ?? false;
+		this._teamRole = config.teamRole;
+		this._modelHealth = config.modelHealth;
 		this._rlmSessionDir = config.rlmSessionDir;
 		this._rlmParentNodeId = config.rlmParentNodeId;
 		this._rlmParentAgent = config.rlmParentAgent;
@@ -3731,6 +3763,8 @@ export class AgentSession {
 				this._resolveRetry();
 				return;
 			}
+
+			if (await this._fallBackFromRefusedTeamModel(msg)) return;
 
 			const concreteAuthFailure = this._isConcreteProviderAuthFailure(msg);
 			const retryConcreteAuthFailure =
@@ -7133,7 +7167,71 @@ export class AgentSession {
 		return promise;
 	}
 
+	/** The team role this session's model was chosen for, or undefined when a person chose it (D-60). */
+	get teamRole(): TeamRole | undefined {
+		return this._teamRole;
+	}
+
+	/** Marks this session's model as chosen by the team for `role`, or, with undefined, as a person's choice. */
+	setTeamRole(role: TeamRole | undefined): void {
+		this._teamRole = role;
+	}
+
+	private _teamModelHealth(): ModelHealth {
+		this._modelHealth ??= this._agentDir ? ModelHealth.create(this._agentDir) : ModelHealth.inMemory();
+		return this._modelHealth;
+	}
+
+	/**
+	 * When the provider refused the model the team chose, sets it aside, moves this session to the role's next candidate
+	 * and runs the turn again (D-60). A person's own choice is never replaced: their error is theirs to see.
+	 */
+	private async _fallBackFromRefusedTeamModel(message: AssistantMessage): Promise<boolean> {
+		const role = this._teamRole;
+		const current = this.model;
+		if (!role || !current || this._fixedModel) return false;
+		const refusal = modelRefusal(message);
+		if (!refusal) return false;
+		const refusedName = modelName(current);
+		const health = this._teamModelHealth();
+		health.markRefused(refusedName, refusal.reason, refusal.until);
+		this._refusedTeamModels.add(refusedName);
+		const next = await chooseTeamModel(role, {
+			registry: this._modelRegistry,
+			settings: this.settingsManager,
+			health,
+			exclude: [...this._refusedTeamModels],
+		}).catch(() => undefined);
+		if (!next) return false;
+
+		const thinkingLevel = this._getThinkingLevelForModelSwitch();
+		const serviceTier = this._getServiceTierForModelSwitch();
+		this.agent.state.model = next.model;
+		this.sessionManager.appendModelChange(next.model.provider, next.model.id);
+		this.setThinkingLevel(thinkingLevel);
+		this._clampServiceTierForModel(serviceTier);
+		this._trackModelSelectEmitError(this._queueModelSelectEmit(next.model, current, "set"));
+		this._emit({
+			type: "model_fallback",
+			from: refusedName,
+			to: modelName(next.model),
+			role,
+			reason: refusal.reason,
+		});
+
+		const messages = this.agent.state.messages;
+		if (messages.length > 0 && messages[messages.length - 1] === message) {
+			this.agent.state.messages = messages.slice(0, -1);
+		}
+		setTimeout(() => {
+			this.agent.continue().catch(() => {});
+		}, 0);
+		return true;
+	}
+
 	async setModel(model: Model<any>, options: ModelSelectOptions = {}): Promise<void> {
+		// A model a person picks is theirs: the team no longer replaces it (D-60).
+		this._teamRole = undefined;
 		if (!this._modelRegistry.hasConfiguredAuth(model)) {
 			throw new Error(`No API key for ${model.provider}/${model.id}`);
 		}
@@ -10509,12 +10607,28 @@ export class AgentSession {
 		};
 	}
 
-	private async _resolveRlmSubagentModel(reference: string | undefined): Promise<RlmSubagentModelSelection> {
+	private async _resolveRlmSubagentModel(
+		reference: string | undefined,
+		tier?: TeamRole,
+	): Promise<RlmSubagentModelSelection> {
 		const parentModel = this.model;
 		if (!parentModel) {
 			throw new Error(formatNoModelSelectedMessage());
 		}
 		if (!reference) {
+			// Top models plan, lighter models execute (D-60): a child without a named model runs on its tier, the
+			// worker tier unless the planner asked for another. A fixed model (a queue task) stays fixed.
+			if (this._fixedModel) return { model: parentModel };
+			const role = tier ?? "strong";
+			const choice = await chooseTeamModel(role, {
+				registry: this._modelRegistry,
+				settings: this.settingsManager,
+				health: this._teamModelHealth(),
+			}).catch(() => undefined);
+			if (choice) {
+				const auth = await this._modelRegistry.getApiKeyAndHeaders(choice.model).catch(() => undefined);
+				if (auth?.ok) return { model: choice.model, teamRole: role };
+			}
 			return { model: parentModel };
 		}
 
@@ -10546,7 +10660,7 @@ export class AgentSession {
 		kwargs: Record<string, unknown> = {},
 		spawnCode?: string,
 	): Promise<RlmSpawnHandle> {
-		const { name: rawName, model: rawModel, thinking: rawThinking, ...unsupported } = kwargs;
+		const { name: rawName, model: rawModel, thinking: rawThinking, tier: rawTier, ...unsupported } = kwargs;
 		const unsupportedKwargs = Object.keys(unsupported);
 		if (unsupportedKwargs.length > 0) {
 			throw new Error(`Unsupported rlm.run kwargs: ${unsupportedKwargs.sort().join(", ")}`);
@@ -10554,6 +10668,15 @@ export class AgentSession {
 		const requestedSessionName = normalizeRequestedRlmSubagentSessionName(rawName);
 		const requestedModel = normalizeRequestedRlmSubagentModel(rawModel);
 		const requestedThinkingLevel = normalizeRequestedRlmSubagentThinkingLevel(rawThinking);
+		const requestedTier = rawTier === undefined || rawTier === null ? undefined : teamRoleFromName(rawTier);
+		if (rawTier !== undefined && rawTier !== null && !requestedTier) {
+			throw new Error(
+				`rlm tier must be "strong" (the default worker), "fast" (small, mechanical tasks) or "decider" (hard design and planning); got ${JSON.stringify(rawTier)}`,
+			);
+		}
+		if (requestedTier && requestedModel) {
+			throw new Error("Pass either tier or model to rlm, not both.");
+		}
 		if (requestedSessionName) assertDirectAgentMessageTarget(requestedSessionName);
 		if (this._rlmDepth >= this._rlmMaxDepth) {
 			throw new Error(
@@ -10569,7 +10692,7 @@ export class AgentSession {
 		let modelSelection: RlmSubagentModelSelection;
 		try {
 			if (requestedSessionName) await this._assertRlmSubagentSessionNameAvailable(requestedSessionName, true);
-			modelSelection = await this._resolveRlmSubagentModel(requestedModel);
+			modelSelection = await this._resolveRlmSubagentModel(requestedModel, requestedTier);
 		} finally {
 			if (requestedSessionName) this._pendingRlmSubagentSessionNames.delete(requestedSessionName);
 		}
@@ -10684,6 +10807,8 @@ export class AgentSession {
 			try {
 				childRuntime = await this._createRlmSubagentRuntime(subagentOptions);
 				const child = childRuntime.session;
+				// The team chose this child's model, so a refusal moves it to the tier's next candidate (D-60).
+				child.setTeamRole(modelSelection.teamRole);
 				if (run.status === "cancelled") throw new Error(run.error ?? "RLM child cancelled");
 				if (child.sessionName !== sessionName) child.setSessionName(sessionName);
 				publishChildSession(child);

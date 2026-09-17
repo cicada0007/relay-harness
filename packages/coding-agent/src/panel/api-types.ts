@@ -447,6 +447,12 @@ export interface PanelModelsView {
 	enabledModels?: string[];
 	tiers: { decider?: string; strong?: string; fast?: string };
 	tiersFrom: "settings" | "default";
+	/** Tiers the settings leave unset that the model team filled with a candidate (D-60). */
+	tiersAuto: Array<"decider" | "strong" | "fast">;
+	/** Each tier's candidates in words, best first (D-60). */
+	tierCandidates: { decider: string; strong: string; fast: string };
+	/** Whether a new session plans on the decider tier (D-60). */
+	autoPlanner: boolean;
 	deciderShare: number;
 	suitability: Array<{ row: string; tier: string; when: string }>;
 	priceWarnings: string[];

@@ -63,6 +63,21 @@ describe("buildRlmPrompt", () => {
 		expect(prompt).not.toContain("model choices for subagents");
 	});
 
+	test("plans on top models and sends each child to the tier its work needs (D-60)", () => {
+		const prompt = buildRlmPrompt({
+			cwd: "/repo",
+			messagesPath: "/repo/.pi/sessions/session.jsonl",
+			activeTools: ["ipython"],
+		});
+
+		expect(prompt).toContain("Top models plan and decide; lighter models execute.");
+		expect(prompt).toContain("`tier='strong'` (the default)");
+		expect(prompt).toContain("`tier='fast'` for small, mechanical work");
+		expect(prompt).toContain("decider Fable 5.1, then Fable 5");
+		expect(prompt).toContain("strong Sonnet 5, then Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra");
+		expect(prompt).toContain("Pass `tier` or `model`, not both.");
+	});
+
 	test("names Relay and says what to answer when asked who it is", () => {
 		const prompt = buildRlmPrompt({
 			cwd: "/repo",

@@ -143,7 +143,7 @@ Each task runs on one model, chosen once, just before its first attempt.
 
 **Rules:**
 - **The route is fixed.** Retries, resumed runs and later runs keep it. A task's subagents use its model and no other.
-- **Unset tiers** use the default model. When every tier is the same model, the run says so once and asks the Decider nothing.
+- **Unset tiers** use the first model on their [model team](model-team.md) list that your sign-ins can run, or the default model when none can. `relay queue run --model` keeps the old meaning: every unset tier uses that model. When every tier is the same model, the run says so once and asks the Decider nothing.
 - **Prices.** The Decider should be the dearest model and the fast tier the cheapest. When a tier's model costs more per token than the tier above it, `queue plan` and `queue run` say so at the start: workers do most of the work, so a strong tier dearer than the Decider makes the run cost more while the Decider's share of spend looks small.
 - **Decider budget:** `models.deciderShare` of `--spend-cap`, 15 percent by default.
   - Its spend counts toward the cap. Without `--spend-cap`, the Decider has no limit.

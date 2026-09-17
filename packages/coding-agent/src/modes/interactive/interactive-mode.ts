@@ -6149,6 +6149,15 @@ export class InteractiveMode {
 				break;
 			}
 
+			case "model_fallback": {
+				this.showStatus(
+					`${event.from} was refused (${event.reason.slice(0, 120)}). Continuing on ${event.to}.`,
+					"warning",
+				);
+				this.ui.requestRender();
+				break;
+			}
+
 			case "rlm_child_update":
 				this.updateSubagentSummary(event.child);
 				break;
