@@ -1,1 +1,0 @@
-- Usage reports now include the relay version, so relayevals.com shows what a signed-in machine runs now rather than what it signed in with. Remote sync's control room moved to relayevals.com/control.

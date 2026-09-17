@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.94] - 2026-09-17
+
+- Usage reports now include the relay version, so relayevals.com shows what a signed-in machine runs now rather than what it signed in with. Remote sync's control room moved to relayevals.com/control.
+
 ## [0.6.93] - 2026-09-17
 
 - Added `relay queue move`, `budget`, `split` and `cancel` to reorder, re-budget, split and cancel waiting tasks; `budget`, `cancel` and the new `message` also reach a running attempt at the end of its turn.
