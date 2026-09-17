@@ -196,6 +196,12 @@ export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions
 	return undefined;
 }
 
+/** A provider's refusal of a model: when to try the model again, and the provider's words. */
+export interface ModelRefusal {
+	until: number;
+	reason: string;
+}
+
 const MODEL_REFUSAL =
 	/(does not|doesn't|do not|cannot|can't) (support|access|use)[^.]{0,40}model|model[^.]{0,60}(not (found|supported|available|allowed|enabled)|does not exist|unsupported|unavailable|deprecated|retired)|(unknown|unsupported|invalid|unavailable) model|model_not_found|not_found_error|no access to (this )?model/i;
 
@@ -203,10 +209,7 @@ const MODEL_REFUSAL =
  * Whether an assistant error means the model itself cannot be used from here, as opposed to a transient failure the
  * retry loop should wait out. Returns when to try the model again, or undefined when the error is not a refusal.
  */
-export function modelRefusal(
-	message: AssistantMessage,
-	now = Date.now(),
-): { until: number; reason: string } | undefined {
+export function modelRefusal(message: AssistantMessage, now = Date.now()): ModelRefusal | undefined {
 	if (message.stopReason !== "error" || !message.errorMessage) return undefined;
 	const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure");
 	const details = (failure?.details ?? {}) as {

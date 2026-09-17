@@ -37,19 +37,20 @@ export class QueueReviewer implements TaskReviewer {
 		signal: AbortSignal | undefined,
 	): Promise<ReviewOutcome<T>> {
 		const { routing, budget } = this.options;
-		const decider = routing.policy.tiers.decider;
 		if (routing.oneModel) {
 			return { costUsd: 0, skipped: "one_model" };
 		}
 		if (budget.exhausted) {
-			return { decider, costUsd: 0, skipped: "budget" };
+			return { decider: routing.policy.tiers.decider, costUsd: 0, skipped: "budget" };
 		}
 		const answer = await ask({
-			model: resolveModel(routing.registry, decider),
+			model: resolveModel(routing.registry, routing.policy.tiers.decider),
 			registry: routing.registry,
+			onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
 			...(signal ? { signal } : {}),
 		});
 		budget.record(answer.costUsd, answer.calls);
+		const decider = answer.model;
 		if (answer.value === undefined) {
 			return { decider, costUsd: answer.costUsd, skipped: "failed", note: answer.error ?? "no answer" };
 		}

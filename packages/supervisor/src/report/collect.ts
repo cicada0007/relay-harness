@@ -130,12 +130,17 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		}
 	}
 
+	// Decisions the run made for every task, such as replacing a refused Decider (D-61). Only a run report shows them.
+	const runSteering: DatedLine[] = taskId
+		? []
+		: options.events.flatMap((event) => (event.taskId === undefined ? steeringOf(event) : []));
 	const timeline: DatedLine[] = [
 		...(taskId
 			? []
 			: options.events.filter(
 					(event) =>
-						event.type.startsWith("run.") || (event.type === "review.final" && event.taskId === undefined),
+						event.type.startsWith("run.") ||
+						(event.taskId === undefined && (event.type === "review.final" || event.type === "decider.replaced")),
 				)),
 		...events.filter((event) => event.taskId !== undefined),
 	]
@@ -194,6 +199,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 		...(deciderBudgetUsd === undefined ? {} : { deciderBudgetUsd }),
 		...(runReview ? { review: runReview } : {}),
+		...(runSteering.length > 0 ? { steering: runSteering } : {}),
 		tasks,
 		waiting: taskId
 			? []
@@ -426,6 +432,8 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 		}
 		case "attempt.handoff":
 			return [{ at, text: "a fresh session took over, starting from a handoff note" }];
+		case "decider.replaced":
+			return [{ at, text: describeReplacement(event) }];
 		case "control.applied": {
 			const line = describeControl(event);
 			return line ? [{ at, text: line }] : [];
@@ -680,6 +688,12 @@ function describeControl(event: LoggedEvent): string | undefined {
 	}
 }
 
+/** A `decider.replaced` event (D-61): the provider refused the Decider's model, and the next team model took over. */
+function describeReplacement(event: LoggedEvent): string {
+	const reason = text(event.reason);
+	return `the provider refused the Decider's model ${text(event.from) ?? "?"}, so ${text(event.to) ?? "?"} was the Decider from then on${reason ? `. The provider said: ${cut(reason.replace(/\s+/gu, " "), MAX_CONSULT_TEXT_CHARS)}` : ""}`;
+}
+
 function describePlan(plan: ReportPlan): string {
 	return `planned before this run, on ${new Date(plan.at).toISOString().slice(0, 10)}, by ${plan.decider}: ${plan.taskIds.join(", ")} from the prompt "${shortTitle(plan.prompt)}", for ${formatUsd(plan.costUsd)}`;
 }
@@ -739,6 +753,8 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} its model said the task ${event.viable === true ? "can" : "cannot"} still be finished`;
 		case "attempt.handoff":
 			return `${task} started a fresh session`;
+		case "decider.replaced":
+			return describeReplacement(event);
 		default:
 			return `${task ? `${task} ` : ""}${event.type}`;
 	}

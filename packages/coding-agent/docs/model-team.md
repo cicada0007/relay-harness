@@ -55,6 +55,8 @@ When that happens, Relay:
 
 - **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too.
 - **Not refusals:** a rate limit, an overloaded provider or a malformed request. Those are retried as before.
+- **The queue's Decider** does the same when the team chose it. `relay queue plan` and `relay queue run` move to the next planner model and ask it the same question. A run says so in its log and in its report. A Decider you set in `models.tiers.decider` is kept, and its error is shown.
+- **A queue task's worker model** stays fixed for the task ([queue.md](queue.md#routing)).
 
 ## Where to see it
 

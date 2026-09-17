@@ -36,6 +36,7 @@ import {
 	type TaskReviewInput,
 } from "@relay/supervisor";
 import type { ModelRegistry } from "../model-registry.js";
+import { type ModelRefusal, modelName, modelRefusal } from "../model-team.js";
 import { taskText } from "./task-text.js";
 
 const execFileAsync = promisify(execFile);
@@ -65,11 +66,13 @@ export const PLAN_SYSTEM_PROMPT = [
 	"You are the Decider for an unattended coding queue. You split a request into tasks. Separate coding agents work them one at a time, each in its own git worktree and branch, and each task is accepted only when the repository's own test, lint and build commands pass on it.",
 	"Split only where each task can be verified on its own; one task is often right. Every task must change at least one file, so a research task writes its findings to a Markdown file that its brief names.",
 	"A task may build on at most one earlier task, and then starts from that task's branch. List tasks so that the one a task builds on comes first.",
+	"Tasks that do not build on one another start from the same branch and are merged one by one, so two of them must not change the same file: their branches would conflict. When two tasks would change the same file, make the later one build on the earlier one, or make them one task. The queue makes a task that shares a file with an earlier one build on it, so name every file each task will touch.",
 	`Answer with one JSON object and nothing else: {"tasks": [...]}, with 1 to ${MAX_PLANNED_TASKS} tasks. Each task has these fields:`,
 	'- "key": a short name, unique in the plan, such as "a" or "api"',
 	'- "title": one line of at most 72 characters, in the imperative',
 	'- "brief": everything the agent needs, since it sees nothing else: what to change, where, and how to check it',
 	'- "depends_on": null, or the key of the one earlier task this task builds on',
+	'- "files": every file the task will change or add, including tests and docs, as paths from the repository root',
 	...TASK_FIELDS.map((field) => `- ${field}`),
 ].join("\n");
 
@@ -83,6 +86,11 @@ export interface DeciderCall {
 	model: Model<Api>;
 	registry: ModelRegistry;
 	signal?: AbortSignal;
+	/**
+	 * Called when the provider refuses the model itself (D-61). A model it returns takes the call over; undefined ends the
+	 * call with the provider's error.
+	 */
+	onRefused?: (model: Model<Api>, refusal: ModelRefusal) => Promise<Model<Api> | undefined>;
 }
 
 export interface DeciderAnswer<T> {
@@ -93,6 +101,8 @@ export interface DeciderAnswer<T> {
 	/** What the calls cost, in US dollars. */
 	costUsd: number;
 	calls: number;
+	/** `provider/id` of the model the call ended on, which differs from the one asked when a refusal moved it (D-61). */
+	model: string;
 }
 
 /** What the Decider is given with a request to plan (D-47). */
@@ -170,6 +180,7 @@ const MAX_REQUEST_CHARS_EACH = 4_000;
 
 export const CONSULT_SYSTEM_PROMPT = [
 	"You are the Decider for an unattended coding queue. A coding agent working alone on one task has stopped to consult you. Give it a short direction.",
+	"The queue commits the agent's worktree itself once the session ends, and then runs the repository's checks on that commit. Changes the agent has not committed are expected, so never ask it to stage or commit anything.",
 	'Answer with one JSON object and nothing else: {"direction": "continue" | "change_approach" | "split" | "escalate", "instructions": "..."}.',
 	"- continue: the agent is on track. instructions may add one short note, or be empty.",
 	"- change_approach: say exactly what to do differently, in a few sentences.",
@@ -327,17 +338,20 @@ async function askForJson<T>(
 	maxTokens: number,
 	check: (value: unknown) => Checked<T>,
 ): Promise<DeciderAnswer<T>> {
-	const { model, registry, signal } = call;
-	const name = `${model.provider}/${model.id}`;
-	const auth = await registry.getApiKeyAndHeaders(model);
-	if (!auth.ok || !auth.apiKey) {
-		return { error: `${name} has no credentials; connect it with /login`, costUsd: 0, calls: 0 };
-	}
+	const { registry, signal } = call;
+	let model = call.model;
+	let name = modelName(model);
+	const tried = new Set([name]);
 	const messages: Message[] = [userMessage(request)];
 	let costUsd = 0;
 	let calls = 0;
 	let problems: string[] = [];
-	for (let round = 0; round < MAX_ROUNDS; round++) {
+	let round = 0;
+	while (round < MAX_ROUNDS) {
+		const auth = await registry.getApiKeyAndHeaders(model);
+		if (!auth.ok || !auth.apiKey) {
+			return { error: `${name} has no credentials; connect it with /login`, costUsd, calls, model: name };
+		}
 		if (round > 0) {
 			messages.push(
 				userMessage(
@@ -354,17 +368,30 @@ async function askForJson<T>(
 			);
 		} catch (error) {
 			signal?.throwIfAborted();
-			return { error: `${name} failed: ${errorText(error)}`, costUsd, calls };
+			return { error: `${name} failed: ${errorText(error)}`, costUsd, calls, model: name };
 		}
 		calls++;
 		const cost = response.usage.cost.total;
 		costUsd += Number.isFinite(cost) ? cost : 0;
 		signal?.throwIfAborted();
 		if (response.stopReason === "error" || response.stopReason === "aborted") {
+			// D-61: a model the provider will not serve is replaced, and the same round is asked of its replacement.
+			const refusal = response.stopReason === "error" && call.onRefused ? modelRefusal(response) : undefined;
+			const next = refusal ? await call.onRefused?.(model, refusal) : undefined;
+			if (next && !tried.has(modelName(next))) {
+				if (round > 0) {
+					messages.pop();
+				}
+				model = next;
+				name = modelName(next);
+				tried.add(name);
+				continue;
+			}
 			return {
 				error: `${name} failed: ${response.errorMessage ?? `the call ended with ${response.stopReason}`}`,
 				costUsd,
 				calls,
+				model: name,
 			};
 		}
 		const value = readJsonObject(
@@ -373,12 +400,13 @@ async function askForJson<T>(
 		const checked: Checked<T> =
 			value === undefined ? { ok: false, problems: ["The answer holds no JSON object."] } : check(value);
 		if (checked.ok) {
-			return { value: checked.value, costUsd, calls };
+			return { value: checked.value, costUsd, calls, model: name };
 		}
 		problems = checked.problems;
 		messages.push(response);
+		round++;
 	}
-	return { error: `its answer failed the check twice: ${problems.join(" ")}`, costUsd, calls };
+	return { error: `its answer failed the check twice: ${problems.join(" ")}`, costUsd, calls, model: name };
 }
 
 function userMessage(text: string): Message {

@@ -367,6 +367,7 @@ describe("relay queue add, list and rm", () => {
 				key: "a",
 				title: "Add repeat",
 				brief: "Add repeat.",
+				files: ["src/strings.js"],
 				doneCriteria: ["it repeats"],
 				profile,
 				suggestedTier: "fast",
@@ -376,6 +377,7 @@ describe("relay queue add, list and rm", () => {
 				title: "Document repeat",
 				brief: "Describe repeat in docs/strings.md.",
 				dependsOn: "a",
+				files: ["docs/strings.md"],
 				doneCriteria: ["docs/strings.md mentions repeat"],
 				profile: { ...profile, kind: "research" },
 				suggestedTier: "fast",
@@ -384,6 +386,7 @@ describe("relay queue add, list and rm", () => {
 				key: "c",
 				title: "Harden auth",
 				brief: "Harden auth.",
+				files: ["src/auth.js"],
 				doneCriteria: ["tokens expire"],
 				profile: { ...profile, risk: "high" },
 				suggestedTier: "fast",
@@ -456,6 +459,18 @@ describe("relay queue add, list and rm", () => {
 		expect(formatPlan(tasks.slice(0, 2), policy, new Map(), undefined)).toContain(
 			"      fast tier, faux/fast (row research), after a",
 		);
+		// D-62: a task the plan's check put after another says why.
+		const [first, second] = tasks;
+		if (!first || !second) throw new Error("the plan has two tasks");
+		const chained: PlannedTask[] = [
+			first,
+			{ ...second, chainedFor: ["public/app.js", "README.md"] },
+			{ ...second, key: "d", dependsOn: "b", chainedFor: [] },
+		];
+		expect(formatPlan(chained, policy, new Map(), undefined).filter((line) => line.includes("after"))).toEqual([
+			"      fast tier, faux/fast (row research), after a (it also changes public/app.js, README.md)",
+			"      fast tier, faux/fast (row research), after b (the plan is one line, so every branch merges cleanly)",
+		]);
 	});
 
 	it("refuses to plan after a task the queue does not have, before asking the Decider", async () => {

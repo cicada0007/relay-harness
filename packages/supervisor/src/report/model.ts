@@ -35,6 +35,8 @@ export interface ReportData {
 	spendCapUsd?: number;
 	/** The Decider's review of the run, once the run ended (D-49). */
 	review?: ReportReview;
+	/** Decisions the run made for every task, such as replacing a refused Decider (D-61). */
+	steering?: DatedLine[];
 	tasks: ReportTask[];
 	/** Tasks still queued or running when the run ended, which it never started. */
 	waiting: WaitingTask[];

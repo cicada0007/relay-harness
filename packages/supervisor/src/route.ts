@@ -126,10 +126,19 @@ export interface PlannedTask extends TaskAssessment {
 	brief: string;
 	/** The key of the earlier task this one builds on. */
 	dependsOn?: string;
+	/** The files the Decider expects the task to change or add, relative to the repository root (D-62). */
+	files: string[];
+	/**
+	 * Set when the plan's check made the task build on an earlier one so their branches merge cleanly (D-62): the files
+	 * it shares with that line of tasks, or none when the whole plan was chained.
+	 */
+	chainedFor?: string[];
 }
 
 export const MAX_PLANNED_TASKS = 12;
 export const MAX_DONE_CRITERIA = 8;
+/** Files one planned task may name (D-62). */
+export const MAX_PLANNED_FILES = 50;
 const MAX_TITLE_CHARS = 120;
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; problems: string[] };
@@ -283,6 +292,12 @@ export function checkPlan(value: unknown): Checked<PlannedTask[]> {
 				dependsOn = raw.depends_on.trim();
 			}
 		}
+		const files = readFiles(raw.files);
+		if (!files) {
+			problems.push(
+				`${at}.files must list the files the task will change or add, relative to the repository root: 1 to ${MAX_PLANNED_FILES} paths.`,
+			);
+		}
 		const assessment = readAssessment(raw, at, problems);
 		if (assessment?.profile.kind === "research" && !/\.md\b/iu.test(brief)) {
 			problems.push(
@@ -290,11 +305,74 @@ export function checkPlan(value: unknown): Checked<PlannedTask[]> {
 			);
 		}
 		keys.add(key);
-		if (assessment) {
-			tasks.push({ key, title, brief, ...(dependsOn ? { dependsOn } : {}), ...assessment });
+		if (assessment && files) {
+			tasks.push({ key, title, brief, ...(dependsOn ? { dependsOn } : {}), files, ...assessment });
 		}
 	});
-	return problems.length > 0 ? { ok: false, problems } : { ok: true, value: tasks };
+	if (problems.length > 0) {
+		return { ok: false, problems };
+	}
+	chainSharedFiles(tasks);
+	return { ok: true, value: tasks };
+}
+
+/** `files` as normalized paths, or undefined when it is not a list of 1 to MAX_PLANNED_FILES paths. */
+function readFiles(value: unknown): string[] | undefined {
+	if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PLANNED_FILES) {
+		return undefined;
+	}
+	const files = value.map((item) =>
+		typeof item === "string"
+			? item
+					.trim()
+					.replace(/\\/gu, "/")
+					.replace(/^(\.\/)+/u, "")
+			: "",
+	);
+	return files.every((file) => file && !file.startsWith("/") && !file.split("/").includes(".."))
+		? [...new Set(files)]
+		: undefined;
+}
+
+/**
+ * Tasks that do not build on one another start from the same branch and are merged one by one, so two of them that
+ * change the same file conflict when the second is merged (D-62). A task that builds on nothing and shares a file with
+ * earlier tasks it does not build on is made to build on the latest of them. When a shared file remains, the whole plan
+ * becomes one line, each task building on the one before it, which keeps every dependency the plan named.
+ */
+function chainSharedFiles(tasks: PlannedTask[]): void {
+	const byKey = new Map(tasks.map((task) => [task.key, task]));
+	const lineOf = (task: PlannedTask): Set<string> => {
+		const line = new Set<string>();
+		for (let up = task.dependsOn; up !== undefined && !line.has(up); up = byKey.get(up)?.dependsOn) {
+			line.add(up);
+		}
+		return line;
+	};
+	const shared = (left: PlannedTask, right: PlannedTask): string[] =>
+		left.files.filter((file) => right.files.includes(file));
+	const clashes = (task: PlannedTask, index: number): PlannedTask[] => {
+		const line = lineOf(task);
+		return tasks.slice(0, index).filter((other) => !line.has(other.key) && shared(task, other).length > 0);
+	};
+	tasks.forEach((task, index) => {
+		const clashing = clashes(task, index);
+		const latest = clashing.at(-1);
+		if (latest && task.dependsOn === undefined) {
+			task.dependsOn = latest.key;
+			task.chainedFor = [...new Set(clashing.flatMap((other) => shared(task, other)))];
+		}
+	});
+	if (tasks.every((task, index) => clashes(task, index).length === 0)) {
+		return;
+	}
+	tasks.forEach((task, index) => {
+		const previous = tasks[index - 1];
+		if (previous && task.dependsOn !== previous.key) {
+			task.dependsOn = previous.key;
+			task.chainedFor = [];
+		}
+	});
 }
 
 /** Checks the Decider's view of one task: `{"done_criteria": [...], "size": ..., ..., "suggested_tier": ...}`. */
