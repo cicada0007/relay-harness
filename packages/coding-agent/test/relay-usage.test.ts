@@ -105,6 +105,7 @@ describe("what reporting a session costs the user", () => {
 		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
 		expect(url).toBe("https://relayevals.com/api/usage");
 		expect((init.headers as Record<string, string>).authorization).toBe("Bearer tok_live_abc");
+		expect((init.headers as Record<string, string>)["x-relay-version"]).toMatch(/^\d+\.\d+\.\d+/u);
 		expect(JSON.parse(String(init.body)).cost_micros).toBe(4_812_500);
 	});
 

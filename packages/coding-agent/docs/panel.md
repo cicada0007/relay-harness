@@ -169,7 +169,7 @@ Every change made from the panel, newest first, with before and after where ther
 ### Settings
 
 - The Relay account, with sign-out.
-- The relayevals.com control room: whether this machine syncs with it and takes its commands, the last sync and its error, and switches for both. See [Remote sync](remote.md).
+- The relayevals.com control room (relayevals.com/control): whether this machine syncs with it and takes its commands, the last sync and its error, and switches for both. See [Remote sync](remote.md).
 - Retention, and what is older than it in each repository, with Prune now.
 - Integrations: GitHub, sandboxed checks, environment keys.
 - Notifications: what exists, and what does not yet.

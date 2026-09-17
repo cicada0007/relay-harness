@@ -6,7 +6,7 @@ Written 17 September 2026 from the brief "Relay admin panel" (14 September). Thi
 - **Shipped:** the brief's twelve pages and the engine controls under them. D-54 built login, onboarding and the first pages; D-56 added the rest:
   - the queue controls (move, budget, split, cancel, quarantine), the live-run control channel, and the ceilings with draft pull requests;
   - retention, learning snapshots, and the indicators that can be measured.
-- **Hosted (D-57):** the same twelve pages at relayevals.com/admin, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. D-57 replaces the two paragraphs below on where the hosted view lives.
+- **Hosted (D-57, D-58):** the same twelve pages at relayevals.com/control, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. relayevals.com/admin is the founders' company view: every user, organization and machine, as numbers. D-57 and D-58 replace the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
   - triggers beyond label import, notifications, and a shell deny-list;
@@ -43,7 +43,7 @@ Two rules from earlier work bind every page:
 - It is its own process. Queue runs and the daemon never wait on it, and closing it changes nothing about a run.
 - It reads what the engine already writes on this machine, and it acts only through engine commands that exist, and are tested, before the button does.
 
-**Not `relayevals.com/admin`** (superseded by D-57, which put the control room there and moved the staff pages to `/admin/business`). That path is Relay's staff admin (`apps/web/app/admin`, allowlisted by GitHub id, 404 for everyone else), and it stays that way.
+**Not `relayevals.com/admin`** (superseded by D-57, then D-58: a person's control room is at `/control`, and `/admin` is the founders' company view, still 404 for everyone else). That path is Relay's staff admin (`apps/web/app/admin`, allowlisted by GitHub id, 404 for everyone else), and it stays that way.
 
 **The hosted view is a later phase (P9), and it goes in the team console** (`/teams/[slug]`, which already has Machines, Runs, Analytics, Members, Audit and Billing). It shows only what the server already holds:
 - machines;

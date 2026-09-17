@@ -31,6 +31,7 @@
  * integer number of micro-dollars before it leaves the machine.
  */
 
+import { VERSION } from "../../config.js";
 import type { SettingsManager } from "../settings-manager.js";
 import type { SessionUsage } from "../telemetry.js";
 import { loadRelayAccount, relayAccountPath } from "./store.js";
@@ -141,6 +142,8 @@ export async function reportSessionUsage(
 			headers: {
 				"content-type": "application/json",
 				authorization: `Bearer ${credential.token}`,
+				// So the founders' machine list shows what this machine runs now, not what it signed in with (D-58).
+				"x-relay-version": VERSION,
 			},
 			body: JSON.stringify(toUsagePayload(usage)),
 			signal: timeout.signal,
