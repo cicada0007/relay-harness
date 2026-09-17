@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.95] - 2026-09-17
+
+- Fixed sub-agent orchestration: when a child agent finishes while its parent is still working, the parent now hears at its next step instead of only after it stops, so it no longer redoes work its children already finished.
+- Improved the delegation guidance: a delegated task belongs to the child until it reports, children get their own files, and parents wait for completion notices instead of polling.
+- Added the model team: new sessions plan on a top model (Fable 5.1, then Fable 5, Opus 5 and others) unless you choose one, and child agents run on lighter models (Sonnet 5, then Opus 4.7 and others), or on a fast tier with `rlm(..., tier="fast")` for small work. Unset `models.tiers` now take these lists instead of the default model; `models.autoPlanner: false` restores the old start.
+- A model a provider refuses (an unsupported model, a plan that excludes it, a long usage limit) is now set aside and the agent continues on its tier's next model, when the team chose it. A model you chose is never replaced.
+- The panel's Models page shows the model team, which tiers were chosen automatically, and each tier's list.
+
 ## [0.6.94] - 2026-09-17
 
 - Usage reports now include the relay version, so relayevals.com shows what a signed-in machine runs now rather than what it signed in with. Remote sync's control room moved to relayevals.com/control.

@@ -1,2 +1,0 @@
-- Fixed sub-agent orchestration: when a child agent finishes while its parent is still working, the parent now hears at its next step instead of only after it stops, so it no longer redoes work its children already finished.
-- Improved the delegation guidance: a delegated task belongs to the child until it reports, children get their own files, and parents wait for completion notices instead of polling.
