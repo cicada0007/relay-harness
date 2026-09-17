@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.93] - 2026-09-17
+
+- Added `relay queue move`, `budget`, `split` and `cancel` to reorder, re-budget, split and cancel waiting tasks; `budget`, `cancel` and the new `message` also reach a running attempt at the end of its turn.
+- Added `relay queue quarantine` and `unquarantine`, which stop a queue and keep it from resuming or running until the quarantine is lifted.
+- Added spending ceilings: `relay policy` sets the organization's and `relay queue policy` a repository's. Budgets above them are refused, and a run stops starting tasks once a daily or monthly ceiling is reached (exit code 4).
+- Added `--autonomy propose`, which opens draft pull requests, and `relay queue add --usd` for a per-attempt spend budget.
+- Added `relay queue prune` and `relay policy --retention-days`, which delete a queue's old runs, reports and finished task sessions.
+- Added `relay learning` to list, snapshot, restore and forget what refine has learned, and to pause or resume automatic refinement.
+- `relay panel` now has the full control room: Overview with the four loop indicators and their counter-indicators, a Queue board with drag to reorder, Runs, Repos with a blueprint editor and verify now, Fleet, Models, Budgets & Policies, Learning, Experiments, Brakes (quarantine and provider sign-out) and Audit with export. A running task can be messaged, re-budgeted or cancelled from its drawer.
+- Added `relay remote on|off|status`, an opt-in background sync that shows this machine's queues, runs and spend (titles and numbers only) on relayevals.com's control room, and with `--control` applies the commands sent from there through the same checks as `relay panel`, each written to the audit log.
+- Added a relayevals.com control room section to the Settings page of `relay panel`, with switches for remote sync and control.
+- Fixed spend totals, the cost indicator and the daily and monthly ceilings leaving out runs logged before attempts recorded their own cost; those runs now count their recorded total, as the run list already did.
+
 ## [0.6.92] - 2026-09-17
 
 - New `relay queue stop`, `pause`, `resume`, `retry` and `priority`. A paused queue claims no more tasks and a run working it stops after its current attempts; a parked task can be sent back for one more attempt with raised budgets and a note.
