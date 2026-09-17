@@ -13,6 +13,7 @@ import { McpManager } from "./mcp/mcp-manager.js";
 import { convertToLlm } from "./messages.js";
 import { ModelRegistry } from "./model-registry.js";
 import { findInitialModel } from "./model-resolver.js";
+import { chooseTeamModel, ModelHealth, type TeamRole } from "./model-team.js";
 import type { ResourceLoader } from "./resource-loader.js";
 import { DefaultResourceLoader } from "./resource-loader.js";
 import { getDefaultSessionDir, SessionManager } from "./session-manager.js";
@@ -188,6 +189,27 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 		if (!model) {
 			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}`;
+		}
+	}
+
+	// A new top-level session plans on the decider tier's model unless a model was chosen for it (D-60).
+	let teamRole: TeamRole | undefined;
+	if (
+		!model &&
+		!hasExistingSession &&
+		!options.fixedModel &&
+		(options.scopedModels?.length ?? 0) === 0 &&
+		(options.rlmDepth ?? sessionManager.getHeader()?.rlmDepth ?? 0) === 0 &&
+		settingsManager.getAutoPlanner()
+	) {
+		const planner = await chooseTeamModel("decider", {
+			registry: modelRegistry,
+			settings: settingsManager,
+			health: ModelHealth.create(agentDir),
+		}).catch(() => undefined);
+		if (planner) {
+			model = planner.model;
+			teamRole = "decider";
 		}
 	}
 
@@ -378,6 +400,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		serializedRefine: options.serializedRefine,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
+		teamRole,
 	});
 	const extensionsResult = resourceLoader.getExtensions();
 

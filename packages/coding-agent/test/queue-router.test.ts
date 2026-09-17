@@ -19,6 +19,7 @@ import { DEFAULT_SUITABILITY, type Task, type TaskProfile, type TaskRoute } from
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { ModelHealth } from "../src/core/model-team.js";
 import {
 	ASSESS_SYSTEM_PROMPT,
 	buildPlanRequest,
@@ -175,6 +176,37 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(single.oneModel).toBe(true);
 		expect(single.unset).toEqual(["decider", "strong", "fast"]);
 		expect(describeTiers(single)).toBe(`model ${name("strong")} for every tier`);
+	});
+
+	it("fills an unset tier with the team's candidate this machine can run, unless the run names a model (D-60)", async () => {
+		const auth = AuthStorage.inMemory();
+		auth.setRuntimeApiKey("anthropic", "anthropic-key");
+		const anthropic = ModelRegistry.inMemory(auth);
+		const settings = settingsWith({
+			defaultProvider: "anthropic",
+			defaultModel: "claude-haiku-4-5",
+			models: { tiers: { strong: "anthropic/claude-opus-4-7" } },
+		});
+		const health = ModelHealth.inMemory();
+		health.markRefused("anthropic/claude-fable-5-1", "not supported", Date.now() + 60_000);
+
+		const routed = await loadRouting({ settings, registry: anthropic, health });
+		expect(routed.policy.tiers).toEqual({
+			decider: "anthropic/claude-fable-5",
+			strong: "anthropic/claude-opus-4-7",
+			fast: "anthropic/claude-haiku-4-5",
+		});
+		expect(routed.unset).toEqual(["decider", "fast"]);
+		expect(routed.auto).toEqual(["decider", "fast"]);
+		expect(routed.oneModel).toBe(false);
+
+		const named = await loadRouting({ settings, registry: anthropic, model: "anthropic/claude-sonnet-5" });
+		expect(named.policy.tiers).toEqual({
+			decider: "anthropic/claude-sonnet-5",
+			strong: "anthropic/claude-opus-4-7",
+			fast: "anthropic/claude-sonnet-5",
+		});
+		expect(named.auto).toEqual([]);
 	});
 
 	it("warns when a worker tier costs more than the tier above it, and not when prices are unknown", async () => {

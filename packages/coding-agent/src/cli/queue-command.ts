@@ -55,6 +55,7 @@ import {
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
+import { ModelHealth } from "../core/model-team.js";
 import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
@@ -347,7 +348,11 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		}
 	}
 	const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
-	const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
+	const routing = await loadRouting({
+		settings: services.settingsManager,
+		registry: services.modelRegistry,
+		health: ModelHealth.create(getAgentDir()),
+	});
 	const decider = routing.policy.tiers.decider;
 	for (const warning of routing.priceWarnings) {
 		console.error(`Warning: ${warning}.`);
@@ -926,7 +931,11 @@ async function runForeground(
 			return 1;
 		}
 		const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
-		const routing = await loadRouting({ settings: services.settingsManager, registry: services.modelRegistry });
+		const routing = await loadRouting({
+			settings: services.settingsManager,
+			registry: services.modelRegistry,
+			health: ModelHealth.create(getAgentDir()),
+		});
 		model = routing.defaultModel;
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
 		const deciderBudgetUsd =

@@ -92,7 +92,10 @@ def emit(data: dict[str, Any]) -> None:
 async def run(prompt: str, **kwargs: Any) -> RLMSpawnHandle:
     """Spawn a recursive Relay child and return once its task is admitted.
 
-    ``model`` selects a child with an exact ``provider/model`` selector.
+    ``tier`` picks the child's model from the model team: 'strong' (the default
+    worker), 'fast' (small, mechanical tasks) or 'decider' (hard design and
+    planning). ``model`` selects a child with an exact ``provider/model``
+    selector instead; pass one or the other.
     ``thinking`` sets the child reasoning level (e.g. 'off', 'low', 'medium', 'high');
     defaults to the parent level; levels invalid for the resolved model fail the spawn.
     """

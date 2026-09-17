@@ -31,7 +31,7 @@ export function modelsView(context: ViewContext): View {
 		const tierSelect = (tier: "decider" | "strong" | "fast") =>
 			fields.select(
 				`tier-${tier}`,
-				[{ value: "", label: "the default model" }, ...choices],
+				[{ value: "", label: `automatic: ${models.tierCandidates[tier]}` }, ...choices],
 				models.tiersFrom === "settings" ? (models.tiers[tier] ?? "") : "",
 			);
 		const defaultSelect = fields.select(
@@ -98,18 +98,24 @@ export function modelsView(context: ViewContext): View {
 				{ class: "split" },
 				section(
 					"Default model",
-					h("p", { class: "muted small" }, "What a new session uses, and what an unset tier falls back to."),
+					h(
+						"p",
+						{ class: "muted small" },
+						models.autoPlanner
+							? "New sessions plan on the Decider tier. This model is used when no Decider can run, and by the queue when a tier has no model this machine can run."
+							: "What a new session uses, and what an unset tier falls back to.",
+					),
 					h("label", { class: "field" }, "Default", defaultSelect),
 					models.enabledModels
 						? h("p", { class: "faint small" }, `Model cycling is limited to: ${models.enabledModels.join(", ")}`)
 						: null,
 				),
 				section(
-					"Queue tiers",
+					"Model team",
 					h(
 						"p",
 						{ class: "muted small" },
-						"Each task is routed once, before its first attempt, to the strong or the fast tier; the Decider plans, routes, consults and reviews.",
+						"Top models plan and decide; lighter models do the work. The Decider plans your sessions and the queue's runs. Child agents and queue tasks run on the strong tier, or the fast tier for small, mechanical work. A model a provider refuses is set aside and the next one takes over.",
 					),
 					h("label", { class: "field" }, "Decider", tierSelect("decider")),
 					h("label", { class: "field" }, "Strong", tierSelect("strong")),
@@ -161,6 +167,15 @@ export function modelsView(context: ViewContext): View {
 						h("span", { class: "eyebrow" }, tier),
 						h("span", { class: "value small-value" }, shortModel(models.tiers[tier])),
 						h("span", { class: "note mono" }, models.tiers[tier] ?? DASH),
+						h(
+							"span",
+							{ class: "note" },
+							models.tiersAuto.includes(tier)
+								? "chosen automatically"
+								: models.tiersFrom === "settings"
+									? "set"
+									: "default model",
+						),
 					),
 				),
 			),

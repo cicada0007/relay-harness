@@ -205,6 +205,11 @@ export interface ModelsSettings {
 	suitability?: unknown[];
 	/** The Decider's share of a run's spend cap. Default: 0.15. */
 	deciderShare?: number;
+	/**
+	 * A new session plans on the decider tier's model unless a model was chosen for it (D-60). Default: true. When
+	 * false, a new session starts on the default model, as before.
+	 */
+	autoPlanner?: boolean;
 }
 
 export interface AgentTracesSettings {
@@ -846,11 +851,18 @@ export class SettingsManager {
 		const tiers = { ...global?.tiers, ...project?.tiers };
 		const suitability = project?.suitability ?? global?.suitability;
 		const deciderShare = project?.deciderShare ?? global?.deciderShare;
+		const autoPlanner = project?.autoPlanner ?? global?.autoPlanner;
 		return {
 			...(Object.keys(tiers).length > 0 ? { tiers } : {}),
 			...(suitability === undefined ? {} : { suitability: structuredClone(suitability) }),
 			...(deciderShare === undefined ? {} : { deciderShare }),
+			...(autoPlanner === undefined ? {} : { autoPlanner }),
 		};
+	}
+
+	/** Whether a new session plans on the decider tier's model (D-60). */
+	getAutoPlanner(): boolean {
+		return this.getModelsSettings().autoPlanner !== false;
 	}
 
 	/**

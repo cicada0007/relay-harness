@@ -166,7 +166,7 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			}
 			break;
 		case "models":
-			if (rest.length === 0 && method === "GET") return readModels(setup, await allTasks(state));
+			if (rest.length === 0 && method === "GET") return readModels(setup, await allTasks(state), services.agentDir);
 			if (rest[0] === "tiers" && method === "POST") {
 				const tiers = {
 					...(optionalText(body.decider) ? { decider: optionalText(body.decider) } : {}),
@@ -175,7 +175,7 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				};
 				await refusedAsync(() => setTiers(setup, tiers));
 				await audit.append("models.tiers", undefined, tiers);
-				return readModels(setup, await allTasks(state));
+				return readModels(setup, await allTasks(state), services.agentDir);
 			}
 			break;
 		case "policies":

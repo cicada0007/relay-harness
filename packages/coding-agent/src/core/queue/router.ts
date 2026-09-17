@@ -19,6 +19,7 @@ import {
 	type TaskRouter,
 } from "@relay/supervisor";
 import type { ModelRegistry } from "../model-registry.js";
+import { chooseTeamModel, ModelHealth } from "../model-team.js";
 import type { SettingsManager } from "../settings-manager.js";
 import { assessTask } from "./decider.js";
 import { resolveDefaultModel, resolveModel } from "./models.js";
@@ -30,8 +31,10 @@ export interface Routing {
 	version: string;
 	/** `provider/id` of the model a new session would use. */
 	defaultModel: string;
-	/** Tiers the settings leave unset, which use the default model (D-20). */
+	/** Tiers the settings leave unset: each takes its team candidate this machine can run (D-60), else the default model (D-20). */
 	unset: ModelTier[];
+	/** Unset tiers a team candidate filled, rather than the default model (D-60). */
+	auto: ModelTier[];
 	/** Every tier is the same model, so routing has nothing to choose between. */
 	oneModel: boolean;
 	/** Tiers whose model costs more per token than the tier above it, said once at the start. */
@@ -48,16 +51,36 @@ export async function loadRouting(options: {
 	registry: ModelRegistry;
 	/** `provider/id` to use in place of the default model. */
 	model?: string;
+	/** Models a provider refused recently, which a team candidate skips (D-60). */
+	health?: ModelHealth;
 }): Promise<Routing> {
 	const { settings, registry } = options;
 	const fallback = modelName(await resolveDefaultModel(settings, registry, options.model));
 	const configured = settings.getModelsSettings();
 	const cannotRun = await unrunnable(registry);
 	const unset: ModelTier[] = [];
+	const auto: ModelTier[] = [];
+	const health = options.health ?? ModelHealth.inMemory();
+	// A tier the settings leave unset takes the first team candidate this machine can run (D-60). A `--model` for the
+	// run keeps the old meaning: every unset tier uses that model.
+	const candidates: Partial<Record<ModelTier, string>> = {};
+	if (!options.model) {
+		for (const tier of ["decider", "strong", "fast"] as const) {
+			const spec: unknown = configured.tiers?.[tier];
+			if (spec !== undefined && spec !== null && spec !== "") continue;
+			const choice = await chooseTeamModel(tier, { registry, settings, health }).catch(() => undefined);
+			if (choice) candidates[tier] = modelName(choice.model);
+		}
+	}
 	const resolveTier = (tier: ModelTier): string => {
 		const spec: unknown = configured.tiers?.[tier];
 		if (spec === undefined || spec === null || spec === "") {
 			unset.push(tier);
+			const candidate = candidates[tier];
+			if (candidate) {
+				auto.push(tier);
+				return candidate;
+			}
 			const refused = cannotRun(fallback);
 			if (refused) {
 				throw new Error(
@@ -99,6 +122,7 @@ export async function loadRouting(options: {
 		version: policyVersion(policy),
 		defaultModel: fallback,
 		unset,
+		auto,
 		oneModel: new Set(Object.values(tiers)).size === 1,
 		priceWarnings: tierPriceWarnings(tiers, registry),
 		registry,

@@ -1,4 +1,5 @@
 import { DEFAULT_RLM_EXTRA_IMPORT_LABELS } from "../kernel/bootstrap.js";
+import { describeCandidates } from "../model-team.js";
 
 export interface RlmPromptOptions {
 	cwd: string;
@@ -172,7 +173,9 @@ export function buildRlmPrompt(options: RlmPromptOptions): string {
 			"",
 			"A callable `rlm` is already in your global namespace. `await rlm('sub-task')` spawns a child and returns immediately after task admission with `rlm_child_id`, `name`, `session_dir`, and `model`; it never waits for or returns the child's answer.",
 			"Choose a stable child name with `await rlm('sub-task', name='api-reviewer')`; names must be unique among siblings. If omitted, the host generates a readable unique name.",
-			"A child inherits your model. If a different model is explicitly requested, use `await rlm.find_models(...)` and an exact returned selector. An unavailable requested model fails spawn; decide whether to retry or omit `model`. Children also inherit your thinking level; the `thinking` option overrides it with any level the resolved child model supports, and an unsupported level fails spawn.",
+			"Top models plan and decide; lighter models execute. You plan: split the work, decide who does what, then check and integrate what comes back. Each child runs on a tier you choose: `tier='strong'` (the default) for implementation, refactors and debugging; `tier='fast'` for small, mechanical work such as renames, formatting, boilerplate or one known edit; `tier='decider'` only for a hard design problem or a sub-plan that needs its own children. The spawn handle's `model` says which model the tier chose, and a model a provider refuses is replaced by the tier's next one.",
+			`Tier models, best first: decider ${describeCandidates("decider")}; strong ${describeCandidates("strong")}; fast ${describeCandidates("fast")}. A tier set in settings uses that model.`,
+			"Pass `model=` only when the person asked for a specific model, using `await rlm.find_models(...)` and an exact returned selector. An unavailable requested model fails spawn; decide whether to retry or omit `model`. Pass `tier` or `model`, not both. Children inherit your thinking level, clamped to what their model supports; the `thinking` option overrides it, and an unsupported level fails spawn.",
 		);
 		if (hasAgentMessage) {
 			parts.push(

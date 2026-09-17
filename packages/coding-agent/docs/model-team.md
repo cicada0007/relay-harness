@@ -1,0 +1,63 @@
+# The model team
+
+Relay splits work between models by role. Top models plan and decide. Lighter models do the work.
+
+| Role | Setting | What it does | Models, best first |
+|------|---------|--------------|--------------------|
+| Planner | `models.tiers.decider` | Plans the session you talk to, and the Decider of `relay queue` | Fable 5.1, Fable 5, GPT-5.6 Astra, Opus 5, GPT-5.5 |
+| Worker | `models.tiers.strong` | Child agents and queue tasks: implementation, refactors, debugging | Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra |
+| Light worker | `models.tiers.fast` | Child agents and queue tasks: small, mechanical work | Haiku 4.5, GPT-5.6 Luna, GPT-5.6 Terra |
+
+## How a model is chosen
+
+- **A tier you set** uses that model.
+- **An unset tier** uses the first model on its list that one of your sign-ins can run. A model the list names but your account cannot run is skipped. For example, a ChatGPT sign-in runs only some Codex models.
+- **When nothing on the list can run,** the session uses your default model, and a queue tier uses the default model as before.
+
+## The session you talk to
+
+- **A new session plans on the planner tier.** Your default model is used only when no planner model can run.
+- **A model you choose for the session wins:**
+  - `relay --model <provider/model>`;
+  - `/model` inside the session. Relay does not replace that model, and shows its errors to you.
+- **Turning this off:** set `models.autoPlanner` to `false`. New sessions then start on the default model, as before.
+
+## Child agents
+
+The planner picks a tier for each child:
+
+```python
+api = await rlm("Build the accounts API in backend/app/routes/accounts.py", name="api")         # worker tier
+rename = await rlm("Rename health_score to health in backend/", name="rename", tier="fast")   # light worker
+schema = await rlm("Design the segment rules model", name="schema", tier="decider")          # hard design
+```
+
+- **Tiers:**
+  - `tier` defaults to `strong`;
+  - `fast` is for small, mechanical tasks;
+  - `decider` is for a hard design problem, or a sub-plan with its own children.
+- **The spawn handle's `model`** says which model the tier chose.
+- **A specific model:** pass `model="provider/id"` only when you want that exact model. Pass `tier` or `model`, not both.
+- **Queue tasks keep a fixed model.** A child of a `relay queue` task uses the task's model.
+
+## When a provider refuses a model
+
+Sometimes a provider refuses a model the team chose. For example:
+- a Claude sign-in whose client version the provider no longer accepts for Fable 5.1;
+- a plan that does not include the model;
+- a usage limit that lasts longer than the retry wait.
+
+When that happens, Relay:
+1. sets the model aside, for six hours or until the time the provider gave;
+2. switches the agent to the next model on its tier's list;
+3. runs the turn again;
+4. prints "*model* was refused … Continuing on *model*".
+
+- **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too.
+- **Not refusals:** a rate limit, an overloaded provider or a malformed request. Those are retried as before.
+
+## Where to see it
+
+The Models page of [`relay panel`](panel.md) shows each tier's model, whether you set it or the team chose it, and each tier's list.
+
+See also [settings.md](settings.md#queue-routing) and [queue.md](queue.md#routing).

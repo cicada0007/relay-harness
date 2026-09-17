@@ -59,6 +59,7 @@ import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
 import type { ModelRegistry } from "./core/model-registry.js";
 import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
+import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
@@ -826,6 +827,18 @@ async function resolvePreparedStartupModel(options: {
 		if (!model) {
 			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}`;
 		}
+	}
+
+	// The session a person starts plans on the decider tier's model unless they chose one (D-60); the daemon makes the
+	// same choice when it creates the session.
+	if (!model && !hasExistingSession && prepared.scopedModels.length === 0 && settingsManager.getAutoPlanner()) {
+		model = (
+			await chooseTeamModel("decider", {
+				registry: modelRegistry,
+				settings: settingsManager,
+				health: ModelHealth.create(prepared.services.agentDir),
+			}).catch(() => undefined)
+		)?.model;
 	}
 
 	if (!model) {

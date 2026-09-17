@@ -7,13 +7,18 @@
  */
 
 import { DEFAULT_DECIDER_SHARE, DEFAULT_SUITABILITY, type SuitabilityRow, type Task } from "@relay/supervisor";
+import { describeCandidates, ModelHealth } from "../core/model-team.js";
 import { loadRouting } from "../core/queue/router.js";
 import type { PanelModelsView } from "./api-types.js";
 import { listProviders, type SetupServices } from "./setup.js";
 
 type ModelsServices = Omit<SetupServices, "state">;
 
-export async function readModels(services: ModelsServices, tasks: readonly Task[]): Promise<PanelModelsView> {
+export async function readModels(
+	services: ModelsServices,
+	tasks: readonly Task[],
+	agentDir?: string,
+): Promise<PanelModelsView> {
 	const settings = services.settingsManager;
 	const configured = settings.getModelsSettings();
 	const provider = settings.getDefaultProvider();
@@ -22,9 +27,15 @@ export async function readModels(services: ModelsServices, tasks: readonly Task[
 	let suitability: readonly SuitabilityRow[] = DEFAULT_SUITABILITY;
 	let deciderShare = configured.deciderShare ?? DEFAULT_DECIDER_SHARE;
 	let priceWarnings: string[] = [];
+	let tiersAuto: PanelModelsView["tiersAuto"] = [];
 	try {
-		const routing = await loadRouting({ settings, registry: services.modelRegistry });
+		const routing = await loadRouting({
+			settings,
+			registry: services.modelRegistry,
+			...(agentDir ? { health: ModelHealth.create(agentDir) } : {}),
+		});
 		tiers = { ...routing.policy.tiers };
+		tiersAuto = [...routing.auto];
 		suitability = routing.policy.suitability;
 		deciderShare = routing.policy.deciderShare;
 		priceWarnings = routing.oneModel
@@ -41,6 +52,13 @@ export async function readModels(services: ModelsServices, tasks: readonly Task[
 		...(enabled ? { enabledModels: enabled } : {}),
 		tiers,
 		tiersFrom: configured.tiers && Object.keys(configured.tiers).length > 0 ? "settings" : "default",
+		tiersAuto,
+		tierCandidates: {
+			decider: describeCandidates("decider"),
+			strong: describeCandidates("strong"),
+			fast: describeCandidates("fast"),
+		},
+		autoPlanner: settings.getAutoPlanner(),
 		deciderShare,
 		suitability: suitability.map((row) => ({ row: row.id, tier: row.tier, when: describeConditions(row) })),
 		priceWarnings,

@@ -1474,6 +1474,9 @@ class DaemonAttachTerminal {
 				return;
 			case "refine_complete":
 				return;
+			case "model_fallback":
+				this.writeLine(chalk.yellow(`${event.from} was refused, so this agent continues on ${event.to}.`));
+				return;
 			case "turn_start":
 			case "turn_end":
 			case "message_start":
