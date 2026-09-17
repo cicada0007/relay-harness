@@ -750,3 +750,41 @@ This reverses two earlier rules: D-53's "run detail stays on the machine that ra
   - `fleet_commands`: pending, delivered, applied, refused or expired.
   - A person can forget a machine from the page, or with `relay remote off --forget`.
 - **Not built:** notifications, triggers beyond label import, and GitHub-derived roles. The Settings and Repos pages say so.
+
+### D-58 relayevals.com/admin is the founders' company view; a person's control room moves to /control
+
+Decided 17 Sep 2026. After D-57 shipped, the founder said the admin panel should show the whole company, not their own machines: whether Relay works for everyone, as numbers, for the two founders.
+
+- **`/admin` is staff-only again.**
+  - Every page calls `requireAdminPage`, so anyone else gets a 404, as RELAY-ADMIN-TIERS §1 always required.
+  - Its pages:
+    - Overview: what needs a look, then people, machines, agents at work, queues and revenue;
+    - Users, Organizations, Machines, Releases and Errors;
+    - the Business group: Revenue, Funnel, Checks, Anonymous installs and the operator log.
+- **`/control` holds D-57's twelve pages** for every signed-in user, unchanged apart from the address. A founder's sidebar links between the two.
+- **This reverses §17's "no browse-all screen"** on the founder's instruction. Users, Organizations and Machines list everyone, but with numbers only:
+  - machines, versions, and when each was last active;
+  - sessions and reported spend;
+  - queue counts and spend.
+
+  The audited one-account lookup stays.
+- **What staff never see is task text.**
+  - The company statements (`lib/admin/company.ts`) count inside the stored snapshots in SQL, so a task title never leaves the database for these pages.
+  - A parked task shows as its outcome and the first clause of its reason ("The agent reported it is blocked").
+  - Only an `error` outcome keeps its full reason, with paths already removed. That text is Relay's or the provider's, and fixing it is Relay's job.
+  - `docs/remote.md` and the panel's Settings page say this to the person turning sync on.
+- **Versions stay current.**
+  - A sync writes the reported version and platform to the machine's `producers` row.
+  - Usage reports now send `x-relay-version`, which the site records, so a machine without sync is no longer shown with the version it signed in with.
+  - Releases lists relay's versions first, with the stable channel's version from `/harness/stable`. The retired relayevals CLI's table moves below it.
+- **Errors come from records that already exist:**
+  - parked tasks, grouped;
+  - runs that ended without finishing, or stopped at a limit;
+  - machines that went quiet;
+  - commands refused or expired;
+  - sandbox checks that never reported back;
+  - webhooks not applied.
+- **Tests:**
+  - `company-queries.test.ts` runs against Postgres, including a check that no title comes back;
+  - `company-render.test.ts` renders every page;
+  - `company-gate.test.ts` checks each page is a 404 for a visitor and for a signed-in non-founder.

@@ -1,6 +1,6 @@
 # Remote sync: `relay remote`
 
-`relay remote` connects this machine to the control room on relayevals.com. There you can see your machines, their queues and what they spend, and, if you allow it, send them commands.
+`relay remote` connects this machine to your control room at [relayevals.com/control](https://relayevals.com/control). There you can see your machines, their queues and what they spend, and, if you allow it, send them commands.
 
 It is off until you turn it on, and it is off for each machine separately. Control (applying commands sent from the website) is a second, separate switch, also off until you turn it on.
 
@@ -22,6 +22,8 @@ Remote sync uses the Relay account this machine is signed in to. `relay remote o
 - use **Sign in to Relay** on the Get started page of `relay panel`.
 
 Each signed-in person sees the machines they signed in. A team owner also sees the machines of the team's members, but only a machine's own account can send it commands.
+
+Relay's founders see every machine's numbers at relayevals.com/admin: its version, whether it syncs, its task counts, spend, and why tasks were parked, grouped by kind. They never see a task's title there. The one reason shown in full is a Relay or provider error, since fixing those is Relay's job.
 
 ## What is sent
 
@@ -106,5 +108,5 @@ Each result is kept on disk until a snapshot carries it, so a crash between appl
 ## Turning it off
 
 - `relay remote off` stops the agent, and nothing more is sent. What relayevals.com already has stays there.
-- `relay remote off --forget` also asks relayevals.com to delete this machine's snapshot and commands, and clears the local state file. You can also remove a machine from the control room on the website.
+- `relay remote off --forget` also asks relayevals.com to delete this machine's snapshot and commands, and clears the local state file. You can also remove a machine on the Settings page of relayevals.com/control.
 - Turning control off (`relay remote on` without `--control`, or the Settings page) keeps sync on and refuses every command from then on.

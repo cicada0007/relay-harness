@@ -209,7 +209,7 @@ export function settingsView(context: ViewContext): View {
 			h(
 				"p",
 				{ class: "muted small" },
-				"When sync is on, this machine sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds. Never a brief, a log, a diff, a file path, a command, a report or a prompt. With control on, commands sent from relayevals.com are applied through the same checks as this panel, and each is written to the audit log.",
+				"When sync is on, this machine sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds. Never a brief, a log, a diff, a file path, a command, a report or a prompt. With control on, commands sent from relayevals.com are applied through the same checks as this panel, and each is written to the audit log. You see the machine at relayevals.com/control; Relay's staff see its counts, never its task titles.",
 			),
 			kv([
 				["sync", remote.enabled ? flag("on", "on") : flag("off", "off")],
