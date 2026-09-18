@@ -10,6 +10,7 @@ import {
 	DEFAULT_SCOPE_DENY,
 	JUNIT_DIR,
 } from "./blueprint.js";
+import { readWorkflowCommands, type WorkflowCommand, type WorkflowOrigin } from "./github-actions.js";
 
 /** `browser` is a browser suite under Relay's profile (D-51); it runs as a test command, after the other tests. */
 export type CommandKind = "setup" | "test" | "browser" | "lint" | "typecheck" | "build";
@@ -57,6 +58,8 @@ export interface DetectedCommand {
 	confidence: Confidence;
 	/** The CI jobs that run this command too, which is what raised its confidence. */
 	confirmedBy?: string[];
+	/** For a command read from a GitHub Actions workflow: the job, step, directory and matrix value it came from. */
+	workflow?: WorkflowOrigin;
 	/** The same command asked to write JUnit output as well, and where that goes (D-45). */
 	junit?: { command: string; path: string };
 }
@@ -231,7 +234,7 @@ function add(
 	detection: ProjectDetection,
 	kind: CommandKind,
 	command: string,
-	from: { source: string; origin?: string; confidence: Confidence },
+	from: { source: string; origin?: string; confidence: Confidence; workflow?: WorkflowOrigin },
 	junit?: DetectedCommand["junit"],
 ): void {
 	if (!detection.candidates.some((candidate) => candidate.kind === kind && candidate.command === command)) {
@@ -241,6 +244,7 @@ function add(
 			source: from.source,
 			origin: from.origin ?? from.source,
 			confidence: from.confidence,
+			...(from.workflow ? { workflow: from.workflow } : {}),
 			...(junit ? { junit } : {}),
 		});
 	}
@@ -749,56 +753,68 @@ async function detectDotnet(dir: string, detection: ProjectDetection): Promise<v
 	}
 }
 
+/** What a CI command is, by the tools it names. The first pattern that matches decides. */
 const CI_PATTERNS: Array<[CommandKind, RegExp]> = [
-	["lint", /\b(lint|eslint|biome check|ruff|golangci-lint|clippy|flake8)\b/],
-	["typecheck", /\b(typecheck|type-check|tsc\b|mypy|pyright)\b/],
-	["test", /\b(test|tests|pytest|vitest|jest|go test|cargo test)\b/],
-	["build", /\bbuild\b/],
+	[
+		"lint",
+		/\b(lint|eslint|biome (?:check|lint|ci)|ruff|golangci-lint|clippy|flake8|pylint|rubocop|standardrb|stylelint|shellcheck)\b|\b(?:prettier|black|cargo fmt)\b[^|;&]*\s--check\b/u,
+	],
+	["typecheck", /\b(typecheck|type-check|tsc\b|mypy|pyright|svelte-check)\b/u],
+	["test", /\b(test|tests|pytest|vitest|jest|go test|cargo test|nextest|tox|rspec|mocha|phpunit|unittest)\b/u],
+	["build", /\bbuild\b/u],
 ];
 
 /**
- * CI is what the team already runs, but its steps depend on CI-only context, so its commands rank last. A step that
- * runs a command a manifest proposed confirms it, raising its confidence; any other step can only fill a gap (D-64).
+ * A browser suite runs under Relay's profile, from the `test:browser` script `relay test browser init` writes (D-51). A
+ * CI step that runs Playwright or Cypress its own way is never a test command, or the blueprint could run it twice.
+ */
+const BROWSER_SUITE = /\b(?:playwright\s+test|cypress\s+run)\b/u;
+
+/**
+ * CI is what the team already runs, but its steps depend on CI-only context, so it is read last (D-64), and only the
+ * jobs whose id or name says they check the code (§5.1). A step run from the repository root that runs a command a
+ * manifest proposed confirms it, raising its confidence. Any other step can only fill a kind of command the manifests
+ * left empty; it is never kept as a second choice beside theirs.
  */
 async function detectCi(dir: string, detection: ProjectDetection): Promise<void> {
 	const workflowsDir = join(dir, ".github", "workflows");
 	if (!existsSync(workflowsDir)) return;
 	const manifest = [...detection.candidates];
+	const covered = new Set(manifest.map((candidate) => candidate.kind));
 	for (const file of (await readdir(workflowsDir)).filter((name) => /\.ya?ml$/.test(name)).sort()) {
 		const source = `.github/workflows/${file}`;
-		let workflow: unknown;
-		try {
-			workflow = parseYaml((await readText(join(workflowsDir, file))) ?? "");
-		} catch {
-			continue;
-		}
 		let used = false;
-		const jobs = isRecord(workflow) && isRecord(workflow.jobs) ? Object.entries(workflow.jobs) : [];
-		for (const [id, job] of jobs) {
-			const origin = `${source} job ${id}`;
-			const steps = isRecord(job) && Array.isArray(job.steps) ? job.steps : [];
-			for (const step of steps) {
-				if (!isRecord(step) || typeof step.run !== "string") continue;
-				for (const line of step.run.split("\n").map((part) => part.trim())) {
-					if (!line || /^(echo|cd|export|if|fi|then|else)\b/.test(line)) continue;
-					const confirmed = confirm(manifest, line, origin);
-					used ||= confirmed.length > 0;
-					// A line that is exactly a manifest's command is that command, not another of a different kind. And a line
-					// that runs the browser suite, however it is spelled, is never a test command as well, or the blueprint
-					// would run the suite twice (D-51). Other lines that run a manifest's command are kept, after it.
-					if (
-						line.includes("${{") ||
-						confirmed.some((candidate) => candidate.command === line || candidate.kind === "browser")
-					) {
-						continue;
-					}
-					const kind = CI_PATTERNS.find(([, pattern]) => pattern.test(line))?.[0];
-					if (kind) {
-						add(detection, kind, line, { source, origin, confidence: "medium" });
-						used = true;
-					}
-				}
+		const fills: Array<{ kind: CommandKind; steps: WorkflowCommand[] }> = [];
+		for (const found of readWorkflowCommands((await readText(join(workflowsDir, file))) ?? "") ?? []) {
+			// `npm test` run in `web/` runs web's own tests, not the ones the root's package.json names.
+			if (found.directory === "." && confirm(manifest, found.run, `${source} job ${found.job}`).length > 0) {
+				used = true;
+				continue;
 			}
+			const kind = ciKind(found.run);
+			// A command that needs a value only CI has, such as a secret or another step's output, cannot run here.
+			if (!kind || covered.has(kind) || found.unresolved || !safeToTry(found.run)) continue;
+			// A job's installs run one after another, each needing the ones before, so they fill initialize together.
+			const installs =
+				kind === "setup"
+					? fills.find((fill) => fill.kind === "setup" && fill.steps[0]?.job === found.job)
+					: undefined;
+			if (installs) {
+				installs.steps.push(found);
+			} else {
+				fills.push({ kind, steps: [found] });
+			}
+		}
+		for (const { kind, steps } of fills) {
+			const [first] = steps;
+			if (!first) continue;
+			add(detection, kind, fromRoot(steps), {
+				source,
+				origin: `${source} job ${first.job}`,
+				confidence: "medium",
+				workflow: workflowOrigin(source, steps),
+			});
+			used = true;
 		}
 		if (used) {
 			detection.ci.push(source);
@@ -806,9 +822,307 @@ async function detectCi(dir: string, detection: ProjectDetection): Promise<void>
 	}
 }
 
+/** The command that runs these steps, one after another, from the repository root. */
+function fromRoot(steps: WorkflowCommand[]): string {
+	const one = (step: WorkflowCommand) =>
+		step.directory === "." ? step.run : `cd ${shellWord(step.directory)} && ${step.run}`;
+	const [first] = steps;
+	// A `cd` in a chain would move the steps after it too, so each step in a folder runs in a subshell of its own.
+	return first && steps.length === 1
+		? one(first)
+		: steps.map((step) => (step.directory === "." ? step.run : `(${one(step)})`)).join(" && ");
+}
+
+function workflowOrigin(file: string, steps: WorkflowCommand[]): WorkflowOrigin {
+	const [first] = steps;
+	const names = new Set(steps.map((step) => step.step));
+	const directories = new Set(steps.map((step) => step.directory));
+	const matrixChoice: Record<string, string> = Object.assign({}, ...steps.map((step) => step.matrixChoice));
+	return {
+		file,
+		job: first?.job ?? "",
+		...(first?.jobName ? { jobName: first.jobName } : {}),
+		...(first?.step && names.size === 1 ? { step: first.step } : {}),
+		...(first && first.directory !== "." && directories.size === 1 ? { workingDirectory: first.directory } : {}),
+		...(first?.matrix ? { matrix: first.matrix } : {}),
+		...(Object.keys(matrixChoice).length > 0 ? { matrixChoice } : {}),
+	};
+}
+
+function shellWord(word: string): string {
+	return /^[\w./@+-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * Programs that set up the machine, not the project: system packages, toolchains, downloads, git and containers. Like
+ * the actions that install a runtime, they are never commands; the sandbox's own template provides the machine.
+ */
+const MACHINE_SETUP = new Set([
+	"apt",
+	"apt-get",
+	"brew",
+	"choco",
+	"yum",
+	"dnf",
+	"apk",
+	"snap",
+	"pacman",
+	"zypper",
+	"rustup",
+	"corepack",
+	"curl",
+	"wget",
+	"nvm",
+	"fnm",
+	"volta",
+	"asdf",
+	"mise",
+	"pipx",
+	"conda",
+	"mamba",
+	"micromamba",
+	"git",
+	"gh",
+	"docker",
+	"docker-compose",
+	"podman",
+]);
+
+/** Installed on their own with pip, these are tools for CI's machine rather than the project's dependencies. */
+const PYTHON_TOOLS = new Set([
+	"pip",
+	"setuptools",
+	"wheel",
+	"uv",
+	"poetry",
+	"pdm",
+	"pipenv",
+	"hatch",
+	"tox",
+	"nox",
+	"virtualenv",
+	"build",
+	"twine",
+	"pre-commit",
+]);
+
+/** One of the tools above, at any version, or a plugin for one, such as `tox-gh-actions` or `poetry-plugin-export`. */
+function isPythonTool(requirement: string): boolean {
+	const name = requirement.replace(/[[<>=~!;].*$/u, "").toLowerCase();
+	return PYTHON_TOOLS.has(name) || /^(?:tox|nox|poetry|pdm|hatch|pre-commit|virtualenv)-/u.test(name);
+}
+
+/** The package manager commands that install a project's own dependencies. */
+const PROJECT_INSTALLS: readonly (readonly string[])[] = [
+	["npm", "ci"],
+	["npm", "install"],
+	["npm", "i"],
+	["pnpm", "install"],
+	["pnpm", "i"],
+	["yarn", "install"],
+	["bun", "install"],
+	["bun", "i"],
+	["pip", "install"],
+	["pip3", "install"],
+	["uv", "sync"],
+	["uv", "pip", "install"],
+	["poetry", "install"],
+	["pdm", "install"],
+	["pdm", "sync"],
+	["pipenv", "install"],
+	["pipenv", "sync"],
+	["bundle", "install"],
+	["go", "mod", "download"],
+	["cargo", "fetch"],
+	["composer", "install"],
+	["dotnet", "restore"],
+	["mix", "deps.get"],
+];
+
+/** A command written so it cannot fail, `flake8 --exit-zero` or `npm run lint || true`, reports without checking. */
+const CANNOT_FAIL = /--exit-zero\b|\|\|\s*(?:true|:|exit\s+0)\s*$/u;
+
+/**
+ * What a CI command would be in the blueprint. An install of the project's dependencies is `setup`; a check is named
+ * by the tools it runs. A command that sets the machine up, or mixes an install with something no pattern names, is
+ * none of them.
+ */
+function ciKind(command: string): CommandKind | undefined {
+	if (CANNOT_FAIL.test(command)) return undefined;
+	const checks: string[] = [];
+	let installs = false;
+	for (const segment of command.split(/\s*(?:&&|\|\||;|\|)\s*/u).filter(Boolean)) {
+		const role = segmentRole(programWords(shellWords(segment)));
+		if (role === "install") installs = true;
+		if (role === "command") checks.push(segment);
+	}
+	if (checks.length === 0) return installs ? "setup" : undefined;
+	const text = checks.join(" && ");
+	return BROWSER_SUITE.test(text) ? undefined : CI_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+}
+
+// SAFE TO TRY
+
+/**
+ * Words that make a command reach beyond the checkout it is tried in: publishing a package, deploying, pushing,
+ * uploading or cutting a release. `npm run build && npm publish` runs in a job named build as often as anywhere.
+ */
+const SIDE_EFFECT_WORDS = new Set(["publish", "deploy", "release", "push", "upload"]);
+
+/** Programs whose work is on another machine: clouds, deployments, registries, coverage services and remote shells. */
+const REMOTE_TOOLS = new Set([
+	"aws",
+	"az",
+	"gcloud",
+	"gsutil",
+	"kubectl",
+	"helm",
+	"terraform",
+	"pulumi",
+	"vercel",
+	"netlify",
+	"firebase",
+	"flyctl",
+	"fly",
+	"heroku",
+	"wrangler",
+	"serverless",
+	"sls",
+	"semantic-release",
+	"release-it",
+	"changeset",
+	"twine",
+	"vsce",
+	"ovsx",
+	"codecov",
+	"coveralls",
+	"sentry-cli",
+	"ssh",
+	"scp",
+	"rsync",
+]);
+
+/** Programs that change files or the directory, which may be tried only on paths inside the checkout. */
+const PATH_CHANGERS = new Set([
+	"cd",
+	"pushd",
+	"rm",
+	"rmdir",
+	"mv",
+	"cp",
+	"ln",
+	"chmod",
+	"chown",
+	"touch",
+	"mkdir",
+	"tee",
+	"truncate",
+]);
+
+/** Programs that run the command they are given as a string, which is then judged as a command of its own. */
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "eval"]);
+
+/** A path outside the checkout: absolute (a device such as /dev/null aside), in a home folder, or in a variable. */
+const OUTSIDE = /^["']?(?:\/(?!dev\/)|~|\$|\.\.(?:\/|$))/u;
+
+/**
+ * Whether a command read from CI may be tried here. Detection runs each command it proposes once, before anyone has
+ * read it (D-09), in a checkout on this machine. So a command that also sets CI's machine up, runs as root, fetches
+ * something to run, publishes or deploys, or writes outside the checkout is never proposed, even when the part of it
+ * that checks the code would be.
+ */
+function safeToTry(command: string): boolean {
+	// A second line is a second command, and a program run inside `$( )`, backquotes or a quoted string still runs.
+	if (/[\r\n]/u.test(command) || /(?:^|[\s;&|(`"'])(?:sudo|doas|curl|wget)\s/u.test(command)) return false;
+	// Output sent to a file outside the checkout, `>> ~/.bashrc` or `> "$GITHUB_ENV"`; `2>&1` sends it nowhere new.
+	const targets = [...command.matchAll(/(?<![<>])>>?\s*(?!&)(\S+)/gu)].map((match) => match[1] ?? "");
+	if (targets.some((target) => OUTSIDE.test(target))) return false;
+	return command
+		.split(/\s*(?:&&|\|\||;|\|)\s*/u)
+		.filter(Boolean)
+		.every((segment) => {
+			const words = programWords(shellWords(segment));
+			const [program = "", ...rest] = words;
+			const args = rest.filter((word) => !word.startsWith("-"));
+			const name = program.split("/").at(-1) ?? program;
+			if (segmentRole(words) === "machine" || REMOTE_TOOLS.has(name)) return false;
+			// `cd` alone goes home.
+			if (
+				PATH_CHANGERS.has(name) &&
+				(args.some((arg) => OUTSIDE.test(arg)) || (name === "cd" && args.length === 0))
+			) {
+				return false;
+			}
+			if (SHELLS.has(name) && args.length > 0 && !safeToTry(args.join(" "))) return false;
+			// `./scripts/deploy.sh`, `npm run release`, `make build-and-deploy`; a path such as `tests/test_push.py` is not one.
+			const said = [
+				...name.replace(/\.\w+$/u, "").split(/[-_.]/u),
+				...args.flatMap((arg) => arg.split(/[\s:_-]+/u)),
+			];
+			return !said.some((word) => SIDE_EFFECT_WORDS.has(word));
+		});
+}
+
+/**
+ * A command's words as the shell splits them: quotes keep a word whole and are then dropped, and the parentheses or
+ * braces of a group around it are dropped too, so `(cd ../other` names `cd` and `"npm publish"` names both words.
+ */
+function shellWords(segment: string): string[] {
+	return [...segment.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/gu)]
+		.map((match) => match[0].replace(/["']/gu, "").replace(/^[({]+|[)}]+$/gu, ""))
+		.filter(Boolean);
+}
+
+function segmentRole(words: string[]): "machine" | "install" | "command" {
+	const [program = "", ...rest] = words;
+	const args = rest.filter((word) => !word.startsWith("-"));
+	const [verb = ""] = args;
+	if (MACHINE_SETUP.has(program)) return "machine";
+	// Tools installed for the machine: a global package, a Go or Cargo binary, a gem such as bundler, Playwright's browsers.
+	if (["npm", "pnpm", "yarn", "bun"].includes(program) && (rest.includes("-g") || rest.includes("--global"))) {
+		return "machine";
+	}
+	if ((program === "yarn" && verb === "global") || (program === "dotnet" && verb === "tool")) return "machine";
+	if (["go", "cargo", "gem"].includes(program) && ["install", "get", "binstall"].includes(verb)) return "machine";
+	if (["playwright", "cypress"].includes(program) && verb === "install") return "machine";
+	const pip = program === "pip" || program === "pip3" ? args : program === "uv" && verb === "pip" ? args.slice(1) : [];
+	// `pip install --user` installs into the home folder, for every project on the machine.
+	if (pip[0] === "install" && (rest.includes("--user") || pip.slice(1).every(isPythonTool))) {
+		return "machine";
+	}
+	// `yarn` alone installs.
+	if (program === "yarn" && args.length === 0) return "install";
+	const called = [program, ...args];
+	return PROJECT_INSTALLS.some((prefix) => prefix.every((word, index) => called[index] === word))
+		? "install"
+		: "command";
+}
+
+/** The command's words from the program it runs: environment assignments, `sudo` and wrappers such as `npx` left out. */
+function programWords(command: string[]): string[] {
+	let words = command;
+	for (;;) {
+		const wrapper = WRAPPERS.find((prefix) => prefix.every((word, index) => words[index] === word));
+		if (words.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[0] ?? "")) {
+			words = words.slice(1);
+		} else if (words[0] === "sudo") {
+			words = words.slice(1);
+			while ((words[0] ?? "").startsWith("-")) words = words.slice(1);
+		} else if (wrapper && words.length > wrapper.length) {
+			words = words.slice(wrapper.length);
+		} else {
+			return words;
+		}
+	}
+}
+
 const RAISED: Record<Confidence, Confidence> = { low: "medium", medium: "high", high: "high" };
 
-/** Marks the manifest's commands that a CI line runs, once per job, and returns them. */
+/**
+ * Marks the manifest's commands that a CI line runs, once per job, and returns them. A CI step may narrow a command
+ * with arguments of its own, `pytest tests` for `pytest` or `rubocop -f github` for `rubocop`, and still runs it. An
+ * install must match exactly: `pip install flake8` does not install what `pip install -e .` does.
+ */
 function confirm(candidates: DetectedCommand[], line: string, origin: string): DetectedCommand[] {
 	// An expression only CI can fill in, such as a shard number, says nothing about which command runs.
 	const steps = line
@@ -817,7 +1131,11 @@ function confirm(candidates: DetectedCommand[], line: string, origin: string): D
 		.map(invocation);
 	const matched = candidates.filter((candidate) => {
 		const wanted = invocation(candidate.command);
-		return steps.some((step) => step.length === wanted.length && step.every((word, index) => word === wanted[index]));
+		return steps.some(
+			(step) =>
+				(candidate.kind === "setup" ? step.length === wanted.length : step.length >= wanted.length) &&
+				wanted.every((word, index) => word === step[index]),
+		);
 	});
 	for (const candidate of matched) {
 		if (candidate.confirmedBy?.includes(origin)) continue;
@@ -865,7 +1183,19 @@ function invocation(command: string): string[] {
 	words = (end === -1 ? words : words.slice(0, end)).filter(
 		(word, index) => index === 0 || !(word.startsWith("-") || word === "." || word.includes("/")),
 	);
+	// A binstub runs the same tool: `bin/rubocop` is `bundle exec rubocop`, `node_modules/.bin/eslint` is `npx eslint`.
+	const stub = words[0]?.match(/^(?:\.\/)?(?:bin|node_modules\/\.bin)\/([\w.-]+)$/u)?.[1];
+	if (stub) {
+		words = [stub, ...words.slice(1)];
+	}
 	const [program, first] = words;
+	// `yarn` alone installs, and `i` is `install` to npm, pnpm and bun.
+	if (program === "yarn" && words.length === 1) {
+		return ["yarn", "install"];
+	}
+	if ((program === "npm" || program === "pnpm" || program === "bun") && first === "i") {
+		return [program, "install", ...words.slice(2)];
+	}
 	if (program === "npm" && (first === "test" || first === "t" || first === "tst")) {
 		return ["npm", "run", "test", ...words.slice(2)];
 	}

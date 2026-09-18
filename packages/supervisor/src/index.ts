@@ -95,6 +95,7 @@ export {
 	type RevertCommit,
 	resolveGitHubToken,
 } from "./github.js";
+export type { WorkflowOrigin } from "./github-actions.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
 export { newPlanId, type PlanRecord, planFileFor, readPlanRecord, writePlanRecord } from "./plans.js";
 export { GitHubPublisher, type GitHubPublisherOptions, pullRequestBody, pullRequestTitle } from "./publish.js";

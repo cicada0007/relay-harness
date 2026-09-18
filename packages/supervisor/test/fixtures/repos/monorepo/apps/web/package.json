@@ -1,0 +1,13 @@
+{
+  "name": "web",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "lint": "next lint",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fixture/ui": "workspace:*"
+  }
+}

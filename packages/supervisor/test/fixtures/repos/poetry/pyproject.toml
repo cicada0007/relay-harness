@@ -1,0 +1,29 @@
+[tool.poetry]
+name = "poetry-fixture"
+version = "0.1.0"
+description = "A Poetry project that detection reads"
+authors = ["Relay <dev@example.com>"]
+packages = [{ include = "poetry_fixture", from = "src" }]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+httpx = "^0.27"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.3"
+pytest-cov = "^5.0"
+ruff = "^0.6"
+mypy = "^1.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
