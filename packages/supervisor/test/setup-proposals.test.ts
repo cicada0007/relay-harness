@@ -318,6 +318,7 @@ describe("a proposed command's line and record (REPO-05)", () => {
 				secrets: [],
 				scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
 				junit: {},
+				browserTests: [],
 			},
 			{
 				detectedOn: "2026-09-19",
