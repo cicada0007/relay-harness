@@ -1,9 +1,17 @@
 import * as path from "node:path";
 import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@relay/ai";
-import type { OverlayHandle, TUI } from "@relay/tui";
+import { scrubSecrets } from "@relay/ai/oauth";
+import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING } from "../../core/anthropic-subscription.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
+import {
+	describeProviderCheck,
+	PROVIDER_CHECK_TIMEOUT_MS,
+	type ProviderCheck,
+	type ProviderCheckRunOptions,
+	providerCheckHeadline,
+} from "../../core/provider-check.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../core/provider-display-names.js";
 import { SERPER_CREDENTIAL_ID, SERPER_CREDENTIAL_NAME } from "../../core/websearch-credential.js";
 import { showFullPaneOverlay } from "./components/centered-overlay.js";
@@ -25,6 +33,8 @@ export type AuthenticationResult =
 			authType: "oauth" | "api_key";
 			/** "service" credentials (e.g. web search) don't affect model selection. */
 			kind?: "provider" | "service";
+			/** The test request made right after connecting (PROV-03), when the host runs one and it ran. */
+			check?: ProviderCheck;
 	  }
 	| { status: "cancelled" }
 	| { status: "failed" };
@@ -38,6 +48,23 @@ export const BEDROCK_PROVIDER_ID = "amazon-bedrock";
 export const API_KEY_BILLING_NOTE = "Note: this bills your platform account, not a subscription.";
 
 export { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING };
+
+/**
+ * Where "use an API key instead" goes after a subscription sign-in fails its test: the platform that sells keys for
+ * the same models. A provider missing here (Copilot) has no key of its own, so the list of key providers opens.
+ */
+const API_KEY_INSTEAD: Readonly<Record<string, string>> = {
+	anthropic: "anthropic",
+	"openai-codex": "openai",
+};
+
+/** What a connection test leaves for the rest of the flow. */
+interface ConnectionTest {
+	check?: ProviderCheck;
+	/** Added to the status line: the timed result, and what became of the credential when the test did not pass. */
+	note: string;
+	next: "continue" | "replace_key" | "another_provider" | "api_key";
+}
 
 function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): boolean {
 	return typeof apiKey === "string" && apiKey.startsWith("sk-ant-oat");
@@ -94,6 +121,11 @@ export interface ProviderAuthFlowsHost {
 	onAuthChanged?(): void | Promise<void>;
 	/** Invoked after a successful login (e.g. to surface billing warnings). */
 	onLoginCompleted?(): void;
+	/**
+	 * One small request to a model provider just connected, timed and recorded (PROV-03). Only the interactive host
+	 * passes it, so nothing unattended spends a request on it; without it a connection is saved untested, as before.
+	 */
+	checkProvider?(providerId: string, options: ProviderCheckRunOptions): Promise<ProviderCheck | undefined>;
 }
 
 export interface ProviderLoginOptions {
@@ -288,16 +320,15 @@ export class ProviderAuthFlows {
 		providerId: string,
 		providerName: string,
 		authType: "oauth" | "api_key",
-		statusSuffix?: string,
-		kind: "provider" | "service" = "provider",
-		credentialPath: string = getAuthPath(),
+		options: { statusSuffix?: string; kind?: "provider" | "service"; check?: ProviderCheck } = {},
 	): Promise<AuthenticationResult> {
+		const { statusSuffix, kind = "provider", check } = options;
 		this.host.modelRegistry.refresh();
 
 		const actionLabel = authType === "oauth" ? `Logged in to ${providerName}` : `Saved API key for ${providerName}`;
 		await this.host.onAuthChanged?.();
 		this.host.showStatus(
-			`${actionLabel}. Credentials saved to ${credentialPath}${statusSuffix ? `. ${statusSuffix}` : ""}`,
+			`${actionLabel}. Credentials saved to ${getAuthPath()}${statusSuffix ? `. ${statusSuffix}` : ""}`,
 		);
 		this.host.onLoginCompleted?.();
 		return {
@@ -306,7 +337,131 @@ export class ProviderAuthFlows {
 			providerName,
 			authType,
 			kind,
+			...(check ? { check } : {}),
 		};
+	}
+
+	/**
+	 * The connection is saved; say so, with its test, then go where the person asked when the test did not pass.
+	 * Choosing another provider or a key never removes what was saved: the status line says it is still there.
+	 */
+	private async finishConnection(
+		providerId: string,
+		providerName: string,
+		authType: "oauth" | "api_key",
+		kind: "provider" | "service",
+		test: ConnectionTest | undefined,
+	): Promise<AuthenticationResult> {
+		const result = await this.completeProviderAuthentication(providerId, providerName, authType, {
+			kind,
+			...(test ? { statusSuffix: test.note } : {}),
+			...(test?.check ? { check: test.check } : {}),
+		});
+		if (test?.next === "another_provider") {
+			return this.runLogin();
+		}
+		if (test?.next === "api_key") {
+			const keyProvider = API_KEY_INSTEAD[providerId];
+			const option = keyProvider
+				? this.getLoginProviderOptions("api_key").find(
+						(candidate) => candidate.id === keyProvider && (candidate.category ?? "provider") === "provider",
+					)
+				: undefined;
+			return option ? this.loginProvider(option) : this.runLogin({ authType: "api_key" });
+		}
+		return result;
+	}
+
+	/**
+	 * Test a model provider just connected, on the dialog that connected it (PROV-03). While the one request is out the
+	 * dialog counts the seconds; a pass closes it with the timed line. A failure or a timeout keeps the person here with
+	 * the provider's words, scrubbed, and four ways on: try again, another key or an API key, another provider, or keep
+	 * it and continue. Nothing here removes the credential.
+	 */
+	private async testConnection(
+		dialog: LoginDialogComponent,
+		providerId: string,
+		providerName: string,
+		authType: "oauth" | "api_key",
+	): Promise<ConnectionTest | undefined> {
+		const checkProvider = this.host.checkProvider;
+		if (!checkProvider) return undefined;
+		// The registry must see the credential just saved before it can resolve it for the request.
+		this.host.modelRegistry.refresh();
+		const credential = authType === "oauth" ? "sign-in" : "key";
+		for (;;) {
+			const clock = dialog.showConnectionTest(providerName, PROVIDER_CHECK_TIMEOUT_MS);
+			let check: ProviderCheck | undefined;
+			let problem: string | undefined;
+			try {
+				check = await checkProvider(providerId, {
+					signal: dialog.signal,
+					onModel: (modelId) => clock.setModel(modelId),
+				});
+			} catch (error: unknown) {
+				problem = scrubSecrets(error instanceof Error ? error.message : String(error));
+			} finally {
+				clock.stop();
+			}
+			if (dialog.signal.aborted) {
+				return { note: "Not tested: the test was skipped", next: "continue" };
+			}
+			if (!check) {
+				return {
+					note: problem ? `Not tested: ${problem}` : `Not tested: no ${providerName} model to ask`,
+					next: "continue",
+				};
+			}
+			if (check.outcome === "ok") {
+				return { check, note: providerCheckHeadline(check), next: "continue" };
+			}
+
+			const kept = `The ${providerName} ${credential} is still saved; nothing was removed.`;
+			const lines = [
+				theme.fg("error", providerCheckHeadline(check)),
+				...(check.error ? [theme.fg("text", `${providerName} said: ${check.error}`)] : []),
+				...(check.outcome === "timeout"
+					? [theme.fg("muted", `${providerName} may be slow or out of reach from here.`)]
+					: []),
+				theme.fg("muted", kept),
+			];
+			// A Claude key lives where the Claude sign-in does, so pasting one replaces the sign-in.
+			const keyReplaces = API_KEY_INSTEAD[providerId] === providerId;
+			const choices: SelectItem[] = [
+				{ value: "retry", label: "Try again", description: "send the test request once more" },
+				authType === "api_key"
+					? { value: "replace_key", label: "Paste a different key", description: "replaces this key" }
+					: {
+							value: "api_key",
+							label: "Use an API key instead",
+							// The key prompt that follows carries the billing note; this line only says what happens to the sign-in.
+							description: keyReplaces ? "replaces this sign-in" : "keeps this sign-in",
+						},
+				{ value: "another_provider", label: "Choose another provider", description: `keeps this ${credential}` },
+				{ value: "skip", label: "Keep it and continue", description: "fix it later with /login" },
+			];
+			const choice = await dialog.showConnectionTestFailed(lines, choices, "skip");
+			if (choice === "retry") continue;
+			const failure = describeProviderCheck(check);
+			if (choice === "replace_key") {
+				return { check, note: failure, next: "replace_key" };
+			}
+			if (choice === "api_key") {
+				return { check, note: failure, next: "api_key" };
+			}
+			if (choice === "another_provider") {
+				return {
+					check,
+					note: `${failure}. The ${credential} is still saved; /logout removes it`,
+					next: "another_provider",
+				};
+			}
+			return {
+				check,
+				note: `${failure}. The ${credential} is still saved: /login replaces it, /logout removes it`,
+				next: "continue",
+			};
+		}
 	}
 
 	private async completeExternalProviderSetup(
@@ -378,20 +533,44 @@ export class ProviderAuthFlows {
 		try {
 			// Masked, so a key does not sit on screen for a screen share or a recording. The billing note is for model
 			// providers only: a service key such as web search has no subscription to confuse it with.
-			const apiKey = (
-				await dialog.showPrompt("Enter API key:", undefined, {
-					masked: true,
-					...(kind === "provider" ? { note: API_KEY_BILLING_NOTE } : {}),
-				})
-			).trim();
+			const askForKey = async (): Promise<string> =>
+				(
+					await dialog.showPrompt("Enter API key:", undefined, {
+						masked: true,
+						...(kind === "provider" ? { note: API_KEY_BILLING_NOTE } : {}),
+					})
+				).trim();
+			let apiKey = await askForKey();
 			if (!apiKey) {
 				throw new Error("API key cannot be empty.");
 			}
 
-			this.host.modelRegistry.authStorage.set(providerId, { type: "api_key", key: apiKey });
-
-			closeDialog();
-			return await this.completeProviderAuthentication(providerId, providerName, "api_key", undefined, kind);
+			for (;;) {
+				this.host.modelRegistry.authStorage.set(providerId, { type: "api_key", key: apiKey });
+				const test =
+					kind === "provider" ? await this.testConnection(dialog, providerId, providerName, "api_key") : undefined;
+				if (test?.next === "replace_key") {
+					// Esc here backs out of the new key, not out of the one already saved: it must not read as a
+					// cancelled sign-in that says nothing about the key left behind.
+					const replacement = await askForKey().catch((error: unknown) => {
+						if (error instanceof Error && error.message === "Login cancelled") return "";
+						throw error;
+					});
+					if (replacement) {
+						apiKey = replacement;
+						continue;
+					}
+					// An empty answer keeps the key already saved, and the line below says it did not pass.
+					closeDialog();
+					return await this.finishConnection(providerId, providerName, "api_key", kind, {
+						...test,
+						note: `${test.note}. The key is still saved: /login replaces it, /logout removes it`,
+						next: "continue",
+					});
+				}
+				closeDialog();
+				return await this.finishConnection(providerId, providerName, "api_key", kind, test);
+			}
 		} catch (error: unknown) {
 			closeDialog();
 			const errorMsg = error instanceof Error ? error.message : String(error);
@@ -501,8 +680,10 @@ export class ProviderAuthFlows {
 				signal: dialog.signal,
 			});
 
+			const test =
+				kind === "provider" ? await this.testConnection(dialog, providerId, providerName, "oauth") : undefined;
 			closeDialog();
-			return await this.completeProviderAuthentication(providerId, providerName, "oauth", undefined, kind);
+			return await this.finishConnection(providerId, providerName, "oauth", kind, test);
 		} catch (error: unknown) {
 			closeDialog();
 			const errorMsg = error instanceof Error ? error.message : String(error);
