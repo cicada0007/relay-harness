@@ -343,6 +343,13 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"Cancelling keeps the plan until the period already paid for ends, and the agent keeps working afterwards on Free.",
 	},
 	{
+		path: ["logout"],
+		usage: "logout",
+		summary: "Sign this machine out of Relay and revoke its token",
+		description:
+			"Asks relayevals.com to revoke this machine's sign-in token, then removes the account and its cached plan from this machine whatever the answer, and says whether the token was revoked. A signed-out machine runs as Free. Model providers stay signed in: /logout inside the agent removes those.",
+	},
+	{
 		path: ["panel"],
 		usage: "panel [--port <n>] [--no-open]",
 		summary: "Open the local control panel: setup, queues, runs, spend and brakes",

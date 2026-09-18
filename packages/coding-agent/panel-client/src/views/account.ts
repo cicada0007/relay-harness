@@ -1,6 +1,6 @@
 /** Models and accounts: what this machine is signed in to, and the default model. Values are never shown. */
 
-import type { PanelSetup } from "../../../src/panel/api-types.js";
+import type { PanelRelaySignOut, PanelSetup } from "../../../src/panel/api-types.js";
 import { api } from "../api.js";
 import { confirmButton, h, replace, toast } from "../dom.js";
 import { dateTime } from "../format.js";
@@ -64,9 +64,13 @@ export function accountView(context: ViewContext): View {
 									"div",
 									{},
 									confirmButton("Sign out of Relay", "Click again to sign out", () => {
-										api.post("relay/sign-out")
-											.then(() => {
-												toast("Signed out. Checks run on this machine from the next run.");
+										api.post<PanelRelaySignOut>("relay/sign-out")
+											.then((result) => {
+												// Signed out either way; a token the server did not revoke is said louder.
+												toast(
+													result.message,
+													result.kind === "signed-out" && !result.revoked ? "error" : "info",
+												);
 												return refresh();
 											})
 											.catch((error: Error) => toast(error.message, "error"));

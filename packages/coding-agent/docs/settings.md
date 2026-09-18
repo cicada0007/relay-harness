@@ -102,6 +102,10 @@ What is sent: how long the session ran, how many prompts, runs, tool calls and m
 
 It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped. Signing in changes nothing else about how Relay runs.
 
+Signing in also sends this machine's name — its hostname, without unprintable characters and cut to 64 — so relayevals.com can list the machine by name. Only your own account is shown it, on relayevals.com/control: not a teammate, not your team's owner and not Relay's staff, because a hostname so often carries a person's name.
+
+Signing out with `relay logout`, `/account logout` or the panel asks relayevals.com to revoke this machine's token first, so a copy of the account file elsewhere stops working. It waits a few seconds at most, and the machine is signed out whatever the answer; if the token could not be revoked, you are told so.
+
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `relayUsageReporting` | boolean | `true` | Report what each session costs to the signed-in Relay account |

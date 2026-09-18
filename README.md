@@ -68,6 +68,7 @@ relay attach <agent>           # Reattach to a running session
 relay --resume [path|id]       # Browse sessions or resume one directly
 relay status                   # Inspect background service state
 relay plan                     # The plan this machine is on, and what it allows
+relay logout                   # Sign this machine out of Relay and revoke its token
 relay doctor [--fix]           # Inspect or repair background services
 relay update [--force]         # Update Relay
 relay shutdown [--force]       # Stop every agent, worker, and background service

@@ -25,15 +25,17 @@ relay downgrade     # open your plan page: invoices, and cancelling
 A machine that is signed in to Relay asks `relayevals.com` which plan your account is on. A machine that is not signed in runs as Free, and asks nothing.
 
 - **Once an hour.** The answer is kept in `~/.relay/agent/plan.json` and reused.
-- **Three days offline.** When the server cannot be reached, the last answer holds for 72 hours. After that the machine runs as Free until it can ask again — it never stops working.
+- **Three days offline.** When the server cannot be reached, the last answer holds for 72 hours. After that the machine runs as Free until it can ask again — it never stops working. A queue refusal then says Relay could not be reached, rather than offering a plan your account may already have; `relay plan --refresh` asks again.
 - **Nothing waits on it.** A session reads the file, never the network. A queue run that cannot ask in five seconds proceeds on what it has.
 - **What is sent:** your sign-in, and nothing else. No code, no prompt, no path, no repository, no branch.
-- **Signing out** deletes the file.
+- **Signing out** — `relay logout`, `/account logout` or the panel's Sign out — asks relayevals.com to revoke this machine's token, then deletes the account and this file whatever the answer. If the server cannot be reached, the machine is still signed out, and you are told the token was not revoked: signing in again on the machine replaces it.
 
 ```bash
 relay plan --json       # the answer, and how old this machine's copy is
 relay plan --refresh    # ask now
 ```
+
+On a team's plan, `relay plan` also prints the seats the team pays for.
 
 ## What each limit does
 

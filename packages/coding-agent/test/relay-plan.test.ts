@@ -12,6 +12,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { planLines } from "../src/cli/plan-command.js";
 import {
 	cachedPlan,
 	describePlan,
@@ -25,7 +26,9 @@ import {
 	planToWire,
 	type RelayPlan,
 	readPlanCache,
+	refusalLine,
 	relayPlan,
+	UNREACHABLE_LINE,
 	upgradeLine,
 	writePlanCache,
 } from "../src/core/relay-account/plan.js";
@@ -95,6 +98,26 @@ describe("reading the server's answer", () => {
 		expect(plan?.team).toEqual({ slug: "acme", name: "Acme" });
 		expect(plan?.limits).toEqual(PLAN_LIMITS.team);
 		expect(plan?.sandbox?.availableMinutes).toBe(2959);
+	});
+
+	it("reads the team's seats, and an answer without them exactly as before", () => {
+		/* `seats` came after the plans shipped. An older server never sends it,
+		   and that answer must read as it always did: the same plan, the same
+		   limits, and no seat count rather than a made-up one. */
+		expect(parsePlan({ ...TEAM_ANSWER, seats: 7 })?.seats).toBe(7);
+		expect(parsePlan({ ...TEAM_ANSWER, seats: null })?.seats).toBeNull();
+
+		const older = parsePlan(TEAM_ANSWER);
+		const newer = parsePlan({ ...TEAM_ANSWER, seats: 7 });
+		expect(older?.seats).toBeNull();
+		expect({ ...older, seats: 7 }).toEqual(newer);
+
+		// Anything that is not a count is no count, and never a reason to refuse the answer.
+		for (const nonsense of ["7", -1, Number.NaN, {}, true]) {
+			const plan = parsePlan({ ...TEAM_ANSWER, seats: nonsense });
+			expect(plan?.plan, String(nonsense)).toBe("team");
+			expect(plan?.seats, String(nonsense)).toBeNull();
+		}
 	});
 
 	it("refuses an answer it does not recognise, rather than inventing limits for it", () => {
@@ -343,6 +366,31 @@ describe("the plan this machine is on", () => {
 	});
 });
 
+describe("what `relay plan` prints", () => {
+	it("gives a team's plan its seats, and nobody else a seat line", () => {
+		const team = planLines({ plan: parsePlan({ ...TEAM_ANSWER, seats: 7 })!, freshness: "server" });
+		expect(team).toContain("Seats: 7, paid for by Acme");
+
+		const older = planLines({ plan: parsePlan(TEAM_ANSWER)!, freshness: "server" });
+		const personal = planLines({
+			plan: parsePlan({ ...TEAM_ANSWER, plan: "pro", source: "personal", team: null, seats: null })!,
+			freshness: "server",
+		});
+		for (const lines of [older, personal, planLines({ plan: FREE_PLAN, freshness: "signed-out" })]) {
+			expect(lines.some((line) => line.startsWith("Seats:"))).toBe(false);
+		}
+	});
+
+	it("keeps the seats through the hour's cache", async () => {
+		const agentDir = scratchAgentDir();
+		await relayPlan({ agentDir, ports: { fetch: answering({ ...TEAM_ANSWER, seats: 7 }) } });
+
+		const cached = await relayPlan({ agentDir, ports: { fetch: failing } });
+		expect(cached.freshness).toBe("cache");
+		expect(cached.plan.seats).toBe(7);
+	});
+});
+
 describe("the plan a session reads", () => {
 	it("never asks the network, and reads the same answer the CLI cached", async () => {
 		const agentDir = scratchAgentDir();
@@ -364,5 +412,23 @@ describe("what a refusal says", () => {
 		expect(line).toContain("Unattended runs is part of Pro");
 		expect(line).toContain("relay upgrade");
 		expect(line).toContain("relay plan");
+	});
+
+	it("says Relay could not be reached when that is why the machine is on Free", async () => {
+		/* What `relayPlan` answers after three days of silence, on a machine
+		   that is signed in: "offline". The refusal is then about the network,
+		   not the account. */
+		const agentDir = scratchAgentDir();
+		await relayPlan({ agentDir, ports: { fetch: answering(TEAM_ANSWER) } });
+		const now = Date.now() + PLAN_GRACE_MS + 60_000;
+		const state = await relayPlan({ agentDir, ports: { fetch: failing, now: () => now } });
+		expect(state.freshness).toBe("offline");
+
+		const line = refusalLine("Unattended runs", state.freshness);
+		expect(line).toBe(UNREACHABLE_LINE);
+		expect(line).toContain("could not reach Relay");
+		expect(line).toContain("relay plan --refresh");
+		expect(line).not.toContain("relay upgrade");
+		expect(refusalLine("Unattended runs", "server")).toBe(upgradeLine("Unattended runs"));
 	});
 });

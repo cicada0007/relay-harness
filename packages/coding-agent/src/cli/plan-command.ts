@@ -61,6 +61,7 @@ function planJson(state: PlanState): Record<string, unknown> {
 		plan: plan.plan,
 		source: plan.source,
 		team: plan.team,
+		seats: plan.seats,
 		trial_ends_at: plan.trialEndsAt,
 		renews_at: plan.renewsAt,
 		limits: {
@@ -78,7 +79,13 @@ function planJson(state: PlanState): Record<string, unknown> {
 
 export function planLines(state: PlanState): string[] {
 	const { plan } = state;
-	const lines = [`Plan: ${describePlan(state)}`, ...freshnessLines(state), "", "What the agent does on this plan:"];
+	const lines = [
+		`Plan: ${describePlan(state)}`,
+		...seatLines(state),
+		...freshnessLines(state),
+		"",
+		"What the agent does on this plan:",
+	];
 	lines.push(
 		`  queue        ${plan.limits.queueRepositories === null ? "any number of repositories" : `${plural(plan.limits.queueRepositories, "repository", "repositories")} at a time`}`,
 		`  unattended   ${plan.limits.unattended ? "runs keep going after the terminal closes" : `an open terminal (${PLAN_LABELS.pro} runs unattended)`}`,
@@ -98,6 +105,17 @@ export function planLines(state: PlanState): string[] {
 	}
 	lines.push("", plan.plan === "free" ? `Start Pro:    ${APP_NAME} upgrade` : `Billing:      ${APP_NAME} downgrade`);
 	return lines;
+}
+
+/**
+ * A team's plan says how many seats the team pays for. Nothing else has seats,
+ * and a server older than the field says nothing, so neither prints a line.
+ */
+function seatLines(state: PlanState): string[] {
+	const { plan } = state;
+	return plan.source === "team" && plan.seats !== null
+		? [`Seats: ${plan.seats}, paid for by ${plan.team?.name ?? "your team"}`]
+		: [];
 }
 
 /** Where the answer came from, said only when it is not simply the server's. */
