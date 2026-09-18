@@ -1,0 +1,10 @@
+{
+  "name": "failing-test-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/checks.js",
+    "lint": "node scripts/lint.js",
+    "build": "node scripts/build.js"
+  }
+}

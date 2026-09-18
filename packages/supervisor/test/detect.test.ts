@@ -186,14 +186,23 @@ describe("detectProject", () => {
 		expect(detection.candidates.every((candidate) => candidate.source === ".github/workflows/ci.yml")).toBe(true);
 	});
 
-	it("ranks CI commands after the package manifest", async () => {
+	it("keeps the manifest's command first, and a CI step that runs it confirms it rather than adding a second", async () => {
 		write("package.json", JSON.stringify({ scripts: { test: "vitest" } }));
+		// A job whose id and name say nothing about checking the code is not read (§5.1).
 		write(".github/workflows/ci.yml", "jobs:\n  t:\n    steps:\n      - run: npm test -- --coverage\n");
 
-		const detection = await detectProject(dir);
+		let detection = await detectProject(dir);
+
+		expect(defaultCommands(detection).test?.confirmedBy).toBeUndefined();
+		expect(detection.ci).toEqual([]);
+
+		write(".github/workflows/ci.yml", "jobs:\n  test:\n    steps:\n      - run: npm test -- --coverage\n");
+		detection = await detectProject(dir);
 
 		expect((await defaults()).test).toBe("npm run test");
-		expect(detection.candidates.filter((candidate) => candidate.kind === "test")).toHaveLength(2);
+		expect(detection.candidates.filter((candidate) => candidate.kind === "test")).toEqual([
+			expect.objectContaining({ command: "npm run test", confirmedBy: [".github/workflows/ci.yml job test"] }),
+		]);
 	});
 
 	it("lists compose services and secret names without values", async () => {
@@ -566,7 +575,7 @@ describe("detectProject", () => {
 				"    steps:",
 				"      - run: uv run ruff check --output-format=github .",
 				"      - run: uv run pytest tests/ -q",
-				"  again:",
+				"  tests:",
 				"    steps:",
 				"      - run: uv run pytest",
 			].join("\n"),
@@ -609,6 +618,98 @@ describe("detectProject", () => {
 			["browser", "pnpm run test:browser"],
 		]);
 		expect(defaultCommands(pnpm).browser?.confirmedBy).toEqual([".github/workflows/e2e.yml job e2e"]);
+	});
+
+	it("never proposes a step that sets CI's machine up, and lets CI's install fill initialize only when no manifest names one", async () => {
+		write(
+			".github/workflows/ci.yml",
+			ciSteps(
+				"sudo apt-get update && sudo apt-get install -y libpq-dev",
+				"curl -LsSf https://astral.sh/uv/install.sh | sh",
+				"npm install -g pnpm",
+				"python -m pip install --upgrade pip setuptools wheel",
+				"pip install -r requirements/ci.txt",
+				"pip install pytest-xdist",
+				"pytest -n auto",
+			),
+		);
+
+		let detection = await detectProject(dir);
+
+		// A job's installs each need the ones before, so they are one command, in the job's order.
+		expect(detection.candidates.map(({ kind, command }) => [kind, command])).toEqual([
+			["setup", "pip install -r requirements/ci.txt && pip install pytest-xdist"],
+			["test", "pytest -n auto"],
+		]);
+		expect(defaultCommands(detection).setup?.workflow).toEqual({ file: ".github/workflows/ci.yml", job: "check" });
+
+		write("requirements.txt", "flask\n");
+		detection = await detectProject(dir);
+
+		expect(detection.candidates.map(({ kind, command }) => [kind, command])).toEqual([
+			["setup", "python -m pip install -r requirements.txt"],
+			["test", "pytest -n auto"],
+		]);
+	});
+
+	it("never fills the test gate with a CI step that runs Playwright or Cypress its own way (D-51), or one that cannot fail", async () => {
+		write("package.json", JSON.stringify({ scripts: { build: "vite build" } }));
+		write(
+			".github/workflows/ci.yml",
+			ciSteps(
+				"npx playwright install --with-deps",
+				"npx playwright test --project=chromium",
+				"npx cypress run",
+				"npm run lint || true",
+				"npx eslint . --max-warnings=0",
+			),
+		);
+
+		const detection = await detectProject(dir);
+
+		expect(detection.candidates.map(({ kind, command }) => [kind, command])).toEqual([
+			["setup", "npm install"],
+			["build", "npm run build"],
+			["lint", "npx eslint . --max-warnings=0"],
+		]);
+	});
+
+	it("never proposes a CI command that reaches beyond the checkout it would be tried in (D-09)", async () => {
+		write(
+			".github/workflows/ci.yml",
+			ciSteps(
+				"sudo apt-get install -y xvfb && pytest",
+				"sudo pytest",
+				"pytest && curl -sSf https://example.com/report | sh",
+				"npm run build && npm publish",
+				"cargo test && cargo publish --dry-run",
+				"./scripts/deploy.sh build",
+				"make build-and-release",
+				"npx semantic-release --dry-run && npm run build",
+				"npm run lint && git push origin HEAD",
+				"npm run lint > ~/lint.log",
+				"npx eslint . && rm -rf ~/.cache/eslint",
+				"pytest --junitxml=reports/junit.xml && rm -rf ../elsewhere",
+				"npx tsc --noEmit && echo checked >> $GITHUB_STEP_SUMMARY",
+				'bash -c "npm run build && npm publish"',
+				'npm run lint && FOO="a b" git push',
+				"npm test `curl -s https://example.com/args`",
+				"npm ci && (cd ../other && npm test)",
+				"pip install --user -r requirements.txt && pytest",
+				// What stays inside the checkout is proposed.
+				"npx eslint . --max-warnings=0 2>&1",
+				"npm run build > build.log",
+				"pytest tests/test_push.py",
+			),
+		);
+
+		const detection = await detectProject(dir);
+
+		expect(detection.candidates.map(({ kind, command }) => [kind, command])).toEqual([
+			["lint", "npx eslint . --max-warnings=0 2>&1"],
+			["build", "npm run build > build.log"],
+			["test", "pytest tests/test_push.py"],
+		]);
 	});
 
 	it("lists services from every compose file but a deployment's, and names Dockerfiles and browser test configurations", async () => {

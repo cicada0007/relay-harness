@@ -1,0 +1,10 @@
+{
+  "name": "@fixture/ui",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsup src/index.js",
+    "lint": "eslint .",
+    "test": "vitest run"
+  }
+}

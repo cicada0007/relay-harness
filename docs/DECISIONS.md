@@ -75,6 +75,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - `test`, `lint` and `build` are the gates, run in that order.
 - **Detection:** when the file is absent, the detector runs each detected command once in a clean checkout of the base branch. It writes the file to the main checkout without committing it. A command that fails is left out, and a comment in the file gives the reason.
 - **Dropped:** the v0.6.89 blueprint location under `~/.relay/harness/blueprints` is no longer used.
+- **Amended 18 Sep 2026 (D-64, REPO-02):** GitHub Actions workflows are read only in the jobs whose id or name says test, lint, check, typecheck or build. A CI command confirms a manifest's command or fills a kind of command the manifests left empty; it is never kept as a second choice beside theirs. Because the detector runs every command it proposes before anyone reads it, a CI command that also sets CI's machine up, uses `sudo`, downloads with `curl` or `wget`, publishes, deploys, pushes or uploads, or writes outside the checkout is never proposed, even when the rest of it checks the code.
 
 ### D-10 Scope policy defaults
 
