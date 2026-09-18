@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunEventLog } from "../src/events.js";
 import { ensureWorktree, pushBranch } from "../src/git.js";
 import { writeRunReport } from "../src/report/write.js";
+import { branchPassOf, emptySetupRecord, readSetupRecord, writeSetupRecord } from "../src/setup.js";
 import { QueueStore } from "../src/store.js";
 import { historyDetail, type QueueCommands, runSupervisor } from "../src/supervisor.js";
 import type {
@@ -1190,6 +1191,206 @@ describe("runSupervisor", () => {
 		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
 		expect(report).toContain("t0001 Unreviewed was verified in a clean checkout of");
 		expect(report).toContain("Sorted into major and minor by file type.");
+	});
+});
+
+describe("a task chosen to fix a failing setup command (REPO-06)", () => {
+	/** The test command setup found failing on main: nothing there makes `fixed.txt`. */
+	const FIX = "test -f fixed.txt";
+	const AT = "2026-09-19T10:00:00.000Z";
+	let root: string;
+	let repo: string;
+	let worktreesDir: string;
+	let store: QueueStore;
+	let lines: string[];
+
+	beforeEach(async () => {
+		root = scratch("supervisor-fix-");
+		repo = join(root, "repo");
+		worktreesDir = join(root, "worktrees");
+		initRepo(repo);
+		// The blueprint as setup wrote it: the test command was left out of the file, and lint is the one gate.
+		mkdirSync(join(repo, ".relay"), { recursive: true });
+		writeFileSync(join(repo, ".relay", "blueprint.yaml"), 'lint:\n  - "true"\n');
+		store = await QueueStore.init(join(root, "state"), { repo: localRepo(repo), baseBranch: "main" });
+		await writeSetupRecord(store.dir, {
+			...emptySetupRecord(AT),
+			base: "main",
+			commit: git(repo, "rev-parse", "main"),
+			verified: [{ field: "lint", command: "true", at: AT, how: "passed" }],
+			unverified: [{ field: "test", command: FIX, reason: "exit 1", at: AT }],
+		});
+		lines = [];
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	const run = (runner: TaskRunner, extra: Partial<QueueCommands> = {}) =>
+		runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"], extra),
+			worktreesDir,
+			events: new RunEventLog(join(root, "run"), "r1"),
+			log: (line) => lines.push(line),
+		});
+
+	const fixTried = () =>
+		readFileSync(join(root, "run", "events.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>)
+			.filter((event) => event.type === "fix.tried");
+
+	it("tries the command on the verified branch, and records a pass there, which is not a gate", async () => {
+		const { task } = await store.addTask({
+			title: "Fix the failing test found during setup",
+			brief: "Make `test -f fixed.txt` pass.",
+			fixes: { field: "test", command: FIX },
+		});
+
+		const summary = await run(
+			new ScriptedRunner(({ cwd }) => {
+				writeFileSync(join(cwd, "fixed.txt"), "ok\n");
+				return {};
+			}),
+		);
+
+		expect(summary.verified).toBe(1);
+		const [saved] = (await store.read()).tasks;
+		expect(lines).toContain(
+			`${task.id} trying test \`${FIX}\` on ${task.branch}: the command it was chosen to fix, which is not a gate yet`,
+		);
+		expect(lines.find((line) => line.startsWith(`${task.id} ✓ test`))).toContain(FIX);
+		expect(lines).toContain(
+			`${task.id} \`${FIX}\` passes on ${task.branch}; it becomes a gate once that branch is merged`,
+		);
+		// A pass on the branch, not the base: still unverified, so still no gate.
+		const record = await readSetupRecord(store.dir);
+		expect(record?.verified.map((entry) => entry.command)).toEqual(["true"]);
+		expect(record?.unverified).toEqual([
+			{
+				field: "test",
+				command: FIX,
+				reason: "exit 1",
+				at: AT,
+				passedOn: {
+					task: task.id,
+					branch: task.branch,
+					commit: saved?.commit,
+					at: expect.any(String),
+					// Where the branch left main, which has not got the fix: nothing is tried again until main moves.
+					baseCommit: git(repo, "rev-parse", "main"),
+				},
+			},
+		]);
+		expect(fixTried()).toEqual([
+			expect.objectContaining({
+				taskId: task.id,
+				attempt: 1,
+				field: "test",
+				command: FIX,
+				branch: task.branch,
+				commit: saved?.commit,
+				outcome: "passed",
+				exitCode: 0,
+				recorded: true,
+			}),
+		]);
+		// The task's report, which is its pull request's body, says so first under Needs you.
+		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
+		expect(report).toContain(
+			`## Needs you\n\n- [ ] \`${FIX}\` (test) did not pass on main when setup tried it, so it is not a gate on this machine and the tasks were verified without it: exit 1. It passes on \`${task.branch}\`, the branch of ${task.id}, and it becomes a gate once that branch is merged: the first \`relay queue run\` after that tries it before any task.`,
+		);
+		expect(report).toContain(`${task.id} \`${FIX}\` passes on ${task.branch}`);
+		expect(existsSync(join(worktreesDir, `${task.id}.fix`))).toBe(false);
+	});
+
+	it("says so when the command still fails on the branch, keeps the task verified, and records nothing", async () => {
+		const { task } = await store.addTask({
+			title: "Fix the failing test found during setup",
+			brief: "Make `test -f fixed.txt` pass.",
+			fixes: { field: "test", command: FIX },
+		});
+
+		const summary = await run(
+			new ScriptedRunner(({ cwd }) => {
+				writeFileSync(join(cwd, "elsewhere.txt"), "not the fix\n");
+				return {};
+			}),
+		);
+
+		expect(summary.verified).toBe(1);
+		expect(lines).toContain(
+			`${task.id} \`${FIX}\` still fails on ${task.branch} (exit 1), so it is still not a gate`,
+		);
+		expect((await readSetupRecord(store.dir))?.unverified).toEqual([
+			{ field: "test", command: FIX, reason: "exit 1", at: AT },
+		]);
+		expect(fixTried()).toEqual([expect.objectContaining({ outcome: "failed", detail: "exit 1" })]);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.status).toBe("verified");
+		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
+		expect(report).toContain(
+			`- [ ] ${task.id} Fix the failing test found during setup was chosen to fix \`${FIX}\`, which still fails on \`${task.branch}\`: exit 1. It is still not a gate, and the task was verified without it.`,
+		);
+		expect(report).not.toContain("It passes on");
+	});
+
+	it("says so when the branch's checkout cannot be prepared to try it", async () => {
+		const { task } = await store.addTask({
+			title: "Fix it",
+			brief: "Make `test -f fixed.txt` pass.",
+			fixes: { field: "test", command: FIX },
+		});
+		// Passes in the task's worktree and in the checkout the gates run in; fails only in the one the fix is tried in.
+		const initialize = 'case "$PWD" in *.fix) exit 7;; esac';
+
+		await run(
+			new ScriptedRunner(({ cwd }) => {
+				writeFileSync(join(cwd, "fixed.txt"), "ok\n");
+				return {};
+			}),
+			{ initialize: [initialize] },
+		);
+
+		expect(lines).toContain(
+			`${task.id} could not try \`${FIX}\` on ${task.branch} (preparing the checkout failed: initialize \`${initialize}\` exited 7), so it is still not a gate`,
+		);
+		expect(branchPassOf((await readSetupRecord(store.dir))?.unverified[0])).toBeUndefined();
+		expect(fixTried()).toEqual([expect.objectContaining({ outcome: "not tried" })]);
+	});
+
+	it("tries nothing for a task that fixes nothing, a command that is a gate already, or a link it cannot read", async () => {
+		const plain = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const gate = await store.addTask({
+			title: "Tidy lint",
+			brief: "Tidy lint",
+			fixes: { field: "lint", command: "true" },
+		});
+		const edited = await store.addTask({ title: "Edited by hand", brief: "Edited by hand" });
+		// A queue file edited by hand, or written by something else: not a link to anything.
+		await store.update(edited.task.id, (current) => {
+			(current as unknown as Record<string, unknown>).fixes = "npm test";
+		});
+
+		const summary = await run(
+			new ScriptedRunner(({ cwd, task }) => {
+				writeFileSync(join(cwd, `${task.slug}.txt`), "ok\n");
+				return {};
+			}),
+		);
+
+		expect(summary.verified).toBe(3);
+		expect(lines).toContain(
+			`${gate.task.id} fixes lint \`true\`, which is verified on this machine already, so it is not tried again`,
+		);
+		expect(lines.filter((line) => line.includes(" trying "))).toEqual([]);
+		expect(lines.some((line) => line.startsWith(plain.task.id) && line.includes("fixes"))).toBe(false);
+		expect(fixTried()).toEqual([]);
 	});
 });
 

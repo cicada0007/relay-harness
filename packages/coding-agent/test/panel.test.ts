@@ -540,22 +540,24 @@ describe("relay panel server", () => {
 		expect(view.name).toBe(QUEUE_KEY);
 		expect(view.suggestions.map((suggestion) => [suggestion.id, suggestion.title, suggestion.why])).toEqual([
 			[
-				"tests:test/cart.test.js",
+				"tests:npm test",
 				"Fix the failing test in test/cart.test.js",
 				"found during setup, failing under `npm test`",
 			],
 		]);
 		expect(view.notes).toEqual(["open issues are not among these: origin is not a GitHub repository"]);
 
-		const task = await api<{ id: string; title: string; brief: string; status: string }>(
+		const task = await api<{ id: string; title: string; brief: string; status: string; fixes?: unknown }>(
 			"POST",
 			`queues/${QUEUE_KEY}/suggestions`,
-			{ id: "tests:test/cart.test.js" },
+			{ id: "tests:npm test" },
 		);
 
 		expect(task).toMatchObject({ id: "t0003", title: "Fix the failing test in test/cart.test.js", status: "queued" });
 		expect(task.brief).toContain("- takes the discount off once: 8.1 !== 9");
-		expect(task.brief).toContain("Run `npm test` to check.");
+		expect(task.brief).toContain("Run `npm test` to check: the task is done when it passes as a whole.");
+		// REPO-06: the task carries the command it is to make pass, as `relay queue suggest` adds it.
+		expect(task.fixes).toEqual({ field: "test", command: "npm test" });
 		const audit = await api<{ entries: Array<{ action: string; target?: string }> }>("GET", "audit");
 		expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([["task.add", `${QUEUE_KEY} t0003`]]);
 		expect(remoteCalls).toEqual([]);
@@ -567,7 +569,7 @@ describe("relay panel server", () => {
 		);
 		const stale = await send(port, "POST", `/api/queues/${QUEUE_KEY}/suggestions`, {
 			headers: writes(),
-			body: { id: "tests:test/cart.test.js" },
+			body: { id: "tests:npm test" },
 		});
 		expect(stale.status).toBe(409);
 		expect((await new QueueStore(join(home, QUEUE_KEY)).read()).tasks.map((each) => each.status)).toEqual([

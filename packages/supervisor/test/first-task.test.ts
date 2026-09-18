@@ -22,6 +22,7 @@ import { emptySetupRecord, failingTests, type SetupRecord, writeSetupRecord } fr
 import { git, initRepo, scratch } from "./helpers.js";
 
 const NOW = Date.parse("2026-09-19T12:00:00Z");
+const AT_SETUP = "2026-09-19T10:00:00.000Z";
 const DAY = 24 * 60 * 60 * 1000;
 const SCOPE: BlueprintScope = { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] };
 
@@ -107,42 +108,85 @@ function everything(extra: Partial<SuggestionInputs> = {}): SuggestionInputs {
 }
 
 describe("rankSuggestions (REPO-11)", () => {
-	it("ranks the known failing tests first and returns exactly three", () => {
+	it("ranks the commands setup found failing first, tests then lint, one suggestion each, and returns three (REPO-06)", () => {
 		const { suggestions } = rankSuggestions(everything());
 
 		expect(suggestions).toHaveLength(3);
-		expect(suggestions.map((suggestion) => suggestion.kind)).toEqual(["failing-tests", "failing-tests", "issue"]);
-		// One failing test is a smaller task than two, so its file comes first.
+		expect(suggestions.map((suggestion) => suggestion.kind)).toEqual(["failing-tests", "lint", "issue"]);
+		// One suggestion for the command, whose three failing tests are in two files: it is the command that becomes a
+		// gate once it passes as a whole, and no single file's fix can make it pass.
 		expect(suggestions[0]).toMatchObject({
-			id: "tests:test/cart.test.ts",
-			title: "Fix the failing test in test/cart.test.ts",
+			id: "tests:npm test",
+			title: "Fix the 3 failing tests in 2 files",
 			why: "found during setup, failing under `npm test`",
-			files: ["test/cart.test.ts"],
-			score: 90,
+			files: ["src/auth/session.test.ts", "test/cart.test.ts"],
+			score: 88,
 		});
 		expect(suggestions[1]).toMatchObject({
-			id: "tests:src/auth/session.test.ts",
-			title: "Fix the 2 failing tests in src/auth/session.test.ts",
-			score: 89,
+			id: "lint:npm run lint",
+			title: "Fix the 7 lint errors in 2 files",
+			score: 77,
 		});
 		expect(suggestions[2]).toMatchObject({
 			title: "Issue #418: Rate limit headers missing on 429 responses",
 			why: "labelled good first issue · 1 comment · opened 10 days ago",
 		});
+		// Lint's fix comes before even the best an issue can score.
+		const best = issue(2, { labels: ["good first issue", "help wanted"], comments: 0 });
+		const ranked = rankSuggestions(everything({ issues: [best] })).suggestions;
+		expect(ranked.map((suggestion) => [suggestion.id, suggestion.score])).toEqual([
+			["tests:npm test", 88],
+			["lint:npm run lint", 77],
+			["issue:2", 75],
+		]);
 	});
 
-	it("briefs a failing-test task with the command, where it ran, and each failing test", () => {
-		const first = rankSuggestions(everything()).suggestions.find(
-			(suggestion) => suggestion.id === "tests:src/auth/session.test.ts",
-		);
+	it("briefs the fix with the command, where it ran and each failing test, and links it to the command (REPO-06)", () => {
+		const [tests, lint] = rankSuggestions(everything()).suggestions;
 
-		expect(first?.task.title).toBe("Fix the 2 failing tests in src/auth/session.test.ts");
-		expect(first?.task.source).toBeUndefined();
-		expect(first?.task.brief).toContain(
+		expect(tests?.task.title).toBe("Fix the 3 failing tests in 2 files");
+		expect(tests?.task.source).toBeUndefined();
+		expect(tests?.task.fixes).toEqual({ field: "test", command: "npm test" });
+		expect(tests?.task.brief).toContain(
 			"During setup, `npm test` failed on origin/main at 1a2b3c4d5e (3 of 43 tests failed in all). These tests fail:",
 		);
-		expect(first?.task.brief).toContain("- expires after an hour: 3599 !== 3600\n- refreshes once");
-		expect(first?.task.brief).toContain("Run `npm test` to check.");
+		expect(tests?.task.brief).toContain(
+			[
+				"- src/auth/session.test.ts › expires after an hour: 3599 !== 3600",
+				"- src/auth/session.test.ts › refreshes once",
+				"- test/cart.test.ts › takes the discount off once: 8.1 !== 9",
+			].join("\n"),
+		);
+		expect(tests?.task.brief).toContain("Run `npm test` to check: the task is done when it passes as a whole.");
+		expect(lint?.task.fixes).toEqual({ field: "lint", command: "npm run lint" });
+		expect(lint?.task.brief).toContain("Run `npm run lint` to check: the task is done when it passes as a whole.");
+	});
+
+	it("names the file when every failing test is known to be in one, and says how many more failed than setup kept", () => {
+		const setup = setupWithFailures();
+		const [command] = setup.unverified;
+		if (!command) throw new Error("no test command");
+		const session = command.failing?.filter((test) => test.suite === "session");
+		const withTests = (failed: number, failing = command.failing): SetupRecord => ({
+			...setup,
+			unverified: [{ ...command, tests: { tests: 43, failed, skipped: 0 }, ...(failing ? { failing } : {}) }],
+		});
+
+		const one = rankSuggestions(everything({ setup: withTests(2, session) })).suggestions[0];
+		const unnamed = rankSuggestions(everything({ setup: withTests(3, session) })).suggestions[0];
+		const many = rankSuggestions(everything({ setup: withTests(57) })).suggestions[0];
+
+		// As the F4 screen shows it (LOGIN_PLAN §2 F4).
+		expect(one?.title).toBe("Fix the 2 failing tests in src/auth/session.test.ts");
+		expect(one?.task.brief).toContain(
+			"These tests fail:\n\n- expires after an hour: 3599 !== 3600\n- refreshes once",
+		);
+		expect(one?.task.fixes).toEqual({ field: "test", command: "npm test" });
+		// JUnit counted a failure setup kept no name for, so where it is is not known, and the title names no file.
+		expect(unnamed?.title).toBe("Fix the 3 failing tests found during setup");
+		expect(unnamed?.task.brief).toContain("And 1 more, which `npm test` lists when it runs.");
+		expect(many).toMatchObject({ title: "Fix the 57 failing tests found during setup", score: 81 });
+		expect(many?.task.brief).toContain("And 54 more, which `npm test` lists when it runs.");
 	});
 
 	it("builds an issue's task as `queue add '#<n>'` does (D-28)", () => {
@@ -189,13 +233,14 @@ describe("rankSuggestions (REPO-11)", () => {
 		);
 		const ids = ranked.suggestions.map((suggestion) => suggestion.id);
 
-		expect(ids).not.toContain("tests:src/auth/session.test.ts");
+		// `npm test` passes only once every failing test does, and one is in a file no task may change.
+		expect(ids).not.toContain("tests:npm test");
 		expect(ids).not.toContain("lint:npm run lint");
 		expect(ids).not.toContain("issue:9");
-		expect(ids[0]).toBe("tests:test/cart.test.ts");
+		expect(ids[0]).toBe("issue:10");
 		expect(ranked.excluded).toContainEqual({
-			id: "tests:src/auth/session.test.ts",
-			title: "Fix the 2 failing tests in src/auth/session.test.ts",
+			id: "tests:npm test",
+			title: "Fix the 3 failing tests in 2 files",
 			cause: "scope",
 			reason: "touches src/auth/session.test.ts, which the blueprint's scope denies (`src/auth/**`)",
 		});
@@ -204,15 +249,17 @@ describe("rankSuggestions (REPO-11)", () => {
 		);
 	});
 
-	it("does not suggest what is already in the queue", () => {
+	it("does not suggest what is already in the queue, nor a command a task in it is already fixing", () => {
 		const ranked = rankSuggestions(
 			everything({
 				existing: [
 					{
+						// Added when setup had found two failing tests: the title is older than the counts, the command is not.
 						id: "t0001",
-						title: "Fix the 2 failing tests in src/auth/session.test.ts",
-						status: "queued",
+						title: "Fix the 2 failing tests in 2 files",
+						status: "verified",
 						source: { kind: "text" },
+						fixes: { field: "test", command: "npm test" },
 					},
 					{
 						id: "t0002",
@@ -220,13 +267,52 @@ describe("rankSuggestions (REPO-11)", () => {
 						status: "verified",
 						source: { kind: "issue", repo: "acme/app", number: 418, url: "u" },
 					},
+					{
+						id: "t0003",
+						title: "Tidy the linter's complaints",
+						status: "removed",
+						source: { kind: "text" },
+						fixes: { field: "lint", command: "npm run lint" },
+					},
 				],
 			}),
 		);
+		const ids = ranked.suggestions.map((suggestion) => suggestion.id);
 
-		expect(ranked.suggestions.map((suggestion) => suggestion.id)).not.toContain("tests:src/auth/session.test.ts");
-		expect(ranked.suggestions.map((suggestion) => suggestion.id)).not.toContain("issue:418");
-		expect(ranked.excluded.map((entry) => entry.reason)).toContain("already in the queue as t0001 (queued)");
+		expect(ids).not.toContain("tests:npm test");
+		expect(ids).not.toContain("issue:418");
+		expect(ranked.excluded.map((entry) => entry.reason)).toContain("already in the queue as t0001 (verified)");
+		// A task a person took off the queue fixes nothing any more.
+		expect(ids).toContain("lint:npm run lint");
+	});
+
+	it("tells two commands' fixes apart by the command, since a title never names it (D-64)", () => {
+		const failing = (command: string) => ({ field: "test" as const, command, reason: "exit 1", at: AT_SETUP });
+		const setup: SetupRecord = {
+			...emptySetupRecord(AT_SETUP),
+			unverified: [failing("npm test"), failing("npm run test:e2e")],
+		};
+		const existing = [
+			{
+				id: "t0001",
+				title: "Make the test command pass",
+				status: "queued" as const,
+				source: { kind: "text" as const },
+				fixes: { field: "test" as const, command: "npm test" },
+			},
+		];
+
+		const ranked = rankSuggestions({ scope: SCOPE, setup, existing, now: NOW });
+
+		expect(ranked.suggestions.map((suggestion) => [suggestion.id, suggestion.title, suggestion.why])).toEqual([
+			[
+				"tests:npm run test:e2e",
+				"Make the test command pass",
+				"found during setup: `npm run test:e2e` did not pass (exit 1)",
+			],
+		]);
+		// What leaves the machine when sync is on is the title, so the command is only in the brief, which does not.
+		expect(ranked.suggestions[0]?.task.brief).toContain("During setup, `npm run test:e2e` did not pass: exit 1.");
 	});
 
 	it("says why there is nothing to suggest: nothing found, or everything found left out", () => {
@@ -246,7 +332,7 @@ describe("rankSuggestions (REPO-11)", () => {
 		);
 		expect(ranked.suggestions).toEqual([]);
 		expect(describeNothingToSuggest("acme/app", ranked.excluded)).toBe(
-			"Nothing new to suggest for acme/app: everything found is left out (1 already in the queue, 3 touching files the blueprint's scope does not permit, 1 issue someone may already be on).",
+			"Nothing new to suggest for acme/app: everything found is left out (1 already in the queue, 2 touching files the blueprint's scope does not permit, 1 issue someone may already be on).",
 		);
 	});
 
@@ -322,7 +408,7 @@ describe("rankSuggestions (REPO-11)", () => {
 		const ranked = rankSuggestions({ scope: SCOPE, setup, tracked: TRACKED, now: NOW });
 
 		expect(ranked.suggestions.map((suggestion) => suggestion.title)).toEqual([
-			"Make `make test` pass",
+			"Make the test command pass",
 			"Fix the 7 lint errors in 2 files",
 		]);
 		expect(ranked.suggestions[1]?.task.brief).toContain(
@@ -415,12 +501,14 @@ describe("suggestFirstTasks, reading the repository and GitHub", () => {
 		expect(found.notes).toEqual([
 			"open issues are not among these: no GitHub token (set GH_TOKEN or GITHUB_TOKEN, or run `gh auth login`)",
 		]);
-		// The failing tests' files are not in this repository, so each is named by its suite.
 		expect(found.suggestions.map((suggestion) => suggestion.title)).toEqual([
-			'Fix the failing test in the "cart" suite',
-			'Fix the 2 failing tests in the "session" suite',
-			"Make `npm run lint` pass",
+			"Fix the 3 failing tests found during setup",
+			"Make the lint command pass",
+			"Resolve the FIXME in src/cart.ts",
 		]);
+		// The failing tests' files are not in this repository, so the brief names each test by its suite.
+		expect(found.suggestions[0]?.files).toEqual([]);
+		expect(found.suggestions[0]?.task.brief).toContain("- cart › takes the discount off once: 8.1 !== 9");
 	});
 
 	it("says so when origin is not GitHub, and when setup has not run", async () => {

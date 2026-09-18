@@ -296,6 +296,180 @@ describe("collectReport (D-44)", () => {
 		expect((await collectReport({ ...options, queueDir: join(root, "no-queue") })).notGates).toBeUndefined();
 	});
 
+	it("says under Needs you what is being done about a failing command: the task queued to fix it, or the branch it passes on (REPO-06)", async () => {
+		mkdirSync(join(repo, ".relay"), { recursive: true });
+		writeFileSync(join(repo, ".relay", "blueprint.yaml"), "test:\n  - npm run test:e2e\nlint: []\nbuild: []\n");
+		const queueDir = join(root, "queue");
+		await writeSetupRecord(queueDir, {
+			...emptySetupRecord(at(0)),
+			base: "origin/main",
+			unverified: [
+				// Left out of the file by setup, with a task queued to fix it.
+				{ field: "test", command: "npm test", reason: "exit 1, 40 passed, 3 failed", at: at(0) },
+				// Left out, and fixed on a task's branch that is not merged yet.
+				{
+					field: "lint",
+					command: "npm run lint",
+					reason: "exit 1",
+					at: at(0),
+					passedOn: { task: "t0002", branch: "relay/fix-lint", commit: "abc", at: at(0) },
+				},
+				// Left out, and nobody is on it: the file's own note is all there is to say, as before.
+				{ field: "build", command: "npm run build", reason: "exit 2", at: at(0) },
+				// In the file, failing here, with a task queued to fix it.
+				{ field: "test", command: "npm run test:e2e", reason: "exit 1", at: at(0) },
+			],
+		});
+		const tasks = [
+			task({
+				id: "t0001",
+				status: "queued",
+				title: "Fix the 3 failing tests in 2 files",
+				fixes: { field: "test", command: "npm test" },
+			}),
+			task({
+				id: "t0002",
+				slug: "fix-lint",
+				branch: "relay/fix-lint",
+				title: "Fix lint",
+				fixes: { field: "lint", command: "npm run lint" },
+			}),
+			task({
+				id: "t0003",
+				status: "queued",
+				title: "Fix e2e",
+				fixes: { field: "test", command: "npm run test:e2e" },
+			}),
+			// A task a person took off the queue fixes nothing.
+			task({
+				id: "t0004",
+				status: "removed",
+				title: "Fix the build",
+				fixes: { field: "build", command: "npm run build" },
+			}),
+		];
+
+		const data = await collectReport({
+			events: [],
+			repo,
+			queueDir,
+			repoName: "acme/lib",
+			runId: "r1",
+			// A task that builds on another starts from its branch; setup tried the commands on the queue's base.
+			baseBranch: "relay/fix-part-one",
+			tasks,
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(1)),
+		});
+
+		expect(data.notGates).toEqual([
+			{
+				field: "test",
+				command: "npm test",
+				reason: "exit 1, 40 passed, 3 failed",
+				kind: "left_out",
+				base: "origin/main",
+				fix: { id: "t0001", title: "Fix the 3 failing tests in 2 files" },
+			},
+			{
+				field: "lint",
+				command: "npm run lint",
+				reason: "exit 1",
+				kind: "left_out",
+				base: "origin/main",
+				passedOn: { task: "t0002", branch: "relay/fix-lint" },
+			},
+			{
+				field: "test",
+				command: "npm run test:e2e",
+				reason: "exit 1",
+				kind: "failed",
+				base: "origin/main",
+				fix: { id: "t0003", title: "Fix e2e" },
+			},
+		]);
+		const needs = needsYou(data).map((item) => item.text);
+		expect(needs[0]).toBe(
+			"`npm test` (test) did not pass on origin/main when setup tried it, so it is not a gate on this machine and the tasks were verified without it: exit 1, 40 passed, 3 failed. t0001 Fix the 3 failing tests in 2 files is queued to fix it, and it becomes a gate once that task is verified and its branch merged",
+		);
+		expect(needs[1]).toBe(
+			"`npm run lint` (lint) did not pass on origin/main when setup tried it, so it is not a gate on this machine and the tasks were verified without it: exit 1. It passes on `relay/fix-lint`, the branch of t0002, and it becomes a gate once that branch is merged: the first `relay queue run` after that tries it before any task",
+		);
+		expect(needs[2]).toContain("`npm run test:e2e` is in the blueprint's test but was not a gate on this machine");
+		expect(needs[2]).toContain("t0003 Fix e2e is queued to fix it");
+		expect(needs.join("\n")).not.toContain("npm run build");
+	});
+
+	it("says in a fix task's report that its command still fails on its branch, and in the timeline how it went (REPO-06)", async () => {
+		const events: LoggedEvent[] = [
+			{
+				ts: at(1),
+				type: "attempt.started",
+				taskId: "t0001",
+				attempt: 1,
+				branch: "relay/add-a-helper",
+				base: "main",
+			},
+			{
+				ts: at(2),
+				type: "fix.tried",
+				taskId: "t0001",
+				attempt: 1,
+				field: "test",
+				command: "npm test",
+				branch: "relay/add-a-helper",
+				commit: "abc",
+				outcome: "failed",
+				detail: "exit 1, 41 passed, 2 failed",
+			},
+			{ ts: at(3), type: "task.verified", taskId: "t0001", attempt: 1, commit: "abc" },
+		];
+
+		const data = await collectReport({
+			events,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task({ fixes: { field: "test", command: "npm test" } })],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(4)),
+			taskId: "t0001",
+		});
+
+		expect(data.tasks[0]?.fix).toEqual({
+			field: "test",
+			command: "npm test",
+			branch: "relay/add-a-helper",
+			outcome: "failed",
+			detail: "exit 1, 41 passed, 2 failed",
+		});
+		expect(needsYou(data).map((item) => item.text)).toContain(
+			"t0001 Add a helper was chosen to fix `npm test`, which still fails on `relay/add-a-helper`: exit 1, 41 passed, 2 failed. It is still not a gate, and the task was verified without it",
+		);
+		expect(data.timeline.map((line) => line.text)).toContain("t0001 `npm test` still fails on relay/add-a-helper");
+		// A pass is said by its command's line, from setup.json, which keeps it until the command is a gate.
+		const passed = await collectReport({
+			events: events.map((event) =>
+				event.type === "fix.tried" ? { ...event, outcome: "passed", detail: undefined } : event,
+			),
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task({ fixes: { field: "test", command: "npm test" } })],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(4)),
+			taskId: "t0001",
+		});
+		expect(
+			needsYou(passed)
+				.map((item) => item.text)
+				.join("\n"),
+		).not.toContain("npm test");
+		expect(passed.timeline.map((line) => line.text)).toContain("t0001 `npm test` passes on relay/add-a-helper");
+	});
+
 	it("reads the usage limit that stopped a run", async () => {
 		const retryAt = Date.parse("2026-10-16T10:12:45Z");
 		const data = await collectReport({

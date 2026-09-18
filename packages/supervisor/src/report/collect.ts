@@ -10,7 +10,8 @@ import { loadBlueprintWithWarnings } from "../blueprint.js";
 import { commitsBetween, fileChangesBetween } from "../git.js";
 import { readPlanRecord } from "../plans.js";
 import { ROUTE_ROWS } from "../route.js";
-import { readSetupRecord } from "../setup.js";
+import { branchPassOf, readSetupRecord } from "../setup.js";
+import { commandToFix } from "../store.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from "../types.js";
 import { classifyChange } from "./classify.js";
@@ -34,6 +35,7 @@ import type {
 	ReportConsult,
 	ReportData,
 	ReportFallback,
+	ReportFix,
 	ReportPlan,
 	ReportReview,
 	ReportRoute,
@@ -169,7 +171,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		: reviewOf(
 				[...options.events].reverse().find((event) => event.type === "review.final" && event.taskId === undefined),
 			);
-	const notGates = options.queueDir ? await notGatesHere(options.repo, options.queueDir) : [];
+	const notGates = options.queueDir ? await notGatesHere(options.repo, options.queueDir, options.tasks) : [];
 	const first = tasks[0];
 	const plan = first?.plan;
 	const onePlan = plan !== undefined && tasks.every((task) => task.plan?.id === plan.id);
@@ -222,8 +224,11 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
  * that fails on this machine is left out, and every task is verified without it; setup's ten-minute guard can put a
  * build off the same way. The run log says so as it happens. The report must say it too — the run's and each task's,
  * which travels with the pull request — because it is the one way "verified" here means less than the file says.
+ *
+ * REPO-06: a command setup left out of the file is listed too while a task is queued to fix it, or once it passed on
+ * such a task's branch, because then there is something to do about it: the task to run, or its branch to merge.
  */
-async function notGatesHere(repo: string, queueDir: string): Promise<NotGate[]> {
+async function notGatesHere(repo: string, queueDir: string, tasks: readonly Task[]): Promise<NotGate[]> {
 	const [record, parsed] = await Promise.all([
 		readSetupRecord(queueDir),
 		loadBlueprintWithWarnings(repo).catch(() => undefined),
@@ -233,13 +238,31 @@ async function notGatesHere(repo: string, queueDir: string): Promise<NotGate[]> 
 	}
 	const inFile = (entry: { field: NotGate["field"]; command: string }) =>
 		parsed.blueprint[entry.field].includes(entry.command);
+	const queuedFix = (entry: { field: NotGate["field"]; command: string }) =>
+		tasks.find((task) => {
+			const fixes = task.status === "queued" ? commandToFix(task.fixes) : undefined;
+			return fixes?.field === entry.field && fixes.command === entry.command;
+		});
 	return [
-		...record.unverified.filter(inFile).map((entry) => ({
-			field: entry.field,
-			command: entry.command,
-			reason: entry.reason,
-			kind: "failed" as const,
-		})),
+		...record.unverified.flatMap((entry): NotGate[] => {
+			const listed = inFile(entry);
+			const pass = branchPassOf(entry);
+			const fix = queuedFix(entry);
+			if (!listed && !pass && !fix) {
+				return [];
+			}
+			return [
+				{
+					field: entry.field,
+					command: entry.command,
+					reason: entry.reason,
+					kind: listed ? "failed" : "left_out",
+					...(record.base ? { base: record.base } : {}),
+					...(fix ? { fix: { id: fix.id, title: shortTitle(fix.title) } } : {}),
+					...(pass ? { passedOn: { task: pass.task, branch: pass.branch } } : {}),
+				},
+			];
+		}),
 		...record.notYetVerified
 			.filter((entry) => !inFile(entry))
 			.map((entry) => ({
@@ -375,6 +398,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 			: (task.removedReason ?? (cancelled ? describeCancel(text(cancelled.note)) : undefined));
 	const pullRequest = text(verified?.pullRequest);
 	const publishError = text(verified?.publishError);
+	const fix = fixOf(latest("fix.tried"));
 	return {
 		id: task.id,
 		title: shortTitle(task.title),
@@ -390,6 +414,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		...(artifacts.length > 0 ? { artifacts } : {}),
 		...(sandboxes.length > 0 ? { sandboxes } : {}),
 		...(fallbacks.length > 0 ? { fallbacks } : {}),
+		...(fix ? { fix } : {}),
 		state,
 		...(outcome ? { outcome } : {}),
 		...(parkedReason ? { parkedReason } : {}),
@@ -404,6 +429,21 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		steering,
 		learning,
 	};
+}
+
+const FIX_OUTCOMES: ReadonlySet<string> = new Set(["passed", "failed", "timed out", "not tried"]);
+
+/** A `fix.tried` event (REPO-06): how the command a verified task was chosen to fix went on its branch. */
+function fixOf(event: LoggedEvent | undefined): ReportFix | undefined {
+	const field = text(event?.field);
+	const command = text(event?.command);
+	const branch = text(event?.branch);
+	const outcome = text(event?.outcome);
+	if (!field || !command || !branch || !outcome || !FIX_OUTCOMES.has(outcome)) {
+		return undefined;
+	}
+	const detail = text(event?.detail);
+	return { field, command, branch, outcome: outcome as ReportFix["outcome"], ...(detail ? { detail } : {}) };
 }
 
 function attemptOf(event: LoggedEvent): ReportAttempt[] {
@@ -773,6 +813,16 @@ function describeEvent(event: LoggedEvent): string {
 			const failed = number(event.failed) ?? 0;
 			const skipped = number(event.skipped) ?? 0;
 			return `${task} tests from \`${shortCommand(text(event.command) ?? "a gate")}\`: ${tests - failed - skipped} pass, ${failed} fail, ${skipped} skipped`;
+		}
+		case "fix.tried": {
+			const command = `\`${shortCommand(text(event.command) ?? "the command")}\``;
+			const branch = text(event.branch) ?? "its branch";
+			const outcome = text(event.outcome);
+			return outcome === "passed"
+				? `${task} ${command} passes on ${branch}`
+				: outcome === "not tried"
+					? `${task} ${command} could not be tried on ${branch}`
+					: `${task} ${command} still fails on ${branch}`;
 		}
 		case "task.verified":
 			return `${task} verified${text(event.pullRequest) ? `: ${text(event.pullRequest)}` : ""}`;

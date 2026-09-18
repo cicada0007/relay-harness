@@ -5,6 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { TaskProfile, WorkerTier } from "./route.js";
 import {
 	AUTONOMY_LEVELS,
+	type CommandToFix,
+	GATE_FIELDS,
 	type QueueFile,
 	type QueuePause,
 	type QueueQuarantine,
@@ -48,6 +50,8 @@ export interface NewTask {
 	profile?: TaskProfile;
 	suggestedTier?: WorkerTier;
 	planId?: string;
+	/** The failing setup command the task is to make pass, from a "fix the failing tests" suggestion (REPO-06). */
+	fixes?: CommandToFix;
 }
 
 export interface AddedTask {
@@ -123,6 +127,10 @@ export class QueueStore {
 		}
 		const source = input.source ?? { kind: "text" };
 		const doneCriteria = (input.doneCriteria ?? []).map((criterion) => criterion.trim()).filter(Boolean);
+		const fixes = input.fixes === undefined ? undefined : commandToFix(input.fixes);
+		if (input.fixes !== undefined && !fixes) {
+			throw new Error("A task can fix only a test, lint or build command.");
+		}
 		return this.mutate((queue) => {
 			if (source.kind === "issue") {
 				const existing = queue.tasks.find(
@@ -156,6 +164,7 @@ export class QueueStore {
 				...(input.profile ? { profile: { ...input.profile } } : {}),
 				...(input.suggestedTier ? { suggestedTier: input.suggestedTier } : {}),
 				...(input.planId ? { planId: input.planId } : {}),
+				...(fixes ? { fixes } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
@@ -380,6 +389,7 @@ export class QueueStore {
 				.map((line) => (line ? `> ${line}` : ">"))
 				.join("\n");
 			const created: Task[] = [];
+			const fixes = commandToFix(original.fixes);
 			for (const [index, text] of texts.entries()) {
 				const seq = queue.nextSeq;
 				queue.nextSeq++;
@@ -388,6 +398,8 @@ export class QueueStore {
 				const slug = uniqueSlug(queue, slugify(title) || partId);
 				const previous = created.at(-1);
 				const dependsOn = previous ? previous.id : original.dependsOn;
+				// REPO-06: the last part builds on all the others, so its branch is where the whole fix is to be tried.
+				const last = index === texts.length - 1;
 				const task: Task = {
 					id: partId,
 					slug,
@@ -404,6 +416,7 @@ export class QueueStore {
 					budgets: { ...original.budgets },
 					history: [],
 					splitFrom: original.id,
+					...(last && fixes ? { fixes } : {}),
 					createdAt: now,
 					updatedAt: now,
 				};
@@ -606,6 +619,17 @@ function renumber(tasks: Task[]): void {
 	for (const [index, task] of tasks.entries()) {
 		task.seq = start + index;
 	}
+}
+
+/**
+ * A task's command to fix (REPO-06), or undefined when `value` is not one. What a queue file holds may be old or edited
+ * by hand, so it is read through this before anything runs it.
+ */
+export function commandToFix(value: unknown): CommandToFix | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { field, command } = value as Record<string, unknown>;
+	const gate = GATE_FIELDS.find((candidate) => candidate === field);
+	return gate && typeof command === "string" && command.trim() ? { field: gate, command } : undefined;
 }
 
 function checkBudgets(budgets: Partial<TaskBudgets>): void {

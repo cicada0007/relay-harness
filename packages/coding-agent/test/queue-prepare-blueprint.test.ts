@@ -2,7 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gateCommands, parseBlueprint, type RepoIdentity, readSetupRecord } from "@relay/supervisor";
+import {
+	gateCommands,
+	parseBlueprint,
+	type RepoIdentity,
+	readSetupRecord,
+	recordBranchPass,
+	updateSetupRecord,
+} from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { noGatesMessage } from "../src/cli/queue-command.js";
 import { prepareBlueprint, type SetupProgress, trySetupCommands } from "../src/core/queue/control.js";
@@ -349,6 +356,113 @@ describe("setting a repository up (REPO-03)", () => {
 			"make install",
 			"make build",
 		]);
+	});
+});
+
+describe("a failing command a task fixed becomes a gate once the base passes it (REPO-06)", () => {
+	let root: string;
+	let repo: string;
+	let queueDir: string;
+	let identity: RepoIdentity;
+	const git = (...args: string[]) =>
+		execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" }).trim();
+
+	beforeEach(async () => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "queue-promote-")));
+		repo = makeRepo(root, MAKEFILE);
+		queueDir = join(root, "queue");
+		identity = { owner: "local", name: "shop", path: repo };
+		// Setup: `make lint` fails on main, so it is left out of the file and is no gate.
+		await prepareBlueprint({ identity, queueDir, baseBranch: "main" });
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	/** What the run records once the task chosen to fix `make lint` is verified and the command passes on its branch. */
+	async function passOnTheFixBranch(): Promise<string> {
+		git("checkout", "-q", "-b", "relay/fix-lint");
+		writeFileSync(
+			join(repo, "Makefile"),
+			readFileSync(join(repo, "Makefile"), "utf8").replace("@echo lint is broken on main; false", "true"),
+		);
+		git("commit", "-q", "-am", "Fix lint");
+		const commit = git("rev-parse", "HEAD");
+		git("checkout", "-q", "main");
+		const pass = {
+			task: "t0001",
+			branch: "relay/fix-lint",
+			commit,
+			at: new Date().toISOString(),
+			baseCommit: git("merge-base", "main", commit),
+		};
+		expect(
+			await updateSetupRecord(queueDir, (record) =>
+				recordBranchPass(record, { field: "lint", command: "make lint" }, pass),
+			),
+		).toBeDefined();
+		return commit;
+	}
+
+	const prepare = async () => {
+		const lines: string[] = [];
+		const prepared = await prepareBlueprint({
+			identity,
+			queueDir,
+			baseBranch: "main",
+			log: (line) => lines.push(line),
+		});
+		return { lines, prepared };
+	};
+
+	it("keeps it out of the gates while the base fails it, and makes it a gate once the branch is merged", async () => {
+		const fix = await passOnTheFixBranch();
+
+		// A pass on the branch is not a pass on main: nothing is tried while main is where the branch left it.
+		const unmoved = await prepare();
+		expect(unmoved.lines).toEqual([]);
+		expect(gateCommands(unmoved.prepared.blueprint)).toEqual(["make test", "make build"]);
+		expect((await readSetupRecord(queueDir))?.verified.some((entry) => entry.command === "make lint")).toBe(false);
+
+		// Main moves without the fix: tried once, still failing, still no gate.
+		writeFileSync(join(repo, "notes.txt"), "unrelated\n");
+		git("add", "notes.txt");
+		git("commit", "-q", "-m", "Unrelated");
+		const moved = await prepare();
+		expect(moved.lines[0]).toBe(
+			"lint `make lint` passed on relay/fix-lint: trying it once on main before any task, since it becomes a gate once it passes there",
+		);
+		expect(results(moved.lines)).toEqual(["✓ initialize   make install   ok", "✗ lint         make lint   exit 2"]);
+		expect(moved.lines).toContain(
+			"lint `make lint` still fails on main, so it is not a gate yet: it passes on relay/fix-lint, and becomes a gate once that branch is merged",
+		);
+		expect(gateCommands(moved.prepared.blueprint)).toEqual(["make test", "make build"]);
+		const waiting = (await readSetupRecord(queueDir))?.unverified.find((entry) => entry.command === "make lint");
+		expect(waiting?.passedOn).toMatchObject({
+			branch: "relay/fix-lint",
+			commit: fix,
+			baseCommit: git("rev-parse", "main"),
+		});
+		// Not again on the same main.
+		expect((await prepare()).lines).toEqual([]);
+
+		// The branch is merged: tried once more, it passes on main, and from now on it is a gate.
+		git("merge", "-q", "--no-ff", "-m", "Merge relay/fix-lint", "relay/fix-lint");
+		const merged = await prepare();
+		expect(results(merged.lines)).toEqual(["✓ initialize   make install   ok", "✓ lint         make lint   ok"]);
+		expect(merged.lines).toContain(
+			"lint `make lint` passes on main now, so it is a gate from this run on (it had passed on relay/fix-lint)",
+		);
+		expect(gateCommands(merged.prepared.blueprint)).toEqual(["make test", "make lint", "make build"]);
+		const text = readFileSync(join(repo, ".relay", "blueprint.yaml"), "utf8");
+		expect(parseBlueprint(text).lint).toEqual(["make lint"]);
+		expect(text).not.toContain("# Left out of lint");
+		const record = await readSetupRecord(queueDir);
+		expect(record?.verified.some((entry) => entry.field === "lint" && entry.command === "make lint")).toBe(true);
+		expect(record?.unverified).toEqual([]);
+		// And it is a gate like any other: nothing waits to be tried.
+		expect((await prepare()).lines).toEqual([]);
 	});
 });
 

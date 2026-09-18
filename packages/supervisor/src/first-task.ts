@@ -17,15 +17,25 @@
  *
  * ── HOW THEY RANK ──
  *
- * One small table (SCORE), so the order can be said in a sentence: tests that already fail come first, because running
- * them checks the fix; then small labelled issues; then lint errors; then coverage gaps and TODO notes. Each suggestion
- * carries a one-line "why" that names what it came from.
+ * One small table (SCORE), so the order can be said in a sentence: the commands setup found failing come first, tests
+ * then lint, because running them checks the fix and a fix makes the command a gate (REPO-06); then small labelled
+ * issues; then coverage gaps and TODO notes. Each suggestion carries a one-line "why" that names what it came from.
+ *
+ * ── ONE FIX PER FAILING COMMAND (REPO-06) ──
+ *
+ * A test or lint command that failed at setup is one suggestion, "Fix the 3 failing tests in 2 files", with the command,
+ * the failing tests and the lint errors in its brief. The unit is the command, not the test file: the task is linked to
+ * the command (`fixes`), and the command becomes a gate only once it passes as a whole, which no part of its failures
+ * can make it do alone. See fix-command.ts.
+ *
+ * The title never names the command: a task's title is what leaves the machine when sync is on, and a blueprint command
+ * must not (D-64). The "why" line under it, and the brief, name it; neither leaves.
  *
  * ── WHAT IS LEFT OUT ──
  *
  * - An issue with an open pull request linked to it: someone is already on it.
  * - Anything touching a file the blueprint's scope does not permit (D-10): its change would fail verification.
- * - Anything already in the queue.
+ * - Anything already in the queue, and a command a task in the queue is already fixing.
  * At most two suggestions are of one kind while another kind has a candidate, so the three are a choice.
  */
 
@@ -46,7 +56,8 @@ import {
 } from "./github.js";
 import { checkScope } from "./scope.js";
 import { type FailingTest, readSetupRecord, type SetupRecord, type UnverifiedCommand } from "./setup.js";
-import type { TaskPriority, TaskSource, TaskStatus } from "./types.js";
+import { commandToFix } from "./store.js";
+import type { CommandToFix, TaskPriority, TaskSource, TaskStatus } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -59,13 +70,14 @@ export const SUGGESTION_LABELS: readonly string[] = ["good first issue", "help w
 /**
  * HOW A CANDIDATE SCORES.
  *
- * - Failing tests named by JUnit: 90, less 1 for each failing test past the first, never below 81. Setup already ran
- *   them, so the fix is checked by running them again.
+ * - A test command whose failing tests JUnit named: 90, less 1 for each failing test past the first, never below 81.
+ *   Setup already ran them, so the fix is checked by running them again.
  * - A test command that failed without naming its tests: 80. Still known to fail, but less is known about why.
+ * - A lint command that failed: 79, less 1 for each error past the fifth, never below 76; 76 when its output named no
+ *   file. Above every issue (REPO-06): like a failing test command, fixing it makes it a gate.
  * - An open issue: 60; 10 more for `good first issue`, 5 more for `help wanted`; 15 less for a title of 80 characters
  *   or more, 15 less for a body of 200 words or more, 1 less per comment up to 10, and 5 less when it is over a year
  *   old. Small, labelled for a newcomer and quiet is what a first session can finish.
- * - Lint errors: 50, less 1 for each error past the fifth, never below 40; 42 when the output named no file.
  * - A coverage gap: 30, and up to 10 more the less of the file is covered. Only files under 500 lines.
  * - TODO and FIXME notes in a file: 25, 5 more with a FIXME, less 1 for each note past the third, never below 15.
  */
@@ -81,9 +93,9 @@ export const SCORE = {
 	perComment: 1,
 	maxCommentPenalty: 10,
 	oldIssue: 5,
-	lint: 50,
-	lintFloor: 40,
-	lintCommand: 42,
+	lint: 79,
+	lintFloor: 76,
+	lintCommand: 76,
 	coverage: 30,
 	coverageSpread: 10,
 	todo: 25,
@@ -118,6 +130,8 @@ export interface SuggestedTask {
 	brief: string;
 	source?: TaskSource;
 	priority?: TaskPriority;
+	/** The failing setup command the task is to make pass (REPO-06), for a suggestion made from one. */
+	fixes?: CommandToFix;
 }
 
 export interface TaskSuggestion {
@@ -161,6 +175,8 @@ export interface ExistingTask {
 	title: string;
 	status: TaskStatus;
 	source: TaskSource;
+	/** The failing setup command it was chosen to fix, when it was (REPO-06). */
+	fixes?: CommandToFix;
 }
 
 export interface SuggestionInputs {
@@ -212,7 +228,7 @@ export function rankSuggestions(inputs: SuggestionInputs): RankedSuggestions {
 	const offered: TaskSuggestion[] = [];
 	const seen = new Set<string>();
 	for (const candidate of candidates) {
-		// Two test commands that fail in the same file name it once: the page and `--pick` choose by id.
+		// An id names one suggestion: the page and `--pick` choose by it.
 		if (seen.has(candidate.suggestion.id)) continue;
 		seen.add(candidate.suggestion.id);
 		const left = exclusion(candidate, inputs);
@@ -273,19 +289,28 @@ function exclusion(candidate: Candidate, inputs: SuggestionInputs): Exclusion | 
 					: `touches ${first.path}, which no allow pattern in the blueprint's scope matches`,
 		};
 	}
-	const source = suggestion.task.source;
-	const already = inputs.existing?.find(
-		(task) =>
-			task.status !== "removed" &&
-			(task.title === suggestion.task.title ||
-				(source?.kind === "issue" &&
-					task.source.kind === "issue" &&
-					task.source.repo === source.repo &&
-					task.source.number === source.number)),
-	);
+	const already = inputs.existing?.find((task) => task.status !== "removed" && sameTask(task, suggestion.task));
 	return already
 		? { cause: "in-queue", reason: `already in the queue as ${already.id} (${already.status})` }
 		: undefined;
+}
+
+/** Whether a task in the queue is the one a suggestion would add. */
+function sameTask(task: ExistingTask, suggested: SuggestedTask): boolean {
+	// REPO-06: a fix is the task fixing the same command, whatever its title said the counts were then; two commands'
+	// fixes can share a title, which never names the command.
+	if (suggested.fixes) {
+		const fixing = commandToFix(task.fixes);
+		return fixing?.field === suggested.fixes.field && fixing.command === suggested.fixes.command;
+	}
+	const source = suggested.source;
+	return (
+		task.title === suggested.title ||
+		(source?.kind === "issue" &&
+			task.source.kind === "issue" &&
+			task.source.repo === source.repo &&
+			task.source.number === source.number)
+	);
 }
 
 /**
@@ -310,61 +335,69 @@ export function describeNothingToSuggest(name: string, excluded: readonly Exclud
 
 // ── Failing tests ──
 
+/** One suggestion per test command that failed at setup: the command is the task's to make pass (REPO-06). */
 function failingTestCandidates(inputs: SuggestionInputs): Candidate[] {
-	const candidates: Candidate[] = [];
-	for (const command of unverified(inputs.setup, "test")) {
+	return unverified(inputs.setup, "test").map((command) => {
 		const failing = command.failing ?? [];
-		if (failing.length === 0) {
-			candidates.push({ suggestion: failingCommandSuggestion(command, inputs) });
-			continue;
-		}
-		// One suggestion per test file, as the F4 screen shows them: a file's failures are one small task.
-		const groups = new Map<string, FailingTest[]>();
-		for (const test of failing) {
-			const file = knownFile(test.file, inputs.tracked);
-			const key = file ?? test.suite;
-			groups.set(key, [...(groups.get(key) ?? []), file ? { ...test, file } : withoutFile(test)]);
-		}
-		for (const [key, tests] of groups) {
-			candidates.push({ suggestion: failingTestsSuggestion(command, key, tests, inputs) });
-		}
-	}
-	return candidates;
+		return {
+			suggestion:
+				failing.length === 0
+					? failingCommandSuggestion(command, inputs)
+					: failingTestsSuggestion(command, failing, inputs),
+		};
+	});
 }
 
 function failingTestsSuggestion(
 	command: UnverifiedCommand,
-	key: string,
-	tests: readonly FailingTest[],
+	failing: readonly FailingTest[],
 	inputs: SuggestionInputs,
 ): TaskSuggestion {
-	const file = tests[0]?.file;
-	const where = file ?? `the "${key}" suite`;
-	const title =
-		tests.length === 1 ? `Fix the failing test in ${where}` : `Fix the ${tests.length} failing tests in ${where}`;
-	const setupAt = describeSetupRun(inputs.setup);
+	const tests = failing.map((test) => {
+		const file = knownFile(test.file, inputs.tracked);
+		return file ? { ...test, file } : withoutFile(test);
+	});
+	const files = [...new Set(tests.flatMap((test) => (test.file ? [test.file] : [])))];
+	// JUnit's count, when the record kept fewer names than failed.
+	const failed = Math.max(command.tests?.failed ?? 0, tests.length);
+	// Where every failure is known to be: in one file, the F4 screen's own example, or in several.
+	const located = failed === tests.length && tests.every((test) => test.file !== undefined);
+	const oneFile = located && files.length === 1 ? files[0] : undefined;
+	const where = oneFile
+		? ` in ${oneFile}`
+		: located && files.length > 1
+			? ` in ${files.length} files`
+			: " found during setup";
+	const title = failed === 1 ? `Fix the failing test${where}` : `Fix the ${failed} failing tests${where}`;
 	const counts = command.tests
 		? ` (${command.tests.failed} of ${command.tests.tests} ${command.tests.tests === 1 ? "test" : "tests"} failed in all)`
 		: "";
+	const more = failed - tests.length;
 	const brief = [
 		title,
-		`During setup, \`${command.command}\` failed${setupAt}${counts}. ${tests.length === 1 ? "This test fails" : "These tests fail"}:`,
-		tests.map((test) => `- ${test.name}${test.message ? `: ${test.message}` : ""}`).join("\n"),
-		`Make ${tests.length === 1 ? "it pass" : "them pass"} by fixing the code under test. Change a test only when the test itself is wrong, and say why in the report. Run \`${command.command}\` to check.`,
+		`During setup, \`${command.command}\` failed${describeSetupRun(inputs.setup)}${counts}. ${tests.length === 1 ? "This test fails" : "These tests fail"}:`,
+		tests
+			.map(
+				(test) =>
+					`- ${oneFile ? "" : `${test.file ?? test.suite} › `}${test.name}${test.message ? `: ${test.message}` : ""}`,
+			)
+			.join("\n"),
+		...(more > 0 ? [`And ${more} more, which \`${command.command}\` lists when it runs.`] : []),
+		`Make ${failed === 1 ? "it pass" : "them pass"} by fixing the code under test. Change a test only when the test itself is wrong, and say why in the report. Run \`${command.command}\` to check: the task is done when it passes as a whole.`,
 	].join("\n\n");
 	return {
-		id: `tests:${key}`,
+		id: `tests:${command.command}`,
 		kind: "failing-tests",
 		title,
 		why: `found during setup, failing under \`${command.command}\``,
-		files: file ? [file] : [],
-		score: Math.max(SCORE.failingTestsFloor, SCORE.failingTests - (tests.length - 1)),
-		task: { title, brief },
+		files,
+		score: Math.max(SCORE.failingTestsFloor, SCORE.failingTests - (failed - 1)),
+		task: { title, brief, fixes: { field: "test", command: command.command } },
 	};
 }
 
 function failingCommandSuggestion(command: UnverifiedCommand, inputs: SuggestionInputs): TaskSuggestion {
-	const title = `Make \`${command.command}\` pass`;
+	const title = "Make the test command pass";
 	const brief = [
 		title,
 		`During setup, \`${command.command}\` did not pass${describeSetupRun(inputs.setup)}: ${command.reason}. It wrote no JUnit output naming the tests that failed, so run it first to see which.`,
@@ -377,7 +410,7 @@ function failingCommandSuggestion(command: UnverifiedCommand, inputs: Suggestion
 		why: `found during setup: \`${command.command}\` did not pass (${command.reason})`,
 		files: [],
 		score: SCORE.failingCommand,
-		task: { title, brief },
+		task: { title, brief, fixes: { field: "test", command: command.command } },
 	};
 }
 
@@ -388,12 +421,14 @@ function withoutFile(test: FailingTest): FailingTest {
 
 // ── Lint ──
 
+/** One suggestion per lint command that failed at setup: the command is the task's to make pass (REPO-06). */
 function lintCandidates(inputs: SuggestionInputs): Candidate[] {
 	return unverified(inputs.setup, "lint").map((command) => {
 		const lint = command.lint;
 		const files = (lint?.files ?? []).flatMap((file) => knownFile(file, inputs.tracked) ?? []);
+		const fixes: CommandToFix = { field: "lint", command: command.command };
 		if (!lint || files.length === 0) {
-			const title = `Make \`${command.command}\` pass`;
+			const title = "Make the lint command pass";
 			return {
 				suggestion: {
 					id: `lint:${command.command}`,
@@ -409,6 +444,7 @@ function lintCandidates(inputs: SuggestionInputs): Candidate[] {
 							`During setup, \`${command.command}\` did not pass${describeSetupRun(inputs.setup)}: ${command.reason}. Run it to see what it reports.`,
 							lintInstruction(command.command),
 						].join("\n\n"),
+						fixes,
 					},
 				},
 			};
@@ -431,14 +467,14 @@ function lintCandidates(inputs: SuggestionInputs): Candidate[] {
 				why: `found during setup: \`${command.command}\` reported ${errors === 1 ? "1 error" : `${errors} errors`}`,
 				files,
 				score: Math.max(SCORE.lintFloor, SCORE.lint - Math.max(0, errors - 5)),
-				task: { title, brief },
+				task: { title, brief, fixes },
 			},
 		};
 	});
 }
 
 function lintInstruction(command: string): string {
-	return `Fix the code rather than turning rules off or adding comments that silence them. Run \`${command}\` to check.`;
+	return `Fix the code rather than turning rules off or adding comments that silence them. Run \`${command}\` to check: the task is done when it passes as a whole.`;
 }
 
 // ── Issues ──

@@ -5,6 +5,7 @@ import { type Blueprint, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "../src/
 import { workingTreeChanges } from "../src/git.js";
 import {
 	applySetupSteps,
+	commandsAwaitingMerge,
 	describeBlueprintContents,
 	emptySetupRecord,
 	formatDeferred,
@@ -13,10 +14,13 @@ import {
 	pendingSetupCommands,
 	projectSetup,
 	readSetupRecord,
+	recordBranchPass,
 	recordFoundBlueprint,
 	runSetupStep,
+	type SetupRecord,
 	type SetupStep,
 	setupRecordPath,
+	updateSetupRecord,
 	verifiedBlueprint,
 	writeSetupRecord,
 } from "../src/setup.js";
@@ -287,6 +291,100 @@ describe("the setup record, kept beside the queue (D-25)", () => {
 
 		expect(step.outcome).toBe("failed");
 		expect(step.lint).toEqual({ errors: 1, files: ["web/src/a.ts"], lines: ["src/a.ts:3:1: E1 bad"] });
+	});
+
+	it("keeps a pass on a fix task's branch while the command fails on the base, and needs it no more once it passes (REPO-06)", () => {
+		const pass = { task: "t0001", branch: "relay/fix-tests", commit: "b1", at: AT, baseCommit: "m1" };
+		const record: SetupRecord = {
+			...emptySetupRecord(AT),
+			unverified: [{ field: "test", command: "npm test", reason: "exit 1", at: AT, passedOn: pass }],
+		};
+		const failed: SetupStep = { field: "test", command: "npm test", outcome: "failed", exitCode: 1, durationMs: 1 };
+
+		const again = applySetupSteps(record, [failed], AT, "m2");
+		const passed = applySetupSteps(record, [{ ...failed, outcome: "passed", exitCode: 0 }], AT, "m3");
+
+		// Still failing on the base: the branch may not be merged yet, and m2 is where it failed last.
+		expect(again.unverified).toEqual([
+			{ field: "test", command: "npm test", reason: "exit 1", at: AT, passedOn: { ...pass, baseCommit: "m2" } },
+		]);
+		expect(passed.unverified).toEqual([]);
+		expect(passed.verified).toEqual([{ field: "test", command: "npm test", at: AT, how: "passed" }]);
+	});
+
+	it("records a pass on a branch only on a command setup lists as failing (REPO-06)", () => {
+		const pass = { task: "t0001", branch: "relay/fix-tests", commit: "b1", at: "2026-09-19T09:00:00.000Z" };
+		const record: SetupRecord = {
+			...emptySetupRecord(AT),
+			verified: [{ field: "lint", command: "npm run lint", at: AT, how: "passed" }],
+			unverified: [
+				{ field: "test", command: "npm test", reason: "exit 1", at: AT },
+				{ field: "build", command: "npm run build", reason: "exit 2", at: AT },
+			],
+		};
+
+		const recorded = recordBranchPass(record, { field: "test", command: "npm test" }, pass);
+
+		expect(recorded?.updatedAt).toBe(pass.at);
+		expect(recorded?.unverified).toEqual([
+			{ field: "test", command: "npm test", reason: "exit 1", at: AT, passedOn: pass },
+			{ field: "build", command: "npm run build", reason: "exit 2", at: AT },
+		]);
+		// One that is a gate already, or that setup no longer lists (an edit replaced it), is not brought back by a pass.
+		expect(recordBranchPass(record, { field: "lint", command: "npm run lint" }, pass)).toBeUndefined();
+		expect(recordBranchPass(record, { field: "test", command: "npm run test:unit" }, pass)).toBeUndefined();
+	});
+
+	it("names the commands a branch fixed that the base has moved past since they last failed there (REPO-06)", () => {
+		const entry = (command: string, baseCommit?: string) => ({
+			field: "test" as const,
+			command,
+			reason: "exit 1",
+			at: AT,
+			passedOn: { task: "t0001", branch: "relay/x", commit: "b1", at: AT, ...(baseCommit ? { baseCommit } : {}) },
+		});
+		const record: SetupRecord = {
+			...emptySetupRecord(AT),
+			unverified: [
+				entry("waits for main to move", "m1"),
+				entry("never tried on main"),
+				{ field: "lint", command: "no pass", reason: "exit 1", at: AT },
+				// Edited by hand into something that is not a pass.
+				{ field: "lint", command: "unreadable", reason: "exit 1", at: AT, passedOn: "yes" as never },
+			],
+		};
+
+		expect(commandsAwaitingMerge(record, "m1").map((waiting) => waiting.command)).toEqual(["never tried on main"]);
+		expect(commandsAwaitingMerge(record, "m2").map((waiting) => waiting.command)).toEqual([
+			"waits for main to move",
+			"never tried on main",
+		]);
+		// Git could not say where main is: each is tried rather than left waiting.
+		expect(commandsAwaitingMerge(record, undefined)).toHaveLength(2);
+	});
+
+	it("serializes the record's changes within the process, so two passes recorded at once are both kept (REPO-06)", async () => {
+		await writeSetupRecord(queueDir, {
+			...emptySetupRecord(AT),
+			unverified: [
+				{ field: "test", command: "npm test", reason: "exit 1", at: AT },
+				{ field: "lint", command: "npm run lint", reason: "exit 1", at: AT },
+			],
+		});
+		const pass = (task: string) => ({ task, branch: `relay/${task}`, commit: "b1", at: AT });
+
+		await Promise.all([
+			updateSetupRecord(queueDir, (record) =>
+				recordBranchPass(record, { field: "test", command: "npm test" }, pass("a")),
+			),
+			updateSetupRecord(queueDir, (record) =>
+				recordBranchPass(record, { field: "lint", command: "npm run lint" }, pass("b")),
+			),
+		]);
+
+		expect((await readSetupRecord(queueDir))?.unverified.map((entry) => entry.passedOn?.task)).toEqual(["a", "b"]);
+		// Nothing to change, nothing written.
+		expect(await updateSetupRecord(join(queueDir, "none"), () => emptySetupRecord(AT))).toBeUndefined();
 	});
 
 	it("round-trips through setup.json, and reads a missing or broken file as no record", async () => {

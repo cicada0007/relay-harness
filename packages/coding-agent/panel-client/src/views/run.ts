@@ -412,6 +412,17 @@ export function describe(event: PanelEvent): string {
 		}
 		case "check.artifact":
 			return `Kept ${text(event.kind)} ${text(event.path)}`;
+		case "fix.tried": {
+			// REPO-06: the failing setup command the task was chosen to fix, tried on its branch once it was verified.
+			const command = text(event.command);
+			const branch = text(event.branch);
+			if (text(event.outcome) === "passed") {
+				return `${command} passes on ${branch}; it becomes a gate once that branch is merged`;
+			}
+			return text(event.outcome) === "not tried"
+				? `Could not try ${command} on ${branch}: ${firstLine(text(event.detail))}`
+				: `${command} still fails on ${branch} (${firstLine(text(event.detail))}), so it is still not a gate`;
+		}
 		case "quota.tick":
 			return `Sandbox minutes: ${num(event.taskMinutes) ?? 0} of ${num(event.taskLimit) ?? DASH} for the task, ${num(event.dayMinutes) ?? 0} of ${num(event.dayLimit) ?? DASH} today`;
 		case "review.final":

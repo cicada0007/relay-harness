@@ -261,6 +261,8 @@ export interface UnverifiedCommand extends DeferredCommand {
 	lint?: LintFindings;
 	/** `model` when the model proposed it (REPO-05), so its failure is not read as the repository's. */
 	origin?: CommandOrigin;
+	/** The task branch it passed on, once the task chosen to fix it was verified (REPO-06). Still not a gate. */
+	passedOn?: BranchPass;
 }
 
 /**
@@ -272,6 +274,30 @@ export interface CommitOffer {
 	answer: "yes" | "no";
 	/** The commit made, when the answer was yes and the commit went through. */
 	commit?: string;
+}
+
+/**
+ * WHERE A FAILING COMMAND'S FIX PASSED (REPO-06).
+ *
+ * When a task chosen to fix a failing setup command is verified, the run tries the command once on the task's branch,
+ * and a pass is kept here. It is not a pass on the base, so the command is still no gate: tasks start from the base,
+ * where it still fails until the branch is merged. The pre-task check of each later run tries it on the base instead,
+ * and it becomes a gate the first time it passes there.
+ */
+export interface BranchPass {
+	/** The task that fixed it. */
+	task: string;
+	branch: string;
+	/** The commit of the branch it passed on. */
+	commit: string;
+	at: string;
+	/** Its test counts there, when it wrote JUnit output. */
+	tests?: TestTotals;
+	/**
+	 * A commit of the base it is known not to pass on: the one the task's branch left, then each one a pre-task check
+	 * tried it on and saw it fail. Trying it again there would only fail again, so it is tried once the base has moved.
+	 */
+	baseCommit?: string;
 }
 
 /**
@@ -343,9 +369,18 @@ export function recordFoundBlueprint(blueprint: Blueprint, at = new Date().toISO
 
 /**
  * The record with each step applied: a pass is verified, a failure unverified, and neither is put off any more. A
- * command the model proposed keeps `origin: "model"` when it is tried again later, by then from the blueprint.
+ * command the model proposed keeps `origin: "model"` when it is tried again later, by then from the blueprint (REPO-05).
+ * `commit` is the commit of the base the steps ran on.
+ *
+ * A failure keeps the branch its fix passed on (REPO-06): the branch may just not be merged yet, and the command is to
+ * be tried again once the base moves past `commit`. A pass needs it no more: the command is a gate.
  */
-export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[], at: string): SetupRecord {
+export function applySetupSteps(
+	record: SetupRecord,
+	steps: readonly SetupStep[],
+	at: string,
+	commit?: string,
+): SetupRecord {
 	const same = (step: SetupStep) => (entry: { field: SetupField; command: string }) =>
 		entry.field === step.field && entry.command === step.command;
 	let next: SetupRecord = { ...record, updatedAt: at };
@@ -356,6 +391,7 @@ export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[]
 			[...next.verified, ...next.unverified, ...next.steps].find((entry) => same(step)(entry) && entry.origin)
 				?.origin;
 		const from = origin ? { origin } : {};
+		const pass = branchPassOf(next.unverified.find(same(step)));
 		next = {
 			...next,
 			verified: [
@@ -379,6 +415,7 @@ export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[]
 								...(step.failing ? { failing: step.failing } : {}),
 								...(step.lint ? { lint: step.lint } : {}),
 								...from,
+								...(pass ? { passedOn: commit ? { ...pass, baseCommit: commit } : pass } : {}),
 							},
 						]),
 			],
@@ -386,6 +423,58 @@ export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[]
 		};
 	}
 	return next;
+}
+
+/** The branch pass an unverified entry holds, when it holds one that can be read: the record may be edited by hand. */
+export function branchPassOf(entry: UnverifiedCommand | undefined): BranchPass | undefined {
+	const pass: unknown = entry?.passedOn;
+	if (typeof pass !== "object" || pass === null) return undefined;
+	const { task, branch, commit, at } = pass as Record<string, unknown>;
+	return typeof task === "string" && typeof branch === "string" && typeof commit === "string" && typeof at === "string"
+		? (pass as BranchPass)
+		: undefined;
+}
+
+/**
+ * The record with `pass` kept on the command's unverified entry (REPO-06), or undefined when it has none: a command
+ * that is verified already needs no pass, and one setup no longer lists as failing — replaced by an edit, or a record
+ * written again since — must not come back through a pass on a branch.
+ */
+export function recordBranchPass(
+	record: SetupRecord,
+	command: { field: SetupField; command: string },
+	pass: BranchPass,
+): SetupRecord | undefined {
+	const index = record.unverified.findIndex(
+		(entry) => entry.field === command.field && entry.command === command.command,
+	);
+	const entry = record.unverified[index];
+	if (!entry || isVerified(record, command.field, command.command)) {
+		return undefined;
+	}
+	const unverified = [...record.unverified];
+	unverified[index] = { ...entry, passedOn: pass };
+	return { ...record, updatedAt: pass.at, unverified };
+}
+
+/** A command that passed on a task's branch and is waiting to pass on the base (REPO-06). */
+export interface AwaitingMerge {
+	field: SetupField;
+	command: string;
+	pass: BranchPass;
+}
+
+/**
+ * The commands that passed on a task's branch, to try on the base before any task (REPO-06): each one the base has
+ * moved past the last commit it failed on. `baseCommit` is the base's commit now; without it, each is tried.
+ */
+export function commandsAwaitingMerge(record: SetupRecord, baseCommit: string | undefined): AwaitingMerge[] {
+	return record.unverified.flatMap((entry) => {
+		const pass = branchPassOf(entry);
+		if (!pass || isVerified(record, entry.field, entry.command)) return [];
+		if (baseCommit !== undefined && pass.baseCommit === baseCommit) return [];
+		return [{ field: entry.field, command: entry.command, pass }];
+	});
 }
 
 /** A step as the record keeps it: its line. What it found is kept once, on the command it found it for. */
@@ -485,6 +574,37 @@ export async function writeSetupRecord(queueDir: string, record: SetupRecord): P
 	await writeFile(temp, `${JSON.stringify(record, null, 2)}\n`);
 	await rename(temp, file);
 	return file;
+}
+
+/** The record changes this process has in hand, per queue, so each is read after the one before it is written. */
+const recordChanges = new Map<string, Promise<unknown>>();
+
+/**
+ * Reads the record, changes it and writes it back, one change at a time within this process: a run working tasks side
+ * by side can verify two at once (REPO-06). `change` returns undefined to leave the record as it is. Resolves with the
+ * record written, or undefined when there is no record to change or nothing changed.
+ */
+export function updateSetupRecord(
+	queueDir: string,
+	change: (record: SetupRecord) => SetupRecord | undefined,
+): Promise<SetupRecord | undefined> {
+	const before = recordChanges.get(queueDir) ?? Promise.resolve();
+	const next = before
+		.catch(() => undefined)
+		.then(async () => {
+			const record = await readSetupRecord(queueDir);
+			const changed = record ? change(record) : undefined;
+			if (changed) {
+				await writeSetupRecord(queueDir, changed);
+			}
+			return changed;
+		});
+	recordChanges.set(queueDir, next);
+	const forget = () => {
+		if (recordChanges.get(queueDir) === next) recordChanges.delete(queueDir);
+	};
+	next.then(forget, forget);
+	return next;
 }
 
 /**

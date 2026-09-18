@@ -97,6 +97,26 @@ export async function headCommit(worktree: string): Promise<string> {
 }
 
 /**
+ * The commit `base` names now, fetched first when it is a remote branch (D-27), so it is what a clean checkout of it
+ * would hold. Undefined when git cannot say.
+ */
+export async function baseCommit(repo: string, base: string): Promise<string | undefined> {
+	await fetchRemoteBase(repo, base);
+	return git(repo, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]).then(
+		(sha) => sha || undefined,
+		() => undefined,
+	);
+}
+
+/** The newest commit `left` and `right` share, or undefined when they share none or git cannot say. */
+export async function mergeBase(repo: string, left: string, right: string): Promise<string | undefined> {
+	return git(repo, ["merge-base", left, right]).then(
+		(sha) => sha || undefined,
+		() => undefined,
+	);
+}
+
+/**
  * How many paths in the checkout differ from its last commit: staged, unstaged and untracked, as `git status` lists
  * them. Zero is a clean working tree (LOGIN_BUILD §4.1).
  */

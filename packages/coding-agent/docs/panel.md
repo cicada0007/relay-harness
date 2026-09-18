@@ -54,7 +54,7 @@ The page opens with Relay's version and "Relay never bills for models; this uses
 
 #### First tasks
 
-Three things Relay could do first on the repository, the same three `relay queue suggest` prints ([Suggest a first task](queue.md#suggest-a-first-task)): tests setup found failing, small open issues labelled `good first issue`, `help wanted` or `bug` with no open linked pull request, lint errors, coverage gaps from a report the repository already has, and TODO notes. Each shows where it came from, the files it touches, and **What the task will say**, its brief word for word.
+Three things Relay could do first on the repository, the same three `relay queue suggest` prints ([Suggest a first task](queue.md#suggest-a-first-task)): the test and lint commands setup found failing, one each, then small open issues labelled `good first issue`, `help wanted` or `bug` with no open linked pull request, coverage gaps from a report the repository already has, and TODO notes. Each shows where it came from, the files it touches, and **What the task will say**, its brief word for word. A task added from a failing command is linked to it: once the task is verified, the run tries the command on its branch, and the command becomes a gate once that branch is merged ([When a fix becomes a gate](queue.md#when-a-fix-becomes-a-gate)). The run's page shows how the command went on the branch.
 
 **Add to the queue** adds it with that brief, and the audit log records it as a `task.add` with the kind of suggestion. Nothing starts: a run is started from the run step or the queue, as for any task. A suggestion already in the queue is not offered again, and one the page still shows after that is refused with a line saying so.
 

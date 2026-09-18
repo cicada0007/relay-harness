@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	acquireSupervisorLock,
+	commandToFix,
 	DEFAULT_TURN_BUDGET,
 	MAX_ATTEMPTS,
 	orderedTasks,
@@ -357,6 +358,69 @@ describe("QueueStore", () => {
 		await expect(store.splitTask(after.id, ["only one"])).rejects.toThrow("at least two parts");
 		await expect(store.splitTask(after.id, ["one", "  "])).rejects.toThrow("at least two parts");
 		await expect(store.splitTask(original.id, ["x", "y"])).rejects.toThrow("only a queued or parked task");
+	});
+
+	it("keeps the failing setup command a task was chosen to fix, and gives it to the last part of a split (REPO-06)", async () => {
+		const { task } = await store.addTask({
+			title: "Fix the 3 failing tests in 2 files",
+			brief: "Fix them.",
+			fixes: { field: "test", command: "npm test" },
+		});
+		const { task: plain } = await store.addTask({ title: "Plain", brief: "Plain" });
+
+		expect(task.fixes).toEqual({ field: "test", command: "npm test" });
+		expect(plain.fixes).toBeUndefined();
+		expect((await store.read()).tasks[0]?.fixes).toEqual({ field: "test", command: "npm test" });
+		await expect(
+			store.addTask({ title: "x", brief: "x", fixes: { field: "initialize" as never, command: "npm ci" } }),
+		).rejects.toThrow("A task can fix only a test, lint or build command.");
+		await expect(store.addTask({ title: "x", brief: "x", fixes: { field: "test", command: " " } })).rejects.toThrow(
+			"A task can fix only a test, lint or build command.",
+		);
+
+		// Only the last part has every part's work on its branch, which is where the whole command can pass.
+		const parts = await store.splitTask(task.id, ["Fix the session tests", "Fix the cart test"]);
+		expect(parts.map((part) => part.fixes)).toEqual([undefined, { field: "test", command: "npm test" }]);
+	});
+
+	it("reads a queue file written before tasks could fix a command, and works it as before (REPO-06)", async () => {
+		const older = join(dir, "older");
+		mkdirSync(older);
+		// As relay 0.6.97 wrote it: no task has `fixes`.
+		const task = {
+			id: "t0001",
+			slug: "fix-it",
+			title: "Fix it",
+			brief: "Fix it",
+			source: { kind: "text" },
+			priority: "normal",
+			seq: 1,
+			status: "queued",
+			attempts: 0,
+			maxAttempts: 2,
+			branch: "relay/fix-it",
+			budgets: { turns: 80 },
+			history: [],
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		writeFileSync(
+			join(older, "queue.json"),
+			`${JSON.stringify({ version: 2, repo: localRepo("/repo"), baseBranch: "main", nextSeq: 2, tasks: [task] }, null, "\t")}\n`,
+		);
+
+		const opened = await QueueStore.init(older, { repo: localRepo("/repo"), baseBranch: "main" });
+		const claim = await opened.claimNext();
+
+		expect(claim.task).toMatchObject({ id: "t0001", status: "running" });
+		expect(claim.task?.fixes).toBeUndefined();
+		expect(commandToFix(claim.task?.fixes)).toBeUndefined();
+		const { task: added } = await opened.addTask({
+			title: "Fix lint",
+			brief: "Fix lint",
+			fixes: { field: "lint", command: "npm run lint" },
+		});
+		expect(added).toMatchObject({ id: "t0002", fixes: { field: "lint", command: "npm run lint" } });
 	});
 
 	it("cancels a waiting task with the person's note, and refuses a running one", async () => {
