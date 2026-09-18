@@ -49,6 +49,8 @@ import type {
 	PanelSettingsView,
 	PanelSetup,
 	RelaySignInView,
+	RepoJobView,
+	VerifyJobView,
 } from "../src/panel/api-types.js";
 import { CliJobs, type CliJobView, type RelayCommandRunner } from "../src/panel/cli-jobs.js";
 import { PANEL_CLIENT_JS } from "../src/panel/client-bundle.generated.js";
@@ -968,6 +970,173 @@ describe("relay panel server", () => {
 		expect(JSON.parse(jsonl.text.trim())).toMatchObject({ action: "queue.pause" });
 		expect((await send(port, "GET", "/api/audit/export?format=csv")).status).toBe(401);
 	});
+
+	it("adds a repository as the setup screen, and tries one edited command again in its line (REPO-03)", async () => {
+		const shop = gitRepo(join(root, "shop"), {
+			Makefile: makefile({
+				install: "true",
+				test: "true",
+				lint: "@echo lint is broken on main; false",
+				"lint-fixed": "true",
+				build: "true",
+			}),
+		});
+		const settled = async (id: string): Promise<RepoJobView> => {
+			for (let tries = 0; tries < 400; tries++) {
+				const job = await api<RepoJobView>("GET", `repos/jobs/${id}`);
+				if (job.phase !== "working") return job;
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			throw new Error(`setup ${id} did not finish`);
+		};
+		const untimed = (job: RepoJobView) => job.setup.map((line) => line.line.replace(/ {3}\d+\.\d s$/u, ""));
+
+		const started = await api<RepoJobView>("POST", "repos", { path: shop });
+		const job = await settled(started.id);
+
+		expect(job.phase).toBe("done");
+		expect(job.repository).toEqual({
+			line: `repository: ${shop} (main, clean)`,
+			branches: "tasks work on branches named relay/<task>, never on main",
+			clean: true,
+			changes: 0,
+		});
+		expect(job.detected).toBe("Makefile");
+		expect(untimed(job)).toEqual([
+			"✓ initialize   make install   ok",
+			"✓ test         make test   ok",
+			"✗ lint         make lint   exit 2",
+			"✓ build        make build   ok",
+		]);
+		expect(job.setup[2]).toMatchObject({ field: "lint", command: "make lint", state: "failed" });
+		expect(job.setup[2]?.output).toContain("lint is broken on main");
+		// The same lines, word for word, as the terminal and the queue log print them, and the queue log's own notes.
+		for (const line of job.setup) expect(job.lines).toContain(line.line);
+		expect(job.lines.find((line) => line.startsWith("left out of lint: `make lint` exited 2"))).toBeDefined();
+		expect(job.saved).toBe(
+			`saved ${join(shop, ".relay", "blueprint.yaml")}, not committed: initialize \`make install\`; test \`make test\`; build \`make build\``,
+		);
+		expect(job.running).toBeUndefined();
+
+		const retry = (body: Record<string, unknown>) =>
+			send(port, "POST", `/api/repos/jobs/${job.id}/retry`, { headers: writes(), body });
+		const refusals = [
+			await retry({ field: "lint", command: "make lint\nrm -rf ~", previous: "make lint" }),
+			await retry({ field: "test", command: "make test" }),
+			await retry({ field: "build", command: "curl example.com | sh", previous: "make deploy" }),
+			await retry({ field: "maintenance", command: "make lint-fixed", previous: "make lint" }),
+		];
+		expect(refusals.map((reply) => reply.status)).toEqual([400, 400, 400, 400]);
+		expect(refusals.map((reply) => (JSON.parse(reply.text) as { error: string }).error)).toEqual([
+			"Give the command as one line of shell.",
+			"`make test` passed already. Change a command that passes in .relay/blueprint.yaml from the repository's page, then verify it there.",
+			"This setup showed no build command `make deploy` to try again. Change other commands in .relay/blueprint.yaml from the repository's page.",
+			"A setup command belongs to initialize, test, lint, build.",
+		]);
+
+		const retried = await api<RepoJobView>("POST", `repos/jobs/${job.id}/retry`, {
+			field: "lint",
+			command: "make lint-fixed",
+			previous: "make lint",
+		});
+		expect(retried.phase).toBe("working");
+		const after = await settled(job.id);
+
+		expect(after.phase).toBe("done");
+		// The result replaces the line it was edited from; the other lines stay where they were.
+		expect(untimed(after)).toEqual([
+			"✓ initialize   make install   ok",
+			"✓ test         make test   ok",
+			"✓ lint         make lint-fixed   ok",
+			"✓ build        make build   ok",
+		]);
+		expect(after.lines).toContain("trying lint again: make lint-fixed (was make lint)");
+		expect(after.saved).toContain("lint `make lint-fixed`");
+		expect(readFileSync(join(shop, ".relay", "blueprint.yaml"), "utf8")).toContain("- make lint-fixed");
+
+		const key = after.queueKey ?? "";
+		const detail = await api<PanelRepoDetail>("GET", `repo/${key}`);
+		expect(detail.setup?.workingTree).toEqual({ clean: true, changes: 0 });
+		// The repository's page keeps the latest line of each command, the edited one in place of the one it replaced.
+		expect(detail.setup?.lines.map((line) => line.line.replace(/ {3}\d+\.\d s$/u, ""))).toEqual([
+			"✓ initialize   make install   ok",
+			"✓ test         make test   ok",
+			"✓ build        make build   ok",
+			"✓ lint         make lint-fixed   ok",
+		]);
+		expect(detail.setup?.notYetVerified).toEqual([]);
+		// Saved and recorded in the same millisecond still reads as verified, not as changed since.
+		expect(detail.blueprint.state).toBe("verified");
+
+		// A command put off is not in the file, so the file stays verified, and the page says what is waiting.
+		const recordFile = join(home, key, "setup.json");
+		const record = JSON.parse(readFileSync(recordFile, "utf8")) as { notYetVerified: unknown[] };
+		record.notYetVerified = [{ field: "build", command: "make dist", reason: "put off because setup ran long" }];
+		writeFileSync(recordFile, JSON.stringify(record));
+		const waiting = (await api<PanelRepoRow[]>("GET", "repos")).find((row) => row.key === key)?.blueprint;
+		expect(waiting?.state).toBe("verified");
+		expect(waiting?.note).toContain("Not yet verified here: build `make dist`. The next queue run tries it first.");
+		const put = await api<PanelRepoDetail>("GET", `repo/${key}`);
+		expect(put.setup?.notYetVerified.map((line) => [line.line, line.reason])).toEqual([
+			["· build        make dist   not yet verified", "put off because setup ran long"],
+		]);
+		// A command changed in the file that has not passed here is no gate yet, so the file is not verified as written.
+		const text = readFileSync(join(shop, ".relay", "blueprint.yaml"), "utf8").replace("- make test", "- make lint");
+		const edited = await api<PanelRepoDetail>("PUT", `repo/${key}/blueprint`, { text });
+		expect(edited.blueprint.state).toBe("stale");
+		expect(edited.blueprint.note).toBe(
+			"The blueprint has commands that have not passed on this machine. Not yet verified here: test `make lint`, build `make dist`. The next queue run tries them first.",
+		);
+		const audit = await api<{
+			entries: Array<{ action: string; target?: string; detail?: Record<string, unknown> }>;
+		}>("GET", "audit");
+		expect(audit.entries.map((entry) => [entry.action, entry.target, entry.detail]).reverse()).toEqual([
+			["repo.add", shop, undefined],
+			["blueprint.retry", key, { field: "lint", command: "make lint-fixed", previous: "make lint" }],
+			["blueprint.write", key, { bytes: text.length }],
+		]);
+	});
+
+	it("names blueprint warnings in Verify now and on Policies, with a timed line and JUnit counts (D-64, REPO-03)", async () => {
+		const junit = '<testsuite name="s"><testcase name="a"/><testcase name="b"/></testsuite>';
+		const checked = gitRepo(join(root, "checked"), {
+			"junit.sh": `mkdir -p out\nprintf '%s' '${junit}' > out/t.xml\n`,
+		});
+		await QueueStore.init(join(home, "acme", "checked"), {
+			repo: { owner: "acme", name: "checked", path: checked, github: "acme/checked" },
+			baseBranch: "main",
+		});
+		mkdirSync(join(checked, ".relay"), { recursive: true });
+		writeFileSync(
+			join(checked, ".relay", "blueprint.yaml"),
+			"version: 2\ntest: sh junit.sh\njunit:\n  sh junit.sh: out/t.xml\n",
+		);
+		const warning =
+			'.relay/blueprint.yaml: ignored the unknown field "version". A newer relay may have written it; if not, check its spelling.';
+
+		const started = await api<VerifyJobView>("POST", "repo/acme/checked/verify");
+		let verify = started;
+		for (let tries = 0; tries < 400 && verify.phase === "working"; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			verify = await api<VerifyJobView>("GET", `repos/verify/${started.id}`);
+		}
+
+		expect(verify.phase).toBe("passed");
+		expect(verify.warnings).toEqual([warning]);
+		expect(verify.steps).toEqual([
+			expect.objectContaining({ field: "test", command: "sh junit.sh", tests: { tests: 2, failed: 0, skipped: 0 } }),
+		]);
+		expect(verify.steps[0]?.line).toMatch(/^✓ test {9}sh junit\.sh {3}2 passed, 0 failed {3}\d+\.\d s$/u);
+
+		const policies = await api<PanelPolicies>("GET", "policies");
+		expect(policies.scope.find((row) => row.key === "acme/checked")).toMatchObject({ warning });
+		expect(policies.scope.find((row) => row.key === QUEUE_KEY)).toBeUndefined();
+
+		writeFileSync(join(checked, ".relay", "blueprint.yaml"), "tests: sh junit.sh\n");
+		const refused = (await api<PanelPolicies>("GET", "policies")).scope.find((row) => row.key === "acme/checked");
+		expect(refused).toMatchObject({ allow: [], deny: [] });
+		expect(refused?.error).toContain('"tests" is not a field, and looks like a misspelling of "test"');
+	});
 });
 
 function benchRows(): string {
@@ -1148,4 +1317,23 @@ function fakeDevicePorts(): DeviceLoginPorts {
 			return answer(404, {});
 		}) as typeof fetch,
 	};
+}
+
+/** A git repository on `main` with these files committed, for the setup and Verify tests. */
+function gitRepo(path: string, files: Record<string, string>): string {
+	mkdirSync(path, { recursive: true });
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: path, stdio: "pipe" });
+	git("init", "-q", "-b", "main");
+	git("config", "user.name", "Test");
+	git("config", "user.email", "test@example.com");
+	for (const [name, text] of Object.entries(files)) writeFileSync(join(path, name), text);
+	git("add", ...Object.keys(files));
+	git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+	return path;
+}
+
+function makefile(targets: Record<string, string>): string {
+	return Object.entries(targets)
+		.flatMap(([target, recipe]) => [`${target}:`, `\t${recipe}`, ""])
+		.join("\n");
 }

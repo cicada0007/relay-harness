@@ -6,66 +6,429 @@
  */
 
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	addDetachedWorktree,
+	applySetupSteps,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	type DeferredCommand,
+	describeBlueprintContents,
+	describeOutcome,
 	detectBlueprint,
+	emptySetupRecord,
+	formatDeferred,
+	formatSetupStep,
+	headCommit,
+	isVerified,
 	loadBlueprintWithWarnings,
+	noteBlueprintCommandLeftOut,
 	type OmittedCommand,
+	parseBlueprint,
+	pendingSetupCommands,
 	type RepoIdentity,
+	readSetupRecord,
+	recordFoundBlueprint,
+	removeWorktree,
 	renderBlueprint,
 	runningSupervisorPid,
+	runSetupStep,
+	SETUP_FIELDS,
+	SETUP_RECORD_FILE,
+	type SetupField,
+	type SetupRecord,
+	type SetupStep,
+	setBlueprintCommand,
+	setupRecordPath,
+	verifiedBlueprint,
+	type WorkingTreeState,
+	workingTreeChanges,
 	writeBlueprint,
+	writeSetupRecord,
 } from "@relay/supervisor";
-import { APP_NAME } from "../../config.js";
+import { APP_NAME, VERSION } from "../../config.js";
 
 /** How long blueprint detection may spend trying each command. */
 export const DETECT_TIMEOUT_MS = 20 * 60 * 1000;
 
+/**
+ * What setup says as it goes, for a view that follows it live (REPO-03): the panel's add-repository screen. Each event
+ * is also a line in `log`, word for word where it has a line, so the queue log, the terminal and the panel read alike.
+ */
+export type SetupProgress =
+	| { type: "repository"; line: string; branches: string; note?: string; workingTree: WorkingTreeState }
+	| { type: "detected"; text: string }
+	| { type: "running"; field: SetupField; command: string }
+	| { type: "step"; step: SetupStep; line: string }
+	| { type: "deferred"; command: DeferredCommand; line: string }
+	| { type: "saved"; path: string; line: string };
+
 export interface PreparedBlueprint {
+	/** What a run may use: only the commands verified on this machine, so a gate that never passed never runs (D-09). */
 	blueprint: Blueprint;
 	/** Where a detected blueprint was written; absent when the repository already had one. */
 	written?: string;
 	omitted: OmittedCommand[];
-	/** Names the fields of the existing blueprint that this version passed over (D-64), for the caller to log. */
+	/** Names the fields of the existing blueprint that this version passed over (D-64). Already logged. */
 	warnings: string[];
+	/** Not gates on this machine yet: put off by the ten-minute guard, or new or changed and failing when tried. */
+	notYetVerified: DeferredCommand[];
+	/** Each command setup tried this time, with its result; install commands run only to prepare are not among them. */
+	steps: SetupStep[];
 }
 
-/**
- * Loads the repository's blueprint, or detects one: tries each command on the base branch in a scratch worktree and
- * writes the ones that pass, uncommitted (D-09).
- */
-export async function prepareBlueprint(input: {
+interface SetupInput {
 	identity: RepoIdentity;
 	queueDir: string;
 	baseBranch: string;
 	signal?: AbortSignal;
 	log?: (line: string) => void;
-}): Promise<PreparedBlueprint> {
+	onProgress?: (progress: SetupProgress) => void;
+}
+
+/** A command to try, and the one it replaces when a person edited it (REPO-03). */
+export interface SetupCommand {
+	field: SetupField;
+	command: string;
+	previous?: string;
+}
+
+/**
+ * Loads the repository's blueprint, or detects one: tries each command on the base branch in a scratch worktree and
+ * writes the ones that pass, uncommitted (D-09). Each command's result is logged as one timed line as it completes.
+ *
+ * A blueprint that is already there is checked against what this machine has verified, which is kept beside the queue
+ * (D-25): a command that is new or changed since setup, or that the ten-minute guard put off, is tried once before it
+ * becomes a gate. That is how a command is retried from the terminal: fix it in the file and run the queue again.
+ */
+export async function prepareBlueprint(
+	input: SetupInput & {
+		/** What the caller already said about the working tree, so it is not said twice. */
+		workingTree?: WorkingTreeState;
+		/** How long setup may take before build is put off. Tests shorten it. */
+		guardMs?: number;
+	},
+): Promise<PreparedBlueprint> {
+	const log = input.log ?? (() => undefined);
 	const existing = await loadBlueprintWithWarnings(input.identity.path);
 	if (existing) {
-		return { blueprint: existing.blueprint, omitted: [], warnings: existing.warnings };
+		for (const warning of existing.warnings) {
+			log(warning);
+		}
+		return { ...(await verifyChangedCommands(input, existing.blueprint)), omitted: [], warnings: existing.warnings };
 	}
-	input.log?.(
+	// LOGIN_BUILD §4.1: said, and kept, before setup changes the working tree by writing the blueprint into it.
+	const workingTree = input.workingTree ?? (await announceRepository(input));
+	log(
 		`no ${BLUEPRINT_PATH} yet: detecting how to prepare and verify the repository, trying each command on ${input.baseBranch}`,
 	);
+	const progress = input.onProgress;
 	const detected = await detectBlueprint({
 		repo: input.identity.path,
 		baseBranch: input.baseBranch,
 		scratchDir: join(input.queueDir, "worktrees"),
 		timeoutMs: DETECT_TIMEOUT_MS,
 		...(input.signal ? { signal: input.signal } : {}),
-		...(input.log ? { log: input.log } : {}),
+		...(input.guardMs === undefined ? {} : { guardMs: input.guardMs }),
+		log,
+		onDetected: (text) => progress?.({ type: "detected", text }),
+		onRunning: (field, command) => progress?.({ type: "running", field, command }),
+		onStep: (step) => progress?.({ type: "step", step, line: formatSetupStep(step) }),
+		onDeferred: (command) => progress?.({ type: "deferred", command, line: formatDeferred(command) }),
 	});
 	const text = renderBlueprint(detected.blueprint, {
 		detectedOn: new Date().toISOString().slice(0, 10),
 		sources: detected.sources,
 		omitted: detected.omitted,
+		deferred: detected.deferred,
 	});
 	const written = await writeBlueprint(input.identity.path, text);
-	return { blueprint: detected.blueprint, written, omitted: detected.omitted, warnings: [] };
+	announceSaved(input, written, detected.blueprint);
+	for (const omitted of detected.omitted) {
+		log(`left out of ${omitted.field}: \`${omitted.command}\` ${omitted.reason}`);
+	}
+	if (detected.omitted.length > 0) {
+		log(retryHint(input.baseBranch));
+	}
+	for (const deferred of detected.deferred) {
+		log(deferredHint(deferred));
+	}
+	// Written after the blueprint, so a blueprint a person changes later is newer than the record.
+	const at = new Date().toISOString();
+	await writeSetupRecord(input.queueDir, {
+		...applySetupSteps(emptySetupRecord(at), detected.steps, at),
+		base: input.baseBranch,
+		commit: detected.commit,
+		relay: VERSION,
+		workingTree,
+		notYetVerified: detected.deferred,
+	});
+	return {
+		blueprint: detected.blueprint,
+		written,
+		omitted: detected.omitted,
+		warnings: [],
+		notYetVerified: detected.deferred,
+		steps: detected.steps,
+	};
+}
+
+/**
+ * The F2 confirmation (LOGIN_PLAN §2): which repository, the branch setup and tasks start from, and whether the
+ * checkout has uncommitted changes, which neither will see. Logged, reported, and returned for the setup record.
+ */
+export async function announceRepository(input: SetupInput): Promise<WorkingTreeState> {
+	const changes = await workingTreeChanges(input.identity.path);
+	const workingTree: WorkingTreeState = { clean: changes === 0, changes };
+	const state = workingTree.clean ? "clean" : `${changes} uncommitted ${changes === 1 ? "change" : "changes"}`;
+	const line = `repository: ${input.identity.github ?? input.identity.path} (${input.baseBranch}, ${state})`;
+	const branches = `tasks work on branches named relay/<task>, never on ${input.baseBranch.replace(/^origin\//u, "")}`;
+	const note = workingTree.clean
+		? undefined
+		: `setup and every task start from the last commit on ${input.baseBranch}, so the uncommitted ${changes === 1 ? "change here is" : "changes here are"} not part of them`;
+	input.log?.(line);
+	input.log?.(branches);
+	if (note) {
+		input.log?.(note);
+	}
+	input.onProgress?.({ type: "repository", line, branches, workingTree, ...(note ? { note } : {}) });
+	return workingTree;
+}
+
+/**
+ * Tries commands once, in a clean checkout of the base branch, after the install commands this machine has verified
+ * (REPO-03): a command a person edited, one new or changed since setup, or one the guard put off. A command that passes
+ * goes into the blueprint, in place of the one it replaces, and is verified; one that fails stays out of the gates and
+ * the file keeps what it had (D-09). The record beside the queue says which is which (D-25).
+ */
+export async function trySetupCommands(
+	input: SetupInput & { commands: readonly SetupCommand[] },
+): Promise<{ blueprint: Blueprint; steps: SetupStep[]; notYetVerified: DeferredCommand[] }> {
+	const log = input.log ?? (() => undefined);
+	const repo = input.identity.path;
+	const current = parseBlueprint(await readBlueprintText(repo));
+	let { record } = await setupRecordFor(input.queueDir, current);
+	const targets = SETUP_FIELDS.flatMap((field) => input.commands.filter((target) => target.field === field));
+	const isTarget = (field: SetupField, command: string) =>
+		targets.some((target) => target.field === field && (target.command === command || target.previous === command));
+	// What the targets need first. An install command that is itself being tried is not also run to prepare.
+	const prepare = current.initialize.filter(
+		(command) => isVerified(record, "initialize", command) && !isTarget("initialize", command),
+	);
+	const scratch = join(input.queueDir, "worktrees", `setup-${randomBytes(3).toString("hex")}`);
+	await mkdir(join(input.queueDir, "worktrees"), { recursive: true });
+	await addDetachedWorktree(repo, scratch, input.baseBranch);
+	const results: SetupStep[] = [];
+	const junitWritten = new Map<string, string>();
+	let commit: string | undefined;
+	try {
+		commit = await headCommit(scratch);
+		const cwd = current.workingDirectory ? join(scratch, current.workingDirectory) : scratch;
+		const run = async (field: SetupField, command: string, junitPath?: string) => {
+			input.signal?.throwIfAborted();
+			input.onProgress?.({ type: "running", field, command });
+			const tried = await runSetupStep(field, command, cwd, {
+				timeoutMs: DETECT_TIMEOUT_MS,
+				...(input.signal ? { signal: input.signal } : {}),
+				...(junitPath ? { junitPath } : {}),
+			});
+			const line = formatSetupStep(tried.step);
+			log(line);
+			input.onProgress?.({ type: "step", step: tried.step, line });
+			return tried;
+		};
+		let prepared = true;
+		for (const command of prepare) {
+			// Preparation is shown but not recorded: an install that fails once, on a network blip, is still the install
+			// every task runs, and taking it out of the blueprint's use would fail every task that follows.
+			if ((await run("initialize", command)).step.outcome !== "passed") {
+				log(`\`${command}\` did not pass on ${input.baseBranch} this time, so nothing after it could be tried`);
+				prepared = false;
+				break;
+			}
+		}
+		for (const target of prepared ? targets : []) {
+			const junitPath =
+				current.junit[target.command] ??
+				(target.previous === undefined ? undefined : current.junit[target.previous]);
+			const tried = await run(target.field, target.command, junitPath);
+			results.push(tried.step);
+			if (tried.step.outcome === "passed" && junitPath && tried.junitWritten) {
+				junitWritten.set(target.command, junitPath);
+			}
+		}
+	} finally {
+		await removeWorktree(repo, scratch).catch(() => undefined);
+		await rm(scratch, { recursive: true, force: true });
+	}
+	// Applied to the file as it is now, not as it was read: a person may have saved it while the commands ran.
+	const before = await readBlueprintText(repo);
+	let text = before;
+	for (const step of results) {
+		const target = targets.find((entry) => entry.field === step.field && entry.command === step.command);
+		if (!target) {
+			continue;
+		}
+		if (step.outcome !== "passed") {
+			// A command the guard put off said the next run would try it. It has now failed, and nothing tries it again on
+			// its own, so its note says it was left out, as a command detection left out says.
+			text = noteBlueprintCommandLeftOut(
+				text,
+				target.field,
+				target.command,
+				`did not pass in a clean checkout of ${input.baseBranch} (${describeOutcome(step)}).`,
+			);
+			continue;
+		}
+		const junitPath = junitWritten.get(target.command);
+		text = setBlueprintCommand(text, target.field, target.command, {
+			...(target.previous === undefined ? {} : { previous: target.previous }),
+			...(junitPath ? { junitPath } : {}),
+		});
+	}
+	const final = parseBlueprint(text);
+	if (text !== before) {
+		announceSaved(input, await writeBlueprint(repo, text), final);
+	}
+	const at = new Date().toISOString();
+	record = {
+		...forgetReplaced(applySetupSteps(record, results, at), targets, final),
+		base: input.baseBranch,
+		...(commit ? { commit } : {}),
+		relay: VERSION,
+	};
+	await writeSetupRecord(input.queueDir, record);
+	for (const target of targets) {
+		const step = results.find((entry) => entry.field === target.field && entry.command === target.command);
+		if (step && step.outcome !== "passed") {
+			log(
+				final[target.field].includes(target.command)
+					? `not a gate until it passes: ${target.field} \`${target.command}\`. Fix it in ${BLUEPRINT_PATH} and run \`${APP_NAME} queue run\` again, which tries it first`
+					: `left out of ${target.field}: \`${target.command}\`, which did not pass on ${input.baseBranch}. To try it again, put it, fixed, under ${target.field} in ${BLUEPRINT_PATH} and run \`${APP_NAME} queue run\` again`,
+			);
+		}
+	}
+	return {
+		blueprint: verifiedBlueprint(final, record),
+		steps: results,
+		notYetVerified: notYetVerifiedCommands(final, record),
+	};
+}
+
+/**
+ * The record without what it kept about a command a person edited into another, once the file no longer has it: the
+ * edited command's own line stands in its place, on the page as on the setup screen.
+ */
+function forgetReplaced(record: SetupRecord, targets: readonly SetupCommand[], final: Blueprint): SetupRecord {
+	const replaced = targets.filter(
+		(target) =>
+			target.previous !== undefined &&
+			target.previous !== target.command &&
+			!final[target.field].includes(target.previous),
+	);
+	const kept = (entry: { field: SetupField; command: string }) =>
+		!replaced.some((target) => target.field === entry.field && target.previous === entry.command);
+	return {
+		...record,
+		verified: record.verified.filter(kept),
+		unverified: record.unverified.filter(kept),
+		steps: record.steps.filter(kept),
+	};
+}
+
+async function readBlueprintText(repo: string): Promise<string> {
+	try {
+		return await readFile(join(repo, BLUEPRINT_PATH), "utf8");
+	} catch {
+		throw new Error(`${BLUEPRINT_PATH} is missing, so there is nothing to try the command in.`);
+	}
+}
+
+/**
+ * Checks a blueprint that is already there against the record beside the queue. With no record, the file was written
+ * before this machine kept one, by hand, by a teammate or by an earlier relay, and its commands are taken as they are,
+ * as they always were (D-09). Otherwise whatever is new, changed or put off is tried before it can be a gate.
+ */
+async function verifyChangedCommands(
+	input: SetupInput,
+	blueprint: Blueprint,
+): Promise<{ blueprint: Blueprint; notYetVerified: DeferredCommand[]; steps: SetupStep[] }> {
+	const { record, state } = await setupRecordFor(input.queueDir, blueprint);
+	if (state === "missing") {
+		await writeSetupRecord(input.queueDir, record);
+		return { blueprint, notYetVerified: [], steps: [] };
+	}
+	if (state === "unreadable") {
+		input.log?.(
+			`${SETUP_RECORD_FILE} beside the queue could not be read, so no command counts as verified on this machine until it passes again`,
+		);
+		await writeSetupRecord(input.queueDir, record);
+	}
+	const pending = pendingSetupCommands(blueprint, record);
+	if (pending.length === 0) {
+		return { blueprint: verifiedBlueprint(blueprint, record), notYetVerified: [], steps: [] };
+	}
+	const named = pending.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
+	input.log?.(
+		`${pending.length === 1 ? "1 command is" : `${pending.length} commands are`} new, changed or put off since setup (${named}): trying ${pending.length === 1 ? "it" : "each"} once on ${input.baseBranch} before any task, since only a command that passes is a gate`,
+	);
+	return trySetupCommands({ ...input, commands: pending });
+}
+
+/**
+ * What this machine has verified of a blueprint that is already there. With no record, the file was written before
+ * this machine kept one, by hand, by a teammate or by an earlier relay, and its commands are taken as found, as they
+ * always were (D-09).
+ *
+ * FAIL CLOSED. A record that is there but cannot be read counts for nothing. It may have held a command that failed
+ * here, and taking the file as found would make that command a gate; so nothing is verified until it passes again.
+ */
+export async function setupRecordFor(
+	queueDir: string,
+	blueprint: Blueprint,
+): Promise<{ record: SetupRecord; state: "read" | "missing" | "unreadable" }> {
+	const record = await readSetupRecord(queueDir);
+	if (record) {
+		return { record, state: "read" };
+	}
+	if (existsSync(setupRecordPath(queueDir))) {
+		return { record: emptySetupRecord(), state: "unreadable" };
+	}
+	return { record: recordFoundBlueprint(blueprint), state: "missing" };
+}
+
+/** The commands not verified on this machine yet, with why: put off by the guard, or failing when last tried. */
+export function notYetVerifiedCommands(blueprint: Blueprint, record: SetupRecord): DeferredCommand[] {
+	return pendingSetupCommands(blueprint, record).map(({ field, command }) => {
+		const same = (entry: { field: SetupField; command: string }) =>
+			entry.field === field && entry.command === command;
+		const deferred = record.notYetVerified.find(same);
+		if (deferred) {
+			return deferred;
+		}
+		const failed = record.unverified.find(same);
+		return { field, command, reason: failed ? `failed when tried: ${failed.reason}` : "not tried yet" };
+	});
+}
+
+/** The save confirmation: the file written and what it holds (LOGIN_PLAN §2 F3). */
+function announceSaved(input: SetupInput, path: string, blueprint: Blueprint): void {
+	const line = `saved ${path}, not committed: ${describeBlueprintContents(blueprint)}`;
+	input.log?.(line);
+	input.onProgress?.({ type: "saved", path, line });
+}
+
+/** How to retry a command setup left out, from the terminal, with the blueprint file (REPO-03). */
+function retryHint(baseBranch: string): string {
+	return `to retry a command that was left out, put it, fixed, under its field in ${BLUEPRINT_PATH} (the comments at the top say why each was left out) and run \`${APP_NAME} queue run\` again. A command that is new or changed since setup is tried once on ${baseBranch} before any task, and is a gate only once it passes`;
+}
+
+/** What was put off, and how it gets verified later (LOGIN_PLAN §2 F3). */
+function deferredHint(command: DeferredCommand): string {
+	return `not yet verified: ${command.field} \`${command.command}\`, put off by the ten-minute guard, so it is not a gate yet. The next \`${APP_NAME} queue run\` tries it once before any task and adds it to the file if it passes; the repository's page in \`${APP_NAME} panel\` can try it now`;
 }
 
 export interface UnattendedStart {

@@ -9,7 +9,7 @@ import {
 	AUTONOMY_LEVELS,
 	type AutonomyLevel,
 	ENFORCED_AUTONOMY,
-	loadBlueprint,
+	loadBlueprintWithWarnings,
 	type RepoPolicy,
 } from "@relay/supervisor";
 import { spendBetween } from "../core/queue/ledger.js";
@@ -57,9 +57,7 @@ export async function readPolicies(state: PanelState, agentDir: string, now = Da
 			},
 			...(file.quarantined ? { quarantined: { ...file.quarantined } } : {}),
 		});
-		const blueprint = await loadBlueprint(file.repo.path).catch(() => undefined);
-		if (blueprint)
-			scope.push({ key: queue.key, name: queue.name, allow: blueprint.scope.allow, deny: blueprint.scope.deny });
+		scope.push(...(await scopeOf(queue.key, queue.name, file.repo.path)));
 	}
 	return {
 		org: {
@@ -84,6 +82,21 @@ export async function readPolicies(state: PanelState, agentDir: string, now = Da
 		})),
 		scope,
 	};
+}
+
+/**
+ * A repository's scope from its blueprint, with the warning about fields the reader passed over, or the reason it
+ * refused the file (D-64). A refused blueprint stops the queue, so the page says so rather than leaving the row out.
+ */
+async function scopeOf(key: string, name: string, repoPath: string): Promise<PanelPolicies["scope"]> {
+	try {
+		const parsed = await loadBlueprintWithWarnings(repoPath);
+		if (!parsed) return [];
+		const { allow, deny } = parsed.blueprint.scope;
+		return [{ key, name, allow, deny, ...(parsed.warnings[0] ? { warning: parsed.warnings[0] } : {}) }];
+	} catch (error) {
+		return [{ key, name, allow: [], deny: [], error: error instanceof Error ? error.message : String(error) }];
+	}
 }
 
 /** Replaces the org layer. Values left out are cleared. */

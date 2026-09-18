@@ -59,6 +59,7 @@ import { ModelHealth } from "../core/model-team.js";
 import type { DeciderAccess } from "../core/queue/consults.js";
 import {
 	attachedProcessAlive,
+	type PreparedBlueprint,
 	prepareBlueprint,
 	startUnattendedRun,
 	stopQueueRun,
@@ -1017,10 +1018,11 @@ async function runForeground(
 	let failure: string | undefined;
 	try {
 		const queue = await store.read();
-		const blueprint = await ensureBlueprint(identity, dir, queue.baseBranch, stop.signal);
+		const prepared = await ensureBlueprint(identity, dir, queue.baseBranch, stop.signal);
+		const blueprint = prepared.blueprint;
 		const gates = gateCommands(blueprint);
 		if (gates.length === 0) {
-			failure = `${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`;
+			failure = noGatesMessage(prepared);
 			console.error(failure);
 			return 1;
 		}
@@ -1251,24 +1253,26 @@ export function sandboxChecks(input: {
 	};
 }
 
-/** Loads the blueprint, or detects one, tries each command on the base branch, and writes what passed (D-09). */
+/**
+ * Loads the blueprint, or detects one, tries each command on the base branch, and writes what passed (D-09). Setup logs
+ * its own lines as they happen: the repository, one timed line per command, the save, and how to retry (REPO-03).
+ */
 async function ensureBlueprint(
 	identity: RepoIdentity,
 	dir: string,
 	baseBranch: string,
 	signal: AbortSignal,
-): Promise<Blueprint> {
-	const prepared = await prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log });
-	for (const warning of prepared.warnings) {
-		log(warning);
+): Promise<PreparedBlueprint> {
+	return prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log });
+}
+
+/** Why a queue cannot run without a gate, and, when one is only waiting to be verified, what verifies it. */
+export function noGatesMessage(prepared: Pick<PreparedBlueprint, "notYetVerified">): string {
+	if (prepared.notYetVerified.length === 0) {
+		return `${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`;
 	}
-	if (prepared.written) {
-		log(`wrote ${prepared.written}; it is not committed`);
-	}
-	for (const omitted of prepared.omitted) {
-		log(`left out of ${omitted.field}: \`${omitted.command}\` ${omitted.reason}`);
-	}
-	return prepared.blueprint;
+	const waiting = prepared.notYetVerified.map((command) => `${command.field} \`${command.command}\``).join(", ");
+	return `${BLUEPRINT_PATH} has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: ${waiting}. Fix what failed in the file and run \`${APP_NAME} queue run\` again; each is tried once on the base branch first.`;
 }
 
 async function publisherFor(identity: RepoIdentity, options: { draft: boolean }): Promise<GitHubPublisher | undefined> {

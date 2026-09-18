@@ -410,6 +410,11 @@ tr.cursor td:first-child { box-shadow: inset 2px 0 0 var(--ink), inset 0 1px 0 v
 .term.cmd { position: relative; padding-right: 72px; }
 .term .copy { position: absolute; right: 8px; top: 8px; min-height: 26px; padding: 4px 8px; font-size: 11px; background: transparent; color: var(--term-ink); border-color: var(--term-border); }
 .term.diff { max-height: 420px; overflow: auto; white-space: pre; word-break: normal; }
+/* The setup screen: a command that did not pass is edited and tried again on its own line (REPO-03). */
+.term .setup-actions { margin: 4px 0 8px; gap: 6px; white-space: normal; }
+.term .setup-actions button { min-height: 26px; padding: 4px 8px; font-size: 11px; background: transparent; color: var(--term-ink); border-color: var(--term-border); }
+.term .setup-actions input { flex: 1 1 320px; width: auto; background: transparent; color: var(--term-ink); border-color: var(--term-border); }
+.term details summary { cursor: pointer; }
 textarea.code-editor { font: 13px/1.5 var(--mono); min-height: 320px; tab-size: 2; }
 
 @media (max-width: 1100px) {

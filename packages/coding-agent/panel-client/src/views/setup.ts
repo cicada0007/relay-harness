@@ -14,6 +14,7 @@ import { addWork, api, type CliJob, queuePath } from "../api.js";
 import { type Child, h, onEnter, replace, toast } from "../dom.js";
 import { plural } from "../format.js";
 import { ATTACHED_RUN_NOTE, runButton, runStarted } from "../ui.js";
+import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View, ViewContext } from "./types.js";
 
 export function setupView(context: ViewContext): View {
@@ -22,6 +23,7 @@ export function setupView(context: ViewContext): View {
 	let setup: PanelSetup | undefined;
 	let queues: PanelQueue[] = [];
 	const polls = new Set<number>();
+	let screen: SetupScreen | undefined;
 	// Flows in progress keep their own element, so a refresh does not reset what the person is doing.
 	const flows = new Map<string, HTMLElement>();
 
@@ -623,37 +625,25 @@ export function setupView(context: ViewContext): View {
 		);
 	}
 
+	/** Adding a repository shows the setup screen (REPO-03), which follows the job and offers a retry per command. */
 	function addRepo(path: string): void {
-		const box = h("div", { class: "stack" });
-		flows.set("repo", box);
-		const show = (job: RepoJobView) => {
-			replace(
-				box,
-				h(
-					"p",
-					{ class: "mono", style: "font-size: 13px" },
-					job.phase === "working"
-						? "Working out how to install, test, lint and build it. Each command is tried on the base branch…"
-						: job.phase === "done"
-							? "Ready."
-							: "It did not finish.",
-				),
-				job.lines.length > 0 ? h("div", { class: "term log" }, job.lines.join("\n")) : null,
-				job.message ? h("p", { class: "notice" }, job.message) : null,
-			);
-		};
+		screen?.dispose();
+		let added = false;
+		const next = setupScreen({
+			onSettled: (job) => {
+				if (job.phase === "done" && !added) {
+					added = true;
+					toast("Repository added.");
+				}
+				void refresh();
+			},
+		});
+		screen = next;
+		flows.set("repo", next.element);
 		api.post<RepoJobView>("repos", { path })
 			.then((job) => {
-				show(job);
+				next.follow(job);
 				render();
-				poll<RepoJobView>(
-					`repos/jobs/${encodeURIComponent(job.id)}`,
-					(next) => next.phase !== "working",
-					(next) => {
-						show(next);
-						if (next.phase === "done") toast("Repository added.");
-					},
-				);
 			})
 			.catch((error: Error) => {
 				flows.delete("repo");
@@ -819,6 +809,7 @@ export function setupView(context: ViewContext): View {
 		},
 		dispose() {
 			for (const timer of polls) window.clearInterval(timer);
+			screen?.dispose();
 		},
 	};
 }

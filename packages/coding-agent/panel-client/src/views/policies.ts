@@ -248,10 +248,23 @@ export function policiesView(): View {
 					[
 						{
 							label: "Repository",
-							cell: (row: PanelPolicies["scope"][number]) => h("a", { href: `#/repos/${row.key}` }, row.name),
+							cell: (row: PanelPolicies["scope"][number]) => [
+								h("a", { href: `#/repos/${row.key}` }, row.name),
+								// D-64: a refused blueprint stops the queue, and a passed-over field may be a scope the team meant.
+								row.error ? h("div", { class: "sub" }, `Refused: ${row.error}`) : null,
+								row.warning ? h("div", { class: "sub" }, row.warning) : null,
+							],
 						},
-						{ label: "May change", class: "mono small", cell: (row) => row.allow.join("  ") || DASH },
-						{ label: "Never", class: "mono small", cell: (row) => row.deny.join("  ") || DASH },
+						{
+							label: "May change",
+							class: "mono small",
+							cell: (row) => (row.error ? "not read" : row.allow.join("  ") || DASH),
+						},
+						{
+							label: "Never",
+							class: "mono small",
+							cell: (row) => (row.error ? "not read" : row.deny.join("  ") || DASH),
+						},
 					],
 					policies.scope,
 					{ empty: "No blueprint yet." },

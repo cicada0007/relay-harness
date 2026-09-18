@@ -336,12 +336,18 @@ junit:
   - A step run from the repository root that runs a command already found confirms it, and the command stays as the manifest has it. Any other step can only fill a command the manifests left empty, such as a type check only CI runs; the file's header then names the workflow.
   - A step is not used when it needs a value only CI has, runs only after a failure or on another OS, runs Playwright or Cypress its own way, or cannot fail (`|| true`, `--exit-zero`). Nor is one that would reach beyond the checkout it is tried in: it uses `sudo`, `curl` or `wget`, publishes, deploys, pushes or uploads, or writes outside the repository.
   - Services come from every compose file at the root, `docker-compose.*.yml` and `compose.*.yaml` included, except a deployment's (`prod`, `production` or `staging`).
+  - It first says which repository it is setting up, from which branch, and whether the working tree is clean: `repository: acme/api (main, clean)`, then `tasks work on branches named relay/<task>, never on main`. Uncommitted changes are counted, and it says they are not part of setup or of any task, which start from the last commit.
   - Before it tries anything, it logs one line saying what it found, such as `detected: Node 22 (.nvmrc), pnpm (pnpm-lock.yaml), vitest, Dockerfile; services: postgres; CI: ci.yml`. That line also names Dockerfiles and Playwright or Cypress configurations, which the blueprint has no field for.
   - It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed.
+  - Each command's result is one timed line, printed as it completes, such as `✓ test         npm test   42 passed, 0 failed   18.3 s` or `✗ lint         npm run lint   exit 1   2.1 s`. The counts come from the command's JUnit output, when it wrote some.
   - For Node's test runner, Vitest and pytest, it also asks the test command to write JUnit output to `.relay/junit/test.xml`, and keeps that only when the file appears.
-  - A comment in the file says which commands were left out and why.
+  - **The ten-minute guard:** install, the tests and lint always run. When the time so far, plus each build command at the average of the commands before it, would pass ten minutes, build is put off: `· build        npm run build   not yet verified`. A command put off is not in the file and is not a gate. The next `relay queue run` tries it once before any task and adds it only if it passes; the repository's page in `relay panel` can try it at once. Setup starts no services, so nothing of theirs is put off.
+  - It then says what it saved: `` saved /code/api/.relay/blueprint.yaml, not committed: runtime node 22; initialize `npm ci`; test `npm test` ``.
+  - A comment in the file says which commands were left out or put off, and why.
   - The file is not committed.
-- **No gates:** a queue whose blueprint has no test, lint or build command does not run, because nothing could be verified.
+- **Trying a command again:** put it, fixed, under its field in `.relay/blueprint.yaml`, and run `relay queue run` again. In `relay panel`, the setup screen edits the command in its own line and tries just that one.
+- **Verified on this machine:** `setup.json`, beside the queue, records which commands passed here, which were put off, and which failed and why. A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task, and is a gate only once it passes. A failing one stays out of the gates until it is fixed. A blueprint with no record yet, one written by hand or by an earlier relay, is taken as it is. A `setup.json` that is there but cannot be read counts for nothing: each command is tried once again before any task.
+- **No gates:** a queue whose blueprint has no test, lint or build command, or none verified on this machine yet, does not run, because nothing could be verified. The message names the commands still waiting to be verified.
 
 ## GitHub
 
@@ -361,6 +367,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | Path | Contents |
 |------|----------|
 | `queue.json` | The queue |
+| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed; whether the working tree was clean at setup |
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |
