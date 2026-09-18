@@ -65,7 +65,19 @@ export interface SetupStep<Field extends string = SetupField> {
 	lint?: LintFindings;
 	/** The end of the output of a command that did not pass. */
 	output?: string;
+	/** `model` for a command the model proposed rather than one the repository's files name (REPO-05). */
+	origin?: CommandOrigin;
+	/** Why the model proposed it, in its words: one line. */
+	because?: string;
+	/** The command that failed, which the model proposed this one in place of. */
+	fixes?: string;
 }
+
+/**
+ * Where a command came from, when it was not from the repository's files or a person: `model`, a command the model
+ * proposed and setup guarded and tried like any other (REPO-05).
+ */
+export type CommandOrigin = "model";
 
 export interface SetupRun<Field extends string = SetupField> {
 	step: SetupStep<Field>;
@@ -161,13 +173,15 @@ function testFile(record: TestRecord, paths: LintPaths): string | undefined {
 
 /**
  * The line a command's result reads as, everywhere setup is shown:
- * `✓ test         npm test   42 passed, 0 failed   18.3 s`, or `✗ lint         npm run lint   exit 1   2.1 s`.
+ * `✓ test         npm test   42 passed, 0 failed   18.3 s`, or `✗ lint         npm run lint   exit 1   2.1 s`. A command
+ * the model proposed says so after it, `(proposed)` or `(proposed fix)`, since no file of the repository names it.
  */
 export function formatSetupStep(step: SetupStep<string>): string {
 	return setupLine(
 		step.outcome === "passed" ? "✓" : "✗",
 		step.field,
 		step.command,
+		...(step.origin === "model" ? [step.fixes === undefined ? "(proposed)" : "(proposed fix)"] : []),
 		describeOutcome(step),
 		formatSetupDuration(step.durationMs),
 	);
@@ -233,6 +247,8 @@ export interface VerifiedCommand {
 	command: string;
 	at: string;
 	how: "passed" | "found";
+	/** `model` when the model proposed it (REPO-05). */
+	origin?: CommandOrigin;
 }
 
 /** A command that failed when setup tried it, with its failing tests when it wrote JUnit output (D-64). */
@@ -243,6 +259,8 @@ export interface UnverifiedCommand extends DeferredCommand {
 	failing?: FailingTest[];
 	/** What a failing lint command reported, for a first task that fixes it (REPO-11). */
 	lint?: LintFindings;
+	/** `model` when the model proposed it (REPO-05), so its failure is not read as the repository's. */
+	origin?: CommandOrigin;
 }
 
 /** What setup verified on this machine, beside the queue (D-25). */
@@ -289,19 +307,27 @@ export function recordFoundBlueprint(blueprint: Blueprint, at = new Date().toISO
 	};
 }
 
-/** The record with each step applied: a pass is verified, a failure unverified, and neither is put off any more. */
+/**
+ * The record with each step applied: a pass is verified, a failure unverified, and neither is put off any more. A
+ * command the model proposed keeps `origin: "model"` when it is tried again later, by then from the blueprint.
+ */
 export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[], at: string): SetupRecord {
 	const same = (step: SetupStep) => (entry: { field: SetupField; command: string }) =>
 		entry.field === step.field && entry.command === step.command;
 	let next: SetupRecord = { ...record, updatedAt: at };
 	for (const step of steps) {
 		const other = (entry: { field: SetupField; command: string }) => !same(step)(entry);
+		const origin =
+			step.origin ??
+			[...next.verified, ...next.unverified, ...next.steps].find((entry) => same(step)(entry) && entry.origin)
+				?.origin;
+		const from = origin ? { origin } : {};
 		next = {
 			...next,
 			verified: [
 				...next.verified.filter(other),
 				...(step.outcome === "passed"
-					? [{ field: step.field, command: step.command, at, how: "passed" as const }]
+					? [{ field: step.field, command: step.command, at, how: "passed" as const, ...from }]
 					: []),
 			],
 			notYetVerified: next.notYetVerified.filter(other),
@@ -318,10 +344,11 @@ export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[]
 								...(step.tests ? { tests: step.tests } : {}),
 								...(step.failing ? { failing: step.failing } : {}),
 								...(step.lint ? { lint: step.lint } : {}),
+								...from,
 							},
 						]),
 			],
-			steps: [...next.steps.filter(other), withoutOutput(step)],
+			steps: [...next.steps.filter(other), { ...withoutOutput(step), ...from }],
 		};
 	}
 	return next;
