@@ -124,16 +124,31 @@ describe("a field this version does not know (D-64)", () => {
 		expect(parseBlueprint(newer.join("\n"))).toEqual(parsed.blueprint);
 	});
 
-	it("names a misspelt field too, and does not read it as the field it resembles", () => {
-		const parsed = parseBlueprintWithWarnings("tests: npm test\nlint: npm run lint\n", "blueprint.yaml");
-
-		expect(parsed.blueprint.test).toEqual([]);
-		expect(parsed.blueprint.lint).toEqual(["npm run lint"]);
-		expect(parsed.warnings).toEqual([
-			'blueprint.yaml: ignored the unknown field "tests". A newer relay may have written it; if not, check its spelling.',
-		]);
+	it("REFUSES a misspelling of a known field, because passing it over would drop a gate without a word", () => {
+		/* `tests:` beside a real `lint:` used to stop the run. Passed over, the queue would verify every task on lint
+		   alone, and the only sign would be one warning line in an unattended log. */
+		expect(() => parseBlueprintWithWarnings("tests: npm test\nlint: npm run lint\n", "blueprint.yaml")).toThrow(
+			/^blueprint\.yaml: "tests" is not a field, and looks like a misspelling of "test"\.$/u,
+		);
+		expect(() => parseBlueprint("Test: npm test\n")).toThrow('a misspelling of "test"');
+		expect(() => parseBlueprint("lnit: npm run lint\n")).toThrow('a misspelling of "lint"');
+		expect(() => parseBlueprint("workingDirectory: app\n")).toThrow('a misspelling of "working_directory"');
+		expect(() => parseBlueprint("test: npm test\nscope:\n  alow: [src]\n")).toThrow('a misspelling of "scope.allow"');
 		expect(parseBlueprintWithWarnings(known.join("\n")).warnings).toEqual([]);
 		expect(parseBlueprintWithWarnings("").warnings).toEqual([]);
+	});
+
+	it("passes over a field that resembles none it knows, and never takes a newer relay's field for a misspelling", () => {
+		const unknown = parseBlueprintWithWarnings("test: npm test\nnotifications: slack\n", "blueprint.yaml");
+
+		expect(unknown.blueprint.test).toEqual(["npm test"]);
+		expect(unknown.warnings).toEqual([
+			'blueprint.yaml: ignored the unknown field "notifications". A newer relay may have written it; if not, check its spelling.',
+		]);
+		// The fields D-64 names for a newer relay load with the warning, never as an error.
+		for (const field of ["version: 2", "package_manager: pnpm", "browser_tests: pnpm e2e", "verified: yes"]) {
+			expect(parseBlueprintWithWarnings(`test: npm test\n${field}\n`).warnings).toHaveLength(1);
+		}
 	});
 
 	it("does not loosen a known field: the wrong type fails with the same message as before", () => {

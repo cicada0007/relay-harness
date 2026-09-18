@@ -77,6 +77,61 @@ const KNOWN_FIELDS = new Set<string>([
 	"junit",
 ]);
 
+/**
+ * The fields D-64 says a newer relay will write. They are passed over with a warning like any unknown field, and are
+ * never taken for a misspelling of a field this version knows.
+ *
+ * A RULE FOR EVERY FIELD ADDED LATER: its name must not be within the edit distance `resembles` allows of a field in
+ * KNOWN_FIELDS, or a relay that predates it will refuse the file as a misspelling. Name new fields distinctly.
+ */
+const NEWER_FIELDS = new Set<string>(["version", "package_manager", "browser_tests", "verified"]);
+
+const SCOPE_FIELDS = new Set<string>(["allow", "deny"]);
+
+/**
+ * The known field an unknown one is most likely a misspelling of, or undefined when it resembles none: the same word in
+ * another case, or one edit away for a name of five letters or fewer and two edits for a longer one. Short names get
+ * the tighter bound because two edits turn most four-letter words into most others.
+ */
+function resembles(name: string, known: ReadonlySet<string>): string | undefined {
+	const lower = name.toLowerCase();
+	const limit = name.length <= 5 ? 1 : 2;
+	let best: { field: string; distance: number } | undefined;
+	for (const field of known) {
+		const distance = lower === field ? 0 : editDistance(lower, field);
+		if (distance <= limit && (best === undefined || distance < best.distance)) {
+			best = { field, distance };
+		}
+	}
+	return best?.field;
+}
+
+/**
+ * The fewest single-character insertions, deletions, substitutions and swaps of two neighbouring characters from one
+ * to the other (optimal string alignment). The swap counts as one edit on purpose: `lnit` is the commonest kind of
+ * typo there is, and plain Levenshtein would call it two.
+ */
+function editDistance(left: string, right: string): number {
+	const rows: number[][] = [];
+	for (let i = 0; i <= left.length; i++) {
+		const row: number[] = [];
+		for (let j = 0; j <= right.length; j++) {
+			if (i === 0 || j === 0) {
+				row.push(i + j);
+				continue;
+			}
+			const above = rows[i - 1]!;
+			let best = Math.min(above[j]! + 1, row[j - 1]! + 1, above[j - 1]! + (left[i - 1] === right[j - 1] ? 0 : 1));
+			if (i > 1 && j > 1 && left[i - 1] === right[j - 2] && left[i - 2] === right[j - 1]) {
+				best = Math.min(best, rows[i - 2]![j - 2]! + 1);
+			}
+			row.push(best);
+		}
+		rows.push(row);
+	}
+	return rows[left.length]![right.length]!;
+}
+
 /** The commands a task must pass, in order. */
 export function gateCommands(blueprint: Blueprint): string[] {
 	return [...blueprint.test, ...blueprint.lint, ...blueprint.build];
@@ -124,7 +179,22 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 	}
 	const record = value;
 	const problems: string[] = [];
-	const ignored = Object.keys(record).filter((key) => !KNOWN_FIELDS.has(key));
+	const ignored: string[] = [];
+	/* A MISSPELT FIELD IS STILL REFUSED. Passing over unknown fields is what lets a newer relay add one, but a
+	   misspelling passed over is a gate that silently stops running: `tests:` next to a real `lint:` would verify
+	   every task without its tests. So an unknown field one or two edits from a field this version knows is an
+	   error that names the field it resembles, and only a field that resembles nothing is passed over. */
+	for (const key of Object.keys(record)) {
+		if (KNOWN_FIELDS.has(key)) {
+			continue;
+		}
+		const near = NEWER_FIELDS.has(key) ? undefined : resembles(key, KNOWN_FIELDS);
+		if (near === undefined) {
+			ignored.push(key);
+		} else {
+			problems.push(`"${key}" is not a field, and looks like a misspelling of "${near}"`);
+		}
+	}
 	const strings = (field: string, label = `"${field}"`, raw: unknown = record[field]): string[] => {
 		if (raw === undefined || raw === null) {
 			return [];
@@ -162,8 +232,15 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 			// "scope" has only ever read "allow" and "deny" and passed over any other key without a word. Its other keys
 			// are open in the same way as the file's own fields, so they are named in the same warning.
 			for (const key of Object.keys(rawScope)) {
-				if (key !== "allow" && key !== "deny") {
+				if (key === "allow" || key === "deny") {
+					continue;
+				}
+				// The same rule one level down: `alow:` would otherwise widen the scope to the default without a word.
+				const near = resembles(key, SCOPE_FIELDS);
+				if (near === undefined) {
 					ignored.push(`scope.${key}`);
+				} else {
+					problems.push(`"scope.${key}" is not a field, and looks like a misspelling of "scope.${near}"`);
 				}
 			}
 			scope = {
@@ -230,7 +307,10 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 	return { blueprint, warnings: ignored.length > 0 ? [ignoredWarning(source, ignored)] : [] };
 }
 
-/** The one warning naming every field passed over. It also catches a misspelt field, now that one is not refused. */
+/**
+ * The one warning naming every field passed over. A misspelling of a known field never reaches it, since that is
+ * refused; one of a field this version has never heard of can, which is why it still says to check the spelling.
+ */
 function ignoredWarning(source: string, ignored: readonly string[]): string {
 	const names = ignored.map((name) => `"${name}"`).join(", ");
 	const [fields, them, their] = ignored.length === 1 ? ["field", "it", "its"] : ["fields", "them", "their"];
