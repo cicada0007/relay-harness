@@ -10,8 +10,11 @@ export {
 	gateCommands,
 	JUNIT_DIR,
 	loadBlueprint,
+	loadBlueprintWithWarnings,
 	type OmittedCommand,
+	type ParsedBlueprint,
 	parseBlueprint,
+	parseBlueprintWithWarnings,
 	renderBlueprint,
 	writeBlueprint,
 } from "./blueprint.js";

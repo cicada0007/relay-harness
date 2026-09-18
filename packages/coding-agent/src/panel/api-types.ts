@@ -364,6 +364,8 @@ export interface PanelRepoDetail extends PanelRepoRow {
 	baseBranch: string;
 	blueprintText?: string;
 	blueprintError?: string;
+	/** The fields of the blueprint this version does not know, which it passes over (D-64). */
+	blueprintWarning?: string;
 	commands?: {
 		runtime?: string;
 		initialize: string[];

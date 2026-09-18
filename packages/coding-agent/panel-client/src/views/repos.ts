@@ -169,6 +169,7 @@ export function repoView(key: string): View {
 					"How Relay installs, tests, lints and builds this repository, from .relay/blueprint.yaml. Saving writes the file in the working tree; it is not committed.",
 				),
 				repo.blueprintError ? h("p", { class: "notice" }, repo.blueprintError) : null,
+				repo.blueprintWarning ? h("p", { class: "notice" }, repo.blueprintWarning) : null,
 				repo.commands
 					? kv([
 							["runtime", repo.commands.runtime ?? DASH],

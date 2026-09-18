@@ -325,6 +325,7 @@ junit:
 - **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
+- **Unknown fields:** a field this version does not know, at the top level or under `scope`, is ignored with one warning in the queue log that names it, and stays in the file, so a blueprint written by a newer relay still loads on an older one; a known field with the wrong value still stops the run.
 - **No blueprint:** the first `relay queue run` without one reads the repository's own files, manifests first and CI workflows last:
   - the Makefile's targets;
   - package manifests and lockfiles: npm, pnpm, yarn and bun; uv, poetry, pdm, pipenv and pip requirements files; Go modules; Cargo; and Bundler;

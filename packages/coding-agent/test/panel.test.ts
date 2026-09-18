@@ -631,6 +631,28 @@ describe("relay panel server", () => {
 		expect(settings.notifications.some((notification) => !notification.available)).toBe(true);
 	});
 
+	it("saves a blueprint with unknown fields as written and names them, and refuses a wrong type (D-64)", async () => {
+		const path = join(repo, ".relay", "blueprint.yaml");
+		const text = "# from a newer relay\nversion: 2\ntest: npm test\nscope:\n  owner: platform-team\n";
+
+		const detail = await api<PanelRepoDetail>("PUT", `repo/${QUEUE_KEY}/blueprint`, { text });
+
+		expect(readFileSync(path, "utf8")).toBe(text);
+		expect(detail.blueprintError).toBeUndefined();
+		expect(detail.commands?.test).toEqual(["npm test"]);
+		expect(detail.blueprintWarning).toContain('ignored the unknown fields "version", "scope.owner"');
+
+		const wrongType = await send(port, "PUT", `/api/repo/${QUEUE_KEY}/blueprint`, {
+			headers: writes(),
+			body: { text: "version: 3\ntest: 3\n" },
+		});
+		expect(wrongType.status).toBe(400);
+		expect((JSON.parse(wrongType.text) as { error: string }).error).toBe(
+			'.relay/blueprint.yaml: "test" must be a string or a list of strings.',
+		);
+		expect(readFileSync(path, "utf8")).toBe(text);
+	});
+
 	it("moves, budgets, splits and cancels tasks, and reaches a live attempt only through its control channel", async () => {
 		const third = await api<{ id: string }>("POST", `queues/${QUEUE_KEY}/tasks`, { text: "Write the changelog" });
 		expect(third.id).toBe("t0003");
