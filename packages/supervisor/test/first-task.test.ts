@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -522,6 +522,25 @@ describe("suggestFirstTasks, reading the repository and GitHub", () => {
 		expect(found.suggestions.map((suggestion) => suggestion.id)).toEqual(["todo:src/cart.ts"]);
 	});
 
+	it("gives up on a GitHub that never answers, and suggests from the repository alone", async () => {
+		// Never answers: a queue's first run asks while it holds the lock, so a hung network must not hold it for ever.
+		handler = () => {};
+
+		const found = await suggestFirstTasks({
+			repo,
+			queueDir,
+			github: "acme/app",
+			env: { GH_TOKEN: "tok" },
+			api,
+			githubTimeoutMs: 200,
+			now: NOW,
+		});
+
+		expect(found.notes[1]).toMatch(/^open issues are not among these: GitHub could not be read \(/u);
+		expect(found.suggestions.map((suggestion) => suggestion.id)).toEqual(["todo:src/cart.ts"]);
+		server.closeAllConnections();
+	});
+
 	it("reads a coverage report the repository has, and counts each file's lines", async () => {
 		mkdirSync(join(repo, "coverage"));
 		writeFileSync(
@@ -664,7 +683,13 @@ describe("scanTodoNotes", () => {
 				writeFileSync(join(root, path), text);
 			}
 
-			const notes = await scanTodoNotes(root, Object.keys(files));
+			// A tracked link to a file outside the repository is not followed: its notes are not the repository's.
+			const outside = scratch("todo-outside-");
+			writeFileSync(join(outside, "elsewhere.ts"), "// TODO: a file elsewhere on this machine\n");
+			symlinkSync(join(outside, "elsewhere.ts"), join(root, "src", "link.ts"));
+
+			const notes = await scanTodoNotes(root, [...Object.keys(files), "src/link.ts"]);
+			rmSync(outside, { recursive: true, force: true });
 
 			expect(notes).toEqual([
 				{

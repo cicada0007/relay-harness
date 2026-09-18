@@ -30,7 +30,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, loadBlueprint } from "./blueprint.js";
@@ -100,6 +100,11 @@ const COVERAGE_GAP = 0.5;
 const OLD_ISSUE_MS = 365 * 24 * 60 * 60 * 1000;
 /** How many issues are checked for a linked pull request: each costs a request. */
 const MAX_LINK_CHECKS = 6;
+/**
+ * How long all of GitHub's answers together may take. A queue's first run asks them while it holds the queue's lock, and
+ * the panel while a page waits: a network that never answers must cost a note, not a run that never starts.
+ */
+const GITHUB_TIMEOUT_MS = 20_000;
 const MAX_TODO_FILES = 5000;
 const MAX_TODO_FILE_BYTES = 256 * 1024;
 const MAX_NOTES_IN_BRIEF = 12;
@@ -683,7 +688,8 @@ export async function scanTodoNotes(repo: string, tracked: readonly string[]): P
 		.slice(0, MAX_TODO_FILES);
 	for (const path of sources) {
 		const file = join(repo, path);
-		const info = await stat(file).catch(() => undefined);
+		// lstat, not stat: a tracked symbolic link may point anywhere on this machine, and its notes would go into a brief.
+		const info = await lstat(file).catch(() => undefined);
 		if (!info?.isFile() || info.size > MAX_TODO_FILE_BYTES) continue;
 		const text = await readFile(file, "utf8").catch(() => "");
 		if (!/TODO|FIXME/u.test(text) || GENERATED_MARKER.test(text.slice(0, 1024))) continue;
@@ -719,6 +725,8 @@ export interface SuggestFirstTasksOptions {
 	env?: NodeJS.ProcessEnv;
 	ghToken?: () => Promise<string | undefined>;
 	api?: string;
+	/** How long GitHub may take to answer, all requests together; GITHUB_TIMEOUT_MS unless a test shortens it. */
+	githubTimeoutMs?: number;
 	now?: number;
 }
 
@@ -773,11 +781,13 @@ async function readIssues(options: SuggestFirstTasksOptions, notes: string[], no
 		leftOut("no GitHub token (set GH_TOKEN or GITHUB_TOKEN, or run `gh auth login`)");
 		return [];
 	}
+	const signal = AbortSignal.timeout(options.githubTimeoutMs ?? GITHUB_TIMEOUT_MS);
 	const byNumber = new Map<number, IssueDetails>();
 	try {
 		for (const label of SUGGESTION_LABELS) {
 			for (const issue of await listRecentIssuesWithLabel(token.token, options.github, label, {
 				api: options.api,
+				signal,
 			})) {
 				byNumber.set(issue.number, issue);
 			}
@@ -790,7 +800,11 @@ async function readIssues(options: SuggestFirstTasksOptions, notes: string[], no
 	const checked: SuggestionIssue[] = [];
 	for (const issue of ranked.slice(0, MAX_LINK_CHECKS)) {
 		try {
-			const linked = await linkedPullRequest(token.token, options.github, issue.number, options.api);
+			// Past the deadline, an issue's links are unknown, so it is left out like any whose links cannot be read.
+			const linked = await linkedPullRequest(token.token, options.github, issue.number, {
+				api: options.api,
+				signal,
+			});
 			checked.push(linked ? { ...issue, linked } : issue);
 		} catch {
 			checked.push({ ...issue, linkUnknown: true });

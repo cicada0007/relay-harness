@@ -53,6 +53,8 @@ interface ApiOptions {
 	method?: string;
 	body?: unknown;
 	api?: string;
+	/** Gives up on the request when it fires: a caller that must not wait on GitHub forever passes a timeout. */
+	signal?: AbortSignal;
 }
 
 async function request<T>(token: string, path: string, options: ApiOptions = {}): Promise<T> {
@@ -66,6 +68,7 @@ async function request<T>(token: string, path: string, options: ApiOptions = {})
 			...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
 		},
 		body: options.body === undefined ? undefined : JSON.stringify(options.body),
+		...(options.signal ? { signal: options.signal } : {}),
 	});
 	if (!response.ok) {
 		const detail = (await response.text()).slice(0, 300);
@@ -163,13 +166,13 @@ export async function listRecentIssuesWithLabel(
 	token: string,
 	fullName: string,
 	label: string,
-	options: { api?: string; limit?: number } = {},
+	options: { api?: string; limit?: number; signal?: AbortSignal } = {},
 ): Promise<IssueDetails[]> {
 	const limit = Math.min(100, Math.max(1, options.limit ?? 30));
 	const data = await request<IssueResponse[]>(
 		token,
 		`/repos/${fullName}/issues?state=open&labels=${encodeURIComponent(label)}&sort=updated&direction=desc&per_page=${limit}`,
-		{ api: options.api },
+		{ api: options.api, ...(options.signal ? { signal: options.signal } : {}) },
 	);
 	return data.filter((issue) => issue.pull_request === undefined).map(toIssue);
 }
@@ -196,10 +199,11 @@ export async function linkedPullRequest(
 	token: string,
 	fullName: string,
 	number: number,
-	api?: string,
+	options: { api?: string; signal?: AbortSignal } = {},
 ): Promise<LinkedPullRequest | undefined> {
 	const events = await request<TimelineEvent[]>(token, `/repos/${fullName}/issues/${number}/timeline?per_page=100`, {
-		api,
+		api: options.api,
+		...(options.signal ? { signal: options.signal } : {}),
 	});
 	let connected = 0;
 	for (const event of events) {

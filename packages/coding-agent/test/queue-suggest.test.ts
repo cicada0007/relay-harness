@@ -182,6 +182,34 @@ describe("relay queue suggest (REPO-11)", () => {
 		expect((await store.read()).tasks).toHaveLength(1);
 	});
 
+	it("asks the plan's gate before the question, so nobody chooses a task Free then refuses (D-63)", async () => {
+		await writeSetupRecord(queueDir, setupFound());
+		// Another repository's queue has work in it: Free takes one repository's queue at a time.
+		const other = { owner: "acme", name: "other", path: join(root, "other"), github: "acme/other" };
+		const busy = await QueueStore.init(queueDirFor(supervisorHome(), other), { repo: other, baseBranch: "main" });
+		await busy.addTask({ title: "Work elsewhere", brief: "…" });
+		const identity = await resolveRepoIdentity(repo);
+		const store = await QueueStore.init(queueDir, { repo: identity, baseBranch: "main" });
+		const questions: string[] = [];
+
+		await expect(
+			offerFirstTask(
+				{ identity, dir: queueDir, store },
+				{
+					print: () => {},
+					ask: async (question) => {
+						questions.push(question);
+						return "1";
+					},
+				},
+			),
+		).rejects.toThrow("acme/other");
+		await expect(runQueueCommand(["suggest", "--pick", "1"], repo)).rejects.toThrow("acme/other");
+
+		expect(questions).toEqual([]);
+		expect((await store.read()).tasks).toEqual([]);
+	});
+
 	it("adds nothing when the person presses Enter", async () => {
 		const store = await QueueStore.init(queueDir, { repo: await resolveRepoIdentity(repo), baseBranch: "main" });
 		const lines: string[] = [];

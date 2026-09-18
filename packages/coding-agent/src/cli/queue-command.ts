@@ -403,6 +403,10 @@ export async function offerFirstTask(
 	for (const line of formatFirstTasks(displayName(identity), found)) {
 		options.print(line);
 	}
+	if (options.pick !== undefined || options.ask) {
+		// D-63: the same gate `queue add` asks, before the question, so nobody chooses a task the plan then refuses.
+		await queuePlanState(identity);
+	}
 	let choice: FirstTaskChoice;
 	if (options.pick !== undefined) {
 		choice = readFirstTaskChoice(String(options.pick), found.suggestions);
@@ -416,8 +420,6 @@ export async function offerFirstTask(
 		options.print(`Nothing added. ${firstTaskHint(found.suggestions.length)}`);
 		return undefined;
 	}
-	// D-63: the same gate `queue add` asks, so a suggestion cannot add what the plan would refuse.
-	await queuePlanState(identity);
 	const { task, created } = await store.addTask(choiceTask(choice));
 	options.print(formatAdded(task, created));
 	options.print(`Queued, not started. \`${APP_NAME} queue run\` runs it.`);

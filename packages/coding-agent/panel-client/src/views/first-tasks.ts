@@ -38,6 +38,8 @@ export function firstTasks(options: {
 		| { phase: "failed"; message: string } = { phase: "loading" };
 	// What was added from here, by suggestion, so its card says so until the suggestions are read again.
 	const added = new Map<string, string>();
+	// What is being added now: a second click before the first answers would add the same task twice.
+	const adding = new Set<string>();
 
 	const load = (): void => {
 		const wanted = key;
@@ -60,15 +62,20 @@ export function firstTasks(options: {
 
 	const add = (suggestion: PanelSuggestion): void => {
 		const wanted = key;
-		if (wanted === undefined) return;
+		if (wanted === undefined || adding.has(suggestion.id)) return;
+		adding.add(suggestion.id);
+		render();
 		api.post<AddedTask>(`${queuePath(wanted)}/suggestions`, { id: suggestion.id })
 			.then((task) => {
 				added.set(suggestion.id, task.id);
-				render();
 				toast(`Added as ${task.id}. It waits in the queue until a run starts.`);
 				options.onAdded?.(task);
 			})
-			.catch((error: Error) => toast(error.message, "error"));
+			.catch((error: Error) => toast(error.message, "error"))
+			.finally(() => {
+				adding.delete(suggestion.id);
+				render();
+			});
 	};
 
 	function render(): void {
@@ -114,6 +121,7 @@ export function firstTasks(options: {
 
 	function card(suggestion: PanelSuggestion): HTMLElement {
 		const taskId = added.get(suggestion.id);
+		const pending = adding.has(suggestion.id);
 		const unnamed = suggestion.files.filter((file) => !suggestion.title.includes(file));
 		return h(
 			"li",
@@ -129,10 +137,10 @@ export function firstTasks(options: {
 					{
 						type: "button",
 						class: taskId ? "" : "primary",
-						disabled: taskId !== undefined,
+						disabled: taskId !== undefined || pending,
 						onclick: () => add(suggestion),
 					},
-					taskId ? `Added as ${taskId}` : "Add to the queue",
+					taskId ? `Added as ${taskId}` : pending ? "Adding…" : "Add to the queue",
 				),
 				h(
 					"details",
