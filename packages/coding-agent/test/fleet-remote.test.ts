@@ -11,7 +11,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, type Task } from "@relay/supervisor";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import {
@@ -369,6 +369,7 @@ describe("applyFleetCommand", () => {
 	});
 
 	afterEach(() => {
+		vi.unstubAllGlobals();
 		rmSync(scratch.root, { recursive: true, force: true });
 	});
 
@@ -425,6 +426,8 @@ describe("applyFleetCommand", () => {
 	});
 
 	it("pauses, resumes, stops, runs, quarantines and adds through the panel's functions", async () => {
+		// A run from relayevals.com is unattended, which is Pro's (D-64); Free's refusal has its own case below.
+		cacheRelayPlan(scratch.agentDir, "pro");
 		expect(await apply("queue.pause")).toMatchObject({ status: "applied" });
 		expect((await read()).paused?.reason).toBe("paused from relayevals.com by octo");
 		expect(await apply("queue.run")).toEqual({
@@ -489,9 +492,8 @@ describe("applyFleetCommand", () => {
 			),
 		});
 		expect((await read()).tasks).toHaveLength(2);
-		// Waiting work elsewhere does not keep this queue from being worked; only a repository being worked does. The
-		// run is detached, and whether Free may start one from relayevals.com is not decided, so that is not refused.
-		expect(await apply("queue.run")).toEqual({ status: "applied", message: "Started a run (pid 4242)." });
+		// A run from relayevals.com is refused on Free in any case (D-64, below). The repository question is asked first,
+		// so a repository being worked elsewhere is what this refusal names.
 		await other.update("t0001", (entry) => {
 			entry.status = "running";
 		});
@@ -499,7 +501,7 @@ describe("applyFleetCommand", () => {
 			status: "refused",
 			message: expect.stringContaining("acme/other (1 running) is being worked now."),
 		});
-		expect(started).toHaveLength(1);
+		expect(started).toHaveLength(0);
 
 		cacheRelayPlan(scratch.agentDir, "pro");
 		expect(await apply("queue.add", { args: { text: "Document the API" } })).toEqual({
@@ -507,7 +509,57 @@ describe("applyFleetCommand", () => {
 			message: "Added t0003.",
 		});
 		expect(await apply("queue.run")).toEqual({ status: "applied", message: "Started a run (pid 4242)." });
-		expect(started).toHaveLength(2);
+		expect(started).toHaveLength(1);
+	});
+
+	it("refuses a run on Free, since nobody is at the machine to keep it open, and starts nothing (D-64)", async () => {
+		/* A run started from relayevals.com keeps working with nobody at the machine: an unattended run, whatever the
+		   button said. The gate refuses it with its own sentence, which ends on what does work on that machine. */
+		cacheRelayPlan(scratch.agentDir, "free");
+
+		const refused = await apply("queue.run", { args: { hours: 2 } });
+
+		expect(refused.status).toBe("refused");
+		expect(refused.message).toContain("Runs started from relayevals.com are unattended");
+		expect(refused.message).toContain("is part of Pro");
+		expect(refused.message).toContain("in a terminal or in its panel, works on every plan");
+		expect(refused.message).not.toContain("--unattended");
+		expect(started).toEqual([]);
+		const audit = await deps.audit.read();
+		expect(audit.entries[0]).toMatchObject({ action: "remote.queue.run", detail: { status: "refused" } });
+
+		cacheRelayPlan(scratch.agentDir, "pro");
+		expect(await apply("queue.run", { args: { hours: 2 } })).toEqual({
+			status: "applied",
+			message: "Started a run (pid 4242).",
+		});
+		expect(started).toEqual([expect.objectContaining({ queueDir: scratch.dir, deadline: expect.any(Number) })]);
+		expect(started[0]).not.toHaveProperty("attachedTo");
+	});
+
+	it("says Relay could not be reached, rather than to upgrade, when an offline machine refuses a run", async () => {
+		/* Signed in, with no answer from Relay in three days: the machine runs as Free (D-63), and the account behind
+		   it may be paying. The refusal holds, and says what happened. */
+		cacheRelayPlan(scratch.agentDir, "pro");
+		const cachePath = join(scratch.agentDir, "plan.json");
+		const cache = JSON.parse(readFileSync(cachePath, "utf8")) as { fetchedAt: string };
+		cache.fetchedAt = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+		writeFileSync(cachePath, JSON.stringify(cache));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (): Promise<Response> => {
+				throw new TypeError("fetch failed");
+			}),
+		);
+
+		const refused = await apply("queue.run");
+
+		expect(refused.status).toBe("refused");
+		expect(refused.message).toContain("Runs started from relayevals.com are unattended");
+		expect(refused.message).toContain("could not reach Relay");
+		expect(refused.message).toContain("relay plan --refresh");
+		expect(refused.message).not.toContain("relay upgrade");
+		expect(started).toEqual([]);
 	});
 
 	it("changes tasks, holds budgets to the ceilings, and reaches a running attempt only while a run works it", async () => {

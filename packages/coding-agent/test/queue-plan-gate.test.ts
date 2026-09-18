@@ -162,7 +162,23 @@ describe("unattended runs", () => {
 	it("are allowed on every paid plan", () => {
 		for (const plan of ["pro", "team", "enterprise"] as const) {
 			expect(unattendedRefusal(PLAN_LIMITS[plan]), plan).toBeUndefined();
+			expect(unattendedRefusal(PLAN_LIMITS[plan], "cache", "remote"), plan).toBeUndefined();
 		}
+	});
+
+	it("include every run started from relayevals.com, which has no flag to drop (D-64)", () => {
+		/* Nobody is at the machine when a run is started from the web, so it is unattended whatever it was called.
+		   The rule and the plan line are the same; the ending names what does work on that machine instead. */
+		const refusal = unattendedRefusal(PLAN_LIMITS.free, "cache", "remote");
+
+		expect(refusal).toContain("Runs started from relayevals.com are unattended");
+		expect(refusal).toContain("is part of Pro");
+		expect(refusal).toContain("in a terminal or in its panel, works on every plan while it stays open");
+		expect(refusal).not.toContain("--unattended");
+		// The terminal's sentence is unchanged.
+		expect(unattendedRefusal(PLAN_LIMITS.free, "cache", "terminal")).toBe(
+			unattendedRefusal(PLAN_LIMITS.free, "cache"),
+		);
 	});
 });
 
@@ -221,6 +237,12 @@ describe("a signed-in machine that could not reach Relay", () => {
 		expect(refusal).toContain("relay plan --refresh");
 		expect(refusal).toContain("A run in an open terminal works on every plan");
 		expect(refusal).not.toContain("relay upgrade");
+
+		const remote = unattendedRefusal(PLAN_LIMITS.free, "offline", "remote");
+		expect(remote).toContain("Runs started from relayevals.com are unattended");
+		expect(remote).toContain("could not reach Relay");
+		expect(remote).toContain("relay plan --refresh");
+		expect(remote).not.toContain("relay upgrade");
 	});
 
 	it("reads as a plan limit for every other kind of Free", async () => {
@@ -264,5 +286,8 @@ describe("a signed-in machine that could not reach Relay", () => {
 		await expect(
 			checkQueuePlan({ agentDir, home, repo: repo("acme", "here"), what: "run", unattended: true }),
 		).rejects.toThrow("could not reach Relay");
+		await expect(
+			checkQueuePlan({ agentDir, home, repo: repo("acme", "here"), what: "run", unattended: true, door: "remote" }),
+		).rejects.toMatchObject({ message: unattendedRefusal(PLAN_LIMITS.free, "offline", "remote") });
 	});
 });

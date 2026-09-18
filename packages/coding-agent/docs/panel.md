@@ -16,10 +16,10 @@ It prints a link and opens it. The link signs that browser in. Keep it to yourse
 ## What it is, and what it is not
 
 - **It runs on your machine.** The server listens on `127.0.0.1` only, and nothing in it loads from another host.
-- **It is its own process.** Queue runs and the daemon never wait on it. Closing the panel, or pressing Ctrl+C where it runs, stops nothing else. `relay queue` works without it.
+- **It is its own process.** Queue runs and the daemon never wait on it, and `relay queue` works without it. On a paid plan, closing the panel, or pressing Ctrl+C where it runs, stops nothing else. On Free, a run started from the panel stops with it ([Runs on Free](#runs-on-free)).
 - **It keeps nothing of its own** beyond its audit log and one preference: the benchmark folder, in `~/.relay/agent/panel.json`. Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
 - **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal.
-- **It is held to your plan, as the terminal is.** On Free, adding work is refused while another repository's queue has work in it, and starting a run while another repository is being worked ([Plans](plans.md)).
+- **It is held to your plan, as the terminal is.** On Free, adding work is refused while another repository's queue has work in it, and starting a run while another repository is being worked ([Plans](plans.md)). A run it starts on Free works while the panel is open, as a run in a terminal does.
 
 ## Pages
 
@@ -55,7 +55,7 @@ Six steps, each ticked from what is on disk, not from what you clicked:
 Every task on the machine in four columns: backlog, running, parked, and done in the last seven days. Filter by repository.
 
 - **Reorder** a waiting task by dragging it onto another in the same repository, or with its arrows and Top. The run still takes higher priorities first, and nothing can be dragged into Running: the scheduler decides.
-- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog unattended for a number of hours, and pause or resume the queue. A task given as `#123` imports that issue — its title, body and link — as `relay queue add '#123'` does.
+- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog for a number of hours (unattended on a paid plan, while the panel is open on Free), and pause or resume the queue. A task given as `#123` imports that issue — its title, body and link — as `relay queue add '#123'` does.
 - A card opens the task in its repository's queue page. The task drawer has three tabs:
   - **Task:** its details, its budget bars while it runs, why it stopped, and **Resume with the fix applied** for a parked task (more turns, a spend budget, a note).
   - **Changes:** the task's commits, the files it changed and the patch, against the branch it started from.
@@ -73,7 +73,17 @@ Every queue run on the machine, filterable by repository, state, model and date,
 - **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, and the Decider's review.
 - **Report:** the run report.
 
-A live run can be stopped from its header.
+A live run can be stopped from its header. On Free, a run this panel started is marked **attached to the panel**.
+
+### Runs on Free
+
+On Free, work runs only while something you have open is running it: a terminal, or the panel.
+
+- **Before it starts.** Every control that starts a run — Start a run on a queue, the last step of Get started, Resume on the Overview, and the board's run button — says: "On Free, this run works while the panel is open. Closing the panel stops it and puts its task back in the queue." It needs a second click. If your plan changed to Free after the page loaded, for example when a trial ended, nothing starts: the page says so and asks again.
+- **While it runs.** The queue page says the run is attached to the panel, and the run's page marks it.
+- **Closing the panel stops it.** Ctrl+C, closing its terminal, or stopping the process any other way — even a `kill -9` — stops the run, and its running attempt goes back to the queue and resumes on the next run, exactly as after `relay queue stop`. When the panel shuts down it stops the run itself; when it cannot, the run notices within a few seconds that the panel is gone.
+- **Pro, Team and Enterprise** start the same controls detached: the run keeps going after the panel closes.
+- **From relayevals.com**, nobody is at the machine, so a run started there is unattended and refused on Free ([Remote](remote.md)).
 
 ### Repos
 

@@ -57,6 +57,9 @@ import {
  */
 export class PlanRefusal extends Error {}
 
+/** Where work reaches a queue from: `relay queue`, `relay panel`, or a command sent from relayevals.com. */
+export type QueueDoor = "terminal" | "panel" | "remote";
+
 /** What somebody is about to do with one repository's queue. */
 export interface QueueWork {
 	/** The agent directory, whose `plan.json` says which plan this machine is on. */
@@ -69,6 +72,11 @@ export interface QueueWork {
 	readonly what: "add" | "run";
 	/** The run keeps working after whoever started it has gone. Only a run asks this. */
 	readonly unattended?: boolean;
+	/**
+	 * Which door asked. It changes only what an unattended refusal offers instead: `--unattended` can be dropped in a
+	 * terminal, but a command from relayevals.com has no flag to drop (D-64).
+	 */
+	readonly door?: QueueDoor;
 }
 
 /**
@@ -95,7 +103,7 @@ export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
 		if (refusal !== undefined) throw new PlanRefusal(refusal);
 	}
 	if (work.unattended === true) {
-		const refusal = unattendedRefusal(limits, state.freshness);
+		const refusal = unattendedRefusal(limits, state.freshness, work.door);
 		if (refusal !== undefined) throw new PlanRefusal(refusal);
 	}
 	return state;
@@ -186,12 +194,23 @@ function describeWork(queue: BusyQueue): string {
 	return parts.join(", ");
 }
 
-/** The refusal for `--unattended`, or undefined when the plan includes it. */
-export function unattendedRefusal(limits: PlanLimits, freshness?: PlanFreshness): string | undefined {
+/**
+ * The refusal for an unattended run, or undefined when the plan includes it.
+ *
+ * A run started from relayevals.com is unattended by nature — nobody is at the machine — so it is refused with the
+ * same rule and the same offline wording, and ends on what does work there instead of on a flag (D-64).
+ */
+export function unattendedRefusal(
+	limits: PlanLimits,
+	freshness?: PlanFreshness,
+	door: QueueDoor = "terminal",
+): string | undefined {
 	if (limits.unattended) return undefined;
 	const why =
 		freshness === "offline" ? `Free does not include them. ${UNREACHABLE_LINE}` : lowerFirst(upgradeLine("that"));
-	return `Unattended runs keep working after the terminal closes, and ${why} A run in an open terminal works on every plan: drop --unattended.`;
+	return door === "remote"
+		? `Runs started from relayevals.com are unattended: they keep working with nobody at the machine, and ${why} A run started on that machine, in a terminal or in its panel, works on every plan while it stays open.`
+		: `Unattended runs keep working after the terminal closes, and ${why} A run in an open terminal works on every plan: drop --unattended.`;
 }
 
 function lowerFirst(line: string): string {

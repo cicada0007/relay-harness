@@ -57,7 +57,13 @@ import { APP_NAME, getAgentDir } from "../config.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import type { DeciderAccess } from "../core/queue/consults.js";
-import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queue/control.js";
+import {
+	attachedProcessAlive,
+	prepareBlueprint,
+	startUnattendedRun,
+	stopQueueRun,
+	stopWhenAsked,
+} from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
@@ -896,11 +902,37 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			unattended: { type: "boolean" },
 			until: { type: "string" },
 			"spend-cap": { type: "string" },
+			"attached-to": { type: "string" },
 		},
 	});
 	const deadline = values.until === undefined ? undefined : parseUntil(values.until, new Date());
 	const spendCapUsd =
 		values["spend-cap"] === undefined ? undefined : positiveNumber(values["spend-cap"], "--spend-cap");
+	/* --attached-to <pid> IS THE PANEL'S, AND NOT IN THE HELP (D-64).
+
+	   On Free, a run started from the panel lives as long as the panel. The panel spawns this command in the
+	   background, detached, with its own pid. Two things hold the run to it:
+	   - the panel's shutdown (Ctrl+C, SIGTERM, the terminal closing) stops it as `queue stop` does;
+	   - the run watches the panel (stopWhenAsked) and stops itself once it is gone however it went, a SIGKILL or a
+	     crash included.
+	   Either way its running attempts go back to the queue.
+
+	   The pid must be this process's parent, which the panel always is. A parent pid that no longer names it says
+	   the panel is gone even when its pid has been reused (attachedProcessAlive), and no other process can hold a run
+	   open by lending its pid. A run whose panel closed while it was starting does not start.
+
+	   It is not unattended, so the plan does not refuse it. A run meant to outlive everything is `--unattended`, and
+	   asking for both is a contradiction. */
+	const attachedTo =
+		values["attached-to"] === undefined ? undefined : positiveInteger(values["attached-to"], "--attached-to");
+	if (attachedTo !== undefined && values.unattended) {
+		throw new Error("--attached-to and --unattended cannot be used together.");
+	}
+	if (attachedTo !== undefined && !attachedProcessAlive(attachedTo)) {
+		throw new Error(
+			`The panel that started this run (pid ${attachedTo}) has closed, or did not start it, so the run did not start. Its tasks are still in the queue.`,
+		);
+	}
 	const queue = await openQueue(cwd);
 	const { quarantined } = await queue.store.read();
 	if (quarantined) {
@@ -914,7 +946,7 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	if (values.unattended) {
 		return startUnattended(queue, deadline, spendCapUsd);
 	}
-	return runForeground(queue, deadline, spendCapUsd, plan);
+	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo);
 }
 
 /** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
@@ -946,6 +978,8 @@ async function runForeground(
 	spendCapUsd: number | undefined,
 	/** The plan this machine is on (D-63): what the run may route and where its checks run. */
 	plan: PlanState,
+	/** The panel this run is attached to (Free, D-64): the run stops when it is gone. */
+	attachedTo?: number,
 ): Promise<number> {
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
@@ -968,19 +1002,12 @@ async function runForeground(
 	}
 	const release = await acquireSupervisorLock(dir);
 	const stopHeartbeat = startSupervisorHeartbeat(dir);
-	const controller = new AbortController();
-	let signals = 0;
-	const onSignal = () => {
-		signals++;
-		if (signals === 1) {
-			log("stopping: running attempts go back to the queue (signal again to force)");
-			controller.abort();
-			return;
-		}
-		process.exit(130);
-	};
-	process.on("SIGINT", onSignal);
-	process.on("SIGTERM", onSignal);
+	const stop = stopWhenAsked({ log, ...(attachedTo === undefined ? {} : { attachedTo }) });
+	if (attachedTo !== undefined) {
+		log(
+			`attached to the panel (pid ${attachedTo}): this run stops when the panel closes, and running attempts go back to the queue`,
+		);
+	}
 	const runId = newRunId();
 	const startedAt = Date.now();
 	const events = new RunEventLog(runDirFor(dir, runId), runId);
@@ -990,7 +1017,7 @@ async function runForeground(
 	let failure: string | undefined;
 	try {
 		const queue = await store.read();
-		const blueprint = await ensureBlueprint(identity, dir, queue.baseBranch, controller.signal);
+		const blueprint = await ensureBlueprint(identity, dir, queue.baseBranch, stop.signal);
 		const gates = gateCommands(blueprint);
 		if (gates.length === 0) {
 			failure = `${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`;
@@ -1126,7 +1153,7 @@ async function runForeground(
 				policy = await policyOf(await store.read());
 				return ceilingReached({ home: supervisorHome(), queueDir: dir, policy });
 			},
-			signal: controller.signal,
+			signal: stop.signal,
 			log,
 		});
 		await events.append({ type: "run.finished", ...summary });
@@ -1146,8 +1173,7 @@ async function runForeground(
 		failure = error instanceof Error ? error.message : String(error);
 		throw error;
 	} finally {
-		process.off("SIGINT", onSignal);
-		process.off("SIGTERM", onSignal);
+		stop.dispose();
 		// D-14: the morning report is written however the run ended.
 		try {
 			const path = await writeRunReport({

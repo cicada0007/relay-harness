@@ -35,8 +35,8 @@ import {
 } from "../../panel/http.js";
 import { repoPolicyFrom, saveOrgPolicy } from "../../panel/policies-view.js";
 import type { PanelState } from "../../panel/state.js";
-import { startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
-import { checkQueuePlan, PlanRefusal } from "../queue/plan-gate.js";
+import { type AttachedRuns, startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
+import { checkQueuePlan, PlanRefusal, type QueueDoor, type QueueWork } from "../queue/plan-gate.js";
 import {
 	checkTaskBudgets,
 	type EffectivePolicy,
@@ -44,6 +44,7 @@ import {
 	type OrgPolicy,
 	readOrgPolicy,
 } from "../queue/policy.js";
+import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
 import { FLEET_ACTIONS, type FleetAction, type FleetCommand } from "./snapshot.js";
 
@@ -69,13 +70,17 @@ export async function openQueueScope(state: PanelState, agentDir: string, key: s
 
 /**
  * The plan's gate (D-63), asked for this queue the way `relay queue` asks it, so the panel and relayevals.com are held
- * to the same limits as the terminal. A refusal is 402: the request was fine, and the plan is what says no.
+ * to the same limits as the terminal. A refusal is 402: the request was fine, and the plan is what says no. Answers
+ * with the plan, so a caller that needs it does not ask again.
  */
-async function checkScopePlan(scope: QueueScope, what: "add" | "run"): Promise<void> {
+async function checkScopePlan(
+	scope: QueueScope,
+	work: Pick<QueueWork, "what" | "unattended" | "door">,
+): Promise<PlanState> {
 	// The key is the queue's folder, `<owner>/<name>`, which is how the gate tells this queue from the others.
 	const [owner = "", name = ""] = scope.key.split("/");
 	try {
-		await checkQueuePlan({ agentDir: scope.agentDir, home: scope.home, repo: { owner, name }, what });
+		return await checkQueuePlan({ agentDir: scope.agentDir, home: scope.home, repo: { owner, name }, ...work });
 	} catch (error) {
 		if (error instanceof PlanRefusal) throw new HttpError(402, error.message);
 		throw error;
@@ -120,7 +125,7 @@ export async function addQueueTask(
 	const brief = text(args.text, "text");
 	const priority = priorityOf(args.priority);
 	const budgets = budgetsFrom(args);
-	await checkScopePlan(scope, "add");
+	await checkScopePlan(scope, { what: "add" });
 	const ceilings = await queueCeilings(scope);
 	refused(() => checkTaskBudgets(ceilings, budgets));
 	const added = await refusedAsync(() =>
@@ -235,24 +240,76 @@ export function stopQueue(scope: QueueScope): Promise<number | undefined> {
 	return stopQueueRun(scope.dir);
 }
 
+export interface QueueRunStart extends UnattendedStart {
+	/** The run is attached to the panel that started it, and stops when the panel does (Free, D-64). */
+	attached?: boolean;
+}
+
+export interface RunQueueOptions {
+	/** Starts the run in the background; tests replace it. */
+	start?: typeof startUnattendedRun;
+	/** The panel's attached runs, which it stops when it shuts down. */
+	attached?: AttachedRuns;
+}
+
+/** Said when the panel starts a run on Free that the person was not told would be attached to it (D-64). */
+export const ATTACHED_UNCONFIRMED =
+	"This machine is on Free, so this run would work only while the panel is open: closing the panel stops it and puts its task back in the queue. Nothing started. Start it again to confirm.";
+
+/**
+ * Starts a run working the queue, in the background.
+ *
+ * ── WHO MAY START ONE, AND HOW LONG IT LIVES (D-54, D-63, D-64) ──
+ *
+ * On a paid plan the run is detached, as `relay queue run --unattended` is: it keeps working after the panel closes.
+ *
+ * On Free, work runs only while something the person has open is running it — a terminal, or the panel. From the
+ * panel, the run is attached to the panel's process: the panel stops it as it shuts down, and the run stops itself
+ * once the panel is gone however it went (`stopWhenAsked`). Either way its running attempt goes back to the queue, as
+ * after `relay queue stop`.
+ *
+ * The panel says so before it starts, and the request says the person confirmed it (`confirmedAttached`). The page
+ * reads the plan from the cache, and the gate may have just heard otherwise from Relay — a trial that ended — so an
+ * attached run the page did not announce is refused rather than started, and the page asks again.
+ *
+ * From relayevals.com, a run is unattended by nature: nobody is at the machine. So the gate is asked the unattended
+ * question, and on Free it refuses with its own sentence, offline rule included, and nothing starts.
+ *
+ * The plan is the one the gate answered with, so it is asked once.
+ */
 export async function runQueue(
 	scope: QueueScope,
-	input: { hours?: number; spendCapUsd?: number },
-	start: typeof startUnattendedRun = startUnattendedRun,
-): Promise<UnattendedStart> {
+	input: {
+		hours?: number;
+		spendCapUsd?: number;
+		/** The panel said the run would be attached to it, and the person confirmed (D-64). */
+		confirmedAttached?: boolean;
+	},
+	door: Exclude<QueueDoor, "terminal">,
+	options: RunQueueOptions = {},
+): Promise<QueueRunStart> {
 	const queue = await scope.store.read();
 	if (queue.quarantined) throw new HttpError(409, "The repository is quarantined. Lift the quarantine first.");
 	if (queue.paused) throw new HttpError(409, "The queue is paused. Resume it first.");
-	// NOT THE UNATTENDED QUESTION, YET. The run started here is detached, as `relay queue run --unattended` is, but
-	// whether Free may start one from the panel or relayevals.com is not decided, so only the repository question is
-	// asked. Once it is, the answer is checkQueuePlan's `unattended` flag, the one the terminal already passes.
-	await checkScopePlan(scope, "run");
-	return start({
+	const { plan } = await checkScopePlan(scope, {
+		what: "run",
+		...(door === "remote" ? { unattended: true, door } : {}),
+	});
+	const attach = door === "panel" && !plan.limits.unattended;
+	if (attach && input.confirmedAttached !== true) throw new HttpError(409, ATTACHED_UNCONFIRMED);
+	const holder = options.attached?.holder ?? process.pid;
+	const start = options.start ?? startUnattendedRun;
+	const started = await start({
 		repoPath: scope.file.repo.path,
 		queueDir: scope.dir,
 		...(input.hours === undefined ? {} : { deadline: Date.now() + input.hours * 3_600_000 }),
 		...(input.spendCapUsd === undefined ? {} : { spendCapUsd: input.spendCapUsd }),
+		...(attach ? { attachedTo: holder } : {}),
 	});
+	// A run already working the queue was started by someone else, and this start changed nothing about it.
+	if (!attach || started.alreadyRunning !== undefined) return started;
+	if (started.pid !== undefined) options.attached?.add(scope.dir, started.pid);
+	return { ...started, attached: true };
 }
 
 /** Pauses the queue until a person lifts the quarantine, and stops the run working it. */
@@ -479,7 +536,8 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 					...numberArg("hours", optionalNumber(args.hours, "hours")),
 					...numberArg("spendCapUsd", optionalNumber(args.spendCapUsd, "spendCapUsd")),
 				},
-				deps.startRun,
+				"remote",
+				deps.startRun ? { start: deps.startRun } : {},
 			);
 			return applied(
 				started.alreadyRunning

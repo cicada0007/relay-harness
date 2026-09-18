@@ -9,6 +9,7 @@ import type {
 	PanelIndicators,
 	PanelOverview,
 	PanelQueue,
+	PanelRunStart,
 	PanelTask,
 } from "../../../src/panel/api-types.js";
 import { api, queuePath, taskPath } from "../api.js";
@@ -27,7 +28,7 @@ import {
 	usd,
 	usdChange,
 } from "../format.js";
-import { act, pageHead, section, sparkline, table, tile } from "../ui.js";
+import { ATTACHED_RUN_NOTE, act, pageHead, runButton, section, sparkline, table, tile } from "../ui.js";
 import type { View } from "./types.js";
 
 export function overviewView(): View {
@@ -56,6 +57,8 @@ export function overviewView(): View {
 
 	function render(): void {
 		if (!data) return;
+		// D-64: on Free, a run started here is attached to the panel. The plan is the machine's, so every queue agrees.
+		const attached = data.queues.some((queue) => queue.startsAttached);
 		replace(
 			root,
 			pageHead(
@@ -78,19 +81,19 @@ export function overviewView(): View {
 							{ class: "muted" },
 							"A run stopped while these were working. Each resumes where it left off when its queue runs again.",
 						),
+						attached ? h("p", { class: "note" }, ATTACHED_RUN_NOTE) : null,
 						taskRows(data.stopped, data.queues, (entry) =>
-							h(
-								"button",
-								{
-									type: "button",
-									onclick: () =>
-										act(
-											() => api.post(`${queuePath(entry.queueKey)}/run`),
-											"The run started; the attempt resumes.",
-											refresh,
-										),
-								},
-								"Resume",
+							runButton("Resume", { attached, className: "" }, (confirmed) =>
+								act(
+									() => api.post<PanelRunStart>(`${queuePath(entry.queueKey)}/run`, confirmed),
+									(started) =>
+										started.alreadyRunning
+											? "A run is already working this queue."
+											: started.attached
+												? "The run started; the attempt resumes while the panel is open."
+												: "The run started; the attempt resumes.",
+									refresh,
+								),
 							),
 						),
 					)
