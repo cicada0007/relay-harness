@@ -93,7 +93,8 @@ export class LoginDialogComponent extends Container implements Focusable {
 
 		const providerInfo = getOAuthProviders().find((p) => p.id === providerId);
 		const providerName = providerNameOverride || providerInfo?.name || providerId;
-		const title = titleOverride ?? `Login to ${providerName}`;
+		// "Sign in" for providers, as for Relay; "connect" is for repositories (PLAN §9).
+		const title = titleOverride ?? `Sign in to ${providerName}`;
 
 		const panel = new MenuPanel({
 			title,
@@ -318,10 +319,16 @@ export class LoginDialogComponent extends Container implements Focusable {
 	}
 
 	/**
-	 * A test that did not pass: what happened, in the provider's words, and what to do next. Resolves with the chosen
-	 * value, or with `escapeValue` on Esc. The dialog stays open until the caller closes it.
+	 * A test that did not pass, or a sign-in that did not finish: what happened, in the provider's words, and what to do
+	 * next. Resolves with the chosen value, or with `escapeValue` on Esc, which the hint names as `escapeLabel`. The
+	 * dialog stays open until the caller closes it.
 	 */
-	showConnectionTestFailed(lines: string[], choices: SelectItem[], escapeValue: string): Promise<string> {
+	showConnectionTestFailed(
+		lines: string[],
+		choices: SelectItem[],
+		escapeValue: string,
+		escapeLabel = "keep it and continue",
+	): Promise<string> {
 		this.startContent();
 		for (const line of lines) {
 			this.contentContainer.addChild(new Text(line, 0, 0));
@@ -334,7 +341,7 @@ export class LoginDialogComponent extends Container implements Focusable {
 			new Text(
 				theme.fg(
 					"muted",
-					`${rawKeyHint("↑↓", "choose")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "keep it and continue")}`,
+					`${rawKeyHint("↑↓", "choose")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", escapeLabel)}`,
 				),
 				0,
 				0,

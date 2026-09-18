@@ -46,7 +46,7 @@ describe("the list a bare slash answers with", () => {
 			"/rewind Go back to an earlier message",
 			"/compact Shorten this chat to free up room",
 			"/usage Tokens, cost, and how full this chat is",
-			"/login Connect a provider: Anthropic, ChatGPT, Copilot, or an API key",
+			"/login Sign in: Anthropic, ChatGPT, Copilot, or an API key",
 			"/account Sign in to Relay with GitHub and report what chats cost",
 			"/logout Sign out of a provider or a connected service",
 			"/model Pick the model and how hard it thinks",
@@ -203,7 +203,7 @@ describe("built-in slash commands", () => {
 
 	test("moves the provider commands onto conventional names", () => {
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "login")).toMatchObject({
-			description: "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key",
+			description: "Sign in: Anthropic, ChatGPT, Copilot, or an API key",
 			aliases: ["connect"],
 		});
 		expect(BUILTIN_SLASH_COMMANDS.find((command) => command.name === "logout")).toMatchObject({

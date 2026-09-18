@@ -111,7 +111,7 @@ export const SLASH_COMMAND_SURFACE: ReadonlyArray<SlashCommandSurfaceRow> = [
 	{ name: "rewind", description: "Go back to an earlier message" },
 	{ name: "compact", description: "Shorten this chat to free up room" },
 	{ name: "usage", description: "Tokens, cost, and how full this chat is" },
-	{ name: "login", description: "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key" },
+	{ name: "login", description: "Sign in: Anthropic, ChatGPT, Copilot, or an API key" },
 	{ name: "account", description: "Sign in to Relay with GitHub and report what chats cost" },
 	{ name: "logout", description: "Sign out of a provider or a connected service" },
 	{ name: "model", description: "Pick the model and how hard it thinks" },

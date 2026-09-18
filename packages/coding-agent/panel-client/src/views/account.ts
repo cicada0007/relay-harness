@@ -115,7 +115,7 @@ export function accountView(context: ViewContext): View {
 									);
 								}),
 							)
-						: h("p", { class: "faint" }, "Connect a model to choose one."),
+						: h("p", { class: "faint" }, "Sign in to a model provider to choose one."),
 					h(
 						"p",
 						{ class: "faint", style: "font-size: 13px" },

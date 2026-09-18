@@ -6,11 +6,13 @@ import {
 	getKeybindings,
 	Spacer,
 	TruncatedText,
+	wrapTextWithAnsi,
 } from "@relay/tui";
 import type { AuthStatus, AuthStorage } from "../../../core/auth-storage.js";
 import { theme } from "../theme/theme.js";
 import {
 	getMenuListLayout,
+	getMenuPanelInnerWidth,
 	MenuList,
 	MenuPanel,
 	MenuRow,
@@ -28,6 +30,18 @@ export type AuthSelectorProvider = {
 	category?: AuthSelectorCategory;
 };
 
+/**
+ * A row after the providers that is not a provider: a way on (first run's API-key row) or a way out (its Skip row).
+ * Actions keep the order given and always follow every provider, whatever the providers' sign-in state sorts them to.
+ */
+export interface AuthSelectorAction {
+	id: string;
+	label: string;
+	detail: string;
+	/** Never the row selected when the list opens or its search is cleared (D-64: the API-key row). */
+	neverPreselected?: boolean;
+}
+
 export interface OAuthSelectorOptions extends MenuViewportProvider {
 	initialCategory?: AuthSelectorCategory;
 	header?: Component;
@@ -42,13 +56,17 @@ export interface OAuthSelectorOptions extends MenuViewportProvider {
 	 * entries by id AND authType, so its lists keep the per-auth-type rows.
 	 */
 	groupByProvider?: boolean;
+	/** Rows after the providers, on the providers tab, in this order. Selecting one calls onSelectAction. */
+	actions?: ReadonlyArray<AuthSelectorAction>;
+	onSelectAction?: (action: AuthSelectorAction) => void;
 }
 
-/** One rendered list row: a provider, with every auth-type entry it groups. */
+/** One rendered list row: a provider, with every auth-type entry it groups, or an action with none. */
 interface ProviderDisplayRow {
 	name: string;
 	subLabel: string;
 	entries: AuthSelectorProvider[];
+	action?: AuthSelectorAction;
 }
 
 export function compareAuthSelectorProviders(a: AuthSelectorProvider, b: AuthSelectorProvider): number {
@@ -86,6 +104,8 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	private pendingChoice: ProviderDisplayRow | undefined;
 	private choiceIndex = 0;
 	private readonly groupByProvider: boolean;
+	private readonly actions: ReadonlyArray<AuthSelectorAction>;
+	private readonly onSelectAction: ((action: AuthSelectorAction) => void) | undefined;
 	private selectedIndex: number = 0;
 	private searchQuery = "";
 	private mode: "login" | "logout";
@@ -104,6 +124,8 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	});
 	private readonly viewport: MenuViewportProvider;
 	private readonly getHeaderRows: () => number;
+	private readonly subtitle: string;
+	private renderWidth = 78;
 
 	constructor(
 		mode: "login" | "logout",
@@ -121,6 +143,8 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.getAuthStatus = getAuthStatus ?? ((providerId) => this.authStorage.getAuthStatus(providerId));
 		this.viewport = options;
 		this.groupByProvider = options.groupByProvider ?? false;
+		this.actions = options.actions ?? [];
+		this.onSelectAction = options.onSelectAction;
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => TAB_BAR_RESERVED_ROWS)) : () => 0;
 		this.allProviders = this.sortProviders(providers);
 		this.filteredProviders = this.allProviders;
@@ -134,11 +158,12 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 				? options.initialCategory
 				: (this.categories[0] ?? "provider");
 
+		this.subtitle =
+			options.subtitle ??
+			(mode === "login" ? "Sign in with a subscription, or use an API key." : "Choose a credential to remove.");
 		const panel = new MenuPanel({
 			title: options.title ?? (mode === "login" ? "Providers" : "Saved Credentials"),
-			subtitle:
-				options.subtitle ??
-				(mode === "login" ? "Connect with a subscription or API key." : "Choose a credential to remove."),
+			subtitle: this.subtitle,
 		});
 		this.addChild(panel);
 		if (options.header) {
@@ -163,6 +188,14 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		panel.addChild(this.listContainer);
 
 		this.filterProviders("");
+		this.selectedIndex = this.defaultIndex();
+		this.updateList();
+	}
+
+	/** The row selected when nothing has been chosen yet: the first that may be pre-selected. */
+	private defaultIndex(): number {
+		const index = this.displayRows.findIndex((row) => !row.action?.neverPreselected);
+		return index >= 0 ? index : 0;
 	}
 
 	private inActiveCategory(provider: AuthSelectorProvider): boolean {
@@ -178,6 +211,8 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.pendingChoice = undefined;
 		this.searchInput.setValue("");
 		this.filterProviders("");
+		this.selectedIndex = this.defaultIndex();
+		this.updateList();
 	}
 
 	private updateTabBar(): void {
@@ -203,13 +238,24 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.filteredProviders = query
 			? fuzzyFilter(inCategory, query, (provider) => `${provider.name} ${provider.id} ${provider.authType}`)
 			: inCategory;
-		this.displayRows = this.buildDisplayRows(this.filteredProviders);
+		this.displayRows = [...this.buildDisplayRows(this.filteredProviders), ...this.actionRows(query)];
 		this.pendingChoice = undefined;
 		this.selectedIndex = queryChanged
-			? 0
+			? query === ""
+				? this.defaultIndex()
+				: 0
 			: Math.max(0, Math.min(this.selectedIndex, Math.max(0, this.displayRows.length - 1)));
 		this.updateTabBar();
 		this.updateList();
+	}
+
+	/** The actions, after the providers and never sorted among them; a search keeps only those it matches. */
+	private actionRows(query: string): ProviderDisplayRow[] {
+		if (this.activeCategory !== "provider") return [];
+		const actions = query
+			? fuzzyFilter([...this.actions], query, (action) => `${action.label} ${action.detail}`)
+			: this.actions;
+		return actions.map((action) => ({ name: action.label, subLabel: action.detail, entries: [], action }));
 	}
 
 	private buildDisplayRows(providers: AuthSelectorProvider[]): ProviderDisplayRow[] {
@@ -271,6 +317,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	}
 
 	private rowKey(row: ProviderDisplayRow): string {
+		if (row.action) return `action:${row.action.id}`;
 		return row.entries.map((entry) => `${entry.id}:${entry.authType}`).join("|");
 	}
 
@@ -316,6 +363,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	}
 
 	override render(width: number): string[] {
+		this.renderWidth = width;
 		const previousLayout = this.listLayout;
 		this.updateLayout();
 		if (
@@ -396,6 +444,10 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		}
 		const row = this.displayRows[this.selectedIndex];
 		if (!row) return;
+		if (row.action) {
+			this.onSelectAction?.(row.action);
+			return;
+		}
 		if (row.entries.length === 1) {
 			const entry = row.entries[0];
 			if (entry) {
@@ -416,6 +468,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	 * credential belongs to the other row.
 	 */
 	private formatRowStatusIndicator(row: ProviderDisplayRow): string {
+		if (row.action) return "";
 		const single = row.entries.length === 1 ? row.entries[0] : undefined;
 		if (single) {
 			return this.formatStatusIndicator(single);
@@ -537,7 +590,18 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	}
 
 	private get reservedRows(): number {
-		return PROVIDER_LIST_RESERVED_ROWS + this.getHeaderRows() + (this.tabBar ? TAB_BAR_RESERVED_ROWS : 0);
+		return (
+			PROVIDER_LIST_RESERVED_ROWS +
+			this.subtitleExtraRows() +
+			this.getHeaderRows() +
+			(this.tabBar ? TAB_BAR_RESERVED_ROWS : 0)
+		);
+	}
+
+	/** The reserved rows count a one-line subtitle; a longer one (first run's welcome) wraps onto more. */
+	private subtitleExtraRows(): number {
+		const lines = wrapTextWithAnsi(this.subtitle, getMenuPanelInnerWidth(this.renderWidth)).length;
+		return Math.max(0, lines - 1);
 	}
 
 	private updateLayout(): void {

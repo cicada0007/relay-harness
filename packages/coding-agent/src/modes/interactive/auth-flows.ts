@@ -3,7 +3,10 @@ import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@rel
 import { scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
-import { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING } from "../../core/anthropic-subscription.js";
+import {
+	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE,
+} from "../../core/anthropic-subscription.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import {
 	describeProviderCheck,
@@ -46,6 +49,9 @@ export const BEDROCK_PROVIDER_ID = "amazon-bedrock";
  * bill a key lands on before pasting one.
  */
 export const API_KEY_BILLING_NOTE = "Note: this bills your platform account, not a subscription.";
+
+/** Where the API-key path is, in words that hold on every screen that names it. */
+const API_KEY_PATH = "/login, then an API key";
 
 export { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING };
 
@@ -131,6 +137,10 @@ export interface ProviderAuthFlowsHost {
 export interface ProviderLoginOptions {
 	authType?: "oauth" | "api_key";
 	initialCategory?: AuthSelectorCategory;
+	/** Model providers only: no MCP connections or service keys, and so no tab bar. */
+	modelProvidersOnly?: boolean;
+	title?: string;
+	subtitle?: string;
 }
 
 /** Shared auth dialogs: host-specific refresh and billing effects remain outside the flow. */
@@ -155,8 +165,10 @@ export class ProviderAuthFlows {
 	}
 
 	runLogin(options: ProviderLoginOptions = {}): Promise<AuthenticationResult> {
-		const { authType, initialCategory } = options;
-		const providerOptions = this.getLoginProviderOptions(authType);
+		const { authType, initialCategory, modelProvidersOnly, title, subtitle } = options;
+		const providerOptions = this.getLoginProviderOptions(authType).filter(
+			(option) => !modelProvidersOnly || (option.category ?? "provider") === "provider",
+		);
 		if (providerOptions.length === 0) {
 			this.host.showStatus(
 				authType === "oauth"
@@ -187,7 +199,12 @@ export class ProviderAuthFlows {
 					resolve({ status: "cancelled" });
 				},
 				(providerId) => this.host.modelRegistry.getProviderAuthStatus(providerId),
-				{ getRows: () => this.host.ui.terminal.rows, initialCategory },
+				{
+					getRows: () => this.host.ui.terminal.rows,
+					initialCategory,
+					...(title === undefined ? {} : { title }),
+					...(subtitle === undefined ? {} : { subtitle }),
+				},
 			);
 			handle = showFullPaneOverlay(this.host.ui, selector, 78);
 		});
@@ -325,7 +342,7 @@ export class ProviderAuthFlows {
 		const { statusSuffix, kind = "provider", check } = options;
 		this.host.modelRegistry.refresh();
 
-		const actionLabel = authType === "oauth" ? `Logged in to ${providerName}` : `Saved API key for ${providerName}`;
+		const actionLabel = authType === "oauth" ? `Signed in to ${providerName}` : `Saved API key for ${providerName}`;
 		await this.host.onAuthChanged?.();
 		this.host.showStatus(
 			`${actionLabel}. Credentials saved to ${getAuthPath()}${statusSuffix ? `. ${statusSuffix}` : ""}`,
@@ -361,15 +378,23 @@ export class ProviderAuthFlows {
 			return this.runLogin();
 		}
 		if (test?.next === "api_key") {
-			const keyProvider = API_KEY_INSTEAD[providerId];
-			const option = keyProvider
-				? this.getLoginProviderOptions("api_key").find(
-						(candidate) => candidate.id === keyProvider && (candidate.category ?? "provider") === "provider",
-					)
-				: undefined;
-			return option ? this.loginProvider(option) : this.runLogin({ authType: "api_key" });
+			return this.useApiKeyInstead(providerId);
 		}
 		return result;
+	}
+
+	/**
+	 * The API-key path offered where a subscription sign-in failed or its test did not pass: the key entry for the
+	 * platform selling the same models, or the list of key providers when there is none (Copilot).
+	 */
+	private useApiKeyInstead(providerId: string): Promise<AuthenticationResult> {
+		const keyProvider = API_KEY_INSTEAD[providerId];
+		const option = keyProvider
+			? this.getLoginProviderOptions("api_key").find(
+					(candidate) => candidate.id === keyProvider && (candidate.category ?? "provider") === "provider",
+				)
+			: undefined;
+		return option ? this.loginProvider(option) : this.runLogin({ authType: "api_key", modelProvidersOnly: true });
 	}
 
 	/**
@@ -614,6 +639,7 @@ export class ProviderAuthFlows {
 		providerId: string,
 		providerName: string,
 		kind: "provider" | "service" = "provider",
+		noticeShown = false,
 	): Promise<AuthenticationResult> {
 		const providerInfo = this.host.modelRegistry.authStorage
 			.getOAuthProviders()
@@ -639,8 +665,19 @@ export class ProviderAuthFlows {
 			dialogHandle.hide();
 			this.host.ui.requestRender();
 		};
+		let signedIn = false;
 
 		try {
+			// D-54's notice, the panel's own sentence, before the browser opens: a Claude subscription used by a harness
+			// draws from extra usage. Enter goes on to the sign-in, which is unchanged; Esc cancels it.
+			if (kind === "provider" && providerId === "anthropic" && !noticeShown) {
+				await dialog.showContinueInfo([
+					theme.bold(theme.fg("text", "Before you sign in")),
+					theme.fg("text", ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE),
+					theme.fg("muted", `An API key bills your platform account instead: ${API_KEY_PATH}.`),
+				]);
+				noticeShown = true;
+			}
 			await this.host.modelRegistry.authStorage.login(providerId as OAuthProviderId, {
 				onAuth: (info: { url: string; instructions?: string }) => {
 					dialog.showAuth(info.url, info.instructions);
@@ -679,19 +716,62 @@ export class ProviderAuthFlows {
 
 				signal: dialog.signal,
 			});
+			signedIn = true;
 
 			const test =
 				kind === "provider" ? await this.testConnection(dialog, providerId, providerName, "oauth") : undefined;
 			closeDialog();
 			return await this.finishConnection(providerId, providerName, "oauth", kind, test);
 		} catch (error: unknown) {
-			closeDialog();
-			const errorMsg = error instanceof Error ? error.message : String(error);
-			if (errorMsg !== "Login cancelled") {
-				this.host.showError(`Failed to login to ${providerName}: ${errorMsg}`);
+			const errorMsg = scrubSecrets(error instanceof Error ? error.message : String(error));
+			if (errorMsg === "Login cancelled" || dialog.signal.aborted) {
+				closeDialog();
+				return { status: "cancelled" };
+			}
+			// The failure screen is for a sign-in that did not finish. After it finished, the dialog may be gone already.
+			if (kind !== "provider" || signedIn) {
+				closeDialog();
+				this.host.showError(`Could not sign in to ${providerName}: ${errorMsg}`);
 				return { status: "failed" };
 			}
-			return { status: "cancelled" };
+			const next = await this.signInFailed(dialog, providerName, errorMsg);
+			closeDialog();
+			switch (next) {
+				case "retry":
+					return this.showLoginDialog(providerId, providerName, kind, noticeShown);
+				case "api_key":
+					return this.useApiKeyInstead(providerId);
+				case "another_provider":
+					return this.runLogin();
+				default:
+					this.host.showError(
+						`Could not sign in to ${providerName}: ${errorMsg.replace(/\.$/, "")}. An API key works instead: ${API_KEY_PATH}.`,
+					);
+					return { status: "failed" };
+			}
 		}
+	}
+
+	/**
+	 * A subscription sign-in that did not finish, said on the dialog it failed on rather than behind it: the provider's
+	 * words, and the ways on, the API key among them (PLAN §8: "the API-key option is in the same list; the message
+	 * names it"). Nothing was saved, so there is nothing to keep or remove.
+	 */
+	private signInFailed(dialog: LoginDialogComponent, providerName: string, errorMsg: string): Promise<string> {
+		return dialog.showConnectionTestFailed(
+			[
+				theme.fg("error", `Could not sign in to ${providerName}.`),
+				theme.fg("text", `${providerName} said: ${errorMsg}`),
+				theme.fg("muted", "An API key works instead. It bills your platform account, not a subscription."),
+			],
+			[
+				{ value: "retry", label: "Try again", description: "sign in again" },
+				{ value: "api_key", label: "Use an API key instead", description: "bills your platform account" },
+				{ value: "another_provider", label: "Choose another provider", description: "back to the list" },
+				{ value: "close", label: "Close", description: "sign in later with /login" },
+			],
+			"close",
+			"close",
+		);
 	}
 }

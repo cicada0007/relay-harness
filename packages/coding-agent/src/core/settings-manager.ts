@@ -137,6 +137,8 @@ export type ThinkingDisplay = "collapsed" | "expanded" | "hidden";
 export interface Settings {
 	onboardingShown?: boolean;
 	onboardingCompleted?: boolean;
+	/** The first-run step a person left without finishing or saying "not now", so the next start resumes there. */
+	onboardingStep?: string;
 	defaultProvider?: string;
 	defaultModel?: string;
 	recentModels?: string[]; // "provider/id" keys, most-recently-used first
@@ -734,6 +736,18 @@ export class SettingsManager {
 	setOnboardingShown(shown: boolean): void {
 		this.globalSettings.onboardingShown = shown;
 		this.markModified("onboardingShown");
+		this.save();
+	}
+
+	/** The first-run step to resume at, when first-run setup was left part-way. */
+	getOnboardingStep(): string | undefined {
+		return this.settings.onboardingStep;
+	}
+
+	/** Remembers the step first-run setup is on; undefined forgets it, once setup is finished or put off. */
+	setOnboardingStep(step: string | undefined): void {
+		this.globalSettings.onboardingStep = step;
+		this.markModified("onboardingStep");
 		this.save();
 	}
 

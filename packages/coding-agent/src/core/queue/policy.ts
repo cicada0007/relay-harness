@@ -132,6 +132,21 @@ export async function writeOrgPolicy(
 	return saved;
 }
 
+/**
+ * Sets the per-task and daily spend ceilings and keeps every other field, as `relay policy --usd <n> --day-usd <n>`
+ * does. First-run setup's one spend-cap question writes through here (PLAN F1), so its answer lands in the same file
+ * and format every queue already reads. Refuses a file it cannot read rather than writing over it.
+ */
+export async function writeSpendCeilings(
+	ceilings: Required<Pick<OrgPolicy, "maxUsdPerTask" | "maxUsdPerDay">>,
+	agentDir?: string,
+	now = Date.now(),
+): Promise<OrgPolicy> {
+	// Only the ceilings are carried over; the version and the old time are the writer's to set.
+	const { version: _version, updatedAt: _updatedAt, ...current } = await readOrgPolicy(agentDir);
+	return writeOrgPolicy({ ...current, ...ceilings }, agentDir, now);
+}
+
 /** The ceilings in force for a repository: the lower of the two layers for each, and the lower autonomy level. */
 export function effectivePolicy(org: OrgPolicy, repo: RepoPolicy | undefined): EffectivePolicy {
 	const maxTurnsPerTask = lower(org.maxTurnsPerTask, repo?.maxTurnsPerTask);

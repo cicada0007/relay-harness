@@ -234,6 +234,23 @@ describe("SettingsManager", () => {
 
 			expect(manager.getOnboardingShown()).toBe(true);
 		});
+
+		it("keeps the step first run was left on across starts, and forgets it when cleared", async () => {
+			const manager = SettingsManager.create(projectDir, agentDir);
+			expect(manager.getOnboardingStep()).toBeUndefined();
+
+			manager.setOnboardingStep("cap");
+			await manager.flush();
+			expect(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8")).onboardingStep).toBe("cap");
+			expect(SettingsManager.create(projectDir, agentDir).getOnboardingStep()).toBe("cap");
+
+			manager.setOnboardingStep(undefined);
+			await manager.flush();
+			expect(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf-8"))).not.toHaveProperty(
+				"onboardingStep",
+			);
+			expect(SettingsManager.create(projectDir, agentDir).getOnboardingStep()).toBeUndefined();
+		});
 	});
 
 	describe("mermaid rendering mode", () => {

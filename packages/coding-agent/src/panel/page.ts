@@ -165,7 +165,7 @@ button.quiet:hover { color: var(--ink); border-color: var(--rule); }
 button.danger { border-color: var(--rule-strong); }
 button.danger[data-armed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-input[type="text"], input[type="number"], textarea, select { font: 14px/1.4 var(--sans); color: var(--ink); background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius); padding: 9px 11px; width: 100%; min-height: 38px; }
+input[type="text"], input[type="password"], input[type="number"], textarea, select { font: 14px/1.4 var(--sans); color: var(--ink); background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius); padding: 9px 11px; width: 100%; min-height: 38px; }
 textarea { min-height: 120px; resize: vertical; font-family: var(--sans); }
 input.mono-input { font-family: var(--mono); font-size: 13px; }
 input::placeholder, textarea::placeholder { color: var(--ink-faint); }

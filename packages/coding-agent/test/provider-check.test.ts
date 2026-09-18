@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions } from "@relay/ai";
 import { registerOAuthProvider, unregisterOAuthProvider } from "@relay/ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VERSION } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
@@ -24,7 +25,7 @@ import {
 } from "../src/core/provider-check.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { createPanelAccess } from "../src/panel/access.js";
-import type { ProviderSignInView } from "../src/panel/api-types.js";
+import type { PanelSetup, ProviderSignInView } from "../src/panel/api-types.js";
 import { FleetReader } from "../src/panel/fleet.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { ProviderSignIns, RelaySignIn } from "../src/panel/setup.js";
@@ -371,10 +372,22 @@ function send(
 	method: string,
 	path: string,
 	headers: Record<string, string>,
+	body?: unknown,
 ): Promise<{ status: number; text: string; headers: Record<string, string | string[] | undefined> }> {
+	const payload = body === undefined ? undefined : JSON.stringify(body);
 	return new Promise((resolve, reject) => {
 		const req = httpRequest(
-			{ host: "127.0.0.1", port, method, path, headers: { host: `127.0.0.1:${port}`, ...headers } },
+			{
+				host: "127.0.0.1",
+				port,
+				method,
+				path,
+				headers: {
+					host: `127.0.0.1:${port}`,
+					...(payload === undefined ? {} : { "content-type": "application/json" }),
+					...headers,
+				},
+			},
 			(res) => {
 				const chunks: Buffer[] = [];
 				res.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -388,6 +401,7 @@ function send(
 			},
 		);
 		req.on("error", reject);
+		if (payload !== undefined) req.write(payload);
 		req.end();
 	});
 }
@@ -405,10 +419,16 @@ describe("the panel's sign-in, then its test", () => {
 		stop: async () => undefined,
 	};
 
-	const api = async <T>(method: string, path: string): Promise<T> => {
-		const headers: Record<string, string> =
-			method === "GET" ? { cookie } : { cookie, origin: `http://127.0.0.1:${port}` };
-		const reply = await send(port, method, `/api/${path}`, headers);
+	const request = (method: string, path: string, body?: unknown) =>
+		send(
+			port,
+			method,
+			`/api/${path}`,
+			method === "GET" ? { cookie } : { cookie, origin: `http://127.0.0.1:${port}` },
+			body,
+		);
+	const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+		const reply = await request(method, path, body);
 		if (reply.status !== 200) throw new Error(`${method} ${path}: ${reply.status} ${reply.text}`);
 		return JSON.parse(reply.text) as T;
 	};
@@ -524,6 +544,94 @@ describe("the panel's sign-in, then its test", () => {
 		expect(skipped.check).toBeUndefined();
 		expect(existsSync(join(root, "agent", PROVIDER_CHECKS_FILE))).toBe(false);
 		expect(authStorage.get("anthropic")).toMatchObject({ type: "oauth", access: ACCESS_TOKEN });
+	});
+
+	/* PROV-07 item 1 and PROV-08: Get started welcomes with the version, says Relay never bills for models, words the
+	   provider step as signing in, and lists the API-key row's platforms after the subscriptions. */
+	it("welcomes with the version, signs in to providers, and offers the API-key row's platforms in order", async () => {
+		const setup = await api<PanelSetup>("GET", "setup");
+		expect(setup.welcome).toEqual({
+			title: `Welcome to Relay v${VERSION}`,
+			note: "Relay never bills for models; this uses your own account.",
+		});
+		expect(setup.rows).toEqual({
+			apiKey: { label: "API key", detail: "bills your platform account" },
+			skip: { label: "Skip", detail: "I will sign in later with /login" },
+		});
+		expect(setup.steps[0]).toMatchObject({ id: "connect", title: "Sign in to a model provider" });
+		expect(setup.steps[0]?.detail).toContain("or use an API key, which bills your platform account");
+		expect(setup.apiKeyProviders).toEqual([
+			{ id: "anthropic", name: "Anthropic", connected: false },
+			{ id: "openai", name: "OpenAI", connected: false },
+			{ id: "google", name: "Google Gemini", connected: false },
+		]);
+		// The row is the page's to place last; the providers the page lists first are still the subscriptions.
+		expect(setup.providers.filter((provider) => provider.recommended).map((provider) => provider.id)).toEqual([
+			"anthropic",
+			"openai-codex",
+			"github-copilot",
+		]);
+	});
+
+	/* PROV-08: the API-key row leads to a masked field. The key is saved where /login saves one and tested as a
+	   sign-in is; it never comes back in a reply, the audit log or the test's record. */
+	it("saves a key from the API-key row, tests it, and never sends the key back or writes it to the audit log", async () => {
+		const openAiKey = "test-openai-key-0123456789abcdefghijklmnopqrstuvwxyz";
+		const started = await api<ProviderSignInView>("POST", "providers/openai/key", { key: `  ${openAiKey}\n` });
+		expect(started).toMatchObject({ provider: "openai", phase: "testing" });
+		const done = await settle(started.id);
+
+		expect(done.phase).toBe("done");
+		expect(done.check).toMatchObject({ outcome: "ok" });
+		expect(done.check?.summary).toMatch(/^Testing… ok \(.+ responded in \d+\.\d s\)$/);
+		expect(authStorage.get("openai")).toEqual({ type: "api_key", key: openAiKey });
+		for (const text of [JSON.stringify(started), JSON.stringify(done), JSON.stringify(await api("GET", "setup"))]) {
+			expect(text).not.toContain(openAiKey);
+		}
+		const audit = readFileSync(join(root, "agent", "audit.jsonl"), "utf8");
+		expect(audit).toContain('"provider.key"');
+		expect(audit).toContain('"openai"');
+		expect(audit).not.toContain(openAiKey);
+		expect(readFileSync(join(root, "agent", PROVIDER_CHECKS_FILE), "utf8")).not.toContain(openAiKey);
+		const setup = await api<PanelSetup>("GET", "setup");
+		expect(setup.apiKeyProviders.find((provider) => provider.id === "openai")?.connected).toBe(true);
+	});
+
+	it("keeps a key whose test fails and quotes the provider without the key", async () => {
+		const openAiKey = "test-openai-key-9876543210zyxwvutsrqponmlkjihgfedcba";
+		replies.push((model) =>
+			answer(model, {
+				content: [],
+				stopReason: "error",
+				errorMessage: `Provider authentication failed (invalid_api_key, 401): Incorrect API key provided: ${openAiKey}`,
+			}),
+		);
+		const started = await api<ProviderSignInView>("POST", "providers/openai/key", { key: openAiKey });
+		const failed = await settle(started.id);
+
+		expect(failed.check).toMatchObject({ outcome: "failed" });
+		expect(failed.check?.summary).toContain("Provider authentication failed (invalid_api_key, 401)");
+		expect(JSON.stringify(failed)).not.toContain(openAiKey);
+		expect(authStorage.get("openai")).toEqual({ type: "api_key", key: openAiKey });
+	});
+
+	it("refuses a key for a provider the row does not offer, an empty field, and a paste that is not one key", async () => {
+		for (const [path, key, words] of [
+			[
+				"providers/github-copilot/key",
+				"some-key-value-long-enough",
+				"The panel takes a key for anthropic, openai, google",
+			],
+			["providers/openai/key", "   ", "key is required."],
+			["providers/openai/key", "export OPENAI_API_KEY=abc", "That does not look like one API key."],
+		] as const) {
+			const reply = await request("POST", path, { key });
+			expect(reply.status).toBe(400);
+			expect(reply.text).toContain(words);
+			expect(reply.text).not.toContain("OPENAI_API_KEY=abc");
+		}
+		expect(authStorage.get("openai")).toBeUndefined();
+		expect(authStorage.get("github-copilot")).toBeUndefined();
 	});
 
 	it("saves a sign-in untested when the panel is given no test to run", async () => {

@@ -102,6 +102,70 @@ describe("OAuthSelectorComponent", () => {
 		expect(output.indexOf("OpenAI")).toBeLessThan(output.indexOf("GitHub Copilot"));
 	});
 
+	/* D-64's API-key row and the Skip row are actions after the providers. A signed-in or environment-configured provider
+	   sorts to the top; the actions must stay after every provider and in their own order whatever that sort does, and
+	   a row marked never-pre-selected is not the one Enter takes when the list opens. */
+	it("keeps actions after every provider whatever their sign-in state, and never opens on one marked so", () => {
+		process.env.OPENAI_API_KEY = "test-openai-key";
+		const authStorage = AuthStorage.inMemory();
+		authStorage.set("anthropic", { type: "oauth", access: "a", refresh: "r", expires: Date.now() + 60_000 });
+		const selected: string[] = [];
+		const selector = new OAuthSelectorComponent(
+			"login",
+			authStorage,
+			[
+				{ id: "github-copilot", name: "GitHub Copilot", authType: "oauth" },
+				{ id: "anthropic", name: "Anthropic", authType: "oauth" },
+				{ id: "openai", name: "OpenAI", authType: "api_key" },
+			],
+			(provider) => selected.push(`${provider.id}:${provider.authType}`),
+			() => {},
+			undefined,
+			{
+				actions: [
+					{ id: "api-key", label: "API key", detail: "bills your platform account", neverPreselected: true },
+					{ id: "skip", label: "Skip", detail: "I will sign in later with /login" },
+				],
+				onSelectAction: (action) => selected.push(`action:${action.id}`),
+			},
+		);
+
+		const lines = stripAnsi(selector.render(120).join("\n")).split("\n");
+		const row = (text: string) => lines.findIndex((line) => line.trim().startsWith(text));
+		const lastProvider = Math.max(row("GitHub Copilot"), row("Anthropic"), row("OpenAI"));
+		expect(row("API key")).toBeGreaterThan(lastProvider);
+		expect(row("Skip")).toBeGreaterThan(row("API key"));
+
+		selector.handleInput("\r");
+		expect(selected).toEqual(["anthropic:oauth"]);
+
+		// A search keeps the actions it matches, after the providers it matches.
+		for (const key of "bills") selector.handleInput(key);
+		selector.handleInput("\r");
+		expect(selected.at(-1)).toBe("action:api-key");
+	});
+
+	it("opens on the first action that may be pre-selected when there is no provider at all", () => {
+		const selected: string[] = [];
+		const selector = new OAuthSelectorComponent(
+			"login",
+			AuthStorage.inMemory(),
+			[],
+			() => {},
+			() => {},
+			undefined,
+			{
+				actions: [
+					{ id: "api-key", label: "API key", detail: "bills your platform account", neverPreselected: true },
+					{ id: "skip", label: "Skip", detail: "I will sign in later with /login" },
+				],
+				onSelectAction: (action) => selected.push(action.id),
+			},
+		);
+		selector.handleInput("\r");
+		expect(selected).toEqual(["skip"]);
+	});
+
 	it("shows stored OAuth auth distinctly in the API key selector", () => {
 		const authStorage = AuthStorage.inMemory({
 			anthropic: {

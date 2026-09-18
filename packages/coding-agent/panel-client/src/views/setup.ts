@@ -17,6 +17,9 @@ import { ATTACHED_RUN_NOTE, runButton, runStarted } from "../ui.js";
 import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View, ViewContext } from "./types.js";
 
+/** What a flow saved: a subscription sign-in, or a key from the API-key row. */
+type Credential = "sign-in" | "key";
+
 export function setupView(context: ViewContext): View {
 	const root = h("div", { class: "content" });
 	let open: OnboardingStep["id"] | "none" | undefined;
@@ -73,6 +76,8 @@ export function setupView(context: ViewContext): View {
 					{},
 					h("p", { class: "eyebrow" }, "Get started"),
 					h("h1", {}, setup.complete ? "Relay is set up on this machine" : "Set up Relay on this machine"),
+					// PLAN F1's welcome line: the version, and that Relay never bills for models.
+					h("p", { class: "lede" }, `${setup.welcome.title}. ${setup.welcome.note}`),
 					h(
 						"p",
 						{ class: "lede" },
@@ -170,6 +175,7 @@ export function setupView(context: ViewContext): View {
 	}
 
 	function connectBody(providers: PanelProvider[]): Child {
+		if (!setup) return null;
 		const recommended = providers.filter((provider) => provider.recommended);
 		const others = providers.filter((provider) => !provider.recommended && provider.connected);
 		return h(
@@ -205,17 +211,129 @@ export function setupView(context: ViewContext): View {
 						flows.get(`provider:${provider.id}`) ?? null,
 					),
 				),
+				// D-64: after every subscription sign-in, and never the one offered first.
+				apiKeyCard(setup.rows.apiKey),
 			),
+			h(
+				"div",
+				{ class: "row" },
+				h("button", { class: "quiet", type: "button", onclick: skipSignIn }, setup.rows.skip.label),
+				h("span", { class: "faint", style: "font-size: 13px" }, setup.rows.skip.detail),
+			),
+		);
+	}
+
+	/** Skip: not now. The step stays unticked, and the page moves on to the first step that needs no model. */
+	function skipSignIn(): void {
+		const later = setup?.steps.find((step) => !step.done && step.id !== "connect" && step.id !== "model");
+		open = later?.id ?? "none";
+		toast("Skipped for now. Sign in here, or with /login in the terminal, whenever you are ready.");
+		render();
+	}
+
+	/**
+	 * The API-key row: closed, it is one quiet button; open, a masked field and the platform. The open form is kept
+	 * across refreshes like any flow, so a live update never wipes a key half pasted.
+	 */
+	function apiKeyCard(row: { label: string; detail: string }): HTMLElement {
+		return h(
+			"div",
+			{ class: "card stack", style: "padding: 14px" },
+			h(
+				"div",
+				{ class: "row" },
+				h("span", { class: "mono", style: "font-weight: 500" }, row.label),
+				h("span", { class: "faint", style: "font-size: 13px" }, `— ${row.detail}`),
+			),
+			flows.get("provider:key") ??
+				flows.get("provider:key-form") ??
+				h("div", {}, h("button", { type: "button", onclick: () => openKeyForm() }, "Use an API key")),
+		);
+	}
+
+	/** The platform selling keys for the models a subscription sign-in was for, so "use a key instead" lands there. */
+	function keyPlatformFor(providerId: string): string | undefined {
+		return providerId === "openai-codex" ? "openai" : providerId;
+	}
+
+	function openKeyForm(preferred?: string): void {
+		if (!setup) return;
+		flows.delete("provider:key");
+		const keyProviders = setup.apiKeyProviders;
+		const select = h(
+			"select",
+			{ "aria-label": "Whose key" },
+			keyProviders.map((provider) =>
+				h(
+					"option",
+					{ value: provider.id, selected: provider.id === preferred },
+					provider.connected ? `${provider.name} (replaces the sign-in or key already here)` : provider.name,
+				),
+			),
+		);
+		// Masked, as the terminal's key prompt is: a key must not sit on screen for a screen share or a recording.
+		const key = h("input", {
+			type: "password",
+			class: "mono-input",
+			autocomplete: "off",
+			spellcheck: "false",
+			placeholder: "Paste the key",
+			"aria-label": "API key",
+		});
+		const save = () => {
+			const provider = select.value;
+			const value = key.value;
+			// The field is emptied as the key leaves it, whatever the answer.
+			key.value = "";
+			const box = h("div", { class: "stack" });
+			api.post<ProviderSignInView>(`providers/${encodeURIComponent(provider)}/key`, { key: value })
+				.then((view) => {
+					flows.delete("provider:key-form");
+					flows.set("provider:key", box);
+					renderProviderFlow(box, view, "key");
+					render();
+					followProvider("provider:key", box, view.id, "key");
+				})
+				.catch((error: Error) => toast(error.message, "error"));
+		};
+		onEnter(key, save);
+		const form = h(
+			"form",
+			{
+				class: "stack",
+				onsubmit: (event: Event) => {
+					event.preventDefault();
+					save();
+				},
+			},
+			h("label", { class: "field" }, "Whose key", select),
+			h("label", { class: "field" }, "API key", key),
 			h(
 				"p",
 				{ class: "faint", style: "font-size: 13px" },
-				"Only subscription sign-ins are offered here. An API key stays possible from the terminal: ",
-				h("code", {}, "relay"),
-				" then ",
-				h("code", {}, "/login"),
-				".",
+				"Saved on this machine where /login saves keys, then tested with one short request. It bills your platform account, not a subscription.",
+			),
+			h(
+				"div",
+				{ class: "row" },
+				h("button", { class: "primary", type: "submit" }, "Save and test"),
+				h(
+					"button",
+					{
+						class: "quiet",
+						type: "button",
+						onclick: () => {
+							flows.delete("provider:key-form");
+							render();
+						},
+					},
+					"Cancel",
+				),
 			),
 		);
+		flows.set("provider:key-form", form);
+		render();
+		key.focus();
 	}
 
 	function startProvider(id: string): void {
@@ -223,45 +341,46 @@ export function setupView(context: ViewContext): View {
 		flows.set(`provider:${id}`, box);
 		api.post<ProviderSignInView>(`providers/${encodeURIComponent(id)}/sign-in`)
 			.then((view) => {
-				renderProviderFlow(box, view);
+				renderProviderFlow(box, view, "sign-in");
 				render();
-				followProvider(id, box, view.id);
+				followProvider(`provider:${id}`, box, view.id, "sign-in");
 			})
 			.catch((error: Error) => toast(error.message, "error"));
 	}
 
 	/**
-	 * Follow a sign-in, then its test (PROV-03), to the end. A test that passes closes the flow with its timed line; one
-	 * that fails keeps the flow open with the provider's words, because the sign-in is saved either way.
+	 * Follow a sign-in or a key, then its test (PROV-03), to the end. A test that passes closes the flow with its timed
+	 * line; one that fails keeps the flow open with the provider's words, because the credential is saved either way.
 	 */
-	function followProvider(id: string, box: HTMLElement, signInId: string): void {
+	function followProvider(flow: string, box: HTMLElement, signInId: string, what: Credential): void {
 		poll<ProviderSignInView>(
 			`sign-ins/${encodeURIComponent(signInId)}`,
 			(next) => next.phase === "done" || next.phase === "failed",
 			(next) => {
-				renderProviderFlow(box, next);
+				renderProviderFlow(box, next, what);
 				if (next.phase !== "done") return;
+				const saved = what === "key" ? `Saved the ${next.provider} key.` : `Signed in to ${next.provider}.`;
 				if (!next.check) {
-					flows.delete(`provider:${id}`);
-					toast(`Connected ${id}. Not tested.`);
+					flows.delete(flow);
+					toast(`${saved} Not tested.`);
 				} else if (next.check.outcome === "ok") {
-					flows.delete(`provider:${id}`);
-					toast(`Connected ${id}. ${next.check.summary}`);
+					flows.delete(flow);
+					toast(`${saved} ${next.check.summary}`);
 				}
 			},
 		);
 	}
 
-	function retestProvider(id: string, box: HTMLElement, signInId: string): void {
-		api.post<ProviderSignInView>(`sign-ins/${encodeURIComponent(signInId)}/retest`)
-			.then((view) => {
-				renderProviderFlow(box, view);
-				followProvider(id, box, signInId);
+	function retestProvider(flow: string, box: HTMLElement, view: ProviderSignInView, what: Credential): void {
+		api.post<ProviderSignInView>(`sign-ins/${encodeURIComponent(view.id)}/retest`)
+			.then((next) => {
+				renderProviderFlow(box, next, what);
+				followProvider(flow, box, view.id, what);
 			})
 			.catch((error: Error) => toast(error.message, "error"));
 	}
 
-	function renderProviderFlow(box: HTMLElement, view: ProviderSignInView): void {
+	function renderProviderFlow(box: HTMLElement, view: ProviderSignInView, what: Credential): void {
 		// Polling repeats the same state every second; redrawing it would wipe a code being typed.
 		const testing = view.phase === "testing";
 		const signature = [
@@ -288,7 +407,7 @@ export function setupView(context: ViewContext): View {
 		});
 		const send = () => {
 			api.post<ProviderSignInView>(`sign-ins/${encodeURIComponent(view.id)}/answer`, { value: answer.value })
-				.then((next) => renderProviderFlow(box, next))
+				.then((next) => renderProviderFlow(box, next, what))
 				.catch((error: Error) => toast(error.message, "error"));
 		};
 		onEnter(answer, send);
@@ -335,7 +454,7 @@ export function setupView(context: ViewContext): View {
 			view.progress
 				? h("p", { class: "faint mono", style: "font-size: 12px", "data-clock": testing }, view.progress)
 				: null,
-			// The sign-in is already saved; skipping only stops waiting for the test, as Esc does in the terminal.
+			// The sign-in or key is already saved; skipping only stops waiting for the test, as Esc does in the terminal.
 			testing
 				? h(
 						"div",
@@ -355,15 +474,49 @@ export function setupView(context: ViewContext): View {
 						),
 					)
 				: null,
-			view.phase === "failed" ? h("p", { class: "notice" }, view.message ?? "The sign-in did not finish.") : null,
-			view.phase === "done" && view.check && view.check.outcome !== "ok" ? checkFailed(box, view) : null,
+			view.phase === "failed" ? signInFailed(view) : null,
+			view.phase === "done" && view.check && view.check.outcome !== "ok" ? checkFailed(box, view, what) : null,
 		);
 	}
 
-	/** A sign-in whose test did not pass: what the provider said, that nothing was removed, and the ways on. */
-	function checkFailed(box: HTMLElement, view: ProviderSignInView): Child {
+	/**
+	 * A sign-in that did not finish: the provider's words, and the API key named in the same place (PLAN §8), which
+	 * opens the key row's form on the platform that sells keys for the same models.
+	 */
+	function signInFailed(view: ProviderSignInView): Child {
+		return h(
+			"div",
+			{ class: "stack" },
+			h("p", { class: "notice" }, view.message ?? "The sign-in did not finish."),
+			h(
+				"div",
+				{ class: "row" },
+				h(
+					"button",
+					{
+						type: "button",
+						onclick: () => {
+							flows.delete(`provider:${view.provider}`);
+							openKeyForm(keyPlatformFor(view.provider));
+						},
+					},
+					"Use an API key instead",
+				),
+				h(
+					"span",
+					{ class: "faint", style: "font-size: 13px" },
+					"It bills your platform account, not a subscription.",
+				),
+			),
+		);
+	}
+
+	/** A sign-in or key whose test did not pass: what the provider said, that nothing was removed, and the ways on. */
+	function checkFailed(box: HTMLElement, view: ProviderSignInView, what: Credential): Child {
 		const check = view.check;
 		if (!check) return null;
+		const flow = what === "key" ? "provider:key" : `provider:${view.provider}`;
+		const kept = `The ${what} is still saved; nothing was removed.`;
 		return h(
 			"div",
 			{ class: "stack" },
@@ -371,16 +524,14 @@ export function setupView(context: ViewContext): View {
 			h(
 				"p",
 				{ class: "faint", style: "font-size: 13px" },
-				check.outcome === "timeout"
-					? "The provider may be slow or out of reach from here. The sign-in is still saved; nothing was removed."
-					: "The sign-in is still saved; nothing was removed.",
+				check.outcome === "timeout" ? `The provider may be slow or out of reach from here. ${kept}` : kept,
 			),
 			h(
 				"div",
 				{ class: "row" },
 				h(
 					"button",
-					{ class: "primary", type: "button", onclick: () => retestProvider(view.provider, box, view.id) },
+					{ class: "primary", type: "button", onclick: () => retestProvider(flow, box, view, what) },
 					"Test again",
 				),
 				h(
@@ -388,10 +539,10 @@ export function setupView(context: ViewContext): View {
 					{
 						type: "button",
 						onclick: () => {
-							flows.delete(`provider:${view.provider}`);
+							flows.delete(flow);
 							// A connected provider has no sign-in button here, so the way to replace it is the terminal's.
 							toast(
-								`Kept the ${view.provider} sign-in although its test did not pass. In the terminal, /login replaces it and /logout removes it.`,
+								`Kept the ${view.provider} ${what} although its test did not pass. In the terminal, /login replaces it and /logout removes it.`,
 							);
 							render();
 						},
@@ -400,13 +551,21 @@ export function setupView(context: ViewContext): View {
 				),
 			),
 			h(
-				"p",
-				{ class: "faint", style: "font-size: 13px" },
-				"Or sign in with another provider on this page, or use an API key from the terminal: ",
-				h("code", {}, "relay"),
-				" then ",
-				h("code", {}, "/login"),
-				".",
+				"div",
+				{ class: "row" },
+				h(
+					"button",
+					{
+						class: "quiet",
+						type: "button",
+						onclick: () => {
+							flows.delete(flow);
+							openKeyForm(keyPlatformFor(view.provider));
+						},
+					},
+					what === "key" ? "Paste a different key" : "Use an API key instead",
+				),
+				h("span", { class: "faint", style: "font-size: 13px" }, "Or sign in with another provider on this page."),
 			),
 		);
 	}
@@ -414,7 +573,7 @@ export function setupView(context: ViewContext): View {
 	function modelBody(): Child {
 		if (!setup) return null;
 		if (setup.recommendedModels.length === 0) {
-			return h("p", { class: "faint" }, "Connect a model first; its models appear here.");
+			return h("p", { class: "faint" }, "Sign in to a model provider first; its models appear here.");
 		}
 		return h(
 			"div",
