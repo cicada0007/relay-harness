@@ -325,7 +325,15 @@ junit:
 - **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
-- **No blueprint:** the first `relay queue run` without one reads the Makefile, package manifests, lockfiles and CI workflows.
+- **No blueprint:** the first `relay queue run` without one reads the repository's own files, manifests first and CI workflows last:
+  - the Makefile's targets;
+  - package manifests and lockfiles: npm, pnpm, yarn and bun; uv, poetry, pdm, pipenv and pip requirements files; Go modules; Cargo; and Bundler;
+  - for Python, pytest, ruff, mypy and pyright wherever they are configured, then pdm and hatch scripts for the checks those leave out;
+  - a justfile's or Taskfile's `test`, `lint` and `build`, after the manifests' own commands, because `just` and `task` are often not installed;
+  - the runtime, from `.nvmrc`, `.node-version`, `.python-version`, `.tool-versions`, `requires-python`, `go.mod`, `rust-toolchain.toml`, `.ruby-version`, the Gemfile or `global.json`;
+  - GitHub Actions workflows last. A step that runs a command already found confirms it, and any other step can only fill a gap the manifests leave.
+  - Services come from every compose file at the root, `docker-compose.*.yml` and `compose.*.yaml` included, except a deployment's (`prod`, `production` or `staging`).
+  - Before it tries anything, it logs one line saying what it found, such as `detected: Node 22 (.nvmrc), pnpm (pnpm-lock.yaml), vitest, Dockerfile; services: postgres; CI: ci.yml`. That line also names Dockerfiles and Playwright or Cypress configurations, which the blueprint has no field for.
   - It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed.
   - For Node's test runner, Vitest and pytest, it also asks the test command to write JUnit output to `.relay/junit/test.xml`, and keeps that only when the file appears.
   - A comment in the file says which commands were left out and why.

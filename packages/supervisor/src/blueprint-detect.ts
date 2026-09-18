@@ -3,7 +3,14 @@ import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Blueprint, OmittedCommand } from "./blueprint.js";
-import { defaultCommands, detectionSources, detectProject, proposeBlueprint } from "./detect.js";
+import {
+	defaultCommands,
+	describeDetection,
+	detectionSources,
+	detectProject,
+	type ProjectDetection,
+	proposeBlueprint,
+} from "./detect.js";
 import { commandSucceeded, type GateRun, runCommand } from "./gates.js";
 import { addDetachedWorktree, removeWorktree } from "./git.js";
 
@@ -24,6 +31,8 @@ export interface DetectedBlueprint {
 	omitted: OmittedCommand[];
 	/** The files the kept commands were read from. */
 	sources: string[];
+	/** Everything detection read, the parts no blueprint field holds yet included (D-64). */
+	detection: ProjectDetection;
 }
 
 /**
@@ -37,6 +46,8 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 	await addDetachedWorktree(options.repo, dir, options.baseBranch);
 	try {
 		const detection = await detectProject(dir);
+		// Said before any command is tried, which can take minutes, so the panel and the queue log show what was read.
+		options.log?.(`detected: ${describeDetection(detection)}`);
 		const proposal = proposeBlueprint(detection);
 		const omitted: OmittedCommand[] = [];
 		const keepPassing = async (field: OmittedCommand["field"], commands: string[]): Promise<string[]> => {
@@ -100,6 +111,7 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			blueprint: { ...proposal, initialize, test, lint, build, junit },
 			omitted,
 			sources: detectionSources(detection),
+			detection,
 		};
 	} finally {
 		await removeWorktree(options.repo, dir).catch(() => undefined);
