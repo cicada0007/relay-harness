@@ -1,9 +1,13 @@
 /**
- * Signing out, as one function.
+ * Signing out, as one function: the local half.
  *
  * No UI, no strings the user sees, no clock, no network. The caller decides what to
  * say; this decides what is on disk afterwards, and a test can reach it without a
  * terminal.
+ *
+ * Nothing calls this directly to sign a person out. logout.ts asks the server to
+ * revoke the machine's token first and then calls this whatever the answer was, so
+ * the network stays out of this file and no sign-out can forget the server.
  */
 
 import { dirname, join } from "node:path";

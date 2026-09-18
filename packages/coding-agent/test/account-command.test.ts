@@ -39,6 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.unstubAllGlobals();
 	if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
 	else process.env[ENV_AGENT_DIR] = previousAgentDir;
 	rmSync(agentDir, { recursive: true, force: true });
@@ -100,18 +101,43 @@ describe("/account", () => {
 		expect(context.showRelaySignIn).toHaveBeenCalledOnce();
 	});
 
-	it("signs out, and says so plainly when there was nothing to sign out of", async () => {
+	it("revokes the token on the server, signs out, and says so plainly when there was nothing to sign out of", async () => {
 		signIn();
+		const asked: string[] = [];
+		// Never the real server: a stand-in that revokes whatever it is handed.
+		vi.stubGlobal("fetch", async (url: string) => {
+			asked.push(String(url));
+			return new Response(JSON.stringify({ revoked: true }), { status: 200 });
+		});
 		const context = makeContext();
 
 		await prototype.handleAccountCommand.call(context, "/account logout", "logout");
+		expect(asked).toEqual(["https://relayevals.com/api/cli/logout"]);
 		expect(loadRelayAccount(relayAccountPath(agentDir))).toBeUndefined();
 		expect(context.showStatus).toHaveBeenLastCalledWith(
-			"Signed out of Relay. Nothing about how the agent runs changes.",
+			"Signed out of Relay. This machine runs as Free until it signs in again. Its token is revoked on the server as well.",
+			"dim",
 		);
 
 		await prototype.handleAccountCommand.call(context, "/account logout", "logout");
-		expect(context.showStatus).toHaveBeenLastCalledWith("This machine is not signed in to Relay.");
+		expect(asked).toHaveLength(1);
+		expect(context.showStatus).toHaveBeenLastCalledWith("This machine is not signed in to Relay.", "dim");
+	});
+
+	it("signs out when the server cannot be reached, and warns that the token still works there", async () => {
+		signIn();
+		vi.stubGlobal("fetch", async () => {
+			throw new TypeError("fetch failed");
+		});
+		const context = makeContext();
+
+		await prototype.handleAccountCommand.call(context, "/account logout", "logout");
+
+		expect(loadRelayAccount(relayAccountPath(agentDir))).toBeUndefined();
+		const [message, tone] = context.showStatus.mock.lastCall ?? [];
+		expect(String(message)).toContain("Signed out of Relay");
+		expect(String(message)).toContain("was not revoked");
+		expect(tone).toBe("warning");
 	});
 
 	it("switches session cost reporting in both directions and says what it did", async () => {

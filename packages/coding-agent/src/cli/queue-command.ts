@@ -76,7 +76,7 @@ import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
-import { type PlanState, upgradeLine } from "../core/relay-account/plan.js";
+import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
 import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
@@ -376,7 +376,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	for (const warning of routing.priceWarnings) {
 		console.error(`Warning: ${warning}.`);
 	}
-	for (const note of routerPlanNotes(routing)) {
+	for (const note of routerPlanNotes(routing, plan.freshness)) {
 		console.log(note);
 	}
 	console.log(`Asking ${routing.policy.tiers.decider} to plan the request...`);
@@ -401,7 +401,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	if (values["dry-run"]) {
 		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
 		console.log(formatPlan(planned, routing.policy, new Map(), after).join("\n"));
-		printOneModelNote(routing);
+		printOneModelNote(routing, plan.freshness);
 		return 0;
 	}
 
@@ -419,7 +419,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	});
 	console.log(`${added.planId} from ${decider} (${spent}):`);
 	console.log(formatPlan(planned, routing.policy, added.ids, after).join("\n"));
-	printOneModelNote(routing);
+	printOneModelNote(routing, plan.freshness);
 	console.log(
 		`\nAdded ${added.ids.size} ${added.ids.size === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is routed when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
 	);
@@ -503,8 +503,8 @@ export function formatPlan(
 	});
 }
 
-function printOneModelNote(routing: Routing): void {
-	const planNotes = routerPlanNotes(routing);
+function printOneModelNote(routing: Routing, freshness: PlanFreshness): void {
+	const planNotes = routerPlanNotes(routing, freshness);
 	if (planNotes.length > 0) {
 		for (const note of planNotes) console.log(note);
 		return;
@@ -524,10 +524,10 @@ function printOneModelNote(routing: Routing): void {
  * obeyed or refused. The second is only true when there were tiers to ignore,
  * and saying it when there were none would be a puzzle rather than a note.
  */
-function routerPlanNotes(routing: Routing): string[] {
+function routerPlanNotes(routing: Routing, freshness: PlanFreshness | undefined): string[] {
 	if (!routing.routerWithoutPlan) return [];
 	return [
-		`Every task runs on ${routing.defaultModel}: ${lowerFirst(upgradeLine("choosing a model for each task, with one model planning and reviewing"))}`,
+		`Every task runs on ${routing.defaultModel}: ${lowerFirst(refusalLine("choosing a model for each task, with one model planning and reviewing", freshness))}`,
 		...(routing.ignoredTiers
 			? ["models.tiers is set and is not being used on this plan; nothing else in settings is affected."]
 			: []),
@@ -1074,7 +1074,7 @@ async function runForeground(
 		if (routing.routerWithoutPlan) {
 			// D-63: said once per run, and it names the plan rather than a setting
 			// that would change nothing on this one.
-			for (const note of routerPlanNotes(routing)) log(note);
+			for (const note of routerPlanNotes(routing, plan.freshness)) log(note);
 		} else if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
@@ -1203,7 +1203,7 @@ export function sandboxChecks(input: {
 	   broker's keeps the promise true for a machine running an older build. */
 	if (input.plan !== undefined && !input.plan.plan.limits.sandboxChecks) {
 		return {
-			note: `checks run on this machine: ${lowerFirst(upgradeLine("running them in Relay sandboxes"))}`,
+			note: `checks run on this machine: ${lowerFirst(refusalLine("running them in Relay sandboxes", input.plan.freshness))}`,
 		};
 	}
 	const repoKey = createHash("sha256")

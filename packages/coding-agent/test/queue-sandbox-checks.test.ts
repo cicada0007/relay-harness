@@ -13,6 +13,7 @@ import { type Blueprint, LOCAL_CHECKS, QueueStore, type RepoIdentity, resolveRep
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { sandboxChecks } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
+import { FREE_PLAN } from "../src/core/relay-account/plan.js";
 import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -105,6 +106,7 @@ describe("sandboxChecks", () => {
 					plan: "free",
 					source: "none",
 					team: null,
+					seats: null,
 					trialEndsAt: null,
 					renewsAt: null,
 					limits: { queueRepositories: 1, unattended: false, router: false, sandboxChecks: false },
@@ -119,6 +121,24 @@ describe("sandboxChecks", () => {
 		expect(free.note).toContain("checks run on this machine");
 		expect(free.note).toContain("is part of Pro");
 		expect(free.note).toContain("relay upgrade");
+	});
+
+	it("says Relay could not be reached, not that the plan lacks it, on a machine that fell back to Free", () => {
+		signIn("https://relay.test");
+		const offline = sandboxChecks({
+			identity,
+			dir: join(root, "queue"),
+			blueprint: BLUEPRINT,
+			settingsManager: SettingsManager.inMemory(),
+			plan: { plan: FREE_PLAN, freshness: "offline" },
+			onMinutes: () => {},
+		});
+
+		expect(offline.runner).toBeUndefined();
+		expect(offline.note).toContain("checks run on this machine");
+		expect(offline.note).toContain("could not reach Relay");
+		expect(offline.note).toContain("relay plan --refresh");
+		expect(offline.note).not.toContain("relay upgrade");
 	});
 
 	it("keeps checks on this machine when it is not signed in, or the setting is off", () => {

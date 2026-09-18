@@ -40,6 +40,7 @@ import type {
 	PanelOverview,
 	PanelPolicies,
 	PanelQueueDetail,
+	PanelRelaySignOut,
 	PanelRepoDetail,
 	PanelRepoRow,
 	PanelRunDetail,
@@ -542,7 +543,11 @@ describe("relay panel server", () => {
 		const after = await api<PanelSetup>("GET", "setup");
 		expect(after.relay).toMatchObject({ signedIn: true, githubLogin: "octo" });
 		expect(after.steps.find((step) => step.id === "relay")?.done).toBe(true);
-		expect(await api("POST", "relay/sign-out")).toEqual({ kind: "signed-out" });
+		/* The terminal's sign-out, not a second one: the fake server is asked to
+		   revoke the token first, and the page is handed the same sentence. */
+		const signedOut = await api<PanelRelaySignOut>("POST", "relay/sign-out");
+		expect(signedOut).toMatchObject({ kind: "signed-out", revoked: true });
+		expect(signedOut.message).toContain("revoked on the server");
 		expect((await api<PanelSetup>("GET", "setup")).relay.signedIn).toBe(false);
 	});
 
@@ -1139,6 +1144,7 @@ function fakeDevicePorts(): DeviceLoginPorts {
 			if (url.endsWith("/api/device/token")) {
 				return answer(200, { access_token: "tok", producer_id: "p1", github_login: "octo" });
 			}
+			if (url.endsWith("/api/cli/logout")) return answer(200, { revoked: true });
 			return answer(404, {});
 		}) as typeof fetch,
 	};

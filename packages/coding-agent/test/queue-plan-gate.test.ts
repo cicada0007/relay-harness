@@ -8,11 +8,11 @@
  * queue is in the way and what includes the thing they wanted.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, queueDirFor } from "@relay/supervisor";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	busyQueues,
 	checkQueuePlan,
@@ -32,6 +32,7 @@ function scratchHome(): string {
 }
 
 afterEach(() => {
+	vi.unstubAllGlobals();
 	while (dirs.length > 0) rmSync(dirs.pop() as string, { recursive: true, force: true });
 });
 
@@ -190,5 +191,78 @@ describe("the one gate", () => {
 		cacheRelayPlan(agentDir, "pro");
 		expect((await checkQueuePlan({ ...work, what: "add" })).plan.plan).toBe("pro");
 		expect((await checkQueuePlan({ ...work, what: "run", unattended: true })).plan.plan).toBe("pro");
+	});
+});
+
+describe("a signed-in machine that could not reach Relay", () => {
+	/* Three days without an answer and the machine runs as Free (D-63). The
+	   account behind it may be paying, so the refusals keep the limit and stop
+	   telling that person to buy what they have: they say Relay could not be
+	   reached, and how to ask again. */
+	it("says so when refusing a second repository, and never sends anybody to upgrade", async () => {
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "running");
+		const busy = await busyQueues(home, repo("acme", "here"));
+
+		for (const what of ["add", "run"] as const) {
+			const refusal = secondRepositoryRefusal(PLAN_LIMITS.free, busy, what, "offline");
+			expect(refusal, what).toContain("acme/api (1 running)");
+			expect(refusal, what).toContain("could not reach Relay");
+			expect(refusal, what).toContain("relay plan --refresh");
+			expect(refusal, what).not.toContain("is part of Pro");
+			expect(refusal, what).not.toContain("relay upgrade");
+		}
+	});
+
+	it("says so when refusing an unattended run, and still names the run that works", () => {
+		const refusal = unattendedRefusal(PLAN_LIMITS.free, "offline");
+
+		expect(refusal).toContain("could not reach Relay");
+		expect(refusal).toContain("relay plan --refresh");
+		expect(refusal).toContain("A run in an open terminal works on every plan");
+		expect(refusal).not.toContain("relay upgrade");
+	});
+
+	it("reads as a plan limit for every other kind of Free", async () => {
+		/* Signed out, or an answer from the server that says Free: that IS the
+		   plan, and `relay upgrade` is the right thing to offer. */
+		const home = scratchHome();
+		await seedQueue(home, "acme", "api", "queued");
+		const busy = await busyQueues(home, repo("acme", "here"));
+
+		for (const freshness of ["server", "cache", "grace", "signed-out"] as const) {
+			expect(secondRepositoryRefusal(PLAN_LIMITS.free, busy, "add", freshness), freshness).toContain(
+				"relay upgrade",
+			);
+			expect(unattendedRefusal(PLAN_LIMITS.free, freshness), freshness).toContain("relay upgrade");
+		}
+	});
+
+	it("says so through the one gate, whichever door asked", async () => {
+		/* checkQueuePlan passes the plan's freshness on, so the panel and
+		   relayevals.com's commands say "could not reach Relay" too. The last
+		   answer is four days old and the server does not answer: offline. */
+		const agentDir = scratchHome();
+		const home = join(agentDir, "supervisor");
+		await seedQueue(home, "acme", "api", "queued");
+		cacheRelayPlan(agentDir, "pro");
+		const cachePath = join(agentDir, "plan.json");
+		const cache = JSON.parse(readFileSync(cachePath, "utf8")) as { fetchedAt: string };
+		cache.fetchedAt = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+		writeFileSync(cachePath, JSON.stringify(cache));
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (): Promise<Response> => {
+				throw new TypeError("fetch failed");
+			}),
+		);
+
+		const refused = checkQueuePlan({ agentDir, home, repo: repo("acme", "here"), what: "add" });
+
+		await expect(refused).rejects.toBeInstanceOf(PlanRefusal);
+		await expect(refused).rejects.toThrow("could not reach Relay");
+		await expect(
+			checkQueuePlan({ agentDir, home, repo: repo("acme", "here"), what: "run", unattended: true }),
+		).rejects.toThrow("could not reach Relay");
 	});
 });

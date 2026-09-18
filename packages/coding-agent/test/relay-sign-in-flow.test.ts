@@ -195,7 +195,8 @@ describe("signing out", () => {
 		driver.dispose();
 		expect(loadRelayAccount()).toBeDefined();
 
-		// signOutOfRelay IS what /account logout runs — the whole of it.
+		// signOutOfRelay is the local half of every sign-out; logout.ts asks the
+		// server to revoke the token first (relay-logout.test.ts).
 		expect(signOutOfRelay()).toEqual({ kind: "signed-out" });
 
 		expect(loadRelayAccount()).toBeUndefined();

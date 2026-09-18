@@ -8,6 +8,16 @@ const mocks = vi.hoisted(() => ({
 	reapCalls: [] as Array<[boolean, boolean]>,
 	shutdownCalls: [] as Array<[boolean, boolean]>,
 	mcpCommands: [] as string[][],
+	logoutCommands: [] as string[][],
+}));
+
+// The real sign-out is relay-logout.test.ts's, against a scratch account. Here
+// only the routing is checked, so nothing can reach this machine's own account.
+vi.mock("../src/cli/logout-command.js", () => ({
+	runLogoutCommand: async (args: string[]) => {
+		mocks.logoutCommands.push(args);
+		return 0;
+	},
 }));
 
 vi.mock("../src/cli/daemon-command.js", () => ({
@@ -54,7 +64,7 @@ vi.mock("../src/cli/daemon-ps.js", () => ({
 }));
 
 import { INTERNAL_RUNTIME_COMMAND_MARKER } from "../src/cli/args.js";
-import { formatTopLevelHelp } from "../src/cli/command-registry.js";
+import { formatCommandHelp, formatTopLevelHelp, PUBLIC_COMMAND_NAMES } from "../src/cli/command-registry.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "../src/cli/daemon-update-restart.js";
 import { handlePublicCommand } from "../src/cli/public-command.js";
 import { updateArgsIncludeSelf } from "../src/modes/interactive/interactive-mode.js";
@@ -68,6 +78,7 @@ describe("public command routing", () => {
 		mocks.reapCalls.length = 0;
 		mocks.shutdownCalls.length = 0;
 		mocks.mcpCommands.length = 0;
+		mocks.logoutCommands.length = 0;
 		process.exitCode = undefined;
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
@@ -136,6 +147,18 @@ describe("public command routing", () => {
 		expect(help).toMatch(/init\s+Add the profile to the Node project in this folder/u);
 		expect(help).toMatch(/verify\s+Run the browser suite several times/u);
 		expect(process.exitCode).toBeUndefined();
+	});
+
+	it("routes relay logout to Relay's sign-out, as a command rather than a prompt", async () => {
+		expect(PUBLIC_COMMAND_NAMES.has("logout")).toBe(true);
+		await expect(handlePublicCommand(["logout"])).resolves.toMatchObject({ handled: true });
+		expect(mocks.logoutCommands).toEqual([[]]);
+		expect(process.exitCode).toBeUndefined();
+
+		expect(formatTopLevelHelp()).toMatch(/\n {2}logout\s+Sign this machine out of Relay and revoke its token/u);
+		const help = formatCommandHelp(["logout"]) ?? "";
+		expect(help).toContain(`${APP_NAME} logout`);
+		expect(help).toContain("Model providers stay signed in");
 	});
 
 	it("routes MCP management without entering agent startup", async () => {

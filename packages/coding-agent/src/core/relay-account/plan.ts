@@ -85,6 +85,12 @@ export interface RelayPlan {
 	readonly plan: RelayPlanName;
 	readonly source: RelayPlanSource;
 	readonly team: { readonly slug: string; readonly name: string } | null;
+	/**
+	 * The seats the team pays for, when the plan comes from a team. Null
+	 * otherwise, and null from a server older than the field: it describes the
+	 * plan and decides nothing, so its absence costs nobody anything.
+	 */
+	readonly seats: number | null;
 	readonly trialEndsAt: string | null;
 	readonly renewsAt: string | null;
 	readonly limits: PlanLimits;
@@ -121,6 +127,7 @@ export const FREE_PLAN: RelayPlan = {
 	plan: "free",
 	source: "none",
 	team: null,
+	seats: null,
 	trialEndsAt: null,
 	renewsAt: null,
 	limits: PLAN_LIMITS.free,
@@ -230,6 +237,7 @@ export function parsePlan(value: unknown): RelayPlan | undefined {
 		plan: name,
 		source: source === "trial" || source === "personal" || source === "team" ? source : "none",
 		team: teamOf(answer["team"]),
+		seats: seatsOf(answer["seats"]),
 		trialEndsAt: text(answer["trial_ends_at"]),
 		renewsAt: text(answer["renews_at"]),
 		limits: {
@@ -261,6 +269,11 @@ function sandboxOf(value: unknown): PlanSandbox | null {
 		overageCapMinutes: count(sandbox["overage_cap_minutes"]),
 		availableMinutes: count(sandbox["available_minutes"]),
 	};
+}
+
+/** A seat count the server sent, or null: absent (an older server), null (not a team's plan) or not a count. */
+function seatsOf(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 }
 
 function text(value: unknown): string | null {
@@ -325,6 +338,7 @@ export function planToWire(plan: RelayPlan): Record<string, unknown> {
 		plan: plan.plan,
 		source: plan.source,
 		team: plan.team,
+		seats: plan.seats,
 		trial_ends_at: plan.trialEndsAt,
 		renews_at: plan.renewsAt,
 		limits: {
@@ -472,6 +486,24 @@ export function refreshPlanInBackground(options: PlanOptions = {}): void {
  */
 export function upgradeLine(what: string, plan: RelayPlanName = "pro"): string {
 	return `${what} is part of ${PLAN_LABELS[plan]}. Run \`relay upgrade\` to start it, or \`relay plan\` to see the plan this machine is on.`;
+}
+
+/**
+ * What a refusal says instead when this machine is Free only because it could
+ * not ask: signed in, and no answer from the last three days.
+ *
+ * The account may well be paying. "Part of Pro, run relay upgrade" would then
+ * tell somebody who has Pro to buy it, so the line says what actually happened
+ * and the command that asks again.
+ */
+export const UNREACHABLE_LINE = `This machine could not reach Relay to ask which plan your account is on, so it runs as ${PLAN_LABELS.free} until it can. Run \`relay plan --refresh\` to ask again.`;
+
+/**
+ * The line a refusal ends with: the plan that includes `what`, or — when the
+ * machine only fell back to Free because Relay could not be reached — that.
+ */
+export function refusalLine(what: string, freshness: PlanFreshness | undefined, plan: RelayPlanName = "pro"): string {
+	return freshness === "offline" ? UNREACHABLE_LINE : upgradeLine(what, plan);
 }
 
 /** How a person's plan reads in one line: the plan, where it comes from, and when it ends. */

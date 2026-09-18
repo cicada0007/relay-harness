@@ -8,6 +8,7 @@
  * doing the work someone actually installed it for.
  */
 
+import { hostname } from "node:os";
 import { VERSION as RELAY_VERSION } from "../../config.js";
 import { claimMessage, relayServerOrigin } from "./constants.js";
 import { type ProducerIdentity, signClaim } from "./identity.js";
@@ -18,6 +19,8 @@ export interface DeviceLoginPorts {
 	sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 	now: () => number;
 	env?: NodeJS.ProcessEnv;
+	/** The machine's name; `os.hostname()` unless a test says otherwise. */
+	hostname?: () => string;
 }
 
 export interface DeviceStart {
@@ -47,6 +50,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_LIFETIME_SECONDS = 900;
 /** Transport blips are not a reason to abandon a login the user is completing. */
 const MAX_TRANSPORT_FAILURES = 5;
+/** The longest machine label the server stores. */
+const MAX_LABEL_CHARACTERS = 64;
 
 async function postJson(
 	ports: DeviceLoginPorts,
@@ -105,21 +110,26 @@ export async function startDeviceLogin(
 		if (!nonce) return { kind: "unreachable", detail: `challenge returned ${challenge.status}` };
 
 		const message = claimMessage({ origin, producerId: identity.producerId, nonce });
-		const started = await postJson(
-			ports,
-			`${origin}/api/device/start`,
-			{
-				producer_id: identity.producerId,
-				public_key_pem: identity.publicKeyPem,
-				nonce,
-				signature: signClaim(identity, message),
-				platform: devicePlatform(),
-				// The body schema is strict and the version is bounded; a version string
-				// with an unexpected character must not be the reason a login fails.
-				...(deviceVersion() ? { relay_version: deviceVersion() } : {}),
-			},
-			signal,
-		);
+		const label = labelOf(ports);
+		const startBody = (withLabel: boolean): Record<string, string> => ({
+			producer_id: identity.producerId,
+			public_key_pem: identity.publicKeyPem,
+			nonce,
+			signature: signClaim(identity, message),
+			platform: devicePlatform(),
+			// The body schema is strict and the version is bounded; a version string
+			// with an unexpected character must not be the reason a login fails.
+			...(deviceVersion() ? { relay_version: deviceVersion() } : {}),
+			...(withLabel && label !== undefined ? { machine_label: label } : {}),
+		});
+		let started = await postJson(ports, `${origin}/api/device/start`, startBody(true), signal);
+		/* AN OLDER SERVER REFUSES THE LABEL. Its schema is strict, so a field it
+		   does not know is a 400 — and the 400 comes before the nonce is spent,
+		   so the same request without the label is one it would have accepted.
+		   A name on a card is never the reason a sign-in fails. */
+		if (started.status === 400 && label !== undefined) {
+			started = await postJson(ports, `${origin}/api/device/start`, startBody(false), signal);
+		}
 		if (started.status === 429) return { kind: "rate-limited", retryAfterSeconds: started.retryAfter };
 		if (started.status === 401) return { kind: "rejected", detail: "the machine's claim was not accepted" };
 		if (started.status !== 200) {
@@ -223,6 +233,36 @@ function devicePlatform(): string {
 			return process.platform;
 		default:
 			return "other";
+	}
+}
+
+/**
+ * What the machine is called, for its owner's list of machines on relayevals.com.
+ *
+ * The hostname, with anything that is not printable taken out, runs of
+ * whitespace made one space, and cut to 64 characters — the server's limit, in
+ * characters rather than bytes, so a name is cut where a person would cut it.
+ * Undefined when nothing printable is left, and then nothing is sent.
+ *
+ * A hostname often carries a person's name ("Dana's MacBook Pro"), which is
+ * why the server shows it to that account alone and to no team or staff page.
+ */
+export function machineLabel(name: string): string | undefined {
+	// Whitespace first, so a tab or a newline becomes a space rather than vanishing with the other control characters.
+	const printable = name
+		.replace(/\s/gu, " ")
+		.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "")
+		.replace(/ {2,}/gu, " ")
+		.trim();
+	const label = Array.from(printable).slice(0, MAX_LABEL_CHARACTERS).join("").trim();
+	return label.length > 0 ? label : undefined;
+}
+
+function labelOf(ports: DeviceLoginPorts): string | undefined {
+	try {
+		return machineLabel((ports.hostname ?? hostname)());
+	} catch {
+		return undefined;
 	}
 }
 

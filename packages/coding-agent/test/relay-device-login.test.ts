@@ -8,6 +8,7 @@ import {
 	awaitDeviceGrant,
 	type DeviceLoginPorts,
 	type DeviceStart,
+	machineLabel,
 	startDeviceLogin,
 } from "../src/core/relay-account/device-login.js";
 import { loadOrCreateProducerIdentity, loadProducerIdentity, signClaim } from "../src/core/relay-account/identity.js";
@@ -39,6 +40,7 @@ function fakePorts(responses: Array<{ status: number; body?: unknown; headers?: 
 		},
 		now: () => clock,
 		env: { RELAY_SERVER: "https://relay.test" },
+		hostname: () => "Dana's MacBook Pro.local",
 	};
 	return { ports, calls };
 }
@@ -138,7 +140,88 @@ describe("startDeviceLogin", () => {
 		]);
 		await startDeviceLogin(loadOrCreateProducerIdentity(scratchKey()), ports, new AbortController().signal);
 		const sent = Object.keys(calls[1]?.body as object).sort();
-		expect(sent).toEqual(["nonce", "platform", "producer_id", "public_key_pem", "relay_version", "signature"].sort());
+		expect(sent).toEqual(
+			["machine_label", "nonce", "platform", "producer_id", "public_key_pem", "relay_version", "signature"].sort(),
+		);
+	});
+
+	it("labels the machine with its hostname, for its owner's list of machines", async () => {
+		const { ports, calls } = fakePorts([
+			{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+			{ status: 200, body: { device_code: "dc", user_code: "RLAY-A1B2-C3D4" } },
+		]);
+		await startDeviceLogin(loadOrCreateProducerIdentity(scratchKey()), ports, new AbortController().signal);
+
+		expect((calls[1]?.body as Record<string, unknown>).machine_label).toBe("Dana's MacBook Pro.local");
+		// The challenge carries nothing about the machine.
+		expect(calls[0]?.body).toEqual({});
+	});
+
+	it("asks again without the label when an older server refuses a field it does not know", async () => {
+		/* The server's schema is strict, and one from before the label answers
+		   400 — before it spends the nonce. The same request without the label is
+		   the one it always accepted, so the sign-in goes on. */
+		const { ports, calls } = fakePorts([
+			{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+			{ status: 400, body: { error: "invalid_request" } },
+			{ status: 200, body: { device_code: "dc", user_code: "RLAY-A1B2-C3D4" } },
+		]);
+		const outcome = await startDeviceLogin(
+			loadOrCreateProducerIdentity(scratchKey()),
+			ports,
+			new AbortController().signal,
+		);
+
+		expect(outcome.kind).toBe("started");
+		expect(calls.map((c) => c.url)).toEqual([
+			"https://relay.test/api/device/challenge",
+			"https://relay.test/api/device/start",
+			"https://relay.test/api/device/start",
+		]);
+		expect(calls[1]?.body).toHaveProperty("machine_label");
+		expect(calls[2]?.body).not.toHaveProperty("machine_label");
+		expect((calls[2]?.body as Record<string, unknown>).nonce).toBe("nonce-value-long-enough");
+	});
+
+	it("sends no label when the hostname has nothing printable in it, and asks only once", async () => {
+		const { ports, calls } = fakePorts([
+			{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+			{ status: 400, body: { error: "invalid_request" } },
+		]);
+		ports.hostname = () => "\u0000\u200b";
+
+		const outcome = await startDeviceLogin(
+			loadOrCreateProducerIdentity(scratchKey()),
+			ports,
+			new AbortController().signal,
+		);
+
+		expect(outcome.kind).toBe("unreachable");
+		expect(calls).toHaveLength(2);
+		expect(calls[1]?.body).not.toHaveProperty("machine_label");
+	});
+});
+
+describe("machineLabel", () => {
+	it("keeps a hostname as it is", () => {
+		expect(machineLabel("build-box-01")).toBe("build-box-01");
+		expect(machineLabel("Dana’s MacBook Pro")).toBe("Dana’s MacBook Pro");
+	});
+
+	it("takes out what is not printable and makes whitespace one space", () => {
+		expect(machineLabel("  studio\n\tbox\u0007 ")).toBe("studio box");
+		// Bidirectional overrides and zero-width characters can make a name read as another.
+		expect(machineLabel("lap\u202etop\u200b")).toBe("laptop");
+		expect(machineLabel("\u0000\u0001")).toBeUndefined();
+		expect(machineLabel("   ")).toBeUndefined();
+	});
+
+	it("cuts at 64 characters, never inside one", () => {
+		expect(machineLabel("a".repeat(100))).toBe("a".repeat(64));
+		const emoji = "😀".repeat(70);
+		const label = machineLabel(emoji) ?? "";
+		expect(Array.from(label)).toHaveLength(64);
+		expect(label).toBe("😀".repeat(64));
 	});
 
 	it("reports a refused claim as refused, not as an outage", async () => {

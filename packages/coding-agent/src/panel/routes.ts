@@ -31,7 +31,6 @@ import {
 import { changeRemote, type RemoteAgentControl } from "../core/fleet/remote.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
-import { signOutOfRelay } from "../core/relay-account/sign-out.js";
 import type { ControlCommandView, PanelBoard, PanelEvent, PanelOverview, PanelRunsIndex } from "./api-types.js";
 import type { AuditLog } from "./audit.js";
 import type { CliJobs, CliJobView } from "./cli-jobs.js";
@@ -113,8 +112,8 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			break;
 		case "relay":
 			if (rest[0] === "sign-out" && method === "POST") {
-				const result = signOutOfRelay(setup.accountPath);
-				await audit.append("relay.sign-out");
+				const result = await services.relaySignIn.signOut(setup.accountPath);
+				await audit.append("relay.sign-out", undefined, { revoked: result.revoked });
 				return result;
 			}
 			if (rest[0] === "sign-in") {

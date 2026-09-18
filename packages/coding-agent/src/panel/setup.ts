@@ -14,6 +14,7 @@ import type { ModelRegistry } from "../core/model-registry.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../core/provider-display-names.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
+import { describeRelayLogout, logOutOfRelay } from "../core/relay-account/logout.js";
 import { isRelayAccountLinked, loadRelayAccount } from "../core/relay-account/store.js";
 import type { SettingsManager } from "../core/settings-manager.js";
 import { getRecommendedModels, RECOMMENDED_CONNECT_PROVIDERS } from "../modes/interactive/onboarding-steps.js";
@@ -22,6 +23,7 @@ import type {
 	OnboardingStep,
 	PanelModel,
 	PanelProvider,
+	PanelRelaySignOut,
 	PanelSetup,
 	ProviderSignInView,
 	RelaySignInView,
@@ -240,6 +242,22 @@ export class RelaySignIn {
 		this.driver?.cancel();
 		this.view = { phase: "idle" };
 		return this.current();
+	}
+
+	/**
+	 * Signs out the way the terminal does (core/relay-account/logout.ts): the server revokes the token, then the account
+	 * goes from this machine whatever it answered. Here because the ports are, so a test's fake server sees the request.
+	 */
+	async signOut(accountPath?: string): Promise<PanelRelaySignOut> {
+		const result = await logOutOfRelay({
+			...(accountPath === undefined ? {} : { accountPath }),
+			fetch: this.ports.fetch,
+		});
+		return {
+			kind: result.kind,
+			revoked: result.kind === "signed-out" && result.revoked,
+			message: describeRelayLogout(result),
+		};
 	}
 
 	dispose(): void {

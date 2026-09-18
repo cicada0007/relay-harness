@@ -176,6 +176,14 @@ export interface PanelSetup {
 	relay: PanelRelayAccount;
 }
 
+/** What `POST relay/sign-out` did. The sentence is the terminal's, so both surfaces say the same thing. */
+export interface PanelRelaySignOut {
+	kind: "signed-out" | "not-signed-in";
+	/** Whether the server confirmed it revoked the machine's token. False when there was nothing to sign out of. */
+	revoked: boolean;
+	message: string;
+}
+
 export type SignInPhase = "idle" | "starting" | "waiting" | "linked" | "failed";
 
 export interface RelaySignInView {

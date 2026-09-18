@@ -169,7 +169,7 @@ Every change made from the panel, newest first, with before and after where ther
 
 ### Settings
 
-- The Relay account, with sign-out.
+- The Relay account, with sign-out, which asks relayevals.com to revoke the machine's token as `relay logout` does.
 - The relayevals.com control room (relayevals.com/control): whether this machine syncs with it and takes its commands, the last sync and its error, and switches for both. See [Remote sync](remote.md).
 - Retention, and what is older than it in each repository, with Prune now.
 - Integrations: GitHub, sandboxed checks, environment keys.

@@ -27,12 +27,27 @@
  * command sent from relayevals.com. All three ask `checkQueuePlan`, so a limit
  * cannot be walked around by using a different door, and a limit added later
  * is added once.
+ *
+ * ── A MACHINE THAT COULD NOT ASK IS NOT TOLD TO PAY ──
+ *
+ * A signed-in machine with no answer from Relay in three days runs as Free
+ * (plan freshness "offline"). The limit holds until it can ask, but its
+ * refusal says Relay could not be reached and that `relay plan --refresh` asks
+ * again, rather than naming a plan the account may already be paying for.
  */
 
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { HEARTBEAT_STALE_MS, QueueStore, type RepoIdentity, runningSupervisor } from "@relay/supervisor";
-import { type PlanLimits, type PlanState, relayPlan, upgradeLine } from "../relay-account/plan.js";
+import {
+	type PlanFreshness,
+	type PlanLimits,
+	type PlanState,
+	refusalLine,
+	relayPlan,
+	UNREACHABLE_LINE,
+	upgradeLine,
+} from "../relay-account/plan.js";
 
 /**
  * A plan limit said no. The message is the sentence to show.
@@ -71,11 +86,16 @@ export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
 	const state = await relayPlan({ agentDir: work.agentDir });
 	const { limits } = state.plan;
 	if (limits.queueRepositories !== null) {
-		const refusal = secondRepositoryRefusal(limits, await busyQueues(work.home, work.repo), work.what);
+		const refusal = secondRepositoryRefusal(
+			limits,
+			await busyQueues(work.home, work.repo),
+			work.what,
+			state.freshness,
+		);
 		if (refusal !== undefined) throw new PlanRefusal(refusal);
 	}
 	if (work.unattended === true) {
-		const refusal = unattendedRefusal(limits);
+		const refusal = unattendedRefusal(limits, state.freshness);
 		if (refusal !== undefined) throw new PlanRefusal(refusal);
 	}
 	return state;
@@ -137,6 +157,8 @@ export function secondRepositoryRefusal(
 	busy: readonly BusyQueue[],
 	/** `add` is putting new work in; `run` is working what is already there. */
 	what: "add" | "run" = "add",
+	/** Where the plan came from. "offline" is a signed-in machine that could not ask, and says so. */
+	freshness?: PlanFreshness,
 ): string | undefined {
 	const allowed = limits.queueRepositories;
 	if (allowed === null) return undefined;
@@ -153,7 +175,7 @@ export function secondRepositoryRefusal(
 		what === "run"
 			? "Stop it with `relay queue stop` there, or wait for it to finish."
 			: `Finish or remove ${one ? "those tasks" : "that work"} to use the queue here.`,
-		upgradeLine("Working several repositories at once"),
+		refusalLine("Working several repositories at once", freshness),
 	].join(" ");
 }
 
@@ -165,10 +187,11 @@ function describeWork(queue: BusyQueue): string {
 }
 
 /** The refusal for `--unattended`, or undefined when the plan includes it. */
-export function unattendedRefusal(limits: PlanLimits): string | undefined {
-	return limits.unattended
-		? undefined
-		: `Unattended runs keep working after the terminal closes, and ${lowerFirst(upgradeLine("that"))} A run in an open terminal works on every plan: drop --unattended.`;
+export function unattendedRefusal(limits: PlanLimits, freshness?: PlanFreshness): string | undefined {
+	if (limits.unattended) return undefined;
+	const why =
+		freshness === "offline" ? `Free does not include them. ${UNREACHABLE_LINE}` : lowerFirst(upgradeLine("that"));
+	return `Unattended runs keep working after the terminal closes, and ${why} A run in an open terminal works on every plan: drop --unattended.`;
 }
 
 function lowerFirst(line: string): string {

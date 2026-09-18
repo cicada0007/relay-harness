@@ -3,9 +3,9 @@
  * notifications, and the benchmark folder the Experiments page reads.
  */
 
-import type { PanelSettingsView } from "../../../src/panel/api-types.js";
+import type { PanelRelaySignOut, PanelSettingsView } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
-import { confirmButton, h, replace } from "../dom.js";
+import { confirmButton, h, replace, toast } from "../dom.js";
 import { ago, bytes, DASH, dateTime } from "../format.js";
 import { act, FieldSet, flag, kv, pageHead, section, table } from "../ui.js";
 import type { View, ViewContext } from "./types.js";
@@ -56,16 +56,19 @@ export function settingsView(context: ViewContext): View {
 								h(
 									"div",
 									{},
-									confirmButton("Sign out of Relay", "Click again to sign out", () =>
-										act(
-											() => api.post("relay/sign-out"),
-											"Signed out. Checks run on this machine from the next run.",
-											() => {
+									confirmButton("Sign out of Relay", "Click again to sign out", () => {
+										api.post<PanelRelaySignOut>("relay/sign-out")
+											.then((result) => {
+												// Signed out either way; a token the server did not revoke is said louder.
+												toast(
+													result.message,
+													result.kind === "signed-out" && !result.revoked ? "error" : "info",
+												);
 												context.refreshShell();
 												return refresh();
-											},
-										),
-									),
+											})
+											.catch((error: Error) => toast(error.message, "error"));
+									}),
 								),
 							]
 						: [

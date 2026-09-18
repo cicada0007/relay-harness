@@ -116,9 +116,9 @@ import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../..
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
-import { signOutOfRelay } from "../../core/relay-account/sign-out.js";
+import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
-import { loadRelayAccount } from "../../core/relay-account/store.js";
+import { isRelayAccountLinked, loadRelayAccount } from "../../core/relay-account/store.js";
 import { type RelayAccountStatus, USAGE_REPORT_CONTENTS } from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
@@ -9690,7 +9690,7 @@ export class InteractiveMode {
 	 *
 	 * Nothing here can fail in a way the user has to resolve. No account at all is
 	 * a supported, complete state and reads like one, and nothing here contacts the
-	 * server except a sign-in the user started.
+	 * server except a sign-in or a sign-out the user started.
 	 */
 	private async handleAccountCommand(text: string, args: string): Promise<void> {
 		const command = args.trim().toLowerCase().replace(/\s+/gu, " ") || "status";
@@ -9701,13 +9701,15 @@ export class InteractiveMode {
 		}
 
 		if (command === "logout") {
-			// What a sign-out IS lives in core/relay-account/sign-out.ts, where a test
-			// can reach it. This branch owns only the sentence the user reads.
-			if (signOutOfRelay().kind === "not-signed-in") {
-				this.showStatus("This machine is not signed in to Relay.");
-				return;
-			}
-			this.showStatus("Signed out of Relay. Nothing about how the agent runs changes.");
+			// What a sign-out IS lives in core/relay-account/logout.ts, where a test
+			// can reach it: the server revokes the token, then the files go whatever
+			// it answered. This branch owns only when the user reads the sentence.
+			if (isRelayAccountLinked()) this.showStatus("Signing out of Relay...");
+			const result = await logOutOfRelay();
+			this.showStatus(
+				describeRelayLogout(result),
+				result.kind === "signed-out" && !result.revoked ? "warning" : "dim",
+			);
 			return;
 		}
 
