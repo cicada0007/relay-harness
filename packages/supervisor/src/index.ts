@@ -68,6 +68,14 @@ export {
 	sendControl,
 } from "./control.js";
 export {
+	COVERAGE_REPORTS,
+	type CoverageReport,
+	type FileCoverage,
+	parseCobertura,
+	parseLcov,
+	readCoverageReport,
+} from "./coverage.js";
+export {
 	type BrowserTestConfig,
 	type Confidence,
 	type DetectedCommand,
@@ -78,6 +86,29 @@ export {
 	proposeBlueprint,
 } from "./detect.js";
 export { newRunId, RunEventLog, runDirFor } from "./events.js";
+export {
+	describeNothingToSuggest,
+	type ExcludedSuggestion,
+	type ExclusionCause,
+	type ExistingTask,
+	type FirstTaskSuggestions,
+	pickSuggestions,
+	type RankedSuggestions,
+	rankSuggestions,
+	SCORE,
+	SUGGESTION_COUNT,
+	SUGGESTION_LABELS,
+	type SuggestedTask,
+	type SuggestFirstTasksOptions,
+	type SuggestionInputs,
+	type SuggestionIssue,
+	type SuggestionKind,
+	scanTodoNotes,
+	suggestFirstTasks,
+	type TaskSuggestion,
+	type TodoFile,
+	type TodoNote,
+} from "./first-task.js";
 export {
 	type CommandOptions,
 	commandSucceeded,
@@ -103,15 +134,21 @@ export {
 	type GitHubTokenSource,
 	getIssue,
 	type IssueDetails,
+	issueBrief,
+	type LinkedPullRequest,
+	linkedPullRequest,
 	listMergedPullRequests,
 	listOpenIssuesWithLabel,
+	listRecentIssuesWithLabel,
 	listRevertCommits,
 	type MergedPullRequest,
+	priorityFromLabels,
 	type RevertCommit,
 	resolveGitHubToken,
 } from "./github.js";
 export type { WorkflowOrigin } from "./github-actions.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
+export { type LintFindings, parseLintFindings } from "./lint-findings.js";
 export { newPlanId, type PlanRecord, planFileFor, readPlanRecord, writePlanRecord } from "./plans.js";
 export { GitHubPublisher, type GitHubPublisherOptions, pullRequestBody, pullRequestTitle } from "./publish.js";
 export { classifyChange } from "./report/classify.js";
@@ -131,7 +168,14 @@ export {
 	TASK_REPORTS_DIR,
 	taskReportPath,
 } from "./report/format.js";
-export { parseJUnit, type TestRecord, type TestStatus, type TestTotals, totalsOf } from "./report/junit.js";
+export {
+	type ParseJUnitOptions,
+	parseJUnit,
+	type TestRecord,
+	type TestStatus,
+	type TestTotals,
+	totalsOf,
+} from "./report/junit.js";
 export type {
 	DatedLine,
 	FileStatus,
@@ -192,10 +236,13 @@ export {
 	describeBlueprintContents,
 	describeOutcome,
 	emptySetupRecord,
+	type FailingTest,
+	failingTests,
 	formatDeferred,
 	formatSetupDuration,
 	formatSetupStep,
 	isVerified,
+	MAX_FAILING_TESTS,
 	pendingSetupCommands,
 	projectSetup,
 	readSetupRecord,

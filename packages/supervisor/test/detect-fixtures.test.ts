@@ -372,5 +372,12 @@ describe("detectBlueprint on a repository with a failing test", () => {
 			},
 		]);
 		expect(detected.sources).toEqual(["package-lock.json", "package.json scripts"]);
+		// REPO-11: the JUnit variant's failing tests are kept on the plain command's line, which failed the same way.
+		expect(detected.steps.find((step) => step.field === "test")).toMatchObject({
+			command: "npm run test",
+			outcome: "failed",
+			tests: { tests: 2, failed: 1, skipped: 0 },
+			failing: [{ name: "takes the discount off once", file: "test/checks.js" }],
+		});
 	});
 });

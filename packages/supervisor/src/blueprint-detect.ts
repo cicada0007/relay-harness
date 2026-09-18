@@ -100,12 +100,17 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			options.log?.(formatSetupStep(tried.step));
 			options.onStep?.(tried.step);
 		};
-		const keepPassing = async (field: OmittedCommand["field"], commands: string[]): Promise<string[]> => {
+		const keepPassing = async (
+			field: OmittedCommand["field"],
+			commands: string[],
+			/** What the JUnit variant of the command found, for the plain command when it fails the same way. */
+			found?: Pick<SetupStep, "tests" | "failing">,
+		): Promise<string[]> => {
 			const kept: string[] = [];
 			for (const command of commands) {
 				options.log?.(`trying ${field}: ${command}`);
 				const tried = await trySetup(field, command);
-				keep(tried);
+				keep(found && !commandSucceeded(tried.run) ? { ...tried, step: { ...tried.step, ...found } } : tried);
 				if (commandSucceeded(tried.run)) {
 					kept.push(command);
 				} else {
@@ -143,7 +148,13 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 				options.log?.(
 					`the JUnit variant ${commandSucceeded(tried.run) ? `wrote no ${path}` : describeFailure(tried.run, options.baseBranch).replace(/\.$/u, "")} (${formatSetupDuration(tried.step.durationMs)}); trying the plain command`,
 				);
-				test.push(...(await keepPassing("test", [plain])));
+				// REPO-11: a variant that failed with failing tests in its JUnit shows the tests failing, not the reporter. The
+				// plain command is still what is tried and kept (D-45); if it fails too, its line keeps which tests failed.
+				const found =
+					tried.step.failing && tried.step.failing.length > 0
+						? { ...(tried.step.tests ? { tests: tried.step.tests } : {}), failing: tried.step.failing }
+						: undefined;
+				test.push(...(await keepPassing("test", [plain], found)));
 			} else if (commandSucceeded(tried.run)) {
 				// A command that writes JUnit on its own, and did not this time: kept, without a file to read.
 				keep(tried);
