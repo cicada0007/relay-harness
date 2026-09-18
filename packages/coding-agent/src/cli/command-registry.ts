@@ -76,7 +76,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue"],
-		usage: "queue <add|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|unquarantine|policy|prune>",
+		usage: "queue <add|suggest|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|unquarantine|policy|prune>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",
 		description:
 			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run on the final commit, in a fresh Relay sandbox when this machine is signed in and in a clean checkout otherwise; a task that fails twice is parked and the queue moves on.",
@@ -97,6 +97,15 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"queue add '#42' --priority high",
 			"queue add --from-label relay",
 		],
+	},
+	{
+		path: ["queue", "suggest"],
+		usage: "queue suggest [--pick <n>]",
+		summary: "Suggest three first tasks for the repository, and add the one you choose",
+		description:
+			"Suggestions come from what setup found (failing tests, lint errors), open GitHub issues labelled good first issue, help wanted or bug without a linked pull request, a coverage report the repository already has, and TODO and FIXME notes. Anything touching a path the blueprint's scope denies is left out. At a terminal it asks which to add, or takes your own task instead; the choice is only queued, and nothing runs until `queue run`.",
+		options: ["--pick <n>          Add the nth suggestion without asking"],
+		examples: ["queue suggest", "queue suggest --pick 1"],
 	},
 	{
 		path: ["queue", "plan"],

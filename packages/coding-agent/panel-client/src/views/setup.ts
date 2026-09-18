@@ -14,6 +14,7 @@ import { addWork, api, type CliJob, queuePath } from "../api.js";
 import { type Child, h, onEnter, replace, toast } from "../dom.js";
 import { plural } from "../format.js";
 import { ATTACHED_RUN_NOTE, runButton, runStarted } from "../ui.js";
+import { firstTasks } from "./first-tasks.js";
 import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View, ViewContext } from "./types.js";
 
@@ -29,6 +30,13 @@ export function setupView(context: ViewContext): View {
 	let screen: SetupScreen | undefined;
 	// Flows in progress keep their own element, so a refresh does not reset what the person is doing.
 	const flows = new Map<string, HTMLElement>();
+	// F4 (REPO-11): the first tasks for the repository the task step is on, kept across refreshes like a flow.
+	const suggestions = firstTasks({
+		ownTask: "Or write your own task below.",
+		onAdded: () => void refresh(),
+	});
+	// The repository the task step was last pointed at, so a refresh does not put its picker back on the first one.
+	let taskQueue: string | undefined;
 
 	const poll = <T>(path: string, done: (value: T) => boolean, update: (value: T) => void): void => {
 		const timer = window.setInterval(() => {
@@ -794,6 +802,8 @@ export function setupView(context: ViewContext): View {
 					added = true;
 					toast("Repository added.");
 				}
+				// Setup's findings are what the first tasks come from, so they are read again once it is done.
+				suggestions.reload();
 				void refresh();
 			},
 		});
@@ -823,6 +833,13 @@ export function setupView(context: ViewContext): View {
 			return h("p", { class: "faint" }, "Add a repository first.");
 		}
 		const select = repoSelect();
+		if (taskQueue !== undefined && queues.some((queue) => queue.key === taskQueue)) select.value = taskQueue;
+		const chosen = () => (queues.length > 1 ? select.value : (queues[0]?.key ?? ""));
+		select.addEventListener("change", () => {
+			taskQueue = chosen();
+			suggestions.show(taskQueue);
+		});
+		suggestions.show(chosen());
 		const textarea = h("textarea", {
 			placeholder: "Fix the session expiry off-by-one, with a test that shows it.",
 			"aria-label": "What to do",
@@ -832,6 +849,7 @@ export function setupView(context: ViewContext): View {
 			"div",
 			{ class: "stack" },
 			queues.length > 1 ? h("label", { class: "field" }, "Repository", select) : null,
+			suggestions.element,
 			h("label", { class: "field" }, "What to do", textarea),
 			h(
 				"div",

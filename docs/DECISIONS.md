@@ -192,6 +192,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - `runs/<run-id>/events.jsonl` per run, and `runs/unattended.log` for detached runs.
 - **Reason:** nothing lands in the repository or next to it except the blueprint and the task branches.
 - **Amended 18 Sep 2026 (D-64, REPO-03):** `setup.json` joins them. It records which blueprint commands passed on this machine, which the ten-minute guard put off, which failed with their failing tests, the commit setup ran on, and whether the working tree was clean. It lives beside the queue, not in the blueprint, because the blueprint is shared by committing it and a command that passed on one machine has not passed on the next. A record that is there but cannot be read counts for nothing, so a damaged record cannot turn a command that failed here into a gate; every command is tried once again.
+- **Amended 19 Sep 2026 (D-64, REPO-11):** `setup.json` also keeps what a failing command found, on that command's `unverified` entry: for a test command, the names of up to 20 failing tests from its JUnit output, each with its file when a `file` attribute, a suite named by its path or the first stack frame inside the checkout names one; for a lint command, its error count, the files and up to 30 error lines, read from the shapes ESLint, tsc, Biome, ruff and the like print. Paths are relative to the repository, not the throwaway checkout. They are what the first-task suggester builds its briefs from, and they stay on the machine like the rest of the file (D-57).
 
 ### D-26 Pushing with a GitHub token
 
@@ -206,6 +207,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 
 - **Text:** the first line is the title; the whole text is the brief.
 - **Issue:** the title is the issue title; the brief is the title, the body and the issue URL. The pull request body says `Closes #<n>`.
+- **Amended 19 Sep 2026 (D-64, REPO-11):** the first-task suggester (`relay queue suggest`, a new queue's first run, the panel's Get started and repository page) reads open issues through this path, with the same token (D-07): one page of the most recently active open issues for each of `good first issue`, `help wanted` and `bug`, then the timelines of the best six, most promising first. An issue is never suggested while an open pull request is cross-referenced from it or one is linked in its Development box; GitHub's REST timeline does not say whether a Development link is open, so any link not undone counts. A chosen issue becomes exactly the task `relay queue add '#<n>'` makes, with this brief and a priority from its labels (D-06), so `issueBrief` and `priorityFromLabels` moved into the engine. No token, or no GitHub origin, and issues simply do not contribute; the screen says so in one line. Only the queue's task title ever leaves the machine, as for any task.
 
 ### D-29 A session stopped at its turn budget is still verified
 
@@ -356,6 +358,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - **pytest:** `--junitxml`.
   - **Jest** (which needs `jest-junit`), **Go** and **Cargo** get none.
   - A JUnit variant that fails, or writes no file, is replaced by the plain command, which is tried in turn. A quirk in how a runner takes reporter flags never costs a project its test gate.
+- **Amended 19 Sep 2026 (D-64, REPO-11):** a variant that fails with failing tests in the JUnit file it wrote has shown the tests failing, not a quirk. The plain command is still what is tried and kept, but when it fails too, its setup line keeps the variant's test counts and failing test names, so a repository whose tests fail at setup gets them as a first task rather than only an exit code.
 - **Never committed:** the supervisor adds `/.relay/junit/` to the repository's `info/exclude`, which every worktree shares. The same gates also run inside a task's session, and their JUnit output there never lands in the task's commit.
 
 ## 2026-09-16

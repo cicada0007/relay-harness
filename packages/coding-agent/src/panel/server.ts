@@ -30,6 +30,7 @@ import { VerifyJobs } from "./repos-view.js";
 import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
 import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
+import { TaskSuggestions } from "./suggestions.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
 const STREAM_POLL_MS = 1000;
@@ -48,6 +49,8 @@ export interface PanelServerOptions {
 	cliJobs?: CliJobs;
 	github?: GitHubHistorySource;
 	fleet?: FleetReader;
+	/** The first-task suggestions (REPO-11); tests replace what reads them. */
+	suggestions?: TaskSuggestions;
 	/** Starts and stops `relay remote`'s background agent when Settings turns sync on or off. */
 	remoteAgent?: RemoteAgentControl;
 	/** Starts a queue run in the background; tests replace it. */
@@ -119,6 +122,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		verifyJobs,
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
 		remoteAgent: options.remoteAgent ?? remoteAgent,
+		suggestions: options.suggestions ?? new TaskSuggestions(),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 	};
 	const streams = new Set<ServerResponse>();

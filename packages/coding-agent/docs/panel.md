@@ -48,6 +48,15 @@ The page opens with Relay's version and "Relay never bills for models; this uses
   - build put off by the ten-minute guard, as not yet verified;
   - the file it saved and what the file holds.
 - **A command that did not pass** can be edited in its own line and tried again, or tried again as it is ("Try it now" for one put off). It runs once in a clean checkout of the base branch, after the install commands that passed, and its result replaces its line. The blueprint takes it only if it passes. Only a line the screen shows that did not pass can be tried this way, as one line of shell under that line's field; a command that passes is changed in the blueprint's editor on the Repos page. Each try is in the audit log with the command it ran.
+- **Adding the first task** opens on [first tasks](#first-tasks) for the repository, then the field for your own task. They are read again once a repository's setup finishes.
+
+#### First tasks
+
+Three things Relay could do first on the repository, the same three `relay queue suggest` prints ([Suggest a first task](queue.md#suggest-a-first-task)): tests setup found failing, small open issues labelled `good first issue`, `help wanted` or `bug` with no open linked pull request, lint errors, coverage gaps from a report the repository already has, and TODO notes. Each shows where it came from, the files it touches, and **What the task will say**, its brief word for word.
+
+**Add to the queue** adds it with that brief, and the audit log records it as a `task.add` with the kind of suggestion. Nothing starts: a run is started from the run step or the queue, as for any task. A suggestion already in the queue is not offered again, and one the page still shows after that is refused with a line saying so.
+
+Without a GitHub token, or when origin is not on GitHub, a line under the suggestions says issues are not among them. The suggestions are kept for ten minutes per repository, and read again at once when setup runs again or the queue changes.
 
 ### Overview
 
@@ -103,6 +112,7 @@ Each repository with a queue:
 A repository opens on:
 - **Blueprint:** its commands, with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result as the terminal's timed line, with test counts from JUnit output. Both name any field the blueprint's reader passed over.
 - **Setup on this machine:** the latest line of each command setup tried, the commit it ran on, whether the working tree was clean, and the commands that are not gates here yet, with **Try them now**, which runs the setup screen again for what is waiting;
+- **First tasks:** the three [first-task suggestions](#first-tasks), with **Add to the queue**;
 - **Secrets:** names only;
 - **Scope:** the files a task may change;
 - **Worktrees:** with prune for those whose folders are gone;
@@ -229,6 +239,7 @@ relay queue split t0007 "Move the loader" "Test the loader"
 relay queue message t0005 "Use the fixture in test/data"
 relay queue cancel t0008 --note "Not needed"
 relay queue quarantine "a leaked key"
+relay queue suggest --pick 1          # add the first of the three first-task suggestions
 relay queue prune --days 90
 relay learning snapshot "before the refactor"
 ```

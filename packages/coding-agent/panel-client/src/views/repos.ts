@@ -16,6 +16,7 @@ import { api, queuePath, repoPath } from "../api.js";
 import { confirmButton, h, replace, statusChip, toast } from "../dom.js";
 import { ago, bytes, DASH, dateTime, duration, firstLine, usd } from "../format.js";
 import { act, FieldSet, flag, kv, pageHead, section, table } from "../ui.js";
+import { firstTasks } from "./first-tasks.js";
 import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View } from "./types.js";
 
@@ -95,6 +96,11 @@ export function repoView(key: string): View {
 	// Trying what is not yet verified runs setup again for this repository, shown as the setup screen (REPO-03). The
 	// screen keeps its own element, so a refresh of the page does not reset it.
 	let setupJob: SetupScreen | undefined;
+	// F4 (REPO-11): three first tasks, kept across refreshes, and read again once setup has run here again.
+	const suggestions = firstTasks({
+		ownTask: h("span", {}, "Or write your own task in ", h("a", { href: `#/${queuePath(key)}` }, "its queue"), "."),
+	});
+	suggestions.show(key);
 
 	async function refresh(): Promise<void> {
 		detail = await api.get<PanelRepoDetail>(repoPath(key));
@@ -267,6 +273,15 @@ export function repoView(key: string): View {
 						? h("details", {}, h("summary", {}, "The file"), h("pre", { class: "term" }, repo.blueprintText))
 						: null,
 			),
+			section(
+				"First tasks",
+				h(
+					"p",
+					{ class: "muted small" },
+					"From what setup found, open issues labelled good first issue, help wanted or bug, a coverage report if there is one, and TODO notes. Adding one puts it in the queue with its brief; nothing runs until a run starts.",
+				),
+				suggestions.element,
+			),
 			h(
 				"div",
 				{ class: "split" },
@@ -400,7 +415,12 @@ export function repoView(key: string): View {
 	function trySetup(): void {
 		if (!detail) return;
 		setupJob?.dispose();
-		const screen = setupScreen({ onSettled: () => void refresh() });
+		const screen = setupScreen({
+			onSettled: () => {
+				suggestions.reload();
+				void refresh();
+			},
+		});
 		setupJob = screen;
 		api.post<RepoJobView>("repos", { path: detail.path })
 			.then((job) => {
