@@ -299,6 +299,23 @@ export interface RepoJobView {
 	saved?: string;
 	/** The fields of the blueprint this version passed over (D-64). */
 	warnings: string[];
+	/**
+	 * The one offer to commit the blueprint this setup wrote (REPO-07): shown once setup is done, until it is answered
+	 * here or in the terminal. Absent when there is nothing a commit could do.
+	 */
+	commitOffer?: {
+		/** The branch checked out in the repository, which the commit goes on. */
+		branch: string;
+		question: string;
+		/** The file is new to the branch. */
+		newFile: boolean;
+		/** The change, as `git diff` shows it. */
+		diff: string;
+		/** How to commit it later, named for this install. */
+		later: string;
+	};
+	/** What came of the answer to the offer. */
+	commitAnswer?: { answer: "yes" | "no"; line: string; commit?: string; failed?: boolean };
 }
 
 /** One of the F4 screen's first tasks (LOGIN_PLAN §2 F4, REPO-11), as the terminal's `queue suggest` shows it. */
@@ -485,12 +502,19 @@ export interface PanelRepoDetail extends PanelRepoRow {
 	/** The fields of the blueprint this version does not know, which it passes over (D-64). */
 	blueprintWarning?: string;
 	commands?: {
+		/** The schema version the file says it is in (D-64). */
+		version?: number;
 		runtime?: string;
+		packageManager?: string;
 		initialize: string[];
+		/** `initialize` is not in the file, and came from the package manager. */
+		initializeFromPackageManager?: boolean;
 		maintenance: string[];
 		test: string[];
 		lint: string[];
 		build: string[];
+		/** Recorded, not run: a browser suite is a gate only when it is also under test. */
+		browserTests: string[];
 		services: string[];
 		workingDirectory?: string;
 	};
@@ -538,6 +562,11 @@ export interface VerifyJobView {
 	message?: string;
 	/** The fields of the blueprint this version passed over (D-64). */
 	warnings: string[];
+	/**
+	 * Read back from `setup.json` beside the queue (REPO-07): run by `relay blueprint verify`, or by Verify now longer
+	 * ago than the panel keeps its own. Its steps have no output.
+	 */
+	kept?: boolean;
 }
 
 export interface PanelDaemon {

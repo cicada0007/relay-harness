@@ -19,7 +19,7 @@ describe("prepareBlueprint with a blueprint a newer relay wrote (D-64)", () => {
 	});
 
 	it("loads it, logs the warning once for the queue log, hands it back, and leaves the file as it was", async () => {
-		const text = "version: 2\ntest: npm test\nbrowser_tests:\n  command: npm run test:browser\n";
+		const text = "version: 2\ntest: npm test\nnotifications:\n  channel: builds\n";
 		mkdirSync(join(repo, ".relay"), { recursive: true });
 		writeFileSync(join(repo, ".relay", "blueprint.yaml"), text);
 		const lines: string[] = [];
@@ -32,7 +32,7 @@ describe("prepareBlueprint with a blueprint a newer relay wrote (D-64)", () => {
 		});
 
 		const warning =
-			'.relay/blueprint.yaml: ignored the unknown fields "version", "browser_tests". A newer relay may have written them; if not, check their spelling.';
+			'.relay/blueprint.yaml is version 2, and this relay reads version 1: it loaded the fields it knows and ignored the unknown field "notifications". Update relay to read the file as it was written.';
 		expect(prepared.blueprint.test).toEqual(["npm test"]);
 		expect(prepared.written).toBeUndefined();
 		expect(prepared.warnings).toEqual([warning]);
@@ -151,6 +151,9 @@ describe("setting a repository up (REPO-03)", () => {
 		expect(stepLines).toEqual(lines.filter((line) => /^[✓✗] /u.test(line)));
 		expect(prepared.written).toBe(path);
 		expect(gateCommands(prepared.blueprint)).toEqual(["make test", "make build"]);
+		// D-64: the file says which schema it is written in, so a newer relay's changes can be told apart.
+		expect(readFileSync(path, "utf8")).toContain("\nversion: 1\ninitialize:\n");
+		expect(prepared.blueprint.version).toBe(1);
 
 		const record = await readSetupRecord(queueDir);
 		expect(record).toMatchObject({

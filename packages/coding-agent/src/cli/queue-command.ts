@@ -61,6 +61,7 @@ import {
 import { APP_NAME, getAgentDir } from "../config.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
+import { offerBlueprintCommit } from "../core/queue/blueprint-commit.js";
 import type { DeciderAccess } from "../core/queue/consults.js";
 import {
 	attachedProcessAlive,
@@ -110,12 +111,19 @@ import {
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
 
+import { askInTerminal } from "./terminal-question.js";
+
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
 /** The session checks its own time limit only between turns, so an attempt gets ten more minutes to wrap up. */
 const ATTEMPT_GRACE_MS = 10 * 60 * 1000;
 const MAX_TITLE_COLUMN = 56;
 const STATUS_ORDER = ["running", "queued", "verified", "parked"] as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long the offer to commit a new blueprint waits for an answer. A foreground run is often left to work through the
+ * night, so a question nobody answers must not hold it up.
+ */
+const COMMIT_OFFER_WAIT_MS = 60 * 1000;
 
 interface OpenQueue {
 	identity: RepoIdentity;
@@ -1165,6 +1173,19 @@ async function runForeground(
 		);
 		const blueprint = prepared.blueprint;
 		const gates = gateCommands(blueprint);
+		// REPO-07: at the end of a setup that wrote the blueprint and ended with a gate, the one offer to commit it, asked
+		// only of a person at this terminal, before the first-task screen. A run the panel started has no one here, and the
+		// setup screen makes the offer instead. The offer is a courtesy, so nothing it runs into stops the run.
+		if (prepared.written && gates.length > 0 && attachedTo === undefined) {
+			await offerBlueprintCommit({
+				repoPath: identity.path,
+				queueDir: dir,
+				ask: (question) => askInTerminal(question, COMMIT_OFFER_WAIT_MS, stop.signal),
+				log,
+			}).catch((error: unknown) => {
+				log(`could not offer to commit the blueprint: ${error instanceof Error ? error.message : String(error)}`);
+			});
+		}
 		/* THE FIRST RUN ENDS SETUP WITH THE F4 SCREEN (REPO-11). A queue that has never had a task has nothing to run,
 		   so once setup is done the run offers three first tasks, at a terminal that can answer; its log gets the same
 		   lines and how to choose. A choice is only added: this run then ends without starting it, since running a task

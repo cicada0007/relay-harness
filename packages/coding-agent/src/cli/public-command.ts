@@ -5,6 +5,7 @@ import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
 import { INTERNAL_RUNTIME_COMMAND_MARKER, parseArgs } from "./args.js";
+import { runBlueprintCommand } from "./blueprint-command.js";
 import {
 	findCommandSuggestion,
 	formatCommandHelp,
@@ -114,6 +115,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runNestedAgentCommand("schedule", "cron", args.slice(1));
 		case "queue":
 			return runQueue(args.slice(1));
+		case "blueprint":
+			return runBlueprint(args.slice(1));
 		case "test":
 			return runTest(args.slice(1));
 		case "panel":
@@ -288,6 +291,22 @@ async function runQueue(args: string[]): Promise<PublicCommandResult> {
 		process.exitCode = code;
 	}
 	return HANDLED;
+}
+
+/** `relay blueprint` alone shows the file; a word after it must be one of its commands (REPO-07). */
+async function runBlueprint(args: string[]): Promise<PublicCommandResult> {
+	const subcommand = args[0];
+	const children = getChildCommandSpecs(["blueprint"]).map((spec) => spec.path.at(-1)!);
+	if (subcommand !== undefined && !children.includes(subcommand)) {
+		const suggestion = findCommandSuggestion(subcommand, children);
+		return fail(
+			`Unknown blueprint command: ${subcommand}`,
+			suggestion
+				? `Did you mean "${APP_NAME} blueprint ${suggestion}"?`
+				: `Run "${APP_NAME} help blueprint" for usage.`,
+		);
+	}
+	return finish(await runBlueprintCommand(args));
 }
 
 async function runPanel(args: string[]): Promise<PublicCommandResult> {

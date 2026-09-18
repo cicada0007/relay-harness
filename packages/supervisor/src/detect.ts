@@ -3,12 +3,15 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
+	BLUEPRINT_VERSION,
 	type Blueprint,
 	BROWSER_JUNIT_PATH,
 	DEFAULT_JUNIT_PATH,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
 	JUNIT_DIR,
+	PACKAGE_MANAGERS,
+	type PackageManager,
 } from "./blueprint.js";
 import { readWorkflowCommands, type WorkflowCommand, type WorkflowOrigin } from "./github-actions.js";
 
@@ -80,9 +83,17 @@ export interface BrowserTestConfig {
 	config: string;
 }
 
+/** A command that runs a browser suite its own way, recorded in the blueprint's `browser_tests` (D-64). */
+export interface BrowserTestCommand {
+	runner: BrowserTestConfig["runner"];
+	command: string;
+	/** Where it came from: `package.json scripts.e2e`, or the configuration file its runner reads. */
+	origin: string;
+}
+
 /**
- * What detection read. Only `runtime`, the commands, `services` and `secrets` reach the blueprint; the rest is for
- * display until the blueprint has fields of its own for them, after a parser that tolerates unknown fields (D-64).
+ * What detection read. `runtime`, the package manager, the commands, the browser test commands, `services` and
+ * `secrets` reach the blueprint (D-64); the rest, such as Dockerfiles, is for display.
  */
 export interface ProjectDetection {
 	stack: string[];
@@ -101,6 +112,8 @@ export interface ProjectDetection {
 	/** Container files at the repository root. Named only; nothing builds them. */
 	dockerfiles: string[];
 	browserTests: BrowserTestConfig[];
+	/** The commands that run those suites. Never gates on their own: only a command also under `test` is one. */
+	browserCommands: BrowserTestCommand[];
 	secrets: string[];
 	/** The CI workflow files a command was read from or confirmed by. */
 	ci: string[];
@@ -116,6 +129,7 @@ export async function detectProject(dir: string): Promise<ProjectDetection> {
 		services: [],
 		dockerfiles: [],
 		browserTests: [],
+		browserCommands: [],
 		secrets: [],
 		ci: [],
 		notes: [],
@@ -149,8 +163,31 @@ export async function detectProject(dir: string): Promise<ProjectDetection> {
 			config,
 		})),
 	];
+	addRunnerCommands(detection);
 	detection.secrets = await detectSecrets(dir);
 	return detection;
+}
+
+/** How each Node package manager runs a tool the project installed, as `relay test browser init` runs Playwright. */
+const NODE_EXEC: Readonly<Record<string, string>> = {
+	npm: "npx",
+	pnpm: "pnpm exec",
+	yarn: "yarn exec",
+	bun: "bunx",
+};
+
+/**
+ * A browser suite whose configuration is there but that no script runs is recorded with its runner's own command, run
+ * the way the project's package manager runs a tool. It is recorded only, never tried, so a runner that is missing
+ * costs nothing.
+ */
+function addRunnerCommands(detection: ProjectDetection): void {
+	const exec = NODE_EXEC[detection.packageManager?.name ?? "npm"] ?? "npx";
+	for (const config of detection.browserTests) {
+		if (detection.browserCommands.some((found) => found.runner === config.runner)) continue;
+		const command = `${exec} ${config.runner === "Playwright" ? "playwright test" : "cypress run"}`;
+		detection.browserCommands.push({ runner: config.runner, command, origin: config.config });
+	}
 }
 
 export function defaultCommands(detection: ProjectDetection): Partial<Record<CommandKind, DetectedCommand>> {
@@ -177,18 +214,28 @@ export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 			}
 			return command ? [command.command] : [];
 		});
+	const packageManager = blueprintPackageManager(detection.packageManager?.name);
 	return {
+		version: BLUEPRINT_VERSION,
 		...(detection.runtime ? { runtime: detection.runtime } : {}),
+		...(packageManager ? { packageManager } : {}),
 		initialize: commands("setup"),
 		maintenance: [],
 		test: commands("test", "browser"),
 		lint: commands("lint", "typecheck"),
 		build: commands("build"),
+		browserTests: [...new Set(detection.browserCommands.map((found) => found.command))],
 		services: [...detection.services],
 		secrets: [...detection.secrets],
 		scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
 		junit,
 	};
+}
+
+/** The blueprint's name for the package manager detection found: Go's module system is `go`. */
+export function blueprintPackageManager(name: string | undefined): PackageManager | undefined {
+	const spelled = name === "go modules" ? "go" : name;
+	return PACKAGE_MANAGERS.find((manager) => manager === spelled);
 }
 
 /** The files the default commands came from, in the order they were chosen. A model's proposal came from no file. */
@@ -405,6 +452,18 @@ async function detectNode(dir: string, detection: ProjectDetection): Promise<voi
 	for (const [kind, names] of SCRIPT_KINDS) {
 		const name = names.map(script).find(Boolean);
 		if (name) add(detection, kind, `${manager.name} run ${name}`, fromScript(name));
+	}
+	// D-64: every script that runs Playwright or Cypress is a browser test command, recorded whether or not it is a gate.
+	for (const [name, body] of Object.entries(scripts)) {
+		const suite = typeof body === "string" ? body.match(BROWSER_SUITE)?.[0] : undefined;
+		const command = `${manager.name} run ${name}`;
+		if (suite && !detection.browserCommands.some((found) => found.command === command)) {
+			detection.browserCommands.push({
+				runner: suite.startsWith("playwright") ? "Playwright" : "Cypress",
+				command,
+				origin: `package.json scripts.${name}`,
+			});
+		}
 	}
 	if (pkg.workspaces || existsSync(join(dir, "pnpm-workspace.yaml"))) {
 		detection.notes.push("Workspaces detected; commands run from the repository root.");

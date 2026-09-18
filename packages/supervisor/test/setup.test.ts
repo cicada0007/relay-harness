@@ -31,6 +31,7 @@ function blueprintWith(fields: Partial<Blueprint>): Blueprint {
 		test: [],
 		lint: [],
 		build: [],
+		browserTests: [],
 		services: [],
 		secrets: [],
 		scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
@@ -177,6 +178,21 @@ describe("the setup record, kept beside the queue (D-25)", () => {
 		expect(pendingSetupCommands(blueprint, record)).toEqual([]);
 	});
 
+	it("never takes an install filled from package_manager as found: nobody wrote it or ran it (D-64)", () => {
+		const blueprint = blueprintWith({
+			packageManager: "uv",
+			initialize: ["uv sync"],
+			initializeFromPackageManager: true,
+			test: ["uv run pytest"],
+		});
+
+		const record = recordFoundBlueprint(blueprint, AT);
+
+		expect(record.verified).toEqual([{ field: "test", command: "uv run pytest", at: AT, how: "found" }]);
+		expect(pendingSetupCommands(blueprint, record)).toEqual([{ field: "initialize", command: "uv sync" }]);
+		expect(verifiedBlueprint(blueprint, record).initialize).toEqual([]);
+	});
+
 	it("names what is new, changed or put off since setup, in the order setup tries them", () => {
 		const record = {
 			...recordFoundBlueprint(blueprintWith({ test: ["npm test"], lint: ["npm run lint"] }), AT),
@@ -284,6 +300,30 @@ describe("the setup record, kept beside the queue (D-25)", () => {
 		writeFileSync(setupRecordPath(queueDir), "{ not json");
 		expect(await readSetupRecord(queueDir)).toBeUndefined();
 	});
+
+	it("keeps the answer to the commit offer and the last verification, and drops either when it is damaged", async () => {
+		const lastVerify = {
+			startedAt: AT,
+			finishedAt: AT,
+			base: "main",
+			commit: "abc123",
+			passed: false,
+			message: "`npm test` failed on main.",
+			steps: [{ field: "test", command: "npm test", outcome: "failed" as const, exitCode: 1, durationMs: 5 }],
+		};
+		const record = { ...emptySetupRecord(AT), commitOffer: { at: AT, answer: "no" as const }, lastVerify };
+
+		await writeSetupRecord(queueDir, record);
+		expect(await readSetupRecord(queueDir)).toEqual(record);
+
+		writeFileSync(
+			setupRecordPath(queueDir),
+			JSON.stringify({ ...emptySetupRecord(AT), commitOffer: { answer: "maybe" }, lastVerify: { steps: "none" } }),
+		);
+		const damaged = await readSetupRecord(queueDir);
+		expect(damaged?.commitOffer).toBeUndefined();
+		expect(damaged?.lastVerify).toBeUndefined();
+	});
 });
 
 describe("describeBlueprintContents", () => {
@@ -302,6 +342,11 @@ describe("describeBlueprintContents", () => {
 			"runtime node 22; initialize `npm ci`; test `npm test`; lint `npm run lint`, `npm run typecheck`; secret names DATABASE_URL",
 		);
 		expect(describeBlueprintContents(blueprintWith({}))).toBe("no commands");
+		expect(
+			describeBlueprintContents(
+				blueprintWith({ packageManager: "pnpm", test: ["pnpm test"], browserTests: ["pnpm run e2e"] }),
+			),
+		).toBe("package manager pnpm; test `pnpm test`; browser tests `pnpm run e2e` (a gate only under test)");
 	});
 });
 

@@ -14,10 +14,11 @@ import { Script } from "node:vm";
 import { emptySetupRecord, orderedTasks, QueueStore, writeSetupRecord } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runQueueCommand } from "../src/cli/queue-command.js";
-import { ENV_AGENT_DIR } from "../src/config.js";
+import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { verifyBlueprint } from "../src/core/queue/blueprint-verify.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
 import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
@@ -714,7 +715,8 @@ describe("relay panel server", () => {
 		expect(readFileSync(path, "utf8")).toBe(text);
 		expect(detail.blueprintError).toBeUndefined();
 		expect(detail.commands?.test).toEqual(["npm test"]);
-		expect(detail.blueprintWarning).toContain('ignored the unknown fields "version", "scope.owner"');
+		expect(detail.blueprintWarning).toContain("is version 2, and this relay reads version 1");
+		expect(detail.blueprintWarning).toContain('ignored the unknown field "scope.owner"');
 
 		const wrongType = await send(port, "PUT", `/api/repo/${QUEUE_KEY}/blueprint`, {
 			headers: writes(),
@@ -1164,6 +1166,135 @@ describe("relay panel server", () => {
 		]);
 	});
 
+	it("offers once to commit the blueprint setup wrote, commits only that file, and never pushes (REPO-07)", async () => {
+		const shop = gitRepo(join(root, "committing"), {
+			Makefile: makefile({ install: "true", test: "true", build: "true" }),
+		});
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: shop, encoding: "utf8" }).trim();
+		git("config", "commit.gpgsign", "false");
+		const origin = join(root, "committing-origin.git");
+		execFileSync("git", ["init", "-q", "--bare", origin]);
+		git("remote", "add", "origin", origin);
+		git("push", "-q", "origin", "main");
+		const pushed = git("rev-parse", "main");
+		// Someone else's work in progress, staged and not: the commit must leave both alone.
+		writeFileSync(join(shop, "staged.txt"), "mine\n");
+		git("add", "staged.txt");
+		const settled = async (id: string): Promise<RepoJobView> => {
+			for (let tries = 0; tries < 400; tries++) {
+				const job = await api<RepoJobView>("GET", `repos/jobs/${id}`);
+				if (job.phase !== "working") return job;
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			throw new Error(`setup ${id} did not finish`);
+		};
+
+		const job = await settled((await api<RepoJobView>("POST", "repos", { path: shop })).id);
+
+		expect(job.phase).toBe("done");
+		expect(job.commitOffer).toMatchObject({ branch: "main", newFile: true });
+		expect(job.commitOffer?.question).toBe(
+			"Commit .relay/blueprint.yaml on main, so teammates and CI use the same commands? Only that file is committed, and nothing is pushed.",
+		);
+		expect(job.commitOffer?.diff).toContain("+version: 1");
+		expect(job.commitOffer?.later).toBe(`Asked once. ${APP_NAME} blueprint commit commits it later.`);
+		// A file changed since the offer was shown is shown again before anything is committed.
+		const file = join(shop, ".relay", "blueprint.yaml");
+		const written = readFileSync(file, "utf8");
+		writeFileSync(file, `${written}# edited after the offer\n`);
+		const stale = await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, {
+			headers: writes(),
+			body: { commit: true },
+		});
+		expect(stale.status).toBe(400);
+		expect(git("log", "-1", "--format=%s")).not.toBe("Add .relay/blueprint.yaml");
+		const reshown = await api<RepoJobView>("GET", `repos/jobs/${job.id}`);
+		expect(reshown.commitOffer?.diff).toContain("+# edited after the offer");
+		// Put back, it differs from the change last shown, so it is shown once more before the answer below.
+		writeFileSync(file, written);
+		await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, { headers: writes(), body: { commit: true } });
+		const unclear = await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, {
+			headers: writes(),
+			body: { commit: "yes" },
+		});
+		expect(unclear.status).toBe(400);
+
+		const answered = await api<RepoJobView>("POST", `repos/jobs/${job.id}/commit`, { commit: true });
+
+		expect(answered.commitOffer).toBeUndefined();
+		expect(answered.commitAnswer).toMatchObject({ answer: "yes" });
+		const commit = answered.commitAnswer?.commit ?? "";
+		expect(answered.commitAnswer?.line).toBe(
+			`committed .relay/blueprint.yaml on main as ${commit.slice(0, 10)}; nothing was pushed`,
+		);
+		expect(git("rev-parse", "HEAD")).toBe(commit);
+		expect(git("show", "--name-only", "--format=%s", "HEAD").split("\n")).toEqual([
+			"Add .relay/blueprint.yaml",
+			"",
+			".relay/blueprint.yaml",
+		]);
+		expect(git("diff", "--cached", "--name-only")).toBe("staged.txt");
+		expect(git("ls-remote", origin, "refs/heads/main").split("\t")[0]).toBe(pushed);
+		const key = answered.queueKey ?? "";
+		const record = JSON.parse(readFileSync(join(home, key, "setup.json"), "utf8")) as {
+			commitOffer?: { answer: string; commit?: string };
+		};
+		expect(record.commitOffer).toMatchObject({ answer: "yes", commit });
+
+		// Answered once, it is not asked again: not on this job, and not when the repository is set up again.
+		const again = await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, {
+			headers: writes(),
+			body: { commit: true },
+		});
+		expect(again.status).toBe(400);
+		const second = await settled((await api<RepoJobView>("POST", "repos", { path: shop })).id);
+		expect(second.commitOffer).toBeUndefined();
+		const audit = await api<{
+			entries: Array<{ action: string; target?: string; detail?: Record<string, unknown> }>;
+		}>("GET", "audit");
+		expect(audit.entries.find((entry) => entry.action === "blueprint.commit")).toMatchObject({
+			target: key,
+			detail: { answer: "yes", commit },
+		});
+	});
+
+	it("shows the last verification kept beside the queue once it is newer than the panel's own (REPO-07)", async () => {
+		const kept = gitRepo(join(root, "kept"), { Makefile: makefile({ test: "true", lint: "false" }) });
+		const queueDir = join(home, "acme", "kept");
+		await QueueStore.init(queueDir, {
+			repo: { owner: "acme", name: "kept", path: kept, github: "acme/kept" },
+			baseBranch: "main",
+		});
+		mkdirSync(join(kept, ".relay"), { recursive: true });
+		writeFileSync(join(kept, ".relay", "blueprint.yaml"), "test: make test\nbuild: make test\n");
+
+		const started = await api<VerifyJobView>("POST", "repo/acme/kept/verify");
+		let job = started;
+		for (let tries = 0; tries < 400 && job.phase === "working"; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			job = await api<VerifyJobView>("GET", `repos/verify/${started.id}`);
+		}
+		expect(job.phase).toBe("passed");
+		expect((await api<PanelRepoDetail>("GET", "repo/acme/kept")).verify).toMatchObject({ id: started.id });
+
+		// `relay blueprint verify` runs where the panel cannot see it, and fails: its result is what the page shows.
+		writeFileSync(join(kept, ".relay", "blueprint.yaml"), "test: make test\nlint: make lint\n");
+		const cli = await verifyBlueprint({ repoPath: kept, baseBranch: "main", queueDir });
+		expect(cli.passed).toBe(false);
+
+		const detail = await api<PanelRepoDetail>("GET", "repo/acme/kept");
+		expect(detail.verify).toMatchObject({
+			id: "setup.json",
+			phase: "failed",
+			kept: true,
+			message: "make lint failed on main.",
+		});
+		expect(detail.verify?.steps.map((step) => step.line.replace(/ {3}\d+\.\d s$/u, ""))).toEqual([
+			"✓ test         make test   ok",
+			"✗ lint         make lint   exit 2",
+		]);
+	});
+
 	it("names blueprint warnings in Verify now and on Policies, with a timed line and JUnit counts (D-64, REPO-03)", async () => {
 		const junit = '<testsuite name="s"><testcase name="a"/><testcase name="b"/></testsuite>';
 		const checked = gitRepo(join(root, "checked"), {
@@ -1179,7 +1310,7 @@ describe("relay panel server", () => {
 			"version: 2\ntest: sh junit.sh\njunit:\n  sh junit.sh: out/t.xml\n",
 		);
 		const warning =
-			'.relay/blueprint.yaml: ignored the unknown field "version". A newer relay may have written it; if not, check its spelling.';
+			".relay/blueprint.yaml is version 2, and this relay reads version 1: it loaded the fields it knows. Update relay to read the file as it was written.";
 
 		const started = await api<VerifyJobView>("POST", "repo/acme/checked/verify");
 		let verify = started;

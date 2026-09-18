@@ -30,9 +30,73 @@ export interface BlueprintScope {
 	deny: string[];
 }
 
+/**
+ * The blueprint schema version this relay reads and writes (D-64). A file with a newer version still loads: this relay
+ * reads the fields it knows and names the version in its one warning.
+ *
+ * A RULE FOR EVERY VERSION AFTER 1: keep each field's meaning and type, and add a field rather than change one. An
+ * older relay reads a newer file by the fields it knows, so a field whose meaning changed would be read the old way.
+ */
+export const BLUEPRINT_VERSION = 1;
+
+/**
+ * The package managers a blueprint may name (D-64). The name is for display and for the install command a blueprint
+ * with no `initialize` field falls back to; it never changes a gate.
+ */
+export const PACKAGE_MANAGERS = [
+	"npm",
+	"pnpm",
+	"yarn",
+	"bun",
+	"uv",
+	"poetry",
+	"pdm",
+	"pipenv",
+	"pip",
+	"cargo",
+	"go",
+	"bundler",
+] as const;
+
+export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
+
+/**
+ * The install command each package manager falls back to when the blueprint names it and has no `initialize` field.
+ * None of them needs a lockfile, since the file does not say whether there is one. pip has none: whether it installs
+ * the project or a requirements file is the repository's choice, not the manager's.
+ */
+const DEFAULT_INSTALLS: Readonly<Record<PackageManager, string | undefined>> = {
+	npm: "npm install",
+	pnpm: "pnpm install",
+	yarn: "yarn install",
+	bun: "bun install",
+	uv: "uv sync",
+	poetry: "poetry install",
+	pdm: "pdm install",
+	pipenv: "pipenv install --dev",
+	pip: undefined,
+	cargo: "cargo fetch",
+	go: "go mod download",
+	bundler: "bundle install",
+};
+
+/** The install command a blueprint naming `manager` and no `initialize` falls back to, when there is one. */
+export function defaultInstallCommand(manager: PackageManager): string | undefined {
+	return DEFAULT_INSTALLS[manager];
+}
+
 /** How to prepare and verify one repository (D-09). */
 export interface Blueprint {
+	/** The schema version the file says it is written in, when it says (D-64). */
+	version?: number;
 	runtime?: string;
+	/** The package manager, for display and the install fallback only (D-64). */
+	packageManager?: PackageManager;
+	/**
+	 * True when `initialize` is not in the file and was filled from `package_manager`. Such a command has never run on
+	 * this machine, so it is tried once before any task, even in a blueprint taken as it was found (D-09).
+	 */
+	initializeFromPackageManager?: boolean;
 	/** Runs once in each new task worktree, before anything else. */
 	initialize: string[];
 	/** Runs before every attempt, and in every clean checkout after `initialize`. */
@@ -41,6 +105,11 @@ export interface Blueprint {
 	test: string[];
 	lint: string[];
 	build: string[];
+	/**
+	 * The repository's browser test commands, such as Playwright's or Cypress's (D-64). Recorded and shown, never run on
+	 * their own: a browser suite is a gate only when it is also listed under `test`.
+	 */
+	browserTests: string[];
 	/** Services the project expects. Named for the agent; nothing starts them. */
 	services: string[];
 	/** Environment variable names the commands need. Values never go in this file. */
@@ -55,7 +124,10 @@ export interface Blueprint {
 /** A blueprint as read, and what reading it passed over (D-64). */
 export interface ParsedBlueprint {
 	blueprint: Blueprint;
-	/** At most one: the fields this version does not know, by name, for the caller to log where people will see it. */
+	/**
+	 * At most one, for the caller to log where people will see it: a version newer than this relay reads, the fields
+	 * this version does not know by name, and a package manager it does not know.
+	 */
 	warnings: string[];
 }
 
@@ -96,8 +168,11 @@ export interface ProposedCommand {
 
 const COMMAND_FIELDS = ["initialize", "maintenance", "test", "lint", "build"] as const;
 const KNOWN_FIELDS = new Set<string>([
+	"version",
 	"runtime",
+	"package_manager",
 	...COMMAND_FIELDS,
+	"browser_tests",
 	"services",
 	"secrets",
 	"working_directory",
@@ -106,13 +181,14 @@ const KNOWN_FIELDS = new Set<string>([
 ]);
 
 /**
- * The fields D-64 says a newer relay will write. They are passed over with a warning like any unknown field, and are
- * never taken for a misspelling of a field this version knows.
+ * Fields passed over with a warning like any unknown one, and never taken for a misspelling of a field this version
+ * knows. `verified` is the spec's record of what passed, which lives beside the queue on each machine instead (D-25,
+ * REPO-03): a command that passed on one machine has not passed on the next.
  *
  * A RULE FOR EVERY FIELD ADDED LATER: its name must not be within the edit distance `resembles` allows of a field in
  * KNOWN_FIELDS, or a relay that predates it will refuse the file as a misspelling. Name new fields distinctly.
  */
-const NEWER_FIELDS = new Set<string>(["version", "package_manager", "browser_tests", "verified"]);
+const NEWER_FIELDS = new Set<string>(["verified"]);
 
 const SCOPE_FIELDS = new Set<string>(["allow", "deny"]);
 
@@ -248,6 +324,33 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 		return raw.trim() || undefined;
 	};
 
+	/* THE SCHEMA VERSION NEVER REFUSES A FILE (D-64). A newer version is read by the fields this relay knows and named
+	   in the warning, so a teammate on an older relay keeps working; only a value that is no version at all is
+	   refused, as a known field with the wrong type always is. */
+	let version: number | undefined;
+	const rawVersion = record.version;
+	if (rawVersion !== undefined && rawVersion !== null) {
+		if (typeof rawVersion === "number" && Number.isInteger(rawVersion) && rawVersion >= 1) {
+			version = rawVersion;
+		} else {
+			problems.push(`"version" must be a whole number, 1 or more`);
+		}
+	}
+
+	/* An unknown package manager is passed over, not refused: it only ever names what installs the dependencies, so
+	   passing it over drops no gate, and a newer relay may know managers this one does not. */
+	let packageManager: PackageManager | undefined;
+	let unknownManager: string | undefined;
+	const manager = optionalString("package_manager");
+	if (manager !== undefined) {
+		const known = PACKAGE_MANAGERS.find((name) => name === manager.toLowerCase());
+		if (known) {
+			packageManager = known;
+		} else {
+			unknownManager = manager;
+		}
+	}
+
 	const workingDirectory = optionalString("working_directory");
 	if (workingDirectory && (isAbsolute(workingDirectory) || workingDirectory.split(/[\\/]/u).includes(".."))) {
 		problems.push(`"working_directory" must be a path inside the repository`);
@@ -311,14 +414,27 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 		test: strings("test"),
 		lint: strings("lint"),
 		build: strings("build"),
+		browserTests: strings("browser_tests"),
 		services: strings("services"),
 		secrets: strings("secrets"),
 		scope,
 		junit,
 	};
+	if (version !== undefined) {
+		blueprint.version = version;
+	}
 	const runtime = optionalString("runtime");
 	if (runtime) {
 		blueprint.runtime = runtime;
+	}
+	if (packageManager) {
+		blueprint.packageManager = packageManager;
+		// Only when the file does not say at all: `initialize: []` says there is nothing to install.
+		const install = defaultInstallCommand(packageManager);
+		if (!("initialize" in record) && install) {
+			blueprint.initialize = [install];
+			blueprint.initializeFromPackageManager = true;
+		}
 	}
 	if (workingDirectory) {
 		blueprint.workingDirectory = workingDirectory;
@@ -332,20 +448,43 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 	if (problems.length > 0) {
 		throw new Error(`${source}: ${problems.join("; ")}.`);
 	}
-	return { blueprint, warnings: ignored.length > 0 ? [ignoredWarning(source, ignored)] : [] };
+	const warning = passedOverWarning(source, {
+		ignored,
+		...(version !== undefined && version > BLUEPRINT_VERSION ? { newerVersion: version } : {}),
+		...(unknownManager ? { unknownManager } : {}),
+	});
+	return { blueprint, warnings: warning ? [warning] : [] };
 }
 
 /**
- * The one warning naming every field passed over. A misspelling of a known field never reaches it, since that is
- * refused; one of a field this version has never heard of can, which is why it still says to check the spelling.
+ * The one warning naming everything reading passed over: a version newer than this relay reads, the fields it does not
+ * know, and a package manager it does not know. A misspelling of a known field never reaches it, since that is refused;
+ * one of a field this version has never heard of can, which is why it still says to check the spelling.
  */
-function ignoredWarning(source: string, ignored: readonly string[]): string {
-	const names = ignored.map((name) => `"${name}"`).join(", ");
-	const [fields, them, their] = ignored.length === 1 ? ["field", "it", "its"] : ["fields", "them", "their"];
-	return (
-		`${source}: ignored the unknown ${fields} ${names}. ` +
-		`A newer relay may have written ${them}; if not, check ${their} spelling.`
-	);
+function passedOverWarning(
+	source: string,
+	found: { ignored: readonly string[]; newerVersion?: number; unknownManager?: string },
+): string | undefined {
+	const names = found.ignored.map((name) => `"${name}"`).join(", ");
+	const [fields, them, their] = found.ignored.length === 1 ? ["field", "it", "its"] : ["fields", "them", "their"];
+	const parts: string[] = [];
+	if (found.newerVersion !== undefined) {
+		parts.push(
+			`${source} is version ${found.newerVersion}, and this relay reads version ${BLUEPRINT_VERSION}: it loaded the fields it knows${found.ignored.length > 0 ? ` and ignored the unknown ${fields} ${names}` : ""}. Update relay to read the file as it was written.`,
+		);
+	} else if (found.ignored.length > 0) {
+		parts.push(
+			`${source}: ignored the unknown ${fields} ${names}. ` +
+				`A newer relay may have written ${them}; if not, check ${their} spelling.`,
+		);
+	}
+	if (found.unknownManager !== undefined) {
+		const lead = parts.length > 0 ? "It also ignored" : `${source}: ignored`;
+		parts.push(
+			`${lead} "package_manager: ${found.unknownManager}", a package manager this relay does not know; it knows ${PACKAGE_MANAGERS.join(", ")}.`,
+		);
+	}
+	return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
 /**
@@ -370,7 +509,14 @@ export function renderBlueprint(
 	];
 	if (notes.detectedOn) {
 		const from = notes.sources && notes.sources.length > 0 ? ` from ${notes.sources.join(", ")}` : "";
-		header.push(`# Detected on ${notes.detectedOn}${from}. Each command below ran once and exited 0.`);
+		// browser_tests are recorded, not run, so the promise is made only of the commands that were.
+		const ran = blueprint.browserTests.length > 0 ? "Each command below except browser_tests" : "Each command below";
+		header.push(`# Detected on ${notes.detectedOn}${from}. ${ran} ran once and exited 0.`);
+	}
+	if (blueprint.browserTests.length > 0) {
+		header.push(
+			"# browser_tests are recorded, not run: a browser suite is a gate only when it is also listed under test.",
+		);
 	}
 	for (const omitted of notes.omitted ?? []) {
 		header.push(`${leftOutNote(omitted.field, omitted.command)} ${omitted.reason}`);
@@ -387,12 +533,19 @@ export function renderBlueprint(
 			`${deferredNote(deferred.field, deferred.command)}: ${deferred.reason}. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.`,
 		);
 	}
-	const document: Record<string, unknown> = {};
+	// Written in this relay's schema, whatever a blueprint it was given says, since this relay is what wrote it.
+	const document: Record<string, unknown> = { version: BLUEPRINT_VERSION };
 	if (blueprint.runtime) {
 		document.runtime = blueprint.runtime;
 	}
+	if (blueprint.packageManager) {
+		document.package_manager = blueprint.packageManager;
+	}
 	for (const field of COMMAND_FIELDS) {
 		document[field] = blueprint[field];
+	}
+	if (blueprint.browserTests.length > 0) {
+		document.browser_tests = blueprint.browserTests;
 	}
 	document.services = blueprint.services;
 	document.secrets = blueprint.secrets;

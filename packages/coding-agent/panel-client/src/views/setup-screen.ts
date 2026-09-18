@@ -2,7 +2,8 @@
  * The setup screen (LOGIN_PLAN §2 F2 and F3, REPO-03), on Get started and on a repository's page: which repository and
  * whether its working tree is clean, what detection read, one timed line per command as it completes, and the save.
  * Each line is the one the terminal and the queue log print, word for word. A line that did not pass can be edited and
- * tried again on its own, and its result replaces it.
+ * tried again on its own, and its result replaces it. A setup that wrote the blueprint ends with the one offer to commit
+ * it (REPO-07).
  */
 
 import type { RepoJobView, SetupLineView } from "../../../src/panel/api-types.js";
@@ -51,6 +52,23 @@ export function setupScreen(options: { onSettled?: (job: RepoJobView) => void } 
 		if (job.phase === "working") poll(job.id);
 	};
 
+	// The answer to the commit offer, sent once: the buttons go as soon as one is pressed.
+	let answering = false;
+	const answerCommit = (job: RepoJobView, commit: boolean): void => {
+		if (answering) return;
+		answering = true;
+		show(job);
+		api.post<RepoJobView>(`repos/jobs/${encodeURIComponent(job.id)}/commit`, { commit })
+			.then((next) => {
+				show(next);
+				options.onSettled?.(next);
+			})
+			.catch((error: Error) => toast(error.message, "error"))
+			.finally(() => {
+				answering = false;
+			});
+	};
+
 	const retry = (job: RepoJobView, line: SetupLineView, command: string): void => {
 		api.post<RepoJobView>(`repos/jobs/${encodeURIComponent(job.id)}/retry`, {
 			field: line.field,
@@ -89,6 +107,10 @@ export function setupScreen(options: { onSettled?: (job: RepoJobView) => void } 
 				: null,
 			job.saved ? h("p", { class: "mono small" }, job.saved) : null,
 			job.message ? h("p", { class: "notice" }, job.message) : null,
+			job.phase === "done" && job.commitOffer ? commitOfferBox(job, job.commitOffer) : null,
+			job.commitAnswer
+				? h("p", { class: job.commitAnswer.failed ? "notice" : "mono small" }, job.commitAnswer.line)
+				: null,
 			job.lines.length > 0
 				? h(
 						"details",
@@ -98,6 +120,36 @@ export function setupScreen(options: { onSettled?: (job: RepoJobView) => void } 
 					)
 				: null,
 		];
+	}
+
+	/** The offer to commit the blueprint setup wrote, made once; either answer is kept, so it is not made again. */
+	function commitOfferBox(job: RepoJobView, offer: NonNullable<RepoJobView["commitOffer"]>): HTMLElement {
+		return h(
+			"div",
+			{ class: "stack tight" },
+			h("p", { class: "small" }, offer.question),
+			h(
+				"details",
+				{ class: "quiet-details" },
+				h("summary", {}, offer.newFile ? "The file it commits" : "The change it commits"),
+				h("div", { class: "term log" }, offer.diff),
+			),
+			h(
+				"div",
+				{ class: "row" },
+				h(
+					"button",
+					{ type: "button", class: "primary", disabled: answering, onclick: () => answerCommit(job, true) },
+					"Commit it",
+				),
+				h(
+					"button",
+					{ type: "button", disabled: answering, onclick: () => answerCommit(job, false) },
+					"Don't commit",
+				),
+				h("span", { class: "faint small" }, offer.later),
+			),
+		);
 	}
 
 	function lineRow(job: RepoJobView, line: SetupLineView): HTMLElement {

@@ -4,7 +4,8 @@
  *
  * The page shows it as the F3 setup screen (LOGIN_PLAN §2, REPO-03): the repository and whether its working tree is
  * clean, then one timed line per command as it completes, then the save. A command can be edited and tried again on
- * its own, and its result replaces its line.
+ * its own, and its result replaces its line. A setup that wrote the blueprint ends with the one offer to commit it
+ * (REPO-07).
  */
 
 import { randomBytes } from "node:crypto";
@@ -27,6 +28,13 @@ import {
 	type SetupField,
 	type SetupStep,
 } from "@relay/supervisor";
+import { APP_NAME } from "../config.js";
+import {
+	answerBlueprintCommitOffer,
+	type BlueprintCommitPlan,
+	blueprintCommitOffer,
+	commitOfferQuestion,
+} from "../core/queue/blueprint-commit.js";
 import {
 	announceRepository,
 	type PreparedBlueprint,
@@ -92,6 +100,11 @@ export function deferredLineView(command: DeferredCommand): SetupLineView {
 interface RepoJob {
 	view: RepoJobView;
 	abort: AbortController;
+	/** The main checkout and the queue's folder, once setup has found them: where the commit offer acts. */
+	repoPath?: string;
+	queueDir?: string;
+	/** An answer to the commit offer is being acted on, so a second press does not commit twice. */
+	answering?: boolean;
 }
 
 /** Setup's model pass for one job (REPO-05), logging to that job; absent, setup asks no model. */
@@ -129,6 +142,8 @@ export class RepoJobs {
 				const opened = await openRepositoryQueue(this.home, path);
 				job.view.queueKey = `${opened.identity.owner}/${opened.identity.name}`;
 				job.view.baseBranch = opened.baseBranch;
+				job.repoPath = opened.identity.path;
+				job.queueDir = opened.dir;
 				const setup = {
 					identity: opened.identity,
 					queueDir: opened.dir,
@@ -147,7 +162,7 @@ export class RepoJobs {
 						this.log(job, "the repository already has a blueprint, and nothing in it is waiting to be verified");
 					}
 				}
-				this.finish(job, prepared);
+				await this.finish(job, prepared);
 			} catch (error) {
 				job.view.phase = "failed";
 				job.view.running = undefined;
@@ -176,6 +191,10 @@ export class RepoJobs {
 		}
 		if (job.view.phase === "working") {
 			throw new Error("Setup is still running. Wait for it to finish, then try the command again.");
+		}
+		if (job.answering) {
+			// Trying a command again may change the file the commit is taking.
+			throw new Error("The blueprint is being committed. Wait for it to finish, then try the command again.");
 		}
 		if (!job.view.queueKey) {
 			throw new Error("Setup did not get as far as the repository, so there is no command to try again.");
@@ -221,7 +240,7 @@ export class RepoJobs {
 					log: (text) => this.log(job, text),
 					onProgress: (progress) => this.apply(job, progress, { field, previous }),
 				});
-				this.finish(job, { ...tried, omitted: [], warnings: job.view.warnings });
+				await this.finish(job, { ...tried, omitted: [], warnings: job.view.warnings });
 			} catch (error) {
 				job.view.phase = "failed";
 				job.view.running = undefined;
@@ -229,6 +248,58 @@ export class RepoJobs {
 			}
 		})();
 		return copy(job.view);
+	}
+
+	/**
+	 * Answers the offer to commit the blueprint this setup wrote (REPO-07): yes commits `.relay/blueprint.yaml` alone on
+	 * the branch the offer named, as `relay blueprint commit` does, and never pushes. Either answer is kept beside the
+	 * queue, so the offer is not made again, here or in the terminal.
+	 */
+	async answerCommit(id: string, commit: boolean): Promise<RepoJobView> {
+		const job = this.jobs.get(id);
+		if (!job) {
+			throw new Error(
+				`That setup is no longer on this panel. Run \`${APP_NAME} blueprint commit\` in the repository instead.`,
+			);
+		}
+		const offer = job.view.commitOffer;
+		const { repoPath, queueDir } = job;
+		if (!offer || !repoPath || !queueDir || job.answering) {
+			throw new Error("This setup has no offer to commit the blueprint waiting for an answer.");
+		}
+		if (job.view.phase === "working") {
+			// A command being tried again may still change the file the offer would commit.
+			throw new Error("Setup is still running. Wait for it to finish, then answer.");
+		}
+		job.answering = true;
+		try {
+			const plan = await blueprintCommitOffer(repoPath, queueDir);
+			if (!plan) {
+				job.view.commitOffer = undefined;
+				throw new Error("The offer was answered already, or the blueprint has nothing to commit any more.");
+			}
+			// Only what the page showed is committed: a checkout that moved, or a file changed since, is shown again first.
+			if (plan.branch !== offer.branch || plan.diff !== offer.diff) {
+				job.view.commitOffer = commitOfferView(plan);
+				throw new Error(
+					plan.branch !== offer.branch
+						? `The repository is on ${plan.branch} now, not ${offer.branch}. Look at the offer again.`
+						: `${BLUEPRINT_PATH} changed since the offer was shown. Look at the change again.`,
+				);
+			}
+			const answer = await answerBlueprintCommitOffer({ plan, queueDir, commit });
+			job.view.commitOffer = undefined;
+			job.view.commitAnswer = {
+				answer: answer.answer,
+				line: answer.line,
+				...(answer.commit ? { commit: answer.commit } : {}),
+				...(answer.failed ? { failed: true } : {}),
+			};
+			this.log(job, answer.line);
+			return copy(job.view);
+		} finally {
+			job.answering = false;
+		}
 	}
 
 	current(id: string): RepoJobView | undefined {
@@ -293,7 +364,7 @@ export class RepoJobs {
 		}
 	}
 
-	private finish(job: RepoJob, prepared: PreparedBlueprint): void {
+	private async finish(job: RepoJob, prepared: PreparedBlueprint): Promise<void> {
 		const view = job.view;
 		view.running = undefined;
 		view.warnings = prepared.warnings;
@@ -315,10 +386,31 @@ export class RepoJobs {
 					: "No test, lint or build command passed, so no task could be verified. Edit a command below and try it again, or add one to .relay/blueprint.yaml.";
 			return;
 		}
+		// REPO-07: a setup that wrote the blueprint and ends with gates is the successful setup the offer follows, as in
+		// the terminal; one that only verified a blueprint already there makes none. It is made before the job reads as
+		// done, so the page never shows a finished setup without it.
+		// Made again after each command tried again, which may have added to the file, so the change it shows is the
+		// change it would commit.
+		const wrote = view.blueprintWritten !== undefined && !view.existing;
+		if (wrote && !view.commitAnswer && job.repoPath && job.queueDir) {
+			const plan = await blueprintCommitOffer(job.repoPath, job.queueDir).catch(() => undefined);
+			view.commitOffer = plan ? commitOfferView(plan) : undefined;
+		}
 		view.phase = "done";
 	}
 }
 
 function copy(view: RepoJobView): RepoJobView {
 	return structuredClone(view);
+}
+
+/** The offer as the setup screen shows it, with how to commit later for anyone who declines. */
+function commitOfferView(plan: BlueprintCommitPlan): NonNullable<RepoJobView["commitOffer"]> {
+	return {
+		branch: plan.branch,
+		question: commitOfferQuestion(plan),
+		newFile: plan.newFile,
+		diff: plan.diff,
+		later: `Asked once. ${APP_NAME} blueprint commit commits it later.`,
+	};
 }

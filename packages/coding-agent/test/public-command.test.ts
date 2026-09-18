@@ -149,6 +149,29 @@ describe("public command routing", () => {
 		expect(process.exitCode).toBeUndefined();
 	});
 
+	it("makes relay blueprint a command, with its three subcommands, and suggests the nearest for a typo (REPO-07)", async () => {
+		expect(PUBLIC_COMMAND_NAMES.has("blueprint")).toBe(true);
+		await expect(handlePublicCommand(["blueprint", "comit"])).resolves.toMatchObject({ handled: true });
+		expect(process.exitCode).toBe(1);
+		expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Unknown blueprint command: comit"));
+		expect(console.error).toHaveBeenCalledWith(
+			expect.stringContaining(`Did you mean "${APP_NAME} blueprint commit"?`),
+		);
+
+		process.exitCode = undefined;
+		await expect(handlePublicCommand(["blueprint", "--help"])).resolves.toMatchObject({ handled: true });
+		const help = vi
+			.mocked(console.log)
+			.mock.calls.map((call) => String(call[0]))
+			.join("\n");
+		expect(help).toContain(`${APP_NAME} blueprint [verify|edit|commit]`);
+		expect(help).toMatch(/verify\s+Run every command in a clean checkout of the base branch/u);
+		expect(help).toMatch(/edit\s+Open the blueprint in \$VISUAL or \$EDITOR/u);
+		expect(help).toMatch(/commit\s+Commit \.relay\/blueprint\.yaml alone on the current branch/u);
+		expect(formatCommandHelp(["blueprint", "commit"])).toContain("-y, --yes  Commit without asking, for scripts");
+		expect(process.exitCode).toBeUndefined();
+	});
+
 	it("routes relay logout to Relay's sign-out, as a command rather than a prompt", async () => {
 		expect(PUBLIC_COMMAND_NAMES.has("logout")).toBe(true);
 		await expect(handlePublicCommand(["logout"])).resolves.toMatchObject({ handled: true });

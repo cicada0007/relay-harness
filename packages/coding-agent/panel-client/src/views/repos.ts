@@ -190,13 +190,40 @@ export function repoView(key: string): View {
 				repo.commands
 					? kv([
 							["runtime", repo.commands.runtime ?? DASH],
-							["initialize", commandList(repo.commands.initialize)],
+							["package manager", repo.commands.packageManager ?? DASH],
+							[
+								"initialize",
+								repo.commands.initializeFromPackageManager
+									? h(
+											"div",
+											{ class: "stack tight" },
+											commandList(repo.commands.initialize),
+											h("span", { class: "faint small" }, "from the package manager; not in the file"),
+										)
+									: commandList(repo.commands.initialize),
+							],
 							["maintenance", commandList(repo.commands.maintenance)],
 							["test", commandList(repo.commands.test)],
 							["lint", commandList(repo.commands.lint)],
 							["build", commandList(repo.commands.build)],
+							[
+								"browser tests",
+								repo.commands.browserTests.length > 0
+									? h(
+											"div",
+											{ class: "stack tight" },
+											commandList(repo.commands.browserTests),
+											h(
+												"span",
+												{ class: "faint small" },
+												"recorded, not run; a gate only when also under test",
+											),
+										)
+									: DASH,
+							],
 							["services", commandList(repo.commands.services)],
 							["folder", repo.commands.workingDirectory ?? "the repository root"],
+							["version", repo.commands.version === undefined ? "not given" : String(repo.commands.version)],
 						])
 					: h(
 							"p",
@@ -528,6 +555,8 @@ function verifyBox(job: VerifyJobView): HTMLElement {
 			job.finishedAt
 				? h("span", { class: "faint" }, ` · ${duration(job.finishedAt - job.startedAt)}, ${ago(job.finishedAt)}`)
 				: null,
+			// REPO-07: kept in setup.json, so it outlives the panel's own hour and shows a `relay blueprint verify` too.
+			job.kept ? h("span", { class: "faint" }, " · kept on this machine") : null,
 		),
 		h(
 			"div",
