@@ -121,8 +121,10 @@ export async function detectProject(dir: string): Promise<ProjectDetection> {
 	await detectTaskRunners(dir, files, detection);
 	await detectCi(dir, detection);
 	detection.services = await detectServices(dir, files);
+	// `Dockerfile.dockerignore` is the ignore file Docker reads for that Dockerfile, not a Dockerfile.
 	detection.dockerfiles = files
 		.filter((name) => /^(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$|^[\w.-]+\.[Dd]ockerfile$/u.test(name))
+		.filter((name) => !/\.(?:docker|container)ignore$/u.test(name))
 		.sort();
 	detection.browserTests = [
 		...PLAYWRIGHT_CONFIGS.filter((name) => files.includes(name)).map((config) => ({
@@ -460,17 +462,23 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 		const text = await readText(join(dir, file));
 		if (text) requirements.push([file, text]);
 	}
-	if (!pyproject && !pipfile && requirements.length === 0 && !existsSync(join(dir, "setup.py"))) return;
+	const setupPy = existsSync(join(dir, "setup.py"));
+	if (!pyproject && !pipfile && requirements.length === 0 && !setupPy) return;
 
-	// The manager is the one whose lockfile is present, in this order; without one, requirements files, then pip.
-	let manager: { name: string; setup: string; source: string; locked: boolean; runner: string };
+	// The manager is the one whose lockfile is present, in this order; without one, requirements files, then pip. A
+	// Pipfile without its lock decides only when nothing else says how to install: pip has always installed a
+	// pyproject, a setup.py or a requirements file, and a Pipfile left beside them should not change that.
+	let manager: { name: string; setup: string; source: string; origin?: string; locked: boolean; runner: string };
 	if (existsSync(join(dir, "uv.lock"))) {
 		manager = { name: "uv", setup: "uv sync", source: "uv.lock", locked: true, runner: "uv run " };
 	} else if (existsSync(join(dir, "poetry.lock"))) {
 		manager = { name: "poetry", setup: "poetry install", source: "poetry.lock", locked: true, runner: "poetry run " };
 	} else if (existsSync(join(dir, "pdm.lock"))) {
 		manager = { name: "pdm", setup: "pdm install", source: "pdm.lock", locked: true, runner: "pdm run " };
-	} else if (existsSync(join(dir, "Pipfile.lock")) || (pipfile && requirements.length === 0)) {
+	} else if (
+		existsSync(join(dir, "Pipfile.lock")) ||
+		(pipfile && requirements.length === 0 && !pyproject && !setupPy)
+	) {
 		const locked = existsSync(join(dir, "Pipfile.lock"));
 		manager = {
 			name: "pipenv",
@@ -491,37 +499,22 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 		manager = {
 			name: "pip",
 			setup: "python -m pip install -e .",
+			// The blueprint's header has always named pyproject.toml here, setup.py or not.
 			source: "pyproject.toml",
+			origin: pyproject ? "pyproject.toml" : "setup.py",
 			locked: false,
 			runner: "python -m ",
 		};
 	}
 	detection.stack.push(`Python (${manager.name})`);
-	detection.packageManager ??= { name: manager.name, source: manager.source };
-	add(detection, "setup", manager.setup, { source: manager.source, confidence: manager.locked ? "high" : "medium" });
+	detection.packageManager ??= { name: manager.name, source: manager.origin ?? manager.source };
+	add(detection, "setup", manager.setup, {
+		source: manager.source,
+		origin: manager.origin,
+		confidence: manager.locked ? "high" : "medium",
+	});
 	setRuntime(detection, await pythonRuntime(dir, pyproject, pipfile));
 	const runner = manager.runner;
-
-	// A project that runs its checks through pdm or hatch scripts names them; those come before the tools inferred below.
-	const scripts =
-		manager.name === "pdm"
-			? { table: "tool.pdm.scripts", run: "pdm run" }
-			: manager.name === "pip" && requirements.length === 0
-				? { table: "tool.hatch.envs.default.scripts", run: "hatch run" }
-				: undefined;
-	if (scripts) {
-		const names = tomlTableKeys(pyproject, scripts.table);
-		for (const [kind, candidates] of [["test", ["test"]], ...SCRIPT_KINDS] as Array<[CommandKind, string[]]>) {
-			const name = candidates.find((candidate) => names.has(candidate));
-			if (name) {
-				add(detection, kind, `${scripts.run} ${name}`, {
-					source: `pyproject.toml [${scripts.table}]`,
-					origin: `pyproject.toml [${scripts.table}] ${name}`,
-					confidence: "high",
-				});
-			}
-		}
-	}
 
 	const setupCfg = (await readText(join(dir, "setup.cfg"))) ?? "";
 	const tox = (await readText(join(dir, "tox.ini"))) ?? "";
@@ -560,6 +553,30 @@ async function detectPython(dir: string, files: string[], detection: ProjectDete
 			origin: pyright,
 			confidence: "medium",
 		});
+	}
+
+	// pdm and hatch scripts come after the tools above and fill only their gaps, as a justfile's recipes do. The pytest
+	// command above writes JUnit output (D-45), which a script is not asked to do. And the pip install above does not
+	// install hatch, so a hatch script ranked first would fail wherever hatch is missing, and verification drops a
+	// failing command rather than trying the next one.
+	const scripts =
+		manager.name === "pdm"
+			? { table: "tool.pdm.scripts", run: "pdm run" }
+			: manager.name === "pip" && requirements.length === 0
+				? { table: "tool.hatch.envs.default.scripts", run: "hatch run" }
+				: undefined;
+	if (scripts) {
+		const names = tomlTableKeys(pyproject, scripts.table);
+		for (const [kind, candidates] of [["test", ["test"]], ...SCRIPT_KINDS] as Array<[CommandKind, string[]]>) {
+			const name = candidates.find((candidate) => names.has(candidate));
+			if (name) {
+				add(detection, kind, `${scripts.run} ${name}`, {
+					source: `pyproject.toml [${scripts.table}]`,
+					origin: `pyproject.toml [${scripts.table}] ${name}`,
+					confidence: "high",
+				});
+			}
+		}
 	}
 }
 
@@ -766,8 +783,15 @@ async function detectCi(dir: string, detection: ProjectDetection): Promise<void>
 					if (!line || /^(echo|cd|export|if|fi|then|else)\b/.test(line)) continue;
 					const confirmed = confirm(manifest, line, origin);
 					used ||= confirmed.length > 0;
-					// A step that runs a manifest's command exactly is that command, not another of a different kind.
-					if (line.includes("${{") || confirmed.some((candidate) => candidate.command === line)) continue;
+					// A line that is exactly a manifest's command is that command, not another of a different kind. And a line
+					// that runs the browser suite, however it is spelled, is never a test command as well, or the blueprint
+					// would run the suite twice (D-51). Other lines that run a manifest's command are kept, after it.
+					if (
+						line.includes("${{") ||
+						confirmed.some((candidate) => candidate.command === line || candidate.kind === "browser")
+					) {
+						continue;
+					}
 					const kind = CI_PATTERNS.find(([, pattern]) => pattern.test(line))?.[0];
 					if (kind) {
 						add(detection, kind, line, { source, origin, confidence: "medium" });
@@ -818,7 +842,10 @@ const WRAPPERS: readonly (readonly string[])[] = [
 	["bunx"],
 ];
 
-/** Script names pnpm and yarn run without `run`. npm does that only for `test`, and `bun test` is bun's own runner. */
+/**
+ * Script names pnpm and yarn run without `run`, besides any name with a colon, such as `test:browser`, which no
+ * command of theirs has. npm does that only for `test`, and `bun test` is bun's own runner.
+ */
 const SHORTHAND_SCRIPTS = new Set(["test", "lint", "build", "typecheck", "type-check", "check-types", "tsc"]);
 
 /**
@@ -845,7 +872,7 @@ function invocation(command: string): string[] {
 	if (program === "npm" && first === "run-script") {
 		return ["npm", "run", ...words.slice(2)];
 	}
-	if ((program === "pnpm" || program === "yarn") && first && SHORTHAND_SCRIPTS.has(first)) {
+	if ((program === "pnpm" || program === "yarn") && first && (SHORTHAND_SCRIPTS.has(first) || first.includes(":"))) {
 		return [program, "run", ...words.slice(1)];
 	}
 	return words;
@@ -853,11 +880,16 @@ function invocation(command: string): string[] {
 
 /**
  * Services from every compose file at the root: the base files first, then their variants (`compose.override.yaml`,
- * `docker-compose.test.yml`). A service two files declare is listed once, under the first.
+ * `docker-compose.test.yml`). A service two files declare is listed once, under the first. Variants for a deployment
+ * (`docker-compose.prod.yml`) are left out: they describe servers, such as a proxy or a certificate renewer, and not
+ * what the tests need.
  */
 async function detectServices(dir: string, files: string[]): Promise<string[]> {
 	const base = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
-	const variants = files.filter((name) => /^(?:docker-)?compose\..+\.ya?ml$/u.test(name)).sort();
+	const variants = files
+		.filter((name) => /^(?:docker-)?compose\..+\.ya?ml$/u.test(name))
+		.filter((name) => !/[.-](?:prod|production|staging)(?=[.-])/u.test(name))
+		.sort();
 	const services = new Map<string, string>();
 	for (const file of [...base.filter((name) => files.includes(name)), ...variants]) {
 		const text = await readText(join(dir, file));

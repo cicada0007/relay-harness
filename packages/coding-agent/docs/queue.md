@@ -328,11 +328,11 @@ junit:
 - **No blueprint:** the first `relay queue run` without one reads the repository's own files, manifests first and CI workflows last:
   - the Makefile's targets;
   - package manifests and lockfiles: npm, pnpm, yarn and bun; uv, poetry, pdm, pipenv and pip requirements files; Go modules; Cargo; and Bundler;
-  - for Python, pdm and hatch scripts, then pytest, ruff, mypy and pyright wherever they are configured;
+  - for Python, pytest, ruff, mypy and pyright wherever they are configured, then pdm and hatch scripts for the checks those leave out;
   - a justfile's or Taskfile's `test`, `lint` and `build`, after the manifests' own commands, because `just` and `task` are often not installed;
   - the runtime, from `.nvmrc`, `.node-version`, `.python-version`, `.tool-versions`, `requires-python`, `go.mod`, `rust-toolchain.toml`, `.ruby-version`, the Gemfile or `global.json`;
   - GitHub Actions workflows last. A step that runs a command already found confirms it, and any other step can only fill a gap the manifests leave.
-  - Services come from every compose file at the root, `docker-compose.*.yml` and `compose.*.yaml` included.
+  - Services come from every compose file at the root, `docker-compose.*.yml` and `compose.*.yaml` included, except a deployment's (`prod`, `production` or `staging`).
   - Before it tries anything, it logs one line saying what it found, such as `detected: Node 22 (.nvmrc), pnpm (pnpm-lock.yaml), vitest, Dockerfile; services: postgres; CI: ci.yml`. That line also names Dockerfiles and Playwright or Cypress configurations, which the blueprint has no field for.
   - It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed.
   - For Node's test runner, Vitest and pytest, it also asks the test command to write JUnit output to `.relay/junit/test.xml`, and keeps that only when the file appears.

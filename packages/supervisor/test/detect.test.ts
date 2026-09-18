@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY } from "../src/blueprint.js";
+import { DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, renderBlueprint } from "../src/blueprint.js";
 import { detectBlueprint } from "../src/blueprint-detect.js";
 import {
 	defaultCommands,
@@ -305,7 +305,7 @@ describe("detectProject", () => {
 		expect(defaultCommands(await detectProject(dir)).setup?.confidence).toBe("medium");
 	});
 
-	it("installs with pipenv when Pipfile.lock is there, ahead of requirements.txt", async () => {
+	it("installs with pipenv when Pipfile.lock is there, and from a Pipfile alone only when nothing else says how", async () => {
 		write("Pipfile", '[dev-packages]\npytest = "*"\n');
 		write("Pipfile.lock", "{}");
 		write("requirements.txt", "flask\n");
@@ -314,6 +314,28 @@ describe("detectProject", () => {
 
 		expect(detection.packageManager).toEqual({ name: "pipenv", source: "Pipfile.lock" });
 		expect(await defaults()).toEqual({ setup: "pipenv sync --dev", test: "pipenv run pytest" });
+
+		rmSync(join(dir, "Pipfile.lock"));
+		expect((await defaults()).setup).toBe("python -m pip install -r requirements.txt");
+
+		rmSync(join(dir, "requirements.txt"));
+		expect((await defaults()).setup).toBe("pipenv install --dev");
+
+		write("pyproject.toml", '[project]\nname = "app"\n');
+		expect(await defaults()).toEqual({ setup: "python -m pip install -e .", test: "python -m pytest" });
+	});
+
+	it("says setup.py installs a project that has no pyproject.toml, and keeps the header it always wrote", async () => {
+		write("setup.py", "from setuptools import setup\nsetup()\n");
+
+		const detection = await detectProject(dir);
+
+		expect(detection.packageManager).toEqual({ name: "pip", source: "setup.py" });
+		expect(defaultCommands(detection).setup).toMatchObject({
+			command: "python -m pip install -e .",
+			origin: "setup.py",
+		});
+		expect(detectionSources(detection)).toEqual(["pyproject.toml"]);
 	});
 
 	it("installs every requirements file for development and tests, and no other", async () => {
@@ -331,7 +353,7 @@ describe("detectProject", () => {
 		expect(defaultCommands(detection).test?.origin).toBe("requirements_test.txt");
 	});
 
-	it("reads pytest, mypy and pyright configuration, and runs pdm scripts ahead of them", async () => {
+	it("reads pytest, mypy and pyright configuration, and lets pdm scripts fill the gaps they leave", async () => {
 		write(
 			"pyproject.toml",
 			[
@@ -361,11 +383,15 @@ describe("detectProject", () => {
 		expect(detection.packageManager).toEqual({ name: "pdm", source: "pdm.lock" });
 		expect(await defaults()).toEqual({
 			setup: "pdm install",
-			test: "pdm run test",
+			test: "pdm run pytest",
 			lint: "pdm run lint",
 			typecheck: "pdm run mypy .",
 			build: "pdm run build",
 		});
+		expect(defaultCommands(detection).test?.junit?.command).toBe("pdm run pytest --junitxml=.relay/junit/test.xml");
+		expect(
+			detection.candidates.filter((candidate) => candidate.kind === "test").map(({ command }) => command),
+		).toEqual(["pdm run pytest", "pdm run test"]);
 		expect(
 			detection.candidates.filter(
 				(candidate) => candidate.source.endsWith("config") || candidate.source === "pytest",
@@ -377,17 +403,40 @@ describe("detectProject", () => {
 		]);
 	});
 
-	it("runs hatch scripts for a project with no lockfile", async () => {
+	it("keeps pytest the default for a hatch project, whose scripts fill only the gaps", async () => {
 		write(
 			"pyproject.toml",
-			'[project]\nname = "app"\n\n[tool.hatch.envs.default.scripts]\ntest = "pytest {args}"\n"type-check" = "mypy src"\n',
+			[
+				"[project]",
+				'name = "app"',
+				"",
+				"[tool.hatch.envs.default]",
+				'dependencies = ["pytest"]',
+				"",
+				"[tool.hatch.envs.default.scripts]",
+				'test = "pytest {args}"',
+				'"type-check" = "mypy src"',
+				"",
+			].join("\n"),
 		);
 
+		const detection = await detectProject(dir);
+
+		// The pip install does not install hatch, so a hatch script ranked first could cost the project its test gate.
 		expect(await defaults()).toEqual({
 			setup: "python -m pip install -e .",
-			test: "hatch run test",
+			test: "python -m pytest",
 			typecheck: "hatch run type-check",
 		});
+		expect(defaultCommands(detection).test?.junit?.command).toBe("python -m pytest --junitxml=.relay/junit/test.xml");
+		expect(detection.candidates.filter((candidate) => candidate.kind === "test")).toEqual([
+			expect.objectContaining({ command: "python -m pytest" }),
+			expect.objectContaining({
+				command: "hatch run test",
+				origin: "pyproject.toml [tool.hatch.envs.default.scripts] test",
+				confidence: "high",
+			}),
+		]);
 	});
 
 	it("reads justfile recipes after the package manifest's own commands, so they fill its gaps", async () => {
@@ -539,9 +588,30 @@ describe("detectProject", () => {
 
 		expect(proposeBlueprint(detection).test).toEqual(["npm run test:browser"]);
 		expect(defaultCommands(detection).browser?.confirmedBy).toEqual([".github/workflows/e2e.yml job e2e"]);
+
+		// pnpm runs a script without `run`, and CI often installs the browser first on the same line.
+		write("pnpm-lock.yaml", "lockfileVersion: 9\n");
+		write(
+			".github/workflows/e2e.yml",
+			[
+				"jobs:",
+				"  e2e:",
+				"    steps:",
+				"      - run: pnpm test:browser",
+				"      - run: pnpm exec playwright install chromium && pnpm test:browser",
+			].join("\n"),
+		);
+		const pnpm = await detectProject(dir);
+
+		expect(proposeBlueprint(pnpm).test).toEqual(["pnpm run test:browser"]);
+		expect(pnpm.candidates.map(({ kind, command }) => [kind, command])).toEqual([
+			["setup", "pnpm install --frozen-lockfile"],
+			["browser", "pnpm run test:browser"],
+		]);
+		expect(defaultCommands(pnpm).browser?.confirmedBy).toEqual([".github/workflows/e2e.yml job e2e"]);
 	});
 
-	it("lists services from every compose file, and names Dockerfiles and browser test configurations", async () => {
+	it("lists services from every compose file but a deployment's, and names Dockerfiles and browser test configurations", async () => {
 		write("docker-compose.yml", "services:\n  db:\n    image: postgres:16\n");
 		write(
 			"docker-compose.override.yml",
@@ -549,7 +619,12 @@ describe("detectProject", () => {
 		);
 		write("compose.test.yaml", "services:\n  redis:\n    image: redis\n");
 		write("compose.broken.yaml", "services: [\n");
+		write(
+			"docker-compose.prod.yml",
+			"services:\n  nginx:\n    image: nginx\n  certbot:\n    image: certbot/certbot\n",
+		);
 		write("Dockerfile", "FROM node:22\n");
+		write("Dockerfile.dockerignore", "node_modules\n");
 		write("worker.Dockerfile", "FROM node:22\n");
 		write("playwright.config.ts", "export default {};\n");
 		write("cypress.config.js", "module.exports = {};\n");
@@ -591,6 +666,255 @@ describe("detectProject", () => {
 		write("go.mod", "module example.com/app\n\ngo 1.22\n");
 		write("Makefile", "test:\n\tgo test ./...\n");
 		expect(describeDetection(await detectProject(dir))).toBe("Go 1.22 (go.mod), go modules, go test, Makefile");
+	});
+
+	const ciSteps = (...lines: string[]) =>
+		["jobs:", "  check:", "    steps:", ...lines.map((line) => `      - run: ${line}`)].join("\n");
+	/** The scope every detected blueprint starts with, as the file writes it. */
+	const SCOPE_LINES = [
+		"scope:",
+		"  allow:",
+		'    - "**"',
+		"  deny:",
+		"    - .git/**",
+		"    - .relay/blueprint.yaml",
+		'    - "**/.env"',
+		'    - "**/.env.*"',
+		'    - "**/*.pem"',
+		'    - "**/*.key"',
+	];
+
+	// Each shape was detected before detection read more of a repository (D-64), and each row is the blueprint it wrote
+	// then: the header's sources, every field and the JUnit map, as origin/main rendered them. A detector added since
+	// may fill a gap; it must never take over a default these repositories already had.
+	it.each<[string, Record<string, string>, string[], string[]]>([
+		[
+			"a pnpm project whose CI fills the type check",
+			{
+				"package.json": JSON.stringify({ scripts: { test: "vitest run", lint: "eslint .", build: "tsup" } }),
+				"pnpm-lock.yaml": "lockfileVersion: 9\n",
+				".nvmrc": "22\n",
+				"compose.yaml": "services:\n  postgres:\n    image: postgres:16\n",
+				".env.example": "DATABASE_URL=postgres://localhost\n",
+				".github/workflows/ci.yml": ciSteps(
+					"pnpm install --frozen-lockfile",
+					"pnpm test",
+					"pnpm exec tsc --noEmit",
+				),
+			},
+			[
+				"# Detected on main from pnpm-lock.yaml, package.json scripts, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"runtime: node 22",
+				"initialize:",
+				"  - pnpm install --frozen-lockfile",
+				"maintenance: []",
+				"test:",
+				"  - pnpm run test --reporter=default --reporter=junit",
+				"    --outputFile.junit=.relay/junit/test.xml",
+				"lint:",
+				"  - pnpm run lint",
+				"  - pnpm exec tsc --noEmit",
+				"build:",
+				"  - pnpm run build",
+				"services:",
+				"  - postgres (compose.yaml)",
+				"secrets:",
+				"  - DATABASE_URL",
+			],
+			[
+				"junit:",
+				"  pnpm run test --reporter=default --reporter=junit --outputFile.junit=.relay/junit/test.xml: .relay/junit/test.xml",
+			],
+		],
+		[
+			"a yarn berry project whose CI fills lint",
+			{
+				"package.json": JSON.stringify({ engines: { node: ">=20" }, scripts: { test: "jest", build: "tsc -p ." } }),
+				"yarn.lock": "",
+				".yarnrc.yml": "nodeLinker: node-modules\n",
+				".github/workflows/ci.yml": ciSteps("yarn install --immutable", "yarn lint", "yarn test --ci"),
+			},
+			[
+				"# Detected on main from yarn.lock, package.json scripts, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"runtime: node >=20",
+				"initialize:",
+				"  - yarn install --immutable",
+				"maintenance: []",
+				"test:",
+				"  - yarn run test",
+				"lint:",
+				"  - yarn lint",
+				"build:",
+				"  - yarn run build",
+				"services: []",
+				"secrets: []",
+			],
+			[],
+		],
+		[
+			"a pyproject with pytest, ruff, mypy and a tests folder",
+			{
+				"pyproject.toml":
+					'[project]\nname = "app"\ndependencies = ["pytest"]\n\n[tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = true\n',
+				".python-version": "3.12\n",
+				"tests/test_app.py": "def test_ok():\n    pass\n",
+			},
+			[
+				"# Detected on main from pyproject.toml, pytest, ruff config, mypy config. Each command below ran once and exited 0.",
+				"runtime: python 3.12",
+				"initialize:",
+				"  - python -m pip install -e .",
+				"maintenance: []",
+				"test:",
+				"  - python -m pytest --junitxml=.relay/junit/test.xml",
+				"lint:",
+				"  - python -m ruff check .",
+				"  - python -m mypy .",
+				"build: []",
+				"services: []",
+				"secrets: []",
+			],
+			["junit:", "  python -m pytest --junitxml=.relay/junit/test.xml: .relay/junit/test.xml"],
+		],
+		[
+			"a pyproject with hatch scripts beside pytest and ruff",
+			{
+				"pyproject.toml": [
+					"[project]",
+					'name = "app"',
+					'optional-dependencies = { test = ["pytest"] }',
+					"",
+					"[tool.hatch.envs.default.scripts]",
+					'test = "pytest {args}"',
+					'lint = "ruff check ."',
+					"",
+					"[tool.ruff]",
+					"line-length = 100",
+					"",
+				].join("\n"),
+				"tests/test_app.py": "def test_ok():\n    pass\n",
+			},
+			[
+				"# Detected on main from pyproject.toml, pytest, ruff config. Each command below ran once and exited 0.",
+				"initialize:",
+				"  - python -m pip install -e .",
+				"maintenance: []",
+				"test:",
+				"  - python -m pytest --junitxml=.relay/junit/test.xml",
+				"lint:",
+				"  - python -m ruff check .",
+				"build: []",
+				"services: []",
+				"secrets: []",
+			],
+			["junit:", "  python -m pytest --junitxml=.relay/junit/test.xml: .relay/junit/test.xml"],
+		],
+		[
+			"a pyproject with a Pipfile and no Pipfile.lock",
+			{
+				"pyproject.toml": '[project]\nname = "app"\ndependencies = ["pytest"]\n',
+				Pipfile: '[packages]\nrequests = "*"\n',
+			},
+			[
+				"# Detected on main from pyproject.toml, pytest. Each command below ran once and exited 0.",
+				"initialize:",
+				"  - python -m pip install -e .",
+				"maintenance: []",
+				"test:",
+				"  - python -m pytest --junitxml=.relay/junit/test.xml",
+				"lint: []",
+				"build: []",
+				"services: []",
+				"secrets: []",
+			],
+			["junit:", "  python -m pytest --junitxml=.relay/junit/test.xml: .relay/junit/test.xml"],
+		],
+		[
+			"requirements files, a Makefile and compose files",
+			{
+				Makefile: "test:\n\tpytest\n",
+				"requirements.txt": "flask\n",
+				"requirements-dev.txt": "pytest\nruff\n",
+				"ruff.toml": "line-length = 100\n",
+				"docker-compose.yml": "services:\n  db:\n    image: postgres:16\n",
+				"docker-compose.prod.yml": "services:\n  nginx:\n    image: nginx\n",
+				Dockerfile: "FROM python:3.12\n",
+			},
+			[
+				"# Detected on main from Makefile, requirements.txt, ruff config. Each command below ran once and exited 0.",
+				"initialize:",
+				"  - python -m pip install -r requirements.txt -r requirements-dev.txt",
+				"maintenance: []",
+				"test:",
+				"  - make test",
+				"lint:",
+				"  - python -m ruff check .",
+				"build: []",
+				"services:",
+				"  - db (docker-compose.yml)",
+				"secrets: []",
+			],
+			[],
+		],
+		[
+			"a Rust crate whose CI fills lint",
+			{
+				"Cargo.toml": '[package]\nname = "app"\n',
+				"Cargo.lock": "",
+				".github/workflows/ci.yml": ciSteps("cargo clippy --all-targets -- -D warnings", "cargo test"),
+			},
+			[
+				"# Detected on main from Cargo.toml, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"initialize:",
+				"  - cargo fetch",
+				"maintenance: []",
+				"test:",
+				"  - cargo test",
+				"lint:",
+				"  - cargo clippy --all-targets -- -D warnings",
+				"  - cargo check --all-targets",
+				"build:",
+				"  - cargo build",
+				"services: []",
+				"secrets: []",
+			],
+			[],
+		],
+		[
+			"a Go module with a Makefile and CI",
+			{
+				"go.mod": "module example.com/app\n\ngo 1.22\n",
+				Makefile: "lint:\n\tgolangci-lint run\n",
+				".github/workflows/ci.yml": ciSteps("go test -race ./...", "golangci-lint run"),
+			},
+			[
+				"# Detected on main from Makefile, go.mod. Each command below ran once and exited 0.",
+				"runtime: go 1.22",
+				"initialize:",
+				"  - go mod download",
+				"maintenance: []",
+				"test:",
+				"  - go test ./...",
+				"lint:",
+				"  - make lint",
+				"build:",
+				"  - go build ./...",
+				"services: []",
+				"secrets: []",
+			],
+			[],
+		],
+	])("writes the blueprint it always wrote for %s", async (_shape, files, fields, junit) => {
+		for (const [path, content] of Object.entries(files)) write(path, content);
+
+		const detection = await detectProject(dir);
+		const text = renderBlueprint(proposeBlueprint(detection), {
+			detectedOn: "main",
+			sources: detectionSources(detection),
+		});
+
+		// The first three lines say what the file is, whatever was detected.
+		expect(text.split("\n").slice(3)).toEqual([...fields, ...SCOPE_LINES, ...junit, ""]);
 	});
 
 	it("returns an empty detection for an unknown project", async () => {
