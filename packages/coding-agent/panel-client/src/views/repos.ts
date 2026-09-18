@@ -4,11 +4,19 @@
  * start, and the triggers that exist.
  */
 
-import type { BlueprintStatus, PanelRepoDetail, PanelRepoRow, VerifyJobView } from "../../../src/panel/api-types.js";
+import type {
+	BlueprintStatus,
+	PanelRepoDetail,
+	PanelRepoRow,
+	RepoJobView,
+	SetupLineView,
+	VerifyJobView,
+} from "../../../src/panel/api-types.js";
 import { api, queuePath, repoPath } from "../api.js";
 import { confirmButton, h, replace, statusChip, toast } from "../dom.js";
 import { ago, bytes, DASH, dateTime, duration, firstLine, usd } from "../format.js";
 import { act, FieldSet, flag, kv, pageHead, section, table } from "../ui.js";
+import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View } from "./types.js";
 
 export function reposView(): View {
@@ -84,6 +92,9 @@ export function repoView(key: string): View {
 	let detail: PanelRepoDetail | undefined;
 	let editing = false;
 	let verifyTimer: number | undefined;
+	// Trying what is not yet verified runs setup again for this repository, shown as the setup screen (REPO-03). The
+	// screen keeps its own element, so a refresh of the page does not reset it.
+	let setupJob: SetupScreen | undefined;
 
 	async function refresh(): Promise<void> {
 		detail = await api.get<PanelRepoDetail>(repoPath(key));
@@ -222,6 +233,8 @@ export function repoView(key: string): View {
 					),
 				),
 				repo.verify ? verifyBox(repo.verify) : null,
+				repo.setup ? setupRecordBox(repo.setup, trySetup) : null,
+				setupJob?.element ?? null,
 				editing
 					? h(
 							"div",
@@ -380,6 +393,23 @@ export function repoView(key: string): View {
 		);
 	}
 
+	/**
+	 * Runs setup for this repository again, as adding it does: whatever in the blueprint is new, changed or put off by
+	 * the ten-minute guard is tried once, and each line can be edited and tried again from here.
+	 */
+	function trySetup(): void {
+		if (!detail) return;
+		setupJob?.dispose();
+		const screen = setupScreen({ onSettled: () => void refresh() });
+		setupJob = screen;
+		api.post<RepoJobView>("repos", { path: detail.path })
+			.then((job) => {
+				screen.follow(job);
+				render();
+			})
+			.catch((error: Error) => toast(error.message, "error"));
+	}
+
 	return {
 		element: root,
 		get title() {
@@ -391,8 +421,56 @@ export function repoView(key: string): View {
 		},
 		dispose() {
 			window.clearTimeout(verifyTimer);
+			setupJob?.dispose();
 		},
 	};
+}
+
+/** What setup verified on this machine (REPO-03): the latest line of each command, and what is not a gate here yet. */
+function setupRecordBox(setup: NonNullable<PanelRepoDetail["setup"]>, trySetup: () => void): HTMLElement {
+	const tree = setup.workingTree
+		? setup.workingTree.clean
+			? "the working tree was clean"
+			: `the working tree had ${setup.workingTree.changes} uncommitted ${setup.workingTree.changes === 1 ? "change" : "changes"}`
+		: undefined;
+	const where = [
+		setup.base ? `on ${setup.base}${setup.commit ? ` at ${setup.commit.slice(0, 10)}` : ""}` : undefined,
+		tree,
+		ago(setup.updatedAt),
+	].filter(Boolean);
+	// A command that failed when tried is also not yet verified; its failing line already says so.
+	const tried = (line: SetupLineView) =>
+		setup.lines.some((entry) => entry.field === line.field && entry.command === line.command);
+	const lines = [...setup.lines, ...setup.notYetVerified.filter((line) => !tried(line))];
+	return h(
+		"div",
+		{ class: "stack tight" },
+		h("p", { class: "small" }, "Setup on this machine", h("span", { class: "faint" }, ` · ${where.join(", ")}`)),
+		lines.length > 0 ? h("div", { class: "term" }, lines.map(recordLine)) : null,
+		setup.notYetVerified.length > 0
+			? h(
+					"div",
+					{ class: "row" },
+					h("button", { type: "button", onclick: trySetup }, "Try them now"),
+					h(
+						"span",
+						{ class: "faint small" },
+						"Not gates until they pass. The next queue run also tries them first, before any task.",
+					),
+				)
+			: null,
+	);
+}
+
+function recordLine(line: SetupLineView): HTMLElement {
+	const mark = line.state === "passed" ? "pass" : line.state === "not yet verified" ? "unresolved" : "block";
+	return h(
+		"div",
+		{},
+		h("span", { class: mark }, line.line.slice(0, 1)),
+		line.line.slice(1),
+		line.reason ? h("div", { class: "dim" }, line.reason) : null,
+	);
 }
 
 function pullRequestList(pulls: PanelRepoRow["openPullRequests"]): HTMLElement {
@@ -417,6 +495,8 @@ function verifyBox(job: VerifyJobView): HTMLElement {
 	return h(
 		"div",
 		{ class: "stack tight" },
+		// D-64: fields this version passed over are named here too, as they are in the queue log.
+		job.warnings.map((warning) => h("p", { class: "notice" }, warning)),
 		h(
 			"p",
 			{ class: "small" },
@@ -435,13 +515,12 @@ function verifyBox(job: VerifyJobView): HTMLElement {
 			job.steps.length === 0 ? h("span", { class: "dim" }, "preparing a clean checkout…") : null,
 			job.steps.map((step) => {
 				const ok = step.exitCode === 0 && !step.timedOut;
+				// The line setup and the terminal print, with the counts from JUnit when the command wrote some (REPO-03).
 				return h(
 					"div",
 					{},
-					h("span", { class: ok ? "pass" : "block" }, ok ? "✓ " : "✗ "),
-					h("span", { class: "dim" }, `${step.field}  `),
-					`${step.command}  `,
-					h("span", { class: "dim" }, step.timedOut ? "timed out" : duration(step.durationMs)),
+					h("span", { class: ok ? "pass" : "block" }, step.line.slice(0, 1)),
+					step.line.slice(1),
 					step.output ? h("div", { class: "dim" }, step.output) : null,
 				);
 			}),

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { isMap, isSeq, parse, parseDocument, stringify } from "yaml";
+import { isMap, isScalar, isSeq, parse, parseDocument, stringify } from "yaml";
 
 /** Where a repository describes how relay prepares and verifies it, relative to the repository root. */
 export const BLUEPRINT_PATH = ".relay/blueprint.yaml";
@@ -59,9 +59,24 @@ export interface ParsedBlueprint {
 	warnings: string[];
 }
 
+/** The fields setup tries, in the order it tries them. `maintenance` is never tried: detection proposes none. */
+export const SETUP_FIELDS = ["initialize", "test", "lint", "build"] as const;
+
+export type SetupField = (typeof SETUP_FIELDS)[number];
+
 /** A detected command that failed when it was tried, and so was left out of the file. */
 export interface OmittedCommand {
-	field: "initialize" | "test" | "lint" | "build";
+	field: SetupField;
+	command: string;
+	reason: string;
+}
+
+/**
+ * A detected command setup put off rather than tried: the ten-minute guard's (LOGIN_PLAN §2 F3). It is not in the file
+ * until it passes, so the file's promise that each command in it ran and exited 0 still holds.
+ */
+export interface DeferredCommand {
+	field: SetupField;
 	command: string;
 	reason: string;
 }
@@ -327,7 +342,7 @@ function ignoredWarning(source: string, ignored: readonly string[]): string {
  */
 export function renderBlueprint(
 	blueprint: Blueprint,
-	notes: { detectedOn?: string; sources?: string[]; omitted?: OmittedCommand[] } = {},
+	notes: { detectedOn?: string; sources?: string[]; omitted?: OmittedCommand[]; deferred?: DeferredCommand[] } = {},
 ): string {
 	const header = [
 		"# How relay prepares and verifies this repository.",
@@ -339,7 +354,12 @@ export function renderBlueprint(
 		header.push(`# Detected on ${notes.detectedOn}${from}. Each command below ran once and exited 0.`);
 	}
 	for (const omitted of notes.omitted ?? []) {
-		header.push(`# Left out of ${omitted.field}: \`${omitted.command}\` ${omitted.reason}`);
+		header.push(`${leftOutNote(omitted.field, omitted.command)} ${omitted.reason}`);
+	}
+	for (const deferred of notes.deferred ?? []) {
+		header.push(
+			`${deferredNote(deferred.field, deferred.command)}: ${deferred.reason}. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.`,
+		);
 	}
 	const document: Record<string, unknown> = {};
 	if (blueprint.runtime) {
@@ -386,6 +406,107 @@ export function addTestGate(text: string, command: string, junitPath: string): s
 	const updated = String(document);
 	parseBlueprint(updated);
 	return updated;
+}
+
+/**
+ * The blueprint's text with `command` under `field`, once setup has seen it pass (REPO-03): in place of `previous` when
+ * the field has it, otherwise last. Everything else stays as it was, comments and fields this version does not know
+ * included, except the header's note that `command` or `previous` was left out or put off, which no longer holds.
+ *
+ * `previous`'s JUnit output is dropped, because the command that replaces it may not write that file; `junitPath`
+ * names the output of `command` when it wrote some.
+ */
+export function setBlueprintCommand(
+	text: string,
+	field: SetupField,
+	command: string,
+	options: { previous?: string; junitPath?: string } = {},
+): string {
+	const current = parseBlueprint(text);
+	const previous = options.previous === command ? undefined : options.previous;
+	const list = current[field];
+	const at = previous === undefined ? -1 : list.indexOf(previous);
+	const next = list.includes(command)
+		? list.filter((entry) => entry !== previous)
+		: at >= 0
+			? list.map((entry, index) => (index === at ? command : entry))
+			: [...list, command];
+	const settled = [command, ...(previous === undefined ? [] : [previous])];
+	const staleNote = (line: string) =>
+		settled.some(
+			(entry) => line.startsWith(leftOutNote(field, entry)) || line.startsWith(deferredNote(field, entry)),
+		);
+	const unchanged =
+		next.length === list.length &&
+		next.every((entry, index) => entry === list[index]) &&
+		(previous === undefined || current.junit[previous] === undefined) &&
+		(options.junitPath === undefined || current.junit[command] === options.junitPath) &&
+		!text.split("\n").some(staleNote);
+	if (unchanged) {
+		// Rendering the document again could change its quoting or spacing, and nothing asked for that.
+		return text;
+	}
+	const document = parseDocument(text);
+	const node = document.get(field, true);
+	// Edited through the list itself where it can be, so comments on the other commands stay where they were. The item
+	// is found by its text, since the parsed list drops blank entries and the node's indexes would not line up.
+	const item =
+		isSeq(node) && at >= 0
+			? node.items.findIndex((entry) => isScalar(entry) && String(entry.value).trim() === previous)
+			: -1;
+	if (isSeq(node) && !list.includes(command) && item >= 0) {
+		node.set(item, document.createNode(command));
+	} else if (isSeq(node) && !list.includes(command) && at < 0) {
+		if (node.flow && node.items.length === 0) {
+			// relay writes an empty field as `[]`; a command added to it reads as the other fields' lists do.
+			node.flow = false;
+		}
+		node.add(document.createNode(command));
+	} else if (next.length !== list.length || next.some((entry, index) => entry !== list[index])) {
+		// A scalar, a missing field, or a list whose entry could not be found as written: the whole list is set.
+		document.set(field, document.createNode(next));
+	}
+	const junit = document.get("junit", true);
+	if (previous !== undefined && isMap(junit)) {
+		junit.delete(previous);
+	}
+	if (options.junitPath) {
+		if (isMap(junit)) {
+			junit.set(document.createNode(command), document.createNode(options.junitPath));
+		} else {
+			const kept = Object.fromEntries(Object.entries(current.junit).filter(([key]) => key !== previous));
+			document.set("junit", document.createNode({ ...kept, [command]: options.junitPath }));
+		}
+	}
+	const updated = String(document)
+		.split("\n")
+		.filter((line) => !staleNote(line))
+		.join("\n");
+	parseBlueprint(updated);
+	return updated;
+}
+
+/**
+ * The blueprint's text with the note that the ten-minute guard put `command` off turned into a note that it was left
+ * out, once it has failed when tried (REPO-03). The note promised the next run would try it; after a failure nothing
+ * does, until a person puts it, fixed, in the file. Text without that note comes back unchanged.
+ */
+export function noteBlueprintCommandLeftOut(text: string, field: SetupField, command: string, reason: string): string {
+	const deferred = deferredNote(field, command);
+	return text
+		.split("\n")
+		.map((line) => (line.startsWith(deferred) ? `${leftOutNote(field, command)} ${reason}` : line))
+		.join("\n");
+}
+
+/** The start of the header line that says a detected command was left out, which `setBlueprintCommand` clears. */
+function leftOutNote(field: SetupField, command: string): string {
+	return `# Left out of ${field}: \`${command}\``;
+}
+
+/** The start of the header line that says the ten-minute guard put a command off. */
+function deferredNote(field: SetupField, command: string): string {
+	return `# Not yet verified: ${field} \`${command}\``;
 }
 
 export async function writeBlueprint(repoPath: string, text: string): Promise<string> {

@@ -3,6 +3,7 @@
  * every task in a run; a task's report on its branch, and its pull request body, are the same rendering of one task.
  */
 
+import { BLUEPRINT_PATH } from "../blueprint.js";
 import { LOCAL_CHECKS } from "../checks.js";
 import type { GateResult } from "../types.js";
 import {
@@ -20,7 +21,7 @@ import {
 	shortCommand,
 } from "./format.js";
 import type { TestRecord } from "./junit.js";
-import type { DatedLine, ReportData, ReportPlan, ReportTask } from "./model.js";
+import type { DatedLine, NotGate, ReportData, ReportPlan, ReportTask } from "./model.js";
 
 /** A table or list longer than this collapses to counts, and its rows go in a file beside the report (D-44). */
 export const MAX_TABLE_ROWS = 50;
@@ -173,6 +174,10 @@ export function summarize(data: ReportData): string {
 
 export function needsYou(data: ReportData): NeedsItem[] {
 	const items: NeedsItem[] = [];
+	// First, because it qualifies every "verified" below it (REPO-03).
+	for (const entry of data.notGates ?? []) {
+		items.push({ kind: "unverified", text: notGateLine(entry, data.base) });
+	}
 	for (const task of data.tasks) {
 		const label = `${task.id} ${task.title}`;
 		if (task.state === "verified") {
@@ -330,6 +335,15 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		items.push({ kind: "run", text: `Look into the error that stopped the run: ${firstLine(data.error)}` });
 	}
 	return items;
+}
+
+/** A blueprint command this machine did not use, said as what the person must know and do. */
+function notGateLine(entry: NotGate, base: string): string {
+	const used = entry.field === "initialize" ? "run before the tasks" : "a gate";
+	if (entry.kind === "deferred") {
+		return `\`${entry.command}\` (${entry.field}) was put off by setup's ten-minute guard, so it was not ${used} and the tasks were verified without it. The next \`relay queue run\` tries it first, or try it now from the repository's page in \`relay panel\``;
+	}
+	return `\`${entry.command}\` is in the blueprint's ${entry.field} but was not ${used} on this machine, because it did not pass on ${base}: ${firstLine(entry.reason)}. The tasks were verified without it. Fix it in ${BLUEPRINT_PATH}, or fix what it needs here, and run \`relay queue run\` again, which tries it first`;
 }
 
 function headerLine(data: ReportData): string {

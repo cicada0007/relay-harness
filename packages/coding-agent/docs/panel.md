@@ -38,7 +38,13 @@ Six steps, each ticked from what is on disk, not from what you clicked:
 - **Connecting a model** offers subscription sign-ins only: Claude, ChatGPT and GitHub Copilot. A key still works from the terminal (`relay`, then `/login`).
 - **After a sign-in** the page tests it with one short request and shows the time, for example "Testing… ok (claude-haiku-4-5 responded in 1.2 s)". **Skip the test** stops waiting for it. If the test fails or gets no answer in 20 seconds, the page quotes the provider's error with any key or token removed, keeps the sign-in, and offers **Test again** or **Keep it and continue**. See [providers.md](providers.md#testing-a-connection).
 - **Signing in with a Claude subscription:** the panel says, before and after, that a third-party harness draws from extra usage, billed per token.
-- **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use. It shows one line saying what it found (the runtime, package manager, test runner and CI workflows), then each command as it is tried.
+- **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use, on a setup screen:
+  - the repository, its base branch, and whether its working tree is clean;
+  - one line saying what it found (the runtime, package manager, test runner and CI workflows);
+  - one timed line per command as it completes, the same line the terminal prints, with test counts from JUnit output; the command running now shows how long it has run;
+  - build put off by the ten-minute guard, as not yet verified;
+  - the file it saved and what the file holds.
+- **A command that did not pass** can be edited in its own line and tried again, or tried again as it is ("Try it now" for one put off). It runs once in a clean checkout of the base branch, after the install commands that passed, and its result replaces its line. The blueprint takes it only if it passes. Only a line the screen shows that did not pass can be tried this way, as one line of shell under that line's field; a command that passes is changed in the blueprint's editor on the Repos page. Each try is in the audit log with the command it ran.
 
 ### Overview
 
@@ -92,7 +98,8 @@ Each repository with a queue:
 - its open pull requests, spend and autonomy level.
 
 A repository opens on:
-- **Blueprint:** its commands, with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result and its time;
+- **Blueprint:** its commands, with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result as the terminal's timed line, with test counts from JUnit output. Both name any field the blueprint's reader passed over.
+- **Setup on this machine:** the latest line of each command setup tried, the commit it ran on, whether the working tree was clean, and the commands that are not gates here yet, with **Try them now**, which runs the setup screen again for what is waiting;
 - **Secrets:** names only;
 - **Scope:** the files a task may change;
 - **Worktrees:** with prune for those whose folders are gone;
@@ -133,7 +140,7 @@ Ceilings in three layers: the organization (kept on this machine, in `~/.relay/a
   - `propose` opens draft pull requests, and `deliver` (the default) opens ready ones.
   - `observe` and `merge` are shown and refused: the engine does not enforce them yet.
   - Merge on green is off everywhere.
-- **Scope:** each repository's allow and deny lists.
+- **Scope:** each repository's allow and deny lists, with the warning when its blueprint has fields this version passes over, or the reason the blueprint was refused, which also stops its queue.
 
 The same settings from the terminal:
 

@@ -164,6 +164,19 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			if (rest[0] === "jobs" && rest.length === 2 && method === "GET") {
 				return services.repoJobs.current(rest[1] ?? "") ?? notFound("job");
 			}
+			if (rest[0] === "jobs" && rest.length === 3 && rest[2] === "retry" && method === "POST") {
+				// REPO-03: one setup command, edited, tried again on its own. It runs shell text typed into the page, so
+				// RepoJobs.retry holds it to a line this setup showed that did not pass, under that line's own field, and
+				// the audit keeps the command as run.
+				const field = text(body.field, "field");
+				const command = text(body.command, "command");
+				const previous = optionalText(body.previous);
+				const job = refused(() =>
+					services.repoJobs.retry(rest[1] ?? "", { field, command, ...(previous ? { previous } : {}) }),
+				);
+				await audit.append("blueprint.retry", job.queueKey, { field, command, ...(previous ? { previous } : {}) });
+				return job;
+			}
 			if (rest[0] === "verify" && rest.length === 2 && method === "GET") {
 				return services.verifyJobs.current(rest[1] ?? "") ?? notFound("verification");
 			}

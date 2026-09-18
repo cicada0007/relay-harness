@@ -151,7 +151,7 @@ export async function collectCheckFiles(
 	const files: CheckFile[] = [];
 	const declared = junit[command];
 	if (declared) {
-		for (const path of await xmlFiles(join(workDir, declared))) {
+		for (const path of await junitXmlFiles(join(workDir, declared))) {
 			files.push({ command, kind: "junit", path: relative(workDir, path), content: await readFile(path) });
 		}
 	}
@@ -204,7 +204,8 @@ export function capFiles(files: readonly CheckFile[]): CheckFile[] {
 	return kept;
 }
 
-async function xmlFiles(path: string): Promise<string[]> {
+/** The JUnit files at a blueprint's `junit` path: the file itself, or the XML files in the folder, sorted (D-45). */
+export async function junitXmlFiles(path: string): Promise<string[]> {
 	const info = await stat(path).catch(() => undefined);
 	if (info?.isFile()) {
 		return [path];

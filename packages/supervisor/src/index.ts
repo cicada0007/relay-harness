@@ -7,15 +7,20 @@ export {
 	DEFAULT_JUNIT_PATH,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
+	type DeferredCommand,
 	gateCommands,
 	JUNIT_DIR,
 	loadBlueprint,
 	loadBlueprintWithWarnings,
+	noteBlueprintCommandLeftOut,
 	type OmittedCommand,
 	type ParsedBlueprint,
 	parseBlueprint,
 	parseBlueprintWithWarnings,
 	renderBlueprint,
+	SETUP_FIELDS,
+	type SetupField,
+	setBlueprintCommand,
 	writeBlueprint,
 } from "./blueprint.js";
 export { type DetectBlueprintOptions, type DetectedBlueprint, detectBlueprint } from "./blueprint-detect.js";
@@ -29,6 +34,7 @@ export {
 	type CheckRunner,
 	capFiles,
 	collectCheckFiles,
+	junitXmlFiles,
 	LOCAL_CHECKS,
 	LocalCheckRunner,
 	MAX_CHECK_FILE_BYTES,
@@ -81,7 +87,16 @@ export {
 	runCommand,
 	runGates,
 } from "./gates.js";
-export { currentBranch, defaultBaseBranch, type FileChangeStatus, mainCheckout } from "./git.js";
+export {
+	addDetachedWorktree,
+	currentBranch,
+	defaultBaseBranch,
+	type FileChangeStatus,
+	headCommit,
+	mainCheckout,
+	removeWorktree,
+	workingTreeChanges,
+} from "./git.js";
 export {
 	createPullRequest,
 	GitHubError,
@@ -172,6 +187,34 @@ export {
 	type WorkerTier,
 } from "./route.js";
 export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
+export {
+	applySetupSteps,
+	describeBlueprintContents,
+	describeOutcome,
+	emptySetupRecord,
+	formatDeferred,
+	formatSetupDuration,
+	formatSetupStep,
+	isVerified,
+	pendingSetupCommands,
+	projectSetup,
+	readSetupRecord,
+	recordFoundBlueprint,
+	runSetupStep,
+	SETUP_GUARD_MS,
+	SETUP_RECORD_FILE,
+	type SetupProjection,
+	type SetupRecord,
+	type SetupRun,
+	type SetupStep,
+	setupRecordPath,
+	testCounts,
+	type UnverifiedCommand,
+	type VerifiedCommand,
+	verifiedBlueprint,
+	type WorkingTreeState,
+	writeSetupRecord,
+} from "./setup.js";
 export {
 	type AddedTask,
 	acquireSupervisorLock,

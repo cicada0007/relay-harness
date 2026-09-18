@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writePlanRecord } from "../src/plans.js";
 import { collectReport, type LoggedEvent, parseEventLog } from "../src/report/collect.js";
-import { renderReport } from "../src/report/render.js";
+import { needsYou, renderReport } from "../src/report/render.js";
+import { emptySetupRecord, writeSetupRecord } from "../src/setup.js";
 import type { Task } from "../src/types.js";
 import { git, initRepo, scratch } from "./helpers.js";
 
@@ -245,6 +246,54 @@ describe("collectReport (D-44)", () => {
 			"the agent wrote BLOCKED.md, and the task was parked: The agent reported it is blocked: no network. (attempt 1 of 2)",
 		]);
 		expect(data.timeline.map((line) => line.text)).toEqual(["t0001 attempt 1 ended: blocked"]);
+	});
+
+	it("says which blueprint commands this machine did not use, first, in the run's report and each task's (REPO-03)", async () => {
+		/* A teammate's e2e command failed here, so it was not a gate; the guard put the build off. Every "verified" in
+		   this run means less than the file says, and the pull request's own report must say so. A command setup left
+		   out of the file is not repeated: it is not in the blueprint, so nobody expects it to be a gate. */
+		mkdirSync(join(repo, ".relay"), { recursive: true });
+		writeFileSync(join(repo, ".relay", "blueprint.yaml"), "test:\n  - npm test\n  - npm run test:e2e\n");
+		const queueDir = join(root, "queue");
+		await writeSetupRecord(queueDir, {
+			...emptySetupRecord(at(0)),
+			verified: [{ field: "test", command: "npm test", at: at(0), how: "passed" }],
+			unverified: [
+				{ field: "test", command: "npm run test:e2e", reason: "exit 1, 2 failed", at: at(0) },
+				{ field: "lint", command: "npm run lint", reason: "exit 2", at: at(0) },
+			],
+			notYetVerified: [{ field: "build", command: "npm run build", reason: "put off by the ten-minute guard" }],
+		});
+		const options = {
+			events: [],
+			repo,
+			queueDir,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(1)),
+		};
+
+		const run = await collectReport(options);
+		const one = await collectReport({ ...options, taskId: "t0001" });
+
+		expect(run.notGates).toEqual([
+			{ field: "test", command: "npm run test:e2e", reason: "exit 1, 2 failed", kind: "failed" },
+			{ field: "build", command: "npm run build", reason: "put off by the ten-minute guard", kind: "deferred" },
+		]);
+		expect(one.notGates).toEqual(run.notGates);
+		const needs = needsYou(run);
+		expect(needs[0]?.text).toContain(
+			"`npm run test:e2e` is in the blueprint's test but was not a gate on this machine",
+		);
+		expect(needs[0]?.text).toContain("The tasks were verified without it");
+		expect(needs[1]?.text).toContain("`npm run build` (build) was put off by setup's ten-minute guard");
+		expect(renderReport(one, "r").text).toContain("npm run test:e2e");
+
+		// Without a record there is nothing to say: the file's commands are the gates, as they always were.
+		expect((await collectReport({ ...options, queueDir: join(root, "no-queue") })).notGates).toBeUndefined();
 	});
 
 	it("reads the usage limit that stopped a run", async () => {

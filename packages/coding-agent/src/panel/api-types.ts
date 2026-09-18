@@ -241,14 +241,44 @@ export interface PanelProviderCheck {
 	summary: string;
 }
 
+/** One command's line in setup, word for word as the terminal and the queue log print it (REPO-03). */
+export interface SetupLineView {
+	field: "initialize" | "test" | "lint" | "build";
+	command: string;
+	state: "passed" | "failed" | "timed out" | "not yet verified";
+	line: string;
+	/** Why a command is not yet verified. */
+	reason?: string;
+	/** The end of the output of a command that did not pass. */
+	output?: string;
+}
+
+/**
+ * Adding a repository (D-54), shown as the F3 setup screen (LOGIN_PLAN §2): the F2 confirmation, what was detected, a
+ * timed line per command as it completes, and the save. A command can be edited and tried again on its own.
+ */
 export interface RepoJobView {
 	id: string;
 	path: string;
 	phase: "working" | "done" | "failed";
+	/** Everything setup logged, as the queue log has it. */
 	lines: string[];
 	queueKey?: string;
+	baseBranch?: string;
+	/** The repository already had a blueprint, so only what is new, changed or put off in it was tried. */
+	existing?: boolean;
 	blueprintWritten?: string;
 	message?: string;
+	repository?: { line: string; branches: string; note?: string; clean: boolean; changes: number };
+	detected?: string;
+	/** One line per command, in the order they ran; a command tried again replaces its own line. */
+	setup: SetupLineView[];
+	/** The command running now, and when it started. */
+	running?: { field: string; command: string; startedAt: number };
+	/** The save confirmation: the file written and what it holds. */
+	saved?: string;
+	/** The fields of the blueprint this version passed over (D-64). */
+	warnings: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -431,6 +461,17 @@ export interface PanelRepoDetail extends PanelRepoRow {
 	}>;
 	triggers: Array<{ name: string; available: boolean; how: string }>;
 	verify?: VerifyJobView;
+	/** What setup verified on this machine, from the record beside the queue (D-25), when there is one. */
+	setup?: {
+		updatedAt: number;
+		base?: string;
+		commit?: string;
+		workingTree?: { clean: boolean; changes: number };
+		/** The latest line of each command setup tried. */
+		lines: SetupLineView[];
+		/** Commands that are not gates here yet: put off by the guard, or new or changed and not passing. */
+		notYetVerified: SetupLineView[];
+	};
 }
 
 export interface VerifyJobView {
@@ -445,8 +486,13 @@ export interface VerifyJobView {
 		durationMs: number;
 		timedOut: boolean;
 		output?: string;
+		/** The same timed line setup prints (REPO-03). */
+		line: string;
+		tests?: { tests: number; failed: number; skipped: number };
 	}>;
 	message?: string;
+	/** The fields of the blueprint this version passed over (D-64). */
+	warnings: string[];
 }
 
 export interface PanelDaemon {
@@ -546,7 +592,11 @@ export interface PanelPolicies {
 	}>;
 	spend: { todayUsd: number; monthUsd: number };
 	autonomyLevels: Array<{ level: AutonomyLevelView; does: string; enforced: boolean }>;
-	scope: Array<{ key: string; name: string; allow: string[]; deny: string[] }>;
+	/**
+	 * Each repository's scope, from its blueprint, with the warning about fields the blueprint's reader passed over, or
+	 * why it refused the file, in which case the lists are empty (D-64).
+	 */
+	scope: Array<{ key: string; name: string; allow: string[]; deny: string[]; warning?: string; error?: string }>;
 	revertRate?: number;
 }
 

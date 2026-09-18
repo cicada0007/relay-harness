@@ -1096,6 +1096,68 @@ describe("detectBlueprint", () => {
 		expect(lines.slice(0, 2)).toEqual(["detected: Makefile", "trying initialize: make install"]);
 		expect(detected.detection.taskRunners).toEqual(["Makefile"]);
 	});
+
+	it("logs one timed line per command as it completes, and says which is running before it starts (REPO-03)", async () => {
+		const lines: string[] = [];
+		const running: string[] = [];
+		const completed: string[] = [];
+
+		const detected = await detectBlueprint({
+			repo,
+			baseBranch: "main",
+			scratchDir: join(root, "scratch"),
+			timeoutMs: 60_000,
+			log: (line) => lines.push(line),
+			onRunning: (field, command) => running.push(`${field}: ${command}`),
+			onStep: (step) => completed.push(`${step.field}: ${step.outcome}`),
+		});
+
+		const results = lines.filter((line) => /^[✓✗] /u.test(line));
+		expect(results).toHaveLength(4);
+		expect(results[0]).toMatch(/^✓ initialize {3}make install {3}ok {3}\d+\.\d s$/u);
+		expect(results[2]).toMatch(/^✗ lint {9}make lint {3}exit 2 {3}\d+\.\d s$/u);
+		expect(lines.indexOf("trying lint: make lint")).toBeLessThan(lines.indexOf(results[2] ?? ""));
+		expect(running).toEqual(["initialize: make install", "test: make test", "lint: make lint", "build: make build"]);
+		expect(completed).toEqual(["initialize: passed", "test: passed", "lint: failed", "build: passed"]);
+		expect(detected.steps.map((step) => step.outcome)).toEqual(["passed", "passed", "failed", "passed"]);
+		expect(detected.steps[2]?.output).toContain("lint is broken on main");
+		expect(detected.deferred).toEqual([]);
+		expect(detected.commit).toBe(git(repo, "rev-parse", "main"));
+	});
+
+	it("puts build off when setup would run past its guard, without running it, and says so (REPO-03)", async () => {
+		const built = join(root, "built");
+		writeFileSync(
+			join(repo, "Makefile"),
+			["install:", "\ttrue", "", "test:", "\ttrue", "", "build:", `\ttouch ${built}`, ""].join("\n"),
+		);
+		git(repo, "commit", "-q", "-am", "build leaves a mark");
+		const lines: string[] = [];
+		const deferred: string[] = [];
+
+		const detected = await detectBlueprint({
+			repo,
+			baseBranch: "main",
+			scratchDir: join(root, "scratch"),
+			timeoutMs: 60_000,
+			guardMs: 0,
+			log: (line) => lines.push(line),
+			onDeferred: (command) => deferred.push(command.command),
+		});
+
+		expect(detected.blueprint.initialize).toEqual(["make install"]);
+		expect(detected.blueprint.test).toEqual(["make test"]);
+		expect(detected.blueprint.build).toEqual([]);
+		expect(detected.deferred).toEqual([expect.objectContaining({ field: "build", command: "make build" })]);
+		expect(detected.deferred[0]?.reason).toMatch(
+			/^put off because setup had taken .+ and would have taken about .+ with it, over its 0\.0 s limit$/u,
+		);
+		expect(deferred).toEqual(["make build"]);
+		expect(lines).toContain("· build        make build   not yet verified");
+		expect(lines.some((line) => line.startsWith("putting build off: setup had taken "))).toBe(true);
+		expect(existsSync(built)).toBe(false);
+		expect(detected.steps.map((step) => step.field)).toEqual(["initialize", "test"]);
+	});
 });
 
 describe("detectBlueprint with JUnit output (D-45)", () => {
@@ -1144,6 +1206,10 @@ describe("detectBlueprint with JUnit output (D-45)", () => {
 		const [command = ""] = detected.blueprint.test;
 		expect(command).toContain('NODE_OPTIONS="--test-reporter=spec');
 		expect(detected.blueprint.junit).toEqual({ [command]: ".relay/junit/test.xml" });
+		// REPO-03: the test line counts the tests from the JUnit file the command wrote.
+		const step = detected.steps.find((entry) => entry.field === "test");
+		expect(step?.tests?.failed).toBe(0);
+		expect(step?.tests?.tests).toBeGreaterThanOrEqual(1);
 	});
 
 	it("falls back to the plain test command when its JUnit variant writes no file", async () => {

@@ -11,13 +11,23 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+	applySetupSteps,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	formatSetupStep,
 	parseBlueprint,
 	parseBlueprintWithWarnings,
-	runCommand,
+	pendingSetupCommands,
+	readSetupRecord,
+	runSetupStep,
+	SETUP_FIELDS,
+	type SetupField,
+	type SetupRecord,
+	type SetupStep,
 	type Task,
+	writeSetupRecord,
 } from "@relay/supervisor";
+import { notYetVerifiedCommands, setupRecordFor } from "../core/queue/control.js";
 import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
 import { readTurnCheckpoint } from "../core/turn-checkpoint.js";
 import type {
@@ -31,6 +41,7 @@ import type {
 } from "./api-types.js";
 import { gitLog, gitOutput, listWorktrees } from "./git-read.js";
 import type { GitHubHistorySource } from "./github-reader.js";
+import { deferredLineView, setupLineView } from "./repos.js";
 import { computeSpend, type PanelState } from "./state.js";
 
 const run = promisify(execFile);
@@ -59,13 +70,15 @@ export async function repoRows(context: ReposContext): Promise<PanelRepoRow[]> {
 		if (!file) continue;
 		const events = await queueEvents(context.state, queue.key);
 		const merged = queue.github ? await mergedNumbers(context.github, queue.github, now) : undefined;
+		const dir = context.state.queueDir(queue.key);
+		const record = dir ? await readSetupRecord(dir) : undefined;
 		rows.push({
 			key: queue.key,
 			name: queue.name,
 			path: queue.path,
 			displayPath: queue.displayPath,
 			...(queue.github ? { github: queue.github } : {}),
-			blueprint: await blueprintStatus(queue.path, events, context.verifyJobs.latestFor(queue.key)),
+			blueprint: await blueprintStatus(queue.path, events, context.verifyJobs.latestFor(queue.key), record),
 			openPullRequests: file.tasks
 				.filter((task) => task.pullRequest && task.status === "verified" && !merged?.has(task.pullRequest.number))
 				.map((task) => ({ taskId: task.id, url: task.pullRequest?.url ?? "", title: task.title })),
@@ -120,6 +133,7 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 		});
 	}
 	const verify = context.verifyJobs.latestFor(key);
+	const record = await readSetupRecord(dir);
 	return {
 		...row,
 		baseBranch: file.baseBranch,
@@ -162,6 +176,20 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 			{ name: "Run on a pull request comment", available: false, how: "Not built." },
 		],
 		...(verify ? { verify } : {}),
+		...(record ? { setup: setupView(record, blueprint) } : {}),
+	};
+}
+
+/** What setup verified on this machine, for the repository's page (REPO-03). */
+function setupView(record: SetupRecord, blueprint: Blueprint | undefined): NonNullable<PanelRepoDetail["setup"]> {
+	const waiting = blueprint ? notYetVerifiedCommands(blueprint, record) : record.notYetVerified;
+	return {
+		updatedAt: Date.parse(record.updatedAt),
+		...(record.base ? { base: record.base } : {}),
+		...(record.commit ? { commit: record.commit } : {}),
+		...(record.workingTree ? { workingTree: { ...record.workingTree } } : {}),
+		lines: record.steps.map(setupLineView),
+		notYetVerified: waiting.map(deferredLineView),
 	};
 }
 
@@ -204,11 +232,60 @@ async function blueprintStatus(
 	repoPath: string,
 	events: readonly PanelEvent[],
 	verify: VerifyJobView | undefined,
+	record: SetupRecord | undefined,
 ): Promise<BlueprintStatus> {
 	const info = await stat(join(repoPath, BLUEPRINT_PATH)).catch(() => undefined);
 	if (!info) {
 		return { state: "missing", note: `No ${BLUEPRINT_PATH}. The first queue run writes one.` };
 	}
+	const blueprint = record ? await readBlueprintQuietly(repoPath) : undefined;
+	const status = statusFromChecks(info.mtimeMs, events, verify, setupVerifiedAt(record, blueprint));
+	const waiting = record ? (blueprint ? notYetVerifiedCommands(blueprint, record) : record.notYetVerified) : [];
+	if (waiting.length === 0) return status;
+	const named = waiting.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
+	const note = `Not yet verified here: ${named}. The next queue run tries ${waiting.length === 1 ? "it" : "them"} first.`;
+	if (waiting.some((entry) => inFile(blueprint, entry))) {
+		// A command in the file that has not passed here is no gate until it does, so the file is not verified as written.
+		return {
+			...status,
+			state: "stale",
+			note: `The blueprint has commands that have not passed on this machine. ${note}`,
+		};
+	}
+	return { ...status, note: `${status.note} ${note}` };
+}
+
+function inFile(blueprint: Blueprint | undefined, entry: { field: SetupField; command: string }): boolean {
+	return blueprint ? blueprint[entry.field].includes(entry.command) : false;
+}
+
+/**
+ * When setup last left every command in the file verified by running it (REPO-03). The record is written after the
+ * blueprint, so a blueprint changed since is newer, and reads as stale. A command the guard put off is not in the file,
+ * so it leaves the file's own commands no less verified.
+ */
+function setupVerifiedAt(record: SetupRecord | undefined, blueprint: Blueprint | undefined): number | undefined {
+	if (!record || !blueprint || !record.verified.some((entry) => entry.how === "passed")) return undefined;
+	if (pendingSetupCommands(blueprint, record).some((entry) => inFile(blueprint, entry))) return undefined;
+	const at = Date.parse(record.updatedAt);
+	return Number.isFinite(at) ? at : undefined;
+}
+
+/** The blueprint, or undefined when it is missing or refused; the page says why elsewhere. */
+async function readBlueprintQuietly(repoPath: string): Promise<Blueprint | undefined> {
+	try {
+		return parseBlueprint(await readFile(join(repoPath, BLUEPRINT_PATH), "utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+function statusFromChecks(
+	mtimeMs: number,
+	events: readonly PanelEvent[],
+	verify: VerifyJobView | undefined,
+	setupAt: number | undefined,
+): BlueprintStatus {
 	let lastVerifiedAt: number | undefined;
 	for (const event of events) {
 		if (event.type !== "attempt.finished" || !Array.isArray(event.gates) || event.gates.length === 0) continue;
@@ -221,10 +298,15 @@ async function blueprintStatus(
 	if (verify?.phase === "passed" && verify.finishedAt !== undefined) {
 		lastVerifiedAt = Math.max(lastVerifiedAt ?? 0, verify.finishedAt);
 	}
+	if (setupAt !== undefined) {
+		lastVerifiedAt = Math.max(lastVerifiedAt ?? 0, setupAt);
+	}
 	if (lastVerifiedAt === undefined) {
 		return { state: "unchecked", note: "No run has passed its gates with this repository yet." };
 	}
-	if (info.mtimeMs > lastVerifiedAt) {
+	// Whole milliseconds, as the times it is compared with are: setup writes its record in the same millisecond it saves
+	// the blueprint often enough, and the file's sub-millisecond time would read that as a change made afterwards.
+	if (Math.floor(mtimeMs) > lastVerifiedAt) {
 		return {
 			state: "stale",
 			note: "The blueprint changed after its commands last passed. Verify it again.",
@@ -277,7 +359,10 @@ interface VerifyInput {
 	queueDir: string;
 }
 
-/** "Verify now": the blueprint's commands, in order, in a clean checkout of the base branch. One job per repository. */
+/**
+ * "Verify now": the blueprint's commands, in order, in a clean checkout of the base branch. One job per repository. Each
+ * result is the line setup prints (REPO-03), and a command that passes is recorded as verified beside the queue.
+ */
 export class VerifyJobs {
 	private readonly jobs = new Map<string, { key: string; view: VerifyJobView; controller: AbortController }>();
 
@@ -288,7 +373,7 @@ export class VerifyJobs {
 			throw new Error(`${BLUEPRINT_PATH} is missing, so there is nothing to verify.`);
 		}
 		const id = randomBytes(6).toString("hex");
-		const view: VerifyJobView = { id, phase: "working", startedAt: Date.now(), steps: [] };
+		const view: VerifyJobView = { id, phase: "working", startedAt: Date.now(), steps: [], warnings: [] };
 		const controller = new AbortController();
 		this.jobs.set(id, { key: input.key, view, controller });
 		void this.work(input, view, controller.signal);
@@ -322,7 +407,10 @@ export class VerifyJobs {
 		const scratch = join(input.queueDir, "worktrees", `verify-${view.id}`);
 		let added = false;
 		try {
-			const blueprint = parseBlueprint(await readFile(join(input.repoPath, BLUEPRINT_PATH), "utf8"));
+			// D-64: a field this version passes over is named here too, as it is in the queue log and on the page.
+			const parsed = parseBlueprintWithWarnings(await readFile(join(input.repoPath, BLUEPRINT_PATH), "utf8"));
+			const blueprint = parsed.blueprint;
+			view.warnings = parsed.warnings;
 			await mkdir(join(input.queueDir, "worktrees"), { recursive: true });
 			await run("git", ["-C", input.repoPath, "worktree", "add", "--detach", scratch, input.baseBranch], {
 				timeout: 60_000,
@@ -340,25 +428,44 @@ export class VerifyJobs {
 				["build", blueprint.build],
 			];
 			let failed = false;
+			const passes: SetupStep[] = [];
 			for (const [field, commands] of plan) {
 				for (const command of commands) {
 					if (signal.aborted) throw new Error("stopped");
-					const result = await runCommand(command, cwd, { timeoutMs: VERIFY_TIMEOUT_MS, signal });
-					const passed = result.exitCode === 0 && !result.timedOut;
+					const junitPath = blueprint.junit[command];
+					const { step } = await runSetupStep(field, command, cwd, {
+						timeoutMs: VERIFY_TIMEOUT_MS,
+						signal,
+						...(junitPath ? { junitPath } : {}),
+					});
+					const passed = step.outcome === "passed";
 					view.steps.push({
 						field,
 						command,
-						exitCode: result.exitCode,
-						durationMs: result.durationMs,
-						timedOut: result.timedOut,
-						...(passed ? {} : { output: result.output.slice(-MAX_STEP_OUTPUT) }),
+						exitCode: step.exitCode,
+						durationMs: step.durationMs,
+						timedOut: step.outcome === "timed out",
+						line: formatSetupStep(step),
+						...(step.tests ? { tests: { ...step.tests } } : {}),
+						...(step.output ? { output: step.output.slice(-MAX_STEP_OUTPUT) } : {}),
 					});
+					const setupField = SETUP_FIELDS.find((candidate) => candidate === step.field);
+					if (passed && setupField) passes.push({ ...step, field: setupField });
 					if (!passed) {
 						failed = true;
 						break;
 					}
 				}
 				if (failed) break;
+			}
+			// Only passes are recorded. A command that fails here on the base branch stays a gate: taking it out would be a
+			// quiet change to what verifies every task, and the page already says it failed.
+			if (passes.length > 0) {
+				const at = new Date().toISOString();
+				// With no record yet, the file's commands are taken as found, as the queue takes them, so a pass here only
+				// adds to what is verified; an unreadable record counts for nothing, as it does for the queue.
+				const { record } = await setupRecordFor(input.queueDir, blueprint);
+				await writeSetupRecord(input.queueDir, { ...applySetupSteps(record, passes, at), base: input.baseBranch });
 			}
 			const gates = blueprint.test.length + blueprint.lint.length + blueprint.build.length;
 			view.phase = failed || gates === 0 ? "failed" : "passed";

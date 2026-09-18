@@ -76,6 +76,11 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 - **Detection:** when the file is absent, the detector runs each detected command once in a clean checkout of the base branch. It writes the file to the main checkout without committing it. A command that fails is left out, and a comment in the file gives the reason.
 - **Dropped:** the v0.6.89 blueprint location under `~/.relay/harness/blueprints` is no longer used.
 - **Amended 18 Sep 2026 (D-64, REPO-02):** GitHub Actions workflows are read only in the jobs whose id or name says test, lint, check, typecheck or build. A CI command confirms a manifest's command or fills a kind of command the manifests left empty; it is never kept as a second choice beside theirs. Because the detector runs every command it proposes before anyone reads it, a CI command that also sets CI's machine up, uses `sudo`, downloads with `curl` or `wget`, publishes, deploys, pushes or uploads, or writes outside the checkout is never proposed, even when the rest of it checks the code.
+- **Amended 18 Sep 2026 (D-64, REPO-03):** setup shows its work and verifies what changes.
+  - It first says which repository, its base branch and whether the working tree is clean, then one timed line per command as it completes, with the test counts from JUnit when the command wrote some, then the file it saved and what the file holds. The queue log, the terminal and the panel print the same lines.
+  - The ten-minute guard: install, the tests and lint always run. When the time so far, plus each build command at the average of the runs before it, would pass ten minutes, build is put off. A command put off is not written into the file and is not a gate; a comment names it, and the next `relay queue run` tries it once before any task and adds it only if it passes. Setup starts no services, so there is nothing of theirs to put off.
+  - A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task and is a gate only once it passes. A failing one stays out of the gates, as a failing detected command does. A blueprint with no record of setup, one written before this or by hand, is taken as it is, as before.
+  - In the panel, a command that did not pass can be edited and tried again on its own. The page may only replace a line setup showed that did not pass, with one line of shell, under one of the blueprint's command fields.
 
 ### D-10 Scope policy defaults
 
@@ -185,6 +190,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - `sessions/` for task sessions;
   - `runs/<run-id>/events.jsonl` per run, and `runs/unattended.log` for detached runs.
 - **Reason:** nothing lands in the repository or next to it except the blueprint and the task branches.
+- **Amended 18 Sep 2026 (D-64, REPO-03):** `setup.json` joins them. It records which blueprint commands passed on this machine, which the ten-minute guard put off, which failed with their failing tests, the commit setup ran on, and whether the working tree was clean. It lives beside the queue, not in the blueprint, because the blueprint is shared by committing it and a command that passed on one machine has not passed on the next. A record that is there but cannot be read counts for nothing, so a damaged record cannot turn a command that failed here into a gate; every command is tried once again.
 
 ### D-26 Pushing with a GitHub token
 

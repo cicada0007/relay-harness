@@ -9,9 +9,11 @@ import {
 	gateCommands,
 	loadBlueprint,
 	loadBlueprintWithWarnings,
+	noteBlueprintCommandLeftOut,
 	parseBlueprint,
 	parseBlueprintWithWarnings,
 	renderBlueprint,
+	setBlueprintCommand,
 	writeBlueprint,
 } from "../src/blueprint.js";
 import { scratch } from "./helpers.js";
@@ -232,6 +234,21 @@ describe("the file relay writes", () => {
 		expect(parseBlueprint(text)).toEqual(blueprint);
 	});
 
+	it("names a command the ten-minute guard put off, which is not in the file until it passes (REPO-03)", () => {
+		const text = renderBlueprint(
+			{ ...blueprint, build: [] },
+			{
+				detectedOn: "2026-09-18",
+				deferred: [{ field: "build", command: "make build", reason: "put off because setup ran long" }],
+			},
+		);
+
+		expect(text).toContain(
+			"# Not yet verified: build `make build`: put off because setup ran long. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.",
+		);
+		expect(parseBlueprint(text).build).toEqual([]);
+	});
+
 	it("is found at .relay/blueprint.yaml, and is absent until written", async () => {
 		expect(await loadBlueprint(dir)).toBeUndefined();
 
@@ -316,5 +333,97 @@ describe("addTestGate (D-51)", () => {
 		expect(parsed.blueprint.test).toEqual(["npm test", "npm run test:browser"]);
 		expect(parsed.warnings).toEqual(parseBlueprintWithWarnings(newer).warnings);
 		expect(parsed.warnings[0]).toContain('"version", "browser_tests", "scope.owner"');
+	});
+});
+
+describe("setBlueprintCommand (REPO-03)", () => {
+	const text = [
+		"# How relay prepares and verifies this repository.",
+		"# Detected on 2026-09-18 from Makefile. Each command below ran once and exited 0.",
+		"# Left out of lint: `make lint` exited 2 in a clean checkout of main (lint is broken).",
+		"# Not yet verified: build `make build`: put off because setup ran long. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.",
+		"version: 2",
+		"initialize:",
+		"  - make install # dependencies",
+		"test:",
+		"  - make test",
+		"lint: []",
+		"build: []",
+		"junit:",
+		"  make test: .relay/junit/test.xml",
+		"",
+	].join("\n");
+
+	it("puts an edited command in place of the one that failed, and drops the note that it was left out", () => {
+		const updated = setBlueprintCommand(text, "lint", "make lint-fixed", { previous: "make lint" });
+
+		expect(parseBlueprint(updated).lint).toEqual(["make lint-fixed"]);
+		expect(updated).not.toContain("# Left out of lint");
+		expect(updated).toContain("# Not yet verified: build `make build`");
+		expect(updated).toContain("  - make install # dependencies");
+		expect(updated).toContain("version: 2");
+	});
+
+	it("adds a command the guard put off once it passes, and drops its note", () => {
+		const updated = setBlueprintCommand(text, "build", "make build");
+
+		expect(parseBlueprint(updated).build).toEqual(["make build"]);
+		// The field was written empty as `[]`, and now reads as a list like the others.
+		expect(updated).toContain("build:\n  - make build\n");
+		expect(updated).not.toContain("# Not yet verified");
+		expect(updated).toContain("# Left out of lint");
+	});
+
+	it("replaces a command in its list, and moves the JUnit output only when the new command wrote some", () => {
+		const moved = setBlueprintCommand(text, "test", "make check", {
+			previous: "make test",
+			junitPath: ".relay/junit/test.xml",
+		});
+		expect(parseBlueprint(moved)).toMatchObject({
+			test: ["make check"],
+			junit: { "make check": ".relay/junit/test.xml" },
+		});
+		expect(parseBlueprint(moved).junit["make test"]).toBeUndefined();
+
+		const dropped = setBlueprintCommand(text, "test", "make check", { previous: "make test" });
+		expect(parseBlueprint(dropped)).toMatchObject({ test: ["make check"], junit: {} });
+	});
+
+	it("leaves a command the field already has where it is, and removes the one it replaces", () => {
+		const both = setBlueprintCommand("test:\n  - make test\n  - make check\n", "test", "make check", {
+			previous: "make test",
+		});
+		expect(parseBlueprint(both).test).toEqual(["make check"]);
+		// Nothing to change: the text comes back as it was, not rendered again.
+		const same = "test:   'make test'\n";
+		expect(setBlueprintCommand(same, "test", "make test")).toBe(same);
+	});
+
+	it("turns a single command into a list, and replaces a command written in a form the list cannot find", () => {
+		expect(parseBlueprint(setBlueprintCommand("test: make test\n", "lint", "make lint")).lint).toEqual(["make lint"]);
+		const replaced = setBlueprintCommand("test: make test\n", "test", "make check", { previous: "make test" });
+		expect(parseBlueprint(replaced).test).toEqual(["make check"]);
+		// An alias is no plain entry to find, so the list is set whole rather than keeping the command it replaces.
+		const aliased = "lint:\n  - &shared make test\ntest:\n  - *shared\n  - make e2e\n";
+		const edited = setBlueprintCommand(aliased, "test", "make check", { previous: "make test" });
+		expect(parseBlueprint(edited)).toMatchObject({ lint: ["make test"], test: ["make check", "make e2e"] });
+	});
+});
+
+describe("noteBlueprintCommandLeftOut (REPO-03)", () => {
+	const text = [
+		"# Not yet verified: build `make build`: put off because setup ran long. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.",
+		"# Not yet verified: build `make dist`: put off because setup ran long. The next relay queue run tries it first and adds it below if it passes; until then it is not a gate.",
+		"test: make test",
+		"",
+	].join("\n");
+
+	it("says a put-off command that failed was left out, since no run will try it again on its own", () => {
+		const updated = noteBlueprintCommandLeftOut(text, "build", "make build", "exited 2 in a clean checkout of main.");
+
+		expect(updated.split("\n")[0]).toBe("# Left out of build: `make build` exited 2 in a clean checkout of main.");
+		expect(updated).toContain("# Not yet verified: build `make dist`");
+		expect(parseBlueprint(updated).test).toEqual(["make test"]);
+		expect(noteBlueprintCommandLeftOut(text, "lint", "make build", "no")).toBe(text);
 	});
 });
