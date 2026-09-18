@@ -22,6 +22,8 @@ import {
 	PLAN_TTL_MS,
 	parsePlan,
 	planCachePath,
+	planToWire,
+	type RelayPlan,
 	readPlanCache,
 	relayPlan,
 	upgradeLine,
@@ -131,6 +133,32 @@ describe("reading the server's answer", () => {
 			parsePlan({ ...TEAM_ANSWER, plan: "free", limits: { queue_repositories: -3 } })?.limits.queueRepositories,
 		).toBe(1);
 		expect(parsePlan({ ...TEAM_ANSWER, limits: {} })?.limits.queueRepositories).toBeNull();
+	});
+});
+
+describe("the cache's shape", () => {
+	it("writes every field of a plan in a form parsePlan gives back unchanged", () => {
+		/* Typed as RelayPlan, so a field added to the plan must be added here —
+		   and then this fails until planToWire writes it too. */
+		const every: RelayPlan = {
+			plan: "team",
+			source: "team",
+			team: { slug: "acme", name: "Acme" },
+			trialEndsAt: "2026-10-02T00:00:00.000Z",
+			renewsAt: "2026-11-01T00:00:00.000Z",
+			limits: { queueRepositories: 4, unattended: false, router: true, sandboxChecks: false },
+			sandbox: {
+				periodStart: "2026-09-01T00:00:00.000Z",
+				usedMinutes: 7,
+				allowanceMinutes: 3000,
+				packMinutes: 500,
+				overageCapMinutes: 250,
+				availableMinutes: 3493,
+			},
+		};
+
+		expect(parsePlan(planToWire(every))).toEqual(every);
+		expect(parsePlan(planToWire(FREE_PLAN))).toEqual(FREE_PLAN);
 	});
 });
 
