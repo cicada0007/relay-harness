@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, type Task } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { APP_NAME } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import {
 	applyFleetCommand,
@@ -464,6 +465,12 @@ describe("applyFleetCommand", () => {
 		expect(await task("t0003")).toMatchObject({ priority: "high", budgets: { turns: 20 } });
 		expect(await apply("queue.add", { args: { text: "x".repeat(2001) } })).toMatchObject({ status: "refused" });
 		expect(await apply("queue.add", { args: {} })).toEqual({ status: "refused", message: "text is required." });
+		// An issue number is an import, which only this machine's panel or terminal can do; it is not stored as text.
+		expect(await apply("queue.add", { args: { text: " #42 " } })).toEqual({
+			status: "refused",
+			message: `A remote add cannot import an issue. On that machine, add #42 in ${APP_NAME} panel or run ${APP_NAME} queue add '#42'.`,
+		});
+		expect(await task("t0004")).toBeUndefined();
 	});
 
 	it("holds a Free machine to one repository's queue, as `relay queue` does (D-63)", async () => {

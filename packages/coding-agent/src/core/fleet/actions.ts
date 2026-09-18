@@ -494,6 +494,15 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 		case "queue.unquarantine":
 			return applied((await unquarantineQueue(scope)) ? "Lifted the quarantine." : "The queue was not quarantined.");
 		case "queue.add": {
+			/* `#123` IS AN ISSUE, not a task's text. The panel and `relay queue add`
+			   import it with its title, body and link (D-28); a remote command has no
+			   job runner to do that here, and storing the four characters as a task
+			   would queue work nobody asked for. */
+			if (typeof args.text === "string" && /^#\d+$/u.test(args.text.trim())) {
+				return refusal(
+					`A remote add cannot import an issue. On that machine, add ${args.text.trim()} in ${APP_NAME} panel or run ${APP_NAME} queue add '${args.text.trim()}'.`,
+				);
+			}
 			const { task } = await addQueueTask(scope, args);
 			return applied(`Added ${task.id}.`);
 		}
