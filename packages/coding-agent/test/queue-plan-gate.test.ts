@@ -13,8 +13,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, queueDirFor } from "@relay/supervisor";
 import { afterEach, describe, expect, it } from "vitest";
-import { busyQueues, secondRepositoryRefusal, unattendedRefusal } from "../src/core/queue/plan-gate.js";
+import {
+	busyQueues,
+	checkQueuePlan,
+	PlanRefusal,
+	secondRepositoryRefusal,
+	unattendedRefusal,
+} from "../src/core/queue/plan-gate.js";
 import { PLAN_LIMITS } from "../src/core/relay-account/plan.js";
+import { cacheRelayPlan } from "./utilities.js";
 
 const dirs: string[] = [];
 
@@ -155,5 +162,33 @@ describe("unattended runs", () => {
 		for (const plan of ["pro", "team", "enterprise"] as const) {
 			expect(unattendedRefusal(PLAN_LIMITS[plan]), plan).toBeUndefined();
 		}
+	});
+});
+
+describe("the one gate", () => {
+	it("asks the machine's plan, and refuses with the same sentences whichever door asked", async () => {
+		/* `relay queue`, the panel and relayevals.com's commands all ask
+		   checkQueuePlan. A refusal is a PlanRefusal so the panel can answer it
+		   as a plan limit; its message is exactly the sentence above. */
+		const agentDir = scratchHome();
+		const home = join(agentDir, "supervisor");
+		await seedQueue(home, "acme", "api", "queued");
+		const work = { agentDir, home, repo: repo("acme", "here") };
+		cacheRelayPlan(agentDir, "free");
+
+		const secondRepository = secondRepositoryRefusal(PLAN_LIMITS.free, await busyQueues(home, repo("acme", "here")));
+		expect(secondRepository).toContain("acme/api (1 queued) has work in it");
+		const refused = checkQueuePlan({ ...work, what: "add" });
+		await expect(refused).rejects.toBeInstanceOf(PlanRefusal);
+		await expect(refused).rejects.toMatchObject({ message: secondRepository });
+		// Queued work elsewhere does not stop a run; only a repository being worked does.
+		expect((await checkQueuePlan({ ...work, what: "run" })).plan.plan).toBe("free");
+		await expect(checkQueuePlan({ ...work, what: "run", unattended: true })).rejects.toMatchObject({
+			message: unattendedRefusal(PLAN_LIMITS.free),
+		});
+
+		cacheRelayPlan(agentDir, "pro");
+		expect((await checkQueuePlan({ ...work, what: "add" })).plan.plan).toBe("pro");
+		expect((await checkQueuePlan({ ...work, what: "run", unattended: true })).plan.plan).toBe("pro");
 	});
 });

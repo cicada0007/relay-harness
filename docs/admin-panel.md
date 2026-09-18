@@ -53,13 +53,13 @@ Two rules from earlier work bind every page:
 
 The server holds no task titles, prompts, file paths, branch names or run logs, and this plan keeps it that way. Run detail stays on the machine that ran it.
 
-**No database at first.** The panel builds its views in memory when it starts, from the queue folders and session files, and follows new lines in each `events.jsonl` as they are written. Nothing it holds is a second source of truth. A SQLite index comes only if start-up on a large history becomes slow, and it can be rebuilt from the logs, as the brief says.
+**No database at first.** The panel builds each view when a page asks for it, from the queue folders, and from the daemons for their sessions. The only thing it keeps between requests is each run log's parsed events, and it reads an `events.jsonl` whole again whenever the file's size or modification time changes. Nothing it holds is a second source of truth. A SQLite index comes only if reading a large history becomes slow, and it can be rebuilt from the logs, as the brief says.
 
 **The frontend is small and has no framework.**
 - Static HTML plus TypeScript modules, bundled by the harness's existing esbuild step (`packages/coding-agent/scripts/bundle.mjs`).
 - One stylesheet in Relay's design tokens, with light and dark themes and verdict colours only inside terminal blocks.
 - Keyboard first: j/k, /, Enter.
-- The run timeline is virtualised.
+- The run timeline is not virtualised. It renders every event of the run, with each task's consecutive turn updates folded into one line, and a live run's page asks only for the events after the ones it already has.
 - No React: the panel is optional and must stay small, and the last dashboard was vanilla too.
 
 ## 2. Where this plan changes the brief

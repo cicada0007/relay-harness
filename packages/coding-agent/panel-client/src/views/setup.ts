@@ -9,17 +9,10 @@ import type {
 	RelaySignInView,
 	RepoJobView,
 } from "../../../src/panel/api-types.js";
-import { api, queuePath } from "../api.js";
+import { addWork, api, type CliJob, queuePath } from "../api.js";
 import { type Child, h, onEnter, replace, toast } from "../dom.js";
 import { plural } from "../format.js";
 import type { View, ViewContext } from "./types.js";
-
-interface CliJob {
-	id: string;
-	label: string;
-	phase: "working" | "done" | "failed";
-	lines: string[];
-}
 
 export function setupView(context: ViewContext): View {
 	const root = h("div", { class: "content" });
@@ -586,9 +579,9 @@ export function setupView(context: ViewContext): View {
 						type: "button",
 						onclick: () => {
 							const key = queues.length > 1 ? select.value : (queues[0]?.key ?? "");
-							api.post(`${queuePath(key)}/tasks`, { text: textarea.value })
-								.then(() => {
-									toast("Task added.");
+							addWork(key, textarea.value)
+								.then((imported) => {
+									toast(imported ?? "Task added.");
 									return refresh();
 								})
 								.catch((error: Error) => toast(error.message, "error"));

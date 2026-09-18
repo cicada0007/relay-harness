@@ -1,0 +1,3 @@
+- The Free plan's one-repository limit now holds in `relay panel` and for commands sent from relayevals.com, as it already did in `relay queue`: adding a task is refused while another repository's queue has work in it, and starting a run while another repository is being worked.
+- Adding `#123` as a task in `relay panel` now imports that issue — its title, body and link — as `relay queue add '#123'` does, instead of adding a task whose text is "#123".
+- A command from relayevals.com that adds `#123` as a task is refused with a sentence saying to add it in `relay panel` or with `relay queue add '#123'` on that machine, instead of adding a task whose text is "#123".

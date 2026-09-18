@@ -61,7 +61,7 @@ import { prepareBlueprint, startUnattendedRun, stopQueueRun } from "../core/queu
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
-import { busyQueues, secondRepositoryRefusal, unattendedRefusal } from "../core/queue/plan-gate.js";
+import { checkQueuePlan } from "../core/queue/plan-gate.js";
 import {
 	type Ceiling,
 	checkAutonomyEnforced,
@@ -76,7 +76,7 @@ import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
-import { type PlanState, relayPlan, upgradeLine } from "../core/relay-account/plan.js";
+import { type PlanState, upgradeLine } from "../core/relay-account/plan.js";
 import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
@@ -237,26 +237,15 @@ export async function writeRunReport(input: {
 }
 
 /**
- * THE PLAN, AND THE ROOM IT LEAVES (D-63).
- *
- * `queue add`, `queue plan` and `queue run` all start here, because all three
- * put work into a repository's queue and Free works one repository's queue at a
- * time. The scan of the other queues happens only when there is a limit to
- * apply, so a paid machine pays nothing for the check.
- *
- * It answers with the plan as well, so the caller does not ask twice: a run
- * needs the same answer for the router and for sandbox checks.
+ * `queue add`, `queue plan` and `queue run` each ask the plan's gate once (D-63), with this machine's queues — the
+ * same gate the panel and relayevals.com's commands ask.
  */
-async function queuePlanState(
+function queuePlanState(
 	identity: Pick<RepoIdentity, "owner" | "name">,
 	what: "add" | "run" = "add",
+	unattended = false,
 ): Promise<PlanState> {
-	const state = await relayPlan();
-	if (state.plan.limits.queueRepositories !== null) {
-		const refusal = secondRepositoryRefusal(state.plan.limits, await busyQueues(supervisorHome(), identity), what);
-		if (refusal !== undefined) throw new Error(refusal);
-	}
-	return state;
+	return checkQueuePlan({ agentDir: getAgentDir(), home: supervisorHome(), repo: identity, what, unattended });
 }
 
 async function openQueue(cwd: string): Promise<OpenQueue> {
@@ -919,11 +908,7 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			`The queue is quarantined${quarantined.reason ? ` (${quarantined.reason})` : ""}, so it cannot run. Lift the quarantine with ${APP_NAME} queue unquarantine first.`,
 		);
 	}
-	const plan = await queuePlanState(queue.identity, "run");
-	if (values.unattended) {
-		const refusal = unattendedRefusal(plan.plan.limits);
-		if (refusal !== undefined) throw new Error(refusal);
-	}
+	const plan = await queuePlanState(queue.identity, "run", values.unattended === true);
 	// Sync with relayevals.com resumes with a run when it is on (D-57). Never fatal.
 	await ensureRemoteAgent();
 	if (values.unattended) {

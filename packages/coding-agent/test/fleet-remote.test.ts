@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, type Task } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { APP_NAME } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import {
 	applyFleetCommand,
@@ -54,6 +55,7 @@ import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/st
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { AuditLog, panelAuditFile } from "../src/panel/audit.js";
 import { PanelState } from "../src/panel/state.js";
+import { cacheRelayPlan } from "./utilities.js";
 
 const QUEUE_KEY = "local/tiny-1234abcd";
 const RUN_ID = "20260917T090000Z-abcd";
@@ -463,6 +465,49 @@ describe("applyFleetCommand", () => {
 		expect(await task("t0003")).toMatchObject({ priority: "high", budgets: { turns: 20 } });
 		expect(await apply("queue.add", { args: { text: "x".repeat(2001) } })).toMatchObject({ status: "refused" });
 		expect(await apply("queue.add", { args: {} })).toEqual({ status: "refused", message: "text is required." });
+		// An issue number is an import, which only this machine's panel or terminal can do; it is not stored as text.
+		expect(await apply("queue.add", { args: { text: " #42 " } })).toEqual({
+			status: "refused",
+			message: `A remote add cannot import an issue. On that machine, add #42 in ${APP_NAME} panel or run ${APP_NAME} queue add '#42'.`,
+		});
+		expect(await task("t0004")).toBeUndefined();
+	});
+
+	it("holds a Free machine to one repository's queue, as `relay queue` does (D-63)", async () => {
+		// Another repository on this machine, with a task waiting in its queue.
+		const other = await QueueStore.init(join(scratch.home, "acme", "other"), {
+			repo: { owner: "acme", name: "other", path: join(scratch.root, "other"), github: "acme/other" },
+			baseBranch: "main",
+		});
+		await other.addTask({ title: "Elsewhere", brief: "Elsewhere" });
+		cacheRelayPlan(scratch.agentDir, "free");
+
+		expect(await apply("queue.add", { args: { text: "Document the API" } })).toEqual({
+			status: "refused",
+			message: expect.stringContaining(
+				"This plan works one repository's queue at a time, and acme/other (1 queued) has work in it.",
+			),
+		});
+		expect((await read()).tasks).toHaveLength(2);
+		// Waiting work elsewhere does not keep this queue from being worked; only a repository being worked does. The
+		// run is detached, and whether Free may start one from relayevals.com is not decided, so that is not refused.
+		expect(await apply("queue.run")).toEqual({ status: "applied", message: "Started a run (pid 4242)." });
+		await other.update("t0001", (entry) => {
+			entry.status = "running";
+		});
+		expect(await apply("queue.run")).toEqual({
+			status: "refused",
+			message: expect.stringContaining("acme/other (1 running) is being worked now."),
+		});
+		expect(started).toHaveLength(1);
+
+		cacheRelayPlan(scratch.agentDir, "pro");
+		expect(await apply("queue.add", { args: { text: "Document the API" } })).toEqual({
+			status: "applied",
+			message: "Added t0003.",
+		});
+		expect(await apply("queue.run")).toEqual({ status: "applied", message: "Started a run (pid 4242)." });
+		expect(started).toHaveLength(2);
 	});
 
 	it("changes tasks, holds budgets to the ceilings, and reaches a running attempt only while a run works it", async () => {

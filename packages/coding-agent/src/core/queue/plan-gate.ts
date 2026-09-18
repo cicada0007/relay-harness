@@ -20,12 +20,66 @@
  * `queue run`, and because a limit somebody is meeting for the first time
  * deserves to name the queue that is in the way, the plan that includes it,
  * and the command that starts that plan.
+ *
+ * ── ONE GATE, EVERY DOOR ──
+ *
+ * Work reaches a queue through `relay queue`, through the panel and through a
+ * command sent from relayevals.com. All three ask `checkQueuePlan`, so a limit
+ * cannot be walked around by using a different door, and a limit added later
+ * is added once.
  */
 
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { HEARTBEAT_STALE_MS, QueueStore, type RepoIdentity, runningSupervisor } from "@relay/supervisor";
-import { type PlanLimits, upgradeLine } from "../relay-account/plan.js";
+import { type PlanLimits, type PlanState, relayPlan, upgradeLine } from "../relay-account/plan.js";
+
+/**
+ * A plan limit said no. The message is the sentence to show.
+ *
+ * Its own class so the panel and `relay remote` can answer it as a plan limit
+ * rather than as a bad request, while the CLI prints it like any other error.
+ */
+export class PlanRefusal extends Error {}
+
+/** What somebody is about to do with one repository's queue. */
+export interface QueueWork {
+	/** The agent directory, whose `plan.json` says which plan this machine is on. */
+	readonly agentDir: string;
+	/** Where every repository's queue lives: the other queues the limit counts. */
+	readonly home: string;
+	/** The repository asked about, as its queue folder is named. */
+	readonly repo: Pick<RepoIdentity, "owner" | "name">;
+	/** `add` puts new work in; `run` works what is already there. */
+	readonly what: "add" | "run";
+	/** The run keeps working after whoever started it has gone. Only a run asks this. */
+	readonly unattended?: boolean;
+}
+
+/**
+ * THE PLAN, AND THE ROOM IT LEAVES (D-63).
+ *
+ * Asked once, before anything is written or started, by everything that puts
+ * work into a queue or starts one working. The scan of the other queues happens
+ * only when there is a limit to apply, so a paid machine pays nothing for the
+ * check.
+ *
+ * It answers with the plan as well, so the caller does not ask twice: a run
+ * needs the same answer for the router and for sandbox checks.
+ */
+export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
+	const state = await relayPlan({ agentDir: work.agentDir });
+	const { limits } = state.plan;
+	if (limits.queueRepositories !== null) {
+		const refusal = secondRepositoryRefusal(limits, await busyQueues(work.home, work.repo), work.what);
+		if (refusal !== undefined) throw new PlanRefusal(refusal);
+	}
+	if (work.unattended === true) {
+		const refusal = unattendedRefusal(limits);
+		if (refusal !== undefined) throw new PlanRefusal(refusal);
+	}
+	return state;
+}
 
 /** A repository's queue with work still in it. */
 export interface BusyQueue {

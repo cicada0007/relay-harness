@@ -53,6 +53,34 @@ export function queuePath(key: string): string {
 	return `queues/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
+/** A `relay` command the panel runs for a person — planning a request, importing issues — and what it printed. */
+export interface CliJob {
+	id: string;
+	label: string;
+	phase: "working" | "done" | "failed";
+	lines: string[];
+}
+
+/**
+ * Adds what a person typed to a queue. Resolves once it is there: with what to say about an imported issue, or with
+ * nothing for a task added as text, whose caller has its own words.
+ *
+ * `#123` is an issue: the server imports it by running `relay queue add '#123'`, and answers with that job. This waits
+ * for the job, so a refusal — no GitHub token, a pull request rather than an issue, the plan's limit — is said where
+ * the person typed, rather than lost in the background.
+ */
+export async function addWork(queueKey: string, text: string): Promise<string | undefined> {
+	const added = await api.post<{ id: string } | CliJob>(`${queuePath(queueKey)}/tasks`, { text });
+	if (!("phase" in added)) return undefined;
+	let job = added;
+	while (job.phase === "working") {
+		await new Promise((resolve) => window.setTimeout(resolve, 1500));
+		job = await api.get<CliJob>(`jobs/${encodeURIComponent(added.id)}`);
+	}
+	if (job.phase === "failed") throw new Error(job.lines.at(-1) ?? "The import did not finish.");
+	return `Imported ${text.trim()}.`;
+}
+
 /** Calls `onChange` whenever a queue or a run log changes, and says whether the stream is live. */
 export function followChanges(onChange: () => void, onLive: (live: boolean) => void): () => void {
 	const source = new EventSource("/api/stream");

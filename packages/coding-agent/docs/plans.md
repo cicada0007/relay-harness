@@ -41,6 +41,8 @@ relay plan --refresh    # ask now
 
 `relay queue run` refuses only while another repository is being worked right now, so a machine that already has two queues with tasks in them can empty both — one at a time.
 
+The same limit holds in [the panel](panel.md) and for commands sent from relayevals.com ([remote](remote.md)): adding a task there is refused as `relay queue add` is, and starting a run as `relay queue run` is.
+
 **Unattended runs.** On Free, `relay queue run --unattended` refuses. `relay queue run` in an open terminal works on every plan and does the same work — closing the terminal is the part that is Pro.
 
 **A model for each task.** With the router, a top model plans, routes and reviews while lighter models do the coding ([the model team](model-team.md)). Without it:

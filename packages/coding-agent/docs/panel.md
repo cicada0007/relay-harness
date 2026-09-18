@@ -19,6 +19,7 @@ It prints a link and opens it. The link signs that browser in. Keep it to yourse
 - **It is its own process.** Queue runs and the daemon never wait on it. Closing the panel, or pressing Ctrl+C where it runs, stops nothing else. `relay queue` works without it.
 - **It keeps nothing of its own** beyond its audit log and one preference: the benchmark folder, in `~/.relay/agent/panel.json`. Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
 - **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal.
+- **It is held to your plan, as the terminal is.** On Free, adding work is refused while another repository's queue has work in it, and starting a run while another repository is being worked ([Plans](plans.md)).
 
 ## Pages
 
@@ -53,7 +54,7 @@ Six steps, each ticked from what is on disk, not from what you clicked:
 Every task on the machine in four columns: backlog, running, parked, and done in the last seven days. Filter by repository.
 
 - **Reorder** a waiting task by dragging it onto another in the same repository, or with its arrows and Top. The run still takes higher priorities first, and nothing can be dragged into Running: the scheduler decides.
-- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog unattended for a number of hours, and pause or resume the queue.
+- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog unattended for a number of hours, and pause or resume the queue. A task given as `#123` imports that issue — its title, body and link — as `relay queue add '#123'` does.
 - A card opens the task in its repository's queue page. The task drawer has three tabs:
   - **Task:** its details, its budget bars while it runs, why it stopped, and **Resume with the fix applied** for a parked task (more turns, a spend budget, a note).
   - **Changes:** the task's commits, the files it changed and the patch, against the branch it started from.
