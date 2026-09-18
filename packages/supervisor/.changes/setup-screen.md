@@ -1,0 +1,2 @@
+- Blueprint detection reports each command as one timed line as it completes, with test counts from the command's JUnit output, and puts build off when setup would take more than ten minutes. A command put off is named in the file's comments and is not written as a gate.
+- New `setup.ts` helpers keep what setup verified on a machine in `setup.json` beside the queue, and `setBlueprintCommand` puts a command that passed into an existing blueprint without disturbing its comments or the fields this version does not know.

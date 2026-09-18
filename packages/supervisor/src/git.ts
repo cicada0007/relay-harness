@@ -96,6 +96,15 @@ export async function headCommit(worktree: string): Promise<string> {
 	return git(worktree, ["rev-parse", "HEAD"]);
 }
 
+/**
+ * How many paths in the checkout differ from its last commit: staged, unstaged and untracked, as `git status` lists
+ * them. Zero is a clean working tree (LOGIN_BUILD §4.1).
+ */
+export async function workingTreeChanges(repo: string): Promise<number> {
+	const status = await git(repo, ["status", "--porcelain=v1", "--untracked-files=normal"]);
+	return status.split("\n").filter((line) => line.trim()).length;
+}
+
 /** How many commits `head` has that `base` does not. */
 export async function commitsAhead(repo: string, base: string, head: string): Promise<number> {
 	return Number.parseInt(await git(repo, ["rev-list", "--count", `${base}..${head}`]), 10) || 0;
