@@ -998,3 +998,9 @@ Decided 17 Sep 2026. The founder handed over `PACKAGING_PLAN.md` (Free, Pro, Tea
 - audit retention;
 - dedicated capacity;
 - the private broker.
+
+**Shipped 18 Sep 2026.**
+- paranormal07/relayevals#50 and paranormal07/relay-harness#69 merged. 0.6.97 released (#70) and verified from the published tarball: `relay plan` on a signed-out machine answers Free, makes no request and writes nothing.
+- The web surface was published and checked on the live site: `/pricing` carries the new copy without the retired promise, and `/api/plan` answers 401.
+- The founder created the five Polar products, and they were set as `relay-web` secrets. The founder confirmed, signed in, that the Pro monthly, Pro yearly and pack checkouts show $15, $144 and $10. The old Team products stay set, so the paying team keeps its price.
+- **The order was inverted, knowingly.** The release was merged before the web was deployed, so for that window a signed-in machine that updated would have read Free. The web went out within the hour. Next time, deploy the web first: the release PR body now says so.
