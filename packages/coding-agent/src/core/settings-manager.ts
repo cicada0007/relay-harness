@@ -172,6 +172,7 @@ export interface Settings {
 	 */
 	relayUsageReporting?: boolean;
 	sandboxChecks?: boolean; // Run relay queue checks in Relay's sandboxes when signed in (D-50); default: true
+	setupProposals?: boolean; // Ask the model for setup commands a repository's files do not name, and one fix for a failing one (REPO-05); default: true
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
 	npmCommand?: string[]; // Command used for npm package lookup/install operations, argv-style (e.g., ["mise", "exec", "node@20", "--", "npm"])
 	mcpServers?: Record<string, McpServerConfig>; // User-declared MCP servers (name → config); built-ins are in the ai/mcp catalog
@@ -1137,6 +1138,15 @@ export class SettingsManager {
 	 */
 	getSandboxChecks(): boolean {
 		return this.settings.sandboxChecks ?? true;
+	}
+
+	/**
+	 * Whether setup may ask the model for the commands a repository's files do not name, and for one fix to a command
+	 * that fails (REPO-05). Absent means on: every proposal is guarded and tried before it is kept, and nothing is asked
+	 * without a model signed in.
+	 */
+	getSetupProposals(): boolean {
+		return this.settings.setupProposals ?? true;
 	}
 
 	/** Opt-out: absent means on. See the field's own note for why. */

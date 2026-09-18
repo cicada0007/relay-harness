@@ -2,6 +2,10 @@
  * The Decider's calls for `relay queue`: planning a request into tasks (D-47), assessing one task so it can be routed
  * (D-46), directing a session that consults it (D-48), and reviewing a verified task or a finished run (D-49). Each call asks for one JSON object and checks it with the supervisor's own checks. An answer that fails is sent
  * back once with its problems; a second failure is reported, never guessed around.
+ *
+ * Setup's model pass (REPO-05) asks through the same plumbing, for commands the repository's files do not name and for
+ * one fix to a command that failed. It is one request each, never sent back: setup is cheap and optional, and it tries
+ * whatever comes back before trusting it.
  */
 
 import { execFile } from "node:child_process";
@@ -19,17 +23,25 @@ import {
 import {
 	BLUEPRINT_PATH,
 	type Checked,
+	type CommandProposal,
 	type ConsultAnswer,
 	checkAssessment,
 	checkDirection,
 	checkPlan,
 	checkRunReview,
+	checkSetupFix,
+	checkSetupProposals,
 	checkTaskReview,
+	type FixRequest,
+	isSecretPath,
 	MAX_DONE_CRITERIA,
 	MAX_PLANNED_TASKS,
 	type PlannedTask,
+	type ProposalRequest,
 	type RunReview,
 	type RunReviewInput,
+	redactSecrets,
+	type SetupContextFile,
 	type Task,
 	type TaskAssessment,
 	type TaskReview,
@@ -172,6 +184,109 @@ export async function readPlanContext(repo: string): Promise<PlanContext> {
 		files: tracked.slice(0, MAX_PLAN_FILES),
 		fileCount: tracked.length,
 	};
+}
+
+/** Small, as a routing assessment's is: a few lines of JSON, with room for a light model's brief reasoning. */
+const SETUP_PROPOSALS_MAX_TOKENS = 2_000;
+const SETUP_FIX_MAX_TOKENS = 1_500;
+/** Tracked files a setup request lists: fewer than a plan's, since the manifests say most of what it needs. */
+const MAX_SETUP_FILES = 200;
+
+const SETUP_RULES =
+	"Each command is one line of shell, run from the repository root. Name only files the listing shows. No sudo, no downloads (curl, wget), no global installs or other setup of the machine, nothing that publishes, deploys, pushes, releases or uploads, and nothing that writes outside the repository. Never write a command so it cannot fail, as with `|| true`.";
+
+export const SETUP_PROPOSALS_SYSTEM_PROMPT = [
+	"You help set up a repository so an unattended coding queue can prepare a fresh checkout of it and check every change. The repository's own files named no command for the fields you are asked about. For each of them, propose the command the files show the project uses: a script, a target, or a tool it configures.",
+	"- initialize: installs the project's dependencies in a fresh checkout.",
+	"- test: runs the project's tests.",
+	"- lint: runs its linter or type checker.",
+	"- build: builds it.",
+	"Each command runs once, in a clean checkout on the developer's own machine, after the initialize command, and is kept only if it exits 0.",
+	SETUP_RULES,
+	"Leave a field out when the files do not show how the project does it: a guess that fails only costs time.",
+	'Answer with one JSON object and nothing else: {"commands": [{"field": "test", "command": "...", "reason": "..."}]}, at most one command per field. reason is one short line naming what in the files shows the command.',
+].join("\n");
+
+export const SETUP_FIX_SYSTEM_PROMPT = [
+	"You help set up a repository so an unattended coding queue can check every change. One setup command failed when it was tried once in a clean checkout. Propose one command to use in its place, for the same field, that runs what the project means to run: the script or target it really has, say, or the flag or folder the tool needs.",
+	"If the command ran and the code itself failed, as with failing tests, lint errors or a compile error in the code, the command is right: answer with a null command. Never skip, deselect or ignore tests or files, and never make the command check less than it did.",
+	SETUP_RULES,
+	'Answer with one JSON object and nothing else: {"command": "..." or null, "reason": "..."}, where reason is one short line.',
+].join("\n");
+
+/** Commands for the fields the repository's files left empty (REPO-05): one request, never sent back. */
+export async function proposeSetupCommands(
+	call: DeciderCall,
+	request: ProposalRequest,
+	context: PlanContext,
+): Promise<DeciderAnswer<CommandProposal[]>> {
+	return askForJson(
+		call,
+		SETUP_PROPOSALS_SYSTEM_PROMPT,
+		buildSetupProposalRequest(request, context),
+		SETUP_PROPOSALS_MAX_TOKENS,
+		checkSetupProposals,
+		1,
+	);
+}
+
+/** One command in place of one that failed (REPO-05): one request, never sent back. */
+export async function proposeSetupFix(
+	call: DeciderCall,
+	request: FixRequest,
+	context: PlanContext,
+): Promise<DeciderAnswer<{ command?: string; because: string }>> {
+	return askForJson(
+		call,
+		SETUP_FIX_SYSTEM_PROMPT,
+		buildSetupFixRequest(request, context),
+		SETUP_FIX_MAX_TOKENS,
+		checkSetupFix,
+		1,
+	);
+}
+
+export function buildSetupProposalRequest(request: ProposalRequest, context: PlanContext): string {
+	const found = Object.entries(request.found).flatMap(([field, commands]) =>
+		(commands ?? []).map((command) => `${field} \`${command}\``),
+	);
+	return [
+		`The fields to propose a command for: ${request.fields.join(", ")}.`,
+		found.length > 0
+			? `Found in the files already, and staying as they are: ${found.join("; ")}.`
+			: "The files named no other command.",
+		...setupSections(request, context),
+	].join("\n\n");
+}
+
+export function buildSetupFixRequest(request: FixRequest, context: PlanContext): string {
+	return [
+		`The ${request.field} command \`${request.command}\` failed in a clean checkout (${request.outcome}).`,
+		`The end of its output:\n<output>\n${request.output.trim() || "(no output)"}\n</output>`,
+		...setupSections(request, context),
+	].join("\n\n");
+}
+
+/**
+ * What a setup request shows of the repository: what detection read, its AGENTS.md or CLAUDE.md, its tracked files and
+ * the manifests and workflows themselves (D-64: all of it stays between this machine and the person's own model). A
+ * file of secrets is neither listed nor shown, and a line that names one of the blueprint's secrets is cut after it.
+ */
+function setupSections(
+	request: { detected: string; files: SetupContextFile[]; secrets: string[] },
+	context: PlanContext,
+): string[] {
+	const listed = context.files.filter((path) => !isSecretPath(path, request.secrets)).slice(0, MAX_SETUP_FILES);
+	return [
+		`What detection read: ${request.detected}.`,
+		...(context.contextFile
+			? [
+					`The repository's ${context.contextFile.name}:\n<context>\n${cut(redactSecrets(context.contextFile.content.trim(), request.secrets), MAX_CONTEXT_FILE_CHARS)}\n</context>`,
+				]
+			: []),
+		`${listed.length < context.fileCount ? `The first ${listed.length} of the ${context.fileCount} tracked files:` : "The tracked files:"}\n${listed.join("\n") || "(none)"}`,
+		...request.files.map((file) => `<file path="${file.path}">\n${file.content}\n</file>`),
+	];
 }
 
 const CONSULT_MAX_TOKENS = 1_500;
@@ -337,6 +452,8 @@ async function askForJson<T>(
 	request: string,
 	maxTokens: number,
 	check: (value: unknown) => Checked<T>,
+	/** How many answers to ask for: one more after an answer that fails its check, unless it is 1. */
+	rounds = MAX_ROUNDS,
 ): Promise<DeciderAnswer<T>> {
 	const { registry, signal } = call;
 	let model = call.model;
@@ -347,7 +464,7 @@ async function askForJson<T>(
 	let calls = 0;
 	let problems: string[] = [];
 	let round = 0;
-	while (round < MAX_ROUNDS) {
+	while (round < rounds) {
 		const auth = await registry.getApiKeyAndHeaders(model);
 		if (!auth.ok || !auth.apiKey) {
 			return { error: `${name} has no credentials; connect it with /login`, costUsd, calls, model: name };
@@ -406,7 +523,12 @@ async function askForJson<T>(
 		messages.push(response);
 		round++;
 	}
-	return { error: `its answer failed the check twice: ${problems.join(" ")}`, costUsd, calls, model: name };
+	return {
+		error: `its answer failed the check${rounds > 1 ? " twice" : ""}: ${problems.join(" ")}`,
+		costUsd,
+		calls,
+		model: name,
+	};
 }
 
 function userMessage(text: string): Message {

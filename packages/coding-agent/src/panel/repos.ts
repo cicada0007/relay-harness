@@ -23,6 +23,7 @@ import {
 	type RepoIdentity,
 	resolveRepoIdentity,
 	SETUP_FIELDS,
+	type SetupAdvisor,
 	type SetupField,
 	type SetupStep,
 } from "@relay/supervisor";
@@ -63,13 +64,17 @@ export async function openRepositoryQueue(
 	return { identity, dir, store, baseBranch };
 }
 
-/** A command's result as the page shows it: the terminal's line, and the end of its output when it failed. */
+/**
+ * A command's result as the page shows it: the terminal's line, and the end of its output when it failed. A command the
+ * model proposed (REPO-05) says why under its line, as the log does.
+ */
 export function setupLineView(step: SetupStep): SetupLineView {
 	return {
 		field: step.field,
 		command: step.command,
 		state: step.outcome,
 		line: formatSetupStep(step),
+		...(step.origin === "model" && step.because ? { reason: `proposed by the model: ${step.because}` } : {}),
 		...(step.output ? { output: step.output } : {}),
 	};
 }
@@ -89,10 +94,16 @@ interface RepoJob {
 	abort: AbortController;
 }
 
+/** Setup's model pass for one job (REPO-05), logging to that job; absent, setup asks no model. */
+export type SetupAdvisorFor = (log: (line: string) => void, signal: AbortSignal) => SetupAdvisor;
+
 export class RepoJobs {
 	private readonly jobs = new Map<string, RepoJob>();
 
-	constructor(private readonly home: string) {}
+	constructor(
+		private readonly home: string,
+		private readonly advisorFor?: SetupAdvisorFor,
+	) {}
 
 	start(input: string): RepoJobView {
 		const path = expandPath(input);
@@ -128,7 +139,8 @@ export class RepoJobs {
 				};
 				// Adding a repository is the F2 step, so the confirmation is shown whether or not setup has to run.
 				const workingTree = await announceRepository(setup);
-				const prepared = await prepareBlueprint({ ...setup, workingTree });
+				const advisor = this.advisorFor?.(setup.log, job.abort.signal);
+				const prepared = await prepareBlueprint({ ...setup, workingTree, ...(advisor ? { advisor } : {}) });
 				if (!prepared.written) {
 					job.view.existing = true;
 					if (prepared.steps.length === 0 && prepared.notYetVerified.length === 0) {
