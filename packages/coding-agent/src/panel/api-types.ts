@@ -198,7 +198,8 @@ export interface RelaySignInView {
 export interface ProviderSignInView {
 	id: string;
 	provider: string;
-	phase: "starting" | "open" | "prompt" | "done" | "failed";
+	/** "testing" once the sign-in is saved and its one test request is out (PROV-03). */
+	phase: "starting" | "open" | "prompt" | "testing" | "done" | "failed";
 	url?: string;
 	instructions?: string;
 	prompt?: { message: string; placeholder?: string };
@@ -206,6 +207,20 @@ export interface ProviderSignInView {
 	acceptsCode: boolean;
 	progress?: string;
 	message?: string;
+	/** The test after the sign-in, once it has run. Absent when it was stopped or there was no model to ask. */
+	check?: PanelProviderCheck;
+}
+
+/** One test request after a sign-in: the model, the outcome and the time. Never a key or a token. */
+export interface PanelProviderCheck {
+	model?: string;
+	outcome: "ok" | "failed" | "timeout";
+	latencyMs: number;
+	/** The provider's words, scrubbed of anything shaped like a credential. */
+	error?: string;
+	checkedAt: string;
+	/** "Testing… ok (claude-haiku-4-5 responded in 1.2 s)", with the provider's words when it failed. */
+	summary: string;
 }
 
 export interface RepoJobView {

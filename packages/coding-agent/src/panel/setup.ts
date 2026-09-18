@@ -3,7 +3,8 @@
  * steps a new machine goes through. Every step is measured from what is on disk, never remembered.
  *
  * Sign-ins run here, in the panel's process, and the page follows them. Subscription sign-ins only, as in the
- * terminal's onboarding: nobody is asked to paste an API key.
+ * terminal's onboarding: nobody is asked to paste an API key. A sign-in that finishes is tested with one small request
+ * before the page calls it done (PROV-03), and a test that fails leaves the sign-in saved and says so.
  */
 
 import { randomBytes } from "node:crypto";
@@ -11,6 +12,7 @@ import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
 import { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING } from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
 import type { ModelRegistry } from "../core/model-registry.js";
+import { describeProviderCheck, type ProviderCheck, type ProviderCheckRunOptions } from "../core/provider-check.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../core/provider-display-names.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
@@ -23,6 +25,7 @@ import type {
 	OnboardingStep,
 	PanelModel,
 	PanelProvider,
+	PanelProviderCheck,
 	PanelRelaySignOut,
 	PanelSetup,
 	ProviderSignInView,
@@ -270,7 +273,17 @@ interface ProviderSession {
 	abort: AbortController;
 	answer?: (value: string) => void;
 	finished: boolean;
+	/** When the running test started, for the page's "Testing… 3 s". */
+	testingSince?: number;
+	/** The model the running test asks, once chosen. */
+	testingModel?: string;
 }
+
+/** Runs the one test request for a provider just signed in to (core/provider-check.ts in the panel's process). */
+export type ProviderCheckRunner = (
+	providerId: string,
+	options: ProviderCheckRunOptions,
+) => Promise<ProviderCheck | undefined>;
 
 /** Provider subscription sign-ins, one at a time per provider, followed by the page. */
 export class ProviderSignIns {
@@ -279,6 +292,9 @@ export class ProviderSignIns {
 	constructor(
 		private readonly authStorage: AuthStorage,
 		private readonly onConnected: () => void,
+		/** Unset, a sign-in is saved untested, as before the test existed. */
+		private readonly check?: ProviderCheckRunner,
+		private readonly now: () => number = Date.now,
 	) {}
 
 	start(providerId: string): ProviderSignInView {
@@ -336,9 +352,9 @@ export class ProviderSignIns {
 			})
 			.then(
 				() => {
-					session.finished = true;
-					session.view = { ...session.view, phase: "done" };
+					// The registry must see the new sign-in before the test can resolve it.
 					this.onConnected();
+					void this.test(session);
 				},
 				(error: unknown) => {
 					session.finished = true;
@@ -354,7 +370,63 @@ export class ProviderSignIns {
 
 	current(id: string): ProviderSignInView | undefined {
 		const session = this.sessions.get(id);
-		return session ? { ...session.view } : undefined;
+		if (!session) return undefined;
+		if (session.view.phase === "testing" && session.testingSince !== undefined) {
+			const seconds = Math.max(0, Math.floor((this.now() - session.testingSince) / 1000));
+			return {
+				...session.view,
+				progress: `Testing${session.testingModel ? ` ${session.testingModel}` : ""}… ${seconds} s`,
+			};
+		}
+		return { ...session.view };
+	}
+
+	/**
+	 * Test a finished sign-in again, as the page's "Test again" asks after a failure. The sign-in itself is not redone:
+	 * what is saved is what gets tested.
+	 */
+	retest(id: string): ProviderSignInView {
+		const session = this.sessions.get(id);
+		if (!session) {
+			throw new Error("That sign-in has ended. Start it again.");
+		}
+		if (session.view.phase !== "done" || !this.check) {
+			throw new Error("Only a finished sign-in can be tested again.");
+		}
+		session.abort = new AbortController();
+		void this.test(session);
+		return this.current(id) ?? { ...session.view };
+	}
+
+	/** The one test request after a sign-in; the sign-in stays saved whatever it answers. */
+	private async test(session: ProviderSession): Promise<void> {
+		const check = this.check;
+		if (!check) {
+			session.finished = true;
+			session.view = { ...session.view, phase: "done" };
+			return;
+		}
+		session.finished = false;
+		session.testingSince = this.now();
+		session.testingModel = undefined;
+		// The sign-in's own progress lines and any earlier test are over; the page shows the test's clock instead.
+		const { check: _earlier, progress: _signInProgress, ...rest } = session.view;
+		session.view = { ...rest, phase: "testing" };
+		let result: ProviderCheck | undefined;
+		try {
+			result = await check(session.view.provider, {
+				signal: session.abort.signal,
+				onModel: (modelId) => {
+					session.testingModel = modelId;
+				},
+			});
+		} catch {
+			// The test never throws by design; if it does, the sign-in still stands, untested.
+			result = undefined;
+		}
+		session.finished = true;
+		session.testingSince = undefined;
+		session.view = { ...session.view, phase: "done", ...(result ? { check: toPanelCheck(result) } : {}) };
 	}
 
 	/** An answer to the provider's prompt, or the code pasted from its page. */
@@ -386,6 +458,17 @@ export class ProviderSignIns {
 			session.abort.abort();
 		}
 	}
+}
+
+function toPanelCheck(check: ProviderCheck): PanelProviderCheck {
+	return {
+		...(check.model ? { model: check.model } : {}),
+		outcome: check.outcome,
+		latencyMs: check.latencyMs,
+		...(check.error ? { error: check.error } : {}),
+		checkedAt: check.checkedAt,
+		summary: describeProviderCheck(check),
+	};
 }
 
 function defaultPorts(): DeviceLoginPorts {

@@ -115,6 +115,7 @@ import {
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
+import { checkProviderConnection, type ProviderCheck, providerCheckResult } from "../../core/provider-check.js";
 import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -1975,12 +1976,18 @@ export class InteractiveMode {
 			// step is only ever reached from the async model handler below, so the
 			// summary the constructor gets is the same minus a warning it cannot need yet.
 			let readyWarning: string | undefined;
+			// The connection test's timed line (PROV-03). Its status line goes to the chat, which this overlay covers, so
+			// the ready step repeats it.
+			let lastCheck: ProviderCheck | undefined;
 			const summariseRows = (): OnboardingReadySummary => {
 				const model = this.getCurrentModel();
 				const providers = [...this.connectionConfiguredProviders];
 				return {
 					rows: [
 						{ label: "provider", value: providers.length > 0 ? providers.join(", ") : "none" },
+						...(lastCheck
+							? [{ label: "test", value: `${lastCheck.provider}: ${providerCheckResult(lastCheck)}` }]
+							: []),
 						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
 						{ label: "config", value: getAgentDir() },
 					],
@@ -2005,6 +2012,7 @@ export class InteractiveMode {
 						menu.refreshAuthentication();
 						if (result.status !== "success") return;
 						providerConnected = true;
+						if (result.check) lastCheck = result.check;
 						menu.markStepComplete("connect");
 						const catalog = this.getCachedModelCandidates();
 						menu.updateModels(
@@ -9107,6 +9115,15 @@ export class InteractiveMode {
 			onLoginCompleted: () => {
 				void this.maybeWarnAboutAnthropicSubscriptionAuth();
 			},
+			// A person is at the sign-in screen, so a connection is tested there (PROV-03). Print mode and the daemon
+			// never create these flows.
+			checkProvider: (providerId, options) =>
+				checkProviderConnection({
+					registry: this.modelRegistry,
+					provider: providerId,
+					agentDir: getAgentDir(),
+					...options,
+				}),
 		});
 	}
 

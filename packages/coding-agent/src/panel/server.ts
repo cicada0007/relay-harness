@@ -7,6 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { VERSION } from "../config.js";
 import { type RemoteAgentControl, remoteAgent } from "../core/fleet/remote.js";
+import { checkProviderConnection } from "../core/provider-check.js";
 import {
 	allowedHost,
 	cookieValue,
@@ -40,8 +41,9 @@ export interface PanelServerOptions {
 	/** The agent folder: the org policy, learning, and the panel's own preferences live here. */
 	agentDir: string;
 	auditFile: string;
-	/** Tests replace the Relay sign-in, the CLI jobs, GitHub, the fleet and the remote agent. */
+	/** Tests replace the Relay sign-in, the provider sign-ins, the CLI jobs, GitHub, the fleet and the remote agent. */
 	relaySignIn?: RelaySignIn;
+	providerSignIns?: ProviderSignIns;
 	cliJobs?: CliJobs;
 	github?: GitHubHistorySource;
 	fleet?: FleetReader;
@@ -64,7 +66,20 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 	const setup: SetupServices = { ...options.setup, state };
 	const audit = new AuditLog(options.auditFile);
 	const relaySignIn = options.relaySignIn ?? new RelaySignIn();
-	const providerSignIns = new ProviderSignIns(setup.authStorage, () => setup.modelRegistry.refresh());
+	// A person is on the page that signed in, so the sign-in is tested there (PROV-03), with the terminal's test.
+	const providerSignIns =
+		options.providerSignIns ??
+		new ProviderSignIns(
+			setup.authStorage,
+			() => setup.modelRegistry.refresh(),
+			(providerId, run) =>
+				checkProviderConnection({
+					registry: setup.modelRegistry,
+					provider: providerId,
+					agentDir: options.agentDir,
+					...run,
+				}),
+		);
 	const repoJobs = new RepoJobs(state.home);
 	const verifyJobs = new VerifyJobs();
 	const services: RouteServices = {

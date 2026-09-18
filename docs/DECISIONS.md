@@ -685,6 +685,7 @@ This builds the first slice of D-53's plan: P0 (in part), P1, and the brakes fro
     - the bundle's freshness.
   - Engine and CLI tests cover pause, resume, retry and priority.
   - In the browser, the panel ran against this machine's queues and against an empty agent folder. Onboarding went from nothing to a queued task: model, repository, task, pause and resume, then the audit page.
+- **Amended 18 Sep 2026 (D-64, PROV-03):** a sign-in or a key is now tested before its dialog closes, in the panel and in the terminal's `/login` and first-run onboarding (`core/provider-check.ts`). It sends one small completion through the provider stack as it stands: no header, system prompt or client identity of its own, the provider's light team model or else its default, 16 tokens, no SDK retries, 20 s at most, and a timeout is its own outcome. Esc in the terminal, or the panel's Skip the test, stops waiting; the panel keeps its connect step open until the test is settled. A failure keeps the person on the dialog with the provider's error scrubbed by `scrubSecrets`, offers try again, a key, another provider or keep it, and never removes the credential. The result goes to `provider-checks.json` beside `model-health.json` rather than the spec's `~/.relay/config.yaml`, which does not exist; it holds the model, outcome, latency, time and scrubbed error, never a secret. Only the screens a person is watching run it: print mode, the daemon and queue runs never connect a provider.
 
 ### D-55 `relayevals.com/install.sh` installs relay
 

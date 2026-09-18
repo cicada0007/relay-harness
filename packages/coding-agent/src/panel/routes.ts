@@ -135,6 +135,9 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			if (rest.length === 2 && rest[1] === "answer" && method === "POST") {
 				return refused(() => services.providerSignIns.answer(id, text(body.value, "value", { allowEmpty: true })));
 			}
+			if (rest.length === 2 && rest[1] === "retest" && method === "POST") {
+				return refused(() => services.providerSignIns.retest(id));
+			}
 			if (rest.length === 1 && method === "DELETE") {
 				services.providerSignIns.cancel(id);
 				return { ok: true };

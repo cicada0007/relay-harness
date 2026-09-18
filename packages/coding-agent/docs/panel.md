@@ -36,6 +36,7 @@ Six steps, each ticked from what is on disk, not from what you clicked:
 6. start a run.
 
 - **Connecting a model** offers subscription sign-ins only: Claude, ChatGPT and GitHub Copilot. A key still works from the terminal (`relay`, then `/login`).
+- **After a sign-in** the page tests it with one short request and shows the time, for example "Testing… ok (claude-haiku-4-5 responded in 1.2 s)". **Skip the test** stops waiting for it. If the test fails or gets no answer in 20 seconds, the page quotes the provider's error with any key or token removed, keeps the sign-in, and offers **Test again** or **Keep it and continue**. See [providers.md](providers.md#testing-a-connection).
 - **Signing in with a Claude subscription:** the panel says, before and after, that a third-party harness draws from extra usage, billed per token.
 - **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use. It shows one line saying what it found (the runtime, package manager, test runner and CI workflows), then each command as it is tried.
 

@@ -4,6 +4,8 @@ import {
 	type Focusable,
 	getCapabilities,
 	getKeybindings,
+	type SelectItem,
+	SelectList,
 	Spacer,
 	Text,
 	type TUI,
@@ -12,8 +14,8 @@ import {
 } from "@relay/tui";
 import { copyToClipboard } from "../../../utils/clipboard.js";
 import { openUrl } from "../../../utils/open-url.js";
-import { theme } from "../theme/theme.js";
-import { formatKeyText, keyHint } from "./keybinding-hints.js";
+import { getSelectListTheme, theme } from "../theme/theme.js";
+import { formatKeyText, keyHint, rawKeyHint } from "./keybinding-hints.js";
 import { MenuPanel, MenuSearchInput } from "./menu-panel.js";
 import { shouldTreatAsBack } from "./modal-back.js";
 
@@ -42,6 +44,12 @@ export interface LoginPromptOptions {
 	note?: string;
 }
 
+/** The "Testing…" line while a connection test runs: it names the model once known and counts the seconds. */
+export interface ConnectionTestClock {
+	setModel(modelId: string): void;
+	stop(): void;
+}
+
 /**
  * Login dialog component - replaces editor during OAuth login flow
  */
@@ -60,6 +68,8 @@ export class LoginDialogComponent extends Container implements Focusable {
 	private continueRejecter?: (error: Error) => void;
 	private authUrl?: string;
 	private authActions?: Text;
+	// Set while a failed connection test asks what to do next; every key goes to it.
+	private choiceList?: SelectList;
 
 	// Focusable implementation - propagate to input for IME cursor positioning
 	private _focused = false;
@@ -269,6 +279,81 @@ export class LoginDialogComponent extends Container implements Focusable {
 		this.tui.requestRender();
 	}
 
+	/**
+	 * The connection test after a sign-in or a key (PROV-03): "Testing claude-haiku-4-5… 3 s", counting while the one
+	 * request is out. Esc stops it; the credential is already saved either way.
+	 */
+	showConnectionTest(providerName: string, timeoutMs: number): ConnectionTestClock {
+		// A browser sign-in can finish while the paste field still waits. The sign-in is over, so that wait is dropped
+		// rather than rejected: an Esc during the test must not reach a sign-in that already ended.
+		this.inputResolver = undefined;
+		this.inputRejecter = undefined;
+		this.startContent();
+		this.addSectionTitle("Testing the connection");
+		const line = new Text("", 0, 0);
+		this.contentContainer.addChild(line);
+		this.addMutedText(
+			`One short request checks that ${providerName} answers. It stops waiting after ${Math.round(timeoutMs / 1000)} s.`,
+		);
+		this.contentContainer.addChild(new Spacer(1));
+		this.contentContainer.addChild(new Text(theme.fg("muted", keyHint("tui.select.cancel", "skip the test")), 0, 0));
+		const startedAt = Date.now();
+		let model: string | undefined;
+		const draw = () => {
+			const seconds = Math.floor((Date.now() - startedAt) / 1000);
+			line.setText(theme.fg("accent", `Testing${model ? ` ${model}` : ""}… ${seconds} s`));
+			this.tui.requestRender();
+		};
+		draw();
+		const timer = setInterval(draw, 1000);
+		// The clock is only for the screen; it must never keep the process alive.
+		timer.unref?.();
+		return {
+			setModel: (modelId) => {
+				model = modelId;
+				draw();
+			},
+			stop: () => clearInterval(timer),
+		};
+	}
+
+	/**
+	 * A test that did not pass: what happened, in the provider's words, and what to do next. Resolves with the chosen
+	 * value, or with `escapeValue` on Esc. The dialog stays open until the caller closes it.
+	 */
+	showConnectionTestFailed(lines: string[], choices: SelectItem[], escapeValue: string): Promise<string> {
+		this.startContent();
+		for (const line of lines) {
+			this.contentContainer.addChild(new Text(line, 0, 0));
+		}
+		this.contentContainer.addChild(new Spacer(1));
+		const list = new SelectList(choices, choices.length, getSelectListTheme(), { showItemDescription: true });
+		this.contentContainer.addChild(list);
+		this.contentContainer.addChild(new Spacer(1));
+		this.contentContainer.addChild(
+			new Text(
+				theme.fg(
+					"muted",
+					`${rawKeyHint("↑↓", "choose")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "keep it and continue")}`,
+				),
+				0,
+				0,
+			),
+		);
+		this.tui.requestRender();
+		return new Promise((resolve) => {
+			const settle = (value: string) => {
+				this.choiceList = undefined;
+				this.startContent();
+				this.tui.requestRender();
+				resolve(value);
+			};
+			list.onSelect = (item) => settle(item.value);
+			list.onCancel = () => settle(escapeValue);
+			this.choiceList = list;
+		});
+	}
+
 	private startContent(): void {
 		this.contentContainer.clear();
 		this.authUrl = undefined;
@@ -350,6 +435,10 @@ export class LoginDialogComponent extends Container implements Focusable {
 	}
 
 	handleInput(data: string): void {
+		if (this.choiceList) {
+			this.choiceList.handleInput(data);
+			return;
+		}
 		const kb = getKeybindings();
 
 		if (

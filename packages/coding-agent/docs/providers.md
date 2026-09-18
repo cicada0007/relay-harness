@@ -8,6 +8,7 @@ Relay supports subscription-based providers via OAuth and API key providers via 
 - [API Keys](#api-keys)
 - [Auth File](#auth-file)
 - [Cloud Providers](#cloud-providers)
+- [Testing a Connection](#testing-a-connection)
 - [Custom Providers](#custom-providers)
 - [Resolution Order](#resolution-order)
 
@@ -226,6 +227,22 @@ export GOOGLE_CLOUD_LOCATION=us-central1
 ```
 
 Or set `GOOGLE_APPLICATION_CREDENTIALS` to a service account key file.
+
+## Testing a Connection
+
+When you sign in or save a key with `/login` (or during first-run setup, or on the Get started page of `relay panel`), Relay tests it before the dialog closes. It sends one short request to that provider, in the same way a session would, and shows how long the model took:
+
+```text
+Testing… ok (claude-haiku-4-5 responded in 1.2 s)
+```
+
+- **Which model:** the provider's light model when it has one (Claude Haiku 4.5, GPT-5.6 Luna), otherwise the provider's default model. The request asks for one word and at most 16 tokens back. With a Claude subscription it draws from extra usage like any other request.
+- **When it fails,** the dialog stays open and quotes the provider's error with anything that looks like a key or token replaced by `[redacted]`. You can try again, paste a different key or use an API key instead, choose another provider, or keep it and continue. Nothing is removed: the status line says the credential is still saved, and `/logout` removes it.
+- **When the provider does not answer** within 20 seconds, the test ends as "no answer", not as a failure.
+- **Esc** skips the test, as does **Skip the test** in the panel. The credential is saved either way.
+- **After the test** the status line carries the timed result, and first-run setup repeats it on its last screen.
+- **Where results are kept:** `~/.relay/agent/provider-checks.json`, beside `model-health.json`. It holds each provider's latest test: the model, the outcome, the time taken, when it ran and the scrubbed error. It never holds a key or token. A model the provider refuses during the test is also set aside in `model-health.json` (see [model-team.md](model-team.md#when-a-provider-refuses-a-model)), so trying again asks another model.
+- **Only when you are there to see it:** print mode, the daemon and queue runs never connect a provider, so they never send this request. Keys set in the environment are not tested.
 
 ## Custom Providers
 

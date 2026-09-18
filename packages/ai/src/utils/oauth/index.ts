@@ -16,6 +16,8 @@ export {
 	refreshGitHubCopilotToken,
 } from "./github-copilot.js";
 export { loginOpenAICodex, openaiCodexOAuthProvider, refreshOpenAICodexToken } from "./openai-codex.js";
+// Exported so the agent can quote a provider's error after connecting it without echoing the key it just sent.
+export { describeProviderError, scrubSecrets } from "./safe-error.js";
 
 export * from "./types.js";
 

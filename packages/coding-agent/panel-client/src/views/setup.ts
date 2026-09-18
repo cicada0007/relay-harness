@@ -55,7 +55,10 @@ export function setupView(context: ViewContext): View {
 		const doneCount = setup.steps.filter((step) => step.done).length;
 		const current =
 			setup.steps.find((step) => !step.done && !step.optional) ?? setup.steps.find((step) => !step.done);
-		const expanded = open ?? current?.id;
+		// A saved sign-in ticks its step at once, but its test may still be running or may have failed: the step stays
+		// open until that is settled, so the page never folds away the answer it is waiting on.
+		const signingIn = [...flows.keys()].some((key) => key.startsWith("provider:"));
+		const expanded = open ?? (signingIn ? "connect" : current?.id);
 		replace(
 			root,
 			h(
@@ -218,25 +221,60 @@ export function setupView(context: ViewContext): View {
 			.then((view) => {
 				renderProviderFlow(box, view);
 				render();
-				poll<ProviderSignInView>(
-					`sign-ins/${encodeURIComponent(view.id)}`,
-					(next) => next.phase === "done" || next.phase === "failed",
-					(next) => {
-						renderProviderFlow(box, next);
-						if (next.phase === "done") {
-							flows.delete(`provider:${id}`);
-							toast(`Connected ${id}.`);
-						}
-					},
-				);
+				followProvider(id, box, view.id);
+			})
+			.catch((error: Error) => toast(error.message, "error"));
+	}
+
+	/**
+	 * Follow a sign-in, then its test (PROV-03), to the end. A test that passes closes the flow with its timed line; one
+	 * that fails keeps the flow open with the provider's words, because the sign-in is saved either way.
+	 */
+	function followProvider(id: string, box: HTMLElement, signInId: string): void {
+		poll<ProviderSignInView>(
+			`sign-ins/${encodeURIComponent(signInId)}`,
+			(next) => next.phase === "done" || next.phase === "failed",
+			(next) => {
+				renderProviderFlow(box, next);
+				if (next.phase !== "done") return;
+				if (!next.check) {
+					flows.delete(`provider:${id}`);
+					toast(`Connected ${id}. Not tested.`);
+				} else if (next.check.outcome === "ok") {
+					flows.delete(`provider:${id}`);
+					toast(`Connected ${id}. ${next.check.summary}`);
+				}
+			},
+		);
+	}
+
+	function retestProvider(id: string, box: HTMLElement, signInId: string): void {
+		api.post<ProviderSignInView>(`sign-ins/${encodeURIComponent(signInId)}/retest`)
+			.then((view) => {
+				renderProviderFlow(box, view);
+				followProvider(id, box, signInId);
 			})
 			.catch((error: Error) => toast(error.message, "error"));
 	}
 
 	function renderProviderFlow(box: HTMLElement, view: ProviderSignInView): void {
 		// Polling repeats the same state every second; redrawing it would wipe a code being typed.
-		const signature = [view.phase, view.url, view.prompt?.message, view.progress, view.message].join("|");
-		if (box.dataset.signature === signature) return;
+		const testing = view.phase === "testing";
+		const signature = [
+			view.phase,
+			view.url,
+			view.prompt?.message,
+			// The test's clock changes every second. Redrawing for it would replace the Skip button under the
+			// pointer mid-click, so only the clock's own line is updated.
+			testing ? "" : view.progress,
+			view.message,
+			view.check?.checkedAt,
+		].join("|");
+		if (box.dataset.signature === signature) {
+			const clock = box.querySelector<HTMLElement>("[data-clock]");
+			if (clock && view.progress) clock.textContent = view.progress;
+			return;
+		}
 		box.dataset.signature = signature;
 		const answer = h("input", {
 			type: "text",
@@ -253,7 +291,8 @@ export function setupView(context: ViewContext): View {
 		replace(
 			box,
 			view.phase === "starting" ? h("p", { class: "faint mono" }, "Starting the sign-in…") : null,
-			view.url
+			// Once the sign-in is saved the link has done its work; only the test is left to show.
+			view.url && view.phase !== "testing" && view.phase !== "done"
 				? h(
 						"div",
 						{ class: "stack" },
@@ -289,8 +328,82 @@ export function setupView(context: ViewContext): View {
 						h("button", { type: "submit" }, "Continue"),
 					)
 				: null,
-			view.progress ? h("p", { class: "faint mono", style: "font-size: 12px" }, view.progress) : null,
+			view.progress
+				? h("p", { class: "faint mono", style: "font-size: 12px", "data-clock": testing }, view.progress)
+				: null,
+			// The sign-in is already saved; skipping only stops waiting for the test, as Esc does in the terminal.
+			testing
+				? h(
+						"div",
+						{},
+						h(
+							"button",
+							{
+								class: "quiet",
+								type: "button",
+								onclick: () => {
+									api.delete<{ ok: boolean }>(`sign-ins/${encodeURIComponent(view.id)}`).catch(
+										(error: Error) => toast(error.message, "error"),
+									);
+								},
+							},
+							"Skip the test",
+						),
+					)
+				: null,
 			view.phase === "failed" ? h("p", { class: "notice" }, view.message ?? "The sign-in did not finish.") : null,
+			view.phase === "done" && view.check && view.check.outcome !== "ok" ? checkFailed(box, view) : null,
+		);
+	}
+
+	/** A sign-in whose test did not pass: what the provider said, that nothing was removed, and the ways on. */
+	function checkFailed(box: HTMLElement, view: ProviderSignInView): Child {
+		const check = view.check;
+		if (!check) return null;
+		return h(
+			"div",
+			{ class: "stack" },
+			h("p", { class: "notice mono" }, check.summary),
+			h(
+				"p",
+				{ class: "faint", style: "font-size: 13px" },
+				check.outcome === "timeout"
+					? "The provider may be slow or out of reach from here. The sign-in is still saved; nothing was removed."
+					: "The sign-in is still saved; nothing was removed.",
+			),
+			h(
+				"div",
+				{ class: "row" },
+				h(
+					"button",
+					{ class: "primary", type: "button", onclick: () => retestProvider(view.provider, box, view.id) },
+					"Test again",
+				),
+				h(
+					"button",
+					{
+						type: "button",
+						onclick: () => {
+							flows.delete(`provider:${view.provider}`);
+							// A connected provider has no sign-in button here, so the way to replace it is the terminal's.
+							toast(
+								`Kept the ${view.provider} sign-in although its test did not pass. In the terminal, /login replaces it and /logout removes it.`,
+							);
+							render();
+						},
+					},
+					"Keep it and continue",
+				),
+			),
+			h(
+				"p",
+				{ class: "faint", style: "font-size: 13px" },
+				"Or sign in with another provider on this page, or use an API key from the terminal: ",
+				h("code", {}, "relay"),
+				" then ",
+				h("code", {}, "/login"),
+				".",
+			),
 		);
 	}
 
