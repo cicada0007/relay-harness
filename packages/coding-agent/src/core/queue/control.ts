@@ -12,7 +12,7 @@ import {
 	BLUEPRINT_PATH,
 	type Blueprint,
 	detectBlueprint,
-	loadBlueprint,
+	loadBlueprintWithWarnings,
 	type OmittedCommand,
 	type RepoIdentity,
 	renderBlueprint,
@@ -29,6 +29,8 @@ export interface PreparedBlueprint {
 	/** Where a detected blueprint was written; absent when the repository already had one. */
 	written?: string;
 	omitted: OmittedCommand[];
+	/** Names the fields of the existing blueprint that this version passed over (D-64), for the caller to log. */
+	warnings: string[];
 }
 
 /**
@@ -42,9 +44,9 @@ export async function prepareBlueprint(input: {
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 }): Promise<PreparedBlueprint> {
-	const existing = await loadBlueprint(input.identity.path);
+	const existing = await loadBlueprintWithWarnings(input.identity.path);
 	if (existing) {
-		return { blueprint: existing, omitted: [] };
+		return { blueprint: existing.blueprint, omitted: [], warnings: existing.warnings };
 	}
 	input.log?.(
 		`no ${BLUEPRINT_PATH} yet: detecting how to prepare and verify the repository, trying each command on ${input.baseBranch}`,
@@ -63,7 +65,7 @@ export async function prepareBlueprint(input: {
 		omitted: detected.omitted,
 	});
 	const written = await writeBlueprint(input.identity.path, text);
-	return { blueprint: detected.blueprint, written, omitted: detected.omitted };
+	return { blueprint: detected.blueprint, written, omitted: detected.omitted, warnings: [] };
 }
 
 export interface UnattendedStart {

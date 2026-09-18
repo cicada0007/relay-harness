@@ -81,6 +81,9 @@ export class RepoJobs {
 				} else {
 					log("the repository already has a blueprint");
 				}
+				for (const warning of prepared.warnings) {
+					log(warning);
+				}
 				for (const omitted of prepared.omitted) {
 					log(`left out of ${omitted.field}: ${omitted.command} ${omitted.reason}`);
 				}

@@ -1233,6 +1233,9 @@ async function ensureBlueprint(
 	signal: AbortSignal,
 ): Promise<Blueprint> {
 	const prepared = await prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log });
+	for (const warning of prepared.warnings) {
+		log(warning);
+	}
 	if (prepared.written) {
 		log(`wrote ${prepared.written}; it is not committed`);
 	}

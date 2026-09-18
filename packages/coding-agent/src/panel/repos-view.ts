@@ -10,7 +10,14 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { BLUEPRINT_PATH, type Blueprint, parseBlueprint, runCommand, type Task } from "@relay/supervisor";
+import {
+	BLUEPRINT_PATH,
+	type Blueprint,
+	parseBlueprint,
+	parseBlueprintWithWarnings,
+	runCommand,
+	type Task,
+} from "@relay/supervisor";
 import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
 import { readTurnCheckpoint } from "../core/turn-checkpoint.js";
 import type {
@@ -82,9 +89,12 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 	const blueprintText = await readFile(join(repo, BLUEPRINT_PATH), "utf8").catch(() => undefined);
 	let blueprint: Blueprint | undefined;
 	let blueprintError: string | undefined;
+	let blueprintWarning: string | undefined;
 	if (blueprintText !== undefined) {
 		try {
-			blueprint = parseBlueprint(blueprintText);
+			const parsed = parseBlueprintWithWarnings(blueprintText);
+			blueprint = parsed.blueprint;
+			blueprintWarning = parsed.warnings[0];
 		} catch (error) {
 			blueprintError = error instanceof Error ? error.message : String(error);
 		}
@@ -115,6 +125,7 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 		baseBranch: file.baseBranch,
 		...(blueprintText === undefined ? {} : { blueprintText }),
 		...(blueprintError ? { blueprintError } : {}),
+		...(blueprintWarning ? { blueprintWarning } : {}),
 		...(blueprint
 			? {
 					commands: {
@@ -154,7 +165,10 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 	};
 }
 
-/** Replaces the blueprint in the repository's working tree, after checking that it parses. The file is not committed. */
+/**
+ * Replaces the blueprint in the repository's working tree, after checking that it parses. The file is not committed.
+ * The text is written as given, so fields this version does not know stay in the file (D-64).
+ */
 export async function writeBlueprintText(repoPath: string, text: string): Promise<void> {
 	parseBlueprint(text);
 	const path = join(repoPath, BLUEPRINT_PATH);
