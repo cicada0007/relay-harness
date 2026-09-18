@@ -187,6 +187,20 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				await audit.append("blueprint.retry", job.queueKey, { field, command, ...(previous ? { previous } : {}) });
 				return job;
 			}
+			if (rest[0] === "jobs" && rest.length === 3 && rest[2] === "commit" && method === "POST") {
+				// REPO-07: the answer to the one offer to commit the blueprint this setup wrote. Yes commits that file alone,
+				// on the branch the offer named, and never pushes; either answer is kept so the offer is not made again.
+				if (typeof body.commit !== "boolean") {
+					throw new HttpError(400, "Say whether to commit it: commit, as true or false.");
+				}
+				const answer = body.commit;
+				const job = await refusedAsync(() => services.repoJobs.answerCommit(rest[1] ?? "", answer));
+				await audit.append("blueprint.commit", job.queueKey, {
+					answer: answer ? "yes" : "no",
+					...(job.commitAnswer?.commit ? { commit: job.commitAnswer.commit } : {}),
+				});
+				return job;
+			}
 			if (rest[0] === "verify" && rest.length === 2 && method === "GET") {
 				return services.verifyJobs.current(rest[1] ?? "") ?? notFound("verification");
 			}

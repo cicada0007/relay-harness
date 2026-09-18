@@ -264,6 +264,8 @@ The report says where every check ran, and lists each check that ran on this mac
 - `.relay/browser/` and `.relay/junit/` in .gitignore;
 - `<manager> run test:browser` after the blueprint's other tests, with its JUnit file. Without a blueprint, the first `relay queue run` finds the script and tries it.
 
+A project's own browser suite, one that Playwright or Cypress runs its own way, is recorded under the blueprint's `browser_tests` and is not a gate: its tests depend on a browser and often on a running app, which a clean checkout does not have. List it under `test` as well to make it one.
+
 Tests that import `test` and `expect` from `e2e/relay/profile.ts` run under the profile:
 
 - a 1280 by 720 viewport, the `en-US` locale, the UTC time zone, the light colour scheme and reduced motion;
@@ -341,7 +343,9 @@ Every report has the same sections, from docs/plan.md's "The run report":
 A repository says how it is prepared and verified in `.relay/blueprint.yaml`:
 
 ```yaml
+version: 1
 runtime: node 22
+package_manager: npm
 initialize:
   - npm ci
 maintenance: []
@@ -351,6 +355,8 @@ lint:
   - npm run lint
 build:
   - npm run build
+browser_tests:
+  - npm run e2e
 services: []
 secrets:
   - DATABASE_URL
@@ -362,10 +368,14 @@ junit:
 ```
 
 - **Command fields:** each takes one command or a list. `working_directory` runs every command in a subdirectory.
+- **`version`:** the blueprint's schema version. Relay writes `version: 1`, and a file without it is read as version 1. A file with a newer version still loads: this relay reads the fields it knows, and one warning names the version and anything it passed over. Update relay to read the rest.
+- **`package_manager`:** npm, pnpm, yarn, bun, uv, poetry, pdm, pipenv, pip, cargo, go or bundler. Detection fills it in. It is shown, and it never changes a gate. When the file has no `initialize` field at all, the manager's own install is used: `npm install`, `pnpm install`, `yarn install`, `bun install`, `uv sync`, `poetry install`, `pdm install`, `pipenv install --dev`, `cargo fetch`, `go mod download` or `bundle install` (pip has none, since it could install the project or a requirements file). That command is not in the file, so it is tried once on the base branch before any task uses it, even in a blueprint taken as it was found. `initialize: []` says there is nothing to install. A package manager this relay does not know is ignored, with a warning.
+- **`browser_tests`:** the repository's browser test commands, recorded and shown, never run on their own. A browser suite is a gate only when it is also listed under `test`, as `relay test browser init` does for Relay's own profile. Detection records each package.json script that runs `playwright test` or `cypress run`, and, for a Playwright or Cypress configuration no script runs, the runner's own command (`npx playwright test`, `pnpm exec cypress run`). Setup does not try them, and the file's header says so. To make one a gate, put it under `test` too; it is then tried once before it counts, like any new command.
+- **`verified`:** not a field. What passed is kept per machine, in `setup.json` beside the queue, because a command that passed on one machine has not passed on the next; a `verified:` in the file is ignored with a warning.
 - **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
-- **Unknown fields:** a field this version does not know, at the top level or under `scope`, is ignored with one warning in the queue log that names it, and stays in the file, so a blueprint written by a newer relay still loads on an older one; a known field with the wrong value still stops the run.
+- **Unknown fields:** a field this version does not know, at the top level or under `scope`, is ignored with one warning in the queue log that names it, and stays in the file, so a blueprint written by a newer relay still loads on an older one; a known field with the wrong value still stops the run, and so does a field that looks like a misspelling of a known one, such as `tests:` or `packageManager:`.
 - **No blueprint:** the first `relay queue run` without one reads the repository's own files, manifests first and CI workflows last:
   - the Makefile's targets;
   - package manifests and lockfiles: npm, pnpm, yarn and bun; uv, poetry, pdm, pipenv and pip requirements files; Go modules; Cargo; and Bundler;
@@ -377,7 +387,7 @@ junit:
   - A step is not used when it needs a value only CI has, runs only after a failure or on another OS, runs Playwright or Cypress its own way, or cannot fail (`|| true`, `--exit-zero`). Nor is one that would reach beyond the checkout it is tried in: it uses `sudo`, `curl` or `wget`, publishes, deploys, pushes or uploads, or writes outside the repository.
   - Services come from every compose file at the root, `docker-compose.*.yml` and `compose.*.yaml` included, except a deployment's (`prod`, `production` or `staging`).
   - It first says which repository it is setting up, from which branch, and whether the working tree is clean: `repository: acme/api (main, clean)`, then `tasks work on branches named relay/<task>, never on main`. Uncommitted changes are counted, and it says they are not part of setup or of any task, which start from the last commit.
-  - Before it tries anything, it logs one line saying what it found, such as `detected: Node 22 (.nvmrc), pnpm (pnpm-lock.yaml), vitest, Dockerfile; services: postgres; CI: ci.yml`. That line also names Dockerfiles and Playwright or Cypress configurations, which the blueprint has no field for.
+  - Before it tries anything, it logs one line saying what it found, such as `detected: Node 22 (.nvmrc), pnpm (pnpm-lock.yaml), vitest, Dockerfile; services: postgres; CI: ci.yml`. That line also names Dockerfiles, which the blueprint has no field for, and Playwright or Cypress configurations, whose commands go under `browser_tests`.
   - It tries each command it finds, once, in a clean checkout of the base branch, and writes the file with the commands that passed.
   - **The model pass:** when the files name no command for `initialize`, `test`, `lint` or `build`, setup asks your own model, once, for one command for each of those fields, with a one-line reason. It never asks about a field the files filled, and a proposal never replaces a command they named. The model is shown the tracked files' names, the manifests and CI workflows detection read, and your AGENTS.md or CLAUDE.md: never a `.env` file, a key or a credentials file, and a line that names one of the blueprint's `secrets` is cut after the name. Nothing goes to Relay.
   - Each proposal is held to what a CI command is held to: one line, no `sudo`, `curl` or `wget`, nothing that sets the machine up, publishes, deploys, pushes or uploads, nothing that writes outside the checkout, and nothing written so it cannot fail. It must run the project's own scripts and installed tools: not code written into the command (`node -e`, `python -c`, `sh -c`), not a package fetched to run (`npx --yes`, `pnpm dlx`, `uvx`, or `npx` for a tool the install did not put in `node_modules/.bin`), and not an install of a package the files do not list (`npm install left-pad`). Its commands are joined only with `&&`, never `;`, `||`, a pipe or `&`, so its exit code is its check's, and every file it names must be in the checkout when its turn comes. A proposal that fails any of these is dropped, and the log says why. The rest are tried once like any command setup found, and kept only if they pass: `✓ lint         make style   (proposed)   ok   0.4 s`. The file's header says which commands the model proposed and why, and `setup.json` marks them `"origin": "model"`.
@@ -388,10 +398,17 @@ junit:
   - **The ten-minute guard:** install, the tests and lint always run. When the time so far, plus each build command at the average of the commands before it, would pass ten minutes, build is put off: `· build        npm run build   not yet verified`. A command put off is not in the file and is not a gate. The next `relay queue run` tries it once before any task and adds it only if it passes; the repository's page in `relay panel` can try it at once. Setup starts no services, so nothing of theirs is put off.
   - It then says what it saved: `` saved /code/api/.relay/blueprint.yaml, not committed: runtime node 22; initialize `npm ci`; test `npm test` ``.
   - A comment in the file says which commands were left out or put off, and why.
-  - The file is not committed.
+  - The file is not committed. At the end of a setup in the terminal that ended with a gate, relay asks once whether to commit it (`[y/N]`, waiting a minute before it carries on without an answer). The panel's setup screen asks the same with a button. Either answer is kept in `setup.json`, so it is not asked again; yes commits `.relay/blueprint.yaml` alone on the current branch and never pushes. `relay blueprint commit` does the same whenever you like.
 - **Trying a command again:** put it, fixed, under its field in `.relay/blueprint.yaml`, and run `relay queue run` again. In `relay panel`, the setup screen edits the command in its own line and tries just that one.
 - **Verified on this machine:** `setup.json`, beside the queue, records which commands passed here, which were put off, and which failed and why. For a failing test command it keeps the names of up to 20 failing tests, with each test's file when the runner or its stack names one; for a failing lint command, the error count, the files and the error lines. Those become [first-task suggestions](#suggest-a-first-task). When the JUnit variant of a detected test command fails with failing tests, the plain command tried after it keeps their names. A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task, and is a gate only once it passes. A failing one stays out of the gates until it is fixed. A blueprint with no record yet, one written by hand or by an earlier relay, is taken as it is. A `setup.json` that is there but cannot be read counts for nothing: each command is tried once again before any task.
 - **No gates:** a queue whose blueprint has no test, lint or build command, or none verified on this machine yet, does not run, because nothing could be verified. The message names the commands still waiting to be verified.
+
+### `relay blueprint`
+
+- **`relay blueprint`** prints where the file is, whether it is committed, what it holds, and what this machine has verified of it: each command that passed here or was taken as found, each that is not a gate yet and why, and the last verification. The file is the main checkout's, the one `relay queue run` reads, even when you run it from a worktree.
+- **`relay blueprint verify`** runs every command, `initialize`, `maintenance`, `test`, `lint` and `build`, in order, in a clean checkout of the base branch, as the panel's Verify now does, and prints the same timed lines. It stops at the first command that fails, shows the end of its output, and exits 1. The result is kept in `setup.json` beside the queue, so the repository's page in `relay panel` shows it too. A command that passes counts as verified on this machine; one that fails stays a gate until you change it, because taking it out quietly would change what verifies every task.
+- **`relay blueprint edit`** opens the file in `$VISUAL` or `$EDITOR`, creating it when there is none, and prints its path when neither is set. When the editor closes, it says whether the file loads, names any field it passed over, and lists the commands that are not gates on this machine until they pass. A refused file exits 1: `relay queue run` does not start until it loads.
+- **`relay blueprint commit`** shows the change and asks, then commits `.relay/blueprint.yaml` alone on the current branch, whatever else is staged or changed, with the repository's own hooks. It never pushes. It refuses on a detached HEAD, when git ignores the file, and when the file has no changes. `--yes` commits without asking; without it, a terminal nobody can answer commits nothing.
 
 ## GitHub
 
@@ -411,7 +428,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | Path | Contents |
 |------|----------|
 | `queue.json` | The queue |
-| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed, with the failing tests and lint errors; whether the working tree was clean at setup |
+| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed, with the failing tests and lint errors; whether the working tree was clean at setup; the last verification; the answer to the offer to commit the blueprint |
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |

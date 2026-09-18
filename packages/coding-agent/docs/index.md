@@ -28,7 +28,7 @@ Public releases are currently installed from versioned release artifacts. The in
 - [Architecture overview](architecture.md) - client, daemon, worker, session, kernel, provider, and storage boundaries.
 - [RLM programming model](rlm.md) - programmatic execution, native subagents, Python skills, and durable state.
 - [Long-running and background agents](long-running-agents.md) - daemon workers, messaging, heartbeats, goals, schedules, and autonomous mode.
-- [Working a backlog](queue.md) - `relay queue` and `relay test browser`: tasks in, verified branches and pull requests out.
+- [Working a backlog](queue.md) - `relay queue`, `relay blueprint` and `relay test browser`: tasks in, verified branches and pull requests out.
 - [The local panel](panel.md) - `relay panel`: setup, queues, runs, spend and brakes in your browser.
 - [Model team](model-team.md) - top models plan, lighter models execute, and a refused model is replaced automatically.
 - [Plans](plans.md) - what is free forever, what Pro and Team add, and how `relay plan` knows.

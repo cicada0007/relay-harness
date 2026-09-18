@@ -47,7 +47,8 @@ The page opens with Relay's version and "Relay never bills for models; this uses
   - one timed line per command as it completes, the same line the terminal prints, with test counts from JUnit output; the command running now shows how long it has run;
   - a command your model proposed, for a field the files left empty or in place of one that failed, marked `(proposed)` or `(proposed fix)`, with the model's reason under it (see [queue.md](queue.md#the-blueprint));
   - build put off by the ten-minute guard, as not yet verified;
-  - the file it saved and what the file holds.
+  - the file it saved and what the file holds;
+  - when setup wrote the blueprint and ended with a gate, the one offer to commit it: the question, the file it would commit, **Commit it** and **Don't commit**. Commit it commits `.relay/blueprint.yaml` alone on the branch the repository has checked out, whatever else is staged or changed, and never pushes. Either answer is kept beside the queue and in the audit log, so the offer is not made again, here or in the terminal; `relay blueprint commit` commits it later.
 - **A command that did not pass** can be edited in its own line and tried again, or tried again as it is ("Try it now" for one put off). It runs once in a clean checkout of the base branch, after the install commands that passed, and its result replaces its line. The blueprint takes it only if it passes. Only a line the screen shows that did not pass can be tried this way, as one line of shell under that line's field; a command that passes is changed in the blueprint's editor on the Repos page. Each try is in the audit log with the command it ran.
 - **Adding the first task** opens on [first tasks](#first-tasks) for the repository, then the field for your own task. They are read again once a repository's setup finishes.
 
@@ -111,7 +112,7 @@ Each repository with a queue:
 - its open pull requests, spend and autonomy level.
 
 A repository opens on:
-- **Blueprint:** its commands, with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result as the terminal's timed line, with test counts from JUnit output. Both name any field the blueprint's reader passed over.
+- **Blueprint:** its commands, its package manager and its browser tests (recorded, not run: a browser suite is a gate only when it is also under test), with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result as the terminal's timed line, with test counts from JUnit output. Both name any field the blueprint's reader passed over. Verify now runs the same code as `relay blueprint verify`, and the result of either is kept in `setup.json`: the page shows the newer of the two, marked "kept on this machine" when it comes from there, so it outlives the hour the panel holds its own.
 - **Setup on this machine:** the latest line of each command setup tried, the commit it ran on, whether the working tree was clean, and the commands that are not gates here yet, with **Try them now**, which runs the setup screen again for what is waiting;
 - **First tasks:** the three [first-task suggestions](#first-tasks), with **Add to the queue**;
 - **Secrets:** names only;

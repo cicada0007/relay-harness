@@ -1,17 +1,14 @@
 /**
  * The Repos page (D-56): each repository with a queue, its blueprint and whether the blueprint still holds, its
  * worktrees, the notes the harness reads at start, and a "verify now" that runs the blueprint's commands in a clean
- * checkout of the base branch, as `relay queue run` does on first use.
+ * checkout of the base branch, as `relay blueprint verify` does (REPO-07).
  */
 
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import {
-	applySetupSteps,
 	BLUEPRINT_PATH,
 	type Blueprint,
 	formatSetupStep,
@@ -19,15 +16,14 @@ import {
 	parseBlueprintWithWarnings,
 	pendingSetupCommands,
 	readSetupRecord,
-	runSetupStep,
-	SETUP_FIELDS,
 	type SetupField,
 	type SetupRecord,
 	type SetupStep,
 	type Task,
-	writeSetupRecord,
+	type VerificationRecord,
 } from "@relay/supervisor";
-import { notYetVerifiedCommands, setupRecordFor } from "../core/queue/control.js";
+import { verifyBlueprint } from "../core/queue/blueprint-verify.js";
+import { notYetVerifiedCommands } from "../core/queue/control.js";
 import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
 import { readTurnCheckpoint } from "../core/turn-checkpoint.js";
 import type {
@@ -44,9 +40,7 @@ import type { GitHubHistorySource } from "./github-reader.js";
 import { deferredLineView, setupLineView } from "./repos.js";
 import { computeSpend, type PanelState } from "./state.js";
 
-const run = promisify(execFile);
 const DAY_MS = 24 * 60 * 60 * 1000;
-const VERIFY_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_STEP_OUTPUT = 4000;
 const MAX_PATCH_CHARS = 200_000;
 const KNOWLEDGE_FILES = ["AGENTS.md", "CLAUDE.md", ".relay/AGENTS.md"];
@@ -72,13 +66,14 @@ export async function repoRows(context: ReposContext): Promise<PanelRepoRow[]> {
 		const merged = queue.github ? await mergedNumbers(context.github, queue.github, now) : undefined;
 		const dir = context.state.queueDir(queue.key);
 		const record = dir ? await readSetupRecord(dir) : undefined;
+		const verify = latestVerification(context.verifyJobs.latestFor(queue.key), record?.lastVerify);
 		rows.push({
 			key: queue.key,
 			name: queue.name,
 			path: queue.path,
 			displayPath: queue.displayPath,
 			...(queue.github ? { github: queue.github } : {}),
-			blueprint: await blueprintStatus(queue.path, events, context.verifyJobs.latestFor(queue.key), record),
+			blueprint: await blueprintStatus(queue.path, events, verify, record),
 			openPullRequests: file.tasks
 				.filter((task) => task.pullRequest && task.status === "verified" && !merged?.has(task.pullRequest.number))
 				.map((task) => ({ taskId: task.id, url: task.pullRequest?.url ?? "", title: task.title })),
@@ -132,8 +127,8 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 			relay: lastChange ? /^relay\b|relay queue/iu.test(lastChange.subject) : false,
 		});
 	}
-	const verify = context.verifyJobs.latestFor(key);
 	const record = await readSetupRecord(dir);
+	const verify = latestVerification(context.verifyJobs.latestFor(key), record?.lastVerify);
 	return {
 		...row,
 		baseBranch: file.baseBranch,
@@ -143,12 +138,16 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 		...(blueprint
 			? {
 					commands: {
+						...(blueprint.version === undefined ? {} : { version: blueprint.version }),
 						...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
+						...(blueprint.packageManager ? { packageManager: blueprint.packageManager } : {}),
 						initialize: blueprint.initialize,
+						...(blueprint.initializeFromPackageManager ? { initializeFromPackageManager: true } : {}),
 						maintenance: blueprint.maintenance,
 						test: blueprint.test,
 						lint: blueprint.lint,
 						build: blueprint.build,
+						browserTests: blueprint.browserTests,
 						services: blueprint.services,
 						...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 					},
@@ -177,6 +176,48 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 		],
 		...(verify ? { verify } : {}),
 		...(record ? { setup: setupView(record, blueprint) } : {}),
+	};
+}
+
+/**
+ * The newer of the panel's own verification and the last one kept in `setup.json` (REPO-07): the panel holds its jobs
+ * for an hour, and `relay blueprint verify` runs where the panel cannot see it. They are compared by when they finished,
+ * which a job of the panel's and the record it kept share to the millisecond, so a job is never shadowed by its own.
+ */
+function latestVerification(
+	job: VerifyJobView | undefined,
+	kept: VerificationRecord | undefined,
+): VerifyJobView | undefined {
+	const saved = kept ? keptVerificationView(kept) : undefined;
+	if (!saved || Number.isNaN(saved.finishedAt ?? Number.NaN)) return job;
+	if (!job) return saved;
+	if (job.phase === "working") return job;
+	return (job.finishedAt ?? job.startedAt) >= (saved.finishedAt ?? 0) ? job : saved;
+}
+
+function keptVerificationView(kept: VerificationRecord): VerifyJobView {
+	return {
+		id: "setup.json",
+		phase: kept.passed ? "passed" : "failed",
+		startedAt: Date.parse(kept.startedAt),
+		finishedAt: Date.parse(kept.finishedAt),
+		steps: kept.steps.map((step) => verifyStepView(step)),
+		...(kept.message ? { message: kept.message } : {}),
+		warnings: [],
+		kept: true,
+	};
+}
+
+function verifyStepView(step: SetupStep<string>): VerifyJobView["steps"][number] {
+	return {
+		field: step.field,
+		command: step.command,
+		exitCode: step.exitCode,
+		durationMs: step.durationMs,
+		timedOut: step.outcome === "timed out",
+		line: formatSetupStep(step),
+		...(step.tests ? { tests: { ...step.tests } } : {}),
+		...(step.output ? { output: step.output.slice(-MAX_STEP_OUTPUT) } : {}),
 	};
 }
 
@@ -360,8 +401,9 @@ interface VerifyInput {
 }
 
 /**
- * "Verify now": the blueprint's commands, in order, in a clean checkout of the base branch. One job per repository. Each
- * result is the line setup prints (REPO-03), and a command that passes is recorded as verified beside the queue.
+ * "Verify now": the blueprint's commands, in order, in a clean checkout of the base branch, run by the same code as
+ * `relay blueprint verify` (REPO-07). One job per repository. Each result is the line setup prints (REPO-03), a command
+ * that passes is recorded as verified beside the queue, and the whole result is kept there as the last verification.
  */
 export class VerifyJobs {
 	private readonly jobs = new Map<string, { key: string; view: VerifyJobView; controller: AbortController }>();
@@ -404,84 +446,20 @@ export class VerifyJobs {
 	}
 
 	private async work(input: VerifyInput, view: VerifyJobView, signal: AbortSignal): Promise<void> {
-		const scratch = join(input.queueDir, "worktrees", `verify-${view.id}`);
-		let added = false;
-		try {
+		const result = await verifyBlueprint({
+			repoPath: input.repoPath,
+			baseBranch: input.baseBranch,
+			queueDir: input.queueDir,
+			id: view.id,
+			signal,
 			// D-64: a field this version passes over is named here too, as it is in the queue log and on the page.
-			const parsed = parseBlueprintWithWarnings(await readFile(join(input.repoPath, BLUEPRINT_PATH), "utf8"));
-			const blueprint = parsed.blueprint;
-			view.warnings = parsed.warnings;
-			await mkdir(join(input.queueDir, "worktrees"), { recursive: true });
-			await run("git", ["-C", input.repoPath, "worktree", "add", "--detach", scratch, input.baseBranch], {
-				timeout: 60_000,
-			});
-			added = true;
-			// The blueprint under test is the working tree's, which may not be committed yet.
-			await mkdir(join(scratch, ".relay"), { recursive: true });
-			await writeFile(join(scratch, BLUEPRINT_PATH), await readFile(join(input.repoPath, BLUEPRINT_PATH), "utf8"));
-			const cwd = blueprint.workingDirectory ? join(scratch, blueprint.workingDirectory) : scratch;
-			const plan: Array<[string, string[]]> = [
-				["initialize", blueprint.initialize],
-				["maintenance", blueprint.maintenance],
-				["test", blueprint.test],
-				["lint", blueprint.lint],
-				["build", blueprint.build],
-			];
-			let failed = false;
-			const passes: SetupStep[] = [];
-			for (const [field, commands] of plan) {
-				for (const command of commands) {
-					if (signal.aborted) throw new Error("stopped");
-					const junitPath = blueprint.junit[command];
-					const { step } = await runSetupStep(field, command, cwd, {
-						timeoutMs: VERIFY_TIMEOUT_MS,
-						signal,
-						...(junitPath ? { junitPath } : {}),
-					});
-					const passed = step.outcome === "passed";
-					view.steps.push({
-						field,
-						command,
-						exitCode: step.exitCode,
-						durationMs: step.durationMs,
-						timedOut: step.outcome === "timed out",
-						line: formatSetupStep(step),
-						...(step.tests ? { tests: { ...step.tests } } : {}),
-						...(step.output ? { output: step.output.slice(-MAX_STEP_OUTPUT) } : {}),
-					});
-					const setupField = SETUP_FIELDS.find((candidate) => candidate === step.field);
-					if (passed && setupField) passes.push({ ...step, field: setupField });
-					if (!passed) {
-						failed = true;
-						break;
-					}
-				}
-				if (failed) break;
-			}
-			// Only passes are recorded. A command that fails here on the base branch stays a gate: taking it out would be a
-			// quiet change to what verifies every task, and the page already says it failed.
-			if (passes.length > 0) {
-				const at = new Date().toISOString();
-				// With no record yet, the file's commands are taken as found, as the queue takes them, so a pass here only
-				// adds to what is verified; an unreadable record counts for nothing, as it does for the queue.
-				const { record } = await setupRecordFor(input.queueDir, blueprint);
-				await writeSetupRecord(input.queueDir, { ...applySetupSteps(record, passes, at), base: input.baseBranch });
-			}
-			const gates = blueprint.test.length + blueprint.lint.length + blueprint.build.length;
-			view.phase = failed || gates === 0 ? "failed" : "passed";
-			if (gates === 0) view.message = "The blueprint has no test, lint or build command.";
-			else if (failed) view.message = `${view.steps.at(-1)?.command} failed on ${input.baseBranch}.`;
-		} catch (error) {
-			view.phase = "failed";
-			view.message = error instanceof Error ? error.message : String(error);
-		} finally {
-			view.finishedAt = Date.now();
-			if (added) {
-				await run("git", ["-C", input.repoPath, "worktree", "remove", "--force", scratch], {
-					timeout: 60_000,
-				}).catch(() => undefined);
-			}
-			await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
-		}
+			onWarnings: (warnings) => {
+				view.warnings = warnings;
+			},
+			onStep: (step) => view.steps.push(verifyStepView(step)),
+		});
+		view.phase = result.passed ? "passed" : "failed";
+		if (result.message) view.message = result.message;
+		view.finishedAt = result.finishedAt;
 	}
 }

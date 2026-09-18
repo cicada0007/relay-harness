@@ -258,6 +258,35 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		],
 	},
 	{
+		path: ["blueprint"],
+		usage: "blueprint [verify|edit|commit]",
+		summary: "Show the repository's .relay/blueprint.yaml and what this machine has verified of it",
+		description:
+			"Without a command, prints where the file is, whether it is committed, what it holds, and which of its commands have passed on this machine. The blueprint is the main checkout's, the one relay queue run reads. Browser tests listed in it are recorded, not run: a browser suite is a gate only when it is also listed under test.",
+	},
+	{
+		path: ["blueprint", "verify"],
+		usage: "blueprint verify",
+		summary: "Run every command in a clean checkout of the base branch, as the panel's Verify now does",
+		description:
+			"Prints one timed line per command as it completes and stops at the first that fails. The result is kept in setup.json beside the queue. A command that passes counts as verified on this machine; one that fails stays a gate until you change it.",
+	},
+	{
+		path: ["blueprint", "edit"],
+		usage: "blueprint edit",
+		summary: "Open the blueprint in $VISUAL or $EDITOR, then say whether it still loads",
+		description:
+			"Without an editor set, prints the file's path. After the editor closes, names any field the file's reader passed over, or why it refuses the file, and which commands are not gates here until they pass.",
+	},
+	{
+		path: ["blueprint", "commit"],
+		usage: "blueprint commit [--yes]",
+		summary: "Commit .relay/blueprint.yaml alone on the current branch, after showing the change",
+		description:
+			"Commits only the blueprint, whatever else is staged or changed, with the repository's own hooks. It never pushes. It refuses on a detached HEAD, when git ignores the file, and when the file has no changes.",
+		options: ["-y, --yes  Commit without asking, for scripts"],
+	},
+	{
 		path: ["policy"],
 		usage: "policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--month-usd <amount>] [--autonomy <level>] [--retention-days <n>] [--clear]",
 		summary: "Show or set the organization's ceilings, which every queue on this machine is held to",
