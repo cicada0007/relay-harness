@@ -6,9 +6,11 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { loadBlueprintWithWarnings } from "../blueprint.js";
 import { commitsBetween, fileChangesBetween } from "../git.js";
 import { readPlanRecord } from "../plans.js";
 import { ROUTE_ROWS } from "../route.js";
+import { readSetupRecord } from "../setup.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from "../types.js";
 import { classifyChange } from "./classify.js";
@@ -25,6 +27,7 @@ import { parseJUnit } from "./junit.js";
 import type {
 	DatedLine,
 	LearningEntry,
+	NotGate,
 	ReportArtifact,
 	ReportAttempt,
 	ReportCheck,
@@ -166,6 +169,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		: reviewOf(
 				[...options.events].reverse().find((event) => event.type === "review.final" && event.taskId === undefined),
 			);
+	const notGates = options.queueDir ? await notGatesHere(options.repo, options.queueDir) : [];
 	const first = tasks[0];
 	const plan = first?.plan;
 	const onePlan = plan !== undefined && tasks.every((task) => task.plan?.id === plan.id);
@@ -201,6 +205,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 		...(runReview ? { review: runReview } : {}),
 		...(runSteering.length > 0 ? { steering: runSteering } : {}),
 		tasks,
+		...(notGates.length > 0 ? { notGates } : {}),
 		waiting: taskId
 			? []
 			: options.tasks
@@ -208,6 +213,42 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 					.map((task) => ({ id: task.id, title: shortTitle(task.title), status: task.status })),
 		timeline,
 	};
+}
+
+/**
+ * THE BLUEPRINT'S COMMANDS THIS MACHINE DID NOT USE (REPO-03).
+ *
+ * A command that is new or changed since setup is a gate only once it has passed here, so a teammate's test command
+ * that fails on this machine is left out, and every task is verified without it; setup's ten-minute guard can put a
+ * build off the same way. The run log says so as it happens. The report must say it too — the run's and each task's,
+ * which travels with the pull request — because it is the one way "verified" here means less than the file says.
+ */
+async function notGatesHere(repo: string, queueDir: string): Promise<NotGate[]> {
+	const [record, parsed] = await Promise.all([
+		readSetupRecord(queueDir),
+		loadBlueprintWithWarnings(repo).catch(() => undefined),
+	]);
+	if (record === undefined || parsed === undefined) {
+		return [];
+	}
+	const inFile = (entry: { field: NotGate["field"]; command: string }) =>
+		parsed.blueprint[entry.field].includes(entry.command);
+	return [
+		...record.unverified.filter(inFile).map((entry) => ({
+			field: entry.field,
+			command: entry.command,
+			reason: entry.reason,
+			kind: "failed" as const,
+		})),
+		...record.notYetVerified
+			.filter((entry) => !inFile(entry))
+			.map((entry) => ({
+				field: entry.field,
+				command: entry.command,
+				reason: entry.reason,
+				kind: "deferred" as const,
+			})),
+	];
 }
 
 async function collectTask(task: Task, events: readonly LoggedEvent[], options: CollectOptions): Promise<ReportTask> {

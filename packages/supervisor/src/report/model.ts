@@ -38,9 +38,20 @@ export interface ReportData {
 	/** Decisions the run made for every task, such as replacing a refused Decider (D-61). */
 	steering?: DatedLine[];
 	tasks: ReportTask[];
+	/** The blueprint's commands that were not used on this machine, so the tasks were verified without them (REPO-03). */
+	notGates?: NotGate[];
 	/** Tasks still queued or running when the run ended, which it never started. */
 	waiting: WaitingTask[];
 	timeline: DatedLine[];
+}
+
+/** A command the blueprint names that this machine did not use: it failed here, or setup's guard put it off. */
+export interface NotGate {
+	field: "initialize" | "test" | "lint" | "build";
+	command: string;
+	/** What the setup record says about it. */
+	reason: string;
+	kind: "failed" | "deferred";
 }
 
 /**
