@@ -263,6 +263,34 @@ export interface UnverifiedCommand extends DeferredCommand {
 	origin?: CommandOrigin;
 }
 
+/**
+ * The answer to the one offer to commit the blueprint, made at the end of a setup that wrote it (REPO-07). Kept so the
+ * offer is never made again, in the terminal or in the panel, whichever it was answered in.
+ */
+export interface CommitOffer {
+	at: string;
+	answer: "yes" | "no";
+	/** The commit made, when the answer was yes and the commit went through. */
+	commit?: string;
+}
+
+/**
+ * The last time every command of the blueprint was run in order, by the panel's Verify now or by `relay blueprint
+ * verify` (REPO-07). Kept so the result outlives the panel, which holds a verification for an hour.
+ */
+export interface VerificationRecord {
+	startedAt: string;
+	finishedAt: string;
+	base: string;
+	/** The commit of the base the commands ran on. */
+	commit?: string;
+	passed: boolean;
+	/** Why it did not pass. */
+	message?: string;
+	/** Each command's line, in the order they ran, `maintenance` included, without their output. */
+	steps: SetupStep<string>[];
+}
+
 /** What setup verified on this machine, beside the queue (D-25). */
 export interface SetupRecord {
 	/** When the record last changed. It is written after the blueprint, so a blueprint changed later is newer. */
@@ -281,6 +309,9 @@ export interface SetupRecord {
 	unverified: UnverifiedCommand[];
 	/** The latest line of each command tried, without its output. */
 	steps: SetupStep[];
+	/** The answer to the offer to commit the blueprint, once it has one. */
+	commitOffer?: CommitOffer;
+	lastVerify?: VerificationRecord;
 }
 
 export interface WorkingTreeState {
@@ -302,7 +333,10 @@ export function recordFoundBlueprint(blueprint: Blueprint, at = new Date().toISO
 	return {
 		...emptySetupRecord(at),
 		verified: SETUP_FIELDS.flatMap((field) =>
-			blueprint[field].map((command) => ({ field, command, at, how: "found" as const })),
+			// An install filled from `package_manager` is not in the file, so nobody wrote or ran it: it is tried first.
+			field === "initialize" && blueprint.initializeFromPackageManager
+				? []
+				: blueprint[field].map((command) => ({ field, command, at, how: "found" as const })),
 		),
 	};
 }
@@ -421,7 +455,7 @@ export async function readSetupRecord(queueDir: string): Promise<SetupRecord | u
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		return undefined;
 	}
-	const record = value as Partial<SetupRecord>;
+	const { commitOffer, lastVerify, ...record } = value as Partial<SetupRecord>;
 	const list = <T>(items: T[] | undefined): T[] => (Array.isArray(items) ? items : []);
 	return {
 		...record,
@@ -430,7 +464,18 @@ export async function readSetupRecord(queueDir: string): Promise<SetupRecord | u
 		notYetVerified: list(record.notYetVerified),
 		unverified: list(record.unverified),
 		steps: list(record.steps),
+		// Each is left out when it is not what this version writes, so a damaged one reads as never made.
+		...(isObject(commitOffer) && (commitOffer.answer === "yes" || commitOffer.answer === "no")
+			? { commitOffer }
+			: {}),
+		...(isObject(lastVerify) && typeof lastVerify.passed === "boolean" && Array.isArray(lastVerify.steps)
+			? { lastVerify }
+			: {}),
 	};
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export async function writeSetupRecord(queueDir: string, record: SetupRecord): Promise<string> {
@@ -451,10 +496,19 @@ export function describeBlueprintContents(blueprint: Blueprint): string {
 	if (blueprint.runtime) {
 		parts.push(`runtime ${blueprint.runtime}`);
 	}
+	if (blueprint.packageManager) {
+		parts.push(`package manager ${blueprint.packageManager}`);
+	}
 	for (const field of SETUP_FIELDS) {
 		if (blueprint[field].length > 0) {
 			parts.push(`${field} ${blueprint[field].map((command) => `\`${command}\``).join(", ")}`);
 		}
+	}
+	if (blueprint.browserTests.length > 0) {
+		// Said with the reason they are listed apart, so nobody reads them as gates.
+		parts.push(
+			`browser tests ${blueprint.browserTests.map((command) => `\`${command}\``).join(", ")} (a gate only under test)`,
+		);
 	}
 	if (blueprint.services.length > 0) {
 		parts.push(`services ${blueprint.services.join(", ")}`);

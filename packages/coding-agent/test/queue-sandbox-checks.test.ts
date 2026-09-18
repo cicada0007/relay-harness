@@ -27,6 +27,7 @@ const BLUEPRINT: Blueprint = {
 	test: ["test -f README.md"],
 	lint: [],
 	build: [],
+	browserTests: [],
 	services: [],
 	secrets: [],
 	scope: { allow: ["**"], deny: [] },

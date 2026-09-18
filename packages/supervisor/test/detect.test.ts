@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, renderBlueprint } from "../src/blueprint.js";
 import { detectBlueprint } from "../src/blueprint-detect.js";
 import {
+	blueprintPackageManager,
 	defaultCommands,
 	describeDetection,
 	detectionSources,
@@ -87,12 +88,15 @@ describe("detectProject", () => {
 		const detection = await detectProject(dir);
 
 		expect(proposeBlueprint(detection)).toEqual({
+			version: 1,
 			runtime: "node 22",
+			packageManager: "pnpm",
 			initialize: ["pnpm install --frozen-lockfile"],
 			maintenance: [],
 			test: [VITEST_JUNIT],
 			lint: ["pnpm run lint", "pnpm run typecheck"],
 			build: ["pnpm run build"],
+			browserTests: [],
 			services: [],
 			secrets: ["DATABASE_URL"],
 			scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
@@ -588,6 +592,55 @@ describe("detectProject", () => {
 		expect(chosen.lint).toMatchObject({ command: "uv run ruff check .", confidence: "high" });
 	});
 
+	it("records every browser suite in browser_tests, and only relay's own profile under test (D-64)", async () => {
+		write(
+			"package.json",
+			JSON.stringify({
+				scripts: { test: "vitest run", e2e: "playwright test --project=chromium", "cy:run": "cypress run" },
+			}),
+		);
+		write("pnpm-lock.yaml", "lockfileVersion: 9\n");
+		write("playwright.config.ts", "export default {};\n");
+		write("cypress.config.ts", "export default {};\n");
+
+		const detection = await detectProject(dir);
+		const proposal = proposeBlueprint(detection);
+
+		expect(detection.browserCommands).toEqual([
+			{ runner: "Playwright", command: "pnpm run e2e", origin: "package.json scripts.e2e" },
+			{ runner: "Cypress", command: "pnpm run cy:run", origin: "package.json scripts.cy:run" },
+		]);
+		expect(proposal.browserTests).toEqual(["pnpm run e2e", "pnpm run cy:run"]);
+		// Recorded, not gates: a suite the project runs its own way never joins the tests.
+		expect(proposal.test).toEqual([VITEST_JUNIT]);
+		expect(proposal.packageManager).toBe("pnpm");
+		expect(proposal.version).toBe(1);
+
+		// A configuration no script runs is recorded with its runner's own command, as the package manager runs a tool.
+		write("package.json", JSON.stringify({ scripts: { test: "vitest run" } }));
+		expect(proposeBlueprint(await detectProject(dir)).browserTests).toEqual([
+			"pnpm exec playwright test",
+			"pnpm exec cypress run",
+		]);
+
+		// relay's own profile (D-51) stays a test command, and is a browser test too.
+		write("package.json", JSON.stringify({ scripts: { "test:browser": "playwright test" } }));
+		const profile = proposeBlueprint(await detectProject(dir));
+		expect(profile.test).toEqual(["pnpm run test:browser"]);
+		expect(profile.browserTests).toEqual(["pnpm run test:browser", "pnpm exec cypress run"]);
+	});
+
+	it("names the package manager as the blueprint spells it", async () => {
+		expect(blueprintPackageManager("go modules")).toBe("go");
+		expect(blueprintPackageManager("bundler")).toBe("bundler");
+		expect(blueprintPackageManager("gradle")).toBeUndefined();
+		write("go.mod", "module example.com/app\n\ngo 1.22\n");
+		expect(proposeBlueprint(await detectProject(dir)).packageManager).toBe("go");
+		write("notes.txt", "hello\n");
+		rmSync(join(dir, "go.mod"));
+		expect(proposeBlueprint(await detectProject(dir)).packageManager).toBeUndefined();
+	});
+
 	it("does not add a CI step that runs the browser suite as a second test command", async () => {
 		write("package.json", JSON.stringify({ scripts: { "test:browser": "playwright test" } }));
 		write("playwright.config.ts", "export default {};\n");
@@ -805,7 +858,9 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from pnpm-lock.yaml, package.json scripts, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"version: 1",
 				"runtime: node 22",
+				"package_manager: pnpm",
 				"initialize:",
 				"  - pnpm install --frozen-lockfile",
 				"maintenance: []",
@@ -837,7 +892,9 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from yarn.lock, package.json scripts, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"version: 1",
 				"runtime: node >=20",
+				"package_manager: yarn",
 				"initialize:",
 				"  - yarn install --immutable",
 				"maintenance: []",
@@ -862,7 +919,9 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from pyproject.toml, pytest, ruff config, mypy config. Each command below ran once and exited 0.",
+				"version: 1",
 				"runtime: python 3.12",
+				"package_manager: pip",
 				"initialize:",
 				"  - python -m pip install -e .",
 				"maintenance: []",
@@ -897,6 +956,8 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from pyproject.toml, pytest, ruff config. Each command below ran once and exited 0.",
+				"version: 1",
+				"package_manager: pip",
 				"initialize:",
 				"  - python -m pip install -e .",
 				"maintenance: []",
@@ -918,6 +979,8 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from pyproject.toml, pytest. Each command below ran once and exited 0.",
+				"version: 1",
+				"package_manager: pip",
 				"initialize:",
 				"  - python -m pip install -e .",
 				"maintenance: []",
@@ -943,6 +1006,8 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from Makefile, requirements.txt, ruff config. Each command below ran once and exited 0.",
+				"version: 1",
+				"package_manager: pip",
 				"initialize:",
 				"  - python -m pip install -r requirements.txt -r requirements-dev.txt",
 				"maintenance: []",
@@ -966,6 +1031,8 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from Cargo.toml, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"version: 1",
+				"package_manager: cargo",
 				"initialize:",
 				"  - cargo fetch",
 				"maintenance: []",
@@ -990,7 +1057,9 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from Makefile, go.mod. Each command below ran once and exited 0.",
+				"version: 1",
 				"runtime: go 1.22",
+				"package_manager: go",
 				"initialize:",
 				"  - go mod download",
 				"maintenance: []",

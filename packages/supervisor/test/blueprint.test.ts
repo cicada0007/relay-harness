@@ -3,13 +3,16 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	addTestGate,
+	BLUEPRINT_VERSION,
 	type Blueprint,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
+	defaultInstallCommand,
 	gateCommands,
 	loadBlueprint,
 	loadBlueprintWithWarnings,
 	noteBlueprintCommandLeftOut,
+	PACKAGE_MANAGERS,
 	parseBlueprint,
 	parseBlueprintWithWarnings,
 	renderBlueprint,
@@ -44,6 +47,7 @@ describe("parseBlueprint", () => {
 			test: ["npm test"],
 			lint: ["npm run lint"],
 			build: ["npm run build"],
+			browserTests: [],
 			services: [],
 			secrets: ["DATABASE_URL"],
 			workingDirectory: "app",
@@ -75,6 +79,7 @@ describe("parseBlueprint", () => {
 			test: [],
 			lint: [],
 			build: [],
+			browserTests: [],
 			services: [],
 			secrets: [],
 			scope: DEFAULT_SCOPE,
@@ -92,6 +97,90 @@ describe("parseBlueprint", () => {
 	});
 });
 
+describe("the version, package_manager and browser_tests fields (D-64)", () => {
+	it("reads all three, checked as strictly as the fields before them", () => {
+		const blueprint = parseBlueprint(
+			[
+				"version: 1",
+				"package_manager: pnpm",
+				"initialize: pnpm install --frozen-lockfile",
+				"test: pnpm test",
+				"browser_tests:",
+				"  - pnpm run e2e",
+				"  - pnpm exec cypress run",
+			].join("\n"),
+		);
+
+		expect(blueprint).toMatchObject({
+			version: 1,
+			packageManager: "pnpm",
+			initialize: ["pnpm install --frozen-lockfile"],
+			browserTests: ["pnpm run e2e", "pnpm exec cypress run"],
+		});
+		expect(blueprint.initializeFromPackageManager).toBeUndefined();
+		// One command may be written without a list, as every command field may.
+		expect(parseBlueprint("browser_tests: npx playwright test\n").browserTests).toEqual(["npx playwright test"]);
+		expect(parseBlueprint("package_manager: Bundler\n").packageManager).toBe("bundler");
+		expect(parseBlueprintWithWarnings("version: 1\npackage_manager: go\n").warnings).toEqual([]);
+
+		expect(() => parseBlueprint("version: one\n")).toThrow('"version" must be a whole number, 1 or more');
+		expect(() => parseBlueprint("version: 1.5\n")).toThrow('"version" must be a whole number, 1 or more');
+		expect(() => parseBlueprint("version: 0\n")).toThrow('"version" must be a whole number, 1 or more');
+		expect(() => parseBlueprint("package_manager: [npm]\n")).toThrow('"package_manager" must be a string');
+		expect(() => parseBlueprint("browser_tests:\n  command: npx playwright test\n")).toThrow(
+			'"browser_tests" must be a string or a list of strings',
+		);
+	});
+
+	it("never makes a browser test a gate: only a command under test is one", () => {
+		const blueprint = parseBlueprint("test: npm test\nbrowser_tests: [npm run e2e]\n");
+
+		expect(gateCommands(blueprint)).toEqual(["npm test"]);
+	});
+
+	it("loads a file with a newer version, with one warning that names the version, and never refuses it for that", () => {
+		const parsed = parseBlueprintWithWarnings("version: 3\ntest: npm test\n", "blueprint.yaml");
+
+		expect(parsed.blueprint).toMatchObject({ version: 3, test: ["npm test"] });
+		expect(parsed.warnings).toEqual([
+			"blueprint.yaml is version 3, and this relay reads version 1: it loaded the fields it knows. Update relay to read the file as it was written.",
+		]);
+		expect(parseBlueprintWithWarnings(`version: ${BLUEPRINT_VERSION}\ntest: npm test\n`).warnings).toEqual([]);
+	});
+
+	it("passes over a package manager it does not know, since a newer relay may know it, and names it", () => {
+		const parsed = parseBlueprintWithWarnings("package_manager: composer\ntest: vendor/bin/phpunit\n", "b.yaml");
+
+		expect(parsed.blueprint.packageManager).toBeUndefined();
+		expect(parsed.blueprint.initialize).toEqual([]);
+		expect(parsed.warnings).toHaveLength(1);
+		expect(parsed.warnings[0]).toMatch(
+			/^b\.yaml: ignored "package_manager: composer", a package manager this relay/u,
+		);
+		expect(parsed.warnings[0]).toContain(PACKAGE_MANAGERS.join(", "));
+	});
+
+	it("falls back to the package manager's install only when the file has no initialize field at all", () => {
+		const fallback = parseBlueprint("package_manager: uv\ntest: uv run pytest\n");
+		expect(fallback.initialize).toEqual(["uv sync"]);
+		expect(fallback.initializeFromPackageManager).toBe(true);
+		expect(defaultInstallCommand("pnpm")).toBe("pnpm install");
+
+		// `initialize: []` says there is nothing to install, and pip has no install of its own to fall back to.
+		expect(parseBlueprint("package_manager: uv\ninitialize: []\n").initialize).toEqual([]);
+		expect(parseBlueprint("package_manager: pip\ntest: pytest\n").initialize).toEqual([]);
+	});
+
+	it("still refuses a misspelling of any of them, and still passes over `verified`, which lives beside the queue", () => {
+		expect(() => parseBlueprint("verison: 1\n")).toThrow('a misspelling of "version"');
+		expect(() => parseBlueprint("packageManager: npm\n")).toThrow('a misspelling of "package_manager"');
+		expect(() => parseBlueprint("browser_test: [npm run e2e]\n")).toThrow('a misspelling of "browser_tests"');
+		expect(parseBlueprintWithWarnings("test: npm test\nverified: { at: 2026-09-18 }\n").warnings).toEqual([
+			'.relay/blueprint.yaml: ignored the unknown field "verified". A newer relay may have written it; if not, check its spelling.',
+		]);
+	});
+});
+
 describe("a field this version does not know (D-64)", () => {
 	const known = [
 		"test: npm test",
@@ -102,11 +191,9 @@ describe("a field this version does not know (D-64)", () => {
 		"  npm test: .relay/junit/test.xml",
 	];
 	const newer = [
-		"version: 2",
-		"package_manager: pnpm",
-		"browser_tests:",
-		"  command: pnpm run test:browser",
-		"  junit: .relay/junit/browser.xml",
+		"notifications:",
+		"  channel: builds",
+		"owners: [platform-team]",
 		"test: npm test",
 		"lint: npm run lint",
 		"scope:",
@@ -121,9 +208,19 @@ describe("a field this version does not know (D-64)", () => {
 
 		expect(parsed.blueprint).toEqual(parseBlueprint(known.join("\n")));
 		expect(parsed.warnings).toEqual([
-			'.relay/blueprint.yaml: ignored the unknown fields "version", "package_manager", "browser_tests", "scope.owner". A newer relay may have written them; if not, check their spelling.',
+			'.relay/blueprint.yaml: ignored the unknown fields "notifications", "owners", "scope.owner". A newer relay may have written them; if not, check their spelling.',
 		]);
 		expect(parseBlueprint(newer.join("\n"))).toEqual(parsed.blueprint);
+	});
+
+	it("names the version and the fields passed over in the same warning when the file is newer", () => {
+		const parsed = parseBlueprintWithWarnings(["version: 2", ...newer, "package_manager: gradle"].join("\n"));
+
+		expect(parsed.blueprint).toEqual({ ...parseBlueprint(known.join("\n")), version: 2 });
+		expect(parsed.warnings).toEqual([
+			'.relay/blueprint.yaml is version 2, and this relay reads version 1: it loaded the fields it knows and ignored the unknown fields "notifications", "owners", "scope.owner". Update relay to read the file as it was written. ' +
+				`It also ignored "package_manager: gradle", a package manager this relay does not know; it knows ${PACKAGE_MANAGERS.join(", ")}.`,
+		]);
 	});
 
 	it("REFUSES a misspelling of a known field, because passing it over would drop a gate without a word", () => {
@@ -147,8 +244,8 @@ describe("a field this version does not know (D-64)", () => {
 		expect(unknown.warnings).toEqual([
 			'blueprint.yaml: ignored the unknown field "notifications". A newer relay may have written it; if not, check its spelling.',
 		]);
-		// The fields D-64 names for a newer relay load with the warning, never as an error.
-		for (const field of ["version: 2", "package_manager: pnpm", "browser_tests: pnpm e2e", "verified: yes"]) {
+		// A newer version, and the spec's `verified`, load with the warning, never as an error.
+		for (const field of ["version: 2", "verified: yes"]) {
 			expect(parseBlueprintWithWarnings(`test: npm test\n${field}\n`).warnings).toHaveLength(1);
 		}
 	});
@@ -210,11 +307,13 @@ describe("the file relay writes", () => {
 	});
 
 	const blueprint: Blueprint = {
+		version: 1,
 		initialize: ["make install"],
 		maintenance: [],
 		test: ["make test"],
 		lint: [],
 		build: ["make build"],
+		browserTests: [],
 		services: [],
 		secrets: ["DATABASE_URL"],
 		scope: DEFAULT_SCOPE,
@@ -232,6 +331,25 @@ describe("the file relay writes", () => {
 		expect(text).toContain("# Detected on 2026-09-15 from Makefile.");
 		expect(text).toContain("# Left out of lint: `make lint` exited 2 in a clean checkout of main.");
 		expect(parseBlueprint(text)).toEqual(blueprint);
+	});
+
+	it("writes version 1, the package manager and the browser tests, and says browser tests were not run (D-64)", () => {
+		const text = renderBlueprint(
+			{ ...blueprint, packageManager: "npm", browserTests: ["npm run e2e"] },
+			{ detectedOn: "2026-09-19", sources: ["Makefile"] },
+		);
+
+		expect(text).toContain(
+			"# Detected on 2026-09-19 from Makefile. Each command below except browser_tests ran once and exited 0.",
+		);
+		expect(text).toContain(
+			"# browser_tests are recorded, not run: a browser suite is a gate only when it is also listed under test.",
+		);
+		expect(text).toContain("\nversion: 1\npackage_manager: npm\ninitialize:\n");
+		expect(text).toContain("\nbrowser_tests:\n  - npm run e2e\n");
+		expect(parseBlueprint(text)).toEqual({ ...blueprint, packageManager: "npm", browserTests: ["npm run e2e"] });
+		// Without browser tests there is no field for them, and no note.
+		expect(renderBlueprint(blueprint)).not.toContain("browser_tests");
 	});
 
 	it("names a command the ten-minute guard put off, which is not in the file until it passes (REPO-03)", () => {
@@ -316,8 +434,8 @@ describe("addTestGate (D-51)", () => {
 			"version: 2",
 			"test:",
 			"  - npm test",
-			"browser_tests:",
-			"  command: pnpm run test:browser # its own gate",
+			"notifications:",
+			"  channel: builds # its own channel",
 			"scope:",
 			'  allow: ["**"]',
 			"  owner: platform-team",
@@ -327,12 +445,13 @@ describe("addTestGate (D-51)", () => {
 		const updated = addTestGate(newer, "npm run test:browser", ".relay/junit/browser.xml");
 
 		expect(updated).toContain("# written by a newer relay\nversion: 2\n");
-		expect(updated).toContain("browser_tests:\n  command: pnpm run test:browser # its own gate\n");
+		expect(updated).toContain("notifications:\n  channel: builds # its own channel\n");
 		expect(updated).toContain("  owner: platform-team\n");
 		const parsed = parseBlueprintWithWarnings(updated);
 		expect(parsed.blueprint.test).toEqual(["npm test", "npm run test:browser"]);
 		expect(parsed.warnings).toEqual(parseBlueprintWithWarnings(newer).warnings);
-		expect(parsed.warnings[0]).toContain('"version", "browser_tests", "scope.owner"');
+		expect(parsed.warnings[0]).toContain("is version 2, and this relay reads version 1");
+		expect(parsed.warnings[0]).toContain('"notifications", "scope.owner"');
 	});
 });
 

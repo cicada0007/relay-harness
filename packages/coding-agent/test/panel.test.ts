@@ -714,7 +714,8 @@ describe("relay panel server", () => {
 		expect(readFileSync(path, "utf8")).toBe(text);
 		expect(detail.blueprintError).toBeUndefined();
 		expect(detail.commands?.test).toEqual(["npm test"]);
-		expect(detail.blueprintWarning).toContain('ignored the unknown fields "version", "scope.owner"');
+		expect(detail.blueprintWarning).toContain("is version 2, and this relay reads version 1");
+		expect(detail.blueprintWarning).toContain('ignored the unknown field "scope.owner"');
 
 		const wrongType = await send(port, "PUT", `/api/repo/${QUEUE_KEY}/blueprint`, {
 			headers: writes(),
@@ -1179,7 +1180,7 @@ describe("relay panel server", () => {
 			"version: 2\ntest: sh junit.sh\njunit:\n  sh junit.sh: out/t.xml\n",
 		);
 		const warning =
-			'.relay/blueprint.yaml: ignored the unknown field "version". A newer relay may have written it; if not, check its spelling.';
+			".relay/blueprint.yaml is version 2, and this relay reads version 1: it loaded the fields it knows. Update relay to read the file as it was written.";
 
 		const started = await api<VerifyJobView>("POST", "repo/acme/checked/verify");
 		let verify = started;
