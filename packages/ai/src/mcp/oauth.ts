@@ -1,9 +1,9 @@
 import type { Server } from "node:http";
+import { resolveOAuthCallbackHost } from "../utils/oauth/callback-host.js";
 import { oauthErrorHtml, oauthSuccessHtml } from "../utils/oauth/oauth-page.js";
 import { generatePKCE } from "../utils/oauth/pkce.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface } from "../utils/oauth/types.js";
 
-const CALLBACK_HOST = (process.env.RELAY_OAUTH_CALLBACK_HOST ?? process.env.PI_OAUTH_CALLBACK_HOST) || "127.0.0.1";
 // A range (not one port) so a leaked/concurrent login can't wedge all logins with EADDRINUSE.
 // Distinct from the Anthropic callback port (53692). All candidates are registered as redirect URIs.
 const CALLBACK_PORT_BASE = Number(
@@ -242,7 +242,10 @@ async function registerClient(registrationEndpoint: string, label: string): Prom
 
 type CallbackResult = { code: string; state: string } | null;
 
-async function startCallbackServer(label: string): Promise<{
+async function startCallbackServer(
+	label: string,
+	callbackHost: string,
+): Promise<{
 	server: Server;
 	redirectUri: string;
 	cancel: () => void;
@@ -296,7 +299,7 @@ async function startCallbackServer(label: string): Promise<{
 		try {
 			const bound = await new Promise<boolean>((resolve) => {
 				bindErr = () => resolve(false);
-				server.listen(port, CALLBACK_HOST, () => {
+				server.listen(port, callbackHost, () => {
 					bindErr = undefined;
 					resolve(true);
 				});
@@ -410,6 +413,8 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 	const label = config.label ?? config.server;
 
 	async function login(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
+		// First, so a callback host that is not loopback stops the sign-in before discovery or registration.
+		const callbackHost = resolveOAuthCallbackHost();
 		const discovery = await discover(config.url);
 		const { metadata: meta } = discovery;
 		callbacks.onProgress?.(`Discovered ${discovery.issuer ?? meta.issuer}`);
@@ -431,7 +436,7 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 		// secret used at token exchange, while `state` is echoed on the redirect URL.
 		const state = randomState();
 		const scope = config.scopes ?? meta.scopes_supported?.join(" ");
-		const cb = await startCallbackServer(label);
+		const cb = await startCallbackServer(label, callbackHost);
 		try {
 			const authParams = new URLSearchParams({
 				client_id: clientId,

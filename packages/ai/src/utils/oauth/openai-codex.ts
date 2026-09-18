@@ -17,11 +17,12 @@ if (typeof process !== "undefined" && (process.versions?.node || process.version
 	});
 }
 
+import { resolveOAuthCallbackHost } from "./callback-host.js";
 import { oauthErrorHtml, oauthSuccessHtml } from "./oauth-page.js";
 import { generatePKCE } from "./pkce.js";
+import { describeProviderError, scrubSecrets } from "./safe-error.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthPrompt, OAuthProviderInterface } from "./types.js";
 
-const CALLBACK_HOST = (process.env.RELAY_OAUTH_CALLBACK_HOST ?? process.env.PI_OAUTH_CALLBACK_HOST) || "127.0.0.1";
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize";
 const TOKEN_URL = "https://auth.openai.com/oauth/token";
@@ -89,6 +90,59 @@ function decodeJwt(token: string): JwtPayload | null {
 	}
 }
 
+/**
+ * A token endpoint's reply as a TokenResult. `action` names the request in messages and `sent` holds the secrets that
+ * went with it. No message carries the body or the parser's complaint about it, since either can hold the tokens:
+ * only the status and the provider's own error code and message (see safe-error.ts).
+ */
+async function readTokenResponse(response: Response, action: string, sent: readonly string[]): Promise<TokenResult> {
+	const text = await response.text().catch(() => "");
+
+	if (!response.ok) {
+		const detail = describeProviderError(text, sent) ?? response.statusText;
+		return {
+			type: "failed",
+			status: response.status,
+			message: `OpenAI Codex ${action} failed (${response.status})${detail ? `: ${detail}` : ""}`,
+		};
+	}
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return {
+			type: "failed",
+			status: response.status,
+			message: `OpenAI Codex ${action} returned invalid JSON (${response.status})`,
+		};
+	}
+
+	const json = (parsed && typeof parsed === "object" ? parsed : {}) as {
+		access_token?: unknown;
+		refresh_token?: unknown;
+		expires_in?: unknown;
+	};
+	const access = typeof json.access_token === "string" && json.access_token ? json.access_token : undefined;
+	const refresh = typeof json.refresh_token === "string" && json.refresh_token ? json.refresh_token : undefined;
+	const expiresIn = typeof json.expires_in === "number" ? json.expires_in : undefined;
+	if (access === undefined || refresh === undefined || expiresIn === undefined) {
+		// The names of the missing fields, never the reply: what is there may be a token.
+		const missing = [
+			access === undefined ? "access_token" : undefined,
+			refresh === undefined ? "refresh_token" : undefined,
+			expiresIn === undefined ? "expires_in" : undefined,
+		].filter((field): field is string => field !== undefined);
+		return {
+			type: "failed",
+			status: response.status,
+			message: `OpenAI Codex ${action} response missing fields: ${missing.join(", ")}`,
+		};
+	}
+
+	return { type: "success", access, refresh, expires: Date.now() + expiresIn * 1000 };
+}
+
 async function exchangeAuthorizationCode(
 	code: string,
 	verifier: string,
@@ -106,34 +160,7 @@ async function exchangeAuthorizationCode(
 		}),
 	});
 
-	if (!response.ok) {
-		const text = await response.text().catch(() => "");
-		return {
-			type: "failed",
-			status: response.status,
-			message: `OpenAI Codex token exchange failed (${response.status}): ${text || response.statusText}`,
-		};
-	}
-
-	const json = (await response.json()) as {
-		access_token?: string;
-		refresh_token?: string;
-		expires_in?: number;
-	};
-
-	if (!json.access_token || !json.refresh_token || typeof json.expires_in !== "number") {
-		return {
-			type: "failed",
-			message: `OpenAI Codex token exchange response missing fields: ${JSON.stringify(json)}`,
-		};
-	}
-
-	return {
-		type: "success",
-		access: json.access_token,
-		refresh: json.refresh_token,
-		expires: Date.now() + json.expires_in * 1000,
-	};
+	return readTokenResponse(response, "token exchange", [code, verifier]);
 }
 
 async function refreshAccessToken(refreshToken: string): Promise<TokenResult> {
@@ -148,38 +175,12 @@ async function refreshAccessToken(refreshToken: string): Promise<TokenResult> {
 			}),
 		});
 
-		if (!response.ok) {
-			const text = await response.text().catch(() => "");
-			return {
-				type: "failed",
-				status: response.status,
-				message: `OpenAI Codex token refresh failed (${response.status}): ${text || response.statusText}`,
-			};
-		}
-
-		const json = (await response.json()) as {
-			access_token?: string;
-			refresh_token?: string;
-			expires_in?: number;
-		};
-
-		if (!json.access_token || !json.refresh_token || typeof json.expires_in !== "number") {
-			return {
-				type: "failed",
-				message: `OpenAI Codex token refresh response missing fields: ${JSON.stringify(json)}`,
-			};
-		}
-
-		return {
-			type: "success",
-			access: json.access_token,
-			refresh: json.refresh_token,
-			expires: Date.now() + json.expires_in * 1000,
-		};
+		return await readTokenResponse(response, "token refresh", [refreshToken]);
 	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
 		return {
 			type: "failed",
-			message: `OpenAI Codex token refresh error: ${error instanceof Error ? error.message : String(error)}`,
+			message: `OpenAI Codex token refresh error: ${scrubSecrets(message, [refreshToken])}`,
 		};
 	}
 }
@@ -211,7 +212,7 @@ type OAuthServerInfo = {
 	waitForCode: () => Promise<{ code: string } | null>;
 };
 
-function startLocalOAuthServer(state: string): Promise<OAuthServerInfo> {
+function startLocalOAuthServer(state: string, callbackHost: string): Promise<OAuthServerInfo> {
 	if (!_http) {
 		throw new Error("OpenAI Codex OAuth is only available in Node.js environments");
 	}
@@ -261,7 +262,7 @@ function startLocalOAuthServer(state: string): Promise<OAuthServerInfo> {
 
 	return new Promise((resolve) => {
 		server
-			.listen(1455, CALLBACK_HOST, () => {
+			.listen(1455, callbackHost, () => {
 				resolve({
 					close: () => server.close(),
 					cancelWait: () => {
@@ -312,8 +313,10 @@ export async function loginOpenAICodex(options: {
 	onManualCodeInput?: () => Promise<string>;
 	originator?: string;
 }): Promise<OAuthCredentials> {
+	// First, so a callback host that is not loopback stops the sign-in before anything listens.
+	const callbackHost = resolveOAuthCallbackHost();
 	const { verifier, state, url } = await createAuthorizationFlow(options.originator);
-	const server = await startLocalOAuthServer(state);
+	const server = await startLocalOAuthServer(state, callbackHost);
 
 	options.onAuth({ url, instructions: "A browser window should open. Complete login to finish." });
 

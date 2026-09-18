@@ -31,6 +31,12 @@ export type AuthenticationResult =
 
 export const BEDROCK_PROVIDER_ID = "amazon-bedrock";
 
+/**
+ * Shown under a model provider's API-key prompt. Someone choosing between a subscription and a key should know which
+ * bill a key lands on before pasting one.
+ */
+export const API_KEY_BILLING_NOTE = "Note: this bills your platform account, not a subscription.";
+
 export { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING };
 
 function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): boolean {
@@ -370,7 +376,14 @@ export class ProviderAuthFlows {
 		};
 
 		try {
-			const apiKey = (await dialog.showPrompt("Enter API key:")).trim();
+			// Masked, so a key does not sit on screen for a screen share or a recording. The billing note is for model
+			// providers only: a service key such as web search has no subscription to confuse it with.
+			const apiKey = (
+				await dialog.showPrompt("Enter API key:", undefined, {
+					masked: true,
+					...(kind === "provider" ? { note: API_KEY_BILLING_NOTE } : {}),
+				})
+			).trim();
 			if (!apiKey) {
 				throw new Error("API key cannot be empty.");
 			}

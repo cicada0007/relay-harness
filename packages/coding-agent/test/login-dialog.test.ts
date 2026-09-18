@@ -143,4 +143,32 @@ describe("LoginDialogComponent", () => {
 		expect(output).not.toContain("─");
 		expect(output).not.toContain("> ");
 	});
+
+	it("masks a secret prompt's answer and shows its note", async () => {
+		const dialog = new LoginDialogComponent(createFakeTui(), "openai", () => {}, "OpenAI");
+		dialog.focused = true;
+		const key = "fake-key-value-1234";
+
+		const answer = dialog.showPrompt("Enter API key:", undefined, { masked: true, note: "A note under the title." });
+		dialog.handleInput(`\x1b[200~${key}\x1b[201~`);
+		const output = stripAnsi(dialog.render(88).join("\n"));
+
+		expect(output).toContain("A note under the title.");
+		expect(output).toContain("*".repeat(key.length));
+		expect(output).not.toContain(key);
+		dialog.handleInput("\r");
+		await expect(answer).resolves.toBe(key);
+	});
+
+	it("shows the next, ordinary prompt's answer after a masked one", () => {
+		const dialog = new LoginDialogComponent(createFakeTui(), "github-copilot", () => {}, "GitHub Copilot");
+		dialog.focused = true;
+
+		void dialog.showPrompt("Enter API key:", undefined, { masked: true });
+		dialog.handleInput("\r");
+		void dialog.showPrompt("GitHub Enterprise URL/domain (blank for github.com)");
+		dialog.handleInput("\x1b[200~company.ghe.com\x1b[201~");
+
+		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("company.ghe.com");
+	});
 });

@@ -6,8 +6,10 @@
  */
 
 import type { Server } from "node:http";
+import { resolveOAuthCallbackHost } from "./callback-host.js";
 import { oauthErrorHtml, oauthSuccessHtml } from "./oauth-page.js";
 import { generatePKCE } from "./pkce.js";
+import { describeProviderError } from "./safe-error.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthPrompt, OAuthProviderInterface } from "./types.js";
 
 type CallbackServerInfo = {
@@ -28,7 +30,6 @@ const decode = (s: string) => atob(s);
 const CLIENT_ID = decode("OWQxYzI1MGEtZTYxYi00NGQ5LTg4ZWQtNTk0NGQxOTYyZjVl");
 const AUTHORIZE_URL = "https://claude.ai/oauth/authorize";
 const TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
-const CALLBACK_HOST = (process.env.RELAY_OAUTH_CALLBACK_HOST ?? process.env.PI_OAUTH_CALLBACK_HOST) || "127.0.0.1";
 const CALLBACK_PORT = 53692;
 const CALLBACK_PATH = "/callback";
 const REDIRECT_URI = `http://localhost:${CALLBACK_PORT}${CALLBACK_PATH}`;
@@ -95,7 +96,7 @@ function formatErrorDetails(error: unknown): string {
 	return String(error);
 }
 
-async function startCallbackServer(expectedState: string): Promise<CallbackServerInfo> {
+async function startCallbackServer(expectedState: string, callbackHost: string): Promise<CallbackServerInfo> {
 	const { createServer } = await getNodeApis();
 
 	return new Promise((resolve, reject) => {
@@ -153,7 +154,7 @@ async function startCallbackServer(expectedState: string): Promise<CallbackServe
 			reject(err);
 		});
 
-		server.listen(CALLBACK_PORT, CALLBACK_HOST, () => {
+		server.listen(CALLBACK_PORT, callbackHost, () => {
 			resolve({
 				server,
 				redirectUri: REDIRECT_URI,
@@ -165,6 +166,10 @@ async function startCallbackServer(expectedState: string): Promise<CallbackServe
 		});
 	});
 }
+
+// The fields of a token request whose values are secrets. A provider that quotes one back in its error must not
+// put it in ours.
+const SECRET_REQUEST_FIELDS = ["code", "code_verifier", "refresh_token", "state"] as const;
 
 async function postJson(url: string, body: Record<string, string | number>): Promise<string> {
 	const response = await fetch(url, {
@@ -180,7 +185,14 @@ async function postJson(url: string, body: Record<string, string | number>): Pro
 	const responseBody = await response.text();
 
 	if (!response.ok) {
-		throw new Error(`HTTP request failed. status=${response.status}; url=${url}; body=${responseBody}`);
+		// NEVER THE BODY: only the status and the provider's error code and message leave this function.
+		const sent = SECRET_REQUEST_FIELDS.map((field) => body[field]).filter(
+			(value): value is string => typeof value === "string",
+		);
+		const providerError = describeProviderError(responseBody, sent);
+		throw new Error(
+			`HTTP request failed. status=${response.status}; url=${url}${providerError ? `; error=${providerError}` : ""}`,
+		);
 	}
 
 	return responseBody;
@@ -211,10 +223,10 @@ async function exchangeAuthorizationCode(
 	let tokenData: { access_token: string; refresh_token: string; expires_in: number };
 	try {
 		tokenData = JSON.parse(responseBody) as { access_token: string; refresh_token: string; expires_in: number };
-	} catch (error) {
-		throw new Error(
-			`Token exchange returned invalid JSON. url=${TOKEN_URL}; body=${responseBody}; details=${formatErrorDetails(error)}`,
-		);
+	} catch {
+		// NEITHER THE BODY NOR THE PARSER'S MESSAGE: a reply that does not parse can still hold the tokens, and the
+		// parser quotes the text it stopped at.
+		throw new Error(`Token exchange returned invalid JSON. url=${TOKEN_URL}`);
 	}
 
 	return {
@@ -233,8 +245,10 @@ export async function loginAnthropic(options: {
 	onProgress?: (message: string) => void;
 	onManualCodeInput?: () => Promise<string>;
 }): Promise<OAuthCredentials> {
+	// First, so a callback host that is not loopback stops the sign-in before anything listens.
+	const callbackHost = resolveOAuthCallbackHost();
 	const { verifier, challenge } = await generatePKCE();
-	const server = await startCallbackServer(verifier);
+	const server = await startCallbackServer(verifier, callbackHost);
 
 	let code: string | undefined;
 	let state: string | undefined;
@@ -365,10 +379,9 @@ export async function refreshAnthropicToken(refreshToken: string): Promise<OAuth
 			expires_in: number;
 			scope?: string;
 		};
-	} catch (error) {
-		throw new Error(
-			`Anthropic token refresh returned invalid JSON. url=${TOKEN_URL}; body=${responseBody}; details=${formatErrorDetails(error)}`,
-		);
+	} catch {
+		// As at sign-in: the body and the parser's message can both carry the new tokens.
+		throw new Error(`Anthropic token refresh returned invalid JSON. url=${TOKEN_URL}`);
 	}
 
 	return {

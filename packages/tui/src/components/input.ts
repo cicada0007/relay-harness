@@ -7,6 +7,9 @@ import { getSegmenter, isPunctuationChar, isWhitespaceChar, sliceByColumn, visib
 
 const segmenter = getSegmenter();
 
+// One column wide in every terminal, unlike a bullet, which East Asian terminals draw two columns wide.
+const MASK_CHAR = "*";
+
 interface InputState {
 	value: string;
 	cursor: number;
@@ -22,6 +25,12 @@ export class Input implements Component, Focusable {
 	public onEscape?: () => void;
 
 	focused: boolean = false;
+
+	/**
+	 * Draw each character as `*` (an API key being typed). Only the drawing changes: the value, editing and submit
+	 * are the same, so a pasted key still arrives whole.
+	 */
+	masked: boolean = false;
 
 	private pasteBuffer: string = "";
 	private isInPaste: boolean = false;
@@ -401,6 +410,14 @@ export class Input implements Component, Focusable {
 
 	invalidate(): void {}
 
+	/** The text to draw and the cursor within it: the value itself, or one mask character per grapheme. */
+	private displayState(): InputState {
+		if (!this.masked) return { value: this.value, cursor: this.cursor };
+		const before = [...segmenter.segment(this.value.slice(0, this.cursor))].length;
+		const after = [...segmenter.segment(this.value.slice(this.cursor))].length;
+		return { value: MASK_CHAR.repeat(before + after), cursor: before * MASK_CHAR.length };
+	}
+
 	render(width: number): string[] {
 		const prompt = "> ";
 		const availableWidth = width - prompt.length;
@@ -409,15 +426,16 @@ export class Input implements Component, Focusable {
 			return [prompt];
 		}
 
+		const { value, cursor } = this.displayState();
 		let visibleText = "";
-		let cursorDisplay = this.cursor;
-		const totalWidth = visibleWidth(this.value);
+		let cursorDisplay = cursor;
+		const totalWidth = visibleWidth(value);
 
 		if (totalWidth < availableWidth) {
-			visibleText = this.value;
+			visibleText = value;
 		} else {
-			const scrollWidth = this.cursor === this.value.length ? availableWidth - 1 : availableWidth;
-			const cursorCol = visibleWidth(this.value.slice(0, this.cursor));
+			const scrollWidth = cursor === value.length ? availableWidth - 1 : availableWidth;
+			const cursorCol = visibleWidth(value.slice(0, cursor));
 
 			if (scrollWidth > 0) {
 				const halfWidth = Math.floor(scrollWidth / 2);
@@ -431,8 +449,8 @@ export class Input implements Component, Focusable {
 					startCol = Math.max(0, cursorCol - halfWidth);
 				}
 
-				visibleText = sliceByColumn(this.value, startCol, scrollWidth, true);
-				const beforeCursor = sliceByColumn(this.value, startCol, Math.max(0, cursorCol - startCol), true);
+				visibleText = sliceByColumn(value, startCol, scrollWidth, true);
+				const beforeCursor = sliceByColumn(value, startCol, Math.max(0, cursorCol - startCol), true);
 				cursorDisplay = beforeCursor.length;
 			} else {
 				visibleText = "";
