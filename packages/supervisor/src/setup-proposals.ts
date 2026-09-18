@@ -12,9 +12,9 @@
 
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, normalize } from "node:path";
+import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { SetupField } from "./blueprint.js";
-import { cannotFail, commandWords, detectionFiles, unsafeReason } from "./detect.js";
+import { cannotFail, detectionFiles, programWords, shellSegments, unsafeReason } from "./detect.js";
 import type { Checked } from "./route.js";
 
 /** How much of a failing command's output the model is shown, and the log with it: its last lines (§5.3). */
@@ -89,25 +89,153 @@ export interface SetupAdvisor {
  * the machine up, publishes, deploys, pushes or uploads, and nothing written outside the checkout. A command written so
  * it cannot fail would pass as a gate that checks nothing, so it is refused too.
  *
- * One rule more than CI's: a proposal runs the project's own scripts and tools, never code written into the command,
- * as `node -e` or `python -c` would. A team's CI line is the team's; code in a model's line is the model's, and what the
- * repository's files say can steer it.
+ * Rules more than CI's, because a team's CI line is the team's while a model's line is the model's, and what the
+ * repository's files say can steer it:
+ * - it runs the project's own scripts and tools, never code written into the command (`node -e`, `python -c`,
+ *   `sh -c`, `eval`);
+ * - it fetches nothing to run and adds no package the project's files do not list (`npx --yes`, `pnpm dlx`, `uvx`,
+ *   `npm install left-pad`, `pip install requests`), and changes no package manager's settings;
+ * - its exit code is its check's: commands joined only with `&&`, no `;`, `||`, pipe, `&` or `exit`, and not made
+ *   only of programs that check nothing (`true`, `echo`), so a gate cannot pass whatever the code does (D-09).
  */
 export function guardProposal(command: string): string | undefined {
 	if (!command.trim()) return "it gave no command";
-	const inline = commandWords(command).flatMap(([program = "", ...args]) => {
-		const name = program.split("/").at(-1) ?? program;
-		const flag = args.find((arg) => INLINE_CODE[name]?.includes(arg.split("=")[0] ?? arg));
-		return flag ? [`${name} ${flag.split("=")[0]}`] : [];
-	})[0];
+	const segments = shellSegments(command).map(bareWords);
 	return (
 		unsafeReason(command) ??
 		(cannotFail(command) ? "it is written so it cannot fail, so it would check nothing" : undefined) ??
-		(inline ? `it runs code written into the command (${inline}), not the project's own` : undefined)
+		shapeReason(command) ??
+		segments.reduce<string | undefined>((why, words) => why ?? segmentReason(words), undefined) ??
+		(segments.every(([program = ""]) => NO_CHECK.has(program))
+			? "it runs nothing that checks the project, so it would check nothing"
+			: undefined)
 	);
 }
 
-/** The flags that make each interpreter run the code it is given on its command line. */
+/**
+ * Why a proposal joins commands so its exit code need not be its check's, or runs one inside another. Only `&&` may
+ * join commands: after `;` or `||` the last command decides, `npm test; true` passes whatever the tests did, a pipe
+ * ends with its last program's code, `&` does not wait at all, and `$( )` or backquotes run a command no rule here
+ * reads. A team's CI line may do these; a model's line has no reason to.
+ */
+function shapeReason(command: string): string | undefined {
+	if (/\$\(|`/u.test(command)) return "it runs a command inside another ($( ) or backquotes)";
+	const bare = command
+		.replace(/"[^"]*"|'[^']*'/gu, '""')
+		.replace(/&&/gu, " ")
+		.replace(/\d*>&\d*|&>>?/gu, " ");
+	if (bare.includes("||")) return "it runs another command when one fails (||), so it may pass when the check fails";
+	if (bare.includes("|")) return "it pipes (|), so its exit code is the last program's, not the check's";
+	if (bare.includes(";"))
+		return "it runs a command whatever the one before it did (;), so it may pass when the check fails";
+	if (bare.includes("&")) return "it runs a command in the background (&), so it passes without waiting for it";
+	return undefined;
+}
+
+/** A command's words from its program: environment assignments and `env` left out, wrappers such as `npx` kept. */
+function bareWords(words: string[]): string[] {
+	let rest = words;
+	for (;;) {
+		if (rest.length > 1 && /^[A-Za-z_]\w*=/u.test(rest[0] ?? "")) {
+			rest = rest.slice(1);
+		} else if (rest[0] === "env" && rest.length > 1) {
+			rest = rest.slice(1);
+			while ((rest[0] ?? "").startsWith("-")) rest = rest.slice(1);
+		} else {
+			return rest;
+		}
+	}
+}
+
+/**
+ * Why one command of a proposal may not run: code written into it, a package fetched to run or added to the project,
+ * a program that ends the shell early, or a package manager's settings changed for the machine.
+ */
+function segmentReason(raw: string[]): string | undefined {
+	const [program = "", ...args] = raw;
+	const name = program.split("/").at(-1) ?? program;
+	const [verb = "", ...more] = args.filter((arg) => !arg.startsWith("-"));
+	if (name === "exit") return "it ends the shell early (exit), so what follows never runs";
+	if (name === "eval" || name === "source" || name === ".") {
+		return `it runs code written into the command (${name}), not the project's own`;
+	}
+	// `uv run python -c`, `npx node -e`: what a wrapper runs is judged as the command it is.
+	const inner = programWords(raw);
+	const innerName = inner[0]?.split("/").at(-1) ?? "";
+	const flag = inner.slice(1).find((arg) => INLINE_CODE[innerName]?.includes(arg.split("=")[0] ?? arg));
+	if (flag) return `it runs code written into the command (${innerName} ${flag.split("=")[0]}), not the project's own`;
+	// A package fetched to run, which no file of the project names, is a download as one with curl would be. `npx` and
+	// the like run the project's own copy when it has one, which missingFileReason asks for when the command's turn comes.
+	if (runnerPackage(raw) !== undefined) {
+		const fetches = args.find((arg) => ["--yes", "-y", "--package", "-p"].includes(arg.split("=")[0] ?? arg));
+		if (fetches) return `it would download a package to run (${name} ${fetches})`;
+	} else if (
+		name === "uvx" ||
+		name === "pipx" ||
+		(["pnpm", "yarn"].includes(name) && ["dlx", "create"].includes(verb)) ||
+		(["npm", "bun"].includes(name) && ["init", "create"].includes(verb))
+	) {
+		return `it would download a package to run (${[name, ...(name === "uvx" || name === "pipx" ? [] : [verb])].join(" ")})`;
+	}
+	if (["npm", "pnpm", "yarn", "bun"].includes(name) && (verb === "config" || verb === "set")) {
+		return `it changes ${name}'s settings for the machine (${name} ${verb})`;
+	}
+	const added = addedPackages(name, verb, args, more);
+	if (added.length > 0) {
+		return `it installs a package the project's files do not list (${added.join(" ")})`;
+	}
+	return undefined;
+}
+
+/**
+ * The package a command runs through `npx`, `bunx`, `npm exec` or `bun x`, which fetch it when the project has no copy,
+ * or undefined for any other command. A version pinned with `@` is fetched whatever the project has.
+ */
+function runnerPackage(raw: string[]): string | undefined {
+	const [program = "", ...args] = raw;
+	const name = program.split("/").at(-1) ?? program;
+	const rest =
+		name === "npx" || name === "bunx"
+			? args
+			: (name === "npm" && ["exec", "x"].includes(args[0] ?? "")) || (name === "bun" && args[0] === "x")
+				? args.slice(1)
+				: undefined;
+	return rest?.find((arg) => !arg.startsWith("-") && arg !== "--") ?? (rest ? "" : undefined);
+}
+
+/** Programs that check nothing of the project: a proposal made only of them passes whatever the code does. */
+const NO_CHECK = new Set(["true", ":", "echo", "printf", "sleep", "test", "[", "exit"]);
+
+/**
+ * The packages an install names that the project's files do not: `npm install left-pad`, `pip install requests`.
+ * Installing what the files list (`npm ci`, `pip install -r requirements-dev.txt`, `pip install -e .[test]`) names none.
+ */
+function addedPackages(name: string, verb: string, args: string[], more: string[]): string[] {
+	if (["npm", "pnpm", "yarn", "bun"].includes(name) && ["install", "i", "add"].includes(verb)) return more;
+	if (["uv", "poetry", "pdm", "cargo"].includes(name) && verb === "add") return more;
+	if (name === "pipenv" && verb === "install") return more;
+	const pip =
+		name === "pip" || name === "pip3"
+			? args
+			: name === "uv" && verb === "pip"
+				? args.slice(args.indexOf("pip") + 1)
+				: (name === "python" || name === "python3") && args[0] === "-m" && args[1] === "pip"
+					? args.slice(2)
+					: undefined;
+	if (!pip || pip[0] !== "install") return [];
+	const named: string[] = [];
+	for (let index = 1; index < pip.length; index++) {
+		const arg = pip[index] ?? "";
+		if (["-r", "-c", "-e", "--requirement", "--constraint", "--editable"].includes(arg)) {
+			index++;
+		} else if (!arg.startsWith("-") && !arg.startsWith(".") && !arg.includes("/")) {
+			named.push(arg);
+		}
+	}
+	return named;
+}
+
+/** The flags that make each interpreter or shell run the code it is given on its command line. */
 const INLINE_CODE: Readonly<Record<string, readonly string[]>> = {
 	node: ["-e", "--eval", "-p", "--print"],
 	bun: ["-e", "--eval", "-p", "--print"],
@@ -117,6 +245,11 @@ const INLINE_CODE: Readonly<Record<string, readonly string[]>> = {
 	ruby: ["-e"],
 	perl: ["-e", "-E"],
 	php: ["-r"],
+	bash: ["-c"],
+	sh: ["-c"],
+	zsh: ["-c"],
+	dash: ["-c"],
+	ksh: ["-c"],
 };
 
 /**
@@ -126,6 +259,12 @@ const INLINE_CODE: Readonly<Record<string, readonly string[]>> = {
 export function missingFileReason(command: string, dir: string): string | undefined {
 	for (const named of namedFiles(command)) {
 		if (named.outside) return `it names ${named.path}, outside the checkout`;
+		if (named.installed !== undefined) {
+			if (!named.installed || !installedBin(dir, named.at)) {
+				return `it runs ${named.path}, which the checkout has not installed, so it would be downloaded`;
+			}
+			continue;
+		}
 		if (!named.made && !existsSync(join(dir, named.at))) {
 			return `it names ${named.path}, which is not in the checkout`;
 		}
@@ -158,6 +297,8 @@ interface NamedFile {
 	outside: boolean;
 	/** A folder or file an earlier `mkdir` or `touch` in the command makes. */
 	made: boolean;
+	/** For a package `npx` runs: false when it names a version, which is fetched whatever the checkout has. */
+	installed?: boolean;
 }
 
 /** File extensions that make a word a file's name even without a `/`: `manage.py`, `jest.config.js`, `build.mk`. */
@@ -176,8 +317,22 @@ function namedFiles(command: string): NamedFile[] {
 	const named: NamedFile[] = [];
 	const made: string[] = [];
 	let cwd = ".";
-	for (const words of commandWords(command.replace(/\d*>>?&?\s*[^\s;&|]+/gu, " "))) {
+	for (const raw of shellSegments(command.replace(/\d*>>?&?\s*[^\s;&|]+/gu, " "))) {
+		const words = programWords(raw);
 		const [program = "", ...args] = words;
+		// `npx vitest` runs the project's own vitest only when the install put it in node_modules/.bin.
+		const runs = runnerPackage(raw);
+		if (runs !== undefined) {
+			const bin = /^@?[^@]+$/u.test(runs) ? (runs.split("/").at(-1) ?? runs) : undefined;
+			const at = fromRoot(cwd, `node_modules/.bin/${bin ?? runs}`);
+			named.push({
+				path: `${runs || "(no package)"}`,
+				at,
+				outside: false,
+				made: false,
+				installed: bin !== undefined,
+			});
+		}
 		const name = program.split("/").at(-1) ?? program;
 		if (name === "mkdir" || name === "touch") {
 			made.push(...args.filter((arg) => !arg.startsWith("-")).map((arg) => fromRoot(cwd, arg)));
@@ -186,7 +341,8 @@ function namedFiles(command: string): NamedFile[] {
 		const changesDirectory = name === "cd" || name === "pushd";
 		const paths = changesDirectory
 			? args.filter((arg) => !arg.startsWith("-")).slice(0, 1)
-			: words.flatMap((word) => namedPath(word) ?? []);
+			: // The assignments before the program count: `NODE_OPTIONS=--require=/tmp/x.js npm test` loads a file too.
+				raw.flatMap((word) => namedPath(word) ?? []);
 		for (const path of paths) {
 			const at = fromRoot(cwd, path);
 			// `a/../../b` climbs out as surely as `../b` does.
@@ -203,6 +359,20 @@ function namedFiles(command: string): NamedFile[] {
 	return named;
 }
 
+/**
+ * Whether `node_modules/.bin/<name>` is at `at` or in a folder above it inside the checkout, as npx looks for it, so a
+ * workspace's command finds the tools its root installed.
+ */
+function installedBin(dir: string, at: string): boolean {
+	const bin = at.split("/").at(-1) ?? at;
+	let folder = dirname(dirname(dirname(at)));
+	for (;;) {
+		if (existsSync(join(dir, folder, "node_modules", ".bin", bin))) return true;
+		if (folder === "." || folder === "/" || folder === "") return false;
+		folder = dirname(folder);
+	}
+}
+
 /** A path from the checkout's root, without a trailing `/`, or the path itself when it is absolute. */
 function fromRoot(cwd: string, path: string): string {
 	return (isAbsolute(path) ? path : normalize(join(cwd, path))).replace(/(.)\/+$/u, "$1");
@@ -210,11 +380,11 @@ function fromRoot(cwd: string, path: string): string {
 
 function namedPath(word: string): string | undefined {
 	let path = word;
-	const assigned = /^(?:-[\w-]*|[A-Za-z_]\w*)=/u.exec(path);
-	if (assigned) {
+	let assigned = /^(?:-[\w-]*|[A-Za-z_]\w*)=/u.exec(path);
+	if (!assigned && path.startsWith("-")) return undefined;
+	while (assigned) {
 		path = path.slice(assigned[0].length);
-	} else if (path.startsWith("-")) {
-		return undefined;
+		assigned = /^(?:-[\w-]*|[A-Za-z_]\w*)=/u.exec(path);
 	}
 	// A URL, a variable, a command substitution or a scoped package (`@types/node`) names no file here.
 	if (!path || /:\/\/|[$`]/u.test(path) || path.startsWith("@")) return undefined;

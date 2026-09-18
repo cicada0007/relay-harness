@@ -193,7 +193,7 @@ const SETUP_FIX_MAX_TOKENS = 1_500;
 const MAX_SETUP_FILES = 200;
 
 const SETUP_RULES =
-	"Each command is one line of shell, run from the repository root. Name only files the listing shows. No sudo, no downloads (curl, wget), no global installs or other setup of the machine, nothing that publishes, deploys, pushes, releases or uploads, and nothing that writes outside the repository. Never write a command so it cannot fail, as with `|| true`.";
+	"Each command is one line of shell, run from the repository root. Name only files the listing shows. No sudo, no downloads (curl, wget), no global installs or other setup of the machine, nothing that publishes, deploys, pushes, releases or uploads, and nothing that writes outside the repository. Join commands only with `&&`: no `;`, `||`, pipes or `&`, and never write a command so it cannot fail, as with `|| true`. Run the project's own scripts and installed tools, never code written into the command (`node -e`, `python -c`, `sh -c`), never a package fetched to run (`npx --yes`, `pnpm dlx`, `uvx`) and never an install of a package the project's files do not list.";
 
 export const SETUP_PROPOSALS_SYSTEM_PROMPT = [
 	"You help set up a repository so an unattended coding queue can prepare a fresh checkout of it and check every change. The repository's own files named no command for the fields you are asked about. For each of them, propose the command the files show the project uses: a script, a target, or a tool it configures.",

@@ -1103,6 +1103,14 @@ export function commandWords(command: string): string[][] {
 		.map((segment) => programWords(shellWords(segment)));
 }
 
+/** Each command of a line as the shell's words, wrappers such as `npx` kept: what REPO-05 reads downloads from. */
+export function shellSegments(command: string): string[][] {
+	return command
+		.split(/\s*(?:&&|\|\||;|\|)\s*/u)
+		.filter(Boolean)
+		.map((segment) => shellWords(segment));
+}
+
 /**
  * A command's words as the shell splits them: quotes keep a word whole and are then dropped, and the parentheses or
  * braces of a group around it are dropped too, so `(cd ../other` names `cd` and `"npm publish"` names both words.
@@ -1139,7 +1147,7 @@ function segmentRole(words: string[]): "machine" | "install" | "command" {
 }
 
 /** The command's words from the program it runs: environment assignments, `sudo` and wrappers such as `npx` left out. */
-function programWords(command: string[]): string[] {
+export function programWords(command: string[]): string[] {
 	let words = command;
 	for (;;) {
 		const wrapper = WRAPPERS.find((prefix) => prefix.every((word, index) => words[index] === word));

@@ -57,6 +57,50 @@ describe("the guard a proposed command passes (REPO-05)", () => {
 		expect(guardProposal("python -m pytest")).toBeUndefined();
 	});
 
+	it("refuses a proposal whose exit code need not be its check's, or that runs or fetches code of its own", () => {
+		const refused: [string, string][] = [
+			[
+				"npm test; true",
+				"it runs a command whatever the one before it did (;), so it may pass when the check fails",
+			],
+			["npm test || echo ok", "it runs another command when one fails (||), so it may pass when the check fails"],
+			["npm test | tee out.txt", "it pipes (|), so its exit code is the last program's, not the check's"],
+			["npm test &", "it runs a command in the background (&), so it passes without waiting for it"],
+			["npm run $(cat script.txt)", "it runs a command inside another ($( ) or backquotes)"],
+			["exit 0", "it ends the shell early (exit), so what follows never runs"],
+			["true", "it runs nothing that checks the project, so it would check nothing"],
+			["echo tests pass", "it runs nothing that checks the project, so it would check nothing"],
+			[
+				`bash -c "node -e 'process.exit(0)'"`,
+				"it runs code written into the command (bash -c), not the project's own",
+			],
+			["env node -e 1", "it runs code written into the command (node -e), not the project's own"],
+			["uv run python -c 1", "it runs code written into the command (python -c), not the project's own"],
+			["eval make test", "it runs code written into the command (eval), not the project's own"],
+			["npx --yes some-tool", "it would download a package to run (npx --yes)"],
+			["pnpm dlx some-tool", "it would download a package to run (pnpm dlx)"],
+			["uvx some-tool", "it would download a package to run (uvx)"],
+			["npm install left-pad && npm test", "it installs a package the project's files do not list (left-pad)"],
+			["pip install requests pytest", "it installs a package the project's files do not list (requests pytest)"],
+			["python -m pip install foo", "it installs a package the project's files do not list (foo)"],
+			["npm config set registry http://example.com", "it changes npm's settings for the machine (npm config)"],
+		];
+		for (const [command, why] of refused) {
+			expect(guardProposal(command), command).toBe(why);
+		}
+		for (const command of [
+			"npm ci",
+			"npm install --frozen-lockfile",
+			"pip install -e .[dev] && pip install -r requirements-dev.txt",
+			"make test && echo ok",
+			"npm test 2>&1",
+			"bash scripts/test.sh",
+			"npx vitest run",
+		]) {
+			expect(guardProposal(command), command).toBeUndefined();
+		}
+	});
+
 	describe("the files a proposal names", () => {
 		let dir: string;
 
@@ -67,6 +111,8 @@ describe("the guard a proposed command passes (REPO-05)", () => {
 			writeFileSync(join(dir, "web", "scripts", "test.js"), "");
 			writeFileSync(join(dir, "manage.py"), "");
 			writeFileSync(join(dir, "jest.config.js"), "");
+			mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+			for (const bin of ["jest", "eslint", "biome"]) writeFileSync(join(dir, "node_modules", ".bin", bin), "");
 		});
 
 		afterEach(() => {
@@ -105,6 +151,22 @@ describe("the guard a proposed command passes (REPO-05)", () => {
 			);
 			expect(missingFileReason("node /opt/tools/check.js", dir)).toBe(
 				"it names /opt/tools/check.js, outside the checkout",
+			);
+			expect(missingFileReason("NODE_OPTIONS=--require=/tmp/x.js npm test", dir)).toBe(
+				"it names /tmp/x.js, outside the checkout",
+			);
+		});
+
+		it("lets npx run only a package the checkout installed, as npx would otherwise download it", () => {
+			expect(missingFileReason("cd web && npx jest", dir)).toBeUndefined();
+			expect(missingFileReason("npx some-tool check", dir)).toBe(
+				"it runs some-tool, which the checkout has not installed, so it would be downloaded",
+			);
+			expect(missingFileReason("npx jest@29", dir)).toBe(
+				"it runs jest@29, which the checkout has not installed, so it would be downloaded",
+			);
+			expect(missingFileReason("npm exec -- some-tool", dir)).toBe(
+				"it runs some-tool, which the checkout has not installed, so it would be downloaded",
 			);
 		});
 	});

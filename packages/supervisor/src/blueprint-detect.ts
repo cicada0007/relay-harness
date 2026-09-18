@@ -35,6 +35,7 @@ import {
 	guardProposal,
 	missingFileReason,
 	narrowingReason,
+	oneLine,
 	outputTail,
 	readSetupFiles,
 	redactSecrets,
@@ -171,7 +172,7 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 				const field = SETUP_FIELDS.find((candidate) => candidate === answer.field.trim());
 				const command = answer.command.trim();
 				const why = !field
-					? `${answer.field.trim() ? `"${answer.field.trim()}"` : "it"} is not one of ${SETUP_FIELDS.join(", ")}`
+					? `${oneLine(answer.field) ? `"${oneLine(answer.field)}"` : "it"} is not one of ${SETUP_FIELDS.join(", ")}`
 					: !fields.includes(field)
 						? `the repository's files name a ${field} command already, and a proposal never replaces one`
 						: proposal[field].length > 0
@@ -179,7 +180,8 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 							: guardProposal(command);
 				if (!field || why) {
 					log(
-						`not trying the ${answer.field.trim() || "unnamed"} command the model proposed, \`${command}\`: ${why}`,
+						// The model's words are shown on one line, whatever it wrote: a refused command may span several.
+						`not trying the ${oneLine(answer.field) || "unnamed"} command the model proposed, \`${oneLine(command)}\`: ${why}`,
 					);
 					continue;
 				}
@@ -245,7 +247,9 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 						? `it is a ${field} command setup tries anyway`
 						: (guardProposal(command) ?? narrowingReason(field, failed.command, command));
 			if (why) {
-				log(`not trying the fix the model proposed for ${field} \`${failed.command}\`, \`${command}\`: ${why}`);
+				log(
+					`not trying the fix the model proposed for ${field} \`${failed.command}\`, \`${oneLine(command)}\`: ${why}`,
+				);
 				return undefined;
 			}
 			const offer: ProposedCommand = { field, command, because: answer.because, fixes: failed.command };
