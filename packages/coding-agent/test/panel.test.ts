@@ -12,7 +12,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
 import { orderedTasks, QueueStore } from "@relay/supervisor";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runQueueCommand } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
@@ -48,6 +49,7 @@ import type {
 	PanelSetup,
 	RelaySignInView,
 } from "../src/panel/api-types.js";
+import { CliJobs, type CliJobView, type RelayCommandRunner } from "../src/panel/cli-jobs.js";
 import { PANEL_CLIENT_JS } from "../src/panel/client-bundle.generated.js";
 import { parseStudy, wilson } from "../src/panel/experiments.js";
 import { FleetReader } from "../src/panel/fleet.js";
@@ -56,9 +58,25 @@ import { renderReport } from "../src/panel/markdown.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { listProviders, RelaySignIn } from "../src/panel/setup.js";
 import { computeSpend, PanelState, withRunTotal } from "../src/panel/state.js";
+import { cacheRelayPlan } from "./utilities.js";
 
 const RUN_ID = "20260917T090000Z-abcd";
 const QUEUE_KEY = "local/tiny-1234abcd";
+
+/**
+ * `relay queue …` in this process, where a test can stand in for GitHub. The panel spawns its own entry point instead;
+ * either way the command is the terminal's, and what it prints on failure is the job's last line.
+ */
+const inProcessRelay: RelayCommandRunner = async (args, cwd, line) => {
+	const [command, ...rest] = args;
+	if (command !== "queue") throw new Error(`These tests run relay queue, not relay ${command}.`);
+	try {
+		return await runQueueCommand(rest, cwd);
+	} catch (error) {
+		line(error instanceof Error ? error.message : String(error));
+		return 1;
+	}
+};
 
 interface Reply {
 	status: number;
@@ -338,6 +356,7 @@ describe("relay panel server", () => {
 			agentDir: join(root, "agent"),
 			auditFile: join(root, "agent", "audit.jsonl"),
 			relaySignIn: new RelaySignIn(fakeDevicePorts()),
+			cliJobs: new CliJobs(inProcessRelay),
 			github: { history: async () => ({ ok: false, reason: "No GitHub in tests." }) },
 			fleet: new FleetReader(new PanelState(home), join(root, "agent"), async () => []),
 			remoteAgent,
@@ -743,6 +762,125 @@ describe("relay panel server", () => {
 			before: { version: 1 },
 			after: { maxTurnsPerTask: 50, autonomy: "propose" },
 		});
+	});
+
+	it("holds a Free machine to one repository's queue, and answers the plan's refusal as 402 (D-63)", async () => {
+		const other = await QueueStore.init(join(home, "acme", "other"), {
+			repo: { owner: "acme", name: "other", path: join(root, "other"), github: "acme/other" },
+			baseBranch: "main",
+		});
+		await other.addTask({ title: "Elsewhere", brief: "Elsewhere" });
+		cacheRelayPlan(join(root, "agent"), "free");
+
+		const add = await send(port, "POST", `/api/queues/${QUEUE_KEY}/tasks`, {
+			headers: writes(),
+			body: { text: "Document the API" },
+		});
+		expect(add.status).toBe(402);
+		const { error } = JSON.parse(add.text) as { error: string };
+		expect(error).toContain(
+			"This plan works one repository's queue at a time, and acme/other (1 queued) has work in it.",
+		);
+		expect(error).toContain("Run `relay upgrade`");
+		await other.update("t0001", (task) => {
+			task.status = "running";
+		});
+		const run = await send(port, "POST", `/api/queues/${QUEUE_KEY}/run`, { headers: writes(), body: {} });
+		expect(run.status).toBe(402);
+		expect(run.text).toContain("acme/other (1 running) is being worked now.");
+		expect((await new QueueStore(join(home, QUEUE_KEY)).read()).tasks).toHaveLength(2);
+
+		cacheRelayPlan(join(root, "agent"), "pro");
+		expect(await api("POST", `queues/${QUEUE_KEY}/tasks`, { text: "Document the API" })).toMatchObject({
+			id: "t0003",
+		});
+	});
+
+	it("imports `#123` by running `relay queue add '#123'`, held to the same plan (D-28, D-63)", async () => {
+		const agentDir = join(root, "agent");
+		const hub = join(root, "hub");
+		execFileSync("git", ["init", "-q", "-b", "main", hub]);
+		const git = (...args: string[]) => execFileSync("git", args, { cwd: hub, stdio: "pipe" });
+		git("config", "user.name", "Test");
+		git("config", "user.email", "test@example.com");
+		writeFileSync(join(hub, "README.md"), "hub\n");
+		git("add", "README.md");
+		git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+		git("remote", "add", "origin", "https://github.com/acme/hub.git");
+		const store = await QueueStore.init(join(home, "acme", "hub"), {
+			repo: { owner: "acme", name: "hub", path: hub, github: "acme/hub" },
+			baseBranch: "main",
+		});
+		const issueUrl = "https://api.github.com/repos/acme/hub/issues/123";
+		const asked: string[] = [];
+		vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+			asked.push(String(input));
+			return String(input) === issueUrl
+				? Response.json({
+						number: 123,
+						title: "Sessions expire an hour early",
+						body: "Sign in, wait 59 minutes, reload.",
+						html_url: "https://github.com/acme/hub/issues/123",
+						labels: [{ name: "priority:high" }],
+					})
+				: new Response("{}", { status: 404 });
+		});
+		const previousToken = process.env.GH_TOKEN;
+		process.env.GH_TOKEN = "test-token";
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const finished = async (id: string): Promise<CliJobView> => {
+			for (let tries = 0; tries < 200; tries++) {
+				const job = await api<CliJobView>("GET", `jobs/${id}`);
+				if (job.phase !== "working") return job;
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			throw new Error(`job ${id} did not finish`);
+		};
+		try {
+			// On Free, with local/tiny's tasks waiting, the command refuses as it would in a terminal, before GitHub is asked.
+			cacheRelayPlan(agentDir, "free");
+			const refusedJob = await api<CliJobView>("POST", "queues/acme/hub/tasks", { text: " #123 " });
+			expect(refusedJob.label).toBe("Import issue #123");
+			const refusal = await finished(refusedJob.id);
+			expect(refusal.phase).toBe("failed");
+			expect(refusal.lines.at(-1)).toContain("local/tiny-1234abcd (1 running, 1 queued) has work in it.");
+			expect(asked).toEqual([]);
+
+			cacheRelayPlan(agentDir, "pro");
+			const job = await api<CliJobView>("POST", "queues/acme/hub/tasks", { text: "#123" });
+			expect(await finished(job.id)).toMatchObject({ phase: "done", exitCode: 0 });
+			expect(asked).toEqual([issueUrl]);
+			expect((await store.read()).tasks).toEqual([
+				expect.objectContaining({
+					id: "t0001",
+					title: "Sessions expire an hour early",
+					brief: "Sessions expire an hour early\n\nSign in, wait 59 minutes, reload.\n\nFrom https://github.com/acme/hub/issues/123",
+					priority: "high",
+					source: { kind: "issue", repo: "acme/hub", number: 123, url: "https://github.com/acme/hub/issues/123" },
+				}),
+			]);
+		} finally {
+			logSpy.mockRestore();
+			vi.unstubAllGlobals();
+			if (previousToken === undefined) delete process.env.GH_TOKEN;
+			else process.env.GH_TOKEN = previousToken;
+		}
+
+		// A repository with no GitHub origin has no issues, and the text is not kept as a task instead.
+		const local = await send(port, "POST", `/api/queues/${QUEUE_KEY}/tasks`, {
+			headers: writes(),
+			body: { text: "#123" },
+		});
+		expect(local.status).toBe(400);
+		expect(local.text).toContain("no GitHub origin");
+		expect((await new QueueStore(join(home, QUEUE_KEY)).read()).tasks).toHaveLength(2);
+		const audit = await api<{
+			entries: Array<{ action: string; target?: string; detail?: Record<string, unknown> }>;
+		}>("GET", "audit");
+		expect(audit.entries.map((entry) => [entry.action, entry.target, entry.detail])).toEqual([
+			["queue.import", "acme/hub", { issue: 123 }],
+			["queue.import", "acme/hub", { issue: 123 }],
+		]);
 	});
 
 	it("turns remote sync and control on and off from Settings, through the CLI's function, and audits each", async () => {

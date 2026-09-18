@@ -34,11 +34,21 @@ import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "
 import { signOutOfRelay } from "../core/relay-account/sign-out.js";
 import type { ControlCommandView, PanelBoard, PanelEvent, PanelOverview, PanelRunsIndex } from "./api-types.js";
 import type { AuditLog } from "./audit.js";
-import type { CliJobs } from "./cli-jobs.js";
+import type { CliJobs, CliJobView } from "./cli-jobs.js";
 import { readExperiments } from "./experiments.js";
 import type { FleetReader } from "./fleet.js";
 import type { GitHubHistorySource } from "./github-reader.js";
-import { HttpError, notFound, optionalNumber, optionalText, refused, refusedAsync, text } from "./http.js";
+import {
+	HttpError,
+	notFound,
+	optionalInteger,
+	optionalNumber,
+	optionalText,
+	priorityOf,
+	refused,
+	refusedAsync,
+	text,
+} from "./http.js";
 import { computeIndicators } from "./indicators.js";
 import { learningWrites, readLearningView } from "./learning-view.js";
 import { readModels, setTiers } from "./models-view.js";
@@ -347,6 +357,8 @@ async function queueRoute(
 	switch (section) {
 		case "tasks": {
 			if (id === undefined && method === "POST") {
+				const issue = issueNumber(body.text);
+				if (issue !== undefined) return importIssue(services, scope, issue, body);
 				const { task, budgets } = await addQueueTask(scope, body);
 				await audit.append("task.add", `${key} ${task.id}`, { title: task.title, ...budgets });
 				return task;
@@ -449,6 +461,38 @@ async function queueRoute(
 			break;
 	}
 	throw new HttpError(404, "Not found.");
+}
+
+/** `#123` on its own, as `relay queue add` reads it: an issue to import, not a task's text. */
+function issueNumber(value: unknown): number | undefined {
+	const digits = typeof value === "string" ? value.trim().match(/^#(\d+)$/u)?.[1] : undefined;
+	return digits === undefined ? undefined : Number(digits);
+}
+
+/**
+ * D-28: an issue becomes a task with its title, body and link. The panel gets there by running
+ * `relay queue add '#123'`, so the import, and the plan's gate in front of it, are the terminal's own.
+ */
+async function importIssue(services: RouteServices, scope: QueueScope, issue: number, body: Body): Promise<CliJobView> {
+	const { repo } = scope.file;
+	if (!repo.github) {
+		throw new HttpError(
+			400,
+			"This repository has no GitHub origin, so issues cannot be imported. Add the task as text instead.",
+		);
+	}
+	const priority = priorityOf(body.priority);
+	const turns = optionalInteger(body.turns, "turns");
+	const usd = optionalNumber(body.usd, "usd");
+	const job = refused(() =>
+		services.cliJobs.importIssue(repo.path, issue, {
+			...(priority ? { priority } : {}),
+			...(turns === undefined ? {} : { turns }),
+			...(usd === undefined ? {} : { usd }),
+		}),
+	);
+	await services.audit.append("queue.import", scope.key, { issue });
+	return job;
 }
 
 async function taskRoute(

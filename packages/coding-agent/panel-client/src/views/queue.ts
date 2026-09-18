@@ -10,7 +10,7 @@ import type {
 	PanelTask,
 	TaskDiffView,
 } from "../../../src/panel/api-types.js";
-import { api, queuePath, taskPath } from "../api.js";
+import { addWork, api, queuePath, taskPath } from "../api.js";
 import { type Child, confirmButton, h, replace, statusChip, toast } from "../dom.js";
 import { ago, clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
 import { FieldSet, kv, meter, numberOrUndefined, act as run, table } from "../ui.js";
@@ -151,7 +151,15 @@ export function queueView(key: string, initialTask: string | undefined): View {
 						{
 							class: "primary",
 							type: "button",
-							onclick: () => post("tasks", { text: add.value }, "Task added.", () => fields.set("add", "")),
+							onclick: () =>
+								run(
+									() => addWork(key, add.value),
+									(imported) => imported ?? "Task added.",
+									() => {
+										fields.set("add", "");
+										return refresh();
+									},
+								),
 						},
 						"Add as one task",
 					),

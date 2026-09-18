@@ -5,7 +5,7 @@
  */
 
 import type { PanelBoard, PanelTask } from "../../../src/panel/api-types.js";
-import { api, queuePath, taskPath } from "../api.js";
+import { addWork, api, queuePath, taskPath } from "../api.js";
 import { h, onEnter, replace } from "../dom.js";
 import { ago, firstLine, shortModel, usd } from "../format.js";
 import { act, FieldSet, pageHead } from "../ui.js";
@@ -143,8 +143,8 @@ export function boardView(params: URLSearchParams): View {
 			const text = fields.value("add");
 			if (!text) return;
 			act(
-				() => api.post(`${queuePath(target.key)}/tasks`, { text }),
-				"Added to the backlog.",
+				() => addWork(target.key, text),
+				(imported) => imported ?? "Added to the backlog.",
 				() => {
 					fields.set("add", "");
 					return refresh();

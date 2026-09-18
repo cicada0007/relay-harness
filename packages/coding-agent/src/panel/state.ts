@@ -1,8 +1,10 @@
 /**
  * The panel's view of this machine's queues, read from the files the engine writes (D-54).
  *
- * Queues live at `<supervisor home>/<owner>/<name>/`. Each run appends to `runs/<id>/events.jsonl`, which only grows,
- * so a file is re-read from where the last read stopped.
+ * Queues live at `<supervisor home>/<owner>/<name>/`. Every view is built from those files when it is asked for; the one
+ * thing kept between requests is each run log's parsed events. A log (`runs/<id>/events.jsonl`) is read whole again
+ * when its size or modification time has changed, and not otherwise. A page following a live run asks only for the
+ * events after the ones it already has (`from`), but the log behind that answer is still read whole.
  */
 
 import { existsSync } from "node:fs";

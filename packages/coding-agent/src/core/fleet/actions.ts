@@ -36,6 +36,7 @@ import {
 import { repoPolicyFrom, saveOrgPolicy } from "../../panel/policies-view.js";
 import type { PanelState } from "../../panel/state.js";
 import { startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
+import { checkQueuePlan, PlanRefusal } from "../queue/plan-gate.js";
 import {
 	checkTaskBudgets,
 	type EffectivePolicy,
@@ -55,13 +56,30 @@ export interface QueueScope {
 	store: QueueStore;
 	file: QueueFile;
 	agentDir: string;
+	/** Where every queue on this machine lives, for the plan's count of the others. */
+	home: string;
 }
 
 export async function openQueueScope(state: PanelState, agentDir: string, key: string): Promise<QueueScope> {
 	const dir = state.queueDir(key);
 	const file = await state.readQueueFile(key);
 	if (!dir || !file) throw new HttpError(404, "No such queue on this machine.");
-	return { key, dir, store: new QueueStore(dir), file, agentDir };
+	return { key, dir, store: new QueueStore(dir), file, agentDir, home: state.home };
+}
+
+/**
+ * The plan's gate (D-63), asked for this queue the way `relay queue` asks it, so the panel and relayevals.com are held
+ * to the same limits as the terminal. A refusal is 402: the request was fine, and the plan is what says no.
+ */
+async function checkScopePlan(scope: QueueScope, what: "add" | "run"): Promise<void> {
+	// The key is the queue's folder, `<owner>/<name>`, which is how the gate tells this queue from the others.
+	const [owner = "", name = ""] = scope.key.split("/");
+	try {
+		await checkQueuePlan({ agentDir: scope.agentDir, home: scope.home, repo: { owner, name }, what });
+	} catch (error) {
+		if (error instanceof PlanRefusal) throw new HttpError(402, error.message);
+		throw error;
+	}
 }
 
 /** The ceilings in force, read at the moment of the change, since either layer may have changed since the scope opened. */
@@ -102,6 +120,7 @@ export async function addQueueTask(
 	const brief = text(args.text, "text");
 	const priority = priorityOf(args.priority);
 	const budgets = budgetsFrom(args);
+	await checkScopePlan(scope, "add");
 	const ceilings = await queueCeilings(scope);
 	refused(() => checkTaskBudgets(ceilings, budgets));
 	const added = await refusedAsync(() =>
@@ -224,6 +243,10 @@ export async function runQueue(
 	const queue = await scope.store.read();
 	if (queue.quarantined) throw new HttpError(409, "The repository is quarantined. Lift the quarantine first.");
 	if (queue.paused) throw new HttpError(409, "The queue is paused. Resume it first.");
+	// NOT THE UNATTENDED QUESTION, YET. The run started here is detached, as `relay queue run --unattended` is, but
+	// whether Free may start one from the panel or relayevals.com is not decided, so only the repository question is
+	// asked. Once it is, the answer is checkQueuePlan's `unattended` flag, the one the terminal already passes.
+	await checkScopePlan(scope, "run");
 	return start({
 		repoPath: scope.file.repo.path,
 		queueDir: scope.dir,
