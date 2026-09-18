@@ -1,6 +1,6 @@
 # Engineering plan: queue to PRs, longer sessions, router, E2B tests, run report
 
-Written 2026-09-14 against relay-harness `main` at `e5344cc3e` (v0.6.89). Decisions referenced as D-NN are in [DECISIONS.md](DECISIONS.md). Blockers are in [BLOCKED.md](BLOCKED.md).
+Written 2026-09-14 against relay-harness `main` at `e5344cc3e` (v0.6.89). Decisions referenced as D-NN are in [DECISIONS.md](DECISIONS.md).
 
 ## Baseline: what the code looks like today
 
