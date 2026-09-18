@@ -62,7 +62,17 @@ export interface DetectedCommand {
 	workflow?: WorkflowOrigin;
 	/** The same command asked to write JUnit output as well, and where that goes (D-45). */
 	junit?: { command: string; path: string };
+	/**
+	 * Why the model proposed the command, in its words (REPO-05). Only a proposal has one, and its `source` and `origin`
+	 * are MODEL_ORIGIN: no file names it.
+	 */
+	because?: string;
+	/** The command that failed, which the model proposed this one in place of. */
+	fixes?: string;
 }
+
+/** The source and origin of a command the model proposed rather than one the repository's files name (REPO-05). */
+export const MODEL_ORIGIN = "model";
 
 /** A browser test configuration in the repository, whether or not a detected command runs it. */
 export interface BrowserTestConfig {
@@ -181,10 +191,14 @@ export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 	};
 }
 
-/** The files the default commands came from, in the order they were chosen. */
+/** The files the default commands came from, in the order they were chosen. A model's proposal came from no file. */
 export function detectionSources(detection: ProjectDetection): string[] {
 	return [
-		...new Set(Object.values(defaultCommands(detection)).flatMap((command) => (command ? [command.source] : []))),
+		...new Set(
+			Object.values(defaultCommands(detection)).flatMap((command) =>
+				command && command.origin !== MODEL_ORIGIN ? [command.source] : [],
+			),
+		),
 	];
 }
 
@@ -1032,35 +1046,69 @@ const OUTSIDE = /^["']?(?:\/(?!dev\/)|~|\$|\.\.(?:\/|$))/u;
  * that checks the code would be.
  */
 function safeToTry(command: string): boolean {
+	return unsafeReason(command) === undefined;
+}
+
+/**
+ * Why a command may not be tried in a checkout on this machine, or undefined when it may: the guard CI commands pass
+ * (REPO-02), and every command a model proposes too (REPO-05), since each is run once before anyone has read it.
+ */
+export function unsafeReason(command: string): string | undefined {
 	// A second line is a second command, and a program run inside `$( )`, backquotes or a quoted string still runs.
-	if (/[\r\n]/u.test(command) || /(?:^|[\s;&|(`"'])(?:sudo|doas|curl|wget)\s/u.test(command)) return false;
+	if (/[\r\n]/u.test(command)) return "it is more than one line";
+	const fetcher = command.match(/(?:^|[\s;&|(`"'])(sudo|doas|curl|wget)\s/u)?.[1];
+	if (fetcher) {
+		return fetcher === "curl" || fetcher === "wget" ? `it downloads with ${fetcher}` : `it runs as root (${fetcher})`;
+	}
 	// Output sent to a file outside the checkout, `>> ~/.bashrc` or `> "$GITHUB_ENV"`; `2>&1` sends it nowhere new.
 	const targets = [...command.matchAll(/(?<![<>])>>?\s*(?!&)(\S+)/gu)].map((match) => match[1] ?? "");
-	if (targets.some((target) => OUTSIDE.test(target))) return false;
+	const outside = targets.find((target) => OUTSIDE.test(target));
+	if (outside !== undefined) return `it writes outside the checkout (> ${outside})`;
+	for (const segment of command.split(/\s*(?:&&|\|\||;|\|)\s*/u).filter(Boolean)) {
+		const words = programWords(shellWords(segment));
+		const [program = "", ...rest] = words;
+		const args = rest.filter((word) => !word.startsWith("-"));
+		const name = program.split("/").at(-1) ?? program;
+		// `./scripts/deploy.sh`, `npm run release`, `make build-and-deploy`; a path such as `tests/test_push.py` is not one.
+		// Asked first, so `git push` is refused as a push rather than as a program that sets the machine up.
+		const said = [...name.replace(/\.\w+$/u, "").split(/[-_.]/u), ...args.flatMap((arg) => arg.split(/[\s:_-]+/u))];
+		const effect = said.find((word) => SIDE_EFFECT_WORDS.has(word));
+		if (effect) return `it would ${effect} (${segment})`;
+		if (segmentRole(words) === "machine") return `it sets the machine up (${segment})`;
+		if (REMOTE_TOOLS.has(name)) return `it works on another machine (${name})`;
+		// `cd` alone goes home.
+		if (name === "cd" && args.length === 0) return "it leaves the checkout (cd)";
+		if (PATH_CHANGERS.has(name) && args.some((arg) => OUTSIDE.test(arg))) {
+			return `it works outside the checkout (${segment})`;
+		}
+		const inner = SHELLS.has(name) && args.length > 0 ? unsafeReason(args.join(" ")) : undefined;
+		if (inner) return inner;
+	}
+	return undefined;
+}
+
+/** A command written so it cannot fail, `flake8 --exit-zero` or `npm run lint || true`: as a gate it would check nothing. */
+export function cannotFail(command: string): boolean {
+	return CANNOT_FAIL.test(command);
+}
+
+/**
+ * Each command of a line, `&&`, `||`, `;` and `|` apart, as the words of the program it runs: environment assignments,
+ * `sudo` and wrappers such as `npx` left out. What REPO-05 reads the files a proposed command names from.
+ */
+export function commandWords(command: string): string[][] {
 	return command
 		.split(/\s*(?:&&|\|\||;|\|)\s*/u)
 		.filter(Boolean)
-		.every((segment) => {
-			const words = programWords(shellWords(segment));
-			const [program = "", ...rest] = words;
-			const args = rest.filter((word) => !word.startsWith("-"));
-			const name = program.split("/").at(-1) ?? program;
-			if (segmentRole(words) === "machine" || REMOTE_TOOLS.has(name)) return false;
-			// `cd` alone goes home.
-			if (
-				PATH_CHANGERS.has(name) &&
-				(args.some((arg) => OUTSIDE.test(arg)) || (name === "cd" && args.length === 0))
-			) {
-				return false;
-			}
-			if (SHELLS.has(name) && args.length > 0 && !safeToTry(args.join(" "))) return false;
-			// `./scripts/deploy.sh`, `npm run release`, `make build-and-deploy`; a path such as `tests/test_push.py` is not one.
-			const said = [
-				...name.replace(/\.\w+$/u, "").split(/[-_.]/u),
-				...args.flatMap((arg) => arg.split(/[\s:_-]+/u)),
-			];
-			return !said.some((word) => SIDE_EFFECT_WORDS.has(word));
-		});
+		.map((segment) => programWords(shellWords(segment)));
+}
+
+/** Each command of a line as the shell's words, wrappers such as `npx` kept: what REPO-05 reads downloads from. */
+export function shellSegments(command: string): string[][] {
+	return command
+		.split(/\s*(?:&&|\|\||;|\|)\s*/u)
+		.filter(Boolean)
+		.map((segment) => shellWords(segment));
 }
 
 /**
@@ -1099,7 +1147,7 @@ function segmentRole(words: string[]): "machine" | "install" | "command" {
 }
 
 /** The command's words from the program it runs: environment assignments, `sudo` and wrappers such as `npx` left out. */
-function programWords(command: string[]): string[] {
+export function programWords(command: string[]): string[] {
 	let words = command;
 	for (;;) {
 		const wrapper = WRAPPERS.find((prefix) => prefix.every((word, index) => words[index] === word));
@@ -1237,6 +1285,58 @@ async function detectServices(dir: string, files: string[]): Promise<string[]> {
 		}
 	}
 	return [...services.values()];
+}
+
+/**
+ * The files detection reads a repository's commands from, root first: its manifests, task runners and runtime pins, then
+ * its GitHub Actions workflows. A detector that reads a new file names it here too, so the model pass (REPO-05) is shown
+ * what detection saw. Compose files and `.env.example` are left out: they name services and secrets, not commands.
+ */
+const DETECTION_FILES: readonly string[] = [
+	"Makefile",
+	"package.json",
+	"pnpm-workspace.yaml",
+	".nvmrc",
+	".node-version",
+	".tool-versions",
+	"pyproject.toml",
+	"Pipfile",
+	"requirements.txt",
+	"setup.cfg",
+	"tox.ini",
+	".python-version",
+	"go.mod",
+	"Cargo.toml",
+	"rust-toolchain.toml",
+	"rust-toolchain",
+	"Gemfile",
+	".ruby-version",
+	"Rakefile",
+	".rubocop.yml",
+	"global.json",
+	"justfile",
+	"Justfile",
+	".justfile",
+	"JUSTFILE",
+	...TASKFILES,
+];
+
+/** The files in `dir`, from its root, that detection reads, in the order it reads them (REPO-05). */
+export async function detectionFiles(dir: string): Promise<string[]> {
+	const files = await readdir(dir).catch(() => [] as string[]);
+	const found = DETECTION_FILES.filter((name) => files.includes(name));
+	// The requirement files for development and tests sit beside requirements.txt, where pip reads them.
+	const at = found.indexOf("requirements.txt");
+	const requirements = files.filter((name) => DEV_REQUIREMENTS.test(name)).sort();
+	found.splice(at < 0 ? found.length : at + 1, 0, ...requirements);
+	const workflows = await readdir(join(dir, ".github", "workflows")).catch(() => [] as string[]);
+	return [
+		...found,
+		...workflows
+			.filter((name) => /\.ya?ml$/u.test(name))
+			.sort()
+			.map((name) => `.github/workflows/${name}`),
+	];
 }
 
 async function detectSecrets(dir: string): Promise<string[]> {

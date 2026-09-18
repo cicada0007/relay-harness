@@ -301,6 +301,17 @@ How `relay queue` picks a model for each task (see [queue.md](queue.md#routing))
 - **Unset tiers:** each takes the first model on its [model team](model-team.md) list that your sign-ins can run, and the default model when none can.
 - **Project settings:** a project's `models.tiers` replace the global ones one tier at a time.
 - **Checked at start:** the settings are checked when `relay queue run` or `relay queue plan` starts, and a bad value stops it with the setting's name. So does a tier whose model your account cannot run (a ChatGPT account runs only some Codex models); the message lists the models it can run.
+
+### Queue setup
+
+How `relay queue` and `relay panel` set a repository up the first time (see [queue.md](queue.md#the-blueprint)).
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `setupProposals` | boolean | `true` | When a repository's files name no `initialize`, `test`, `lint` or `build` command, ask your fast-tier model for one, and for one fix to a command that fails. Every proposal is guarded and tried once before it is kept; `false` sets repositories up from their files alone |
+
+- **When it is skipped:** with the setting off, with no model signed in, or in offline mode (`--offline`, `RELAY_OFFLINE=1`), setup says once, in its log, that it did not ask the model and why, and goes on with the commands the repository's files name.
+- **Project settings:** a project's `setupProposals` replaces the global one.
 ### Markdown
 
 | Setting | Type | Default | Description |

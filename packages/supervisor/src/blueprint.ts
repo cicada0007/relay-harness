@@ -81,6 +81,19 @@ export interface DeferredCommand {
 	reason: string;
 }
 
+/**
+ * A command no file of the repository names, which the model proposed and setup kept because it passed (REPO-05): for a
+ * field detection left empty, or in place of a command that failed (`fixes`).
+ */
+export interface ProposedCommand {
+	field: SetupField;
+	command: string;
+	/** Why the model proposed it, in its words: one line. */
+	because: string;
+	/** The command that failed, which this one was proposed in place of. */
+	fixes?: string;
+}
+
 const COMMAND_FIELDS = ["initialize", "maintenance", "test", "lint", "build"] as const;
 const KNOWN_FIELDS = new Set<string>([
 	"runtime",
@@ -342,7 +355,13 @@ function ignoredWarning(source: string, ignored: readonly string[]): string {
  */
 export function renderBlueprint(
 	blueprint: Blueprint,
-	notes: { detectedOn?: string; sources?: string[]; omitted?: OmittedCommand[]; deferred?: DeferredCommand[] } = {},
+	notes: {
+		detectedOn?: string;
+		sources?: string[];
+		omitted?: OmittedCommand[];
+		deferred?: DeferredCommand[];
+		proposed?: ProposedCommand[];
+	} = {},
 ): string {
 	const header = [
 		"# How relay prepares and verifies this repository.",
@@ -355,6 +374,13 @@ export function renderBlueprint(
 	}
 	for (const omitted of notes.omitted ?? []) {
 		header.push(`${leftOutNote(omitted.field, omitted.command)} ${omitted.reason}`);
+	}
+	// A reader of the file can tell which commands no file named, and why the model thought them right.
+	for (const proposed of notes.proposed ?? []) {
+		const because = proposed.because.replace(/\s+/gu, " ").trim().slice(0, 200);
+		header.push(
+			`# Proposed by the model${proposed.fixes === undefined ? ", as no file named one" : ` in place of \`${proposed.fixes}\`, which failed`}: ${proposed.field} \`${proposed.command}\`${because ? `, because ${because.replace(/\.$/u, "")}` : ""}.`,
+		);
 	}
 	for (const deferred of notes.deferred ?? []) {
 		header.push(

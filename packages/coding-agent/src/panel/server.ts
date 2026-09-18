@@ -9,6 +9,8 @@ import { VERSION } from "../config.js";
 import { type RemoteAgentControl, remoteAgent } from "../core/fleet/remote.js";
 import { checkProviderConnection } from "../core/provider-check.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
+import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
+import { cachedPlan } from "../core/relay-account/plan.js";
 import {
 	allowedHost,
 	cookieValue,
@@ -25,7 +27,7 @@ import { FleetReader } from "./fleet.js";
 import { type GitHubHistorySource, GitHubReader } from "./github-reader.js";
 import { HttpError } from "./http.js";
 import { PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
-import { RepoJobs } from "./repos.js";
+import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
 import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
 import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
@@ -55,6 +57,8 @@ export interface PanelServerOptions {
 	remoteAgent?: RemoteAgentControl;
 	/** Starts a queue run in the background; tests replace it. */
 	startRun?: typeof startUnattendedRun;
+	/** Setup's model pass for adding a repository (REPO-05); tests replace it, so none asks a real model. */
+	setupAdvisor?: SetupAdvisorFor;
 	log?: (line: string) => void;
 }
 
@@ -107,7 +111,20 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 					...run,
 				}),
 		);
-	const repoJobs = new RepoJobs(state.home);
+	// REPO-05: the model a repository's setup asks is the person's own, chosen as a queue run chooses it. The plan is the
+	// one cached on this machine, since adding a repository should not wait on Relay (D-63: Free asks the default model).
+	const repoJobs = new RepoJobs(
+		state.home,
+		options.setupAdvisor ??
+			((log, signal) =>
+				createSetupAdvisor({
+					services: async () => setup,
+					router: cachedPlan(options.agentDir).plan.limits.router,
+					agentDir: options.agentDir,
+					log,
+					signal,
+				})),
+	);
 	const verifyJobs = new VerifyJobs();
 	const services: RouteServices = {
 		state,

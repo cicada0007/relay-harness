@@ -45,6 +45,7 @@ The page opens with Relay's version and "Relay never bills for models; this uses
   - the repository, its base branch, and whether its working tree is clean;
   - one line saying what it found (the runtime, package manager, test runner and CI workflows);
   - one timed line per command as it completes, the same line the terminal prints, with test counts from JUnit output; the command running now shows how long it has run;
+  - a command your model proposed, for a field the files left empty or in place of one that failed, marked `(proposed)` or `(proposed fix)`, with the model's reason under it (see [queue.md](queue.md#the-blueprint));
   - build put off by the ten-minute guard, as not yet verified;
   - the file it saved and what the file holds.
 - **A command that did not pass** can be edited in its own line and tried again, or tried again as it is ("Try it now" for one put off). It runs once in a clean checkout of the base branch, after the install commands that passed, and its result replaces its line. The blueprint takes it only if it passes. Only a line the screen shows that did not pass can be tried this way, as one line of shell under that line's field; a command that passes is changed in the blueprint's editor on the Repos page. Each try is in the audit log with the command it ran.

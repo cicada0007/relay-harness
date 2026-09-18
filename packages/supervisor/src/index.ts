@@ -15,6 +15,7 @@ export {
 	noteBlueprintCommandLeftOut,
 	type OmittedCommand,
 	type ParsedBlueprint,
+	type ProposedCommand,
 	parseBlueprint,
 	parseBlueprintWithWarnings,
 	renderBlueprint,
@@ -78,12 +79,16 @@ export {
 export {
 	type BrowserTestConfig,
 	type Confidence,
+	cannotFail,
 	type DetectedCommand,
 	describeDetection,
+	detectionFiles,
 	detectProject,
+	MODEL_ORIGIN,
 	PLAYWRIGHT_CONFIGS,
 	type ProjectDetection,
 	proposeBlueprint,
+	unsafeReason,
 } from "./detect.js";
 export { newRunId, RunEventLog, runDirFor } from "./events.js";
 export {
@@ -233,6 +238,7 @@ export {
 export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
 export {
 	applySetupSteps,
+	type CommandOrigin,
 	describeBlueprintContents,
 	describeOutcome,
 	emptySetupRecord,
@@ -262,6 +268,24 @@ export {
 	type WorkingTreeState,
 	writeSetupRecord,
 } from "./setup.js";
+export {
+	type CommandProposal,
+	checkSetupFix,
+	checkSetupProposals,
+	type FixRequest,
+	guardProposal,
+	isSecretPath,
+	missingFileReason,
+	narrowingReason,
+	OUTPUT_TAIL_LINES,
+	oneLine,
+	outputTail,
+	type ProposalRequest,
+	readSetupFiles,
+	redactSecrets,
+	type SetupAdvisor,
+	type SetupContextFile,
+} from "./setup-proposals.js";
 export {
 	type AddedTask,
 	acquireSupervisorLock,

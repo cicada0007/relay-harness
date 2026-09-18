@@ -364,6 +364,8 @@ describe("relay panel server", () => {
 			github: { history: async () => ({ ok: false, reason: "No GitHub in tests." }) },
 			fleet: new FleetReader(new PanelState(home), join(root, "agent"), async () => []),
 			remoteAgent,
+			// REPO-05: setup's model pass is stubbed, so adding a repository never reaches a real provider.
+			setupAdvisor: () => ({ proposeCommands: async () => [], proposeFix: async () => undefined }),
 		});
 		remoteCalls.length = 0;
 		port = await panel.listen(0);

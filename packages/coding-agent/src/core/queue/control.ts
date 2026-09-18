@@ -38,6 +38,7 @@ import {
 	runSetupStep,
 	SETUP_FIELDS,
 	SETUP_RECORD_FILE,
+	type SetupAdvisor,
 	type SetupField,
 	type SetupRecord,
 	type SetupStep,
@@ -110,6 +111,11 @@ export async function prepareBlueprint(
 		workingTree?: WorkingTreeState;
 		/** How long setup may take before build is put off. Tests shorten it. */
 		guardMs?: number;
+		/**
+		 * The model pass (REPO-05): asked, when a blueprint is detected, for the commands the repository's files do not
+		 * name and for one fix to a command that fails. A blueprint that is already there is never offered to it.
+		 */
+		advisor?: SetupAdvisor;
 	},
 ): Promise<PreparedBlueprint> {
 	const log = input.log ?? (() => undefined);
@@ -133,6 +139,7 @@ export async function prepareBlueprint(
 		timeoutMs: DETECT_TIMEOUT_MS,
 		...(input.signal ? { signal: input.signal } : {}),
 		...(input.guardMs === undefined ? {} : { guardMs: input.guardMs }),
+		...(input.advisor ? { advisor: input.advisor } : {}),
 		log,
 		onDetected: (text) => progress?.({ type: "detected", text }),
 		onRunning: (field, command) => progress?.({ type: "running", field, command }),
@@ -144,6 +151,7 @@ export async function prepareBlueprint(
 		sources: detected.sources,
 		omitted: detected.omitted,
 		deferred: detected.deferred,
+		proposed: detected.proposed,
 	});
 	const written = await writeBlueprint(input.identity.path, text);
 	announceSaved(input, written, detected.blueprint);

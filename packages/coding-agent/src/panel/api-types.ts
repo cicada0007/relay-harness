@@ -267,7 +267,7 @@ export interface SetupLineView {
 	command: string;
 	state: "passed" | "failed" | "timed out" | "not yet verified";
 	line: string;
-	/** Why a command is not yet verified. */
+	/** Why a command is not yet verified, or why the model proposed it (REPO-05). */
 	reason?: string;
 	/** The end of the output of a command that did not pass. */
 	output?: string;

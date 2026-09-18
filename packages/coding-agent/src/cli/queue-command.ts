@@ -46,6 +46,7 @@ import {
 	runDirFor,
 	runningSupervisor,
 	runSupervisor,
+	type SetupAdvisor,
 	type SupervisorSummary,
 	sendControl,
 	startSupervisorHeartbeat,
@@ -85,6 +86,7 @@ import {
 } from "../core/queue/policy.js";
 import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
+import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
@@ -92,7 +94,7 @@ import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
 import { SandboxCheckRunner } from "../core/sandbox/check-runner.js";
-import { createAgentSessionServices } from "../core/sdk.js";
+import { type AgentSessionServices, createAgentSessionServices } from "../core/sdk.js";
 import type { SettingsManager } from "../core/settings-manager.js";
 import {
 	type Ask,
@@ -1142,7 +1144,25 @@ async function runForeground(
 	let failure: string | undefined;
 	try {
 		const queue = await store.read();
-		const prepared = await ensureBlueprint(identity, dir, queue.baseBranch, stop.signal);
+		// Made once, when first needed: by setup's model pass (REPO-05), which most runs never need, or by the run.
+		let made: AgentSessionServices | undefined;
+		const sessionServices = async (): Promise<AgentSessionServices> => {
+			made ??= await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
+			return made;
+		};
+		const prepared = await ensureBlueprint(
+			identity,
+			dir,
+			queue.baseBranch,
+			stop.signal,
+			createSetupAdvisor({
+				services: sessionServices,
+				router: plan.plan.limits.router,
+				agentDir: getAgentDir(),
+				log,
+				signal: stop.signal,
+			}),
+		);
 		const blueprint = prepared.blueprint;
 		const gates = gateCommands(blueprint);
 		/* THE FIRST RUN ENDS SETUP WITH THE F4 SCREEN (REPO-11). A queue that has never had a task has nothing to run,
@@ -1159,7 +1179,7 @@ async function runForeground(
 		if (firstTask) {
 			return 0;
 		}
-		const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
+		const services = await sessionServices();
 		const routing = await loadRouting({
 			settings: services.settingsManager,
 			registry: services.modelRegistry,
@@ -1388,15 +1408,17 @@ export function sandboxChecks(input: {
 
 /**
  * Loads the blueprint, or detects one, tries each command on the base branch, and writes what passed (D-09). Setup logs
- * its own lines as they happen: the repository, one timed line per command, the save, and how to retry (REPO-03).
+ * its own lines as they happen: the repository, one timed line per command, the save, and how to retry (REPO-03). A
+ * blueprint being detected is offered to the model pass for what its files leave out (REPO-05).
  */
 async function ensureBlueprint(
 	identity: RepoIdentity,
 	dir: string,
 	baseBranch: string,
 	signal: AbortSignal,
+	advisor: SetupAdvisor,
 ): Promise<PreparedBlueprint> {
-	return prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log });
+	return prepareBlueprint({ identity, queueDir: dir, baseBranch, signal, log, advisor });
 }
 
 /** Why a queue cannot run without a gate, and, when one is only waiting to be verified, what verifies it. */
