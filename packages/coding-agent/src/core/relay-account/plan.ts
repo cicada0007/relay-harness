@@ -304,12 +304,47 @@ export function readPlanCache(path: string = planCachePath()): PlanCache | undef
 export function writePlanCache(cache: PlanCache, path: string = planCachePath()): void {
 	try {
 		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, `${JSON.stringify(cache, null, 2)}\n`, { mode: 0o600 });
+		writeFileSync(path, `${JSON.stringify({ ...cache, plan: planToWire(cache.plan) }, null, 2)}\n`, { mode: 0o600 });
 	} catch {
 		/* A machine that cannot write its cache asks again next time. It is a
 		   cache: losing it costs one request, and refusing to work because of
 		   it would cost a run. */
 	}
+}
+
+/**
+ * A plan in the server's own words: the shape parsePlan reads.
+ *
+ * THE CACHE STORES THIS, not RelayPlan. readPlanCache runs the file through
+ * parsePlan like any answer, so a file written in the agent's own field names
+ * came back with its trial and renewal dates and its sandbox minutes gone, and
+ * its limits taken from the plan's table instead of the server's.
+ */
+export function planToWire(plan: RelayPlan): Record<string, unknown> {
+	return {
+		plan: plan.plan,
+		source: plan.source,
+		team: plan.team,
+		trial_ends_at: plan.trialEndsAt,
+		renews_at: plan.renewsAt,
+		limits: {
+			queue_repositories: plan.limits.queueRepositories,
+			unattended: plan.limits.unattended,
+			router: plan.limits.router,
+			sandbox_checks: plan.limits.sandboxChecks,
+		},
+		sandbox:
+			plan.sandbox === null
+				? null
+				: {
+						period_start: plan.sandbox.periodStart,
+						used_minutes: plan.sandbox.usedMinutes,
+						allowance_minutes: plan.sandbox.allowanceMinutes,
+						pack_minutes: plan.sandbox.packMinutes,
+						overage_cap_minutes: plan.sandbox.overageCapMinutes,
+						available_minutes: plan.sandbox.availableMinutes,
+					},
+	};
 }
 
 /** Forgets the plan. Called on sign-out, so the next account starts with a question rather than an answer. */
