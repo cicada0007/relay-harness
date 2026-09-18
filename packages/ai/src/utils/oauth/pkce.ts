@@ -12,6 +12,15 @@ function base64urlEncode(bytes: Uint8Array): string {
 }
 
 /**
+ * The S256 code challenge for a verifier: BASE64URL(SHA256(ASCII(verifier))), RFC 7636 section 4.2.
+ */
+export async function pkceChallenge(verifier: string): Promise<string> {
+	const data = new TextEncoder().encode(verifier);
+	const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+	return base64urlEncode(new Uint8Array(hashBuffer));
+}
+
+/**
  * Generate PKCE code verifier and challenge.
  * Uses Web Crypto API for cross-platform compatibility.
  */
@@ -19,11 +28,7 @@ export async function generatePKCE(): Promise<{ verifier: string; challenge: str
 	const verifierBytes = new Uint8Array(32);
 	crypto.getRandomValues(verifierBytes);
 	const verifier = base64urlEncode(verifierBytes);
-
-	const encoder = new TextEncoder();
-	const data = encoder.encode(verifier);
-	const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-	const challenge = base64urlEncode(new Uint8Array(hashBuffer));
+	const challenge = await pkceChallenge(verifier);
 
 	return { verifier, challenge };
 }

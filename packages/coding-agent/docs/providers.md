@@ -21,6 +21,8 @@ Use `/login` in interactive mode, then select a provider:
 
 Use `/logout` to clear credentials. Tokens are stored in `~/.relay/agent/auth.json` and auto-refresh when expired.
 
+The ChatGPT and Claude sign-ins wait for your browser on a local port bound to `127.0.0.1`. `RELAY_OAUTH_CALLBACK_HOST` can move it to another loopback address (`::1` or `localhost`); any other value, such as `0.0.0.0`, stops the sign-in before it starts, so the sign-in code can only reach this machine. The same applies to MCP server sign-ins.
+
 ### OpenAI Codex
 
 - Requires ChatGPT Plus or Pro subscription
@@ -39,7 +41,9 @@ Anthropic subscription auth is active for Claude Pro/Max accounts. Third-party h
 
 ### Environment Variables or Auth File
 
-Use `/login` in interactive mode and select a provider to store an API key in `auth.json`, or set credentials via environment variable:
+An API key bills your account on the provider's platform, not a subscription.
+
+Use `/login` in interactive mode and select a provider to store an API key in `auth.json` (the key shows as `*` while you type or paste it), or set credentials via environment variable:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...

@@ -35,6 +35,13 @@ function isPrintableInput(data: string): boolean {
 	return data.length === 1 && data >= " " && data !== "\x7f";
 }
 
+export interface LoginPromptOptions {
+	/** Draw what is typed as `*`: the answer is a secret, such as an API key. */
+	masked?: boolean;
+	/** A muted line under the prompt's title. */
+	note?: string;
+}
+
 /**
  * Login dialog component - replaces editor during OAuth login flow
  */
@@ -150,6 +157,8 @@ export class LoginDialogComponent extends Container implements Focusable {
 		this.addSectionSpacer();
 		this.addSectionTitle("Manual fallback");
 		this.addMutedText(prompt);
+		// A redirect URL is not a secret, and seeing it helps spot a bad paste.
+		this.input.masked = false;
 		this.contentContainer.addChild(this.input);
 		this.inputVisible = true;
 		this.authActions?.setText(this.getAuthActionsText());
@@ -173,12 +182,18 @@ export class LoginDialogComponent extends Container implements Focusable {
 	 * Called by onPrompt callback - show prompt and wait for input
 	 * Note: Does NOT clear content, appends to existing (preserves URL from showAuth)
 	 */
-	showPrompt(message: string, placeholder?: string): Promise<string> {
+	showPrompt(message: string, placeholder?: string, options: LoginPromptOptions = {}): Promise<string> {
 		this.addSectionSpacer();
 		this.addSectionTitle(message);
+		if (options.note) {
+			this.addMutedText(options.note);
+		}
 		if (placeholder) {
 			this.contentContainer.addChild(new Text(theme.fg("muted", `e.g., ${placeholder}`), 0, 0));
 		}
+		// Set on every prompt: the one input serves every step, and a masked API key must not leave the next,
+		// ordinary prompt masked too.
+		this.input.masked = options.masked ?? false;
 		this.contentContainer.addChild(this.input);
 		this.inputVisible = true;
 		this.authActions?.setText(this.getAuthActionsText());

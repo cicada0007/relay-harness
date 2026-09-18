@@ -6,7 +6,12 @@ import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
-import { ProviderAuthFlows, type ProviderAuthFlowsHost } from "../src/modes/interactive/auth-flows.js";
+import { SERPER_CREDENTIAL_ID, SERPER_CREDENTIAL_NAME } from "../src/core/websearch-credential.js";
+import {
+	API_KEY_BILLING_NOTE,
+	ProviderAuthFlows,
+	type ProviderAuthFlowsHost,
+} from "../src/modes/interactive/auth-flows.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 function _jsonResponse(body: unknown, status: number = 200): Response {
@@ -121,5 +126,55 @@ describe("ProviderAuthFlows", () => {
 		expect(output).not.toContain("Anthropic");
 		overlays[0]?.handleInput?.("\x1b");
 		await expect(loginResult).resolves.toEqual({ status: "cancelled" });
+	});
+
+	it("masks a model provider's API key as it is typed and says which account it bills", async () => {
+		const authStorage = AuthStorage.create(authJsonPath);
+		const { host, overlays } = createHost(authStorage);
+		const key = "fake-openai-key-value";
+
+		const loginResult = new ProviderAuthFlows(host).loginProvider({
+			id: "openai",
+			name: "OpenAI",
+			authType: "api_key",
+		});
+		overlays[0]?.handleInput?.(`\x1b[200~${key}\x1b[201~`);
+		const output = stripAnsi(overlays[0]?.render(80).join("\n") ?? "");
+
+		expect(output).toContain("Enter API key:");
+		expect(output).toContain(API_KEY_BILLING_NOTE);
+		expect(output).toContain("this bills your platform account, not a subscription");
+		expect(output).toContain("*".repeat(key.length));
+		expect(output).not.toContain(key);
+
+		overlays[0]?.handleInput?.("\r");
+		await expect(loginResult).resolves.toMatchObject({
+			status: "success",
+			providerId: "openai",
+			authType: "api_key",
+		});
+		expect(authStorage.get("openai")).toEqual({ type: "api_key", key });
+	});
+
+	it("masks a service's API key without the model billing note", async () => {
+		const authStorage = AuthStorage.create(authJsonPath);
+		const { host, overlays } = createHost(authStorage);
+		const key = "fake-serper-key-value";
+
+		const loginResult = new ProviderAuthFlows(host).loginProvider({
+			id: SERPER_CREDENTIAL_ID,
+			name: SERPER_CREDENTIAL_NAME,
+			authType: "api_key",
+			category: "service",
+		});
+		overlays[0]?.handleInput?.(`\x1b[200~${key}\x1b[201~`);
+		const output = stripAnsi(overlays[0]?.render(80).join("\n") ?? "");
+
+		expect(output).toContain("*".repeat(key.length));
+		expect(output).not.toContain(key);
+		expect(output).not.toContain(API_KEY_BILLING_NOTE);
+
+		overlays[0]?.handleInput?.("\r");
+		await expect(loginResult).resolves.toMatchObject({ status: "success", kind: "service" });
 	});
 });

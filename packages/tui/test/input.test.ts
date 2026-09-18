@@ -81,6 +81,67 @@ describe("Input component", () => {
 		});
 	});
 
+	describe("masked", () => {
+		// The rendered line without the cursor's reverse video and the hardware cursor marker.
+		const plain = (line: string | undefined) =>
+			(line ?? "").replace(/\x1b\[[0-9;]*m/g, "").replace(/\x1b_[^\x07]*\x07/g, "");
+
+		it("draws each character as * and keeps the value", () => {
+			const input = new Input();
+			input.masked = true;
+			input.focused = true;
+			let submitted: string | undefined;
+			input.onSubmit = (value) => {
+				submitted = value;
+			};
+
+			input.handleInput("\x1b[200~key-123\x1b[201~");
+			const [line] = input.render(40);
+
+			assert.ok(plain(line).startsWith("> ******* "));
+			assert.ok(!plain(line).includes("key-123"));
+			input.handleInput("\r");
+			assert.strictEqual(submitted, "key-123");
+		});
+
+		it("draws one * per grapheme, whatever its width", () => {
+			const input = new Input();
+			input.masked = true;
+			input.setValue("가나👍🏽");
+
+			const [line] = input.render(40);
+
+			assert.strictEqual(plain(line).trimEnd(), "> ***");
+		});
+
+		it("scrolls a long key without drawing any of it", () => {
+			const input = new Input();
+			input.masked = true;
+			input.focused = true;
+			const key = "abcdefghij".repeat(10);
+			input.setValue(key);
+			input.handleInput("\x05"); // Ctrl+E
+			for (let i = 0; i < 30; i++) input.handleInput("\x1b[D");
+
+			const [line] = input.render(20);
+
+			assert.ok(line);
+			assert.ok(visibleWidth(line) <= 20);
+			assert.match(plain(line), /^> \*+ *$/);
+		});
+
+		it("draws the text again once unmasked", () => {
+			const input = new Input();
+			input.masked = true;
+			input.setValue("hello");
+			input.masked = false;
+
+			const [line] = input.render(40);
+
+			assert.strictEqual(plain(line).trimEnd(), "> hello");
+		});
+	});
+
 	describe("Kill ring", () => {
 		it("Ctrl+W saves deleted text to kill ring and Ctrl+Y yanks it", () => {
 			const input = new Input();

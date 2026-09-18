@@ -1,5 +1,6 @@
 import { getModels } from "../../models.js";
 import type { Api, Model } from "../../types.js";
+import { describeProviderError, scrubSecrets } from "./safe-error.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface } from "./types.js";
 
 type CopilotCredentials = OAuthCredentials & {
@@ -84,13 +85,25 @@ export function getGitHubCopilotBaseUrl(token?: string, enterpriseDomain?: strin
 	return "https://api.individual.githubcopilot.com";
 }
 
-async function fetchJson(url: string, init: RequestInit): Promise<unknown> {
+/**
+ * POST or GET and parse the JSON reply. `sent` holds the secrets that went with the request. A failure is described by
+ * its status and GitHub's own error code and message, never by the body: the access-token poll's reply holds the
+ * GitHub token and the Copilot token reply holds the Copilot one.
+ */
+async function fetchJson(url: string, init: RequestInit, sent: readonly string[] = []): Promise<unknown> {
 	const response = await fetch(url, init);
+	const text = await response.text();
 	if (!response.ok) {
-		const text = await response.text();
-		throw new Error(`${response.status} ${response.statusText}: ${text}`);
+		const detail = describeProviderError(text, sent);
+		const statusText = response.statusText ? ` ${response.statusText}` : "";
+		throw new Error(`${response.status}${statusText}${detail ? `: ${detail}` : ""}`);
 	}
-	return response.json();
+	try {
+		return JSON.parse(text);
+	} catch {
+		// Not the parser's message: it quotes the text it stopped at.
+		throw new Error(`Invalid JSON response (HTTP ${response.status})`);
+	}
 }
 
 async function startDeviceFlow(domain: string): Promise<DeviceCodeResponse> {
@@ -179,19 +192,23 @@ async function pollForGitHubAccessToken(
 		const waitMs = Math.min(Math.ceil(intervalMs * intervalMultiplier), remainingMs);
 		await abortableSleep(waitMs, signal);
 
-		const raw = await fetchJson(urls.accessTokenUrl, {
-			method: "POST",
-			headers: {
-				Accept: "application/json",
-				"Content-Type": "application/x-www-form-urlencoded",
-				"User-Agent": "GitHubCopilotChat/0.35.0",
+		const raw = await fetchJson(
+			urls.accessTokenUrl,
+			{
+				method: "POST",
+				headers: {
+					Accept: "application/json",
+					"Content-Type": "application/x-www-form-urlencoded",
+					"User-Agent": "GitHubCopilotChat/0.35.0",
+				},
+				body: new URLSearchParams({
+					client_id: CLIENT_ID,
+					device_code: deviceCode,
+					grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+				}),
 			},
-			body: new URLSearchParams({
-				client_id: CLIENT_ID,
-				device_code: deviceCode,
-				grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-			}),
-		});
+			[deviceCode],
+		);
 
 		if (raw && typeof raw === "object" && typeof (raw as DeviceTokenSuccessResponse).access_token === "string") {
 			return (raw as DeviceTokenSuccessResponse).access_token;
@@ -211,8 +228,8 @@ async function pollForGitHubAccessToken(
 				continue;
 			}
 
-			const descriptionSuffix = description ? `: ${description}` : "";
-			throw new Error(`Device flow failed: ${error}${descriptionSuffix}`);
+			const descriptionSuffix = description ? `: ${scrubSecrets(description, [deviceCode])}` : "";
+			throw new Error(`Device flow failed: ${scrubSecrets(error, [deviceCode])}${descriptionSuffix}`);
 		}
 	}
 
@@ -232,13 +249,17 @@ export async function refreshGitHubCopilotToken(
 	const domain = enterpriseDomain || "github.com";
 	const urls = getUrls(domain);
 
-	const raw = await fetchJson(urls.copilotTokenUrl, {
-		headers: {
-			Accept: "application/json",
-			Authorization: `Bearer ${refreshToken}`,
-			...COPILOT_HEADERS,
+	const raw = await fetchJson(
+		urls.copilotTokenUrl,
+		{
+			headers: {
+				Accept: "application/json",
+				Authorization: `Bearer ${refreshToken}`,
+				...COPILOT_HEADERS,
+			},
 		},
-	});
+		[refreshToken],
+	);
 
 	if (!raw || typeof raw !== "object") {
 		throw new Error("Invalid Copilot token response");

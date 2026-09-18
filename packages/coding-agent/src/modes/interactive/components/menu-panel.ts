@@ -288,6 +288,15 @@ export class MenuSearchInput implements Component, Focusable, FullWidthMenuCompo
 		this.input.onSubmit = handler;
 	}
 
+	/** Draw what is typed as `*`, for a secret such as an API key. */
+	get masked(): boolean {
+		return this.input.masked;
+	}
+
+	set masked(value: boolean) {
+		this.input.masked = value;
+	}
+
 	getValue(): string {
 		return this.input.getValue();
 	}
