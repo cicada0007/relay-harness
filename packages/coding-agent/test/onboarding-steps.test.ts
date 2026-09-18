@@ -2,10 +2,18 @@ import type { Api, Model } from "@relay/ai";
 import { describe, expect, it } from "vitest";
 import { defaultModelPerProvider } from "../src/core/model-resolver.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
+import { ONBOARDING_CONNECT_ACTIONS } from "../src/modes/interactive/components/onboarding-menu.js";
 import {
+	API_KEY_ROW,
+	describeSpendCap,
+	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
+	ONBOARDING_STEPS,
+	parseSpendCapAnswer,
+	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
+	resumeOnboardingStep,
 } from "../src/modes/interactive/onboarding-steps.js";
 
 function model(provider: string, id: string, overrides: Partial<Model<Api>> = {}): Model<Api> {
@@ -46,21 +54,26 @@ describe("getConnectProviderOptions", () => {
 		);
 	});
 
-	/* A FIRST RUN NEVER ASKS FOR A SECRET.
-	   This list used to carry two API-key rows, which asked a brand-new user to
-	   go and find a key, paste it into a terminal, and then own the consequences
-	   of where it ended up — the one step that can leak something, demanded
-	   before anyone has seen the product work. Subscription sign-ins ask for
-	   nothing the user has to look after.
-
-	   A key is still reachable: the full provider list is one keypress away and
-	   `--api-key` exists for CI, where no browser can finish a sign-in. What is
-	   pinned here is that nobody is ASKED. */
-	it("offers no API-key row on a first run", () => {
+	/* A FIRST RUN LEADS WITH SIGNING IN, AND SHOWS THE KEY LAST.
+	   This list used to carry two API-key rows among the sign-ins, which asked a
+	   brand-new user to go and find a key before anyone had seen the product
+	   work. The sign-in options are still subscriptions only. D-64 (amending
+	   D-54's "subscription only") adds ONE visible row after them, "API key —
+	   bills your platform account", which is never the row selected when the list
+	   opens and leads to the masked key entry. What is pinned here: the sign-ins
+	   are subscriptions, and the key is the one row that follows them, before
+	   Skip, which is a way out rather than a way in. */
+	it("offers subscription sign-ins first, then one API-key row that says whose bill it is", () => {
 		const authTypes = getConnectProviderOptions(all).map((o) => o.authType);
 
 		expect(authTypes).not.toContain("api_key");
 		expect(authTypes.every((t) => t === "oauth")).toBe(true);
+		expect(ONBOARDING_CONNECT_ACTIONS.map((action) => `${action.label} — ${action.detail}`)).toEqual([
+			"API key — bills your platform account",
+			"Skip — I will sign in later with /login",
+		]);
+		expect(ONBOARDING_CONNECT_ACTIONS[0]).toMatchObject({ label: API_KEY_ROW.label, neverPreselected: true });
+		expect(ONBOARDING_CONNECT_ACTIONS[1]?.neverPreselected).toBeUndefined();
 	});
 
 	it("offers the subscriptions a new user is most likely to already have", () => {
@@ -142,5 +155,84 @@ describe("getRecommendedModels", () => {
 
 	it("returns nothing when the user has connected nothing", () => {
 		expect(getRecommendedModels(new Set(), [model("anthropic", "claude-opus-4-7")])).toEqual([]);
+	});
+});
+
+describe("resumeOnboardingStep", () => {
+	it("opens on the step first run was left on", () => {
+		for (const step of ONBOARDING_STEPS) {
+			expect(resumeOnboardingStep(step, true)).toBe(step);
+		}
+	});
+
+	it("opens on signing in when no provider is there any more, whatever was saved", () => {
+		for (const step of ONBOARDING_STEPS) {
+			expect(resumeOnboardingStep(step, false)).toBe("connect");
+		}
+	});
+
+	it("reads a step from another version as nothing saved", () => {
+		expect(resumeOnboardingStep("account", true)).toBe("choose");
+		expect(resumeOnboardingStep("account", false)).toBe("connect");
+	});
+
+	it("starts fresh at choosing a model when a provider is already there", () => {
+		expect(resumeOnboardingStep(undefined, true)).toBe("choose");
+		expect(resumeOnboardingStep(undefined, false)).toBe("connect");
+	});
+});
+
+describe("the spend-cap question", () => {
+	it("proposes PLAN F1's cap on a machine with none", () => {
+		expect(FIRST_RUN_SPEND_CAP).toEqual({ perTaskUsd: 25, perDayUsd: 100 });
+		expect(proposedSpendCap({})).toEqual(FIRST_RUN_SPEND_CAP);
+		expect(describeSpendCap(FIRST_RUN_SPEND_CAP)).toBe("$25 per task, $100 per day");
+	});
+
+	it("proposes the ceilings already set, so Enter never changes a cap somebody chose", () => {
+		expect(proposedSpendCap({ maxUsdPerTask: 5, maxUsdPerDay: 40 })).toEqual({ perTaskUsd: 5, perDayUsd: 40 });
+		expect(proposedSpendCap({ maxUsdPerTask: 250 })).toEqual({ perTaskUsd: 250, perDayUsd: 250 });
+		expect(proposedSpendCap({ maxUsdPerDay: 10 })).toEqual({ perTaskUsd: 10, perDayUsd: 10 });
+	});
+
+	it("takes Enter alone as the cap shown", () => {
+		expect(parseSpendCapAnswer("", { perTaskUsd: 5, perDayUsd: 40 })).toEqual({
+			kind: "cap",
+			cap: { perTaskUsd: 5, perDayUsd: 40 },
+		});
+		expect(parseSpendCapAnswer("   ", FIRST_RUN_SPEND_CAP)).toEqual({ kind: "cap", cap: FIRST_RUN_SPEND_CAP });
+	});
+
+	it("reads one amount as the task's cap and two as the task's and the day's, with or without dollar signs", () => {
+		expect(parseSpendCapAnswer("10", FIRST_RUN_SPEND_CAP)).toEqual({
+			kind: "cap",
+			cap: { perTaskUsd: 10, perDayUsd: 100 },
+		});
+		expect(parseSpendCapAnswer("$10, $50", FIRST_RUN_SPEND_CAP)).toEqual({
+			kind: "cap",
+			cap: { perTaskUsd: 10, perDayUsd: 50 },
+		});
+		expect(parseSpendCapAnswer("2.5 20", FIRST_RUN_SPEND_CAP)).toEqual({
+			kind: "cap",
+			cap: { perTaskUsd: 2.5, perDayUsd: 20 },
+		});
+		expect(describeSpendCap({ perTaskUsd: 2.5, perDayUsd: 20 })).toBe("$2.50 per task, $20 per day");
+	});
+
+	it("takes none as no cap", () => {
+		expect(parseSpendCapAnswer("None", FIRST_RUN_SPEND_CAP)).toEqual({ kind: "none" });
+	});
+
+	it("refuses what is not one or two positive amounts, and a task above its day, saying what it wants", () => {
+		for (const answer of ["ten", "0", "-5", "1 2 3", "$"]) {
+			const parsed = parseSpendCapAnswer(answer, FIRST_RUN_SPEND_CAP);
+			expect(parsed.kind).toBe("invalid");
+			if (parsed.kind === "invalid")
+				expect(parsed.message).toContain("Enter alone keeps $25 per task, $100 per day");
+		}
+		expect(parseSpendCapAnswer("50 20", FIRST_RUN_SPEND_CAP)).toEqual({
+			kind: "invalid",
+			message: "The per-task cap of $50 is above the daily cap of $20. Give the day at least as much.",
+		});
 	});
 });

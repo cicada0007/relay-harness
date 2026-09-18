@@ -81,7 +81,8 @@ export class OnboardingReadyComponent extends Container implements Focusable {
 		this.panel.addChild(new Spacer(1));
 		this.panel.addChild(
 			new Text(
-				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "skip")}`,
+				// Esc only, and named as the step bar names it: the interrupt key leaves first run part-way instead.
+				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "not now", { primaryOnly: true })}`,
 				1,
 				0,
 			),

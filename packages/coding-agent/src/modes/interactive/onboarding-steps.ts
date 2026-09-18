@@ -1,25 +1,73 @@
 import type { Api, KnownProvider, Model } from "@relay/ai";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
+import type { OrgPolicy } from "../../core/queue/policy.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 
 /**
- * The decisions first-run onboarding walks a user through, in order.
+ * The decisions first-run onboarding walks a user through, in order: sign in to a model provider, choose a model,
+ * set a spend cap, confirm.
  *
  * Still absent, deliberately: the mockup also drew a scan for other coding agents
  * to orchestrate. This product does not drive other agents, and a step that cannot
  * do what it says is worse than no step.
  */
-export const ONBOARDING_STEPS = ["connect", "choose", "ready"] as const;
+export const ONBOARDING_STEPS = ["connect", "choose", "cap", "ready"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 export interface OnboardingFlowOutcome {
 	/** Reached the final step and confirmed it. */
 	completed: boolean;
+	/**
+	 * Put off on purpose: Skip, or Esc ("not now"). Settles first run as surely as finishing it does; only leaving
+	 * part-way (the terminal closed) brings it back at the same step.
+	 */
+	notNow: boolean;
 	/** Furthest step reached, so an abort says where the user gave up. */
 	lastStep: OnboardingStep;
 	/** A provider was signed in to during the flow. */
 	providerConnected: boolean;
 }
+
+export function isOnboardingStep(value: unknown): value is OnboardingStep {
+	return ONBOARDING_STEPS.some((step) => step === value);
+}
+
+/**
+ * Where first run opens: the step it was left on, when that step still makes sense, else the first one it needs.
+ *
+ * Every step after "connect" needs a model provider; one signed out since, or a step name from another version, opens
+ * on "connect" instead. With nothing saved, a provider already there (a key in the environment, a sign-in from before)
+ * skips straight to choosing a model.
+ */
+export function resumeOnboardingStep(saved: string | undefined, hasProvider: boolean): OnboardingStep {
+	if (!hasProvider) return "connect";
+	if (saved !== undefined && isOnboardingStep(saved)) return saved;
+	return "choose";
+}
+
+/** First run's welcome line (PLAN F1), in the terminal and in the panel's Get started. */
+export function firstRunWelcome(version: string): string {
+	return `Welcome to Relay v${version}`;
+}
+
+/** First run's promise about money (PLAN F1). Relay is never the one billing for a model. */
+export const NEVER_BILLS_FOR_MODELS = "Relay never bills for models; this uses your own account.";
+
+/**
+ * The first-run API-key row (D-64). Listed after every subscription sign-in and never the one selected when the list
+ * opens: a first run still leads with signing in to an account the person already has, and a key is the visible way
+ * on when that is not possible or not wanted. It opens the masked key entry, whose prompt says the same thing.
+ */
+export const API_KEY_ROW = { label: "API key", detail: "bills your platform account" } as const;
+
+/** The Skip row: first run is put off, not failed, and says where to pick it up. */
+export const SKIP_ROW = { label: "Skip", detail: "I will sign in later with /login" } as const;
+
+/**
+ * The providers the panel's API-key row offers, in order: the platforms PLAN F1 names. Every other key provider stays
+ * one step away in the terminal's /login.
+ */
+export const FIRST_RUN_API_KEY_PROVIDERS: ReadonlyArray<string> = ["anthropic", "openai", "google"];
 
 /**
  * The sign-in options offered first, in display order.
@@ -28,16 +76,16 @@ export interface OnboardingFlowOutcome {
  * most likely to already have, and every other provider stays one keypress away
  * behind the full list.
  *
- * SUBSCRIPTION SIGN-INS ONLY. The two API-key rows that used to sit here —
+ * SUBSCRIPTION SIGN-INS FIRST. The two API-key rows that used to sit here —
  * `anthropic` and `openai` — asked a brand-new user to go and find a secret,
- * paste it into a terminal, and then own the consequences of where it ended up.
- * That is the worst possible first thirty seconds: the one step that can leak
- * something, demanded before anyone has seen the product work. Signing in to an
- * account somebody already has asks for nothing they have to look after.
+ * paste it into a terminal, and then own the consequences of where it ended up,
+ * before anyone had seen the product work. Signing in to an account somebody
+ * already has asks for nothing they have to look after.
  *
- * A key is still reachable — the full provider list is one keypress away, and
- * `--api-key` exists for CI, where no browser can complete a sign-in. What
- * changed is that nobody is ASKED for one.
+ * A key is still one visible row away (D-64 amends D-54's "subscription only"):
+ * API_KEY_ROW sits after these, is never pre-selected, and leads to the masked
+ * key entry that says which bill it lands on. `--api-key` exists for CI, where no
+ * browser can complete a sign-in.
  *
  * amazon-bedrock and google-vertex are deliberately absent: their real setup runs
  * outside this process (`gcloud auth application-default login`, AWS credentials),
@@ -132,4 +180,71 @@ export function getRecommendedModels(
 		recommended.push(...ranked(provider));
 	}
 	return recommended;
+}
+
+/* THE SPEND CAP, IN ONE LINE.
+   PLAN F1 asks one question with a default that Enter accepts: "Spend cap: $25 per task, $100 per day on your
+   provider account." The answer is the organization's per-task and daily ceilings in policies.json, written through
+   core/queue/policy.ts like `relay policy --usd --day-usd`, so every queue on the machine is held to it and the panel's
+   Budgets & Policies page shows it. D-08 stands: a task's 80 turns are the budget that binds first, and these dollar
+   figures are the outer limits around them. */
+
+export interface SpendCap {
+	perTaskUsd: number;
+	perDayUsd: number;
+}
+
+/** PLAN F1's defaults: outer limits, well above what a task's 80 turns cost on a typical model. */
+export const FIRST_RUN_SPEND_CAP: SpendCap = { perTaskUsd: 25, perDayUsd: 100 };
+
+/**
+ * What the question proposes: the ceilings already in policies.json where there are some, so Enter never lowers or
+ * raises a cap somebody set on purpose, and PLAN F1's defaults for the rest. Neither default is proposed on the wrong
+ * side of the other: a task never above the day.
+ */
+export function proposedSpendCap(policy: Pick<OrgPolicy, "maxUsdPerTask" | "maxUsdPerDay">): SpendCap {
+	const perTaskUsd =
+		policy.maxUsdPerTask ?? Math.min(FIRST_RUN_SPEND_CAP.perTaskUsd, policy.maxUsdPerDay ?? Number.POSITIVE_INFINITY);
+	const perDayUsd = policy.maxUsdPerDay ?? Math.max(FIRST_RUN_SPEND_CAP.perDayUsd, perTaskUsd);
+	return { perTaskUsd, perDayUsd };
+}
+
+export type SpendCapAnswer = { kind: "cap"; cap: SpendCap } | { kind: "none" } | { kind: "invalid"; message: string };
+
+/** "$25", or "$12.50" when there are cents. */
+export function formatDollars(value: number): string {
+	return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+}
+
+/** "$25 per task, $100 per day". */
+export function describeSpendCap(cap: SpendCap): string {
+	return `${formatDollars(cap.perTaskUsd)} per task, ${formatDollars(cap.perDayUsd)} per day`;
+}
+
+/**
+ * Reads the answer to the spend-cap question. Empty takes the defaults shown; "none" sets no cap; one amount changes
+ * the per-task cap and keeps the daily one; two amounts are per task, then per day, with or without dollar signs and
+ * commas. A per-task cap above the daily one is refused, since the day would stop the task first.
+ */
+export function parseSpendCapAnswer(text: string, defaults: SpendCap): SpendCapAnswer {
+	const answer = text.trim().toLowerCase();
+	if (answer === "") return { kind: "cap", cap: defaults };
+	if (answer === "none" || answer === "no" || answer === "off") return { kind: "none" };
+	const amounts = answer
+		.replace(/[,$]/g, " ")
+		.split(/\s+/)
+		.filter((part) => part !== "")
+		.map(Number);
+	const invalid = `Type one or two amounts in US dollars, such as 10 50, or none. Enter alone keeps ${describeSpendCap(defaults)}.`;
+	if (amounts.length === 0 || amounts.length > 2 || amounts.some((value) => !Number.isFinite(value) || value <= 0)) {
+		return { kind: "invalid", message: invalid };
+	}
+	const cap: SpendCap = { perTaskUsd: amounts[0] ?? defaults.perTaskUsd, perDayUsd: amounts[1] ?? defaults.perDayUsd };
+	if (cap.perTaskUsd > cap.perDayUsd) {
+		return {
+			kind: "invalid",
+			message: `The per-task cap of ${formatDollars(cap.perTaskUsd)} is above the daily cap of ${formatDollars(cap.perDayUsd)}. Give the day at least as much.`,
+		};
+	}
+	return { kind: "cap", cap };
 }

@@ -133,7 +133,7 @@ export class ConfigurationMenuComponent extends Container implements Focusable {
 				header: tabBar,
 				getHeaderRows,
 				title: "Providers",
-				subtitle: "Connect with a subscription or API key.",
+				subtitle: "Sign in with a subscription, or use an API key.",
 				searchPlaceholder: "Search providers",
 				groupByProvider: true,
 			},

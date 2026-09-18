@@ -171,7 +171,7 @@ const SURFACE_ROWS: Array<[string, string]> = [
 	["rewind", "Go back to an earlier message"],
 	["compact", "Shorten this chat to free up room"],
 	["usage", "Tokens, cost, and how full this chat is"],
-	["login", "Connect a provider: Anthropic, ChatGPT, Copilot, or an API key"],
+	["login", "Sign in: Anthropic, ChatGPT, Copilot, or an API key"],
 	["account", "Sign in to Relay with GitHub and report what chats cost"],
 	["logout", "Sign out of a provider or a connected service"],
 	["model", "Pick the model and how hard it thinks"],
@@ -599,7 +599,7 @@ describe("/help", () => {
 		}
 		expect(output).toMatch(/\/new\s+Start a new chat/);
 		expect(output).toMatch(/\/resume\s+Open a previous chat/);
-		expect(output).toMatch(/\/login\s+Connect a provider/);
+		expect(output).toMatch(/\/login\s+Sign in: Anthropic/);
 		expect(output).toMatch(/\/account\s+Sign in to Relay with GitHub/);
 		expect(output).toMatch(/\/mcp\s+Connect and manage MCP tools/);
 		// The off-surface names are named, not described: descriptions live in

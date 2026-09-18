@@ -238,7 +238,7 @@ export function modelsView(context: ViewContext): View {
 						{ label: "Context", class: "num", cell: (model) => `${Math.round(model.contextWindow / 1000)}k` },
 					],
 					models.models,
-					{ empty: "No model can run on this machine yet. Connect a provider." },
+					{ empty: "No model can run on this machine yet. Sign in to a model provider." },
 				),
 				h(
 					"p",

@@ -19,6 +19,7 @@ import {
 	orgPolicyPath,
 	readOrgPolicy,
 	writeOrgPolicy,
+	writeSpendCeilings,
 } from "../src/core/queue/policy.js";
 
 describe("the organization's policy file", () => {
@@ -64,6 +65,40 @@ describe("the organization's policy file", () => {
 		);
 		expect(() => checkAutonomyEnforced("observe")).toThrow("not enforced yet");
 		expect(() => checkAutonomyEnforced("deliver")).not.toThrow();
+	});
+
+	/* First run's one spend-cap question (PLAN F1) lands here: the same file and format `relay policy --usd --day-usd`
+	   writes, with every other ceiling kept, and never over a file that cannot be read. */
+	it("sets the spend ceilings first run asks for and keeps every other field", async () => {
+		await writeOrgPolicy({ maxTurnsPerTask: 100, maxUsdPerMonth: 300, autonomy: "propose" }, agentDir, 1);
+
+		const saved = await writeSpendCeilings({ maxUsdPerTask: 25, maxUsdPerDay: 100 }, agentDir, 2);
+
+		expect(saved).toEqual({
+			version: 1,
+			maxTurnsPerTask: 100,
+			maxUsdPerTask: 25,
+			maxUsdPerDay: 100,
+			maxUsdPerMonth: 300,
+			autonomy: "propose",
+			updatedAt: 2,
+		});
+		expect(JSON.parse(readFileSync(orgPolicyPath(agentDir), "utf8"))).toEqual(saved);
+		expect(
+			await writeSpendCeilings({ maxUsdPerTask: 5, maxUsdPerDay: 40 }, mkdtempSync(join(agentDir, "new-")), 3),
+		).toEqual({ version: 1, maxUsdPerTask: 5, maxUsdPerDay: 40, updatedAt: 3 });
+	});
+
+	it("refuses to write spend ceilings over a policy file it cannot read", async () => {
+		const path = orgPolicyPath(agentDir);
+		writeFileSync(path, "{not json");
+		await expect(writeSpendCeilings({ maxUsdPerTask: 25, maxUsdPerDay: 100 }, agentDir)).rejects.toThrow(
+			`${path} is not valid JSON.`,
+		);
+		expect(readFileSync(path, "utf8")).toBe("{not json");
+		await expect(
+			writeSpendCeilings({ maxUsdPerTask: 0, maxUsdPerDay: 100 }, mkdtempSync(join(agentDir, "zero-"))),
+		).rejects.toThrow("per-task spend ceiling");
 	});
 
 	it("names the file when it cannot be used", async () => {

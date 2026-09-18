@@ -8,25 +8,52 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@relay/tui";
+import { VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
 import type { ModelRegistry } from "../../../core/model-registry.js";
-import { ONBOARDING_STEPS, type OnboardingStep } from "../onboarding-steps.js";
+import {
+	API_KEY_ROW,
+	firstRunWelcome,
+	NEVER_BILLS_FOR_MODELS,
+	ONBOARDING_STEPS,
+	type OnboardingStep,
+	SKIP_ROW,
+	type SpendCap,
+} from "../onboarding-steps.js";
 import { theme } from "../theme/theme.js";
 import { keyText } from "./keybinding-hints.js";
 import { getMenuPanelInnerWidth } from "./menu-panel.js";
+import { shouldTreatAsBack } from "./modal-back.js";
 import { ModelSelectorComponent } from "./model-selector.js";
-import { type AuthSelectorProvider, OAuthSelectorComponent } from "./oauth-selector.js";
+import { type AuthSelectorAction, type AuthSelectorProvider, OAuthSelectorComponent } from "./oauth-selector.js";
 import {
 	type OnboardingReadyChoice,
 	OnboardingReadyComponent,
 	type OnboardingReadySummary,
 } from "./onboarding-ready.js";
+import { OnboardingSpendCapComponent } from "./onboarding-spend-cap.js";
 
+/** "Sign in" for providers, as PLAN §9 has it; "connect" is kept for repositories. */
 const STEP_LABELS: Record<OnboardingStep, string> = {
-	connect: "connect",
+	connect: "sign in",
 	choose: "model",
+	cap: "spend cap",
 	ready: "ready",
 };
+
+/**
+ * The rows after the sign-ins on the first list: the API key (D-64), after every subscription and never pre-selected,
+ * then Skip, which puts first run off rather than failing it.
+ */
+export const ONBOARDING_CONNECT_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
+	{ id: "api-key", label: API_KEY_ROW.label, detail: API_KEY_ROW.detail, neverPreselected: true },
+	{ id: "skip", label: SKIP_ROW.label, detail: SKIP_ROW.detail },
+];
+
+/** The full list already has a key row per provider; it keeps only the way out. */
+const ONBOARDING_ALL_PROVIDER_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
+	{ id: "skip", label: SKIP_ROW.label, detail: SKIP_ROW.detail },
+];
 
 /**
  * The progress line above every step.
@@ -65,7 +92,8 @@ class OnboardingStepBar implements Component {
 		const lines = this.wrapItems(labels, theme.fg("muted", "   "), safeWidth);
 		const backKey = keyText("app.modal.back", { primaryOnly: true });
 		const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", " skip setup")}`;
+		// Esc is the explicit "not now" (PLAN §9): it settles first run as surely as finishing it.
+		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", " not now")}`;
 		return [...lines, ...wrapTextWithAnsi(hint, safeWidth)];
 	}
 
@@ -105,14 +133,23 @@ export interface OnboardingMenuOptions {
 	getRows?: () => number;
 	requestRender: () => void;
 	onSelectProvider: (provider: AuthSelectorProvider) => void;
+	/** The API-key row. */
+	onApiKey: () => void;
+	/** The Skip row: first run put off, as Esc does. */
+	onSkip: () => void;
 	onSelectModel: (model: Model<Api>) => void;
+	/** The answer typed at the spend-cap step, empty for the default shown. */
+	onSpendCap: (answer: string) => void;
 	onReadyChoice: (choice: OnboardingReadyChoice) => void;
 	onBack: () => void;
+	/** Esc: "not now", which settles first run. */
 	onCancel: () => void;
+	/** The app's interrupt key (Ctrl+C): leaving part-way, so the next start opens on this step again. */
+	onLeave: () => void;
 }
 
 /**
- * First-run setup as three steps in one mounted overlay.
+ * First-run setup as four steps in one mounted overlay.
  *
  * The bodies are built once and swapped, exactly as ConfigurationMenuComponent
  * swaps tabs. This is not a stylistic choice: a stack of overlays would have to
@@ -126,6 +163,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		connect: OAuthSelectorComponent;
 		connectAll: OAuthSelectorComponent;
 		choose: ModelSelectorComponent;
+		cap: OnboardingSpendCapComponent;
 		ready: OnboardingReadyComponent;
 	};
 	private activeStep: OnboardingStep;
@@ -138,6 +176,10 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	constructor(private readonly options: OnboardingMenuOptions) {
 		super();
 		this.activeStep = options.initialStep;
+		// Opening part-way (resumed, or with a provider already there) means the steps before it were done.
+		for (const step of ONBOARDING_STEPS.slice(0, ONBOARDING_STEPS.indexOf(options.initialStep))) {
+			this.completed.add(step);
+		}
 		const stepBar = new OnboardingStepBar(
 			() => this.activeStep,
 			(step) => this.completed.has(step),
@@ -145,6 +187,10 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const getHeaderRows = () => stepBar.getRowCount(getMenuPanelInnerWidth(this.renderWidth)) + 1;
 		const authStatus = (providerId: string) => options.modelRegistry.getProviderAuthStatus(providerId);
 		const tabKey = keyText("tui.input.tab", { primaryOnly: true });
+		const onSelectAction = (action: AuthSelectorAction) => {
+			if (action.id === "api-key") options.onApiKey();
+			else if (action.id === "skip") options.onSkip();
+		};
 
 		const connect = new OAuthSelectorComponent(
 			"login",
@@ -157,9 +203,12 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				getRows: options.getRows,
 				header: stepBar,
 				getHeaderRows,
-				title: "Connect a provider",
-				subtitle: `Sign in with a subscription, or paste an API key. ${tabKey} for every provider.`,
+				// The welcome line, and what the rows below say: a subscription first, an API key as the last way in.
+				title: firstRunWelcome(VERSION),
+				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS} ${tabKey} for every provider.`,
 				searchPlaceholder: "Search providers",
+				actions: ONBOARDING_CONNECT_ACTIONS,
+				onSelectAction,
 			},
 		);
 		// A second instance rather than a list swap: OAuthSelectorComponent has no
@@ -178,6 +227,8 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				title: "All providers",
 				subtitle: `Every provider Relay supports. ${tabKey} for the shorter list.`,
 				searchPlaceholder: "Search providers",
+				actions: ONBOARDING_ALL_PROVIDER_ACTIONS,
+				onSelectAction,
 			},
 		);
 		const choose = new ModelSelectorComponent(
@@ -198,24 +249,30 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				// which is untrue of the short list this step opens on. One sentence
 				// that holds in both states beats one that is wrong in whichever
 				// state the user is not in.
-				subtitle: `Picked for what you connected. ${tabKey} switches between these and every model.`,
+				subtitle: `Picked for what you signed in to. ${tabKey} switches between these and every model.`,
 			},
 		);
+		const cap = new OnboardingSpendCapComponent(options.onSpendCap, options.onCancel, { header: stepBar });
 		const ready = new OnboardingReadyComponent(options.readySummary, options.onReadyChoice, options.onCancel, {
 			header: stepBar,
 			getHeaderRows,
 			getRows: options.getRows,
 		});
 
-		this.bodies = { connect, connectAll, choose, ready };
+		this.bodies = { connect, connectAll, choose, cap, ready };
 		this.addChild(this.activeBody);
 	}
 
-	private get activeBody(): OAuthSelectorComponent | ModelSelectorComponent | OnboardingReadyComponent {
+	private get activeBody():
+		| OAuthSelectorComponent
+		| ModelSelectorComponent
+		| OnboardingSpendCapComponent
+		| OnboardingReadyComponent {
 		if (this.activeStep === "connect") {
 			return this.showingAllProviders ? this.bodies.connectAll : this.bodies.connect;
 		}
 		if (this.activeStep === "choose") return this.bodies.choose;
+		if (this.activeStep === "cap") return this.bodies.cap;
 		return this.bodies.ready;
 	}
 
@@ -296,6 +353,18 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		this.options.requestRender();
 	}
 
+	/** The spend cap Enter accepts, once policies.json has been read. */
+	setSpendCapProposal(cap: SpendCap): void {
+		this.bodies.cap.setProposed(cap);
+		this.options.requestRender();
+	}
+
+	/** Why the spend-cap answer was not taken; the step stays open. */
+	showSpendCapProblem(message: string): void {
+		this.bodies.cap.showProblem(message);
+		this.options.requestRender();
+	}
+
 	updateReadySummary(summary: OnboardingReadySummary): void {
 		this.bodies.ready.updateSummary(summary);
 		this.options.requestRender();
@@ -303,11 +372,20 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
+		// Checked before the step sees it: the lists would read Ctrl+C as their cancel, which here is "not now".
+		if (kb.matches(keyData, "app.clear")) {
+			this.options.onLeave();
+			return;
+		}
 		if (kb.matches(keyData, "tui.input.tab")) {
 			this.toggleBreadth();
 			return;
 		}
-		if (kb.matches(keyData, "app.modal.back")) {
+		// On the spend cap's line, left moves the cursor until the cursor is at the start, as in every dialog field.
+		if (
+			kb.matches(keyData, "app.modal.back") &&
+			(this.activeStep !== "cap" || shouldTreatAsBack(keyData, this.bodies.cap.getInput()))
+		) {
 			this.options.onBack();
 			return;
 		}

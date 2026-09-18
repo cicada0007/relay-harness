@@ -66,6 +66,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - Autonomous `maxTurns` is set to the same number.
   - `maxTokens` is set to 50 million and the attempt timeout to 12 hours, so neither can bind before turns in practice.
   - The run spend cap stays an outer limit. If it binds, the report says so.
+- **Amended 18 Sep 2026 (D-64, PROV-07):** first run now asks one spend-cap question, "Spend cap: $25 per task, $100 per day on your provider account", which Enter accepts. The answer is the organization's `maxUsdPerTask` and `maxUsdPerDay` in `policies.json`, written through `core/queue/policy.ts` (`writeSpendCeilings`, the same fields `relay policy --usd --day-usd` sets); `none` writes nothing. This decision has no dollar figures, so the defaults are LOGIN_PLAN F1's, kept as outer limits: a task's 80 turns stay the budget that binds first, the question says so, and no turn ceiling is written. Ceilings already in the file are what the question proposes, so Enter never changes a cap somebody set.
 
 ### D-09 Blueprint file
 
@@ -698,6 +699,14 @@ This builds the first slice of D-53's plan: P0 (in part), P1, and the brakes fro
   - Every control that starts a run (the queue page, Get started, Resume on the Overview, the board) says so first and needs a second click. The request carries that confirmation. If the gate says Free and the page did not ask, for example when a trial ended after the page loaded, the run is refused and the page asks again. The queue and run pages mark a live run as attached.
   - A `queue.run` from relayevals.com asks the gate the unattended question. On Free it is refused with the gate's sentence, offline wording included, ending on what works on that machine rather than on `--unattended`. Nothing starts.
   - Paid plans are unchanged: detached, and closing the panel stops nothing.
+- **Amended 18 Sep 2026 (D-64, PROV-07 and PROV-08):** first run is no longer subscription only. D-64 decided that it gets a visible "API key — bills your platform account" row now, while the Claude sign-in waits for the terms read.
+  - **The row.** In the terminal and on Get started it comes after every subscription sign-in and is never the row selected when the list opens. In the terminal it opens the key providers, then the masked key prompt with its billing note. In the panel it opens a masked field for an Anthropic, OpenAI or Google Gemini key, saved where `/login` saves keys and tested like a sign-in. The audit log records the provider, never the key.
+  - **Skip** follows it in both lists. In the terminal it puts first run off as Esc does; in the panel it moves on to the steps that need no model.
+  - **Words.** "Sign in" for providers and "connect" for repositories (LOGIN_PLAN §9). The first screen welcomes with the version and says "Relay never bills for models; this uses your own account."
+  - **The notice.** Before a Claude subscription sign-in, the terminal's dialog now shows the panel's own sentence about extra usage (`ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE`). Enter goes on to the sign-in, which is unchanged, and Esc cancels it.
+  - **A failed sign-in** stays on its dialog with the provider's words, scrubbed, and offers an API key in the same place: in the terminal as a choice beside try again and another provider, in the panel as **Use an API key instead**.
+  - **Resume.** The terminal's first run remembers its step in `settings.json` (`onboardingStep`) as each step opens. Finishing it, Skip or Esc ("not now") settles it for good. Closing the terminal or the interrupt key leaves it part-way, and the next start opens on the same step, even once a model is ready.
+  - **Spend cap.** A third step asks the spend cap (see D-08's amendment).
 
 ### D-55 `relayevals.com/install.sh` installs relay
 

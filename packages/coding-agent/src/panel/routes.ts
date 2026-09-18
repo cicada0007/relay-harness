@@ -138,6 +138,12 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				await audit.append("provider.sign-in", rest[0]);
 				return view;
 			}
+			if (rest.length === 2 && rest[1] === "key" && method === "POST") {
+				const view = refused(() => services.providerSignIns.saveKey(rest[0] ?? "", text(body.key, "key")));
+				// Which provider, never the key: that lives in auth.json only.
+				await audit.append("provider.key", rest[0]);
+				return view;
+			}
 			break;
 		case "sign-ins": {
 			const id = rest[0] ?? "";

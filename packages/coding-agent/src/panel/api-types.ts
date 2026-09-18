@@ -185,10 +185,30 @@ export interface PanelRelayAccount {
 	since?: string;
 }
 
+/** A platform the API-key row offers (D-64). */
+export interface PanelKeyProvider {
+	id: string;
+	name: string;
+	/** A sign-in or a key is already on this machine, which a saved key replaces. */
+	connected: boolean;
+}
+
+/** One of the first-run list's own rows, worded once for the terminal and the page. */
+export interface PanelRowCopy {
+	label: string;
+	detail: string;
+}
+
 export interface PanelSetup {
+	/** First run's welcome line (PLAN F1): the version, and that Relay never bills for models. */
+	welcome: { title: string; note: string };
+	/** The rows after the sign-ins: the API key (D-64), then Skip. */
+	rows: { apiKey: PanelRowCopy; skip: PanelRowCopy };
 	steps: OnboardingStep[];
 	complete: boolean;
 	providers: PanelProvider[];
+	/** The API-key row's platforms, in order. The row is listed after every subscription sign-in. */
+	apiKeyProviders: PanelKeyProvider[];
 	defaultModel?: string;
 	recommendedModels: PanelModel[];
 	relay: PanelRelayAccount;

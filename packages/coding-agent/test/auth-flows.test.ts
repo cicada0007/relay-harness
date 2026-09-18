@@ -6,6 +6,7 @@ import { registerOAuthProvider, unregisterOAuthProvider } from "@relay/ai/oauth"
 import type { Component, OverlayHandle, TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import {
@@ -479,6 +480,9 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 			name: "Anthropic",
 			authType: "oauth",
 		});
+		// D-54's notice comes first; Enter goes on to the sign-in.
+		expect(screen(overlays[0]).replace(/\s+/g, " ")).toContain("draws from extra usage");
+		overlays[0]?.handleInput?.("\r");
 		await vi.waitFor(() => expect(screen(overlays[0])).toContain("Use an API key instead"));
 		expect(asked).toEqual(["anthropic/claude-haiku-4-5"]);
 		expect(screen(overlays[0])).toContain("The Anthropic sign-in is still saved; nothing was removed.");
@@ -491,6 +495,138 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		expect(authStorage.get("anthropic")).toMatchObject({ type: "oauth" });
 		overlays[1]?.handleInput?.("\x1b");
 		await expect(result).resolves.toEqual({ status: "cancelled" });
+	});
+
+	/* PROV-07 item 4: before a Claude subscription sign-in, the terminal says what the panel says (D-54), in the same
+	   sentence, and nothing about the sign-in itself changes: Enter goes on to it, Esc cancels before it starts. */
+	it("says a Claude subscription draws from extra usage before the sign-in starts, in the panel's own sentence", async () => {
+		const login = vi.fn(async () => ({
+			access: "test-access-token",
+			refresh: "test-refresh",
+			expires: Date.now() + 3_600_000,
+		}));
+		registerOAuthProvider({
+			id: "anthropic",
+			name: "Anthropic (test)",
+			login,
+			refreshToken: async (credentials) => credentials,
+			getApiKey: (credentials) => credentials.access,
+		});
+		const { host, overlays } = createCheckingHost();
+
+		const cancelled = new ProviderAuthFlows(host).loginProvider({
+			id: "anthropic",
+			name: "Anthropic",
+			authType: "oauth",
+		});
+		const notice = screen(overlays[0]).replace(/\s+/g, " ");
+		expect(notice).toContain("Sign in to Anthropic");
+		expect(notice).toContain(ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE);
+		expect(notice).toContain("An API key bills your platform account instead");
+		overlays[0]?.handleInput?.("\x1b");
+		await expect(cancelled).resolves.toEqual({ status: "cancelled" });
+		expect(login).not.toHaveBeenCalled();
+		expect(authStorage.get("anthropic")).toBeUndefined();
+
+		const signedIn = new ProviderAuthFlows(host).loginProvider({
+			id: "anthropic",
+			name: "Anthropic",
+			authType: "oauth",
+		});
+		overlays[1]?.handleInput?.("\r");
+		await expect(signedIn).resolves.toMatchObject({ status: "success", providerId: "anthropic", authType: "oauth" });
+		expect(login).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows no such notice before another provider's sign-in", async () => {
+		const login = vi.fn(async () => ({ access: "copilot-token", refresh: "r", expires: Date.now() + 3_600_000 }));
+		registerOAuthProvider({
+			id: "test-subscription",
+			name: "Test subscription",
+			login,
+			refreshToken: async (credentials) => credentials,
+			getApiKey: (credentials) => credentials.access,
+		});
+		const { host } = createCheckingHost();
+		try {
+			const result = new ProviderAuthFlows(host).loginProvider({
+				id: "test-subscription",
+				name: "Test subscription",
+				authType: "oauth",
+			});
+			await expect(result).resolves.toMatchObject({ status: "success" });
+			expect(login).toHaveBeenCalledTimes(1);
+		} finally {
+			unregisterOAuthProvider("test-subscription");
+		}
+	});
+
+	/* PROV-07 item 5: a sign-in that fails says so on its own dialog, not behind it, and names the API-key path there
+	   (PLAN §8: "the API-key option is in the same list; the message names it"). */
+	it("keeps a failed sign-in on its dialog, quotes the provider scrubbed, and offers an API key in the same place", async () => {
+		registerOAuthProvider({
+			id: "openai-codex",
+			name: "ChatGPT (test)",
+			login: async () => {
+				throw new Error(`Token exchange failed (403): refresh_token=${KEY}`);
+			},
+			refreshToken: async (credentials) => credentials,
+			getApiKey: (credentials) => credentials.access,
+		});
+		const { host, overlays, errorMessages } = createCheckingHost();
+		try {
+			const result = new ProviderAuthFlows(host).loginProvider({
+				id: "openai-codex",
+				name: "ChatGPT",
+				authType: "oauth",
+			});
+			await vi.waitFor(() => expect(screen(overlays[0])).toContain("Could not sign in to ChatGPT."));
+			const failure = screen(overlays[0]);
+			expect(failure).toContain("Token exchange failed (403)");
+			expect(failure).not.toContain(KEY);
+			expect(failure).toContain("An API key works instead");
+			expect(failure).toContain("Use an API key instead");
+			expect(errorMessages).toEqual([]);
+
+			overlays[0]?.handleInput?.("\x1b[B");
+			overlays[0]?.handleInput?.("\r");
+			await vi.waitFor(() => expect(overlays).toHaveLength(2));
+			expect(screen(overlays[1])).toContain("Enter API key:");
+			expect(screen(overlays[1])).toContain(API_KEY_BILLING_NOTE);
+			overlays[1]?.handleInput?.("\x1b");
+			await expect(result).resolves.toEqual({ status: "cancelled" });
+		} finally {
+			unregisterOAuthProvider("openai-codex");
+		}
+	});
+
+	it("closes a failed sign-in on Esc and still names the API-key path where the error lands", async () => {
+		registerOAuthProvider({
+			id: "openai-codex",
+			name: "ChatGPT (test)",
+			login: async () => {
+				throw new Error("The browser sign-in was denied.");
+			},
+			refreshToken: async (credentials) => credentials,
+			getApiKey: (credentials) => credentials.access,
+		});
+		const { host, overlays, errorMessages } = createCheckingHost();
+		try {
+			const result = new ProviderAuthFlows(host).loginProvider({
+				id: "openai-codex",
+				name: "ChatGPT",
+				authType: "oauth",
+			});
+			await vi.waitFor(() => expect(screen(overlays[0])).toContain("Could not sign in to ChatGPT."));
+			expect(screen(overlays[0])).toMatch(/Esc\S* close/);
+			overlays[0]?.handleInput?.("\x1b");
+			await expect(result).resolves.toEqual({ status: "failed" });
+			expect(errorMessages).toEqual([
+				"Could not sign in to ChatGPT: The browser sign-in was denied. An API key works instead: /login, then an API key.",
+			]);
+		} finally {
+			unregisterOAuthProvider("openai-codex");
+		}
 	});
 
 	it("never tests a service key, which runs no model", async () => {

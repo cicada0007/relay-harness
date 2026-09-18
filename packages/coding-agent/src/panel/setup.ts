@@ -2,14 +2,20 @@
  * First-run setup in `relay panel` (D-54): which models are connected, the default model, the Relay account, and the
  * steps a new machine goes through. Every step is measured from what is on disk, never remembered.
  *
- * Sign-ins run here, in the panel's process, and the page follows them. Subscription sign-ins only, as in the
- * terminal's onboarding: nobody is asked to paste an API key. A sign-in that finishes is tested with one small request
- * before the page calls it done (PROV-03), and a test that fails leaves the sign-in saved and says so.
+ * Sign-ins run here, in the panel's process, and the page follows them. Subscription sign-ins come first, as in the
+ * terminal's onboarding; an API key is the last row, never the one offered first (D-64 amends D-54's "subscription
+ * only"), and its field is masked. A sign-in or a key is tested with one small request before the page calls it done
+ * (PROV-03), and a test that fails leaves it saved and says so.
  */
 
 import { randomBytes } from "node:crypto";
 import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
-import { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING } from "../core/anthropic-subscription.js";
+import { scrubSecrets } from "@relay/ai/oauth";
+import { VERSION } from "../config.js";
+import {
+	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE,
+} from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
 import type { ModelRegistry } from "../core/model-registry.js";
 import { describeProviderCheck, type ProviderCheck, type ProviderCheckRunOptions } from "../core/provider-check.js";
@@ -19,10 +25,19 @@ import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../core/relay-account/logout.js";
 import { isRelayAccountLinked, loadRelayAccount } from "../core/relay-account/store.js";
 import type { SettingsManager } from "../core/settings-manager.js";
-import { getRecommendedModels, RECOMMENDED_CONNECT_PROVIDERS } from "../modes/interactive/onboarding-steps.js";
+import {
+	API_KEY_ROW,
+	FIRST_RUN_API_KEY_PROVIDERS,
+	firstRunWelcome,
+	getRecommendedModels,
+	NEVER_BILLS_FOR_MODELS,
+	RECOMMENDED_CONNECT_PROVIDERS,
+	SKIP_ROW,
+} from "../modes/interactive/onboarding-steps.js";
 import { RelaySignInDriver } from "../modes/interactive/relay-sign-in-flow.js";
 import type {
 	OnboardingStep,
+	PanelKeyProvider,
 	PanelModel,
 	PanelProvider,
 	PanelProviderCheck,
@@ -46,8 +61,7 @@ export interface SetupServices {
 /** What to know about a provider's sign-in, before it and after it. */
 const NOTICES: Record<string, { before: string; after: string }> = {
 	anthropic: {
-		before:
-			"With a Claude subscription, use by a third-party harness such as Relay draws from extra usage and is billed per token, not from your plan's limits. Manage extra usage at https://claude.ai/settings/usage.",
+		before: ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE,
 		after: ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
 	},
 };
@@ -78,8 +92,10 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 	const steps: OnboardingStep[] = [
 		{
 			id: "connect",
-			title: "Connect a model",
-			detail: "Sign in with a subscription you already have. Relay uses it to plan and to write code.",
+			// "Sign in" for providers; "connect" is for repositories (PLAN §9).
+			title: "Sign in to a model provider",
+			detail:
+				"Sign in with a subscription you already have, or use an API key, which bills your platform account. Relay uses it to plan and to write code.",
 			done: available.length > 0,
 		},
 		{
@@ -124,9 +140,12 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 	];
 
 	return {
+		welcome: { title: firstRunWelcome(VERSION), note: NEVER_BILLS_FOR_MODELS },
+		rows: { apiKey: { ...API_KEY_ROW }, skip: { ...SKIP_ROW } },
 		steps,
 		complete: steps.every((step) => step.done || step.optional),
 		providers,
+		apiKeyProviders: listKeyProviders(services),
 		...(defaultModel ? { defaultModel: `${defaultModel.provider}/${defaultModel.id}` } : {}),
 		recommendedModels: getRecommendedModels(connected, services.modelRegistry.getAll()).map(toPanelModel),
 		relay,
@@ -167,6 +186,16 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 			...(NOTICES[id] ? { notice: status.configured ? NOTICES[id].after : NOTICES[id].before } : {}),
 		};
 	});
+}
+
+/** The API-key row's platforms that this build has models for, in PLAN F1's order. */
+export function listKeyProviders(services: Pick<SetupServices, "authStorage" | "modelRegistry">): PanelKeyProvider[] {
+	const withModels = new Set(services.modelRegistry.getAll().map((model) => model.provider as string));
+	return FIRST_RUN_API_KEY_PROVIDERS.filter((id) => withModels.has(id)).map((id) => ({
+		id,
+		name: BUILT_IN_PROVIDER_DISPLAY_NAMES[id] ?? id,
+		connected: services.authStorage.getAuthStatus(id).configured,
+	}));
 }
 
 export function setDefaultModel(services: SetupServices, spec: string): string {
@@ -278,6 +307,9 @@ interface ProviderSession {
 	/** The model the running test asks, once chosen. */
 	testingModel?: string;
 }
+
+/** Longer than any provider's key; a paste this long is something else. */
+const MAX_KEY_LENGTH = 1024;
 
 /** Runs the one test request for a provider just signed in to (core/provider-check.ts in the panel's process). */
 export type ProviderCheckRunner = (
@@ -427,6 +459,48 @@ export class ProviderSignIns {
 		session.finished = true;
 		session.testingSince = undefined;
 		session.view = { ...session.view, phase: "done", ...(result ? { check: toPanelCheck(result) } : {}) };
+	}
+
+	/**
+	 * An API key from the page's masked field (the API-key row, D-64): saved where `/login` saves one, then tested as a
+	 * sign-in is. The key goes nowhere else: not into the view, the audit log, or an error.
+	 */
+	saveKey(providerId: string, key: string): ProviderSignInView {
+		if (!FIRST_RUN_API_KEY_PROVIDERS.includes(providerId)) {
+			throw new Error(
+				`The panel takes a key for ${FIRST_RUN_API_KEY_PROVIDERS.join(", ")}. Use /login in the terminal for ${providerId}.`,
+			);
+		}
+		const value = key.trim();
+		if (!value) {
+			throw new Error("Paste the key first.");
+		}
+		if (/\s/.test(value) || value.length > MAX_KEY_LENGTH) {
+			throw new Error("That does not look like one API key. Paste the key alone, with nothing around it.");
+		}
+		for (const session of this.sessions.values()) {
+			if (session.view.provider === providerId && !session.finished) {
+				throw new Error(`A sign-in to ${providerId} is still running. Cancel it first, or let it finish.`);
+			}
+		}
+		try {
+			this.authStorage.set(providerId, { type: "api_key", key: value });
+		} catch (error) {
+			throw new Error(
+				`The key was not saved: ${scrubSecrets(error instanceof Error ? error.message : String(error), [value])}`,
+			);
+		}
+		// The registry must see the key before the test can resolve it.
+		this.onConnected();
+		const id = randomBytes(9).toString("base64url");
+		const session: ProviderSession = {
+			view: { id, provider: providerId, phase: "testing", acceptsCode: false },
+			abort: new AbortController(),
+			finished: false,
+		};
+		this.sessions.set(id, session);
+		void this.test(session);
+		return this.current(id) ?? { ...session.view };
 	}
 
 	/** An answer to the provider's prompt, or the code pasted from its page. */

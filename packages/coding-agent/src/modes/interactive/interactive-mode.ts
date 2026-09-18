@@ -116,6 +116,7 @@ import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../..
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection, type ProviderCheck, providerCheckResult } from "../../core/provider-check.js";
+import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -186,7 +187,7 @@ import {
 	formatUpdateAvailableNotice,
 } from "../shared/startup-notices.js";
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
-import { getAnthropicSubscriptionAuthWarning, ProviderAuthFlows } from "./auth-flows.js";
+import { type AuthenticationResult, getAnthropicSubscriptionAuthWarning, ProviderAuthFlows } from "./auth-flows.js";
 import { AgentMessageComponent } from "./components/agent-message.js";
 import { AssistantMessageComponent } from "./components/assistant-message.js";
 import { BashExecutionComponent } from "./components/bash-execution.js";
@@ -275,10 +276,17 @@ import type {
 } from "./interactive-mode-services.js";
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
 import {
+	API_KEY_ROW,
+	describeSpendCap,
+	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
 	type OnboardingFlowOutcome,
 	type OnboardingStep,
+	parseSpendCapAnswer,
+	proposedSpendCap,
+	resumeOnboardingStep,
+	type SpendCap,
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
@@ -1877,9 +1885,23 @@ export class InteractiveMode {
 		return shouldRunOnboarding(this.getOnboardingState());
 	}
 
-	private markOnboardingShown(): void {
+	/**
+	 * First run is settled for good: finished, or put off with Skip or "not now". The step it was on is forgotten, so
+	 * the next start does not resume it.
+	 */
+	private settleOnboarding(): void {
 		if (!this.settingsManager.getOnboardingShown()) {
 			this.settingsManager.setOnboardingShown(true);
+		}
+		if (this.settingsManager.getOnboardingStep() !== undefined) {
+			this.settingsManager.setOnboardingStep(undefined);
+		}
+	}
+
+	/** The step first run is on, kept in settings so a start after the terminal closed opens on it again. */
+	private rememberOnboardingStep(step: OnboardingStep): void {
+		if (this.settingsManager.getOnboardingStep() !== step) {
+			this.settingsManager.setOnboardingStep(step);
 		}
 	}
 
@@ -1892,13 +1914,19 @@ export class InteractiveMode {
 		let outcome: TelemetryOnboardingOutcome = "aborted";
 		let flow: OnboardingFlowOutcome | undefined;
 		try {
-			this.markOnboardingShown();
-			await this.settingsManager.flush();
 			flow = await this.runOnboardingFlow();
+			// Finished or put off on purpose settles first run. Left part-way (the interrupt key) keeps the step it was
+			// on, as a terminal closed mid-way does, and the next start opens there (PLAN §8).
+			if (flow.completed || flow.notNow) {
+				this.settleOnboarding();
+			}
+			await this.settingsManager.flush();
 			outcome = flow.completed && isOnboardingModelReady(this.getOnboardingState()) ? "success" : "aborted";
 			return true;
 		} catch (error) {
 			outcome = "error";
+			// A flow that throws would throw again at every start; settling it keeps the terminal usable.
+			this.settleOnboarding();
 			throw error;
 		} finally {
 			const model = this.getCurrentModel();
@@ -1919,14 +1947,17 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * First run: connect a provider, choose a model, confirm.
+	 * First run: sign in to a model provider, choose a model, set a spend cap, confirm.
 	 *
 	 * This used to open the model menu directly, which meant a new user's first
 	 * screen was 1,144 models in alphabetical order, nearly all of them marked
 	 * "sign in" — a catalogue rather than a decision, opening on whichever provider
-	 * sorts first. The steps here ask the two questions that actually have to be
+	 * sorts first. The steps here ask the questions that actually have to be
 	 * answered, in the order they depend on each other, and the model list is
-	 * narrowed to the provider the user just connected.
+	 * narrowed to the provider the user just signed in to.
+	 *
+	 * Each step is remembered in settings as it opens. Finishing, Skip and Esc ("not now") settle first run; the
+	 * interrupt key, or the terminal closing, leaves it part-way, and the next start opens on the same step.
 	 *
 	 * One overlay is mounted for the whole flow and its body is swapped per step.
 	 * There is deliberately no conceal()/show() pair as in showConfigurationMenu:
@@ -1948,13 +1979,20 @@ export class InteractiveMode {
 			let handle: OverlayHandle | undefined;
 			let settled = false;
 			let removed = false;
-			// Where the flow opens, computed once. `lastStep` starts here rather than at
-			// a literal, so an abort on the very first screen reports the screen the
-			// user was actually looking at.
-			const initialStep: OnboardingStep = this.connectionConfiguredProviders.size > 0 ? "choose" : "connect";
+			// Where the flow opens, computed once: the step it was left on, when that still makes sense. `lastStep`
+			// starts here rather than at a literal, so an abort on the very first screen reports the screen the user was
+			// actually looking at.
+			const initialStep: OnboardingStep = resumeOnboardingStep(
+				this.settingsManager.getOnboardingStep(),
+				this.connectionConfiguredProviders.size > 0,
+			);
 			let lastStep: OnboardingStep = initialStep;
 			let providerConnected = false;
+			// The spend cap is asked once per flow; changing the model afterwards goes straight back to the last step.
+			let capAnswered = false;
+			let capLine: string | undefined;
 			let menu: OnboardingMenuComponent;
+			this.rememberOnboardingStep(initialStep);
 
 			const hide = () => {
 				if (removed) return;
@@ -1962,18 +2000,19 @@ export class InteractiveMode {
 				handle?.hide();
 				this.ui.requestRender();
 			};
-			const finish = (completed: boolean) => {
+			const finish = (end: "completed" | "not_now" | "left") => {
 				if (settled) return;
 				settled = true;
 				hide();
-				resolve({ completed, lastStep, providerConnected });
-			};
-			const goTo = (step: OnboardingStep) => {
-				lastStep = step;
-				menu.setActiveStep(step);
+				if (end === "not_now") {
+					this.showStatus(`Setup put off. /login signs in to a model provider whenever you are ready.`);
+				} else if (end === "left") {
+					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
+				}
+				resolve({ completed: end === "completed", notNow: end === "not_now", lastStep, providerConnected });
 			};
 			// The extra-usage notice is only knowable asynchronously, and the ready
-			// step is only ever reached from the async model handler below, so the
+			// step is only ever reached from an async handler below, so the
 			// summary the constructor gets is the same minus a warning it cannot need yet.
 			let readyWarning: string | undefined;
 			// The connection test's timed line (PROV-03). Its status line goes to the chat, which this overlay covers, so
@@ -1989,6 +2028,7 @@ export class InteractiveMode {
 							? [{ label: "test", value: `${lastCheck.provider}: ${providerCheckResult(lastCheck)}` }]
 							: []),
 						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
+						...(capLine ? [{ label: "spend cap", value: capLine }] : []),
 						{ label: "config", value: getAgentDir() },
 					],
 					...(readyWarning ? { warning: readyWarning } : {}),
@@ -1996,36 +2036,109 @@ export class InteractiveMode {
 			};
 			const summarise = async (): Promise<OnboardingReadySummary> => {
 				readyWarning = await getAnthropicSubscriptionAuthWarning(this.modelRegistry, this.getCurrentModel());
+				// Resumed on the last screen, the cap was answered by an earlier start: the file says what it was.
+				if (capLine === undefined) {
+					const policy = await readOrgPolicy().catch(() => undefined);
+					if (policy?.maxUsdPerTask !== undefined && policy.maxUsdPerDay !== undefined) {
+						capLine = `${describeSpendCap({ perTaskUsd: policy.maxUsdPerTask, perDayUsd: policy.maxUsdPerDay })} (${orgPolicyPath()})`;
+					}
+				}
 				return summariseRows();
 			};
+			// The spend cap proposed is policies.json's own where it has one, so Enter never changes a cap set on purpose.
+			const proposeSpendCap = async (): Promise<SpendCap> => {
+				try {
+					return proposedSpendCap(await readOrgPolicy());
+				} catch (error) {
+					menu.showSpendCapProblem(error instanceof Error ? error.message : String(error));
+					return FIRST_RUN_SPEND_CAP;
+				}
+			};
+			let proposal: SpendCap = FIRST_RUN_SPEND_CAP;
+			const goTo = (step: OnboardingStep) => {
+				lastStep = step;
+				this.rememberOnboardingStep(step);
+				menu.setActiveStep(step);
+				if (step === "cap") {
+					void proposeSpendCap().then((cap) => {
+						proposal = cap;
+						if (!settled) menu.setSpendCapProposal(cap);
+					});
+				}
+				if (step === "ready") {
+					void summarise().then((summary) => {
+						if (!settled) menu.updateReadySummary(summary);
+					});
+				}
+			};
 
+			/** A sign-in or a key that worked: on to choosing a model among what it brought. */
+			const connected = (result: AuthenticationResult) => {
+				if (settled) return;
+				// Reclaim focus before anything else: the sign-in mounts its own
+				// overlay above this one and pops it on completion, and showOverlay
+				// snapshots the focus target at push time.
+				handle?.focus();
+				menu.refreshAuthentication();
+				if (result.status !== "success") return;
+				providerConnected = true;
+				if (result.check) lastCheck = result.check;
+				menu.markStepComplete("connect");
+				const catalog = this.getCachedModelCandidates();
+				menu.updateModels(
+					this.getCurrentModel(),
+					getRecommendedModels(this.connectionConfiguredProviders, catalog),
+					this.connectionConfiguredProviders,
+				);
+				goTo("choose");
+			};
+			const failed = (error: unknown) => {
+				handle?.focus();
+				if (!settled) this.showError(error instanceof Error ? error.message : String(error));
+			};
 			const connect = (provider: AuthSelectorProvider) => {
 				if (settled) return;
+				void authFlows.loginProvider(provider).then(connected).catch(failed);
+			};
+			// The API-key row: the key providers, then the masked key entry that says which bill a key lands on.
+			const connectWithKey = () => {
+				if (settled) return;
 				void authFlows
-					.loginProvider(provider)
-					.then(async (result) => {
-						if (settled) return;
-						// Reclaim focus before anything else: loginProvider mounts its own
-						// overlay above this one and pops it on completion, and showOverlay
-						// snapshots the focus target at push time.
-						handle?.focus();
-						menu.refreshAuthentication();
-						if (result.status !== "success") return;
-						providerConnected = true;
-						if (result.check) lastCheck = result.check;
-						menu.markStepComplete("connect");
-						const catalog = this.getCachedModelCandidates();
-						menu.updateModels(
-							this.getCurrentModel(),
-							getRecommendedModels(this.connectionConfiguredProviders, catalog),
-							this.connectionConfiguredProviders,
-						);
-						goTo("choose");
+					.runLogin({
+						authType: "api_key",
+						modelProvidersOnly: true,
+						title: "Sign in with an API key",
+						subtitle: `A key ${API_KEY_ROW.detail}, not a subscription. Choose whose key it is.`,
 					})
-					.catch((error) => {
-						handle?.focus();
-						if (!settled) this.showError(error instanceof Error ? error.message : String(error));
-					});
+					.then(connected)
+					.catch(failed);
+			};
+			const saveSpendCap = async (answer: string) => {
+				const parsed = parseSpendCapAnswer(answer, proposal);
+				if (parsed.kind === "invalid") {
+					menu.showSpendCapProblem(parsed.message);
+					return;
+				}
+				if (parsed.kind === "none") {
+					capLine = "none";
+				} else {
+					try {
+						await writeSpendCeilings({
+							maxUsdPerTask: parsed.cap.perTaskUsd,
+							maxUsdPerDay: parsed.cap.perDayUsd,
+						});
+					} catch (error) {
+						menu.showSpendCapProblem(
+							`The spend cap was not saved: ${error instanceof Error ? error.message : String(error)} Type none to go on without one.`,
+						);
+						return;
+					}
+					capLine = `${describeSpendCap(parsed.cap)} (${orgPolicyPath()})`;
+				}
+				if (settled) return;
+				capAnswered = true;
+				menu.markStepComplete("cap");
+				goTo("ready");
 			};
 
 			menu = new OnboardingMenuComponent({
@@ -2046,6 +2159,8 @@ export class InteractiveMode {
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
+				onApiKey: connectWithKey,
+				onSkip: () => finish("not_now"),
 				onSelectModel: (model) => {
 					void (async () => {
 						try {
@@ -2056,13 +2171,14 @@ export class InteractiveMode {
 							await this.completeModelSelection(model);
 							if (settled) return;
 							menu.markStepComplete("choose");
-							menu.updateReadySummary(await summarise());
-							goTo("ready");
+							goTo(capAnswered ? "ready" : "cap");
 						} catch (error) {
-							handle?.focus();
-							if (!settled) this.showError(error instanceof Error ? error.message : String(error));
+							failed(error);
 						}
 					})();
+				},
+				onSpendCap: (answer) => {
+					void saveSpendCap(answer);
 				},
 				onReadyChoice: (choice) => {
 					if (choice === "Change model") {
@@ -2070,14 +2186,18 @@ export class InteractiveMode {
 						return;
 					}
 					menu.markStepComplete("ready");
-					finish(true);
+					finish("completed");
 				},
 				onBack: () => {
 					if (lastStep === "choose") goTo("connect");
-					else if (lastStep === "ready") goTo("choose");
+					else if (lastStep === "cap") goTo("choose");
+					else if (lastStep === "ready") goTo("cap");
 				},
-				onCancel: () => finish(false),
+				onCancel: () => finish("not_now"),
+				onLeave: () => finish("left"),
 			});
+			// Opened on a later step (resumed): what that step shows is read now, as goTo would.
+			if (initialStep === "cap" || initialStep === "ready") goTo(initialStep);
 			// Last statement: the overlay must mount synchronously (ENG-4658).
 			handle = this.showFullPaneOverlay(menu, 96);
 		});
