@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	cachedPlan,
+	describePlan,
 	FREE_PLAN,
 	fetchPlan,
 	PLAN_GRACE_MS,
@@ -199,6 +200,42 @@ describe("the plan this machine is on", () => {
 		// And --refresh asks anyway.
 		expect((await relayPlan({ agentDir, ports: { fetch: counted }, refresh: true })).freshness).toBe("server");
 		expect(asked).toBe(2);
+	});
+
+	it("answers from the cache with everything the server said, not only the plan's name", async () => {
+		/* The cache is read back through parsePlan, like any answer. Written in
+		   the agent's own field names it came back with no trial or renewal
+		   date, no sandbox minutes, and the plan table's limits in place of the
+		   server's — so `relay plan` read "free trial until" and 0 minutes for
+		   the hour after every fresh answer. */
+		const agentDir = scratchAgentDir();
+		const trial = {
+			...TEAM_ANSWER,
+			plan: "pro",
+			source: "trial",
+			team: null,
+			trial_ends_at: "2026-10-02T00:00:00.000Z",
+			renews_at: null,
+			limits: { queue_repositories: 3, unattended: true, router: false, sandbox_checks: true },
+		};
+		const fresh = await relayPlan({ agentDir, ports: { fetch: answering(trial) } });
+
+		const cached = await relayPlan({ agentDir, ports: { fetch: failing } });
+
+		expect(cached.freshness).toBe("cache");
+		expect(cached.plan).toEqual(fresh.plan);
+		expect(cached.plan).toEqual(parsePlan(trial));
+		expect(cached.plan.sandbox?.availableMinutes).toBe(2959);
+		// The limits the server set, not the plan table's.
+		expect(cached.plan.limits).toEqual({
+			queueRepositories: 3,
+			unattended: true,
+			router: false,
+			sandboxChecks: true,
+		});
+		expect(describePlan(cached)).toBe("Pro, free trial until 2026-10-02");
+		// A session reads the same file.
+		expect(cachedPlan(agentDir).plan).toEqual(fresh.plan);
 	});
 
 	it("KEEPS A PAID PLAN FOR THREE DAYS when the server cannot be reached", async () => {
