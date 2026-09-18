@@ -45,13 +45,33 @@ export interface ReportData {
 	timeline: DatedLine[];
 }
 
-/** A command the blueprint names that this machine did not use: it failed here, or setup's guard put it off. */
+/**
+ * A command that is not a gate on this machine. failed: the blueprint names it and it failed here. deferred: setup's
+ * guard put it off. left_out: setup left it out of the file when it failed, and it is listed only while a task is
+ * queued to fix it or once it passed on such a task's branch (REPO-06).
+ */
 export interface NotGate {
 	field: "initialize" | "test" | "lint" | "build";
 	command: string;
 	/** What the setup record says about it. */
 	reason: string;
-	kind: "failed" | "deferred";
+	kind: "failed" | "deferred" | "left_out";
+	/** The branch setup tried it on, when the record says: a task that builds on another starts from elsewhere. */
+	base?: string;
+	/** The queued task chosen to fix it (REPO-06). */
+	fix?: { id: string; title: string };
+	/** The task branch it passed on (REPO-06). It becomes a gate once it passes on the base, once that is merged. */
+	passedOn?: { task: string; branch: string };
+}
+
+/** How the command a verified task was chosen to fix went on the task's branch (REPO-06). */
+export interface ReportFix {
+	field: string;
+	command: string;
+	branch: string;
+	outcome: "passed" | "failed" | "timed out" | "not tried";
+	/** How it failed, or why it was not tried. */
+	detail?: string;
 }
 
 /**
@@ -84,6 +104,8 @@ export interface ReportTask {
 	sandboxes?: ReportSandbox[];
 	/** Checks that ran on this machine when a sandbox was wanted (D-50). */
 	fallbacks?: ReportFallback[];
+	/** The failing setup command the task was chosen to fix, as it went on the task's branch (REPO-06). */
+	fix?: ReportFix;
 	state: TaskState;
 	/** How the last attempt ended. */
 	outcome?: AttemptOutcome;

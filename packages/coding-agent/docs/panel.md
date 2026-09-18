@@ -54,11 +54,21 @@ The page opens with Relay's version and "Relay never bills for models; this uses
 
 #### First tasks
 
-Three things Relay could do first on the repository, the same three `relay queue suggest` prints ([Suggest a first task](queue.md#suggest-a-first-task)): tests setup found failing, small open issues labelled `good first issue`, `help wanted` or `bug` with no open linked pull request, lint errors, coverage gaps from a report the repository already has, and TODO notes. Each shows where it came from, the files it touches, and **What the task will say**, its brief word for word.
+Three things Relay could do first on the repository, the same three `relay queue suggest` prints ([Suggest a first task](queue.md#suggest-a-first-task)): the test and lint commands setup found failing, one each, then small open issues labelled `good first issue`, `help wanted` or `bug` with no open linked pull request, coverage gaps from a report the repository already has, and TODO notes. Each shows where it came from, the files it touches, and **What the task will say**, its brief word for word. A task added from a failing command is linked to it: the command is one of the task's own gates, so the task is verified only once the command passes on its branch, and it becomes a gate for other tasks once that branch is merged ([When a fix becomes a gate](queue.md#when-a-fix-becomes-a-gate)). The run's page shows the command's pass on the branch.
 
-**Add to the queue** adds it with that brief, and the audit log records it as a `task.add` with the kind of suggestion. Nothing starts: a run is started from the run step or the queue, as for any task. A suggestion already in the queue is not offered again, and one the page still shows after that is refused with a line saying so.
+**Add to the queue** adds it with that brief, and the audit log records it as a `task.add` with the kind of suggestion. Nothing starts. When it is the queue's first task, its [contract](#the-contract) follows under the suggestions on a repository's page; on Get started the page moves on to the run step, which shows it. A suggestion already in the queue is not offered again, and one the page still shows after that is refused with a line saying so.
 
 Without a GitHub token, or when origin is not on GitHub, a line under the suggestions says issues are not among them. The suggestions are kept for ten minutes per repository, and read again at once when setup runs again or the queue changes.
+
+#### The contract
+
+Before a queue's first task runs, the panel shows the lines the terminal shows ([The contract before the first task](queue.md#the-contract-before-the-first-task)): the task, what makes it done (the test, lint and build commands verified on this machine, the command a fix task fixes, and the files it may not change), its budgets, its branch, what comes back, and how long the run lives. The first task is the one task waiting in a queue that has never started one.
+
+- **Where.** Get started's run step shows it for a queue at its first task, in place of the start controls, and a repository's page shows it under a suggestion added there.
+- **Run** starts the queue's run as the run step does. On Free the run is attached to the panel, and Run takes a second click ([Runs on Free](#runs-on-free)).
+- **Edit** changes the brief and the budgets, held to the ceilings like any budget. The audit log records a brief change as `task.brief` with its length, never its words, and a task that has started keeps its brief.
+- **Not now** leaves the task in the queue. Nothing starts, and Get started shows the usual start controls.
+- **Result** is a pull request only when origin is on GitHub and GitHub says your token can push there; otherwise a branch only, and why.
 
 ### Overview
 
@@ -99,7 +109,7 @@ A live run can be stopped from its header. On Free, a run this panel started is 
 
 On Free, work runs only while something you have open is running it: a terminal, or the panel.
 
-- **Before it starts.** Every control that starts a run — Start a run on a queue, the last step of Get started, Resume on the Overview, and the board's run button — says: "On Free, this run works while the panel is open. Closing the panel stops it and puts its task back in the queue." It needs a second click. If your plan changed to Free after the page loaded, for example when a trial ended, nothing starts: the page says so and asks again.
+- **Before it starts.** Every control that starts a run — Start a run on a queue, the last step of Get started, a first task's contract, Resume on the Overview, and the board's run button — says: "On Free, this run works while the panel is open. Closing the panel stops it and puts its task back in the queue." It needs a second click. If your plan changed to Free after the page loaded, for example when a trial ended, nothing starts: the page says so and asks again.
 - **While it runs.** The queue page says the run is attached to the panel, and the run's page marks it.
 - **Closing the panel stops it.** Ctrl+C, closing its terminal, or stopping the process any other way — even a `kill -9` — stops the run, and its running attempt goes back to the queue and resumes on the next run, exactly as after `relay queue stop`. When the panel shuts down it stops the run itself; when it cannot, the run notices within a few seconds that the panel is gone.
 - **Pro, Team and Enterprise** start the same controls detached: the run keeps going after the panel closes.

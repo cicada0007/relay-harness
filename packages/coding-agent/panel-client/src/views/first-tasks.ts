@@ -3,12 +3,14 @@
  * first on the repository, each with where it came from and the files it touches, and a way to write one's own. The
  * terminal's `relay queue suggest` shows the same three.
  *
- * Adding one puts it in the queue with its brief, and nothing starts: a run is started on its own, as for any task.
+ * Adding one puts it in the queue with its brief, and nothing starts. When it is the queue's first task, its contract
+ * follows under the suggestions (REPO-12): what it is held to and what comes back, then Run, Edit or Not now.
  */
 
 import type { PanelSuggestion, PanelSuggestions } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
 import { type Child, h, replace, toast } from "../dom.js";
+import { type ContractCard, contractCard } from "./contract.js";
 
 const COUNT_WORDS = ["Nothing", "One thing", "Two things", "Three things"] as const;
 
@@ -29,6 +31,8 @@ export function firstTasks(options: {
 	/** The line under the suggestions that says where to write one's own task. */
 	ownTask: Child;
 	onAdded?: (task: AddedTask) => void;
+	/** Show the added task's contract under the suggestions (REPO-12). On unless the page shows it elsewhere. */
+	contract?: boolean;
 }): FirstTasks {
 	const element = h("div", { class: "stack" });
 	let key: string | undefined;
@@ -40,6 +44,8 @@ export function firstTasks(options: {
 	const added = new Map<string, string>();
 	// What is being added now: a second click before the first answers would add the same task twice.
 	const adding = new Set<string>();
+	// REPO-12: the contract of the task just added, while it is the queue's first task and the person has not decided.
+	let contract: ContractCard | undefined;
 
 	const load = (): void => {
 		const wanted = key;
@@ -70,6 +76,7 @@ export function firstTasks(options: {
 				added.set(suggestion.id, task.id);
 				toast(`Added as ${task.id}. It waits in the queue until a run starts.`);
 				options.onAdded?.(task);
+				if (options.contract !== false) showContract(wanted, task.id);
 			})
 			.catch((error: Error) => toast(error.message, "error"))
 			.finally(() => {
@@ -77,6 +84,19 @@ export function firstTasks(options: {
 				render();
 			});
 	};
+
+	/** The added task's contract, when it is the queue's first task; otherwise the queue already has work, and runs it. */
+	function showContract(queueKey: string, taskId: string): void {
+		const card = contractCard(queueKey, {
+			taskId,
+			onDone: () => {
+				if (contract === card) contract = undefined;
+				render();
+			},
+		});
+		contract = card;
+		void card.load().then(() => render());
+	}
 
 	function render(): void {
 		replace(element, ...body());
@@ -114,6 +134,7 @@ export function firstTasks(options: {
 				{ class: "stack", style: "list-style: none; margin: 0; padding: 0" },
 				value.suggestions.map((suggestion) => card(suggestion)),
 			),
+			contract?.element ?? null,
 			h("p", { class: "faint small" }, options.ownTask),
 			notes,
 		];
@@ -157,6 +178,7 @@ export function firstTasks(options: {
 		show(queueKey) {
 			if (queueKey === key) return;
 			key = queueKey;
+			contract = undefined;
 			load();
 		},
 		reload: load,

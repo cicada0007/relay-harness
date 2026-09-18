@@ -11,10 +11,14 @@ import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+	type AwaitingMerge,
 	addDetachedWorktree,
 	applySetupSteps,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	baseCommit,
+	branchPassOf,
+	commandsAwaitingMerge,
 	type DeferredCommand,
 	describeBlueprintContents,
 	describeOutcome,
@@ -302,9 +306,18 @@ export async function trySetupCommands(
 	if (text !== before) {
 		announceSaved(input, await writeBlueprint(repo, text), final);
 	}
+	// REPO-06: which targets had passed on a task's branch, read before the steps replace their entries.
+	const passes = new Map(
+		targets.flatMap((target) => {
+			const pass = branchPassOf(
+				record.unverified.find((entry) => entry.field === target.field && entry.command === target.command),
+			);
+			return pass ? [[`${target.field} ${target.command}`, pass] as const] : [];
+		}),
+	);
 	const at = new Date().toISOString();
 	record = {
-		...forgetReplaced(applySetupSteps(record, results, at), targets, final),
+		...forgetReplaced(applySetupSteps(record, results, at, commit), targets, final),
 		base: input.baseBranch,
 		...(commit ? { commit } : {}),
 		relay: VERSION,
@@ -312,7 +325,15 @@ export async function trySetupCommands(
 	await writeSetupRecord(input.queueDir, record);
 	for (const target of targets) {
 		const step = results.find((entry) => entry.field === target.field && entry.command === target.command);
-		if (step && step.outcome !== "passed") {
+		const pass = passes.get(`${target.field} ${target.command}`);
+		if (step && pass) {
+			// REPO-06: the base now has what the branch had, or it has not yet.
+			log(
+				step.outcome === "passed"
+					? `${target.field} \`${target.command}\` passes on ${input.baseBranch} now, so it is a gate from this run on (it had passed on ${pass.branch})`
+					: `${target.field} \`${target.command}\` still fails on ${input.baseBranch}, so it is not a gate yet: it passes on ${pass.branch}, and becomes a gate once that branch is merged`,
+			);
+		} else if (step && step.outcome !== "passed") {
 			log(
 				final[target.field].includes(target.command)
 					? `not a gate until it passes: ${target.field} \`${target.command}\`. Fix it in ${BLUEPRINT_PATH} and run \`${APP_NAME} queue run\` again, which tries it first`
@@ -360,6 +381,9 @@ async function readBlueprintText(repo: string): Promise<string> {
  * Checks a blueprint that is already there against the record beside the queue. With no record, the file was written
  * before this machine kept one, by hand, by a teammate or by an earlier relay, and its commands are taken as they are,
  * as they always were (D-09). Otherwise whatever is new, changed or put off is tried before it can be a gate.
+ *
+ * REPO-06: so is a failing command that passed on the branch of a task chosen to fix it, once the base has moved past
+ * the last commit it failed on. A pass on the branch never made it a gate; a pass here, once the branch is merged, does.
  */
 async function verifyChangedCommands(
 	input: SetupInput,
@@ -377,14 +401,38 @@ async function verifyChangedCommands(
 		await writeSetupRecord(input.queueDir, record);
 	}
 	const pending = pendingSetupCommands(blueprint, record);
-	if (pending.length === 0) {
+	const awaiting = (await commandsToTryAfterMerge(input, record)).filter(
+		(entry) => !pending.some((other) => other.field === entry.field && other.command === entry.command),
+	);
+	if (pending.length === 0 && awaiting.length === 0) {
 		return { blueprint: verifiedBlueprint(blueprint, record), notYetVerified: [], steps: [] };
 	}
-	const named = pending.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
-	input.log?.(
-		`${pending.length === 1 ? "1 command is" : `${pending.length} commands are`} new, changed or put off since setup (${named}): trying ${pending.length === 1 ? "it" : "each"} once on ${input.baseBranch} before any task, since only a command that passes is a gate`,
-	);
-	return trySetupCommands({ ...input, commands: pending });
+	if (pending.length > 0) {
+		const named = pending.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
+		input.log?.(
+			`${pending.length === 1 ? "1 command is" : `${pending.length} commands are`} new, changed or put off since setup (${named}): trying ${pending.length === 1 ? "it" : "each"} once on ${input.baseBranch} before any task, since only a command that passes is a gate`,
+		);
+	}
+	for (const entry of awaiting) {
+		input.log?.(
+			`${entry.field} \`${entry.command}\` passed on ${entry.pass.branch}: trying it once on ${input.baseBranch} before any task, since it becomes a gate once it passes there`,
+		);
+	}
+	return trySetupCommands({
+		...input,
+		commands: [...pending, ...awaiting.map(({ field, command }) => ({ field, command }))],
+	});
+}
+
+/**
+ * The failing commands a task's branch fixed, which the base may now have (REPO-06): those the base has moved past the
+ * last commit they failed on. Git is asked for the base's commit only when there is such a command.
+ */
+async function commandsToTryAfterMerge(input: SetupInput, record: SetupRecord): Promise<AwaitingMerge[]> {
+	if (commandsAwaitingMerge(record, undefined).length === 0) {
+		return [];
+	}
+	return commandsAwaitingMerge(record, await baseCommit(input.identity.path, input.baseBranch));
 }
 
 /**

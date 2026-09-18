@@ -5,6 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { TaskProfile, WorkerTier } from "./route.js";
 import {
 	AUTONOMY_LEVELS,
+	type CommandToFix,
+	GATE_FIELDS,
 	type QueueFile,
 	type QueuePause,
 	type QueueQuarantine,
@@ -48,6 +50,8 @@ export interface NewTask {
 	profile?: TaskProfile;
 	suggestedTier?: WorkerTier;
 	planId?: string;
+	/** The failing setup command the task is to make pass, from a "fix the failing tests" suggestion (REPO-06). */
+	fixes?: CommandToFix;
 }
 
 export interface AddedTask {
@@ -123,6 +127,10 @@ export class QueueStore {
 		}
 		const source = input.source ?? { kind: "text" };
 		const doneCriteria = (input.doneCriteria ?? []).map((criterion) => criterion.trim()).filter(Boolean);
+		const fixes = input.fixes === undefined ? undefined : commandToFix(input.fixes);
+		if (input.fixes !== undefined && !fixes) {
+			throw new Error("A task can fix only a test, lint or build command.");
+		}
 		return this.mutate((queue) => {
 			if (source.kind === "issue") {
 				const existing = queue.tasks.find(
@@ -156,6 +164,7 @@ export class QueueStore {
 				...(input.profile ? { profile: { ...input.profile } } : {}),
 				...(input.suggestedTier ? { suggestedTier: input.suggestedTier } : {}),
 				...(input.planId ? { planId: input.planId } : {}),
+				...(fixes ? { fixes } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
@@ -173,8 +182,11 @@ export class QueueStore {
 	/**
 	 * Takes the next task to run: priority first, then arrival. A task waits until the task it depends on is verified,
 	 * and is parked when that task was parked or removed, so the queue never waits on work that will not come.
+	 *
+	 * `claimable` narrows which tasks this run may take; the others are left queued as they are. A run with no gate takes
+	 * only tasks that bring their own (REPO-12).
 	 */
-	claimNext(now = Date.now()): Promise<Claim> {
+	claimNext(now = Date.now(), claimable?: (task: Task) => boolean): Promise<Claim> {
 		return this.mutate((queue) => {
 			if (queue.paused) {
 				return { parked: [], paused: { ...queue.paused } };
@@ -185,6 +197,9 @@ export class QueueStore {
 					continue;
 				}
 				if (task.dependsOn !== undefined && findTask(queue, task.dependsOn).status !== "verified") {
+					continue;
+				}
+				if (claimable && !claimable(structuredClone(task))) {
 					continue;
 				}
 				task.status = "running";
@@ -331,6 +346,28 @@ export class QueueStore {
 	}
 
 	/**
+	 * Replaces a waiting task's brief: what its agent is asked to do, as the contract screen's Edit changes it before the
+	 * task first runs (REPO-12). The title stays, since it is what sync sends (D-57). A task that has started keeps its
+	 * brief: a parked one is told what changed with `retryTask`'s note, and a running one through the control channel.
+	 */
+	async setBrief(id: string, brief: string, now = Date.now()): Promise<Task> {
+		const text = brief.trim();
+		if (!text) {
+			throw new Error("A task needs some text.");
+		}
+		return this.update(
+			id,
+			(task) => {
+				if (task.status !== "queued") {
+					throw new Error(`Task ${id} is ${task.status}; only a queued task's brief can change.`);
+				}
+				task.brief = text;
+			},
+			now,
+		);
+	}
+
+	/**
 	 * Changes a task's budgets. A running attempt keeps the budgets it started with unless the run is told through the
 	 * control channel; the next attempt uses these.
 	 */
@@ -380,6 +417,7 @@ export class QueueStore {
 				.map((line) => (line ? `> ${line}` : ">"))
 				.join("\n");
 			const created: Task[] = [];
+			const fixes = commandToFix(original.fixes);
 			for (const [index, text] of texts.entries()) {
 				const seq = queue.nextSeq;
 				queue.nextSeq++;
@@ -388,6 +426,8 @@ export class QueueStore {
 				const slug = uniqueSlug(queue, slugify(title) || partId);
 				const previous = created.at(-1);
 				const dependsOn = previous ? previous.id : original.dependsOn;
+				// REPO-06: the last part builds on all the others, so its branch is where the whole fix is to be tried.
+				const last = index === texts.length - 1;
 				const task: Task = {
 					id: partId,
 					slug,
@@ -404,6 +444,7 @@ export class QueueStore {
 					budgets: { ...original.budgets },
 					history: [],
 					splitFrom: original.id,
+					...(last && fixes ? { fixes } : {}),
 					createdAt: now,
 					updatedAt: now,
 				};
@@ -606,6 +647,17 @@ function renumber(tasks: Task[]): void {
 	for (const [index, task] of tasks.entries()) {
 		task.seq = start + index;
 	}
+}
+
+/**
+ * A task's command to fix (REPO-06), or undefined when `value` is not one. What a queue file holds may be old or edited
+ * by hand, so it is read through this before anything runs it.
+ */
+export function commandToFix(value: unknown): CommandToFix | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { field, command } = value as Record<string, unknown>;
+	const gate = GATE_FIELDS.find((candidate) => candidate === field);
+	return gate && typeof command === "string" && command.trim() ? { field: gate, command } : undefined;
 }
 
 function checkBudgets(budgets: Partial<TaskBudgets>): void {

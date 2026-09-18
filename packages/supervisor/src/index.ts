@@ -120,6 +120,7 @@ export {
 	type TodoFile,
 	type TodoNote,
 } from "./first-task.js";
+export { hasOwnGate, taskCommands } from "./fix-command.js";
 export {
 	type CommandOptions,
 	commandSucceeded,
@@ -131,15 +132,18 @@ export {
 } from "./gates.js";
 export {
 	addDetachedWorktree,
+	baseCommit,
 	currentBranch,
 	defaultBaseBranch,
 	type FileChangeStatus,
 	headCommit,
 	mainCheckout,
+	mergeBase,
 	removeWorktree,
 	workingTreeChanges,
 } from "./git.js";
 export {
+	canPushTo,
 	createPullRequest,
 	GitHubError,
 	type GitHubTokenSource,
@@ -243,9 +247,13 @@ export {
 } from "./route.js";
 export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
 export {
+	type AwaitingMerge,
 	applySetupSteps,
+	type BranchPass,
+	branchPassOf,
 	type CommandOrigin,
 	type CommitOffer,
+	commandsAwaitingMerge,
 	describeBlueprintContents,
 	describeOutcome,
 	emptySetupRecord,
@@ -259,6 +267,7 @@ export {
 	pendingSetupCommands,
 	projectSetup,
 	readSetupRecord,
+	recordBranchPass,
 	recordFoundBlueprint,
 	runSetupStep,
 	SETUP_GUARD_MS,
@@ -270,6 +279,7 @@ export {
 	setupRecordPath,
 	testCounts,
 	type UnverifiedCommand,
+	updateSetupRecord,
 	type VerificationRecord,
 	type VerifiedCommand,
 	verifiedBlueprint,
@@ -298,6 +308,7 @@ export {
 	type AddedTask,
 	acquireSupervisorLock,
 	type Claim,
+	commandToFix,
 	DEFAULT_TURN_BUDGET,
 	findTask,
 	HEARTBEAT_INTERVAL_MS,
@@ -332,4 +343,4 @@ export {
 	type SupervisorSummary,
 } from "./supervisor.js";
 export type * from "./types.js";
-export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY } from "./types.js";
+export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY, GATE_FIELDS } from "./types.js";

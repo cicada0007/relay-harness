@@ -218,6 +218,11 @@ export function needsYou(data: ReportData): NeedsItem[] {
 				text: `Finish ${label}: the run ended before it did. Run \`relay queue run\` again to continue it`,
 			});
 		}
+		// REPO-06: a pass is said by its command's line above, which setup.json keeps until the command is a gate.
+		const trial = fixTrialLine(task, label);
+		if (trial) {
+			items.push({ kind: "unverified", text: trial });
+		}
 
 		const failing = failingTests(task);
 		if (failing.length > 0) {
@@ -338,12 +343,50 @@ export function needsYou(data: ReportData): NeedsItem[] {
 }
 
 /** A blueprint command this machine did not use, said as what the person must know and do. */
-function notGateLine(entry: NotGate, base: string): string {
+function notGateLine(entry: NotGate, reportBase: string): string {
 	const used = entry.field === "initialize" ? "run before the tasks" : "a gate";
+	const base = entry.base ?? reportBase;
 	if (entry.kind === "deferred") {
 		return `\`${entry.command}\` (${entry.field}) was put off by setup's ten-minute guard, so it was not ${used} and the tasks were verified without it. The next \`relay queue run\` tries it first, or try it now from the repository's page in \`relay panel\``;
 	}
-	return `\`${entry.command}\` is in the blueprint's ${entry.field} but was not ${used} on this machine, because it did not pass on ${base}: ${firstLine(entry.reason)}. The tasks were verified without it. Fix it in ${BLUEPRINT_PATH}, or fix what it needs here, and run \`relay queue run\` again, which tries it first`;
+	// REPO-12: the task chosen to fix it had it as its own gate, so only the others were verified without it.
+	const tasks = entry.passedOn ? `tasks other than ${entry.passedOn.task}` : "tasks";
+	const said =
+		entry.kind === "left_out"
+			? `\`${entry.command}\` (${entry.field}) did not pass on ${base} when setup tried it, so it is not ${used} on this machine and the ${tasks} were verified without it: ${firstLine(entry.reason)}`
+			: `\`${entry.command}\` is in the blueprint's ${entry.field} but was not ${used} on this machine, because it did not pass on ${base}: ${firstLine(entry.reason)}. The ${tasks} were verified without it. Fix it in ${BLUEPRINT_PATH}, or fix what it needs here, and run \`relay queue run\` again, which tries it first`;
+	return [said, ...fixSentences(entry)].join(". ");
+}
+
+/**
+ * What is being done about a command that is not a gate (REPO-06): the branch it passes on, which makes it a gate once
+ * merged, and the task queued to fix it.
+ */
+function fixSentences(entry: NotGate): string[] {
+	const sentences: string[] = [];
+	if (entry.passedOn) {
+		sentences.push(
+			`It passes on \`${entry.passedOn.branch}\`, the branch of ${entry.passedOn.task}, and it becomes a gate once that branch is merged: the first \`relay queue run\` after that tries it before any task`,
+		);
+	}
+	if (entry.fix) {
+		sentences.push(
+			`${entry.fix.id} ${entry.fix.title} is queued to fix it, and it becomes a gate once that task is verified and its branch merged`,
+		);
+	}
+	return sentences;
+}
+
+/** How the command a verified task was chosen to fix went on its branch, when it did not pass there (REPO-06). */
+function fixTrialLine(task: ReportTask, label: string): string | undefined {
+	const { fix } = task;
+	if (!fix || fix.outcome === "passed") {
+		return undefined;
+	}
+	const how = fix.detail ? `: ${firstLine(fix.detail)}` : "";
+	return fix.outcome === "not tried"
+		? `${label} was chosen to fix \`${fix.command}\`, which could not be tried on \`${fix.branch}\`${how}. It is still not a gate`
+		: `${label} was chosen to fix \`${fix.command}\`, which still fails on \`${fix.branch}\`${how}. It is still not a gate, and the task was verified without it`;
 }
 
 function headerLine(data: ReportData): string {

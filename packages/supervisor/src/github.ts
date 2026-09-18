@@ -217,6 +217,25 @@ export async function linkedPullRequest(
 	return connected > 0 ? {} : undefined;
 }
 
+/**
+ * Whether the token's account may push to the repository, as GitHub's answer for it says (REPO-12): the contract
+ * screen promises a pull request only then. Undefined when the answer does not say, as for a token GitHub gives no
+ * permissions for. A fine-grained token is read as its account's permission, which its own scopes may narrow; the
+ * push itself is the final word, and a failed one leaves the task verified on its branch.
+ */
+export async function canPushTo(
+	token: string,
+	fullName: string,
+	options: { api?: string; signal?: AbortSignal } = {},
+): Promise<boolean | undefined> {
+	const repo = await request<{ permissions?: { push?: unknown } }>(token, `/repos/${fullName}`, {
+		api: options.api,
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+	const push = repo.permissions?.push;
+	return typeof push === "boolean" ? push : undefined;
+}
+
 /** Opens a pull request, or returns the one already open for the branch. A draft is opened only when `draft` is true. */
 export async function createPullRequest(
 	token: string,

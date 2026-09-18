@@ -138,7 +138,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "queue run [--unattended] [--until <time>] [--spend-cap <usd>]",
 		summary: "Work the queue until it is empty, the time is up, or the spend cap is reached",
 		description:
-			"Before its first attempt, each task is routed once to the strong or fast tier by the suitability table and fixed there (models in settings). The Decider is consulted at decision points and reviews each verified task and the run, spending up to models.deciderShare of --spend-cap, 15 percent by default.",
+			"At a terminal, a queue's first task shows its contract before it runs: what makes it done, its budgets, its branch and what comes back. Before its first attempt, each task is routed once to the strong or fast tier by the suitability table and fixed there (models in settings). The Decider is consulted at decision points and reviews each verified task and the run, spending up to models.deciderShare of --spend-cap, 15 percent by default.",
 		options: [
 			"--unattended        Keep working in the background after this terminal closes",
 			"--until <time>      Start no new attempt after 07:00, 8h from now, or 2026-09-16T07:00",

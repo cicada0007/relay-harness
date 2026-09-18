@@ -61,20 +61,34 @@ Three things Relay could do first on acme/api-gateway:
 Type a number to add that suggestion, or type your own task, which is added as `relay queue add` adds text. Enter adds nothing. Either way the task is only queued; nothing runs until `relay queue run`.
 
 **Where suggestions come from**, best first:
-1. **Tests that already fail**, found during setup. Setup keeps the failing tests' names from the command's JUnit output, so the task's brief names them and running them checks the fix. One suggestion per test file; a file with fewer failures comes first.
+1. **Commands setup found failing**: one suggestion for each test or lint command that failed, tests first. A failing command is not a gate, so fixing it adds one (see [When a fix becomes a gate](#when-a-fix-becomes-a-gate)).
+   - For a test command, setup keeps the failing tests' names from its JUnit output, so the brief names the command, each test and its file, and how many failed in all: "Fix the 3 failing tests in 2 files", or "Fix the 2 failing tests in src/auth/session.test.ts" when every failure is in one file.
+   - For a lint command, the brief has the command, the files and the lines the linter printed.
+   - The task is done when the command passes as a whole.
+   - The title never names the command, because a task's title is what [sync](remote.md) sends to relayevals.com and a blueprint command stays on this machine. The line under it on the screen names it, as the brief does.
 2. **Small open issues** on GitHub labelled `good first issue`, `help wanted` or `bug`. `good first issue`, a short title and body, few comments and a recent date score higher. An issue with an open pull request linked to it is left out: someone is already on it.
-3. **Lint errors** found during setup, with the files they are in and the lines the linter printed.
-4. **Coverage gaps**: a file under 500 lines less than half covered, from a report the repository already has (`coverage/lcov.info`, `lcov.info`, `coverage/cobertura-coverage.xml` or `coverage.xml`). Relay never runs coverage itself.
-5. **TODO and FIXME notes** in comments in tracked source files. Vendored and generated files are skipped.
+3. **Coverage gaps**: a file under 500 lines less than half covered, from a report the repository already has (`coverage/lcov.info`, `lcov.info`, `coverage/cobertura-coverage.xml` or `coverage.xml`). Relay never runs coverage itself.
+4. **TODO and FIXME notes** in comments in tracked source files. Vendored and generated files are skipped.
 
 **What is left out:**
-- anything touching a path the blueprint's `scope` does not permit, since its change would fail verification;
-- anything already in the queue;
+- anything touching a path the blueprint's `scope` does not permit, since its change would fail verification. A failing command's fix touches every file its failures are in;
+- anything already in the queue, and a command a task in the queue is already fixing;
 - more than two suggestions of one kind while there is another kind to offer.
 
 Issues are read with your own GitHub token, as `relay queue add '#123'` reads them (see [GitHub](#github)), and a chosen issue becomes the task that command makes: its title, and a brief of its title, body and link. Without a token, or when origin is not on GitHub, suggestions come from the repository alone, and a line under them says why issues are missing.
 
 The panel shows the same three on Get started and on each repository's page ([the local panel](panel.md#first-tasks)).
+
+### When a fix becomes a gate
+
+A task added from a failing command's suggestion, in the terminal or the panel, is linked to that command, and the command is one of its own gates: the task is verified only when the gates this machine has and that command pass. For every other task, a command is a gate only once it passes on the base they start from, so the fix makes it a gate in two steps:
+
+1. **On the task's branch.** The task is checked like any other, in a clean checkout of its commit, with its command after the gates. Once it is verified, the run log and the task's report, which is its pull request's body, say "`npm test` passes on relay/fix-the-3-failing-tests-in-2-files; it becomes a gate once that branch is merged". The pass is kept in `setup.json`, and the command is still not a gate for other tasks: they start from the base, where it still fails.
+2. **On the base.** Before any task, each later `relay queue run` tries the command on the base branch whenever the base has moved since it last failed there. The first time it passes there, which it will once the branch is merged, it is written into the blueprint and is a gate from that run on.
+
+Until then, the report's Needs you says the command is not a gate, and names the task queued to fix it or the branch it passes on.
+
+**With no gate at all.** When no test, lint or build command is verified on this machine, for example because the only test command failed during setup, `relay queue run` works only the tasks chosen to fix a failing command, each checked by that command. Every other task stays in the queue, and the run says it waits for a gate. With no such task, the run refuses as before.
 
 ## Plan a request
 
@@ -139,7 +153,46 @@ Each command the run applies is logged as `control.applied` and shown under Deci
 
 `relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, 3 when the model provider's usage limit stopped it, and 4 when a spending ceiling did. When it finishes, it writes the run report and prints the queue's status.
 
-**The first run of a new queue.** When a queue has never had a task, `relay queue run` ends setup with the three [first-task suggestions](#suggest-a-first-task). At a terminal it asks which to add, or takes your own task; it then stops without running it, and `relay queue run` again runs it. A run nobody is at, such as one started from the panel, prints the suggestions to its log with how to choose.
+**The first run of a new queue.** When a queue has never had a task, `relay queue run` ends setup with the three [first-task suggestions](#suggest-a-first-task). At a terminal it asks which to add, or takes your own task, then shows that task's [contract](#the-contract-before-the-first-task) and runs it. A run nobody is at, such as one started from the panel, prints the suggestions to its log with how to choose.
+
+### The contract before the first task
+
+Before a queue's first task runs, `relay queue run` at a terminal shows what the task is held to and what comes back. The first task is the one task waiting in a queue that has never started one, whether it was just chosen from the suggestions or added before.
+
+```
+Task:       Fix the 3 failing tests in 2 files
+Done when:  `npm run lint` passes; `npm test` passes (this is what the task fixes); no changes to .git/**, .relay/blueprint.yaml, **/.env, **/.env.*, **/*.pem or **/*.key
+Budget:     80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account
+Branch:     relay/fix-the-3-failing-tests-in-2-files
+Result:     a pull request on acme/api-gateway
+
+On Free, this run works while this terminal is open. Closing the terminal stops it and puts the task back in the queue.
+
+[Enter] run   [e] edit   [q] not now:
+```
+
+- **Done when** lists the test, lint and build commands verified on this machine, never one that failed during setup, then the files the task may not change ([The blueprint](#the-blueprint)). A task chosen to fix a failing command lists that command as well: it is the task's own gate ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). Done-criteria from a plan are listed too.
+- **Budget** is the task's turn budget, which binds first, then the attempt's time limit, then the spend caps: the task's own, the per-task and daily ceilings from first run's spend-cap question or `relay policy`, and `--spend-cap` when you gave one.
+- **Result** is a pull request only when origin is on GitHub and GitHub says your token can push there; otherwise a branch only, and why.
+- **Enter** runs it. **e** asks for a line to add to the brief, then the turn and spend budgets, held to the ceilings, and shows the contract again. **q**, or Ctrl+C, leaves the task in the queue, and nothing starts.
+- **Where the run lives.** On Free the run works while this terminal is open, and closing it stops the run and puts the task back in the queue. On a paid plan the last line says the run works in this terminal and that `relay queue run --unattended` keeps a run going after the terminal closes.
+
+A run nobody is at does not ask; the panel shows the same contract before it starts one ([the local panel](panel.md#the-contract)). Every later run works the queue without asking.
+
+### The first result
+
+When the first task's run ends, one summary follows the queue's status:
+
+```
+First result: t0001 Fix the 3 failing tests in 2 files was verified.
+  pull request  https://github.com/acme/api-gateway/pull/12
+  report        .relay/reports/2026-09-19-fix-the-3-failing-tests-in-2-files.md, on relay/fix-the-3-failing-tests-in-2-files
+  spent         $1.84 on your provider account over 31 turns; no budget ran out (the turns bind first, at 80)
+Queue more with: relay queue add "<what to do>"
+Running the queue while your laptop is closed is part of Pro. Run `relay upgrade` to start it, or `relay plan` to see the plan this machine is on.
+```
+
+It names the budget that bound, from the task's attempt records: its turns, its spend budget or the time limit, or else the run's spend cap or a ceiling. A task that was parked gives its reason, and one that went back to the queue says why. The last line is shown on Free only. When this machine is Free only because it could not reach Relay to ask, it says so instead, with `relay plan --refresh`.
 
 ## Budgets and policies
 
@@ -228,13 +281,13 @@ The Decider sees the brief and its done-criteria, the last three turns, the chan
 1. **Routing.** The first attempt fixes the task's model (see Routing).
 2. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
 3. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
-4. **Session.** The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, and the turn budget is its limit.
+4. **Session.** The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, with the command it fixes for a task chosen to fix one, and the turn budget is its limit.
 5. **Checks.** The supervisor commits the worktree, then checks the commit:
    1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
    2. It must change something. An attempt that leaves no changes is not verified.
    3. Every changed file must be inside the blueprint's scope.
-   4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a fresh sandbox (see Sandbox checks) or in a clean checkout of the commit on this machine; files git ignores are not there, so the session's own view of its work does not count.
-6. **Verified.** When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
+   4. `initialize`, `maintenance`, test, lint and build all pass, and for a task chosen to fix a failing setup command, that command after them. The supervisor runs them itself, in a fresh sandbox (see Sandbox checks) or in a clean checkout of the commit on this machine; files git ignores are not there, so the session's own view of its work does not count.
+6. **Verified.** A task chosen to fix a failing setup command has passed that command too, and the pass is kept ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
 ## Sandbox checks
@@ -318,10 +371,11 @@ Every report has the same sections, from docs/plan.md's "The run report":
 
 - **Summary:** what the run was asked to do, what it delivered, and what it did not. The Decider's review writes it when there is one.
 - **Needs you:** a checklist of what the run left for you:
+  - every blueprint command that was not a gate on this machine, first, since the tasks were verified without it. A command setup left out of the file is listed while a task is queued to fix it, or once it passes on such a task's branch, and the line names that task or branch;
   - every pull request to review and merge;
   - every parked task, with its reason;
   - every `BLOCKED.md` note;
-  - every failing test;
+  - every failing test, and every command a task was chosen to fix that still fails on its branch;
   - every budget that ran out.
 - **Tasks:** each task's model, outcome, turns, spend and pull request. A parked task's failure follows the table.
 - **Tests:** every test that ran, from the JUnit files the blueprint names, and where it ran: `sandbox <id>`, or `local, not sandboxed`. A gate without JUnit output shows only whether it passed. Browser traces, screenshots and videos are listed by digest, and a failing test names the ones its gate wrote.
@@ -400,7 +454,7 @@ junit:
   - A comment in the file says which commands were left out or put off, and why.
   - The file is not committed. At the end of a setup in the terminal that ended with a gate, relay asks once whether to commit it (`[y/N]`, waiting a minute before it carries on without an answer). The panel's setup screen asks the same with a button. Either answer is kept in `setup.json`, so it is not asked again; yes commits `.relay/blueprint.yaml` alone on the current branch and never pushes. `relay blueprint commit` does the same whenever you like.
 - **Trying a command again:** put it, fixed, under its field in `.relay/blueprint.yaml`, and run `relay queue run` again. In `relay panel`, the setup screen edits the command in its own line and tries just that one.
-- **Verified on this machine:** `setup.json`, beside the queue, records which commands passed here, which were put off, and which failed and why. For a failing test command it keeps the names of up to 20 failing tests, with each test's file when the runner or its stack names one; for a failing lint command, the error count, the files and the error lines. Those become [first-task suggestions](#suggest-a-first-task). When the JUnit variant of a detected test command fails with failing tests, the plain command tried after it keeps their names. A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task, and is a gate only once it passes. A failing one stays out of the gates until it is fixed. A blueprint with no record yet, one written by hand or by an earlier relay, is taken as it is. A `setup.json` that is there but cannot be read counts for nothing: each command is tried once again before any task.
+- **Verified on this machine:** `setup.json`, beside the queue, records which commands passed here, which were put off, and which failed and why. For a failing test command it keeps the names of up to 20 failing tests, with each test's file when the runner or its stack names one; for a failing lint command, the error count, the files and the error lines. Those become [first-task suggestions](#suggest-a-first-task). When the JUnit variant of a detected test command fails with failing tests, the plain command tried after it keeps their names. A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task, and is a gate only once it passes. A failing one stays out of the gates until it is fixed. When a task chosen to fix one is verified and the command passes on its branch, `setup.json` keeps that branch, and each later run tries the command on the base once the base has moved, until it passes there and becomes a gate ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). A blueprint with no record yet, one written by hand or by an earlier relay, is taken as it is. A `setup.json` that is there but cannot be read counts for nothing: each command is tried once again before any task.
 - **No gates:** a queue whose blueprint has no test, lint or build command, or none verified on this machine yet, does not run, because nothing could be verified. The message names the commands still waiting to be verified.
 
 ### `relay blueprint`
@@ -428,7 +482,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | Path | Contents |
 |------|----------|
 | `queue.json` | The queue |
-| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed, with the failing tests and lint errors; whether the working tree was clean at setup; the last verification; the answer to the offer to commit the blueprint |
+| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed, with the failing tests and lint errors and the task branch a fix passed on; whether the working tree was clean at setup; the last verification; the answer to the offer to commit the blueprint |
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |

@@ -15,6 +15,20 @@ export type TaskStatus = "queued" | "running" | "verified" | "parked" | "removed
 
 export type TaskSource = { kind: "text" } | { kind: "issue"; repo: string; number: number; url: string };
 
+/** The blueprint fields whose commands are gates (D-09), in the order they run. */
+export const GATE_FIELDS = ["test", "lint", "build"] as const;
+
+export type GateField = (typeof GATE_FIELDS)[number];
+
+/**
+ * The setup command a task was chosen to make pass (REPO-06): a gate command that failed when setup tried it, so it is
+ * not a gate on this machine (D-09). Once the task is verified, the run tries the command once on the task's branch.
+ */
+export interface CommandToFix {
+	field: GateField;
+	command: string;
+}
+
 /**
  * verified: every gate passed on a change inside the scope. gate_failed: a gate failed. scope_failed: the change touched
  * files outside the scope. no_changes: the attempt left nothing to verify. blocked: the agent left BLOCKED.md.
@@ -140,6 +154,11 @@ export interface Task {
 	removedReason?: string;
 	/** The task this one is a part of, when a person split that task. */
 	splitFrom?: string;
+	/**
+	 * The setup command this task was chosen to make pass, when it came from a "fix the failing tests" suggestion
+	 * (REPO-06). Absent from tasks added any other way, and from queue files written before it existed.
+	 */
+	fixes?: CommandToFix;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;

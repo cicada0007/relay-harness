@@ -54,6 +54,29 @@ The first time Relay starts on a machine with no model it can use, it opens a sh
 
 Esc ("not now") or **Skip** puts setup off, and it does not open again: `/login` signs in whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
 
+## First Task
+
+In a git repository, `relay queue run` works out how to install, test, lint and build it, trying each command once, then offers three things Relay could do first: tests setup found failing, small open issues, coverage gaps and TODO notes. You can type your own task instead. Before the task runs, you see its contract:
+
+```
+Task:       Fix the failing test in test/cart.test.js
+Done when:  `npm run lint` passes; `npm test` passes (this is what the task fixes); no changes to .git/**, .relay/blueprint.yaml, **/.env, **/.env.*, **/*.pem or **/*.key
+Budget:     80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account
+Branch:     relay/fix-the-failing-test-in-test-cart-test
+Result:     a pull request on acme/api-gateway
+
+On Free, this run works while this terminal is open. Closing the terminal stops it and puts the task back in the queue.
+
+[Enter] run   [e] edit   [q] not now:
+```
+
+- Only commands that passed on this machine are checks. A task chosen to fix a failing command is checked by that command too.
+- The result is a pull request when origin is on GitHub and your token can push there; otherwise it is a branch.
+- `e` adds to the brief or changes the budgets. `q` leaves the task queued, and nothing runs.
+- On Free, keep the terminal open while the task runs.
+
+When the run ends, one summary gives the pull request or branch, what it spent, which budget bound, and how to queue more. See [Working a backlog](queue.md#the-contract-before-the-first-task).
+
 ## Authenticate
 
 Relay can use subscription providers through `/login`, or API-key providers through environment variables or its auth file.

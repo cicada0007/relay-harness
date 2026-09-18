@@ -131,9 +131,11 @@ describe("relay queue suggest (REPO-11)", () => {
 				"Fix the failing test in test/cart.test.js",
 				"During setup, `npm test` failed on main at abcdef1234 (1 of 2 tests failed in all). This test fails:",
 				"- takes the discount off once: 8.1 !== 9",
-				"Make it pass by fixing the code under test. Change a test only when the test itself is wrong, and say why in the report. Run `npm test` to check.",
+				"Make it pass by fixing the code under test. Change a test only when the test itself is wrong, and say why in the report. Run `npm test` to check: the task is done when it passes as a whole.",
 			].join("\n\n"),
 		);
+		// REPO-06: the task carries the command it was chosen to fix, which the run tries on its branch once it is verified.
+		expect(task?.fixes).toEqual({ field: "test", command: "npm test" });
 		expect(printed()).toContain("t0001  queued  normal  Fix the failing test in test/cart.test.js");
 		expect(printed()).toContain("Queued, not started. `relay queue run` runs it.");
 
@@ -141,6 +143,21 @@ describe("relay queue suggest (REPO-11)", () => {
 		logSpy.mockClear();
 		expect(await runQueueCommand(["suggest"], repo)).toBe(0);
 		expect(printed()).not.toContain("Fix the failing test in test/cart.test.js");
+	});
+
+	it("links a lint fix to its command, and adds your own text with no link (REPO-06)", async () => {
+		await writeSetupRecord(queueDir, setupFound());
+
+		expect(await runQueueCommand(["suggest", "--pick", "2"], repo)).toBe(0);
+		expect(await runQueueCommand(["add", "Write the changelog for 1.2"], repo)).toBe(0);
+
+		const [lint, own] = (await new QueueStore(queueDir).read()).tasks;
+		expect(lint).toMatchObject({
+			title: "Fix the 2 lint errors in src/cart.js",
+			fixes: { field: "lint", command: "npm run lint" },
+		});
+		expect(own?.title).toBe("Write the changelog for 1.2");
+		expect(own?.fixes).toBeUndefined();
 	});
 
 	it("refuses a number no suggestion has", async () => {

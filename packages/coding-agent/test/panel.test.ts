@@ -33,6 +33,7 @@ import {
 import type {
 	ControlCommandView,
 	PanelBoard,
+	PanelContractView,
 	PanelExperiments,
 	PanelFleet,
 	PanelIndicators,
@@ -254,6 +255,9 @@ describe("relay panel server", () => {
 	let previousAgentDir: string | undefined;
 	const access = createPanelAccess("test-token");
 	const remoteCalls: string[] = [];
+	// What GitHub says about pushing, for the contract's result (REPO-12): never the real one.
+	let pushAnswer: boolean | undefined = true;
+	const pushAsked: string[] = [];
 	const remoteAgent: RemoteAgentControl = {
 		start: async (dir) => {
 			remoteCalls.push(`start ${dir}`);
@@ -367,8 +371,17 @@ describe("relay panel server", () => {
 			remoteAgent,
 			// REPO-05: setup's model pass is stubbed, so adding a repository never reaches a real provider.
 			setupAdvisor: () => ({ proposeCommands: async () => [], proposeFix: async () => undefined }),
+			push: {
+				token: async () => ({ token: "tok" }),
+				canPush: async (_token, fullName) => {
+					pushAsked.push(fullName);
+					return pushAnswer;
+				},
+			},
 		});
 		remoteCalls.length = 0;
+		pushAsked.length = 0;
+		pushAnswer = true;
 		port = await panel.listen(0);
 		const login = await send(port, "GET", "/login?token=test-token");
 		const setCookie = login.headers["set-cookie"];
@@ -540,22 +553,24 @@ describe("relay panel server", () => {
 		expect(view.name).toBe(QUEUE_KEY);
 		expect(view.suggestions.map((suggestion) => [suggestion.id, suggestion.title, suggestion.why])).toEqual([
 			[
-				"tests:test/cart.test.js",
+				"tests:npm test",
 				"Fix the failing test in test/cart.test.js",
 				"found during setup, failing under `npm test`",
 			],
 		]);
 		expect(view.notes).toEqual(["open issues are not among these: origin is not a GitHub repository"]);
 
-		const task = await api<{ id: string; title: string; brief: string; status: string }>(
+		const task = await api<{ id: string; title: string; brief: string; status: string; fixes?: unknown }>(
 			"POST",
 			`queues/${QUEUE_KEY}/suggestions`,
-			{ id: "tests:test/cart.test.js" },
+			{ id: "tests:npm test" },
 		);
 
 		expect(task).toMatchObject({ id: "t0003", title: "Fix the failing test in test/cart.test.js", status: "queued" });
 		expect(task.brief).toContain("- takes the discount off once: 8.1 !== 9");
-		expect(task.brief).toContain("Run `npm test` to check.");
+		expect(task.brief).toContain("Run `npm test` to check: the task is done when it passes as a whole.");
+		// REPO-06: the task carries the command it is to make pass, as `relay queue suggest` adds it.
+		expect(task.fixes).toEqual({ field: "test", command: "npm test" });
 		const audit = await api<{ entries: Array<{ action: string; target?: string }> }>("GET", "audit");
 		expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([["task.add", `${QUEUE_KEY} t0003`]]);
 		expect(remoteCalls).toEqual([]);
@@ -567,7 +582,7 @@ describe("relay panel server", () => {
 		);
 		const stale = await send(port, "POST", `/api/queues/${QUEUE_KEY}/suggestions`, {
 			headers: writes(),
-			body: { id: "tests:test/cart.test.js" },
+			body: { id: "tests:npm test" },
 		});
 		expect(stale.status).toBe(409);
 		expect((await new QueueStore(join(home, QUEUE_KEY)).read()).tasks.map((each) => each.status)).toEqual([
@@ -575,6 +590,128 @@ describe("relay panel server", () => {
 			"running",
 			"queued",
 		]);
+	});
+
+	it("shows a queue's first task its contract, with only the gates verified here, and edits its brief (REPO-12)", async () => {
+		// A second repository whose queue has one task and has never run: its first task.
+		const firstRepo = join(root, "first");
+		mkdirSync(join(firstRepo, ".relay"), { recursive: true });
+		writeFileSync(join(firstRepo, ".relay", "blueprint.yaml"), 'lint:\n  - "true"\n');
+		const firstDir = join(home, "local", "first-5678");
+		const first = await QueueStore.init(firstDir, {
+			repo: { owner: "local", name: "first-5678", path: firstRepo },
+			baseBranch: "main",
+		});
+		await first.addTask({
+			title: "Fix the failing test in test/cart.test.js",
+			brief: "Fix the failing test in test/cart.test.js\n\nRun `npm test` to check.",
+			fixes: { field: "test", command: "npm test" },
+		});
+		// Setup verified lint; `npm test` failed, so it is no gate, but it is what this task fixes.
+		await writeSetupRecord(firstDir, {
+			...emptySetupRecord("2026-09-19T10:00:00.000Z"),
+			verified: [{ field: "lint", command: "true", at: "2026-09-19T10:00:00.000Z", how: "passed" }],
+			unverified: [{ field: "test", command: "npm test", reason: "exit 1", at: "2026-09-19T10:00:00.000Z" }],
+		});
+
+		const view = await api<PanelContractView>("GET", "queues/local/first-5678/contract");
+
+		expect(view.contract).toMatchObject({
+			taskId: "t0001",
+			attached: true,
+			checkable: true,
+			gates: ["true"],
+			fixes: { field: "test", command: "npm test" },
+			result: { kind: "branch", why: "origin is not a GitHub repository" },
+			lifetime:
+				"On Free, this run works while the panel is open. Closing the panel stops it and puts its task back in the queue.",
+		});
+		expect(view.contract?.rows).toEqual([
+			{ label: "Task", value: "Fix the failing test in test/cart.test.js" },
+			{
+				label: "Done when",
+				value: "`true` passes; `npm test` passes (this is what the task fixes); no changes to .git/**, .relay/blueprint.yaml, **/.env, **/.env.*, **/*.pem or **/*.key",
+			},
+			{ label: "Budget", value: "80 turns, which bind first; 12 h per attempt; no spend cap" },
+			{ label: "Branch", value: "relay/fix-the-failing-test-in-test-cart-test" },
+			{ label: "Result", value: "a branch only: origin is not a GitHub repository" },
+		]);
+		// Only the first task has one, and a queue that has run, or holds more than one task, has none.
+		expect(await api<PanelContractView>("GET", "queues/local/first-5678/contract?task=t0002")).toEqual({});
+		expect(await api<PanelContractView>("GET", `queues/${QUEUE_KEY}/contract`)).toEqual({});
+		expect(pushAsked).toEqual([]);
+
+		const edited = await api<{ brief: string; title: string; status: string }>(
+			"POST",
+			"queues/local/first-5678/tasks/t0001/brief",
+			{ brief: "Fix the failing test in test/cart.test.js\n\nThe discount is taken twice in src/cart.js." },
+		);
+		expect(edited).toMatchObject({
+			title: "Fix the failing test in test/cart.test.js",
+			brief: "Fix the failing test in test/cart.test.js\n\nThe discount is taken twice in src/cart.js.",
+			status: "queued",
+		});
+		const audit = await api<{ entries: Array<{ action: string; target?: string; detail?: unknown }> }>(
+			"GET",
+			"audit",
+		);
+		expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([
+			["task.brief", "local/first-5678 t0001"],
+		]);
+		// Reading and editing the contract started nothing.
+		expect((await first.read()).tasks.map((task) => [task.status, task.attempts, task.history.length])).toEqual([
+			["queued", 0, 0],
+		]);
+		// A task that has started keeps its brief.
+		const running = await send(port, "POST", `/api/queues/${QUEUE_KEY}/tasks/t0002/brief`, {
+			headers: writes(),
+			body: { brief: "Something else" },
+		});
+		expect(running.status).toBe(400);
+		expect(running.text).toContain("only a queued task's brief can change");
+	});
+
+	it("promises a pull request only when the person's token can push to the repository (REPO-12)", async () => {
+		const githubRepo = join(root, "api");
+		mkdirSync(join(githubRepo, ".relay"), { recursive: true });
+		writeFileSync(join(githubRepo, ".relay", "blueprint.yaml"), 'test:\n  - "true"\n');
+		const dir = join(home, "acme", "api");
+		const queue = await QueueStore.init(dir, {
+			repo: { owner: "acme", name: "api", path: githubRepo, github: "acme/api" },
+			baseBranch: "main",
+		});
+		await queue.addTask({ title: "Add a health route", brief: "Add a health route" });
+
+		const pushes = await api<PanelContractView>("GET", "queues/acme/api/contract");
+		pushAnswer = false;
+		const cannot = await api<PanelContractView>("GET", "queues/acme/api/contract");
+
+		expect(pushes.contract?.rows.at(-1)).toEqual({ label: "Result", value: "a pull request on acme/api" });
+		expect(cannot.contract?.rows.at(-1)).toEqual({
+			label: "Result",
+			value: "a branch only: your GitHub token cannot push to acme/api",
+		});
+		expect(pushAsked).toEqual(["acme/api", "acme/api"]);
+	});
+
+	it("offers no Run for a first task nothing on this machine can check (REPO-12, D-09)", async () => {
+		const bare = join(root, "bare");
+		mkdirSync(join(bare, ".relay"), { recursive: true });
+		// Setup left every command out: none passed here.
+		writeFileSync(join(bare, ".relay", "blueprint.yaml"), "runtime: node 22\n");
+		const queue = await QueueStore.init(join(home, "local", "bare-9999"), {
+			repo: { owner: "local", name: "bare-9999", path: bare },
+			baseBranch: "main",
+		});
+		await queue.addTask({ title: "Write the changelog", brief: "Write the changelog" });
+
+		const view = await api<PanelContractView>("GET", "queues/local/bare-9999/contract");
+
+		expect(view.contract?.checkable).toBe(false);
+		expect(view.contract?.rows[1]).toEqual({
+			label: "Done when",
+			value: "nothing on this machine can check it yet: no test, lint or build command passed here",
+		});
 	});
 
 	it("pauses every queue with one brake", async () => {
