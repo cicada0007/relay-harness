@@ -338,6 +338,7 @@ export function planToWire(plan: RelayPlan): Record<string, unknown> {
 		plan: plan.plan,
 		source: plan.source,
 		team: plan.team,
+		seats: plan.seats,
 		trial_ends_at: plan.trialEndsAt,
 		renews_at: plan.renewsAt,
 		limits: {

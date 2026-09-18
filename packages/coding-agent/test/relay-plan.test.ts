@@ -169,6 +169,7 @@ describe("the cache's shape", () => {
 			team: { slug: "acme", name: "Acme" },
 			trialEndsAt: "2026-10-02T00:00:00.000Z",
 			renewsAt: "2026-11-01T00:00:00.000Z",
+			seats: 6,
 			limits: { queueRepositories: 4, unattended: false, router: true, sandboxChecks: false },
 			sandbox: {
 				periodStart: "2026-09-01T00:00:00.000Z",
