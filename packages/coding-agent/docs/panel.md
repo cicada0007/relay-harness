@@ -36,7 +36,7 @@ Six steps, each ticked from what is on disk, not from what you clicked:
 
 - **Connecting a model** offers subscription sign-ins only: Claude, ChatGPT and GitHub Copilot. A key still works from the terminal (`relay`, then `/login`).
 - **Signing in with a Claude subscription:** the panel says, before and after, that a third-party harness draws from extra usage, billed per token.
-- **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use, and shows each command as it is tried.
+- **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use. It shows one line saying what it found (the runtime, package manager, test runner and CI workflows), then each command as it is tried.
 
 ### Overview
 

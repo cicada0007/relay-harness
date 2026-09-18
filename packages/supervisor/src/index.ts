@@ -58,7 +58,16 @@ export {
 	readControl,
 	sendControl,
 } from "./control.js";
-export { detectProject, PLAYWRIGHT_CONFIGS, type ProjectDetection, proposeBlueprint } from "./detect.js";
+export {
+	type BrowserTestConfig,
+	type Confidence,
+	type DetectedCommand,
+	describeDetection,
+	detectProject,
+	PLAYWRIGHT_CONFIGS,
+	type ProjectDetection,
+	proposeBlueprint,
+} from "./detect.js";
 export { newRunId, RunEventLog, runDirFor } from "./events.js";
 export {
 	type CommandOptions,
