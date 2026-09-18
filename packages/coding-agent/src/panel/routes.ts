@@ -6,6 +6,7 @@
 import { pruneQueueHistory, QueueStore, readControl, type Task } from "@relay/supervisor";
 import {
 	addQueueTask,
+	addSuggestedQueueTask,
 	budgetQueueTask,
 	cancelQueueTask,
 	findQueueTask,
@@ -73,6 +74,7 @@ import {
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
+import type { TaskSuggestions } from "./suggestions.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DONE_WINDOW_MS = 7 * DAY_MS;
@@ -90,6 +92,8 @@ export interface RouteServices {
 	verifyJobs: VerifyJobs;
 	fleet: FleetReader;
 	remoteAgent: RemoteAgentControl;
+	/** The F4 screen's first tasks (REPO-11). */
+	suggestions: TaskSuggestions;
 	/** Starts a queue run in the background; tests replace it. */
 	startRun?: typeof startUnattendedRun;
 }
@@ -397,6 +401,26 @@ async function queueRoute(
 			}
 			if (!id) break;
 			return taskRoute(services, scope, method, id, action, body);
+		}
+		case "suggestions": {
+			// REPO-11: three things Relay could do first here. Choosing one only adds it to the queue; nothing starts.
+			if (id !== undefined) break;
+			if (method === "GET") return services.suggestions.view(scope);
+			if (method === "POST") {
+				const suggestion = await services.suggestions.find(scope, text(body.id, "id"));
+				if (!suggestion) {
+					throw new HttpError(
+						409,
+						"That suggestion is no longer offered. Reload the suggestions and choose again.",
+					);
+				}
+				const { task, created } = await addSuggestedQueueTask(scope, suggestion.task);
+				if (created) {
+					await audit.append("task.add", `${key} ${task.id}`, { title: task.title, suggestion: suggestion.kind });
+				}
+				return task;
+			}
+			break;
 		}
 		case "control":
 			if (method === "GET") return controlView(services, key, dir);

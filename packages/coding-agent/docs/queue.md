@@ -38,6 +38,44 @@ relay queue priority t0004 high
 
 The same queue, with its runs and spend, is in the browser with `relay panel` ([the local panel](panel.md)).
 
+## Suggest a first task
+
+```bash
+relay queue suggest            # three suggestions; at a terminal, asks which to add
+relay queue suggest --pick 1   # add the first one without asking
+```
+
+```
+Three things Relay could do first on acme/api-gateway:
+
+  1  Fix the failing test in src/auth/session.test.ts
+     found during setup, failing under `pnpm vitest run`
+  2  Issue #418: Rate limit headers missing on 429 responses
+     labelled good first issue · 2 comments · opened 3 weeks ago
+  3  Add tests for src/billing/invoice.ts
+     0% covered, 340 lines (coverage/lcov.info)
+
+  Or type your own task.
+```
+
+Type a number to add that suggestion, or type your own task, which is added as `relay queue add` adds text. Enter adds nothing. Either way the task is only queued; nothing runs until `relay queue run`.
+
+**Where suggestions come from**, best first:
+1. **Tests that already fail**, found during setup. Setup keeps the failing tests' names from the command's JUnit output, so the task's brief names them and running them checks the fix. One suggestion per test file; a file with fewer failures comes first.
+2. **Small open issues** on GitHub labelled `good first issue`, `help wanted` or `bug`. `good first issue`, a short title and body, few comments and a recent date score higher. An issue with an open pull request linked to it is left out: someone is already on it.
+3. **Lint errors** found during setup, with the files they are in and the lines the linter printed.
+4. **Coverage gaps**: a file under 500 lines less than half covered, from a report the repository already has (`coverage/lcov.info`, `lcov.info`, `coverage/cobertura-coverage.xml` or `coverage.xml`). Relay never runs coverage itself.
+5. **TODO and FIXME notes** in comments in tracked source files. Vendored and generated files are skipped.
+
+**What is left out:**
+- anything touching a path the blueprint's `scope` does not permit, since its change would fail verification;
+- anything already in the queue;
+- more than two suggestions of one kind while there is another kind to offer.
+
+Issues are read with your own GitHub token, as `relay queue add '#123'` reads them (see [GitHub](#github)), and a chosen issue becomes the task that command makes: its title, and a brief of its title, body and link. Without a token, or when origin is not on GitHub, suggestions come from the repository alone, and a line under them says why issues are missing.
+
+The panel shows the same three on Get started and on each repository's page ([the local panel](panel.md#first-tasks)).
+
 ## Plan a request
 
 ```bash
@@ -100,6 +138,8 @@ Each command the run applies is logged as `control.applied` and shown under Deci
 **Parked tasks:** `relay queue retry <id>` gives one more attempt. `--turns` and `--usd` raise its budgets, and `--note` tells the attempt what changed. The attempt resumes the task's session and is told why the last one stopped. A task parked by its `BLOCKED.md` note is told to delete the note once what it asked for is resolved.
 
 `relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, 3 when the model provider's usage limit stopped it, and 4 when a spending ceiling did. When it finishes, it writes the run report and prints the queue's status.
+
+**The first run of a new queue.** When a queue has never had a task, `relay queue run` ends setup with the three [first-task suggestions](#suggest-a-first-task). At a terminal it asks which to add, or takes your own task; it then stops without running it, and `relay queue run` again runs it. A run nobody is at, such as one started from the panel, prints the suggestions to its log with how to choose.
 
 ## Budgets and policies
 
@@ -346,12 +386,12 @@ junit:
   - A comment in the file says which commands were left out or put off, and why.
   - The file is not committed.
 - **Trying a command again:** put it, fixed, under its field in `.relay/blueprint.yaml`, and run `relay queue run` again. In `relay panel`, the setup screen edits the command in its own line and tries just that one.
-- **Verified on this machine:** `setup.json`, beside the queue, records which commands passed here, which were put off, and which failed and why. A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task, and is a gate only once it passes. A failing one stays out of the gates until it is fixed. A blueprint with no record yet, one written by hand or by an earlier relay, is taken as it is. A `setup.json` that is there but cannot be read counts for nothing: each command is tried once again before any task.
+- **Verified on this machine:** `setup.json`, beside the queue, records which commands passed here, which were put off, and which failed and why. For a failing test command it keeps the names of up to 20 failing tests, with each test's file when the runner or its stack names one; for a failing lint command, the error count, the files and the error lines. Those become [first-task suggestions](#suggest-a-first-task). When the JUnit variant of a detected test command fails with failing tests, the plain command tried after it keeps their names. A command that is new or changed since setup, whether edited by hand, in the panel or by a teammate, is tried once on the base branch before any task, and is a gate only once it passes. A failing one stays out of the gates until it is fixed. A blueprint with no record yet, one written by hand or by an earlier relay, is taken as it is. A `setup.json` that is there but cannot be read counts for nothing: each command is tried once again before any task.
 - **No gates:** a queue whose blueprint has no test, lint or build command, or none verified on this machine yet, does not run, because nothing could be verified. The message names the commands still waiting to be verified.
 
 ## GitHub
 
-Issues are read and pull requests are opened with a token from:
+Issues are read, for `relay queue add` and for [first-task suggestions](#suggest-a-first-task), and pull requests are opened with a token from:
 1. `GH_TOKEN`;
 2. then `GITHUB_TOKEN`;
 3. then `gh auth token`.
@@ -367,7 +407,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | Path | Contents |
 |------|----------|
 | `queue.json` | The queue |
-| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed; whether the working tree was clean at setup |
+| `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed, with the failing tests and lint errors; whether the working tree was clean at setup |
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |

@@ -26,12 +26,14 @@ import {
 	getIssue,
 	HEARTBEAT_STALE_MS,
 	type IssueDetails,
+	issueBrief,
 	listOpenIssuesWithLabel,
 	type ModelPolicy,
 	newPlanId,
 	newRunId,
 	orderedTasks,
 	type PlannedTask,
+	priorityFromLabels,
 	pruneQueueHistory,
 	type QueueFile,
 	QueueStore,
@@ -47,9 +49,11 @@ import {
 	type SupervisorSummary,
 	sendControl,
 	startSupervisorHeartbeat,
+	suggestFirstTasks,
 	type Task,
 	type TaskBudgets,
 	type TaskPriority,
+	type TaskSuggestion,
 	writePlanRecord,
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
@@ -90,6 +94,19 @@ import { BrokerClient } from "../core/sandbox/broker.js";
 import { SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { createAgentSessionServices } from "../core/sdk.js";
 import type { SettingsManager } from "../core/settings-manager.js";
+import {
+	type Ask,
+	askAtTerminal,
+	choiceTask,
+	type FirstTaskChoice,
+	firstTaskHint,
+	firstTaskQuestion,
+	formatFirstTasks,
+	readFirstTaskChoice,
+} from "./first-task-screen.js";
+
+/** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
+export { priorityFromLabels };
 
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
 /** The session checks its own time limit only between turns, so an attempt gets ten more minutes to wrap up. */
@@ -105,14 +122,16 @@ interface OpenQueue {
 }
 
 /**
- * Runs `relay queue <add|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|
- * unquarantine|policy|prune>`. Returns the process exit code.
+ * Runs `relay queue <add|suggest|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|
+ * quarantine|unquarantine|policy|prune>`. Returns the process exit code.
  */
 export async function runQueueCommand(args: string[], cwd = process.cwd()): Promise<number> {
 	const [subcommand, ...rest] = args;
 	switch (subcommand) {
 		case "add":
 			return queueAdd(rest, cwd);
+		case "suggest":
+			return queueSuggest(rest, cwd);
 		case "plan":
 			return queuePlan(rest, cwd);
 		case "list":
@@ -334,6 +353,111 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 		console.log(formatAdded(task, created));
 	}
 	return 0;
+}
+
+/**
+ * `relay queue suggest` (REPO-11): the F4 screen. Three things Relay could do first on the repository, from what setup
+ * found, open issues, coverage and TODO notes, or a task of the person's own. At a terminal it asks which; `--pick <n>`
+ * adds the nth without asking. Either way the choice is only added to the queue: nothing runs.
+ */
+async function queueSuggest(args: string[], cwd: string): Promise<number> {
+	const { values } = parseArgs({
+		args,
+		allowPositionals: false,
+		strict: true,
+		options: { pick: { type: "string" } },
+	});
+	const pick = values.pick === undefined ? undefined : positiveInteger(values.pick, "--pick");
+	const queue = await openQueue(cwd);
+	const interactive = pick === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true;
+	await offerFirstTask(queue, {
+		print: (line) => console.log(line),
+		...(interactive ? { ask: askAtTerminal() } : {}),
+		...(pick === undefined ? {} : { pick }),
+	});
+	return 0;
+}
+
+/**
+ * The F4 screen (LOGIN_PLAN §2 F4, REPO-11), wherever the terminal shows it: `queue suggest`, and a queue's first run
+ * once setup is done. It prints the suggestions, then asks which, when there is someone to ask; with nobody to ask it
+ * says how to choose later. The choice is added to the queue and returned. Nothing is started here.
+ */
+export async function offerFirstTask(
+	{ identity, dir, store }: OpenQueue,
+	options: {
+		print: (line: string) => void;
+		/** Asks the question. Without it the screen only prints, with how to choose later. */
+		ask?: Ask;
+		/** Adds the suggestion with this number without asking. */
+		pick?: number;
+	},
+): Promise<Task | undefined> {
+	const queue = await store.read();
+	const found = await suggestFirstTasks({
+		repo: identity.path,
+		queueDir: dir,
+		...(identity.github ? { github: identity.github } : {}),
+		existing: queue.tasks,
+	});
+	for (const line of formatFirstTasks(displayName(identity), found)) {
+		options.print(line);
+	}
+	if (options.pick !== undefined || options.ask) {
+		// D-63: the same gate `queue add` asks, before the question, so nobody chooses a task the plan then refuses.
+		await queuePlanState(identity);
+	}
+	let choice: FirstTaskChoice;
+	if (options.pick !== undefined) {
+		choice = readFirstTaskChoice(String(options.pick), found.suggestions);
+	} else if (options.ask) {
+		choice = await askFirstTask(options.ask, found.suggestions, options.print);
+	} else {
+		options.print(firstTaskHint(found.suggestions.length));
+		return undefined;
+	}
+	if (!choice) {
+		options.print(`Nothing added. ${firstTaskHint(found.suggestions.length)}`);
+		return undefined;
+	}
+	const { task, created } = await store.addTask(choiceTask(choice));
+	options.print(formatAdded(task, created));
+	options.print(`Queued, not started. \`${APP_NAME} queue run\` runs it.`);
+	return task;
+}
+
+/** Asks until the answer is a suggestion's number, a task, or nothing; a number with no suggestion is asked again. */
+async function askFirstTask(
+	ask: Ask,
+	suggestions: readonly TaskSuggestion[],
+	print: (line: string) => void,
+): Promise<FirstTaskChoice> {
+	for (;;) {
+		const answer = await ask(`\n${firstTaskQuestion(suggestions.length)}`);
+		try {
+			return readFirstTaskChoice(answer, suggestions);
+		} catch (error) {
+			print(error instanceof Error ? error.message : String(error));
+		}
+	}
+}
+
+/**
+ * The F4 screen in a queue's first run: asked at a terminal, and only printed to the log of a run nobody is at (one the
+ * panel started, or an unattended one). Finding nothing to suggest, or failing to read what there is, never stops the
+ * run.
+ */
+async function firstRunTask(queue: OpenQueue, signal: AbortSignal, attachedTo?: number): Promise<Task | undefined> {
+	const atTerminal = attachedTo === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true;
+	try {
+		return await offerFirstTask(queue, {
+			print: atTerminal ? (line) => console.log(line) : log,
+			...(atTerminal ? { ask: askAtTerminal(signal) } : {}),
+		});
+	} catch (error) {
+		log(`could not suggest a first task: ${error instanceof Error ? error.message : String(error)}`);
+		return undefined;
+	}
 }
 
 /** `relay queue plan` (D-47): the Decider splits a request into tasks, which are printed and added. */
@@ -1021,10 +1145,19 @@ async function runForeground(
 		const prepared = await ensureBlueprint(identity, dir, queue.baseBranch, stop.signal);
 		const blueprint = prepared.blueprint;
 		const gates = gateCommands(blueprint);
+		/* THE FIRST RUN ENDS SETUP WITH THE F4 SCREEN (REPO-11). A queue that has never had a task has nothing to run,
+		   so once setup is done the run offers three first tasks, at a terminal that can answer; its log gets the same
+		   lines and how to choose. A choice is only added: this run then ends without starting it, since running a task
+		   is the contract's step. */
+		const firstTask =
+			queue.tasks.length === 0 ? await firstRunTask({ identity, dir, store }, stop.signal, attachedTo) : undefined;
 		if (gates.length === 0) {
 			failure = noGatesMessage(prepared);
 			console.error(failure);
 			return 1;
+		}
+		if (firstTask) {
+			return 0;
 		}
 		const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
 		const routing = await loadRouting({
@@ -1327,14 +1460,6 @@ export function parseUntil(text: string, now: Date): number {
 	throw new Error("--until takes a time (07:00), a duration (8h, 90m), or a future date and time (2026-09-16T07:00).");
 }
 
-/** `priority:high` and `priority:low` labels set an imported issue's priority (D-06). */
-export function priorityFromLabels(labels: readonly string[]): TaskPriority {
-	const names = new Set(labels.map((label) => label.trim().toLowerCase()));
-	if (names.has("priority:high")) return "high";
-	if (names.has("priority:low")) return "low";
-	return "normal";
-}
-
 /** "<running> (pid 123)"; "run not responding" once the run's lock has gone untouched too long; or "not running". */
 function describeRun(pid: number | undefined, heartbeatAgeMs: number | undefined, running: string): string {
 	if (!pid) {
@@ -1359,10 +1484,6 @@ async function latestRunReport(dir: string): Promise<string | undefined> {
 		.sort()
 		.at(-1);
 	return newest ? join(reportsDir, newest) : undefined;
-}
-
-function issueBrief(issue: IssueDetails): string {
-	return [issue.title, issue.body.trim(), `From ${issue.url}`].filter(Boolean).join("\n\n");
 }
 
 function describeTask(task: Task): string {

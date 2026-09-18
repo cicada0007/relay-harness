@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { TaskPriority } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 const USER_AGENT = "relay-queue";
@@ -52,6 +53,8 @@ interface ApiOptions {
 	method?: string;
 	body?: unknown;
 	api?: string;
+	/** Gives up on the request when it fires: a caller that must not wait on GitHub forever passes a timeout. */
+	signal?: AbortSignal;
 }
 
 async function request<T>(token: string, path: string, options: ApiOptions = {}): Promise<T> {
@@ -65,6 +68,7 @@ async function request<T>(token: string, path: string, options: ApiOptions = {})
 			...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
 		},
 		body: options.body === undefined ? undefined : JSON.stringify(options.body),
+		...(options.signal ? { signal: options.signal } : {}),
 	});
 	if (!response.ok) {
 		const detail = (await response.text()).slice(0, 300);
@@ -82,6 +86,10 @@ export interface IssueDetails {
 	body: string;
 	url: string;
 	labels: string[];
+	/** How many comments it has, when GitHub said. */
+	comments?: number;
+	/** When it was opened, as GitHub gives it. */
+	createdAt?: string;
 }
 
 interface IssueResponse {
@@ -91,6 +99,8 @@ interface IssueResponse {
 	html_url: string;
 	labels: Array<{ name?: string } | string>;
 	pull_request?: unknown;
+	comments?: number;
+	created_at?: string;
 }
 
 function toIssue(issue: IssueResponse): IssueDetails {
@@ -100,7 +110,22 @@ function toIssue(issue: IssueResponse): IssueDetails {
 		body: issue.body ?? "",
 		url: issue.html_url,
 		labels: issue.labels.map((label) => (typeof label === "string" ? label : (label.name ?? ""))).filter(Boolean),
+		...(typeof issue.comments === "number" ? { comments: issue.comments } : {}),
+		...(typeof issue.created_at === "string" ? { createdAt: issue.created_at } : {}),
 	};
+}
+
+/** An imported issue's brief (D-28): the title, the body and the issue's URL. */
+export function issueBrief(issue: Pick<IssueDetails, "title" | "body" | "url">): string {
+	return [issue.title, issue.body.trim(), `From ${issue.url}`].filter(Boolean).join("\n\n");
+}
+
+/** `priority:high` and `priority:low` labels set an imported issue's priority (D-06). */
+export function priorityFromLabels(labels: readonly string[]): TaskPriority {
+	const names = new Set(labels.map((label) => label.trim().toLowerCase()));
+	if (names.has("priority:high")) return "high";
+	if (names.has("priority:low")) return "low";
+	return "normal";
 }
 
 export async function getIssue(token: string, fullName: string, number: number, api?: string): Promise<IssueDetails> {
@@ -131,6 +156,65 @@ export async function listOpenIssuesWithLabel(
 		}
 	}
 	return issues;
+}
+
+/**
+ * The open issues carrying a label that were active most recently, one page of them, for suggesting a first task
+ * (REPO-11): a suggestion needs a few good candidates, not the whole backlog an import reads. Pull requests are left out.
+ */
+export async function listRecentIssuesWithLabel(
+	token: string,
+	fullName: string,
+	label: string,
+	options: { api?: string; limit?: number; signal?: AbortSignal } = {},
+): Promise<IssueDetails[]> {
+	const limit = Math.min(100, Math.max(1, options.limit ?? 30));
+	const data = await request<IssueResponse[]>(
+		token,
+		`/repos/${fullName}/issues?state=open&labels=${encodeURIComponent(label)}&sort=updated&direction=desc&per_page=${limit}`,
+		{ api: options.api, ...(options.signal ? { signal: options.signal } : {}) },
+	);
+	return data.filter((issue) => issue.pull_request === undefined).map(toIssue);
+}
+
+/** A pull request linked to an issue: its number when a cross-reference names it. */
+export interface LinkedPullRequest {
+	number?: number;
+}
+
+interface TimelineEvent {
+	event?: string;
+	source?: { issue?: { number?: number; state?: string; pull_request?: unknown } };
+}
+
+/**
+ * The open pull request linked to an issue, if there is one (REPO-11): someone is already working on it, so it is no
+ * first task. Read from the issue's timeline:
+ * - a cross-reference from a pull request that is still open (a PR whose body says "fixes #12", or that mentions it);
+ * - a link made in the issue's Development box ("connected"), not since undone. GitHub's REST timeline does not say
+ *   which pull request that is, or whether it is open, so it counts as linked: suggesting work someone may be doing is
+ *   the worse mistake.
+ */
+export async function linkedPullRequest(
+	token: string,
+	fullName: string,
+	number: number,
+	options: { api?: string; signal?: AbortSignal } = {},
+): Promise<LinkedPullRequest | undefined> {
+	const events = await request<TimelineEvent[]>(token, `/repos/${fullName}/issues/${number}/timeline?per_page=100`, {
+		api: options.api,
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+	let connected = 0;
+	for (const event of events) {
+		const source = event.source?.issue;
+		if (event.event === "cross-referenced" && source?.pull_request !== undefined && source.state === "open") {
+			return typeof source.number === "number" ? { number: source.number } : {};
+		}
+		if (event.event === "connected") connected++;
+		if (event.event === "disconnected") connected = Math.max(0, connected - 1);
+	}
+	return connected > 0 ? {} : undefined;
 }
 
 /** Opens a pull request, or returns the one already open for the branch. A draft is opened only when `draft` is true. */

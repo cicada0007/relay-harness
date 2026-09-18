@@ -234,6 +234,7 @@ export async function trySetupCommands(
 				timeoutMs: DETECT_TIMEOUT_MS,
 				...(input.signal ? { signal: input.signal } : {}),
 				...(junitPath ? { junitPath } : {}),
+				root: scratch,
 			});
 			const line = formatSetupStep(tried.step);
 			log(line);

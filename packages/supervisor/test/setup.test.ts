@@ -242,6 +242,37 @@ describe("the setup record, kept beside the queue (D-25)", () => {
 		]);
 	});
 
+	it("keeps which tests failed and what lint reported on the failing command, not on its line (REPO-11)", () => {
+		const failing = [{ suite: "cart", name: "takes the discount off once", file: "test/checks.js" }];
+		const lint = { errors: 2, files: ["src/a.ts"], lines: ["src/a.ts:1:1 error x"] };
+
+		const applied = applySetupSteps(
+			emptySetupRecord(AT),
+			[
+				{ field: "test", command: "npm test", outcome: "failed", exitCode: 1, durationMs: 1, failing },
+				{ field: "lint", command: "npm run lint", outcome: "failed", exitCode: 1, durationMs: 1, lint },
+			],
+			AT,
+		);
+
+		expect(applied.unverified).toEqual([
+			{ field: "test", command: "npm test", reason: "exit 1", at: AT, failing },
+			{ field: "lint", command: "npm run lint", reason: "exit 1", at: AT, lint },
+		]);
+		expect(applied.steps.every((step) => step.failing === undefined && step.lint === undefined)).toBe(true);
+	});
+
+	it("runs a failing lint command and keeps its errors with paths in the repository", async () => {
+		const checkout = join(queueDir, "checkout");
+		mkdirSync(join(checkout, "web"), { recursive: true });
+		const script = "printf 'src/a.ts:3:1: E1 bad\\nFound 1 error.\\n'; exit 1";
+
+		const { step } = await runSetupStep("lint", script, join(checkout, "web"), { timeoutMs: 10_000, root: checkout });
+
+		expect(step.outcome).toBe("failed");
+		expect(step.lint).toEqual({ errors: 1, files: ["web/src/a.ts"], lines: ["src/a.ts:3:1: E1 bad"] });
+	});
+
 	it("round-trips through setup.json, and reads a missing or broken file as no record", async () => {
 		expect(await readSetupRecord(queueDir)).toBeUndefined();
 		const record = { ...emptySetupRecord(AT), base: "origin/main", workingTree: { clean: false, changes: 2 } };

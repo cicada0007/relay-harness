@@ -7,11 +7,12 @@
  * on one machine has not passed on the next.
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { type Blueprint, type DeferredCommand, SETUP_FIELDS, type SetupField } from "./blueprint.js";
 import { junitXmlFiles } from "./checks.js";
 import { type CommandOptions, commandSucceeded, type GateRun, runCommand } from "./gates.js";
+import { type LintFindings, type LintPaths, parseLintFindings, repoPath } from "./lint-findings.js";
 import { parseJUnit, type TestRecord, type TestTotals, totalsOf } from "./report/junit.js";
 
 /**
@@ -28,6 +29,25 @@ const MAX_STEP_OUTPUT = 4000;
 const FIELD_WIDTH = Math.max(...SETUP_FIELDS.map((field) => field.length));
 
 /**
+ * How many failing tests a command's record keeps (REPO-11): enough to brief a first task with their names, and not a
+ * whole broken suite in a file beside the queue. The counts from JUnit still say how many failed in all.
+ */
+export const MAX_FAILING_TESTS = 20;
+const MAX_MESSAGE_CHARS = 200;
+
+/** A test that failed when setup ran the command, from its JUnit output (D-45). */
+export interface FailingTest {
+	suite: string;
+	name: string;
+	/**
+	 * The test's file, relative to the repository root, when the runner named it: in a `file` attribute, a suite named
+	 * by its path (Vitest), or the first frame of its stack inside the checkout (Node's runner names none otherwise).
+	 */
+	file?: string;
+	message?: string;
+}
+
+/**
  * One command setup ran, and how it went. Its field is a setup field, except in "Verify now", which also runs
  * `maintenance` and prints its line the same way.
  */
@@ -39,6 +59,10 @@ export interface SetupStep<Field extends string = SetupField> {
 	durationMs: number;
 	/** Counts from the JUnit output the command wrote, when it wrote any (D-45). */
 	tests?: TestTotals;
+	/** The tests that failed, from that output, at most MAX_FAILING_TESTS of them (REPO-11). */
+	failing?: FailingTest[];
+	/** What a lint command that did not pass reported: its errors, and the files they are in (REPO-11). */
+	lint?: LintFindings;
 	/** The end of the output of a command that did not pass. */
 	output?: string;
 }
@@ -58,16 +82,25 @@ export async function runSetupStep<Field extends string = SetupField>(
 	field: Field,
 	command: string,
 	cwd: string,
-	options: CommandOptions & { junitPath?: string },
+	options: CommandOptions & {
+		junitPath?: string;
+		/** The checkout's root, when the command runs in a folder under it: what the files it names are relative to. */
+		root?: string;
+	},
 ): Promise<SetupRun<Field>> {
-	const { junitPath, ...commandOptions } = options;
+	const { junitPath, root, ...commandOptions } = options;
 	const run = await runCommand(command, cwd, commandOptions);
 	const files = junitPath ? await junitXmlFiles(join(cwd, junitPath)) : [];
 	const records: TestRecord[] = [];
 	for (const file of files) {
-		records.push(...parseJUnit(await readFile(file, "utf8").catch(() => "")));
+		records.push(...parseJUnit(await readFile(file, "utf8").catch(() => ""), { locations: true }));
 	}
 	const passed = commandSucceeded(run);
+	// REPO-11: what failed is kept for a first task, named by paths in the repository rather than in this checkout,
+	// which is gone once setup is done.
+	const paths = passed ? undefined : await checkoutPaths(cwd, root ?? cwd);
+	const failing = paths ? failingTests(records, paths) : [];
+	const lint = paths && field === "lint" ? parseLintFindings(run.output, paths) : undefined;
 	const step: SetupStep<Field> = {
 		field,
 		command,
@@ -75,9 +108,55 @@ export async function runSetupStep<Field extends string = SetupField>(
 		exitCode: run.exitCode,
 		durationMs: run.durationMs,
 		...(files.length > 0 ? { tests: totalsOf(records) } : {}),
+		...(failing.length > 0 ? { failing } : {}),
+		...(lint ? { lint } : {}),
 		...(passed ? {} : { output: run.output.slice(-MAX_STEP_OUTPUT) }),
 	};
 	return { step, run, junitWritten: files.length > 0 };
+}
+
+async function checkoutPaths(cwd: string, root: string): Promise<LintPaths> {
+	const real = await realpath(root).catch(() => root);
+	return { cwd, roots: real === root ? [root] : [root, real] };
+}
+
+/** The failing tests among `records`, at most MAX_FAILING_TESTS, each with its file when the runner says which. */
+export function failingTests(records: readonly TestRecord[], paths: LintPaths): FailingTest[] {
+	return records
+		.filter((record) => record.status === "fail" || record.status === "error")
+		.slice(0, MAX_FAILING_TESTS)
+		.map((record) => {
+			const file = testFile(record, paths);
+			return {
+				suite: record.suite,
+				name: record.name,
+				...(file ? { file } : {}),
+				...(record.message ? { message: record.message.slice(0, MAX_MESSAGE_CHARS) } : {}),
+			};
+		});
+}
+
+// An absolute path with an extension, as a stack frame prints one: `(/repo/test/checks.js:10:10)`.
+const ABSOLUTE_PATH = /(?:^|[\s("'`])(\/(?:[^\s:()"'`]+\/)*[^\s:()"'`/]+\.[A-Za-z0-9]{1,8})(?=[:)"'`\s]|$)/gmu;
+
+/**
+ * Where a failing test lives, relative to the repository root: the runner's `file` attribute, then a suite named by a
+ * path (Vitest names suites by file), then the first path in its failure's text that is inside the checkout and not in
+ * a dependency (Node's runner gives only a stack). Only an absolute path in that text is taken: a relative one in a
+ * message may be anything.
+ */
+function testFile(record: TestRecord, paths: LintPaths): string | undefined {
+	const attribute = record.file ? repoPath(record.file, paths) : undefined;
+	if (attribute) return attribute;
+	if (/[\\/]/u.test(record.suite) || /\.[A-Za-z]{1,4}$/u.test(record.suite)) {
+		const suite = repoPath(record.suite, paths);
+		if (suite) return suite;
+	}
+	for (const [, found] of (record.detail ?? "").matchAll(ABSOLUTE_PATH)) {
+		const file = found && isAbsolute(found) ? repoPath(found, paths) : undefined;
+		if (file) return file;
+	}
+	return undefined;
 }
 
 /**
@@ -160,6 +239,10 @@ export interface VerifiedCommand {
 export interface UnverifiedCommand extends DeferredCommand {
 	at: string;
 	tests?: TestTotals;
+	/** Which tests failed, for a first task that fixes them (REPO-11). */
+	failing?: FailingTest[];
+	/** What a failing lint command reported, for a first task that fixes it (REPO-11). */
+	lint?: LintFindings;
 }
 
 /** What setup verified on this machine, beside the queue (D-25). */
@@ -233,6 +316,8 @@ export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[]
 								reason: describeOutcome(step),
 								at,
 								...(step.tests ? { tests: step.tests } : {}),
+								...(step.failing ? { failing: step.failing } : {}),
+								...(step.lint ? { lint: step.lint } : {}),
 							},
 						]),
 			],
@@ -242,8 +327,9 @@ export function applySetupSteps(record: SetupRecord, steps: readonly SetupStep[]
 	return next;
 }
 
+/** A step as the record keeps it: its line. What it found is kept once, on the command it found it for. */
 function withoutOutput(step: SetupStep): SetupStep {
-	const { output: _output, ...kept } = step;
+	const { output: _output, failing: _failing, lint: _lint, ...kept } = step;
 	return kept;
 }
 

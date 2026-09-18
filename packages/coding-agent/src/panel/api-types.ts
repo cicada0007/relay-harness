@@ -301,6 +301,31 @@ export interface RepoJobView {
 	warnings: string[];
 }
 
+/** One of the F4 screen's first tasks (LOGIN_PLAN §2 F4, REPO-11), as the terminal's `queue suggest` shows it. */
+export interface PanelSuggestion {
+	/** What the page posts back to add it. */
+	id: string;
+	kind: "failing-tests" | "issue" | "lint" | "coverage" | "todo";
+	title: string;
+	/** One line on where it came from. */
+	why: string;
+	/** The files it touches, as far as is known. */
+	files: string[];
+	/** What the task will say, word for word. */
+	brief: string;
+}
+
+/** Three things Relay could do first on a repository, or fewer when fewer exist, and why an input did not count. */
+export interface PanelSuggestions {
+	/** How the repository is named on the screen: `acme/api` or `local/tiny`. */
+	name: string;
+	suggestions: PanelSuggestion[];
+	/** What to say when there are none: nothing was found, or what was found is left out, and why. */
+	empty?: string;
+	/** One line for each input that could not contribute: no GitHub token, setup not run yet. */
+	notes: string[];
+}
+
 // ---------------------------------------------------------------------------
 // The control room (D-56): the brief's page list, beyond the first slice.
 // ---------------------------------------------------------------------------

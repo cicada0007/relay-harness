@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
-import { orderedTasks, QueueStore } from "@relay/supervisor";
+import { emptySetupRecord, orderedTasks, QueueStore, writeSetupRecord } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runQueueCommand } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
@@ -48,6 +48,7 @@ import type {
 	PanelSafety,
 	PanelSettingsView,
 	PanelSetup,
+	PanelSuggestions,
 	RelaySignInView,
 	RepoJobView,
 	VerifyJobView,
@@ -507,6 +508,70 @@ describe("relay panel server", () => {
 			.split("\n");
 		writeFileSync(join(root, "agent", "audit.jsonl"), `${lines.slice(1).join("\n")}\n`);
 		expect((await api<{ intact: boolean }>("GET", "audit")).intact).toBe(false);
+	});
+
+	it("offers first tasks from what setup found, and adds the one chosen with its brief, starting nothing (REPO-11)", async () => {
+		await writeSetupRecord(join(home, QUEUE_KEY), {
+			...emptySetupRecord("2026-09-19T10:00:00.000Z"),
+			base: "main",
+			unverified: [
+				{
+					field: "test",
+					command: "npm test",
+					reason: "exit 1, 1 passed, 1 failed",
+					at: "2026-09-19T10:00:00.000Z",
+					failing: [
+						{
+							suite: "cart",
+							name: "takes the discount off once",
+							file: "test/cart.test.js",
+							message: "8.1 !== 9",
+						},
+					],
+				},
+			],
+		});
+
+		const view = await api<PanelSuggestions>("GET", `queues/${QUEUE_KEY}/suggestions`);
+
+		expect(view.name).toBe(QUEUE_KEY);
+		expect(view.suggestions.map((suggestion) => [suggestion.id, suggestion.title, suggestion.why])).toEqual([
+			[
+				"tests:test/cart.test.js",
+				"Fix the failing test in test/cart.test.js",
+				"found during setup, failing under `npm test`",
+			],
+		]);
+		expect(view.notes).toEqual(["open issues are not among these: origin is not a GitHub repository"]);
+
+		const task = await api<{ id: string; title: string; brief: string; status: string }>(
+			"POST",
+			`queues/${QUEUE_KEY}/suggestions`,
+			{ id: "tests:test/cart.test.js" },
+		);
+
+		expect(task).toMatchObject({ id: "t0003", title: "Fix the failing test in test/cart.test.js", status: "queued" });
+		expect(task.brief).toContain("- takes the discount off once: 8.1 !== 9");
+		expect(task.brief).toContain("Run `npm test` to check.");
+		const audit = await api<{ entries: Array<{ action: string; target?: string }> }>("GET", "audit");
+		expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([["task.add", `${QUEUE_KEY} t0003`]]);
+		expect(remoteCalls).toEqual([]);
+		// Once it is in the queue it is no longer offered, and a page still showing it is told so.
+		const after = await api<PanelSuggestions>("GET", `queues/${QUEUE_KEY}/suggestions`);
+		expect(after.suggestions).toEqual([]);
+		expect(after.empty).toBe(
+			`Nothing new to suggest for ${QUEUE_KEY}: everything found is left out (1 already in the queue).`,
+		);
+		const stale = await send(port, "POST", `/api/queues/${QUEUE_KEY}/suggestions`, {
+			headers: writes(),
+			body: { id: "tests:test/cart.test.js" },
+		});
+		expect(stale.status).toBe(409);
+		expect((await new QueueStore(join(home, QUEUE_KEY)).read()).tasks.map((each) => each.status)).toEqual([
+			"queued",
+			"running",
+			"queued",
+		]);
 	});
 
 	it("pauses every queue with one brake", async () => {

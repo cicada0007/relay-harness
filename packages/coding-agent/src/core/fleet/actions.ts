@@ -8,6 +8,7 @@
  */
 
 import {
+	type AddedTask,
 	type ControlCommand,
 	formatUsd,
 	type QueueFile,
@@ -16,6 +17,7 @@ import {
 	QueueStore,
 	type RepoPolicy,
 	runningSupervisor,
+	type SuggestedTask,
 	sendControl,
 	type Task,
 	type TaskBudgets,
@@ -137,6 +139,15 @@ export async function addQueueTask(
 		}),
 	);
 	return { task: added.task, budgets };
+}
+
+/**
+ * A first task the suggester offered (REPO-11), added as `relay queue suggest` adds it: past the plan's gate, with the
+ * brief built from what was found. An issue already in the queue is left as it is, as an import leaves it (D-28).
+ */
+export async function addSuggestedQueueTask(scope: QueueScope, task: SuggestedTask): Promise<AddedTask> {
+	await checkScopePlan(scope, { what: "add" });
+	return refusedAsync(() => scope.store.addTask(task));
 }
 
 export async function retryQueueTask(
