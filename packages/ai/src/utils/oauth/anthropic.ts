@@ -9,7 +9,7 @@ import type { Server } from "node:http";
 import { resolveOAuthCallbackHost } from "./callback-host.js";
 import { oauthErrorHtml, oauthSuccessHtml } from "./oauth-page.js";
 import { generatePKCE } from "./pkce.js";
-import { describeProviderError } from "./safe-error.js";
+import { describeProviderError, scrubSecrets } from "./safe-error.js";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthPrompt, OAuthProviderInterface } from "./types.js";
 
 type CallbackServerInfo = {
@@ -79,21 +79,23 @@ function parseAuthorizationInput(input: string): { code?: string; state?: string
 	return { code: value };
 }
 
-function formatErrorDetails(error: unknown): string {
+/**
+ * A failed token request, described for the person reading the error: name, message, code and cause, scrubbed of
+ * what we sent and of anything token-shaped. Never the stack — it says nothing to them, and it is one more place a
+ * future error type could carry a secret through.
+ */
+function formatErrorDetails(error: unknown, sent: readonly string[]): string {
 	if (error instanceof Error) {
 		const details: string[] = [`${error.name}: ${error.message}`];
 		const errorWithCode = error as Error & { code?: string; errno?: number | string; cause?: unknown };
 		if (errorWithCode.code) details.push(`code=${errorWithCode.code}`);
 		if (typeof errorWithCode.errno !== "undefined") details.push(`errno=${String(errorWithCode.errno)}`);
 		if (typeof error.cause !== "undefined") {
-			details.push(`cause=${formatErrorDetails(error.cause)}`);
+			details.push(`cause=${formatErrorDetails(error.cause, sent)}`);
 		}
-		if (error.stack) {
-			details.push(`stack=${error.stack}`);
-		}
-		return details.join("; ");
+		return scrubSecrets(details.join("; "), sent);
 	}
-	return String(error);
+	return scrubSecrets(String(error), sent);
 }
 
 async function startCallbackServer(expectedState: string, callbackHost: string): Promise<CallbackServerInfo> {
@@ -216,7 +218,7 @@ async function exchangeAuthorizationCode(
 		});
 	} catch (error) {
 		throw new Error(
-			`Token exchange request failed. url=${TOKEN_URL}; redirect_uri=${redirectUri}; response_type=authorization_code; details=${formatErrorDetails(error)}`,
+			`Token exchange request failed. url=${TOKEN_URL}; redirect_uri=${redirectUri}; response_type=authorization_code; details=${formatErrorDetails(error, [code, state, verifier])}`,
 		);
 	}
 
@@ -368,7 +370,9 @@ export async function refreshAnthropicToken(refreshToken: string): Promise<OAuth
 			refresh_token: refreshToken,
 		});
 	} catch (error) {
-		throw new Error(`Anthropic token refresh request failed. url=${TOKEN_URL}; details=${formatErrorDetails(error)}`);
+		throw new Error(
+			`Anthropic token refresh request failed. url=${TOKEN_URL}; details=${formatErrorDetails(error, [refreshToken])}`,
+		);
 	}
 
 	let data: { access_token: string; refresh_token: string; expires_in: number; scope?: string };

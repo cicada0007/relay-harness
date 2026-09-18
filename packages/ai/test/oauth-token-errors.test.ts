@@ -66,6 +66,26 @@ describe.sequential("OAuth errors carry no token material", () => {
 		expectNoTokenMaterial(message);
 	});
 
+	it("Claude: a refresh that never reaches the server says why, without the stack or what was sent", async () => {
+		// A network error whose cause echoes the request, the way a proxy's error page can.
+		const cause = new Error(`upstream rejected refresh_token=${SENT_REFRESH_TOKEN} with ${ACCESS_TOKEN}`);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (): Promise<Response> => {
+				throw new TypeError("fetch failed", { cause });
+			}),
+		);
+
+		const message = await errorMessageOf(refreshAnthropicToken(SENT_REFRESH_TOKEN));
+
+		expect(message).toContain("Anthropic token refresh request failed");
+		expect(message).toContain("TypeError: fetch failed");
+		expect(message).toContain("cause=Error: upstream rejected");
+		expect(message).not.toContain("stack=");
+		expect(message).not.toMatch(/\bat .+:\d+:\d+/);
+		for (const secret of [ACCESS_TOKEN, SENT_REFRESH_TOKEN]) expect(message).not.toContain(secret);
+	});
+
 	it("Claude: a refresh reply that is not JSON is reported without its text", async () => {
 		stubReply(`{"access_token":"${ACCESS_TOKEN}","refresh_token":"${REFRESH_TOKEN}","id_token":"${ID_TOKEN}"`, 200);
 
