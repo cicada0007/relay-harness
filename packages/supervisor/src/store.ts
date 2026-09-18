@@ -182,8 +182,11 @@ export class QueueStore {
 	/**
 	 * Takes the next task to run: priority first, then arrival. A task waits until the task it depends on is verified,
 	 * and is parked when that task was parked or removed, so the queue never waits on work that will not come.
+	 *
+	 * `claimable` narrows which tasks this run may take; the others are left queued as they are. A run with no gate takes
+	 * only tasks that bring their own (REPO-12).
 	 */
-	claimNext(now = Date.now()): Promise<Claim> {
+	claimNext(now = Date.now(), claimable?: (task: Task) => boolean): Promise<Claim> {
 		return this.mutate((queue) => {
 			if (queue.paused) {
 				return { parked: [], paused: { ...queue.paused } };
@@ -194,6 +197,9 @@ export class QueueStore {
 					continue;
 				}
 				if (task.dependsOn !== undefined && findTask(queue, task.dependsOn).status !== "verified") {
+					continue;
+				}
+				if (claimable && !claimable(structuredClone(task))) {
 					continue;
 				}
 				task.status = "running";
@@ -337,6 +343,28 @@ export class QueueStore {
 			task.updatedAt = now;
 			return structuredClone(task);
 		});
+	}
+
+	/**
+	 * Replaces a waiting task's brief: what its agent is asked to do, as the contract screen's Edit changes it before the
+	 * task first runs (REPO-12). The title stays, since it is what sync sends (D-57). A task that has started keeps its
+	 * brief: a parked one is told what changed with `retryTask`'s note, and a running one through the control channel.
+	 */
+	async setBrief(id: string, brief: string, now = Date.now()): Promise<Task> {
+		const text = brief.trim();
+		if (!text) {
+			throw new Error("A task needs some text.");
+		}
+		return this.update(
+			id,
+			(task) => {
+				if (task.status !== "queued") {
+					throw new Error(`Task ${id} is ${task.status}; only a queued task's brief can change.`);
+				}
+				task.brief = text;
+			},
+			now,
+		);
 	}
 
 	/**

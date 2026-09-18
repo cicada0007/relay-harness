@@ -393,7 +393,7 @@ describe("collectReport (D-44)", () => {
 			"`npm test` (test) did not pass on origin/main when setup tried it, so it is not a gate on this machine and the tasks were verified without it: exit 1, 40 passed, 3 failed. t0001 Fix the 3 failing tests in 2 files is queued to fix it, and it becomes a gate once that task is verified and its branch merged",
 		);
 		expect(needs[1]).toBe(
-			"`npm run lint` (lint) did not pass on origin/main when setup tried it, so it is not a gate on this machine and the tasks were verified without it: exit 1. It passes on `relay/fix-lint`, the branch of t0002, and it becomes a gate once that branch is merged: the first `relay queue run` after that tries it before any task",
+			"`npm run lint` (lint) did not pass on origin/main when setup tried it, so it is not a gate on this machine and the tasks other than t0002 were verified without it: exit 1. It passes on `relay/fix-lint`, the branch of t0002, and it becomes a gate once that branch is merged: the first `relay queue run` after that tries it before any task",
 		);
 		expect(needs[2]).toContain("`npm run test:e2e` is in the blueprint's test but was not a gate on this machine");
 		expect(needs[2]).toContain("t0003 Fix e2e is queued to fix it");

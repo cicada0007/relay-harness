@@ -349,10 +349,12 @@ function notGateLine(entry: NotGate, reportBase: string): string {
 	if (entry.kind === "deferred") {
 		return `\`${entry.command}\` (${entry.field}) was put off by setup's ten-minute guard, so it was not ${used} and the tasks were verified without it. The next \`relay queue run\` tries it first, or try it now from the repository's page in \`relay panel\``;
 	}
+	// REPO-12: the task chosen to fix it had it as its own gate, so only the others were verified without it.
+	const tasks = entry.passedOn ? `tasks other than ${entry.passedOn.task}` : "tasks";
 	const said =
 		entry.kind === "left_out"
-			? `\`${entry.command}\` (${entry.field}) did not pass on ${base} when setup tried it, so it is not ${used} on this machine and the tasks were verified without it: ${firstLine(entry.reason)}`
-			: `\`${entry.command}\` is in the blueprint's ${entry.field} but was not ${used} on this machine, because it did not pass on ${base}: ${firstLine(entry.reason)}. The tasks were verified without it. Fix it in ${BLUEPRINT_PATH}, or fix what it needs here, and run \`relay queue run\` again, which tries it first`;
+			? `\`${entry.command}\` (${entry.field}) did not pass on ${base} when setup tried it, so it is not ${used} on this machine and the ${tasks} were verified without it: ${firstLine(entry.reason)}`
+			: `\`${entry.command}\` is in the blueprint's ${entry.field} but was not ${used} on this machine, because it did not pass on ${base}: ${firstLine(entry.reason)}. The ${tasks} were verified without it. Fix it in ${BLUEPRINT_PATH}, or fix what it needs here, and run \`relay queue run\` again, which tries it first`;
 	return [said, ...fixSentences(entry)].join(". ");
 }
 

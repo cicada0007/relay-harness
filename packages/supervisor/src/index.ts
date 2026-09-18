@@ -120,7 +120,7 @@ export {
 	type TodoFile,
 	type TodoNote,
 } from "./first-task.js";
-export { type FixTrial, type FixTrialInput, tryCommandToFix } from "./fix-command.js";
+export { hasOwnGate, taskCommands } from "./fix-command.js";
 export {
 	type CommandOptions,
 	commandSucceeded,
@@ -143,6 +143,7 @@ export {
 	workingTreeChanges,
 } from "./git.js";
 export {
+	canPushTo,
 	createPullRequest,
 	GitHubError,
 	type GitHubTokenSource,

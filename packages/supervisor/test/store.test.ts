@@ -423,6 +423,37 @@ describe("QueueStore", () => {
 		expect(added).toMatchObject({ id: "t0002", fixes: { field: "lint", command: "npm run lint" } });
 	});
 
+	it("claims only the tasks a run may take, leaving the others queued as they were (REPO-12)", async () => {
+		const plain = await store.addTask({ title: "Plain", brief: "Plain" });
+		const fix = await store.addTask({ title: "Fix", brief: "Fix", fixes: { field: "test", command: "npm test" } });
+
+		const claim = await store.claimNext(Date.now(), (task) => task.fixes !== undefined);
+		const none = await store.claimNext(Date.now(), (task) => task.fixes !== undefined);
+
+		expect(claim.task?.id).toBe(fix.task.id);
+		expect(none.task).toBeUndefined();
+		const saved = (await store.read()).tasks.find((task) => task.id === plain.task.id);
+		expect(saved).toMatchObject({ status: "queued", attempts: 0, history: [] });
+		expect(saved?.startedAt).toBeUndefined();
+	});
+
+	it("changes a waiting task's brief, keeping its title, and no other task's (REPO-12)", async () => {
+		const { task } = await store.addTask({ title: "Write the changelog", brief: "Write the changelog" });
+		const other = await store.addTask({ title: "Started", brief: "Started" });
+		await store.update(other.task.id, (current) => {
+			current.status = "running";
+		});
+
+		const edited = await store.setBrief(task.id, "  Write the changelog\n\nStart from 1.1.  ");
+
+		expect(edited).toMatchObject({ title: "Write the changelog", brief: "Write the changelog\n\nStart from 1.1." });
+		await expect(store.setBrief(task.id, "   ")).rejects.toThrow("A task needs some text.");
+		await expect(store.setBrief(other.task.id, "Something else")).rejects.toThrow(
+			`Task ${other.task.id} is running; only a queued task's brief can change.`,
+		);
+		expect((await store.read()).tasks.find((each) => each.id === other.task.id)?.brief).toBe("Started");
+	});
+
 	it("cancels a waiting task with the person's note, and refuses a running one", async () => {
 		const { task: waiting } = await store.addTask({ title: "Waiting", brief: "Waiting" });
 		const { task: running } = await store.addTask({ title: "Running", brief: "Running", priority: "high" });

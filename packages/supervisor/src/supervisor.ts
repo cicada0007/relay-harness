@@ -14,7 +14,7 @@ import {
 } from "./checks.js";
 import type { RunReview, TaskReview } from "./consult.js";
 import type { RunEventLog } from "./events.js";
-import { type FixTrial, tryCommandToFix } from "./fix-command.js";
+import { hasOwnGate, taskCommands } from "./fix-command.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
 import {
 	changedFilesBetween,
@@ -39,12 +39,12 @@ import { renderReport } from "./report/render.js";
 import { checkScope, describeScopeViolations } from "./scope.js";
 import {
 	type BranchPass,
-	describeOutcome,
 	formatSetupStep,
 	isVerified,
 	readSetupRecord,
 	recordBranchPass,
 	SETUP_RECORD_FILE,
+	type SetupStep,
 	updateSetupRecord,
 } from "./setup.js";
 import { commandToFix, type QueueStore } from "./store.js";
@@ -52,7 +52,6 @@ import type {
 	AttemptOutcome,
 	AttemptRecord,
 	CollectedTests,
-	CommandToFix,
 	GateResult,
 	ProviderLimit,
 	PublishContext,
@@ -173,10 +172,9 @@ class PreparationFailed extends Error {
 }
 
 export async function runSupervisor(options: SupervisorOptions): Promise<SupervisorSummary> {
+	const log = options.log ?? (() => {});
 	if (options.commands.gates.length === 0) {
-		throw new Error(
-			"The blueprint has no test, lint or build command, so no task could be verified. Add at least one to .relay/blueprint.yaml.",
-		);
+		await checkGatelessRun(options, log);
 	}
 	const summary: SupervisorSummary = {
 		verified: 0,
@@ -186,7 +184,6 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 		costUsd: 0,
 		stopReason: "drained",
 	};
-	const log = options.log ?? (() => {});
 	// D-45: JUnit output the gates write, in a task's worktree as in a clean checkout, never lands in a commit.
 	// D-51: nor do the traces, screenshots and videos browser tests leave.
 	for (const dir of [JUNIT_DIR, BROWSER_RESULTS_DIR]) {
@@ -216,6 +213,29 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 	return summary;
 }
 
+/**
+ * A RUN WITH NO GATE (REPO-12).
+ *
+ * With no command verified on this machine, the gates could verify no task, so none is claimed, except a task chosen to
+ * fix a failing setup command: that command is its own gate (fix-command.ts). That is how a repository whose only test
+ * command failed at setup gets it repaired. Every other task is refused as before, and stays queued for a run that has
+ * a gate. With no such task there is nothing to run, and the run does not start.
+ */
+async function checkGatelessRun(options: SupervisorOptions, log: (line: string) => void): Promise<void> {
+	const { tasks } = await options.store.read();
+	// A running one is an attempt a stopped run left, which this run puts back in the queue first.
+	const own = tasks.filter((task) => (task.status === "queued" || task.status === "running") && hasOwnGate(task));
+	if (own.length === 0) {
+		throw new Error(
+			"The blueprint has no test, lint or build command, so no task could be verified. Add at least one to .relay/blueprint.yaml.",
+		);
+	}
+	const waiting = tasks.filter((task) => task.status === "queued" && !hasOwnGate(task)).length;
+	log(
+		`no test, lint or build command is a gate on this machine, so only ${own.length === 1 ? "the task" : "tasks"} chosen to fix a failing command ${own.length === 1 ? "runs" : "run"}, each verified by that command${waiting > 0 ? `; ${waiting === 1 ? "1 other task waits" : `${waiting} other tasks wait`} in the queue for a gate` : ""}`,
+	);
+}
+
 async function work(
 	options: SupervisorOptions,
 	summary: SupervisorSummary,
@@ -240,7 +260,11 @@ async function work(
 			summary.ceiling = ceiling;
 			return;
 		}
-		const claim = await options.store.claimNext();
+		// REPO-12: with no gate, only a task that brings its own can be verified, so only such a task is taken.
+		const claim = await options.store.claimNext(
+			Date.now(),
+			options.commands.gates.length === 0 ? hasOwnGate : undefined,
+		);
 		if (claim.paused) {
 			summary.stopReason = "paused";
 			return;
@@ -262,11 +286,15 @@ async function work(
 
 async function runAttempt(
 	claimed: Task,
-	options: SupervisorOptions,
+	runOptions: SupervisorOptions,
 	summary: SupervisorSummary,
 	log: (line: string) => void,
 ): Promise<void> {
-	const { store, signal, commands } = options;
+	// REPO-12: a task chosen to fix a failing setup command is verified by that command as well as the gates, and its
+	// agent is told so. Everything else this attempt does is the run's own.
+	const commands = taskCommands(runOptions.commands, claimed);
+	const options = commands === runOptions.commands ? runOptions : { ...runOptions, commands };
+	const { store, signal } = options;
 	let task = claimed;
 	const queue = await store.read();
 	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
@@ -428,6 +456,7 @@ async function runAttempt(
 							head,
 							worktree,
 							changedFiles,
+							verification,
 							passed: record("verified", {
 								detail: `commit ${head}`,
 								gates: verification.gates,
@@ -780,10 +809,12 @@ async function finishVerified(
 		head: string;
 		worktree: string;
 		changedFiles: string[];
+		/** What verified it: its gates, and the test counts they wrote. */
+		verification: Verification;
 		passed: AttemptRecord;
 	},
 ): Promise<void> {
-	const { attempt, base, head, worktree, changedFiles, passed } = done;
+	const { attempt, base, head, worktree, changedFiles, verification, passed } = done;
 	const verified: Task = {
 		...task,
 		status: "verified",
@@ -793,7 +824,7 @@ async function finishVerified(
 	};
 	delete verified.lastFailure;
 	// REPO-06: before the report, which says how it went.
-	await tryFixedCommand(options, task, log, attempt, head);
+	await recordFixedCommand(options, task, log, attempt, head, verification);
 	await reviewTask(options, task, summary, log, base, head);
 	// D-35: the gates ran on `head`; the report is its own commit on top, and the pull request's body is the same text.
 	const report = await commitTaskReport(options, task, worktree, base, log, { record: passed, state: "verified" });
@@ -840,20 +871,21 @@ async function finishVerified(
 }
 
 /**
- * THE COMMAND A VERIFIED TASK WAS CHOSEN TO FIX (REPO-06).
+ * THE COMMAND A VERIFIED TASK WAS CHOSEN TO FIX (REPO-06, REPO-12).
  *
- * The task's gates are the commands verified on this machine, and the one it fixes is not among them (D-09). So the
- * run tries that command once more, on the task's verified commit, and says how it went in the log, the run's events
- * and so the task's report. A pass is kept in setup.json as a pass on the task's branch: the base, where every task
- * starts, still fails it until the branch is merged, and the command becomes a gate only once a later run's pre-task
- * check sees it pass there (fix-command.ts). A failure changes nothing: the task stays verified by its gates.
+ * The command was one of the task's gates (fix-command.ts), so a verified task has just seen it pass on its commit, in
+ * the clean checkout its gates ran in. That pass is kept in setup.json as a pass on the task's branch, and the log, the
+ * run's events and so the task's report say so. The base, where every other task starts, still fails the command until
+ * the branch is merged, so it is no gate for them yet: a later run's pre-task check tries it there, and it becomes a
+ * gate once it passes (fix-command.ts). It is not run again here: the gate's result is that run.
  */
-async function tryFixedCommand(
+async function recordFixedCommand(
 	options: SupervisorOptions,
 	task: Task,
 	log: (line: string) => void,
 	attempt: number,
 	head: string,
+	verification: Verification,
 ): Promise<void> {
 	const fix = commandToFix(task.fixes);
 	if (!fix) {
@@ -863,56 +895,56 @@ async function tryFixedCommand(
 	const queueDir = options.store.dir;
 	const record = await readSetupRecord(queueDir);
 	if (record && isVerified(record, fix.field, fix.command)) {
-		log(`${task.id} fixes ${named}, which is verified on this machine already, so it is not tried again`);
+		log(`${task.id} fixes ${named}, which is a gate on this machine already, so there is no pass to keep`);
 		return;
 	}
 	if (!record?.unverified.some((entry) => entry.field === fix.field && entry.command === fix.command)) {
 		log(
-			`${task.id} fixes ${named}, which ${SETUP_RECORD_FILE} no longer lists as failing on this machine, so it is not tried on ${task.branch}`,
+			`${task.id} fixes ${named}, which ${SETUP_RECORD_FILE} no longer lists as failing on this machine, so its pass on ${task.branch} is not kept`,
 		);
 		return;
 	}
-	log(`${task.id} trying ${named} on ${task.branch}: the command it was chosen to fix, which is not a gate yet`);
-	const trial = await tryCommandToFix({
-		repo: options.repo,
-		worktreesDir: options.worktreesDir,
-		taskId: task.id,
-		fix,
-		head,
-		commands: options.commands,
-		timeoutMs: options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS,
-		...(options.signal ? { signal: options.signal } : {}),
-		...(options.env ? { env: options.env } : {}),
-	}).catch((error: unknown): FixTrial => {
-		options.signal?.throwIfAborted();
-		return { notTried: errorMessage(error) };
-	});
-	const { step } = trial;
-	let recorded = false;
-	if (step?.outcome === "passed") {
-		const { baseBranch } = await options.store.read();
-		// Where the branch left the base: the base there has not got the fix, so the pre-task check waits for it to move.
-		const left = await mergeBase(options.repo, baseBranch, head);
-		const pass: BranchPass = {
-			task: task.id,
-			branch: task.branch,
-			commit: head,
-			at: new Date().toISOString(),
-			...(step.tests ? { tests: step.tests } : {}),
-			...(left ? { baseCommit: left } : {}),
-		};
-		recorded = await updateSetupRecord(queueDir, (current) => recordBranchPass(current, fix, pass)).then(
-			(written) => written !== undefined,
-			(error: unknown) => {
-				log(`${task.id} could not record in ${SETUP_RECORD_FILE} that ${named} passes: ${errorMessage(error)}`);
-				return false;
-			},
-		);
+	const gate = verification.gates.find((run) => run.command === fix.command);
+	if (!gate) {
+		// Not reached: the command is one of the task's gates, and every gate passed.
+		log(`${task.id} fixes ${named}, which was not among the gates it was verified by, so no pass is kept`);
+		return;
 	}
-	if (step) {
-		log(`${task.id} ${formatSetupStep(step)}`);
-	}
-	log(`${task.id} ${describeFixTrial(fix, task.branch, trial, recorded)}`);
+	const counts = verification.tests.find((collected) => collected.command === fix.command);
+	const step: SetupStep = {
+		field: fix.field,
+		command: fix.command,
+		outcome: "passed",
+		exitCode: gate.exitCode,
+		durationMs: gate.durationMs,
+		...(counts ? { tests: { tests: counts.tests, failed: counts.failed, skipped: counts.skipped } } : {}),
+	};
+	const { baseBranch } = await options.store.read();
+	// Where the branch left the base: the base there has not got the fix, so the pre-task check waits for it to move.
+	const left = await mergeBase(options.repo, baseBranch, head);
+	const pass: BranchPass = {
+		task: task.id,
+		branch: task.branch,
+		commit: head,
+		at: new Date().toISOString(),
+		...(step.tests ? { tests: step.tests } : {}),
+		...(left ? { baseCommit: left } : {}),
+	};
+	const recorded = await updateSetupRecord(queueDir, (current) => recordBranchPass(current, fix, pass)).then(
+		(written) => written !== undefined,
+		(error: unknown) => {
+			log(`${task.id} could not record in ${SETUP_RECORD_FILE} that ${named} passes: ${errorMessage(error)}`);
+			return false;
+		},
+	);
+	log(`${task.id} ${formatSetupStep(step)}`);
+	log(
+		`${task.id} ${
+			recorded
+				? `\`${fix.command}\` passes on ${task.branch}; it becomes a gate once that branch is merged`
+				: `\`${fix.command}\` passes on ${task.branch}, but it could not be recorded, so it will not be tried on the base on its own`
+		}`,
+	);
 	await emit(options, log, task, {
 		type: "fix.tried",
 		attempt,
@@ -920,27 +952,12 @@ async function tryFixedCommand(
 		command: fix.command,
 		branch: task.branch,
 		commit: head,
-		outcome: step?.outcome ?? "not tried",
-		...(step ? { exitCode: step.exitCode, durationMs: step.durationMs } : {}),
-		...(step?.tests ? { tests: step.tests } : {}),
-		...(step && step.outcome !== "passed" ? { detail: describeOutcome(step) } : {}),
-		...(trial.notTried ? { detail: trial.notTried } : {}),
-		...(step?.outcome === "passed" ? { recorded } : {}),
+		outcome: step.outcome,
+		exitCode: step.exitCode,
+		durationMs: step.durationMs,
+		...(step.tests ? { tests: step.tests } : {}),
+		recorded,
 	});
-}
-
-/** The run log's line for how trying the command on the task's branch went (REPO-06). */
-function describeFixTrial(fix: CommandToFix, branch: string, trial: FixTrial, recorded: boolean): string {
-	const { step } = trial;
-	if (!step) {
-		return `could not try \`${fix.command}\` on ${branch} (${trial.notTried ?? "no reason recorded"}), so it is still not a gate`;
-	}
-	if (step.outcome !== "passed") {
-		return `\`${fix.command}\` still fails on ${branch} (${describeOutcome(step)}), so it is still not a gate`;
-	}
-	return recorded
-		? `\`${fix.command}\` passes on ${branch}; it becomes a gate once that branch is merged`
-		: `\`${fix.command}\` passes on ${branch}, but it could not be recorded, so it will not be tried on the base on its own`;
 }
 
 /**
@@ -1093,6 +1110,17 @@ async function verifyCommit(
 	base: string,
 	commandOptions: { timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> },
 ): Promise<Verification> {
+	if (options.commands.gates.length === 0) {
+		// Not reached: a run with no gate takes only tasks that bring their own (REPO-12). An empty list of gates would
+		// pass by running nothing, and nothing is verified by no check at all.
+		return {
+			gates: [],
+			tests: [],
+			artifacts: [],
+			where: LOCAL_CHECKS,
+			failure: "No test, lint or build command is a gate for this task, so nothing could verify its change.",
+		};
+	}
 	const runner =
 		options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
 	const result = await runner.check({
