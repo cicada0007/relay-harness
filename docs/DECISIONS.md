@@ -1004,3 +1004,86 @@ Decided 17 Sep 2026. The founder handed over `PACKAGING_PLAN.md` (Free, Pro, Tea
 - The web surface was published and checked on the live site: `/pricing` carries the new copy without the retired promise, and `/api/plan` answers 401.
 - The founder created the five Polar products, and they were set as `relay-web` secrets. The founder confirmed, signed in, that the Pro monthly, Pro yearly and pack checkouts show $15, $144 and $10. The old Team products stay set, so the paying team keeps its price.
 - **The order was inverted, knowingly.** The release was merged before the web was deployed, so for that window a signed-in machine that updated would have read Free. The web went out within the hour. Next time, deploy the web first: the release PR body now says so.
+
+### D-64 The dashboard and login specs, read against what shipped
+
+Decided 18 Sep 2026. The founder handed over four documents written that day: `DASHBOARD.md` (Free, Pro and Team dashboards) and `LOGIN_ONBOARDING_RESEARCH.md`, `_PLAN.md` and `_BUILD.md` (sign-in, onboarding, teams). Together they come to about 124 engineer-days as written.
+
+**What they found already built.** Seven readers mapped every requirement onto the code, and a second agent re-checked each map against its cited lines. Of 417 requirements:
+- 98 are shipped, often under another name;
+- 161 are partly built;
+- 95 are missing;
+- 48 conflict with a standing decision;
+- 15 are Enterprise or later phases.
+
+Most of the Free dashboard is `relay panel` (D-53, D-54, D-56). The hosted personal view is `/control` (D-57, D-58). Sign-in is `/login` and `/account` (D-24). The plan, trial and checkout are D-63, and blueprint detection and verification are D-09.
+
+The remaining work is about 200 days in 66 slices, each under five days, each shippable alone.
+
+**Bugs the map found**, fixed without waiting for a decision:
+- **Free limits could be bypassed.** D-63's repository limit lived only in the CLI, so the panel's add and a remote `queue.add` skipped it. It moves into `core/fleet/actions.ts`, which every path shares.
+- **Signing out did not revoke the token on the server.** The server kept accepting a signed-out machine's token. Sign-out now calls `POST /api/cli/logout`, best effort.
+- **Provider sign-in hygiene.** The OAuth callback host could be pointed off loopback, and some errors could carry token JSON. The host is now loopback only and the errors are scrubbed.
+- **Claude sign-in sends the PKCE verifier as `state`.** This one is held. Anthropic's endpoint may require exactly that, and it belongs to the terms question below.
+
+**The founder decided:**
+- **Claude subscription sign-in: terms read first.** The Claude sign-in presents Relay as Claude Code (its user agent, system prompt and "stealth mode"), and the spec's own rule is to hide subscription sign-in where the vendor's terms do not permit a third-party harness.
+  - It keeps working as shipped until the founder has a read of Anthropic's terms.
+  - Nothing new that presents Relay as Claude Code is added.
+  - First run gets a visible "API key — bills your platform account" row now. This amends D-54's "subscription only".
+- **Team: visibility plus policy.**
+  - `/control` gains a team scope, so owners and admins see every member's machines, runs and spend.
+  - Team ceilings and a model allow-list reach members with the hourly plan answer (`GET /api/plan`), not with snapshot sync. Every signed-in machine asks for its plan, so a member cannot opt out of the policy by leaving sync off. Delivering it with sync would have been unenforceable.
+  - The policy only ever restricts, and each member accepts it when they join.
+  - No remote brakes: a machine still takes commands only from its own account (D-57).
+- **Build order: onboarding first.** The path from install to a first pull request comes before the dashboard's depth, the Pro web pages or Team.
+- **A Free run started from the panel lives as long as the panel.** The founder left this one to the engineer. On Free, work runs only while something the person has open is running it: a terminal, or now the panel.
+  - The panel says so before it starts.
+  - Closing the panel stops the run, and its attempt goes back to the queue.
+  - A run started remotely from `/control` is unattended by nature, so it is refused on Free.
+  - This keeps D-63's line, and it lets Free onboarding still end in a result, which the spec requires.
+  - It amends D-54's "closing it stops nothing" for Free only.
+
+**Kept, where the specs contradicted a standing decision.**
+
+*The dashboard:*
+- **Where it runs.** `relay dashboard` becomes an alias that reuses a running panel. The panel stays its own process (D-53): the daemon cannot see queue runs.
+- **No database, no framework.** No SQLite or Postgres index, and no React rewrite (D-53). Performance is met by tailing logs incrementally and is measured against the spec's §11 targets. An index comes only if that measurement fails.
+- **Spend.** It is still summed from the events the report uses (D-54), so the panel matches the report to the cent. Token buckets, cache writes included, and the budget that bound are added to the attempt events.
+- **Pages by tier.** Every page is shown on every plan. A Pro feature shows its upgrade state rather than disappearing, which is also the spec's own principle 2.
+- **Pause and rewind.** Pausing a live run is engine work: a `pause` on the control channel. Rewind waits for checkpoint refs (P6), and the latest checkpoint stays read-only.
+
+*What leaves the machine:*
+- **Run text.** Titles and numbers only. Briefs, prompts, logs, diffs, reports, blueprint commands and what refine learned stay on the machine (D-57, D-63). The spec's hosted run detail, synced reports and "open full log" proxy are not built.
+  - A proxy that stores nothing would be its own decision later, and it would have to say who may see whose logs.
+  - The pricing page promises that code never reaches Relay.
+- **Sync** stays opt-in per machine, with one prompt at `relay upgrade` and at the start of the trial.
+
+*Sign-in and sessions:*
+- **Relay sign-in** stays D-24's device flow with the producer key. It already proves the GitHub identity and which machine signed in, and fleet scoping depends on the second.
+- **Tokens** stay opaque per-machine tokens, not JWTs. Revocation is immediate, and a rotating refresh token would race between queue runs, daemon workers and the remote agent that share one account file. A sessions page with revoke and an idle expiry are the remaining work, and that page is scoped to the viewer (staff queries must not be reused).
+- **The plan answer** stays unsigned (D-63). It gains `seats`. Sandbox minutes, the one costly feature, are enforced on the server.
+- **The trial** still starts at the first plan question (D-63).
+- **Other CLIs' logins** are detected by presence only, never imported. Both vendors rotate refresh tokens on use, so sharing one signs the other app out.
+- **Headless sign-in.** A PAT exchange, plus an exported bundle of the Relay token and the producer key. The bundle carries no provider key: CI sets its provider's own variable. `RELAY_GITHUB_TOKEN` already means the push token (D-26), so the new variable gets another name. D-02's "CI auth" meant the retired trust layer, not this.
+
+*Teams:*
+- **Roles** stay owner, admin and member. Pinned per-repository roles can come later. Roles derived from GitHub wait for the GitHub App.
+- **GitHub App.** It is decided when Team's org linking is built. If it comes, it is the minimal App (metadata, org membership, installation webhooks), and code access stays the person's own token (D-07).
+- **Seats.** The honour system stays: a seat flag and a "queued" list for the owner, and no member is ever downgraded. Enforcing seats would need a pricing-page change first.
+- **No Team trial yet.** Each member gets the Pro trial.
+- **No terminal "join a team" step at first run** (D-24). Teams are offered through `relay team` and the panel.
+
+*The repository and blueprint:*
+- **Clones and worktrees.** D-25's layout stays, and a clone from a URL goes to `~/.relay/agent/repos/<owner>/<name>`.
+- **Failing setup commands.** They are kept out of the gates as before (D-09), and recorded as `unverified` with the failing tests, which then become a suggested first task.
+- **Secrets** never go to a sandbox (D-50). Keychain storage, local injection and redaction by name are the work.
+- **Budgets** stay D-08's: 80 turns, with turns binding first.
+- **New blueprint fields.** A parser that tolerates unknown fields ships first, so a teammate on an older relay can still load the file. Then `version`, `package_manager` and `browser_tests`.
+- **Detection order.** Manifests are read first and CI files last, as the shipped detector does. CI confirms which script a team really runs and fills gaps.
+
+*Dropped:* Team's local mode (`relay dashboard --team`). Run logs are never sent, so there would be nothing to pull.
+
+**Left open, for its own decision:**
+- `/api/entitlements/refresh` still issues signed team-member certificates, although D-02 says entitlements stay deleted. It needs either a recorded reason or removal.
+- Keychain storage must be tested with detached and headless processes before it replaces `auth.json`: the unattended runner, the daemon, the remote agent, launchd and SSH sessions. A background process can be refused keychain access, and that would break unattended runs, the core Pro feature.
