@@ -30,6 +30,7 @@ import {
 	unquarantineQueue,
 } from "../core/fleet/actions.js";
 import { changeRemote, type RemoteAgentControl } from "../core/fleet/remote.js";
+import type { PushPorts } from "../core/queue/contract.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
@@ -43,6 +44,7 @@ import type {
 } from "./api-types.js";
 import type { AuditLog } from "./audit.js";
 import type { CliJobs, CliJobView } from "./cli-jobs.js";
+import { readContract } from "./contract-view.js";
 import { readExperiments } from "./experiments.js";
 import type { FleetReader } from "./fleet.js";
 import type { GitHubHistorySource } from "./github-reader.js";
@@ -94,6 +96,8 @@ export interface RouteServices {
 	remoteAgent: RemoteAgentControl;
 	/** The F4 screen's first tasks (REPO-11). */
 	suggestions: TaskSuggestions;
+	/** Whether the person's token can push, for the contract's result (REPO-12); tests stand in for GitHub. */
+	push?: PushPorts;
 	/** Starts a queue run in the background; tests replace it. */
 	startRun?: typeof startUnattendedRun;
 }
@@ -436,6 +440,16 @@ async function queueRoute(
 			}
 			break;
 		}
+		case "contract":
+			// REPO-12: what the queue's first task is held to and what comes back, before a run starts it.
+			if (id === undefined && method === "GET") {
+				return readContract({
+					scope,
+					...(url.searchParams.get("task") ? { taskId: url.searchParams.get("task") ?? "" } : {}),
+					...(services.push ? { push: services.push } : {}),
+				});
+			}
+			break;
 		case "control":
 			if (method === "GET") return controlView(services, key, dir);
 			break;
@@ -614,6 +628,12 @@ async function taskRoute(
 		case "move": {
 			const { task, to } = await moveQueueTask(scope, id, body);
 			await audit.append("task.move", target, { ...to });
+			return task;
+		}
+		case "brief": {
+			// REPO-12: the contract's Edit, before the task first runs. The audit keeps its length, not its words.
+			const task = await refusedAsync(() => store.setBrief(id, text(body.brief, "brief")));
+			await audit.append("task.brief", target, { chars: task.brief.length });
 			return task;
 		}
 		case "budget": {

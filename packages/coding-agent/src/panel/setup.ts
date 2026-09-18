@@ -134,7 +134,8 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 			id: "run",
 			title: "Start a run",
 			detail:
-				"Relay works the queue in the background. Each task gets its own branch and is checked before it counts.",
+				// Not "in the background": on Free the run lives while the panel is open (D-64), which the step says itself.
+				"The first task's contract says what it is held to and what comes back. Each task gets its own branch and is checked before it counts.",
 			done: ranRun,
 		},
 	];

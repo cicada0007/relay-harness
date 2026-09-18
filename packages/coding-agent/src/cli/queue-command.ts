@@ -25,6 +25,7 @@ import {
 	gateCommands,
 	getIssue,
 	HEARTBEAT_STALE_MS,
+	hasOwnGate,
 	type IssueDetails,
 	issueBrief,
 	listOpenIssuesWithLabel,
@@ -64,6 +65,14 @@ import { ModelHealth } from "../core/model-team.js";
 import { offerBlueprintCommit } from "../core/queue/blueprint-commit.js";
 import type { DeciderAccess } from "../core/queue/consults.js";
 import {
+	contractResult,
+	firstResultLines,
+	firstTaskOf,
+	type PushPorts,
+	type TaskContract,
+	taskContract,
+} from "../core/queue/contract.js";
+import {
 	attachedProcessAlive,
 	type PreparedBlueprint,
 	prepareBlueprint,
@@ -100,11 +109,15 @@ import type { SettingsManager } from "../core/settings-manager.js";
 import {
 	type Ask,
 	askAtTerminal,
+	CONTRACT_QUESTION,
+	type ContractAnswer,
 	choiceTask,
 	type FirstTaskChoice,
 	firstTaskHint,
 	firstTaskQuestion,
+	formatContract,
 	formatFirstTasks,
+	readContractAnswer,
 	readFirstTaskChoice,
 } from "./first-task-screen.js";
 
@@ -380,18 +393,22 @@ async function queueSuggest(args: string[], cwd: string): Promise<number> {
 	const pick = values.pick === undefined ? undefined : positiveInteger(values.pick, "--pick");
 	const queue = await openQueue(cwd);
 	const interactive = pick === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true;
-	await offerFirstTask(queue, {
+	const task = await offerFirstTask(queue, {
 		print: (line) => console.log(line),
 		...(interactive ? { ask: askAtTerminal() } : {}),
 		...(pick === undefined ? {} : { pick }),
 	});
+	if (task) {
+		console.log(`Queued, not started. \`${APP_NAME} queue run\` runs it.`);
+	}
 	return 0;
 }
 
 /**
  * The F4 screen (LOGIN_PLAN §2 F4, REPO-11), wherever the terminal shows it: `queue suggest`, and a queue's first run
  * once setup is done. It prints the suggestions, then asks which, when there is someone to ask; with nobody to ask it
- * says how to choose later. The choice is added to the queue and returned. Nothing is started here.
+ * says how to choose later. The choice is added to the queue and returned. Nothing is started here: in a first run the
+ * contract comes next (REPO-12).
  */
 export async function offerFirstTask(
 	{ identity, dir, store }: OpenQueue,
@@ -432,7 +449,6 @@ export async function offerFirstTask(
 	}
 	const { task, created } = await store.addTask(choiceTask(choice));
 	options.print(formatAdded(task, created));
-	options.print(`Queued, not started. \`${APP_NAME} queue run\` runs it.`);
 	return task;
 }
 
@@ -458,7 +474,7 @@ async function askFirstTask(
  * run.
  */
 async function firstRunTask(queue: OpenQueue, signal: AbortSignal, attachedTo?: number): Promise<Task | undefined> {
-	const atTerminal = attachedTo === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true;
+	const atTerminal = personAtTerminal(attachedTo);
 	try {
 		return await offerFirstTask(queue, {
 			print: atTerminal ? (line) => console.log(line) : log,
@@ -468,6 +484,127 @@ async function firstRunTask(queue: OpenQueue, signal: AbortSignal, attachedTo?: 
 		log(`could not suggest a first task: ${error instanceof Error ? error.message : String(error)}`);
 		return undefined;
 	}
+}
+
+/** Someone is at this terminal to answer: it is interactive, and the run is not one the panel holds open. */
+function personAtTerminal(attachedTo: number | undefined): boolean {
+	return attachedTo === undefined && process.stdin.isTTY === true && process.stdout.isTTY === true;
+}
+
+interface ContractConfirmation {
+	store: QueueStore;
+	task: Task;
+	/** What the run may use: only the commands verified on this machine (REPO-03). */
+	blueprint: Blueprint;
+	/** `owner/name` on GitHub, when origin is there. */
+	github?: string;
+	policy: EffectivePolicy;
+	plan: PlanState;
+	spendCapUsd?: number;
+	print: (line: string) => void;
+	ask: Ask;
+	/** Tests stand in for GitHub. */
+	push?: PushPorts;
+}
+
+/**
+ * THE CONTRACT AT THE TERMINAL (LOGIN_PLAN §2 F5, REPO-12). Before the queue's first task runs, it shows what the task
+ * is held to and what comes back, then asks once: Enter runs it; e changes its brief or budgets and shows the contract
+ * again; q leaves it queued, as leaving the question does. Resolves with the contract the person ran, or undefined for
+ * not now, in which case nothing has started.
+ */
+async function confirmContract(input: ContractConfirmation): Promise<TaskContract | undefined> {
+	const draft = input.policy.autonomy.value === "propose";
+	const result = await contractResult({ ...(input.github ? { github: input.github } : {}), draft }, input.push);
+	let task = input.task;
+	for (;;) {
+		const contract = taskContract({
+			task,
+			blueprint: input.blueprint,
+			policy: input.policy,
+			result,
+			attached: !input.plan.plan.limits.unattended,
+			...(input.spendCapUsd === undefined ? {} : { runCapUsd: input.spendCapUsd }),
+		});
+		input.print("");
+		for (const line of formatContract(contract)) {
+			input.print(line);
+		}
+		let answer: ContractAnswer | undefined;
+		while (!answer) {
+			answer = readContractAnswer(await input.ask(CONTRACT_QUESTION));
+			if (!answer) {
+				input.print("Press Enter to run it, e to change its brief or budgets, or q to leave it in the queue.");
+			}
+		}
+		if (answer === "run") {
+			return contract;
+		}
+		if (answer === "not now") {
+			input.print(
+				`${task.id} stays in the queue, and nothing started. \`${APP_NAME} queue run\` shows it again when you are ready.`,
+			);
+			return undefined;
+		}
+		task = await editContractTask(input, task);
+	}
+}
+
+/**
+ * The contract's Edit at the terminal: a line to add to the brief, then the turn and spend budgets, each held to the
+ * ceilings in force as `queue budget` holds them (D-56). Enter keeps each; leaving a question keeps the rest.
+ */
+async function editContractTask(input: ContractConfirmation, task: Task): Promise<Task> {
+	const { store, print, ask, policy } = input;
+	const added = await ask("Add to the brief (Enter adds nothing): ");
+	if (added === undefined) {
+		return task;
+	}
+	let current = added.trim() ? await store.setBrief(task.id, `${task.brief}\n\n${added.trim()}`) : task;
+	const budgets = [
+		{
+			question: () => `Turns per attempt (Enter keeps ${current.budgets.turns}): `,
+			read: (text: string): Partial<TaskBudgets> => ({ turns: positiveInteger(text, "The turn budget") }),
+		},
+		{
+			question: () =>
+				`Spend per attempt in US dollars (Enter keeps ${current.budgets.usd === undefined ? "none of its own" : formatUsd(current.budgets.usd)}): `,
+			read: (text: string): Partial<TaskBudgets> => ({ usd: positiveNumber(text, "The spend budget") }),
+		},
+	];
+	for (const budget of budgets) {
+		for (;;) {
+			const answer = await ask(budget.question());
+			if (answer === undefined) {
+				return current;
+			}
+			if (!answer.trim()) {
+				break;
+			}
+			try {
+				const given = budget.read(answer.trim());
+				checkTaskBudgets(policy, given);
+				current = await store.setBudgets(current.id, given);
+				break;
+			} catch (error) {
+				print(error instanceof Error ? error.message : String(error));
+			}
+		}
+	}
+	return current;
+}
+
+/**
+ * With no gate verified on this machine, whether the run still has a task it can verify (REPO-12): only one chosen to
+ * fix a failing setup command, which is its own gate. At a terminal that is the queue's first task, if it has one.
+ */
+async function runsWithoutGates(store: QueueStore, first: Task | undefined): Promise<boolean> {
+	if (first) {
+		return hasOwnGate(first);
+	}
+	return (await store.read()).tasks.some(
+		(task) => (task.status === "queued" || task.status === "running") && hasOwnGate(task),
+	);
 }
 
 /** `relay queue plan` (D-47): the Decider splits a request into tasks, which are printed and added. */
@@ -1150,6 +1287,8 @@ async function runForeground(
 	let model: string | undefined;
 	let summary: SupervisorSummary | undefined;
 	let failure: string | undefined;
+	// The first result (F6), printed last, after the run's own lines and the queue's status.
+	let firstResult: string[] | undefined;
 	try {
 		const queue = await store.read();
 		// Made once, when first needed: by setup's model pass (REPO-05), which most runs never need, or by the run.
@@ -1188,16 +1327,33 @@ async function runForeground(
 		}
 		/* THE FIRST RUN ENDS SETUP WITH THE F4 SCREEN (REPO-11). A queue that has never had a task has nothing to run,
 		   so once setup is done the run offers three first tasks, at a terminal that can answer; its log gets the same
-		   lines and how to choose. A choice is only added: this run then ends without starting it, since running a task
-		   is the contract's step. */
-		const firstTask =
-			queue.tasks.length === 0 ? await firstRunTask({ identity, dir, store }, stop.signal, attachedTo) : undefined;
-		if (gates.length === 0) {
+		   lines and how to choose. */
+		if (queue.tasks.length === 0) {
+			await firstRunTask({ identity, dir, store }, stop.signal, attachedTo);
+		}
+		/* THEN THE CONTRACT (REPO-12). Before the queue's first task runs, whether it was just chosen or added before,
+		   the person at this terminal is shown what it is held to and what comes back, and runs it, changes it or leaves
+		   it queued. A run nobody is at does not ask: the panel shows its own contract before it starts one. */
+		const first = personAtTerminal(attachedTo) ? firstTaskOf(await store.read()) : undefined;
+		if (gates.length === 0 && !(await runsWithoutGates(store, first))) {
 			failure = noGatesMessage(prepared);
 			console.error(failure);
 			return 1;
 		}
-		if (firstTask) {
+		const contract = first
+			? await confirmContract({
+					store,
+					task: first,
+					blueprint,
+					...(identity.github ? { github: identity.github } : {}),
+					policy,
+					plan,
+					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+					print: (line) => console.log(line),
+					ask: askAtTerminal(stop.signal),
+				})
+			: undefined;
+		if (first && !contract) {
 			return 0;
 		}
 		const services = await sessionServices();
@@ -1260,7 +1416,7 @@ async function runForeground(
 		const draft = policy.autonomy.value === "propose";
 		const publisher = await publisherFor(identity, { draft });
 		log(
-			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.join(" && ")}`,
+			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
 		log(checks.note);
 		for (const warning of routing.priceWarnings) {
@@ -1337,6 +1493,21 @@ async function runForeground(
 		log(
 			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
+		if (contract) {
+			// F6 (REPO-12): the task the person ran from the contract, as its attempt records left it.
+			const task = (await store.read()).tasks.find((each) => each.id === contract.taskId);
+			if (task) {
+				firstResult = firstResultLines({
+					task,
+					since: startedAt,
+					stopReason: summary.stopReason,
+					...(summary.ceiling ? { ceiling: summary.ceiling } : {}),
+					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+					plan,
+					...(contract.result.kind === "branch" ? { branchOnly: contract.result.why } : {}),
+				});
+			}
+		}
 		// 3: the provider's usage limit stopped the run, and nothing is wrong with the tasks. 4: a spending ceiling did.
 		return summary.parked > 0
 			? 2
@@ -1372,6 +1543,9 @@ async function runForeground(
 		const status = await queueStatusLines(identity.path).catch(() => []);
 		if (status.length > 0) {
 			console.log(status.join("\n"));
+		}
+		if (firstResult) {
+			console.log(["", ...firstResult].join("\n"));
 		}
 	}
 }

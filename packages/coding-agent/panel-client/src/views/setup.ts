@@ -14,6 +14,7 @@ import { addWork, api, type CliJob, queuePath } from "../api.js";
 import { type Child, h, onEnter, replace, toast } from "../dom.js";
 import { plural } from "../format.js";
 import { ATTACHED_RUN_NOTE, runButton, runStarted } from "../ui.js";
+import { type ContractCard, contractCard } from "./contract.js";
 import { firstTasks } from "./first-tasks.js";
 import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View, ViewContext } from "./types.js";
@@ -31,12 +32,18 @@ export function setupView(context: ViewContext): View {
 	// Flows in progress keep their own element, so a refresh does not reset what the person is doing.
 	const flows = new Map<string, HTMLElement>();
 	// F4 (REPO-11): the first tasks for the repository the task step is on, kept across refreshes like a flow.
+	// Its contract is not shown here: once a task is added the page moves on to the run step, which shows it (REPO-12).
 	const suggestions = firstTasks({
 		ownTask: "Or write your own task below.",
 		onAdded: () => void refresh(),
+		contract: false,
 	});
 	// The repository the task step was last pointed at, so a refresh does not put its picker back on the first one.
 	let taskQueue: string | undefined;
+	// The repository the run step was last pointed at, for the same reason.
+	let runQueue: string | undefined;
+	// REPO-12: each queue's first-task contract, read again only when the queue changes, so a refresh does not flicker.
+	const contracts = new Map<string, { stamp: string; card: ContractCard; shown?: boolean }>();
 
 	const poll = <T>(path: string, done: (value: T) => boolean, update: (value: T) => void): void => {
 		const timer = window.setInterval(() => {
@@ -922,6 +929,31 @@ export function setupView(context: ViewContext): View {
 			});
 	}
 
+	/**
+	 * The contract of a queue's first task (REPO-12), kept per queue like a flow and read again once the queue changes.
+	 * Undefined `shown` is still reading; false is a queue past its first task, or a person who said not now.
+	 */
+	function contractFor(queue: PanelQueue): { card: ContractCard; shown?: boolean } {
+		const stamp = `${JSON.stringify(queue.counts)}|${queue.lastRun?.id ?? ""}`;
+		const kept = contracts.get(queue.key);
+		if (kept && kept.stamp === stamp) return kept;
+		const entry: { stamp: string; card: ContractCard; shown?: boolean } = {
+			stamp,
+			card: contractCard(queue.key, {
+				onDone: () => {
+					entry.shown = false;
+					render();
+				},
+			}),
+		};
+		contracts.set(queue.key, entry);
+		void entry.card.load().then((shown) => {
+			entry.shown = shown;
+			render();
+		});
+		return entry;
+	}
+
 	function runBody(): Child {
 		const ready = queues.filter((queue) => queue.counts.queued > 0);
 		if (ready.length === 0) {
@@ -934,6 +966,24 @@ export function setupView(context: ViewContext): View {
 				h("option", { value: queue.key }, `${queue.name} · ${plural(queue.counts.queued, "task")} waiting`),
 			),
 		);
+		if (runQueue !== undefined && ready.some((queue) => queue.key === runQueue)) select.value = runQueue;
+		select.addEventListener("change", () => {
+			runQueue = select.value;
+			render();
+		});
+		// A queue's first run starts from its first task's contract, whose Run takes the place of the controls below.
+		const chosen = ready.find((queue) => queue.key === select.value) ?? ready[0];
+		const contract = chosen ? contractFor(chosen) : undefined;
+		if (contract && contract.shown !== false) {
+			return h(
+				"div",
+				{ class: "stack" },
+				ready.length > 1 ? h("label", { class: "field" }, "Repository", select) : null,
+				contract.shown
+					? contract.card.element
+					: h("p", { class: "faint small" }, "Reading what the first task is held to…"),
+			);
+		}
 		const hours = h("input", { type: "number", min: "1", step: "1", placeholder: "no limit", "aria-label": "Hours" });
 		const cap = h("input", { type: "number", min: "1", step: "1", placeholder: "no cap", "aria-label": "Spend cap" });
 		// D-64: on Free, the run is attached to the panel, and the step says so before it starts.

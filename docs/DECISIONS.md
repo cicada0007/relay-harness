@@ -187,6 +187,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
 ### D-22 `--unattended`
 
 - **Decision:** `relay queue run --unattended` starts a detached background runner that survives the terminal closing, logging next to the queue. Without the flag, the run stays in the foreground and stops on Ctrl+C, and running attempts go back to the queue.
+- **Amended 19 Sep 2026 (D-64, REPO-12):** LOGIN_PLAN F5's "You can close this terminal" is never said. A foreground run stops with its terminal on every plan, and on Free nothing else keeps work going (D-63). The contract before a queue's first task says instead, on Free, that the run works while this terminal is open and that closing it stops the run and puts the task back in the queue; on a paid plan, that the run lives in this terminal and that `--unattended` keeps one going after it closes. The panel's contract says the same of the panel (D-54's DASH-02 amendment). The contract comes before a queue's first task only: the one task waiting in a queue that has never started one. Every later run works the queue without asking.
 
 ### D-23 A task is a goal inside autonomous mode
 

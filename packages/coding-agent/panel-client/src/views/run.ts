@@ -413,7 +413,8 @@ export function describe(event: PanelEvent): string {
 		case "check.artifact":
 			return `Kept ${text(event.kind)} ${text(event.path)}`;
 		case "fix.tried": {
-			// REPO-06: the failing setup command the task was chosen to fix, tried on its branch once it was verified.
+			// REPO-06: the failing setup command the task was chosen to fix, and how it went on the task's branch. Since
+			// REPO-12 it is one of the task's gates, so a verified task has passed it; older runs tried it once more after.
 			const command = text(event.command);
 			const branch = text(event.branch);
 			if (text(event.outcome) === "passed") {

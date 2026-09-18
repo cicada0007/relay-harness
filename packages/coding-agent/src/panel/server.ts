@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { VERSION } from "../config.js";
 import { type RemoteAgentControl, remoteAgent } from "../core/fleet/remote.js";
 import { checkProviderConnection } from "../core/provider-check.js";
+import type { PushPorts } from "../core/queue/contract.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
 import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
@@ -53,6 +54,8 @@ export interface PanelServerOptions {
 	fleet?: FleetReader;
 	/** The first-task suggestions (REPO-11); tests replace what reads them. */
 	suggestions?: TaskSuggestions;
+	/** Whether the person's token can push, for the contract (REPO-12); tests stand in for GitHub. */
+	push?: PushPorts;
 	/** Starts and stops `relay remote`'s background agent when Settings turns sync on or off. */
 	remoteAgent?: RemoteAgentControl;
 	/** Starts a queue run in the background; tests replace it. */
@@ -140,6 +143,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
 		remoteAgent: options.remoteAgent ?? remoteAgent,
 		suggestions: options.suggestions ?? new TaskSuggestions(),
+		...(options.push ? { push: options.push } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 	};
 	const streams = new Set<ServerResponse>();

@@ -81,12 +81,14 @@ The panel shows the same three on Get started and on each repository's page ([th
 
 ### When a fix becomes a gate
 
-A task added from a failing command's suggestion, in the terminal or the panel, is linked to that command. A command is a gate only for tasks that start from a base where it passes, so the fix makes it a gate in two steps:
+A task added from a failing command's suggestion, in the terminal or the panel, is linked to that command, and the command is one of its own gates: the task is verified only when the gates this machine has and that command pass. For every other task, a command is a gate only once it passes on the base they start from, so the fix makes it a gate in two steps:
 
-1. **On the task's branch.** Once the task is verified by the gates this machine has, the run tries the command once more, in a clean checkout of the task's commit. The run log and the task's report, which is its pull request's body, say how it went: "`npm test` passes on relay/fix-the-3-failing-tests-in-2-files; it becomes a gate once that branch is merged", or that it still fails there. A pass is kept in `setup.json`, and the command is still not a gate: tasks start from the base, where it still fails.
+1. **On the task's branch.** The task is checked like any other, in a clean checkout of its commit, with its command after the gates. Once it is verified, the run log and the task's report, which is its pull request's body, say "`npm test` passes on relay/fix-the-3-failing-tests-in-2-files; it becomes a gate once that branch is merged". The pass is kept in `setup.json`, and the command is still not a gate for other tasks: they start from the base, where it still fails.
 2. **On the base.** Before any task, each later `relay queue run` tries the command on the base branch whenever the base has moved since it last failed there. The first time it passes there, which it will once the branch is merged, it is written into the blueprint and is a gate from that run on.
 
 Until then, the report's Needs you says the command is not a gate, and names the task queued to fix it or the branch it passes on.
+
+**With no gate at all.** When no test, lint or build command is verified on this machine, for example because the only test command failed during setup, `relay queue run` works only the tasks chosen to fix a failing command, each checked by that command. Every other task stays in the queue, and the run says it waits for a gate. With no such task, the run refuses as before.
 
 ## Plan a request
 
@@ -151,7 +153,46 @@ Each command the run applies is logged as `control.applied` and shown under Deci
 
 `relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, 3 when the model provider's usage limit stopped it, and 4 when a spending ceiling did. When it finishes, it writes the run report and prints the queue's status.
 
-**The first run of a new queue.** When a queue has never had a task, `relay queue run` ends setup with the three [first-task suggestions](#suggest-a-first-task). At a terminal it asks which to add, or takes your own task; it then stops without running it, and `relay queue run` again runs it. A run nobody is at, such as one started from the panel, prints the suggestions to its log with how to choose.
+**The first run of a new queue.** When a queue has never had a task, `relay queue run` ends setup with the three [first-task suggestions](#suggest-a-first-task). At a terminal it asks which to add, or takes your own task, then shows that task's [contract](#the-contract-before-the-first-task) and runs it. A run nobody is at, such as one started from the panel, prints the suggestions to its log with how to choose.
+
+### The contract before the first task
+
+Before a queue's first task runs, `relay queue run` at a terminal shows what the task is held to and what comes back. The first task is the one task waiting in a queue that has never started one, whether it was just chosen from the suggestions or added before.
+
+```
+Task:       Fix the 3 failing tests in 2 files
+Done when:  `npm run lint` passes; `npm test` passes (this is what the task fixes); no changes to .git/**, .relay/blueprint.yaml, **/.env, **/.env.*, **/*.pem or **/*.key
+Budget:     80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account
+Branch:     relay/fix-the-3-failing-tests-in-2-files
+Result:     a pull request on acme/api-gateway
+
+On Free, this run works while this terminal is open. Closing the terminal stops it and puts the task back in the queue.
+
+[Enter] run   [e] edit   [q] not now:
+```
+
+- **Done when** lists the test, lint and build commands verified on this machine, never one that failed during setup, then the files the task may not change ([The blueprint](#the-blueprint)). A task chosen to fix a failing command lists that command as well: it is the task's own gate ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). Done-criteria from a plan are listed too.
+- **Budget** is the task's turn budget, which binds first, then the attempt's time limit, then the spend caps: the task's own, the per-task and daily ceilings from first run's spend-cap question or `relay policy`, and `--spend-cap` when you gave one.
+- **Result** is a pull request only when origin is on GitHub and GitHub says your token can push there; otherwise a branch only, and why.
+- **Enter** runs it. **e** asks for a line to add to the brief, then the turn and spend budgets, held to the ceilings, and shows the contract again. **q**, or Ctrl+C, leaves the task in the queue, and nothing starts.
+- **Where the run lives.** On Free the run works while this terminal is open, and closing it stops the run and puts the task back in the queue. On a paid plan the last line says the run works in this terminal and that `relay queue run --unattended` keeps a run going after the terminal closes.
+
+A run nobody is at does not ask; the panel shows the same contract before it starts one ([the local panel](panel.md#the-contract)). Every later run works the queue without asking.
+
+### The first result
+
+When the first task's run ends, one summary follows the queue's status:
+
+```
+First result: t0001 Fix the 3 failing tests in 2 files was verified.
+  pull request  https://github.com/acme/api-gateway/pull/12
+  report        .relay/reports/2026-09-19-fix-the-3-failing-tests-in-2-files.md, on relay/fix-the-3-failing-tests-in-2-files
+  spent         $1.84 on your provider account over 31 turns; no budget ran out (the turns bind first, at 80)
+Queue more with: relay queue add "<what to do>"
+Running the queue while your laptop is closed is part of Pro. Run `relay upgrade` to start it, or `relay plan` to see the plan this machine is on.
+```
+
+It names the budget that bound, from the task's attempt records: its turns, its spend budget or the time limit, or else the run's spend cap or a ceiling. A task that was parked gives its reason, and one that went back to the queue says why. The last line is shown on Free only. When this machine is Free only because it could not reach Relay to ask, it says so instead, with `relay plan --refresh`.
 
 ## Budgets and policies
 
@@ -240,13 +281,13 @@ The Decider sees the brief and its done-criteria, the last three turns, the chan
 1. **Routing.** The first attempt fixes the task's model (see Routing).
 2. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
 3. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
-4. **Session.** The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, and the turn budget is its limit.
+4. **Session.** The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, with the command it fixes for a task chosen to fix one, and the turn budget is its limit.
 5. **Checks.** The supervisor commits the worktree, then checks the commit:
    1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
    2. It must change something. An attempt that leaves no changes is not verified.
    3. Every changed file must be inside the blueprint's scope.
-   4. `initialize`, `maintenance`, test, lint and build all pass. The supervisor runs them itself, in a fresh sandbox (see Sandbox checks) or in a clean checkout of the commit on this machine; files git ignores are not there, so the session's own view of its work does not count.
-6. **Verified.** A task chosen to fix a failing setup command has that command tried on its branch ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
+   4. `initialize`, `maintenance`, test, lint and build all pass, and for a task chosen to fix a failing setup command, that command after them. The supervisor runs them itself, in a fresh sandbox (see Sandbox checks) or in a clean checkout of the commit on this machine; files git ignores are not there, so the session's own view of its work does not count.
+6. **Verified.** A task chosen to fix a failing setup command has passed that command too, and the pass is kept ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
 ## Sandbox checks

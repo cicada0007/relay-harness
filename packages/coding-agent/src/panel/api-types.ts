@@ -343,6 +343,38 @@ export interface PanelSuggestions {
 	notes: string[];
 }
 
+/**
+ * The contract before a queue's first task (REPO-12, LOGIN_PLAN §2 F5), in the lines the terminal shows before
+ * `relay queue run` works it. With no `contract`, the queue is past its first task and a run works it as a queue.
+ */
+export interface PanelContractView {
+	contract?: PanelContract;
+}
+
+export interface PanelContract {
+	taskId: string;
+	title: string;
+	/** The whole brief, which Edit changes. */
+	brief: string;
+	/** The task's own budgets, which Edit changes. */
+	budgets: { turns: number; usd?: number };
+	/** Task, Done when, Budget, Branch and Result. */
+	rows: Array<{ label: string; value: string }>;
+	/** How long the run lives: on Free, while the panel is open (D-64). */
+	lifetime: string;
+	/** On Free the run is attached to the panel, so Run takes a second click (D-64). */
+	attached: boolean;
+	/** Something can check the task. Without a gate or a command it fixes, a run refuses it, so there is no Run. */
+	checkable: boolean;
+	/** The gates verified on this machine. */
+	gates: string[];
+	/** The failing setup command the task was chosen to fix, which is its own gate (REPO-12). */
+	fixes?: { field: string; command: string };
+	result:
+		| { kind: "pull_request"; repo: string; draft: boolean; unconfirmed?: string }
+		| { kind: "branch"; why: string };
+}
+
 // ---------------------------------------------------------------------------
 // The control room (D-56): the brief's page list, beyond the first slice.
 // ---------------------------------------------------------------------------
