@@ -23,7 +23,6 @@
  * carries and what `describeRelayLogout` says.
  */
 
-import { relayServerOrigin } from "./constants.js";
 import { signOutOfRelay } from "./sign-out.js";
 import { loadRelayAccount, relayAccountPath } from "./store.js";
 
@@ -44,8 +43,6 @@ export interface RelayLogoutOptions {
 	/** For tests; the real account file lives under the agent directory. */
 	readonly accountPath?: string;
 	readonly fetch?: typeof globalThis.fetch;
-	/** Where the token goes when an older account file did not record its server. */
-	readonly env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -60,9 +57,14 @@ export async function logOutOfRelay(options: RelayLogoutOptions = {}): Promise<R
 	if (account === undefined) return { kind: "not-signed-in" };
 
 	/* THE ACCOUNT'S OWN SERVER, not the ambient one. The token was minted there,
-	   and RELAY_SERVER pointing somewhere else today does not move it. */
-	const server = account.server || relayServerOrigin(options.env);
-	const failure = await revokeToken(options.fetch ?? globalThis.fetch.bind(globalThis), server, account.token);
+	   and RELAY_SERVER pointing somewhere else today does not move it. A file
+	   that does not record its server gets no request at all: guessing would
+	   send the token to whatever RELAY_SERVER says now, which may not be where
+	   it was minted — relayPlan treats the same file as signed out for the
+	   same reason. */
+	const failure = account.server
+		? await revokeToken(options.fetch ?? globalThis.fetch.bind(globalThis), account.server, account.token)
+		: "the account file does not record which server it was signed in to";
 
 	// The files go whatever the server said.
 	if (signOutOfRelay(accountPath).kind === "not-signed-in") return { kind: "not-signed-in" };

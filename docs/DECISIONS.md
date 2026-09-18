@@ -174,6 +174,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - the copy names no team, plan or pricing page, and says what a report contains.
 - **Stays removed:** `/relay`, `/connect relay`, the onboarding account step and the account line on `/session`.
 - **Coverage:** the hook sits in the runtime factory in `main.ts`, the only place sessions are created, so daemon-worker sessions report too. Step 2 queue runs therefore need no extra wiring.
+- **Amended 18 Sep 2026 (D-64, ACCT-01):** signing out now calls the server once. Before the account file goes, `logout.ts` posts the token to `/api/cli/logout` on the server that minted it, waits at most five seconds, and removes the files whatever the answer. A file that does not record its server sends nothing. `/account logout`, the panel's Sign out and the new `relay logout` all take this path; `sign-out.ts` is the local half and still never touches the network.
 
 ### D-25 A queue keeps its working files beside it
 

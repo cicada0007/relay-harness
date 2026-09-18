@@ -3,3 +3,4 @@
 - Signing in to Relay now sends this machine's hostname, cut to 64 printable characters, so relayevals.com can list it by name. Only your own account sees it, on relayevals.com/control. An older server that does not know the field is asked again without it, so signing in never fails over the name.
 - A signed-in machine that has fallen back to Free because it could not reach Relay for three days no longer reads as if the account were Free. Queue refusals, and the notes about models and sandbox checks, say Relay could not be reached and that `relay plan --refresh` asks again, instead of offering `relay upgrade`.
 - `relay plan` prints the seats a team pays for when the plan comes from a team, and `relay plan --json` includes `seats`.
+- An account file that does not record which server it was signed in to is signed out without asking any server, rather than sending its token to whatever `RELAY_SERVER` names today.

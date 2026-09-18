@@ -63,17 +63,34 @@ describe("signing out", () => {
 		const { accountPath } = scratch();
 		const { fetch, seen } = server(accountPath);
 
-		const result = await logOutOfRelay({ accountPath, fetch, env: { RELAY_SERVER: "https://elsewhere.test" } });
+		const result = await logOutOfRelay({ accountPath, fetch });
 
 		expect(result).toEqual({ kind: "signed-out", revoked: true });
 		expect(seen).toHaveLength(1);
-		// The token's own server, not wherever RELAY_SERVER points today.
+		// The token's own server, the one it was minted on.
 		expect(seen[0]?.url).toBe(`https://accounts.test${LOGOUT_PATH}`);
 		expect(seen[0]?.init.method).toBe("POST");
 		expect((seen[0]?.init.headers as Record<string, string>).authorization).toBe("Bearer tok_live_logout");
 		expect(seen[0]?.init.body).toBeUndefined();
 		// BEFORE: a token that is already gone from disk cannot be revoked by anyone.
 		expect(seen[0]?.accountOnDisk).toBe(true);
+		expect(loadRelayAccount(accountPath)).toBeUndefined();
+	});
+
+	it("sends the token nowhere when the account file does not say which server it came from", async () => {
+		// An older file with no server: guessing would hand the token to whatever
+		// RELAY_SERVER says today, which may not be where it was minted.
+		const { accountPath } = scratch("");
+		const { fetch, seen } = server(accountPath);
+
+		const result = await logOutOfRelay({ accountPath, fetch });
+
+		expect(seen).toHaveLength(0);
+		expect(result).toEqual({
+			kind: "signed-out",
+			revoked: false,
+			reason: "the account file does not record which server it was signed in to",
+		});
 		expect(loadRelayAccount(accountPath)).toBeUndefined();
 	});
 

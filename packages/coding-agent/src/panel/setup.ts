@@ -252,7 +252,6 @@ export class RelaySignIn {
 		const result = await logOutOfRelay({
 			...(accountPath === undefined ? {} : { accountPath }),
 			fetch: this.ports.fetch,
-			...(this.ports.env === undefined ? {} : { env: this.ports.env }),
 		});
 		return {
 			kind: result.kind,
