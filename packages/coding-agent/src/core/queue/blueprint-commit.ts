@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { BLUEPRINT_PATH, readSetupRecord, writeSetupRecord } from "@relay/supervisor";
+import { BLUEPRINT_PATH, parseBlueprint, readSetupRecord, writeSetupRecord } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
 
 const run = promisify(execFile);
@@ -52,13 +52,23 @@ async function gitSucceeds(repo: string, args: string[]): Promise<boolean> {
 }
 
 /**
- * Says what committing the blueprint would do, or why it cannot: there is no file, HEAD is on no branch, git ignores the
- * file, or it has no changes since the branch's last commit.
+ * Says what committing the blueprint would do, or why it cannot: there is no file, it does not load, HEAD is on no
+ * branch, git ignores the file, or it has no changes since the branch's last commit.
  */
 export async function planBlueprintCommit(repoPath: string): Promise<BlueprintCommitCheck> {
 	const file = join(repoPath, BLUEPRINT_PATH);
 	if (!existsSync(file)) {
 		return { ok: false, reason: `There is no ${BLUEPRINT_PATH} in ${repoPath} to commit.` };
+	}
+	// A refused file stops every checkout's queue run, a teammate's and CI's too, so it is not shared until it loads.
+	const text = await readFile(file, "utf8");
+	try {
+		parseBlueprint(text);
+	} catch (error) {
+		return {
+			ok: false,
+			reason: `${error instanceof Error ? error.message : String(error)} It was not committed, since every checkout would refuse it too. Fix it with \`${APP_NAME} blueprint edit\` first.`,
+		};
 	}
 	const branch = (await git(repoPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
 	if (!branch) {
@@ -76,7 +86,6 @@ export async function planBlueprintCommit(repoPath: string): Promise<BlueprintCo
 	}
 	const inHead = await gitSucceeds(repoPath, ["cat-file", "-e", `HEAD:${BLUEPRINT_PATH}`]);
 	if (!inHead) {
-		const text = await readFile(file, "utf8");
 		const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
 		return {
 			ok: true,
@@ -104,7 +113,8 @@ export async function describeBlueprintInGit(repoPath: string): Promise<string> 
 	const on = branch ? `on ${branch}` : "on a detached HEAD";
 	const status = await git(repoPath, ["status", "--porcelain", "--ignored", "--", BLUEPRINT_PATH]).catch(() => "");
 	if (status.startsWith("!!")) return "ignored by git, so it is not shared with the repository";
-	if (status.startsWith("??")) return `not committed ${on}`;
+	// Untracked, or staged but in no commit yet: either way no commit holds it.
+	if (status.startsWith("??") || status.startsWith("A")) return `not committed ${on}`;
 	return status.trim() ? `changed since its last commit ${on}` : `committed ${on}`;
 }
 
@@ -127,15 +137,16 @@ export async function commitBlueprint(plan: BlueprintCommitPlan): Promise<string
 			`The checkout moved from ${plan.branch} to ${branch || "a detached HEAD"} since the change was shown, so nothing was committed. Run \`${APP_NAME} blueprint commit\` again.`,
 		);
 	}
-	const staged = await gitSucceeds(plan.repoPath, ["ls-files", "--error-unmatch", "--", BLUEPRINT_PATH]);
+	const known = await gitSucceeds(plan.repoPath, ["ls-files", "--error-unmatch", "--", BLUEPRINT_PATH]);
 	const { subject, body } = blueprintCommitMessage(plan.newFile);
 	try {
-		// A path git has never seen cannot be committed by name until it is in the index.
-		await git(plan.repoPath, ["add", "--", BLUEPRINT_PATH]);
+		// A path git has never seen cannot be committed by name until it is in the index. One it knows is committed from
+		// the working tree by `--only` without touching the index first, so a failed commit leaves what was staged.
+		if (!known) await git(plan.repoPath, ["add", "--", BLUEPRINT_PATH]);
 		// `--only` commits this path's working-tree content and nothing else that is staged, which stays staged.
 		await git(plan.repoPath, ["commit", "--quiet", "--only", "-m", subject, "-m", body, "--", BLUEPRINT_PATH]);
 	} catch (error) {
-		if (!staged) {
+		if (!known) {
 			await git(plan.repoPath, ["rm", "--cached", "--quiet", "--", BLUEPRINT_PATH]).catch(() => undefined);
 		}
 		throw new Error(`git did not commit ${BLUEPRINT_PATH}: ${gitError(error)}`);

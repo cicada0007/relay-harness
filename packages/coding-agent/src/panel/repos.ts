@@ -31,6 +31,7 @@ import {
 import { APP_NAME } from "../config.js";
 import {
 	answerBlueprintCommitOffer,
+	type BlueprintCommitPlan,
 	blueprintCommitOffer,
 	commitOfferQuestion,
 } from "../core/queue/blueprint-commit.js";
@@ -191,6 +192,10 @@ export class RepoJobs {
 		if (job.view.phase === "working") {
 			throw new Error("Setup is still running. Wait for it to finish, then try the command again.");
 		}
+		if (job.answering) {
+			// Trying a command again may change the file the commit is taking.
+			throw new Error("The blueprint is being committed. Wait for it to finish, then try the command again.");
+		}
 		if (!job.view.queueKey) {
 			throw new Error("Setup did not get as far as the repository, so there is no command to try again.");
 		}
@@ -273,14 +278,14 @@ export class RepoJobs {
 				job.view.commitOffer = undefined;
 				throw new Error("The offer was answered already, or the blueprint has nothing to commit any more.");
 			}
-			if (plan.branch !== offer.branch) {
-				job.view.commitOffer = {
-					...offer,
-					branch: plan.branch,
-					question: commitOfferQuestion(plan),
-					diff: plan.diff,
-				};
-				throw new Error(`The repository is on ${plan.branch} now, not ${offer.branch}. Look at the offer again.`);
+			// Only what the page showed is committed: a checkout that moved, or a file changed since, is shown again first.
+			if (plan.branch !== offer.branch || plan.diff !== offer.diff) {
+				job.view.commitOffer = commitOfferView(plan);
+				throw new Error(
+					plan.branch !== offer.branch
+						? `The repository is on ${plan.branch} now, not ${offer.branch}. Look at the offer again.`
+						: `${BLUEPRINT_PATH} changed since the offer was shown. Look at the change again.`,
+				);
 			}
 			const answer = await answerBlueprintCommitOffer({ plan, queueDir, commit });
 			job.view.commitOffer = undefined;
@@ -384,17 +389,12 @@ export class RepoJobs {
 		// REPO-07: a setup that wrote the blueprint and ends with gates is the successful setup the offer follows, as in
 		// the terminal; one that only verified a blueprint already there makes none. It is made before the job reads as
 		// done, so the page never shows a finished setup without it.
+		// Made again after each command tried again, which may have added to the file, so the change it shows is the
+		// change it would commit.
 		const wrote = view.blueprintWritten !== undefined && !view.existing;
-		if (wrote && !view.commitOffer && !view.commitAnswer && job.repoPath && job.queueDir) {
+		if (wrote && !view.commitAnswer && job.repoPath && job.queueDir) {
 			const plan = await blueprintCommitOffer(job.repoPath, job.queueDir).catch(() => undefined);
-			if (plan) {
-				view.commitOffer = {
-					branch: plan.branch,
-					question: commitOfferQuestion(plan),
-					newFile: plan.newFile,
-					diff: plan.diff,
-				};
-			}
+			view.commitOffer = plan ? commitOfferView(plan) : undefined;
 		}
 		view.phase = "done";
 	}
@@ -402,4 +402,15 @@ export class RepoJobs {
 
 function copy(view: RepoJobView): RepoJobView {
 	return structuredClone(view);
+}
+
+/** The offer as the setup screen shows it, with how to commit later for anyone who declines. */
+function commitOfferView(plan: BlueprintCommitPlan): NonNullable<RepoJobView["commitOffer"]> {
+	return {
+		branch: plan.branch,
+		question: commitOfferQuestion(plan),
+		newFile: plan.newFile,
+		diff: plan.diff,
+		later: `Asked once. ${APP_NAME} blueprint commit commits it later.`,
+	};
 }

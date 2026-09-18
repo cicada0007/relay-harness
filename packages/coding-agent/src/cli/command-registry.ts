@@ -283,7 +283,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "blueprint commit [--yes]",
 		summary: "Commit .relay/blueprint.yaml alone on the current branch, after showing the change",
 		description:
-			"Commits only the blueprint, whatever else is staged or changed, with the repository's own hooks. It never pushes. It refuses on a detached HEAD, when git ignores the file, and when the file has no changes.",
+			"Commits only the blueprint, whatever else is staged or changed, with the repository's own hooks. It never pushes. It refuses on a detached HEAD, when git ignores the file, when the file has no changes, and when it does not load.",
 		options: ["-y, --yes  Commit without asking, for scripts"],
 	},
 	{

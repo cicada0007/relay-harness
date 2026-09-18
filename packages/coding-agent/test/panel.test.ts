@@ -14,7 +14,7 @@ import { Script } from "node:vm";
 import { emptySetupRecord, orderedTasks, QueueStore, writeSetupRecord } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runQueueCommand } from "../src/cli/queue-command.js";
-import { ENV_AGENT_DIR } from "../src/config.js";
+import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
@@ -1197,6 +1197,22 @@ describe("relay panel server", () => {
 			"Commit .relay/blueprint.yaml on main, so teammates and CI use the same commands? Only that file is committed, and nothing is pushed.",
 		);
 		expect(job.commitOffer?.diff).toContain("+version: 1");
+		expect(job.commitOffer?.later).toBe(`Asked once. ${APP_NAME} blueprint commit commits it later.`);
+		// A file changed since the offer was shown is shown again before anything is committed.
+		const file = join(shop, ".relay", "blueprint.yaml");
+		const written = readFileSync(file, "utf8");
+		writeFileSync(file, `${written}# edited after the offer\n`);
+		const stale = await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, {
+			headers: writes(),
+			body: { commit: true },
+		});
+		expect(stale.status).toBe(400);
+		expect(git("log", "-1", "--format=%s")).not.toBe("Add .relay/blueprint.yaml");
+		const reshown = await api<RepoJobView>("GET", `repos/jobs/${job.id}`);
+		expect(reshown.commitOffer?.diff).toContain("+# edited after the offer");
+		// Put back, it differs from the change last shown, so it is shown once more before the answer below.
+		writeFileSync(file, written);
+		await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, { headers: writes(), body: { commit: true } });
 		const unclear = await send(port, "POST", `/api/repos/jobs/${job.id}/commit`, {
 			headers: writes(),
 			body: { commit: "yes" },

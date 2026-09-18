@@ -316,6 +316,37 @@ describe("relay blueprint (REPO-07)", () => {
 			);
 		});
 
+		it("refuses a file that does not load, since every checkout would refuse it too", async () => {
+			writeBlueprintFile("tests: make test\n");
+			const refused = capture(true);
+			expect(await run(["commit", "--yes"], refused)).toBe(1);
+			expect(refused.err[0]).toContain("It was not committed, since every checkout would refuse it too.");
+			expect(git("status", "--porcelain", "--", ".relay")).toBe("?? .relay/");
+		});
+
+		it("leaves what was staged when a hook refuses the commit, and says a staged new file is not committed", async () => {
+			writeBlueprintFile("test: make test\n");
+			expect(await run(["commit", "--yes"], capture())).toBe(0);
+			writeBlueprintFile("test: make test\nlint: make lint\n");
+			git("add", ".relay/blueprint.yaml");
+			writeBlueprintFile("test: make test\nbuild: make build\n");
+			const hook = join(repo, ".git", "hooks", "pre-commit");
+			writeFileSync(hook, "#!/bin/sh\necho refused by the hook >&2\nexit 1\n");
+			chmodSync(hook, 0o755);
+			const before = git("rev-parse", "HEAD");
+			await expect(run(["commit", "--yes"], capture())).rejects.toThrow(/refused by the hook/u);
+			expect(git("rev-parse", "HEAD")).toBe(before);
+			expect(git("show", ":.relay/blueprint.yaml")).toBe("test: make test\nlint: make lint");
+
+			rmSync(hook);
+			git("rm", "-q", "-f", "--cached", ".relay/blueprint.yaml");
+			git("commit", "-q", "-m", "stop tracking it");
+			git("add", ".relay/blueprint.yaml");
+			const shown = capture();
+			expect(await run([], shown)).toBe(0);
+			expect(shown.out[1]).toBe("  not committed on main");
+		});
+
 		it("commits nothing when told no, or when nobody can answer and --yes was not given", async () => {
 			writeBlueprintFile("test: make test\n");
 			const before = git("rev-parse", "HEAD");

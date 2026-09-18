@@ -147,7 +147,7 @@ export function setupScreen(options: { onSettled?: (job: RepoJobView) => void } 
 					{ type: "button", disabled: answering, onclick: () => answerCommit(job, false) },
 					"Don't commit",
 				),
-				h("span", { class: "faint small" }, "Asked once. `relay blueprint commit` commits it later."),
+				h("span", { class: "faint small" }, offer.later),
 			),
 		);
 	}

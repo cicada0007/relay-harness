@@ -1180,7 +1180,7 @@ async function runForeground(
 			await offerBlueprintCommit({
 				repoPath: identity.path,
 				queueDir: dir,
-				ask: (question) => askInTerminal(question, COMMIT_OFFER_WAIT_MS),
+				ask: (question) => askInTerminal(question, COMMIT_OFFER_WAIT_MS, stop.signal),
 				log,
 			}).catch((error: unknown) => {
 				log(`could not offer to commit the blueprint: ${error instanceof Error ? error.message : String(error)}`);

@@ -311,6 +311,8 @@ export interface RepoJobView {
 		newFile: boolean;
 		/** The change, as `git diff` shows it. */
 		diff: string;
+		/** How to commit it later, named for this install. */
+		later: string;
 	};
 	/** What came of the answer to the offer. */
 	commitAnswer?: { answer: "yes" | "no"; line: string; commit?: string; failed?: boolean };
