@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { VERSION } from "../config.js";
 import { type RemoteAgentControl, remoteAgent } from "../core/fleet/remote.js";
 import { checkProviderConnection } from "../core/provider-check.js";
+import type { startUnattendedRun } from "../core/queue/control.js";
 import {
 	allowedHost,
 	cookieValue,
@@ -49,6 +50,8 @@ export interface PanelServerOptions {
 	fleet?: FleetReader;
 	/** Starts and stops `relay remote`'s background agent when Settings turns sync on or off. */
 	remoteAgent?: RemoteAgentControl;
+	/** Starts a queue run in the background; tests replace it. */
+	startRun?: typeof startUnattendedRun;
 	log?: (line: string) => void;
 }
 
@@ -58,7 +61,28 @@ export interface PanelServer {
 	access: PanelAccess;
 	/** Listens on 127.0.0.1 and resolves with the port. */
 	listen(port: number): Promise<number>;
+	/** Stops the runs attached to the panel (Free, D-64), then the server. */
 	close(): Promise<void>;
+}
+
+/** What shuts `relay panel` down: Ctrl+C, SIGTERM, and SIGHUP, which is the terminal closing. */
+export const PANEL_SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Resolves with the first shutdown signal. A second one after it gets the default action, so a panel that hangs while
+ * closing can still be stopped.
+ *
+ * Each of these shuts the panel down, and closing it stops the runs attached to it on Free (D-64). Anything that ends
+ * it without a shutdown, a SIGKILL or a crash, those runs notice for themselves (`stopWhenAsked`).
+ */
+export function shutdownSignal(): Promise<NodeJS.Signals> {
+	return new Promise((resolve) => {
+		const stop = (signal: NodeJS.Signals) => {
+			for (const each of PANEL_SHUTDOWN_SIGNALS) process.off(each, stop);
+			resolve(signal);
+		};
+		for (const each of PANEL_SHUTDOWN_SIGNALS) process.on(each, stop);
+	});
 }
 
 export function createPanelServer(options: PanelServerOptions): PanelServer {
@@ -95,6 +119,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		verifyJobs,
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
 		remoteAgent: options.remoteAgent ?? remoteAgent,
+		...(options.startRun ? { startRun: options.startRun } : {}),
 	};
 	const streams = new Set<ServerResponse>();
 	let port = 0;
@@ -234,7 +259,13 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 				});
 			});
 		},
-		close() {
+		async close() {
+			// A run this panel started on Free lives as long as the panel (D-64): it goes first, as `queue stop` would.
+			for (const pid of await state.attachedRuns.stopAll()) {
+				options.log?.(
+					`Stopped the run this panel started (pid ${pid}). Its running attempts go back to the queue.`,
+				);
+			}
 			relaySignIn.dispose();
 			providerSignIns.dispose();
 			repoJobs.dispose();

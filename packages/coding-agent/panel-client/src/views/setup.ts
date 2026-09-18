@@ -4,6 +4,7 @@ import type {
 	OnboardingStep,
 	PanelProvider,
 	PanelQueue,
+	PanelRunStart,
 	PanelSetup,
 	ProviderSignInView,
 	RelaySignInView,
@@ -12,6 +13,7 @@ import type {
 import { addWork, api, type CliJob, queuePath } from "../api.js";
 import { type Child, h, onEnter, replace, toast } from "../dom.js";
 import { plural } from "../format.js";
+import { ATTACHED_RUN_NOTE, runButton, runStarted } from "../ui.js";
 import type { View, ViewContext } from "./types.js";
 
 export function setupView(context: ViewContext): View {
@@ -767,6 +769,8 @@ export function setupView(context: ViewContext): View {
 		);
 		const hours = h("input", { type: "number", min: "1", step: "1", placeholder: "no limit", "aria-label": "Hours" });
 		const cap = h("input", { type: "number", min: "1", step: "1", placeholder: "no cap", "aria-label": "Spend cap" });
+		// D-64: on Free, the run is attached to the panel, and the step says so before it starts.
+		const attached = ready.some((queue) => queue.startsAttached);
 		return h(
 			"div",
 			{ class: "stack" },
@@ -784,33 +788,22 @@ export function setupView(context: ViewContext): View {
 			h(
 				"div",
 				{ class: "row" },
-				h(
-					"button",
-					{
-						class: "primary",
-						type: "button",
-						onclick: () => {
-							api.post<{ pid?: number; alreadyRunning?: number }>(`${queuePath(select.value)}/run`, {
-								...(hours.value ? { hours: Number(hours.value) } : {}),
-								...(cap.value ? { spendCap: Number(cap.value) } : {}),
-							})
-								.then((started) => {
-									toast(
-										started.alreadyRunning
-											? "A run is already working this queue."
-											: "The run started. It keeps going if you close this page.",
-									);
-									window.location.hash = `#/${queuePath(select.value)}`;
-								})
-								.catch((error: Error) => toast(error.message, "error"));
-						},
-					},
-					"Start the run",
-				),
+				runButton("Start the run", { attached }, (confirmed) => {
+					api.post<PanelRunStart>(`${queuePath(select.value)}/run`, {
+						...(hours.value ? { hours: Number(hours.value) } : {}),
+						...(cap.value ? { spendCap: Number(cap.value) } : {}),
+						...confirmed,
+					})
+						.then((started) => {
+							toast(runStarted(started));
+							window.location.hash = `#/${queuePath(select.value)}`;
+						})
+						.catch((error: Error) => toast(error.message, "error"));
+				}),
 				h(
 					"span",
 					{ class: "faint", style: "font-size: 13px" },
-					"It runs in the background; closing the panel does not stop it.",
+					attached ? ATTACHED_RUN_NOTE : "It runs in the background; closing the panel does not stop it.",
 				),
 			),
 		);

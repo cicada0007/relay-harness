@@ -47,6 +47,8 @@ The same limit holds in [the panel](panel.md) and for commands sent from relayev
 
 **Unattended runs.** On Free, `relay queue run --unattended` refuses. `relay queue run` in an open terminal works on every plan and does the same work — closing the terminal is the part that is Pro.
 
+The panel is held to the same line. On Free, a run started from [the panel](panel.md#runs-on-free) works while the panel is open: the panel says so before it starts, and closing the panel stops the run and puts its running task back in the queue, as `relay queue stop` does. On a paid plan the same run is detached and keeps going. A run started from relayevals.com ([remote](remote.md)) has nobody at the machine, so it is unattended by nature and refused on Free; like every refusal here, it says Relay could not be reached rather than offering an upgrade when that is why the machine is on Free.
+
 **A model for each task.** With the router, a top model plans, routes and reviews while lighter models do the coding ([the model team](model-team.md)). Without it:
 
 - every queue tier is your default model, and `models.tiers` is ignored, with a note in the run;

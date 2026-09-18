@@ -19,6 +19,8 @@ import {
 	runningSupervisor,
 	type Task,
 } from "@relay/supervisor";
+import { AttachedRuns } from "../core/queue/control.js";
+import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
 import type {
 	LiveCard,
 	PanelEvent,
@@ -49,8 +51,18 @@ interface CachedLog {
 
 export class PanelState {
 	private readonly logs = new Map<string, CachedLog>();
+	/** The runs this panel started attached to itself, on Free (D-64). It stops them when it shuts down. */
+	readonly attachedRuns = new AttachedRuns();
 
-	constructor(readonly home: string) {}
+	constructor(
+		readonly home: string,
+		/**
+		 * The agent folder, whose cached plan says whether a run started from the panel is attached to it (D-64), so
+		 * the Run control can say so first. Read from the cache only: a page never waits on the network. Without it,
+		 * no queue says so.
+		 */
+		private readonly agentDir?: string,
+	) {}
 
 	/** The folder for a queue key, or undefined when the key is not one this home can hold. */
 	queueDir(key: string): string | undefined {
@@ -123,8 +135,12 @@ export class PanelState {
 							pid: run.pid,
 							heartbeatAt: run.heartbeatAt,
 							responding: Date.now() - run.heartbeatAt < HEARTBEAT_STALE_MS,
+							...(this.attachedRuns.holds(dir, run.pid) ? { attached: true } : {}),
 						},
 					}
+				: {}),
+			...(this.agentDir !== undefined && !cachedPlan(this.agentDir).plan.limits.unattended
+				? { startsAttached: true }
 				: {}),
 			...(runs[0] ? { lastRun: runs[0] } : {}),
 			blueprint: existsSync(join(repo.path, BLUEPRINT_PATH)),
@@ -320,9 +336,13 @@ export class PanelState {
 		};
 	}
 
-	/** Whether any run log changed since the last call, for the live stream. A cheap stat of each log. */
+	/**
+	 * Whether any run log changed since the last call, for the live stream. A cheap stat of each log, and of the plan's
+	 * cache: whether a run starts attached to the panel follows the plan (D-64), so a page shows the change as soon as
+	 * the gate hears it from Relay.
+	 */
 	async fingerprint(): Promise<string> {
-		const parts: string[] = [];
+		const parts: string[] = this.agentDir === undefined ? [] : [String(await mtime(planCachePath(this.agentDir)))];
 		for (const key of await this.queueKeys()) {
 			const dir = join(this.home, key);
 			parts.push(

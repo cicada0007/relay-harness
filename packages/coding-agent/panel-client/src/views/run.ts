@@ -7,7 +7,7 @@ import type { PanelEvent, PanelQueueDetail, PanelRunDetail } from "../../../src/
 import { api, queuePath } from "../api.js";
 import { type Child, confirmButton, h, replace, statusChip } from "../dom.js";
 import { clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
-import { act, FieldSet, meter, table } from "../ui.js";
+import { ATTACHED_RUN_LIVE, act, FieldSet, meter, table } from "../ui.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "report";
@@ -89,6 +89,10 @@ export function runView(key: string, runId: string): View {
 							: statusChip("paused", "stopped without finishing"),
 					h("span", { class: "pill" }, `${usd(run.costUsd)} spent`),
 					h("span", { class: "pill" }, run.finishedAt ? duration(run.finishedAt - run.startedAt) : "live"),
+					// D-64: a run this panel started on Free stops when the panel closes.
+					live() && queue?.queue.run?.attached
+						? h("span", { class: "pill", title: ATTACHED_RUN_LIVE }, "attached to the panel")
+						: null,
 					live()
 						? confirmButton("Stop the run", "Click again to stop", () =>
 								act(

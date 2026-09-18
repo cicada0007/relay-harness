@@ -354,7 +354,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "panel [--port <n>] [--no-open]",
 		summary: "Open the local control panel: setup, queues, runs, spend and brakes",
 		description:
-			"Starts a small server on 127.0.0.1 and opens a link that signs your browser in. The panel reads this machine's queues and run logs, and every change it makes goes through the same commands as relay queue. It is its own process: closing it stops nothing.",
+			"Starts a small server on 127.0.0.1 and opens a link that signs your browser in. The panel reads this machine's queues and run logs, and every change it makes goes through the same commands as relay queue. It is its own process: closing it stops nothing, except on Free, where a run started from the panel stops with it and its task goes back in the queue.",
 		options: [
 			"--port <n>     Port to listen on (default: 4417; another is chosen when it is busy)",
 			"--no-open      Print the link without opening a browser",

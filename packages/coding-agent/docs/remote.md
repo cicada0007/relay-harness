@@ -81,7 +81,7 @@ The snapshot is limited to 512 KB. When a machine has more than fits, the oldest
 ## Commands from relayevals.com
 
 With control on, each snapshot's reply can carry commands. The agent applies them in order, through the same functions and ceilings as `relay panel`. These are the commands:
-- **Queues:** pause, resume, stop the run, start a run (with hours and a spend cap), quarantine and lift a quarantine, and add a task.
+- **Queues:** pause, resume, stop the run, start a run (with hours and a spend cap), quarantine and lift a quarantine, and add a task. A run started from here keeps working with nobody at the machine, so it is an unattended run: on Free it is refused, and nothing starts ([Plans](plans.md)).
 - **Tasks:**
   - retry, change priority, move, change the budget, split, cancel;
   - message a running attempt. A new budget and a cancel also reach a running attempt.

@@ -4,11 +4,11 @@
  * can be dragged into Running. A card opens the task in its repository's queue.
  */
 
-import type { PanelBoard, PanelTask } from "../../../src/panel/api-types.js";
+import type { PanelBoard, PanelRunStart, PanelTask } from "../../../src/panel/api-types.js";
 import { addWork, api, queuePath, taskPath } from "../api.js";
 import { h, onEnter, replace } from "../dom.js";
 import { ago, firstLine, shortModel, usd } from "../format.js";
-import { act, FieldSet, pageHead } from "../ui.js";
+import { ATTACHED_RUN_NOTE, act, FieldSet, pageHead, runButton } from "../ui.js";
 import type { View } from "./types.js";
 
 type Column = "queued" | "running" | "parked" | "verified";
@@ -185,10 +185,12 @@ export function boardView(params: URLSearchParams): View {
 					: null,
 				h("span", { class: "faint mono" }, "run for"),
 				hours,
-				h(
-					"button",
+				// D-64: on Free the run is attached to the panel rather than unattended, and says so before it starts.
+				runButton(
+					target.startsAttached ? "Start a run" : "Start unattended",
 					{
-						type: "button",
+						attached: target.startsAttached,
+						className: "",
 						disabled: target.running || target.paused || target.quarantined,
 						title: target.quarantined
 							? "The repository is quarantined"
@@ -197,23 +199,27 @@ export function boardView(params: URLSearchParams): View {
 								: target.running
 									? "A run is already working it"
 									: undefined,
-						onclick: () => {
-							const value = Number(fields.value("hours"));
-							act(
-								() =>
-									api.post(
-										`${queuePath(target.key)}/run`,
-										Number.isFinite(value) && value > 0 ? { hours: value } : {},
-									),
-								Number.isFinite(value) && value > 0
-									? `Working the backlog unattended for ${value} h.`
-									: "Working the backlog unattended.",
-								refresh,
-							);
-						},
 					},
-					"Start unattended",
+					(confirmed) => {
+						const value = Number(fields.value("hours"));
+						const limited = Number.isFinite(value) && value > 0;
+						act(
+							() =>
+								api.post<PanelRunStart>(`${queuePath(target.key)}/run`, {
+									...(limited ? { hours: value } : {}),
+									...confirmed,
+								}),
+							(started) =>
+								started.alreadyRunning
+									? "A run is already working this queue."
+									: started.attached
+										? `Working the backlog${limited ? ` for ${value} h` : ""} while the panel is open.`
+										: `Working the backlog unattended${limited ? ` for ${value} h` : ""}.`,
+							refresh,
+						);
+					},
 				),
+				target.startsAttached ? h("span", { class: "note" }, ATTACHED_RUN_NOTE) : null,
 				target.paused
 					? h(
 							"button",

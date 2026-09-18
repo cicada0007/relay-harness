@@ -29,9 +29,17 @@ import {
 	unquarantineQueue,
 } from "../core/fleet/actions.js";
 import { changeRemote, type RemoteAgentControl } from "../core/fleet/remote.js";
+import type { startUnattendedRun } from "../core/queue/control.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
-import type { ControlCommandView, PanelBoard, PanelEvent, PanelOverview, PanelRunsIndex } from "./api-types.js";
+import type {
+	ControlCommandView,
+	PanelBoard,
+	PanelEvent,
+	PanelOverview,
+	PanelRunStart,
+	PanelRunsIndex,
+} from "./api-types.js";
 import type { AuditLog } from "./audit.js";
 import type { CliJobs, CliJobView } from "./cli-jobs.js";
 import { readExperiments } from "./experiments.js";
@@ -82,6 +90,8 @@ export interface RouteServices {
 	verifyJobs: VerifyJobs;
 	fleet: FleetReader;
 	remoteAgent: RemoteAgentControl;
+	/** Starts a queue run in the background; tests replace it. */
+	startRun?: typeof startUnattendedRun;
 }
 
 export type Body = Record<string, unknown>;
@@ -277,6 +287,7 @@ async function board(state: PanelState): Promise<PanelBoard> {
 			running: queue.run !== undefined,
 			quarantined: queue.quarantined !== undefined,
 			...(queue.github ? { github: queue.github } : {}),
+			...(queue.startsAttached ? { startsAttached: true } : {}),
 		});
 		const detail = await state.queueDetail(queue.key);
 		for (const task of detail?.tasks ?? []) {
@@ -443,14 +454,23 @@ async function queueRoute(
 			if (method === "POST") {
 				const hours = optionalNumber(body.hours, "hours");
 				const spendCapUsd = optionalNumber(body.spendCap, "spendCap");
-				const started = await runQueue(scope, {
-					...(hours === undefined ? {} : { hours }),
-					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
-				});
+				// On Free the run is attached to this panel, and stops when it closes (D-64). `attached: true` is the page
+				// saying it told the person so, and they confirmed.
+				const started: PanelRunStart = await runQueue(
+					scope,
+					{
+						...(hours === undefined ? {} : { hours }),
+						...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+						...(body.attached === true ? { confirmedAttached: true } : {}),
+					},
+					"panel",
+					{ attached: state.attachedRuns, ...(services.startRun ? { start: services.startRun } : {}) },
+				);
 				await audit.append("queue.run", key, {
 					...(hours ? { hours } : {}),
 					...(spendCapUsd ? { spendCapUsd } : {}),
 					...(started.pid ? { pid: started.pid } : {}),
+					...(started.attached ? { attached: true } : {}),
 				});
 				return started;
 			}

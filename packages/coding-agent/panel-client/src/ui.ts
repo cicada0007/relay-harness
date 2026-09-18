@@ -1,7 +1,46 @@
 /** The panel's recurring pieces: a page heading, sections, tables, tiles and sparklines. */
 
-import { type Child, h, toast } from "./dom.js";
+import type { PanelRunStart } from "../../src/panel/api-types.js";
+import { type Child, confirmButton, h, toast } from "./dom.js";
 import { DASH } from "./format.js";
+
+/** Said beside every control that starts a run, on Free, before it starts (D-64). */
+export const ATTACHED_RUN_NOTE =
+	"On Free, this run works while the panel is open. Closing the panel stops it and puts its task back in the queue.";
+
+/** Said while a run this panel started on Free is working (D-64). */
+export const ATTACHED_RUN_LIVE =
+	"This run is attached to the panel. Closing the panel stops it and puts its task back in the queue.";
+
+/** What a run control adds to its request once the person has confirmed an attached run (D-64). */
+export type RunConfirmation = { attached?: true };
+
+/**
+ * A control that starts a run. On Free the run is attached to the panel (D-64), so the control takes a second click,
+ * and the view shows ATTACHED_RUN_NOTE beside it. `start` is given what to add to the request: the server starts an
+ * attached run only when the request says the person confirmed one.
+ */
+export function runButton(
+	label: string,
+	options: { attached?: boolean; disabled?: boolean; title?: string; className?: string },
+	start: (confirmed: RunConfirmation) => void,
+): HTMLButtonElement {
+	const className = options.className ?? "primary";
+	const button = options.attached
+		? confirmButton(label, "Click again to start", () => start({ attached: true }), className)
+		: h("button", { class: className, type: "button", onclick: () => start({}) }, label);
+	button.disabled = options.disabled === true;
+	if (options.title) button.title = options.title;
+	return button;
+}
+
+/** What a started run is told: on Free, that it lasts as long as the panel. */
+export function runStarted(started: PanelRunStart): string {
+	if (started.alreadyRunning) return "A run is already working this queue.";
+	return started.attached
+		? "The run started. It works while the panel is open."
+		: "The run started. It keeps going if you close this page.";
+}
 
 export function pageHead(eyebrow: string, title: string, lede?: Child, actions?: Child): HTMLElement {
 	return h(

@@ -54,10 +54,28 @@ export interface PanelQueue {
 	baseBranch: string;
 	paused?: { at: number; reason?: string };
 	counts: Record<PanelTaskStatus, number>;
-	run?: { pid: number; heartbeatAt: number; responding: boolean };
+	run?: {
+		pid: number;
+		heartbeatAt: number;
+		responding: boolean;
+		/** This panel started it on Free, attached to itself: it stops when the panel closes (D-64). */
+		attached?: boolean;
+	};
+	/** On Free, a run started from the panel is attached to it and works only while it is open (D-64). */
+	startsAttached?: boolean;
 	lastRun?: PanelRunSummary;
 	blueprint: boolean;
 	quarantined?: { at: number; reason?: string };
+}
+
+/** What `POST queues/<key>/run` did. */
+export interface PanelRunStart {
+	/** A run was already working the queue, so nothing was started. */
+	alreadyRunning?: number;
+	pid?: number;
+	logFile: string;
+	/** On Free, the run is attached to this panel and stops when it closes (D-64). */
+	attached?: boolean;
 }
 
 export interface PanelRunSummary {
@@ -293,6 +311,8 @@ export interface PanelBoard {
 		running: boolean;
 		quarantined: boolean;
 		github?: string;
+		/** On Free, a run started from the panel is attached to it (D-64). */
+		startsAttached?: boolean;
 	}>;
 	/** Every task that is waiting, running or parked, and those verified in the last seven days. */
 	tasks: Array<{ queueKey: string; queueName: string; task: PanelTask }>;

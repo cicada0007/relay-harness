@@ -7,13 +7,25 @@ import type {
 	CheckpointView,
 	ControlCommandView,
 	PanelQueueDetail,
+	PanelRunStart,
 	PanelTask,
 	TaskDiffView,
 } from "../../../src/panel/api-types.js";
 import { addWork, api, queuePath, taskPath } from "../api.js";
 import { type Child, confirmButton, h, replace, statusChip, toast } from "../dom.js";
 import { ago, clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
-import { FieldSet, kv, meter, numberOrUndefined, act as run, table } from "../ui.js";
+import {
+	ATTACHED_RUN_LIVE,
+	ATTACHED_RUN_NOTE,
+	FieldSet,
+	kv,
+	meter,
+	numberOrUndefined,
+	act as run,
+	runButton,
+	runStarted,
+	table,
+} from "../ui.js";
 import { queueState } from "./overview.js";
 import type { View } from "./types.js";
 
@@ -85,20 +97,19 @@ export function queueView(key: string, initialTask: string | undefined): View {
 						? confirmButton("Stop the run", "Click again to stop", () =>
 								post("stop", {}, "Stopping. Running attempts go back to the queue."),
 							)
-						: h(
-								"button",
+						: runButton(
+								"Start a run",
 								{
-									class: "primary",
-									type: "button",
+									attached: queue.startsAttached,
 									disabled: queue.counts.queued === 0 || queue.paused !== undefined,
 									title: queue.paused
 										? "Resume the queue first"
 										: queue.counts.queued === 0
 											? "Nothing is waiting"
 											: "",
-									onclick: () => post("run", {}, "The run started. It keeps going if you close this page."),
 								},
-								"Start a run",
+								(confirmed) =>
+									run(() => api.post<PanelRunStart>(`${base}/run`, confirmed), runStarted, refresh),
 							),
 					queue.paused
 						? h("button", { type: "button", onclick: () => post("resume", {}, "Queue resumed.") }, "Resume")
@@ -137,6 +148,12 @@ export function queueView(key: string, initialTask: string | undefined): View {
 							{ class: "notice" },
 							`Paused ${ago(queue.paused.at)}${queue.paused.reason ? `: ${queue.paused.reason}` : ""}. No new task starts until you resume.`,
 						)
+					: null,
+			// D-64: on Free the run lives as long as the panel, and the page says so before and while it runs.
+			queue.run?.attached
+				? h("p", { class: "notice" }, ATTACHED_RUN_LIVE)
+				: !queue.run && queue.startsAttached && queue.counts.queued > 0
+					? h("p", { class: "note" }, ATTACHED_RUN_NOTE)
 					: null,
 			h(
 				"section",

@@ -1,6 +1,7 @@
 /**
  * `relay panel`: the local control panel (D-54). Starts the panel's server on 127.0.0.1, prints the link that signs a
- * browser in, and opens it. The panel is its own process; stopping it changes nothing about a run.
+ * browser in, and opens it. The panel is its own process; stopping it changes nothing about a run, except on Free,
+ * where a run started from the panel lives as long as the panel (D-64).
  */
 
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { ModelRegistry } from "../core/model-registry.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { createPanelAccess } from "../panel/access.js";
 import { panelAuditFile } from "../panel/audit.js";
-import { createPanelServer } from "../panel/server.js";
+import { createPanelServer, shutdownSignal } from "../panel/server.js";
 import { PanelState } from "../panel/state.js";
 import { openUrl } from "../utils/open-url.js";
 import { supervisorHome } from "./queue-command.js";
@@ -35,7 +36,7 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 	const panel = createPanelServer({
 		access: createPanelAccess(),
-		state: new PanelState(supervisorHome()),
+		state: new PanelState(supervisorHome(), agentDir),
 		setup: {
 			authStorage,
 			modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
@@ -67,20 +68,15 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 	console.log(`  ${link}`);
 	console.log("");
 	console.log("That link signs a browser in; keep it to yourself. The panel reads this machine's queues and runs,");
-	console.log(`and closing it stops nothing. Press Ctrl+C to stop the panel. ${APP_NAME} queue works without it.`);
+	console.log(
+		`and closing it stops nothing, except on Free: a run started from the panel stops with it, and its task`,
+	);
+	console.log(`goes back in the queue. Press Ctrl+C to stop the panel. ${APP_NAME} queue works without it.`);
 	if (!values["no-open"]) {
 		openUrl(link);
 	}
 
-	await new Promise<void>((resolve) => {
-		const stop = () => {
-			process.off("SIGINT", stop);
-			process.off("SIGTERM", stop);
-			resolve();
-		};
-		process.on("SIGINT", stop);
-		process.on("SIGTERM", stop);
-	});
+	await shutdownSignal();
 	await panel.close();
 	console.log("Panel stopped.");
 	return 0;

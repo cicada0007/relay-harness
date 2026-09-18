@@ -82,7 +82,7 @@ Workers always run at the standard service tier, even when `/fast` made priority
 
 Running attempts finish either way. A session waits for a usage limit only when it lifts within the retry budget (`retry.unattendedBudgetMs`, two hours by default), and then waits until that time. `--until` takes a time of day (`07:00`, the next time it comes round), a duration (`8h`, `90m`), or a date and time (`2026-09-16T07:00`).
 
-`--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file. It is part of Pro ([Plans](plans.md)); without it, a run in an open terminal does the same work.
+`--unattended` starts the run in the background, so it keeps working after the terminal closes. It prints the process id and the log file. It is part of Pro ([Plans](plans.md)); without it, a run in an open terminal does the same work. On Free, a run started from [the panel](panel.md#runs-on-free) works the same way: while the panel is open.
 
 **Stopping and pausing:**
 - `relay queue stop` stops the run working the queue, as Ctrl+C does for a foreground run. Running attempts go back to the queue and resume on the next run.
@@ -365,7 +365,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `sessions/` | Task sessions; `relay --resume <file>` opens one |
 | `runs/<run-id>/events.jsonl` | Every state change in a run |
 | `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
-| `runs/unattended.log` | Output of unattended runs |
+| `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
 | `control.jsonl` | Messages, budgets and cancels sent to a running task |
