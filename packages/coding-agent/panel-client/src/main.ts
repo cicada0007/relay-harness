@@ -3,9 +3,10 @@
  * and the keyboard (g then a letter to go somewhere; j and k to move through a table; Enter to open; / to search).
  */
 
-import type { PanelQueue, PanelSetup } from "../../src/panel/api-types.js";
+import type { PanelPriceSheet, PanelQueue, PanelSetup } from "../../src/panel/api-types.js";
 import { api, followLive, type LiveStream } from "./api.js";
 import { confirmButton, h, replace, toast } from "./dom.js";
+import { setPriceSheet } from "./ui.js";
 import { auditView } from "./views/audit.js";
 import { boardView } from "./views/board.js";
 import { brakesView } from "./views/brakes.js";
@@ -22,6 +23,7 @@ import { runsView } from "./views/runs.js";
 import { settingsView } from "./views/settings.js";
 import { setupView } from "./views/setup.js";
 import type { View, ViewContext } from "./views/types.js";
+import { usageView } from "./views/usage.js";
 
 const app = document.getElementById("app");
 if (!app) throw new Error("The panel page is missing its root.");
@@ -41,6 +43,7 @@ const DESTINATIONS: Destination[] = [
 	{ route: "queue", label: "Queue", key: "q", also: ["queues"] },
 	{ route: "runs", label: "Runs", key: "r" },
 	{ route: "repos", label: "Repos", key: "p" },
+	{ route: "usage", label: "Usage", key: "c" },
 	{ route: "fleet", label: "Fleet", key: "f" },
 	{ route: "models", label: "Models", key: "m" },
 	{ route: "policies", label: "Budgets & Policies", key: "b" },
@@ -189,7 +192,13 @@ function renderNav(): void {
 }
 
 async function loadShell(): Promise<void> {
-	[queues, setupState] = await Promise.all([api.get<PanelQueue[]>("queues"), api.get<PanelSetup>("setup")]);
+	let prices: PanelPriceSheet;
+	[queues, setupState, prices] = await Promise.all([
+		api.get<PanelQueue[]>("queues"),
+		api.get<PanelSetup>("setup"),
+		api.get<PanelPriceSheet>("prices"),
+	]);
+	setPriceSheet(prices);
 	renderNav();
 }
 
@@ -203,12 +212,14 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 		case "queues":
 			if (second && third) {
 				const key = `${second}/${third}`;
-				if (fourth === "runs" && fifth) return runView(key, fifth);
+				if (fourth === "runs" && fifth) return runView(key, fifth, params.get("tab") ?? undefined);
 				return queueView(key, params.get("task") ?? undefined);
 			}
 			return boardView(params);
 		case "runs":
 			return runsView(params);
+		case "usage":
+			return usageView(params);
 		case "repos":
 			return second && third ? repoView(`${second}/${third}`) : reposView();
 		case "fleet":

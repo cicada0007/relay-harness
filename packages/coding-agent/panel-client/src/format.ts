@@ -39,6 +39,11 @@ export function dateTime(at: number | undefined): string {
 	return new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+/** The UTC day of a moment, as YYYY-MM-DD: spend's days, and the Runs page's `from` and `to`. */
+export function utcDay(at: number): string {
+	return new Date(at).toISOString().slice(0, 10);
+}
+
 export function plural(count: number, word: string): string {
 	return `${count} ${word}${count === 1 ? "" : "s"}`;
 }

@@ -3,6 +3,8 @@
 
 import type { Model } from "./types.js";
 
+/** The day these prices were read from the upstream registries (UTC). The panel shows it beside spend. */
+export const MODEL_PRICES_AS_OF = "2026-09-10";
 export const MODELS = {
 	"amazon-bedrock": {
 		"amazon.nova-2-lite-v1:0": {

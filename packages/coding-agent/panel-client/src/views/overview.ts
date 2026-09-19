@@ -1,17 +1,20 @@
 /**
- * The loop at a glance (D-56): the four indicators with their counter-indicators, what is running, what waits on a
- * person, and what it cost against the ceilings. Every number links to the page that shows the runs behind it.
+ * The loop at a glance (D-56): the status card (DASHBOARD §4 Home), the four indicators with their counter-indicators,
+ * what is running, what the latest report says needs you, what waits on a person, and what it cost against the
+ * ceilings. Every number links to the page that shows the runs behind it (DASHBOARD §2 principle 4).
  */
 
 import type {
 	IndicatorTile,
 	LiveCard,
 	PanelIndicators,
+	PanelNeedsYou,
 	PanelOverview,
 	PanelQueue,
 	PanelRunStart,
 	PanelTask,
 } from "../../../src/panel/api-types.js";
+import { runsHref } from "../../../src/panel/run-filters.js";
 import { api, queuePath, taskPath } from "../api.js";
 import { type Child, h, replace, statusChip } from "../dom.js";
 import {
@@ -27,9 +30,12 @@ import {
 	until,
 	usd,
 	usdChange,
+	utcDay,
 } from "../format.js";
-import { ATTACHED_RUN_NOTE, act, pageHead, runButton, section, sparkline, table, tile } from "../ui.js";
+import { ATTACHED_RUN_NOTE, act, linkTile, pageHead, pricesNote, runButton, section, sparkline, table } from "../ui.js";
 import type { View } from "./types.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function overviewView(): View {
 	const root = h("div", { class: "content" });
@@ -66,6 +72,7 @@ export function overviewView(): View {
 				headline(data),
 				"Is the loop improving, what is it doing, and what is it costing. Read from this machine's queues and run logs.",
 			),
+			statusSection(data),
 			section(
 				"Is it improving",
 				indicators
@@ -73,6 +80,7 @@ export function overviewView(): View {
 					: h("p", { class: "loading" }, indicatorError ?? "Measuring the last 30 days…"),
 			),
 			liveSection(data, refresh),
+			needsYouSection(data.needsYou),
 			data.stopped.length > 0
 				? section(
 						"Stopped mid-attempt",
@@ -249,6 +257,69 @@ function indicatorTile(indicator: IndicatorTile): HTMLElement {
 	);
 }
 
+/** The status card (DASHBOARD §4 Home): the queues' counts, each opening the tasks or runs it counts. */
+function statusSection(data: PanelOverview): HTMLElement {
+	const { status } = data;
+	return section(
+		"Status",
+		h(
+			"div",
+			{ class: "tiles" },
+			linkTile("Backlog", String(status.backlog), "waiting in a queue", "#/queue?status=queued"),
+			linkTile(
+				"Running",
+				String(status.running),
+				status.stopped > 0 ? `${status.stopped} more stopped mid-attempt` : "worked by a live run now",
+				// Any time: the Runs page otherwise opens on runs started in the last 30 days, and a live run can be older.
+				runsHref({ state: "running", window: "all" }),
+			),
+			linkTile("Parked", String(status.parked), "waiting on you", "#/queue?status=parked"),
+			linkTile(
+				"Done today",
+				String(status.doneToday),
+				"verified since 00:00 UTC; opens today's runs",
+				runsHref({ from: utcDay(Date.now()) }),
+			),
+		),
+	);
+}
+
+/** "Needs you" from the latest run report: the report's own items, rendered as the report is, each opening it. */
+function needsYouSection(needs: PanelNeedsYou | undefined): HTMLElement | null {
+	if (!needs) return null;
+	const report = `#/${queuePath(needs.queueKey)}/runs/${encodeURIComponent(needs.runId)}?tab=report`;
+	return section(
+		"Needs you",
+		h(
+			"p",
+			{ class: "muted" },
+			`From the latest run report: ${needs.queueName}, ${needs.finishedAt ? `the run that ended ${dateTime(needs.finishedAt)}` : "a run that stopped without finishing"}. `,
+			h("a", { href: report }, "Open the report"),
+		),
+		needs.items.length === 0
+			? h("p", { class: "faint" }, "Nothing: the report lists nothing that needs you.")
+			: h(
+					"ul",
+					{ class: "rows needs" },
+					needs.items.map((item) => {
+						const text = h("span", { class: "item" });
+						// The server renders each item as it renders the report: raw HTML as text, and only safe links kept.
+						text.innerHTML = item.html;
+						return h(
+							"li",
+							{},
+							text,
+							h(
+								"div",
+								{ class: "side-actions" },
+								h("a", { class: "button quiet", href: report }, "In the report"),
+							),
+						);
+					}),
+				),
+	);
+}
+
 function liveSection(data: PanelOverview, refresh: () => Promise<void>): HTMLElement {
 	return section(
 		"Running now",
@@ -347,26 +418,39 @@ function spendSection(data: PanelOverview): HTMLElement {
 			: `${Math.round((value / ceiling) * 100)}% of the ${usd(ceiling)} ceiling`;
 	const byRepo = Object.entries(spend.byRepo).sort((left, right) => right[1] - left[1]);
 	const byModel = Object.entries(spend.byModel).sort((left, right) => right[1] - left[1]);
+	// Spend's days are UTC; each window opens the runs active in it (DASHBOARD §2 principle 4).
+	const now = Date.now();
+	const today = utcDay(now);
+	const weekFrom = utcDay(now - 6 * DAY_MS);
+	const monthFrom = utcDay(now - 29 * DAY_MS);
+	const keys = new Map(data.queues.map((queue) => [queue.name, queue.key]));
 	return section(
 		"What it cost",
 		h(
 			"div",
 			{ class: "tiles" },
-			tile("Today", usd(spend.todayUsd), against(spend.todayUsd, ceilings.dayUsd)),
-			tile("7 days", usd(spend.weekUsd), "model spend, as the run logs recorded it"),
-			tile(
+			linkTile("Today", usd(spend.todayUsd), against(spend.todayUsd, ceilings.dayUsd), runsHref({ from: today })),
+			linkTile(
+				"7 days",
+				usd(spend.weekUsd),
+				"model spend, as the run logs recorded it",
+				runsHref({ from: weekFrom }),
+			),
+			linkTile(
 				"30 days",
 				usd(spend.monthUsd),
 				against(spend.monthUsd, ceilings.monthUsd),
+				runsHref({ from: monthFrom }),
 				sparkline(
 					spend.daily.map((day) => day.usd),
 					"Spend per day for the last 30 days",
 				),
 			),
-			tile(
+			linkTile(
 				"Tasks verified · 30 days",
 				String(data.resolved.count),
 				data.resolved.count ? "cost per resolved task is under Is it improving" : "no task verified in 30 days yet",
+				runsHref({ from: monthFrom }),
 			),
 		),
 		h(
@@ -374,7 +458,13 @@ function spendSection(data: PanelOverview): HTMLElement {
 			{ class: "split" },
 			table(
 				[
-					{ label: "Repository", cell: (row: [string, number]) => row[0] },
+					{
+						label: "Repository",
+						cell: (row: [string, number]) => {
+							const key = keys.get(row[0]);
+							return key ? h("a", { href: runsHref({ repo: key, from: monthFrom }) }, row[0]) : row[0];
+						},
+					},
 					{ label: "30 days", class: "num", cell: (row) => usd(row[1]) },
 				],
 				byRepo,
@@ -384,7 +474,12 @@ function spendSection(data: PanelOverview): HTMLElement {
 			),
 			table(
 				[
-					{ label: "Model", class: "mono", cell: (row: [string, number]) => row[0] },
+					{
+						label: "Model",
+						class: "mono",
+						cell: (row: [string, number]) =>
+							h("a", { href: runsHref({ model: row[0], from: monthFrom }) }, row[0]),
+					},
 					{ label: "30 days", class: "num", cell: (row) => usd(row[1]) },
 				],
 				byModel,
@@ -396,7 +491,9 @@ function spendSection(data: PanelOverview): HTMLElement {
 		h(
 			"p",
 			{ class: "faint note" },
-			"Spend is what your providers charge, from their price sheets. Relay meters nothing. ",
+			`Spend is what your providers charge, from their price sheets. Relay meters nothing. ${pricesNote()} `,
+			h("a", { href: "#/usage" }, "Usage by day, repository and model →"),
+			" ",
 			h("a", { href: "#/policies" }, "Set ceilings →"),
 		),
 	);

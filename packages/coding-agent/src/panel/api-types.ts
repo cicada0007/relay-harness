@@ -78,11 +78,16 @@ export interface PanelRunStart {
 	attached?: boolean;
 }
 
+/** A budget that can stop an attempt (AttemptRecord.budget): its turns, its spend, or the run's time. */
+export type PanelBudget = "turns" | "spend" | "time";
+
 export interface PanelRunSummary {
 	queueKey: string;
 	id: string;
 	startedAt: number;
 	finishedAt?: number;
+	/** When its log last recorded something: where a run that stopped without a last word stopped. */
+	lastEventAt?: number;
 	model?: string;
 	tiers?: { decider?: string; strong?: string; fast?: string };
 	stopReason?: string;
@@ -102,9 +107,6 @@ export interface PanelRunSummary {
 	sandboxChecks?: boolean;
 	report: boolean;
 }
-
-/** An attempt's budgets: its turns, its spend, and the time the run gives it. */
-export type PanelBudget = "turns" | "spend" | "time";
 
 /** One line of a run's `events.jsonl`, as the engine wrote it. */
 export interface PanelEvent {
@@ -127,6 +129,38 @@ export interface PanelSpend {
 	daily: Array<{ day: string; usd: number }>;
 }
 
+/** The Overview's status card: its counts link to the tasks and runs behind them (DASHBOARD §4 Home). */
+export interface PanelStatusCounts {
+	/** Waiting in a queue. */
+	backlog: number;
+	/** Being worked by a live run. */
+	running: number;
+	/** Left mid-attempt by a run that stopped. */
+	stopped: number;
+	parked: number;
+	/** Verified since the start of today (UTC), as spend's "today" is. */
+	doneToday: number;
+}
+
+/**
+ * "Needs you" from the latest run report (DASHBOARD §4 Home): the items `needsYou` gives for that run, gathered from its
+ * log as the report is (D-44), so the page and the report list the same things.
+ */
+export interface PanelNeedsYou {
+	queueKey: string;
+	queueName: string;
+	runId: string;
+	/** When the run ended; absent for a run that stopped without a last word. */
+	finishedAt?: number;
+	items: Array<{
+		kind: string;
+		/** The item as the report writes it, in Markdown. */
+		text: string;
+		/** The same, rendered as the report is: raw HTML shown as text, and only safe links kept. */
+		html: string;
+	}>;
+}
+
 export interface PanelOverview {
 	queues: PanelQueue[];
 	running: Array<{ queueKey: string; task: PanelTask }>;
@@ -141,6 +175,9 @@ export interface PanelOverview {
 	live: LiveCard[];
 	/** The org policy's spend ceilings, when it sets them. */
 	ceilings: SpendCeilings;
+	status: PanelStatusCounts;
+	/** From the newest run that has a report. Absent until a run has written one. */
+	needsYou?: PanelNeedsYou;
 }
 
 export interface PanelQueueDetail {
@@ -472,16 +509,93 @@ export interface PanelRunRow extends PanelRunSummary {
 	queueName: string;
 	/** The worker models the run's attempts used. */
 	models: string[];
+	/** Every model the run's spend was paid to, the Decider's included, as the spend by model counts it. */
+	spentOn: string[];
 	state: PanelRunState;
 }
 
 export interface PanelRunsIndex {
+	/** The runs the query's filters let through (all of them, with none). */
 	runs: PanelRunRow[];
 	repos: Array<{ key: string; name: string }>;
 	models: string[];
 	sessions: PanelSessionRow[];
 	/** Why interactive sessions could not be listed, when they could not. */
 	sessionsNote?: string;
+}
+
+/**
+ * The price sheet every spend was worked out with: each provider's price per token, from the catalogue this build of
+ * Relay ships, and a `models.json` of this machine's own where there is one.
+ */
+export interface PanelPriceSheet {
+	/** The day the catalogue's prices were read (UTC, YYYY-MM-DD). */
+	asOf: string;
+	/** `models.json` in the agent folder, which can set its own prices, and when it last changed. */
+	custom?: { changedAt: number };
+}
+
+export type PanelUsageGroup = "day" | "repo" | "model";
+
+/**
+ * GET /api/usage (DASHBOARD §10): model spend between two UTC days, grouped by day, repository or model. It is summed
+ * from the same events the run reports sum (D-54), so a range holding whole runs matches their reports to the cent.
+ */
+export interface PanelUsage {
+	/** The first and last day, inclusive (UTC, YYYY-MM-DD). */
+	from: string;
+	to: string;
+	group: PanelUsageGroup;
+	/** Every dollar in the range: the runs', and planning's. */
+	totalUsd: number;
+	/** What runs spent: the sum of what their reports count. */
+	runsUsd: number;
+	/** What `queue plan` spent before a run, which no run's report counts. */
+	plansUsd: number;
+	/** Runs that spent something in the range. */
+	runs: number;
+	rows: PanelUsageRow[];
+	/** Tasks verified in the range, and all spend in it over them (the Overview's cost per resolved task). */
+	resolved: { count: number; costPerTaskUsd?: number };
+	/** Attempts that ended in the range, and how many each budget stopped. */
+	bound: { attempts: number } & Record<PanelBudget, number>;
+	prices: PanelPriceSheet;
+	/** The runs behind the whole range, on the Runs page. */
+	href: string;
+}
+
+export interface PanelUsageRow {
+	/** The day, the queue's key, or the model. */
+	key: string;
+	label: string;
+	usd: number;
+	/** Of `usd`, what planning spent. */
+	plansUsd: number;
+	/** Runs that spent something here. */
+	runs: number;
+	/** The runs behind the row, on the Runs page. */
+	href: string;
+}
+
+/**
+ * The counter-indicator beside an autonomy control (DASHBOARD §2 principle 5): of the tasks that finished in the
+ * window, how many were parked rather than verified. Read from the queues' task records.
+ */
+export interface PanelParkedRate {
+	parked: number;
+	/** Verified or parked in the window. */
+	finished: number;
+	windowDays: number;
+}
+
+/** The gates of the latest attempt that ran them, with how long each took (DASHBOARD §4 Repo). */
+export interface PanelGateTimings {
+	/** When the attempt ended. */
+	at: number;
+	runId: string;
+	taskId: string;
+	attempt: number;
+	gates: Array<{ command: string; passed: boolean; timedOut: boolean; durationMs: number; where?: string }>;
 }
 
 /** An interactive session a daemon holds. */
@@ -588,6 +702,10 @@ export interface PanelRepoDetail extends PanelRepoRow {
 	}>;
 	triggers: Array<{ name: string; available: boolean; how: string }>;
 	verify?: VerifyJobView;
+	/** The latest gate results a run recorded here, with their timings. */
+	lastGates?: PanelGateTimings;
+	/** Beside its autonomy: the share of its tasks parked in the last 30 days. */
+	parkedRate: PanelParkedRate;
 	/** What setup verified on this machine, from the record beside the queue (D-25), when there is one. */
 	setup?: {
 		updatedAt: number;
@@ -721,7 +839,11 @@ export interface PanelPolicies {
 			autonomy: { value: AutonomyLevelView; from: "org" | "repo" | "default" };
 		};
 		quarantined?: { at: number; reason?: string };
+		/** Beside its autonomy: the share of its tasks parked in the window. */
+		parkedRate: PanelParkedRate;
 	}>;
+	/** Beside the organization's autonomy: the share of every queue's tasks parked in the window. */
+	parkedRate: PanelParkedRate;
 	spend: { todayUsd: number; monthUsd: number };
 	autonomyLevels: Array<{ level: AutonomyLevelView; does: string; enforced: boolean }>;
 	/**

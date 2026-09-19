@@ -1,0 +1,94 @@
+/**
+ * The Overview's "Needs you" (DASHBOARD §4 Home): the items of the newest run report.
+ *
+ * They are gathered by the report's own code, `collectReport` then `needsYou` (D-44), from the run's log and the queue
+ * that wrote it, so the page lists what the report lists and never works a list out again. One input the log does not
+ * hold is the error that stopped a run, which only the written report carries, so it is read back from there.
+ *
+ * Gathering reads git and each check's JUnit output, so the list is kept until the run's log, its queue, its setup
+ * record or its blueprint changes, and the Overview's live refresh does not run git on every turn of another run.
+ */
+
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import {
+	BLUEPRINT_PATH,
+	collectReport,
+	type LoggedEvent,
+	needsYou,
+	type QueueFile,
+	RUN_ERROR_NEED,
+	setupRecordPath,
+} from "@relay/supervisor";
+import type { PanelNeedsYou, PanelRunSummary } from "./api-types.js";
+import { renderInline } from "./markdown.js";
+import type { RunLog, RunTotals } from "./run-log.js";
+
+/** The newest run with a report, and what its report is gathered from. */
+export interface NeedsYouSource {
+	queueKey: string;
+	queueName: string;
+	/** The queue's folder. */
+	dir: string;
+	file: QueueFile;
+	run: PanelRunSummary;
+	log: RunLog;
+	/** The report the run wrote. */
+	reportFile: string;
+}
+
+export class NeedsYouReader {
+	private kept: { stamp: string; totals: RunTotals; view: PanelNeedsYou } | undefined;
+
+	async read(source: NeedsYouSource): Promise<PanelNeedsYou> {
+		const { dir, file, run, log, reportFile } = source;
+		const stamp = [
+			source.queueKey,
+			run.id,
+			await mtime(reportFile),
+			await mtime(join(dir, "queue.json")),
+			await mtime(setupRecordPath(dir)),
+			await mtime(join(file.repo.path, BLUEPRINT_PATH)),
+		].join("|");
+		if (this.kept?.stamp === stamp && this.kept.totals === log.totals) return this.kept.view;
+		const error = runError(await readFile(reportFile, "utf8").catch(() => ""));
+		// The same options the run's own report was written with (writeRunReport), less the learning, which no item reads.
+		const data = await collectReport({
+			// A panel event is a logged event read back: the same JSON line.
+			events: log.events as readonly LoggedEvent[],
+			runDir: join(dir, "runs", run.id),
+			repo: file.repo.path,
+			queueDir: dir,
+			repoName: file.repo.github ?? `${file.repo.owner}/${file.repo.name}`,
+			...(file.repo.github ? { fullName: file.repo.github } : {}),
+			runId: run.id,
+			baseBranch: file.baseBranch,
+			tasks: file.tasks,
+			startedAt: run.startedAt,
+			finishedAt: run.finishedAt ?? run.startedAt,
+			...(error ? { error } : {}),
+		});
+		const view: PanelNeedsYou = {
+			queueKey: source.queueKey,
+			queueName: source.queueName,
+			runId: run.id,
+			...(run.finishedAt === undefined ? {} : { finishedAt: run.finishedAt }),
+			items: needsYou(data).map((item) => ({ kind: item.kind, text: item.text, html: renderInline(item.text) })),
+		};
+		this.kept = { stamp, totals: log.totals, view };
+		return view;
+	}
+}
+
+/** The error that stopped the run, as its report's "Needs you" says it, or undefined when the report names none. */
+export function runError(report: string): string | undefined {
+	const needs = report.split("\n## Needs you\n")[1]?.split("\n## ")[0] ?? "";
+	const prefix = `- [ ] ${RUN_ERROR_NEED}`;
+	const line = needs.split("\n").find((candidate) => candidate.startsWith(prefix));
+	// The report ends each item as a sentence; the item itself is written without the full stop.
+	return line?.slice(prefix.length).replace(/\.$/u, "") || undefined;
+}
+
+async function mtime(file: string): Promise<number> {
+	return (await stat(file).catch(() => undefined))?.mtimeMs ?? 0;
+}

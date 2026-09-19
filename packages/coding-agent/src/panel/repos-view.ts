@@ -30,6 +30,7 @@ import type {
 	BlueprintStatus,
 	CheckpointView,
 	PanelEvent,
+	PanelGateTimings,
 	PanelRepoDetail,
 	PanelRepoRow,
 	TaskDiffView,
@@ -37,6 +38,7 @@ import type {
 } from "./api-types.js";
 import { gitLog, gitOutput, listWorktrees } from "./git-read.js";
 import type { GitHubHistorySource } from "./github-reader.js";
+import { parkedRate } from "./indicators.js";
 import { deferredLineView, setupLineView } from "./repos.js";
 import { computeSpend, type PanelState } from "./state.js";
 
@@ -129,9 +131,12 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 	}
 	const record = await readSetupRecord(dir);
 	const verify = latestVerification(context.verifyJobs.latestFor(key), record?.lastVerify);
+	const lastGates = await latestGates(context.state, key);
 	return {
 		...row,
 		baseBranch: file.baseBranch,
+		...(lastGates ? { lastGates } : {}),
+		parkedRate: parkedRate(file.tasks, context.now ?? Date.now()),
 		...(blueprintText === undefined ? {} : { blueprintText }),
 		...(blueprintError ? { blueprintError } : {}),
 		...(blueprintWarning ? { blueprintWarning } : {}),
@@ -250,6 +255,48 @@ export async function writeBlueprintText(repoPath: string, text: string): Promis
 /** `git worktree prune`: forgets worktrees whose folders are gone. It removes no folder. */
 export async function pruneWorktrees(repoPath: string): Promise<void> {
 	await gitOutput(repoPath, ["worktree", "prune"]);
+}
+
+/**
+ * The latest gate results a run recorded for this repository, with how long each command took: the last
+ * `attempt.finished` with gates, in the newest run that has one. Setup's and Verify now's timings are on the page too;
+ * these are what the queue's own verification took most recently.
+ */
+async function latestGates(state: PanelState, key: string): Promise<PanelGateTimings | undefined> {
+	for (const run of await state.runs(key)) {
+		const events = await state.runEvents(key, run.id);
+		for (let index = events.length - 1; index >= 0; index--) {
+			const event = events[index];
+			if (!event || event.type !== "attempt.finished" || !event.taskId || !Array.isArray(event.gates)) continue;
+			const gates = event.gates.flatMap((gate: unknown) => gateTiming(gate));
+			if (gates.length === 0) continue;
+			const at = Date.parse(event.ts);
+			return {
+				at: Number.isFinite(at) ? at : run.startedAt,
+				runId: run.id,
+				taskId: event.taskId,
+				attempt: typeof event.attempt === "number" ? event.attempt : 1,
+				gates,
+			};
+		}
+	}
+	return undefined;
+}
+
+function gateTiming(value: unknown): PanelGateTimings["gates"] {
+	if (typeof value !== "object" || value === null) return [];
+	const gate = value as Record<string, unknown>;
+	if (typeof gate.command !== "string" || typeof gate.durationMs !== "number") return [];
+	const timedOut = gate.timedOut === true;
+	return [
+		{
+			command: gate.command,
+			passed: gate.exitCode === 0 && !timedOut,
+			timedOut,
+			durationMs: gate.durationMs,
+			...(typeof gate.where === "string" ? { where: gate.where } : {}),
+		},
+	];
 }
 
 async function queueEvents(state: PanelState, key: string): Promise<PanelEvent[]> {

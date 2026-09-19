@@ -63,6 +63,7 @@ import { computeIndicators } from "./indicators.js";
 import { learningWrites, readLearningView } from "./learning-view.js";
 import { readModels, setTiers } from "./models-view.js";
 import { readPolicies } from "./policies-view.js";
+import { readPriceSheet } from "./prices.js";
 import type { RepoJobs } from "./repos.js";
 import {
 	pruneWorktrees,
@@ -73,10 +74,12 @@ import {
 	type VerifyJobs,
 	writeBlueprintText,
 } from "./repos-view.js";
+import { runFiltersOf, runMatches } from "./run-filters.js";
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
 import type { TaskSuggestions } from "./suggestions.js";
+import { computeUsage, usageQuery } from "./usage.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DONE_WINDOW_MS = 7 * DAY_MS;
@@ -217,7 +220,16 @@ export async function route(services: RouteServices, method: string, url: URL, b
 		case "queues":
 			return queueRoute(services, method, rest, body, url);
 		case "runs":
-			if (rest.length === 0 && method === "GET") return runsIndex(services);
+			if (rest.length === 0 && method === "GET") return runsIndex(services, url.searchParams);
+			break;
+		case "usage":
+			// DASHBOARD §10: every plan sees it (D-64), since it only reads what this machine's runs already wrote.
+			if (rest.length === 0 && method === "GET") {
+				return computeUsage(state, usageQuery(url.searchParams), await readPriceSheet(services.agentDir));
+			}
+			break;
+		case "prices":
+			if (rest.length === 0 && method === "GET") return readPriceSheet(services.agentDir);
 			break;
 		case "fleet":
 			if (rest.length === 0 && method === "GET") return services.fleet.fleet();
@@ -348,13 +360,20 @@ async function allTasks(state: PanelState): Promise<Task[]> {
 	return tasks;
 }
 
-async function runsIndex(services: RouteServices): Promise<PanelRunsIndex> {
-	const runs = await services.state.allRuns();
+/**
+ * Every run, narrowed by the filters the query names (repo, state, model, window, from, to, bound) by the rule the Runs
+ * page uses. The repositories and models offered as filters come from every run, so a filter never hides its own options.
+ */
+async function runsIndex(services: RouteServices, params: URLSearchParams): Promise<PanelRunsIndex> {
+	const all = await services.state.allRuns();
+	const filters = runFiltersOf(params);
+	const now = Date.now();
+	const runs = all.filter((run) => runMatches(run, filters, now));
 	const sessions = await services.fleet.sessions();
 	return {
 		runs,
-		repos: [...new Map(runs.map((run) => [run.queueKey, run.queueName]))].map(([key, name]) => ({ key, name })),
-		models: [...new Set(runs.flatMap((run) => run.models))].sort(),
+		repos: [...new Map(all.map((run) => [run.queueKey, run.queueName]))].map(([key, name]) => ({ key, name })),
+		models: [...new Set(all.flatMap((run) => [...run.models, ...run.spentOn]))].sort(),
 		sessions: sessions.sessions,
 		...(sessions.note ? { sessionsNote: sessions.note } : {}),
 	};

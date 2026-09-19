@@ -20,10 +20,12 @@ import { ago, clock, DASH, dateTime, duration, firstLine, plural, shortModel, us
 import {
 	ATTACHED_RUN_LIVE,
 	ATTACHED_RUN_NOTE,
+	boundLabel,
 	FieldSet,
 	kv,
 	meter,
 	numberOrUndefined,
+	pricesNote,
 	act as run,
 	runButton,
 	runStarted,
@@ -327,6 +329,11 @@ export function queueView(key: string, initialTask: string | undefined): View {
 									: statusChip("running", "running"),
 						},
 						{ label: "Spend", class: "num", cell: (summary) => usd(summary.costUsd) },
+						{
+							label: "Budget that bound",
+							class: "mono small nowrap",
+							cell: (summary) => boundLabel(summary.bound),
+						},
 					],
 					runs,
 					{
@@ -336,6 +343,7 @@ export function queueView(key: string, initialTask: string | undefined): View {
 						},
 					},
 				),
+				runs.length > 0 ? h("p", { class: "faint small" }, pricesNote()) : null,
 			),
 			drawerHost,
 		);

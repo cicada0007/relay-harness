@@ -6,6 +6,7 @@
 
 import type {
 	BlueprintStatus,
+	PanelGateTimings,
 	PanelRepoDetail,
 	PanelRepoRow,
 	RepoJobView,
@@ -15,7 +16,7 @@ import type {
 import { api, queuePath, repoPath } from "../api.js";
 import { confirmButton, h, replace, statusChip, toast } from "../dom.js";
 import { ago, bytes, DASH, dateTime, duration, firstLine, usd } from "../format.js";
-import { act, FieldSet, flag, kv, pageHead, section, table } from "../ui.js";
+import { act, FieldSet, flag, kv, pageHead, parkedRateText, pricesNote, section, table } from "../ui.js";
 import { firstTasks } from "./first-tasks.js";
 import { type SetupScreen, setupScreen } from "./setup-screen.js";
 import type { View } from "./types.js";
@@ -31,7 +32,7 @@ export function reposView(): View {
 			pageHead(
 				"Repos",
 				`${rows.length} ${rows.length === 1 ? "repository" : "repositories"}`,
-				"Each repository with a queue on this machine.",
+				`Each repository with a queue on this machine. ${pricesNote()}`,
 				h("a", { class: "button", href: "#/setup" }, "Add a repository"),
 			),
 			table(
@@ -167,7 +168,8 @@ export function repoView(key: string): View {
 					{ class: "tile" },
 					h("span", { class: "eyebrow" }, "Spend · 30 days"),
 					h("span", { class: "value" }, usd(repo.monthUsd)),
-					h("span", { class: "note" }, `autonomy ${repo.autonomy}`),
+					h("span", { class: "note" }, `autonomy ${repo.autonomy}; ${parkedRateText(repo.parkedRate)}`),
+					h("span", { class: "hint" }, pricesNote()),
 				),
 				h(
 					"div",
@@ -266,6 +268,7 @@ export function repoView(key: string): View {
 					),
 				),
 				repo.verify ? verifyBox(repo.verify) : null,
+				gateTimings(key, repo.lastGates),
 				repo.setup ? setupRecordBox(repo.setup, trySetup) : null,
 				setupJob?.element ?? null,
 				editing
@@ -606,4 +609,42 @@ function repoState(row: PanelRepoRow): HTMLElement {
 	if (row.running) return statusChip("running", "running");
 	if (row.paused) return statusChip("paused", "paused");
 	return statusChip("queued", "idle");
+}
+
+/** How long each gate took the last time a run verified an attempt here (DASHBOARD §4 Repo). */
+function gateTimings(key: string, gates: PanelGateTimings | undefined): HTMLElement {
+	const heading = h("h3", {}, "Latest gate timings");
+	if (!gates) {
+		return h(
+			"div",
+			{ class: "stack tight" },
+			heading,
+			h("p", { class: "faint small" }, "No queue run has run this repository's gates yet, so there are no timings."),
+		);
+	}
+	const total = gates.gates.reduce((sum, gate) => sum + gate.durationMs, 0);
+	return h(
+		"div",
+		{ class: "stack tight" },
+		heading,
+		h(
+			"p",
+			{ class: "muted small" },
+			`From the latest attempt a queue run checked, ${gates.taskId} attempt ${gates.attempt}, ${ago(gates.at)}: ${duration(total)} in all. `,
+			h("a", { href: `#/${queuePath(key)}/runs/${encodeURIComponent(gates.runId)}` }, "Open its run"),
+		),
+		table(
+			[
+				{ label: "Gate", class: "mono small", cell: (gate: PanelGateTimings["gates"][number]) => gate.command },
+				{
+					label: "Result",
+					cell: (gate) =>
+						gate.passed ? flag("on", "passed") : flag("warn", gate.timedOut ? "timed out" : "failed"),
+				},
+				{ label: "Took", class: "num", cell: (gate) => duration(gate.durationMs) },
+				{ label: "Where", class: "small", cell: (gate) => gate.where ?? DASH },
+			],
+			gates.gates,
+		),
+	);
 }

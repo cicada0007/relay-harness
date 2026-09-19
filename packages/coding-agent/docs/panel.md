@@ -44,7 +44,9 @@ was started; press Ctrl+C there to stop it. Run this again for another link.
 
 ## Pages
 
-The left navigation follows the brief's order. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `p` Repos, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
+The left navigation follows the brief's order, with Usage after Repos. Every page is there on every plan. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `p` Repos, `c` Usage, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
+
+Every number that sums runs opens the runs behind it: a spend tile, a row by repository or by model, a day on Usage, a count on the status card. Every page that shows spend says the date of the price sheet it was worked out with, "Prices as of …". The prices are those of the model catalogue this build of Relay ships, and of your own `models.json` when you have one; the page names that file and when it last changed.
 
 ### Get started
 
@@ -93,13 +95,15 @@ Before a queue's first task runs, the panel shows the lines the terminal shows (
 
 ### Overview
 
+- **Status:** how many tasks wait in a backlog, run now, are parked, and were verified today (since 00:00 UTC, as spend's "today" is). Each opens what it counts: the Queue's column, or the runs.
 - **Is it improving:** four indicators, each with its counter-indicator beside it.
   - **Cost per resolved task.** Model spend in the last 30 days, failed attempts and the Decider included, divided by the tasks verified. Shown with its change against the 30 days before, a daily trend, and a breakdown by worker model. Its counter is the number of tasks resolved.
   - **Unattended share.** Merged pull requests the queue opened whose head is still the commit Relay pushed, over all pull requests merged in the connected repositories. Its counter is the share of those reverted within 14 days. It needs a GitHub token; without one, the tile says so.
   - **Task horizon** and **continual learning** say **not yet measurable**, and why: the horizon needs a calibrated estimate of human time, and learning needs tasks split between learning on, off and frozen. Their counters (the parked-task rate, and refinements written) are shown anyway.
 - **Running now:** a card per running task, with its repository, turn, time, spend, model, the last thing it did, and when its run stops starting tasks.
+- **Needs you:** the "Needs you" list of the newest run report, item for item, each opening the report. The panel gathers it from the run's log with the report's own code, so it lists what the report lists. The error that stopped a run is in no log, so it is read back from the written report. If the repository cannot be read, the Overview leaves the list out rather than fail.
 - **Stopped mid-attempt** (resumes when its queue runs) and **parked, waiting on you** (with Retry).
-- **What it cost:** today, 7 days and 30 days against the ceilings, by repository and by model.
+- **What it cost:** today, 7 days and 30 days against the ceilings, by repository and by model. Each tile and row opens the runs that spent it.
 
 ### Queue
 
@@ -121,10 +125,18 @@ A running attempt is reached through the queue's control channel (`control.jsonl
 
 ### Runs
 
-Every queue run on the machine, filterable by repository, state, model and date, and the interactive sessions the daemons hold. A run opens on:
+Every queue run on the machine, filterable by repository, state, model, date and the budget that bound, and the interactive sessions the daemons hold.
+- **Model** matches any model the run paid, the Decider included, so a Decider's row of spend opens the runs that consulted it.
+- **When** is a window by start date, or the days a link names: a run counts for every day it was active, from its start to its end or, for a run that stopped without finishing, its last record. Days are UTC.
+- **Budget that bound** is a column too: how many of the run's attempts each budget stopped (turns, spend or time).
+- `GET /api/runs` takes the same filters as query parameters (`repo`, `state`, `model`, `window`, `from`, `to`, `bound`).
+
+A run opens on:
 - **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail. The page reads the run's log once; after that, the run's own live stream sends only the records appended since, within a second or two of the run writing them, and the timeline keeps growing while you search it. It shows the latest 200 lines; **Show 200 earlier lines** adds more, and search looks through the whole run.
-- **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, and the Decider's review.
+- **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, the budget that bound each attempt a budget stopped, and the Decider's review.
 - **Report:** the run report.
+
+Its header says which budgets bound, and a timeline's attempt line says when its budget ran out.
 
 A live run can be stopped from its header. On Free, a run this panel started is marked **attached to the panel**.
 
@@ -145,7 +157,9 @@ Each repository with a queue:
 - its open pull requests, spend and autonomy level.
 
 A repository opens on:
+- **Its autonomy level,** with its parked rate beside it (see [Budgets & Policies](#budgets--policies)), and its spend in the last 30 days.
 - **Blueprint:** its commands, its package manager and its browser tests (recorded, not run: a browser suite is a gate only when it is also under test), with an editor that checks the YAML before saving (the file is not committed), and **Verify now**, which runs every command in a clean checkout of the base branch and shows each result as the terminal's timed line, with test counts from JUnit output. Both name any field the blueprint's reader passed over. Verify now runs the same code as `relay blueprint verify`, and the result of either is kept in `setup.json`: the page shows the newer of the two, marked "kept on this machine" when it comes from there, so it outlives the hour the panel holds its own.
+- **Latest gate timings:** each gate the latest queue run ran here, whether it passed, how long it took and where it ran, with a link to that run.
 - **Setup on this machine:** the latest line of each command setup tried, the commit it ran on, whether the working tree was clean, and the commands that are not gates here yet, with **Try them now**, which runs the setup screen again for what is waiting;
 - **First tasks:** the three [first-task suggestions](#first-tasks), with **Add to the queue**;
 - **Secrets:** names only;
@@ -154,6 +168,19 @@ A repository opens on:
 - **Knowledge:** `AGENTS.md` and `CLAUDE.md`, with who last changed them;
 - **Triggers:** which exist, and which do not yet;
 - **Blueprint history:** from git.
+
+### Usage
+
+Model spend between two days, grouped by day, by repository or by model. It opens on the last 30 days by day; **7 days**, **30 days** and **90 days** set the range, and From and To choose any other, up to two years.
+- **Spend:** what the runs spent, and apart from it what `queue plan` spent planning before a run.
+- **Cost per resolved task:** all spend in the range over the tasks verified in it.
+- **Budgets that bound:** of the attempts that ended in the range, how many each budget stopped, each opening those runs.
+- **Tokens by bucket:** not shown yet. An attempt's record carries what it spent, not its tokens.
+- **The rows:** each group's spend, share, runs and planning, opening the runs behind it. Grouped by day, every day of the range has a row.
+
+It sums the same events the run reports sum: each attempt's own spend, and the Decider's for routing, consults and reviews. A range that holds whole runs comes to their reports' totals to the cent. Planning is in no run's report, so a row with planning in it opens runs whose reports add up to less. Days are UTC.
+
+`GET /api/usage?from=2026-09-01&to=2026-09-18&group=model` answers the same; `group` is `day`, `repo` or `model`.
 
 ### Fleet
 
@@ -171,7 +198,7 @@ A view across machines is on relayevals.com, once a machine turns on [remote syn
 - **Providers:** how each is connected (a subscription, a key or the environment; never the value).
 - **Default model.**
 - **The queue's tiers** (Decider, strong, fast), which can be changed for tasks routed from now on, and the table that routes tasks between them. A task already routed keeps its model; the panel never routes on its own.
-- **The price sheet.**
+- **The price sheet,** with the date its prices were read.
 - **How each model did here:** its tasks, verified tasks, resolved rate, cost per resolved task and median turns.
 
 ### Budgets & Policies
@@ -185,6 +212,7 @@ Ceilings in three layers: the organization (kept on this machine, in `~/.relay/a
   - A run holds each attempt to the ceilings in force.
   - A run stops starting tasks once a daily or monthly ceiling is reached (stop reason `ceiling`, exit code 4).
 - **Autonomy:**
+  - Beside each autonomy control, the organization's and each repository's, is its counter-indicator: the parked rate, how many of the tasks that finished in the last 30 days were parked rather than verified, read from the queues' task records. Reverted pull requests are not in a queue's history; the Overview reads them from GitHub.
   - `propose` opens draft pull requests, and `deliver` (the default) opens ready ones.
   - `observe` and `merge` are shown and refused: the engine does not enforce them yet.
   - Merge on green is off everywhere.
