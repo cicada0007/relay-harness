@@ -1,5 +1,5 @@
 import type { RunReview, TaskReview } from "./consult.js";
-import type { FileChangeStatus } from "./git.js";
+import type { DiffSize, FileChangeStatus } from "./git.js";
 import type { DeciderSkip, TaskProfile, TaskRoute, WorkerTier } from "./route.js";
 import type { StuckSignal } from "./stuck.js";
 
@@ -107,6 +107,12 @@ export interface AttemptRecord {
 	failingCommand?: string;
 	/** The budget that ran out during this run, when one did. */
 	budget?: "turns" | "spend" | "time";
+	/**
+	 * What the task's branch changes against its base at `commit`, or at the commit that showed nothing changed, before
+	 * the task's report is committed on top (TEAM-14). The task horizon sizes a task from it and the turns. Absent when
+	 * the run stopped before its work was committed, and in records written before it existed.
+	 */
+	diff?: DiffSize;
 }
 
 export interface PullRequestRef {

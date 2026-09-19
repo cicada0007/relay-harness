@@ -331,6 +331,60 @@ describe("runSupervisor", () => {
 		]);
 	});
 
+	it("records what the branch changes, in files and lines, on each checked attempt's record and its attempt.finished (TEAM-14)", async () => {
+		const { task } = await store.addTask({ title: "Grow a file", brief: "Grow a file" });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const gate = "test -f done.txt";
+		const runner = new ScriptedRunner(({ cwd, attempt }) => {
+			if (attempt === 1) {
+				writeFileSync(join(cwd, "notes.txt"), "one\ntwo\nthree\n");
+				writeFileSync(join(cwd, "README.md"), "base, changed\n");
+				writeFileSync(join(cwd, "logo.bin"), Buffer.from([0, 1, 2, 0, 255]));
+			} else {
+				writeFileSync(join(cwd, "done.txt"), "ok\n");
+			}
+			return { turns: attempt === 1 ? 7 : 3 };
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands([gate]), worktreesDir, events });
+
+		const [saved] = (await store.read()).tasks;
+		// The first attempt: three files, three lines added, one replaced, and a binary file that counts no lines.
+		// The second is the whole branch against its base, the first attempt's work included, before the report's commit.
+		expect(saved?.history.map((entry) => [entry.outcome, entry.diff])).toEqual([
+			["gate_failed", { files: 3, added: 4, deleted: 1 }],
+			["verified", { files: 4, added: 5, deleted: 1 }],
+		]);
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>)
+			.filter((event) => event.type === "attempt.finished");
+		expect(logged.map((event) => event.diff)).toEqual([
+			{ files: 3, added: 4, deleted: 1 },
+			{ files: 4, added: 5, deleted: 1 },
+		]);
+		expect(git(repo, "diff", "--name-only", `main...${task.branch}`).split("\n")).toContain(saved?.reportPath);
+	});
+
+	it("records a diff of nothing for an attempt that changed nothing, and none when the run failed before its work was committed (TEAM-14)", async () => {
+		await store.addTask({ title: "Do nothing", brief: "Do nothing" });
+		await store.addTask({ title: "Fail to start", brief: "Fail to start" });
+		const runner = new ScriptedRunner(({ task }) => (task.id === "t0001" ? {} : { error: "the provider refused" }));
+
+		await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		const [nothing, failed] = (await store.read()).tasks;
+		expect(nothing?.history.map((entry) => [entry.outcome, entry.diff])).toEqual([
+			["no_changes", { files: 0, added: 0, deleted: 0 }],
+			["no_changes", { files: 0, added: 0, deleted: 0 }],
+		]);
+		expect(failed?.history.map((entry) => [entry.outcome, entry.diff])).toEqual([
+			["error", undefined],
+			["error", undefined],
+		]);
+	});
+
 	it("gives a resumed attempt's record the tokens its checkpoint holds and no earlier record does, or none when it holds none (DASH-07)", async () => {
 		await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
 		await store.addTask({ title: "Create other.txt", brief: "Create other.txt" });

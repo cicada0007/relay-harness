@@ -175,6 +175,30 @@ export async function fileChangesBetween(repo: string, base: string, head: strin
 		.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }
 
+/**
+ * How much `head` changes compared with where it left `base` (TEAM-14): the files it touches and the lines it adds and
+ * deletes, as `git diff --numstat` counts them. A binary file counts as a file with no lines.
+ */
+export interface DiffSize {
+	files: number;
+	added: number;
+	deleted: number;
+}
+
+export async function diffSizeBetween(repo: string, base: string, head: string): Promise<DiffSize> {
+	const output = await git(repo, ["diff", "--numstat", "--no-renames", `${base}...${head}`]);
+	const size: DiffSize = { files: 0, added: 0, deleted: 0 };
+	for (const line of output.split("\n")) {
+		if (!line.trim()) continue;
+		const [added = "-", deleted = "-"] = line.split("\t");
+		size.files++;
+		// A binary file is `-` in both columns.
+		size.added += Number.parseInt(added, 10) || 0;
+		size.deleted += Number.parseInt(deleted, 10) || 0;
+	}
+	return size;
+}
+
 /** The unified diff `head` makes to where it left `base`, without the `exclude` paths, cut to `maxChars`. */
 export async function diffBetween(
 	repo: string,

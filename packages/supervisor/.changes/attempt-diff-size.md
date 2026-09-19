@@ -1,0 +1,1 @@
+- Attempt records and `attempt.finished` gain an optional `diff` (`DiffSize`: `files`, `added`, `deleted`): what the task's branch changes against its base at the commit the gates ran on, before the report's commit. It is absent when the run stopped before its work was committed. New `diffSizeBetween`.
