@@ -147,37 +147,63 @@ export async function readSessionPage(folder: string, id: string, after: number)
 			throw new HttpError(409, "The session file changed since that page. Open it again from the start.");
 		}
 		const page: PanelSessionPage = { id, items: [], after, next: after, more: false, bytes: size };
-		const record: { parts: Buffer[]; bytes: number } = { parts: [], bytes: 0 };
-		let read = after;
-		let full = false;
-		while (read < size && !full) {
-			const chunk = await readAt(handle, read, Math.min(READ_CHUNK_BYTES, size - read));
-			if (chunk.length === 0) break;
-			let start = 0;
-			while (start < chunk.length) {
-				const end = chunk.indexOf(NEWLINE, start);
-				const piece = chunk.subarray(start, end < 0 ? chunk.length : end);
-				// A record too big for a page keeps only its start, to say what it was.
-				if (record.bytes + piece.length <= SESSION_LARGE_RECORD_BYTES) record.parts.push(piece);
-				record.bytes += piece.length;
-				if (end < 0) break;
-				addRecord(page, Buffer.concat(record.parts), record.bytes, after === 0 && page.next === 0);
-				record.parts = [];
-				record.bytes = 0;
-				page.next = read + end + 1;
-				start = end + 1;
-				if (page.items.length >= SESSION_PAGE_ITEMS || page.next - after >= SESSION_PAGE_BYTES) {
-					full = true;
-					break;
-				}
-			}
-			read += chunk.length;
-		}
-		page.more = full && page.next < size;
+		const read = await readSessionRecords(handle, after, size, (record, bytes, start) => {
+			addRecord(page, record, bytes, start === 0);
+			const end = start + bytes + 1;
+			return page.items.length < SESSION_PAGE_ITEMS && end - after < SESSION_PAGE_BYTES;
+		});
+		page.next = read.next;
+		page.more = read.stopped && page.next < size;
 		return page;
 	} finally {
 		await handle.close();
 	}
+}
+
+/**
+ * Reads whole records of a session file from byte `from` (0, or just past a newline) up to `size`, a chunk at a time,
+ * and hands each to `take` with its full size and the byte it starts at. A record too big for a page keeps only its
+ * first `SESSION_LARGE_RECORD_BYTES`, enough to say what it is. A last record with no newline yet is left for a later
+ * read. Stops early when `take` says so; `next` is the byte after the last record taken.
+ *
+ * DASH-09's page and DASH-11's task session timeline both read through it, so a session is read the same way,
+ * however it is shown.
+ */
+export async function readSessionRecords(
+	handle: FileHandle,
+	from: number,
+	size: number,
+	take: (record: Buffer, bytes: number, start: number) => boolean,
+): Promise<{ next: number; stopped: boolean }> {
+	const record: { parts: Buffer[]; bytes: number; start: number } = { parts: [], bytes: 0, start: from };
+	let read = from;
+	let next = from;
+	let stopped = false;
+	while (read < size && !stopped) {
+		const chunk = await readAt(handle, read, Math.min(READ_CHUNK_BYTES, size - read));
+		if (chunk.length === 0) break;
+		let start = 0;
+		while (start < chunk.length) {
+			const end = chunk.indexOf(NEWLINE, start);
+			const piece = chunk.subarray(start, end < 0 ? chunk.length : end);
+			// A record too big for a page keeps only its start, to say what it was.
+			if (record.bytes + piece.length <= SESSION_LARGE_RECORD_BYTES) record.parts.push(piece);
+			record.bytes += piece.length;
+			if (end < 0) break;
+			const more = take(Buffer.concat(record.parts), record.bytes, record.start);
+			next = read + end + 1;
+			record.parts = [];
+			record.bytes = 0;
+			record.start = next;
+			start = end + 1;
+			if (!more) {
+				stopped = true;
+				break;
+			}
+		}
+		read += chunk.length;
+	}
+	return { next, stopped };
 }
 
 /** The file of a session in the folder: a plain file named by its id, never a link out of it. */
@@ -199,17 +225,33 @@ async function sessionFileNames(folder: string): Promise<string[]> {
 		.map((entry) => entry.name);
 }
 
+/**
+ * What the start of a record too big to read says it is: its entry type, a message's role, the tool whose output it
+ * holds, and when it was written. Read from the first few kilobytes only, so it never parses the record.
+ */
+export function sniffRecord(bytes: Buffer): { type?: string; role?: string; tool?: string; at?: number } {
+	const head = bytes.subarray(0, LARGE_RECORD_SNIFF_BYTES).toString("utf8");
+	const type = /^\{\s*"type"\s*:\s*"([a-z_]{1,40})"/u.exec(head)?.[1];
+	const role = /"role"\s*:\s*"([A-Za-z]{1,40})"/u.exec(head)?.[1];
+	const tool = /"toolName"\s*:\s*"([^"\\]{1,80})"/u.exec(head)?.[1];
+	const at = Date.parse(/"timestamp"\s*:\s*"([^"\\]{1,40})"/u.exec(head)?.[1] ?? "");
+	return {
+		...(type ? { type } : {}),
+		...(role ? { role } : {}),
+		...(tool ? { tool } : {}),
+		...(Number.isFinite(at) ? { at } : {}),
+	};
+}
+
 /** Adds what one record shows: none, one, or (a reply with tool calls) several items. */
 function addRecord(page: PanelSessionPage, bytes: Buffer, size: number, first: boolean): void {
 	if (size > SESSION_LARGE_RECORD_BYTES) {
-		const head = bytes.subarray(0, LARGE_RECORD_SNIFF_BYTES).toString("utf8");
-		const tool = /"toolName"\s*:\s*"([^"\\]{1,80})"/u.exec(head)?.[1];
-		const at = Date.parse(/"timestamp"\s*:\s*"([^"\\]{1,40})"/u.exec(head)?.[1] ?? "");
+		const { tool, at } = sniffRecord(bytes);
 		page.items.push({
 			kind: "large",
 			bytes: size,
 			...(tool ? { tool } : {}),
-			...(Number.isFinite(at) ? { at } : {}),
+			...(at === undefined ? {} : { at }),
 		});
 		return;
 	}
@@ -373,7 +415,7 @@ function summaryNote(at: { at?: number }, what: string, summary: string): PanelS
 }
 
 /** A message's text, and how many images it held: content is a string, or text and image blocks. */
-function contentText(content: unknown): { text: string; images: number } {
+export function contentText(content: unknown): { text: string; images: number } {
 	if (typeof content === "string") return { text: content, images: 0 };
 	if (!Array.isArray(content)) return { text: "", images: 0 };
 	let images = 0;
@@ -385,7 +427,7 @@ function contentText(content: unknown): { text: string; images: number } {
 	return { text: texts.join("\n\n"), images };
 }
 
-function isBlock(value: unknown, type: string): value is Record<string, unknown> {
+export function isBlock(value: unknown, type: string): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && (value as { type?: unknown }).type === type;
 }
 
@@ -402,7 +444,7 @@ function stringOf(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-async function readAt(handle: FileHandle, position: number, length: number): Promise<Buffer> {
+export async function readAt(handle: FileHandle, position: number, length: number): Promise<Buffer> {
 	const buffer = Buffer.alloc(Math.max(0, length));
 	let read = 0;
 	while (read < buffer.length) {

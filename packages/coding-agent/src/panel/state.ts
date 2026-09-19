@@ -387,8 +387,8 @@ export class PanelState {
 		return written;
 	}
 
-	/** A run's task sessions, worked out again only when its log gained a record. */
-	private attemptsFor(key: string, id: string, log: RunLog): readonly AttemptSession[] {
+	/** A run's task sessions, worked out again only when its log gained a record. The session route reads it too. */
+	attemptsFor(key: string, id: string, log: RunLog): readonly AttemptSession[] {
 		const memoKey = `${key}/${id}`;
 		const memo = this.attempts.get(memoKey);
 		if (memo && memo.totals === log.totals) return memo.sessions;

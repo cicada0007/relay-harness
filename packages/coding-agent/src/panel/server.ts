@@ -39,6 +39,7 @@ import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
 import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
 import { LOCAL_HEALTH_PATH, LOCAL_LINK_PATH, PANEL_HEALTH_NAME } from "./running.js";
+import { SessionLogTail } from "./session-log.js";
 import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
 import { TaskSuggestions } from "./suggestions.js";
@@ -155,6 +156,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		remoteAgent: options.remoteAgent ?? remoteAgent,
 		suggestions: options.suggestions ?? new TaskSuggestions(),
 		reports: new PanelReports(state),
+		sessions: new SessionLogTail(),
 		...(options.push ? { push: options.push } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 	};

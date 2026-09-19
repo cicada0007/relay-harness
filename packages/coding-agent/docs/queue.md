@@ -489,8 +489,8 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `queue.json` | The queue |
 | `setup.json` | Which blueprint commands passed on this machine, which were put off, and which failed, with the failing tests and lint errors and the task branch a fix passed on; whether the working tree was clean at setup; the last verification; the answer to the offer to commit the blueprint |
 | `worktrees/<task-id>` | A task's worktree, kept when the task is parked |
-| `sessions/` | Task sessions; `relay --resume <file>` opens one |
-| `runs/<run-id>/events.jsonl` | Every state change in a run |
+| `sessions/` | Task sessions; `relay --resume <file>` opens one, and the panel shows each attempt's ([An attempt's session](panel.md#an-attempts-session)) |
+| `runs/<run-id>/events.jsonl` | Every state change in a run, and the session file each attempt wrote (`attempt.session`) |
 | `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
 | `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
 | `reports/<date>-run-<run-id>.md` | One report per run |

@@ -7,6 +7,7 @@ import type { PanelPriceSheet, PanelQueue, PanelSetup } from "../../src/panel/ap
 import { api, followLive, type LiveStream } from "./api.js";
 import { confirmButton, h, replace, toast } from "./dom.js";
 import { setPriceSheet } from "./ui.js";
+import { attemptSessionView } from "./views/attempt-session.js";
 import { auditView } from "./views/audit.js";
 import { boardView } from "./views/board.js";
 import { brakesView } from "./views/brakes.js";
@@ -206,7 +207,7 @@ async function loadShell(): Promise<void> {
 }
 
 function viewFor(parts: string[], params: URLSearchParams): View {
-	const [first, second, third, fourth, fifth] = parts;
+	const [first, second, third, fourth, fifth, sixth, seventh, eighth] = parts;
 	switch (first) {
 		case "setup":
 			return setupView(context);
@@ -215,6 +216,10 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 		case "queues":
 			if (second && third) {
 				const key = `${second}/${third}`;
+				if (fourth === "runs" && fifth && sixth === "sessions" && seventh && eighth && /^\d{1,6}$/u.test(eighth)) {
+					// DASH-11: an attempt's session, from its line on the run page or its row on the Runs page.
+					return attemptSessionView(key, fifth, seventh, Number(eighth), params.get("file") ?? undefined);
+				}
 				if (fourth === "runs" && fifth) {
 					return runView(key, fifth, params.get("tab") ?? undefined, params.get("task") ?? undefined);
 				}

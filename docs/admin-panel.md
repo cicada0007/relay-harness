@@ -9,6 +9,7 @@ Written 17 September 2026 from the brief "Relay admin panel" (14 September). Thi
   - DASH-06 (19 Sep) added a thirteenth page, Usage, from DASHBOARD §4's Free set, and the Overview's status card and "Needs you" (D-56's amendment).
   - DASH-08 (19 Sep) added a fourteenth, Reports: every run report and task report, each with its "Needs you" as a checklist, and the note record a tick writes (section 3.6, D-44's amendment).
   - DASH-10 (19 Sep) added pause now beside the queue's drain: a run page's Pause and `relay queue pause --now` stop the live attempt at the end of its turn, and the next run resumes its session. Every other pause still drains, and the running attempt finishes. The run page gained Pause, Resume, Message and Stop (D-56's amendment).
+  - DASH-11 (19 Sep) linked each attempt to its session and added an attempt's Session view: its session as a timeline in DASHBOARD §4's words, paged and windowed as a run's is, and followed while the attempt works (section 3.2, D-53's amendment).
 - **Hosted (D-57, D-58):** the same twelve pages at relayevals.com/control, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. relayevals.com/admin is the founders' company view: every user, organization and machine, as numbers. D-57 and D-58 replace the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
@@ -128,7 +129,12 @@ These are new `relay queue` subcommands, each a locked transition in `QueueStore
 
 - **Tokens by bucket** (built, DASH-07; D-54's amendment). `attempt.progress` carries `tokens {input, output, cacheRead, cacheWrite}`, the attempt's running totals counting those before a resume, and `attempt.finished` and the attempt record carry this run of the attempt's tokens, the same span as its `costUsd`. The turn checkpoint keeps them too. A record without `tokens` that used a model is counted as unknown, never as zero. Spend is still summed from `costUsd`, never from tokens times a rate. The Decider's calls and the fleet snapshot carry none.
 - **Handoff chain.** A fresh session after a stuck handoff overwrites `task.sessionFile`, so earlier sessions are lost from the record. `AttemptRecord` gains `sessions: string[]`, and `attempt.handoff` gains `from` and `to`.
-- **Attempt to session.** `attempt.started` gains `sessionFile`, so the timeline can open the session that made each attempt.
+- **Attempt to session** (built, DASH-11; D-53's amendment). An attempt's session is not known when `attempt.started` is written for a first attempt: the runner makes it later. So:
+  - `attempt.started` gains `sessionFile` when the attempt goes on with the task's session (a retry, or an attempt a stopped run cut short);
+  - a new record, `attempt.session {sessionFile}`, names each session file the runner starts for the attempt: its first, and a fresh one after a stuck session. It goes in the run's log only, not the session, and the report leaves it out.
+  - Both are optional, so an older log still reads everywhere. For a log without them, the panel opens the task's latest session (`task.sessionFile`) and says so.
+  - The paths stay on the machine: the fleet snapshot, the report and relayevals.com never carry them (D-57), and the panel's page gets only each file's name.
+  This also answers the handoff chain above for the panel: an attempt's `attempt.session` records list every session it started, in order. `AttemptRecord.sessions` and `attempt.handoff {from, to}` are not built.
 
 ### 3.3 Budgets and ceilings (P3)
 
@@ -226,6 +232,7 @@ Each page lists what P1 can show from today's data, and what later phases add.
 
   No model thinking is shown, and no raw JSON.
 - **DASH-09:** a view with one row per task session (each attempt, from its own records in the run's log, grouped under its run); the person's saved interactive sessions, opened read-only from their files a page at a time; and the run page's Changes tab, with each task branch's commits and one commit's diff at a time.
+- **DASH-11:** an attempt's Session view, from its lines on the run page, the Tasks tab and the task sessions view. It reads the session file the run's log names for the attempt, only inside the queue's `sessions` folder or relay's sessions folder, through DASH-09's reader, and pages it with the run timeline's own paging, store and windowed view: context built, model calls with tokens and cost, actions, observations, commits, checks, compactions, checkpoints and subagents. Long outputs show their size and read the rest on demand.
 - **P2:** pause, stop, message and raise budget, through the control channel.
 - **P6:** rewind.
 
@@ -314,6 +321,9 @@ GET  /api/sessions?offset=&limit=          saved interactive sessions, newest fi
 GET  /api/sessions/{id}?after=byte         one page of a session, read-only, from its file (DASH-09)
 GET  /api/queues/{repo}/runs/{runId}/commits            each task branch of the run and its commits (DASH-09)
 GET  /api/queues/{repo}/runs/{runId}/diff?commit=sha    one commit on the run's task branches, cut at 256 KB (DASH-09)
+GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}                  the attempt's session files, by name (DASH-11)
+GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}/events?file=&before=&after=&type=&q=&limit=&turn=   pages of 200 lines (DASH-11)
+GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}/record?file=&at=&part=   the rest of one line, up to 256 KB (DASH-11)
 POST /api/queues/{repo}/runs/{runId}/pause | resume | message | stop              the run header's controls (DASH-10)
 GET  /api/repos, /api/repos/{repo}/blueprint
 PUT  /api/repos/{repo}/blueprint; POST /api/repos/{repo}/verify                     P4

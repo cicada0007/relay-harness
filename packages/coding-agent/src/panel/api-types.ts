@@ -349,6 +349,8 @@ export interface PanelRunTaskUsage {
 	/** The attempts a budget stopped, and which budget (AttemptRecord.budget). */
 	bound: Array<{ attempt: number; budget: PanelBudget }>;
 	attempts: number;
+	/** The number of its latest attempt in the run, whose session the Tasks tab opens (DASH-11). */
+	lastAttempt?: number;
 	handoffs: number;
 	consults: number;
 	controls: number;
@@ -945,6 +947,90 @@ export interface PanelSessionPage {
 	more: boolean;
 	/** The file's size when this page was read. */
 	bytes: number;
+}
+
+/**
+ * One line of a task session's timeline (DASH-11), in DASHBOARD §4's words: context built, a model call, an action (a
+ * tool call), an observation (its result), a commit, a check, a compaction, a checkpoint, a subagent, or another
+ * record. It is a `PanelEvent`, so the run page's paged, windowed timeline pages and draws it; its `type` is one of
+ * `SESSION_KINDS` (`session-timeline.ts`). A model's thinking is never read into one.
+ */
+export interface PanelSessionRecord extends PanelEvent {
+	/** The byte of the session file the record starts at: what Show more reads again. */
+	at: number;
+	/** Which line of the record this is: a model call is 0, its tool calls 1 on. */
+	part?: number;
+	/** What within the kind it is, such as `prompt` or `start` for context. */
+	what?: string;
+	/** What opens under the line (a reply, a prompt, a tool's arguments or output), cut to fit. */
+	text?: string;
+	/** The whole text's size in bytes, when it has one. */
+	bytes?: number;
+	/** `text` is not all of it: Show more reads the rest. */
+	cut?: boolean;
+	/** A record too big to read into a page (over 1 MB), named by its size. */
+	large?: boolean;
+}
+
+/** An attempt's session file, as `GET …/sessions/<task>/<attempt>` lists them (DASH-11). Never its path. */
+export interface PanelAttemptSessionFile {
+	/** What opens it: `?file=<n>`. The oldest is 0. */
+	n: number;
+	/** The file's name. */
+	name: string;
+	bytes?: number;
+	/** Whether the panel can open it: inside the queue's sessions folder, a plain file, and there. */
+	readable: boolean;
+	/** Why it cannot be opened, when it cannot. */
+	note?: string;
+}
+
+/**
+ * `GET queues/<key>/runs/<id>/sessions/<task>/<attempt>` (DASH-11): the attempt, and the session files it wrote,
+ * oldest first: one, or more after a stuck session's fresh start (D-43).
+ */
+export interface PanelAttemptSession {
+	queueKey: string;
+	queueName: string;
+	runId: string;
+	taskId: string;
+	title?: string;
+	attempt: number;
+	branch?: string;
+	model?: string;
+	state: PanelRunState;
+	outcome?: string;
+	turns?: number;
+	costUsd?: number;
+	files: PanelAttemptSessionFile[];
+	/**
+	 * Where the files come from: the run's log (`attempt.started`, `attempt.session`); for a log older than that link,
+	 * the task's latest session in its queue, which may hold its other attempts too; or nowhere.
+	 */
+	source: "log" | "task" | "none";
+}
+
+/**
+ * `GET …/sessions/<task>/<attempt>/events?file=`: a page of one session file's lines, paged as a run's records are
+ * (`before`, `after`, `type`, `q`, `turn`, `limit`). `turn` finds the attempt's turn, counted by model calls since the
+ * attempt started in the file.
+ */
+export interface PanelSessionEvents extends PanelRunEvents {
+	/** How much of the file has been read. */
+	bytes: number;
+	/** The line each attempt starts at in the file, from the first `attempt.started` the queue wrote into it. */
+	starts: Array<{ attempt: number; index: number }>;
+	/** The attempt works now and this is the session it writes, so the page follows it. */
+	live: boolean;
+}
+
+/** `GET …/sessions/<task>/<attempt>/record?file=&at=&part=`: the rest of a line cut to fit, for Show more. */
+export interface PanelSessionText {
+	text: string;
+	/** The whole text's size in bytes. */
+	bytes: number;
+	/** Still not all of it: a text over 256 KB is cut there. */
+	cut: boolean;
 }
 
 export interface ControlCommandView {

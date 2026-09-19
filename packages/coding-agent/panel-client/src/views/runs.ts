@@ -4,7 +4,8 @@
  * keeps for this page and GET /api/runs alike.
  *
  * Three views, named by `view` in the link (DASH-09): a row per queue run (the default); a row per task session, each
- * attempt's agent session grouped under its run; and the person's own interactive sessions, which open read-only.
+ * attempt's agent session grouped under its run, which opens its session's timeline (DASH-11); and the person's own
+ * interactive sessions, which open read-only.
  */
 
 import type {
@@ -28,6 +29,7 @@ import { api, queuePath } from "../api.js";
 import { h, replace, statusChip } from "../dom.js";
 import { ago, bytes, DASH, dateTime, duration, shortModel, usd } from "../format.js";
 import { BUDGET_WORDS, boundLabel, FieldSet, pageHead, pricesNote, section, table } from "../ui.js";
+import { attemptSessionHref } from "./attempt-session.js";
 import type { View } from "./types.js";
 
 /** The When filter. A link that names days (`from`, `to`) shows them as its own choice. */
@@ -44,7 +46,7 @@ const VIEWS: Array<{ value: RunsView; label: string }> = [
 	{ value: "interactive", label: "Interactive sessions" },
 ];
 /** The columns of the task sessions table, for the row that heads each run. */
-const SESSION_COLUMNS = 8;
+const SESSION_COLUMNS = 9;
 
 export function runsView(params: URLSearchParams): View {
 	const root = h("div", { class: "content" });
@@ -266,7 +268,7 @@ export function runsView(params: URLSearchParams): View {
 			pageHead(
 				"Runs",
 				`${rows.length} task ${rows.length === 1 ? "session" : "sessions"}, ${usd(spent)}`,
-				`${turns} turns in the sessions shown. Each attempt at a task is one agent session; its turns, spend and the budget that bound are its attempt's record, as the run's report counts them. The spend above sums the attempts that ended, as the report does; one still working or stopped shows its spend so far. The Decider's routing, consults and reviews are its run's spend, not a session's. ${pricesNote()}`,
+				`${turns} turns in the sessions shown. Each attempt at a task is one agent session, and Open session shows what it did; its turns, spend and the budget that bound are its attempt's record, as the run's report counts them. The spend above sums the attempts that ended, as the report does; one still working or stopped shows its spend so far. The Decider's routing, consults and reviews are its run's spend, not a session's. ${pricesNote()}`,
 			),
 			tabs(),
 			filterBar(index),
@@ -459,6 +461,16 @@ function sessionsTable(rows: readonly PanelTaskSessionRow[], runs: ReadonlyMap<s
 							? ago(session.startedAt)
 							: DASH,
 				),
+				// DASH-11: the session itself, which closes DASH-09's gap: a row used to open only its run's timeline.
+				h(
+					"td",
+					{ class: "nowrap" },
+					h(
+						"a",
+						{ href: attemptSessionHref(session.queueKey, session.runId, session.taskId, session.attempt) },
+						"Open session",
+					),
+				),
 			),
 		);
 	}
@@ -474,8 +486,8 @@ function sessionsTable(rows: readonly PanelTaskSessionRow[], runs: ReadonlyMap<s
 				h(
 					"tr",
 					{},
-					["Task", "Attempt", "Model", "Turns", "Spend", "Budget that bound", "Ended", "Took"].map((label) =>
-						h("th", {}, label),
+					["Task", "Attempt", "Model", "Turns", "Spend", "Budget that bound", "Ended", "Took", "Session"].map(
+						(label) => h("th", {}, label),
 					),
 				),
 			),

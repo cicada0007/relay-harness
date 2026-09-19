@@ -6,6 +6,10 @@
  * - `attempt.finished` closes it with the turns, spend, outcome, commit and budget that bound, as the report counts them
  *   (D-44, D-54), so a row and the report agree.
  * The model is the one spend by model pays for the attempt: its task's routed or started model, else the run's.
+ *
+ * DASH-11: the session files the attempt wrote come from the same records: the one `attempt.started` says it goes on
+ * with, and each `attempt.session` names when the runner starts one. A log older than that link names none. They are
+ * paths on this machine, for the panel to open; no row, page or snapshot is given them.
  */
 
 import type { PanelBudget, PanelEvent } from "./api-types.js";
@@ -25,9 +29,11 @@ export interface AttemptSession {
 	costUsd?: number;
 	budget?: PanelBudget;
 	commit?: string;
+	/** The session files it wrote, oldest first, as its records name them (DASH-11); none in an older log. */
+	sessionFiles: string[];
 }
 
-const ATTEMPT_EVENTS = new Set(["attempt.started", "attempt.progress", "attempt.finished"]);
+const ATTEMPT_EVENTS = new Set(["attempt.started", "attempt.session", "attempt.progress", "attempt.finished"]);
 
 /** Every attempt a run log records, in the order each first appears. */
 export function attemptSessions(events: readonly PanelEvent[]): AttemptSession[] {
@@ -44,13 +50,23 @@ export function attemptSessions(events: readonly PanelEvent[]): AttemptSession[]
 		if (!ATTEMPT_EVENTS.has(event.type)) continue;
 		const attempt = numberOf(event.attempt) ?? 1;
 		const key = `${taskId} ${attempt}`;
-		const session = sessions.get(key) ?? { taskId, attempt, finished: false };
+		const session = sessions.get(key) ?? { taskId, attempt, finished: false, sessionFiles: [] };
 		sessions.set(key, session);
 		const at = Date.parse(event.ts);
 		// Routing comes after the attempt starts, so the model is the one known at the attempt's latest record, as the
 		// spend by model has it when the attempt's cost is recorded.
 		const model = workerModels.get(taskId) ?? runModel;
 		if (model) session.model = model;
+		if (event.type === "attempt.started" || event.type === "attempt.session") {
+			if (
+				typeof event.sessionFile === "string" &&
+				event.sessionFile &&
+				!session.sessionFiles.includes(event.sessionFile)
+			) {
+				session.sessionFiles.push(event.sessionFile);
+			}
+		}
+		if (event.type === "attempt.session") continue;
 		if (event.type === "attempt.started") {
 			if (Number.isFinite(at)) session.startedAt ??= at;
 			if (typeof event.branch === "string") session.branch = event.branch;
@@ -80,7 +96,7 @@ export function attemptSessions(events: readonly PanelEvent[]): AttemptSession[]
  * or once a later attempt of its task started, it stopped.
  */
 export function attemptStates(
-	sessions: readonly AttemptSession[],
+	sessions: ReadonlyArray<Pick<AttemptSession, "taskId" | "attempt" | "finished">>,
 	runRunning: boolean,
 ): Array<"running" | "finished" | "stopped"> {
 	const latest = new Map<string, number>();
