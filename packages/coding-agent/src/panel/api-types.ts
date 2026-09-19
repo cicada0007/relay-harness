@@ -1238,6 +1238,7 @@ export interface PanelRepoDetail extends PanelRepoRow {
 		build: string[];
 		/** Recorded, not run: a browser suite is a gate only when it is also under test. */
 		browserTests: string[];
+		/** Each service's start command: they run before the test commands, and come down after (REPO-08). */
 		services: string[];
 		workingDirectory?: string;
 	};

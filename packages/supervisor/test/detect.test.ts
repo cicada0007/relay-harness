@@ -215,8 +215,16 @@ describe("detectProject", () => {
 
 		const detection = await detectProject(dir);
 
-		expect(detection.services).toEqual(["postgres (compose.yaml)", "redis (compose.yaml)"]);
+		expect(detection.services).toEqual([
+			{ name: "postgres", file: "compose.yaml" },
+			{ name: "redis", file: "compose.yaml" },
+		]);
 		expect(detection.secrets).toEqual(["DATABASE_URL", "STRIPE_KEY"]);
+		// REPO-08: each becomes a service the blueprint starts from its own file.
+		expect(proposeBlueprint(detection).services).toEqual([
+			{ name: "postgres", start: "docker compose -f compose.yaml up -d postgres" },
+			{ name: "redis", start: "docker compose -f compose.yaml up -d redis" },
+		]);
 	});
 
 	it("reads the runtime from .tool-versions after .nvmrc, and before package.json engines", async () => {
@@ -786,11 +794,15 @@ describe("detectProject", () => {
 		const detection = await detectProject(dir);
 
 		expect(detection.services).toEqual([
-			"db (docker-compose.yml)",
-			"redis (compose.test.yaml)",
-			"mailhog (docker-compose.override.yml)",
+			{ name: "db", file: "docker-compose.yml" },
+			{ name: "redis", file: "compose.test.yaml" },
+			{ name: "mailhog", file: "docker-compose.override.yml" },
 		]);
-		expect(proposeBlueprint(detection).services).toEqual(detection.services);
+		expect(proposeBlueprint(detection).services).toEqual([
+			{ name: "db", start: "docker compose -f docker-compose.yml up -d db" },
+			{ name: "redis", start: "docker compose -f compose.test.yaml up -d redis" },
+			{ name: "mailhog", start: "docker compose -f docker-compose.override.yml up -d mailhog" },
+		]);
 		expect(detection.dockerfiles).toEqual(["Dockerfile", "worker.Dockerfile"]);
 		expect(detection.browserTests).toEqual([
 			{ runner: "Playwright", config: "playwright.config.ts" },
@@ -840,7 +852,8 @@ describe("detectProject", () => {
 
 	// Each shape was detected before detection read more of a repository (D-64), and each row is the blueprint it wrote
 	// then: the header's sources, every field and the JUnit map, as origin/main rendered them. A detector added since
-	// may fill a gap; it must never take over a default these repositories already had.
+	// may fill a gap; it must never take over a default these repositories already had. Since REPO-08 a service is written
+	// with the command that starts it, and the header says when services start.
 	it.each<[string, Record<string, string>, string[], string[]]>([
 		[
 			"a pnpm project whose CI fills the type check",
@@ -858,6 +871,7 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from pnpm-lock.yaml, package.json scripts, .github/workflows/ci.yml. Each command below ran once and exited 0.",
+				"# services start before the test commands, in a compose project relay names itself, and come down after.",
 				"version: 1",
 				"runtime: node 22",
 				"package_manager: pnpm",
@@ -873,7 +887,8 @@ describe("detectProject", () => {
 				"build:",
 				"  - pnpm run build",
 				"services:",
-				"  - postgres (compose.yaml)",
+				"  - name: postgres",
+				"    start: docker compose -f compose.yaml up -d postgres",
 				"secrets:",
 				"  - DATABASE_URL",
 			],
@@ -1006,6 +1021,7 @@ describe("detectProject", () => {
 			},
 			[
 				"# Detected on main from Makefile, requirements.txt, ruff config. Each command below ran once and exited 0.",
+				"# services start before the test commands, in a compose project relay names itself, and come down after.",
 				"version: 1",
 				"package_manager: pip",
 				"initialize:",
@@ -1017,7 +1033,8 @@ describe("detectProject", () => {
 				"  - python -m ruff check .",
 				"build: []",
 				"services:",
-				"  - db (docker-compose.yml)",
+				"  - name: db",
+				"    start: docker compose -f docker-compose.yml up -d db",
 				"secrets: []",
 			],
 			[],

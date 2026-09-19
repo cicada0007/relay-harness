@@ -14,11 +14,12 @@ import { junitXmlFiles } from "./checks.js";
 import { type CommandOptions, commandSucceeded, type GateRun, runCommand } from "./gates.js";
 import { type LintFindings, type LintPaths, parseLintFindings, repoPath } from "./lint-findings.js";
 import { parseJUnit, type TestRecord, type TestTotals, totalsOf } from "./report/junit.js";
+import type { ServicesOutcome } from "./services.js";
 
 /**
  * How long setup may take before it puts build off (LOGIN_PLAN §2 F3). Install, the tests and lint always run: without
- * install and the tests no task could be verified, and lint is quick next to a build. Services are only named in the
- * blueprint and nothing starts them (D-09), so there is nothing of theirs to put off.
+ * install and the tests no task could be verified, and lint is quick next to a build. The services the tests need are
+ * started with them (REPO-08), so they are never put off on their own.
  */
 export const SETUP_GUARD_MS = 10 * 60 * 1000;
 
@@ -187,9 +188,17 @@ export function formatSetupStep(step: SetupStep<string>): string {
 	);
 }
 
-/** The line of a command the guard put off: `· build        npm run build   not yet verified`. */
+/**
+ * The line of a command the guard put off, `· build        npm run build   not yet verified`, or of a test command
+ * whose services could not be up here (REPO-08): `· test         npm test   needs services: not verified here`.
+ */
 export function formatDeferred(command: DeferredCommand): string {
-	return setupLine("·", command.field, command.command, "not yet verified");
+	return setupLine(
+		"·",
+		command.field,
+		command.command,
+		command.needsServices ? "needs services: not verified here" : "not yet verified",
+	);
 }
 
 /** What a result comes to, without the command or its time: `42 passed, 0 failed`, `ok`, `exit 1`, `timed out`. */
@@ -218,6 +227,11 @@ export function formatSetupDuration(ms: number): string {
 	const seconds = Math.round(ms / 1000);
 	const rest = seconds % 60;
 	return `${Math.floor(seconds / 60)} min${rest > 0 ? ` ${rest} s` : ""}`;
+}
+
+/** A timed line in setup's columns, for what is not a command's result: the services' lines (REPO-08). */
+export function formatSetupLine(mark: string, field: string, command: string, ...rest: string[]): string {
+	return setupLine(mark, field, command, ...rest);
 }
 
 function setupLine(mark: string, field: string, command: string, ...rest: string[]): string {
@@ -317,6 +331,14 @@ export interface VerificationRecord {
 	steps: SetupStep<string>[];
 }
 
+/**
+ * The services setup brought up for the test commands, the last time it ran any that need them (REPO-08). Kept so
+ * what verified a test command can be told apart: with its services up, or not tried because they could not be.
+ */
+export interface ServicesRecord extends ServicesOutcome {
+	at: string;
+}
+
 /** What setup verified on this machine, beside the queue (D-25). */
 export interface SetupRecord {
 	/** When the record last changed. It is written after the blueprint, so a blueprint changed later is newer. */
@@ -338,6 +360,8 @@ export interface SetupRecord {
 	/** The answer to the offer to commit the blueprint, once it has one. */
 	commitOffer?: CommitOffer;
 	lastVerify?: VerificationRecord;
+	/** The services the test commands last ran with in setup (REPO-08). */
+	services?: ServicesRecord;
 }
 
 export interface WorkingTreeState {
@@ -544,7 +568,7 @@ export async function readSetupRecord(queueDir: string): Promise<SetupRecord | u
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		return undefined;
 	}
-	const { commitOffer, lastVerify, ...record } = value as Partial<SetupRecord>;
+	const { commitOffer, lastVerify, services, ...record } = value as Partial<SetupRecord>;
 	const list = <T>(items: T[] | undefined): T[] => (Array.isArray(items) ? items : []);
 	return {
 		...record,
@@ -560,6 +584,7 @@ export async function readSetupRecord(queueDir: string): Promise<SetupRecord | u
 		...(isObject(lastVerify) && typeof lastVerify.passed === "boolean" && Array.isArray(lastVerify.steps)
 			? { lastVerify }
 			: {}),
+		...(isObject(services) && typeof services.docker === "boolean" && Array.isArray(services.up) ? { services } : {}),
 	};
 }
 
@@ -631,7 +656,7 @@ export function describeBlueprintContents(blueprint: Blueprint): string {
 		);
 	}
 	if (blueprint.services.length > 0) {
-		parts.push(`services ${blueprint.services.join(", ")}`);
+		parts.push(`services ${blueprint.services.map((service) => service.name).join(", ")}`);
 	}
 	if (blueprint.secrets.length > 0) {
 		parts.push(`secret names ${blueprint.secrets.join(", ")}`);

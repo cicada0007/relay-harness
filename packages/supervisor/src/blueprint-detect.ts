@@ -20,6 +20,7 @@ import {
 } from "./detect.js";
 import { commandSucceeded, type GateRun } from "./gates.js";
 import { addDetachedWorktree, headCommit, removeWorktree } from "./git.js";
+import { DockerCheck, needsServicesReason, type ServicesOutcome, withServices } from "./services.js";
 import {
 	describeOutcome,
 	formatDeferred,
@@ -68,6 +69,8 @@ export interface DetectBlueprintOptions {
 	 * Whatever it proposes is guarded like a CI command and tried like a detected one, and kept only if it passes.
 	 */
 	advisor?: SetupAdvisor;
+	/** Whether Docker is here, asked once for the whole setup (REPO-08). Tests give one with a stubbed runner. */
+	docker?: DockerCheck;
 }
 
 export interface DetectedBlueprint {
@@ -85,6 +88,8 @@ export interface DetectedBlueprint {
 	detection: ProjectDetection;
 	/** The commands the model proposed that passed, and so are in the blueprint (REPO-05). */
 	proposed: ProposedCommand[];
+	/** The services the test commands ran with, when the blueprint names any and has a test command (REPO-08). */
+	services?: ServicesOutcome;
 }
 
 /**
@@ -118,6 +123,8 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 		const steps: SetupStep[] = [];
 		const log = (line: string) => options.log?.(line);
 		let runs = 0;
+		// The test commands run with the services' compose project named, while the services are up (REPO-08).
+		let commandEnv = options.env;
 		const trySetup = async (
 			field: SetupField,
 			command: string,
@@ -129,7 +136,7 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			const tried = await runSetupStep(field, command, dir, {
 				timeoutMs: options.timeoutMs,
 				...(options.signal ? { signal: options.signal } : {}),
-				...(options.env ? { env: options.env } : {}),
+				...(commandEnv ? { env: commandEnv } : {}),
 				...(junitPath ? { junitPath } : {}),
 			});
 			runs++;
@@ -322,42 +329,87 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 		}
 		const junit: Record<string, string> = {};
 		const test: string[] = [];
-		for (const command of proposal.test) {
-			const path = proposal.junit[command];
-			const plain = plainCommands.get(command);
-			if (!path || !plain) {
-				test.push(...(await keepPassing("test", [command])));
-				continue;
+		const deferred: DeferredCommand[] = [];
+		const tryTests = async () => {
+			for (const command of proposal.test) {
+				const path = proposal.junit[command];
+				const plain = plainCommands.get(command);
+				if (!path || !plain) {
+					test.push(...(await keepPassing("test", [command])));
+					continue;
+				}
+				options.log?.(`trying test with JUnit output: ${command}`);
+				const tried = await trySetup("test", command, path);
+				if (commandSucceeded(tried.run) && tried.junitWritten) {
+					keep(tried);
+					test.push(command);
+					junit[command] = path;
+				} else if (plain !== command) {
+					// The variant is how relay asks for JUnit, not the team's command, so its result is no line of its own.
+					options.log?.(
+						`the JUnit variant ${commandSucceeded(tried.run) ? `wrote no ${path}` : describeFailure(tried.run, options.baseBranch).replace(/\.$/u, "")} (${formatSetupDuration(tried.step.durationMs)}); trying the plain command`,
+					);
+					// REPO-11: a variant that failed with failing tests in its JUnit shows the tests failing, not the reporter. The
+					// plain command is still what is tried and kept (D-45); if it fails too, its line keeps which tests failed.
+					const found =
+						tried.step.failing && tried.step.failing.length > 0
+							? { ...(tried.step.tests ? { tests: tried.step.tests } : {}), failing: tried.step.failing }
+							: undefined;
+					test.push(...(await keepPassing("test", [plain], found)));
+				} else if (commandSucceeded(tried.run)) {
+					// A command that writes JUnit on its own, and did not this time: kept, without a file to read.
+					keep(tried);
+					test.push(command);
+				} else {
+					keep(tried);
+					test.push(...(await afterFailure("test", tried)));
+				}
 			}
-			options.log?.(`trying test with JUnit output: ${command}`);
-			const tried = await trySetup("test", command, path);
-			if (commandSucceeded(tried.run) && tried.junitWritten) {
-				keep(tried);
-				test.push(command);
-				junit[command] = path;
-			} else if (plain !== command) {
-				// The variant is how relay asks for JUnit, not the team's command, so its result is no line of its own.
-				options.log?.(
-					`the JUnit variant ${commandSucceeded(tried.run) ? `wrote no ${path}` : describeFailure(tried.run, options.baseBranch).replace(/\.$/u, "")} (${formatSetupDuration(tried.step.durationMs)}); trying the plain command`,
-				);
-				// REPO-11: a variant that failed with failing tests in its JUnit shows the tests failing, not the reporter. The
-				// plain command is still what is tried and kept (D-45); if it fails too, its line keeps which tests failed.
-				const found =
-					tried.step.failing && tried.step.failing.length > 0
-						? { ...(tried.step.tests ? { tests: tried.step.tests } : {}), failing: tried.step.failing }
-						: undefined;
-				test.push(...(await keepPassing("test", [plain], found)));
-			} else if (commandSucceeded(tried.run)) {
-				// A command that writes JUnit on its own, and did not this time: kept, without a file to read.
-				keep(tried);
-				test.push(command);
-			} else {
-				keep(tried);
-				test.push(...(await afterFailure("test", tried)));
+		};
+		/* REPO-08: THE TESTS' SERVICES, UP FOR THE TEST COMMANDS AND DOWN AFTER. Without Docker, or when one does not
+		   come up, no test command is tried: a result without its services says nothing about the command. Each is put
+		   off as `needs services: not verified here`, as the guard puts a build off, and the rest of setup goes on. */
+		let services: DetectedBlueprint["services"];
+		if (proposal.services.length > 0 && proposal.test.length > 0) {
+			// What the file would hold: the team's own command, not the variant relay asks for JUnit with (D-45).
+			const tests = [...new Set(proposal.test.map((command) => plainCommands.get(command) ?? command))];
+			const ran = await withServices(
+				{
+					services: proposal.services,
+					cwd: dir,
+					docker: options.docker ?? new DockerCheck(undefined, dir),
+					commands: tests,
+					...(options.env ? { env: options.env } : {}),
+					...(options.signal ? { signal: options.signal } : {}),
+					log,
+				},
+				async (env) => {
+					commandEnv = env;
+					try {
+						await tryTests();
+					} finally {
+						commandEnv = options.env;
+					}
+				},
+			);
+			services = ran.outcome;
+			if (!ran.ran) {
+				for (const command of tests) {
+					const put: DeferredCommand = {
+						field: "test",
+						command,
+						reason: needsServicesReason(proposal.services, ran.reason),
+						needsServices: true,
+					};
+					deferred.push(put);
+					log(formatDeferred(put));
+					options.onDeferred?.(put);
+				}
 			}
+		} else {
+			await tryTests();
 		}
 		const lint = await keepPassing("lint", proposal.lint);
-		const deferred: DeferredCommand[] = [];
 		let build: string[] = [];
 		const guardMs = options.guardMs ?? SETUP_GUARD_MS;
 		const projection = projectSetup(Date.now() - startedAt, runs, proposal.build.length);
@@ -383,6 +435,7 @@ export async function detectBlueprint(options: DetectBlueprintOptions): Promise<
 			sources: detectionSources(detection),
 			detection,
 			proposed: proposed.filter((offer) => [...initialize, ...test, ...lint, ...build].includes(offer.command)),
+			...(services ? { services } : {}),
 		};
 	} finally {
 		await removeWorktree(options.repo, dir).catch(() => undefined);
