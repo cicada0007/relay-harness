@@ -26,6 +26,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
 import {
+	addTokens,
 	BLOCKED_NOTE,
 	type ConsultAnswer,
 	type ConsultReason,
@@ -34,6 +35,7 @@ import {
 	EXPECTED_CHANGED_LINES,
 	MAX_DESIGN_CONSULTS,
 	MAX_DONE_RETURNS,
+	NO_TOKENS,
 	type ProviderLimit,
 	type ResumedUsage,
 	type RunRequest,
@@ -43,6 +45,8 @@ import {
 	type Task,
 	type TaskEvent,
 	type TaskRunner,
+	type TokenBuckets,
+	tokenBucketsOf,
 } from "@relay/supervisor";
 import { getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
@@ -193,12 +197,31 @@ export class AttemptSpend {
 		}
 		return total;
 	}
+
+	/** The same messages' tokens by bucket (DASH-07), a subagent's included. A count that is not a number adds nothing. */
+	get tokens(): TokenBuckets {
+		const total: TokenBuckets = { ...NO_TOKENS };
+		for (const { usage } of this.messages) {
+			total.input += tokenCount(usage.input);
+			total.output += tokenCount(usage.output);
+			total.cacheRead += tokenCount(usage.cacheRead);
+			total.cacheWrite += tokenCount(usage.cacheWrite);
+		}
+		return total;
+	}
+}
+
+function tokenCount(value: number): number {
+	return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 /** What one run of an attempt keeps across the sessions it starts. */
 interface AttemptRunState {
-	/** Turns, spend and time the attempt had used before this run. */
-	carried: { turns: number; costUsd: number; elapsedMs: number };
+	/**
+	 * Turns, spend, time and tokens the attempt had used before this run. Its tokens are undefined when it resumed from a
+	 * checkpoint written before they were recorded: unknown, so none of its later counts claims to be whole.
+	 */
+	carried: { turns: number; costUsd: number; elapsedMs: number; tokens: TokenBuckets | undefined };
 	startedAt: number;
 	/** Turns the attempt has used, this run's included. */
 	turns: number;
@@ -275,7 +298,12 @@ export class QueueTaskRunner implements TaskRunner {
 		const closedToolCalls = resuming ? closeInFlightToolCalls(sessionManager).length : 0;
 		const startState = await readWorktreeState(cwd, signal);
 		const state: AttemptRunState = {
-			carried: { turns: carried?.turns ?? 0, costUsd: carried?.costUsd ?? 0, elapsedMs: carried?.elapsedMs ?? 0 },
+			carried: {
+				turns: carried?.turns ?? 0,
+				costUsd: carried?.costUsd ?? 0,
+				elapsedMs: carried?.elapsedMs ?? 0,
+				tokens: carried ? tokenBucketsOf(carried.tokens) : { ...NO_TOKENS },
+			},
 			startedAt: Date.now(),
 			turns: carried?.turns ?? 0,
 			spend: new AttemptSpend(),
@@ -284,7 +312,11 @@ export class QueueTaskRunner implements TaskRunner {
 			checkpoints: Promise.resolve(),
 		};
 		const resumed: ResumedUsage | undefined = carried
-			? { turns: state.carried.turns, costUsd: state.carried.costUsd }
+			? {
+					turns: state.carried.turns,
+					costUsd: state.carried.costUsd,
+					...(state.carried.tokens ? { tokens: state.carried.tokens } : {}),
+				}
 			: undefined;
 		const drift = carried ? describeWorktreeDrift(carried.worktree, startState) : undefined;
 		const resume: ResumeNote | undefined =
@@ -353,7 +385,7 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 		} finally {
 			await state.checkpoints;
-			request.onCost?.(state.spend.costUsd);
+			request.onCost?.(state.spend.costUsd, state.spend.tokens);
 		}
 	}
 
@@ -601,6 +633,7 @@ export class QueueTaskRunner implements TaskRunner {
 		const recordTurn = (turn: number, toolCalls: number) => {
 			const sessionFile = runtime.session.sessionFile;
 			const costUsd = state.carried.costUsd + state.spend.costUsd;
+			const tokens = state.carried.tokens ? addTokens(state.carried.tokens, state.spend.tokens) : undefined;
 			const elapsedMs = state.carried.elapsedMs + (Date.now() - state.startedAt);
 			const handoffs = state.handoffs;
 			state.checkpoints = state.checkpoints
@@ -613,6 +646,7 @@ export class QueueTaskRunner implements TaskRunner {
 							attempt: request.attempt,
 							turns: turn,
 							costUsd,
+							...(tokens ? { tokens } : {}),
 							elapsedMs,
 							sessionBytes: sessionFileBytes(sessionFile),
 							...(worktree ? { worktree } : {}),
@@ -621,7 +655,13 @@ export class QueueTaskRunner implements TaskRunner {
 					}
 					const changed = worktree && state.lastState ? !sameWorktree(worktree, state.lastState) : undefined;
 					state.lastState = worktree ?? state.lastState;
-					request.onProgress?.({ turn, costUsd, toolCalls, ...(changed === undefined ? {} : { changed }) });
+					request.onProgress?.({
+						turn,
+						costUsd,
+						...(tokens ? { tokens } : {}),
+						toolCalls,
+						...(changed === undefined ? {} : { changed }),
+					});
 				})
 				.catch((error: unknown) => {
 					this.options.log?.(

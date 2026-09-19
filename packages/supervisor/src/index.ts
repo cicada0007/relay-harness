@@ -343,5 +343,6 @@ export {
 	type SupervisorOptions,
 	type SupervisorSummary,
 } from "./supervisor.js";
+export { addTokens, NO_TOKENS, TOKEN_BUCKETS, tokenBucketsOf, tokensBeyond } from "./tokens.js";
 export type * from "./types.js";
 export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY, GATE_FIELDS } from "./types.js";

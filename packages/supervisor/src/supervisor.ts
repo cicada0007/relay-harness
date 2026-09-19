@@ -48,6 +48,7 @@ import {
 	updateSetupRecord,
 } from "./setup.js";
 import { commandToFix, type QueueStore } from "./store.js";
+import { addTokens, NO_TOKENS, tokensBeyond } from "./tokens.js";
 import type {
 	AttemptOutcome,
 	AttemptRecord,
@@ -68,6 +69,7 @@ import type {
 	TaskReviewer,
 	TaskRouter,
 	TaskRunner,
+	TokenBuckets,
 } from "./types.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
@@ -304,6 +306,7 @@ async function runAttempt(
 	const worktree = join(options.worktreesDir, task.id);
 	const commandOptions = { timeoutMs: options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS, signal, env: options.env };
 	let costUsd: number | undefined;
+	let tokens: TokenBuckets | undefined;
 	let turns: number | undefined;
 	let budget: AttemptRecord["budget"];
 	const record = (outcome: AttemptOutcome, extra: Partial<AttemptRecord> = {}): AttemptRecord => ({
@@ -312,6 +315,7 @@ async function runAttempt(
 		finishedAt: Date.now(),
 		outcome,
 		...(costUsd === undefined ? {} : { costUsd }),
+		...(tokens === undefined ? {} : { tokens }),
 		...(turns === undefined ? {} : { turns }),
 		...(budget ? { budget } : {}),
 		...extra,
@@ -366,8 +370,9 @@ async function runAttempt(
 			base,
 			retry,
 			options,
-			(spent) => {
+			(spent, used) => {
 				costUsd = spent;
+				tokens = used;
 				summary.costUsd += spent;
 			},
 			(spent) => {
@@ -383,6 +388,8 @@ async function runAttempt(
 			const unrecorded = unrecordedUsage(task, attempt, result.resumed);
 			costUsd = (costUsd ?? 0) + unrecorded.costUsd;
 			turns = (turns ?? 0) + unrecorded.turns;
+			// DASH-07: a checkpoint written before tokens were recorded leaves the record's tokens unknown, not short.
+			tokens = unrecorded.tokens ? addTokens(tokens ?? NO_TOKENS, unrecorded.tokens) : undefined;
 		}
 		if (result.cancelled !== undefined) {
 			await finishCancelled(
@@ -773,7 +780,17 @@ function unrecordedUsage(task: Task, attempt: number, resumed: ResumedUsage): Re
 	const earlier = task.history.filter((entry) => entry.attempt === attempt);
 	const turns = earlier.reduce((total, entry) => total + (entry.turns ?? 0), 0);
 	const costUsd = earlier.reduce((total, entry) => total + (entry.costUsd ?? 0), 0);
-	return { turns: Math.max(0, resumed.turns - turns), costUsd: Math.max(0, resumed.costUsd - costUsd) };
+	const tokens = resumed.tokens
+		? tokensBeyond(
+				resumed.tokens,
+				earlier.reduce((total, entry) => addTokens(total, entry.tokens ?? NO_TOKENS), NO_TOKENS),
+			)
+		: undefined;
+	return {
+		turns: Math.max(0, resumed.turns - turns),
+		costUsd: Math.max(0, resumed.costUsd - costUsd),
+		...(tokens ? { tokens } : {}),
+	};
 }
 
 /** Commits the report of a task parked because runs kept stopping during its attempt, when its worktree is still there. */
@@ -1019,7 +1036,7 @@ async function runAgent(
 	base: string,
 	retry: RetryBrief | undefined,
 	options: SupervisorOptions,
-	onCost: (costUsd: number) => void,
+	onCost: (costUsd: number, tokens?: TokenBuckets) => void,
 	onDeciderCost: (costUsd: number) => void,
 ): Promise<RunResult> {
 	const { store, signal, attemptTimeoutMs } = options;
@@ -1355,6 +1372,7 @@ function attemptFinished(record: AttemptRecord): TaskEvent {
 		finishedAt: record.finishedAt,
 		...(record.turns === undefined ? {} : { turns: record.turns }),
 		...(record.costUsd === undefined ? {} : { costUsd: record.costUsd }),
+		...(record.tokens ? { tokens: record.tokens } : {}),
 		...(record.commit ? { commit: record.commit } : {}),
 		...(record.failingCommand ? { failingCommand: record.failingCommand } : {}),
 		...(record.budget ? { budget: record.budget } : {}),
