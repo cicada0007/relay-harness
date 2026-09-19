@@ -7,6 +7,7 @@ import { DASH, usd } from "../../src/panel/format.js";
 
 export {
 	BUDGET_WORDS,
+	bytes,
 	DASH,
 	duration,
 	firstLine,
@@ -62,18 +63,6 @@ export function usdChange(change: number | undefined): string {
 	if (change === undefined || !Number.isFinite(change)) return DASH;
 	const sign = change > 0 ? "+" : change < 0 ? "−" : "±";
 	return `${sign}${usd(Math.abs(change))}`;
-}
-
-export function bytes(value: number | undefined): string {
-	if (value === undefined || !Number.isFinite(value)) return DASH;
-	const units = ["B", "KB", "MB", "GB", "TB"];
-	let amount = value;
-	let unit = 0;
-	while (amount >= 1024 && unit < units.length - 1) {
-		amount /= 1024;
-		unit++;
-	}
-	return `${amount >= 10 || unit === 0 ? Math.round(amount) : amount.toFixed(1)} ${units[unit]}`;
 }
 
 export function until(at: number | undefined, now = Date.now()): string {

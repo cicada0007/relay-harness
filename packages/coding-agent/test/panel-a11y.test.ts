@@ -10,6 +10,8 @@
  * KEYBOARD. The run page, the committed bundle in the headless harness (`panel-headless.ts`) against a real panel
  * server: every action on it is a native control or takes focus, the ones Tab does not reach are the tabs, which the
  * arrow keys move between, and each one does its work from the keyboard, Enter or Space as a browser sends them.
+ * DASH-11 holds an attempt's Session view to the same: its chips, Show earlier, Go to turn, Start of the attempt, Latest
+ * and each line's Show more, and its new style draws no colour but the tokens checked here.
  */
 
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -30,6 +32,7 @@ import {
 	tabbable,
 	typeInto,
 } from "./panel-headless.js";
+import { SESSION_QUEUE, writeSessionScene } from "./panel-session-fixtures.js";
 import { startPanel, type TestPanel } from "./panel-test-server.js";
 
 // CONTRAST
@@ -124,6 +127,14 @@ describe("the panel's contrast in both themes (WCAG 2.2 AA)", () => {
 		expect([...used].filter((token) => token && !checked.has(token))).toEqual([]);
 		// And no literal colour on text: every one is a token, so both themes are checked.
 		expect(PANEL_CSS.match(/(?<![\w-])color:\s*#/gu)).toBeNull();
+	});
+
+	it("gives the Session view's lines no colour of their own: its text, chips and outputs use the tokens above", () => {
+		// DASH-11: a line's Open session link, and Show more's text in a terminal block (`.term.log`, term-ink on
+		// term-bg, checked above).
+		const rule = /\.event \.line-link \{[^}]*\}/u.exec(PANEL_CSS)?.[0] ?? "";
+		expect(rule).toContain("font:");
+		expect(rule).not.toMatch(/color|background|border/u);
 	});
 
 	it("shows focus: a 2px ring on everything, a light one in terminal blocks, and nothing that hides it", () => {
@@ -374,5 +385,145 @@ describe("the run page by keyboard", () => {
 		const named = lines().flatMap((line) => line.findAll((element) => element.className === "task"));
 		expect(named.length).toBeGreaterThan(0);
 		expect(new Set(named.map((element) => element.textContent))).toEqual(new Set(["t0003"]));
+	});
+});
+
+describe("the Session view by keyboard (DASH-11)", () => {
+	const RUNS = { old: "20260919T090000Z-0001", linked: "20260919T091000Z-0002", live: "20260919T094000Z-0003" };
+	let root: string;
+	let server: TestPanel;
+	let page: OpenPanel;
+
+	const find = (match: (element: StubElement) => boolean) => page.view.findAll(match);
+	const one = (match: (element: StubElement) => boolean, what: string) => {
+		const found = find(match)[0];
+		if (!found) throw new Error(`The Session view has no ${what}. It shows: ${page.view.textContent.slice(0, 400)}`);
+		return found;
+	};
+	const button = (text: string | RegExp) =>
+		one(
+			(element) =>
+				element.tagName === "BUTTON" &&
+				(typeof text === "string" ? element.textContent.trim() === text : text.test(element.textContent)),
+			`button ${text}`,
+		);
+	const lines = () => find((element) => element.tagName === "LI" && element.className.split(" ").includes("event"));
+	const asked = (part: string) => page.requests.filter((request) => request.includes(part));
+
+	beforeAll(async () => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-session-keys-")));
+		const scene = await writeSessionScene(root, RUNS);
+		server = await startPanel(root, scene.home);
+		page = await openPanel({
+			port: server.port,
+			cookie: server.cookie,
+			hash: `#/queues/${SESSION_QUEUE}/runs/${RUNS.linked}/sessions/t0001/2?file=0`,
+			ready: (view) => view.findAll((element) => element.className === "timeline").length === 1,
+		});
+		await page.idle();
+	}, 60_000);
+
+	afterAll(async () => {
+		page?.close();
+		await server?.panel.close();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("makes every action a native control or one that takes focus, with a name, reachable by Tab", () => {
+		const actions = find((element) => isAction(element) && shown(element, page.view) && element.disabled !== true);
+		// The search, the turn, its jump, the attempt's start, Latest, the chips, the earlier lines, the details, the
+		// links back and between the attempt's sessions, the pane.
+		expect(actions.length).toBeGreaterThan(15);
+		for (const action of actions) {
+			const what = `${action.tagName} "${nameOf(action).slice(0, 40)}"`;
+			expect(focusable(action), what).toBe(true);
+			expect(nameOf(action), what).not.toBe("");
+			expect(tabbable(action), what).toBe(true);
+			expect(action.style.cssText, what).not.toMatch(/outline/u);
+		}
+		const clicked = find((element) => element.listensTo("click"));
+		expect(clicked.filter((element) => !["BUTTON", "A", "SUMMARY"].includes(element.tagName))).toEqual([]);
+		const pane = one((element) => element.className === "timeline-pane", "timeline pane");
+		expect(pane.getAttribute("tabindex")).toBe("0");
+		// The attempt went on with the first attempt's session, then a fresh one: both are links.
+		const files = find((element) => element.tagName === "A" && /^(First|Fresh start 1)$/u.test(element.textContent));
+		expect(files.map((link) => link.getAttribute("aria-current"))).toEqual(["page", null]);
+	});
+
+	it("reads the rest of a line cut to fit with Enter on Show more, and puts the keyboard on what it read", async () => {
+		const more = button(/^Show more/u);
+		expect(more.textContent).toBe("Show more (4.9 KB in all)");
+		press(more, "Enter");
+		await page.idle();
+		expect(asked("/record?file=0&at=").length).toBe(1);
+		const box = page.document.activeElement as StubElement;
+		expect(box.className).toBe("term log");
+		expect(box.textContent.endsWith("END-OF-OUTPUT")).toBe(true);
+		expect(find((element) => element.tagName === "BUTTON" && element.textContent.startsWith("Show more"))).toEqual(
+			[],
+		);
+	});
+
+	it("loads earlier lines with Enter or Space on the button above the first line", async () => {
+		const more = button(/earlier event/u);
+		const before = asked("/events?file=0&before=").length;
+		press(more, "Enter");
+		await page.idle();
+		press(more, " ");
+		await page.idle();
+		expect(asked("/events?file=0&before=").length).toBe(before + 2);
+		expect(page.document.activeElement).toBe(more);
+	});
+
+	it("filters by kind with the chips, by Enter and by Space", async () => {
+		const chip = one((element) => element.getAttribute("data-type") === "session.model", "Model call chip");
+		const all = one((element) => element.getAttribute("data-type") === "", "All chip");
+		expect(chip.textContent).toBe("Model call · 450");
+		expect(
+			find((element) => element.className.split(" ").includes("chip")).map((element) => element.textContent),
+		).toEqual([
+			"All · 1,357",
+			"Context built · 5",
+			"Model call · 450",
+			"Action · 450",
+			"Observation · 450",
+			"Commit · 1",
+			"Check · 1",
+		]);
+		press(chip, "Enter");
+		await page.idle();
+		expect(chip.getAttribute("aria-pressed")).toBe("true");
+		expect(asked("type=session.model").length).toBeGreaterThan(0);
+		expect(lines().length).toBeGreaterThan(0);
+		for (const line of lines()) expect(line.textContent).toMatch(/Turn \d+ · worker-1 · 10k tokens/u);
+		expect(page.document.activeElement).toBe(chip);
+		press(all, " ");
+		await page.idle();
+		expect(chip.getAttribute("aria-pressed")).toBe("false");
+		expect(lines().some((line) => /bash returned/u.test(line.textContent))).toBe(true);
+	});
+
+	it("jumps to a turn of this attempt typed and sent with Enter, and to where the attempt started", async () => {
+		const field = one(
+			(element) => element.getAttribute("aria-label") === "Turn to jump to",
+			"turn field",
+		) as StubInput;
+		typeInto(field, "5");
+		press(field, "Enter");
+		await page.idle();
+		expect(asked("turn=5").length).toBe(1);
+		const target = () => one((element) => element.className.split(" ").includes("target"), "line jumped to");
+		expect(page.document.activeElement).toBe(target());
+		expect(target().textContent).toContain("Turn 5 · worker-1");
+		typeInto(field, "999");
+		press(field, "Enter");
+		await page.idle();
+		expect(page.document.body.textContent).toContain("Attempt 2 made no turn 999 in this session.");
+		press(button("Start of attempt 2"), "Enter");
+		await page.idle();
+		expect(target().textContent).toContain("Attempt 2 started on relay/a");
+		press(button("Latest"), "Enter");
+		await page.idle();
+		expect(lines().at(-1)?.textContent).toContain("LONG-OUTPUT");
 	});
 });

@@ -21,6 +21,13 @@ import {
 /** Asks the events endpoint; the argument is its query string. */
 export type FetchEvents = (query: string) => Promise<PanelRunEvents>;
 
+/** Whether a record is where turn `turn` is, for the filter shown. */
+export type TurnTest = (event: PanelEvent, turn: number, filter: TimelineFilter) => boolean;
+
+/** A run's turns are its `attempt.progress` records, of the task shown when the page shows one. */
+export const runTurn: TurnTest = (event, turn, filter) =>
+	event.type === "attempt.progress" && event.turn === turn && (!filter.task || event.taskId === filter.task);
+
 /** What a pushed message meant: new records taken, a gap before them, or a log that started over. */
 export type Applied = "taken" | "gap" | "restart";
 
@@ -46,7 +53,11 @@ export class TimelineStore {
 	private opened: Promise<void> = Promise.resolve();
 	private grouped: TimelineEntry[] | undefined;
 
-	constructor(private readonly fetchEvents: FetchEvents) {}
+	/** `isTurn` finds a turn among the records held: a run's by default; a session's model calls (DASH-11). */
+	constructor(
+		private readonly fetchEvents: FetchEvents,
+		private readonly isTurn: TurnTest = runTurn,
+	) {}
 
 	/**
 	 * Starts again from the newest page, with this filter. Resolves true when the run's stream brought records past the
@@ -155,9 +166,7 @@ export class TimelineStore {
 	findTurn(turn: number): number | undefined {
 		for (let at = this.records.length - 1; at >= 0; at--) {
 			const record = this.records[at];
-			if (record?.event.type === "attempt.progress" && record.event.turn === turn) {
-				if (!this.filter.task || record.event.taskId === this.filter.task) return record.index;
-			}
+			if (record && this.isTurn(record.event, turn, this.filter)) return record.index;
 		}
 		return undefined;
 	}

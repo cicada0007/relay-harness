@@ -3,6 +3,8 @@
  * A control that changes a live run goes through the run's control channel, and the page shows when the run applied it.
  */
 
+import { stat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import {
 	pauseQueueNow,
 	pruneQueueHistory,
@@ -45,6 +47,8 @@ import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
 import type {
 	ControlCommandView,
+	PanelAttemptSession,
+	PanelAttemptSessionFile,
 	PanelBoard,
 	PanelEvent,
 	PanelNeedsMark,
@@ -54,6 +58,8 @@ import type {
 	PanelRunStart,
 	PanelRunsIndex,
 	PanelRunTasks,
+	PanelSessionEvents,
+	PanelSessionText,
 } from "./api-types.js";
 import type { AuditLog } from "./audit.js";
 import type { CliJobs, CliJobView } from "./cli-jobs.js";
@@ -92,11 +98,19 @@ import {
 import { commitDiff, commitParam, runCommits, runTaskBranches } from "./run-changes.js";
 import { eventsPage, eventsQueryOf } from "./run-events.js";
 import { runFiltersOf, runMatches, runsViewOf, sessionMatches, utcDayStart } from "./run-filters.js";
+import {
+	containedSessionFile,
+	type SessionLogTail,
+	sessionEventsPage,
+	sessionFileName,
+	sessionRecordText,
+} from "./session-log.js";
 import { listSavedSessions, readSessionPage, sessionAfterOf, sessionsPageOf } from "./sessions-view.js";
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
 import type { TaskSuggestions } from "./suggestions.js";
+import { attemptStates } from "./task-sessions.js";
 import { taskUsageOf } from "./timeline.js";
 import { computeUsage, usageQuery } from "./usage.js";
 
@@ -120,6 +134,8 @@ export interface RouteServices {
 	suggestions: TaskSuggestions;
 	/** The Report page's reports and the notes against their "Needs you" (DASH-08). */
 	reports: PanelReports;
+	/** The task sessions a page has opened, read on from where the last read stopped (DASH-11). */
+	sessions: SessionLogTail;
 	/** Whether the person's token can push, for the contract's result (REPO-12); tests stand in for GitHub. */
 	push?: PushPorts;
 	/** Starts a queue run in the background; tests replace it. */
@@ -670,6 +686,10 @@ async function queueRoute(
 				if (!log || log.events.length === 0) return notFound("run");
 				return query ? eventsPage(log, query) : ({ tasks: taskUsageOf(log.events) } satisfies PanelRunTasks);
 			}
+			if (action === "sessions" && (rest.length === 7 || rest.length === 8)) {
+				// DASH-11: an attempt's session files, a page of one's lines, and the rest of a line cut to fit.
+				return attemptSessionRoute(services, key, dir, file, id, rest.slice(5), url.searchParams);
+			}
 			if (action === "commits" || action === "diff") {
 				// DASH-09: the run's task branches and their commits, and one commit's diff.
 				return runChanges(services, key, file, id, action, url.searchParams);
@@ -697,6 +717,93 @@ async function runChanges(
 	const branches = runTaskBranches(log.events, file);
 	if (sha !== undefined) return commitDiff(file.repo.path, branches, sha);
 	return runCommits(file.repo.path, branches, new Map(file.tasks.map((task) => [task.id, task.title])));
+}
+
+/**
+ * ── AN ATTEMPT'S SESSION (DASHBOARD §4 Runs and §7, DASH-11) ──
+ *
+ * `GET queues/<key>/runs/<id>/sessions/<task>/<attempt>` lists the session files the attempt wrote; `…/events?file=`
+ * pages one file's lines as the run timeline pages its records; `…/record?file=&at=&part=` is the rest of one line.
+ * The files are the ones the run's own log names for that attempt, or, in a log older than that link, the task's
+ * latest session in the queue file. The page names a file by its place in that list, never by its path, and every
+ * file is checked to be inside this queue's sessions folder, or the configured one, before it is opened.
+ */
+async function attemptSessionRoute(
+	services: RouteServices,
+	key: string,
+	dir: string,
+	file: QueueFile,
+	runId: string,
+	[taskId = "", attemptText = "", sub]: string[],
+	params: URLSearchParams,
+): Promise<PanelAttemptSession | PanelSessionEvents | PanelSessionText> {
+	const { state } = services;
+	const attempt = /^\d{1,6}$/u.test(attemptText) ? Number(attemptText) : 0;
+	const log = await state.runLog(key, runId);
+	if (!log || log.events.length === 0) notFound("run");
+	const sessions = state.attemptsFor(key, runId, log);
+	const position = sessions.findIndex((session) => session.taskId === taskId && session.attempt === attempt);
+	const session = sessions[position];
+	if (!session) throw new HttpError(404, "This run has no such attempt.");
+	const task = file.tasks.find((candidate) => candidate.id === taskId);
+	const linked = session.sessionFiles;
+	const paths = linked.length > 0 ? linked : task?.sessionFile ? [task.sessionFile] : [];
+	const folders = [join(dir, "sessions"), getSessionsDir(services.agentDir)];
+	const running = async () =>
+		attemptStates(sessions, (await state.runStatus(key, runId))?.state === "running")[position] ?? "stopped";
+	if (sub === undefined) {
+		const files = await Promise.all(
+			paths.map(async (path, n): Promise<PanelAttemptSessionFile> => {
+				try {
+					const real = await containedSessionFile(path, folders);
+					return { n, name: sessionFileName(path), bytes: (await stat(real)).size, readable: true };
+				} catch (error) {
+					return { n, name: sessionFileName(path), readable: false, note: errorText(error) };
+				}
+			}),
+		);
+		return {
+			queueKey: key,
+			queueName: file.repo.github ?? basename(file.repo.path),
+			runId,
+			taskId,
+			...(task ? { title: task.title } : {}),
+			attempt,
+			...(session.branch ? { branch: session.branch } : {}),
+			...(session.model ? { model: session.model } : {}),
+			state: await running(),
+			...(session.outcome ? { outcome: session.outcome } : {}),
+			...(session.turns === undefined ? {} : { turns: session.turns }),
+			...(session.costUsd === undefined ? {} : { costUsd: session.costUsd }),
+			files,
+			source: linked.length > 0 ? "log" : paths.length > 0 ? "task" : "none",
+		};
+	}
+	const fileText = params.get("file");
+	const n = fileText === null ? paths.length - 1 : /^\d{1,3}$/u.test(fileText) ? Number(fileText) : -1;
+	const path = paths[n];
+	if (path === undefined) throw new HttpError(404, "This attempt has no such session file.");
+	const real = await containedSessionFile(path, folders);
+	if (sub === "events") {
+		const query = eventsQueryOf(params);
+		const page = sessionEventsPage(await services.sessions.read(real), query, attempt);
+		// Followed while the attempt works and this is the file it writes now.
+		return { ...page, live: n === paths.length - 1 && linked.length > 0 && (await running()) === "running" };
+	}
+	if (sub === "record") {
+		const at = params.get("at") ?? "";
+		const part = params.get("part") ?? "0";
+		if (!/^\d{1,15}$/u.test(at) || !/^\d{1,4}$/u.test(part)) {
+			throw new HttpError(400, "at is the byte a record starts at, and part which of its lines.");
+		}
+		return sessionRecordText(real, Number(at), Number(part));
+	}
+	throw new HttpError(404, "Not found.");
+}
+
+/** Why a session file cannot be opened, in the panel's words: a system error's message would name its path. */
+function errorText(error: unknown): string {
+	return error instanceof HttpError ? error.message : "The session file could not be read.";
 }
 
 /**

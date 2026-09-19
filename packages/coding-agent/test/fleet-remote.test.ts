@@ -187,7 +187,23 @@ describe("fleet snapshot", () => {
 			join(dir, "runs", RUN_ID, "events.jsonl"),
 			`${[
 				{ ts: at, run: RUN_ID, type: "run.started", model: "p/worker", cwd: scratch.repo },
-				{ ts: at, run: RUN_ID, type: "attempt.started", taskId: "t0002", model: "p/worker", branch: "relay/x" },
+				// DASH-11: the attempt's link to its session, a path on this machine, is never sent.
+				{
+					ts: at,
+					run: RUN_ID,
+					type: "attempt.started",
+					taskId: "t0002",
+					model: "p/worker",
+					branch: "relay/x",
+					sessionFile: `${scratch.root}/SECRET-SESSION-1.jsonl`,
+				},
+				{
+					ts: at,
+					run: RUN_ID,
+					type: "attempt.session",
+					taskId: "t0002",
+					sessionFile: `${scratch.root}/SECRET-SESSION-2.jsonl`,
+				},
 				{
 					ts: at,
 					run: RUN_ID,
@@ -223,6 +239,7 @@ describe("fleet snapshot", () => {
 		expect(body).not.toContain("tiny/src");
 		expect(body).not.toContain("relay/x");
 		for (const leak of ["cacheWrite", "cacheRead", "101101", "404404"]) expect(body).not.toContain(leak);
+		for (const leak of [".jsonl", "sessionFile", "attempt.session"]) expect(body).not.toContain(leak);
 
 		expect(snapshot.schema).toBe(FLEET_SNAPSHOT_SCHEMA);
 		expect(snapshot.machine).toMatchObject({

@@ -9,13 +9,44 @@
  *   **Show earlier events** does the same from the keyboard.
  * - A line kept in view is the same element from one draw to the next, so focus in it (an open details, the target
  *   of a jump) survives scrolling and new records.
+ * - DASH-11: a page can give its lines a link (an attempt's Open session), and read the rest of a text a line cut to
+ *   fit (a session's Show more). What Show more read is kept, so a line drawn again shows it still.
  */
 
+import type { PanelEvent } from "../../src/panel/api-types.js";
 import type { TimelineDetail, TimelineEntry } from "../../src/panel/timeline.js";
 import { describeEntry, EVENTS_PAGE, eventDetails, MAJOR_EVENTS } from "../../src/panel/timeline.js";
 import { h } from "./dom.js";
-import { clock, plural } from "./format.js";
+import { bytes, clock, plural } from "./format.js";
 import type { TimelineStore } from "./timeline-store.js";
+
+/** The whole of a text a line cut to fit, as Show more reads it. */
+export interface LineText {
+	text: string;
+	cut: boolean;
+	bytes: number;
+}
+
+/** What a page adds to its timeline (DASH-11). */
+export interface TimelineHooks {
+	/** The words above the first line once every record is loaded. */
+	start?: string;
+	/** A link a line offers, such as an attempt's Open session. */
+	link?(event: PanelEvent): { href: string; label: string } | undefined;
+	/** Reads the whole of a text a line cut to fit. */
+	more?(event: PanelEvent): Promise<LineText>;
+}
+
+/** What one line is drawn with besides its record. */
+export interface RowExtras {
+	link?: { href: string; label: string };
+	/** What Show more read for it, once it has. */
+	expanded?: LineText;
+	/** Reads the rest of its text; absent where the page cannot. */
+	more?: () => Promise<LineText>;
+	/** Called once what it read is in place, and the line's height has changed. */
+	changed?: () => void;
+}
 
 /** A line's height before it is drawn and measured: one line of text and its padding (`.event`). */
 const ROW_ESTIMATE = 32;
@@ -61,10 +92,13 @@ export class TimelineView {
 	private targetRow: HTMLLIElement | undefined;
 	/** The log generation the drawn lines, heights and open details belong to. */
 	private generation: number | undefined;
+	/** What Show more read, by line. */
+	private readonly expanded = new Map<string, LineText>();
 
 	constructor(
 		private readonly store: TimelineStore,
 		private readonly failed: (error: Error) => void,
+		private readonly hooks: TimelineHooks = {},
 	) {
 		this.more = h("button", { type: "button", class: "quiet", onclick: () => void this.loadOlder() });
 		this.headNote = h("span", { class: "faint" });
@@ -131,6 +165,7 @@ export class TimelineView {
 		for (const row of this.rows.values()) row.remove();
 		this.rows = new Map();
 		this.opened.clear();
+		this.expanded.clear();
 		this.heights.clear();
 		this.measured++;
 		this.drawn = undefined;
@@ -227,7 +262,7 @@ export class TimelineView {
 			const entry = entries[at];
 			if (!entry) continue;
 			const key = rowKey(entry);
-			const row = this.rows.get(key) ?? timelineRow(entry, this.opened.has(key));
+			const row = this.rows.get(key) ?? timelineRow(entry, this.opened.has(key), this.extrasFor(entry, key));
 			row.classList.toggle("target", at === target);
 			if (at === target) targetRow = row;
 			keep.set(key, row);
@@ -248,6 +283,34 @@ export class TimelineView {
 		this.drawn = { entries, from, to };
 		if (focused && targetRow && targetRow !== this.targetRow) targetRow.focus({ preventScroll: true });
 		this.targetRow = targetRow;
+	}
+
+	/** A line's link, and its Show more: what it read is kept, and the line measured again. */
+	private extrasFor(entry: TimelineEntry, key: string): RowExtras {
+		const { hooks } = this;
+		const link = hooks.link?.(entry.event);
+		const expanded = this.expanded.get(key);
+		const more = hooks.more;
+		const generation = this.store.generation;
+		return {
+			...(link ? { link } : {}),
+			...(expanded ? { expanded } : {}),
+			...(more
+				? {
+						more: async () => {
+							try {
+								const read = await more(entry.event);
+								if (generation === this.store.generation) this.expanded.set(key, read);
+								return read;
+							} catch (error) {
+								this.failed(error instanceof Error ? error : new Error(String(error)));
+								throw error;
+							}
+						},
+						changed: () => this.update(),
+					}
+				: {}),
+		};
 	}
 
 	/** Reads the heights of the lines drawn; whether any changed. */
@@ -289,7 +352,7 @@ export class TimelineView {
 		const note = store.complete
 			? store.records.length === 0
 				? "No event matches."
-				: "Start of the run."
+				: (this.hooks.start ?? "Start of the run.")
 			: `· ${store.earlier.toLocaleString()} not loaded yet`;
 		this.more.hidden = store.complete;
 		// Said, not disabled: a button disabled while it has focus loses it in some browsers, and a press while a page
@@ -362,7 +425,7 @@ function rowKey(entry: TimelineEntry): string {
 }
 
 /** One line of the timeline: its time, its words, and what opens under it. */
-export function timelineRow(entry: TimelineEntry, open: boolean): HTMLLIElement {
+export function timelineRow(entry: TimelineEntry, open: boolean, extras: RowExtras = {}): HTMLLIElement {
 	const { event } = entry;
 	const details = entry.turns ? [] : eventDetails(event);
 	return h(
@@ -380,20 +443,27 @@ export function timelineRow(entry: TimelineEntry, open: boolean): HTMLLIElement 
 			{ class: "what" },
 			event.taskId ? h("span", { class: "task" }, event.taskId) : null,
 			describeEntry(entry),
+			extras.link ? [" ", h("a", { class: "line-link", href: extras.link.href }, extras.link.label)] : null,
 			details.length > 0
 				? h(
 						"details",
 						{ open },
 						h("summary", {}, "details"),
-						h("div", { class: "detail stack" }, details.map(detailBlock)),
+						h(
+							"div",
+							{ class: "detail stack" },
+							details.map((block) => detailBlock(block, extras)),
+						),
 					)
 				: null,
 		),
 	);
 }
 
-function detailBlock(block: TimelineDetail): HTMLElement | HTMLElement[] {
+function detailBlock(block: TimelineDetail, extras: RowExtras): HTMLElement | HTMLElement[] {
 	switch (block.kind) {
+		case "output":
+			return outputBlock(block, extras);
 		case "gates":
 			return h(
 				"div",
@@ -431,4 +501,58 @@ function detailBlock(block: TimelineDetail): HTMLElement | HTMLElement[] {
 				),
 			];
 	}
+}
+
+/**
+ * A session's text under its line (DASH-11): as much as the page holds, and, when that was cut, what it is cut from and
+ * Show more, which reads the rest of the record and puts it in place. The keyboard goes to the text it read.
+ */
+function outputBlock(block: Extract<TimelineDetail, { kind: "output" }>, extras: RowExtras): HTMLElement[] {
+	const shown: LineText = extras.expanded ?? { text: block.text, cut: block.cut, bytes: block.bytes ?? 0 };
+	const box = h("div", { class: "term log", tabindex: "-1" }, shown.text);
+	box.hidden = !shown.text;
+	const note = h("p", { class: "faint small" }, outputNote(shown, extras.expanded !== undefined));
+	note.hidden = !shown.cut;
+	const parts: HTMLElement[] = [box, note];
+	if (shown.cut && !extras.expanded && extras.more) {
+		const read = extras.more;
+		const label = `Show more${shown.bytes ? ` (${bytes(shown.bytes)} in all)` : ""}`;
+		const button: HTMLButtonElement = h(
+			"button",
+			{
+				type: "button",
+				class: "quiet small-button",
+				onclick: () => {
+					if (button.getAttribute("aria-disabled") === "true") return;
+					button.setAttribute("aria-disabled", "true");
+					button.textContent = "Reading…";
+					read()
+						.then((whole) => {
+							box.textContent = whole.text;
+							box.hidden = !whole.text;
+							note.textContent = outputNote(whole, true);
+							note.hidden = !whole.cut;
+							button.remove();
+							box.focus({ preventScroll: true });
+							extras.changed?.();
+						})
+						.catch(() => {
+							button.setAttribute("aria-disabled", "false");
+							button.textContent = label;
+						});
+				},
+			},
+			label,
+		);
+		parts.push(button);
+	}
+	return parts;
+}
+
+function outputNote(shown: LineText, whole: boolean): string {
+	const size = shown.bytes ? bytes(shown.bytes) : "";
+	if (whole) return `The first 256 KB${size ? ` of ${size}` : ""}; the rest is in the session file.`;
+	return shown.text
+		? `Cut to fit${size ? `; ${size} in all` : ""}.`
+		: `Too big to read with the page${size ? `: ${size}` : ""}.`;
 }

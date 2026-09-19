@@ -1,0 +1,1 @@
+- A run's log links each attempt to its session: `attempt.started` gains an optional `sessionFile` when the attempt goes on with the task's session, and a new `attempt.session {sessionFile}` record names each session file the runner starts for it, including a fresh one after a stuck session. Both are local paths, left out of the report; older logs without them still read.

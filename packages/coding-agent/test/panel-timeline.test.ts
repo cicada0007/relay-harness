@@ -118,6 +118,8 @@ const SAMPLES: Record<string, PanelEvent> = {
 		tier: "strong",
 		taskId: "t0001",
 	}),
+	// DASH-11: the session file the attempt writes, which its line opens.
+	"attempt.session": at("attempt.session", { sessionFile: "/tmp/queue/sessions/one.jsonl", ...onTask }),
 	"attempt.progress": at("attempt.progress", { turn: 7, costUsd: 0.21, toolCalls: 3, changed: true, ...onTask }),
 	"attempt.stuck": at("attempt.stuck", {
 		signal: "repeated_error",
@@ -260,6 +262,13 @@ const VARIANTS: PanelEvent[] = [
 	at("run.started", { base: "origin/main" }),
 	at("route.assigned", { tier: "fast", model: "p/fast", skipped: "budget", costUsd: 0, taskId: "t0002" }),
 	at("attempt.finished", { attempt: 1, outcome: "verified", turns: 12, costUsd: 0.24, taskId: "t0002" }),
+	// DASH-11: an attempt that goes on with the task's session names it.
+	at("attempt.started", {
+		...onTask,
+		attempt: 3,
+		branch: "relay/t0001",
+		sessionFile: "/tmp/queue/sessions/one.jsonl",
+	}),
 	at("attempt.finished", { attempt: 1, outcome: "interrupted", costUsd: 0.1, taskId: "t0002" }),
 	at("attempt.viability", { viable: true, reason: "one import away", ...onTask }),
 	at("consult.request", { reason: "design_choice", turn: 3, skipped: "budget", ...onTask }),

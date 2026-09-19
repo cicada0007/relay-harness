@@ -10,6 +10,7 @@
 
 import type { PanelBudget, PanelEvent, PanelIndexedEvent, PanelRunTaskUsage, PanelTokenBuckets } from "./api-types.js";
 import { BUDGET_WORDS, DASH, duration, firstLine, shortModel, tokenCount, tokenTotal, usd } from "./format.js";
+import { describeSessionEvent, isSessionRecord, queueEventOf, sessionEventDetails } from "./session-timeline.js";
 
 /** The most records one page of the events endpoint holds (DASHBOARD §11: "the timeline pages 200 at a time"). */
 export const EVENTS_PAGE = 200;
@@ -27,6 +28,11 @@ export const MAJOR_EVENTS: ReadonlySet<string> = new Set([
 // WORDS FOR ONE RECORD
 
 export function describeEvent(event: PanelEvent): string {
+	if (isSessionRecord(event)) {
+		// DASH-11: a task session's line. One the supervisor wrote into the session reads as it does on the run's page.
+		const queued = queueEventOf(event);
+		return queued ? describeEvent(queued) : describeSessionEvent(event);
+	}
 	switch (event.type) {
 		case "run.started": {
 			const tiers =
@@ -42,6 +48,9 @@ export function describeEvent(event: PanelEvent): string {
 			return `Routed to ${text(event.tier) ? `the ${text(event.tier)} tier` : "a tier"}, ${shortModel(text(event.model))}${text(event.row) ? ` (${text(event.row)})` : ""}`;
 		case "attempt.started":
 			return `Attempt ${num(event.attempt) ?? 1} started on ${text(event.branch) || "its branch"}`;
+		case "attempt.session":
+			// DASH-11: the session file the attempt writes, which its line opens; the path itself is not shown.
+			return "Its session is saved on this machine";
 		case "attempt.progress":
 			return `Turn ${num(event.turn) ?? DASH} · ${usd(num(event.costUsd))} · ${num(event.toolCalls) ?? 0} tool calls${event.changed === true ? " · worktree changed" : ""}`;
 		case "attempt.finished": {
@@ -157,9 +166,15 @@ export type TimelineDetail =
 	| { kind: "log"; text: string }
 	| { kind: "text"; text: string }
 	| { kind: "list"; title: string; items: string[] }
-	| { kind: "changes"; title: string; items: Array<{ path: string; note: string }> };
+	| { kind: "changes"; title: string; items: Array<{ path: string; note: string }> }
+	/** DASH-11: a session's text, cut to fit when `cut`; the page reads the rest when asked (Show more). */
+	| { kind: "output"; text: string; cut: boolean; bytes?: number };
 
 export function eventDetails(event: PanelEvent): TimelineDetail[] {
+	if (isSessionRecord(event)) {
+		const queued = queueEventOf(event);
+		return queued ? eventDetails(queued) : sessionEventDetails(event);
+	}
 	const blocks: TimelineDetail[] = [];
 	if (event.type === "attempt.finished" && Array.isArray(event.gates)) {
 		const gates = objects(event.gates).map((gate) => ({
@@ -325,6 +340,7 @@ export function taskUsageOf(events: readonly PanelEvent[]): Record<string, Panel
 			usage.costUsd = num(event.costUsd) ?? usage.costUsd;
 		} else if (event.type === "attempt.started") {
 			usage.attempts++;
+			usage.lastAttempt = num(event.attempt) ?? usage.lastAttempt ?? usage.attempts;
 		} else if (event.type === "attempt.handoff") {
 			usage.handoffs++;
 		} else if (event.type === "consult.request") {

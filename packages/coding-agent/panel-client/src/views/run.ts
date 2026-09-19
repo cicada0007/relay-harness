@@ -63,6 +63,7 @@ import {
 	table,
 	tokenBars,
 } from "../ui.js";
+import { attemptSessionHref } from "./attempt-session.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "changes" | "report";
@@ -84,7 +85,16 @@ const SEARCH_WAIT_MS = 250;
 export function runView(key: string, runId: string, openOn?: string, openTask?: string): View {
 	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
 	const store = new TimelineStore((query) => api.get<PanelRunEvents>(`${path}/events${query ? `?${query}` : ""}`));
-	const timeline = new TimelineView(store, (error) => toast(error.message, "error"));
+	// DASH-11: an attempt's lines open the session it worked in.
+	const timeline = new TimelineView(store, (error) => toast(error.message, "error"), {
+		link: (event) =>
+			(event.type === "attempt.started" || event.type === "attempt.finished") && event.taskId
+				? {
+						href: attemptSessionHref(key, runId, event.taskId, attemptOf(event.attempt)),
+						label: "Open session",
+					}
+				: undefined,
+	});
 	const fields = new FieldSet();
 	let detail: PanelRunDetail | undefined;
 	let queue: PanelQueueDetail | undefined;
@@ -822,7 +832,23 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 					},
 					{
 						label: "",
-						cell: (row) =>
+						cell: (row) => [
+							// DASH-11: the session of its latest attempt in this run.
+							row.usage.attempts > 0
+								? h(
+										"a",
+										{
+											class: "button quiet",
+											href: attemptSessionHref(
+												key,
+												runId,
+												row.id,
+												row.usage.lastAttempt ?? row.usage.attempts,
+											),
+										},
+										"Open session",
+									)
+								: null,
 							row.task?.status === "running" && live()
 								? h(
 										"a",
@@ -830,6 +856,7 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 										"Controls",
 									)
 								: null,
+						],
 					},
 				],
 				rows,
@@ -886,6 +913,11 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 }
 
 const EMPTY_USAGE: PanelRunTaskUsage = { bound: [], attempts: 0, handoffs: 0, consults: 0, controls: 0 };
+
+/** A record's attempt number; an attempt record without one is the first. */
+function attemptOf(value: unknown): number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 1;
+}
 
 /** The run's tokens in its header, with the buckets on hover, or nothing before an attempt has ended. */
 function tokensPill(run: PanelRunSummary): HTMLElement | null {

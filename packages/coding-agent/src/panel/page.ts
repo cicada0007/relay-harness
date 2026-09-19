@@ -277,6 +277,7 @@ td .sub { font: 12px/1.4 var(--mono); color: var(--ink-faint); margin-top: 3px; 
 .event details { margin-top: 4px; }
 .event summary { font: 12px/1.4 var(--mono); color: var(--ink-faint); cursor: pointer; }
 .event .detail { margin-top: 6px; }
+.event .line-link { font: 12px/20px var(--mono); margin-left: 6px; white-space: nowrap; }
 /* The run timeline scrolls in its own pane, newest last, and draws only the lines in view (DASH-05). */
 .timeline-card { padding: 12px 20px; }
 .timeline-pane { max-height: max(360px, calc(100vh - 320px)); overflow-y: auto; overscroll-behavior: contain; }

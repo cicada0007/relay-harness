@@ -32,6 +32,19 @@ export function duration(ms: number | undefined): string {
 	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/** A size in bytes, short: 812 B, 4.2 KB, 18 MB. Shared since DASH-11, whose session lines say how long an output was. */
+export function bytes(value: number | undefined): string {
+	if (value === undefined || !Number.isFinite(value)) return DASH;
+	const units = ["B", "KB", "MB", "GB", "TB"];
+	let amount = value;
+	let unit = 0;
+	while (amount >= 1024 && unit < units.length - 1) {
+		amount /= 1024;
+		unit++;
+	}
+	return `${amount >= 10 || unit === 0 ? Math.round(amount) : amount.toFixed(1)} ${units[unit]}`;
+}
+
 export function plural(count: number, word: string): string {
 	return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
