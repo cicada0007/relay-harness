@@ -4,8 +4,9 @@
  * - Correctness: each fixture's run summary, read the way `relay panel` reads it (a record at a time as the run writes
  *   it, and whole by a fresh panel), matches turns, spend, tokens by bucket and the budget that bound, counted by hand.
  *   A log older than token counts sums to unknown, never to zero (DASH-07).
- * - Timing: the Runs table's route with 5,000 runs, a 15,000-record run's first read, and that run page's first paint,
- *   each on a real panel server over loopback against a scratch home.
+ * - Timing: the Runs table's route with 5,000 runs, the Reports list's with their 5,000 reports (DASH-08), a
+ *   15,000-record run's first read, and that run page's first paint, each on a real panel server over loopback against
+ *   a scratch home.
  *
  * TIMING ON A SHARED MACHINE. Each target is the median of several tries, so one slow try (another test file, a GC
  * pause) does not fail it. The first listing of every log is measured and printed but not held to the Runs table's
@@ -21,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import type {
 	PanelBudget,
+	PanelReportsIndex,
 	PanelRunDetail,
 	PanelRunEvents,
 	PanelRunRow,
@@ -419,6 +421,25 @@ describe("panel timing against DASHBOARD §11", () => {
 		}
 		console.log(
 			`DASH-04 runs table, ${RUNS + 1} runs: first read ${first.ms.toFixed(1)} ms; warm ${round(warm)} ms (median ${median(warm).toFixed(1)}, target ${RUNS_TABLE_MS})`,
+		);
+		expect(median(warm)).toBeLessThan(RUNS_TABLE_MS);
+	}, 60_000);
+
+	it("lists 5,000 run reports in under 300 ms once they are read (DASH-08)", async () => {
+		// The Reports page is the Runs table's twin, so it is held to the same §11 target. Its first read opens each
+		// report for its heading, as the Runs table's first read opens each log; after that a report costs a stat.
+		const first = await get(server.port, server.cookie, "/api/reports?window=all");
+		expect(first.status).toBe(200);
+		expect((JSON.parse(first.text) as PanelReportsIndex).reports).toHaveLength(RUNS + 1);
+
+		const warm: number[] = [];
+		for (let attempt = 0; attempt < TRIES; attempt++) {
+			const reply = await get(server.port, server.cookie, "/api/reports?window=all");
+			expect(reply.status).toBe(200);
+			warm.push(reply.ms);
+		}
+		console.log(
+			`DASH-08 reports list, ${RUNS + 1} reports: first read ${first.ms.toFixed(1)} ms; warm ${round(warm)} ms (median ${median(warm).toFixed(1)}, target ${RUNS_TABLE_MS})`,
 		);
 		expect(median(warm)).toBeLessThan(RUNS_TABLE_MS);
 	}, 60_000);

@@ -38,6 +38,7 @@ import type {
 	ControlCommandView,
 	PanelBoard,
 	PanelEvent,
+	PanelNeedsMark,
 	PanelOverview,
 	PanelRunStart,
 	PanelRunsIndex,
@@ -65,6 +66,8 @@ import { learningWrites, readLearningView } from "./learning-view.js";
 import { readModels, setTiers } from "./models-view.js";
 import { readPolicies } from "./policies-view.js";
 import { readPriceSheet } from "./prices.js";
+import { reportFiltersOf } from "./report-filters.js";
+import type { PanelReports } from "./reports.js";
 import type { RepoJobs } from "./repos.js";
 import {
 	pruneWorktrees,
@@ -76,7 +79,7 @@ import {
 	writeBlueprintText,
 } from "./repos-view.js";
 import { eventsPage, eventsQueryOf } from "./run-events.js";
-import { runFiltersOf, runMatches } from "./run-filters.js";
+import { runFiltersOf, runMatches, utcDayStart } from "./run-filters.js";
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
@@ -102,6 +105,8 @@ export interface RouteServices {
 	remoteAgent: RemoteAgentControl;
 	/** The F4 screen's first tasks (REPO-11). */
 	suggestions: TaskSuggestions;
+	/** The Report page's reports and the notes against their "Needs you" (DASH-08). */
+	reports: PanelReports;
 	/** Whether the person's token can push, for the contract's result (REPO-12); tests stand in for GitHub. */
 	push?: PushPorts;
 	/** Starts a queue run in the background; tests replace it. */
@@ -225,6 +230,8 @@ export async function route(services: RouteServices, method: string, url: URL, b
 		case "runs":
 			if (rest.length === 0 && method === "GET") return runsIndex(services, url.searchParams);
 			break;
+		case "reports":
+			return reportsRoute(services, method, rest, body, url);
 		case "usage":
 			// DASHBOARD §10: every plan sees it (D-64), since it only reads what this machine's runs already wrote.
 			if (rest.length === 0 && method === "GET") {
@@ -380,6 +387,52 @@ async function runsIndex(services: RouteServices, params: URLSearchParams): Prom
 		sessions: sessions.sessions,
 		...(sessions.note ? { sessionsNote: sessions.note } : {}),
 	};
+}
+
+/**
+ * DASH-08: `GET reports` lists every report (DASHBOARD §10's `repo` and `since`, and `kind` and `window` as the page
+ * filters), `GET reports/<kind>/<owner>/<name>/<id>` renders one, and `POST …/needs-you/<key>/done` ticks one of its
+ * items, or unticks it with `{"done": false}`. A tick is a note beside the run; the audit keeps its item's key and
+ * whether it is done, never the item's words or the note's.
+ */
+async function reportsRoute(
+	services: RouteServices,
+	method: string,
+	rest: string[],
+	body: Body,
+	url: URL,
+): Promise<unknown> {
+	const { reports, audit } = services;
+	if (rest.length === 0 && method === "GET") {
+		const filters = reportFiltersOf(url.searchParams);
+		if (filters.kind && filters.kind !== "run" && filters.kind !== "task") {
+			throw new HttpError(400, "kind is run or task.");
+		}
+		if (filters.since && utcDayStart(filters.since) === undefined) {
+			throw new HttpError(400, "since is a UTC day, as YYYY-MM-DD.");
+		}
+		return reports.list(filters);
+	}
+	const [kind = "", owner, name, id = "", section, item = "", action] = rest;
+	const key = `${owner}/${name}`;
+	if (rest.length === 4 && method === "GET") return reports.read(kind, key, id);
+	if (rest.length === 7 && section === "needs-you" && action === "done" && method === "POST") {
+		const done = body.done ?? true;
+		if (typeof done !== "boolean") throw new HttpError(400, "done is true or false.");
+		if (body.text !== undefined && typeof body.text !== "string") throw new HttpError(400, "text is text.");
+		const note = optionalText(body.text);
+		const { mark, runId }: { mark: PanelNeedsMark; runId: string } = await reports.mark(kind, key, id, item, {
+			done,
+			...(note ? { text: note } : {}),
+		});
+		await audit.append("report.needs-you", `${key} ${runId}`, {
+			item,
+			done,
+			...(kind === "task" ? { task: id } : {}),
+		});
+		return mark;
+	}
+	throw new HttpError(404, "Not found.");
 }
 
 async function repoRoute(services: RouteServices, method: string, rest: string[], body: Body): Promise<unknown> {

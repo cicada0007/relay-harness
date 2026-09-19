@@ -193,6 +193,14 @@ a.tile:hover { border-color: var(--ink-faint); }
 a.tile:hover .more { color: var(--ink); }
 .needs .item a { text-decoration-color: var(--rule-strong); }
 .needs .item code { font-size: 12px; }
+/* "Needs you" as a checklist (DASH-08): a done item stays, struck through and dimmed. */
+.checklist .check { display: flex; gap: 10px; align-items: flex-start; min-width: 0; cursor: pointer; }
+.checklist .check input { margin: 4px 0 0; flex: none; accent-color: var(--ink); cursor: pointer; }
+.checklist .check input:disabled { cursor: not-allowed; }
+.checklist li.done .item { text-decoration: line-through; text-decoration-color: var(--ink-faint); color: var(--ink-faint); }
+.checklist .done-note { grid-column: 1 / -1; margin: 0; font: 12px/1.5 var(--mono); color: var(--ink-faint); overflow-wrap: anywhere; }
+.report .checklist { max-width: none; margin: 8px 0 16px; }
+.needs-count { font-weight: 500; color: var(--ink); }
 .hint { font: 11px/1.4 var(--mono); color: var(--ink-faint); }
 .spark { display: flex; align-items: flex-end; gap: 2px; height: 28px; margin-top: auto; }
 .spark span { flex: 1; background: var(--ink-faint); border-radius: 1px; min-height: 1px; }

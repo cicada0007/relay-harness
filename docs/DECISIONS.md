@@ -372,6 +372,11 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - **Times** are in UTC.
   - **Long tables:** over 50 rows, a table collapses to counts, and the full table goes in a file beside the report.
 - **One source:** the run report covers every task in the run. A task's report on its branch and its pull request body come from the same renderer, over that task alone.
+- **Amended 19 Sep 2026 (D-64, DASH-08):** a report's Needs you is a checklist in `relay panel`, and a person's tick is a record of its own, never a change to the report or the branch.
+  - **The record.** `runs/<id>/notes.jsonl`, beside the run's log, one JSON line per note: `at`, `item` (the item's key), `done`, and an optional `text` of at most 2,000 characters. It is only appended to: unticking is a new note, and the latest note on an item says whether it is done. Only the panel writes it, through the engine's `appendRunNote`. No run, report, sync or remote command reads it, so it never leaves the machine (D-57), and retention deletes it with its run.
+  - **The key.** A hash of the item's words, less a closing full stop (`needsItemKeys`). An item has one key whether `needsYou` gathers it again (the Overview) or it is read back from the written report (`splitNeedsYou`, the Report page), so one tick shows on both. The audit log keeps the key and `done`, never the words.
+  - **Task reports.** The panel reads a task's report with git from its branch: only the branch the queue made for that task (`taskBranchName`), and only at the path it recorded in `.relay/reports/`, whatever else `queue.json` says. Its notes go to the run its header names, only when that run worked the task, and otherwise the report is shown but cannot be ticked.
+  - **Kept from the spec, changed:** DASHBOARD §10 names an item by its position (`needs-you/{n}/done`). The key takes the position's place, so a report written again with an item added, as after a run that died on an error, never moves a tick onto another item.
 
 ### D-45 Per-test results come from JUnit files the blueprint names
 
@@ -821,6 +826,7 @@ Decided 17 Sep 2026, when the founder asked for the admin panel to be "like" the
   - **The counter-indicator beside each autonomy control** (principle 5) is the parked rate: of the tasks that finished in the last 30 days, those parked rather than verified, from the queues' own task records. Reverts are not in a queue's history. They stay the Overview's GitHub read.
   - **The price sheet's date.** The model catalogue carries `MODEL_PRICES_AS_OF`, the day its prices were read. The generator moves it only when the catalogue itself changes, so the weekly refresh still opens no pull request when nothing moved. Every page that shows spend says it, with this machine's `models.json` when there is one.
   - **The Repo page** shows the latest gate timings a queue run recorded: the gates of the last `attempt.finished` that ran them.
+- **Amended 19 Sep 2026 (D-64, DASH-08):** the navigation gains **Reports**, after Runs (`g` then `t`), so it holds fourteen pages; DASHBOARD §4's Free set has a Report page. It lists every run report and every finished task's report, newest first, with how their tasks ended, and shows one with its Needs you as a checklist (see D-44's amendment). The Overview's Needs you gets the same checkboxes, and its count leaves out what is done. Its list is held to the Runs table's 300 ms by `test/panel-perf.test.ts`: about 60 ms for 5,001 reports, since a run writes its report once and each heading is read only the first time.
 
 ### D-57 relayevals.com/admin is the control room, fed by opt-in machines
 

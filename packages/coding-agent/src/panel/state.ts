@@ -17,7 +17,17 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { BLUEPRINT_PATH, orderedTasks, type QueueFile, runningSupervisor, type Task } from "@relay/supervisor";
+import {
+	appendRunNote,
+	BLUEPRINT_PATH,
+	latestNotes,
+	orderedTasks,
+	type QueueFile,
+	type RunNote,
+	readRunNotes,
+	runningSupervisor,
+	type Task,
+} from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
 import type {
@@ -41,6 +51,7 @@ import type {
 import { lastActionOf } from "./event-words.js";
 import { renderReport } from "./markdown.js";
 import { NeedsYouReader } from "./needs-you.js";
+import { reportIdOf } from "./report-filters.js";
 import {
 	boundBudget,
 	eventCost,
@@ -61,7 +72,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * few more keeps it busy, where one at a time left 5,000 logs waiting on 5,000 stats in turn; and a first read, which
  * opens each log, stays far below the open-file limit. Measured with 5,000 runs: 1 at once 105 ms, 4 or more 57 ms.
  */
-const LOG_READS_AT_ONCE = 16;
+export const LOG_READS_AT_ONCE = 16;
 /** A run that has not touched its lock this long is shown as not responding. */
 const HEARTBEAT_STALE_MS = 5 * 60 * 1000;
 
@@ -106,6 +117,13 @@ export interface RunSpend {
 	models: readonly string[];
 }
 
+/** A run that wrote a report, with its log and the report's file (DASH-08). */
+export interface ReportedRun {
+	run: PanelRunSummary;
+	log: RunLog;
+	file: string;
+}
+
 /** A queue's runs active in a window with their spend, and what its plans spent (planning comes before any run). */
 export interface QueueSpend {
 	queue: PanelQueue;
@@ -126,6 +144,11 @@ export class PanelState {
 	/** Each run's spend, kept until its log gains a record, as its summary is. */
 	private readonly spends = new Map<string, { totals: RunTotals; spend: RunSpend }>();
 	private readonly needs = new NeedsYouReader();
+	/**
+	 * How many notes this panel has written (DASH-08). Only the panel writes them, so the live streams' fingerprint
+	 * counts them rather than looking at every run's notes file once a second.
+	 */
+	private notesWritten = 0;
 	/** The runs this panel started attached to itself, on Free (D-64). It stops them when it shuts down. */
 	readonly attachedRuns = new AttachedRuns();
 
@@ -262,7 +285,7 @@ export class PanelState {
 		if (!dir) {
 			return [];
 		}
-		const reports = await reportFiles(dir);
+		const reports = await reportNames(dir);
 		const runsDir = join(dir, "runs");
 		const ids = (await listDirs(runsDir)).filter((id) => RUN_ID.test(id));
 		const files = ids.map((id) => join(runsDir, id, "events.jsonl"));
@@ -312,6 +335,50 @@ export class PanelState {
 		const spend = runSpend(log.events);
 		this.spends.set(memoKey, { totals: log.totals, spend });
 		return spend;
+	}
+
+	/** A queue's runs that wrote a report, newest first, from one read of its reports folder (DASH-08). */
+	async reportedRuns(key: string): Promise<ReportedRun[]> {
+		const dir = this.queueDir(key);
+		if (!dir) return [];
+		const names = await reportNames(dir);
+		return (await this.runEntries(key)).flatMap((entry) => {
+			const name = names.get(entry.summary.id);
+			return name ? [{ run: entry.summary, log: entry.log, file: join(dir, "reports", name) }] : [];
+		});
+	}
+
+	/** One run with its report, or undefined when the run or its report is not on this machine. */
+	async reportedRun(key: string, runId: string): Promise<ReportedRun | undefined> {
+		const dir = this.queueDir(key);
+		const log = await this.runLog(key, runId);
+		if (!dir || !log || log.events.length === 0) return undefined;
+		const file = await reportFile(dir, runId);
+		return file ? { run: this.summaryFor(key, runId, log, true), log, file } : undefined;
+	}
+
+	/** The notes a person wrote against a run's report (DASH-08), oldest first; none for a run this home does not hold. */
+	async runNotes(key: string, runId: string): Promise<RunNote[]> {
+		const dir = this.queueDir(key);
+		return dir && RUN_ID.test(runId) ? readRunNotes(join(dir, "runs", runId)) : [];
+	}
+
+	/** The keys of the "Needs you" items the Overview last gathered for a run; none when it showed another run. */
+	overviewNeedsKeys(key: string, runId: string): string[] {
+		return this.needs.keptKeys(key, runId);
+	}
+
+	/** Appends a note against a run's report, through the engine's record (DASH-08). */
+	async writeRunNote(
+		key: string,
+		runId: string,
+		note: { item: string; done: boolean; text?: string },
+	): Promise<RunNote> {
+		const dir = this.queueDir(key);
+		if (!dir || !RUN_ID.test(runId)) throw new Error("That run is not on this machine.");
+		const written = await appendRunNote(join(dir, "runs", runId), note);
+		this.notesWritten++;
+		return written;
 	}
 
 	/**
@@ -558,8 +625,9 @@ export class PanelState {
 		const file = newest ? await this.readQueueFile(newest.queue.key) : undefined;
 		const report = newest && dir ? await reportFile(dir, newest.entry.summary.id) : undefined;
 		if (!newest || !dir || !file || !report) return undefined;
+		const runId = newest.entry.summary.id;
 		// Gathering reads the repository; a checkout that moved or broke must not take the whole Overview down with it.
-		return this.needs
+		const gathered = await this.needs
 			.read({
 				queueKey: newest.queue.key,
 				queueName: newest.queue.name,
@@ -568,8 +636,17 @@ export class PanelState {
 				run: newest.entry.summary,
 				log: newest.entry.log,
 				reportFile: report,
+				reportId: reportIdOf("run", newest.queue.key, runId),
 			})
 			.catch(() => undefined);
+		if (!gathered) return undefined;
+		// DASH-08: what the person ticked, here or on the report's page. The list kept above is not changed.
+		const notes = latestNotes(await this.runNotes(newest.queue.key, runId));
+		const items = gathered.items.map((item) => {
+			const note = notes.get(item.key);
+			return note?.done ? { ...item, done: doneOf(note) } : item;
+		});
+		return { ...gathered, items, open: items.filter((item) => !item.done).length };
 	}
 
 	/**
@@ -578,7 +655,10 @@ export class PanelState {
 	 * the panel follows the plan (D-64), so a page shows the change as soon as the gate hears it from Relay.
 	 */
 	async fingerprint(): Promise<string> {
-		const parts: string[] = this.agentDir === undefined ? [] : [String(await mtime(planCachePath(this.agentDir)))];
+		const parts: string[] = [
+			String(this.notesWritten),
+			...(this.agentDir === undefined ? [] : [String(await mtime(planCachePath(this.agentDir)))]),
+		];
 		for (const key of await this.queueKeys()) {
 			const dir = join(this.home, key);
 			parts.push(
@@ -810,22 +890,32 @@ async function reportFile(dir: string, runId: string): Promise<string | undefine
 }
 
 /**
- * The runs a queue has a report for, from one read of its reports folder: every id a name ends `-run-<id>.md` with, as
- * `reportFile` matches one run.
+ * The runs a queue has a report for, from one read of its reports folder, each with its report's file name: every id a
+ * name ends `-run-<id>.md` with, as `reportFile` matches one run. A long table's file beside a report names no run.
  */
-async function reportFiles(dir: string): Promise<Set<string>> {
-	const runs = new Set<string>();
+async function reportNames(dir: string): Promise<Map<string, string>> {
+	const runs = new Map<string, string>();
 	for (const name of await readdir(join(dir, "reports")).catch(() => [] as string[])) {
 		if (!name.endsWith(".md")) continue;
 		for (let at = name.indexOf("-run-"); at >= 0; at = name.indexOf("-run-", at + 1)) {
-			runs.add(name.slice(at + "-run-".length, -".md".length));
+			const id = name.slice(at + "-run-".length, -".md".length);
+			if (!runs.has(id)) runs.set(id, name);
 		}
 	}
 	return runs;
 }
 
+/** A note that says an item is done, as the pages show it. */
+export function doneOf(note: RunNote): { at: number; text?: string } {
+	return { at: Date.parse(note.at) || 0, ...(note.text ? { text: note.text } : {}) };
+}
+
 /** `work` over every item, at most `limit` at once, with the results in the items' order. */
-async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimited<T, R>(
+	items: readonly T[],
+	limit: number,
+	work: (item: T) => Promise<R>,
+): Promise<R[]> {
 	const results: R[] = new Array(items.length);
 	let next = 0;
 	const worker = async () => {

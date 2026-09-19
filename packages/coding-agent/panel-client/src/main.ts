@@ -17,6 +17,7 @@ import { modelsView } from "./views/models.js";
 import { overviewView } from "./views/overview.js";
 import { policiesView } from "./views/policies.js";
 import { queueView } from "./views/queue.js";
+import { reportsView, reportView } from "./views/reports.js";
 import { reposView, repoView } from "./views/repos.js";
 import { runView } from "./views/run.js";
 import { runsView } from "./views/runs.js";
@@ -42,6 +43,7 @@ const DESTINATIONS: Destination[] = [
 	{ route: "", label: "Overview", key: "o" },
 	{ route: "queue", label: "Queue", key: "q", also: ["queues"] },
 	{ route: "runs", label: "Runs", key: "r" },
+	{ route: "reports", label: "Reports", key: "t" },
 	{ route: "repos", label: "Repos", key: "p" },
 	{ route: "usage", label: "Usage", key: "c" },
 	{ route: "fleet", label: "Fleet", key: "f" },
@@ -218,6 +220,9 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 			return boardView(params);
 		case "runs":
 			return runsView(params);
+		case "reports":
+			// `#/reports/<kind>/<owner>/<name>/<id>` is one report; the id is those four parts.
+			return parts.length === 5 ? reportView(parts.slice(1).join("/")) : reportsView(params);
 		case "usage":
 			return usageView(params);
 		case "repos":

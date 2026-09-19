@@ -164,6 +164,15 @@ export {
 export type { WorkflowOrigin } from "./github-actions.js";
 export { localIdentity, parseGitHubRemote, queueDirFor, resolveRepoIdentity } from "./identity.js";
 export { type LintFindings, parseLintFindings } from "./lint-findings.js";
+export {
+	appendRunNote,
+	latestNotes,
+	MAX_NOTE_CHARS,
+	RUN_NOTES_FILE,
+	type RunNote,
+	readRunNotes,
+	runNotesPath,
+} from "./notes.js";
 export { newPlanId, type PlanRecord, planFileFor, readPlanRecord, writePlanRecord } from "./plans.js";
 export { GitHubPublisher, type GitHubPublisherOptions, pullRequestBody, pullRequestTitle } from "./publish.js";
 export { classifyChange } from "./report/classify.js";
@@ -180,6 +189,7 @@ export {
 	formatUsd,
 	OUTCOME_LABELS,
 	runReportFileName,
+	shortTitle,
 	TASK_REPORTS_DIR,
 	taskReportPath,
 } from "./report/format.js";
@@ -206,13 +216,18 @@ export type {
 } from "./report/model.js";
 export {
 	MAX_TABLE_ROWS,
+	NEEDS_KEY,
 	type NeedsItem,
 	type NeedsKind,
+	needsItemKeys,
 	needsYou,
 	type RenderedReport,
 	RUN_ERROR_NEED,
 	renderReport,
+	reportRunId,
+	splitNeedsYou,
 	summarize,
+	type WrittenNeeds,
 } from "./report/render.js";
 export { type RunReportOptions, writeReportFiles, writeRunReport } from "./report/write.js";
 export { type PruneResult, pruneQueueHistory } from "./retention.js";
@@ -324,6 +339,7 @@ export {
 	type SupervisorRun,
 	slugify,
 	startSupervisorHeartbeat,
+	taskBranchName,
 } from "./store.js";
 export {
 	DEFAULT_STUCK_THRESHOLDS,

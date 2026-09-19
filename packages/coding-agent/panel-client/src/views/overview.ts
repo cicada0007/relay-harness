@@ -14,6 +14,7 @@ import type {
 	PanelRunStart,
 	PanelTask,
 } from "../../../src/panel/api-types.js";
+import { reportHref } from "../../../src/panel/report-filters.js";
 import { runsHref } from "../../../src/panel/run-filters.js";
 import { api, queuePath, taskPath } from "../api.js";
 import { type Child, h, replace, statusChip } from "../dom.js";
@@ -33,6 +34,7 @@ import {
 	utcDay,
 } from "../format.js";
 import { ATTACHED_RUN_NOTE, act, linkTile, pageHead, pricesNote, runButton, section, sparkline, table } from "../ui.js";
+import { needsChecklist, openCount } from "./needs.js";
 import type { View } from "./types.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -80,7 +82,7 @@ export function overviewView(): View {
 					: h("p", { class: "loading" }, indicatorError ?? "Measuring the last 30 days…"),
 			),
 			liveSection(data, refresh),
-			needsYouSection(data.needsYou),
+			needsYouSection(data.needsYou, refresh),
 			data.stopped.length > 0
 				? section(
 						"Stopped mid-attempt",
@@ -284,39 +286,29 @@ function statusSection(data: PanelOverview): HTMLElement {
 	);
 }
 
-/** "Needs you" from the latest run report: the report's own items, rendered as the report is, each opening it. */
-function needsYouSection(needs: PanelNeedsYou | undefined): HTMLElement | null {
+/**
+ * "Needs you" from the latest run report: the report's own items, rendered as the report is, each opening it. Each can
+ * be ticked once done (DASH-08), which keeps a note beside the run; the count leaves out what is done.
+ */
+function needsYouSection(needs: PanelNeedsYou | undefined, refresh: () => Promise<void>): HTMLElement | null {
 	if (!needs) return null;
-	const report = `#/${queuePath(needs.queueKey)}/runs/${encodeURIComponent(needs.runId)}?tab=report`;
+	const report = reportHref(needs.reportId);
 	return section(
 		"Needs you",
 		h(
 			"p",
 			{ class: "muted" },
+			needs.items.length > 0 ? h("strong", { class: "needs-count" }, `${openCount(needs.items)}. `) : null,
 			`From the latest run report: ${needs.queueName}, ${needs.finishedAt ? `the run that ended ${dateTime(needs.finishedAt)}` : "a run that stopped without finishing"}. `,
 			h("a", { href: report }, "Open the report"),
 		),
 		needs.items.length === 0
 			? h("p", { class: "faint" }, "Nothing: the report lists nothing that needs you.")
-			: h(
-					"ul",
-					{ class: "rows needs" },
-					needs.items.map((item) => {
-						const text = h("span", { class: "item" });
-						// The server renders each item as it renders the report: raw HTML as text, and only safe links kept.
-						text.innerHTML = item.html;
-						return h(
-							"li",
-							{},
-							text,
-							h(
-								"div",
-								{ class: "side-actions" },
-								h("a", { class: "button quiet", href: report }, "In the report"),
-							),
-						);
-					}),
-				),
+			: needsChecklist(needs.items, {
+					reportId: needs.reportId,
+					onMarked: () => void refresh(),
+					actions: () => h("a", { class: "button quiet", href: report }, "In the report"),
+				}),
 	);
 }
 

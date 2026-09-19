@@ -34,6 +34,7 @@ import { type GitHubHistorySource, GitHubReader } from "./github-reader.js";
 import { HttpError } from "./http.js";
 import { openLiveStream, streamRoute } from "./live.js";
 import { PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
+import { PanelReports } from "./reports.js";
 import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
 import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
@@ -153,6 +154,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
 		remoteAgent: options.remoteAgent ?? remoteAgent,
 		suggestions: options.suggestions ?? new TaskSuggestions(),
+		reports: new PanelReports(state),
 		...(options.push ? { push: options.push } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 	};

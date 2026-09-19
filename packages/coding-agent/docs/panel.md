@@ -37,14 +37,14 @@ was started; press Ctrl+C there to stop it. Run this again for another link.
 
 - **It runs on your machine.** The server listens on `127.0.0.1` only, and nothing in it loads from another host.
 - **It is its own process.** Queue runs and the daemon never wait on it, and `relay queue` works without it. On a paid plan, closing the panel, or pressing Ctrl+C where it runs, stops nothing else. On Free, a run started from the panel stops with it ([Runs on Free](#runs-on-free)).
-- **It keeps nothing of its own** beyond its audit log, one preference (the benchmark folder, in `~/.relay/agent/panel.json`), and, while it runs, the two files a second start finds it by ([Opening it again](#opening-it-again)). Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
+- **It keeps nothing of its own** beyond its audit log, one preference (the benchmark folder, in `~/.relay/agent/panel.json`), the items you tick off a report's Needs you (a note beside their run, [Reports](#reports)), and, while it runs, the two files a second start finds it by ([Opening it again](#opening-it-again)). Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
 - **It reads each run log once.** At start it reads every run log, and after that only the lines appended since, so listing thousands of runs costs a look at each file rather than a read of it. A line still being written waits for its end. A log that shrank or was replaced is read again from the start. There is no database: the logs are the only record, as in the terminal.
-- **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal.
+- **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal, with one exception: ticking a report's Needs you items, which only keeps a note for you and changes nothing a run or the terminal reads.
 - **It is held to your plan, as the terminal is.** On Free, adding work is refused while another repository's queue has work in it, and starting a run while another repository is being worked ([Plans](plans.md)). A run it starts on Free works while the panel is open, as a run in a terminal does.
 
 ## Pages
 
-The left navigation follows the brief's order, with Usage after Repos. Every page is there on every plan. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `p` Repos, `c` Usage, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
+The left navigation follows the brief's order, with Reports after Runs and Usage after Repos. Every page is there on every plan. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `t` Reports, `p` Repos, `c` Usage, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
 
 Every page reads in the light and the dark theme, which follows your system. Text meets WCAG AA contrast against what it is drawn on (4.5:1), and focus rings and the bars that carry numbers 3:1; a test computes both from the stylesheet's own colours, in both themes. Every control can be reached and used from the keyboard, with a visible focus ring (`test/panel-a11y.test.ts`).
 
@@ -104,6 +104,7 @@ Before a queue's first task runs, the panel shows the lines the terminal shows (
   - **Task horizon** and **continual learning** say **not yet measurable**, and why: the horizon needs a calibrated estimate of human time, and learning needs tasks split between learning on, off and frozen. Their counters (the parked-task rate, and refinements written) are shown anyway.
 - **Running now:** a card per running task, with its repository, turn, time, spend, model, the last thing it did, and when its run stops starting tasks.
 - **Needs you:** the "Needs you" list of the newest run report, item for item, each opening the report. The panel gathers it from the run's log with the report's own code, so it lists what the report lists. The error that stopped a run is in no log, so it is read back from the written report. If the repository cannot be read, the Overview leaves the list out rather than fail.
+  - Each item has a checkbox. Tick it once you have dealt with it: it is struck through, with when, and the count above the list ("3 open, 2 done") leaves it out. Untick it to show it as open again. A tick here and a tick on the [Reports](#reports) page are the same note.
 - **Stopped mid-attempt** (resumes when its queue runs) and **parked, waiting on you** (with Retry).
 - **What it cost:** today, 7 days and 30 days against the ceilings, by repository and by model. Each tile and row opens the runs that spent it.
 
@@ -140,7 +141,7 @@ A run opens on:
   - **By keyboard.** Every control is a button, link, field or menu. The arrow keys move between the Timeline, Tasks and Report tabs. The pane takes focus, so the arrow keys, Page Up and Home scroll it.
   - `GET /api/queues/<owner>/<name>/runs/<id>/events` pages a run's events, each with its index in the log: `before=<index>` gives the newest events below it (without a cursor, below the end), `after=<index>` the oldest above it, and `type` (comma-separated or repeated), `task` and `q` keep only what the timeline's filters keep. `limit` is at most 200; `turn=<n>` also answers where turn n is. The answer counts the matching events on either side of the page and each type the run wrote. It pages the events the panel already holds, so asking never reads the log again. `…/tasks` sums what each task used in the run, for the Tasks tab.
 - **Tasks:** the run's tokens by bucket (input, output, cache read, and cache write, drawn apart), then each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, the budget that bound each attempt a budget stopped, and the Decider's review.
-- **Report:** the run report.
+- **Report:** the run report, with a link to it on the [Reports](#reports) page, where its Needs you can be ticked off.
 
 Its header says how many tokens the run used and which budgets bound, and a timeline's attempt line says its tokens and when its budget ran out.
 
@@ -157,6 +158,20 @@ On Free, work runs only while something you have open is running it: a terminal,
 - **Closing the panel stops it.** Ctrl+C, closing its terminal, or stopping the process any other way — even a `kill -9` — stops the run, and its running attempt goes back to the queue and resumes on the next run, exactly as after `relay queue stop`. When the panel shuts down it stops the run itself; when it cannot, the run notices within a few seconds that the panel is gone.
 - **Pro, Team and Enterprise** start the same controls detached: the run keeps going after the panel closes.
 - **From relayevals.com**, nobody is at the machine, so a run started there is unattended and refused on Free ([Remote](remote.md)).
+
+### Reports
+
+Every report on the machine, newest first: each run's report, from its queue's `reports/` folder, and each finished task's report, read with git from the task's branch ([Reports](queue.md#reports)). Filter by repository, by kind (run or task) and by when it was written. Each row shows when it was written, its title, its run or its task and branch, and how its tasks ended (verified, parked, taken off the queue). A task whose branch has been deleted has no report to read, so it is not listed.
+
+A report opens rendered as the run page renders it, with **Needs you** as a checklist in its place:
+- **Ticking an item** keeps a note beside its run, in `runs/<id>/notes.jsonl`: when, which item, whether it is done, and any words you gave with it. Unticking it adds another note; nothing is ever rewritten. The report file, the branch and the repository do not change.
+- **One item, one note.** An item is known by a key made from its words, so the same item on a run's report, on a task's report from that run, and on the Overview is ticked once for all three.
+- **A task's report** takes its notes to the run its header names. When that run is not on this machine, or did not work the task, the report is shown and its items cannot be ticked.
+- **Links:** a run's report links to each of its tasks' reports, and a task's report to its run's. Both open their run, and a task's report opens its task.
+
+The notes stay on this machine. They are not synced to relayevals.com, and no run, report or command reads them; retention deletes them with their run. The audit log records each tick as `report.needs-you` with the item's key and whether it is done, never the item's words or yours.
+
+`GET /api/reports` lists them, with `repo`, `kind` (`run` or `task`), `since` (a UTC day, `YYYY-MM-DD`) and `window` (days) as filters. `GET /api/reports/<kind>/<owner>/<name>/<id>` renders one, and `POST /api/reports/<kind>/<owner>/<name>/<id>/needs-you/<key>/done` ticks an item, or unticks it with `{"done": false}`, and can carry `text`.
 
 ### Repos
 
@@ -289,7 +304,7 @@ Every change made from the panel, newest first, with before and after where ther
 - **Changes.** A change must come from the panel's own page.
 - **Live streams.** The streams a page follows need the same sign-in as every other request, and each sends only what the page could ask for itself.
 - **Content policy.** The page allows scripts, styles and requests from the panel only.
-- **Run reports.** They are shown with any HTML turned into text. Links other than http(s), mailto and in-page ones are dropped, and images show as their alt text, so a report never makes the browser fetch anything.
+- **Reports.** They are shown with any HTML turned into text. Links other than http(s), mailto and in-page ones are dropped, and images show as their alt text, so a report never makes the browser fetch anything. A task's report is read only from the branch the queue made for that task, at the path it recorded, never from another branch or file, whatever `queue.json` says.
 - **Secrets.** Keys, tokens and account files are never sent to the page. It says only whether something is connected.
 
 ## Performance
@@ -299,6 +314,7 @@ The panel has no database. It reads the run logs the engine writes: every one wh
 | What | Target | Measured on 19 Sep 2026, on a laptop |
 |---|---|---|
 | The Runs list, once the logs are read | under 300 ms | about 70 ms; the first read, at start, about 300 ms |
+| The Reports list, 5,000 run reports | under 300 ms, as the Runs list | about 60 ms once each report's heading was read; the first read about 160 ms |
 | A run page's first data | under 1 s | about 20 ms for a log not read yet, 3 ms for one already read: the newest 200 events, then the run's summary |
 | A run page's first paint | under 1 s | about 120 ms |
 | A new record reaching an open page | under 2 s | held by a test |

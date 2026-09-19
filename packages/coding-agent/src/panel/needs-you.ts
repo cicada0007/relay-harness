@@ -7,6 +7,10 @@
  *
  * Gathering reads git and each check's JUnit output, so the list is kept until the run's log, its queue, its setup
  * record or its blueprint changes, and the Overview's live refresh does not run git on every turn of another run.
+ *
+ * Each item carries its key (`needsItemKeys`), the same one the Report page gives the item as the written report says
+ * it, so a person's note on it (DASH-08) is found from either page. Which items are done is not kept here: the notes
+ * are read on each request (`PanelState.overview`), since a tick changes nothing this list is gathered from.
  */
 
 import { readFile, stat } from "node:fs/promises";
@@ -15,10 +19,12 @@ import {
 	BLUEPRINT_PATH,
 	collectReport,
 	type LoggedEvent,
+	needsItemKeys,
 	needsYou,
 	type QueueFile,
 	RUN_ERROR_NEED,
 	setupRecordPath,
+	splitNeedsYou,
 } from "@relay/supervisor";
 import type { PanelNeedsYou, PanelRunSummary } from "./api-types.js";
 import { renderInline } from "./markdown.js";
@@ -35,12 +41,27 @@ export interface NeedsYouSource {
 	log: RunLog;
 	/** The report the run wrote. */
 	reportFile: string;
+	/** Its id on the Report page. */
+	reportId: string;
 }
 
-export class NeedsYouReader {
-	private kept: { stamp: string; totals: RunTotals; view: PanelNeedsYou } | undefined;
+/** The items as gathered, before the notes say which are done. */
+export type GatheredNeeds = Omit<PanelNeedsYou, "open">;
 
-	async read(source: NeedsYouSource): Promise<PanelNeedsYou> {
+export class NeedsYouReader {
+	private kept: { stamp: string; totals: RunTotals; view: GatheredNeeds } | undefined;
+
+	/**
+	 * The keys of the items last gathered for a run, as the Overview showed them. Gathering reads the repository and the
+	 * setup record as they are now, so an item's words can differ from the written report's; the Overview's tick on
+	 * such an item is still one it showed, and is taken (DASH-08).
+	 */
+	keptKeys(queueKey: string, runId: string): string[] {
+		const view = this.kept?.view;
+		return view && view.queueKey === queueKey && view.runId === runId ? view.items.map((item) => item.key) : [];
+	}
+
+	async read(source: NeedsYouSource): Promise<GatheredNeeds> {
 		const { dir, file, run, log, reportFile } = source;
 		const stamp = [
 			source.queueKey,
@@ -68,12 +89,20 @@ export class NeedsYouReader {
 			finishedAt: run.finishedAt ?? run.startedAt,
 			...(error ? { error } : {}),
 		});
-		const view: PanelNeedsYou = {
+		const items = needsYou(data);
+		const keys = needsItemKeys(items.map((item) => item.text));
+		const view: GatheredNeeds = {
 			queueKey: source.queueKey,
 			queueName: source.queueName,
 			runId: run.id,
+			reportId: source.reportId,
 			...(run.finishedAt === undefined ? {} : { finishedAt: run.finishedAt }),
-			items: needsYou(data).map((item) => ({ kind: item.kind, text: item.text, html: renderInline(item.text) })),
+			items: items.map((item, index) => ({
+				key: keys[index] ?? "",
+				kind: item.kind,
+				text: item.text,
+				html: renderInline(item.text),
+			})),
 		};
 		this.kept = { stamp, totals: log.totals, view };
 		return view;
@@ -82,11 +111,9 @@ export class NeedsYouReader {
 
 /** The error that stopped the run, as its report's "Needs you" says it, or undefined when the report names none. */
 export function runError(report: string): string | undefined {
-	const needs = report.split("\n## Needs you\n")[1]?.split("\n## ")[0] ?? "";
-	const prefix = `- [ ] ${RUN_ERROR_NEED}`;
-	const line = needs.split("\n").find((candidate) => candidate.startsWith(prefix));
+	const item = splitNeedsYou(report)?.items.find((candidate) => candidate.startsWith(RUN_ERROR_NEED));
 	// The report ends each item as a sentence; the item itself is written without the full stop.
-	return line?.slice(prefix.length).replace(/\.$/u, "") || undefined;
+	return item?.slice(RUN_ERROR_NEED.length).replace(/\.$/u, "") || undefined;
 }
 
 async function mtime(file: string): Promise<number> {

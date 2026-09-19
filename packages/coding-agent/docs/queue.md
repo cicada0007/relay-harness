@@ -393,6 +393,7 @@ The report shows spend, not tokens. Each attempt's `attempt.finished` also recor
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch, and its pull request body is the same text.
 - **Run report:** each run writes one under the queue's `reports/` folder, including a run that an error stopped.
 - **Status:** `relay status` shows the queue for the repository you are in: tasks by status, what is running, and where the last run report is.
+- **In the panel:** the Reports page lists both kinds and shows each one with its Needs you as a checklist. Ticking an item keeps a note beside its run, in `runs/<id>/notes.jsonl`; the report and the branch do not change ([Reports](panel.md#reports)).
 
 ## The blueprint
 

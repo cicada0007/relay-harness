@@ -3,6 +3,7 @@
  * every task in a run; a task's report on its branch, and its pull request body, are the same rendering of one task.
  */
 
+import { createHash } from "node:crypto";
 import { BLUEPRINT_PATH } from "../blueprint.js";
 import { LOCAL_CHECKS } from "../checks.js";
 import type { GateResult } from "../types.js";
@@ -407,6 +408,67 @@ function needsLines(data: ReportData): string[] {
 	const items = needsYou(data);
 	return items.length > 0 ? items.map((item) => `- [ ] ${endSentence(item.text)}`) : ["Nothing."];
 }
+
+/** The run a written report names in its header line, which `headerLine` starts `Run <id> on`. */
+export function reportRunId(report: string): string | undefined {
+	return /^Run (\S+) on /u.exec(report.split("\n", 2)[1] ?? "")?.[1];
+}
+
+const NEEDS_HEADING = "\n## Needs you\n";
+const NEEDS_KEY_CHARS = 16;
+const NEEDS_ITEM = /^- \[[ xX]\] (.*)$/u;
+
+/** A written report cut around its "Needs you" items, which are given as the report writes them. */
+export interface WrittenNeeds {
+	/** The report up to and including its "Needs you" heading line. */
+	before: string;
+	/** Each item without its `- [ ] `, as `needsLines` wrote it: a full stop added where it had no end. */
+	items: string[];
+	/** The report from the heading after "Needs you" on. */
+	after: string;
+}
+
+/**
+ * A written report's "Needs you" items, and the report around them (DASH-08): the inverse of `needsLines`, so the panel
+ * can show a report with its checklist in place. Undefined when the report has no such section. "Nothing." is no item.
+ */
+export function splitNeedsYou(report: string): WrittenNeeds | undefined {
+	const heading = report.indexOf(NEEDS_HEADING);
+	if (heading < 0) return undefined;
+	const start = heading + NEEDS_HEADING.length;
+	const next = report.indexOf("\n## ", start);
+	const end = next < 0 ? report.length : next;
+	const items: string[] = [];
+	for (const line of report.slice(start, end).split("\n")) {
+		const item = NEEDS_ITEM.exec(line);
+		// A line that starts no item is the one before it going on, as an item with a line break is written.
+		if (item) items.push(item[1] ?? "");
+		else if (items.length > 0) items[items.length - 1] += `\n${line}`;
+	}
+	return {
+		before: report.slice(0, start),
+		items: items.map((item) => item.trimEnd()),
+		after: next < 0 ? "" : report.slice(next + 1),
+	};
+}
+
+/**
+ * A key for each "Needs you" item, so a person's note on it (`notes.ts`) finds it again: the same whether the item is
+ * given as `needsYou` gathers it or as the written report says it, which ends it with a full stop. It is a hash of the
+ * words, so the note and the audit log never repeat them; the same words twice in one report get `-2`, `-3`.
+ */
+export function needsItemKeys(texts: readonly string[]): string[] {
+	const seen = new Map<string, number>();
+	return texts.map((text) => {
+		const hash = createHash("sha256").update(text.trim().replace(/\.$/u, "")).digest("hex").slice(0, NEEDS_KEY_CHARS);
+		const count = (seen.get(hash) ?? 0) + 1;
+		seen.set(hash, count);
+		return count === 1 ? hash : `${hash}-${count}`;
+	});
+}
+
+/** What `needsItemKeys` gives: sixteen hex digits, and `-<n>` for a repeat. */
+export const NEEDS_KEY = /^[0-9a-f]{16}(?:-[1-9]\d{0,3})?$/u;
 
 function tasksLines(data: ReportData, collapse: Collapse): string[] {
 	if (data.tasks.length === 0) {
