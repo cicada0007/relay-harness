@@ -117,10 +117,10 @@ replace(
 					"div",
 					{ class: "brakes", role: "group", "aria-label": "Brakes" },
 					confirmButton("Pause all", "Click again to pause all", () => {
-						api.post<{ paused: number; pausing: number }>("brakes/pause-all")
+						api.post<{ paused: number }>("brakes/pause-all")
 							.then((result) =>
 								toast(
-									`Paused ${result.paused} ${result.paused === 1 ? "queue" : "queues"}.${result.pausing > 0 ? ` ${result.pausing === 1 ? "The running attempt stops" : `${result.pausing} running attempts stop`} at the end of the turn and ${result.pausing === 1 ? "resumes" : "resume"} on the next run.` : ""}`,
+									`Paused ${result.paused} ${result.paused === 1 ? "queue" : "queues"}. Running attempts finish first.`,
 								),
 							)
 							.catch((error: Error) => toast(error.message, "error"));

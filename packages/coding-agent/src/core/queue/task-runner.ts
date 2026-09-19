@@ -22,7 +22,8 @@
  * each session and as each turn ends.
  *
  * A pause stops the session at the end of a turn too, but the attempt is not over: its session and checkpoint are kept,
- * and the next run resumes it where it stopped (D-40, DASH-10). A resume sent before that turn ends calls it off.
+ * and the next run resumes it where it stopped (D-40, DASH-10). A resume sent before that turn ends calls it off. Only a
+ * pause now sends one; a queue that drains sends the attempt nothing, and it goes on to its end.
  */
 
 import { existsSync } from "node:fs";

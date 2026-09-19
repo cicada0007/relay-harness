@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	CONTROL_FILE,
 	ControlFollower,
-	pauseQueueWork,
+	pauseQueueNow,
 	pausesAsked,
+	pausingAttempts,
 	readControl,
 	resumeQueueWork,
 	sendControl,
@@ -93,7 +94,7 @@ describe("control channel", () => {
 		expect([...pausesAsked(await readControl(dir))]).toEqual([["t0002", bare]]);
 	});
 
-	it("pauses the attempts a live run is working with the queue, and resumes the ones still pausing", async () => {
+	it("pauses now the attempts a live run is working with the queue, and resumes the ones still pausing", async () => {
 		const store = await QueueStore.init(join(dir, "queue"), {
 			repo: { owner: "local", name: "repo", path: dir },
 			baseBranch: "main",
@@ -106,7 +107,7 @@ describe("control channel", () => {
 		});
 
 		// No run works the queue: only the queue pauses, since nothing would read a command.
-		expect(await pauseQueueWork(store, "before the run", 100)).toEqual({
+		expect(await pauseQueueNow(store, "before the run", 100)).toEqual({
 			paused: { at: 100, reason: "before the run" },
 			commands: [],
 		});
@@ -114,23 +115,51 @@ describe("control channel", () => {
 
 		// A live run: this process stands in for it. Its running attempt is asked to pause, the waiting task is not.
 		writeFileSync(join(queueDir, "supervisor.pid"), `${process.pid}\n`);
-		const paused = await pauseQueueWork(store, "lunch", 200);
+		const paused = await pauseQueueNow(store, "lunch", 200);
 		expect(paused.paused).toEqual({ at: 200, reason: "lunch" });
 		expect(paused.commands).toEqual([
 			{ action: "pause", taskId: "t0001", reason: "lunch", id: expect.any(String), at: 200 },
 		]);
+		expect([...(await pausingAttempts(store)).keys()]).toEqual(["t0001"]);
 		const resumed = await resumeQueueWork(store, 300);
 		expect(resumed).toEqual({
 			resumed: true,
 			commands: [{ action: "resume", taskId: "t0001", id: expect.any(String), at: 300 }],
 		});
-		// Nothing is pausing now, so a second resume sends nothing.
+		// A drain sends nothing, so nothing is pausing and its resume sends nothing either.
+		expect(await pausingAttempts(store)).toEqual(new Map());
 		await store.pause("again", 400);
 		expect((await resumeQueueWork(store, 500)).commands).toEqual([]);
 		expect((await readControl(queueDir)).map((command) => command.action)).toEqual(["pause", "resume"]);
 
 		await store.quarantine("a leaked key");
 		await expect(resumeQueueWork(store)).rejects.toThrow("quarantined");
+	});
+
+	it("counts a pause as pausing only for the attempt it was sent to, not the one that resumes its session", async () => {
+		const store = await QueueStore.init(join(dir, "queue"), {
+			repo: { owner: "local", name: "repo", path: dir },
+			baseBranch: "main",
+		});
+		await store.addTask({ title: "Running", brief: "Running" });
+		await store.update("t0001", (task) => {
+			task.status = "running";
+			task.startedAt = 100;
+		});
+		writeFileSync(join(store.dir, "supervisor.pid"), `${process.pid}\n`);
+		await pauseQueueNow(store, "lunch", 200);
+		expect([...(await pausingAttempts(store)).keys()]).toEqual(["t0001"]);
+
+		// That attempt stopped at its turn's end; the queue was resumed with no run working it, and a new run claimed the
+		// task again. The old pause stopped the old session: it is not this one's, and a resume sends it nothing.
+		await store.resume();
+		await store.update("t0001", (task) => {
+			task.startedAt = 300;
+		});
+		expect(await pausingAttempts(store)).toEqual(new Map());
+		await store.pause("drained", 400);
+		expect(await resumeQueueWork(store, 500)).toEqual({ resumed: true, commands: [] });
+		expect((await readControl(store.dir)).map((command) => command.action)).toEqual(["pause"]);
 	});
 
 	it("reads nothing while there is no file, and starts over when the file is replaced", async () => {

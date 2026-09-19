@@ -34,7 +34,8 @@ import {
 	newRunId,
 	orderedTasks,
 	type PlannedTask,
-	pauseQueueWork,
+	pauseQueueNow,
+	pausingAttempts,
 	priorityFromLabels,
 	pruneQueueHistory,
 	type QueueFile,
@@ -907,17 +908,33 @@ async function queueStop(args: string[], cwd: string): Promise<number> {
 }
 
 /**
- * Pauses the queue, and each attempt its run is working at the end of its turn (DASH-10): the attempt keeps its session
- * and goes back to the queue, the run stops, and the next run resumes the session where it stopped.
+ * ── TWO PAUSES (DASH-10) ──
+ *
+ * `relay queue pause` drains, as it always has: the queue takes no new task, and the attempts a run is working finish.
+ * `--now` also stops each of those attempts at the end of its current turn: it keeps its session and goes back to the
+ * queue, the run stops, and the next run resumes the session where it stopped (D-40).
  */
 async function queuePause(args: string[], cwd: string): Promise<number> {
-	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
+	const { values, positionals } = parseArgs({
+		args,
+		strict: true,
+		allowPositionals: true,
+		options: { now: { type: "boolean" } },
+	});
 	const { store } = await openQueue(cwd);
-	const { paused, commands } = await pauseQueueWork(store, positionals.join(" "));
+	const reason = positionals.join(" ");
+	if (!values.now) {
+		const paused = await store.pause(reason);
+		console.log(
+			`Queue paused${paused.reason ? `: ${paused.reason}` : ""}. A run working it finishes its current attempts, then stops. Resume with ${APP_NAME} queue resume.`,
+		);
+		return 0;
+	}
+	const { paused, commands } = await pauseQueueNow(store, reason);
 	const attempts = commands.map((command) => command.taskId);
 	const running =
 		attempts.length === 0
-			? "No task starts until it is resumed."
+			? "No run is working it, so no attempt had to stop. No task starts until it is resumed."
 			: `${attempts.length === 1 ? `The running attempt (${attempts[0]}) stops` : `The running attempts (${attempts.join(", ")}) stop`} at the end of the current turn and go${attempts.length === 1 ? "es" : ""} back to the queue; the next run resumes ${attempts.length === 1 ? "its session" : "their sessions"}.`;
 	console.log(
 		`Queue paused${paused.reason ? `: ${paused.reason}` : ""}. ${running} Resume with ${APP_NAME} queue resume.`,
@@ -1091,11 +1108,12 @@ async function queueMessage(args: string[], cwd: string): Promise<number> {
 			`Task ${id} is not running in a live run, so nothing would read the message. Give it to the task's next attempt with ${APP_NAME} queue retry ${id} --note <text> once it is parked.`,
 		);
 	}
-	// DASH-10: the queue's pause stops this attempt at the end of its turn, before it would read the message, and the next
-	// run reads only what is sent after it starts. Refused, rather than lost.
-	if ((await store.read()).paused) {
+	// DASH-10: an attempt paused with --now or from its run page stops at the end of its turn, before it would read the
+	// message, and the next run reads only what is sent after it starts. Refused, rather than lost. A drained queue sends
+	// no pause, so its running attempt reads messages to its end.
+	if ((await pausingAttempts(store)).has(id)) {
 		throw new Error(
-			`The queue is paused, so ${id} stops at the end of its turn before reading the message. Resume it with ${APP_NAME} queue resume first.`,
+			`${id} is pausing: it stops at the end of its turn before reading the message. Resume it with ${APP_NAME} queue resume first.`,
 		);
 	}
 	await sendControl(dir, { action: "message", taskId: id, text });

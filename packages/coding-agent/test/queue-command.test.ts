@@ -187,37 +187,64 @@ describe("relay queue add, list and rm", () => {
 		expect(printed()).toContain("No run is working this queue.");
 	});
 
-	it("pauses the attempt a live run is working at the end of its turn, and a resume lets it go on (DASH-10)", async () => {
+	it("drains by default and pauses now with --now, and a resume sends a resume only after --now (DASH-10)", async () => {
 		await runQueueCommand(["add", "First task"], repo);
 		await runQueueCommand(["add", "Second task"], repo);
 		const identity = await resolveRepoIdentity(repo);
 		const dir = queueDirFor(supervisorHome(), identity);
 		const store = new QueueStore(dir);
+		const control = async () => (await readControl(dir)).map((command) => [command.action, command.taskId]);
+		// With no run working the queue, --now has no attempt to stop: it pauses the queue only.
+		logSpy.mockClear();
+		expect(await runQueueCommand(["pause", "--now"], repo)).toBe(0);
+		expect(printed()).toContain(
+			"No run is working it, so no attempt had to stop. No task starts until it is resumed.",
+		);
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect(await control()).toEqual([]);
+
 		await store.update("t0001", (task) => {
 			task.status = "running";
+			task.startedAt = Date.now() - 1_000;
 		});
 		// A live run working t0001: this process stands in for it.
 		writeFileSync(join(dir, "supervisor.pid"), `${process.pid}\n`);
-		logSpy.mockClear();
 
+		// The default is a drain, as before: the attempt is sent nothing, finishes, and reads messages to its end.
+		logSpy.mockClear();
 		expect(await runQueueCommand(["pause", "lunch"], repo)).toBe(0);
+		expect(printed()).toContain("Queue paused: lunch. A run working it finishes its current attempts, then stops.");
+		expect((await store.read()).paused?.reason).toBe("lunch");
+		expect(await control()).toEqual([]);
+		expect(await runQueueCommand(["message", "t0001", "use the fixture"], repo)).toBe(0);
+		logSpy.mockClear();
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect(printed()).toContain(`Queue resumed. The run working it (pid ${process.pid}) goes on.`);
+		expect(await control()).toEqual([["message", "t0001"]]);
+
+		// --now pauses the queue and sends the attempt a pause: it stops at the end of its turn.
+		logSpy.mockClear();
+		expect(await runQueueCommand(["pause", "--now", "lunch"], repo)).toBe(0);
 		expect(printed()).toContain(
 			"Queue paused: lunch. The running attempt (t0001) stops at the end of the current turn and goes back to the queue; the next run resumes its session.",
 		);
+		expect((await store.read()).paused?.reason).toBe("lunch");
 		// The attempt stops at the end of this turn, before it would read a message: refused, not lost.
 		await expect(runQueueCommand(["message", "t0001", "use the fixture"], repo)).rejects.toThrow(
-			"The queue is paused, so t0001 stops at the end of its turn before reading the message.",
+			"t0001 is pausing: it stops at the end of its turn before reading the message.",
 		);
+		logSpy.mockClear();
 		expect(await runQueueCommand(["resume"], repo)).toBe(0);
 		expect(printed()).toContain(
 			`Queue resumed. The run working it (pid ${process.pid}) goes on, and t0001 does not pause.`,
 		);
-		const control = (await readControl(dir)).map((command) => [command.action, command.taskId]);
-		expect(control).toEqual([
+		expect(await control()).toEqual([
+			["message", "t0001"],
 			["pause", "t0001"],
 			["resume", "t0001"],
 		]);
 		expect((await store.read()).paused).toBeUndefined();
+		expect(formatCommandHelp(["queue", "pause"])).toContain("--now");
 	});
 
 	it("moves, re-budgets, splits and cancels waiting tasks, and messages only a running one", async () => {

@@ -4,7 +4,7 @@
  */
 
 import {
-	pauseQueueWork,
+	pauseQueueNow,
 	pruneQueueHistory,
 	type QueueFile,
 	QueueStore,
@@ -17,12 +17,12 @@ import {
 	addSuggestedQueueTask,
 	budgetQueueTask,
 	cancelQueueTask,
+	drainQueue,
 	findQueueTask,
 	messageQueueTask,
 	moveQueueTask,
 	openQueueScope,
 	pauseAllQueues,
-	pauseQueue,
 	pausingRefusal,
 	type QueueScope,
 	quarantineQueue,
@@ -577,17 +577,14 @@ async function queueRoute(
 			break;
 		case "pause":
 			if (method === "POST") {
-				// DASH-10: the attempts a live run is working stop at the end of their turn, and resume on the next run.
-				const { paused, commands } = await pauseQueue(
+				// DASH-10: the queue page's Drain. The attempts a run is working finish; only the run page's Pause stops
+				// them at the end of their turn.
+				const paused = await drainQueue(
 					scope,
 					typeof body.reason === "string" ? body.reason : "paused from the panel",
 				);
-				const pausing = commands.map((command) => command.taskId);
-				await audit.append("queue.pause", key, {
-					...(paused.reason ? { reason: paused.reason } : {}),
-					...(pausing.length > 0 ? { pausing } : {}),
-				});
-				return { ...paused, pausing };
+				await audit.append("queue.pause", key, { ...(paused.reason ? { reason: paused.reason } : {}) });
+				return paused;
 			}
 			break;
 		case "resume":
@@ -707,10 +704,11 @@ async function runChanges(
  *
  * `POST queues/<key>/runs/<id>/pause | resume | message | stop`. Each is the queue's own control, held to the run the
  * page shows, so none can do what the queue page or `relay queue` cannot:
- * - pause pauses the queue, and each attempt the run is working stops at the end of its turn and resumes on the next
- *   run (D-64: a pause on the control channel). Only a live run can be paused;
- * - resume lifts the queue's pause, and an attempt still finishing the turn it was asked to pause at goes on. It says
- *   whether a run is working the queue, so the page can offer to start one;
+ * - pause is pause now (`pauseQueueNow`): it pauses the queue, and each attempt the run is working stops at the end of
+ *   its turn and resumes on the next run (D-64: a pause on the control channel). The queue page's Drain lets them
+ *   finish instead. Only a live run can be paused;
+ * - resume lifts the queue's pause, however it was paused, and an attempt still finishing the turn it was asked to
+ *   pause at goes on. It says whether a run is working the queue, so the page can offer to start one;
  * - message is the drawer's message to one of the run's attempts, sent through the control channel;
  * - stop is the queue's stop: the run ends and its attempts go back to the queue.
  */
@@ -731,7 +729,10 @@ async function runControl(
 	switch (action) {
 		case "pause": {
 			if (!live) throw new HttpError(409, ended);
-			const { paused, commands } = await pauseQueue(scope, optionalText(body.reason) ?? "paused from the panel");
+			const { paused, commands } = await pauseQueueNow(
+				scope.store,
+				optionalText(body.reason) ?? "paused from the panel",
+			);
 			const pausing = commands.map((command) => command.taskId);
 			await audit.append("run.pause", target, {
 				...(paused.reason ? { reason: paused.reason } : {}),
@@ -1008,9 +1009,10 @@ async function brakes(
 	const keys = await state.queueKeys();
 	switch (which) {
 		case "pause-all": {
-			const { keys: paused, pausing } = await pauseAllQueues(state, "paused from the panel: pause all");
-			await audit.append("brake.pause-all", undefined, { queues: paused.length, pausing });
-			return { paused: paused.length, pausing };
+			// A drain on every queue: running attempts finish (DASH-10).
+			const paused = await pauseAllQueues(state, "paused from the panel: pause all");
+			await audit.append("brake.pause-all", undefined, { queues: paused.length });
+			return { paused: paused.length };
 		}
 		case "stop-all": {
 			const { keys: paused, stopped } = await stopAllQueues(state, "paused from the panel: stop all");
@@ -1042,7 +1044,7 @@ async function brakes(
 					(event) => typeof event.model === "string" && event.model.startsWith(`${provider}/`),
 				);
 				if (uses) {
-					await pauseQueueWork(new QueueStore(dir), `paused from the panel: ${provider} was signed out`);
+					await new QueueStore(dir).pause(`paused from the panel: ${provider} was signed out`);
 					paused.push(key);
 				}
 			}

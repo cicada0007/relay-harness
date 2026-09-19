@@ -118,19 +118,21 @@ export class ControlFollower {
 }
 
 /**
- * ── PAUSING A QUEUE PAUSES THE ATTEMPTS ITS RUN IS WORKING (DASH-10, D-64) ──
+ * ── TWO WAYS TO PAUSE A QUEUE: DRAIN, AND PAUSE NOW (DASH-10, D-64) ──
  *
- * The queue's `paused` flag stops its run claiming another task, and on its own it let an attempt already running go
- * on to its end, which can be hours. So a pause also sends `pause` on the control channel to each attempt a live run
- * is working. The attempt stops at the end of its turn, never inside one; its session and checkpoint are kept, and the
- * task goes back to the queue without spending the attempt. The run then finds the queue paused and stops, and the next
- * run resumes the session where it stopped (D-40).
+ * - Drain is the queue's own pause, `QueueStore.pause`: its run claims no new task, and the attempts it is working
+ *   go on to their end and are verified. `relay queue pause`, the panel's queue Drain, Fleet's Drain, Pause all, the
+ *   provider sign-out brake and a remote `queue.pause` or `fleet.pause-all` drain. relayevals.com's copy says the
+ *   running attempt finishes, and it does.
+ * - Pause now is `pauseQueueNow`: a drain, and a `pause` on the control channel to each attempt a live run is
+ *   working. The attempt stops at the end of its turn, never inside one; its session and checkpoint are kept, and the
+ *   task goes back to the queue without spending the attempt. The run then finds the queue paused and stops, and the
+ *   next run resumes the session where it stopped (D-40). The run page's Pause and `relay queue pause --now` pause now.
  *
- * Every pause goes through here — `relay queue pause`, the panel, a remote `queue.pause` and Pause all — so a queue is
- * never paused one way from the terminal and another from a page. Returns the commands sent: one per attempt, none
- * when no run is working the queue.
+ * Pause now pauses the queue as well because the requeued task would otherwise be claimed again at once by the run it
+ * just stopped in. Returns the commands sent: one per attempt, none when no run is working the queue.
  */
-export async function pauseQueueWork(
+export async function pauseQueueNow(
 	store: QueueStore,
 	reason?: string,
 	now = Date.now(),
@@ -150,24 +152,19 @@ export async function pauseQueueWork(
 }
 
 /**
- * Lifts the queue's pause, and sends `resume` to each attempt still finishing the turn it was asked to pause at, so it
- * goes on instead of stopping. An attempt that has already stopped is back in the queue, and a run takes it again.
- * Refuses a quarantined queue, as `QueueStore.resume` does.
+ * Lifts the queue's pause, whichever way it was paused, and sends `resume` only to an attempt that was sent a pause and
+ * has not reached the end of its turn yet (`pausingAttempts`), so it goes on instead of stopping. After a drain nothing
+ * is sent: its attempts were never asked to stop. An attempt that has already stopped is back in the queue, and a run
+ * takes it again. Refuses a quarantined queue, as `QueueStore.resume` does.
  */
 export async function resumeQueueWork(
 	store: QueueStore,
 	now = Date.now(),
 ): Promise<{ resumed: boolean; commands: ControlCommand[] }> {
 	const resumed = await store.resume();
-	const live = await liveAttempts(store);
 	const commands: ControlCommand[] = [];
-	if (live.length > 0) {
-		const pausing = pausesAsked(await readControl(store.dir));
-		for (const taskId of live) {
-			if (pausing.has(taskId)) {
-				commands.push(await sendControl(store.dir, { action: "resume", taskId }, now));
-			}
-		}
+	for (const taskId of (await pausingAttempts(store)).keys()) {
+		commands.push(await sendControl(store.dir, { action: "resume", taskId }, now));
 	}
 	return { resumed, commands };
 }
@@ -186,6 +183,31 @@ export function pausesAsked(commands: readonly ControlCommand[]): Map<string, Co
 		}
 	}
 	return asked;
+}
+
+/**
+ * The attempts a live run is working that were sent a pause since they started, and no resume after it, each with its
+ * pause: each stops at the end of its current turn. None when no run is working the queue, and none after a drain, which
+ * sends nothing. A pause sent before the attempt was claimed stopped an earlier session, which this one resumes, so it
+ * is not counted.
+ */
+export async function pausingAttempts(store: QueueStore): Promise<Map<string, ControlCommand>> {
+	const pausing = new Map<string, ControlCommand>();
+	if (!(await runningSupervisor(store.dir))) {
+		return pausing;
+	}
+	const running = (await store.read()).tasks.filter((task) => task.status === "running");
+	if (running.length === 0) {
+		return pausing;
+	}
+	const asked = pausesAsked(await readControl(store.dir));
+	for (const task of running) {
+		const pause = asked.get(task.id);
+		if (pause && pause.at >= (task.startedAt ?? 0)) {
+			pausing.set(task.id, pause);
+		}
+	}
+	return pausing;
 }
 
 /** The tasks a live run is working in this queue; none when no run is. */

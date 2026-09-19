@@ -135,25 +135,19 @@ export function queueView(key: string, initialTask: string | undefined): View {
 										post(
 											"resume",
 											{},
-											queue.run
-												? "Queue resumed. The run goes on."
-												: "Queue resumed. Start a run to go on; a paused attempt resumes its session.",
+											queue.run ? "Queue resumed. The run goes on." : "Queue resumed. Start a run to go on.",
 										),
 								},
 								"Resume",
 							)
-						: confirmButton(
-								"Pause",
-								"Click again to pause",
-								() =>
-									post(
-										"pause",
-										{},
-										queue.run && queue.counts.running > 0
-											? "Paused. The running attempt stops at the end of its turn and resumes on the next run."
-											: "Paused. No task starts until you resume.",
-									),
-								"",
+						: drainButton(() =>
+								post(
+									"pause",
+									{},
+									queue.run && queue.counts.running > 0
+										? "Draining. The running attempt finishes, and no new task starts."
+										: "Paused. No task starts until you resume.",
+								),
 							),
 				),
 			),
@@ -182,7 +176,7 @@ export function queueView(key: string, initialTask: string | undefined): View {
 					? h(
 							"p",
 							{ class: "notice" },
-							`Paused ${ago(queue.paused.at)}${queue.paused.reason ? `: ${queue.paused.reason}` : ""}. No new task starts until you resume.${queue.run && queue.counts.running > 0 ? " A running attempt stops at the end of its turn and goes back to the queue; the next run resumes its session." : ""}`,
+							`Paused ${ago(queue.paused.at)}${queue.paused.reason ? `: ${queue.paused.reason}` : ""}. No new task starts until you resume.`,
 						)
 					: null,
 			// D-64: on Free the run lives as long as the panel, and the page says so before and while it runs.
@@ -1028,6 +1022,17 @@ export function queueView(key: string, initialTask: string | undefined): View {
 		},
 		dispose() {},
 	};
+}
+
+/**
+ * The queue's own pause, a drain (DASH-10): the running attempt finishes and is verified, and no new task starts. A run
+ * page's Pause is the one that stops the attempt at the end of its turn.
+ */
+function drainButton(onConfirm: () => void): HTMLButtonElement {
+	const button = confirmButton("Drain", "Click again to drain", onConfirm, "");
+	button.title =
+		"Pause the queue after the running attempt: it finishes, and no new task starts. To stop it at the end of its current turn instead, use Pause on its run page.";
+	return button;
 }
 
 function describeCommand(command: ControlCommandView): string {

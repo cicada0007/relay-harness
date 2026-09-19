@@ -366,7 +366,10 @@ export interface PanelRunTasks {
  * answer is built, so the page offers a control only when the engine would act on it.
  */
 export interface PanelRunControls {
-	/** The queue is paused: no task starts, and each attempt a live run is working stops at the end of its turn. */
+	/**
+	 * The queue is paused: no new task starts. A drain lets the attempts a live run is working finish; a pause now also
+	 * asked each to stop at the end of its turn, and those say `pausing`.
+	 */
 	queuePaused?: { at: number; reason?: string };
 	/** Quarantined: the queue cannot be resumed or run until the quarantine is lifted. */
 	quarantined?: boolean;
@@ -384,7 +387,10 @@ export interface PanelRunControls {
 export interface PanelRunAttempt {
 	taskId: string;
 	title: string;
-	/** Asked to pause during this run and not told to go on since: it stops at the end of its current turn. */
+	/**
+	 * Paused now during this run (the run page's Pause, `relay queue pause --now`) and not told to go on since: it stops
+	 * at the end of its current turn. An attempt in a drained queue has none, and finishes.
+	 */
 	pausing?: { at: number };
 }
 

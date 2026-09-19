@@ -22,10 +22,13 @@ import {
 	type AttemptProgress,
 	addTokens,
 	NO_TOKENS,
-	pauseQueueWork,
+	pauseQueueNow,
 	QueueStore,
+	queueDirFor,
 	RunEventLog,
 	type RunRequest,
+	readControl,
+	resolveRepoIdentity,
 	resumeQueueWork,
 	runSupervisor,
 	sendControl,
@@ -34,7 +37,9 @@ import {
 	type TokenBuckets,
 } from "@relay/supervisor";
 import { Type } from "typebox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
 import type { ToolDefinition } from "../src/core/extensions/types.js";
 import { IN_FLIGHT_TOOL_RESULT } from "../src/core/in-flight-tools.js";
 import {
@@ -138,9 +143,34 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 	});
 
 	afterEach(() => {
+		leaveTerminal?.();
+		leaveTerminal = undefined;
 		faux.unregister();
 		rmSync(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
 	});
+
+	/** Undoes `terminalQueue` after the test. */
+	let leaveTerminal: (() => void) | undefined;
+
+	/**
+	 * The queue `relay queue` opens for this repository, under this test's agent directory, so a test can pause and
+	 * resume it as a person does from the terminal. A live run is working it: this process stands in for that run.
+	 */
+	async function terminalQueue(): Promise<{ dir: string; queue: QueueStore }> {
+		const previousAgentDir = process.env[ENV_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = agentDir;
+		const quiet = vi.spyOn(console, "log").mockImplementation(() => {});
+		leaveTerminal = () => {
+			quiet.mockRestore();
+			if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
+			else process.env[ENV_AGENT_DIR] = previousAgentDir;
+		};
+		const identity = await resolveRepoIdentity(repo);
+		const dir = queueDirFor(supervisorHome(), identity);
+		const queue = await QueueStore.init(dir, { repo: identity, baseBranch: "main" });
+		writeFileSync(join(dir, "supervisor.pid"), `${process.pid}\n`);
+		return { dir, queue };
+	}
 
 	// Scripted replies without tool calls read as idle turns (D-39), so stuck detection is on only in the tests about it.
 	function createRunner(customTools?: ToolDefinition[], detectStuck = false): QueueTaskRunner {
@@ -596,7 +626,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
 		faux.setResponses([
 			async () => {
-				await pauseQueueWork(store, "lunch");
+				await pauseQueueNow(store, "lunch");
 				return fauxAssistantMessage("all done");
 			},
 			...replies(6, "more"),
@@ -628,11 +658,64 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(done?.history.some((entry) => entry.detail?.startsWith("paused by a person"))).toBe(false);
 	});
 
+	it("drains with relay queue pause: the running attempt is sent nothing, finishes and is verified (DASH-10)", async () => {
+		const { dir, queue } = await terminalQueue();
+		faux.setResponses([
+			// `relay queue pause` is typed while this turn's tool runs: a drain, as the queue page's Drain, Pause all and a
+			// remote `queue.pause` are. The queue pauses, and nothing goes on the control channel.
+			toolTurn("drained_step", "call-drained"),
+			// So the turns after it run as they would have: the tool after the drain runs too.
+			...slowReplies([toolTurn("after_drain", "call-after")]),
+			...replies(6, "finishing"),
+		]);
+		const { task } = await queue.addTask({ title: "Finish me", brief: "Finish me", budgets: { turns: 3 } });
+		await queue.addTask({ title: "Waiting", brief: "Waiting" });
+		const drainedStep = stepTool("drained_step", "step.txt", async () => {
+			expect(await runQueueCommand(["pause", "lunch"], repo)).toBe(0);
+		});
+		const afterDrain = stepTool("after_drain", "after-drain.txt");
+		const model = faux.getModel();
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({
+			repo,
+			store: queue,
+			runner: new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: `${model.provider}/${model.id}`,
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+				controlDir: dir,
+				controlSince: 0,
+				customTools: [drainedStep, afterDrain],
+			}),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		// The attempt ran to its end and was verified; then the run found the queue paused and took no new task.
+		const [done, waiting] = (await queue.read()).tasks;
+		expect(summary, done?.lastFailure).toMatchObject({ verified: 1, interrupted: 0, stopReason: "paused" });
+		expect(summary.paused).toBeUndefined();
+		expect(done?.id).toBe(task.id);
+		expect(done?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["verified", 3]]);
+		expect(git(repo, "show", `${done?.branch}:after-drain.txt`)).toBe("done");
+		expect(waiting?.status).toBe("queued");
+		expect((await queue.read()).paused?.reason).toBe("lunch");
+		// Nothing was sent to the attempt, and nothing paused it.
+		expect(await readControl(dir)).toEqual([]);
+		expect(
+			loggedEvents(events).some((event) => event.type === "control.applied" || event.type === "task.paused"),
+		).toBe(false);
+	});
+
 	it("pauses a live attempt at the end of its turn, keeps its session, and the next run resumes it (DASH-10)", async () => {
 		faux.setResponses([
 			fauxAssistantMessage("first turn"),
-			// The queue is paused while this turn's tool runs, from wherever a person paused it: every pause goes through
-			// pauseQueueWork, which sends the attempt a pause because a run is working it.
+			// The queue is paused now while this turn's tool runs, as the run page's Pause and `relay queue pause --now` do:
+			// pauseQueueNow sends the attempt a pause because a run is working it.
 			toolTurn("paused_step", "call-paused"),
 			// Taken as the pause stops the session: its tool must never run.
 			...slowReplies([toolTurn("after_pause", "call-after")]),
@@ -642,7 +725,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		// A live run: this process stands in for the one the CLI would have locked the queue with.
 		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
 		const pausedStep = stepTool("paused_step", "step.txt", async () => {
-			const { commands: sent } = await pauseQueueWork(store, "lunch");
+			const { commands: sent } = await pauseQueueNow(store, "lunch");
 			expect(sent.map((command) => [command.action, command.taskId])).toEqual([["pause", task.id]]);
 		});
 		const afterPause = stepTool("after_pause", "after-pause.txt");
@@ -720,6 +803,70 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		);
 	});
 
+	it("pauses now with relay queue pause --now: the attempt stops at its turn's end, and the next run resumes it (DASH-10)", async () => {
+		const { dir, queue } = await terminalQueue();
+		faux.setResponses([
+			// `relay queue pause --now` is typed while this turn's tool runs.
+			toolTurn("paused_step", "call-paused"),
+			...slowReplies([toolTurn("after_pause", "call-after")]),
+			...replies(8, "resumed"),
+		]);
+		const { task } = await queue.addTask({ title: "Pause me", brief: "Pause me", budgets: { turns: 4 } });
+		const pausedStep = stepTool("paused_step", "step.txt", async () => {
+			expect(await runQueueCommand(["pause", "--now", "lunch"], repo)).toBe(0);
+		});
+		const afterPause = stepTool("after_pause", "after-pause.txt");
+		const model = faux.getModel();
+		const runnerAt = (since: number) =>
+			new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: `${model.provider}/${model.id}`,
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+				controlDir: dir,
+				controlSince: since,
+				customTools: [pausedStep, afterPause],
+			});
+
+		const first = await runSupervisor({
+			repo,
+			store: queue,
+			runner: runnerAt(0),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		expect(first).toMatchObject({ paused: 1, interrupted: 1, verified: 0, stopReason: "paused" });
+		const [paused] = (await queue.read()).tasks;
+		expect(paused).toMatchObject({ status: "queued", attempts: 0 });
+		expect(paused?.history.map((entry) => [entry.outcome, entry.turns, entry.detail])).toEqual([
+			["interrupted", 1, "paused by a person: lunch"],
+		]);
+		// At the end of the turn: its tool finished, and the next turn's never ran.
+		expect(readFileSync(join(worktreesDir, task.id, "step.txt"), "utf8")).toBe("done\n");
+		expect(existsSync(join(worktreesDir, task.id, "after-pause.txt"))).toBe(false);
+
+		// The run is gone; `relay queue resume` sends nothing, and the next run resumes the same session.
+		rmSync(join(dir, "supervisor.pid"));
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect((await readControl(dir)).map((command) => command.action)).toEqual(["pause"]);
+		const second = await runSupervisor({
+			repo,
+			store: queue,
+			runner: leavingNote(runnerAt(Date.now())),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+		const [resumed] = (await queue.read()).tasks;
+		expect(second, resumed?.lastFailure).toMatchObject({ verified: 1 });
+		expect(resumed?.attempts).toBe(1);
+		expect(resumed?.sessionFile).toBe(paused?.sessionFile);
+		expect(readFileSync(resumed?.sessionFile ?? "", "utf8")).toContain(
+			"stopped part-way through attempt 1 of 2, after 1 of its 4 turns. This session continues that attempt.",
+		);
+	});
+
 	it("stops an attempt paused while it was being prepared before its session makes a call (DASH-10)", async () => {
 		faux.setResponses([toolTurn("never_step", "call-never"), ...replies(4)]);
 		const { task } = await store.addTask({ title: "Paused early", brief: "Paused early", budgets: { turns: 3 } });
@@ -739,7 +886,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		// The pause lands while the attempt is being prepared: the task is running, its session not yet started.
 		const runner: TaskRunner = {
 			async run(request) {
-				await pauseQueueWork(store, "before it starts");
+				await pauseQueueNow(store, "before it starts");
 				return inner.run(request);
 			},
 		};
@@ -766,7 +913,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		const { task } = await store.addTask({ title: "Keep going", brief: "Keep going", budgets: { turns: 3 } });
 		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
 		const changedMind = stepTool("changed_mind", "step.txt", async () => {
-			await pauseQueueWork(store, "a moment");
+			await pauseQueueNow(store, "a moment");
 			const { commands: sent } = await resumeQueueWork(store);
 			expect(sent.map((command) => [command.action, command.taskId])).toEqual([["resume", task.id]]);
 		});

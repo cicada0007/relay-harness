@@ -11,7 +11,7 @@ import {
 	type AddedTask,
 	type ControlCommand,
 	formatUsd,
-	pauseQueueWork,
+	pausingAttempts,
 	type QueueFile,
 	type QueuePause,
 	type QueueQuarantine,
@@ -237,13 +237,14 @@ export async function messageQueueTask(scope: QueueScope, id: string, args: Acti
 	const message = text(args.text, "text").trim();
 	const task = await findQueueTask(scope, id);
 	if (!(await isTaskLive(scope, task))) throw notLive(task, "a message");
-	// DASH-10: a paused queue has sent its live attempts a pause, and a session stopping for it at the end of this turn
-	// would never read the message: the next run reads only what is sent after it starts. Refused, rather than lost.
-	if ((await scope.store.read()).paused) throw pausingRefusal(id);
+	// DASH-10: an attempt paused now stops at the end of this turn and would never read the message: the next run reads
+	// only what is sent after it starts. Refused, rather than lost. A drained queue sends no pause, and its running
+	// attempt reads messages to its end.
+	if ((await pausingAttempts(scope.store)).has(id)) throw pausingRefusal(id);
 	return sendControl(scope.dir, { action: "message", taskId: id, text: message });
 }
 
-/** Why a message to an attempt that is stopping for its queue's pause is refused. */
+/** Why a message to an attempt that is stopping at the end of its turn for a pause is refused. */
 export function pausingRefusal(id: string): HttpError {
 	return new HttpError(
 		409,
@@ -252,30 +253,20 @@ export function pausingRefusal(id: string): HttpError {
 }
 
 /**
- * Pauses the queue, and each attempt its run is working at the end of its turn (DASH-10): the attempt keeps its session
- * and goes back to the queue, and the next run resumes it. `commands` holds one pause per attempt; none when no run is
- * live.
+ * Drains the queue: it takes no new task, and the attempts a run is working finish (DASH-10 keeps this the queue's
+ * pause). The queue page's Drain, Fleet's Drain and a remote `queue.pause` drain; only a run page's Pause and
+ * `relay queue pause --now` stop a running attempt at the end of its turn (`pauseQueueNow`).
  */
-export function pauseQueue(
-	scope: QueueScope,
-	reason: string,
-): Promise<{ paused: QueuePause; commands: ControlCommand[] }> {
-	return pauseQueueWork(scope.store, reason);
+export function drainQueue(scope: QueueScope, reason: string): Promise<QueuePause> {
+	return scope.store.pause(reason);
 }
 
 /**
- * Lifts the queue's pause, and lets an attempt still finishing the turn it was asked to pause at go on. `resumed` says
- * whether the queue was paused; a quarantined queue is refused.
+ * Lifts the queue's pause, drained or paused now, and lets an attempt still finishing the turn it was asked to pause at
+ * go on. `resumed` says whether the queue was paused; a quarantined queue is refused.
  */
 export function resumeQueue(scope: QueueScope): Promise<{ resumed: boolean; commands: ControlCommand[] }> {
 	return refusedAsync(() => resumeQueueWork(scope.store));
-}
-
-/** What a pause did to the `count` attempts it reached, one or more: "the running attempt stops at…". */
-function describePausing(count: number): string {
-	return count === 1
-		? "the running attempt stops at the end of its turn and resumes on the next run"
-		: `the ${count} running attempts stop at the end of their turn and resume on the next run`;
 }
 
 /** The pid signalled, or undefined when no run was working the queue. */
@@ -398,15 +389,14 @@ export async function setLearningEnabled(
 	await settings.flush();
 }
 
-/** Every queue stops taking tasks, and every running attempt stops at the end of its turn (DASH-10). */
-export async function pauseAllQueues(state: PanelState, reason: string): Promise<{ keys: string[]; pausing: number }> {
+/** Every queue stops taking tasks; running attempts finish. Pause all drains every queue (DASH-10). */
+export async function pauseAllQueues(state: PanelState, reason: string): Promise<string[]> {
 	const keys = await state.queueKeys();
-	let pausing = 0;
 	for (const key of keys) {
 		const dir = state.queueDir(key);
-		if (dir) pausing += (await pauseQueueWork(new QueueStore(dir), reason)).commands.length;
+		if (dir) await new QueueStore(dir).pause(reason);
 	}
-	return { keys, pausing };
+	return keys;
 }
 
 /** Every queue pauses and every queue run stops; their attempts go back to their queues. */
@@ -543,8 +533,8 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 					: "Paused learning; sessions still read what refine wrote.",
 			);
 		case "fleet.pause-all": {
-			const { keys, pausing } = await pauseAllQueues(deps.state, `paused from relayevals.com by ${by}: pause all`);
-			return applied(`Paused ${plural(keys.length, "queue")}${pausing > 0 ? `; ${describePausing(pausing)}` : ""}.`);
+			const keys = await pauseAllQueues(deps.state, `paused from relayevals.com by ${by}: pause all`);
+			return applied(`Paused ${plural(keys.length, "queue")}; running attempts finish.`);
 		}
 		case "fleet.stop-all": {
 			const { keys, stopped } = await stopAllQueues(deps.state, `paused from relayevals.com by ${by}: stop all`);
@@ -560,10 +550,11 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 	if (!command.queueKey) return refusal("The command names no queue.");
 	const scope = await openQueueScope(deps.state, deps.agentDir, command.queueKey);
 	switch (command.action) {
-		case "queue.pause": {
-			const { commands } = await pauseQueue(scope, `paused from relayevals.com by ${by}`);
-			return applied(`Paused the queue${commands.length > 0 ? `; ${describePausing(commands.length)}` : ""}.`);
-		}
+		case "queue.pause":
+			// A drain, as relayevals.com's Drain and its copy say (DASH-10). Pausing a live attempt now is the panel's and
+			// the terminal's; a remote command for it would need a new action on relayevals.com.
+			await drainQueue(scope, `paused from relayevals.com by ${by}`);
+			return applied("Paused the queue; running attempts finish.");
 		case "queue.resume": {
 			const { resumed, commands } = await resumeQueue(scope);
 			if (!resumed && commands.length === 0) return applied("The queue was not paused.");

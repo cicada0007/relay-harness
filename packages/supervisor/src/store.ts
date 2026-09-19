@@ -243,8 +243,8 @@ export class QueueStore {
 	}
 
 	/**
-	 * Stops the queue claiming tasks (D-54). On its own it lets the attempts a run is working finish; `pauseQueueWork`
-	 * also stops them at the end of their turn (DASH-10), and is what every pause a person makes goes through.
+	 * Stops the queue claiming tasks (D-54): a drain. A run already working finishes its current attempts, then stops.
+	 * `pauseQueueNow` also stops those attempts at the end of their turn (DASH-10).
 	 */
 	pause(reason?: string, now = Date.now()): Promise<QueuePause> {
 		return this.mutate((queue) => {

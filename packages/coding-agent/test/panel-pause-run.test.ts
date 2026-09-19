@@ -1,7 +1,8 @@
 /**
- * DASH-10: pausing and resuming a live run from the panel (D-64: a pause is a `pause` on the control channel).
+ * DASH-10: draining a queue and pausing a live run from the panel (D-64: pausing a live run is a `pause` on the control
+ * channel; the queue's own pause stays a drain, and its running attempt finishes).
  *
- * The run header's Pause, Resume, Message and Stop, and the queue's own Pause and Resume, against a real panel server on
+ * The run header's Pause, Resume, Message and Stop, and the queue's own Drain and Resume, against a real panel server on
  * loopback over a scratch queue. A live run is this test's own process, or a child that sleeps when the test must stop
  * one; what the run does with a pause is `queue-task-runner.test.ts`'s to show. The page's controls are drawn by the
  * panel's own served script over a stand-in document (`panel-headless.ts`). Nothing here reaches the network or this
@@ -13,7 +14,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ControlCommand, pauseQueueWork, QueueStore, readControl } from "@relay/supervisor";
+import { type ControlCommand, pauseQueueNow, QueueStore, readControl } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -256,10 +257,16 @@ describe("pausing a live run from the panel (DASH-10)", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("takes no run control without the panel's session, or from another page", async () => {
+	it("takes no pause, drain, resume or run control without the panel's session, or from another page", async () => {
 		liveRun();
-		for (const action of ["pause", "resume", "message", "stop"]) {
-			const path = `/api/${RUN_PATH}/${action}`;
+		const paths = [
+			...["pause", "resume", "message", "stop"].map((action) => `${RUN_PATH}/${action}`),
+			`queues/${QUEUE_KEY}/pause`,
+			`queues/${QUEUE_KEY}/resume`,
+			"brakes/pause-all",
+		];
+		for (const route of paths) {
+			const path = `/api/${route}`;
 			const body = { text: "hello" };
 			expect((await send(port, "POST", path, { body })).status).toBe(401);
 			const forged = { cookie: `${PANEL_COOKIE}=forged`, origin: `http://127.0.0.1:${port}` };
@@ -274,7 +281,7 @@ describe("pausing a live run from the panel (DASH-10)", () => {
 		expect((await api<{ entries: unknown[] }>("GET", "audit")).entries).toEqual([]);
 	});
 
-	it("pauses a live run: the queue pauses, its attempt is sent a pause, and the page shows it pausing", async () => {
+	it("pauses a live run now from its page: the queue pauses, its attempt is sent a pause, and the page shows it pausing", async () => {
 		liveRun();
 		const before = await api<PanelRunDetail>("GET", RUN_PATH);
 		expect(before.state).toBe("running");
@@ -324,29 +331,74 @@ describe("pausing a live run from the panel (DASH-10)", () => {
 		]);
 	});
 
-	it("pauses the live attempt when the queue itself is paused, from its page or anywhere else", async () => {
+	it("drains from the queue page and Pause all: the running attempt is sent nothing, and still takes messages", async () => {
 		liveRun();
-		expect(await api("POST", `queues/${QUEUE_KEY}/pause`, { reason: "lunch" })).toMatchObject({
+		// The queue page's Drain: the queue's own pause, as before DASH-10. Nothing is sent to the attempt.
+		expect(await api("POST", `queues/${QUEUE_KEY}/pause`, { reason: "lunch" })).toEqual({
+			at: expect.any(Number),
 			reason: "lunch",
-			pausing: ["t0001"],
 		});
-		// The drawer's message would reach a session about to stop, so it is refused as the run header's is.
-		const drawer = await refused(`queues/${QUEUE_KEY}/tasks/t0001/message`, { text: "use the fixture" });
-		expect(drawer.status).toBe(409);
-		expect(drawer.text).toContain("t0001 is pausing");
+		expect((await store.read()).paused?.reason).toBe("lunch");
+		expect(await commands()).toEqual([]);
+		const draining = await api<PanelRunDetail>("GET", RUN_PATH);
+		expect(draining.controls).toMatchObject({
+			queuePaused: { reason: "lunch" },
+			working: [{ taskId: "t0001", title: "Add a health route" }],
+		});
+		expect(draining.controls.working[0]?.pausing).toBeUndefined();
+		// The attempt goes on to its end, so it still reads a message, from the drawer or the run header.
+		const drawer = await api<{ command: ControlCommand }>("POST", `queues/${QUEUE_KEY}/tasks/t0001/message`, {
+			text: "use the fixture",
+		});
+		expect(drawer.command).toMatchObject({ action: "message", taskId: "t0001" });
+		expect(await api("POST", `${RUN_PATH}/message`, { text: "and the second one" })).toMatchObject({
+			command: { action: "message", taskId: "t0001" },
+		});
+		// Resume lifts the drain and sends no resume: there is no pause to call off.
+		expect(await api("POST", `queues/${QUEUE_KEY}/resume`)).toEqual({ resumed: true });
+		// Pause all drains every queue the same way.
+		expect(await api("POST", "brakes/pause-all")).toEqual({ paused: 1 });
+		expect((await store.read()).paused?.reason).toBe("paused from the panel: pause all");
+		expect((await commands()).map((command) => command.action)).toEqual(["message", "message"]);
+
+		// A drained run's Pause is pause now: the attempt stops at the end of its turn instead of finishing.
+		expect(await api<PanelRunPause>("POST", `${RUN_PATH}/pause`)).toMatchObject({ pausing: ["t0001"] });
+		// Then the queue page's Resume calls that pause off too.
 		expect(await api("POST", `queues/${QUEUE_KEY}/resume`)).toEqual({ resumed: true, carriedOn: ["t0001"] });
-		// Pause all is the same pause for every queue.
-		expect(await api("POST", "brakes/pause-all")).toEqual({ paused: 1, pausing: 1 });
-		expect((await commands()).map((command) => [command.action, command.taskId, command.at > 0])).toEqual([
-			["pause", "t0001", true],
-			["resume", "t0001", true],
-			["pause", "t0001", true],
+		expect((await commands()).map((command) => [command.action, command.taskId])).toEqual([
+			["message", "t0001"],
+			["message", "t0001"],
+			["pause", "t0001"],
+			["resume", "t0001"],
 		]);
-		// With no run working the queue there is no attempt to reach: only the queue pauses.
-		rmSync(join(dir, "supervisor.pid"));
-		await api("POST", `queues/${QUEUE_KEY}/resume`);
-		expect(await api("POST", `queues/${QUEUE_KEY}/pause`)).toMatchObject({ pausing: [] });
-		expect(await commands()).toHaveLength(3);
+		const audit = await api<{ entries: Array<{ action: string; detail?: unknown }> }>("GET", "audit");
+		expect(audit.entries.map((entry) => [entry.action, entry.detail]).reverse()).toEqual([
+			["queue.pause", { reason: "lunch" }],
+			["task.message", expect.anything()],
+			["run.message", expect.anything()],
+			["queue.resume", undefined],
+			["brake.pause-all", { queues: 1 }],
+			["run.pause", { reason: "paused from the panel: pause all", pausing: ["t0001"] }],
+			["queue.resume", { carriedOn: ["t0001"] }],
+		]);
+	});
+
+	it("drains from the queue page's Drain button, whose title says the running attempt finishes", async () => {
+		liveRun();
+		const { view } = await paintPanel({
+			port,
+			cookie,
+			hash: `#/queues/${QUEUE_KEY}`,
+			ready: (page) => findButton(page, "Drain") !== undefined,
+		});
+		expect(button(view, "Drain").title).toBe(
+			"Pause the queue after the running attempt: it finishes, and no new task starts. To stop it at the end of its current turn instead, use Pause on its run page.",
+		);
+		findButton(view, "Drain")?.click();
+		findButton(view, "Click again to drain")?.click();
+		await until(() => findButton(view, "Resume") !== undefined, "the queue page to show Resume");
+		expect((await store.read()).paused?.reason).toBe("paused from the panel");
+		expect(await commands()).toEqual([]);
 	});
 
 	it("sends a message to the run's attempt, and refuses one it would not deliver", async () => {
@@ -418,24 +470,47 @@ describe("pausing a live run from the panel (DASH-10)", () => {
 		// The stream opens with the page as it stands, then follows the queue and its channel.
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		const sent = Date.now();
-		await pauseQueueWork(store, "from the terminal");
+		await pauseQueueNow(store, "from the terminal");
 		const tail = await pushed;
 		expect(Date.now() - sent).toBeLessThan(2_000);
 		expect(tail.controls.queuePaused?.reason).toBe("from the terminal");
 		expect(tail.events).toEqual([]);
 	});
 
-	it("draws the header's controls on and off, each off one saying why", async () => {
+	it("draws the header's controls on and off for a running, draining and pausing run, each off one saying why", async () => {
 		liveRun();
 		const running = (await paint(RUN_PATH)).view;
 		expect(running.textContent).toContain("running");
-		expect(button(running, "Pause")).toMatchObject({ disabled: false });
+		expect(button(running, "Pause")).toEqual({
+			disabled: false,
+			title: "Pause now: the queue takes no new task, and each running attempt stops at the end of its current turn; the next run resumes its session. The queue page's Drain lets it finish instead.",
+		});
 		expect(button(running, "Resume")).toEqual({ disabled: true, title: "Nothing is paused." });
 		expect(button(running, "Message")).toMatchObject({ disabled: false });
 		expect(button(running, "Stop the run")).toMatchObject({ disabled: false });
 
-		// Pausing: asked, and waiting for the attempt's turn to end.
-		await pauseQueueWork(store, "lunch");
+		// Draining: the queue was paused somewhere else (the queue page, Pause all, `relay queue pause`, relayevals.com).
+		// The attempt finishes, so it still reads messages, and Pause here would stop it sooner.
+		await store.pause("lunch");
+		const draining = (await paint(RUN_PATH)).view;
+		expect(draining.textContent).toContain("draining: the running attempt finishes");
+		expect(draining.textContent).toContain(
+			"The queue is draining (lunch): the running attempt finishes, then the run stops. Pause stops it at the end of the current turn instead; Resume lets the run go on.",
+		);
+		expect(draining.textContent).not.toContain("pausing at the end of the turn");
+		expect(button(draining, "Pause")).toEqual({
+			disabled: false,
+			title: "Pause now: the running attempt stops at the end of its current turn instead of finishing, and the next run resumes its session.",
+		});
+		expect(button(draining, "Resume")).toEqual({
+			disabled: false,
+			title: "Call off the drain: the run goes on to the queue's next task.",
+		});
+		expect(button(draining, "Message")).toMatchObject({ disabled: false });
+		expect(button(draining, "Stop the run")).toMatchObject({ disabled: false });
+
+		// Pausing: paused now, and waiting for the attempt's turn to end.
+		await pauseQueueNow(store, "lunch");
 		const pausing = (await paint(RUN_PATH)).view;
 		expect(pausing.textContent).toContain("pausing at the end of the turn");
 		expect(pausing.textContent).toContain(

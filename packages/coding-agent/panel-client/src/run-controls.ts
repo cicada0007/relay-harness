@@ -5,11 +5,14 @@
  * Worked out from the run's answer alone (its state and `controls`), so the page offers a control only when the engine
  * would act on it, and a page a stream just redrew shows the same as a page opened fresh.
  *
- * ── PAUSING IS A STATE OF ITS OWN ──
+ * ── DRAINING AND PAUSING ARE STATES OF THEIR OWN ──
  *
- * A pause stops each attempt at the end of its turn, which can take a while. Until the attempt reaches it, the run is
- * "pausing": Pause is off (it was asked), Resume calls the pause off, and Message is off, because a session about to
- * stop would not read it.
+ * A queue paused anywhere but here drains: the run starts no new task, and the attempt it is working finishes. The
+ * run is "draining", and its Pause still stops that attempt at the end of its turn if a person wants it stopped sooner.
+ *
+ * This page's Pause is pause now: each attempt stops at the end of its turn, which can take a while. Until the attempt
+ * reaches it, the run is "pausing": Pause is off (it was asked), Resume calls the pause off, and Message is off, because
+ * a session about to stop would not read it.
  */
 
 import type { PanelRunAttempt, PanelRunDetail } from "../../src/panel/api-types.js";
@@ -38,6 +41,8 @@ export function runControlStates(detail: PanelRunDetail): RunControlStates {
 	const pausing = controls.working.filter((attempt) => attempt.pausing);
 	const messageable = controls.working.filter((attempt) => !attempt.pausing);
 	const paused = controls.queuePaused;
+	/** Paused without a pause now: the attempts the run is working finish. */
+	const draining = live && paused !== undefined && pausing.length === 0 && controls.working.length > 0;
 	const ended = "The run is not working now.";
 
 	const chip = run.finishedAt
@@ -46,9 +51,11 @@ export function runControlStates(detail: PanelRunDetail): RunControlStates {
 			? { status: "paused", label: "stopped without finishing" }
 			: pausing.length > 0
 				? { status: "paused", label: "pausing at the end of the turn" }
-				: paused
-					? { status: "paused", label: "paused, stopping" }
-					: { status: "running", label: "running" };
+				: draining
+					? { status: "paused", label: "draining: the running attempt finishes" }
+					: paused
+						? { status: "paused", label: "paused, stopping" }
+						: { status: "running", label: "running" };
 
 	const pause: ControlState = !live
 		? { enabled: false, title: `${ended} Pause its queue on the queue page.` }
@@ -60,10 +67,15 @@ export function runControlStates(detail: PanelRunDetail): RunControlStates {
 							? "Pausing: the attempt stops at the end of its current turn."
 							: "The queue is paused: this run starts no new task.",
 				}
-			: {
-					enabled: true,
-					title: "Pause the queue: each running attempt stops at the end of its turn, and the next run resumes it.",
-				};
+			: draining
+				? {
+						enabled: true,
+						title: "Pause now: the running attempt stops at the end of its current turn instead of finishing, and the next run resumes its session.",
+					}
+				: {
+						enabled: true,
+						title: "Pause now: the queue takes no new task, and each running attempt stops at the end of its current turn; the next run resumes its session. The queue page's Drain lets it finish instead.",
+					};
 
 	const resume: ControlState = controls.quarantined
 		? { enabled: false, title: "The repository is quarantined. Lift the quarantine on its queue page first." }
@@ -74,7 +86,9 @@ export function runControlStates(detail: PanelRunDetail): RunControlStates {
 					title:
 						live && pausing.length > 0
 							? "Call off the pause: the attempt goes on without stopping."
-							: "Resume the queue, so a run takes its tasks again.",
+							: draining
+								? "Call off the drain: the run goes on to the queue's next task."
+								: "Resume the queue, so a run takes its tasks again.",
 				};
 
 	const message: ControlState = !live
@@ -92,10 +106,10 @@ export function runControlStates(detail: PanelRunDetail): RunControlStates {
 		? { enabled: true, title: "Stop the run now: its attempts go back to the queue and resume on the next run." }
 		: { enabled: false, title: ended };
 
-	return { chip, pause, resume, message, stop, messageable, ...noteOf(detail, pausing) };
+	return { chip, pause, resume, message, stop, messageable, ...noteOf(detail, pausing, draining) };
 }
 
-function noteOf(detail: PanelRunDetail, pausing: PanelRunAttempt[]): { note?: string } {
+function noteOf(detail: PanelRunDetail, pausing: PanelRunAttempt[], draining: boolean): { note?: string } {
 	const { controls } = detail;
 	const paused = controls.queuePaused;
 	const reason = paused?.reason ? ` (${paused.reason})` : "";
@@ -104,6 +118,12 @@ function noteOf(detail: PanelRunDetail, pausing: PanelRunAttempt[]): { note?: st
 		const one = pausing.length === 1;
 		return {
 			note: `Pausing ${ids}${reason}: ${one ? "it stops" : "they stop"} at the end of the current turn and ${one ? "goes" : "go"} back to the queue, and the run stops. The next run resumes ${one ? "its session" : "their sessions"}. Resume calls the pause off.`,
+		};
+	}
+	if (draining) {
+		const one = controls.working.length === 1;
+		return {
+			note: `The queue is draining${reason}: ${one ? "the running attempt finishes" : "the running attempts finish"}, then the run stops. Pause stops ${one ? "it" : "them"} at the end of the current turn instead; Resume lets the run go on.`,
 		};
 	}
 	if (detail.state === "running" && paused) {

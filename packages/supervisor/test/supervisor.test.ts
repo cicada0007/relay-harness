@@ -617,7 +617,7 @@ describe("runSupervisor", () => {
 	it("puts a paused attempt back in the queue with its session, unspent, and stops at the paused queue (DASH-10)", async () => {
 		const { task } = await store.addTask({ title: "Paused", brief: "Paused" });
 		await store.addTask({ title: "Next", brief: "Next" });
-		// The pause arrives with the queue's own, as pauseQueueWork sends them.
+		// The pause arrives with the queue's own, as pauseQueueNow sends them.
 		const runner = new ScriptedRunner(async ({ cwd, task: running }) => {
 			writeFileSync(join(cwd, "partial.txt"), `${running.id}\n`);
 			await store.pause("lunch");
