@@ -172,6 +172,8 @@ export interface Settings {
 	 */
 	relayUsageReporting?: boolean;
 	sandboxChecks?: boolean; // Run relay queue checks in Relay's sandboxes when signed in (D-50); default: true
+	dependencyCache?: boolean; // Give a new queue worktree a kept install when its lockfile matches (REPO-10); default: true
+	dependencyCacheMaxGb?: number; // How much the dependency cache may hold, in GB (REPO-10); default: 10
 	setupProposals?: boolean; // Ask the model for setup commands a repository's files do not name, and one fix for a failing one (REPO-05); default: true
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
 	npmCommand?: string[]; // Command used for npm package lookup/install operations, argv-style (e.g., ["mise", "exec", "node@20", "--", "npm"])
@@ -1138,6 +1140,20 @@ export class SettingsManager {
 	 */
 	getSandboxChecks(): boolean {
 		return this.settings.sandboxChecks ?? true;
+	}
+
+	/**
+	 * Whether a new `relay queue` task worktree may take a kept install in place of running `initialize` (REPO-10).
+	 * Absent means on: the cache is used only where skipping `initialize` loses nothing.
+	 */
+	getDependencyCache(): boolean {
+		return this.settings.dependencyCache ?? true;
+	}
+
+	/** The dependency cache's cap in bytes: the setting in GB, 10 when it is absent or not a positive number. */
+	getDependencyCacheMaxBytes(): number {
+		const gb = this.settings.dependencyCacheMaxGb;
+		return (typeof gb === "number" && Number.isFinite(gb) && gb > 0 ? gb : 10) * 1024 ** 3;
 	}
 
 	/**

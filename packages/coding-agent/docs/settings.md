@@ -309,6 +309,8 @@ How `relay queue` and `relay panel` set a repository up the first time (see [que
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `setupProposals` | boolean | `true` | When a repository's files name no `initialize`, `test`, `lint` or `build` command, ask your fast-tier model for one, and for one fix to a command that fails. Every proposal is guarded and tried once before it is kept; `false` sets repositories up from their files alone |
+| `dependencyCache` | boolean | `true` | Give a new task worktree a kept install, instead of running `initialize`, when its lockfile matches and skipping `initialize` loses nothing. See [queue.md](queue.md#the-dependency-cache) |
+| `dependencyCacheMaxGb` | number | `10` | How much the dependency cache under `~/.relay/agent/cache` may hold, in GB; the least recently used entries go first |
 
 - **When it is skipped:** with the setting off, with no model signed in, or in offline mode (`--offline`, `RELAY_OFFLINE=1`), setup says once, in its log, that it did not ask the model and why, and goes on with the commands the repository's files name.
 - **Project settings:** a project's `setupProposals` replaces the global one.

@@ -108,6 +108,40 @@ export async function baseCommit(repo: string, base: string): Promise<string | u
 	);
 }
 
+/** The commit `ref` names in `repo` as it stands, without fetching anything, or undefined when git cannot say. */
+export async function commitOf(repo: string, ref: string): Promise<string | undefined> {
+	return git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(
+		(sha) => sha || undefined,
+		() => undefined,
+	);
+}
+
+/**
+ * The paths in the checkout that git ignores, relative to its root, each as the ignore pattern matched it: a folder is
+ * listed once, with a trailing slash, rather than file by file (`node_modules/`, `packages/a/dist/`).
+ */
+export async function ignoredPaths(worktree: string): Promise<string[]> {
+	const listed = await git(worktree, [
+		"status",
+		"--porcelain=v1",
+		"-z",
+		"--ignored=matching",
+		"--untracked-files=normal",
+	]);
+	return listed
+		.split("\0")
+		.filter((entry) => entry.startsWith("!! "))
+		.map((entry) => entry.slice(3));
+}
+
+/** Whether git ignores `path` (relative to the checkout's root) as it is on disk now, a symbolic link included. */
+export async function isIgnored(worktree: string, path: string): Promise<boolean> {
+	return git(worktree, ["check-ignore", "--quiet", "--no-index", "--", path]).then(
+		() => true,
+		() => false,
+	);
+}
+
 /** The newest commit `left` and `right` share, or undefined when they share none or git cannot say. */
 export async function mergeBase(repo: string, left: string, right: string): Promise<string | undefined> {
 	return git(repo, ["merge-base", left, right]).then(

@@ -668,7 +668,8 @@ export async function startUnattendedRun(input: {
 	const forwarded = [
 		...(input.deadline === undefined ? [] : ["--until", new Date(input.deadline).toISOString()]),
 		...(input.spendCapUsd === undefined ? [] : ["--spend-cap", String(input.spendCapUsd)]),
-		...(input.attachedTo === undefined ? [] : ["--attached-to", String(input.attachedTo)]),
+		// A run tied to nothing is unattended: it starts the sandbox image early and never waits on a question (REPO-10).
+		...(input.attachedTo === undefined ? ["--started-unattended"] : ["--attached-to", String(input.attachedTo)]),
 	];
 	const output = openSync(logFile, "a");
 	try {
