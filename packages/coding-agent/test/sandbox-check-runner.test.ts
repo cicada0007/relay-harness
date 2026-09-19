@@ -19,7 +19,12 @@ import {
 } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BrokerClient } from "../src/core/sandbox/broker.js";
-import { SANDBOX_SETUP, SandboxCheckRunner, type SandboxCheckRunnerOptions } from "../src/core/sandbox/check-runner.js";
+import {
+	BUILDING_IN_BACKGROUND,
+	SANDBOX_SETUP,
+	SandboxCheckRunner,
+	type SandboxCheckRunnerOptions,
+} from "../src/core/sandbox/check-runner.js";
 import { frame } from "../src/core/sandbox/envd.js";
 
 const SERVER = "https://relay.test";
@@ -710,6 +715,105 @@ describe("SandboxCheckRunner (D-50, D-51)", () => {
 		expect(broker.calls.at(-1)?.path).toBe("/checks/chk-sbx-3/finish");
 		expect(e2b.sandboxes.get("sbx-3")?.killed).toBe(true);
 		expect(minutes.map(([, used]) => used)).toEqual([1, 1]);
+	});
+
+	it("builds the template in the background once, and checks on this machine until it is ready (REPO-10)", async () => {
+		// The stand-in builder is held at its last step, the snapshot, until the test lets it go.
+		let release: () => void = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let reached: () => void = () => {};
+		const atSnapshot = new Promise<void>((resolve) => {
+			reached = resolve;
+		});
+		const fetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+			if (new URL(input).pathname.startsWith("/api/sandbox/templates/")) {
+				reached();
+				await held;
+			}
+			return broker.fetch(input, init);
+		};
+		const background = runner({
+			broker: new BrokerClient({ server: SERVER, token: SIGN_IN_TOKEN, fetch }),
+			fetch,
+		});
+		const first = await request(["test -f .installed"]);
+		const template = { head: first.head, commands: first.commands, timeoutMs: 60_000 };
+
+		const building = background.buildInBackground(template);
+		// Asked again, as a second worker or a second call would: the same build, never another.
+		expect(background.buildInBackground(template)).toBe(building);
+		await atSnapshot;
+
+		const meanwhile = await background.check(first);
+
+		expect(meanwhile).toMatchObject({
+			where: LOCAL_CHECKS,
+			fallback: BUILDING_IN_BACKGROUND,
+			report: { passed: true },
+		});
+		expect(meanwhile.sandbox).toBeUndefined();
+		// The check did not ask the broker for anything: the build is this run's own.
+		expect(broker.calls.map((call) => call.path)).toEqual(["/templates"]);
+		expect(logs).toContain(
+			"building this repository's sandbox image in the background; checks run on this machine until it is ready",
+		);
+		expect(logs).toContain(`${first.task.id} checks run locally: ${BUILDING_IN_BACKGROUND}`);
+
+		release();
+		const outcome = await building;
+		expect(outcome).toMatchObject({ state: "ready", built: true, template: { id: "tpl-1" } });
+
+		const after = await background.check(await request(["test -f .installed"]));
+		expect(after.fallback).toBeUndefined();
+		expect(after).toMatchObject({ where: "sandbox sbx-2", report: { passed: true } });
+		expect(broker.calls.map((call) => call.path)).toEqual([
+			"/templates",
+			"/templates/tpl-1",
+			"/templates",
+			"/checks",
+			"/checks/chk-sbx-2/finish",
+		]);
+		expect(broker.templates.size).toBe(1);
+		// Started once: a later ask gets the finished build back, and nothing new is built.
+		expect(await background.buildInBackground(template)).toBe(outcome);
+		expect(broker.calls.filter((call) => call.path === "/templates")).toHaveLength(2);
+	});
+
+	it("finds a ready template without building, and a failed background build leaves checks as they were", async () => {
+		await runner().check(await request(["true"]));
+		const ready = runner();
+		const base = await request(["true"]);
+
+		expect(
+			await ready.buildInBackground({ head: base.head, commands: base.commands, timeoutMs: 60_000 }),
+		).toMatchObject({ state: "ready", built: false });
+		expect(logs.some((line) => line.includes("in the background"))).toBe(false);
+
+		const failing = runner();
+		const broken = await request(["true"], { initialize: ["echo nope; exit 9"] });
+		const outcome = await failing.buildInBackground({
+			head: broken.head,
+			commands: broken.commands,
+			timeoutMs: 60_000,
+		});
+		expect(outcome).toMatchObject({ state: "failed", reason: expect.stringContaining("exit 9") });
+		// Once it is over, a check takes the path it always had, which tries the build again.
+		const after = await failing.check(broken);
+		expect(after.fallback).toContain("failed while building the template");
+		expect(after.fallback).not.toBe(BUILDING_IN_BACKGROUND);
+
+		// A blueprint that names secrets keeps every check here, so nothing is built for it.
+		const calls = broker.calls.length;
+		const withSecrets = runner({ secrets: ["DATABASE_URL"] });
+		expect(
+			await withSecrets.buildInBackground({ head: base.head, commands: base.commands, timeoutMs: 60_000 }),
+		).toEqual({
+			state: "failed",
+			reason: "the blueprint names secrets (DATABASE_URL), and secret values are never sent to a sandbox",
+		});
+		expect(broker.calls).toHaveLength(calls);
 	});
 
 	it("stops, rather than checking on this machine, when the run is stopped", async () => {

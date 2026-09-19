@@ -6,6 +6,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -16,9 +17,11 @@ import {
 	BLUEPRINT_PATH,
 	type Blueprint,
 	chooseTier,
+	DependencyCache,
 	defaultBaseBranch,
 	describeProfile,
 	describeStopReason,
+	detectProject,
 	formatDuration,
 	formatUsd,
 	GitHubPublisher,
@@ -29,7 +32,9 @@ import {
 	type IssueDetails,
 	issueBrief,
 	listOpenIssuesWithLabel,
+	loadBlueprint,
 	type ModelPolicy,
+	machineEnvironment,
 	newPlanId,
 	newRunId,
 	orderedTasks,
@@ -99,6 +104,8 @@ import {
 } from "../core/queue/policy.js";
 import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
+import { ensureRuntime, runInstall } from "../core/queue/runtime-check.js";
+import { sandboxImageSeen, startSandboxImage } from "../core/queue/sandbox-image.js";
 import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
@@ -106,9 +113,9 @@ import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-a
 import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
-import { SandboxCheckRunner } from "../core/sandbox/check-runner.js";
+import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { type AgentSessionServices, createAgentSessionServices } from "../core/sdk.js";
-import type { SettingsManager } from "../core/settings-manager.js";
+import { SettingsManager } from "../core/settings-manager.js";
 import {
 	type Ask,
 	askAtTerminal,
@@ -141,6 +148,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * night, so a question nobody answers must not hold it up.
  */
 const COMMIT_OFFER_WAIT_MS = 60 * 1000;
+/** How long the offer to install a missing runtime waits: unanswered, the run pauses the queue as an unattended one does. */
+const RUNTIME_OFFER_WAIT_MS = 2 * 60 * 1000;
 
 interface OpenQueue {
 	identity: RepoIdentity;
@@ -1246,6 +1255,7 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			until: { type: "string" },
 			"spend-cap": { type: "string" },
 			"attached-to": { type: "string" },
+			"started-unattended": { type: "boolean" },
 		},
 	});
 	const deadline = values.until === undefined ? undefined : parseUntil(values.until, new Date());
@@ -1271,6 +1281,13 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	if (attachedTo !== undefined && values.unattended) {
 		throw new Error("--attached-to and --unattended cannot be used together.");
 	}
+	/* --started-unattended IS startUnattendedRun'S, AND NOT IN THE HELP (REPO-10). It marks the run a detached start
+	   left with nobody at a terminal: it starts the sandbox image early, and a question it would ask pauses the queue
+	   instead. */
+	const startedUnattended = values["started-unattended"] === true;
+	if (startedUnattended && (attachedTo !== undefined || values.unattended)) {
+		throw new Error("--started-unattended is set only on the run `queue run --unattended` starts.");
+	}
 	if (attachedTo !== undefined && !attachedProcessAlive(attachedTo)) {
 		throw new Error(
 			`The panel that started this run (pid ${attachedTo}) has closed, or did not start it, so the run did not start. Its tasks are still in the queue.`,
@@ -1287,9 +1304,9 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	// Sync with relayevals.com resumes with a run when it is on (D-57). Never fatal.
 	await ensureRemoteAgent();
 	if (values.unattended) {
-		return startUnattended(queue, deadline, spendCapUsd);
+		return startUnattended(queue, deadline, spendCapUsd, plan);
 	}
-	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo);
+	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended);
 }
 
 /** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
@@ -1297,6 +1314,7 @@ async function startUnattended(
 	{ identity, dir }: OpenQueue,
 	deadline: number | undefined,
 	spendCapUsd: number | undefined,
+	plan: PlanState,
 ): Promise<number> {
 	const started = await startUnattendedRun({
 		repoPath: identity.path,
@@ -1309,6 +1327,9 @@ async function startUnattended(
 		return 0;
 	}
 	console.log(`Working the queue unattended (pid ${started.pid}). It keeps going after this terminal closes.`);
+	if (await sandboxImageAnnounced({ identity, dir }, plan)) {
+		console.log(`${SANDBOX_IMAGE_NOTICE}.`);
+	}
 	console.log(`  progress  ${APP_NAME} queue list`);
 	console.log(`  log       ${started.logFile}`);
 	console.log(`  stop      ${APP_NAME} queue stop  (running attempts go back to the queue)`);
@@ -1323,6 +1344,8 @@ async function runForeground(
 	plan: PlanState,
 	/** The panel this run is attached to (Free, D-64): the run stops when it is gone. */
 	attachedTo?: number,
+	/** Started by `queue run --unattended` (or the panel or /control on a paid plan): nobody is at a terminal. */
+	startedUnattended = false,
 ): Promise<number> {
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
@@ -1368,6 +1391,27 @@ async function runForeground(
 			made ??= await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
 			return made;
 		};
+		/* THE RUNTIME FIRST (REPO-10). Setup and every task run the repository's commands on the runtime it pins; on
+		   another, setup would record commands as failing that only need the right one. A person here is offered the
+		   install; with nobody to ask, the queue is paused with the command to run. */
+		const atTerminal = personAtTerminal(attachedTo) && !startedUnattended;
+		const runtime = await ensureRuntime({
+			...(await wantedRuntimeOf(identity.path)),
+			environment: machineEnvironment(),
+			...(atTerminal
+				? {
+						ask: (question: string) => askInTerminal(question, RUNTIME_OFFER_WAIT_MS, stop.signal),
+						install: runInstall,
+					}
+				: {}),
+			store,
+			log,
+		});
+		if (!runtime.proceed) {
+			failure = runtime.message;
+			console.error(runtime.message);
+			return 1;
+		}
 		const prepared = await ensureBlueprint(
 			identity,
 			dir,
@@ -1482,6 +1526,28 @@ async function runForeground(
 			plan,
 			onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
 		});
+		const runCommands = {
+			initialize: blueprint.initialize,
+			maintenance: blueprint.maintenance,
+			gates,
+			scope: blueprint.scope,
+			junit: blueprint.junit,
+			tests: blueprint.test,
+			// REPO-08: started before the test gates in each check, and brought down after. Setup left them out, and the
+			// test commands with them, when Docker is not here.
+			services: blueprint.services,
+			...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
+		};
+		// REPO-10: a new task worktree takes a kept install where skipping `initialize` loses nothing.
+		const dependencyCache = services.settingsManager.getDependencyCache()
+			? new DependencyCache({
+					dir: join(getAgentDir(), "cache"),
+					repository: identity.path,
+					...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
+					...(runtime.machine ? { machine: runtime.machine } : {}),
+					maxBytes: services.settingsManager.getDependencyCacheMaxBytes(),
+				})
+			: undefined;
 		const router = new QueueRouter({ routing, budget, log });
 		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
 		const draft = policy.autonomy.value === "propose";
@@ -1526,6 +1592,19 @@ async function runForeground(
 			ceilings: ceilingsOf(policy),
 		});
 		eventsStarted = true;
+		// LOGIN_PLAN §3 P3: an unattended run starts the sandbox image now, and checks here until it is ready.
+		const sandboxImage =
+			startedUnattended && checks.runner
+				? await startSandboxImage({
+						runner: checks.runner,
+						repo: identity.path,
+						baseBranch: queue.baseBranch,
+						queueDir: dir,
+						commands: runCommands,
+						signal: stop.signal,
+						log,
+					})
+				: undefined;
 		summary = await runSupervisor({
 			repo: identity.path,
 			store,
@@ -1533,18 +1612,8 @@ async function runForeground(
 			router,
 			...(reviewer ? { reviewer } : {}),
 			...(checks.runner ? { checkRunner: checks.runner } : {}),
-			commands: {
-				initialize: blueprint.initialize,
-				maintenance: blueprint.maintenance,
-				gates,
-				scope: blueprint.scope,
-				junit: blueprint.junit,
-				tests: blueprint.test,
-				// REPO-08: started before the test gates in each check, and brought down after. Setup left them out, and the
-				// test commands with them, when Docker is not here.
-				services: blueprint.services,
-				...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
-			},
+			...(dependencyCache ? { dependencyCache } : {}),
+			commands: runCommands,
 			worktreesDir: join(dir, "worktrees"),
 			...(identity.github ? { fullName: identity.github } : {}),
 			events,
@@ -1562,6 +1631,18 @@ async function runForeground(
 			signal: stop.signal,
 			log,
 		});
+		if (sandboxImage) {
+			// A build left running when the process exits is lost, and the next run would start it again.
+			let over = false;
+			void sandboxImage.done.then(() => {
+				over = true;
+			});
+			await Promise.resolve();
+			if (!over) {
+				log("waiting for the sandbox image to finish building, so the next run can use it");
+			}
+			await sandboxImage.done;
+		}
 		await events.append({ type: "run.finished", ...summary });
 		const why = `${describeStopReason(summary.stopReason)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
 		log(
@@ -1672,6 +1753,88 @@ export function sandboxChecks(input: {
 	return {
 		runner,
 		note: `checks run in Relay sandboxes (${account.server}); each check sends the commit's tracked files and its diff to E2B, and falls back to this machine when a sandbox cannot be had`,
+	};
+}
+
+/**
+ * Whether the terminal that starts an unattended run says the sandbox image is being built (LOGIN_PLAN §3 P3): until a
+ * run has seen it ready, and only where checks would run in sandboxes — the setting, a Relay sign-in, the plan, and a
+ * blueprint that names no secrets (D-50). The run's own log says what really happens.
+ */
+export async function sandboxImageAnnounced(
+	{ identity, dir }: { identity: RepoIdentity; dir: string },
+	plan: PlanState,
+	settingsManager: SettingsManager = SettingsManager.create(identity.path, getAgentDir()),
+): Promise<boolean> {
+	if (sandboxImageSeen(dir)) {
+		return false;
+	}
+	let blueprint: Blueprint | undefined;
+	try {
+		blueprint = await loadBlueprint(identity.path);
+	} catch {
+		// A blueprint that does not load is setup's to report; the run says what happens.
+		return false;
+	}
+	if (blueprint && blueprint.secrets.length > 0) {
+		return false;
+	}
+	const checks = sandboxChecks({
+		identity,
+		dir,
+		blueprint: blueprint ?? EMPTY_BLUEPRINT,
+		settingsManager,
+		plan,
+		onMinutes: () => undefined,
+	});
+	return checks.runner !== undefined;
+}
+
+const EMPTY_BLUEPRINT: Blueprint = {
+	initialize: [],
+	maintenance: [],
+	test: [],
+	lint: [],
+	build: [],
+	browserTests: [],
+	services: [],
+	secrets: [],
+	scope: { allow: [], deny: [] },
+	junit: {},
+};
+
+/**
+ * The runtime the run checks for (REPO-10): the blueprint's, or, before there is one, what detection reads from the
+ * repository's files, which is what setup is about to write into it.
+ */
+async function wantedRuntimeOf(
+	repo: string,
+): Promise<{ runtime?: string; packageManager?: string; cwd: string; toolVersions: boolean }> {
+	const toolVersions = existsSync(join(repo, ".tool-versions"));
+	let blueprint: Blueprint | undefined;
+	try {
+		blueprint = await loadBlueprint(repo);
+	} catch {
+		// A blueprint that does not load is setup's to report, and what detection reads is not what it says.
+		return { cwd: repo, toolVersions };
+	}
+	if (blueprint) {
+		return {
+			...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
+			...(blueprint.packageManager ? { packageManager: blueprint.packageManager } : {}),
+			cwd: blueprint.workingDirectory ? join(repo, blueprint.workingDirectory) : repo,
+			toolVersions,
+		};
+	}
+	const detected = await detectProject(repo).catch(() => undefined);
+	if (!detected) {
+		return { cwd: repo, toolVersions };
+	}
+	return {
+		...(detected.runtime ? { runtime: detected.runtime } : {}),
+		...(detected.packageManager ? { packageManager: detected.packageManager.name } : {}),
+		cwd: repo,
+		toolVersions,
 	};
 }
 

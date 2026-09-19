@@ -19,6 +19,7 @@ import {
 	type DockerRunner,
 	type GateRun,
 	gatesNeedServices,
+	LOCKFILES,
 	LocalCheckRunner,
 	MAX_CHECK_FILE_BYTES,
 	type QueueCommands,
@@ -45,22 +46,18 @@ export const TEMPLATE_RECIPE = 1;
 export const SANDBOX_SETUP =
 	"if [ -e /proc/sys/vm/overcommit_memory ]; then sudo -n sysctl -q -w vm.overcommit_memory=1; fi";
 
-/** Files whose contents decide what `initialize` installs (D-50). */
-export const LOCKFILES = [
-	"package-lock.json",
-	"npm-shrinkwrap.json",
-	"pnpm-lock.yaml",
-	"yarn.lock",
-	"bun.lock",
-	"bun.lockb",
-	"uv.lock",
-	"poetry.lock",
-	"Pipfile.lock",
-	"requirements.txt",
-	"go.sum",
-	"Cargo.lock",
-	"Gemfile.lock",
-];
+/**
+ * Files whose contents decide what `initialize` installs (D-50). The list lives with the dependency cache, which keys
+ * its entries by the same files (REPO-10), so a changed lockfile misses both.
+ */
+export { LOCKFILES };
+
+/** Said when a run starts building the repository's template in the background (LOGIN_PLAN §3 P3, REPO-10). */
+export const SANDBOX_IMAGE_NOTICE =
+	"Building this repository's sandbox image in the background; checks run on this machine until it is ready";
+
+/** Why a check runs on this machine while that build goes on, as the check's report gives it. */
+export const BUILDING_IN_BACKGROUND = "this repository's sandbox image is still being built in the background";
 
 const SETUP_TIMEOUT_MS = 5 * 60_000;
 const BROWSER_INSTALL_TIMEOUT_MS = 20 * 60_000;
@@ -88,8 +85,22 @@ export interface SandboxCheckRunnerOptions {
 	docker?: DockerRunner;
 }
 
+/** What a template build needs of a check: the commit, the commands, and the time and signal it runs under. */
+export type TemplateRequest = Pick<CheckRequest, "head" | "commands" | "timeoutMs" | "signal">;
+
+/** How a build started in the background ended. `built` is false when the template was ready already. */
+export type BackgroundBuild =
+	| { state: "ready"; template: TemplateRef; built: boolean }
+	| { state: "failed"; reason: string };
+
 export class SandboxCheckRunner implements CheckRunner {
 	private readonly local: LocalCheckRunner;
+	/** The build started in the background, once per runner: a run starts it at most once. */
+	private background?: Promise<BackgroundBuild>;
+	/** True while that build is going. Checks run on this machine meanwhile. */
+	private buildingInBackground = false;
+	/** The broker handed that build a sandbox: there was no template yet. */
+	private builtInBackground = false;
 
 	constructor(private readonly options: SandboxCheckRunnerOptions) {
 		this.local = new LocalCheckRunner({
@@ -122,6 +133,9 @@ export class SandboxCheckRunner implements CheckRunner {
 				request,
 				`the test commands need the blueprint's services (${names}), which start with Docker on this machine`,
 			);
+		}
+		if (this.buildingInBackground) {
+			return this.fallback(request, BUILDING_IN_BACKGROUND);
 		}
 		let template: TemplateRef;
 		let started: CheckSandbox;
@@ -164,8 +178,39 @@ export class SandboxCheckRunner implements CheckRunner {
 		};
 	}
 
+	/**
+	 * STARTS THE TEMPLATE EARLY (LOGIN_PLAN §3 P3, REPO-10). The same build the first check would do, begun when the run
+	 * starts rather than when its first task is ready, and not waited for: until it is done, each check runs on this
+	 * machine, saying why. Started once per runner; asking again returns the first build. Resolves when the build ends,
+	 * never rejects: a build that fails leaves checks to the path they always had, which builds again at the next
+	 * check.
+	 */
+	buildInBackground(request: TemplateRequest): Promise<BackgroundBuild> {
+		if (this.background) {
+			return this.background;
+		}
+		const { secrets } = this.options;
+		if (secrets.length > 0) {
+			// Every check will run on this machine (see check), so a template would cost minutes and serve nothing.
+			this.background = Promise.resolve({
+				state: "failed",
+				reason: `the blueprint names secrets (${secrets.join(", ")}), and secret values are never sent to a sandbox`,
+			});
+			return this.background;
+		}
+		this.buildingInBackground = true;
+		this.background = this.template(request, true).then(
+			(template): BackgroundBuild => ({ state: "ready", template, built: this.builtInBackground }),
+			(error: unknown): BackgroundBuild => ({ state: "failed", reason: messageOf(error) }),
+		);
+		void this.background.then(() => {
+			this.buildingInBackground = false;
+		});
+		return this.background;
+	}
+
 	/** The repository's template: ready, or built now in a sandbox the broker hands out. */
-	private async template(request: CheckRequest): Promise<TemplateRef> {
+	private async template(request: TemplateRequest, inBackground = false): Promise<TemplateRef> {
 		const { broker, repoKey, log } = this.options;
 		const key = await templateKey(this.options.repo, request.head, request.commands, this.options.runtime);
 		const prepared = await broker.prepareTemplate({ repo: repoKey, key }, request.signal);
@@ -174,6 +219,10 @@ export class SandboxCheckRunner implements CheckRunner {
 		}
 		if (prepared.state === "building") {
 			throw new SandboxError("the repository's sandbox template is still being built by another run");
+		}
+		if (inBackground) {
+			this.builtInBackground = true;
+			log?.(`${SANDBOX_IMAGE_NOTICE.charAt(0).toLowerCase()}${SANDBOX_IMAGE_NOTICE.slice(1)}`);
 		}
 		log?.(`building the sandbox template ${key.slice(0, 12)} in sandbox ${prepared.sandbox.sandboxId}`);
 		try {
@@ -188,7 +237,7 @@ export class SandboxCheckRunner implements CheckRunner {
 	}
 
 	/** Unpacks the commit, runs `initialize`, and installs Playwright's Chromium when the repository uses it. */
-	private async build(connection: SandboxConnection, request: CheckRequest, timeoutMs: number): Promise<void> {
+	private async build(connection: SandboxConnection, request: TemplateRequest, timeoutMs: number): Promise<void> {
 		const envd = new EnvdClient(connection, this.options.fetch);
 		const { signal } = request;
 		await this.setUp(envd, request);
@@ -272,7 +321,7 @@ export class SandboxCheckRunner implements CheckRunner {
 	}
 
 	/** Lets browsers run (see SANDBOX_SETUP). A sandbox that refuses is still used; only browser tests suffer. */
-	private async setUp(envd: EnvdClient, request: CheckRequest): Promise<void> {
+	private async setUp(envd: EnvdClient, request: Pick<CheckRequest, "signal">): Promise<void> {
 		const run = await envd.run(SANDBOX_SETUP, {
 			cwd: "/home/user",
 			timeoutMs: LISTING_TIMEOUT_MS,

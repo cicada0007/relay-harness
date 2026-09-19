@@ -38,7 +38,8 @@ async function main(): Promise<void> {
 		args: process.argv.slice(2),
 		strict: true,
 		allowPositionals: true,
-		options: { "attached-to": { type: "string" } },
+		// startUnattendedRun marks a run tied to nothing as unattended (REPO-10); this fixture runs either way.
+		options: { "attached-to": { type: "string" }, "started-unattended": { type: "boolean" } },
 	});
 	const queueDir = process.env.RELAY_TEST_QUEUE_DIR;
 	if (positionals.join(" ") !== "queue run" || !queueDir) {

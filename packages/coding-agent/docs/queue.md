@@ -310,7 +310,7 @@ The Decider sees the brief and its done-criteria, the last three turns, the chan
 
 1. **Routing.** The first attempt fixes the task's model (see Routing).
 2. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
-3. **Preparation.** `initialize` runs once in the new worktree, and `maintenance` runs before every attempt.
+3. **Preparation.** `initialize` runs once in the new worktree, or the worktree takes a kept install from the [dependency cache](#the-dependency-cache) instead, and `maintenance` runs before every attempt.
 4. **Session.** The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, with the command it fixes for a task chosen to fix one, and the turn budget is its limit.
 5. **Checks.** The supervisor commits the worktree, then checks the commit:
    1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
@@ -320,11 +320,34 @@ The Decider sees the brief and its done-criteria, the last three turns, the chan
 6. **Verified.** A task chosen to fix a failing setup command has passed that command too, and the pass is kept ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
 7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
 
+## The dependency cache
+
+A new task worktree would run `initialize` again, which is most often a full dependency install. The cache keeps what that install left in one task's worktree, and gives it to the next worktree whose install would come out the same, instead of installing again.
+
+- **What is kept:** `node_modules` (every one in the worktree, workspaces' included), `.venv`, and bundler's `vendor/bundle`, under `~/.relay/agent/cache/<key>`.
+- **The key** is a SHA-256 of the lockfiles, the manifests and package-manager settings beside them (at the root and in `working_directory`), `initialize`, the blueprint's runtime and the version this machine runs, the platform, and the repository. A changed lockfile misses; an entry is never given to another repository, even one with the same lockfile, because an install runs the repository's own scripts.
+- **When it is used:** only when skipping `initialize` loses nothing. Every `initialize` command must be a plain install (`npm ci`, `pnpm install`, `yarn install`, `bun install`, `uv sync`, `poetry install`, `pdm install`, `pipenv install`, `bundle install`, with flags); anything else, such as `npm ci && npm run build`, keeps the cache out, and the run's log says so once. An entry is kept only from a worktree still at the base branch's commit, and only when the install changed no tracked file and wrote nothing outside those folders. `maintenance` still runs before every attempt. Verification's clean checkout never uses the cache: it proves the commit installs on its own.
+- **How a worktree gets it:** `node_modules` and `.venv` are copied, as copy-on-write clones where the disk can make them (APFS on macOS, reflinks on Linux), so the copy is the task's own and nothing it does reaches the cache. A copied `.venv` has its own paths rewritten. `vendor/bundle` is a link to the entry, which is read only; where git would not ignore the link, it is copied instead.
+- **Bounded:** the cache holds 10 GB unless `dependencyCacheMaxGb` says otherwise, the least recently used entry going first; an install larger than that is not kept. An entry a worktree still links to is not removed.
+- **Turning it off:** `dependencyCache: false` in [settings](settings.md#queue-setup). Removing `~/.relay/agent/cache` is always safe.
+
+## A missing runtime
+
+The blueprint's `runtime` (read from `.nvmrc`, `.node-version`, `.python-version`, `.tool-versions`, `go.mod` and the like) is compared, before a run prepares anything, with what this machine runs in the repository. A plain version matches on the parts it gives (`22` is any 22.x); `go.mod`'s is the least a toolchain must be; a range such as `>=18` or `>=3.10,<3.13` must hold. A uv project's Python is left to uv, and Go 1.21 or later fetches the toolchain `go.mod` asks for itself. A name this cannot compare (`lts/iron`, `stable`) lets the run go on. Asking for a version never installs one: the check turns off the fetch mise, rustup and Go would otherwise do on their own.
+
+When it is missing:
+- **At a terminal**, the run offers to install it with the version manager it finds here (nvm, fnm, volta, pyenv, uv, asdf or mise; asdf and mise first when the repository has a `.tool-versions`), showing the exact command, and runs it only on a yes. The run goes on once the runtime is there. On a no, it stops and prints the command; the queue is not paused.
+- **With nobody to ask** (an unattended run, a run the panel started, or a question left unanswered for two minutes), the queue is paused with the command in its reason, and its tasks stay queued. Run the command, then `relay queue resume`.
+- **Already installed, not in use.** nvm and fnm choose a version per shell. When one of them already has the version but the shell that started relay runs another, installing again would change nothing, so the run says to run `nvm use 22` (or `fnm use 22`) in that shell instead, and stops or pauses the same way.
+
+A command is offered only for a plain version such as `22` or `3.12.4`, and it runs with the version as an argument, never inside a shell line. Anything else is described, not offered. To run with the version this machine has, take `runtime:` out of the blueprint.
+
 ## Sandbox checks
 
 When this machine is signed in to Relay with `/account login`, the supervisor checks each commit in a fresh E2B sandbox instead of a checkout on this machine. Relay's E2B key stays on Relay's server; the harness is given one sandbox at a time, with that sandbox's own access token.
 
 - **Template.** A repository's first check builds its template. A sandbox gets the commit's tracked files, runs `initialize`, installs Playwright's Chromium when `package.json` names Playwright, and is saved as a snapshot. The template is named by `initialize`, the runtime and the lockfiles, so it is built again only when one of them changes.
+- **Built early, unattended.** An unattended run (`--unattended`, or the panel or relayevals.com on a paid plan) starts that build as it begins, from the base branch, and does not wait for it: "Building this repository's sandbox image in the background; checks run on this machine until it is ready." The terminal that starts the first such run says so too. Checks that come before it is ready run on this machine, each saying why; once it is ready they run in sandboxes. A run that ends while the build is still going waits for it, so the next run does not start it again. A foreground run builds the template at its first check, as before.
 - **Each check.** A new sandbox starts from the template. The supervisor sends the diff from the template's commit, or the commit's tracked files when the diff does not apply, then runs `maintenance`, test, lint and build there. It brings back the JUnit files the blueprint names, and the traces, screenshots and videos under `.relay/browser/results/`, and keeps them in the run's `artifacts/` folder by SHA-256. The sandbox is then shut down.
 - **What leaves this machine.** The commit's tracked files and its diff go to E2B. Environment variables, secret values and credentials do not.
 - **Limits.** A task may use 60 sandbox minutes, and a sandbox is shut down after 30 minutes — a command still running then has timed out. A month's minutes come from the plan: 300 on Pro, 600 a seat on Team, 1,500 a seat on Enterprise, with packs of 500 for $10 past that ([Plans](plans.md)).
@@ -335,7 +358,8 @@ When this machine is signed in to Relay with `/account login`, the supervisor ch
 - the plan does not include sandbox checks, which is what Free is;
 - the blueprint names `secrets`, because their values never go to a sandbox;
 - a test gate needs the blueprint's `services`, which start with Docker on this machine;
-- the sandbox minutes are used up, Relay's sandbox service cannot be reached, or the sandbox fails.
+- the sandbox minutes are used up, Relay's sandbox service cannot be reached, or the sandbox fails;
+- the template is still being built in the background by this run.
 
 The report says where every check ran, and lists each check that ran on this machine under Needs you, with the reason.
 
@@ -463,6 +487,7 @@ junit:
 - **`browser_tests`:** the repository's browser test commands, recorded and shown, never run on their own. A browser suite is a gate only when it is also listed under `test`, as `relay test browser init` does for Relay's own profile. Detection records each package.json script that runs `playwright test` or `cypress run`, and, for a Playwright or Cypress configuration no script runs, the runner's own command (`npx playwright test`, `pnpm exec cypress run`). Setup does not try them, and the file's header says so. To make one a gate, put it under `test` too; it is then tried once before it counts, like any new command.
 - **`services`:** what the test commands need running, each with the command that starts it. Detection writes `docker compose -f <file> up -d <name>` for each service a compose file at the root declares; you can write another command as `start`, and a command that is not `docker compose ... up` needs a `stop` too, so relay can bring it down. Only an entry with a `start` command starts anything; an entry written the old way is listed and never started ([Services](#services)).
 - **`verified`:** not a field. What passed is kept per machine, in `setup.json` beside the queue, because a command that passed on one machine has not passed on the next; a `verified:` in the file is ignored with a warning.
+- **`runtime`:** the runtime and version the repository pins, as `node 22` or `python 3.12`. Detection fills it in; a run checks it before it prepares anything ([A missing runtime](#a-missing-runtime)), and it keys the dependency cache and the sandbox template.
 - **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
@@ -535,7 +560,7 @@ Without a token, or when origin is not on GitHub, verified tasks keep their bran
 
 ## Where things are
 
-Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A repository without a GitHub origin uses `local/<folder>-<hash>`.
+Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A repository without a GitHub origin uses `local/<folder>-<hash>`. The [dependency cache](#the-dependency-cache), shared by every queue on this machine, is under `~/.relay/agent/cache/`.
 
 | Path | Contents |
 |------|----------|
@@ -546,6 +571,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `runs/<run-id>/events.jsonl` | Every state change in a run, and the session file each attempt wrote (`attempt.session`) |
 | `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
 | `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
+| `sandbox-image.json` | When an unattended run last saw the repository's sandbox image ready |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
 | `control.jsonl` | Messages, budgets, cancels, pauses and resumes sent to a running task |

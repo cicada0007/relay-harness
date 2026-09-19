@@ -19,6 +19,7 @@ import {
 	type SandboxUse,
 } from "./checks.js";
 import type { RunReview, TaskReview } from "./consult.js";
+import type { DependencyCache } from "./dependency-cache.js";
 import type { RunEventLog } from "./events.js";
 import { hasOwnGate, taskCommands } from "./fix-command.js";
 import { type GateReport, type GateRun, runGates } from "./gates.js";
@@ -126,6 +127,11 @@ export interface SupervisorOptions {
 	checkRunner?: CheckRunner;
 	/** Starts and stops the services of checks run in a clean checkout beside the queue (REPO-08). Tests replace it. */
 	docker?: DockerRunner;
+	/**
+	 * Stands in for `initialize` in a new task worktree when the same install is kept, and keeps what `initialize` left
+	 * when it is not (REPO-10). Verification's clean checkout never uses it: it proves the commit installs on its own.
+	 */
+	dependencyCache?: DependencyCache;
 	commands: QueueCommands;
 	worktreesDir: string;
 	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
@@ -372,11 +378,20 @@ async function runAttempt(
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
 		if (commands.initialize.length > 0 && (created || !task.initialized)) {
-			log(`${task.id} initializing its worktree`);
-			const report = await runGates(commands.initialize, workDir, commandOptions);
-			signal?.throwIfAborted();
-			if (!report.passed) {
-				throw new PreparationFailed("initialize", report);
+			// REPO-10: only a worktree just made is offered the cache; one an earlier attempt left may hold anything.
+			const cacheKey = created ? await dependencyCacheKey(options, worktree, commands, log) : undefined;
+			const restored = cacheKey ? await restoreDependencies(options, cacheKey, worktree, task, log) : false;
+			if (!restored) {
+				log(`${task.id} initializing its worktree`);
+				const report = await runGates(commands.initialize, workDir, commandOptions);
+				signal?.throwIfAborted();
+				if (!report.passed) {
+					throw new PreparationFailed("initialize", report);
+				}
+				// Kept only from a worktree of the queue's own base: a task's branch holds files an agent wrote.
+				if (cacheKey && !upstream) {
+					await keepDependencies(options, cacheKey, worktree, base, task, log);
+				}
 			}
 			await store.update(task.id, (current) => {
 				current.initialized = true;
@@ -1500,6 +1515,100 @@ function parkReason(failure: string, attempt: number, maxAttempts: number): stri
 
 function toGateResult(run: GateRun): GateResult {
 	return { command: run.command, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs };
+}
+
+/** What the dependency cache has said in this process, so each reason is logged once rather than per task. */
+const cacheNotes = new WeakMap<DependencyCache, Set<string>>();
+
+function logCacheOnce(cache: DependencyCache, log: (line: string) => void, line: string): void {
+	const said = cacheNotes.get(cache) ?? new Set<string>();
+	cacheNotes.set(cache, said);
+	if (!said.has(line)) {
+		said.add(line);
+		log(line);
+	}
+}
+
+/**
+ * THE DEPENDENCY CACHE IS A SHORTCUT, NEVER A GATE (REPO-10). Whatever goes wrong with it — a disk that is full, an
+ * entry another run is evicting — is logged and the worktree runs `initialize` as it always did.
+ */
+async function dependencyCacheKey(
+	options: SupervisorOptions,
+	worktree: string,
+	commands: QueueCommands,
+	log: (line: string) => void,
+): Promise<string | undefined> {
+	const cache = options.dependencyCache;
+	if (!cache) {
+		return undefined;
+	}
+	try {
+		const found = await cache.keyFor(worktree, commands);
+		if ("unusable" in found) {
+			logCacheOnce(cache, log, `the dependency cache is not used: ${found.unusable}`);
+			return undefined;
+		}
+		return found.key;
+	} catch (error) {
+		log(`the dependency cache could not be read: ${errorMessage(error)}`);
+		return undefined;
+	}
+}
+
+async function restoreDependencies(
+	options: SupervisorOptions,
+	key: string,
+	worktree: string,
+	task: Task,
+	log: (line: string) => void,
+): Promise<boolean> {
+	const cache = options.dependencyCache;
+	if (!cache) {
+		return false;
+	}
+	try {
+		const restored = await cache.restore(key, worktree);
+		if (!restored) {
+			return false;
+		}
+		const folders = restored.folders.map((folder) => `${folder.path} (${folder.placement})`).join(", ");
+		log(`${task.id} took its dependencies from the cache instead of running initialize: ${folders}`);
+		return true;
+	} catch (error) {
+		log(`the dependency cache could not be used for ${task.id}: ${errorMessage(error)}`);
+		return false;
+	}
+}
+
+async function keepDependencies(
+	options: SupervisorOptions,
+	key: string,
+	worktree: string,
+	base: string,
+	task: Task,
+	log: (line: string) => void,
+): Promise<void> {
+	const cache = options.dependencyCache;
+	if (!cache) {
+		return;
+	}
+	try {
+		const saved = await cache.save(key, worktree, options.repo, base);
+		if (saved.saved) {
+			log(
+				`${task.id} kept its dependencies in the cache for the next worktree: ${saved.folders.join(", ")} (${formatMegabytes(saved.size)})`,
+			);
+		} else if (saved.reason !== "the cache already has it") {
+			logCacheOnce(cache, log, `the dependency cache keeps nothing: ${saved.reason}`);
+		}
+	} catch (error) {
+		log(`the dependency cache could not keep ${task.id}'s dependencies: ${errorMessage(error)}`);
+	}
+}
+
+function formatMegabytes(bytes: number): string {
+	return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
 
 function commandDir(root: string, workingDirectory: string | undefined): string {

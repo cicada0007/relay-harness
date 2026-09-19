@@ -4,17 +4,20 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Blueprint, LOCAL_CHECKS, QueueStore, type RepoIdentity, resolveRepoIdentity } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
-import { sandboxChecks } from "../src/cli/queue-command.js";
+import { sandboxChecks, sandboxImageAnnounced } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
-import { FREE_PLAN } from "../src/core/relay-account/plan.js";
+import { SANDBOX_IMAGE_FILE, sandboxImageSeen, startSandboxImage } from "../src/core/queue/sandbox-image.js";
+import { FREE_PLAN, type PlanState } from "../src/core/relay-account/plan.js";
 import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
+import { BrokerClient } from "../src/core/sandbox/broker.js";
+import { SandboxCheckRunner } from "../src/core/sandbox/check-runner.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
 function git(cwd: string, ...args: string[]): string {
@@ -199,5 +202,79 @@ describe("sandboxChecks", () => {
 		expect(body.repo).toMatch(/^[0-9a-f]{64}$/u);
 		expect(body.key).toMatch(/^[0-9a-f]{64}$/u);
 		expect(Object.keys(body).sort()).toEqual(["key", "repo"]);
+	});
+	const PRO: PlanState = {
+		plan: {
+			plan: "pro",
+			source: "personal",
+			team: null,
+			seats: null,
+			trialEndsAt: null,
+			renewsAt: null,
+			limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true },
+			sandbox: null,
+		},
+		freshness: "server",
+	};
+
+	it("says at the first unattended run's terminal that the sandbox image is being built, only where checks use one (REPO-10)", async () => {
+		const queue = { identity, dir: join(root, "queue") };
+		const settings = () => SettingsManager.inMemory();
+
+		// Signed out, or on Free, checks never use a sandbox, so nothing is built.
+		expect(await sandboxImageAnnounced(queue, PRO, settings())).toBe(false);
+		signIn("https://relay.test");
+		expect(await sandboxImageAnnounced(queue, { plan: FREE_PLAN, freshness: "server" }, settings())).toBe(false);
+		expect(await sandboxImageAnnounced(queue, PRO, SettingsManager.inMemory({ sandboxChecks: false }))).toBe(false);
+		expect(await sandboxImageAnnounced(queue, PRO, settings())).toBe(true);
+
+		// A blueprint that names secrets keeps every check on this machine (D-50).
+		mkdirSync(join(repo, ".relay"), { recursive: true });
+		writeFileSync(join(repo, ".relay", "blueprint.yaml"), "test: npm test\nsecrets: [DATABASE_URL]\n");
+		expect(await sandboxImageAnnounced(queue, PRO, settings())).toBe(false);
+		rmSync(join(repo, ".relay"), { recursive: true });
+
+		// Once a run has seen the image ready, the terminal says nothing more.
+		const lines: string[] = [];
+		const runner = new SandboxCheckRunner({
+			repo,
+			worktreesDir: join(root, "queue", "worktrees"),
+			repoKey: "repo-key",
+			broker: new BrokerClient({
+				server: "https://relay.test",
+				token: "tok_live_abc",
+				fetch: async () =>
+					new Response(
+						JSON.stringify({
+							state: "ready",
+							template: {
+								id: "tpl-1",
+								snapshot_id: "tpl-1-snap:default",
+								commit: git(repo, "rev-parse", "HEAD"),
+							},
+						}),
+						{ status: 200 },
+					),
+			}),
+			secrets: [],
+			log: (line) => lines.push(line),
+		});
+		mkdirSync(queue.dir, { recursive: true });
+		const build = await startSandboxImage({
+			runner,
+			repo,
+			baseBranch: "main",
+			queueDir: queue.dir,
+			commands: { initialize: [], maintenance: [], gates: ["test -f README.md"] },
+			log: (line) => lines.push(line),
+		});
+		await build?.done;
+
+		expect(lines).toEqual([]);
+		expect(sandboxImageSeen(queue.dir)).toBe(true);
+		expect(JSON.parse(readFileSync(join(queue.dir, SANDBOX_IMAGE_FILE), "utf8"))).toMatchObject({
+			snapshot: "tpl-1-snap:default",
+		});
+		expect(await sandboxImageAnnounced(queue, PRO, settings())).toBe(false);
 	});
 });

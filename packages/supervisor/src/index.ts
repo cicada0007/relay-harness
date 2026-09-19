@@ -104,6 +104,17 @@ export {
 	readCoverageReport,
 } from "./coverage.js";
 export {
+	CACHE_RECIPE,
+	type CacheKey,
+	type CacheRestore,
+	type CacheSave,
+	DEFAULT_CACHE_MAX_BYTES,
+	DependencyCache,
+	type DependencyCacheOptions,
+	LOCKFILES,
+	type Placement,
+} from "./dependency-cache.js";
+export {
 	type BrowserTestCommand,
 	type BrowserTestConfig,
 	blueprintPackageManager,
@@ -287,6 +298,22 @@ export {
 	WORKER_TIERS,
 	type WorkerTier,
 } from "./route.js";
+export {
+	checkRuntime,
+	describeMissingRuntime,
+	describeWanted,
+	type InstallCommand,
+	installCommand,
+	machineEnvironment,
+	RUNTIME_TOOLS,
+	type RuntimeCheck,
+	type RuntimeEnvironment,
+	type RuntimeTool,
+	satisfies,
+	type VersionManager,
+	type WantedRuntime,
+	wantedRuntime,
+} from "./runtime.js";
 export { checkScope, describeScopeViolations, type ScopeViolation } from "./scope.js";
 export {
 	bringDownLiveServices,
