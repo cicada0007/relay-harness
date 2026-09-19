@@ -19,11 +19,13 @@ import { computeIndicators } from "../../panel/indicators.js";
 import { readLearningView } from "../../panel/learning-view.js";
 import { readModels } from "../../panel/models-view.js";
 import { repoRows, VerifyJobs } from "../../panel/repos-view.js";
+import { daemonScheduledJobs, readSchedules, type ScheduledJobsReader } from "../../panel/schedules-view.js";
 import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
 import { effectivePolicy, type OrgPolicy, readOrgPolicy } from "../queue/policy.js";
 import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
+import { type FleetSchedules, fitScheduleFires, toFleetSchedules } from "./schedules.js";
 import { type FleetPricing, type FleetRunUsage, type FleetUsage, fleetRunUsage, fleetUsageBlocks } from "./usage.js";
 
 export const FLEET_SNAPSHOT_SCHEMA = "relay.fleet.snapshot/1";
@@ -138,6 +140,8 @@ export interface FleetSnapshot {
 	pricing?: FleetPricing;
 	/** Each queue's current sandbox template key and where its checks ran (PRO-03). Optional: see `SNAPSHOT_EXTENSIONS`. */
 	sandbox?: FleetSandbox;
+	/** PRO-01: numbers, and a label its person typed. Optional on relayevals.com, which may not take it yet. */
+	schedules?: FleetSchedules;
 }
 
 export interface FleetIndicator {
@@ -286,6 +290,8 @@ export interface FleetSnapshotServices extends Omit<SetupServices, "state"> {
 	/** Kept across syncs, so a run log that did not change is not read again. */
 	state?: PanelState;
 	discoverDaemons?: () => Promise<DaemonInfo[]>;
+	/** Reads the machine's scheduled jobs; the agent daemons by default (PRO-01). */
+	scheduledJobs?: ScheduledJobsReader;
 }
 
 export interface FleetSnapshotInput {
@@ -346,6 +352,7 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		experiments: await fleetExperiments(agentDir),
 		acks: fleetAcks(input.acks),
 		...(await fleetUsageBlocks(state, services.modelRegistry, agentDir, now)),
+		schedules: await fleetSchedules(state, services, now),
 	};
 	// PRO-03: the sandbox numbers of the queues above, read from this machine's git and run logs only.
 	snapshot.sandbox = await fleetSandbox(
@@ -353,7 +360,24 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		snapshot.queues.map((queue) => queue.key),
 		now,
 	);
-	return fitSnapshot(snapshot, MAX_SNAPSHOT_BYTES);
+	return fitSnapshot(fitScheduleFires(snapshot, MAX_SNAPSHOT_BYTES), MAX_SNAPSHOT_BYTES);
+}
+
+/**
+ * The machine's schedules, as numbers (PRO-01). A read that fails says the list may be incomplete rather than failing
+ * the whole sync or claiming there are none.
+ */
+async function fleetSchedules(
+	state: PanelState,
+	services: FleetSnapshotServices,
+	now: number,
+): Promise<FleetSchedules> {
+	try {
+		const jobs = services.scheduledJobs ?? daemonScheduledJobs(services.discoverDaemons ?? discoverDaemons);
+		return toFleetSchedules(await readSchedules({ state, jobs, now }), now);
+	} catch {
+		return { listed: "partial", total: 0, entries: [] };
+	}
 }
 
 /**

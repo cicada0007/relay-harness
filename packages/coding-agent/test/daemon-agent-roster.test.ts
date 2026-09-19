@@ -394,6 +394,59 @@ describe("worker roster reporter", () => {
 		expect(daemon.rosterReporter.lastComposed.has("session-root-active")).toBe(false);
 	});
 
+	it("keeps the label a schedule is added with, and changes it with cron_edit (PRO-01)", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "prime-roster-cron-label-"));
+		tempDirs.push(directory);
+		const daemon = new AgentDaemon(join(directory, "worker.sock"), {
+			defaultSessionConfig: { agentDir: directory, cwd: directory },
+			worker: { authenticationToken: "token" },
+			createRuntime: async () => {
+				throw new Error("unexpected runtime creation");
+			},
+		} as never);
+		const state = makeState({
+			activeSessionId: "root-active",
+			sessionFile: join(directory, "sessions", "root.jsonl"),
+		});
+		Object.assign(state.runtime, { cwd: directory });
+		const internals = daemon as unknown as {
+			sessions: Map<string, ActiveSessionState>;
+			cronStore: { registerSessionArtifact(sessionId: string, artifactDir: string): boolean };
+			handleCommand(
+				client: object,
+				command: object,
+			): Promise<{ success: boolean; error?: string; data?: { job?: { id: string; label?: string } } }>;
+		};
+		internals.cronStore.registerSessionArtifact("session-root-active", join(directory, "sessions", "root"));
+		internals.sessions.set(state.activeSessionId, state);
+		const client = { id: "client", attachedActiveSessionIds: new Set<string>() };
+
+		const added = await internals.handleCommand(client, {
+			id: "cron-1",
+			type: "cron_add",
+			activeSessionId: "root-active",
+			schedule: "every 1h",
+			prompt: "check status",
+			label: "Status check\nsecond line",
+		});
+		expect(added.data?.job?.label).toBe("Status check");
+		const jobId = added.data?.job?.id;
+		if (!jobId) throw new Error("cron_add returned no job id");
+		const renamed = await internals.handleCommand(client, {
+			id: "cron-2",
+			type: "cron_edit",
+			jobId,
+			label: "Hourly",
+		});
+		expect(renamed.data?.job).toMatchObject({ id: jobId, label: "Hourly" });
+		const cleared = await internals.handleCommand(client, { id: "cron-3", type: "cron_edit", jobId, label: "" });
+		expect(cleared.success).toBe(true);
+		expect(cleared.data?.job?.label).toBeUndefined();
+		await expect(
+			internals.handleCommand(client, { id: "cron-4", type: "cron_edit", jobId: "nope", label: "x" }),
+		).rejects.toThrow("No cron job found");
+	});
+
 	it("flushes cron and model changes that have no session-event carrier", async () => {
 		const directory = mkdtempSync(join(tmpdir(), "prime-roster-cron-flush-"));
 		tempDirs.push(directory);

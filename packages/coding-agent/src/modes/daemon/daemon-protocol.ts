@@ -70,8 +70,9 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 23 lets workers query the supervisor agent roster on demand.
 // Revision 24 adds the capability-gated agent-roster subscription and push.
 // Revision 25 adds capability-gated direct worker peer transport discovery.
-export const DAEMON_SCHEMA_REVISION = 25;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-25-585ef1102921";
+// Revision 26 names scheduled prompts: cron_add takes a label, and cron_edit sets or clears one (PRO-01).
+export const DAEMON_SCHEMA_REVISION = 26;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-26-0166c11b3c68";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -599,9 +600,12 @@ export type DaemonCommand =
 			activeSessionId: string;
 			schedule: string;
 			prompt: string;
+			/** A name the person typed for it: one line, at most 200 characters. */
+			label?: string;
 			promoteOwnedSession?: boolean;
 	  }
 	| { id?: string; type: "cron_cancel"; activeSessionId?: string; jobId: string }
+	| { id?: string; type: "cron_edit"; activeSessionId?: string; jobId: string; label: string }
 	| { id?: string; type: "heartbeat_get"; activeSessionId: string }
 	| {
 			id?: string;
@@ -740,6 +744,7 @@ const DIRECT_PEER_TRANSPORT_COMMAND = {
 	minSchemaRevision: 25,
 	capability: "direct_peer_transport",
 } as const;
+const SCHEDULE_LABEL_COMMAND = { minProtocol: 7, minSchemaRevision: 26 } as const;
 
 export const DAEMON_COMMAND_COMPATIBILITY = {
 	ack_result: LEGACY_DAEMON_COMMAND,
@@ -803,6 +808,7 @@ export const DAEMON_COMMAND_COMPATIBILITY = {
 	heartbeat_manage: { minProtocol: 7, capability: "heartbeat_management" },
 	cron_add: LEGACY_DAEMON_COMMAND,
 	cron_cancel: LEGACY_DAEMON_COMMAND,
+	cron_edit: SCHEDULE_LABEL_COMMAND,
 	heartbeat_get: LEGACY_DAEMON_COMMAND,
 	heartbeat_set: LEGACY_DAEMON_COMMAND,
 	heartbeat_update: LEGACY_DAEMON_COMMAND,
@@ -921,6 +927,7 @@ export const DAEMON_COMMAND_PLANE = {
 	heartbeat_manage: "control",
 	cron_add: "control",
 	cron_cancel: "control",
+	cron_edit: "control",
 	heartbeat_get: "control",
 	heartbeat_set: "control",
 	heartbeat_update: "control",

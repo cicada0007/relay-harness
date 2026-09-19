@@ -1589,3 +1589,55 @@ export interface PanelRemoteView {
 	/** Commands applied or refused here whose result has not reached relayevals.com yet. */
 	pendingAcks: number;
 }
+
+/* ── SCHEDULES (PRO-01, DASHBOARD §5) ── */
+
+/** How the machine's schedules were read: every daemon answered, none runs, or one did not answer. */
+export type PanelScheduleListing = "all" | "no_daemon" | "partial";
+
+/** One time a schedule fired, as numbers. For a prompt the run is the session it went into; for a queue, the run. */
+export interface PanelScheduleFire {
+	at: number;
+	outcome: "ran" | "skipped" | "failed" | "interrupted" | "running";
+	durationMs?: number;
+	runId?: string;
+}
+
+/** A `relay schedule` entry or a person's heartbeat, as this machine's daemons hold it. Local, so its prompt is here. */
+export interface PanelScheduledJob {
+	id: string;
+	kind: "once" | "cron" | "interval" | "heartbeat";
+	status: "active" | "paused" | "completed" | "cancelled";
+	/** The name its person gave it with `--label`; a heartbeat's is shown too, and is never sent. */
+	label?: string;
+	/** The schedule as written: a cron expression, `every 5m`, `at <date>`, `in 10m`. */
+	expression: string;
+	prompt: string;
+	sessionId: string;
+	cwd: string;
+	nextRunAt?: number;
+	lastRunAt?: number;
+	lastError?: string;
+	runCount: number;
+	/** Oldest first, as the job keeps them. */
+	fires: PanelScheduleFire[];
+}
+
+/** A repository's unattended queue runs: the runs nobody was at a terminal for, and the live one's end time. */
+export interface PanelUnattendedRuns {
+	queueKey: string;
+	queueName: string;
+	live: boolean;
+	/** When the live run stops starting tasks (`--until`); absent when it works until the backlog is done. */
+	endsAt?: number;
+	lastRunAt?: number;
+	runCount: number;
+	/** Oldest first. */
+	fires: PanelScheduleFire[];
+}
+
+export interface PanelSchedules {
+	listed: PanelScheduleListing;
+	jobs: PanelScheduledJob[];
+	unattended: PanelUnattendedRuns[];
+}

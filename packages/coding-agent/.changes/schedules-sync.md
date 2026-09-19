@@ -1,0 +1,5 @@
+- Added `relay schedule add --label <text>` and `relay schedule edit <job-id> --label <text>`: a one-line name of at most 200 characters for a scheduled prompt, shown in `relay schedule list`. An empty label clears it.
+- Added a fire history to each scheduled job: its last 50 fires, each with when it fired, whether it ran, was skipped, failed or was interrupted, how long it took and the session it prompted.
+- Added the Schedules page to `relay panel` (`g h`): scheduled prompts and heartbeats with their prompts and fires, and the repositories that ran unattended in the last 30 days, with when a live run stops.
+- `relay remote` now sends each machine's schedules to relayevals.com as numbers and the label you typed: never a prompt, its schedule as written, its session or its folder. They are a snapshot extension: a site that does not take them yet is sent the rest of the snapshot, and they are offered again an hour later, so sync never stops over them.
+- An unattended queue run now marks its `run.started` record `unattended`, which is how the Schedules pages tell it from a run somebody watched.

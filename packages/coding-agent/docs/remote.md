@@ -55,6 +55,12 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - **Experiments:** each study's id, task count, dates, and each arm's runs, resolved rate and interval, and spend.
 - **Command results:** for each command applied or refused since the last snapshot, its id, the result, and a one-line message in Relay's words.
 - **Sandboxes:** for each repository, the key of the sandbox template a check of its base branch would use now (a SHA-256 of its lockfiles, `initialize` and runtime, worked out from this machine's git, never by asking a sandbox), or why there is none (no blueprint, no base branch here, a blueprint that does not read); and, over the last 30 days, how many checks ran in a Relay sandbox, how many ran on this machine instead, and how many of those because the minutes ran out. relayevals.com's Sandboxes page uses them to mark a stored template stale. Why a check ran on this machine is not sent.
+- **Schedules:** every `relay schedule` entry and `/heartbeat` the daemons hold (the agent's own heartbeats for its subagents are left out), and each repository that ran unattended in the last 30 days, up to 50 in all:
+  - its id (a repository's is its `owner/name`), its kind (once, cron, repeating, heartbeat or unattended queue run) and status;
+  - when it fires next and fired last, how many times it has, and when a live unattended run stops starting tasks;
+  - its last 20 fires: when, what came of each (ran, skipped, failed, interrupted, running), how long it took, and the session or queue run it started;
+  - the label you typed with `relay schedule add --label` or `relay schedule edit --label`, and only that: a heartbeat's label, which the agent can write, is never sent;
+  - whether every daemon answered, none was running, or one did not answer, so a list that may be incomplete says so.
 
 ## What is never sent
 
@@ -65,6 +71,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - a blueprint command or a failing command;
 - a run report;
 - a prompt, a message sent to a task, or anything a session wrote;
+- a scheduled prompt, its schedule as written, the session it prompts, its folder or its last error;
 - what a learning entry says;
 - a key, token or password.
 

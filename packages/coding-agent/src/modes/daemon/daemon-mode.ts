@@ -312,6 +312,7 @@ const DAEMON_COMMAND_TYPES: ReadonlySet<string> = new Set([
 	"heartbeat_manage",
 	"cron_add",
 	"cron_cancel",
+	"cron_edit",
 	"heartbeat_get",
 	"heartbeat_set",
 	"heartbeat_update",
@@ -1863,7 +1864,12 @@ export class AgentDaemon {
 		return this.cronStore.getClaimedJob(jobId) ?? this.cronStore.getDueJob(jobId);
 	}
 
-	private createCronJobForState(state: ActiveSessionState, schedule: string, prompt: string): AgentCronJob {
+	private createCronJobForState(
+		state: ActiveSessionState,
+		schedule: string,
+		prompt: string,
+		label?: string,
+	): AgentCronJob {
 		const session = state.runtime.session;
 		const sessionFile = session.sessionFile;
 		if (!sessionFile) {
@@ -1877,6 +1883,7 @@ export class AgentDaemon {
 			runtimeKind: state.runtime.metadata.kind,
 			scheduleText: schedule,
 			prompt,
+			...(label === undefined ? {} : { label }),
 		});
 		this.cronScheduler.wake();
 		return job;
@@ -4705,7 +4712,7 @@ export class AgentDaemon {
 
 			case "cron_add": {
 				const state = this.getSessionState(command.activeSessionId);
-				const job = this.createCronJobForState(state, command.schedule, command.prompt);
+				const job = this.createCronJobForState(state, command.schedule, command.prompt, command.label);
 				this.scheduleRosterFlush();
 				return success(command.id, "cron_add", { job });
 			}
@@ -4722,6 +4729,15 @@ export class AgentDaemon {
 				this.cronScheduler.wake();
 				this.scheduleRosterFlush();
 				return success(command.id, "cron_cancel", { job });
+			}
+
+			case "cron_edit": {
+				const job = this.cronStore.setLabel(command.jobId, command.label);
+				if (!job) {
+					throw new Error(`No cron job found: ${command.jobId}`);
+				}
+				this.scheduleRosterFlush();
+				return success(command.id, "cron_edit", { job });
 			}
 
 			case "heartbeat_get": {

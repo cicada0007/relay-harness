@@ -62,7 +62,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["schedule"],
-		usage: "schedule <list|add|cancel>",
+		usage: "schedule <list|add|edit|cancel>",
 		summary: "Manage prompts that run later or on a recurring schedule",
 	},
 	{
@@ -72,10 +72,24 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["schedule", "add"],
-		usage: "schedule add <agent> <schedule> -- <message>",
+		usage: "schedule add <agent> <schedule> [--label <text>] -- <message>",
 		summary: "Schedule a prompt",
-		description: "The schedule may be a cron expression or a supported one-time schedule.",
-		examples: [`schedule add worker "0 9 * * 1-5" -- "Check open work"`],
+		description:
+			"The schedule may be a cron expression or a supported one-time schedule. A label names it in schedule list, relay panel and, when sync is on, relayevals.com, which sees the label and never the message.",
+		options: ["--label <text>  One line of at most 200 characters naming the schedule"],
+		examples: [
+			`schedule add worker "0 9 * * 1-5" -- "Check open work"`,
+			`schedule add worker "0 9 * * 1-5" --label "Morning check" -- "Check open work"`,
+		],
+	},
+	{
+		path: ["schedule", "edit"],
+		usage: "schedule edit <job-id> --label <text>",
+		summary: "Name a scheduled prompt, or clear its name",
+		description:
+			"Sets the label schedule list shows. An empty label clears it. The label is sent with sync (relay remote on); the message never is.",
+		options: ["--label <text>  One line of at most 200 characters; empty clears it"],
+		examples: [`schedule edit 0f8b5a52-3c1e-4b9e-9a51-2f1f0c7d9e11 --label "Morning check"`],
 	},
 	{
 		path: ["schedule", "cancel"],

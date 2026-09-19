@@ -162,12 +162,19 @@ Schedule a one-time or recurring prompt for an addressable agent:
 
 ```bash
 relay schedule add worker "in 30m" -- "Check the benchmark result"
-relay schedule add worker "0 9 * * 1-5" -- "Review open work"
+relay schedule add worker "0 9 * * 1-5" --label "Morning review" -- "Review open work"
+relay schedule edit <job-id> --label "Weekday review"
 relay schedule list --all
 relay schedule cancel <job-id>
 ```
 
 Scheduled jobs are persisted per session and continue while the UI is detached. Due ticks are claimed before delivery so a crash does not replay an uncertain prompt, and missed ticks are coalesced rather than accumulated into an unbounded backlog.
+
+**Labels.** `--label` names a schedule so you can tell your schedules apart without reading their prompts. It is one line of at most 200 characters, like a task's title; a longer one, or one with a line break, is refused rather than cut. `relay schedule edit <job-id> --label <text>` changes it, and an empty label clears it. Only a scheduled prompt takes a label: a heartbeat is named by its session. `relay schedule list` shows it as `label="…"`. A daemon started by an older relay takes the schedule and drops the label; it restarts with `relay update`, and `edit` names the schedule then.
+
+**Fire history.** Each job keeps its last 50 fires, as numbers: when the fire was claimed, what came of it (`ran`, `skipped` when the session was busy or a fire was still in flight, `failed`, or `interrupted` when the daemon stopped under it), how long it took, and the session the prompt went into. Nothing of the prompt or its answer is in a fire; the session holds those.
+
+**Where they show.** The Schedules page of `relay panel` lists every schedule, heartbeat and unattended queue run on this machine, with its prompt and its fires. With [remote sync](remote.md) on, relayevals.com's Schedules page shows the same schedules as numbers and labels, never a prompt.
 
 ## Persistent Goals
 

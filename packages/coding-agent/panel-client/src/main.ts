@@ -22,6 +22,7 @@ import { reportsView, reportView } from "./views/reports.js";
 import { reposView, repoView } from "./views/repos.js";
 import { runView } from "./views/run.js";
 import { runsView } from "./views/runs.js";
+import { schedulesView } from "./views/schedules.js";
 import { sessionView } from "./views/session.js";
 import { settingsView } from "./views/settings.js";
 import { setupView } from "./views/setup.js";
@@ -49,6 +50,7 @@ const DESTINATIONS: Destination[] = [
 	{ route: "repos", label: "Repos", key: "p" },
 	{ route: "usage", label: "Usage", key: "c" },
 	{ route: "fleet", label: "Fleet", key: "f" },
+	{ route: "schedules", label: "Schedules", key: "h" },
 	{ route: "models", label: "Models", key: "m" },
 	{ route: "policies", label: "Budgets & Policies", key: "b" },
 	{ route: "learning", label: "Learning", key: "l" },
@@ -247,6 +249,8 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 			return second && third ? repoView(`${second}/${third}`) : reposView();
 		case "fleet":
 			return fleetView();
+		case "schedules":
+			return schedulesView();
 		case "models":
 			return modelsView(context);
 		case "policies":

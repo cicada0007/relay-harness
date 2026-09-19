@@ -40,6 +40,7 @@ import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
 import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
 import { LOCAL_HEALTH_PATH, LOCAL_LINK_PATH, PANEL_HEALTH_NAME } from "./running.js";
+import type { ScheduledJobsReader } from "./schedules-view.js";
 import { SessionLogTail } from "./session-log.js";
 import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
@@ -74,6 +75,8 @@ export interface PanelServerOptions {
 	startRun?: typeof startUnattendedRun;
 	/** Setup's model pass for adding a repository (REPO-05); tests replace it, so none asks a real model. */
 	setupAdvisor?: SetupAdvisorFor;
+	/** Reads the scheduled jobs for the Schedules page (PRO-01); tests stand in for the daemons. */
+	scheduledJobs?: ScheduledJobsReader;
 	log?: (line: string) => void;
 }
 
@@ -162,6 +165,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		subagents: new SessionSummaries(),
 		...(options.push ? { push: options.push } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
+		...(options.scheduledJobs ? { scheduledJobs: options.scheduledJobs } : {}),
 	};
 	const streams = new Set<ServerResponse>();
 	const oneTimeLinks = new OneTimeLinks();
