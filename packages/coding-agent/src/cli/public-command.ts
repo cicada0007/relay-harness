@@ -19,6 +19,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
 import { runLogoutCommand } from "./logout-command.js";
 import { runPanelCommand } from "./panel-command.js";
@@ -113,6 +114,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runInternalAgentCommand("send", args.slice(1));
 		case "schedule":
 			return runNestedAgentCommand("schedule", "cron", args.slice(1));
+		case "init":
+			return finish(await runInitCommand(args.slice(1)));
 		case "queue":
 			return runQueue(args.slice(1));
 		case "blueprint":

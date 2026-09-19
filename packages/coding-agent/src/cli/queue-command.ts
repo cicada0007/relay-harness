@@ -127,6 +127,7 @@ import {
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
 
+import { chooseRepository, reposHome, repositoryAt } from "./repository-step.js";
 import { askInTerminal } from "./terminal-question.js";
 
 const PRIORITIES: ReadonlySet<string> = new Set<TaskPriority>(["high", "normal", "low"]);
@@ -305,11 +306,36 @@ async function openQueue(cwd: string): Promise<OpenQueue> {
 	try {
 		identity = await resolveRepoIdentity(cwd);
 	} catch {
-		throw new Error(`${APP_NAME} queue works on a git repository, and ${cwd} is not inside one.`);
+		throw new Error(
+			`${APP_NAME} queue works on a git repository, and ${cwd} is not inside one. Run it inside one, or clone one from GitHub with \`${APP_NAME} init --repo owner/name\`.`,
+		);
 	}
 	const dir = queueDirFor(supervisorHome(), identity);
 	const store = await QueueStore.init(dir, { repo: identity, baseBranch: await defaultBaseBranch(identity.path) });
 	return { identity, dir, store };
+}
+
+/**
+ * THE REPOSITORY STEP OF A FIRST RUN (LOGIN_PLAN §2 F2, REPO-04). A run started inside a repository asks nothing. One
+ * started where there is none offers the person at this terminal a clone of a public GitHub repository, into
+ * `~/.relay/agent/repos/<owner>/<name>` (D-64), and works that; a run nobody is at is refused as before, with how to
+ * clone one.
+ */
+async function repositoryForRun(cwd: string, attachedTo: number | undefined): Promise<string> {
+	if ((await repositoryAt(cwd)) || !personAtTerminal(attachedTo)) {
+		return cwd;
+	}
+	const path = await chooseRepository({
+		cwd,
+		reposDir: reposHome(),
+		ask: askAtTerminal(),
+		print: (line) => console.log(line),
+	});
+	if (path === undefined) {
+		throw new Error(`Nothing to work on: ${cwd} is not inside a git repository, and nothing was cloned.`);
+	}
+	console.log(`Working the queue of ${path}. Next time, run \`${APP_NAME} queue\` there.`);
+	return path;
 }
 
 async function queueAdd(args: string[], cwd: string): Promise<number> {
@@ -1250,7 +1276,7 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			`The panel that started this run (pid ${attachedTo}) has closed, or did not start it, so the run did not start. Its tasks are still in the queue.`,
 		);
 	}
-	const queue = await openQueue(cwd);
+	const queue = await openQueue(await repositoryForRun(cwd, attachedTo));
 	const { quarantined } = await queue.store.read();
 	if (quarantined) {
 		throw new Error(

@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Script } from "node:vm";
-import { emptySetupRecord, orderedTasks, QueueStore, writeSetupRecord } from "@relay/supervisor";
+import { emptySetupRecord, HISTORY_FETCH_LOG, orderedTasks, QueueStore, writeSetupRecord } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runInitCommand } from "../src/cli/init-command.js";
 import { runQueueCommand } from "../src/cli/queue-command.js";
 import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -53,6 +54,7 @@ import type {
 	PanelSetup,
 	PanelSuggestions,
 	RelaySignInView,
+	RepoCloneView,
 	RepoJobView,
 	VerifyJobView,
 } from "../src/panel/api-types.js";
@@ -76,7 +78,11 @@ const QUEUE_KEY = "local/tiny-1234abcd";
  */
 const inProcessRelay: RelayCommandRunner = async (args, cwd, line) => {
 	const [command, ...rest] = args;
-	if (command !== "queue") throw new Error(`These tests run relay queue, not relay ${command}.`);
+	if (command === "init") {
+		// REPO-04's clone job, with every line where the page reads them.
+		return runInitCommand(rest, { cwd, io: { out: line, err: line } });
+	}
+	if (command !== "queue") throw new Error(`These tests run relay queue and relay init, not relay ${command}.`);
 	try {
 		return await runQueueCommand(rest, cwd);
 	} catch (error) {
@@ -1373,6 +1379,78 @@ describe("relay panel server", () => {
 		const jsonl = await send(port, "GET", "/api/audit/export?format=jsonl", { headers: { cookie } });
 		expect(JSON.parse(jsonl.text.trim())).toMatchObject({ action: "queue.pause" });
 		expect((await send(port, "GET", "/api/audit/export?format=csv")).status).toBe(401);
+	});
+
+	it("clones a public GitHub repository by its address as a job, then adds the clone as a folder (REPO-04)", async () => {
+		// GitHub is a scratch folder of bare repositories, and git may use nothing but files.
+		const remotes = join(root, "remotes");
+		const work = gitRepo(join(root, "work"), {
+			Makefile: makefile({ install: "true", test: "true", lint: "true", build: "true" }),
+		});
+		execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "second"], { cwd: work });
+		mkdirSync(join(remotes, "acme"), { recursive: true });
+		execFileSync("git", ["clone", "-q", "--bare", work, join(remotes, "acme", "shop.git")]);
+		const gitEnv = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_ALLOW_PROTOCOL"] as const;
+		const saved = gitEnv.map((name) => process.env[name]);
+		Object.assign(process.env, {
+			GIT_CONFIG_COUNT: "1",
+			GIT_CONFIG_KEY_0: `url.file://${remotes}/.insteadOf`,
+			GIT_CONFIG_VALUE_0: "https://github.com/",
+			GIT_ALLOW_PROTOCOL: "file",
+		});
+		try {
+			// What was typed is read before anything runs: a refusal answers at once and starts no job.
+			for (const [repo, words] of [
+				["https://user:ghp_secret123@github.com/acme/shop.git", "user name or a token"],
+				["--upload-pack=touch pwned", 'cannot start with "-"'],
+				["https://gitlab.com/acme/shop", "Only repositories on github.com"],
+				[join(root, "work"), "folder on this machine"],
+			] as const) {
+				const refusal = await send(port, "POST", "/api/repos/clone", { headers: writes(), body: { repo } });
+				expect(refusal.status, repo).toBe(400);
+				expect((JSON.parse(refusal.text) as { error: string }).error, repo).toContain(words);
+				expect(refusal.text, repo).not.toContain("secret123");
+			}
+
+			const started = await api<RepoCloneView>("POST", "repos/clone", { repo: "https://github.com/acme/shop.git" });
+			const clone = join(root, "agent", "repos", "acme", "shop");
+			expect(started).toMatchObject({ label: "Clone acme/shop", repo: "acme/shop", path: clone });
+			let job: CliJobView = started;
+			for (let tries = 0; tries < 400 && job.phase === "working"; tries++) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+				job = await api<CliJobView>("GET", `jobs/${started.id}`);
+			}
+			expect(job.phase).toBe("done");
+			expect(job.lines).toContain(`cloned acme/shop into ${clone}`);
+			expect(execFileSync("git", ["config", "remote.origin.url"], { cwd: clone, encoding: "utf8" }).trim()).toBe(
+				"https://github.com/acme/shop.git",
+			);
+			const audit = await api<{ entries: Array<{ action: string; target?: string }> }>("GET", "audit");
+			expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([["repo.clone", "acme/shop"]]);
+
+			// The page then adds the clone as a folder: the setup screen, as for any repository.
+			const added = await api<RepoJobView>("POST", "repos", { path: clone });
+			let setup = added;
+			for (let tries = 0; tries < 400 && setup.phase === "working"; tries++) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+				setup = await api<RepoJobView>("GET", `repos/jobs/${added.id}`);
+			}
+			expect(setup.phase).toBe("done");
+			expect(setup.setup.map((line) => line.state)).toEqual(["passed", "passed", "passed", "passed"]);
+
+			// The history came in the background; nothing here waited for it.
+			const log = join(clone, ".git", HISTORY_FETCH_LOG);
+			for (let tries = 0; tries < 400 && !readFileSync(log, "utf8").includes("finished"); tries++) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			expect(readFileSync(log, "utf8")).toContain("git fetch --unshallow origin: finished");
+		} finally {
+			gitEnv.forEach((name, index) => {
+				const value = saved[index];
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			});
+		}
 	});
 
 	it("adds a repository as the setup screen, and tries one edited command again in its line (REPO-03)", async () => {

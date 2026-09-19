@@ -56,6 +56,8 @@ Esc ("not now") or **Skip** puts setup off, and it does not open again: `/login`
 
 ## First Task
 
+No repository on this machine yet? `relay init --repo owner/name` clones a public GitHub repository into `~/.relay/agent/repos/<owner>/<name>` and offers to set it up ([Connect a repository](queue.md#connect-a-repository-relay-init)); `relay queue run` outside any repository offers the same clone.
+
 In a git repository, `relay queue run` works out how to install, test, lint and build it, trying each command once, then offers three things Relay could do first: tests setup found failing, small open issues, coverage gaps and TODO notes. You can type your own task instead. Before the task runs, you see its contract:
 
 ```

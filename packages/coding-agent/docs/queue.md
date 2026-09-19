@@ -4,6 +4,32 @@
 
 The queue is free for one repository at a time, worked in an open terminal, on one model, with its checks on this machine. Working several repositories, running after the terminal closes, choosing a model for each task and checking in Relay's sandboxes are part of Pro — see [Plans](plans.md), or run `relay plan`.
 
+## Connect a repository: `relay init`
+
+A queue works on the repository you run it in, so most of the time there is nothing to connect. `relay init` is for the rest: a machine with no clone yet, or a headless one.
+
+```bash
+relay init
+relay init --repo acme/api
+relay init --repo https://github.com/acme/api --blueprint --yes
+```
+
+At a terminal it asks which repository, one question at a time, with Enter for the default:
+1. **Use this directory**, when it is a git repository (the default), or **Clone from a URL**. Outside a repository it asks only for the address. Enter alone stops.
+2. **Set it up now?** Enter runs the same setup as a queue's first run: it works out how to install, test, lint and build the repository, tries each command once and writes `.relay/blueprint.yaml` ([The blueprint](#the-blueprint)). When it wrote the file, it offers once to commit it.
+
+Connecting opens the repository's queue, so it shows in `relay panel` with the others.
+
+**Cloning.** `--repo` takes `owner/name`, `https://github.com/owner/name` (with or without `.git`) or `git@github.com:owner/name.git`. The clone goes to `~/.relay/agent/repos/<owner>/<name>`, in lower case:
+- **The latest commit first.** Work can start at once; the rest of the history is fetched in the background (`git fetch --unshallow`), and nothing waits for it. Its output is in the clone's `.git/relay-history-fetch.log`.
+- **Public repositories on github.com only, for now.** The clone asks for no password and uses no stored credentials. A private repository fails at once, saying so: clone it yourself and run `relay init` inside it.
+- **Anything else is refused before git runs:** another host, a `file://` address or a folder on this machine, a user name or token in the address, a port or query, and anything starting with `-`. Whatever is typed is read down to an owner and a name, and the clone is always of `https://github.com/<owner>/<name>.git`. A refusal never repeats what was typed.
+- **A clone already there is used as it is,** and its history fetched if it is still shallow. A folder there that is not a finished clone of that repository, or a symbolic link, is refused and left alone. A clone that fails or is stopped leaves nothing behind.
+
+**Headless machines.** `--yes` asks nothing: it does what the flags say. Without `--repo` it uses the repository this directory is in; without `--blueprint` it connects and sets nothing up. It never commits the blueprint; `relay blueprint commit` does. `relay init --repo acme/api --blueprint --yes` exits 1 when no test, lint or build command passes, since no task could then be verified.
+
+`relay queue run` started outside any repository asks the same way at a terminal, clones, and works the clone's queue. With nobody to answer, it is refused with how to clone one. The panel's [Add a repository](panel.md#get-started) clones the same way.
+
 ## Add tasks
 
 ```bash
@@ -154,6 +180,8 @@ Each command the run applies is logged as `control.applied` and shown under Deci
 **Parked tasks:** `relay queue retry <id>` gives one more attempt. `--turns` and `--usd` raise its budgets, and `--note` tells the attempt what changed. The attempt resumes the task's session and is told why the last one stopped. A task parked by its `BLOCKED.md` note is told to delete the note once what it asked for is resolved.
 
 `relay queue run` exits with 0 when every task it finished was verified, 2 when it parked one, 3 when the model provider's usage limit stopped it, and 4 when a spending ceiling did. When it finishes, it writes the run report and prints the queue's status.
+
+**Outside a repository.** At a terminal, `relay queue run` offers to clone a public GitHub repository and works that clone's queue ([Connect a repository](#connect-a-repository-relay-init)).
 
 **The first run of a new queue.** When a queue has never had a task, `relay queue run` ends setup with the three [first-task suggestions](#suggest-a-first-task). At a terminal it asks which to add, or takes your own task, then shows that task's [contract](#the-contract-before-the-first-task) and runs it. A run nobody is at, such as one started from the panel, prints the suggestions to its log with how to choose.
 
@@ -498,3 +526,5 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `control.jsonl` | Messages, budgets, cancels, pauses and resumes sent to a running task |
 
 A task's session also records each change to the task as a `relay.queue` entry.
+
+Repositories cloned by their address, with `relay init --repo`, a queue run outside a repository or the panel, are in `~/.relay/agent/repos/<owner>/<name>`. Each is an ordinary clone with its own queue in the folder above.

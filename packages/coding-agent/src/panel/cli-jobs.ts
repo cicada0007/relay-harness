@@ -118,6 +118,16 @@ export class CliJobs {
 		);
 	}
 
+	/**
+	 * Runs `relay init --repo <owner/name> --yes` (REPO-04): clones a public GitHub repository into the agent directory's
+	 * `repos/<owner>/<name>`, or finds the clone already there, and opens its queue. It asks nothing and sets nothing up:
+	 * once it is done, the page adds the clone as a folder, which is the setup screen. `repo` is `owner/name` as the
+	 * route read it from what was typed, and the command reads it again.
+	 */
+	cloneRepository(repo: string, cwd: string): CliJobView {
+		return this.run(`Clone ${repo}`, cwd, ["init", `--repo=${repo}`, "--yes"], async () => {});
+	}
+
 	current(id: string): CliJobView | undefined {
 		const job = this.jobs.get(id);
 		return job ? { ...job, lines: [...job.lines] } : undefined;

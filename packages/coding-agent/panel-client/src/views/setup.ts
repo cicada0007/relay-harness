@@ -8,6 +8,7 @@ import type {
 	PanelSetup,
 	ProviderSignInView,
 	RelaySignInView,
+	RepoCloneView,
 	RepoJobView,
 } from "../../../src/panel/api-types.js";
 import { addWork, api, type CliJob, queuePath } from "../api.js";
@@ -765,6 +766,13 @@ export function setupView(context: ViewContext): View {
 			"aria-label": "Repository folder",
 		});
 		onEnter(input, () => addRepo(input.value));
+		const cloneInput = h("input", {
+			type: "text",
+			class: "mono-input",
+			placeholder: "owner/name or https://github.com/owner/name",
+			"aria-label": "GitHub repository to clone",
+		});
+		onEnter(cloneInput, () => cloneRepo(cloneInput.value));
 		return h(
 			"div",
 			{ class: "stack" },
@@ -795,8 +803,74 @@ export function setupView(context: ViewContext): View {
 				h("label", { class: "field", style: "flex: 1; min-width: 260px" }, "Folder of a git repository", input),
 				h("button", { class: "primary", type: "submit" }, "Add repository"),
 			),
+			h(
+				"form",
+				{
+					class: "row",
+					onsubmit: (event: Event) => {
+						event.preventDefault();
+						cloneRepo(cloneInput.value);
+					},
+				},
+				h(
+					"label",
+					{ class: "field", style: "flex: 1; min-width: 260px" },
+					"Or clone a public repository from GitHub",
+					cloneInput,
+				),
+				h("button", { type: "submit" }, "Clone"),
+			),
+			h(
+				"p",
+				{ class: "faint", style: "font-size: 13px" },
+				"A clone goes to ~/.relay/agent/repos/<owner>/<name>: the latest commit first, the rest of its history in the background. A clone already there is used as it is.",
+			),
 			box ?? null,
 		);
+	}
+
+	/**
+	 * Clone by URL (REPO-04): `relay init` clones the repository as a job the page follows, then the clone is added as a
+	 * folder, which shows the setup screen. The address is read on the server first, so a refusal is said at once.
+	 */
+	function cloneRepo(repo: string): void {
+		screen?.dispose();
+		screen = undefined;
+		const box = h("div", { class: "stack" });
+		flows.set("repo", box);
+		const show = (job: CliJob, name: string) => {
+			replace(
+				box,
+				h(
+					"p",
+					{ class: "mono", style: "font-size: 13px" },
+					job.phase === "working"
+						? `Cloning ${name}…`
+						: job.phase === "done"
+							? `Cloned ${name}. Setting it up…`
+							: `Could not clone ${name}.`,
+				),
+				job.lines.length > 0 ? h("div", { class: "term log" }, job.lines.join("\n")) : null,
+			);
+		};
+		api.post<RepoCloneView>("repos/clone", { repo })
+			.then((started) => {
+				show(started, started.repo);
+				render();
+				poll<CliJob>(
+					`jobs/${encodeURIComponent(started.id)}`,
+					(next) => next.phase !== "working",
+					(next) => {
+						show(next, started.repo);
+						if (next.phase === "done") addRepo(started.path);
+					},
+				);
+			})
+			.catch((error: Error) => {
+				flows.delete("repo");
+				toast(error.message, "error");
+				render();
+			});
 	}
 
 	/** Adding a repository shows the setup screen (REPO-03), which follows the job and offers a retry per command. */
