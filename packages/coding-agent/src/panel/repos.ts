@@ -339,9 +339,23 @@ export class RepoJobs {
 			case "running":
 				view.running = { field: progress.field, command: progress.command, startedAt: Date.now() };
 				return;
-			case "deferred":
-				view.setup.push(deferredLineView(progress.command));
+			case "deferred": {
+				view.running = undefined;
+				// A command tried again and put off once more (REPO-08: its services could not be up) keeps one line.
+				const line = deferredLineView(progress.command);
+				const at = view.setup.findIndex(
+					(entry) =>
+						entry.field === line.field &&
+						(entry.command === line.command ||
+							(replacing?.field === line.field && entry.command === replacing.previous)),
+				);
+				if (at >= 0) {
+					view.setup[at] = line;
+				} else {
+					view.setup.push(line);
+				}
 				return;
+			}
 			case "saved":
 				view.saved = progress.line;
 				view.blueprintWritten = progress.path;

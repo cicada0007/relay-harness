@@ -1514,6 +1514,9 @@ async function runForeground(
 				scope: blueprint.scope,
 				junit: blueprint.junit,
 				tests: blueprint.test,
+				// REPO-08: started before the test gates in each check, and brought down after. Setup left them out, and the
+				// test commands with them, when Docker is not here.
+				services: blueprint.services,
 				...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 			},
 			worktreesDir: join(dir, "worktrees"),
@@ -1666,8 +1669,13 @@ export function noGatesMessage(prepared: Pick<PreparedBlueprint, "notYetVerified
 	if (prepared.notYetVerified.length === 0) {
 		return `${BLUEPRINT_PATH} has no test, lint or build command, so no task could be verified. Add one and run again.`;
 	}
-	const waiting = prepared.notYetVerified.map((command) => `${command.field} \`${command.command}\``).join(", ");
-	return `${BLUEPRINT_PATH} has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: ${waiting}. Fix what failed in the file and run \`${APP_NAME} queue run\` again; each is tried once on the base branch first.`;
+	const waiting = prepared.notYetVerified
+		.map((command) => `${command.field} \`${command.command}\`${command.needsServices ? " (needs services)" : ""}`)
+		.join(", ");
+	// REPO-08: a command waiting for its services is not fixed in the file; it waits for them to come up here.
+	const services = prepared.notYetVerified.find((command) => command.needsServices);
+	const why = services ? ` A command that needs services waits until they can be up here: it ${services.reason}.` : "";
+	return `${BLUEPRINT_PATH} has no test, lint or build command verified on this machine yet, so no task could be verified. Not yet verified: ${waiting}.${why} Fix what failed in the file and run \`${APP_NAME} queue run\` again; each is tried once on the base branch first.`;
 }
 
 async function publisherFor(identity: RepoIdentity, options: { draft: boolean }): Promise<GitHubPublisher | undefined> {

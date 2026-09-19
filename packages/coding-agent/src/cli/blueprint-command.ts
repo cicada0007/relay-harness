@@ -220,6 +220,8 @@ async function verify(where: Where, io: BlueprintCommandIO): Promise<number> {
 					if (text) io.out(`    ${text}`);
 				}
 			},
+			// REPO-08: the services started for the test commands and brought down after, or why they could not be.
+			onLine: (line) => io.out(line),
 		});
 		if (result.passed) {
 			const at = result.commit ? ` at ${result.commit.slice(0, 10)}` : "";

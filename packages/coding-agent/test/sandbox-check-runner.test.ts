@@ -8,7 +8,15 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { type CheckRequest, LOCAL_CHECKS, type QueueCommands, QueueStore } from "@relay/supervisor";
+import {
+	type CheckRequest,
+	type CommandOptions,
+	type DockerRunner,
+	type GateRun,
+	LOCAL_CHECKS,
+	type QueueCommands,
+	QueueStore,
+} from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BrokerClient } from "../src/core/sandbox/broker.js";
 import { SANDBOX_SETUP, SandboxCheckRunner, type SandboxCheckRunnerOptions } from "../src/core/sandbox/check-runner.js";
@@ -632,6 +640,44 @@ describe("SandboxCheckRunner (D-50, D-51)", () => {
 			"the run gives its commands extra environment (DEPLOY_TOKEN), and environment values are never sent to a sandbox",
 		);
 		expect(withEnv.where).toBe(LOCAL_CHECKS);
+		expect(broker.calls).toEqual([]);
+		expect(e2b.sandboxes.size).toBe(0);
+	});
+
+	it("checks on this machine, with the services up, when the test gates need the blueprint's services", async () => {
+		// A stand-in for Docker: no test runs `docker` or starts a container (REPO-08).
+		const docker: DockerRunner & { commands: string[] } = {
+			commands: [],
+			async run(command: string, _cwd: string, _options: CommandOptions): Promise<GateRun> {
+				this.commands.push(command);
+				const output = command.includes(" ps ")
+					? '{"Service":"postgres","State":"running","Health":"healthy"}'
+					: "";
+				return { command, exitCode: 0, timedOut: false, durationMs: 1, output };
+			},
+			runSync(command: string) {
+				this.commands.push(command);
+			},
+			watch: () => () => undefined,
+		};
+		const postgres = { name: "postgres", start: "docker compose up -d postgres" };
+
+		const result = await runner({ docker }).check(
+			await request(['test -n "$COMPOSE_PROJECT_NAME"'], {
+				tests: ['test -n "$COMPOSE_PROJECT_NAME"'],
+				services: [postgres],
+			}),
+		);
+
+		expect(result.fallback).toBe(
+			"the test commands need the blueprint's services (postgres), which start with Docker on this machine",
+		);
+		expect(result).toMatchObject({ where: LOCAL_CHECKS, report: { passed: true } });
+		expect(docker.commands).toEqual([
+			"docker compose up -d postgres",
+			"docker compose ps --all --format json",
+			"docker compose down --volumes --remove-orphans",
+		]);
 		expect(broker.calls).toEqual([]);
 		expect(e2b.sandboxes.size).toBe(0);
 	});

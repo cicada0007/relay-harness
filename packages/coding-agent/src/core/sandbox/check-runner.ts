@@ -16,7 +16,9 @@ import {
 	type CheckResult,
 	type CheckRunner,
 	capFiles,
+	type DockerRunner,
 	type GateRun,
+	gatesNeedServices,
 	LocalCheckRunner,
 	MAX_CHECK_FILE_BYTES,
 	type QueueCommands,
@@ -82,13 +84,20 @@ export interface SandboxCheckRunnerOptions {
 	log?: (line: string) => void;
 	/** Receives each finished check's minutes, for `/account` reporting. */
 	onMinutes?: (task: Task, minutes: number, durationMs: number) => void;
+	/** Starts the blueprint's services for a check that falls back to this machine (REPO-08). Tests replace it. */
+	docker?: DockerRunner;
 }
 
 export class SandboxCheckRunner implements CheckRunner {
 	private readonly local: LocalCheckRunner;
 
 	constructor(private readonly options: SandboxCheckRunnerOptions) {
-		this.local = new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+		this.local = new LocalCheckRunner({
+			repo: options.repo,
+			worktreesDir: options.worktreesDir,
+			...(options.docker ? { docker: options.docker } : {}),
+			...(options.log ? { log: options.log } : {}),
+		});
 	}
 
 	async check(request: CheckRequest): Promise<CheckResult> {
@@ -104,6 +113,14 @@ export class SandboxCheckRunner implements CheckRunner {
 			return this.fallback(
 				request,
 				`the run gives its commands extra environment (${extra.join(", ")}), and environment values are never sent to a sandbox`,
+			);
+		}
+		if (gatesNeedServices(request.commands)) {
+			// REPO-08: the services start with Docker on this machine, beside the checkout; a sandbox has no Docker.
+			const names = (request.commands.services ?? []).map((service) => service.name).join(", ");
+			return this.fallback(
+				request,
+				`the test commands need the blueprint's services (${names}), which start with Docker on this machine`,
 			);
 		}
 		let template: TemplateRef;
