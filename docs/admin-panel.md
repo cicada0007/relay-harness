@@ -57,13 +57,14 @@ The server holds no task titles, prompts, file paths, branch names or run logs, 
 **No database at first.** The panel builds each view when a page asks for it, from the queue folders, and from the daemons for their sessions. What it keeps between requests is each run log's parsed records and its run's summary (DASH-03, D-64):
 - It reads every `events.jsonl` once at start, and after that from the byte where the last read stopped, parsing only the lines appended since. A last line without its newline yet waits for it.
 - A log that shrank, has another inode or birth time, or was rewritten in place (same size with a new modification time, or its first bytes changed) is read again from the start.
-- A run's summary is folded from the same new records, so listing every run costs a stat per log, not a read.
+- A run's summary is folded from the same new records, so listing every run costs a stat per log, not a read. A listing stats 16 logs at a time, and looks for runs pruned since only when one it listed before is gone (DASH-04).
+- The summary carries the run's turns and how many attempts each budget (turns, spend, time) stopped, from the same `attempt.progress` and `attempt.finished` records the report reads.
 
-Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Measured on 19 Sep 2026 with 5,001 runs and one run of 15,000 events (D-53's amendment):
-- listing every run takes about 100 ms once read, and 580 ms for the first read, which the panel now does at start;
-- a 15,000-event run detail takes 17 ms cold and 6 ms warm on the server;
+Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Since DASH-04, tests hold every target (`packages/coding-agent/test/panel-perf.test.ts`) on logs they generate: §14's fixture runs, 5,000 runs over ten repositories, and a day-long run of exactly 15,000 records. Measured on 19 Sep 2026 on a laptop (D-53's amendments):
+- listing 5,001 runs: about 70 ms once read, against 300 ms, and about 300 ms for the first read, which the panel does at start (DASH-03 left these at about 100 ms and 580 ms);
+- a 15,000-event run detail: about 30 ms for a log not read yet, 10 ms for one already read, over loopback;
 - a record reaches an open page in under two seconds, which a test holds to;
-- that run's page draws its timeline in about 40 ms. Drawing all 15,000 lines took about 3.6 s, so the timeline is paged (below).
+- that run's page, first paint: about 150 ms with the panel's own script run in Node over a stand-in document (there is no headless browser in the repository), and about 175 ms in Chrome, most of it the shell's queue list and the run's 2.4 MB of records. Drawing all 15,000 lines took about 3.6 s, so the timeline is paged (below).
 
 **The frontend is small and has no framework.**
 - Static HTML plus TypeScript modules, bundled by the harness's existing esbuild step (`packages/coding-agent/scripts/bundle.mjs`).
