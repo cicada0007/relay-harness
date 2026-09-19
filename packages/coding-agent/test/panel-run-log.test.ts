@@ -330,9 +330,22 @@ describe("the panel's run summaries", () => {
 			[other, false],
 		]);
 		const before = await state.runLog(QUEUE_KEY, other);
+		expect(state.heldLogs).toBe(2);
 		rmSync(join(dir, "runs", other), { recursive: true });
 		expect((await state.runs(QUEUE_KEY)).map((run) => run.id)).toEqual([RUN_ID]);
+		// The listing let go of the pruned log itself, before anything asked for it again.
+		expect(state.heldLogs).toBe(1);
 		expect(await state.runDetail(QUEUE_KEY, other)).toBeUndefined();
+
+		// A run whose page was opened before any listing saw it is let go of too when it is pruned (DASH-04 review).
+		const unlisted = "20260919T100000Z-mnop";
+		mkdirSync(join(dir, "runs", unlisted), { recursive: true });
+		writeFileSync(join(dir, "runs", unlisted, "events.jsonl"), line({ ts: at(7), type: "run.started" }));
+		expect(await state.runDetail(QUEUE_KEY, unlisted)).toBeDefined();
+		expect(state.heldLogs).toBe(2);
+		rmSync(join(dir, "runs", unlisted), { recursive: true });
+		expect((await state.runs(QUEUE_KEY)).map((run) => run.id)).toEqual([RUN_ID]);
+		expect(state.heldLogs).toBe(1);
 
 		// Written again under the same name after the list let it go: a new log, so a page following it starts over.
 		mkdirSync(join(dir, "runs", other), { recursive: true });

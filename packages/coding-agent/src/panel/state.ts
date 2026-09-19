@@ -13,7 +13,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { BLUEPRINT_PATH, orderedTasks, type QueueFile, runningSupervisor, type Task } from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
@@ -40,6 +40,12 @@ export { eventCost, summarizeRun } from "./run-log.js";
 const QUEUE_KEY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const RUN_ID = /^[A-Za-z0-9-]+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How many run logs a listing reads at once (DASH-04). Node runs file calls four at a time (libuv's thread pool), so a
+ * few more keeps it busy, where one at a time left 5,000 logs waiting on 5,000 stats in turn; and a first read, which
+ * opens each log, stays far below the open-file limit. Measured with 5,000 runs: 1 at once 105 ms, 4 or more 57 ms.
+ */
+const LOG_READS_AT_ONCE = 16;
 /** A run that has not touched its lock this long is shown as not responding. */
 const HEARTBEAT_STALE_MS = 5 * 60 * 1000;
 
@@ -59,6 +65,12 @@ interface RunEntry {
 export class PanelState {
 	private readonly tail = new RunLogTail();
 	private readonly summaries = new Map<string, MemoSummary>();
+	/**
+	 * The logs this panel has read, by their queue's runs folder: every one the tail may hold. A listing that finds all
+	 * of them still there need not look for pruned runs (DASH-04), and one read outside a listing (a run page opened
+	 * before the Runs list saw its run) is let go of when pruned, as a listed one is.
+	 */
+	private readonly held = new Map<string, Set<string>>();
 	/** The runs this panel started attached to itself, on Free (D-64). It stops them when it shuts down. */
 	readonly attachedRuns = new AttachedRuns();
 
@@ -196,26 +208,30 @@ export class PanelState {
 			return [];
 		}
 		const reports = await reportFiles(dir);
+		const runsDir = join(dir, "runs");
+		const ids = (await listDirs(runsDir)).filter((id) => RUN_ID.test(id));
+		const files = ids.map((id) => join(runsDir, id, "events.jsonl"));
+		// DASH-04: a few logs at a time. A log that did not change costs one stat, and one at a time 5,000 logs mostly wait.
+		const logs = await mapLimited(files, LOG_READS_AT_ONCE, (file) => this.readLog(file));
 		const entries: RunEntry[] = [];
-		const ids = new Set<string>();
-		const files = new Set<string>();
-		for (const id of await listDirs(join(dir, "runs"))) {
-			if (!RUN_ID.test(id)) {
-				continue;
+		ids.forEach((id, index) => {
+			const log = logs[index];
+			if (log && log.events.length > 0) {
+				entries.push({ summary: this.summaryFor(key, id, log, reports.has(id)), totals: log.totals });
 			}
-			const file = join(dir, "runs", id, "events.jsonl");
-			ids.add(id);
-			files.add(file);
-			const log = await this.tail.read(file);
-			if (!log || log.events.length === 0) {
-				continue;
+		});
+		const present = new Set(files);
+		const held = this.held.get(runsDir);
+		if (held && [...held].some((file) => !present.has(file))) {
+			// Runs pruned while the panel is open are let go of, rather than held until it stops. Looked for only when a
+			// log this panel read is gone, since it is a pass over every log the panel holds (DASH-04).
+			this.tail.forgetMissing(`${runsDir}${sep}`, present);
+			this.held.set(runsDir, present);
+			const listed = new Set(ids);
+			for (const memoKey of this.summaries.keys()) {
+				if (memoKey.startsWith(`${key}/`) && !listed.has(memoKey.slice(key.length + 1)))
+					this.summaries.delete(memoKey);
 			}
-			entries.push({ summary: this.summaryFor(key, id, log, reports.has(id)), totals: log.totals });
-		}
-		// Runs pruned while the panel is open are let go of, rather than held until it stops.
-		this.tail.forgetMissing(`${join(dir, "runs")}${sep}`, files);
-		for (const memoKey of this.summaries.keys()) {
-			if (memoKey.startsWith(`${key}/`) && !ids.has(memoKey.slice(key.length + 1))) this.summaries.delete(memoKey);
 		}
 		return entries.sort((left, right) => right.summary.startedAt - left.summary.startedAt);
 	}
@@ -242,7 +258,24 @@ export class PanelState {
 		if (!dir || !RUN_ID.test(runId)) {
 			return undefined;
 		}
-		return this.tail.read(join(dir, "runs", runId, "events.jsonl"));
+		return this.readLog(join(dir, "runs", runId, "events.jsonl"));
+	}
+
+	/** Reads a run log through the tail, remembering one it found among the logs its queue's listing checks for pruning. */
+	private async readLog(file: string): Promise<RunLog | undefined> {
+		const log = await this.tail.read(file);
+		if (log) {
+			const runsDir = dirname(dirname(file));
+			const held = this.held.get(runsDir) ?? new Set<string>();
+			held.add(file);
+			this.held.set(runsDir, held);
+		}
+		return log;
+	}
+
+	/** How many run logs this panel holds in memory; for tests that check pruned runs are let go of. */
+	get heldLogs(): number {
+		return this.tail.size;
 	}
 
 	/** Every run on this machine, newest first, with the worker models its attempts used. */
@@ -454,7 +487,7 @@ export class PanelState {
 
 	/** A run log's records, read from where the last read of it stopped. */
 	async readEvents(file: string): Promise<readonly PanelEvent[]> {
-		return (await this.tail.read(file))?.events ?? [];
+		return (await this.readLog(file))?.events ?? [];
 	}
 }
 
@@ -615,6 +648,20 @@ async function reportFiles(dir: string): Promise<Set<string>> {
 		}
 	}
 	return runs;
+}
+
+/** `work` over every item, at most `limit` at once, with the results in the items' order. */
+async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+	const results: R[] = new Array(items.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < items.length) {
+			const index = next++;
+			results[index] = await work(items[index] as T);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	return results;
 }
 
 async function listDirs(dir: string): Promise<string[]> {

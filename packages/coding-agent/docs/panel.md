@@ -253,6 +253,31 @@ Every change made from the panel, newest first, with before and after where ther
 - **Run reports.** They are shown with any HTML turned into text. Links other than http(s), mailto and in-page ones are dropped, and images show as their alt text, so a report never makes the browser fetch anything.
 - **Secrets.** Keys, tokens and account files are never sent to the page. It says only whether something is connected.
 
+## Performance
+
+The panel has no database. It reads the run logs the engine writes: every one when it starts, then only the lines each log gains. Listing runs reads 16 logs at a time, and a log that did not change costs one look at the file. These targets hold on a machine with 5,000 runs and one day-long run of 15,000 events:
+
+| What | Target | Measured on 19 Sep 2026, on a laptop |
+|---|---|---|
+| The Runs list, once the logs are read | under 300 ms | about 70 ms; the first read, at start, about 300 ms |
+| A run page's first data | under 1 s | about 30 ms for a log not read yet, 10 ms for one already read |
+| A run page's first paint | under 1 s | about 150 ms, most of it the page's first two requests; about 175 ms in Chrome |
+| A new record reaching an open page | under 2 s | held by a test |
+
+Tests hold every target (`test/panel-perf.test.ts`; the last one is in `test/panel.test.ts`):
+- Each timing is the median of several tries against a real panel server on a loopback port, over a scratch folder of runs made by the test.
+- First paint runs the page's own script, the one the panel serves, in Node, over a minimal stand-in for the browser's document. Every request, every parse and every element the page builds is real. The browser's own layout and painting are not measured, and the repository has no headless browser to drive. That part stays small: a run page draws its latest 200 lines, however long the run.
+- The same tests check each run's summary against values counted by hand: turns, spend, and which budget stopped an attempt. The fixture runs are:
+  - a 30-turn run;
+  - a 2,000-turn run with a fresh session part-way;
+  - a five-task queue run with one task parked;
+  - a run whose subagents' spend lands in one turn;
+  - a run stopped mid-attempt;
+  - a run stopped by each budget: turns, spend and time.
+- A compaction or a subagent happens inside an attempt's session, and the run log has no record of either. The log shows only the turns and spend around them, and so does the panel.
+
+If a target is missed on a real machine, the measurements go to a decision first. A database is not the default fix.
+
 ## The audit log
 
 Every change made from the panel, and every command from relayevals.com that [remote sync](remote.md) applied or refused, is one line in `~/.relay/agent/audit.jsonl`. Each line holds:
