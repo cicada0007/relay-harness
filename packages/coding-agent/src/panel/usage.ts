@@ -23,6 +23,7 @@ import type {
 } from "./api-types.js";
 import { HttpError } from "./http.js";
 import { runsHref } from "./run-filters.js";
+import { knownTokens } from "./run-log.js";
 import type { PanelState } from "./state.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -140,7 +141,11 @@ export async function computeUsage(
 	}
 
 	const totalUsd = runsUsd + plansUsd;
-	const ordered = [...rows.values()].map(({ runIds, ...row }) => ({ ...row, runs: runIds.size }));
+	const ordered = [...rows.values()].map(({ runIds, ...row }) => ({
+		...row,
+		runs: runIds.size,
+		tokens: shown(row.tokens),
+	}));
 	if (group === "day") ordered.sort((left, right) => left.key.localeCompare(right.key));
 	else ordered.sort((left, right) => right.usd - left.usd || left.label.localeCompare(right.label));
 	return {
@@ -154,7 +159,7 @@ export async function computeUsage(
 		rows: ordered,
 		resolved: { count: resolved, ...(resolved > 0 ? { costPerTaskUsd: totalUsd / resolved } : {}) },
 		bound,
-		tokens,
+		tokens: shown(tokens),
 		prices,
 		href: runsHref({ from, to }),
 	};
@@ -168,6 +173,12 @@ function tally(into: PanelTokenTally, used: PanelTokenBuckets | "unknown"): void
 	}
 	into.counted++;
 	into.buckets = addTokens(into.buckets ?? NO_TOKENS, used);
+}
+
+/** A tally as the page gets it: buckets that are all zero beside unknown attempts are unknown too (`knownTokens`). */
+function shown(tally: PanelTokenTally): PanelTokenTally {
+	const buckets = knownTokens(tally.buckets, tally.unknown);
+	return { ...(buckets ? { buckets } : {}), counted: tally.counted, unknown: tally.unknown };
 }
 
 function groupOf(value: string | undefined): PanelUsageGroup {

@@ -233,6 +233,64 @@ describe("a run's tokens by bucket (DASH-07)", () => {
 		expect(malformed.tokensUnknown).toBe(1);
 	});
 
+	it("reads an older log as unknown even when one of its attempts never reached a model, on the run and on Usage", async () => {
+		// t0001's attempt is logged before token counts; t0002's failed before its first turn, so it used none.
+		const fixture = new RunWriter("20260918T080000Z-old2")
+			.task("t0001", "Add a health route", { turns: 40 })
+			.task("t0002", "Log each request", { turns: 40 })
+			.started()
+			.attempt({
+				taskId: "t0001",
+				attempt: 1,
+				turns: 5,
+				turnMicros: 20_000,
+				recordsTokens: false,
+				outcome: "verified",
+				next: "verified",
+			})
+			.attempt({
+				taskId: "t0002",
+				attempt: 1,
+				turns: 0,
+				turnMicros: 0,
+				recordsTokens: false,
+				outcome: "error",
+				detail: "the worktree could not be made",
+				next: "parked",
+			})
+			.finished("drained")
+			.fixture("older, with an attempt that never reached a model", "local/older-0002");
+		const summary = summarizeRun(fixture.queueKey, fixture.runId, fixture.events, undefined);
+		// Known zero beside an unknown is unknown, not "0 tokens".
+		expect(summary.tokens).toBeUndefined();
+		expect(summary.tokensUnknown).toBe(1);
+
+		const scratch = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-tokens-older-")));
+		try {
+			const home = join(scratch, "supervisor");
+			await writeQueue(home, scratch, fixture);
+			writeRunLog(join(home, fixture.queueKey), fixture.runId, fixture.events);
+			const day = new Date(FIXTURE_START).toISOString().slice(0, 10);
+			for (const group of ["day", "repo", "model"]) {
+				const usage = await computeUsage(new PanelState(home), { from: day, to: day, group }, PRICES);
+				expect(usage.tokens).toEqual({ counted: 1, unknown: 1 });
+				expect(usage.rows.filter((each) => each.tokens.buckets)).toEqual([]);
+			}
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
+
+		// A new run whose only attempt never reached a model did use none: zero, known.
+		const unreached = summarizeRun(
+			"local/x",
+			"r",
+			fixture.events.filter((event) => event.taskId !== "t0001"),
+			undefined,
+		);
+		expect(unreached.tokens).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+		expect(unreached.tokensUnknown).toBeUndefined();
+	});
+
 	it("names each attempt's tokens on the timeline's attempt-ended line, and none for a log older than token counts", () => {
 		// The shared words (src/panel/timeline.ts) the page draws and the server searches (DASH-05).
 		const ended = (events: RunFixture["events"]) =>

@@ -82,6 +82,17 @@ export function finishedTokens(event: PanelEvent): PanelTokenBuckets | "unknown"
 	return (numberOf(event.costUsd) ?? 0) > 0 || (numberOf(event.turns) ?? 0) > 0 ? "unknown" : { ...NO_TOKENS };
 }
 
+/**
+ * Summed buckets as a page may show them. When every counted attempt used none (it never reached a model) and some
+ * attempt's tokens are unknown, the sum is unknown: an older log must not read as "0 tokens" because one of its
+ * attempts failed before its first turn.
+ */
+export function knownTokens(buckets: PanelTokenBuckets | undefined, unknown: number): PanelTokenBuckets | undefined {
+	if (!buckets) return undefined;
+	const used = buckets.input + buckets.output + buckets.cacheRead + buckets.cacheWrite;
+	return used === 0 && unknown > 0 ? undefined : buckets;
+}
+
 export interface RunLog {
 	/** Every complete record, in file order. A read that finds more makes a new array; one handed out never changes. */
 	readonly events: readonly PanelEvent[];
@@ -219,6 +230,7 @@ export function summaryOf(queueKey: string, id: string, totals: RunTotals, repor
 			? (started.tiers as Record<string, unknown>)
 			: undefined;
 	const finishedCost = finished ? numberOf(finished.costUsd) : undefined;
+	const tokens = knownTokens(totals.tokens, totals.tokensUnknown);
 	return {
 		queueKey,
 		id,
@@ -244,7 +256,7 @@ export function summaryOf(queueKey: string, id: string, totals: RunTotals, repor
 		costUsd: finishedCost ?? totals.costUsd,
 		turns: Object.values(totals.attemptTurns).reduce((sum, turns) => sum + turns, 0),
 		...(Object.keys(totals.bound).length > 0 ? { bound: { ...totals.bound } } : {}),
-		...(totals.tokens ? { tokens: { ...totals.tokens } } : {}),
+		...(tokens ? { tokens: { ...tokens } } : {}),
 		...(totals.tokensUnknown > 0 ? { tokensUnknown: totals.tokensUnknown } : {}),
 		taskIds: [...totals.taskIds],
 		...(typeof started?.sandboxChecks === "boolean" ? { sandboxChecks: started.sandboxChecks } : {}),
