@@ -21,6 +21,7 @@ import { reportsView, reportView } from "./views/reports.js";
 import { reposView, repoView } from "./views/repos.js";
 import { runView } from "./views/run.js";
 import { runsView } from "./views/runs.js";
+import { sessionView } from "./views/session.js";
 import { settingsView } from "./views/settings.js";
 import { setupView } from "./views/setup.js";
 import type { View, ViewContext } from "./views/types.js";
@@ -42,7 +43,7 @@ interface Destination {
 const DESTINATIONS: Destination[] = [
 	{ route: "", label: "Overview", key: "o" },
 	{ route: "queue", label: "Queue", key: "q", also: ["queues"] },
-	{ route: "runs", label: "Runs", key: "r" },
+	{ route: "runs", label: "Runs", key: "r", also: ["sessions"] },
 	{ route: "reports", label: "Reports", key: "t" },
 	{ route: "repos", label: "Repos", key: "p" },
 	{ route: "usage", label: "Usage", key: "c" },
@@ -214,7 +215,9 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 		case "queues":
 			if (second && third) {
 				const key = `${second}/${third}`;
-				if (fourth === "runs" && fifth) return runView(key, fifth, params.get("tab") ?? undefined);
+				if (fourth === "runs" && fifth) {
+					return runView(key, fifth, params.get("tab") ?? undefined, params.get("task") ?? undefined);
+				}
 				return queueView(key, params.get("task") ?? undefined);
 			}
 			return boardView(params);
@@ -223,6 +226,8 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 		case "reports":
 			// `#/reports/<kind>/<owner>/<name>/<id>` is one report; the id is those four parts.
 			return parts.length === 5 ? reportView(parts.slice(1).join("/")) : reportsView(params);
+		case "sessions":
+			return second ? sessionView(second) : runsView(new URLSearchParams("view=interactive"));
 		case "usage":
 			return usageView(params);
 		case "repos":

@@ -3,7 +3,8 @@
  * A control that changes a live run goes through the run's control channel, and the page shows when the run applied it.
  */
 
-import { pruneQueueHistory, QueueStore, readControl, type Task } from "@relay/supervisor";
+import { pruneQueueHistory, type QueueFile, QueueStore, readControl, type Task } from "@relay/supervisor";
+import { getSessionsDir } from "../config.js";
 import {
 	addQueueTask,
 	addSuggestedQueueTask,
@@ -78,8 +79,10 @@ import {
 	type VerifyJobs,
 	writeBlueprintText,
 } from "./repos-view.js";
+import { commitDiff, commitParam, runCommits, runTaskBranches } from "./run-changes.js";
 import { eventsPage, eventsQueryOf } from "./run-events.js";
-import { runFiltersOf, runMatches, utcDayStart } from "./run-filters.js";
+import { runFiltersOf, runMatches, runsViewOf, sessionMatches, utcDayStart } from "./run-filters.js";
+import { listSavedSessions, readSessionPage, sessionAfterOf, sessionsPageOf } from "./sessions-view.js";
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
@@ -232,6 +235,17 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			break;
 		case "reports":
 			return reportsRoute(services, method, rest, body, url);
+		case "sessions": {
+			// DASH-09: the person's own sessions, read-only. There is no route here that writes, renames or deletes one.
+			const folder = getSessionsDir(services.agentDir);
+			if (rest.length === 0 && method === "GET") {
+				return listSavedSessions(folder, sessionsPageOf(url.searchParams), await services.fleet.sessions());
+			}
+			if (rest.length === 1 && method === "GET") {
+				return readSessionPage(folder, rest[0] ?? "", sessionAfterOf(url.searchParams));
+			}
+			break;
+		}
 		case "usage":
 			// DASHBOARD §10: every plan sees it (D-64), since it only reads what this machine's runs already wrote.
 			if (rest.length === 0 && method === "GET") {
@@ -380,12 +394,18 @@ async function runsIndex(services: RouteServices, params: URLSearchParams): Prom
 	const now = Date.now();
 	const runs = all.filter((run) => runMatches(run, filters, now));
 	const sessions = await services.fleet.sessions();
+	// DASH-09: a row per task session only when the page asks for that view, since it is one row per attempt.
+	const taskSessions =
+		runsViewOf(params) === "sessions"
+			? (await services.state.taskSessions(runs)).filter((session) => sessionMatches(session, filters))
+			: undefined;
 	return {
 		runs,
 		repos: [...new Map(all.map((run) => [run.queueKey, run.queueName]))].map(([key, name]) => ({ key, name })),
 		models: [...new Set(all.flatMap((run) => [...run.models, ...run.spentOn]))].sort(),
 		sessions: sessions.sessions,
 		...(sessions.note ? { sessionsNote: sessions.note } : {}),
+		...(taskSessions ? { taskSessions } : {}),
 	};
 }
 
@@ -634,9 +654,33 @@ async function queueRoute(
 				if (!log || log.events.length === 0) return notFound("run");
 				return query ? eventsPage(log, query) : ({ tasks: taskUsageOf(log.events) } satisfies PanelRunTasks);
 			}
+			if (action === "commits" || action === "diff") {
+				// DASH-09: the run's task branches and their commits, and one commit's diff.
+				return runChanges(services, key, file, id, action, url.searchParams);
+			}
 			break;
 	}
 	throw new HttpError(404, "Not found.");
+}
+
+/**
+ * DASH-09: a run's task branches with their commits, or one commit's diff (`diff?commit=<sha>`). The branches are the
+ * ones the run's own log names, so a commit none of them reaches is refused. The sha is checked before git sees it.
+ */
+async function runChanges(
+	services: RouteServices,
+	key: string,
+	file: QueueFile,
+	runId: string,
+	action: "commits" | "diff",
+	params: URLSearchParams,
+): Promise<unknown> {
+	const sha = action === "diff" ? commitParam(params.get("commit")) : undefined;
+	const log = await services.state.runLog(key, runId);
+	if (!log || log.events.length === 0) notFound("run");
+	const branches = runTaskBranches(log.events, file);
+	if (sha !== undefined) return commitDiff(file.repo.path, branches, sha);
+	return runCommits(file.repo.path, branches, new Map(file.tasks.map((task) => [task.id, task.title])));
 }
 
 /** `#123` on its own, as `relay queue add` reads it: an issue to import, not a task's text. */

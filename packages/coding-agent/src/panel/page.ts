@@ -455,6 +455,26 @@ tr.cursor td:first-child { box-shadow: inset 2px 0 0 var(--ink), inset 0 1px 0 v
 .term.cmd { position: relative; padding-right: 72px; }
 .term .copy { position: absolute; right: 8px; top: 8px; min-height: 26px; padding: 4px 8px; font-size: 11px; background: transparent; color: var(--term-ink); border-color: var(--term-border); }
 .term.diff { max-height: 420px; overflow: auto; white-space: pre; word-break: normal; }
+/* A diff (DASH-09): each file's header set apart, added and removed lines in the pass and block colours. */
+.term.diff .file { color: var(--term-ink); font-weight: 600; }
+.term.diff .meta, .term.diff .hunk { color: var(--term-dim); }
+.term.diff .add { color: var(--pass); }
+.term.diff .del { color: var(--block); }
+.commits details.commit > summary { cursor: pointer; padding: 6px 0; }
+.commits details.commit > summary .pill { margin-left: 8px; }
+.commits details.commit[open] > .detail { margin: 6px 0 14px; }
+/* The task sessions table: a row heads each run's attempts. */
+table.sessions tr.group td { background: var(--paper-sunk); padding-top: 10px; padding-bottom: 10px; }
+/* A saved interactive session, read-only (DASH-09). */
+.session-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.session-log .item { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; }
+.session-log .who { font: 12px/20px var(--mono); color: var(--ink-faint); display: flex; flex-direction: column; }
+.session-log .said { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.session-log .text { white-space: pre-wrap; word-break: break-word; }
+.session-log .user .text { border-left: 2px solid var(--ink); padding-left: 12px; }
+.session-log .error .who { color: var(--ink); }
+.session-log details > summary { cursor: pointer; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-log details .term { margin-top: 6px; max-height: 360px; overflow: auto; }
 /* The setup screen: a command that did not pass is edited and tried again on its own line (REPO-03). */
 .term .setup-actions { margin: 4px 0 8px; gap: 6px; white-space: normal; }
 .term .setup-actions button { min-height: 26px; padding: 4px 8px; font-size: 11px; background: transparent; color: var(--term-ink); border-color: var(--term-border); }
@@ -481,6 +501,7 @@ textarea.code-editor { font: 13px/1.5 var(--mono); min-height: 320px; tab-size: 
 	.timeline::before { left: 63px; }
 	.event { grid-template-columns: 48px 32px minmax(0, 1fr); }
 	.timeline-head { padding-left: 80px; }
+	.session-log .item { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
 	* { transition: none !important; }

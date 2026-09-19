@@ -48,7 +48,9 @@ export function describeEvent(event: PanelEvent): string {
 			const budget = budgetOf(event);
 			// DASH-07: the attempt's tokens, every bucket together, when its record names them (an older log's does not).
 			const tokens = tokensOf(event.tokens);
-			return `Attempt ${num(event.attempt) ?? 1} ended: ${words(event.outcome) || "no outcome recorded"}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}${tokens ? `, ${tokenCount(tokenTotal(tokens))} tokens` : ""}${budget ? `; its ${BUDGET_WORDS[budget]} budget bound` : ""}`;
+			// DASH-09: the commit the attempt left on its branch, which the run page's Changes tab opens.
+			const commit = text(event.commit);
+			return `Attempt ${num(event.attempt) ?? 1} ended: ${words(event.outcome) || "no outcome recorded"}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}${tokens ? `, ${tokenCount(tokenTotal(tokens))} tokens` : ""}${budget ? `; its ${BUDGET_WORDS[budget]} budget bound` : ""}${commit ? `; commit ${commit.slice(0, 10)}` : ""}`;
 		}
 		case "attempt.stuck":
 			return `Looked stuck${text(event.signal) ? ` (${words(event.signal)})` : ""}${text(event.detail) ? `: ${firstLine(text(event.detail))}` : ""}`;

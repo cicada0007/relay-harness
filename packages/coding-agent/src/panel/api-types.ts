@@ -676,9 +676,49 @@ export interface PanelRunsIndex {
 	runs: PanelRunRow[];
 	repos: Array<{ key: string; name: string }>;
 	models: string[];
+	/** The interactive sessions the daemons hold now. `GET /api/sessions` lists the saved ones too. */
 	sessions: PanelSessionRow[];
 	/** Why interactive sessions could not be listed, when they could not. */
 	sessionsNote?: string;
+	/**
+	 * With `view=sessions`: every attempt of the runs let through, one row each (DASH-09), narrowed further by the model
+	 * and the budget that bound when those filters are set.
+	 */
+	taskSessions?: PanelTaskSessionRow[];
+}
+
+/**
+ * One attempt of a task in a queue run: the agent session that worked it (DASHBOARD §4 Runs, DASH-09). Read from the
+ * run's own attempt records (`attempt.started`, `attempt.progress`, `attempt.finished`), so its turns, spend and the
+ * budget that bound are the ones the run's report counts.
+ */
+export interface PanelTaskSessionRow {
+	queueKey: string;
+	queueName: string;
+	runId: string;
+	/** When its run started: rows are grouped under their run, newest run first. */
+	runStartedAt: number;
+	taskId: string;
+	/** The task's title in its queue; absent when the task is gone from it. */
+	title?: string;
+	attempt: number;
+	branch?: string;
+	/** The worker model paid for the attempt, by the rule spend by model uses. */
+	model?: string;
+	startedAt?: number;
+	finishedAt?: number;
+	/** How it ended (`attempt.finished`): verified, gates_failed, error… Absent while it works or when its run stopped. */
+	outcome?: string;
+	/** Working now, ended with a record, or left when its run stopped. */
+	state: PanelRunState;
+	/** Its record's turns, or its latest turn while it works. */
+	turns?: number;
+	/** Its record's spend, or its spend so far while it works. */
+	costUsd?: number;
+	/** The budget that stopped it, when one did. */
+	budget?: PanelBudget;
+	/** The commit it made, when it made one. */
+	commit?: string;
 }
 
 /**
@@ -770,6 +810,90 @@ export interface PanelSessionRow {
 	daemonPid?: number;
 }
 
+/**
+ * A saved interactive session: one file in the agent folder's `sessions/`, the ones `relay` lists in its session picker
+ * (DASH-09). Its details come from the same reader the picker uses.
+ */
+export interface PanelSavedSession {
+	/** The file's name without `.jsonl`: what opens it (`GET /api/sessions/<id>`). */
+	id: string;
+	/** Its name, or else the first line of its first message. */
+	title: string;
+	/** Whether `title` is a name the session was given. */
+	named: boolean;
+	/** The folder it worked in, with the home folder as `~`. */
+	cwd?: string;
+	messages: number;
+	createdAt?: number;
+	/** When the file last changed. */
+	updatedAt: number;
+	bytes: number;
+	/** What a daemon holding it says now. */
+	live?: { state: string; model?: string; daemonPid?: number };
+}
+
+/** `GET /api/sessions?offset=&limit=`: a page of saved interactive sessions, newest first. */
+export interface PanelSavedSessions {
+	/** The sessions folder, with the home folder as `~`. */
+	folder: string;
+	/** Files in the folder. */
+	total: number;
+	offset: number;
+	limit: number;
+	sessions: PanelSavedSession[];
+	/** Sessions a daemon holds that have no file in the folder (not saved yet, or saved elsewhere). */
+	unsaved: PanelSessionRow[];
+	/** Why the daemons' sessions could not be listed, when they could not. */
+	note?: string;
+}
+
+/**
+ * One thing a session holds, in the order it was written: a message, a tool call and its result, a command run with
+ * `!`, or a note (a model change, a name, a summary of earlier turns). A model's thinking is never included.
+ */
+export interface PanelSessionItem {
+	kind: "user" | "assistant" | "tool-call" | "tool-result" | "shell" | "note" | "large";
+	at?: number;
+	text?: string;
+	/** The tool, for a call or a result. */
+	tool?: string;
+	/** A tool call's arguments, as JSON. */
+	input?: string;
+	/** A tool result or a model reply that was an error; a shell command's exit code other than 0. */
+	error?: boolean;
+	/** The model that wrote a reply, `provider/model`. */
+	model?: string;
+	/** A shell command's exit code. */
+	exitCode?: number;
+	/** Images it held, which are not shown. */
+	images?: number;
+	/** The text was cut to a size a page can show. */
+	cut?: boolean;
+	/** For `large`: a record too big to read into a page, and its size. */
+	bytes?: number;
+	/** For a `note` naming the session: the name. */
+	name?: string;
+}
+
+/**
+ * `GET /api/sessions/<id>?after=<byte>`: a page of one session, read-only. Pages follow each other by the byte where the
+ * last one stopped, so a long session is read a page at a time and never as a whole.
+ */
+export interface PanelSessionPage {
+	id: string;
+	/** From the file's first line; only on the page that starts at 0. */
+	header?: { sessionId: string; cwd?: string; createdAt?: number; parentSession?: string };
+	items: PanelSessionItem[];
+	/** Where this page started. */
+	after: number;
+	/** Where the next page starts. */
+	next: number;
+	/** Whole records remain after `next`: this page stopped at its size, not at the end. */
+	more: boolean;
+	/** The file's size when this page was read. */
+	bytes: number;
+}
+
 export interface ControlCommandView {
 	id: string;
 	at: number;
@@ -793,6 +917,53 @@ export interface TaskDiffView {
 	patch: string;
 	truncated: boolean;
 	commits: Array<{ sha: string; subject: string; at: number }>;
+}
+
+/** `GET …/runs/<id>/commits`: each task the run attempted, its branch, and the commits on it (DASH-09). */
+export interface PanelRunCommits {
+	tasks: Array<{
+		taskId: string;
+		title?: string;
+		branch: string;
+		/** What the branch started from, as its attempt in this run named it. */
+		base?: string;
+		/** Whether the branch is still in the repository; a branch deleted after a merge is not. */
+		exists: boolean;
+		/** Newest first: the branch's commits since its base. */
+		commits: Array<{
+			sha: string;
+			subject: string;
+			author: string;
+			at: number;
+			/** The attempt of this run that recorded it as its commit. */
+			attempt?: number;
+		}>;
+		/** The branch has more commits than are listed. */
+		more: boolean;
+	}>;
+}
+
+/**
+ * `GET …/runs/<id>/diff?commit=<sha>` (DASHBOARD §10): one commit on one of the run's task branches, as `git show`
+ * gives it, with the patch cut to a size a page can show.
+ */
+export interface PanelCommitDiff {
+	sha: string;
+	parents: string[];
+	subject: string;
+	/** The message after its first line. */
+	body?: string;
+	author: string;
+	at: number;
+	/** The run's task branches the commit is on. */
+	branches: string[];
+	/** Each file it changed; `added` and `deleted` are absent for a binary file. */
+	files: Array<{ path: string; added?: number; deleted?: number }>;
+	/** More files changed than are listed. */
+	filesTruncated: boolean;
+	patch: string;
+	/** The patch was cut, after its last whole line, at the cap. */
+	truncated: boolean;
 }
 
 export interface CheckpointView {

@@ -444,6 +444,32 @@ describe("panel timing against DASHBOARD §11", () => {
 		expect(median(warm)).toBeLessThan(RUNS_TABLE_MS);
 	}, 60_000);
 
+	it("lists the task sessions of 5,000 runs in under 300 ms once the logs are read (DASH-09)", async () => {
+		const first = await get(server.port, server.cookie, "/api/runs?view=sessions");
+		expect(first.status).toBe(200);
+		const index = JSON.parse(first.text) as PanelRunsIndex;
+		const sessions = index.taskSessions ?? [];
+		// One row per attempt: one for each of the 5,000 runs, and one for each task of the day-long run, whose rows add
+		// up to the run's turns.
+		const daySessions = sessions.filter((session) => session.runId === day.runId);
+		expect(sessions).toHaveLength(RUNS + daySessions.length);
+		expect(daySessions).toHaveLength(day.tasks.length);
+		expect(daySessions.reduce((sum, session) => sum + (session.turns ?? 0), 0)).toBe(
+			index.runs.find((run) => run.id === day.runId)?.turns,
+		);
+
+		const warm: number[] = [];
+		for (let attempt = 0; attempt < TRIES; attempt++) {
+			const reply = await get(server.port, server.cookie, "/api/runs?view=sessions");
+			expect(reply.status).toBe(200);
+			warm.push(reply.ms);
+		}
+		console.log(
+			`DASH-09 task sessions, ${sessions.length} rows over ${RUNS + 1} runs: first read ${first.ms.toFixed(1)} ms; warm ${round(warm)} ms (median ${median(warm).toFixed(1)}, target ${RUNS_TABLE_MS})`,
+		);
+		expect(median(warm)).toBeLessThan(RUNS_TABLE_MS);
+	}, 60_000);
+
 	it("answers a 15,000-record run page's first read in under a second, read or not", async () => {
 		expect(day.events).toHaveLength(DAY_RECORDS);
 		// DASH-05: the page's first read is the newest page of records, then the run's summary from where it ends, one
