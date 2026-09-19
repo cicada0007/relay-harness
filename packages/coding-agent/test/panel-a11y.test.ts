@@ -249,15 +249,22 @@ describe("the run page by keyboard", () => {
 	it("moves between the tabs with the arrow keys, and opens one with Enter or Space", async () => {
 		const timeline = tab("Timeline");
 		const tasks = tab("Tasks");
+		const changes = tab("Changes");
 		const report = tab("Report");
-		expect([timeline.tabIndex, tasks.tabIndex, report.tabIndex]).toEqual([0, -1, -1]);
+		expect([timeline.tabIndex, tasks.tabIndex, changes.tabIndex, report.tabIndex]).toEqual([0, -1, -1, -1]);
 		press(timeline, "ArrowRight");
 		expect(tasks.getAttribute("aria-selected")).toBe("true");
 		expect(page.document.activeElement).toBe(tasks);
 		await page.idle();
 		expect(asked(`runs/${run.runId}/tasks`).length).toBeGreaterThan(0);
 		expect(page.view.textContent).toContain("Port the importer");
+		// DASH-09's Changes tab sits between Tasks and Report, and reads the run's branches when it opens.
 		press(tasks, "ArrowRight");
+		expect(changes.getAttribute("aria-selected")).toBe("true");
+		expect(page.document.activeElement).toBe(changes);
+		await page.idle();
+		expect(asked(`runs/${run.runId}/commits`).length).toBeGreaterThan(0);
+		press(changes, "ArrowRight");
 		expect(report.getAttribute("aria-selected")).toBe("true");
 		const reportBox = one((element) => element.className === "report card", "report");
 		expect(reportBox.html).toContain(run.runId);

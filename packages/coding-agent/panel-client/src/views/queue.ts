@@ -15,6 +15,7 @@ import type {
 	TaskDiffView,
 } from "../../../src/panel/api-types.js";
 import { addWork, api, queuePath, taskPath } from "../api.js";
+import { diffBlock } from "../diff.js";
 import { type Child, confirmButton, h, replace, statusChip, toast } from "../dom.js";
 import { ago, clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
 import {
@@ -670,7 +671,7 @@ export function queueView(key: string, initialTask: string | undefined): View {
 				"details",
 				{},
 				h("summary", {}, view.truncated ? "The patch (cut to fit)" : "The patch"),
-				h("pre", { class: "term diff" }, view.patch),
+				diffBlock(view.patch),
 			),
 		];
 	}

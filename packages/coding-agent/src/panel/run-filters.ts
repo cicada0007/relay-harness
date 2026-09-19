@@ -9,7 +9,7 @@
  * active on it, so a day's spend links to every run that could have spent it.
  */
 
-import type { PanelBudget, PanelRunRow } from "./api-types.js";
+import type { PanelBudget, PanelRunRow, PanelTaskSessionRow } from "./api-types.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DAY = /^\d{4}-\d{2}-\d{2}$/u;
@@ -35,6 +35,17 @@ export interface RunFilters {
 /** The filters, in the order a link writes them. */
 export const RUN_FILTERS = ["repo", "state", "model", "window", "from", "to", "bound"] as const;
 
+/**
+ * What the Runs page lists (DASH-09), as its `view` parameter names it: a row per queue run (the default), a row per
+ * task session (each attempt of a task, grouped under its run), or the interactive sessions on this machine.
+ */
+export type RunsView = "runs" | "sessions" | "interactive";
+
+export function runsViewOf(params: URLSearchParams): RunsView {
+	const view = params.get("view");
+	return view === "sessions" || view === "interactive" ? view : "runs";
+}
+
 /** The filters a query names; empty values are left out. */
 export function runFiltersOf(params: URLSearchParams): RunFilters {
 	const filters: RunFilters = {};
@@ -45,9 +56,10 @@ export function runFiltersOf(params: URLSearchParams): RunFilters {
 	return filters;
 }
 
-/** The Runs page with these filters: what an aggregate links to. */
-export function runsHref(filters: RunFilters): string {
+/** The Runs page with these filters, in one of its views: what an aggregate links to. */
+export function runsHref(filters: RunFilters, view: RunsView = "runs"): string {
 	const query = new URLSearchParams();
+	if (view !== "runs") query.set("view", view);
 	for (const name of RUN_FILTERS) {
 		const value = filters[name];
 		if (value) query.set(name, value);
@@ -81,4 +93,14 @@ export function runMatches(run: PanelRunRow, filters: RunFilters, now: number): 
 	}
 	const days = filters.window && filters.window !== "all" ? Number(filters.window) : undefined;
 	return days === undefined || !Number.isFinite(days) || run.startedAt >= now - days * DAY_MS;
+}
+
+/**
+ * Whether a task session passes the filters that name one attempt: the model it was paid to, and the budget that
+ * stopped it. The rest name its run, which `runMatches` has already let through.
+ */
+export function sessionMatches(session: PanelTaskSessionRow, filters: RunFilters): boolean {
+	if (filters.model && session.model !== filters.model) return false;
+	if (filters.bound && session.budget !== filters.bound) return false;
+	return true;
 }

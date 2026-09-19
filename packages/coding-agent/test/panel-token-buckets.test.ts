@@ -296,10 +296,11 @@ describe("a run's tokens by bucket (DASH-07)", () => {
 		const ended = (events: RunFixture["events"]) =>
 			events.filter((event) => event.type === "attempt.finished").map((event) => describeEvent(event));
 		// t0001: 3 strong turns and the subagent's tokens, 20,015 in all; t0002: two attempts of 2 fast turns, 4,200 each.
+		// The tokens come before the commit the attempt left (DASH-09), which the fixtures record for these outcomes.
 		expect(ended(twoTaskRun().events)).toEqual([
-			expect.stringMatching(/^Attempt 1 ended: verified, 3 turns, \$0\.03, 20k tokens$/u),
-			expect.stringMatching(/^Attempt 1 ended: gate failed, 2 turns, \$0\.01, 4\.2k tokens$/u),
-			expect.stringMatching(/^Attempt 2 ended: verified, 2 turns, \$0\.01, 4\.2k tokens$/u),
+			"Attempt 1 ended: verified, 3 turns, $0.03, 20k tokens; commit 0001100000",
+			"Attempt 1 ended: gate failed, 2 turns, $0.01, 4.2k tokens; commit 0002100000",
+			"Attempt 2 ended: verified, 2 turns, $0.01, 4.2k tokens; commit 0002200000",
 		]);
 		for (const line of ended(olderLogRun().events)) expect(line).not.toContain("tokens");
 	});

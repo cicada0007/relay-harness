@@ -45,6 +45,7 @@ import type {
 	PanelSpend,
 	PanelStatusCounts,
 	PanelTask,
+	PanelTaskSessionRow,
 	PanelTaskStatus,
 	PanelTokenBuckets,
 } from "./api-types.js";
@@ -61,6 +62,7 @@ import {
 	type RunTotals,
 	summaryOf,
 } from "./run-log.js";
+import { type AttemptSession, attemptSessions } from "./task-sessions.js";
 
 export { eventCost, summarizeRun } from "./run-log.js";
 
@@ -143,6 +145,8 @@ export class PanelState {
 	private readonly held = new Map<string, Set<string>>();
 	/** Each run's spend, kept until its log gains a record, as its summary is. */
 	private readonly spends = new Map<string, { totals: RunTotals; spend: RunSpend }>();
+	/** Each run's task sessions (DASH-09), kept until its log gains a record, as its summary is. */
+	private readonly attempts = new Map<string, { totals: RunTotals; sessions: readonly AttemptSession[] }>();
 	private readonly needs = new NeedsYouReader();
 	/**
 	 * How many notes this panel has written (DASH-08). Only the panel writes them, so the live streams' fingerprint
@@ -306,8 +310,8 @@ export class PanelState {
 			this.tail.forgetMissing(`${runsDir}${sep}`, present);
 			this.held.set(runsDir, present);
 			const listed = new Set(ids);
-			// Each run's summary and spend (DASH-06) are let go of with it.
-			for (const memo of [this.summaries, this.spends]) {
+			// Each run's summary, spend (DASH-06) and task sessions (DASH-09) are let go of with it.
+			for (const memo of [this.summaries, this.spends, this.attempts]) {
 				for (const memoKey of memo.keys()) {
 					if (memoKey.startsWith(`${key}/`) && !listed.has(memoKey.slice(key.length + 1))) memo.delete(memoKey);
 				}
@@ -379,6 +383,64 @@ export class PanelState {
 		const written = await appendRunNote(join(dir, "runs", runId), note);
 		this.notesWritten++;
 		return written;
+	}
+
+	/** A run's task sessions, worked out again only when its log gained a record. */
+	private attemptsFor(key: string, id: string, log: RunLog): readonly AttemptSession[] {
+		const memoKey = `${key}/${id}`;
+		const memo = this.attempts.get(memoKey);
+		if (memo && memo.totals === log.totals) return memo.sessions;
+		const sessions = attemptSessions(log.events);
+		this.attempts.set(memoKey, { totals: log.totals, sessions });
+		return sessions;
+	}
+
+	/**
+	 * The task sessions of the runs given, one row per attempt, grouped by run in the order given (DASH-09). A session
+	 * with no record of its end works now when it is the latest such of a run that is running; otherwise its run
+	 * stopped under it.
+	 */
+	async taskSessions(runs: readonly PanelRunRow[]): Promise<PanelTaskSessionRow[]> {
+		const titles = new Map<string, Map<string, string>>();
+		const rows: PanelTaskSessionRow[] = [];
+		// A few logs at a time, as a listing reads them (DASH-04); a log that did not change costs one stat.
+		const logs = await mapLimited(runs, LOG_READS_AT_ONCE, (run) => this.runLog(run.queueKey, run.id));
+		for (const [index, run] of runs.entries()) {
+			const log = logs[index];
+			if (!log) continue;
+			let named = titles.get(run.queueKey);
+			if (!named) {
+				const file = await this.readQueueFile(run.queueKey);
+				named = new Map((file?.tasks ?? []).map((task) => [task.id, task.title]));
+				titles.set(run.queueKey, named);
+			}
+			const sessions = this.attemptsFor(run.queueKey, run.id, log);
+			const working =
+				run.state === "running" ? [...sessions].reverse().find((session) => !session.finished) : undefined;
+			for (const session of sessions) {
+				const title = named.get(session.taskId);
+				rows.push({
+					queueKey: run.queueKey,
+					queueName: run.queueName,
+					runId: run.id,
+					runStartedAt: run.startedAt,
+					taskId: session.taskId,
+					...(title === undefined ? {} : { title }),
+					attempt: session.attempt,
+					...(session.branch ? { branch: session.branch } : {}),
+					...(session.model ? { model: session.model } : {}),
+					...(session.startedAt === undefined ? {} : { startedAt: session.startedAt }),
+					...(session.finishedAt === undefined ? {} : { finishedAt: session.finishedAt }),
+					...(session.outcome ? { outcome: session.outcome } : {}),
+					state: session.finished ? "finished" : session === working ? "running" : "stopped",
+					...(session.turns === undefined ? {} : { turns: session.turns }),
+					...(session.costUsd === undefined ? {} : { costUsd: session.costUsd }),
+					...(session.budget ? { budget: session.budget } : {}),
+					...(session.commit ? { commit: session.commit } : {}),
+				});
+			}
+		}
+		return rows;
 	}
 
 	/**

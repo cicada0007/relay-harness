@@ -1,6 +1,7 @@
 /**
- * One run: its timeline, read from the run's own log and followed live, its tasks and its report. Events are described
- * in words (`src/panel/timeline.ts`); nothing here shows raw JSON or a model's thinking.
+ * One run: its timeline, read from the run's own log and followed live, its tasks, the commits on their branches with
+ * each one's diff (DASH-09), and its report. Events are described in words (`src/panel/timeline.ts`); nothing here
+ * shows raw JSON or a model's thinking.
  *
  * The timeline is paged and windowed (DASH-05, DASHBOARD §9 and §11). The page asks the events endpoint for the newest
  * 200 records, and for the next older 200 as the reader scrolls up; the run's stream pushes each record the run
@@ -13,7 +14,9 @@
  */
 
 import type {
+	PanelCommitDiff,
 	PanelQueueDetail,
+	PanelRunCommits,
 	PanelRunDetail,
 	PanelRunEvents,
 	PanelRunSummary,
@@ -25,8 +28,20 @@ import type {
 import { reportHref, reportIdOf } from "../../../src/panel/report-filters.js";
 import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
-import { confirmButton, h, onEnter, replace, statusChip, toast } from "../dom.js";
-import { DASH, dateTime, duration, firstLine, plural, shortModel, tokenCount, tokenTotal, usd } from "../format.js";
+import { diffBlock } from "../diff.js";
+import { type Child, confirmButton, h, onEnter, replace, statusChip, toast } from "../dom.js";
+import {
+	ago,
+	DASH,
+	dateTime,
+	duration,
+	firstLine,
+	plural,
+	shortModel,
+	tokenCount,
+	tokenTotal,
+	usd,
+} from "../format.js";
 import { TimelineStore } from "../timeline-store.js";
 import { TimelineView } from "../timeline-view.js";
 import {
@@ -43,19 +58,23 @@ import {
 } from "../ui.js";
 import type { View } from "./types.js";
 
-type RunTab = "timeline" | "tasks" | "report";
+type RunTab = "timeline" | "tasks" | "changes" | "report";
 
 const TABS: ReadonlyArray<{ id: RunTab; label: string }> = [
 	{ id: "timeline", label: "Timeline" },
 	{ id: "tasks", label: "Tasks" },
+	{ id: "changes", label: "Changes" },
 	{ id: "report", label: "Report" },
 ];
 
 /** How long typing in the search waits before asking the server. */
 const SEARCH_WAIT_MS = 250;
 
-/** A run page opens on its timeline, or on the tab a link names (`?tab=report` from the Overview's "Needs you"). */
-export function runView(key: string, runId: string, openOn?: string): View {
+/**
+ * A run page opens on its timeline, or on the tab a link names (`?tab=report` from the Overview's "Needs you"). A link
+ * from a task session (`?task=<id>`) opens the timeline on that task alone.
+ */
+export function runView(key: string, runId: string, openOn?: string, openTask?: string): View {
 	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
 	const store = new TimelineStore((query) => api.get<PanelRunEvents>(`${path}/events${query ? `?${query}` : ""}`));
 	const timeline = new TimelineView(store, (error) => toast(error.message, "error"));
@@ -63,9 +82,15 @@ export function runView(key: string, runId: string, openOn?: string): View {
 	let detail: PanelRunDetail | undefined;
 	let queue: PanelQueueDetail | undefined;
 	let usage: PanelRunTasks | undefined;
-	let tab: RunTab = openOn === "tasks" || openOn === "report" ? openOn : "timeline";
+	let tab: RunTab = openOn === "tasks" || openOn === "changes" || openOn === "report" ? openOn : "timeline";
 	let types = new Set<string>();
-	let taskFilter = "";
+	let taskFilter = openTask ?? "";
+	/** The run's task branches and their commits, read when the Changes tab is first opened. */
+	let changes: { view?: PanelRunCommits; error?: string } | undefined;
+	/** What the Changes tab last drew: a live run redraws the page on every record, and an open diff must stay open. */
+	let changesShown: typeof changes;
+	/** Each commit's diff, read when it is first opened (DASHBOARD §9: diffs fetched per commit). */
+	const diffs = new Map<string, { view?: PanelCommitDiff; box: HTMLElement }>();
 	let searchTimer: number | undefined;
 	const shown = new Map<HTMLElement, string>();
 
@@ -166,6 +191,7 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		chips,
 	);
 	const tasksBox = h("div", { class: "stack" });
+	const changesBox = h("div", { class: "stack" });
 	const reportBox = h("div", { class: "report card" });
 	// DASH-08: the Report page ticks off this report's Needs you and links each task's own report.
 	const reportLink = h(
@@ -348,8 +374,10 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		show(panel, tab, () => {
 			if (tab === "timeline") replace(panel, timelineCard);
 			else if (tab === "tasks") replace(panel, tasksBox);
+			else if (tab === "changes") replace(panel, changesBox);
 			else replace(panel, reportLink, reportBox);
 		});
+		if (tab === "changes") renderChanges();
 		if (tab === "report") renderReport();
 		if (!mounted) {
 			mounted = true;
@@ -408,6 +436,123 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		render();
 		if (next === "tasks") void loadTasks();
 		if (next === "timeline") timeline.render();
+	}
+
+	/** Reads the run's task branches and their commits, once. */
+	function loadChanges(): void {
+		if (changes) return;
+		changes = {};
+		api.get<PanelRunCommits>(`${path}/commits`)
+			.then((view) => {
+				changes = { view };
+			})
+			.catch((error: Error) => {
+				changes = { error: error.message };
+			})
+			.finally(() => {
+				if (tab === "changes") renderChanges();
+			});
+	}
+
+	function renderChanges(): void {
+		if (changes !== undefined && changes === changesShown) return;
+		changesShown = changes;
+		if (!changes?.view && !changes?.error) {
+			loadChanges();
+			replace(changesBox, h("p", { class: "loading" }, "Reading the branches…"));
+			return;
+		}
+		if (changes.error || !changes.view) {
+			replace(changesBox, h("p", { class: "notice" }, changes.error ?? "The branches could not be read."));
+			return;
+		}
+		const { tasks } = changes.view;
+		replace(
+			changesBox,
+			tasks.length === 0
+				? h("div", { class: "empty" }, h("p", {}, "No task in this run has started an attempt yet."))
+				: tasks.map((task) =>
+						h(
+							"section",
+							{ class: "card stack" },
+							h(
+								"div",
+								{ class: "card-head" },
+								h(
+									"div",
+									{},
+									h("h3", {}, task.title ?? task.taskId),
+									h(
+										"p",
+										{ class: "mono small faint" },
+										`${task.taskId} · ${task.branch}${task.base ? ` from ${task.base}` : ""}`,
+									),
+								),
+								task.exists ? null : h("span", { class: "pill" }, "branch gone"),
+							),
+							!task.exists
+								? h(
+										"p",
+										{ class: "muted" },
+										`${task.branch} is no longer in the repository, so its commits cannot be shown.`,
+									)
+								: task.commits.length === 0
+									? h("p", { class: "muted" }, `${task.branch} has no commits of its own yet.`)
+									: h(
+											"div",
+											{ class: "stack commits" },
+											task.commits.map((commit) => commitDetails(commit)),
+											task.more
+												? h("p", { class: "faint small" }, "Older commits on the branch are not listed.")
+												: null,
+										),
+						),
+					),
+			h(
+				"p",
+				{ class: "faint small" },
+				"Each branch's commits since the branch it started from, newest first. Open one to read its diff; a long diff is cut to fit.",
+			),
+		);
+	}
+
+	/** A commit that opens to its diff, read the first time it is opened. */
+	function commitDetails(commit: PanelRunCommits["tasks"][number]["commits"][number]): HTMLElement {
+		const box = diffs.get(commit.sha)?.box ?? h("div", { class: "detail stack" });
+		return h(
+			"details",
+			{
+				class: "commit",
+				ontoggle: (event: Event) => {
+					if ((event.target as HTMLDetailsElement).open) loadDiff(commit.sha, box);
+				},
+			},
+			h(
+				"summary",
+				{ class: "mono small" },
+				`${commit.sha.slice(0, 10)}  `,
+				h("span", {}, commit.subject),
+				commit.attempt ? h("span", { class: "pill" }, `attempt ${commit.attempt}`) : null,
+				h("span", { class: "faint" }, `  ${commit.author} · ${ago(commit.at)}`),
+			),
+			box,
+		);
+	}
+
+	function loadDiff(sha: string, box: HTMLElement): void {
+		if (diffs.has(sha)) return;
+		diffs.set(sha, { box });
+		replace(box, h("p", { class: "loading" }, "Reading the commit…"));
+		api.get<PanelCommitDiff>(`${path}/diff?commit=${encodeURIComponent(sha)}`)
+			.then((view) => {
+				diffs.set(sha, { view, box });
+				replace(box, commitBody(view));
+			})
+			.catch((error: Error) => {
+				// Asked again the next time it is opened.
+				diffs.delete(sha);
+				replace(box, h("p", { class: "notice" }, error.message));
+			});
 	}
 
 	function renderTasks(): void {
@@ -616,6 +761,42 @@ function runTokens(run: PanelRunSummary, live: boolean): HTMLElement {
 			].join(""),
 		),
 	);
+}
+
+/** One commit: its message, the files it changed, and its patch, said when it was cut. */
+function commitBody(view: PanelCommitDiff): Child {
+	const added = view.files.reduce((sum, file) => sum + (file.added ?? 0), 0);
+	const deleted = view.files.reduce((sum, file) => sum + (file.deleted ?? 0), 0);
+	return [
+		view.body ? h("p", { class: "small muted", style: "white-space: pre-wrap" }, view.body) : null,
+		h(
+			"p",
+			{ class: "mono small" },
+			`${plural(view.files.length, "file")}${view.filesTruncated ? " or more" : ""} · +${added} −${deleted} · on ${view.branches.join(", ")}`,
+		),
+		view.files.length > 0
+			? h(
+					"ul",
+					{ class: "plain mono small" },
+					view.files.map((file) =>
+						h(
+							"li",
+							{},
+							h(
+								"span",
+								{ class: "faint" },
+								file.added === undefined ? "binary " : `+${file.added} −${file.deleted ?? 0} `,
+							),
+							file.path,
+						),
+					),
+				)
+			: null,
+		view.patch ? diffBlock(view.patch) : h("p", { class: "muted" }, "The commit changes no file's text."),
+		view.truncated
+			? h("p", { class: "notice" }, "The diff was cut to fit the page. git show on the commit gives all of it.")
+			: null,
+	];
 }
 
 function budgetCell(label: string, used: number | undefined, limit: number | undefined): HTMLElement {
