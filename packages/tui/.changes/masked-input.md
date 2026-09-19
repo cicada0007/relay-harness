@@ -1,1 +1,0 @@
-- `Input` has a `masked` flag that draws each character as `*` for secrets such as API keys. The value, editing and submit are unchanged.

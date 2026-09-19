@@ -1,1 +1,0 @@
-- The Runs page's task-sessions view is faster on large histories: it reuses the run logs the listing has just read instead of looking at every file a second time.

@@ -1,3 +1,0 @@
-- `relay panel` lists runs about twice as fast on a busy machine. With 5,000 runs, the Runs page's data takes about 70 ms, and the panel's first read of every log at start about 300 ms. It reads a few logs at a time, and looks for pruned runs only when one has gone.
-- In `relay panel`'s run data, each run now says how many turns its attempts used and which budgets (turns, spend or time) stopped them. Both are read from the same records as the run report.
-- Tests now hold the panel to its speed targets: the Runs list in under 300 ms for 5,000 runs, and a 15,000-event run page's first paint in under a second.

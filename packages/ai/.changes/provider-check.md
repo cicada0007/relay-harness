@@ -1,1 +1,0 @@
-- `@relay/ai/oauth` now exports `scrubSecrets` and `describeProviderError`, so code that quotes a provider's error can leave out the key or token it sent.

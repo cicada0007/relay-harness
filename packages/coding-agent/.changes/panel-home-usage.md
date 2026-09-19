@@ -1,6 +1,0 @@
-- `relay panel` has a **Usage** page (`g` then `c`), on every plan: model spend between any two days, by day, repository or model, with planning shown apart, cost per resolved task and the budgets that bound. It sums the same events the run reports sum, so a range of whole runs matches their reports to the cent. `GET /api/usage?from=&to=&group=day|repo|model` answers the same.
-- The Overview opens on a status card (backlog, running, parked, done today) and shows **Needs you** from the newest run report, item for item, each opening the report.
-- Every spend tile and every row by repository or model now opens the runs behind it. The Runs page, and `GET /api/runs`, filter by the days a run was active and by the budget that bound, and a model filter finds the runs that paid the Decider too.
-- The run page, the Runs page and a queue's runs show which budget (turns, spend or time) stopped each attempt that ran out of one.
-- Every page that shows spend says the date of the price sheet it was worked out with, and names your `models.json` when you have one.
-- A repository's page shows how long each gate took the last time a queue run checked it, and each autonomy control on Budgets & Policies and the repository's page has its parked rate beside it: how many of the tasks that finished in the last 30 days were parked.

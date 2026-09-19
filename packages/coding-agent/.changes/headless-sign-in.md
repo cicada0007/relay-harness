@@ -1,5 +1,0 @@
-- Over SSH, in CI, or on a Linux machine with no display, `/login` and first run list device-code sign-ins (GitHub Copilot) first, then API keys, then the sign-ins that need a browser, and say why. `/login --device` does the same on any machine. Nothing opens a browser there: the link is shown to open on any device.
-- Choosing Claude or ChatGPT on such a machine says plainly that it has no device-code sign-in and offers an API key first. Its sign-in still works from a link opened on another device, and is otherwise unchanged.
-- The GitHub Copilot and Relay (`/account login`) device codes are copied to the clipboard as they appear, and the screen says so. Over SSH only your terminal is asked for the copy (OSC 52), never the far machine's own clipboard, and the screen says "Code sent to your terminal's clipboard." Nothing is copied in a script, a pipe or CI.
-- When a Copilot or Relay device code expires or is declined, the screen says what it asked for, and `r` or Enter gets a new code without asking anything again.
-- Asking for a new Relay code while the last one is still waiting now stops the old one first, so two codes are never polled at once.
