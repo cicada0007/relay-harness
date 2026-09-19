@@ -48,6 +48,19 @@ export {
 	type SandboxUse,
 } from "./checks.js";
 export {
+	CLONE_FORMS,
+	type ClonedRepository,
+	CloneRefused,
+	type CloneSource,
+	clonePathFor,
+	cloneRepository,
+	fetchHistoryInBackground,
+	HISTORY_FETCH_LOG,
+	type HistoryFetch,
+	PARTIAL_CLONES_DIR,
+	readCloneSource,
+} from "./clone.js";
+export {
 	CONSULT_REASONS,
 	type ConsultAnswer,
 	type ConsultReason,
