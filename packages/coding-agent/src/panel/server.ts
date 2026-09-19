@@ -16,10 +16,14 @@ import { cachedPlan } from "../core/relay-account/plan.js";
 import {
 	allowedHost,
 	cookieValue,
+	localProof,
+	ONE_TIME_LINK_MS,
+	OneTimeLinks,
 	PANEL_COOKIE,
 	type PanelAccess,
 	sameOrigin,
 	sameSecret,
+	sentByBrowser,
 	sessionCookie,
 } from "./access.js";
 import { AuditLog } from "./audit.js";
@@ -33,11 +37,15 @@ import { PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
 import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
 import { auditCsv, auditFileName, type RouteServices, route } from "./routes.js";
+import { LOCAL_HEALTH_PATH, LOCAL_LINK_PATH, PANEL_HEALTH_NAME } from "./running.js";
 import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
 import { TaskSuggestions } from "./suggestions.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
+/** A nonce shorter than this is too easy to repeat; one longer is not a nonce. */
+const MIN_NONCE_CHARS = 16;
+const MAX_NONCE_CHARS = 128;
 
 export interface PanelServerOptions {
 	access: PanelAccess;
@@ -67,7 +75,7 @@ export interface PanelServerOptions {
 
 export interface PanelServer {
 	server: Server;
-	/** The token in the link that signs a browser in. */
+	/** The token in the link that signs a browser in, and the key a second start proves it holds (DASH-14). */
 	access: PanelAccess;
 	/** Listens on 127.0.0.1 and resolves with the port. */
 	listen(port: number): Promise<number>;
@@ -149,6 +157,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		...(options.startRun ? { startRun: options.startRun } : {}),
 	};
 	const streams = new Set<ServerResponse>();
+	const oneTimeLinks = new OneTimeLinks();
 	let port = 0;
 
 	const server = createServer((request, response) => {
@@ -176,7 +185,9 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		setCommonHeaders(response);
 
 		if (url.pathname === "/login" && method === "GET") {
-			if (!sameSecret(url.searchParams.get("token") ?? undefined, access.token)) {
+			const given = url.searchParams.get("token") ?? undefined;
+			// The printed link works as long as the panel runs; one given to a second start works once (DASH-14).
+			if (!sameSecret(given, access.token) && !oneTimeLinks.redeem(given)) {
 				sendHtml(response, 403, signedOutPage());
 				return;
 			}
@@ -186,6 +197,10 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		}
 		if (url.pathname === "/assets/panel.css") {
 			send(response, 200, "text/css; charset=utf-8", PANEL_CSS);
+			return;
+		}
+		if (url.pathname === LOCAL_HEALTH_PATH || url.pathname === LOCAL_LINK_PATH) {
+			await answerLocal(request, response, url.pathname, method);
 			return;
 		}
 
@@ -236,6 +251,47 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			return;
 		}
 		throw new HttpError(404, "Not found.");
+	}
+
+	/**
+	 * DASH-14: a second `panel` or `dashboard` on this machine asks here, never a page. Neither route needs the cookie,
+	 * and neither is under /api, whose every route does. `running.ts` explains the handshake and why it is safe.
+	 */
+	async function answerLocal(
+		request: IncomingMessage,
+		response: ServerResponse,
+		pathname: string,
+		method: string,
+	): Promise<void> {
+		if (sentByBrowser(request.headers)) {
+			throw new HttpError(403, "This route is for a program on this machine, not a page.");
+		}
+		if (pathname === LOCAL_HEALTH_PATH && method === "GET") {
+			sendJson(response, 200, { panel: PANEL_HEALTH_NAME, pid: process.pid });
+			return;
+		}
+		if (pathname !== LOCAL_LINK_PATH || method !== "POST") {
+			throw new HttpError(405, "Not allowed.");
+		}
+		const { nonce, proof } = await readJson(request);
+		if (
+			typeof nonce !== "string" ||
+			nonce.length < MIN_NONCE_CHARS ||
+			nonce.length > MAX_NONCE_CHARS ||
+			typeof proof !== "string"
+		) {
+			throw new HttpError(400, "Send a nonce and its proof.");
+		}
+		if (!sameSecret(proof, localProof(access.localKey, "caller", nonce))) {
+			throw new HttpError(403, "That proof was not made with this panel's key.");
+		}
+		const token = oneTimeLinks.mint();
+		sendJson(response, 200, {
+			token,
+			proof: localProof(access.localKey, "panel", nonce, token),
+			expiresInSeconds: ONE_TIME_LINK_MS / 1000,
+		});
+		options.log?.("Gave a one-time sign-in link to a second start on this machine.");
 	}
 
 	return {

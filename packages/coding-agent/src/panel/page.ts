@@ -3,6 +3,8 @@
  * verdict colours only inside terminal blocks, light and dark from the same tokens. Nothing loads from another host.
  */
 
+import { APP_NAME } from "../config.js";
+
 export const PANEL_CSP = [
 	"default-src 'none'",
 	"script-src 'self'",
@@ -47,9 +49,9 @@ export function signedOutPage(): string {
 <main class="gate">
 <p class="wordmark">relay</p>
 <h1>Open the panel from its link</h1>
-<p>This panel runs on your machine and only opens from the link <code>relay panel</code> printed. That link signs this browser in; nothing else can.</p>
-<div class="term"><span class="dim">$</span> relay panel</div>
-<p class="muted">Lost the link? Stop the panel and start it again for a new one.</p>
+<p>This panel runs on your machine and only opens from the link <code>${APP_NAME} panel</code> printed. That link signs this browser in; nothing else can.</p>
+<div class="term"><span class="dim">$</span> ${APP_NAME} panel</div>
+<p class="muted">Lost the link, or used it already? Run it again in another terminal: it opens this panel with a new link, good once.</p>
 </main>
 </body>
 </html>

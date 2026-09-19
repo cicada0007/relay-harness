@@ -1,6 +1,6 @@
 # The local panel: `relay panel`
 
-`relay panel` opens a control room for this machine in your browser. It covers:
+`relay panel`, or `relay dashboard`, opens a control room for this machine in your browser. It covers:
 - setting up Relay (a model, the default model, a Relay account, a repository, a first task and a first run);
 - whether the loop is improving, and what it costs;
 - the queues, runs and repositories it works on;
@@ -9,15 +9,35 @@
 ```bash
 relay panel
 relay panel --port 4500 --no-open
+relay dashboard                     # the same command, with the same options
 ```
 
 It prints a link and opens it. The link signs that browser in. Keep it to yourself, like a password that lasts until the panel stops.
+
+## Opening it again
+
+There is one panel per machine. Run `relay panel` or `relay dashboard` while a panel is running, from any terminal, and it opens that panel rather than starting a second one:
+
+```
+Opened the running panel (pid 4242, started 12 minutes ago).
+
+  http://127.0.0.1:4417/login?token=…
+
+That link signs one browser in, once, within 5 minutes. The panel keeps running where it
+was started; press Ctrl+C there to stop it. Run this again for another link.
+```
+
+- **A new link each time.** It signs one browser in, once, and lapses after five minutes, so a copy left in scrollback is soon worthless. The link the panel printed when it started keeps working until the panel stops.
+- **The command exits at once.** The panel stays with the terminal that started it, and so do the runs it started on Free ([Runs on Free](#runs-on-free)).
+- **`--no-open`** prints the link without opening a browser. **`--port`** only matters when a panel starts: if the running one is on another port, the command says so and opens it anyway.
+- **How it finds the panel.** A running panel keeps two files in `~/.relay/agent`, both readable by you alone and both removed when it shuts down: `panel-running.json` (its pid, port and start time, never its link) and `panel-running.key` (a random key, new at each start). A second start opens the panel only when that pid is alive and the port answers as that panel. Otherwise the files are left over from a panel that was killed, and they are removed and a new panel starts as usual.
+- **If the running panel gives no link**, for example because its key file was deleted, the command says why and starts another panel on a free port.
 
 ## What it is, and what it is not
 
 - **It runs on your machine.** The server listens on `127.0.0.1` only, and nothing in it loads from another host.
 - **It is its own process.** Queue runs and the daemon never wait on it, and `relay queue` works without it. On a paid plan, closing the panel, or pressing Ctrl+C where it runs, stops nothing else. On Free, a run started from the panel stops with it ([Runs on Free](#runs-on-free)).
-- **It keeps nothing of its own** beyond its audit log and one preference: the benchmark folder, in `~/.relay/agent/panel.json`. Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
+- **It keeps nothing of its own** beyond its audit log, one preference (the benchmark folder, in `~/.relay/agent/panel.json`), and, while it runs, the two files a second start finds it by ([Opening it again](#opening-it-again)). Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
 - **It reads each run log once.** At start it reads every run log, and after that only the lines appended since, so listing thousands of runs costs a look at each file rather than a read of it. A line still being written waits for its end. A log that shrank or was replaced is read again from the start. There is no database: the logs are the only record, as in the terminal.
 - **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal.
 - **It is held to your plan, as the terminal is.** On Free, adding work is refused while another repository's queue has work in it, and starting a run while another repository is being worked ([Plans](plans.md)). A run it starts on Free works while the panel is open, as a run in a terminal does.
@@ -224,7 +244,8 @@ Every change made from the panel, newest first, with before and after where ther
 
 ## Safety
 
-- **Sign-in.** The link carries a random token. Opening it once swaps the token for an `HttpOnly`, `SameSite=Strict` cookie, so the token leaves the address bar.
+- **Sign-in.** The link carries a random token. Opening it once swaps the token for an `HttpOnly`, `SameSite=Strict` cookie, so the token leaves the address bar. The token is never written to disk.
+- **A second start.** Two more routes answer without the cookie, besides the link itself and the stylesheet. Neither is under `/api`, whose every route needs it. `/local/health` says the server is a panel, and its pid. `/local/login-link` gives a one-time link only to a caller that proves it holds the key in `panel-running.key`: it sends an HMAC of a fresh nonce, never the key, and the panel signs its answer with the same key, so a program that took the port of a dead panel neither learns the key nor gets a browser sent to it. Reading that file already takes your user account, which could start a panel of its own. Both routes refuse any request a browser sends (one with an `Origin` or `Sec-Fetch-*` header), and the panel's terminal prints a line for each link it gives.
 - **Host check.** The server answers only requests addressed to its own loopback name and port. A page elsewhere that points its own name at `127.0.0.1` gets nothing.
 - **Changes.** A change must come from the panel's own page.
 - **Live streams.** The streams a page follows need the same sign-in as every other request, and each sends only what the page could ask for itself.
