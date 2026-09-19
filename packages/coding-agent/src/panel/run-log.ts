@@ -31,6 +31,8 @@ const NEWLINE = 0x0a;
 /** What a run's summary is made from, kept up to date one record at a time. */
 export interface RunTotals {
 	readonly first?: PanelEvent;
+	/** The latest record, for when a run that stopped without a last word was last heard from. */
+	readonly last?: PanelEvent;
 	/** The first `run.started`. */
 	readonly started?: PanelEvent;
 	/** The last `run.finished`. */
@@ -51,6 +53,11 @@ export interface RunTotals {
 }
 
 export const EMPTY_TOTALS: RunTotals = { taskIds: [], costUsd: 0, models: [], attemptTurns: {}, bound: {} };
+
+/** The budget an `attempt.finished` record says stopped the attempt, if it names one. */
+export function boundBudget(event: PanelEvent): PanelBudget | undefined {
+	return event.type === "attempt.finished" ? budgetOf(event.budget) : undefined;
+}
 
 export interface RunLog {
 	/** Every complete record, in file order. A read that finds more makes a new array; one handed out never changes. */
@@ -132,12 +139,13 @@ function further(left: Cursor, right: Cursor): boolean {
 /** Adds records to a run's totals; the totals handed in are not changed. */
 export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTotals {
 	if (events.length === 0) return totals;
-	let { first, started, finished, costUsd, taskIds, models } = totals;
+	let { first, last, started, finished, costUsd, taskIds, models } = totals;
 	// Copied once per fold, on the first change, so totals already handed out never change.
 	let attemptTurns: Record<string, number> | undefined;
 	let bound: Partial<Record<PanelBudget, number>> | undefined;
 	for (const event of events) {
 		first ??= event;
+		last = event;
 		if (!started && event.type === "run.started") started = event;
 		if (event.type === "run.finished") finished = event;
 		if (event.taskId && !taskIds.includes(event.taskId)) taskIds = [...taskIds, event.taskId];
@@ -156,7 +164,7 @@ export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTo
 				attemptTurns[`${event.taskId} ${numberOf(event.attempt) ?? ""}`] = turns;
 			}
 		}
-		const budget = event.type === "attempt.finished" ? budgetOf(event.budget) : undefined;
+		const budget = boundBudget(event);
 		if (budget) {
 			bound ??= { ...totals.bound };
 			bound[budget] = (bound[budget] ?? 0) + 1;
@@ -164,6 +172,7 @@ export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTo
 	}
 	return {
 		...(first ? { first } : {}),
+		...(last ? { last } : {}),
 		...(started ? { started } : {}),
 		...(finished ? { finished } : {}),
 		taskIds,
@@ -187,6 +196,9 @@ export function summaryOf(queueKey: string, id: string, totals: RunTotals, repor
 		id,
 		startedAt: Date.parse((started ?? totals.first)?.ts ?? "") || 0,
 		...(finished ? { finishedAt: Date.parse(finished.ts) || 0 } : {}),
+		...(totals.last && Number.isFinite(Date.parse(totals.last.ts))
+			? { lastEventAt: Date.parse(totals.last.ts) }
+			: {}),
 		...(typeof started?.model === "string" ? { model: started.model } : {}),
 		...(tiers
 			? {
@@ -207,6 +219,7 @@ export function summaryOf(queueKey: string, id: string, totals: RunTotals, repor
 		taskIds: [...totals.taskIds],
 		...(typeof started?.sandboxChecks === "boolean" ? { sandboxChecks: started.sandboxChecks } : {}),
 		report,
+		...(Object.keys(totals.bound).length > 0 ? { bound: { ...totals.bound } } : {}),
 	};
 }
 

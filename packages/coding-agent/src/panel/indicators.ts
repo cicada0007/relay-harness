@@ -10,7 +10,7 @@
  */
 
 import type { Task } from "@relay/supervisor";
-import type { IndicatorTile, PanelEvent, PanelIndicators, PanelQueue } from "./api-types.js";
+import type { IndicatorTile, PanelEvent, PanelIndicators, PanelParkedRate, PanelQueue } from "./api-types.js";
 import { resolveRef } from "./git-read.js";
 import type { GitHubHistorySource } from "./github-reader.js";
 import { eventCost, eventModel, type PanelState, startOfUtcDay } from "./state.js";
@@ -76,6 +76,17 @@ function parkedIn(tasks: readonly Task[], from: number, to: number): Task[] {
 		(task) =>
 			task.status === "parked" && task.finishedAt !== undefined && task.finishedAt >= from && task.finishedAt < to,
 	);
+}
+
+/**
+ * Of the tasks that finished in the trailing window (verified or parked, by when they finished), how many were parked:
+ * the task horizon's counter here, and the counter-indicator beside each autonomy control (DASHBOARD §2 principle 5).
+ */
+export function parkedRate(tasks: readonly Task[], now: number): PanelParkedRate {
+	const end = now + 1;
+	const start = end - INDICATOR_WINDOW_DAYS * DAY_MS;
+	const parked = parkedIn(tasks, start, end).length;
+	return { parked, finished: verifiedIn(tasks, start, end).length + parked, windowDays: INDICATOR_WINDOW_DAYS };
 }
 
 function costTile(perQueue: readonly QueueTasks[], now: number): IndicatorTile {
@@ -164,12 +175,10 @@ function costTile(perQueue: readonly QueueTasks[], now: number): IndicatorTile {
 }
 
 function horizonTile(perQueue: readonly QueueTasks[], now: number): IndicatorTile {
-	const end = now + 1;
-	const start = end - INDICATOR_WINDOW_DAYS * DAY_MS;
-	const tasks = perQueue.flatMap((entry) => entry.tasks);
-	const verified = verifiedIn(tasks, start, end).length;
-	const parked = parkedIn(tasks, start, end).length;
-	const finished = verified + parked;
+	const { parked, finished } = parkedRate(
+		perQueue.flatMap((entry) => entry.tasks),
+		now,
+	);
 	return {
 		id: "horizon",
 		title: "Task horizon",

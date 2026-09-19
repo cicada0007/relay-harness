@@ -7,11 +7,17 @@
  * opens, and takes each new record, as fast as a short one (DASHBOARD §11).
  */
 
-import type { PanelEvent, PanelQueueDetail, PanelRunDetail, PanelRunTail } from "../../../src/panel/api-types.js";
+import type {
+	PanelBudget,
+	PanelEvent,
+	PanelQueueDetail,
+	PanelRunDetail,
+	PanelRunTail,
+} from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
 import { type Child, confirmButton, h, replace, statusChip } from "../dom.js";
 import { clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
-import { ATTACHED_RUN_LIVE, act, FieldSet, meter, table } from "../ui.js";
+import { ATTACHED_RUN_LIVE, act, BUDGET_WORDS, boundLabel, FieldSet, meter, pricesNote, table } from "../ui.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "report";
@@ -28,7 +34,8 @@ const MAJOR = new Set([
 	"review.final",
 ]);
 
-export function runView(key: string, runId: string): View {
+/** A run page opens on its timeline, or on the tab a link names (`?tab=report` from the Overview's "Needs you"). */
+export function runView(key: string, runId: string, openOn?: string): View {
 	const root = h("div", { class: "content" });
 	const timeline = h("ol", { class: "timeline" });
 	const reportBox = h("div", { class: "report card" });
@@ -42,7 +49,7 @@ export function runView(key: string, runId: string): View {
 	search.addEventListener("input", () => renderTimeline());
 	let detail: PanelRunDetail | undefined;
 	let queue: PanelQueueDetail | undefined;
-	let tab: RunTab = "timeline";
+	let tab: RunTab = openOn === "tasks" || openOn === "report" ? openOn : "timeline";
 	let taskFilter = "";
 	/** How many of the latest timeline lines are drawn: drawing is what a long run's page costs, not reading. */
 	let drawn = TIMELINE_PAGE;
@@ -113,7 +120,14 @@ export function runView(key: string, runId: string): View {
 						: live()
 							? statusChip("running", "running")
 							: statusChip("paused", "stopped without finishing"),
-					h("span", { class: "pill" }, `${usd(run.costUsd)} spent`),
+					h("span", { class: "pill", title: pricesNote() }, `${usd(run.costUsd)} spent`),
+					run.bound
+						? h(
+								"span",
+								{ class: "pill", title: "Attempts in this run that a budget stopped" },
+								`budget that bound: ${boundLabel(run.bound)}`,
+							)
+						: null,
 					h("span", { class: "pill" }, run.finishedAt ? duration(run.finishedAt - run.startedAt) : "live"),
 					// D-64: a run this panel started on Free stops when the panel closes.
 					live() && detail.attached
@@ -260,6 +274,9 @@ export function runView(key: string, runId: string): View {
 								row.usage.consults ? plural(row.usage.consults, "consult") : undefined,
 								row.usage.controls ? plural(row.usage.controls, "command") : undefined,
 								row.usage.outcome ? `ended ${row.usage.outcome.replaceAll("_", " ")}` : undefined,
+								...row.usage.bound.map(
+									(bound) => `${BUDGET_WORDS[bound.budget]} budget bound attempt ${bound.attempt}`,
+								),
 							]
 								.filter(Boolean)
 								.join(" · ") || DASH,
@@ -289,7 +306,7 @@ export function runView(key: string, runId: string): View {
 			h(
 				"p",
 				{ class: "faint small" },
-				"The judge is the Decider's review of a verified task. A running task's controls (message, budget, cancel) are in its queue drawer.",
+				`The judge is the Decider's review of a verified task. A running task's controls (message, budget, cancel) are in its queue drawer. ${pricesNote()}`,
 			),
 		);
 	}
@@ -379,6 +396,8 @@ export function runView(key: string, runId: string): View {
 interface TaskUsage {
 	turns?: number;
 	costUsd?: number;
+	/** The attempts a budget stopped, and which budget (AttemptRecord.budget). */
+	bound: Array<{ attempt: number; budget: PanelBudget }>;
 	attempts: number;
 	handoffs: number;
 	consults: number;
@@ -389,7 +408,7 @@ interface TaskUsage {
 
 /** What one task used and met in this run, from its events. */
 function usageOf(events: readonly PanelEvent[], taskId: string): TaskUsage {
-	const usage: TaskUsage = { attempts: 0, handoffs: 0, consults: 0, controls: 0 };
+	const usage: TaskUsage = { bound: [], attempts: 0, handoffs: 0, consults: 0, controls: 0 };
 	for (const event of events) {
 		if (event.taskId !== taskId) continue;
 		if (event.type === "attempt.progress") {
@@ -405,11 +424,18 @@ function usageOf(events: readonly PanelEvent[], taskId: string): TaskUsage {
 			usage.controls++;
 		} else if (event.type === "attempt.finished") {
 			usage.outcome = text(event.outcome);
+			const budget = budgetOf(event);
+			if (budget) usage.bound.push({ attempt: num(event.attempt) ?? 1, budget });
 		} else if (event.type === "review.final") {
 			usage.review = text(event.summary) || (event.skipped ? "review skipped" : "reviewed");
 		}
 	}
 	return usage;
+}
+
+/** The budget an `attempt.finished` record says stopped the attempt, when it names one. */
+function budgetOf(event: PanelEvent): PanelBudget | undefined {
+	return event.budget === "turns" || event.budget === "spend" || event.budget === "time" ? event.budget : undefined;
 }
 
 function budgetCell(label: string, used: number | undefined, limit: number | undefined): HTMLElement {
@@ -442,8 +468,10 @@ export function describe(event: PanelEvent): string {
 			return `Attempt ${num(event.attempt) ?? 1} started on ${text(event.branch)}`;
 		case "attempt.progress":
 			return `Turn ${num(event.turn) ?? DASH} · ${usd(num(event.costUsd))} · ${num(event.toolCalls) ?? 0} tool calls${event.changed ? " · worktree changed" : ""}`;
-		case "attempt.finished":
-			return `Attempt ${num(event.attempt) ?? 1} ended: ${text(event.outcome)}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}`;
+		case "attempt.finished": {
+			const budget = budgetOf(event);
+			return `Attempt ${num(event.attempt) ?? 1} ended: ${text(event.outcome)}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}${budget ? `; its ${BUDGET_WORDS[budget]} budget bound` : ""}`;
+		}
 		case "attempt.stuck":
 			return `Looked stuck (${text(event.signal)}): ${firstLine(text(event.detail))}`;
 		case "attempt.viability":

@@ -8,7 +8,7 @@ import type { PanelBoard, PanelRunStart, PanelTask } from "../../../src/panel/ap
 import { addWork, api, queuePath, taskPath } from "../api.js";
 import { h, onEnter, replace } from "../dom.js";
 import { ago, firstLine, shortModel, usd } from "../format.js";
-import { ATTACHED_RUN_NOTE, act, FieldSet, pageHead, runButton } from "../ui.js";
+import { ATTACHED_RUN_NOTE, act, FieldSet, pageHead, pricesNote, runButton } from "../ui.js";
 import type { View } from "./types.js";
 
 type Column = "queued" | "running" | "parked" | "verified";
@@ -61,7 +61,7 @@ export function boardView(params: URLSearchParams): View {
 			pageHead(
 				"Queue",
 				headline(visible),
-				"Drag a waiting task to reorder it within its repository. The run takes higher priorities first, then this order.",
+				`Drag a waiting task to reorder it within its repository. The run takes higher priorities first, then this order. ${pricesNote()}`,
 			),
 			h(
 				"div",

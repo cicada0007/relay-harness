@@ -11,6 +11,7 @@ import {
 	ENFORCED_AUTONOMY,
 	loadBlueprintWithWarnings,
 	type RepoPolicy,
+	type Task,
 } from "@relay/supervisor";
 import { spendBetween } from "../core/queue/ledger.js";
 import {
@@ -24,6 +25,7 @@ import {
 	writeOrgPolicy,
 } from "../core/queue/policy.js";
 import type { CeilingView, PanelPolicies } from "./api-types.js";
+import { parkedRate } from "./indicators.js";
 import type { PanelState } from "./state.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -41,9 +43,11 @@ export async function readPolicies(state: PanelState, agentDir: string, now = Da
 	const month = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
 	const repos: PanelPolicies["repos"] = [];
 	const scope: PanelPolicies["scope"] = [];
+	const everyTask: Task[] = [];
 	for (const queue of await state.queues()) {
 		const file = await state.readQueueFile(queue.key);
 		if (!file) continue;
+		everyTask.push(...file.tasks);
 		const effective = effectivePolicy(org, file.policy);
 		repos.push({
 			key: queue.key,
@@ -56,6 +60,8 @@ export async function readPolicies(state: PanelState, agentDir: string, now = Da
 				autonomy: effective.autonomy,
 			},
 			...(file.quarantined ? { quarantined: { ...file.quarantined } } : {}),
+			// Principle 5: the counter-indicator beside the repository's autonomy.
+			parkedRate: parkedRate(file.tasks, now),
 		});
 		scope.push(...(await scopeOf(queue.key, queue.name, file.repo.path)));
 	}
@@ -81,6 +87,7 @@ export async function readPolicies(state: PanelState, agentDir: string, now = Da
 			enforced: ENFORCED_AUTONOMY.includes(level),
 		})),
 		scope,
+		parkedRate: parkedRate(everyTask, now),
 	};
 }
 

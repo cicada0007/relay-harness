@@ -167,11 +167,11 @@ button.quiet:hover { color: var(--ink); border-color: var(--rule); }
 button.danger { border-color: var(--rule-strong); }
 button.danger[data-armed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-input[type="text"], input[type="password"], input[type="number"], textarea, select { font: 14px/1.4 var(--sans); color: var(--ink); background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius); padding: 9px 11px; width: 100%; min-height: 38px; }
+input[type="text"], input[type="password"], input[type="number"], input[type="date"], textarea, select { font: 14px/1.4 var(--sans); color: var(--ink); background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius); padding: 9px 11px; width: 100%; min-height: 38px; }
 textarea { min-height: 120px; resize: vertical; font-family: var(--sans); }
 input.mono-input { font-family: var(--mono); font-size: 13px; }
 input::placeholder, textarea::placeholder { color: var(--ink-faint); }
-label.field { display: flex; flex-direction: column; gap: 6px; font: 12px/1.3 var(--mono); color: var(--ink-soft); }
+label.field, div.field { display: flex; flex-direction: column; gap: 6px; font: 12px/1.3 var(--mono); color: var(--ink-soft); }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
@@ -185,6 +185,13 @@ label.field { display: flex; flex-direction: column; gap: 6px; font: 12px/1.3 va
 .tile { border: 1px solid var(--rule); border-radius: var(--radius); padding: 16px; background: var(--paper-raised); display: flex; flex-direction: column; gap: 6px; min-height: 104px; }
 .tile .value { font: 500 26px/1.1 var(--mono); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .tile .note { font-size: 12px; color: var(--ink-faint); }
+a.tile { color: inherit; text-decoration: none; transition: border-color 150ms ease; }
+a.tile:hover { border-color: var(--ink-faint); }
+.tile .more { font: 12px/1 var(--mono); color: var(--ink-faint); }
+a.tile:hover .more { color: var(--ink); }
+.needs .item a { text-decoration-color: var(--rule-strong); }
+.needs .item code { font-size: 12px; }
+.hint { font: 11px/1.4 var(--mono); color: var(--ink-faint); }
 .spark { display: flex; align-items: flex-end; gap: 2px; height: 28px; margin-top: auto; }
 .spark span { flex: 1; background: var(--rule-strong); border-radius: 1px; min-height: 1px; }
 .spark span.today { background: var(--ink); }

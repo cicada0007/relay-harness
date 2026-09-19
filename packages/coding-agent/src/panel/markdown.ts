@@ -42,3 +42,8 @@ const reports = new Marked({
 export function renderReport(markdown: string): string {
 	return reports.parse(markdown, { async: false });
 }
+
+/** One line of a report, such as a "Needs you" item, rendered by the same rules and with no paragraph around it. */
+export function renderInline(markdown: string): string {
+	return reports.parseInline(markdown, { async: false });
+}

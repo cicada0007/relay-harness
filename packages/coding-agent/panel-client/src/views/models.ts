@@ -8,7 +8,7 @@ import type { PanelModelsView, PanelProvider } from "../../../src/panel/api-type
 import { api } from "../api.js";
 import { h, replace } from "../dom.js";
 import { DASH, share, shortModel, usd } from "../format.js";
-import { act, FieldSet, flag, pageHead, section, table } from "../ui.js";
+import { act, FieldSet, flag, pageHead, pricesNote, section, table } from "../ui.js";
 import type { View, ViewContext } from "./types.js";
 
 export function modelsView(context: ViewContext): View {
@@ -243,7 +243,7 @@ export function modelsView(context: ViewContext): View {
 				h(
 					"p",
 					{ class: "faint small" },
-					"US dollars per million tokens, from the model registry this build of Relay ships.",
+					`US dollars per million tokens, from the model registry this build of Relay ships. ${pricesNote()}`,
 				),
 			),
 		);

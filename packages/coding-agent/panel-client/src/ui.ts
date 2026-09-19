@@ -1,8 +1,8 @@
 /** The panel's recurring pieces: a page heading, sections, tables, tiles and sparklines. */
 
-import type { PanelRunStart } from "../../src/panel/api-types.js";
+import type { PanelBudget, PanelParkedRate, PanelPriceSheet, PanelRunStart } from "../../src/panel/api-types.js";
 import { type Child, confirmButton, h, toast } from "./dom.js";
-import { DASH } from "./format.js";
+import { DASH, dateTime } from "./format.js";
 
 /** Said beside every control that starts a run, on Free, before it starts (D-64). */
 export const ATTACHED_RUN_NOTE =
@@ -140,6 +140,66 @@ export function tile(label: string, value: string, note: Child, extra?: Child): 
 		h("span", { class: "note" }, note),
 		extra,
 	);
+}
+
+/** A tile that opens what its number counts (DASHBOARD §2 principle 4: every aggregate links to what produced it). */
+export function linkTile(label: string, value: string, note: Child, href: string, extra?: Child): HTMLElement {
+	return h(
+		"a",
+		{ class: "tile link", href },
+		h("span", { class: "row between" }, h("span", { class: "eyebrow" }, label), h("span", { class: "more" }, "→")),
+		h("span", { class: "value" }, value),
+		h("span", { class: "note" }, note),
+		extra,
+	);
+}
+
+/** The price sheet every spend was worked out with. The shell reads it with the navigation, for every page. */
+let priceSheet: PanelPriceSheet | undefined;
+
+export function setPriceSheet(sheet: PanelPriceSheet): void {
+	priceSheet = sheet;
+}
+
+/**
+ * "Prices as of 10 Sep 2026": said wherever spend is shown (DASHBOARD §4 Usage), with this machine's models.json when
+ * it sets prices of its own. Empty until the shell has read the sheet.
+ */
+export function pricesNote(sheet: PanelPriceSheet | undefined = priceSheet): string {
+	if (!sheet) return "";
+	const day = new Date(`${sheet.asOf}T00:00:00Z`).toLocaleDateString([], {
+		day: "numeric",
+		month: "short",
+		year: "numeric",
+		timeZone: "UTC",
+	});
+	const custom = sheet.custom ? `, and this machine's models.json (changed ${dateTime(sheet.custom.changedAt)})` : "";
+	return `Prices as of ${day}, from the model catalogue this build of Relay ships${custom}.`;
+}
+
+/**
+ * The counter-indicator beside an autonomy control (DASHBOARD §2 principle 5), with what it is computed over: the tasks
+ * that finished in the window, from the queues' own task records.
+ */
+export function parkedRateText(rate: PanelParkedRate): string {
+	if (rate.finished === 0) return `no task finished in the last ${rate.windowDays} days, so no parked rate yet`;
+	return `parked ${rate.parked} of the ${rate.finished} tasks that finished in the last ${rate.windowDays} days (${Math.round((rate.parked / rate.finished) * 100)}%)`;
+}
+
+/** What each budget that can stop an attempt is called on the page. */
+export const BUDGET_WORDS: Record<PanelBudget, string> = {
+	turns: "turns",
+	spend: "spend",
+	time: "time",
+};
+
+/** "turns ×2 · spend", or a dash: how many of a run's attempts each budget stopped. */
+export function boundLabel(bound: Partial<Record<PanelBudget, number>> | undefined): string {
+	const parts = (Object.keys(BUDGET_WORDS) as PanelBudget[]).flatMap((budget) => {
+		const count = bound?.[budget] ?? 0;
+		return count > 0 ? [count > 1 ? `${BUDGET_WORDS[budget]} ×${count}` : BUDGET_WORDS[budget]] : [];
+	});
+	return parts.join(" · ") || DASH;
 }
 
 export function kv(pairs: Array<[string, Child]>): HTMLElement {

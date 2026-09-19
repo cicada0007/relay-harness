@@ -1,0 +1,1 @@
+- The model catalogue carries the day its prices were read, `MODEL_PRICES_AS_OF`, so spend can say which price sheet it used. `npm run generate-models` updates it only when the catalogue itself changes, so the weekly refresh still opens no pull request when nothing moved.

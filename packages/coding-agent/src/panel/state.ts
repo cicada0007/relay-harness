@@ -7,7 +7,9 @@
  *   since are parsed (`run-log.ts`); a log that shrank or is another file is read again from the start;
  * - a run's summary is folded from those new records, and a log that did not change is not summarised again, so
  *   listing every run costs a stat per log;
- * - a page following a live run gets only the records after the ones it has, pushed over its own stream (`live.ts`).
+ * - a page following a live run gets only the records after the ones it has, pushed over its own stream (`live.ts`);
+ * - a run's spend, item by item with the model each dollar went to, is worked out once per new record too, so Usage and
+ *   the Runs page's model filter sum the report's own events (D-54) without re-reading a log that did not change.
  */
 
 import { existsSync } from "node:fs";
@@ -19,7 +21,9 @@ import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
 import type {
 	LiveCard,
+	PanelBudget,
 	PanelEvent,
+	PanelNeedsYou,
 	PanelOverview,
 	PanelQueue,
 	PanelQueueDetail,
@@ -28,12 +32,14 @@ import type {
 	PanelRunState,
 	PanelRunSummary,
 	PanelSpend,
+	PanelStatusCounts,
 	PanelTask,
 	PanelTaskStatus,
 } from "./api-types.js";
 import { lastActionOf } from "./event-words.js";
 import { renderReport } from "./markdown.js";
-import { eventCost, type RunLog, RunLogTail, type RunTotals, summaryOf } from "./run-log.js";
+import { NeedsYouReader } from "./needs-you.js";
+import { boundBudget, eventCost, type RunLog, RunLogTail, type RunTotals, summaryOf } from "./run-log.js";
 
 export { eventCost, summarizeRun } from "./run-log.js";
 
@@ -56,10 +62,35 @@ interface MemoSummary {
 	summary: PanelRunSummary;
 }
 
-/** One run of a queue: its summary, and the totals it was made from. */
+/** One run of a queue: its summary, the totals it was made from, and its log as last read. */
 interface RunEntry {
 	summary: PanelRunSummary;
 	totals: RunTotals;
+	log: RunLog;
+}
+
+/** One event that spent money: when, how much, and the model paid, as the spend by model counts it. */
+export interface SpendItem {
+	at: number;
+	usd: number;
+	model: string;
+}
+
+/** A run's spend item by item, and how each of its attempts ended. */
+export interface RunSpend {
+	items: readonly SpendItem[];
+	/** When each attempt ended, and the budget that stopped it when one did. */
+	attempts: ReadonlyArray<{ at: number; budget?: PanelBudget }>;
+	/** Every model paid, in the order first paid. */
+	models: readonly string[];
+}
+
+/** A queue's runs active in a window with their spend, and what its plans spent (planning comes before any run). */
+export interface QueueSpend {
+	queue: PanelQueue;
+	file: QueueFile;
+	runs: Array<{ run: PanelRunSummary; spend: RunSpend }>;
+	plans: readonly SpendItem[];
 }
 
 export class PanelState {
@@ -71,6 +102,9 @@ export class PanelState {
 	 * before the Runs list saw its run) is let go of when pruned, as a listed one is.
 	 */
 	private readonly held = new Map<string, Set<string>>();
+	/** Each run's spend, kept until its log gains a record, as its summary is. */
+	private readonly spends = new Map<string, { totals: RunTotals; spend: RunSpend }>();
+	private readonly needs = new NeedsYouReader();
 	/** The runs this panel started attached to itself, on Free (D-64). It stops them when it shuts down. */
 	readonly attachedRuns = new AttachedRuns();
 
@@ -217,7 +251,7 @@ export class PanelState {
 		ids.forEach((id, index) => {
 			const log = logs[index];
 			if (log && log.events.length > 0) {
-				entries.push({ summary: this.summaryFor(key, id, log, reports.has(id)), totals: log.totals });
+				entries.push({ summary: this.summaryFor(key, id, log, reports.has(id)), totals: log.totals, log });
 			}
 		});
 		const present = new Set(files);
@@ -228,9 +262,11 @@ export class PanelState {
 			this.tail.forgetMissing(`${runsDir}${sep}`, present);
 			this.held.set(runsDir, present);
 			const listed = new Set(ids);
-			for (const memoKey of this.summaries.keys()) {
-				if (memoKey.startsWith(`${key}/`) && !listed.has(memoKey.slice(key.length + 1)))
-					this.summaries.delete(memoKey);
+			// Each run's summary and spend (DASH-06) are let go of with it.
+			for (const memo of [this.summaries, this.spends]) {
+				for (const memoKey of memo.keys()) {
+					if (memoKey.startsWith(`${key}/`) && !listed.has(memoKey.slice(key.length + 1))) memo.delete(memoKey);
+				}
 			}
 		}
 		return entries.sort((left, right) => right.summary.startedAt - left.summary.startedAt);
@@ -245,6 +281,38 @@ export class PanelState {
 		const summary = summaryOf(key, id, log.totals, report);
 		this.summaries.set(memoKey, { totals: log.totals, report, summary });
 		return summary;
+	}
+
+	/** A run's spend, worked out again only when its log gained a record. */
+	private spendFor(key: string, id: string, log: RunLog): RunSpend {
+		const memoKey = `${key}/${id}`;
+		const memo = this.spends.get(memoKey);
+		if (memo && memo.totals === log.totals) return memo.spend;
+		const spend = runSpend(log.events);
+		this.spends.set(memoKey, { totals: log.totals, spend });
+		return spend;
+	}
+
+	/**
+	 * Each queue's runs active since `sinceMs` (not finished before it), with their spend, and its plans' spend: what
+	 * Usage sums. The items are the events the run reports sum (D-54).
+	 */
+	async spendSince(sinceMs: number): Promise<QueueSpend[]> {
+		const result: QueueSpend[] = [];
+		for (const key of await this.queueKeys()) {
+			const found = await this.queueWithRuns(key);
+			const dir = this.queueDir(key);
+			if (!found || !dir) continue;
+			result.push({
+				queue: found.queue,
+				file: found.file,
+				runs: found.runs
+					.filter((entry) => (entry.summary.finishedAt ?? Number.POSITIVE_INFINITY) >= sinceMs)
+					.map((entry) => ({ run: entry.summary, spend: this.spendFor(key, entry.summary.id, entry.log) })),
+				plans: spendItems(await planEvents(dir)),
+			});
+		}
+		return result;
 	}
 
 	/** One run's events, or none when the key or id is not one this home holds. */
@@ -285,13 +353,14 @@ export class PanelState {
 			const found = await this.queueWithRuns(key);
 			if (!found) continue;
 			const { queue } = found;
-			for (const { summary: run, totals } of found.runs) {
+			for (const { summary: run, totals, log } of found.runs) {
 				const models = new Set(totals.models);
 				if (models.size === 0 && run.model) models.add(run.model);
 				rows.push({
 					...run,
 					queueName: queue.name,
 					models: [...models].sort(),
+					spentOn: [...this.spendFor(key, run.id, log).models].sort(),
 					state: runState(run, queue),
 				});
 			}
@@ -375,6 +444,8 @@ export class PanelState {
 		const spendEvents: Array<{ queue: PanelQueue; events: PanelEvent[] }> = [];
 		let resolvedCount = 0;
 		let resolvedCost = 0;
+		const today = startOfUtcDay(now);
+		const status: PanelStatusCounts = { backlog: 0, running: 0, stopped: 0, parked: 0, doneToday: 0 };
 		for (const queue of queues) {
 			const detail = await this.queueDetail(queue.key);
 			if (!detail) {
@@ -386,6 +457,10 @@ export class PanelState {
 				if (task.status === "verified" && task.finishedAt !== undefined && now - task.finishedAt < 30 * DAY_MS) {
 					resolvedCount++;
 					resolvedCost += task.costUsd;
+				}
+				if (task.status === "queued") status.backlog++;
+				if (task.status === "verified" && task.finishedAt !== undefined && task.finishedAt >= today) {
+					status.doneToday++;
 				}
 			}
 			allRuns.push(...detail.runs);
@@ -424,6 +499,10 @@ export class PanelState {
 			});
 		}
 		parked.sort((left, right) => (right.task.finishedAt ?? 0) - (left.task.finishedAt ?? 0));
+		status.running = running.length;
+		status.stopped = stopped.length;
+		status.parked = parked.length;
+		const needsYou = await this.latestNeedsYou(queues);
 		return {
 			queues,
 			running,
@@ -437,7 +516,33 @@ export class PanelState {
 			...(allRuns[0] ? { latestRun: allRuns[0] } : {}),
 			live,
 			ceilings: {},
+			status,
+			...(needsYou ? { needsYou } : {}),
 		};
+	}
+
+	/** "Needs you" from the newest report: of the runs that have one, the one that ended last. */
+	private async latestNeedsYou(queues: readonly PanelQueue[]): Promise<PanelNeedsYou | undefined> {
+		let newest: { queue: PanelQueue; entry: RunEntry } | undefined;
+		const endOf = (run: PanelRunSummary) => run.finishedAt ?? run.startedAt;
+		for (const queue of queues) {
+			for (const entry of await this.runEntries(queue.key)) {
+				if (entry.summary.report && (!newest || endOf(entry.summary) > endOf(newest.entry.summary))) {
+					newest = { queue, entry };
+				}
+			}
+		}
+		const dir = newest ? this.queueDir(newest.queue.key) : undefined;
+		const file = newest ? await this.readQueueFile(newest.queue.key) : undefined;
+		if (!newest || !dir || !file) return undefined;
+		return this.needs.read({
+			queueKey: newest.queue.key,
+			queueName: newest.queue.name,
+			dir,
+			file,
+			run: newest.entry.summary,
+			log: newest.entry.log,
+		});
 	}
 
 	/**
@@ -565,6 +670,44 @@ export function withRunTotal(events: readonly PanelEvent[]): PanelEvent[] {
 	return [...events, { ts: finished.ts, type: "run.cost", costUsd: cost, ...(model ? { model } : {}) }];
 }
 
+/**
+ * Each event that spent money, with the model paid: a worker's attempt goes to the model its task was routed to or
+ * started on, else the run's; the Decider's routing, consults, reviews and plans go to the Decider.
+ */
+export function spendItems(events: readonly PanelEvent[]): SpendItem[] {
+	const items: SpendItem[] = [];
+	const workerModels = new Map<string, string>();
+	let runModel: string | undefined;
+	for (const event of events) {
+		if (event.type === "run.started" && typeof event.model === "string") runModel = event.model;
+		if (
+			(event.type === "route.assigned" || event.type === "attempt.started") &&
+			event.taskId &&
+			typeof event.model === "string"
+		) {
+			workerModels.set(event.taskId, event.model);
+		}
+		const usd = eventCost(event);
+		const at = Date.parse(event.ts);
+		if (usd <= 0 || !Number.isFinite(at)) continue;
+		items.push({ at, usd, model: eventModel(event, (event.taskId && workerModels.get(event.taskId)) || runModel) });
+	}
+	return items;
+}
+
+/** A run's spend from its log, with its total standing in for runs that itemized nothing (`withRunTotal`). */
+export function runSpend(events: readonly PanelEvent[]): RunSpend {
+	const items = spendItems(withRunTotal(events));
+	const attempts: Array<{ at: number; budget?: PanelBudget }> = [];
+	for (const event of events) {
+		const at = Date.parse(event.ts);
+		if (event.type !== "attempt.finished" || !Number.isFinite(at)) continue;
+		const budget = boundBudget(event);
+		attempts.push({ at, ...(budget ? { budget } : {}) });
+	}
+	return { items, attempts, models: [...new Set(items.map((item) => item.model))] };
+}
+
 export function computeSpend(
 	queues: ReadonlyArray<{ queue: PanelQueue; events: PanelEvent[] }>,
 	now: number,
@@ -578,20 +721,8 @@ export function computeSpend(
 		daily.set(new Date(day).toISOString().slice(0, 10), 0);
 	}
 	for (const { queue, events } of queues) {
-		const workerModels = new Map<string, string>();
-		let runModel: string | undefined;
-		for (const event of events) {
-			if (event.type === "run.started" && typeof event.model === "string") runModel = event.model;
-			if (event.type === "route.assigned" && event.taskId && typeof event.model === "string") {
-				workerModels.set(event.taskId, event.model);
-			}
-			if (event.type === "attempt.started" && event.taskId && typeof event.model === "string") {
-				workerModels.set(event.taskId, event.model);
-			}
-			const cost = eventCost(event);
-			const at = Date.parse(event.ts);
-			if (cost <= 0 || !Number.isFinite(at) || at < month) continue;
-			const model = eventModel(event, (event.taskId && workerModels.get(event.taskId)) || runModel);
+		for (const { at, usd: cost, model } of spendItems(events)) {
+			if (at < month) continue;
 			spend.monthUsd += cost;
 			if (at >= week) spend.weekUsd += cost;
 			if (at >= today) spend.todayUsd += cost;

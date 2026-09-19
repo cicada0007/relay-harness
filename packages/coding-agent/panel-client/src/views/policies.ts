@@ -1,14 +1,26 @@
 /**
  * Budgets and policies: the organization's ceilings (kept on this machine), each repository's under them, and each
  * task's budgets under those. A lower layer can never exceed the one above; every field shows the layers side by side.
- * Autonomy levels the engine does not enforce yet are shown and refused, never offered.
+ * Autonomy levels the engine does not enforce yet are shown and refused, never offered. Every autonomy control has its
+ * counter-indicator beside it (DASHBOARD §2 principle 5): the share of tasks parked rather than verified.
  */
 
 import type { CeilingView, PanelPolicies } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
 import { h, replace } from "../dom.js";
 import { DASH, dateTime, usd } from "../format.js";
-import { act, FieldSet, flag, meter, numberOrUndefined, pageHead, section, table } from "../ui.js";
+import {
+	act,
+	FieldSet,
+	flag,
+	meter,
+	numberOrUndefined,
+	pageHead,
+	parkedRateText,
+	pricesNote,
+	section,
+	table,
+} from "../ui.js";
 import type { View } from "./types.js";
 
 export function policiesView(): View {
@@ -109,6 +121,7 @@ export function policiesView(): View {
 					{ class: "field" },
 					"Highest autonomy",
 					autonomySelect("org-autonomy", policies.autonomyLevels, org.autonomy, "deliver (the default)"),
+					h("span", { class: "hint" }, `Across every repository: ${parkedRateText(policies.parkedRate)}.`),
 				),
 				h(
 					"label",
@@ -137,6 +150,7 @@ export function policiesView(): View {
 				spendTile("Today", policies.spend.todayUsd, org.maxUsdPerDay),
 				spendTile("This month", policies.spend.monthUsd, org.maxUsdPerMonth),
 			),
+			h("p", { class: "faint small" }, pricesNote()),
 			orgForm,
 			section(
 				"Repositories",
@@ -160,6 +174,7 @@ export function policiesView(): View {
 									{ class: "mono" },
 									`${repo.effective.autonomy.value}`,
 									h("span", { class: "faint" }, ` · ${repo.effective.autonomy.from}`),
+									h("div", { class: "hint" }, parkedRateText(repo.parkedRate)),
 								),
 						},
 						{
@@ -335,6 +350,7 @@ export function policiesView(): View {
 						repo.policy.autonomy,
 						"the organization's",
 					),
+					h("span", { class: "hint" }, `${repo.name}: ${parkedRateText(repo.parkedRate)}.`),
 				),
 			),
 			h(

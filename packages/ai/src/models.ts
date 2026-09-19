@@ -1,6 +1,9 @@
 import { MODELS } from "./models.generated.js";
 import type { Api, KnownProvider, Model, ModelThinkingLevel, Usage } from "./types.js";
 
+/** The day the bundled catalogue's prices were read (UTC, `YYYY-MM-DD`): the date of the price sheet every spend uses. */
+export { MODEL_PRICES_AS_OF } from "./models.generated.js";
+
 const modelRegistry: Map<string, Map<string, Model<Api>>> = new Map();
 
 for (const [provider, models] of Object.entries(MODELS)) {
