@@ -14,20 +14,19 @@
  */
 
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
-import { AuthStorage } from "../src/core/auth-storage.js";
-import { ModelRegistry } from "../src/core/model-registry.js";
-import { SettingsManager } from "../src/core/settings-manager.js";
-import { createPanelAccess } from "../src/panel/access.js";
-import type { PanelBudget, PanelRunDetail, PanelRunRow, PanelRunsIndex } from "../src/panel/api-types.js";
-import { FleetReader } from "../src/panel/fleet.js";
-import { createPanelServer, type PanelServer } from "../src/panel/server.js";
+import type {
+	PanelBudget,
+	PanelRunDetail,
+	PanelRunEvents,
+	PanelRunRow,
+	PanelRunsIndex,
+} from "../src/panel/api-types.js";
 import { PanelState, summarizeRun } from "../src/panel/state.js";
+import { EVENTS_PAGE } from "../src/panel/timeline.js";
 import {
 	budgetStopRuns,
 	dayLongRun,
@@ -43,6 +42,7 @@ import {
 	writeRunLog,
 } from "./panel-fixtures.js";
 import { paintPanel } from "./panel-headless.js";
+import { get, startPanel, type TestPanel } from "./panel-test-server.js";
 
 // DASHBOARD §11'S TARGETS. A miss is reported for the founder, not worked around with an index (D-64).
 
@@ -54,6 +54,11 @@ const RUN_FIRST_DATA_MS = RUN_FIRST_PAINT_MS;
 /** §11's sizes. */
 const RUNS = 5_000;
 const DAY_RECORDS = 15_000;
+/**
+ * The most timeline lines a run page draws: the lines in view (a 640 px pane of 32 px lines until the page is laid
+ * out) and 25 either side (DASH-05's window).
+ */
+const MAX_DRAWN_LINES = 20 + 1 + 2 * 25;
 /** Tries per measurement; the median is held to the target. */
 const TRIES = 5;
 
@@ -65,63 +70,6 @@ function median(values: readonly number[]): number {
 
 function round(values: readonly number[]): string {
 	return values.map((value) => value.toFixed(1)).join(", ");
-}
-
-/** A panel server on a free loopback port over `home`, signed in, with no daemon and no network. */
-async function startPanel(root: string, home: string): Promise<{ panel: PanelServer; port: number; cookie: string }> {
-	const authStorage = AuthStorage.inMemory();
-	const state = new PanelState(home);
-	const panel = createPanelServer({
-		access: createPanelAccess("perf-token"),
-		state,
-		setup: {
-			authStorage,
-			modelRegistry: ModelRegistry.inMemory(authStorage),
-			settingsManager: SettingsManager.inMemory(),
-			env: {},
-		},
-		agentDir: join(root, "agent"),
-		auditFile: join(root, "agent", "audit.jsonl"),
-		github: { history: async () => ({ ok: false, reason: "No GitHub in tests." }) },
-		fleet: new FleetReader(state, join(root, "agent"), async () => []),
-		setupAdvisor: () => ({ proposeCommands: async () => [], proposeFix: async () => undefined }),
-	});
-	const port = await panel.listen(0);
-	const login = await get(port, "", "/login?token=perf-token");
-	const setCookie = login.headers["set-cookie"];
-	const cookie = String(Array.isArray(setCookie) ? setCookie[0] : setCookie).split(";")[0] ?? "";
-	return { panel, port, cookie };
-}
-
-interface Reply {
-	status: number;
-	headers: Record<string, string | string[] | undefined>;
-	text: string;
-	/** From sending the request to the last byte of the answer. */
-	ms: number;
-}
-
-function get(port: number, cookie: string, path: string): Promise<Reply> {
-	return new Promise((resolve, reject) => {
-		const start = performance.now();
-		const request = httpRequest(
-			{ host: "127.0.0.1", port, method: "GET", path, headers: { host: `127.0.0.1:${port}`, cookie } },
-			(response) => {
-				const chunks: Buffer[] = [];
-				response.on("data", (chunk: Buffer) => chunks.push(chunk));
-				response.on("end", () =>
-					resolve({
-						status: response.statusCode ?? 0,
-						headers: response.headers,
-						text: Buffer.concat(chunks).toString("utf8"),
-						ms: performance.now() - start,
-					}),
-				);
-			},
-		);
-		request.on("error", reject);
-		request.end();
-	});
 }
 
 /** What a fixture's summary must say, counted by hand from the fixture's plan. */
@@ -357,7 +305,7 @@ describe("panel timing against DASHBOARD §11", () => {
 	let home: string;
 	let previousAgentDir: string | undefined;
 	let day: RunFixture;
-	let server: { panel: PanelServer; port: number; cookie: string };
+	let server: TestPanel;
 	let dayPath: string;
 	let dayHash: string;
 
@@ -375,7 +323,7 @@ describe("panel timing against DASHBOARD §11", () => {
 		const [owner, name] = day.queueKey.split("/");
 		dayPath = `/api/queues/${owner}/${name}/runs/${day.runId}`;
 		dayHash = `#/queues/${owner}/${name}/runs/${day.runId}`;
-		server = await startPanel(root, home);
+		server = await startPanel(root, home, "perf-token");
 	}, 120_000);
 
 	afterAll(async () => {
@@ -409,26 +357,36 @@ describe("panel timing against DASHBOARD §11", () => {
 
 	it("answers a 15,000-record run page's first read in under a second, read or not", async () => {
 		expect(day.events).toHaveLength(DAY_RECORDS);
+		// DASH-05: the page's first read is the newest page of records, then the run's summary from where it ends, one
+		// after the other as the page asks them. The whole log never travels.
+		const firstRead = async (port: number, cookie: string) => {
+			const page = await get(port, cookie, `${dayPath}/events`);
+			expect(page.status).toBe(200);
+			const events = JSON.parse(page.text) as PanelRunEvents;
+			expect(events.records).toHaveLength(EVENTS_PAGE);
+			expect(events.records.at(-1)?.index).toBe(DAY_RECORDS - 1);
+			expect(events.next).toBe(DAY_RECORDS);
+			expect(events.earlier).toBe(DAY_RECORDS - EVENTS_PAGE);
+			const summary = await get(port, cookie, `${dayPath}?from=${events.next}`);
+			expect(summary.status).toBe(200);
+			const detail = JSON.parse(summary.text) as PanelRunDetail;
+			expect(detail.events).toHaveLength(0);
+			expect(detail.next).toBe(DAY_RECORDS);
+			return page.ms + summary.ms;
+		};
 		// A log this panel has not read yet: a fresh panel for each try.
 		const cold: number[] = [];
 		for (let attempt = 0; attempt < 3; attempt++) {
-			const fresh = await startPanel(root, home);
+			const fresh = await startPanel(root, home, "perf-token");
 			try {
-				const reply = await get(fresh.port, fresh.cookie, `${dayPath}?from=0`);
-				expect(reply.status).toBe(200);
-				cold.push(reply.ms);
+				cold.push(await firstRead(fresh.port, fresh.cookie));
 			} finally {
 				await fresh.panel.close();
 			}
 		}
 		const warm: number[] = [];
 		for (let attempt = 0; attempt < TRIES; attempt++) {
-			const reply = await get(server.port, server.cookie, `${dayPath}?from=0`);
-			expect(reply.status).toBe(200);
-			const detail = JSON.parse(reply.text) as PanelRunDetail;
-			expect(detail.events).toHaveLength(DAY_RECORDS);
-			expect(detail.next).toBe(DAY_RECORDS);
-			warm.push(reply.ms);
+			warm.push(await firstRead(server.port, server.cookie));
 		}
 		console.log(
 			`DASH-04 run first read, ${DAY_RECORDS} records: not yet read ${round(cold)} ms (median ${median(cold).toFixed(1)}); read ${round(warm)} ms (median ${median(warm).toFixed(1)}); target ${RUN_FIRST_DATA_MS}`,
@@ -447,10 +405,13 @@ describe("panel timing against DASHBOARD §11", () => {
 				ready: (view) => view.findAll((element) => element.className === "timeline").length === 1,
 			});
 			const [timeline] = paint.view.findAll((element) => element.className === "timeline");
-			// The latest 200 lines, and the button for the earlier ones (TIMELINE_PAGE).
-			expect(timeline?.childNodes).toHaveLength(201);
-			expect(timeline?.childNodes[0]?.textContent).toContain("earlier line");
-			expect(paint.view.textContent).toContain("Run finished: ");
+			// DASH-05: the newest page's lines, windowed: never more than the lines in view and a margin either side,
+			// however long the run. Before DASH-05 this drew the latest 200 lines; the head line offers the earlier ones.
+			const lines = timeline?.findAll((element) => element.className.split(" ").includes("event")) ?? [];
+			expect(lines.length).toBeGreaterThan(0);
+			expect(lines.length).toBeLessThanOrEqual(MAX_DRAWN_LINES);
+			expect(lines.at(-1)?.textContent).toContain("Run finished: ");
+			expect(timeline?.childNodes[0]?.textContent).toMatch(/earlier events?.*not loaded yet/u);
 			// The page then follows the run from its last record, not from the start.
 			expect(paint.streams.at(-1)).toBe(`${dayPath.slice("/api/".length)}/stream?from=${DAY_RECORDS}`);
 			paints.push(paint.ms);

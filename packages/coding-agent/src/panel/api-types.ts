@@ -199,7 +199,59 @@ export interface PanelRunDetail {
 	events: PanelEvent[];
 	/** How many records the log holds, to ask for what follows. */
 	next: number;
+	/**
+	 * Goes up each time the panel read the log again from the start (truncated or replaced): indexes from another
+	 * generation name other records (DASH-05).
+	 */
+	generation: number;
 	reportHtml?: string;
+}
+
+/** One record of a run's log, with its place in the log: the index the events endpoint pages by. */
+export interface PanelIndexedEvent {
+	index: number;
+	event: PanelEvent;
+}
+
+/**
+ * `GET queues/<key>/runs/<id>/events` (DASHBOARD §10, DASH-05): one page of a run's records, newest last, at most 200.
+ *
+ * Asked with `before=<index>`, or with nothing, the page is the newest records below that index (below the end); with
+ * only `after=<index>`, the oldest records above it. `type` (one or more), `task` and `q` narrow which records count,
+ * as the timeline's filters do.
+ */
+export interface PanelRunEvents {
+	records: PanelIndexedEvent[];
+	/** How many records the log holds: a run's stream started `from` here sends what follows. */
+	next: number;
+	generation: number;
+	/** Records that pass the filters, below this page's first and above its last. */
+	earlier: number;
+	later: number;
+	/** How many records of each type the whole log holds, whatever the filters: the timeline's type chips. */
+	types: Record<string, number>;
+	/** Asked with `turn`: the index of that turn's record in the latest attempt that reached it (of `task`, if named). */
+	turnIndex?: number;
+}
+
+/** What one task used and met in one run, from the run's log: the run page's Tasks tab. */
+export interface PanelRunTaskUsage {
+	/** Its latest `attempt.progress`. */
+	turns?: number;
+	costUsd?: number;
+	/** The attempts a budget stopped, and which budget (AttemptRecord.budget). */
+	bound: Array<{ attempt: number; budget: PanelBudget }>;
+	attempts: number;
+	handoffs: number;
+	consults: number;
+	controls: number;
+	outcome?: string;
+	review?: string;
+}
+
+/** `GET queues/<key>/runs/<id>/tasks`: each task the run's log names, by id. */
+export interface PanelRunTasks {
+	tasks: Record<string, PanelRunTaskUsage>;
 }
 
 /**

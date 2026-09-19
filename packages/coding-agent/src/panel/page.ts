@@ -69,7 +69,7 @@ export const PANEL_CSS = `
 	--paper-sunk: #f3f3f1;
 	--ink: #141412;
 	--ink-soft: #4a4a45;
-	--ink-faint: #8a8a83;
+	--ink-faint: #6b6b65;
 	--rule: #e4e4e0;
 	--rule-strong: #cfcfca;
 	--focus: #141412;
@@ -92,7 +92,7 @@ export const PANEL_CSS = `
 		--paper-sunk: #0b0b0a;
 		--ink: #ededea;
 		--ink-soft: #b4b4ae;
-		--ink-faint: #7a7a74;
+		--ink-faint: #8a8a84;
 		--rule: #2a2a27;
 		--rule-strong: #3a3a36;
 		--focus: #ededea;
@@ -107,7 +107,7 @@ export const PANEL_CSS = `
 	--paper-sunk: #0b0b0a;
 	--ink: #ededea;
 	--ink-soft: #b4b4ae;
-	--ink-faint: #7a7a74;
+	--ink-faint: #8a8a84;
 	--rule: #2a2a27;
 	--rule-strong: #3a3a36;
 	--focus: #ededea;
@@ -128,6 +128,8 @@ h2 { font-size: 18px; line-height: 1.3; }
 h3 { font-size: 15px; }
 p { margin: 0; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+/* Author styles set display on buttons and rows, which would beat the browser's own rule for hidden. */
+[hidden] { display: none !important; }
 .boot { padding: 48px; font-family: var(--mono); color: var(--ink-faint); }
 .muted { color: var(--ink-soft); }
 .faint { color: var(--ink-faint); }
@@ -167,7 +169,7 @@ button.quiet:hover { color: var(--ink); border-color: var(--rule); }
 button.danger { border-color: var(--rule-strong); }
 button.danger[data-armed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-input[type="text"], input[type="password"], input[type="number"], input[type="date"], textarea, select { font: 14px/1.4 var(--sans); color: var(--ink); background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius); padding: 9px 11px; width: 100%; min-height: 38px; }
+input[type="text"], input[type="search"], input[type="password"], input[type="number"], input[type="date"], textarea, select { font: 14px/1.4 var(--sans); color: var(--ink); background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius); padding: 9px 11px; width: 100%; min-height: 38px; }
 textarea { min-height: 120px; resize: vertical; font-family: var(--sans); }
 input.mono-input { font-family: var(--mono); font-size: 13px; }
 input::placeholder, textarea::placeholder { color: var(--ink-faint); }
@@ -193,7 +195,7 @@ a.tile:hover .more { color: var(--ink); }
 .needs .item code { font-size: 12px; }
 .hint { font: 11px/1.4 var(--mono); color: var(--ink-faint); }
 .spark { display: flex; align-items: flex-end; gap: 2px; height: 28px; margin-top: auto; }
-.spark span { flex: 1; background: var(--rule-strong); border-radius: 1px; min-height: 1px; }
+.spark span { flex: 1; background: var(--ink-faint); border-radius: 1px; min-height: 1px; }
 .spark span.today { background: var(--ink); }
 .empty { border: 1px dashed var(--rule-strong); border-radius: var(--radius); padding: 28px; text-align: center; color: var(--ink-soft); display: flex; flex-direction: column; gap: 12px; align-items: center; }
 
@@ -252,6 +254,8 @@ td .sub { font: 12px/1.4 var(--mono); color: var(--ink-faint); margin-top: 3px; 
 .term .block { color: var(--block); }
 .term .unresolved { color: var(--unresolved); }
 .term.log { max-height: 280px; overflow-y: auto; }
+/* The page's focus ring is ink, which a terminal block's own ink background would hide. */
+.term :focus-visible { outline-color: var(--term-ink); }
 
 /* Timeline */
 .timeline { list-style: none; margin: 0; padding: 0; position: relative; }
@@ -265,6 +269,16 @@ td .sub { font: 12px/1.4 var(--mono); color: var(--ink-faint); margin-top: 3px; 
 .event details { margin-top: 4px; }
 .event summary { font: 12px/1.4 var(--mono); color: var(--ink-faint); cursor: pointer; }
 .event .detail { margin-top: 6px; }
+/* The run timeline scrolls in its own pane, newest last, and draws only the lines in view (DASH-05). */
+.timeline-card { padding: 12px 20px; }
+.timeline-pane { max-height: max(360px, calc(100vh - 320px)); overflow-y: auto; overscroll-behavior: contain; }
+.timeline-pane:focus-visible, .event:focus-visible { outline-offset: -2px; }
+.timeline .spacer { padding: 0; margin: 0; }
+.timeline-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 0 8px 96px; font: 12px/1.4 var(--mono); }
+.event.target { background: var(--paper-sunk); box-shadow: inset 2px 0 0 var(--ink); }
+input.turn-input { width: 96px; }
+.auto-width { width: auto; }
+.small-button { min-height: 28px; padding: 5px 9px; font-size: 12px; }
 
 /* Report */
 .report { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -411,7 +425,7 @@ tr.cursor td:first-child { box-shadow: inset 2px 0 0 var(--ink), inset 0 1px 0 v
 
 /* Experiments */
 .interval { position: relative; height: 20px; min-width: 160px; background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
-.interval .range { position: absolute; top: 6px; height: 8px; background: var(--rule-strong); border-radius: 2px; }
+.interval .range { position: absolute; top: 6px; height: 8px; background: var(--ink-faint); border-radius: 2px; }
 .interval .point { position: absolute; top: 3px; width: 2px; height: 14px; background: var(--ink); }
 .interval .label { position: absolute; right: 0; top: -12px; font-size: 11px; color: var(--ink-faint); }
 
@@ -444,6 +458,7 @@ textarea.code-editor { font: 13px/1.5 var(--mono); min-height: 320px; tab-size: 
 	.meter-row { grid-template-columns: minmax(0, 1fr); }
 	.timeline::before { left: 63px; }
 	.event { grid-template-columns: 48px 32px minmax(0, 1fr); }
+	.timeline-head { padding-left: 80px; }
 }
 @media (prefers-reduced-motion: reduce) {
 	* { transition: none !important; }

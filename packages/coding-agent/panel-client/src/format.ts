@@ -1,12 +1,11 @@
-/** How numbers and times read in the panel. Missing is a dash, never a zero. */
+/**
+ * How numbers and times read in the panel. Missing is a dash, never a zero. The formats the server shares, to search
+ * the timeline in the page's words (DASH-05), live in `src/panel/format.ts`; the reader's clock and dates stay here.
+ */
 
-export const DASH = "—";
+import { DASH, usd } from "../../src/panel/format.js";
 
-export function usd(value: number | undefined): string {
-	if (value === undefined || !Number.isFinite(value)) return DASH;
-	if (value > 0 && value < 0.01) return "<$0.01";
-	return `$${value.toFixed(2)}`;
-}
+export { BUDGET_WORDS, DASH, duration, firstLine, plural, shortModel, usd } from "../../src/panel/format.js";
 
 export function ago(at: number | undefined, now = Date.now()): string {
 	if (at === undefined || !Number.isFinite(at) || at <= 0) return DASH;
@@ -17,15 +16,6 @@ export function ago(at: number | undefined, now = Date.now()): string {
 	const hours = Math.round(minutes / 60);
 	if (hours < 36) return `${hours} h ago`;
 	return `${Math.round(hours / 24)} d ago`;
-}
-
-export function duration(ms: number | undefined): string {
-	if (ms === undefined || !Number.isFinite(ms) || ms < 0) return DASH;
-	const seconds = Math.round(ms / 1000);
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 export function clock(at: number | string | undefined): string {
@@ -42,21 +32,6 @@ export function dateTime(at: number | undefined): string {
 /** The UTC day of a moment, as YYYY-MM-DD: spend's days, and the Runs page's `from` and `to`. */
 export function utcDay(at: number): string {
 	return new Date(at).toISOString().slice(0, 10);
-}
-
-export function plural(count: number, word: string): string {
-	return `${count} ${word}${count === 1 ? "" : "s"}`;
-}
-
-export function firstLine(text: string | undefined, max = 140): string {
-	const line = (text ?? "").split("\n").find((part) => part.trim()) ?? "";
-	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
-}
-
-export function shortModel(model: string | undefined): string {
-	if (!model) return DASH;
-	const slash = model.indexOf("/");
-	return slash >= 0 ? model.slice(slash + 1) : model;
 }
 
 export function share(value: number | undefined): string {
