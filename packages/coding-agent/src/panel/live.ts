@@ -119,7 +119,14 @@ function runPush(state: PanelState, key: string, runId: string, resume: Resume):
 		generation = log.generation;
 		const detail = await state.runDetailOf(key, runId, log, start, { report: !reportSent });
 		if (!detail) return;
-		const header = JSON.stringify([detail.run, detail.state, detail.attached ?? false, detail.queueName]);
+		// DASH-10: the controls change with the queue and its channel, not the log, so they are part of what is compared.
+		const header = JSON.stringify([
+			detail.run,
+			detail.state,
+			detail.attached ?? false,
+			detail.queueName,
+			detail.controls,
+		]);
 		if (start === next && detail.events.length === 0 && header === shown && !detail.reportHtml) return;
 		shown = header;
 		next = detail.next;

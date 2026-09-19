@@ -22,10 +22,13 @@ import {
 	BLUEPRINT_PATH,
 	latestNotes,
 	orderedTasks,
+	pausesAsked,
 	type QueueFile,
 	type RunNote,
+	readControl,
 	readRunNotes,
 	runningSupervisor,
+	type SupervisorRun,
 	type Task,
 } from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
@@ -38,6 +41,7 @@ import type {
 	PanelOverview,
 	PanelQueue,
 	PanelQueueDetail,
+	PanelRunControls,
 	PanelRunDetail,
 	PanelRunRow,
 	PanelRunState,
@@ -248,9 +252,7 @@ export class PanelState {
 						},
 					}
 				: {}),
-			...(this.agentDir !== undefined && !cachedPlan(this.agentDir).plan.limits.unattended
-				? { startsAttached: true }
-				: {}),
+			...(this.startsAttached() ? { startsAttached: true } : {}),
 			...(runs[0] ? { lastRun: runs[0].summary } : {}),
 			blueprint: existsSync(join(repo.path, BLUEPRINT_PATH)),
 		};
@@ -559,12 +561,14 @@ export class PanelState {
 		const report = await reportFile(dir, runId);
 		const reportText = options.report && report ? await readFile(report, "utf8").catch(() => undefined) : undefined;
 		const run = this.summaryFor(key, runId, log, report !== undefined);
-		const live = await this.liveRun(key, dir, run);
+		const supervisor = await runningSupervisor(dir);
+		const live = await this.liveRun(key, dir, run, supervisor);
 		return {
 			run,
 			queueName: file.repo.github ?? basename(file.repo.path),
 			state: run.finishedAt !== undefined ? "finished" : live ? "running" : "stopped",
 			...(live?.attached ? { attached: true } : {}),
+			controls: await this.runControls(dir, file, run, live !== undefined, supervisor === undefined),
 			events: log.events.slice(Math.max(0, from)),
 			next: log.events.length,
 			generation: log.generation,
@@ -572,16 +576,66 @@ export class PanelState {
 		};
 	}
 
+	/** A run's state and what its header's controls can do now, for the routes that act on a run (DASH-10). */
+	async runStatus(
+		key: string,
+		runId: string,
+	): Promise<{ state: PanelRunState; controls: PanelRunControls } | undefined> {
+		const log = await this.runLog(key, runId);
+		const detail = log ? await this.runDetailOf(key, runId, log, log.events.length, { report: false }) : undefined;
+		return detail ? { state: detail.state, controls: detail.controls } : undefined;
+	}
+
 	/**
 	 * Whether a run is being worked now, as `runState` decides it: not finished, its queue's process alive, and the
 	 * queue's latest run. The queue's other runs are looked at only when the first two hold.
 	 */
-	private async liveRun(key: string, dir: string, run: PanelRunSummary): Promise<{ attached: boolean } | undefined> {
+	private async liveRun(
+		key: string,
+		dir: string,
+		run: PanelRunSummary,
+		supervisor: SupervisorRun | undefined,
+	): Promise<{ attached: boolean } | undefined> {
 		if (run.finishedAt !== undefined) return undefined;
-		const supervisor = await runningSupervisor(dir);
 		if (!supervisor) return undefined;
 		const latest = (await this.runEntries(key))[0];
 		return latest?.summary.id === run.id ? { attached: this.attachedRuns.holds(dir, supervisor.pid) } : undefined;
+	}
+
+	/**
+	 * What a run's controls can act on (DASH-10). A live run's attempts are its queue's running tasks; one is pausing
+	 * when its latest pause or resume is a pause sent during this run, which it reaches at the end of its turn. The
+	 * control channel is read only while the run is working something.
+	 */
+	private async runControls(
+		dir: string,
+		file: QueueFile,
+		run: PanelRunSummary,
+		live: boolean,
+		idle: boolean,
+	): Promise<PanelRunControls> {
+		const running = live ? file.tasks.filter((task) => task.status === "running") : [];
+		const asked = pausesAsked(running.length > 0 ? await readControl(dir).catch(() => []) : []);
+		return {
+			...(file.paused ? { queuePaused: { ...file.paused } } : {}),
+			...(file.quarantined ? { quarantined: true } : {}),
+			working: running.map((task) => {
+				const pause = asked.get(task.id);
+				return {
+					taskId: task.id,
+					title: task.title,
+					...(pause && pause.at >= run.startedAt ? { pausing: { at: pause.at } } : {}),
+				};
+			}),
+			queued: file.tasks.filter((task) => task.status === "queued").length,
+			idle,
+			...(this.startsAttached() ? { startsAttached: true } : {}),
+		};
+	}
+
+	/** On Free, a run started from the panel is attached to it (D-64); read from the plan's cache, never the network. */
+	private startsAttached(): boolean {
+		return this.agentDir !== undefined && !cachedPlan(this.agentDir).plan.limits.unattended;
 	}
 
 	async overview(now = Date.now()): Promise<PanelOverview> {

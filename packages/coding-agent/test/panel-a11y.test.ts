@@ -225,7 +225,11 @@ describe("the run page by keyboard", () => {
 	});
 
 	it("makes every action a native control or one that takes focus, with a name, reachable by Tab or arrows", () => {
-		const actions = find((element) => isAction(element) && shown(element, page.view));
+		// A control that is off cannot be acted on, so it is no action here; it still says why (DASH-10's run controls,
+		// which are off on a run that has ended).
+		const off = find((element) => isAction(element) && shown(element, page.view) && element.disabled === true);
+		for (const control of off) expect(control.title, `${control.tagName} "${nameOf(control)}"`).not.toBe("");
+		const actions = find((element) => isAction(element) && shown(element, page.view) && element.disabled !== true);
 		// The tabs, the task, the search, the jump, the chips, the earlier events, the id, the details, the pane.
 		expect(actions.length).toBeGreaterThan(20);
 		for (const action of actions) {

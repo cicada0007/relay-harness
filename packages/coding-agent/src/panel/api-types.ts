@@ -300,6 +300,8 @@ export interface PanelRunDetail {
 	state: PanelRunState;
 	/** A live run this panel started on Free, attached to itself: it stops when the panel closes (D-64). */
 	attached?: boolean;
+	/** What the header's Pause, Resume, Message and Stop can do now (DASH-10). */
+	controls: PanelRunControls;
 	/** The records from `from` on. */
 	events: PanelEvent[];
 	/** How many records the log holds, to ask for what follows. */
@@ -357,6 +359,57 @@ export interface PanelRunTaskUsage {
 /** `GET queues/<key>/runs/<id>/tasks`: each task the run's log names, by id. */
 export interface PanelRunTasks {
 	tasks: Record<string, PanelRunTaskUsage>;
+}
+
+/**
+ * What a run's controls can act on (DASHBOARD §7, DASH-10), read from its queue and control channel whenever the run's
+ * answer is built, so the page offers a control only when the engine would act on it.
+ */
+export interface PanelRunControls {
+	/**
+	 * The queue is paused: no new task starts. A drain lets the attempts a live run is working finish; a pause now also
+	 * asked each to stop at the end of its turn, and those say `pausing`.
+	 */
+	queuePaused?: { at: number; reason?: string };
+	/** Quarantined: the queue cannot be resumed or run until the quarantine is lifted. */
+	quarantined?: boolean;
+	/** The attempts this run is working now; none when it is not live. */
+	working: PanelRunAttempt[];
+	/** Tasks waiting in the queue: what a new run would take. */
+	queued: number;
+	/** No run is working the queue at all, so a resume leaves it waiting until one starts. */
+	idle: boolean;
+	/** On Free, a run started from the panel is attached to it (D-64), so starting one says so first. */
+	startsAttached?: boolean;
+}
+
+/** One attempt a live run is working. */
+export interface PanelRunAttempt {
+	taskId: string;
+	title: string;
+	/**
+	 * Paused now during this run (the run page's Pause, `relay queue pause --now`) and not told to go on since: it stops
+	 * at the end of its current turn. An attempt in a drained queue has none, and finishes.
+	 */
+	pausing?: { at: number };
+}
+
+/** What `POST queues/<key>/runs/<id>/pause` did: the queue's pause, and the attempts that stop at their turn's end. */
+export interface PanelRunPause {
+	paused: { at: number; reason?: string };
+	pausing: string[];
+}
+
+/** What `POST queues/<key>/runs/<id>/resume` did. */
+export interface PanelRunResume {
+	/** Whether the queue was paused. */
+	resumed: boolean;
+	/** Attempts still finishing the turn they were asked to pause at, which now go on. */
+	carriedOn: string[];
+	/** No run is working the queue, so nothing goes on until one starts. */
+	idle: boolean;
+	/** Tasks waiting, which a new run would take. */
+	queued: number;
 }
 
 /**
@@ -897,12 +950,14 @@ export interface PanelSessionPage {
 export interface ControlCommandView {
 	id: string;
 	at: number;
-	action: "message" | "budget" | "cancel";
+	action: "message" | "budget" | "cancel" | "pause" | "resume";
 	taskId: string;
 	text?: string;
 	turns?: number;
 	usd?: number;
 	note?: string;
+	/** Why the queue was paused, for a pause that says. */
+	reason?: string;
 	/** When the run said it applied the command. */
 	appliedAt?: number;
 }

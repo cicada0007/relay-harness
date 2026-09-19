@@ -8,6 +8,7 @@ Written 17 September 2026 from the brief "Relay admin panel" (14 September). Thi
   - retention, learning snapshots, and the indicators that can be measured.
   - DASH-06 (19 Sep) added a thirteenth page, Usage, from DASHBOARD §4's Free set, and the Overview's status card and "Needs you" (D-56's amendment).
   - DASH-08 (19 Sep) added a fourteenth, Reports: every run report and task report, each with its "Needs you" as a checklist, and the note record a tick writes (section 3.6, D-44's amendment).
+  - DASH-10 (19 Sep) added pause now beside the queue's drain: a run page's Pause and `relay queue pause --now` stop the live attempt at the end of its turn, and the next run resumes its session. Every other pause still drains, and the running attempt finishes. The run page gained Pause, Resume, Message and Stop (D-56's amendment).
 - **Hosted (D-57, D-58):** the same twelve pages at relayevals.com/control, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. relayevals.com/admin is the founders' company view: every user, organization and machine, as numbers. D-57 and D-58 replace the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
@@ -85,7 +86,7 @@ Nothing it holds is a second source of truth. A SQLite index comes only if that 
 | Login with GitHub, "same App as the CLI"; roles from GitHub org and repo permissions | There is no GitHub App. The CLI signs in with an OAuth device flow and the website with GitHub OAuth (`read:user user:email`). Nothing reads org or repo permissions. | **Local:** no login. The operator is the machine's user, and the URL token keeps other local users and browsers out. **Hosted (P9):** the existing team roles (owner, admin, member). GitHub-derived roles need `read:org` and are a later decision. |
 | `budgets.json`, run manifests | Not written. Budgets live on the task (`budgets.turns`, `budgets.usd`), in run options (`--until`, `--spend-cap`) and in `run.started`. | Budget bars read those. A run header shows what `run.started` recorded. |
 | "judged-complete runs" | No judge in the engine. A task is `verified` when its gates pass in a clean checkout or sandbox, and the Decider then reviews it. | Indicators count `verified` tasks. An external judge exists only in Experiments (the bench verifier) and is labelled so. |
-| Pause: "every run checkpoints and enters PAUSED" | No pause state. Stopping a run requeues its attempts, and the next run resumes the same session (D-40). | P0 adds a paused queue state and a control channel (section 3.1). The panel shows Pause only after that ships. |
+| Pause: "every run checkpoints and enters PAUSED" | A paused queue (P0), which drains: the running attempt finishes. Since DASH-10, pause now also sends `pause` on the control channel: each running attempt stops at the end of its turn, after that turn's checkpoint, and the next run resumes the same session (D-40). | Drain on the queue page, Fleet and Pause all; Pause (pause now) on the run page; Resume on both. A run does not wait in a paused state: it stops, and a new run picks the attempts up. |
 | "Rewind to here" from a checkpoint | A checkpoint holds turns, spend, elapsed time and a digest of the worktree, not a git ref. | P6 records a git ref per checkpoint (section 3.4). Until then, Runs shows checkpoints read-only. |
 | Revoke key: "revoked immediately" | Keys and logins live in `auth.json`. Relay cannot revoke a key at the provider. | The brake is **Sign out provider on this machine**: it removes the login and pauses runs that need it. The page links to the provider's console for real revocation. |
 | Merge on green | The queue never merges; its PR body says so. | A separate step after P8. It is off at every ceiling, needs an owner, a named repo and a scope policy, and shows the revert rate beside the toggle. |
@@ -103,7 +104,7 @@ These are new `relay queue` subcommands, each a locked transition in `QueueStore
 
 | Command | Effect | Notes |
 |---|---|---|
-| `pause` / `resume` | `queue.json` gains `paused {at, by, reason}`. The work loop checks it before claiming a task and stops with a new `stopReason` of `paused`. | Running attempts finish their current turn (below). |
+| `pause` / `resume` | `queue.json` gains `paused {at, reason}`. The work loop checks it before claiming a task and stops with a new `stopReason` of `paused`: a drain. `pause --now` (`pauseQueueNow`, DASH-10) also sends `pause` on the control channel to each attempt a live run is working, and a resume sends `resume` to one that has not reached its turn's end yet. | Drained, running attempts finish. Paused now, a running attempt stops at the end of its current turn, keeps its session and goes back to the queue unspent; the next run resumes it (below). |
 | `stop` | Sends SIGTERM to the pid in `supervisor.pid`, as `kill <pid>` does today. | Attempts go back to the queue (D-40). |
 | `cancel <id>` | Queued: status becomes `removed`, keeping the branch. Running: the task is marked for cancel, and the attempt stops at the next turn boundary. | The checkpoint and branch are kept, as the brief asks. |
 | `retry <id> [--turns n] [--usd x]` | A parked task goes back to `queued` with its attempts reset and its budgets raised. | "Resume with the fix applied." |
@@ -111,12 +112,15 @@ These are new `relay queue` subcommands, each a locked transition in `QueueStore
 | `move <id> --before <id>` / `priority <id> <level>` | Reorders the backlog. | The scheduler still decides what runs. |
 
 **A control channel for a live run.** A queue run already touches `supervisor.pid` every 30 seconds.
-- It will also read `<queueDir>/control.jsonl` at each turn end and each heartbeat.
+- It reads `<queueDir>/control.jsonl` when an attempt's session starts and, synchronously, as each turn ends, so a command sent during a turn is settled before the next one starts.
 - Each line is one of:
-  - `{id, at, action: "pause" | "stop" | "cancel", taskId?}`;
-  - `{id, at, action: "message", taskId, text}`, which reaches the session as a steer and shows as a wake reason;
-  - `{id, at, action: "budget", taskId, turns?, usd?}`.
-- The run appends `control.applied {id}` to its `events.jsonl`, so the panel shows when a command took effect, not just when it was sent.
+  - `{id, at, action: "message", taskId, text}`, which reaches the session as a steer;
+  - `{id, at, action: "budget", taskId, turns?, usd?}`;
+  - `{id, at, action: "cancel", taskId, note?}`: the attempt stops at the end of its turn and the task leaves the queue;
+  - `{id, at, action: "pause", taskId, reason?}`, sent by a pause now only (a drain sends nothing): the attempt stops at the end of its turn, as a turn budget or a stuck signal stops it, never inside a turn. That turn's checkpoint is written before the session closes, and the task goes back to the queue with its session, so the next run resumes it (D-40, DASH-10);
+  - `{id, at, action: "resume", taskId}`: calls off a pause the attempt has not reached yet.
+  - Stop is not a line: it is a signal to the run's process.
+- The run appends `control.applied {commandId, action}` to its `events.jsonl`, so the panel shows when a command took effect, not just when it was sent. A pause is logged when the session stops for it, with the turn.
 
 **"Stop everything"** stops every live queue run (all `supervisor.pid` files under `~/.relay/agent/supervisor`) and every daemon (`relay shutdown`). Today `relay shutdown` does not reach queue runs. New command: `relay stop --all`.
 
@@ -244,7 +248,7 @@ Each page lists what P1 can show from today's data, and what later phases add.
   - daemons, found as `relay status` finds them (`daemon-ps.ts`), with version, uptime and sessions;
   - queue runs, from `supervisor.pid` and heartbeat age;
   - provider waits, from `provider_limit` stops, with the reset time when the provider gave one. A queue run's retries stay inside its sessions today, so P7 also logs `provider.wait {provider, kind, retryAt?}` to `events.jsonl`.
-- **Actions:** drain (pause that queue), restart daemon (`restart`), stop.
+- **Actions:** drain (pause that queue; the running attempt finishes), restart daemon (`restart`), stop.
 
 **Models**
 - **P7:**
@@ -269,7 +273,7 @@ Each page lists what P1 can show from today's data, and what later phases add.
 - **P8:** reads bench `results.jsonl` (`relay.bench.reliability/1`) from a folder set in Settings. It shows arms, cells, reps, Wilson intervals, cost per resolved task and the manifest behind each number. "Re-run 5 random tasks" calls the bench runner. The bench lives in `relay_reliable`, so this page reads its artifacts and does not import its code.
 
 **Brakes**
-- **P2:** pause all (every queue's `pause`), and stop all (`relay stop --all`).
+- **P2:** pause all (every queue's `pause`, a drain: running attempts finish), and stop all (`relay stop --all`).
 - **P3:** quarantine a repo (pause its queue and refuse `queue run` there until lifted).
 - **P7:** sign out a provider.
 - Every brake asks twice and writes an audit event. The standing safety view is listed under **Audit**.
@@ -310,7 +314,7 @@ GET  /api/sessions?offset=&limit=          saved interactive sessions, newest fi
 GET  /api/sessions/{id}?after=byte         one page of a session, read-only, from its file (DASH-09)
 GET  /api/queues/{repo}/runs/{runId}/commits            each task branch of the run and its commits (DASH-09)
 GET  /api/queues/{repo}/runs/{runId}/diff?commit=sha    one commit on the run's task branches, cut at 256 KB (DASH-09)
-POST /api/runs/{repo}/{runId}/control      pause | stop | message | budget          P2
+POST /api/queues/{repo}/runs/{runId}/pause | resume | message | stop              the run header's controls (DASH-10)
 GET  /api/repos, /api/repos/{repo}/blueprint
 PUT  /api/repos/{repo}/blueprint; POST /api/repos/{repo}/verify                     P4
 GET  /api/policies; PUT /api/policies                                               P3

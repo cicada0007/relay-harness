@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QueueStore, type Task } from "@relay/supervisor";
+import { pauseQueueNow, QueueStore, readControl, type Task } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -445,7 +445,12 @@ describe("applyFleetCommand", () => {
 			status: "refused",
 			message: "The queue is paused. Resume it first.",
 		});
-		expect(await apply("queue.resume")).toEqual({ status: "applied", message: "Resumed the queue." });
+		// No run works the queue, so the resume says a run must start before anything goes on (DASH-10).
+		expect(await apply("queue.resume")).toEqual({
+			status: "applied",
+			message:
+				"Resumed the queue. No run is working it: start one to go on, and a paused attempt resumes its session.",
+		});
 		expect(await apply("queue.run", { args: { hours: 2, spendCapUsd: 5 } })).toEqual({
 			status: "applied",
 			message: "Started a run (pid 4242).",
@@ -571,6 +576,61 @@ describe("applyFleetCommand", () => {
 		expect(refused.message).toContain("relay plan --refresh");
 		expect(refused.message).not.toContain("relay upgrade");
 		expect(started).toEqual([]);
+	});
+
+	it("drains on a remote queue.pause and pause-all: the running attempt is sent nothing and finishes (DASH-10)", async () => {
+		// A live run working t0001: this process stands in for it.
+		await scratch.store.update("t0001", (entry) => {
+			entry.status = "running";
+			entry.startedAt = Date.now() - 1_000;
+		});
+		writeFileSync(join(scratch.dir, "supervisor.pid"), `${process.pid}\n`);
+		const sent = async () =>
+			(await readControl(scratch.dir)).map((entry) => [
+				entry.action,
+				entry.taskId,
+				entry.action === "pause" ? entry.reason : undefined,
+			]);
+
+		// relayevals.com's Drain says the running attempt finishes, and it does: only the queue pauses.
+		expect(await apply("queue.pause")).toEqual({
+			status: "applied",
+			message: "Paused the queue; running attempts finish.",
+		});
+		expect((await read()).paused?.reason).toBe("paused from relayevals.com by octo");
+		expect(await sent()).toEqual([]);
+		// The attempt goes on to its end, so a message still reaches it.
+		expect(await apply("task.message", { taskId: "t0001", args: { text: "use the fixture" } })).toMatchObject({
+			status: "applied",
+		});
+		expect(await apply("queue.resume")).toEqual({
+			status: "applied",
+			message: "Resumed the queue; the run working it goes on.",
+		});
+		expect(await apply("fleet.pause-all")).toEqual({
+			status: "applied",
+			message: "Paused 1 queue; running attempts finish.",
+		});
+		expect(await sent()).toEqual([["message", "t0001", undefined]]);
+
+		// Paused now from this machine's panel or terminal, the attempt is stopping: a remote message is refused rather
+		// than lost, and a remote resume calls the pause off.
+		await pauseQueueNow(scratch.store, "from the run page");
+		expect(await apply("task.message", { taskId: "t0001", args: { text: "one more thing" } })).toMatchObject({
+			status: "refused",
+			message: expect.stringContaining("t0001 is pausing"),
+		});
+		expect(await apply("queue.resume")).toEqual({
+			status: "applied",
+			message: "Resumed the queue; the run working it goes on without pausing.",
+		});
+		expect(await sent()).toEqual([
+			["message", "t0001", undefined],
+			["pause", "t0001", "paused from relayevals.com by octo: pause all"],
+			["resume", "t0001", undefined],
+		]);
+		// The waiting task is never sent anything: only a running attempt has a turn to end.
+		expect((await read()).tasks.find((entry) => entry.id === "t0002")?.status).toBe("queued");
 	});
 
 	it("changes tasks, holds budgets to the ceilings, and reaches a running attempt only while a run works it", async () => {

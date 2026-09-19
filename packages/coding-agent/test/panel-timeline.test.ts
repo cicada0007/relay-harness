@@ -224,6 +224,8 @@ const SAMPLES: Record<string, PanelEvent> = {
 	"task.retry": at("task.retry", { attempt: 1, outcome: "gate_failed", failingCommand: "npm test", taskId: "t0001" }),
 	"task.requeued": at("task.requeued", { reason: "a previous run stopped mid-attempt", taskId: "t0001" }),
 	"task.interrupted": at("task.interrupted", { attempt: 2, taskId: "t0001" }),
+	// DASH-10: a pause now stopped the attempt at the end of a turn; the next run resumes its session.
+	"task.paused": at("task.paused", { attempt: 2, turns: 14, reason: "lunch", taskId: "t0001" }),
 	"task.cancelled": at("task.cancelled", { attempt: 2, note: "not needed any more", taskId: "t0001" }),
 	"review.final": at("review.final", {
 		scope: "task",
@@ -265,6 +267,10 @@ const VARIANTS: PanelEvent[] = [
 	at("control.applied", { commandId: "c-2", action: "message", text: "use the new client", ...onTask }),
 	at("control.applied", { commandId: "c-3", action: "cancel", note: "wrong task", ...onTask }),
 	at("control.applied", { commandId: "c-4", action: "pause", ...onTask }),
+	at("control.applied", { commandId: "c-5", action: "pause", turn: 14, reason: "lunch", ...onTask }),
+	at("control.applied", { commandId: "c-6", action: "pause", atStart: true, reason: "lunch", ...onTask }),
+	at("control.applied", { commandId: "c-7", action: "resume", cleared: true, ...onTask }),
+	at("control.applied", { commandId: "c-8", action: "resume", ...onTask }),
 	at("review.final", { scope: "run", summary: "Four verified.", needsYou: [], decider: "p/decider", costUsd: 0.05 }),
 	at("review.final", { scope: "task", skipped: "budget", costUsd: 0, taskId: "t0003" }),
 	at("fix.tried", {

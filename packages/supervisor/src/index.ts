@@ -69,7 +69,11 @@ export {
 	type ControlAction,
 	type ControlCommand,
 	ControlFollower,
+	pauseQueueNow,
+	pausesAsked,
+	pausingAttempts,
 	readControl,
+	resumeQueueWork,
 	sendControl,
 } from "./control.js";
 export {

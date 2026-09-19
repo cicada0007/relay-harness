@@ -6,7 +6,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,9 +22,14 @@ import {
 	type AttemptProgress,
 	addTokens,
 	NO_TOKENS,
+	pauseQueueNow,
 	QueueStore,
+	queueDirFor,
 	RunEventLog,
 	type RunRequest,
+	readControl,
+	resolveRepoIdentity,
+	resumeQueueWork,
 	runSupervisor,
 	sendControl,
 	type Task,
@@ -32,7 +37,9 @@ import {
 	type TokenBuckets,
 } from "@relay/supervisor";
 import { Type } from "typebox";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
 import type { ToolDefinition } from "../src/core/extensions/types.js";
 import { IN_FLIGHT_TOOL_RESULT } from "../src/core/in-flight-tools.js";
 import {
@@ -136,9 +143,34 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 	});
 
 	afterEach(() => {
+		leaveTerminal?.();
+		leaveTerminal = undefined;
 		faux.unregister();
 		rmSync(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
 	});
+
+	/** Undoes `terminalQueue` after the test. */
+	let leaveTerminal: (() => void) | undefined;
+
+	/**
+	 * The queue `relay queue` opens for this repository, under this test's agent directory, so a test can pause and
+	 * resume it as a person does from the terminal. A live run is working it: this process stands in for that run.
+	 */
+	async function terminalQueue(): Promise<{ dir: string; queue: QueueStore }> {
+		const previousAgentDir = process.env[ENV_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = agentDir;
+		const quiet = vi.spyOn(console, "log").mockImplementation(() => {});
+		leaveTerminal = () => {
+			quiet.mockRestore();
+			if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
+			else process.env[ENV_AGENT_DIR] = previousAgentDir;
+		};
+		const identity = await resolveRepoIdentity(repo);
+		const dir = queueDirFor(supervisorHome(), identity);
+		const queue = await QueueStore.init(dir, { repo: identity, baseBranch: "main" });
+		writeFileSync(join(dir, "supervisor.pid"), `${process.pid}\n`);
+		return { dir, queue };
+	}
 
 	// Scripted replies without tool calls read as idle turns (D-39), so stuck detection is on only in the tests about it.
 	function createRunner(customTools?: ToolDefinition[], detectStuck = false): QueueTaskRunner {
@@ -478,9 +510,9 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			["verified", 3, "turns"],
 		]);
 		expect(runner.requests[0]?.task.budgets).toEqual({ turns: 3 });
-		expect(readFileSync(saved?.sessionFile ?? "", "utf8")).toContain(
-			"A person raised this attempt's turn budget to 3.",
-		);
+		// Read as the last turn of the old budget ends, the raise is settled before that budget is checked, so the
+		// session is never stopped and told to carry on: it just goes on (DASH-10 reads the channel in step with turns).
+		expect(readFileSync(saved?.sessionFile ?? "", "utf8")).not.toContain("A person raised");
 		expect(loggedEvents(events).find((event) => event.type === "control.applied")).toMatchObject({
 			action: "budget",
 			turns: 3,
@@ -560,6 +592,359 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved).toMatchObject({ status: "removed", removedReason: "cancelled by a person" });
 		expect(saved?.history[0]).toMatchObject({ outcome: "interrupted", turns: 0 });
+	});
+
+	/**
+	 * A tool the scripted model calls in one turn: it does `during` while the turn is under way, takes a moment as a real
+	 * tool would, and leaves `file` in the worktree once it has finished.
+	 */
+	function stepTool(name: string, file: string, during: () => Promise<void> = async () => {}): ToolDefinition {
+		return {
+			name,
+			label: name,
+			description: `Does one step of the task and writes ${file}.`,
+			parameters: Type.Object({}),
+			execute: async () => {
+				await during();
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				const [worktree] = readdirSync(worktreesDir);
+				writeFileSync(join(worktreesDir, worktree ?? "", file), "done\n");
+				return { content: [{ type: "text", text: `wrote ${file}` }], details: {} };
+			},
+		};
+	}
+
+	function toolTurn(name: string, id: string): AssistantMessage {
+		return fauxAssistantMessage([fauxToolCall(name, {}, { id })], { stopReason: "toolUse" });
+	}
+
+	it("lets an attempt whose last turn is under way when a pause arrives finish and be verified (DASH-10)", async () => {
+		// The pause lands while the model is writing its final answer, a turn with no tool: that turn may be its last, so
+		// the attempt is not sent back to be resumed with nothing left to do. The queue is paused all the same, so the run
+		// stops before the next task.
+		const { task } = await store.addTask({ title: "Nearly done", brief: "Nearly done", budgets: { turns: 4 } });
+		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
+		faux.setResponses([
+			async () => {
+				await pauseQueueNow(store, "lunch");
+				return fauxAssistantMessage("all done");
+			},
+			...replies(6, "more"),
+		]);
+		const model = faux.getModel();
+		const runner = new QueueTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: `${model.provider}/${model.id}`,
+			limits: { gateRetries: 1 },
+			detectStuck: false,
+			controlDir: stateDir,
+			controlSince: 0,
+		});
+
+		const result = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(runner),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		expect(result.verified).toBe(1);
+		expect(result.paused ?? 0).toBe(0);
+		const [done] = (await store.read()).tasks;
+		expect(done?.id).toBe(task.id);
+		expect(done?.status).toBe("verified");
+		expect(done?.history.some((entry) => entry.detail?.startsWith("paused by a person"))).toBe(false);
+	});
+
+	it("drains with relay queue pause: the running attempt is sent nothing, finishes and is verified (DASH-10)", async () => {
+		const { dir, queue } = await terminalQueue();
+		faux.setResponses([
+			// `relay queue pause` is typed while this turn's tool runs: a drain, as the queue page's Drain, Pause all and a
+			// remote `queue.pause` are. The queue pauses, and nothing goes on the control channel.
+			toolTurn("drained_step", "call-drained"),
+			// So the turns after it run as they would have: the tool after the drain runs too.
+			...slowReplies([toolTurn("after_drain", "call-after")]),
+			...replies(6, "finishing"),
+		]);
+		const { task } = await queue.addTask({ title: "Finish me", brief: "Finish me", budgets: { turns: 3 } });
+		await queue.addTask({ title: "Waiting", brief: "Waiting" });
+		const drainedStep = stepTool("drained_step", "step.txt", async () => {
+			expect(await runQueueCommand(["pause", "lunch"], repo)).toBe(0);
+		});
+		const afterDrain = stepTool("after_drain", "after-drain.txt");
+		const model = faux.getModel();
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({
+			repo,
+			store: queue,
+			runner: new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: `${model.provider}/${model.id}`,
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+				controlDir: dir,
+				controlSince: 0,
+				customTools: [drainedStep, afterDrain],
+			}),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		// The attempt ran to its end and was verified; then the run found the queue paused and took no new task.
+		const [done, waiting] = (await queue.read()).tasks;
+		expect(summary, done?.lastFailure).toMatchObject({ verified: 1, interrupted: 0, stopReason: "paused" });
+		expect(summary.paused).toBeUndefined();
+		expect(done?.id).toBe(task.id);
+		expect(done?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["verified", 3]]);
+		expect(git(repo, "show", `${done?.branch}:after-drain.txt`)).toBe("done");
+		expect(waiting?.status).toBe("queued");
+		expect((await queue.read()).paused?.reason).toBe("lunch");
+		// Nothing was sent to the attempt, and nothing paused it.
+		expect(await readControl(dir)).toEqual([]);
+		expect(
+			loggedEvents(events).some((event) => event.type === "control.applied" || event.type === "task.paused"),
+		).toBe(false);
+	});
+
+	it("pauses a live attempt at the end of its turn, keeps its session, and the next run resumes it (DASH-10)", async () => {
+		faux.setResponses([
+			fauxAssistantMessage("first turn"),
+			// The queue is paused now while this turn's tool runs, as the run page's Pause and `relay queue pause --now` do:
+			// pauseQueueNow sends the attempt a pause because a run is working it.
+			toolTurn("paused_step", "call-paused"),
+			// Taken as the pause stops the session: its tool must never run.
+			...slowReplies([toolTurn("after_pause", "call-after")]),
+			...replies(8, "resumed"),
+		]);
+		const { task } = await store.addTask({ title: "Pause me", brief: "Pause me", budgets: { turns: 4 } });
+		// A live run: this process stands in for the one the CLI would have locked the queue with.
+		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
+		const pausedStep = stepTool("paused_step", "step.txt", async () => {
+			const { commands: sent } = await pauseQueueNow(store, "lunch");
+			expect(sent.map((command) => [command.action, command.taskId])).toEqual([["pause", task.id]]);
+		});
+		const afterPause = stepTool("after_pause", "after-pause.txt");
+		const model = faux.getModel();
+		const runnerAt = (since: number) =>
+			new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: `${model.provider}/${model.id}`,
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+				controlDir: stateDir,
+				controlSince: since,
+				customTools: [pausedStep, afterPause],
+			});
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const first = await runSupervisor({
+			repo,
+			store,
+			runner: runnerAt(0),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		// The attempt went back to the queue without spending itself, and the run stopped at the paused queue.
+		expect(first).toMatchObject({ paused: 1, interrupted: 1, verified: 0, parked: 0, stopReason: "paused" });
+		const [paused] = (await store.read()).tasks;
+		expect(paused).toMatchObject({ status: "queued", attempts: 0 });
+		expect(paused?.history.map((entry) => [entry.outcome, entry.turns, entry.detail])).toEqual([
+			["interrupted", 2, "paused by a person: lunch"],
+		]);
+		// Not mid-turn: the turn it was paused in finished its tool, and the turn after never ran one.
+		const worktree = join(worktreesDir, task.id);
+		expect(readFileSync(join(worktree, "step.txt"), "utf8")).toBe("done\n");
+		expect(existsSync(join(worktree, "after-pause.txt"))).toBe(false);
+		// Not mid-checkpoint: the checkpoint of the turn it stopped at was on disk before the task went back.
+		const sessionFile = paused?.sessionFile ?? "";
+		expect(readTurnCheckpoint(sessionFile)).toMatchObject({ attempt: 1, turns: 2 });
+		const logged = loggedEvents(events);
+		expect(logged.find((event) => event.type === "control.applied")).toMatchObject({
+			action: "pause",
+			turn: 2,
+			reason: "lunch",
+			taskId: task.id,
+		});
+		expect(logged.filter((event) => event.type === "task.paused")).toEqual([
+			expect.objectContaining({ attempt: 1, turns: 2, reason: "lunch" }),
+		]);
+
+		// Resumed, with no run working the queue: nothing is sent, and the next run picks the attempt up.
+		expect(await resumeQueueWork(store)).toEqual({ resumed: true, commands: [] });
+		rmSync(join(stateDir, "supervisor.pid"));
+		const second = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(runnerAt(Date.now())),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		const [resumed] = (await store.read()).tasks;
+		expect(second, resumed?.lastFailure).toMatchObject({ verified: 1 });
+		// The same attempt, in the same session, with the two turns before the pause counted against its four.
+		expect(resumed?.attempts).toBe(1);
+		expect(resumed?.sessionFile).toBe(sessionFile);
+		expect(sessionFiles()).toHaveLength(1);
+		expect(resumed?.history.map((entry) => [entry.outcome, entry.attempt, entry.turns])).toEqual([
+			["interrupted", 1, 2],
+			["verified", 1, 2],
+		]);
+		expect(readFileSync(sessionFile, "utf8")).toContain(
+			"stopped part-way through attempt 1 of 2, after 2 of its 4 turns. This session continues that attempt.",
+		);
+	});
+
+	it("pauses now with relay queue pause --now: the attempt stops at its turn's end, and the next run resumes it (DASH-10)", async () => {
+		const { dir, queue } = await terminalQueue();
+		faux.setResponses([
+			// `relay queue pause --now` is typed while this turn's tool runs.
+			toolTurn("paused_step", "call-paused"),
+			...slowReplies([toolTurn("after_pause", "call-after")]),
+			...replies(8, "resumed"),
+		]);
+		const { task } = await queue.addTask({ title: "Pause me", brief: "Pause me", budgets: { turns: 4 } });
+		const pausedStep = stepTool("paused_step", "step.txt", async () => {
+			expect(await runQueueCommand(["pause", "--now", "lunch"], repo)).toBe(0);
+		});
+		const afterPause = stepTool("after_pause", "after-pause.txt");
+		const model = faux.getModel();
+		const runnerAt = (since: number) =>
+			new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: `${model.provider}/${model.id}`,
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+				controlDir: dir,
+				controlSince: since,
+				customTools: [pausedStep, afterPause],
+			});
+
+		const first = await runSupervisor({
+			repo,
+			store: queue,
+			runner: runnerAt(0),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		expect(first).toMatchObject({ paused: 1, interrupted: 1, verified: 0, stopReason: "paused" });
+		const [paused] = (await queue.read()).tasks;
+		expect(paused).toMatchObject({ status: "queued", attempts: 0 });
+		expect(paused?.history.map((entry) => [entry.outcome, entry.turns, entry.detail])).toEqual([
+			["interrupted", 1, "paused by a person: lunch"],
+		]);
+		// At the end of the turn: its tool finished, and the next turn's never ran.
+		expect(readFileSync(join(worktreesDir, task.id, "step.txt"), "utf8")).toBe("done\n");
+		expect(existsSync(join(worktreesDir, task.id, "after-pause.txt"))).toBe(false);
+
+		// The run is gone; `relay queue resume` sends nothing, and the next run resumes the same session.
+		rmSync(join(dir, "supervisor.pid"));
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect((await readControl(dir)).map((command) => command.action)).toEqual(["pause"]);
+		const second = await runSupervisor({
+			repo,
+			store: queue,
+			runner: leavingNote(runnerAt(Date.now())),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+		const [resumed] = (await queue.read()).tasks;
+		expect(second, resumed?.lastFailure).toMatchObject({ verified: 1 });
+		expect(resumed?.attempts).toBe(1);
+		expect(resumed?.sessionFile).toBe(paused?.sessionFile);
+		expect(readFileSync(resumed?.sessionFile ?? "", "utf8")).toContain(
+			"stopped part-way through attempt 1 of 2, after 1 of its 4 turns. This session continues that attempt.",
+		);
+	});
+
+	it("stops an attempt paused while it was being prepared before its session makes a call (DASH-10)", async () => {
+		faux.setResponses([toolTurn("never_step", "call-never"), ...replies(4)]);
+		const { task } = await store.addTask({ title: "Paused early", brief: "Paused early", budgets: { turns: 3 } });
+		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
+		const neverStep = stepTool("never_step", "never.txt");
+		const model = faux.getModel();
+		const inner = new QueueTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: `${model.provider}/${model.id}`,
+			limits: { gateRetries: 1 },
+			detectStuck: false,
+			controlDir: stateDir,
+			controlSince: 0,
+			customTools: [neverStep],
+		});
+		// The pause lands while the attempt is being prepared: the task is running, its session not yet started.
+		const runner: TaskRunner = {
+			async run(request) {
+				await pauseQueueNow(store, "before it starts");
+				return inner.run(request);
+			},
+		};
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir, events });
+
+		expect(summary).toMatchObject({ paused: 1, interrupted: 1, verified: 0, stopReason: "paused" });
+		const [saved] = (await store.read()).tasks;
+		expect(saved).toMatchObject({ status: "queued", attempts: 0 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["interrupted", 0]]);
+		// No turn ran after the pause: the scripted first turn's tool never wrote its file.
+		expect(existsSync(join(worktreesDir, task.id, "never.txt"))).toBe(false);
+		expect(loggedEvents(events).find((event) => event.type === "control.applied")).toMatchObject({
+			action: "pause",
+			atStart: true,
+			turn: 0,
+			reason: "before it starts",
+		});
+	});
+
+	it("goes on when a resume reaches the attempt before the turn it was paused in ends (DASH-10)", async () => {
+		faux.setResponses([toolTurn("changed_mind", "call-changed"), ...slowReplies(replies(6))]);
+		const { task } = await store.addTask({ title: "Keep going", brief: "Keep going", budgets: { turns: 3 } });
+		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
+		const changedMind = stepTool("changed_mind", "step.txt", async () => {
+			await pauseQueueNow(store, "a moment");
+			const { commands: sent } = await resumeQueueWork(store);
+			expect(sent.map((command) => [command.action, command.taskId])).toEqual([["resume", task.id]]);
+		});
+		const model = faux.getModel();
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: `${model.provider}/${model.id}`,
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+				controlDir: stateDir,
+				controlSince: 0,
+				customTools: [changedMind],
+			}),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1, stopReason: "drained" });
+		expect(summary.paused).toBeUndefined();
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["verified", 3]]);
+		const applied = loggedEvents(events).filter((event) => event.type === "control.applied");
+		expect(applied.map((event) => [event.action, event.cleared])).toEqual([["resume", true]]);
+		expect(loggedEvents(events).some((event) => event.type === "task.paused")).toBe(false);
 	});
 
 	it("holds an attempt's budgets to the ceilings in force when it starts (D-56)", async () => {

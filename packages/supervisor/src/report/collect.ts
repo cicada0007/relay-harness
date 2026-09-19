@@ -516,6 +516,10 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 		case "decider.replaced":
 			return [{ at, text: describeReplacement(event) }];
 		case "control.applied": {
+			// A resume that called off no pause changed nothing the attempt did, so it is not steering.
+			if (text(event.action) === "resume" && event.cleared !== true) {
+				return [];
+			}
 			const line = describeControl(event);
 			return line ? [{ at, text: line }] : [];
 		}
@@ -764,6 +768,15 @@ function describeControl(event: LoggedEvent): string | undefined {
 		}
 		case "cancel":
 			return `a person cancelled the attempt${text(event.note) ? `: ${text(event.note)}` : ""}`;
+		case "pause":
+			if (event.atStart === true) {
+				return `a person paused the attempt, which stopped before its session made a model call${text(event.reason) ? `: ${text(event.reason)}` : ""}`;
+			}
+			return `a person paused the attempt, which stopped at the end of turn ${number(event.turn) ?? "?"}${text(event.reason) ? `: ${text(event.reason)}` : ""}`;
+		case "resume":
+			return event.cleared === true
+				? "a person resumed the queue before the attempt reached the end of its turn, so it went on"
+				: "a person resumed the queue";
 		default:
 			return undefined;
 	}
@@ -786,7 +799,8 @@ function describeEvent(event: LoggedEvent): string {
 			return `run started with ${text(event.model) ?? "the default model"} on ${text(event.base) ?? "the base branch"}`;
 		case "run.finished": {
 			const cancelled = number(event.cancelled) ?? 0;
-			return `run finished: ${number(event.verified) ?? 0} verified, ${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried${cancelled > 0 ? `, ${cancelled} cancelled` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
+			const paused = number(event.paused) ?? 0;
+			return `run finished: ${number(event.verified) ?? 0} verified, ${number(event.parked) ?? 0} parked, ${number(event.retried) ?? 0} retried${cancelled > 0 ? `, ${cancelled} cancelled` : ""}${paused > 0 ? `, ${paused} paused` : ""}, ${formatUsd(number(event.costUsd) ?? 0)} spent`;
 		}
 		case "consult.request":
 			return `${task} consulted the Decider: ${text(event.reason) ?? "no reason"}${text(event.skipped) ? ", not asked" : ""}`;
@@ -832,6 +846,8 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} gets another attempt`;
 		case "task.interrupted":
 			return `${task} interrupted, back in the queue`;
+		case "task.paused":
+			return `${task} paused, back in the queue; the next run resumes its session`;
 		case "task.cancelled":
 			return `${task} ${describeCancel(text(event.note))}`;
 		case "control.applied":

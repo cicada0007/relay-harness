@@ -127,12 +127,27 @@ export function queueView(key: string, initialTask: string | undefined): View {
 									run(() => api.post<PanelRunStart>(`${base}/run`, confirmed), runStarted, refresh),
 							),
 					queue.paused
-						? h("button", { type: "button", onclick: () => post("resume", {}, "Queue resumed.") }, "Resume")
-						: confirmButton(
-								"Pause",
-								"Click again to pause",
-								() => post("pause", {}, "Paused. A running attempt finishes first."),
-								"",
+						? h(
+								"button",
+								{
+									type: "button",
+									onclick: () =>
+										post(
+											"resume",
+											{},
+											queue.run ? "Queue resumed. The run goes on." : "Queue resumed. Start a run to go on.",
+										),
+								},
+								"Resume",
+							)
+						: drainButton(() =>
+								post(
+									"pause",
+									{},
+									queue.run && queue.counts.running > 0
+										? "Draining. The running attempt finishes, and no new task starts."
+										: "Paused. No task starts until you resume.",
+								),
 							),
 				),
 			),
@@ -1009,6 +1024,17 @@ export function queueView(key: string, initialTask: string | undefined): View {
 	};
 }
 
+/**
+ * The queue's own pause, a drain (DASH-10): the running attempt finishes and is verified, and no new task starts. A run
+ * page's Pause is the one that stops the attempt at the end of its turn.
+ */
+function drainButton(onConfirm: () => void): HTMLButtonElement {
+	const button = confirmButton("Drain", "Click again to drain", onConfirm, "");
+	button.title =
+		"Pause the queue after the running attempt: it finishes, and no new task starts. To stop it at the end of its current turn instead, use Pause on its run page.";
+	return button;
+}
+
 function describeCommand(command: ControlCommandView): string {
 	switch (command.action) {
 		case "message":
@@ -1019,5 +1045,11 @@ function describeCommand(command: ControlCommandView): string {
 				.join(", ");
 		case "cancel":
 			return command.note ? `“${firstLine(command.note, 60)}”` : "";
+		case "pause":
+			return command.reason
+				? `“${firstLine(command.reason, 60)}”, at the end of the turn`
+				: "at the end of the turn";
+		case "resume":
+			return "go on without pausing";
 	}
 }

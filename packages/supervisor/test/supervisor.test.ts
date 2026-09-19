@@ -614,6 +614,61 @@ describe("runSupervisor", () => {
 		});
 	});
 
+	it("puts a paused attempt back in the queue with its session, unspent, and stops at the paused queue (DASH-10)", async () => {
+		const { task } = await store.addTask({ title: "Paused", brief: "Paused" });
+		await store.addTask({ title: "Next", brief: "Next" });
+		// The pause arrives with the queue's own, as pauseQueueNow sends them.
+		const runner = new ScriptedRunner(async ({ cwd, task: running }) => {
+			writeFileSync(join(cwd, "partial.txt"), `${running.id}\n`);
+			await store.pause("lunch");
+			return { sessionFile: "/sessions/paused.jsonl", turns: 5, paused: "lunch" };
+		});
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const seen: TaskEvent[] = [];
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+			onTaskEvent: (_task, event) => {
+				seen.push(event);
+			},
+		});
+
+		expect(summary).toMatchObject({ verified: 0, parked: 0, interrupted: 1, paused: 1, stopReason: "paused" });
+		expect(runner.requests.map((request) => request.task.id)).toEqual([task.id]);
+		const [saved, next] = (await store.read()).tasks;
+		expect(saved).toMatchObject({ status: "queued", attempts: 0, sessionFile: "/sessions/paused.jsonl" });
+		expect(saved?.history).toEqual([
+			expect.objectContaining({ attempt: 1, outcome: "interrupted", turns: 5, detail: "paused by a person: lunch" }),
+		]);
+		expect(next?.status).toBe("queued");
+		expect(readFileSync(join(worktreesDir, task.id, "partial.txt"), "utf8")).toBe("t0001\n");
+		expect(seen.map((event) => event.type)).toEqual(["attempt.started", "attempt.finished", "task.paused"]);
+		expect(seen.at(-1)).toMatchObject({ attempt: 1, turns: 5, reason: "lunch" });
+
+		// Resumed, the next run takes the same attempt again, in the session it stopped in.
+		await store.resume();
+		const resumed = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return { turns: 2 };
+		});
+		const second = await runSupervisor({ repo, store, runner: resumed, commands: commands(["true"]), worktreesDir });
+		expect(second).toMatchObject({ verified: 2 });
+		expect(resumed.requests[0]).toMatchObject({
+			attempt: 1,
+			task: { id: task.id, sessionFile: "/sessions/paused.jsonl" },
+		});
+		const [done] = (await store.read()).tasks;
+		expect(done?.history.map((entry) => [entry.attempt, entry.outcome, entry.turns])).toEqual([
+			[1, "interrupted", 5],
+			[1, "verified", 2],
+		]);
+	});
+
 	it("counts a failed agent run as a failed attempt, without verifying anything", async () => {
 		await store.addTask({ title: "Crashy", brief: "Crashy" });
 		const runner = new ScriptedRunner(() => ({ error: "provider unavailable" }));

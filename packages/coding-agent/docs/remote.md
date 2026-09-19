@@ -81,13 +81,13 @@ The snapshot is limited to 512 KB. When a machine has more than fits, the oldest
 ## Commands from relayevals.com
 
 With control on, each snapshot's reply can carry commands. The agent applies them in order, through the same functions and ceilings as `relay panel`. These are the commands:
-- **Queues:** pause, resume, stop the run, start a run (with hours and a spend cap), quarantine and lift a quarantine, and add a task. A run started from here keeps working with nobody at the machine, so it is an unattended run: on Free it is refused, and nothing starts ([Plans](plans.md)).
+- **Queues:** pause, resume, stop the run, start a run (with hours and a spend cap), quarantine and lift a quarantine, and add a task. A pause drains, as `relay queue pause` does: the queue takes no new task, and the attempt a run is working finishes. Stopping that attempt at the end of its turn is a pause now, from the run's page in `relay panel` or `relay queue pause --now` on the machine; relayevals.com has no command for it yet ([Pausing a run](panel.md#pausing-a-run)). A resume from here also calls off a pause now the attempt has not reached. A run started from here keeps working with nobody at the machine, so it is an unattended run: on Free it is refused, and nothing starts ([Plans](plans.md)).
 - **Tasks:**
   - retry, change priority, move, change the budget, split, cancel;
   - message a running attempt. A new budget and a cancel also reach a running attempt.
 - **Ceilings:** replace a repository's or the organization's.
 - **Learning:** pause or resume.
-- **Brakes:** pause every queue, or stop every queue and run.
+- **Brakes:** pause every queue (running attempts finish), or stop every queue and run.
 
 A command is refused, with the reason sent back, when:
 - control is off on this machine ("This machine does not take commands from relayevals.com. Turn it on with `relay remote on --control`.");

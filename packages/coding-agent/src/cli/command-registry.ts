@@ -160,13 +160,16 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue", "pause"],
-		usage: "queue pause [reason]",
+		usage: "queue pause [--now] [reason]",
 		summary: "Stop the queue taking new tasks; a running run finishes its current attempts",
+		options: [
+			"--now               Also stop each running attempt at the end of its turn; the next run resumes its session",
+		],
 	},
 	{
 		path: ["queue", "resume"],
 		usage: "queue resume",
-		summary: "Let a paused queue take tasks again",
+		summary: "Let a paused queue take tasks again; an attempt still pausing goes on",
 	},
 	{
 		path: ["queue", "retry"],

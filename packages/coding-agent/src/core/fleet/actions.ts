@@ -11,11 +11,13 @@ import {
 	type AddedTask,
 	type ControlCommand,
 	formatUsd,
+	pausingAttempts,
 	type QueueFile,
 	type QueuePause,
 	type QueueQuarantine,
 	QueueStore,
 	type RepoPolicy,
+	resumeQueueWork,
 	runningSupervisor,
 	type SuggestedTask,
 	sendControl,
@@ -235,15 +237,36 @@ export async function messageQueueTask(scope: QueueScope, id: string, args: Acti
 	const message = text(args.text, "text").trim();
 	const task = await findQueueTask(scope, id);
 	if (!(await isTaskLive(scope, task))) throw notLive(task, "a message");
+	// DASH-10: an attempt paused now stops at the end of this turn and would never read the message: the next run reads
+	// only what is sent after it starts. Refused, rather than lost. A drained queue sends no pause, and its running
+	// attempt reads messages to its end.
+	if ((await pausingAttempts(scope.store)).has(id)) throw pausingRefusal(id);
 	return sendControl(scope.dir, { action: "message", taskId: id, text: message });
 }
 
-export function pauseQueue(scope: QueueScope, reason: string): Promise<QueuePause> {
+/** Why a message to an attempt that is stopping at the end of its turn for a pause is refused. */
+export function pausingRefusal(id: string): HttpError {
+	return new HttpError(
+		409,
+		`${id} is pausing and would stop before reading the message. Resume the queue first, then send it.`,
+	);
+}
+
+/**
+ * Drains the queue: it takes no new task, and the attempts a run is working finish (DASH-10 keeps this the queue's
+ * pause). The queue page's Drain, Fleet's Drain and a remote `queue.pause` drain; only a run page's Pause and
+ * `relay queue pause --now` stop a running attempt at the end of its turn (`pauseQueueNow`).
+ */
+export function drainQueue(scope: QueueScope, reason: string): Promise<QueuePause> {
 	return scope.store.pause(reason);
 }
 
-export function resumeQueue(scope: QueueScope): Promise<boolean> {
-	return refusedAsync(() => scope.store.resume());
+/**
+ * Lifts the queue's pause, drained or paused now, and lets an attempt still finishing the turn it was asked to pause at
+ * go on. `resumed` says whether the queue was paused; a quarantined queue is refused.
+ */
+export function resumeQueue(scope: QueueScope): Promise<{ resumed: boolean; commands: ControlCommand[] }> {
+	return refusedAsync(() => resumeQueueWork(scope.store));
 }
 
 /** The pid signalled, or undefined when no run was working the queue. */
@@ -366,7 +389,7 @@ export async function setLearningEnabled(
 	await settings.flush();
 }
 
-/** Every queue stops taking tasks; running attempts finish. */
+/** Every queue stops taking tasks; running attempts finish. Pause all drains every queue (DASH-10). */
 export async function pauseAllQueues(state: PanelState, reason: string): Promise<string[]> {
 	const keys = await state.queueKeys();
 	for (const key of keys) {
@@ -528,10 +551,20 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 	const scope = await openQueueScope(deps.state, deps.agentDir, command.queueKey);
 	switch (command.action) {
 		case "queue.pause":
-			await pauseQueue(scope, `paused from relayevals.com by ${by}`);
+			// A drain, as relayevals.com's Drain and its copy say (DASH-10). Pausing a live attempt now is the panel's and
+			// the terminal's; a remote command for it would need a new action on relayevals.com.
+			await drainQueue(scope, `paused from relayevals.com by ${by}`);
 			return applied("Paused the queue; running attempts finish.");
-		case "queue.resume":
-			return applied((await resumeQueue(scope)) ? "Resumed the queue." : "The queue was not paused.");
+		case "queue.resume": {
+			const { resumed, commands } = await resumeQueue(scope);
+			if (!resumed && commands.length === 0) return applied("The queue was not paused.");
+			const run = await runningSupervisor(scope.dir);
+			return applied(
+				run
+					? `Resumed the queue; the run working it goes on${commands.length > 0 ? " without pausing" : ""}.`
+					: "Resumed the queue. No run is working it: start one to go on, and a paused attempt resumes its session.",
+			);
+		}
 		case "queue.stop": {
 			const pid = await stopQueue(scope);
 			return applied(

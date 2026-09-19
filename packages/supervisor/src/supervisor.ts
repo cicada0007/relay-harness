@@ -151,6 +151,11 @@ export interface SupervisorSummary {
 	interrupted: number;
 	/** Attempts a person cancelled through the control channel. Their tasks are removed. */
 	cancelled?: number;
+	/**
+	 * Attempts a person paused through the control channel (DASH-10). Each is also counted as interrupted: its task went
+	 * back to the queue, and the next run resumes its session.
+	 */
+	paused?: number;
 	/** What this run's attempts spent on models, in US dollars. */
 	costUsd: number;
 	stopReason: StopReason;
@@ -405,6 +410,19 @@ async function runAttempt(
 			);
 			return;
 		}
+		if (result.paused !== undefined) {
+			await holdPaused(
+				options,
+				summary,
+				log,
+				task,
+				result.paused,
+				record("interrupted", {
+					detail: result.paused ? `paused by a person: ${result.paused}` : "paused by a person",
+				}),
+			);
+			return;
+		}
 		if (result.providerLimit) {
 			await holdForProviderLimit(
 				options,
@@ -565,6 +583,36 @@ async function holdForProviderLimit(
 		reason: `the model provider's usage limit: ${limit.message}`,
 	});
 	log(`${task.id} back in the queue, and the run stops: ${limit.message}`);
+}
+
+/**
+ * A person paused the attempt through the control channel (DASH-10). Its session stopped at the end of a turn, so the
+ * task goes back to the queue without spending its attempt, as after a provider's usage limit, and the next run resumes
+ * the session with what its checkpoint says it used (D-40, D-42). The pause came with the queue's own, so this run
+ * claims nothing more and stops with "the queue was paused".
+ */
+async function holdPaused(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	task: Task,
+	reason: string,
+	held: AttemptRecord,
+): Promise<void> {
+	const saved = await options.store.update(task.id, (current) => {
+		current.status = "queued";
+		current.history.push(held);
+	});
+	summary.interrupted++;
+	summary.paused = (summary.paused ?? 0) + 1;
+	await emit(options, log, saved, attemptFinished(held));
+	await emit(options, log, saved, {
+		type: "task.paused",
+		attempt: held.attempt,
+		...(held.turns === undefined ? {} : { turns: held.turns }),
+		...(reason ? { reason } : {}),
+	});
+	log(`${task.id} paused at the end of its turn, back in the queue; the next run resumes its session`);
 }
 
 /**
