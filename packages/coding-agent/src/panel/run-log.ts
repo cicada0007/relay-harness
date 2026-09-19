@@ -105,6 +105,11 @@ export class RunLogTail {
 		return next.log;
 	}
 
+	/** How many logs it holds. */
+	get size(): number {
+		return this.cursors.size;
+	}
+
 	/** Lets go of the logs under a folder that are no longer there: runs pruned while the panel was open. */
 	forgetMissing(folder: string, present: ReadonlySet<string>): void {
 		for (const file of this.cursors.keys()) {
