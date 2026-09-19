@@ -169,7 +169,7 @@ describe("fleet snapshot", () => {
 				finishedAt: Date.now(),
 				outcome: "gate_failed",
 				costUsd: 1.25,
-				// DASH-07 keeps token buckets on this machine: numbers could be sent, but this slice sends none.
+				// Token buckets are numbers, and go with the run and the window since PRO-05 (fleet-usage.test.ts).
 				tokens: { input: 101_101, output: 202_202, cacheRead: 303_303, cacheWrite: 404_404 },
 				turns: 12,
 				failingCommand: "SECRET-COMMAND npm test",
@@ -238,7 +238,6 @@ describe("fleet snapshot", () => {
 		expect(body).not.toContain(scratch.root);
 		expect(body).not.toContain("tiny/src");
 		expect(body).not.toContain("relay/x");
-		for (const leak of ["cacheWrite", "cacheRead", "101101", "404404"]) expect(body).not.toContain(leak);
 		for (const leak of [".jsonl", "sessionFile", "attempt.session"]) expect(body).not.toContain(leak);
 
 		expect(snapshot.schema).toBe(FLEET_SNAPSHOT_SCHEMA);
@@ -277,6 +276,12 @@ describe("fleet snapshot", () => {
 		expect(queue?.runs).toEqual([
 			expect.objectContaining({ id: RUN_ID, state: "finished", parked: 1, cancelled: 2, models: ["p/worker"] }),
 		]);
+		expect(queue?.runs[0]?.usage?.tokens).toEqual({
+			input: 101_101,
+			output: 202_202,
+			cacheRead: 303_303,
+			cacheWrite: 404_404,
+		});
 		expect(snapshot.spend.monthUsd).toBeCloseTo(1.25);
 		expect(snapshot.spend.byRepo).toEqual({ tiny: 1.25 });
 		expect(snapshot.indicators.map((tile) => tile.id)).toEqual(["horizon", "unattended", "learning", "cost"]);

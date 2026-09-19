@@ -279,6 +279,8 @@ Tokens come from the same attempt records, each counted on the day it ended, for
 
 `GET /api/usage?from=2026-09-01&to=2026-09-18&group=model` answers the same; `group` is `day`, `repo` or `model`. The range and each row carry `tokens`: `buckets` (absent when no attempt there recorded any), `counted` and `unknown`.
 
+With [remote sync](remote.md) on, relayevals.com/control/usage shows this page's last 30 days by model, with the price sheet, and its Runs page shows each run's turns, budgets that bound and tokens: the figures this machine sends, never worked out again.
+
 ### Fleet
 
 This machine:

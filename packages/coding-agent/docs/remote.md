@@ -41,8 +41,13 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its pull request link, and the task it builds on or was split from;
   - how its last attempt ended, and why it was parked, as one line with anything that looks like a file path replaced by "…";
   - the latest turn and spend of a running attempt.
-- **Each run** (the last 50 per repository): its id, state, start and finish times, why it stopped, how many tasks it verified, parked and cancelled, its spend, the models it used, and how many tasks it touched.
+- **Each run** (the last 50 per repository): its id, state, start and finish times, why it stopped, how many tasks it verified, parked and cancelled, its spend, the models it used, and how many tasks it touched. Also, from its attempt records, the numbers the panel's Runs table shows beside its spend:
+  - the turns its attempts used;
+  - how many of its attempts each budget stopped: turns, time or spend;
+  - its tokens by bucket (input, output, cache reads, cache writes), and how many attempts were logged before relay recorded tokens, so theirs are unknown.
 - **Spend:** today, the last 7 days and the last 30 days, by repository, by model and by day.
+- **Usage:** the last 30 days as the panel's [Usage page](panel.md#usage) counts them: spend on runs and on planning, how many runs spent, tasks verified and cost per resolved task, how many attempts ended and how many each budget stopped, and tokens by bucket, in all and by model. relayevals.com/control/usage shows these as they are sent, and adds machines together; it works nothing out again.
+- **The price sheet:** the day the model catalogue this relay ships read its prices, when this machine's `models.json` (which can set prices of its own) last changed, and the price per million tokens of each catalogue model the last 30 days' spend went to, marked as from the catalogue or from `models.json`. A model you defined yourself is counted there, never named. relayevals.com only shows these rates: every dollar it shows is one this machine worked out when the turn ran.
 - **Ceilings:** the organization's turns and spend per task, spend per day and month, autonomy level, and retention.
 - **The Overview's four indicators**, with their counter-indicators, as the panel shows them. The task horizon goes without its number for now: relayevals.com cannot show it yet, so the site sees its counter and whether it is measured.
 - **Models:** the default model, the tiers, which providers are connected and how (a subscription, a key or the environment; never the key), and how each model has done.
@@ -63,6 +68,10 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - a key, token or password.
 
 The snapshot is limited to 512 KB. When a machine has more than fits, the oldest finished tasks go first, then the oldest runs; the counts stay whole.
+
+## When relayevals.com is older than this relay
+
+relayevals.com refuses a whole snapshot that carries a field it does not know, so nothing it was never meant to take can slip through. A relay newer than the site would then be refused on every sync. Instead, the agent sends the snapshot again at once without the fields added since the snapshot's format first shipped, or without just the ones the site names as unknown, and syncs everything else. It leaves them out for an hour, then offers them again, so they arrive within the hour of the site taking them. `remote.log` says so: "relayevals.com does not take usage yet; synced without it, and offers it again in an hour".
 
 ## The background agent
 
