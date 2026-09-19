@@ -102,7 +102,7 @@ A running attempt is reached through the queue's control channel (`control.jsonl
 ### Runs
 
 Every queue run on the machine, filterable by repository, state, model and date, and the interactive sessions the daemons hold. A run opens on:
-- **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail. The page reads the run's log once; after that, the run's own live stream sends only the records appended since, within a second or two of the run writing them, and the timeline keeps growing while you search it.
+- **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail. The page reads the run's log once; after that, the run's own live stream sends only the records appended since, within a second or two of the run writing them, and the timeline keeps growing while you search it. It shows the latest 200 lines; **Show 200 earlier lines** adds more, and search looks through the whole run.
 - **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, and the Decider's review.
 - **Report:** the run report.
 

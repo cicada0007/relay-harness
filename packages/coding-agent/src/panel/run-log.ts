@@ -99,7 +99,11 @@ export class RunLogTail {
 	/** Lets go of the logs under a folder that are no longer there: runs pruned while the panel was open. */
 	forgetMissing(folder: string, present: ReadonlySet<string>): void {
 		for (const file of this.cursors.keys()) {
-			if (file.startsWith(folder) && !present.has(file)) this.cursors.delete(file);
+			if (!file.startsWith(folder) || present.has(file)) continue;
+			// Remembered as gone, as a read that finds no file does, so a log written again under its name counts as new.
+			const cursor = this.cursors.get(file);
+			if (cursor) this.gone.set(file, cursor.log.generation);
+			this.cursors.delete(file);
 		}
 	}
 }

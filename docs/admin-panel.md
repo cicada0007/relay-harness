@@ -61,15 +61,14 @@ The server holds no task titles, prompts, file paths, branch names or run logs, 
 Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Measured on 19 Sep 2026 with 5,001 runs and one run of 15,000 events (D-53's amendment):
 - listing every run takes about 100 ms once read, and 580 ms for the first read, which the panel now does at start;
 - a 15,000-event run detail takes 17 ms cold and 6 ms warm on the server;
-- a record reaches an open page in under two seconds, which a test holds to.
-
-What misses the target is the browser drawing a 15,000-line timeline, in about 3.6 s. That is the timeline's paging (below), not reading.
+- a record reaches an open page in under two seconds, which a test holds to;
+- that run's page draws its timeline in about 40 ms. Drawing all 15,000 lines took about 3.6 s, so the timeline is paged (below).
 
 **The frontend is small and has no framework.**
 - Static HTML plus TypeScript modules, bundled by the harness's existing esbuild step (`packages/coding-agent/scripts/bundle.mjs`).
 - One stylesheet in Relay's design tokens, with light and dark themes and verdict colours only inside terminal blocks.
 - Keyboard first: j/k, /, Enter.
-- The run timeline is not virtualised. It renders every event of the run, with each task's consecutive turn updates folded into one line. A live run's page reads the log once and then gets only the records appended since, pushed over the run's own stream.
+- The run timeline is paged, not virtualised. It draws the latest 200 lines, with each task's consecutive turn updates folded into one line, and **Show 200 earlier lines** adds more; search and the task filter look through every event. A live run's page reads the log once and then gets only the records appended since, pushed over the run's own stream.
 - No React: the panel is optional and must stay small, and the last dashboard was vanilla too.
 
 ## 2. Where this plan changes the brief

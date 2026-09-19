@@ -86,21 +86,29 @@ export async function openLiveStream(route: StreamRoute, context: LiveStreamCont
 	openStream(context, runPush(state, route.key, route.runId, resumeFrom(context)));
 }
 
+/** Where a run's stream starts: after `next` records of the log as it stood at `generation`, when that is known. */
+interface Resume {
+	next: number;
+	generation?: number;
+}
+
 /**
  * The record a run's stream starts after: the last id the browser saw when it reconnects, or else the `from` the page
- * asked for, which is the `next` of the answer it already has.
+ * asked for, which is the `next` of the answer it already has. An id is `<generation>.<count>`, so a browser that
+ * reconnects after its log was read again from the start gets it whole rather than records at old indexes.
  */
-function resumeFrom({ request, url }: LiveStreamContext): number {
+export function resumeFrom({ request, url }: Pick<LiveStreamContext, "request" | "url">): Resume {
 	const lastEventId = request.headers["last-event-id"];
-	const text = (typeof lastEventId === "string" ? lastEventId : undefined) ?? url.searchParams.get("from") ?? "0";
-	const from = Number.parseInt(text, 10);
-	return Number.isInteger(from) && from > 0 ? from : 0;
+	const resumed = typeof lastEventId === "string" ? /^(\d+)\.(\d+)$/.exec(lastEventId) : null;
+	if (resumed) return { generation: Number(resumed[1]), next: Number(resumed[2]) };
+	const from = Number.parseInt(url.searchParams.get("from") ?? "0", 10);
+	return { next: Number.isInteger(from) && from > 0 ? from : 0 };
 }
 
 /** Pushes the records appended to a run's log, with its summary and state when they change. */
-function runPush(state: PanelState, key: string, runId: string, from: number): Push {
-	let next = from;
-	let generation: number | undefined;
+function runPush(state: PanelState, key: string, runId: string, resume: Resume): Push {
+	let next = resume.next;
+	let generation = resume.generation;
 	let reportSent = false;
 	let shown = "";
 	return async (send) => {
@@ -117,7 +125,7 @@ function runPush(state: PanelState, key: string, runId: string, from: number): P
 		next = detail.next;
 		if (detail.reportHtml) reportSent = true;
 		const tail: PanelRunTail = { ...detail, from: start };
-		send("records", JSON.stringify(tail), String(detail.next));
+		send("records", JSON.stringify(tail), `${log.generation}.${detail.next}`);
 	};
 }
 
@@ -158,6 +166,9 @@ function openStream(context: LiveStreamContext, push?: Push): void {
 	let pushedAt = 0;
 	let polling = false;
 	const poll = async () => {
+		// A page that is not reading what it was sent gets nothing more until it has: nothing piles up in memory, and
+		// what it missed arrives in the next message, since each is built from the log as it stands.
+		if (response.writableNeedDrain) return;
 		const now = await state.fingerprint();
 		const changed = now !== fingerprint;
 		if (changed) {

@@ -329,9 +329,15 @@ describe("the panel's run summaries", () => {
 			[RUN_ID, false],
 			[other, false],
 		]);
+		const before = await state.runLog(QUEUE_KEY, other);
 		rmSync(join(dir, "runs", other), { recursive: true });
 		expect((await state.runs(QUEUE_KEY)).map((run) => run.id)).toEqual([RUN_ID]);
 		expect(await state.runDetail(QUEUE_KEY, other)).toBeUndefined();
+
+		// Written again under the same name after the list let it go: a new log, so a page following it starts over.
+		mkdirSync(join(dir, "runs", other), { recursive: true });
+		writeFileSync(join(dir, "runs", other, "events.jsonl"), line({ ts: at(6), type: "run.started" }));
+		expect((await state.runLog(QUEUE_KEY, other))?.generation).toBeGreaterThan(before?.generation ?? 0);
 	});
 
 	it("lists every run with the models its attempts used, as a fresh read would", async () => {

@@ -3,7 +3,8 @@
  * nothing here shows raw JSON or a model's thinking.
  *
  * The page reads the log once, then its own stream pushes the records appended since (DASH-03): it never asks for the
- * log again, and a long run's timeline grows by the new lines only.
+ * log again. The timeline draws its latest lines only, a page of them at a time, so a day-long run of 15,000 records
+ * opens, and takes each new record, as fast as a short one (DASHBOARD §11).
  */
 
 import type { PanelEvent, PanelQueueDetail, PanelRunDetail, PanelRunTail } from "../../../src/panel/api-types.js";
@@ -14,6 +15,9 @@ import { ATTACHED_RUN_LIVE, act, FieldSet, meter, table } from "../ui.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "report";
+
+/** How many timeline lines are drawn at first, and how many more each "earlier" asks for (DASHBOARD §11). */
+export const TIMELINE_PAGE = 200;
 
 const MAJOR = new Set([
 	"run.started",
@@ -40,6 +44,8 @@ export function runView(key: string, runId: string): View {
 	let queue: PanelQueueDetail | undefined;
 	let tab: RunTab = "timeline";
 	let taskFilter = "";
+	/** How many of the latest timeline lines are drawn: drawing is what a long run's page costs, not reading. */
+	let drawn = TIMELINE_PAGE;
 	const events: PanelEvent[] = [];
 	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
 
@@ -299,23 +305,45 @@ export function runView(key: string, runId: string): View {
 		const shown = (
 			taskFilter ? events.filter((event) => !event.taskId || event.taskId === taskFilter) : events
 		).filter((event) => !needle || `${event.taskId ?? ""} ${describe(event)}`.toLowerCase().includes(needle));
+		const entries = groupProgress(shown);
+		const hidden = Math.max(0, entries.length - drawn);
 		replace(
 			timeline,
-			groupProgress(shown).map((entry) =>
-				h(
-					"li",
-					{ class: `event ${MAJOR.has(entry.event.type) ? "major" : ""}` },
-					h("time", { datetime: entry.event.ts }, clock(entry.event.ts)),
-					h("span", { class: "dot", "aria-hidden": "true" }),
+			hidden > 0
+				? h(
+						"li",
+						{ class: "event" },
+						h(
+							"button",
+							{
+								type: "button",
+								class: "quiet",
+								onclick: () => {
+									drawn += TIMELINE_PAGE;
+									renderTimeline();
+								},
+							},
+							`Show ${plural(Math.min(hidden, TIMELINE_PAGE), "earlier line")} (${hidden} not shown)`,
+						),
+					)
+				: null,
+			entries
+				.slice(hidden)
+				.map((entry) =>
 					h(
-						"div",
-						{ class: "what" },
-						entry.event.taskId ? h("span", { class: "task" }, entry.event.taskId) : null,
-						entry.turns ? describeTurns(entry.turns) : describe(entry.event),
-						entry.turns ? null : details(entry.event),
+						"li",
+						{ class: `event ${MAJOR.has(entry.event.type) ? "major" : ""}` },
+						h("time", { datetime: entry.event.ts }, clock(entry.event.ts)),
+						h("span", { class: "dot", "aria-hidden": "true" }),
+						h(
+							"div",
+							{ class: "what" },
+							entry.event.taskId ? h("span", { class: "task" }, entry.event.taskId) : null,
+							entry.turns ? describeTurns(entry.turns) : describe(entry.event),
+							entry.turns ? null : details(entry.event),
+						),
 					),
 				),
-			),
 		);
 	}
 

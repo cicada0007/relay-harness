@@ -600,7 +600,8 @@ describe("relay panel server", () => {
 		expect(tail).toMatchObject({ from: 5, next: 6, events: [{ type: "review.final", summary: "Looks right" }] });
 		// The report came once; it is not sent again with each record.
 		expect(tail.reportHtml).toBeUndefined();
-		expect(arrived.id).toBe("6");
+		// The id names the log's generation and its record count, for a browser that reconnects.
+		expect(arrived.id).toBe("0.6");
 		expect(tail.run.costUsd).toBe(0.4);
 
 		// A log that starts over comes whole, from 0.
@@ -609,6 +610,23 @@ describe("relay panel server", () => {
 			(await stream.next((message) => message.event === "records" && message.data.includes('"from":0'))).data,
 		) as PanelRunTail;
 		expect(reset).toMatchObject({ from: 0, next: 1, events: [{ type: "run.started", model: "p/x" }] });
+		// A browser that reconnects with an id from before the log started over gets it whole, not old indexes, even
+		// once the new log is longer than the old one was.
+		appendFileSync(
+			file,
+			[1, 2, 3, 4, 5, 6]
+				.map((turn) => `${JSON.stringify({ ts: "2026-09-17T10:01:00.000Z", type: "attempt.progress", turn })}\n`)
+				.join(""),
+		);
+		await stream.next((message) => message.event === "records" && message.data.includes('"next":7'));
+		const again = await openStream(port, `/api/queues/${QUEUE_KEY}/runs/${RUN_ID}/stream?from=0`, {
+			cookie,
+			"last-event-id": "0.6",
+		});
+		const whole = JSON.parse((await again.next((message) => message.event === "records")).data) as PanelRunTail;
+		expect(whole).toMatchObject({ from: 0, next: 7 });
+		expect(whole.events.map((event) => event.type)).toEqual(["run.started", ...Array(6).fill("attempt.progress")]);
+		again.close();
 
 		// Closing the page ends the stream on the server too.
 		stream.close();
@@ -618,7 +636,7 @@ describe("relay panel server", () => {
 	it("resumes a run's stream from the last record the browser saw", async () => {
 		const stream = await openStream(port, `/api/queues/${QUEUE_KEY}/runs/${RUN_ID}/stream?from=0`, {
 			cookie,
-			"last-event-id": "3",
+			"last-event-id": "0.3",
 		});
 		const first = JSON.parse((await stream.next((message) => message.event === "records")).data) as PanelRunTail;
 		expect(first.from).toBe(3);
