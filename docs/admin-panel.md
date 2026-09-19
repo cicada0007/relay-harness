@@ -56,7 +56,7 @@ Two rules from earlier work bind every page:
 
 The server holds no task titles, prompts, file paths, branch names or run logs, and this plan keeps it that way. Run detail stays on the machine that ran it.
 
-**No database at first.** The panel builds each view when a page asks for it, from the queue folders, and from the daemons for their sessions. What it keeps between requests is each run log's parsed records and its run's summary (DASH-03, D-64):
+**No database at first.** The panel builds each view when a page asks for it, from the queue folders, the saved sessions folder, and the daemons for the sessions they hold. What it keeps between requests is each run log's parsed records and its run's summary (DASH-03, D-64):
 - It reads every `events.jsonl` once at start, and after that from the byte where the last read stopped, parsing only the lines appended since. A last line without its newline yet waits for it.
 - A log that shrank, has another inode or birth time, or was rewritten in place (same size with a new modification time, or its first bytes changed) is read again from the start.
 - A run's summary is folded from the same new records, so listing every run costs a stat per log, not a read. A listing stats 16 logs at a time, and looks for runs pruned since only when a log the panel has read, listed or opened, is gone (DASH-04).
@@ -221,6 +221,7 @@ Each page lists what P1 can show from today's data, and what later phases add.
   - the task report and the run report, rendered.
 
   No model thinking is shown, and no raw JSON.
+- **DASH-09:** a view with one row per task session (each attempt, from its own records in the run's log, grouped under its run); the person's saved interactive sessions, opened read-only from their files a page at a time; and the run page's Changes tab, with each task branch's commits and one commit's diff at a time.
 - **P2:** pause, stop, message and raise budget, through the control channel.
 - **P6:** rewind.
 
@@ -296,6 +297,7 @@ PATCH /api/queues/{repo}/tasks/{id}        priority, move, budgets              
 POST /api/queues/{repo}/tasks/{id}/retry | split | cancel                           P2
 POST /api/queues/{repo}/pause | resume | run | stop                                 P2
 GET  /api/runs?repo=&state=&model=&window=&from=&to=&bound=   filtered as the Runs page filters (DASH-06)
+GET  /api/runs?view=sessions&…             adds a row per task session, from the attempt records (DASH-09)
 GET  /api/usage?from=&to=&group=day|repo|model     spend between two UTC days, from the reports' events (DASH-06), and tokens by bucket (DASH-07)
 GET  /api/prices                           the price sheet's date, and this machine's models.json (DASH-06)
 GET  /api/reports?repo=&kind=&since=&window=      every run and task report, newest first (DASH-08)
@@ -304,7 +306,10 @@ POST /api/reports/{run|task}/{repo}/{id}/needs-you/{key}/done   {done?, text?}: 
 GET  /api/runs/{repo}/{runId}              run.started, tasks, costs, report
 GET  /api/queues/{repo}/runs/{runId}/events?before=&after=&type=&task=&q=&limit=&turn=   pages of 200 (DASH-05)
 GET  /api/queues/{repo}/runs/{runId}/tasks what each task used in the run (DASH-05)
-GET  /api/sessions, /api/sessions/{id}     through the daemon client
+GET  /api/sessions?offset=&limit=          saved interactive sessions, newest first, with what the daemons hold (DASH-09)
+GET  /api/sessions/{id}?after=byte         one page of a session, read-only, from its file (DASH-09)
+GET  /api/queues/{repo}/runs/{runId}/commits            each task branch of the run and its commits (DASH-09)
+GET  /api/queues/{repo}/runs/{runId}/diff?commit=sha    one commit on the run's task branches, cut at 256 KB (DASH-09)
 POST /api/runs/{repo}/{runId}/control      pause | stop | message | budget          P2
 GET  /api/repos, /api/repos/{repo}/blueprint
 PUT  /api/repos/{repo}/blueprint; POST /api/repos/{repo}/verify                     P4
