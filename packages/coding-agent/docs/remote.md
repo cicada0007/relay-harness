@@ -90,7 +90,12 @@ relayevals.com refuses a whole snapshot that carries a field it does not know, s
   - `remote-state.json`: the last sync, the last error, and command results not yet sent;
   - `remote.pid`: the agent's process id;
   - `remote.log`: its output.
+  - `remote-nudge`: an empty file whose time says something changed, so a sync does not wait for the timer.
 - `relay remote status` shows whether sync and control are on, the account, whether the agent is running, when the last sync was, the last error, and how many command results are waiting to be sent.
+- **It also syncs when something happens**, not only every 30 seconds: when a session ends, when `/refine` writes, and when a schedule is added, named or cancelled. Those happen in other processes, so each touches `remote-nudge` in the agent folder and the agent notices. A machine with no sync agent running writes nothing at all.
+  - **A burst is one sync.** The file says "something changed", never how often, so ten events while the agent is waiting wake it once.
+  - **And never faster than every 20 seconds.** relayevals.com takes 20 syncs per 5 minutes from a machine; the floor holds this agent to 15, whatever happens on the machine. An event under the floor is not lost: the next sync carries it, because a snapshot is the whole machine and not a list of changes.
+  - **While the site is down, the timer is the only clock.** Events do not shorten a backoff, so an outage and a busy machine together cannot become a tight retry loop.
 - **When the site cannot be reached**, the agent waits and tries again: 30 seconds, then 1, 2 and 5 minutes. It never stops a run or the panel.
 - **When the sign-in is revoked** on relayevals.com, the agent stops and turns sync off. `relay remote status` then says: "The Relay sign-in was revoked; run relay remote on after signing in again."
 - **When you sign out** of Relay on this machine, the agent stops. It starts again with the next `relay panel` or `relay queue run` once you sign in.

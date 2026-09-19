@@ -9,6 +9,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { APP_NAME, getAgentDir } from "../../config.js";
+import { nudgeRemoteSync } from "../fleet/nudge.js";
 import {
 	getGlobalHarnessStateDir,
 	getHarnessStatePath,
@@ -194,6 +195,9 @@ export async function forgetLearningEntry(
 	}
 	delete state.entries[kind][id];
 	saveHarnessState(dir, state);
+	// What refine wrote is one of the numbers the fleet snapshot carries, so forgetting one is a change worth
+	// syncing sooner (PRO-06). The nudge writes nothing when no sync agent is running on this machine.
+	nudgeRemoteSync("refine", agentDir ?? getAgentDir());
 }
 
 function stateDir(agentDir: string | undefined): string {

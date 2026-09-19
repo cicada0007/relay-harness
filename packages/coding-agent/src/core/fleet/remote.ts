@@ -26,6 +26,7 @@ import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-
 import { SettingsManager } from "../settings-manager.js";
 import { applyFleetCommand, readFleetCommand } from "./actions.js";
 import { EXTENSION_RETRY_MS, refusedExtensions, refusedFields, withoutExtensions } from "./extensions.js";
+import { type RemoteNudges, watchRemoteNudges } from "./nudge.js";
 import {
 	isProcessAlive,
 	type RemoteSettings,
@@ -52,6 +53,12 @@ const DEFAULT_SYNC_SECONDS = 30;
 /** How long to wait after each failure in a row, in seconds. */
 const BACKOFF_SECONDS = [30, 60, 120, 300] as const;
 const MAX_SYNC_SECONDS = 3600;
+/**
+ * The shortest gap between two syncs, however many events arrive (PRO-06). relayevals.com takes 20 per 5 minutes per
+ * machine (`LIMITS.fleet`), so 20 seconds caps this loop at 15 of them and leaves the rest of the budget for the extra
+ * request PRO-05's extension retry can make.
+ */
+export const MIN_SYNC_GAP_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_COMMANDS = 50;
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -228,6 +235,11 @@ export interface RemoteLoopOptions {
 	startRun?: typeof startUnattendedRun;
 	/** What `schedule.*` commands go through (PRO-02); the machine's agent daemons by default, replaced by tests. */
 	schedules?: FleetScheduleControl;
+	/**
+	 * What says an event happened between timer ticks (PRO-06); the agent folder's nudge file by default. `false`
+	 * leaves the loop on its timer alone, which is what a machine whose file system has neither watch nor stat wants.
+	 */
+	nudges?: RemoteNudges | false;
 }
 
 export type RemoteLoopEnd = "aborted" | "disabled" | "signed-out" | "revoked";
@@ -245,61 +257,120 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 	const home = options.home ?? join(agentDir, "supervisor");
 	const services = options.services ?? defaultServices(agentDir, home);
 	const audit = new AuditLog(panelAuditFile(agentDir));
+	const nudges = options.nudges === false ? undefined : (options.nudges ?? watchRemoteNudges(agentDir));
 	let failures = 0;
 	let lastError: string | undefined;
 	let held: HeldExtensions | undefined;
-	while (!options.signal.aborted) {
-		const settings = await readRemoteSettings(agentDir);
-		if (!settings.enabled) {
-			log("remote sync is off; stopping");
-			return "disabled";
-		}
-		const account = loadRelayAccount(relayAccountPath(agentDir));
-		if (!account) {
-			await recordFailure(agentDir, now(), SIGNED_OUT_MESSAGE);
-			log(SIGNED_OUT_MESSAGE);
-			return "signed-out";
-		}
-		const tick = await syncOnce({
-			agentDir,
-			home,
-			settings,
-			account,
-			services,
-			fetchImpl,
-			now,
-			audit,
-			options,
-			held,
-		});
-		if (tick.kind === "revoked") {
-			await writeRemoteSettings(agentDir, { ...settings, enabled: false });
-			log(REVOKED_MESSAGE);
-			return "revoked";
-		}
-		let waitSeconds: number;
-		if (tick.kind === "synced") {
-			failures = 0;
-			if (lastError) log("synced again");
-			lastError = undefined;
-			held = tick.held;
-			if (tick.withheld) {
-				log(
-					`relayevals.com does not take ${tick.withheld.join(", ")} yet; synced without ${tick.withheld.length === 1 ? "it" : "them"}, and offers ${tick.withheld.length === 1 ? "it" : "them"} again in an hour`,
-				);
+	/** When the last attempt started, which is what the floor between syncs is measured from. */
+	let lastAttemptAt = 0;
+	try {
+		while (!options.signal.aborted) {
+			const settings = await readRemoteSettings(agentDir);
+			if (!settings.enabled) {
+				log("remote sync is off; stopping");
+				return "disabled";
 			}
-			if (tick.applied > 0) log(`applied or refused ${tick.applied} ${tick.applied === 1 ? "command" : "commands"}`);
-			waitSeconds = tick.nextSyncSeconds;
-		} else {
-			failures++;
-			if (tick.message !== lastError) log(`sync failed: ${tick.message}`);
-			lastError = tick.message;
-			const backoff = BACKOFF_SECONDS[Math.min(failures, BACKOFF_SECONDS.length) - 1] ?? DEFAULT_SYNC_SECONDS;
-			waitSeconds = Math.max(backoff, tick.retryAfterSeconds ?? 0);
+			const account = loadRelayAccount(relayAccountPath(agentDir));
+			if (!account) {
+				await recordFailure(agentDir, now(), SIGNED_OUT_MESSAGE);
+				log(SIGNED_OUT_MESSAGE);
+				return "signed-out";
+			}
+			// Taken BEFORE the snapshot is read: an event that happens while this sync runs is not in it, and wakes the next.
+			nudges?.take();
+			lastAttemptAt = now();
+			const tick = await syncOnce({
+				agentDir,
+				home,
+				settings,
+				account,
+				services,
+				fetchImpl,
+				now,
+				audit,
+				options,
+				held,
+			});
+			if (tick.kind === "revoked") {
+				await writeRemoteSettings(agentDir, { ...settings, enabled: false });
+				log(REVOKED_MESSAGE);
+				return "revoked";
+			}
+			let waitSeconds: number;
+			if (tick.kind === "synced") {
+				failures = 0;
+				if (lastError) log("synced again");
+				lastError = undefined;
+				held = tick.held;
+				if (tick.withheld) {
+					log(
+						`relayevals.com does not take ${tick.withheld.join(", ")} yet; synced without ${tick.withheld.length === 1 ? "it" : "them"}, and offers ${tick.withheld.length === 1 ? "it" : "them"} again in an hour`,
+					);
+				}
+				if (tick.applied > 0)
+					log(`applied or refused ${tick.applied} ${tick.applied === 1 ? "command" : "commands"}`);
+				waitSeconds = tick.nextSyncSeconds;
+			} else {
+				failures++;
+				if (tick.message !== lastError) log(`sync failed: ${tick.message}`);
+				lastError = tick.message;
+				const backoff = BACKOFF_SECONDS[Math.min(failures, BACKOFF_SECONDS.length) - 1] ?? DEFAULT_SYNC_SECONDS;
+				waitSeconds = Math.max(backoff, tick.retryAfterSeconds ?? 0);
+			}
+			await waitForNextSync({
+				ms: Math.min(waitSeconds, MAX_SYNC_SECONDS) * 1000,
+				signal: options.signal,
+				sleep,
+				now,
+				lastAttemptAt,
+				// A FAILED SYNC LEAVES THE TIMER ALONE. Backing off is what a site that is down asks for, and a burst of
+				// events while it is down must not turn that into a tight retry loop; the nudge waits for the backoff and
+				// the next sync carries everything anyway.
+				...(tick.kind === "synced" && nudges ? { nudges } : {}),
+			});
 		}
-		await sleep(Math.min(waitSeconds, MAX_SYNC_SECONDS) * 1000, options.signal);
+		return "aborted";
+	} finally {
+		nudges?.close();
 	}
-	return "aborted";
+}
+
+/**
+ * How long until the next sync: the server's interval, or the moment an event says there is something new (PRO-06).
+ *
+ * THE FLOOR IS WHAT KEEPS A BURST INSIDE THE SITE'S BUDGET. relayevals.com takes 20 syncs per 5 minutes from one
+ * machine; `MIN_SYNC_GAP_MS` is 20 seconds, so 15 is the most this loop can attempt in any 5 minutes however many
+ * events arrive — leaving room for the extra request an extension retry makes (PRO-05) and for clock jitter. Events
+ * that arrive under the floor are not lost: the file still says something happened, and the sync that follows the
+ * floor carries all of them, because a snapshot is the whole machine and not a list of changes.
+ */
+async function waitForNextSync(input: {
+	ms: number;
+	signal: AbortSignal;
+	sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+	now: () => number;
+	lastAttemptAt: number;
+	nudges?: RemoteNudges;
+}): Promise<void> {
+	const { nudges } = input;
+	if (!nudges) {
+		await input.sleep(input.ms, input.signal);
+		return;
+	}
+	const stop = new AbortController();
+	const signal = AbortSignal.any([input.signal, stop.signal]);
+	let woke: "timer" | "event";
+	try {
+		woke = await Promise.race([
+			input.sleep(input.ms, signal).then((): "timer" => "timer"),
+			nudges.wait(signal).then((): "event" => "event"),
+		]);
+	} finally {
+		stop.abort();
+	}
+	if (woke === "timer" || input.signal.aborted) return;
+	const floor = MIN_SYNC_GAP_MS - (input.now() - input.lastAttemptAt);
+	if (floor > 0) await input.sleep(floor, input.signal);
 }
 
 /** Extensions the site refused, left out of each snapshot until `until` (extensions.ts). */

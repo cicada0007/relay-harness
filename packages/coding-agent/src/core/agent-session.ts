@@ -145,6 +145,7 @@ import {
 	wrapRegisteredTools,
 } from "./extensions/index.js";
 import { emitSessionShutdownEvent } from "./extensions/runner.js";
+import { nudgeRemoteSync } from "./fleet/nudge.js";
 import {
 	createGoalContextMessage,
 	emptyGoalState,
@@ -8543,6 +8544,9 @@ export class AgentSession {
 			if (targetScope === "global") {
 				appendGlobalRefinement(globalHarnessStateDir, result);
 			}
+			// REFINE WROTE, SO SYNC SOONER (PRO-06, LOGIN_BUILD §10). relayevals.com counts what refine wrote and never
+			// reads one; the nudge writes nothing when no sync agent is running on this machine.
+			nudgeRemoteSync("refine");
 			let refinementAuditAppendError: { error: unknown } | undefined;
 			try {
 				this.sessionManager.appendCustomEntry("relay.refinement", result);
