@@ -11,6 +11,10 @@
  *
  * Read-only: nothing here changes the session or sends it anywhere, and a model's thinking is never shown. A long text
  * is cut to fit, and Show more reads the rest of that one record.
+ *
+ * DASH-12: a check's line opens the file it kept (`artifact-viewer.ts`), and the session's subagents are a tree above
+ * the timeline, each with its model, turns, tokens, cost and how it ended. Each opens here too, as the same view over
+ * its own session (`?agent=sub-…/sub-…`), with the tree to go back up.
  */
 
 import type {
@@ -18,6 +22,8 @@ import type {
 	PanelEvent,
 	PanelSessionEvents,
 	PanelSessionText,
+	PanelSubagentNode,
+	PanelSubagentTree,
 } from "../../../src/panel/api-types.js";
 import {
 	isSessionTurn,
@@ -27,8 +33,9 @@ import {
 } from "../../../src/panel/session-timeline.js";
 import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
+import { lineArtifacts } from "../artifact-viewer.js";
 import { h, onEnter, replace, statusChip, toast } from "../dom.js";
-import { bytes, DASH, plural, shortModel, usd } from "../format.js";
+import { bytes, DASH, plural, shortModel, tokenCount, tokenTotal, usd } from "../format.js";
 import { TimelineStore } from "../timeline-store.js";
 import { TimelineView } from "../timeline-view.js";
 import { FieldSet, pageHead } from "../ui.js";
@@ -52,10 +59,18 @@ export function attemptSessionView(
 	taskId: string,
 	attempt: number,
 	fileParam?: string,
+	agentParam?: string,
 ): View {
-	const base = `${queuePath(key)}/runs/${encodeURIComponent(runId)}/sessions/${encodeURIComponent(taskId)}/${attempt}`;
+	const runPath = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
+	const base = `${runPath}/sessions/${encodeURIComponent(taskId)}/${attempt}`;
+	/** DASH-12: the subagent shown, by its folders below the attempt's session; none shows the session itself. */
+	const agent = agentParam || undefined;
+	const agentQuery = agent ? `&agent=${encodeURIComponent(agent)}` : "";
 	const runHref = `#/${queuePath(key)}/runs/${encodeURIComponent(runId)}?task=${encodeURIComponent(taskId)}`;
 	let about: PanelAttemptSession | undefined;
+	/** The session file's subagents, and the one shown, when a subagent is (DASH-12). */
+	let tree: PanelSubagentTree | undefined;
+	let node: PanelSubagentNode | undefined;
 	/** Which of the attempt's session files the page shows. */
 	let file = 0;
 	let live = false;
@@ -82,13 +97,16 @@ export function attemptSessionView(
 	};
 	const store = new TimelineStore(
 		async (query) =>
-			took(await api.get<PanelSessionEvents>(`${base}/events?file=${file}${query ? `&${query}` : ""}`)),
+			took(await api.get<PanelSessionEvents>(`${base}/events?file=${file}${agentQuery}${query ? `&${query}` : ""}`)),
 		(event, turn) => isSessionTurn(event, turn, attempt),
 	);
 	const timeline = new TimelineView(store, (error) => toast(error.message, "error"), {
 		start: "Start of the session.",
 		more: (event: PanelEvent) =>
-			api.get<PanelSessionText>(`${base}/record?file=${file}&at=${numberOf(event.at)}&part=${numberOf(event.part)}`),
+			api.get<PanelSessionText>(
+				`${base}/record?file=${file}${agentQuery}&at=${numberOf(event.at)}&part=${numberOf(event.part)}`,
+			),
+		artifact: lineArtifacts(runPath),
 	});
 
 	// THE PAGE'S PARTS, MADE ONCE
@@ -97,6 +115,7 @@ export function attemptSessionView(
 	const head = h("div");
 	const filesBox = h("div");
 	const noteBox = h("div");
+	const treeBox = h("div");
 	const search = fields.input("search", {
 		type: "search",
 		placeholder: "Search this session",
@@ -181,7 +200,9 @@ export function attemptSessionView(
 			for (let page = 0; page < CATCH_UP_PAGES && !disposed; page++) {
 				const from = store.next;
 				const answer = took(
-					await api.get<PanelSessionEvents>(`${base}/events?file=${file}&after=${from - 1}&limit=200`),
+					await api.get<PanelSessionEvents>(
+						`${base}/events?file=${file}${agentQuery}&after=${from - 1}&limit=200`,
+					),
 				);
 				const applied = store.apply({
 					events: answer.records.map((record) => record.event),
@@ -225,9 +246,13 @@ export function attemptSessionView(
 	 */
 	async function ended(): Promise<void> {
 		about = await api.get<PanelAttemptSession>(base).catch(() => about);
+		// DASH-12: and its subagents again, which it may have started while the page followed it.
+		tree = await api.get<PanelSubagentTree>(`${base}/tree?file=${file}`).catch(() => tree);
+		if (agent && tree) node = findNode(tree.root, agent) ?? node;
 		headShown = "";
 		drawHead();
 		drawFiles();
+		drawTree();
 		await catchUp();
 	}
 
@@ -242,7 +267,13 @@ export function attemptSessionView(
 			const page = await timeline.loadOlder(turn);
 			index = page?.turnIndex;
 			if (index === undefined) {
-				if (page) toast(`Attempt ${attempt} made no turn ${turn} in this session.`);
+				if (page) {
+					toast(
+						node
+							? `This subagent made no turn ${turn}.`
+							: `Attempt ${attempt} made no turn ${turn} in this session.`,
+					);
+				}
 				return;
 			}
 			await loadDownTo(index);
@@ -269,6 +300,10 @@ export function attemptSessionView(
 
 	function drawHead(): void {
 		if (!about) return;
+		if (node) {
+			drawSubagentHead(about, node);
+			return;
+		}
 		const current = about.files[file];
 		attemptStart.hidden = !starts.some((known) => known.attempt === attempt);
 		// Its size is said once the attempt has ended: a head drawn again every two seconds would take the keyboard off
@@ -305,9 +340,106 @@ export function attemptSessionView(
 		);
 	}
 
+	/** A subagent's head: who it is, what it used, how it ended, and the way back up to its parent. */
+	function drawSubagentHead(about: PanelAttemptSession, shown: PanelSubagentNode): void {
+		const signature = JSON.stringify(["agent", live, live ? 0 : read]);
+		if (signature === headShown) return;
+		headShown = signature;
+		const parent = shown.path.split("/").slice(0, -1).join("/");
+		replace(
+			head,
+			pageHead(
+				"Subagent session · read-only",
+				shown.name,
+				[
+					h("span", { class: "mono" }, [shown.path, shortModel(shown.model)].filter(Boolean).join(" · ")),
+					" ",
+					outcomeChip(shown, about.state === "running"),
+					` ${nodeFacts(shown)}. Started by attempt ${attempt} of ${about.title ?? taskId}. Read from this machine's saved session. Nothing here changes it or sends it anywhere.`,
+				],
+				[
+					h(
+						"a",
+						{ class: "button quiet", href: sessionHref(parent) },
+						parent ? "Its parent" : "The attempt's session",
+					),
+					h("a", { class: "button quiet", href: runHref }, "Back to the run"),
+				],
+			),
+		);
+	}
+
+	/** The Session view of the agent `path` names below this session file; empty is the session itself. */
+	function sessionHref(path: string): string {
+		return `${attemptSessionHref(key, runId, taskId, attempt)}?file=${file}${path ? `&agent=${encodeURIComponent(path)}` : ""}`;
+	}
+
+	/** The session's subagents, parent above children, each opening its own session here. */
+	function drawTree(): void {
+		if (!tree || (tree.root.children.length === 0 && !tree.root.note)) {
+			replace(treeBox);
+			return;
+		}
+		const running = about?.state === "running";
+		const line = (each: PanelSubagentNode): HTMLElement => {
+			const here = each.path === (agent ?? "");
+			const name = each.readable
+				? h("a", { href: sessionHref(each.path), ...(here ? { "aria-current": "page" } : {}) }, each.name)
+				: h("span", {}, each.name);
+			return h(
+				"div",
+				{ class: "node" },
+				name,
+				" ",
+				h(
+					"span",
+					{ class: "meta" },
+					[each.id, shortModel(each.model), nodeFacts(each), outcomeWords(each.outcome, running)]
+						.filter((part) => part && part !== DASH)
+						.join(" · "),
+				),
+				each.notice ? h("span", { class: "meta" }, ` · its parent says it ${each.notice}`) : null,
+				each.readable ? null : h("p", { class: "faint small" }, each.note ?? "Its session cannot be opened."),
+			);
+		};
+		const list = (nodes: readonly PanelSubagentNode[]): HTMLUListElement =>
+			h(
+				"ul",
+				{ class: "subagent-tree" },
+				nodes.map((each) => h("li", {}, line(each), each.children.length > 0 ? list(each.children) : null)),
+			);
+		const count = tree.shown - 1;
+		replace(
+			treeBox,
+			h(
+				"section",
+				{ class: "card subagents stack", "aria-label": "Subagents" },
+				h(
+					"div",
+					{ class: "row between baseline" },
+					h("h2", {}, "Subagents"),
+					h(
+						"span",
+						{ class: "faint small" },
+						`${plural(count, "subagent")} started with rlm(...), from this session's folder. Numbers are each agent's own model calls.`,
+					),
+				),
+				tree.root.note ? h("p", { class: "notice" }, tree.root.note) : null,
+				list([tree.root]),
+				tree.truncated
+					? h(
+							"p",
+							{ class: "faint small" },
+							"The panel lists 200 agents, eight levels deep. The rest are in the session's folder.",
+						)
+					: null,
+			),
+		);
+	}
+
 	/** The attempt's other session files, when a stuck session made it start a fresh one (D-43). */
 	function drawFiles(): void {
-		if (!about || about.files.length < 2) {
+		if (!about || about.files.length < 2 || node) {
 			replace(filesBox);
 			return;
 		}
@@ -385,8 +517,13 @@ export function attemptSessionView(
 			);
 		}
 		const current = about.files[file];
-		if (!current || current.readable) return undefined;
-		return h("div", { class: "empty" }, h("p", {}, current.note ?? "This session file cannot be opened."));
+		if (current && !current.readable) {
+			return h("div", { class: "empty" }, h("p", {}, current.note ?? "This session file cannot be opened."));
+		}
+		if (node && !node.readable) {
+			return h("div", { class: "empty" }, h("p", {}, node.note ?? "This subagent's session cannot be opened."));
+		}
+		return undefined;
 	}
 
 	function sourceNote(): HTMLElement | null {
@@ -401,18 +538,28 @@ export function attemptSessionView(
 	return {
 		element: root,
 		get title() {
-			return `Attempt ${attempt} session`;
+			return node ? `Subagent ${node.name}` : `Attempt ${attempt} session`;
 		},
 		async load() {
 			about = await api.get<PanelAttemptSession>(base);
 			const asked = fileParam === undefined ? Number.NaN : Number(fileParam);
 			file =
 				Number.isInteger(asked) && about.files.some((entry) => entry.n === asked) ? asked : about.files.length - 1;
+			if (about.files[file]?.readable) {
+				// A subagent's page needs its tree to know it; the session's own page does without one it cannot read.
+				const reading = api.get<PanelSubagentTree>(`${base}/tree?file=${file}`);
+				tree = agent ? await reading : await reading.catch(() => undefined);
+			}
+			if (agent) {
+				node = tree ? findNode(tree.root, agent) : undefined;
+				if (!node) throw new Error("This session has no such subagent.");
+			}
 			const gone = missing();
-			replace(noteBox, sourceNote());
+			replace(noteBox, node ? null : sourceNote());
+			drawTree();
 			if (gone) {
 				drawHead();
-				replace(root, head, filesBox, noteBox, gone);
+				replace(root, head, filesBox, noteBox, treeBox, gone);
 				drawFiles();
 				return;
 			}
@@ -420,7 +567,7 @@ export function attemptSessionView(
 			drawHead();
 			drawFiles();
 			drawChips();
-			replace(root, head, filesBox, noteBox, toolbar, timelineCard);
+			replace(root, head, filesBox, noteBox, treeBox, toolbar, timelineCard);
 			timeline.render();
 			schedule();
 		},
@@ -435,6 +582,48 @@ export function attemptSessionView(
 			timeline.dispose();
 		},
 	};
+}
+
+/** The agent `path` names in a tree, when it is there. */
+function findNode(root: PanelSubagentNode, path: string): PanelSubagentNode | undefined {
+	if (root.path === path) return root;
+	for (const child of root.children) {
+		const found = path === child.path || path.startsWith(`${child.path}/`) ? findNode(child, path) : undefined;
+		if (found) return found;
+	}
+	return undefined;
+}
+
+/** An agent's own turns, tokens and cost. */
+function nodeFacts(node: PanelSubagentNode): string {
+	return [
+		plural(node.turns, "turn"),
+		node.tokens ? `${tokenCount(tokenTotal(node.tokens))} tokens` : "",
+		node.costUsd === undefined ? "" : usd(node.costUsd),
+	]
+		.filter(Boolean)
+		.join(" · ");
+}
+
+function outcomeWords(outcome: PanelSubagentNode["outcome"], running: boolean): string {
+	switch (outcome) {
+		case "done":
+			return "ended";
+		case "failed":
+			return "failed";
+		case "cancelled":
+			return "cancelled";
+		case "unfinished":
+			return running ? "working, or stopped mid-turn" : "stopped mid-turn";
+		default:
+			return "no model call yet";
+	}
+}
+
+function outcomeChip(node: PanelSubagentNode, running: boolean): HTMLElement {
+	const words = outcomeWords(node.outcome, running);
+	if (node.outcome === "unfinished" && running) return statusChip("running", words);
+	return statusChip(node.outcome === "done" ? "verified" : node.outcome === "none" ? "queued" : "parked", words);
 }
 
 function numberOf(value: unknown): number {

@@ -26,6 +26,7 @@ import {
 	sentByBrowser,
 	sessionCookie,
 } from "./access.js";
+import { RawAnswer } from "./artifacts.js";
 import { AuditLog } from "./audit.js";
 import { CliJobs } from "./cli-jobs.js";
 import { PANEL_CLIENT_JS } from "./client-bundle.generated.js";
@@ -42,6 +43,7 @@ import { LOCAL_HEALTH_PATH, LOCAL_LINK_PATH, PANEL_HEALTH_NAME } from "./running
 import { SessionLogTail } from "./session-log.js";
 import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
+import { SessionSummaries } from "./subagents.js";
 import { TaskSuggestions } from "./suggestions.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -157,6 +159,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		suggestions: options.suggestions ?? new TaskSuggestions(),
 		reports: new PanelReports(state),
 		sessions: new SessionLogTail(),
+		subagents: new SessionSummaries(),
 		...(options.push ? { push: options.push } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 	};
@@ -254,6 +257,12 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		if (url.pathname.startsWith("/api/")) {
 			const body = method === "GET" || method === "HEAD" ? {} : await readJson(request);
 			const result = await route(services, method, url, body);
+			if (result instanceof RawAnswer) {
+				// DASH-12: a file a check kept, with the headers `artifacts.ts` gives it (text/plain or a download, sandboxed).
+				response.writeHead(200, { ...result.headers });
+				response.end(result.body);
+				return;
+			}
 			sendJson(response, 200, result);
 			return;
 		}

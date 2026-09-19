@@ -278,6 +278,16 @@ td .sub { font: 12px/1.4 var(--mono); color: var(--ink-faint); margin-top: 3px; 
 .event summary { font: 12px/1.4 var(--mono); color: var(--ink-faint); cursor: pointer; }
 .event .detail { margin-top: 6px; }
 .event .line-link { font: 12px/20px var(--mono); margin-left: 6px; white-space: nowrap; }
+/* DASH-12: a check's line opens the file it kept under it; a session's subagents are a tree above its timeline. */
+.event .line-button { margin-left: 6px; }
+.event .artifact-box { margin-top: 6px; }
+.artifact { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper); padding: 12px; }
+.artifact .meta, .subagent-tree .meta { font: 12px/1.5 var(--mono); color: var(--ink-faint); overflow-wrap: anywhere; }
+.artifact table.tests { font-size: 13px; }
+.artifact table.tests td { vertical-align: top; overflow-wrap: anywhere; }
+.subagent-tree { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 1px solid var(--rule); }
+.subagents > .subagent-tree { padding-left: 0; border-left: 0; }
+.subagent-tree .node { padding: 4px 0; font-size: 14px; }
 /* The run timeline scrolls in its own pane, newest last, and draws only the lines in view (DASH-05). */
 .timeline-card { padding: 12px 20px; }
 .timeline-pane { max-height: max(360px, calc(100vh - 320px)); overflow-y: auto; overscroll-behavior: contain; }

@@ -47,6 +47,7 @@ import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
 import type {
 	ControlCommandView,
+	PanelArtifactView,
 	PanelAttemptSession,
 	PanelAttemptSessionFile,
 	PanelBoard,
@@ -60,7 +61,9 @@ import type {
 	PanelRunTasks,
 	PanelSessionEvents,
 	PanelSessionText,
+	PanelSubagentTree,
 } from "./api-types.js";
+import { artifactAnswer, artifactView, type RawAnswer, readArtifact } from "./artifacts.js";
 import type { AuditLog } from "./audit.js";
 import type { CliJobs, CliJobView } from "./cli-jobs.js";
 import { readContract } from "./contract-view.js";
@@ -109,6 +112,7 @@ import { listSavedSessions, readSessionPage, sessionAfterOf, sessionsPageOf } fr
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
+import { type SessionSummaries, subagentSessionFile, subagentTree } from "./subagents.js";
 import type { TaskSuggestions } from "./suggestions.js";
 import { attemptStates } from "./task-sessions.js";
 import { taskUsageOf } from "./timeline.js";
@@ -136,6 +140,8 @@ export interface RouteServices {
 	reports: PanelReports;
 	/** The task sessions a page has opened, read on from where the last read stopped (DASH-11). */
 	sessions: SessionLogTail;
+	/** What each subagent's session file says, for an attempt's subagent tree (DASH-12). */
+	subagents: SessionSummaries;
 	/** Whether the person's token can push, for the contract's result (REPO-12); tests stand in for GitHub. */
 	push?: PushPorts;
 	/** Starts a queue run in the background; tests replace it. */
@@ -690,6 +696,10 @@ async function queueRoute(
 				// DASH-11: an attempt's session files, a page of one's lines, and the rest of a line cut to fit.
 				return attemptSessionRoute(services, key, dir, file, id, rest.slice(5), url.searchParams);
 			}
+			if (action === "artifacts" && (rest.length === 6 || (rest.length === 7 && rest[6] === "view"))) {
+				// DASH-12: a file a check kept, by its digest: the viewer's JSON, the file, or its download.
+				return artifactRoute(services, key, dir, id, rest[5] ?? "", rest.length === 7, url.searchParams);
+			}
 			if (action === "commits" || action === "diff") {
 				// DASH-09: the run's task branches and their commits, and one commit's diff.
 				return runChanges(services, key, file, id, action, url.searchParams);
@@ -720,6 +730,29 @@ async function runChanges(
 }
 
 /**
+ * ── A RUN'S ARTIFACTS BY DIGEST (DASHBOARD §10, DASH-12) ──
+ *
+ * `GET queues/<key>/runs/<id>/artifacts/<digest>` is the file a check kept (a text as text/plain, cut to fit; anything
+ * else, or `?download=1`, as a download), and `…/view` what the page's viewer shows of it. Only a digest the run's own
+ * log names, at the path its record gives, inside the run's folder, and only while its bytes still match
+ * (`artifacts.ts`).
+ */
+async function artifactRoute(
+	services: RouteServices,
+	key: string,
+	dir: string,
+	runId: string,
+	digest: string,
+	view: boolean,
+	params: URLSearchParams,
+): Promise<RawAnswer | PanelArtifactView> {
+	const log = await services.state.runLog(key, runId);
+	if (!log || log.events.length === 0) notFound("run");
+	const file = await readArtifact(join(dir, "runs", runId), log.events, digest);
+	return view ? artifactView(file) : artifactAnswer(file, params.get("download") === "1");
+}
+
+/**
  * ── AN ATTEMPT'S SESSION (DASHBOARD §4 Runs and §7, DASH-11) ──
  *
  * `GET queues/<key>/runs/<id>/sessions/<task>/<attempt>` lists the session files the attempt wrote; `…/events?file=`
@@ -727,6 +760,10 @@ async function runChanges(
  * The files are the ones the run's own log names for that attempt, or, in a log older than that link, the task's
  * latest session in the queue file. The page names a file by its place in that list, never by its path, and every
  * file is checked to be inside this queue's sessions folder, or the configured one, before it is opened.
+ *
+ * DASH-12: `…/tree?file=` is that file's subagent tree, and `events` and `record` take `agent=sub-…/sub-…` to read a
+ * subagent's own session instead: found below the file, and held to its parent's folder at every step
+ * (`subagents.ts`).
  */
 async function attemptSessionRoute(
 	services: RouteServices,
@@ -736,7 +773,7 @@ async function attemptSessionRoute(
 	runId: string,
 	[taskId = "", attemptText = "", sub]: string[],
 	params: URLSearchParams,
-): Promise<PanelAttemptSession | PanelSessionEvents | PanelSessionText> {
+): Promise<PanelAttemptSession | PanelSessionEvents | PanelSessionText | PanelSubagentTree> {
 	const { state } = services;
 	const attempt = /^\d{1,6}$/u.test(attemptText) ? Number(attemptText) : 0;
 	const log = await state.runLog(key, runId);
@@ -783,7 +820,10 @@ async function attemptSessionRoute(
 	const n = fileText === null ? paths.length - 1 : /^\d{1,3}$/u.test(fileText) ? Number(fileText) : -1;
 	const path = paths[n];
 	if (path === undefined) throw new HttpError(404, "This attempt has no such session file.");
-	const real = await containedSessionFile(path, folders);
+	const contained = await containedSessionFile(path, folders);
+	if (sub === "tree") return subagentTree(contained, services.subagents);
+	const agent = params.get("agent");
+	const real = agent === null || agent === "" ? contained : await subagentSessionFile(contained, agent);
 	if (sub === "events") {
 		const query = eventsQueryOf(params);
 		const page = sessionEventsPage(await services.sessions.read(real), query, attempt);

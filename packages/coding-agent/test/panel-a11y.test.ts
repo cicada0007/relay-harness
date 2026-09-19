@@ -11,7 +11,8 @@
  * server: every action on it is a native control or takes focus, the ones Tab does not reach are the tabs, which the
  * arrow keys move between, and each one does its work from the keyboard, Enter or Space as a browser sends them.
  * DASH-11 holds an attempt's Session view to the same: its chips, Show earlier, Go to turn, Start of the attempt, Latest
- * and each line's Show more, and its new style draws no colour but the tokens checked here.
+ * and each line's Show more, and its new style draws no colour but the tokens checked here. DASH-12 adds a check's
+ * file opened under its line (Show and Hide, Copy, Download, the XML) and the subagent tree's links.
  */
 
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -19,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PANEL_CSS } from "../src/panel/page.js";
+import { ARTIFACT_QUEUE, ARTIFACT_RUNS, writeArtifactScene } from "./panel-artifact-fixtures.js";
 import { type RunFixture, RunWriter, writeQueue, writeReport, writeRunLog } from "./panel-fixtures.js";
 import {
 	dispatch,
@@ -135,6 +137,28 @@ describe("the panel's contrast in both themes (WCAG 2.2 AA)", () => {
 		const rule = /\.event \.line-link \{[^}]*\}/u.exec(PANEL_CSS)?.[0] ?? "";
 		expect(rule).toContain("font:");
 		expect(rule).not.toMatch(/color|background|border/u);
+	});
+
+	it("gives a check's file and the subagent tree no colour of their own but the tokens above (DASH-12)", () => {
+		const rules = [...PANEL_CSS.matchAll(/^[^{}\n]*(?:\.artifact|\.subagent|\.line-button)[^{}\n]*\{[^}]*\}/gmu)].map(
+			(match) => match[0],
+		);
+		expect(rules.length).toBeGreaterThanOrEqual(5);
+		const checked = new Set<string>();
+		for (const [ink, surface] of TEXT) {
+			checked.add(ink);
+			checked.add(surface);
+		}
+		for (const rule of rules) {
+			for (const [, token] of rule.matchAll(/(?:color|background):\s*var\(--([a-z-]+)\)/gu)) {
+				expect(checked.has(token ?? ""), `${rule}: --${token}`).toBe(true);
+			}
+			expect(rule, rule).not.toMatch(/#[0-9a-f]{3,6}\b|rgb|hsl/iu);
+		}
+		// Its text is --ink-faint on --paper or --paper-raised, which the table above holds to 4.5:1.
+		expect(rules.join("\n")).toContain(
+			".artifact { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--paper);",
+		);
 	});
 
 	it("shows focus: a 2px ring on everything, a light one in terminal blocks, and nothing that hides it", () => {
@@ -525,5 +549,101 @@ describe("the Session view by keyboard (DASH-11)", () => {
 		press(button("Latest"), "Enter");
 		await page.idle();
 		expect(lines().at(-1)?.textContent).toContain("LONG-OUTPUT");
+	});
+});
+
+describe("a check's file and the subagent tree by keyboard (DASH-12)", () => {
+	let root: string;
+	let server: TestPanel;
+	let page: OpenPanel;
+
+	const find = (match: (element: StubElement) => boolean) => page.view.findAll(match);
+	const button = (text: string) => {
+		const found = find((element) => element.tagName === "BUTTON" && element.textContent === text)[0];
+		if (!found) throw new Error(`The Session view has no ${text}. It shows: ${page.view.textContent.slice(0, 400)}`);
+		return found;
+	};
+
+	beforeAll(async () => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-artifact-keys-")));
+		const scene = await writeArtifactScene(root);
+		server = await startPanel(root, scene.home);
+		page = await openPanel({
+			port: server.port,
+			cookie: server.cookie,
+			hash: `#/queues/${ARTIFACT_QUEUE}/runs/${ARTIFACT_RUNS.run}/sessions/t0001/1`,
+			ready: (view) => view.findAll((element) => element.className === "timeline").length === 1,
+		});
+		await page.idle();
+	}, 60_000);
+
+	afterAll(async () => {
+		page?.close();
+		await server?.panel.close();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("opens a check's file with Enter, closes it with Space, and keeps the keyboard on the button and then the file", async () => {
+		const show = button("Show the test results");
+		expect(show.getAttribute("aria-expanded")).toBe("false");
+		const box = find((element) => element.id === show.getAttribute("aria-controls"))[0];
+		expect(box?.hidden).toBe(true);
+		press(show, "Enter");
+		await page.idle();
+		expect(show.getAttribute("aria-expanded")).toBe("true");
+		expect(box?.hidden).toBe(false);
+		// The keyboard goes to what opened: a region named by what it is, which Tab passes over.
+		const viewer = page.document.activeElement as StubElement;
+		expect(viewer.getAttribute("role")).toBe("region");
+		expect(viewer.getAttribute("aria-label")).toMatch(/^JUnit test results, junit-[0-9a-f]{12}\.xml$/u);
+		expect(focusable(viewer)).toBe(true);
+		expect(tabbable(viewer)).toBe(false);
+		press(show, " ");
+		await page.idle();
+		expect(show.getAttribute("aria-expanded")).toBe("false");
+		expect(page.document.activeElement).toBe(show);
+		press(show, " ");
+		await page.idle();
+		expect(show.getAttribute("aria-expanded")).toBe("true");
+	});
+
+	it("makes every action on the view, the tree and an open file a native control with a name, reachable by Tab", () => {
+		expect(button("Hide the test results").getAttribute("aria-expanded")).toBe("true");
+		const actions = find((element) => isAction(element) && shown(element, page.view) && element.disabled !== true);
+		const names = actions.map((action) => nameOf(action));
+		// The tree's links, the file's Copy, Download, its XML and text, and the lines' buttons.
+		for (const name of [
+			"This attempt's session",
+			"api-reviewer",
+			"fixture-checker",
+			"doc-writer",
+			"Copy",
+			"Download",
+		]) {
+			expect(names, name).toContain(name);
+		}
+		expect(names.filter((name) => name === "Hide the test results")).toHaveLength(1);
+		expect(names).toContain("Show the screenshot");
+		for (const action of actions) {
+			const what = `${action.tagName} "${nameOf(action).slice(0, 40)}"`;
+			expect(focusable(action), what).toBe(true);
+			expect(nameOf(action), what).not.toBe("");
+			expect(tabbable(action), what).toBe(true);
+			expect(action.style.cssText, what).not.toMatch(/outline/u);
+		}
+		const clicked = find((element) => element.listensTo("click"));
+		expect(clicked.filter((element) => !["BUTTON", "A", "SUMMARY"].includes(element.tagName))).toEqual([]);
+		// A subagent whose session the panel refuses is words, not a link.
+		const refused = find((element) => element.tagName === "SPAN" && element.textContent === "sub-dddddddd");
+		expect(refused).toHaveLength(1);
+		// The XML opens from its summary.
+		const summary = find((element) => element.tagName === "SUMMARY" && element.textContent === "The XML")[0];
+		expect(summary && focusable(summary)).toBe(true);
+	});
+
+	it("copies the file's text with Enter on Copy", async () => {
+		press(button("Copy"), "Enter");
+		await page.idle();
+		expect(page.clipboard.at(-1)).toContain("<testsuites>");
 	});
 });

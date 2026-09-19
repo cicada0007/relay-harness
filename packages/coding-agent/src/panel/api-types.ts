@@ -1033,6 +1033,84 @@ export interface PanelSessionText {
 	cut: boolean;
 }
 
+/** One test of a JUnit file, as the supervisor's `parseJUnit` reads it (D-45). */
+export interface PanelArtifactTest {
+	suite: string;
+	name: string;
+	status: "pass" | "fail" | "error" | "skipped";
+	durationMs: number;
+	/** First line of the failure or error message. */
+	message?: string;
+}
+
+/**
+ * `GET queues/<key>/runs/<id>/artifacts/<digest>/view` (DASH-12): a file a check kept in the run's folder by its
+ * SHA-256 (D-45, D-51), for the page's viewer. `…/artifacts/<digest>` is the file itself: a text as text/plain, cut
+ * at the same size; `?download=1` the whole file as a download. Never a local path.
+ */
+export interface PanelArtifactView {
+	digest: string;
+	/** `junit`, `trace`, `screenshot`, `video`, `console`, or `file` for one a record does not name. */
+	kind: string;
+	/** What the download is called: the kind, the digest's start and the file's extension. */
+	name: string;
+	/** The gate that wrote it. */
+	command?: string;
+	/** Where the gate wrote it, relative to its working directory. */
+	path?: string;
+	attempt?: number;
+	/** The whole file's size. */
+	bytes: number;
+	/** Not text: the page offers it as a download and never shows it. */
+	binary: boolean;
+	/** The file's text, cut at 256 KB. */
+	text?: string;
+	/** `text` is not all of it. */
+	truncated: boolean;
+	/** Lines in the whole file. */
+	lines?: number;
+	/** A JUnit file's tests, in file order, at most 1,000. */
+	tests?: PanelArtifactTest[];
+	/** Every test the file lists, and how many failed (failures and errors) or were skipped. */
+	totals?: { tests: number; failed: number; skipped: number };
+}
+
+/**
+ * One agent of an attempt's session and the subagents it started (`rlm(...)`), read from their own session files
+ * (DASH-12). `path` names it below the attempt's session (`sub-1a2b3c4d/sub-5e6f7a8b`); the root's is empty. Its
+ * numbers are its own model calls, not its subagents'.
+ */
+export interface PanelSubagentNode {
+	/** `sub-` and eight hex digits, the folder the harness made for it; empty for the attempt's own session. */
+	id: string;
+	path: string;
+	/** Its session's name, or the start of the task it was given. */
+	name: string;
+	model?: string;
+	/** Its model calls. */
+	turns: number;
+	tokens?: PanelTokenBuckets;
+	costUsd?: number;
+	/** How its last model call ended: done, failed, cancelled, unfinished (it stopped mid-turn, or works on), none. */
+	outcome: "done" | "failed" | "cancelled" | "unfinished" | "none";
+	/** What its parent's session says about how it ended, when it says: "failed: …", "was cancelled", "ended without replying". */
+	notice?: string;
+	/** Whether the panel opens its session: a plain file inside its parent's folder. */
+	readable: boolean;
+	/** Why it cannot be opened, when it cannot. */
+	note?: string;
+	children: PanelSubagentNode[];
+}
+
+/** `GET …/sessions/<task>/<attempt>/tree?file=` (DASH-12): the subagent tree of one of the attempt's session files. */
+export interface PanelSubagentTree {
+	root: PanelSubagentNode;
+	/** Agents in the tree, the root among them. */
+	shown: number;
+	/** More agents than the panel lists (200), or deeper than it goes (8), were left out. */
+	truncated: boolean;
+}
+
 export interface ControlCommandView {
 	id: string;
 	at: number;

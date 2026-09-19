@@ -10,6 +10,7 @@ Written 17 September 2026 from the brief "Relay admin panel" (14 September). Thi
   - DASH-08 (19 Sep) added a fourteenth, Reports: every run report and task report, each with its "Needs you" as a checklist, and the note record a tick writes (section 3.6, D-44's amendment).
   - DASH-10 (19 Sep) added pause now beside the queue's drain: a run page's Pause and `relay queue pause --now` stop the live attempt at the end of its turn, and the next run resumes its session. Every other pause still drains, and the running attempt finishes. The run page gained Pause, Resume, Message and Stop (D-56's amendment).
   - DASH-11 (19 Sep) linked each attempt to its session and added an attempt's Session view: its session as a timeline in DASHBOARD §4's words, paged and windowed as a run's is, and followed while the attempt works (section 3.2, D-53's amendment).
+  - DASH-12 (19 Sep) opened a check's files by digest where their line is (a text, JUnit results as their tests, anything else as a download), and added the subagent tree to the Session view, each subagent opening its own session there (section 3.2, D-53's amendment).
 - **Hosted (D-57, D-58):** the same twelve pages at relayevals.com/control, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. relayevals.com/admin is the founders' company view: every user, organization and machine, as numbers. D-57 and D-58 replace the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
@@ -135,6 +136,8 @@ These are new `relay queue` subcommands, each a locked transition in `QueueStore
   - Both are optional, so an older log still reads everywhere. For a log without them, the panel opens the task's latest session (`task.sessionFile`) and says so.
   - The paths stay on the machine: the fleet snapshot, the report and relayevals.com never carry them (D-57), and the panel's page gets only each file's name.
   This also answers the handoff chain above for the panel: an attempt's `attempt.session` records list every session it started, in order. `AttemptRecord.sessions` and `attempt.handoff {from, to}` are not built.
+- **Artifacts by digest** (built, DASH-12; D-53's amendment). The files a check kept (`check.tests`, `check.artifact`, D-45 and D-51) open by their SHA-256 from the run's folder, and only one the run's log names, at the supervisor's own path, a plain file inside that folder whose bytes still match. Text goes to the page as text and anything else only as a download. The session format keeps no tool output by digest: a shell's long output goes to a temporary file outside the session's folders, and Show more reads a session's own records, so there is nothing of a session's to serve by digest.
+- **Subagent tree** (built, DASH-12). Read from the folders the harness keeps a session's subagents in (`session-artifacts/<session>/sub-…/`, and a child's children under its folder), which is where the terminal's context tree reads them too. A parent's session names a child's folder only in a failure, cancel or no-reply notice, so the folders are the list, and those notices are shown beside the child they name. Each child's session file is held to its parent's folder as DASH-11 holds an attempt's to the queue's sessions folder.
 
 ### 3.3 Budgets and ceilings (P3)
 
@@ -324,6 +327,10 @@ GET  /api/queues/{repo}/runs/{runId}/diff?commit=sha    one commit on the run's 
 GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}                  the attempt's session files, by name (DASH-11)
 GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}/events?file=&before=&after=&type=&q=&limit=&turn=   pages of 200 lines (DASH-11)
 GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}/record?file=&at=&part=   the rest of one line, up to 256 KB (DASH-11)
+GET  /api/queues/{repo}/runs/{runId}/sessions/{task}/{attempt}/tree?file=      the session's subagent tree (DASH-12)
+     …/events and …/record take agent=sub-…/sub-… for one subagent's own session (DASH-12)
+GET  /api/queues/{repo}/runs/{runId}/artifacts/{digest}[?download=1]   a check's file: text/plain cut at 256 KB, or a download (DASH-12)
+GET  /api/queues/{repo}/runs/{runId}/artifacts/{digest}/view           what the page's viewer shows of it (DASH-12)
 POST /api/queues/{repo}/runs/{runId}/pause | resume | message | stop              the run header's controls (DASH-10)
 GET  /api/repos, /api/repos/{repo}/blueprint
 PUT  /api/repos/{repo}/blueprint; POST /api/repos/{repo}/verify                     P4
