@@ -172,6 +172,12 @@ export function summarize(data: ReportData): string {
 	return sentences.map(endSentence).join(" ");
 }
 
+/**
+ * How "Needs you" starts the item for the error that stopped a run. The error is in no log, only in the written report,
+ * so a reader that gathers the items again (the panel's Overview) finds it in the report by this text.
+ */
+export const RUN_ERROR_NEED = "Look into the error that stopped the run: ";
+
 export function needsYou(data: ReportData): NeedsItem[] {
 	const items: NeedsItem[] = [];
 	// First, because it qualifies every "verified" below it (REPO-03).
@@ -337,7 +343,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		items.push({ kind: "run", text: `Run \`relay queue run\` again: the run stopped${waiting}` });
 	}
 	if (data.error) {
-		items.push({ kind: "run", text: `Look into the error that stopped the run: ${firstLine(data.error)}` });
+		items.push({ kind: "run", text: `${RUN_ERROR_NEED}${firstLine(data.error)}` });
 	}
 	return items;
 }

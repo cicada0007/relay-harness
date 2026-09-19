@@ -502,6 +502,34 @@ describe("the panel's Home and Usage (DASH-06)", () => {
 		expect(needs?.items.find((item) => item.text.includes("`"))?.html).toContain("<code>");
 	});
 
+	it("lists the error that stopped a run, which only the written report holds, as the report does", async () => {
+		const usageDir = join(home, USAGE_KEY);
+		// The same run's report, written again as a run that died on an error writes it (same name, so it replaces it).
+		const reportPath = await writeRunReport({
+			dir: usageDir,
+			runId: reportRun,
+			repo: join(root, "usage"),
+			repoName: USAGE_KEY,
+			store: new QueueStore(usageDir),
+			eventsFile: join(usageDir, "runs", reportRun, "events.jsonl"),
+			startedAt: Date.parse(at(yesterday, 0)),
+			finishedAt: Date.parse(at(yesterday, 30)),
+			error: "git worktree add failed: disk full\nstack trace here",
+		});
+		const written = readFileSync(reportPath, "utf8");
+		const section = written.split("## Needs you\n\n")[1]?.split("\n\n## ")[0]?.split("\n") ?? [];
+		expect(section.some((line) => line.includes("disk full"))).toBe(true);
+		const needs = (await api<PanelOverview>("overview")).needsYou;
+		expect(needs?.items.length).toBe(section.length);
+		needs?.items.forEach((item, index) => {
+			expect(section[index]?.startsWith(`- [ ] ${item.text}`), item.text).toBe(true);
+		});
+		expect(needs?.items.at(-1)).toMatchObject({
+			kind: "run",
+			text: "Look into the error that stopped the run: git worktree add failed: disk full",
+		});
+	});
+
 	it("shows the latest gate timings on the Repo page and the parked rate beside each autonomy control", async () => {
 		const repo = await api<PanelRepoDetail>(`repo/${USAGE_KEY}`);
 		expect(repo.lastGates).toEqual({

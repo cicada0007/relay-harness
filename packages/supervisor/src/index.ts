@@ -210,6 +210,7 @@ export {
 	type NeedsKind,
 	needsYou,
 	type RenderedReport,
+	RUN_ERROR_NEED,
 	renderReport,
 	summarize,
 } from "./report/render.js";

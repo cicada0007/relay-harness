@@ -270,7 +270,8 @@ function statusSection(data: PanelOverview): HTMLElement {
 				"Running",
 				String(status.running),
 				status.stopped > 0 ? `${status.stopped} more stopped mid-attempt` : "worked by a live run now",
-				runsHref({ state: "running" }),
+				// Any time: the Runs page otherwise opens on runs started in the last 30 days, and a live run can be older.
+				runsHref({ state: "running", window: "all" }),
 			),
 			linkTile("Parked", String(status.parked), "waiting on you", "#/queue?status=parked"),
 			linkTile(

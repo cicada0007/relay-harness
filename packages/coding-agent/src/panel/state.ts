@@ -534,15 +534,20 @@ export class PanelState {
 		}
 		const dir = newest ? this.queueDir(newest.queue.key) : undefined;
 		const file = newest ? await this.readQueueFile(newest.queue.key) : undefined;
-		if (!newest || !dir || !file) return undefined;
-		return this.needs.read({
-			queueKey: newest.queue.key,
-			queueName: newest.queue.name,
-			dir,
-			file,
-			run: newest.entry.summary,
-			log: newest.entry.log,
-		});
+		const report = newest && dir ? await reportFile(dir, newest.entry.summary.id) : undefined;
+		if (!newest || !dir || !file || !report) return undefined;
+		// Gathering reads the repository; a checkout that moved or broke must not take the whole Overview down with it.
+		return this.needs
+			.read({
+				queueKey: newest.queue.key,
+				queueName: newest.queue.name,
+				dir,
+				file,
+				run: newest.entry.summary,
+				log: newest.entry.log,
+				reportFile: report,
+			})
+			.catch(() => undefined);
 	}
 
 	/**

@@ -101,7 +101,7 @@ Before a queue's first task runs, the panel shows the lines the terminal shows (
   - **Unattended share.** Merged pull requests the queue opened whose head is still the commit Relay pushed, over all pull requests merged in the connected repositories. Its counter is the share of those reverted within 14 days. It needs a GitHub token; without one, the tile says so.
   - **Task horizon** and **continual learning** say **not yet measurable**, and why: the horizon needs a calibrated estimate of human time, and learning needs tasks split between learning on, off and frozen. Their counters (the parked-task rate, and refinements written) are shown anyway.
 - **Running now:** a card per running task, with its repository, turn, time, spend, model, the last thing it did, and when its run stops starting tasks.
-- **Needs you:** the "Needs you" list of the newest run report, item for item, each opening the report. The panel gathers it from the run's log with the report's own code, so it lists what the report lists. The one thing it cannot know is the error that stopped a run, which only the written report says.
+- **Needs you:** the "Needs you" list of the newest run report, item for item, each opening the report. The panel gathers it from the run's log with the report's own code, so it lists what the report lists. The error that stopped a run is in no log, so it is read back from the written report. If the repository cannot be read, the Overview leaves the list out rather than fail.
 - **Stopped mid-attempt** (resumes when its queue runs) and **parked, waiting on you** (with Retry).
 - **What it cost:** today, 7 days and 30 days against the ceilings, by repository and by model. Each tile and row opens the runs that spent it.
 

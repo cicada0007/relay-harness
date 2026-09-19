@@ -3,13 +3,13 @@
  *
  * They are gathered by the report's own code, `collectReport` then `needsYou` (D-44), from the run's log and the queue
  * that wrote it, so the page lists what the report lists and never works a list out again. One input the log does not
- * hold: the error that stopped a run, which only the written report carries.
+ * hold is the error that stopped a run, which only the written report carries, so it is read back from there.
  *
  * Gathering reads git and each check's JUnit output, so the list is kept until the run's log, its queue, its setup
  * record or its blueprint changes, and the Overview's live refresh does not run git on every turn of another run.
  */
 
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	BLUEPRINT_PATH,
@@ -17,6 +17,7 @@ import {
 	type LoggedEvent,
 	needsYou,
 	type QueueFile,
+	RUN_ERROR_NEED,
 	setupRecordPath,
 } from "@relay/supervisor";
 import type { PanelNeedsYou, PanelRunSummary } from "./api-types.js";
@@ -32,21 +33,25 @@ export interface NeedsYouSource {
 	file: QueueFile;
 	run: PanelRunSummary;
 	log: RunLog;
+	/** The report the run wrote. */
+	reportFile: string;
 }
 
 export class NeedsYouReader {
 	private kept: { stamp: string; totals: RunTotals; view: PanelNeedsYou } | undefined;
 
 	async read(source: NeedsYouSource): Promise<PanelNeedsYou> {
-		const { dir, file, run, log } = source;
+		const { dir, file, run, log, reportFile } = source;
 		const stamp = [
 			source.queueKey,
 			run.id,
+			await mtime(reportFile),
 			await mtime(join(dir, "queue.json")),
 			await mtime(setupRecordPath(dir)),
 			await mtime(join(file.repo.path, BLUEPRINT_PATH)),
 		].join("|");
 		if (this.kept?.stamp === stamp && this.kept.totals === log.totals) return this.kept.view;
+		const error = runError(await readFile(reportFile, "utf8").catch(() => ""));
 		// The same options the run's own report was written with (writeRunReport), less the learning, which no item reads.
 		const data = await collectReport({
 			// A panel event is a logged event read back: the same JSON line.
@@ -61,6 +66,7 @@ export class NeedsYouReader {
 			tasks: file.tasks,
 			startedAt: run.startedAt,
 			finishedAt: run.finishedAt ?? run.startedAt,
+			...(error ? { error } : {}),
 		});
 		const view: PanelNeedsYou = {
 			queueKey: source.queueKey,
@@ -72,6 +78,15 @@ export class NeedsYouReader {
 		this.kept = { stamp, totals: log.totals, view };
 		return view;
 	}
+}
+
+/** The error that stopped the run, as its report's "Needs you" says it, or undefined when the report names none. */
+export function runError(report: string): string | undefined {
+	const needs = report.split("\n## Needs you\n")[1]?.split("\n## ")[0] ?? "";
+	const prefix = `- [ ] ${RUN_ERROR_NEED}`;
+	const line = needs.split("\n").find((candidate) => candidate.startsWith(prefix));
+	// The report ends each item as a sentence; the item itself is written without the full stop.
+	return line?.slice(prefix.length).replace(/\.$/u, "") || undefined;
 }
 
 async function mtime(file: string): Promise<number> {
