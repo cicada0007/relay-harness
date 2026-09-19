@@ -81,6 +81,29 @@ export interface PanelRunStart {
 /** A budget that can stop an attempt (AttemptRecord.budget): its turns, its spend, or the run's time. */
 export type PanelBudget = "turns" | "spend" | "time";
 
+/**
+ * Tokens by bucket, as attempt records carry them (DASH-07): fresh input, output, cache reads, and cache writes, which
+ * providers bill apart and pages show apart.
+ */
+export interface PanelTokenBuckets {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+/**
+ * Tokens summed over attempts that ended (DASH-07). An attempt logged before records carried tokens is counted apart,
+ * never as zero: `buckets` sums only the attempts that recorded them, and is absent when none did.
+ */
+export interface PanelTokenTally {
+	buckets?: PanelTokenBuckets;
+	/** Attempts whose tokens are in `buckets`. */
+	counted: number;
+	/** Attempts that used a model but whose records name no tokens: their tokens are unknown. */
+	unknown: number;
+}
+
 export interface PanelRunSummary {
 	queueKey: string;
 	id: string;
@@ -103,6 +126,13 @@ export interface PanelRunSummary {
 	turns: number;
 	/** How many of the run's attempts each budget stopped; absent when none did (DASHBOARD §4, "which budget bound"). */
 	bound?: Partial<Record<PanelBudget, number>>;
+	/**
+	 * Tokens by bucket, summed from the records of the run's attempts that ended, as its spend is (DASH-07). Absent when
+	 * no record names them: none ended yet, or the log is older than token counts. Unknown, never zero.
+	 */
+	tokens?: PanelTokenBuckets;
+	/** Attempts that used a model but whose records name no tokens, so `tokens` leaves them out; absent when none. */
+	tokensUnknown?: number;
 	taskIds: string[];
 	sandboxChecks?: boolean;
 	report: boolean;
@@ -611,6 +641,8 @@ export interface PanelUsage {
 	resolved: { count: number; costPerTaskUsd?: number };
 	/** Attempts that ended in the range, and how many each budget stopped. */
 	bound: { attempts: number } & Record<PanelBudget, number>;
+	/** The tokens of the attempts that ended in the range, by bucket (DASH-07). The Decider's calls are not in them. */
+	tokens: PanelTokenTally;
 	prices: PanelPriceSheet;
 	/** The runs behind the whole range, on the Runs page. */
 	href: string;
@@ -625,6 +657,8 @@ export interface PanelUsageRow {
 	plansUsd: number;
 	/** Runs that spent something here. */
 	runs: number;
+	/** The tokens of the attempts that ended here, by bucket (DASH-07). */
+	tokens: PanelTokenTally;
 	/** The runs behind the row, on the Runs page. */
 	href: string;
 }

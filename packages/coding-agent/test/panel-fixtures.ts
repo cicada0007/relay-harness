@@ -6,7 +6,10 @@
  * - the supervisor's `emit` adds the task to a task's records, and an attempt's own records (`attempt.progress`,
  *   `attempt.stuck`, `attempt.viability`, `attempt.handoff`) carry its task and attempt (supervisor.ts, `runAgent`);
  * - an attempt ends with `attempt.finished` as `attemptFinished` builds it, then `task.verified`, `task.retry` or
- *   `task.parked`; a run opens with `run.started` and closes with `run.finished` (cli/queue-command.ts).
+ *   `task.parked`; a run opens with `run.started` and closes with `run.finished` (cli/queue-command.ts);
+ * - since DASH-07 an attempt's `attempt.progress` carries its tokens so far by bucket, and its `attempt.finished` and
+ *   attempt record carry its tokens, as `QueueTaskRunner` reports them; a plan with `recordsTokens: false` writes an
+ *   attempt as a log from before then did, or one resumed from a checkpoint written before then.
  * Nothing is random and no clock is read, so the same call writes the same bytes.
  *
  * DASHBOARD §14 also asks for compactions and subagents. Both happen inside an attempt's agent session, and the run
@@ -18,7 +21,15 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type AttemptOutcome, type AttemptRecord, QueueStore, type TaskStatus } from "@relay/supervisor";
+import {
+	type AttemptOutcome,
+	type AttemptRecord,
+	addTokens,
+	NO_TOKENS,
+	QueueStore,
+	type TaskStatus,
+	type TokenBuckets,
+} from "@relay/supervisor";
 import type { PanelBudget, PanelEvent } from "../src/panel/api-types.js";
 
 /** Where every fixture's clock starts: a fixed time, so the logs never depend on when the test runs. */
@@ -28,15 +39,37 @@ const WORKER = "p/worker";
 const DECIDER = "p/decider";
 const GATES = ["npm test", "npm run lint"];
 
+/**
+ * What a fixture's turn reads and writes unless its plan says otherwise, by bucket (DASH-07): a long context read
+ * mostly from the prompt cache, a little fresh input, and a cache write for what the turn added.
+ */
+export const TURN_TOKENS: Readonly<TokenBuckets> = Object.freeze({
+	input: 1_200,
+	output: 300,
+	cacheRead: 8_000,
+	cacheWrite: 500,
+});
+
 /** What one attempt does, turn by turn, and how it ends. */
 export interface AttemptPlan {
 	taskId: string;
 	attempt: number;
+	/** The worker model its attempt starts on; p/worker unless given. */
+	model?: string;
 	turns: number;
 	/** Model spend per turn, in millionths of a US dollar, so sums are exact until they are written as dollars. */
 	turnMicros: number;
 	/** Spend added to a turn beyond its own, in millionths: the subagents that turn launched. */
 	extraMicros?: Record<number, number>;
+	/** Tokens per turn, by bucket; TURN_TOKENS unless given. */
+	turnTokens?: TokenBuckets;
+	/** Tokens added to a turn beyond its own: its subagents', which land on the turn that launched them, as their spend does. */
+	extraTokens?: Record<number, TokenBuckets>;
+	/**
+	 * Writes the attempt's tokens on its progress, its `attempt.finished` and its record, as the engine does since
+	 * DASH-07; false writes none, as a log from before then, or an attempt resumed from an older checkpoint.
+	 */
+	recordsTokens?: boolean;
 	/** Tool calls in a turn; one by default. */
 	toolCalls?: Record<number, number>;
 	/** After this turn the session is found stuck and a fresh one carries on (D-43). */
@@ -142,17 +175,21 @@ export class RunWriter {
 			attempt: plan.attempt,
 			branch,
 			base: "origin/main",
-			model: WORKER,
+			model: plan.model ?? WORKER,
 			tier: "strong",
 			taskId: plan.taskId,
 		});
 		let spent = 0;
+		let used: TokenBuckets = { ...NO_TOKENS };
+		const withTokens = plan.recordsTokens !== false;
 		for (let turn = 1; turn <= plan.turns; turn++) {
 			spent += plan.turnMicros + (plan.extraMicros?.[turn] ?? 0);
+			used = addTokens(addTokens(used, plan.turnTokens ?? TURN_TOKENS), plan.extraTokens?.[turn] ?? NO_TOKENS);
 			this.add({
 				type: "attempt.progress",
 				turn,
 				costUsd: spent / 1e6,
+				...(withTokens ? { tokens: used } : {}),
 				toolCalls: plan.toolCalls?.[turn] ?? 1,
 				...(turn % 7 === 0 ? { changed: true } : {}),
 				taskId: plan.taskId,
@@ -179,6 +216,7 @@ export class RunWriter {
 			outcome: plan.outcome,
 			...(plan.recordsTurns === false ? {} : { turns: plan.turns }),
 			costUsd: spent / 1e6,
+			...(withTokens ? { tokens: used } : {}),
 			...(plan.outcome === "verified" || plan.outcome === "gate_failed" ? { commit: commitOf(plan) } : {}),
 			...(plan.failingCommand ? { failingCommand: plan.failingCommand } : {}),
 			...(plan.budget ? { budget: plan.budget } : {}),
@@ -204,6 +242,7 @@ export class RunWriter {
 			finishedAt: record.finishedAt,
 			...(record.turns === undefined ? {} : { turns: record.turns }),
 			costUsd: record.costUsd,
+			...(record.tokens ? { tokens: record.tokens } : {}),
 			...(record.commit ? { commit: record.commit } : {}),
 			...(record.failingCommand ? { failingCommand: record.failingCommand } : {}),
 			...(record.budget ? { budget: record.budget } : {}),
@@ -357,7 +396,15 @@ export function stoppedRun(): RunFixture {
 		.fixture("stopped mid-attempt", "local/stopped-0001");
 }
 
-/** One task whose third turn launched three subagents: their spend lands in that turn. */
+/** Three subagents' tokens together, all in the turn that launched them. */
+export const SUBAGENT_TOKENS: Readonly<TokenBuckets> = Object.freeze({
+	input: 45_000,
+	output: 9_000,
+	cacheRead: 120_000,
+	cacheWrite: 30_000,
+});
+
+/** One task whose third turn launched three subagents: their spend and tokens land in that turn. */
 export function threeSubagentRun(): RunFixture {
 	return new RunWriter("20260918T080000Z-0003")
 		.task("t0001", "Survey the three payment adapters", { turns: 40 })
@@ -369,6 +416,7 @@ export function threeSubagentRun(): RunFixture {
 			turnMicros: 50_000,
 			toolCalls: { 3: 3 },
 			extraMicros: { 3: 300_000 },
+			extraTokens: { 3: SUBAGENT_TOKENS },
 			outcome: "verified",
 			next: "verified",
 		})
@@ -427,6 +475,69 @@ export function budgetStopRuns(): Record<PanelBudget, RunFixture> {
 		.finished("until")
 		.fixture("stopped by its time", "local/budget-time");
 	return { turns, spend, time };
+}
+
+/**
+ * DASH-07: a run logged before attempts recorded tokens. Two tasks worked and spent, and neither record names tokens,
+ * so the run's tokens are unknown: never zero.
+ */
+export function olderLogRun(): RunFixture {
+	return new RunWriter("20260917T080000Z-old1", FIXTURE_START - 24 * 3_600_000)
+		.task("t0001", "Add a health route", { turns: 40 })
+		.task("t0002", "Log each request", { turns: 40 })
+		.started()
+		.attempt({
+			taskId: "t0001",
+			attempt: 1,
+			turns: 12,
+			turnMicros: 20_000,
+			recordsTokens: false,
+			outcome: "verified",
+			next: "verified",
+		})
+		.attempt({
+			taskId: "t0002",
+			attempt: 1,
+			turns: 8,
+			turnMicros: 20_000,
+			recordsTokens: false,
+			outcome: "verified",
+			next: "verified",
+		})
+		.finished("drained")
+		.fixture("logged before token counts", "local/older-0001");
+}
+
+/**
+ * DASH-07: a run upgraded part-way. Its first task resumed an attempt from a checkpoint written before token counts,
+ * so its record names none; its second task's attempt records its own, at a turn's worth of fresh input and output
+ * with no prompt cache.
+ */
+export function upgradedRun(): RunFixture {
+	return new RunWriter("20260918T080000Z-upg1")
+		.task("t0001", "Move the queue to the new store", { turns: 60 })
+		.task("t0002", "Tidy the imports", { turns: 40 })
+		.started()
+		.attempt({
+			taskId: "t0001",
+			attempt: 1,
+			turns: 9,
+			turnMicros: 20_000,
+			recordsTokens: false,
+			outcome: "verified",
+			next: "verified",
+		})
+		.attempt({
+			taskId: "t0002",
+			attempt: 1,
+			turns: 4,
+			turnMicros: 10_000,
+			turnTokens: { input: 2_500, output: 400, cacheRead: 0, cacheWrite: 0 },
+			outcome: "verified",
+			next: "verified",
+		})
+		.finished("drained")
+		.fixture("upgraded part-way", "local/upgraded-0001");
 }
 
 /**

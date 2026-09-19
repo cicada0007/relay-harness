@@ -301,6 +301,83 @@ describe("runSupervisor", () => {
 		expect(saved?.history[1]?.costUsd).toBeCloseTo(0.25);
 	});
 
+	it("records the tokens its runner reports, by bucket, on the attempt's record, its progress and its attempt.finished (DASH-07)", async () => {
+		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const first = { input: 1_000, output: 200, cacheRead: 0, cacheWrite: 3_000 };
+		const both = { input: 1_400, output: 450, cacheRead: 3_000, cacheWrite: 3_100 };
+		const runner = new ScriptedRunner(({ cwd, onCost, onProgress }) => {
+			onProgress?.({ turn: 1, costUsd: 0.01, tokens: first, toolCalls: 1 });
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			onProgress?.({ turn: 2, costUsd: 0.02, tokens: both, toolCalls: 1 });
+			onCost?.(0.02, both);
+			return { turns: 2 };
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f done.txt"]), worktreesDir, events });
+
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.tokens)).toEqual([both]);
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as Record<string, unknown>);
+		expect(logged.filter((event) => event.type === "attempt.progress").map((event) => event.tokens)).toEqual([
+			first,
+			both,
+		]);
+		expect(logged.filter((event) => event.type === "attempt.finished")).toEqual([
+			expect.objectContaining({ taskId: task.id, attempt: 1, costUsd: 0.02, tokens: both }),
+		]);
+	});
+
+	it("gives a resumed attempt's record the tokens its checkpoint holds and no earlier record does, or none when it holds none (DASH-07)", async () => {
+		await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
+		await store.addTask({ title: "Create other.txt", brief: "Create other.txt" });
+		for (const id of ["t0001", "t0002"]) {
+			await store.update(id, (current) => {
+				current.history.push({
+					attempt: 1,
+					startedAt: 0,
+					finishedAt: 1,
+					outcome: "interrupted",
+					turns: 2,
+					costUsd: 0.25,
+					tokens: { input: 100, output: 10, cacheRead: 1_000, cacheWrite: 50 },
+				});
+			});
+		}
+		const thisRun = { input: 7, output: 3, cacheRead: 20, cacheWrite: 1 };
+		const runner = new ScriptedRunner(({ task, cwd, onCost }) => {
+			writeFileSync(join(cwd, `${task.id}.txt`), "ok\n");
+			onCost?.(0.1, thisRun);
+			// t0001's checkpoint recorded tokens: 30 input, 2 output, 500 cache read and 10 cache write past the record.
+			// t0002's was written before tokens were: what the run that died used is unknown.
+			return task.id === "t0001"
+				? {
+						turns: 4,
+						resumed: {
+							turns: 5,
+							costUsd: 0.4,
+							tokens: { input: 130, output: 12, cacheRead: 1_500, cacheWrite: 60 },
+						},
+					}
+				: { turns: 4, resumed: { turns: 5, costUsd: 0.4 } };
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		const [known, unknown] = (await store.read()).tasks;
+		expect(known?.history.map((entry) => entry.tokens)).toEqual([
+			{ input: 100, output: 10, cacheRead: 1_000, cacheWrite: 50 },
+			{ input: 37, output: 5, cacheRead: 520, cacheWrite: 11 },
+		]);
+		expect(unknown?.history[1]?.outcome).toBe("verified");
+		expect(unknown?.history[1]?.tokens).toBeUndefined();
+		// Its spend is still whole: spend never waited on tokens.
+		expect(unknown?.history[1]?.costUsd).toBeCloseTo(0.25);
+	});
+
 	it("logs each turn's progress to the run's events, in order", async () => {
 		const { task } = await store.addTask({ title: "Create done.txt", brief: "Create done.txt" });
 		const events = new RunEventLog(join(root, "run"), "r1");

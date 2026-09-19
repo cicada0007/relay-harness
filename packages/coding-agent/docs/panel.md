@@ -139,10 +139,12 @@ A run opens on:
   - **Go to turn.** Type a turn and press Enter: the timeline goes to that turn of the latest attempt that reached it (of the task chosen, when one is), loading the pages in between, and marks its line. **Latest** goes back to the end and follows new events again.
   - **By keyboard.** Every control is a button, link, field or menu. The arrow keys move between the Timeline, Tasks and Report tabs. The pane takes focus, so the arrow keys, Page Up and Home scroll it.
   - `GET /api/queues/<owner>/<name>/runs/<id>/events` pages a run's events, each with its index in the log: `before=<index>` gives the newest events below it (without a cursor, below the end), `after=<index>` the oldest above it, and `type` (comma-separated or repeated), `task` and `q` keep only what the timeline's filters keep. `limit` is at most 200; `turn=<n>` also answers where turn n is. The answer counts the matching events on either side of the page and each type the run wrote. It pages the events the panel already holds, so asking never reads the log again. `…/tasks` sums what each task used in the run, for the Tasks tab.
-- **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, the budget that bound each attempt a budget stopped, and the Decider's review.
+- **Tasks:** the run's tokens by bucket (input, output, cache read, and cache write, drawn apart), then each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, the budget that bound each attempt a budget stopped, and the Decider's review.
 - **Report:** the run report.
 
-Its header says which budgets bound, and a timeline's attempt line says when its budget ran out.
+Its header says how many tokens the run used and which budgets bound, and a timeline's attempt line says its tokens and when its budget ran out.
+
+A run's tokens are summed from its attempts' records, as its spend is, so a running attempt's count once it ends. A run logged before attempts recorded tokens says its tokens are unknown rather than showing none, and one that resumed an attempt from an older checkpoint counts the rest and says how many attempts it left out.
 
 A live run can be stopped from its header. On Free, a run this panel started is marked **attached to the panel**.
 
@@ -181,12 +183,15 @@ Model spend between two days, grouped by day, by repository or by model. It open
 - **Spend:** what the runs spent, and apart from it what `queue plan` spent planning before a run.
 - **Cost per resolved task:** all spend in the range over the tasks verified in it.
 - **Budgets that bound:** of the attempts that ended in the range, how many each budget stopped, each opening those runs.
-- **Tokens by bucket:** not shown yet. An attempt's record carries what it spent, not its tokens.
+- **Tokens:** every token of the attempts that ended in the range, and how many were cache writes.
+- **Tokens by bucket:** a small bar chart for each bucket (input, output, cache read, cache write) across the groups: a bar per day, or the largest repositories or models. Cache writes are the last chart, set apart and hatched: providers bill them apart from input, and above it, so the page never folds them in.
 - **The rows:** each group's spend, share, runs and planning, opening the runs behind it. Grouped by day, every day of the range has a row.
 
 It sums the same events the run reports sum: each attempt's own spend, and the Decider's for routing, consults and reviews. A range that holds whole runs comes to their reports' totals to the cent. Planning is in no run's report, so a row with planning in it opens runs whose reports add up to less. Days are UTC.
 
-`GET /api/usage?from=2026-09-01&to=2026-09-18&group=model` answers the same; `group` is `day`, `repo` or `model`.
+Tokens come from the same attempt records, each counted on the day it ended, for its repository and its model. The Decider's calls record their spend but not their tokens, so they are in no bucket. An attempt logged before attempt records carried tokens is unknown: the page says how many there were, and counts none of them as zero.
+
+`GET /api/usage?from=2026-09-01&to=2026-09-18&group=model` answers the same; `group` is `day`, `repo` or `model`. The range and each row carry `tokens`: `buckets` (absent when no attempt there recorded any), `counted` and `unknown`.
 
 ### Fleet
 
@@ -301,13 +306,15 @@ The panel has no database. It reads the run logs the engine writes: every one wh
 Tests hold every target (`test/panel-perf.test.ts`; the last one is in `test/panel.test.ts`):
 - Each timing is the median of several tries against a real panel server on a loopback port, over a scratch folder of runs made by the test.
 - First paint runs the page's own script, the one the panel serves, in Node, over a minimal stand-in for the browser's document. Every request, every parse and every element the page builds is real. The browser's own layout and painting are not measured, and the repository has no headless browser to drive. That part stays small: a run page asks for its newest 200 events and draws only the lines in view and 25 either side, however long the run (DASH-05).
-- The same tests check each run's summary against values counted by hand: turns, spend, and which budget stopped an attempt. The fixture runs are:
+- The same tests check each run's summary against values counted by hand: turns, spend, tokens by bucket, and which budget stopped an attempt. The fixture runs are:
   - a 30-turn run;
   - a 2,000-turn run with a fresh session part-way;
   - a five-task queue run with one task parked;
-  - a run whose subagents' spend lands in one turn;
+  - a run whose subagents' spend and tokens land in one turn;
   - a run stopped mid-attempt;
-  - a run stopped by each budget: turns, spend and time.
+  - a run stopped by each budget: turns, spend and time;
+  - a run logged before attempts recorded tokens, whose tokens are unknown, and one with a single attempt like that.
+- Usage's token sums by day, repository and model are checked against counts made by hand too (`test/panel-token-buckets.test.ts`).
 - A compaction or a subagent happens inside an attempt's session, and the run log has no record of either. The log shows only the turns and spend around them, and so does the panel.
 
 If a target is missed on a real machine, the measurements go to a decision first. A database is not the default fix.

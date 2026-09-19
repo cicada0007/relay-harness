@@ -5,7 +5,18 @@
 
 import { DASH, usd } from "../../src/panel/format.js";
 
-export { BUDGET_WORDS, DASH, duration, firstLine, plural, shortModel, usd } from "../../src/panel/format.js";
+export {
+	BUDGET_WORDS,
+	DASH,
+	duration,
+	firstLine,
+	plural,
+	shortModel,
+	tokenCount,
+	tokensInFull,
+	tokenTotal,
+	usd,
+} from "../../src/panel/format.js";
 
 export function ago(at: number | undefined, now = Date.now()): string {
 	if (at === undefined || !Number.isFinite(at) || at <= 0) return DASH;

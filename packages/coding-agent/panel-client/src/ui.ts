@@ -1,10 +1,16 @@
 /** The panel's recurring pieces: a page heading, sections, tables, tiles and sparklines. */
 
-import type { PanelBudget, PanelParkedRate, PanelPriceSheet, PanelRunStart } from "../../src/panel/api-types.js";
+import type {
+	PanelBudget,
+	PanelParkedRate,
+	PanelPriceSheet,
+	PanelRunStart,
+	PanelTokenBuckets,
+} from "../../src/panel/api-types.js";
 import { type Child, confirmButton, h, toast } from "./dom.js";
-import { BUDGET_WORDS, DASH, dateTime } from "./format.js";
+import { BUDGET_WORDS, DASH, dateTime, tokenCount, tokensInFull, tokenTotal } from "./format.js";
 
-export { BUDGET_WORDS };
+export { BUDGET_WORDS, tokenTotal };
 
 /** Said beside every control that starts a run, on Free, before it starts (D-64). */
 export const ATTACHED_RUN_NOTE =
@@ -211,6 +217,80 @@ export function kv(pairs: Array<[string, Child]>): HTMLElement {
 /** A labelled chip for a state that is not a task status: on, off, missing, stale. */
 export function flag(kind: "on" | "off" | "warn" | "none", text: string): HTMLSpanElement {
 	return h("span", { class: `flag ${kind}` }, text);
+}
+
+/** The token buckets in the order every page lists them (DASH-07). Cache writes come last and are drawn apart. */
+export const TOKEN_BUCKET_WORDS: ReadonlyArray<{ bucket: keyof PanelTokenBuckets; label: string }> = [
+	{ bucket: "input", label: "Input" },
+	{ bucket: "output", label: "Output" },
+	{ bucket: "cacheRead", label: "Cache read" },
+	{ bucket: "cacheWrite", label: "Cache write" },
+];
+
+/** "Input 1.2M · output 84k · cache read 3.4M · cache write 210k". */
+export function bucketsLine(buckets: PanelTokenBuckets): string {
+	return TOKEN_BUCKET_WORDS.map(
+		({ bucket, label }, index) => `${index === 0 ? label : label.toLowerCase()} ${tokenCount(buckets[bucket])}`,
+	).join(" · ");
+}
+
+/** One bar of a bar list: what it is and how much. A value that is unknown has no bar. */
+export interface BarEntry {
+	label: string;
+	value: number | undefined;
+	/** The value as the row shows it. */
+	text: string;
+	/** What a screen reader hears for the bar. */
+	spoken: string;
+	/** Drawn below a rule and hatched: a quantity that must not be read as one of the others. */
+	apart?: boolean;
+}
+
+/**
+ * Labelled horizontal bars, each scaled to the largest, with its value beside it. Plain elements and theme tokens, no
+ * chart library (D-53). Each bar is an image with its own label; the name and number beside it are hidden from a screen
+ * reader so the row is heard once.
+ */
+export function barList(entries: readonly BarEntry[], label: string): HTMLElement {
+	const max = Math.max(0, ...entries.map((entry) => entry.value ?? 0));
+	return h(
+		"div",
+		{ class: "bars", role: "group", "aria-label": label },
+		entries.map((entry) =>
+			h(
+				"div",
+				{ class: `bar-row${entry.apart ? " apart" : ""}` },
+				h("span", { class: "name", title: entry.label, "aria-hidden": "true" }, entry.label),
+				h(
+					"div",
+					{ class: "bar", role: "img", "aria-label": entry.spoken },
+					entry.value === undefined
+						? null
+						: h("span", {
+								style: `width: ${max > 0 ? Math.max(entry.value > 0 ? 1 : 0, (entry.value / max) * 100) : 0}%`,
+							}),
+				),
+				h("span", { class: "num", "aria-hidden": "true" }, entry.text),
+			),
+		),
+	);
+}
+
+/**
+ * Tokens by bucket as a small bar chart (DASHBOARD §4 Usage): input, output and cache reads, then cache writes below a
+ * rule and hatched. Providers bill cache writes apart, above input, and a chart that folds them into input hides that.
+ */
+export function tokenBars(buckets: PanelTokenBuckets, label: string): HTMLElement {
+	return barList(
+		TOKEN_BUCKET_WORDS.map(({ bucket, label: name }) => ({
+			label: name,
+			value: buckets[bucket],
+			text: tokenCount(buckets[bucket]),
+			spoken: `${name}: ${tokensInFull(buckets[bucket])}`,
+			apart: bucket === "cacheWrite",
+		})),
+		label,
+	);
 }
 
 /** A bar for a used part of a budget. */

@@ -8,8 +8,8 @@
  * does not know shows its name.
  */
 
-import type { PanelBudget, PanelEvent, PanelIndexedEvent, PanelRunTaskUsage } from "./api-types.js";
-import { BUDGET_WORDS, DASH, duration, firstLine, shortModel, usd } from "./format.js";
+import type { PanelBudget, PanelEvent, PanelIndexedEvent, PanelRunTaskUsage, PanelTokenBuckets } from "./api-types.js";
+import { BUDGET_WORDS, DASH, duration, firstLine, shortModel, tokenCount, tokenTotal, usd } from "./format.js";
 
 /** The most records one page of the events endpoint holds (DASHBOARD §11: "the timeline pages 200 at a time"). */
 export const EVENTS_PAGE = 200;
@@ -46,7 +46,9 @@ export function describeEvent(event: PanelEvent): string {
 			return `Turn ${num(event.turn) ?? DASH} · ${usd(num(event.costUsd))} · ${num(event.toolCalls) ?? 0} tool calls${event.changed === true ? " · worktree changed" : ""}`;
 		case "attempt.finished": {
 			const budget = budgetOf(event);
-			return `Attempt ${num(event.attempt) ?? 1} ended: ${words(event.outcome) || "no outcome recorded"}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}${budget ? `; its ${BUDGET_WORDS[budget]} budget bound` : ""}`;
+			// DASH-07: the attempt's tokens, every bucket together, when its record names them (an older log's does not).
+			const tokens = tokensOf(event.tokens);
+			return `Attempt ${num(event.attempt) ?? 1} ended: ${words(event.outcome) || "no outcome recorded"}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}${tokens ? `, ${tokenCount(tokenTotal(tokens))} tokens` : ""}${budget ? `; its ${BUDGET_WORDS[budget]} budget bound` : ""}`;
 		}
 		case "attempt.stuck":
 			return `Looked stuck${text(event.signal) ? ` (${words(event.signal)})` : ""}${text(event.detail) ? `: ${firstLine(text(event.detail))}` : ""}`;
@@ -329,6 +331,19 @@ export function taskUsageOf(events: readonly PanelEvent[]): Record<string, Panel
 /** The budget an `attempt.finished` record says stopped the attempt, when it names one. */
 function budgetOf(event: PanelEvent): PanelBudget | undefined {
 	return event.budget === "turns" || event.budget === "spend" || event.budget === "time" ? event.budget : undefined;
+}
+
+/** A record's `tokens`, when every bucket is a count. */
+function tokensOf(value: unknown): PanelTokenBuckets | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const record = value as Record<string, unknown>;
+	const input = num(record.input);
+	const output = num(record.output);
+	const cacheRead = num(record.cacheRead);
+	const cacheWrite = num(record.cacheWrite);
+	return input === undefined || output === undefined || cacheRead === undefined || cacheWrite === undefined
+		? undefined
+		: { input, output, cacheRead, cacheWrite };
 }
 
 function text(value: unknown): string {

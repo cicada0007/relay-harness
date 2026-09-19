@@ -337,14 +337,14 @@ Tests that import `test` and `expect` from `e2e/relay/profile.ts` run under the 
 A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, or the machine going down. The next `relay queue run` picks the attempt up where it was.
 
 - **The session continues.** A tool call that was still running gets the result "outcome unknown", and the agent is told to check whether it took effect. The call is never run a second time.
-- **Budgets carry over.** The turns, spend and time the attempt had used count against its budgets. After every turn, the session writes them, with the state of the worktree, to `<session>.checkpoint.json` beside the session file.
+- **Budgets carry over.** The turns, spend and time the attempt had used count against its budgets. After every turn, the session writes them, with its tokens by bucket and the state of the worktree, to `<session>.checkpoint.json` beside the session file. An attempt resumed from a checkpoint written before tokens were recorded keeps its turns and spend, and its tokens are unknown from then on.
 - **The agent is told about changes.** If the worktree changed after its last completed turn, the resume prompt says so.
 - **Stops don't use up attempts.** Ctrl+C and `kill` put the attempt back in the queue without using an attempt. When runs die three times during the same attempt, the task is parked.
 
 **Liveness:**
 - While a run works, it touches its lock every 30 seconds.
 - `relay status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
-- Every turn also adds an `attempt.progress` line to the run's `events.jsonl`.
+- Every turn also adds an `attempt.progress` line to the run's `events.jsonl`, with the attempt's turns, spend and tokens so far.
 
 ## When an agent is stuck
 
@@ -386,6 +386,8 @@ Every report has the same sections, from docs/plan.md's "The run report":
 - **Timeline:** every state change, in UTC.
 
 **Where the numbers come from:** the run's `events.jsonl`, its test files and git. A table longer than 50 rows becomes a count, and the full table goes in a file beside the report.
+
+The report shows spend, not tokens. Each attempt's `attempt.finished` also records its tokens by bucket (`tokens`: `input`, `output`, `cacheRead`, `cacheWrite`), which [`relay panel`](panel.md#usage) shows by run and on Usage. Tokens stay on this machine: remote sync sends none.
 
 **Where reports go:**
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch, and its pull request body is the same text.

@@ -416,6 +416,20 @@ tr.cursor td:first-child { box-shadow: inset 2px 0 0 var(--ink), inset 0 1px 0 v
 .meter-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 160px); gap: 10px; align-items: center; }
 .meter-cell { display: flex; flex-direction: column; gap: 4px; min-width: 120px; }
 .layers { display: flex; flex-direction: column; gap: 2px; }
+
+/* Tokens by bucket (DASH-07). Cache writes sit below a dashed rule and are hatched: the one bucket billed apart. */
+.bars { display: flex; flex-direction: column; gap: 6px; }
+.bar-row { display: grid; grid-template-columns: minmax(0, 14ch) minmax(48px, 1fr) 6ch; gap: 10px; align-items: center; font: 12px/1.3 var(--mono); }
+.bar-row .name { color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-row .bar { height: 8px; background: var(--rule); border-radius: 2px; overflow: hidden; }
+.bar-row .bar span { display: block; height: 100%; background: var(--ink-soft); }
+.bar-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.bar-row.apart { border-top: 1px dashed var(--rule-strong); padding-top: 8px; margin-top: 2px; }
+.bar-row.apart .bar span, .bucket-chart.apart .bar span, .bucket-chart.apart .spark span { background: repeating-linear-gradient(135deg, var(--ink-soft) 0 3px, transparent 3px 5px); }
+.bucket-chart.apart .spark span.today { background: repeating-linear-gradient(135deg, var(--ink) 0 3px, transparent 3px 5px); }
+.bucket-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.bucket-chart.apart { border-style: dashed; }
+.bucket-chart .spark { height: 40px; }
 .switch { display: inline-flex; align-items: center; gap: 8px; font: 12px/1 var(--mono); color: var(--ink-faint); }
 
 /* Brakes */

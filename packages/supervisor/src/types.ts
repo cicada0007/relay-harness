@@ -72,6 +72,17 @@ export interface CollectedTests {
 	where?: string;
 }
 
+/**
+ * Tokens by bucket (D-64, DASH-07): what the model read fresh, what it wrote, and what it read from and wrote to its
+ * prompt cache. Cache writes are a bucket of their own because providers bill them apart, above fresh input.
+ */
+export interface TokenBuckets {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
 /** One run of an attempt. An attempt that was interrupted and resumed has a record for each run (D-42). */
 export interface AttemptRecord {
 	attempt: number;
@@ -81,6 +92,11 @@ export interface AttemptRecord {
 	detail?: string;
 	/** What this run spent on models, in US dollars, as its runner reported. */
 	costUsd?: number;
+	/**
+	 * The tokens this run used, by bucket, as its runner reported: the same span as `costUsd`. Absent when the runner
+	 * reported none, and when the run resumed from a checkpoint that did not record them, so it is unknown, not zero.
+	 */
+	tokens?: TokenBuckets;
 	/** Assistant turns this run used. */
 	turns?: number;
 	/** The commit that was verified, or that failed verification. */
@@ -237,6 +253,11 @@ export interface AttemptProgress {
 	turn: number;
 	/** What the attempt has spent on models so far, in US dollars, counting what it spent before a resume. */
 	costUsd: number;
+	/**
+	 * The tokens the attempt has used so far, by bucket, counting those before a resume. Absent when it resumed from a
+	 * checkpoint that did not record them.
+	 */
+	tokens?: TokenBuckets;
 	/** Tool calls that finished in this turn. */
 	toolCalls: number;
 	/** Whether the worktree changed during this turn. Absent when git could not tell. */
@@ -247,6 +268,8 @@ export interface AttemptProgress {
 export interface ResumedUsage {
 	turns: number;
 	costUsd: number;
+	/** Absent when the checkpoint did not record them. */
+	tokens?: TokenBuckets;
 }
 
 export interface RunRequest {
@@ -262,8 +285,11 @@ export interface RunRequest {
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */
 	onSessionFile?: (sessionFile: string) => Promise<void>;
-	/** Receives what this run spent on models, in US dollars. Called once when the run ends, even when it throws. */
-	onCost?: (costUsd: number) => void;
+	/**
+	 * Receives what this run spent on models, in US dollars, and the tokens it used by bucket when the runner counts
+	 * them. Called once when the run ends, even when it throws.
+	 */
+	onCost?: (costUsd: number, tokens?: TokenBuckets) => void;
 	/** Receives the attempt's progress at the end of each turn. */
 	onProgress?: (progress: AttemptProgress) => void;
 	/** Receives what happened to a stuck session (D-43), and every consult of the Decider (D-48). */

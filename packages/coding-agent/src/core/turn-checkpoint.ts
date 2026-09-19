@@ -29,6 +29,11 @@ export interface TurnCheckpoint {
 	turns: number;
 	/** Model spend so far, in US dollars. */
 	costUsd: number;
+	/**
+	 * Tokens so far, by bucket (DASH-07). Absent from a checkpoint written before they were recorded, and from every
+	 * later one of an attempt that resumed from such a checkpoint. Read with `tokenBucketsOf`, which refuses a bad one.
+	 */
+	tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	/** Wall clock used so far. */
 	elapsedMs: number;
 	/** Size of the session file when the turn ended. */

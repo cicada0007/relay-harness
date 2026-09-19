@@ -16,17 +16,30 @@ import type {
 	PanelQueueDetail,
 	PanelRunDetail,
 	PanelRunEvents,
+	PanelRunSummary,
 	PanelRunTail,
 	PanelRunTasks,
 	PanelRunTaskUsage,
+	PanelTokenBuckets,
 } from "../../../src/panel/api-types.js";
 import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
 import { confirmButton, h, onEnter, replace, statusChip, toast } from "../dom.js";
-import { DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
+import { DASH, dateTime, duration, firstLine, plural, shortModel, tokenCount, tokenTotal, usd } from "../format.js";
 import { TimelineStore } from "../timeline-store.js";
 import { TimelineView } from "../timeline-view.js";
-import { ATTACHED_RUN_LIVE, act, BUDGET_WORDS, boundLabel, FieldSet, meter, pricesNote, table } from "../ui.js";
+import {
+	ATTACHED_RUN_LIVE,
+	act,
+	BUDGET_WORDS,
+	boundLabel,
+	bucketsLine,
+	FieldSet,
+	meter,
+	pricesNote,
+	table,
+	tokenBars,
+} from "../ui.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "report";
@@ -267,12 +280,23 @@ export function runView(key: string, runId: string, openOn?: string): View {
 				: ["paused", "stopped without finishing"];
 		show(
 			pills,
-			JSON.stringify([state, run.costUsd, run.bound, run.finishedAt, live(), detail.attached, pricesNote()]),
+			JSON.stringify([
+				state,
+				run.costUsd,
+				run.tokens,
+				run.tokensUnknown,
+				run.bound,
+				run.finishedAt,
+				live(),
+				detail.attached,
+				pricesNote(),
+			]),
 			() =>
 				replace(
 					pills,
 					statusChip(state[0] ?? "", state[1]),
 					h("span", { class: "pill", title: pricesNote() }, `${usd(run.costUsd)} spent`),
+					tokensPill(run),
 					run.bound
 						? h(
 								"span",
@@ -387,6 +411,7 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		}));
 		replace(
 			tasksBox,
+			runTokens(detail.run, live()),
 			table(
 				[
 					{
@@ -527,6 +552,61 @@ export function runView(key: string, runId: string, openOn?: string): View {
 }
 
 const EMPTY_USAGE: PanelRunTaskUsage = { bound: [], attempts: 0, handoffs: 0, consults: 0, controls: 0 };
+
+/** The run's tokens in its header, with the buckets on hover, or nothing before an attempt has ended. */
+function tokensPill(run: PanelRunSummary): HTMLElement | null {
+	if (run.tokens) {
+		const left = run.tokensUnknown
+			? `; ${plural(run.tokensUnknown, "attempt")} logged before token counts left out`
+			: "";
+		return h(
+			"span",
+			{ class: "pill", title: `${bucketsLine(run.tokens)}, from the attempts that ended${left}` },
+			`${tokenCount(tokenTotal(run.tokens))} tokens`,
+		);
+	}
+	return run.tokensUnknown
+		? h("span", { class: "pill", title: "This run's log is older than token counts" }, "tokens unknown")
+		: null;
+}
+
+/**
+ * The run's tokens by bucket, cache writes apart (DASH-07), summed from its attempts' records as its spend is: an
+ * attempt's tokens count once it ends. A log older than token counts says so, rather than showing none.
+ */
+function runTokens(run: PanelRunSummary, live: boolean): HTMLElement {
+	const counted: PanelTokenBuckets | undefined = run.tokens;
+	const unknown = run.tokensUnknown ?? 0;
+	return h(
+		"div",
+		{ class: "card stack" },
+		h(
+			"div",
+			{ class: "row between" },
+			h("h2", {}, "Tokens by bucket"),
+			h("span", { class: "num mono" }, counted ? `${tokenCount(tokenTotal(counted))} in all` : DASH),
+		),
+		counted ? tokenBars(counted, "Tokens this run's attempts used, by bucket") : null,
+		h(
+			"p",
+			{ class: "faint small" },
+			[
+				counted
+					? "From the record of each attempt that ended, as the run's spend is. Cache writes are shown apart: providers bill them above input."
+					: unknown > 0
+						? "Unknown: this run's log is older than token counts."
+						: live
+							? "An attempt's tokens are counted when it ends."
+							: "No attempt ended in this run.",
+				counted && unknown > 0
+					? ` ${plural(unknown, "attempt")} logged before token counts ${unknown === 1 ? "is" : "are"} not in them.`
+					: "",
+				counted && live ? " A running attempt's tokens are counted when it ends." : "",
+				" The Decider's calls record their spend, not their tokens.",
+			].join(""),
+		),
+	);
+}
 
 function budgetCell(label: string, used: number | undefined, limit: number | undefined): HTMLElement {
 	return h("div", { class: "meter-cell" }, h("span", { class: "num small" }, label), meter(used, limit, label));

@@ -16,8 +16,12 @@ import {
 	fauxAssistantMessage,
 	fauxToolCall,
 	registerFauxProvider,
+	type Usage,
 } from "@relay/ai";
 import {
+	type AttemptProgress,
+	addTokens,
+	NO_TOKENS,
 	QueueStore,
 	RunEventLog,
 	type RunRequest,
@@ -25,6 +29,7 @@ import {
 	sendControl,
 	type Task,
 	type TaskRunner,
+	type TokenBuckets,
 } from "@relay/supervisor";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,7 +43,7 @@ import {
 } from "../src/core/queue/task-runner.js";
 import { VIABILITY_SYSTEM_PROMPT } from "../src/core/queue/unstick.js";
 import { SessionManager } from "../src/core/session-manager.js";
-import { readTurnCheckpoint } from "../src/core/turn-checkpoint.js";
+import { readTurnCheckpoint, writeTurnCheckpoint } from "../src/core/turn-checkpoint.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -47,6 +52,29 @@ function git(cwd: string, ...args: string[]): string {
 function pricedMessage(text: string, costUsd: number): AssistantMessage {
 	const message = fauxAssistantMessage(text);
 	return { ...message, usage: { ...message.usage, cost: { ...message.usage.cost, total: costUsd } } };
+}
+
+function countedMessage(text: string, tokens: TokenBuckets): AssistantMessage {
+	const message = fauxAssistantMessage(text);
+	return { ...message, usage: { ...message.usage, ...tokens } };
+}
+
+/** What a session file's assistant messages used, by bucket: what its attempt's tokens must come to (DASH-07). */
+function sessionTokens(sessionFile: string): TokenBuckets {
+	let total: TokenBuckets = { ...NO_TOKENS };
+	for (const line of readFileSync(sessionFile, "utf8").trim().split("\n")) {
+		const entry = JSON.parse(line) as { type: string; message?: { role: string; usage?: Usage } };
+		const usage = entry.type === "message" && entry.message?.role === "assistant" ? entry.message.usage : undefined;
+		if (usage) {
+			total = addTokens(total, {
+				input: usage.input,
+				output: usage.output,
+				cacheRead: usage.cacheRead,
+				cacheWrite: usage.cacheWrite,
+			});
+		}
+	}
+	return total;
 }
 
 function replies(count: number, prefix = "working"): AssistantMessage[] {
@@ -629,6 +657,96 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		]);
 	});
 
+	it("counts the attempt's tokens by bucket from its session's messages, on each turn's progress, its checkpoint and its record (DASH-07)", async () => {
+		faux.setResponses(replies(6));
+		await store.addTask({ title: "Create marker.txt", brief: "Create marker.txt", budgets: { turns: 3 } });
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(createRunner()),
+			commands: commands(["true"]),
+			worktreesDir,
+			events,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1 });
+		const used = sessionTokens(saved?.sessionFile ?? "");
+		// The faux provider counts tokens from the text, so every turn read and wrote some.
+		expect(used.input + used.cacheRead + used.cacheWrite).toBeGreaterThan(0);
+		expect(used.output).toBeGreaterThan(0);
+		const logged = loggedEvents(events);
+		const progress = logged.filter((event) => event.type === "attempt.progress").map((event) => event.tokens);
+		expect(progress).toHaveLength(3);
+		// Running totals: no bucket ever goes down, and the last turn's is the attempt's.
+		for (let turn = 1; turn < progress.length; turn++) {
+			const before = progress[turn - 1] as TokenBuckets;
+			const after = progress[turn] as TokenBuckets;
+			expect(after.input + after.output + after.cacheRead + after.cacheWrite).toBeGreaterThan(
+				before.input + before.output + before.cacheRead + before.cacheWrite,
+			);
+		}
+		expect(progress.at(-1)).toEqual(used);
+		expect(logged.filter((event) => event.type === "attempt.finished").map((event) => event.tokens)).toEqual([used]);
+		expect(saved?.history.map((entry) => entry.tokens)).toEqual([used]);
+		expect(readTurnCheckpoint(saved?.sessionFile ?? "")?.tokens).toEqual(used);
+	});
+
+	it("carries a resumed attempt's tokens from its checkpoint, and leaves them unknown when the checkpoint has none (DASH-07)", async () => {
+		faux.setResponses(replies(8));
+		await store.addTask({ title: "Create marker.txt", brief: "Create marker.txt", budgets: { turns: 1 } });
+		// One turn leaves a session and its checkpoint, as a run that stopped would.
+		await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(createRunner()),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+		const [first] = (await store.read()).tasks;
+		const sessionFile = first?.sessionFile ?? "";
+		const checkpoint = readTurnCheckpoint(sessionFile);
+		if (!first || !checkpoint) throw new Error("The first run left no session or checkpoint.");
+		const runner = createRunner();
+		const resume = async (tokens: TokenBuckets | undefined) => {
+			// The checkpoint as a stopped run left it: with the tokens given, or written before tokens were recorded.
+			writeTurnCheckpoint(sessionFile, { ...checkpoint, tokens });
+			const progress: AttemptProgress[] = [];
+			let reported: TokenBuckets | undefined;
+			const result = await runner.run({
+				task: { ...first, budgets: { turns: 2 } },
+				cwd: repo,
+				attempt: 1,
+				gates: ["true"],
+				signal: new AbortController().signal,
+				onProgress: (update) => progress.push(update),
+				onCost: (_costUsd, used) => {
+					reported = used;
+				},
+			});
+			return { result, progress, reported: reported ?? { ...NO_TOKENS } };
+		};
+
+		const carried = { input: 1_000, output: 100, cacheRead: 5_000, cacheWrite: 200 };
+		const known = await resume(carried);
+		expect(known.result.resumed).toMatchObject({ turns: 1, tokens: carried });
+		expect(known.progress.map((update) => update.turn)).toEqual([2]);
+		// The turn after the resume counts on from the checkpoint; the run reports only its own.
+		expect(known.progress[0]?.tokens).toEqual(addTokens(carried, known.reported));
+		expect(known.reported.input + known.reported.cacheRead + known.reported.cacheWrite).toBeGreaterThan(0);
+		expect(readTurnCheckpoint(sessionFile)?.tokens).toEqual(known.progress[0]?.tokens);
+
+		const unknown = await resume(undefined);
+		expect(unknown.result.resumed).toEqual({ turns: 1, costUsd: checkpoint.costUsd });
+		expect(unknown.progress.map((update) => update.turn)).toEqual([2]);
+		expect(unknown.progress[0]).not.toHaveProperty("tokens");
+		// The run still says what it used itself, and the unknown carries on to the next checkpoint.
+		expect(unknown.reported.input + unknown.reported.cacheRead + unknown.reported.cacheWrite).toBeGreaterThan(0);
+		expect(readTurnCheckpoint(sessionFile)).not.toHaveProperty("tokens");
+	});
+
 	it("resumes an attempt a stopped run cut short, with its budgets carried and the call left running closed (D-40)", async () => {
 		const stop = new AbortController();
 		// The run is stopped while the third model call streams, so it has used two or three of its eight turns.
@@ -819,5 +937,21 @@ describe("AttemptSpend", () => {
 		spend.add(pricedMessage("ok", 0.1));
 
 		expect(spend.costUsd).toBeCloseTo(0.1);
+	});
+
+	it("counts tokens by bucket once per message, a subagent's added after the message ended included (DASH-07)", () => {
+		const spend = new AttemptSpend();
+		const launcher = countedMessage("launch", { input: 100, output: 20, cacheRead: 1_000, cacheWrite: 300 });
+		spend.add(launcher);
+		spend.add(countedMessage("other", { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 }));
+		spend.add(launcher);
+		// A subagent's usage lands on the message that launched it (attributeChildUsage in agent-session.ts).
+		launcher.usage.input += 40;
+		launcher.usage.cacheWrite += 60;
+
+		expect(spend.tokens).toEqual({ input: 145, output: 21, cacheRead: 1_000, cacheWrite: 360 });
+		// A count that is not a number adds nothing.
+		spend.add(countedMessage("bad", { input: Number.NaN, output: -3, cacheRead: 2, cacheWrite: 0 }));
+		expect(spend.tokens).toEqual({ input: 145, output: 21, cacheRead: 1_002, cacheWrite: 360 });
 	});
 });
