@@ -149,7 +149,8 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 				)),
 		...events.filter((event) => event.taskId !== undefined),
 	]
-		.filter((event) => !["attempt.progress", "check.artifact", "quota.tick"].includes(event.type))
+		// DASH-11: `attempt.session` names a session file on this machine, which a report on the branch never shows.
+		.filter((event) => !["attempt.progress", "attempt.session", "check.artifact", "quota.tick"].includes(event.type))
 		.map((event) => ({ at: timeOf(event), text: describeEvent(event) }));
 	const pending = taskId ? options.pending : undefined;
 	if (taskId && pending) {

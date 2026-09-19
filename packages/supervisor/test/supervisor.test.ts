@@ -1046,6 +1046,67 @@ describe("runSupervisor", () => {
 		expect(handed.map((event) => event.type)).toEqual(["attempt.started", "attempt.finished", "task.verified"]);
 	});
 
+	it("links each attempt to the sessions it writes, in the run's log only (DASH-11)", async () => {
+		await store.addTask({ title: "Two sessions", brief: "Two sessions" });
+		const events = new RunEventLog(join(root, "run"), "run-1");
+		const handed: TaskEvent[] = [];
+		const runner = new ScriptedRunner(async ({ cwd, attempt, onSessionFile, task }) => {
+			if (attempt === 1) {
+				// A first attempt's session is named once the runner makes it.
+				await onSessionFile?.(join(root, "state", "sessions", "first.jsonl"));
+				return {};
+			}
+			// A retry goes on with the task's session, then starts a fresh one after a stuck session (D-43).
+			await onSessionFile?.(task.sessionFile ?? "");
+			await onSessionFile?.(join(root, "state", "sessions", "fresh.jsonl"));
+			writeFileSync(join(cwd, "done.txt"), "ok\n");
+			return {};
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f done.txt"]),
+			worktreesDir,
+			events,
+			onTaskEvent: (_task, event) => {
+				handed.push(event);
+			},
+		});
+
+		expect(summary.verified).toBe(1);
+		const lines = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as TaskEvent);
+		const first = join(root, "state", "sessions", "first.jsonl");
+		const fresh = join(root, "state", "sessions", "fresh.jsonl");
+		expect(
+			lines
+				.filter((line) => line.type === "attempt.started" || line.type === "attempt.session")
+				.map((line) => [line.type, line.attempt, line.sessionFile ?? null]),
+		).toEqual([
+			["attempt.started", 1, null],
+			["attempt.session", 1, first],
+			["attempt.started", 2, first],
+			["attempt.session", 2, fresh],
+		]);
+		expect(lines.find((line) => line.type === "attempt.session")?.taskId).toBe("t0001");
+		// The link is the run log's: it is not a task state change handed to the session, and the report never names it.
+		expect(handed.map((event) => event.type)).not.toContain("attempt.session");
+		expect(handed.filter((event) => event.type === "attempt.started").map((event) => event.sessionFile)).toEqual([
+			undefined,
+			undefined,
+		]);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.sessionFile).toBe(fresh);
+		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
+		expect(report).not.toContain("first.jsonl");
+		expect(report).not.toContain("fresh.jsonl");
+		expect(report).not.toContain("attempt.session");
+	});
+
 	it("routes a task once, before its first attempt, and keeps the route through its retry (D-46)", async () => {
 		await store.addTask({ title: "Two tries", brief: "Two tries" });
 		const events = new RunEventLog(join(root, "run"), "run-1");

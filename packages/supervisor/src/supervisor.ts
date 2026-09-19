@@ -334,6 +334,10 @@ async function runAttempt(
 		branch: task.branch,
 		base,
 		...(task.route ? { model: task.route.model, tier: task.route.tier } : {}),
+		// DASH-11: the session the attempt goes on with, when the task has one (a retry, or an attempt a stopped run cut
+		// short, resumes it). A first attempt's is named by `attempt.session` once the runner starts it. A local path, as
+		// `attempt.session`'s is: it stays in the run's log.
+		...(task.sessionFile ? { sessionFile: task.sessionFile } : {}),
 	});
 
 	let outcome: AttemptOutcome;
@@ -1094,6 +1098,13 @@ async function runAgent(
 	const outOfTime = `it did not finish within ${describeDuration(attemptTimeoutMs ?? 0)} and was stopped`;
 	let sessionFile = task.sessionFile;
 	let progress: Promise<void> = Promise.resolve();
+	const logEvent = (event: TaskEvent) => {
+		const events = options.events;
+		if (events) {
+			// In order, and awaited before the attempt is recorded, so the log never ends a turn short.
+			progress = progress.then(() => events.append({ ...event, taskId: task.id, attempt })).catch(() => {});
+		}
+	};
 	const saveSessionFile = async (file: string) => {
 		if (file === sessionFile) {
 			return;
@@ -1102,13 +1113,10 @@ async function runAgent(
 		await store.update(task.id, (current) => {
 			current.sessionFile = file;
 		});
-	};
-	const logEvent = (event: TaskEvent) => {
-		const events = options.events;
-		if (events) {
-			// In order, and awaited before the attempt is recorded, so the log never ends a turn short.
-			progress = progress.then(() => events.append({ ...event, taskId: task.id, attempt })).catch(() => {});
-		}
+		// DASH-11: the attempt's link to the session it writes, when the runner first names one it did not start with:
+		// a first attempt's session, or the fresh one after a stuck session (D-43). The run page opens it from here.
+		// Only the run's log holds it, on this machine: the report and the fleet snapshot never read it (D-57).
+		logEvent({ type: "attempt.session", sessionFile: file });
 	};
 	try {
 		const result = await options.runner.run({
@@ -1336,7 +1344,10 @@ async function emit(
 	const full: TaskEvent = { ...event, taskId: task.id };
 	try {
 		await options.events?.append(full);
-		await options.onTaskEvent?.(task, full);
+		// DASH-11: a session file's path stays in the run's log. What is handed on goes into the task's own session,
+		// which a person may choose to upload (agent traces), and a session never needs its own path.
+		const { sessionFile: _local, ...handed } = full;
+		await options.onTaskEvent?.(task, handed);
 	} catch (error) {
 		log(`${task.id} could not record ${event.type}: ${errorMessage(error)}`);
 	}
