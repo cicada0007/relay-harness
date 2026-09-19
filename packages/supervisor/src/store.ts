@@ -33,6 +33,11 @@ export const HEARTBEAT_INTERVAL_MS = 30_000;
 /** A run whose lock has gone untouched this long is reported as not responding. */
 export const HEARTBEAT_STALE_MS = 5 * 60_000;
 
+/** The branch a task is worked on: `relay/<slug>`. Only the queue names task branches, and only this way. */
+export function taskBranchName(slug: string): string {
+	return `relay/${slug}`;
+}
+
 const MAX_SLUG_CHARS = 40;
 const LOCK_STALE_MS = 30_000;
 const LOCK_TIMEOUT_MS = 15_000;
@@ -168,7 +173,7 @@ export class QueueStore {
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
-				branch: `relay/${slug}`,
+				branch: taskBranchName(slug),
 				budgets: { turns, ...(usd === undefined ? {} : { usd }) },
 				history: [],
 				createdAt: now,
@@ -440,7 +445,7 @@ export class QueueStore {
 					status: "queued",
 					attempts: 0,
 					maxAttempts: MAX_ATTEMPTS,
-					branch: `relay/${slug}`,
+					branch: taskBranchName(slug),
 					budgets: { ...original.budgets },
 					history: [],
 					splitFrom: original.id,

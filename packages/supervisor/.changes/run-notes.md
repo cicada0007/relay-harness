@@ -1,0 +1,2 @@
+- A run can carry a person's notes on its report's Needs you, in `runs/<id>/notes.jsonl` beside its log: `appendRunNote`, `readRunNotes` and `latestNotes`. Notes are only appended to, never read by a run or a report, and deleted with their run.
+- `needsItemKeys` gives each Needs you item a key that is the same whether the item is gathered by `needsYou` or read back from a written report with `splitNeedsYou`; `reportRunId` reads the run a written report names, and `taskBranchName` is the one place a task's branch name is made.
