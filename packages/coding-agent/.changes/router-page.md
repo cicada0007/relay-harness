@@ -1,0 +1,3 @@
+- Added the router to the panel's Models page and `GET /api/router` (PRO-04): each tier's model, whether you set it or Relay chose it, and its list best first; and spend split between the Decider and the workers, from the same records as the run reports so the roles add up to the spend to the cent, with what the same tokens would cost at Fable 5.1's list prices as a dated comparison, never a saving.
+- The Decider's routing, consults, reviews and plans now record their tokens by bucket beside their spend, as attempts do.
+- Remote sync sends the router's tiers (catalogue model ids only) and spend by role to relayevals.com, as a snapshot extension: a site that has not deployed it yet gets the rest of the snapshot, and the router an hour later.

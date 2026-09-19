@@ -370,6 +370,8 @@ export interface RoutedTask {
 	doneCriteria?: string[];
 	/** What routing spent on the Decider, in US dollars. */
 	costUsd: number;
+	/** The same calls' tokens by bucket (PRO-04), when the Decider was asked. */
+	tokens?: TokenBuckets;
 	/** Why the Decider was not asked, or its answer not used. */
 	skipped?: DeciderSkip;
 	/** What went wrong, when the Decider's answer could not be used. */
@@ -404,6 +406,8 @@ export interface ReviewOutcome<T> {
 	decider?: string;
 	/** What the review cost, in US dollars. */
 	costUsd: number;
+	/** The same calls' tokens by bucket (PRO-04), when the Decider was asked. */
+	tokens?: TokenBuckets;
 	/** Why the Decider was not asked, or its answer not used. */
 	skipped?: DeciderSkip;
 	note?: string;

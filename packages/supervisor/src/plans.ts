@@ -6,6 +6,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { newRunId } from "./events.js";
+import type { TokenBuckets } from "./types.js";
 
 export interface PlanRecord {
 	id: string;
@@ -15,6 +16,8 @@ export interface PlanRecord {
 	decider: string;
 	/** What the Decider's calls cost, in US dollars. */
 	costUsd: number;
+	/** The same calls' tokens by bucket (PRO-04). Plans made before they were recorded have none. */
+	tokens?: TokenBuckets;
 	/** Calls made, counting a retry after an answer that failed its check. */
 	calls: number;
 	/** The queue's ids for the planned tasks, in plan order. */

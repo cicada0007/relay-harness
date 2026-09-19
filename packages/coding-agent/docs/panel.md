@@ -305,8 +305,12 @@ When no daemon is running, the page says no scheduled prompt can fire until one 
 - **Providers:** how each is connected (a subscription, a key or the environment; never the value).
 - **Default model.**
 - **The queue's tiers** (Decider, strong, fast), which can be changed for tasks routed from now on, and the table that routes tasks between them. A task already routed keeps its model; the panel never routes on its own.
+- **Tiers, best first:** each tier's model, whether you set it, Relay chose it from the tier's list, or it is the default model, and the list best first with the model in use marked. On a plan without the router every tier is the default model, and the page says so ([model-team.md](model-team.md#spend-by-role)).
+- **Spend by role:** the last 30 days (UTC) split between the Decider (routing, consults, reviews and planning) and the workers, adding up to the Overview's 30-day spend, and the same split for the newest 20 runs, each adding up to its report. Beside it, what the same tokens would cost at the frontier model's list prices: a comparison, never a saving. A run logged only as a total is "not attributed", and a call that recorded no tokens is left out of the comparison; both show as a dash, never a zero.
 - **The price sheet,** with the date its prices were read.
 - **How each model did here:** its tasks, verified tasks, resolved rate, cost per resolved task and median turns.
+
+`GET /api/router` answers the tiers and spend by role (DASHBOARD §10), behind the session like every route.
 
 ### Budgets & Policies
 

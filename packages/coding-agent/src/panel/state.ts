@@ -30,6 +30,7 @@ import {
 	runningSupervisor,
 	type SupervisorRun,
 	type Task,
+	tokenBucketsOf,
 } from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
@@ -1001,11 +1002,14 @@ export async function planEvents(dir: string): Promise<PanelEvent[]> {
 			const plan = JSON.parse(await readFile(join(plansDir, name), "utf8")) as Record<string, unknown>;
 			const createdAt = numberOf(plan.createdAt);
 			if (createdAt === undefined) continue;
+			const tokens = tokenBucketsOf(plan.tokens);
 			events.push({
 				ts: new Date(createdAt).toISOString(),
 				type: "plan.created",
 				costUsd: numberOf(plan.costUsd) ?? 0,
 				...(typeof plan.decider === "string" ? { decider: plan.decider } : {}),
+				// PRO-04: the planning calls' tokens, for the Router page's frontier comparison.
+				...(tokens ? { tokens } : {}),
 			});
 		} catch {
 			// A plan record being written is read on the next pass.

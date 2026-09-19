@@ -1422,6 +1422,60 @@ export interface PanelModelsView {
 	}>;
 }
 
+/**
+ * Spend split by who was paid (PRO-04): the Decider's calls and the workers' attempts, from the events the reports sum,
+ * so the parts add up to the spend. `unattributedUsd` is a run logged before attempts carried their own cost.
+ */
+export interface PanelRoleSpend {
+	deciderUsd: number;
+	workerUsd: number;
+	unattributedUsd: number;
+	/** The part of the spend whose calls recorded their tokens, and so is compared at the frontier's list prices. */
+	comparedUsd: number;
+	/** Those same tokens at the frontier model's list prices. A comparison, not a saving. */
+	frontierUsd: number;
+}
+
+/** A tier of the model team as a run would resolve it now (PRO-04). */
+export interface PanelRouterTier {
+	tier: "decider" | "strong" | "fast";
+	/** Set in `models.tiers`, chosen by Relay from the team's list (D-60), or the default model (D-20, and Free, D-63). */
+	source: "set" | "chosen" | "default";
+	/** `provider/id` the tier uses; absent when a setting no longer resolves and nothing stands in for it. */
+	model?: string;
+	/** Best first: a set tier's one model, a chosen tier's team list, a default tier's default model. */
+	candidates: string[];
+}
+
+export interface PanelRouterRun extends PanelRoleSpend {
+	queueKey: string;
+	queueName: string;
+	runId: string;
+	startedAt: number;
+	/** The run's spend: what its report's header line says. */
+	totalUsd: number;
+}
+
+/** `GET /api/router` (DASHBOARD §10): the tiers, and spend by role with the frontier comparison. */
+export interface PanelRouterView {
+	/** Whether this machine's plan includes the router (D-63). Without it every tier is the default model. */
+	included: boolean;
+	tiers: PanelRouterTier[];
+	/** Why the tiers could not be resolved as a run would, when they could not. */
+	problem?: string;
+	/** The model the comparison prices at: the first on the Decider's list the catalogue prices, and its dated rates. */
+	frontier?: {
+		model: string;
+		name: string;
+		pricesAsOf: string;
+		perMillion: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	};
+	/** The last 30 UTC days, as the Overview's spend. Planning before runs is the Decider's, and also given apart. */
+	spend: PanelRoleSpend & { since: number; planningUsd: number; totalUsd: number };
+	/** The newest runs, each split as its report sums it. */
+	runs: PanelRouterRun[];
+}
+
 export interface CeilingView<T> {
 	org?: T;
 	repo?: T;

@@ -17,6 +17,7 @@ import {
 	type RoutedTask,
 	type Task,
 	type TaskRouter,
+	type TokenBuckets,
 } from "@relay/supervisor";
 import type { ModelRegistry } from "../model-registry.js";
 import { chooseTeamModel, ModelHealth, type ModelRefusal } from "../model-team.js";
@@ -292,6 +293,7 @@ export class QueueRouter implements TaskRouter {
 		let suggested = task.suggestedTier;
 		let doneCriteria: string[] | undefined;
 		let costUsd = 0;
+		let tokens: TokenBuckets | undefined;
 		let skipped: DeciderSkip | undefined;
 		let note: string | undefined;
 		if (!profile) {
@@ -310,6 +312,7 @@ export class QueueRouter implements TaskRouter {
 					task,
 				);
 				costUsd = answer.costUsd;
+				tokens = answer.tokens;
 				budget.record(answer.costUsd, answer.calls);
 				if (answer.value) {
 					profile = answer.value.profile;
@@ -334,6 +337,7 @@ export class QueueRouter implements TaskRouter {
 			...(profile && !task.profile ? { profile } : {}),
 			...(doneCriteria ? { doneCriteria } : {}),
 			costUsd,
+			...(tokens ? { tokens } : {}),
 			...(skipped ? { skipped } : {}),
 			...(note ? { note } : {}),
 		};
