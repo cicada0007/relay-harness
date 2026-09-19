@@ -12,7 +12,8 @@ import { loadRouting } from "../core/queue/router.js";
 import type { PanelModelsView } from "./api-types.js";
 import { listProviders, type SetupServices } from "./setup.js";
 
-type ModelsServices = Omit<SetupServices, "state">;
+/** What this page reads and writes with. Exported since PRO-02: a `models.tiers` command sets the tiers the same way. */
+export type ModelsServices = Omit<SetupServices, "state">;
 
 export async function readModels(
 	services: ModelsServices,

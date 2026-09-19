@@ -37,6 +37,7 @@ import {
 	writeRemoteSettings,
 	writeRemoteState,
 } from "./remote-files.js";
+import { daemonScheduleControl, type FleetScheduleControl } from "./schedule-commands.js";
 import {
 	buildFleetSnapshot,
 	type FleetAck,
@@ -225,6 +226,8 @@ export interface RemoteLoopOptions {
 	log?: (line: string) => void;
 	/** Starts queue runs for `queue.run`; tests replace it. */
 	startRun?: typeof startUnattendedRun;
+	/** What `schedule.*` commands go through (PRO-02); the machine's agent daemons by default, replaced by tests. */
+	schedules?: FleetScheduleControl;
 }
 
 export type RemoteLoopEnd = "aborted" | "disabled" | "signed-out" | "revoked";
@@ -422,6 +425,10 @@ async function syncOnce(input: {
 			audit: input.audit,
 			controlEnabled: settings.control,
 			receivedAt,
+			// PRO-02: schedules through the daemons `relay schedule` asks, tiers through the panel's Models page. The
+			// daemon list is the snapshot's own cache, so a command does not scan this machine's processes again.
+			schedules: input.options.schedules ?? daemonScheduleControl(services.discoverDaemons ?? discoverDaemons),
+			models: services,
 			...(input.options.startRun ? { startRun: input.options.startRun } : {}),
 		});
 		pending = [...pending, { id: command.id, status: result.status, message: result.message, at: now() }];

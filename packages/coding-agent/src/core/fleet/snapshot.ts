@@ -273,6 +273,11 @@ export const FLEET_ACTIONS = [
 	"learning.resume",
 	"fleet.pause-all",
 	"fleet.stop-all",
+	// PRO-02: schedules and the router's tiers, changed from relayevals.com.
+	"schedule.add",
+	"schedule.edit",
+	"schedule.cancel",
+	"models.tiers",
 ] as const;
 
 export type FleetAction = (typeof FLEET_ACTIONS)[number];

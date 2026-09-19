@@ -37,8 +37,10 @@ import {
 	stringList,
 	text,
 } from "../../panel/http.js";
+import { type ModelsServices, setTiers } from "../../panel/models-view.js";
 import { repoPolicyFrom, saveOrgPolicy } from "../../panel/policies-view.js";
 import type { PanelState } from "../../panel/state.js";
+import { MAX_SCHEDULE_LABEL_LENGTH } from "../cron-jobs.js";
 import { type AttachedRuns, startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
 import { checkQueuePlan, PlanRefusal, type QueueDoor, type QueueWork } from "../queue/plan-gate.js";
 import {
@@ -50,6 +52,7 @@ import {
 } from "../queue/policy.js";
 import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
+import type { FleetScheduleControl } from "./schedule-commands.js";
 import { FLEET_ACTIONS, type FleetAction, type FleetCommand } from "./snapshot.js";
 
 /** A request body or a command's arguments: untrusted fields, checked by each action. */
@@ -446,6 +449,17 @@ export interface FleetCommandDeps {
 	receivedAt: number;
 	/** Starts a queue run in the background; tests replace it. */
 	startRun?: typeof startUnattendedRun;
+	/**
+	 * PRO-02. What `schedule.add|edit|cancel` goes through: the machine's agent daemons, as `relay schedule` reaches
+	 * them (`core/fleet/schedule-commands.ts`). Absent on a caller that does not offer them, and then a schedule
+	 * command is refused by name rather than dropped.
+	 */
+	schedules?: FleetScheduleControl;
+	/**
+	 * PRO-02. What `models.tiers` writes through: the panel's own Models page function, so a tier set from
+	 * relayevals.com is the tier set in `relay panel`. Absent has the same meaning as above.
+	 */
+	models?: ModelsServices;
 }
 
 export interface FleetCommandResult {
@@ -544,6 +558,12 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 			await setOrganizationPolicy(deps.agentDir, args);
 			return applied("Saved the organization's ceilings. Every queue is held to them from its next task.");
 		}
+		case "schedule.add":
+		case "schedule.edit":
+		case "schedule.cancel":
+			return changeSchedule(command.action, args, deps);
+		case "models.tiers":
+			return setRouterTiers(args, deps);
 		default:
 			break;
 	}
@@ -654,6 +674,85 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Schedules and tiers, changed from relayevals.com (PRO-02)
+// ---------------------------------------------------------------------------
+
+/** A schedule's id, as the daemons make them and the snapshot sends them back. */
+const SCHEDULE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** An agent, as `relay schedule add <agent>` names one. */
+const AGENT_SELECTOR = /^[A-Za-z0-9._-]{1,64}$/;
+
+/** A tier's model, as Relay's catalogue names it; empty takes the tier back to the default model. */
+const CATALOGUE_MODEL = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:@~/-]+$/;
+
+const TIER_NAMES = ["decider", "strong", "fast"] as const;
+
+/**
+ * Adds, names or cancels one of this machine's schedules, through the daemons `relay schedule` asks (D-57's PRO-02
+ * amendment).
+ *
+ * A COMMAND FOR A SCHEDULE THAT IS GONE IS REFUSED, not quietly dropped: `schedule-commands.ts` asks every daemon and
+ * says so when none has it, so the person who sent it learns it was cancelled since the page last looked.
+ *
+ * THE PROMPT IS STORED AND NOT RUN. `schedule.add` registers a job with its own schedule; the daemon's scheduler sends
+ * the prompt when that schedule says, never on arrival.
+ */
+async function changeSchedule(
+	action: "schedule.add" | "schedule.edit" | "schedule.cancel",
+	args: ActionArgs,
+	deps: FleetCommandDeps,
+): Promise<FleetCommandResult> {
+	const schedules = deps.schedules;
+	if (!schedules) {
+		return refusal(`This ${APP_NAME} cannot change schedules from relayevals.com. Update it on this machine.`);
+	}
+	if (action === "schedule.add") {
+		const label = optionalText(args.label);
+		const outcome = await schedules.add({
+			agent: text(args.agent, "agent"),
+			when: text(args.when, "when"),
+			prompt: text(args.prompt, "prompt"),
+			...(label ? { label } : {}),
+		});
+		return applied(
+			`Scheduled ${outcome.id}${outcome.nextRunAt ? `, next ${outcome.nextRunAt}` : ""}. Its prompt runs when it fires, not now.`,
+		);
+	}
+	const id = text(args.id, "id");
+	if (action === "schedule.cancel") {
+		return applied(`Cancelled ${(await schedules.cancel({ id })).id}.`);
+	}
+	const label = typeof args.label === "string" ? args.label.trim() : "";
+	const outcome = await schedules.edit({ id, label });
+	return applied(outcome.label ? `Named ${outcome.id} "${outcome.label}".` : `Cleared the name of ${outcome.id}.`);
+}
+
+/**
+ * Sets the three tiers, through the panel's own `setTiers` (PRO-02): the same ceiling on which models this machine can
+ * use, and the same refusal in its words for one it cannot. A task already routed keeps its model (D-46).
+ */
+async function setRouterTiers(args: ActionArgs, deps: FleetCommandDeps): Promise<FleetCommandResult> {
+	const models = deps.models;
+	if (!models) {
+		return refusal(`This ${APP_NAME} cannot change the tiers from relayevals.com. Update it on this machine.`);
+	}
+	const tiers: { decider?: string; strong?: string; fast?: string } = {};
+	for (const tier of TIER_NAMES) {
+		const value = args[tier];
+		if (value === undefined) continue;
+		if (typeof value !== "string") throw new HttpError(400, `${tier} must be a model name.`);
+		tiers[tier] = value.trim();
+	}
+	if (Object.keys(tiers).length === 0) throw new HttpError(400, "Name a model for at least one tier.");
+	await setTiers(models, tiers);
+	const said = TIER_NAMES.filter((tier) => tiers[tier] !== undefined).map((tier) =>
+		tiers[tier] ? `${tier} ${tiers[tier]}` : `${tier} back to the default model`,
+	);
+	return applied(`Set ${said.join(", ")}. Tasks routed from now on use them; ones already routed keep their model.`);
+}
+
 /** The contract's limits on what a command may carry, checked again here: the server is not the only line. */
 function checkArgs(command: FleetCommand): string | undefined {
 	const { action, args } = command;
@@ -667,6 +766,11 @@ function checkArgs(command: FleetCommand): string | undefined {
 	const longer = (field: string, max: number): string | undefined => {
 		const value = args[field];
 		return typeof value === "string" && value.length > max ? `${field} is longer than ${max} characters.` : undefined;
+	};
+	/** A field that must be a string of Relay's own shape: an id, a selector (PRO-02). */
+	const shaped = (field: string, pattern: RegExp): string | undefined => {
+		const value = args[field];
+		return typeof value === "string" && pattern.test(value) ? undefined : `${field} is not one this machine knows.`;
 	};
 	switch (action) {
 		case "queue.add":
@@ -685,6 +789,32 @@ function checkArgs(command: FleetCommand): string | undefined {
 			return parts.some((part) => typeof part !== "string" || part.length > 500)
 				? "Each part is text of at most 500 characters."
 				: undefined;
+		}
+		/* PRO-02. The site bounds these too; a machine that trusted only the site would take whatever reached it. */
+		case "schedule.add":
+			return (
+				shaped("agent", AGENT_SELECTOR) ??
+				longer("when", 80) ??
+				longer("prompt", 2000) ??
+				longer("label", MAX_SCHEDULE_LABEL_LENGTH) ??
+				(typeof args.prompt === "string" && args.prompt.trim().length > 0
+					? undefined
+					: "A schedule needs the prompt it sends.")
+			);
+		case "schedule.edit":
+			return shaped("id", SCHEDULE_ID) ?? longer("label", MAX_SCHEDULE_LABEL_LENGTH);
+		case "schedule.cancel":
+			return shaped("id", SCHEDULE_ID);
+		case "models.tiers": {
+			for (const tier of TIER_NAMES) {
+				const value = args[tier];
+				if (value === undefined) continue;
+				if (typeof value !== "string" || value.length > 120) return `${tier} must be a model name.`;
+				if (value.length > 0 && !CATALOGUE_MODEL.test(value)) {
+					return `${tier} must be a model as the catalogue names it, provider/id.`;
+				}
+			}
+			return TIER_NAMES.some((tier) => args[tier] !== undefined) ? undefined : "Name a model for at least one tier.";
 		}
 		default:
 			return undefined;
