@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { AgentMessage } from "@relay/agent-core";
 import chalk from "chalk";
 import { spawn } from "child_process";
-import { expandTildePath } from "../config.js";
+import { APP_NAME, expandTildePath } from "../config.js";
 import type { AgentSessionEvent } from "../core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../core/agent-session-config.js";
 import { type AgentCronJob, formatAgentCronJob, MAX_SCHEDULE_LABEL_LENGTH } from "../core/cron-jobs.js";
@@ -1058,7 +1058,7 @@ async function runCron(client: DaemonClient, args: string[], json: boolean): Pro
 		if (label && job && job.label !== label) {
 			// A daemon older than labels takes the schedule and drops the name without a word.
 			console.log(
-				"The agent daemon running now predates schedule labels, so this schedule has none. Once it has restarted, as relay update does, name it with: relay schedule edit <job-id> --label <text>",
+				`The agent daemon running now predates schedule labels, so this schedule has none. Once it has restarted, as \`${APP_NAME} update\` does, name it with: ${APP_NAME} schedule edit <job-id> --label <text>`,
 			);
 		}
 		return;
@@ -1772,7 +1772,7 @@ function scheduleLabelDaemonError(error: unknown): Error {
 	const message = error instanceof Error ? error.message : String(error);
 	return error instanceof DaemonCapabilityUnavailableError || /Unknown daemon command/u.test(message)
 		? new Error(
-				"The agent daemon running now predates schedule labels. Try again once it has restarted, as relay update does.",
+				`The agent daemon running now predates schedule labels. Try again once it has restarted, as \`${APP_NAME} update\` does.`,
 			)
 		: error instanceof Error
 			? error
