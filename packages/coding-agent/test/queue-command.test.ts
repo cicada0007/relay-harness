@@ -15,6 +15,7 @@ import {
 	type PlannedTask,
 	QueueStore,
 	queueDirFor,
+	readControl,
 	readPlanRecord,
 	resolveRepoIdentity,
 } from "@relay/supervisor";
@@ -184,6 +185,35 @@ describe("relay queue add, list and rm", () => {
 
 		expect(await runQueueCommand(["stop"], repo)).toBe(0);
 		expect(printed()).toContain("No run is working this queue.");
+	});
+
+	it("pauses the attempt a live run is working at the end of its turn, and a resume lets it go on (DASH-10)", async () => {
+		await runQueueCommand(["add", "First task"], repo);
+		await runQueueCommand(["add", "Second task"], repo);
+		const identity = await resolveRepoIdentity(repo);
+		const dir = queueDirFor(supervisorHome(), identity);
+		const store = new QueueStore(dir);
+		await store.update("t0001", (task) => {
+			task.status = "running";
+		});
+		// A live run working t0001: this process stands in for it.
+		writeFileSync(join(dir, "supervisor.pid"), `${process.pid}\n`);
+		logSpy.mockClear();
+
+		expect(await runQueueCommand(["pause", "lunch"], repo)).toBe(0);
+		expect(printed()).toContain(
+			"Queue paused: lunch. The running attempt (t0001) stops at the end of the current turn and goes back to the queue; the next run resumes its session.",
+		);
+		expect(await runQueueCommand(["resume"], repo)).toBe(0);
+		expect(printed()).toContain(
+			`Queue resumed. The run working it (pid ${process.pid}) goes on, and t0001 does not pause.`,
+		);
+		const control = (await readControl(dir)).map((command) => [command.action, command.taskId]);
+		expect(control).toEqual([
+			["pause", "t0001"],
+			["resume", "t0001"],
+		]);
+		expect((await store.read()).paused).toBeUndefined();
 	});
 
 	it("moves, re-budgets, splits and cancels waiting tasks, and messages only a running one", async () => {

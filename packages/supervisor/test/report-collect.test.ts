@@ -588,6 +588,100 @@ describe("collectReport (D-44)", () => {
 		]);
 	});
 
+	it("reads an attempt a person paused at the end of its turn, and a pause a resume called off (DASH-10)", async () => {
+		const data = await collectReport({
+			events: [
+				{
+					ts: at(0),
+					run: "r1",
+					type: "attempt.started",
+					taskId: "t0001",
+					attempt: 1,
+					branch: "relay/add-a-helper",
+				},
+				{
+					ts: at(1),
+					run: "r1",
+					type: "control.applied",
+					taskId: "t0001",
+					attempt: 1,
+					commandId: "c-1",
+					action: "resume",
+					cleared: true,
+				},
+				{
+					ts: at(1),
+					run: "r1",
+					type: "control.applied",
+					taskId: "t0001",
+					attempt: 1,
+					commandId: "c-2",
+					action: "resume",
+				},
+				{
+					ts: at(2),
+					run: "r1",
+					type: "control.applied",
+					taskId: "t0001",
+					attempt: 1,
+					commandId: "c-3",
+					action: "pause",
+					turn: 7,
+					reason: "lunch",
+				},
+				{
+					ts: at(3),
+					run: "r1",
+					type: "attempt.finished",
+					taskId: "t0001",
+					attempt: 1,
+					outcome: "interrupted",
+					startedAt: Date.parse(at(0)),
+					finishedAt: Date.parse(at(3)),
+					turns: 7,
+					detail: "paused by a person: lunch",
+				},
+				{ ts: at(3), run: "r1", type: "task.paused", taskId: "t0001", attempt: 1, turns: 7, reason: "lunch" },
+				{
+					ts: at(4),
+					run: "r1",
+					type: "run.finished",
+					verified: 0,
+					parked: 0,
+					retried: 0,
+					interrupted: 1,
+					paused: 1,
+					costUsd: 0,
+					stopReason: "paused",
+				},
+			],
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task({ status: "queued" })],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(4)),
+		});
+
+		expect(data.stopReason).toBe("paused");
+		expect(data.tasks[0]).toMatchObject({ state: "unfinished" });
+		// A resume that called nothing off changed nothing, so it is not steering.
+		expect(data.tasks[0]?.steering.map((line) => line.text)).toEqual([
+			"a person resumed the queue before the attempt reached the end of its turn, so it went on",
+			"a person paused the attempt, which stopped at the end of turn 7: lunch",
+		]);
+		expect(data.timeline.map((line) => line.text)).toEqual([
+			"t0001 attempt 1 started on relay/add-a-helper",
+			"t0001 a person resumed the queue before the attempt reached the end of its turn, so it went on",
+			"t0001 a person resumed the queue",
+			"t0001 a person paused the attempt, which stopped at the end of turn 7: lunch",
+			"t0001 attempt 1 ended: interrupted, 7 turns",
+			"t0001 paused, back in the queue; the next run resumes its session",
+			"run finished: 0 verified, 0 parked, 0 retried, 1 paused, $0.00 spent",
+		]);
+	});
+
 	it("puts a Decider the run replaced in the run report's steering and timeline, and not in a task's report (D-61)", async () => {
 		const events: LoggedEvent[] = [
 			{ ts: at(0), run: "r1", type: "run.started", model: "anthropic/claude-sonnet-5", base: "main" },

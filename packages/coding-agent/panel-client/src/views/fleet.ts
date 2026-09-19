@@ -93,18 +93,18 @@ export function fleetView(): View {
 										{
 											type: "button",
 											class: "quiet",
-											title: "Pause its queue: the running attempt finishes and nothing new starts",
+											title: "Pause its queue: the running attempt stops at the end of its turn, and resumes on the next run",
 											onclick: () =>
 												act(
 													() =>
 														api.post(`${queuePath(run.queueKey)}/pause`, {
-															reason: "drained from the Fleet page",
+															reason: "paused from the Fleet page",
 														}),
-													`Draining ${run.queueName}.`,
+													`Pausing ${run.queueName}: its attempt stops at the end of its turn.`,
 													refresh,
 												),
 										},
-										"Drain",
+										"Pause",
 									),
 									confirmButton("Stop", "Click again to stop", () =>
 										act(

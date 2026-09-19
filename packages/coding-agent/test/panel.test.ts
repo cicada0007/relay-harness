@@ -913,7 +913,8 @@ describe("relay panel server", () => {
 	});
 
 	it("pauses every queue with one brake", async () => {
-		expect(await api("POST", "brakes/pause-all")).toEqual({ paused: 1 });
+		// No run works the queue here, so there is no attempt to pause at its turn's end (DASH-10).
+		expect(await api("POST", "brakes/pause-all")).toEqual({ paused: 1, pausing: 0 });
 		expect((await api<PanelQueueDetail>("GET", `queues/${QUEUE_KEY}`)).queue.paused?.reason).toBe(
 			"paused from the panel: pause all",
 		);

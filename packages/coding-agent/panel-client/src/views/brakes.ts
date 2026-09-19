@@ -56,11 +56,12 @@ export function brakesView(context: ViewContext): View {
 				{ class: "brake-grid" },
 				brakeCard(
 					"Pause all",
-					"Every queue stops taking tasks. Attempts already running finish their work first.",
+					"Every queue stops taking tasks, and every running attempt stops at the end of its turn. Its session is kept, and it resumes on the next run.",
 					confirmButton("Pause all", "Click again to pause all", () =>
 						act(
-							() => api.post<{ paused: number }>("brakes/pause-all"),
-							(result) => `Paused ${result.paused} queues.`,
+							() => api.post<{ paused: number; pausing: number }>("brakes/pause-all"),
+							(result) =>
+								`Paused ${result.paused} queues${result.pausing > 0 ? `; ${result.pausing} running ${result.pausing === 1 ? "attempt stops" : "attempts stop"} at the end of the turn` : ""}.`,
 							refresh,
 						),
 					),

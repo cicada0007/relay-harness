@@ -113,7 +113,7 @@ Before a queue's first task runs, the panel shows the lines the terminal shows (
 Every task on the machine in four columns: backlog, running, parked, and done in the last seven days. Filter by repository.
 
 - **Reorder** a waiting task by dragging it onto another in the same repository, or with its arrows and Top. The run still takes higher priorities first, and nothing can be dragged into Running: the scheduler decides.
-- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog for a number of hours (unattended on a paid plan, while the panel is open on Free), and pause or resume the queue. A task given as `#123` imports that issue — its title, body and link — as `relay queue add '#123'` does.
+- **Bulk:** add a task, import the open issues with a label (repositories with a GitHub origin), start the backlog for a number of hours (unattended on a paid plan, while the panel is open on Free), and pause or resume the queue. Pausing also pauses the attempt a run is working, at the end of its turn ([Pausing a run](#pausing-a-run)). A task given as `#123` imports that issue — its title, body and link — as `relay queue add '#123'` does.
 - A card opens the task in its repository's queue page. The task drawer has three tabs:
   - **Task:** its details, its budget bars while it runs, why it stopped, and **Resume with the fix applied** for a parked task (more turns, a spend budget, a note).
   - **Changes:** the task's commits, the files it changed and the patch, against the branch it started from.
@@ -124,7 +124,7 @@ Every task on the machine in four columns: backlog, running, parked, and done in
 
 A queue's page follows the queue over its own live stream: a task's turns and spend, its state and every command's progress arrive within a second or two, without the page asking again. While you type in a field, the page waits and catches up when you leave it.
 
-A running attempt is reached through the queue's control channel (`control.jsonl`). The run reads it at the end of each turn and logs `control.applied`, so the drawer shows when a command took effect, not just when it was sent. A command reaches an attempt only while a run works it. For a task that stopped mid-attempt, the panel refuses a message or cancel, and saves a new budget for the next attempt.
+A running attempt is reached through the queue's control channel (`control.jsonl`). The run reads it as each turn ends and logs `control.applied`, so the drawer shows when a command took effect, not just when it was sent. A command reaches an attempt only while a run works it. For a task that stopped mid-attempt, the panel refuses a message or cancel, and saves a new budget for the next attempt. The channel also carries the pause and resume a queue's Pause and Resume send.
 
 ### Runs
 
@@ -156,13 +156,23 @@ A run opens on:
 - **Changes:** each task the run attempted, with its branch, the branch it started from, and the commits on it since then, newest first. A commit an attempt of this run recorded is marked with that attempt, and a timeline's attempt line names its commit too. Opening a commit reads its diff, one commit at a time: its message, the files it changed with the lines added and removed, and the patch, with each file's header set apart and added and removed lines in green and red. A diff over 256 KB is cut after its last whole line, and says so. A branch deleted since, after a merge, is marked gone.
 - **Report:** the run report, with a link to it on the [Reports](#reports) page, where its Needs you can be ticked off.
 
-Its header says how many tokens the run used and which budgets bound, and a timeline's attempt line says its tokens and when its budget ran out.
+Its header says how many tokens the run used and which budgets bound, and a timeline's attempt line says its tokens and when its budget ran out. On Free, a run this panel started is marked **attached to the panel**.
 
 A run's tokens are summed from its attempts' records, as its spend is, so a running attempt's count once it ends. A run logged before attempts recorded tokens says its tokens are unknown rather than showing none, and one that resumed an attempt from an older checkpoint counts the rest and says how many attempts it left out.
 
 `GET /api/queues/<owner>/<name>/runs/<id>/commits` lists the branches and commits, and `GET …/runs/<id>/diff?commit=<sha>` gives one commit's diff. The sha is 7 to 40 hexadecimal characters, or 64 for a SHA-256 repository; anything else is refused before git sees it. The commit must be on one of that run's task branches, as the run's own log names them: any other commit in the repository is refused.
 
-A live run can be stopped from its header. On Free, a run this panel started is marked **attached to the panel**.
+### Pausing a run
+
+A run's header has **Pause**, **Resume**, **Message** and **Stop**. Each is its queue's own control, the one the queue page and `relay queue` use, held to the run the page shows:
+- **Pause** pauses the queue, and each attempt the run is working stops at the end of its turn: never inside a turn, and only once that turn's checkpoint is written. The attempt keeps its session and goes back to the queue without spending the attempt, the run stops with "the queue was paused", and the next run resumes the session where it stopped, with the turns, spend and time it had used ([When a run stops](queue.md#when-a-run-stops)).
+- **Resume** lifts the pause. Pressed while an attempt is still finishing the turn it was asked to pause at, it calls the pause off and the attempt goes on. When no run is working the queue, the page offers **Start a run**; on Free that run is attached to the panel ([Runs on Free](#runs-on-free)).
+- **Message** tells the running attempt something, as the drawer does. With more than one attempt running, you choose which.
+- **Stop** stops the run now, as the queue's Stop does: its attempts go back to the queue and resume on the next run.
+
+While an attempt finishes its turn the run shows **pausing at the end of the turn**, and says which attempts are pausing. Pause is then off, since it was asked, and so is Message, since a session about to stop would not read it. A control that cannot act says why when you hover over it: Pause, Message and Stop need a live run, and Resume needs a paused queue that is not quarantined.
+
+Pausing a queue anywhere pauses its attempts the same way: the queue page, the board, Fleet, Pause all, `relay queue pause` and a pause from relayevals.com. `POST /api/queues/<owner>/<name>/runs/<id>/pause`, `resume`, `message` (`{text, taskId?}`) and `stop` are the header's routes, and each needs the panel's session like every other route.
 
 ### Runs on Free
 
@@ -227,7 +237,7 @@ Tokens come from the same attempt records, each counted on the day it ended, for
 
 This machine:
 - its Relay and Node versions;
-- the queue runs working it, with their heartbeats, and Drain (pause its queue) or Stop;
+- the queue runs working it, with their heartbeats, and Pause (its queue: the running attempt stops at the end of its turn) or Stop;
 - its daemons, with Restart or Shut down;
 - runs that stopped on a provider's usage limit, and when the limit lifts;
 - what the history takes on disk.
@@ -284,7 +294,7 @@ Benchmark studies read from the folder set in Settings (each study's `results.js
 ### Brakes
 
 Pause all and Stop all are in the top bar on every page; the Brakes page has four:
-- **Pause all:** every queue stops taking tasks, and running attempts finish.
+- **Pause all:** every queue stops taking tasks, and every running attempt stops at the end of its turn and resumes on the next run.
 - **Stop all:** every queue pauses and every queue run stops. Attempts go back to their queues and resume on the next run.
 - **Quarantine a repository:** its run stops, its queue pauses, and nothing runs there, from the panel or the terminal, until the quarantine is lifted on its queue page (`relay queue quarantine`, `relay queue unquarantine`).
 - **Sign a provider out:** removes this machine's sign-in or stored key and pauses the queues whose last run used it. Relay cannot revoke a key at the provider; do that in the provider's console.
@@ -363,7 +373,7 @@ Each line also carries the SHA-256 of the line before it, so the Audit page says
 ## The same controls from the terminal
 
 ```bash
-relay queue pause "reviewing spend"   # take no new task; running attempts finish
+relay queue pause "reviewing spend"   # take no new task; a running attempt stops at the end of its turn
 relay queue resume
 relay queue stop                      # stop the run working this queue; its attempts go back to the queue
 relay queue retry t0003 --turns 120 --usd 5 --note "The staging key is set now"

@@ -105,6 +105,8 @@ export function describeEvent(event: PanelEvent): string {
 			return `Back in the queue${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "task.interrupted":
 			return "Interrupted; back in the queue";
+		case "task.paused":
+			return "Paused; back in the queue, and the next run resumes its session";
 		case "task.cancelled":
 			return `Cancelled by a person${text(event.note) ? `: ${firstLine(text(event.note))}` : ""}`;
 		case "control.applied":
@@ -134,6 +136,13 @@ function describeControl(event: PanelEvent): string {
 		}
 		case "cancel":
 			return "A person cancelled the task; stopping at the end of the turn";
+		// DASH-10: a pause stops the attempt at the end of a turn, and a resume sent before then calls it off.
+		case "pause":
+			return `Paused by a person at the end of turn ${num(event.turn) ?? DASH}${text(event.reason) ? ` (${firstLine(text(event.reason))})` : ""}; the session is kept for the next run`;
+		case "resume":
+			return event.cleared === true
+				? "A person resumed the queue before the turn ended; going on"
+				: "A person resumed the queue";
 		default:
 			return "Applied a person's command";
 	}

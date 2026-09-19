@@ -11,11 +11,13 @@ import {
 	type AddedTask,
 	type ControlCommand,
 	formatUsd,
+	pauseQueueWork,
 	type QueueFile,
 	type QueuePause,
 	type QueueQuarantine,
 	QueueStore,
 	type RepoPolicy,
+	resumeQueueWork,
 	runningSupervisor,
 	type SuggestedTask,
 	sendControl,
@@ -238,12 +240,31 @@ export async function messageQueueTask(scope: QueueScope, id: string, args: Acti
 	return sendControl(scope.dir, { action: "message", taskId: id, text: message });
 }
 
-export function pauseQueue(scope: QueueScope, reason: string): Promise<QueuePause> {
-	return scope.store.pause(reason);
+/**
+ * Pauses the queue, and each attempt its run is working at the end of its turn (DASH-10): the attempt keeps its session
+ * and goes back to the queue, and the next run resumes it. `commands` holds one pause per attempt; none when no run is
+ * live.
+ */
+export function pauseQueue(
+	scope: QueueScope,
+	reason: string,
+): Promise<{ paused: QueuePause; commands: ControlCommand[] }> {
+	return pauseQueueWork(scope.store, reason);
 }
 
-export function resumeQueue(scope: QueueScope): Promise<boolean> {
-	return refusedAsync(() => scope.store.resume());
+/**
+ * Lifts the queue's pause, and lets an attempt still finishing the turn it was asked to pause at go on. `resumed` says
+ * whether the queue was paused; a quarantined queue is refused.
+ */
+export function resumeQueue(scope: QueueScope): Promise<{ resumed: boolean; commands: ControlCommand[] }> {
+	return refusedAsync(() => resumeQueueWork(scope.store));
+}
+
+/** What a pause did to the `count` attempts it reached, one or more: "the running attempt stops at…". */
+function describePausing(count: number): string {
+	return count === 1
+		? "the running attempt stops at the end of its turn and resumes on the next run"
+		: `the ${count} running attempts stop at the end of their turn and resume on the next run`;
 }
 
 /** The pid signalled, or undefined when no run was working the queue. */
@@ -366,14 +387,15 @@ export async function setLearningEnabled(
 	await settings.flush();
 }
 
-/** Every queue stops taking tasks; running attempts finish. */
-export async function pauseAllQueues(state: PanelState, reason: string): Promise<string[]> {
+/** Every queue stops taking tasks, and every running attempt stops at the end of its turn (DASH-10). */
+export async function pauseAllQueues(state: PanelState, reason: string): Promise<{ keys: string[]; pausing: number }> {
 	const keys = await state.queueKeys();
+	let pausing = 0;
 	for (const key of keys) {
 		const dir = state.queueDir(key);
-		if (dir) await new QueueStore(dir).pause(reason);
+		if (dir) pausing += (await pauseQueueWork(new QueueStore(dir), reason)).commands.length;
 	}
-	return keys;
+	return { keys, pausing };
 }
 
 /** Every queue pauses and every queue run stops; their attempts go back to their queues. */
@@ -510,8 +532,8 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 					: "Paused learning; sessions still read what refine wrote.",
 			);
 		case "fleet.pause-all": {
-			const keys = await pauseAllQueues(deps.state, `paused from relayevals.com by ${by}: pause all`);
-			return applied(`Paused ${plural(keys.length, "queue")}; running attempts finish.`);
+			const { keys, pausing } = await pauseAllQueues(deps.state, `paused from relayevals.com by ${by}: pause all`);
+			return applied(`Paused ${plural(keys.length, "queue")}${pausing > 0 ? `; ${describePausing(pausing)}` : ""}.`);
 		}
 		case "fleet.stop-all": {
 			const { keys, stopped } = await stopAllQueues(deps.state, `paused from relayevals.com by ${by}: stop all`);
@@ -527,11 +549,20 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 	if (!command.queueKey) return refusal("The command names no queue.");
 	const scope = await openQueueScope(deps.state, deps.agentDir, command.queueKey);
 	switch (command.action) {
-		case "queue.pause":
-			await pauseQueue(scope, `paused from relayevals.com by ${by}`);
-			return applied("Paused the queue; running attempts finish.");
-		case "queue.resume":
-			return applied((await resumeQueue(scope)) ? "Resumed the queue." : "The queue was not paused.");
+		case "queue.pause": {
+			const { commands } = await pauseQueue(scope, `paused from relayevals.com by ${by}`);
+			return applied(`Paused the queue${commands.length > 0 ? `; ${describePausing(commands.length)}` : ""}.`);
+		}
+		case "queue.resume": {
+			const { resumed, commands } = await resumeQueue(scope);
+			if (!resumed && commands.length === 0) return applied("The queue was not paused.");
+			const run = await runningSupervisor(scope.dir);
+			return applied(
+				run
+					? `Resumed the queue; the run working it goes on${commands.length > 0 ? " without pausing" : ""}.`
+					: "Resumed the queue. No run is working it: start one to go on, and a paused attempt resumes its session.",
+			);
+		}
 		case "queue.stop": {
 			const pid = await stopQueue(scope);
 			return applied(

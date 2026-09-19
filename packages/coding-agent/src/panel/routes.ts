@@ -3,7 +3,14 @@
  * A control that changes a live run goes through the run's control channel, and the page shows when the run applied it.
  */
 
-import { pruneQueueHistory, type QueueFile, QueueStore, readControl, type Task } from "@relay/supervisor";
+import {
+	pauseQueueWork,
+	pruneQueueHistory,
+	type QueueFile,
+	QueueStore,
+	readControl,
+	type Task,
+} from "@relay/supervisor";
 import { getSessionsDir } from "../config.js";
 import {
 	addQueueTask,
@@ -41,6 +48,8 @@ import type {
 	PanelEvent,
 	PanelNeedsMark,
 	PanelOverview,
+	PanelRunPause,
+	PanelRunResume,
 	PanelRunStart,
 	PanelRunsIndex,
 	PanelRunTasks,
@@ -567,19 +576,25 @@ async function queueRoute(
 			break;
 		case "pause":
 			if (method === "POST") {
-				const paused = await pauseQueue(
+				// DASH-10: the attempts a live run is working stop at the end of their turn, and resume on the next run.
+				const { paused, commands } = await pauseQueue(
 					scope,
 					typeof body.reason === "string" ? body.reason : "paused from the panel",
 				);
-				await audit.append("queue.pause", key, { ...(paused.reason ? { reason: paused.reason } : {}) });
-				return paused;
+				const pausing = commands.map((command) => command.taskId);
+				await audit.append("queue.pause", key, {
+					...(paused.reason ? { reason: paused.reason } : {}),
+					...(pausing.length > 0 ? { pausing } : {}),
+				});
+				return { ...paused, pausing };
 			}
 			break;
 		case "resume":
 			if (method === "POST") {
-				const resumed = await resumeQueue(scope);
-				await audit.append("queue.resume", key);
-				return { resumed };
+				const { resumed, commands } = await resumeQueue(scope);
+				const carriedOn = commands.map((command) => command.taskId);
+				await audit.append("queue.resume", key, carriedOn.length > 0 ? { carriedOn } : undefined);
+				return { resumed, ...(carriedOn.length > 0 ? { carriedOn } : {}) };
 			}
 			break;
 		case "stop":
@@ -642,7 +657,10 @@ async function queueRoute(
 			}
 			break;
 		case "runs":
-			if (!id || method !== "GET") break;
+			if (!id) break;
+			// DASH-10: the run header's controls.
+			if (action && method === "POST") return runControl(services, scope, id, action, body);
+			if (method !== "GET") break;
 			if (action === undefined) {
 				const from = Number.parseInt(url.searchParams.get("from") ?? "0", 10);
 				return (await state.runDetail(key, id, Number.isFinite(from) ? from : 0)) ?? notFound("run");
@@ -681,6 +699,93 @@ async function runChanges(
 	const branches = runTaskBranches(log.events, file);
 	if (sha !== undefined) return commitDiff(file.repo.path, branches, sha);
 	return runCommits(file.repo.path, branches, new Map(file.tasks.map((task) => [task.id, task.title])));
+}
+
+/**
+ * ── A RUN'S HEADER CONTROLS (DASHBOARD §7 and §10, DASH-10) ──
+ *
+ * `POST queues/<key>/runs/<id>/pause | resume | message | stop`. Each is the queue's own control, held to the run the
+ * page shows, so none can do what the queue page or `relay queue` cannot:
+ * - pause pauses the queue, and each attempt the run is working stops at the end of its turn and resumes on the next
+ *   run (D-64: a pause on the control channel). Only a live run can be paused;
+ * - resume lifts the queue's pause, and an attempt still finishing the turn it was asked to pause at goes on. It says
+ *   whether a run is working the queue, so the page can offer to start one;
+ * - message is the drawer's message to one of the run's attempts, sent through the control channel;
+ * - stop is the queue's stop: the run ends and its attempts go back to the queue.
+ */
+async function runControl(
+	services: RouteServices,
+	scope: QueueScope,
+	runId: string,
+	action: string,
+	body: Body,
+): Promise<unknown> {
+	const { state, audit } = services;
+	const status = await state.runStatus(scope.key, runId);
+	if (!status) return notFound("run");
+	const { controls } = status;
+	const live = status.state === "running";
+	const target = `${scope.key} ${runId}`;
+	const ended = "This run is not working now. Use the queue page for its queue.";
+	switch (action) {
+		case "pause": {
+			if (!live) throw new HttpError(409, ended);
+			const { paused, commands } = await pauseQueue(scope, optionalText(body.reason) ?? "paused from the panel");
+			const pausing = commands.map((command) => command.taskId);
+			await audit.append("run.pause", target, {
+				...(paused.reason ? { reason: paused.reason } : {}),
+				...(pausing.length > 0 ? { pausing } : {}),
+			});
+			const answer: PanelRunPause = { paused: { ...paused }, pausing };
+			return answer;
+		}
+		case "resume": {
+			const { resumed, commands } = await resumeQueue(scope);
+			const carriedOn = commands.map((command) => command.taskId);
+			await audit.append("run.resume", target, {
+				resumed,
+				...(carriedOn.length > 0 ? { carriedOn } : {}),
+			});
+			const after = await state.runStatus(scope.key, runId);
+			const answer: PanelRunResume = {
+				resumed,
+				carriedOn,
+				idle: after?.controls.idle ?? controls.idle,
+				queued: after?.controls.queued ?? controls.queued,
+			};
+			return answer;
+		}
+		case "message": {
+			if (!live) throw new HttpError(409, ended);
+			const named = optionalText(body.taskId);
+			const only = controls.working.length === 1 ? controls.working[0]?.taskId : undefined;
+			const taskId = named ?? only;
+			if (!taskId) throw new HttpError(400, "Say which of the run's tasks the message is for: taskId.");
+			const attempt = controls.working.find((each) => each.taskId === taskId);
+			if (!attempt) {
+				throw new HttpError(409, `This run is not working ${taskId}, so the message would not reach it.`);
+			}
+			if (attempt.pausing) {
+				// The session stops at the end of this turn, and a message read then would be held for a session this run
+				// may never start.
+				throw new HttpError(409, `${taskId} is pausing and would stop before reading the message. Resume first.`);
+			}
+			const command = await messageQueueTask(scope, taskId, body);
+			await audit.append("run.message", `${scope.key} ${taskId}`, {
+				run: runId,
+				command: command.id,
+				chars: command.action === "message" ? command.text.length : 0,
+			});
+			return { command };
+		}
+		case "stop": {
+			if (!live) throw new HttpError(409, ended);
+			const pid = await stopQueue(scope);
+			await audit.append("run.stop", target, { ...(pid ? { pid } : {}) });
+			return { pid: pid ?? null };
+		}
+	}
+	throw new HttpError(404, "Not found.");
 }
 
 /** `#123` on its own, as `relay queue add` reads it: an issue to import, not a task's text. */
@@ -832,6 +937,7 @@ export async function controlView(
 							}
 						: {}),
 					...(command.action === "cancel" && command.note ? { note: command.note } : {}),
+					...(command.action === "pause" && command.reason ? { reason: command.reason } : {}),
 					...(appliedAt !== undefined && Number.isFinite(appliedAt) ? { appliedAt } : {}),
 				};
 			})
@@ -903,9 +1009,9 @@ async function brakes(
 	const keys = await state.queueKeys();
 	switch (which) {
 		case "pause-all": {
-			const paused = await pauseAllQueues(state, "paused from the panel: pause all");
-			await audit.append("brake.pause-all", undefined, { queues: paused.length });
-			return { paused: paused.length };
+			const { keys: paused, pausing } = await pauseAllQueues(state, "paused from the panel: pause all");
+			await audit.append("brake.pause-all", undefined, { queues: paused.length, pausing });
+			return { paused: paused.length, pausing };
 		}
 		case "stop-all": {
 			const { keys: paused, stopped } = await stopAllQueues(state, "paused from the panel: stop all");
@@ -937,7 +1043,7 @@ async function brakes(
 					(event) => typeof event.model === "string" && event.model.startsWith(`${provider}/`),
 				);
 				if (uses) {
-					await new QueueStore(dir).pause(`paused from the panel: ${provider} was signed out`);
+					await pauseQueueWork(new QueueStore(dir), `paused from the panel: ${provider} was signed out`);
 					paused.push(key);
 				}
 			}

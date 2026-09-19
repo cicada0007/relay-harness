@@ -19,6 +19,9 @@ import type {
 	PanelRunCommits,
 	PanelRunDetail,
 	PanelRunEvents,
+	PanelRunPause,
+	PanelRunResume,
+	PanelRunStart,
 	PanelRunSummary,
 	PanelRunTail,
 	PanelRunTasks,
@@ -42,10 +45,12 @@ import {
 	tokenTotal,
 	usd,
 } from "../format.js";
+import { type ControlState, type RunControlStates, runControlStates } from "../run-controls.js";
 import { TimelineStore } from "../timeline-store.js";
 import { TimelineView } from "../timeline-view.js";
 import {
 	ATTACHED_RUN_LIVE,
+	ATTACHED_RUN_NOTE,
 	act,
 	BUDGET_WORDS,
 	boundLabel,
@@ -53,6 +58,8 @@ import {
 	FieldSet,
 	meter,
 	pricesNote,
+	runButton,
+	runStarted,
 	table,
 	tokenBars,
 } from "../ui.js";
@@ -93,15 +100,86 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 	const diffs = new Map<string, { view?: PanelCommitDiff; box: HTMLElement }>();
 	let searchTimer: number | undefined;
 	const shown = new Map<HTMLElement, string>();
+	/** The header's message form is open. */
+	let messageOpen = false;
+	/** A resume from this page left the queue with no run and tasks waiting, so the page offers to start one. */
+	let offerStart = false;
+	/** The message form waits to be drawn again until a person stops typing (`onChange`). */
+	let stale = false;
 
 	// THE PAGE'S PARTS, MADE ONCE
 
 	const root = h("div", { class: "content" });
 	const heading = h("div");
 	const pills = h("div", { class: "row" });
-	const stop = confirmButton("Stop the run", "Click again to stop", () =>
-		act(() => api.post(`${queuePath(key)}/stop`), "Stopping. Running attempts go back to the queue.", catchUp),
+	// DASH-10: Pause, Resume, Message and Stop. Each is the queue's own control held to this run, made once and turned
+	// on or off in place, so one waiting for its second click stays armed while the run goes on; one that cannot act
+	// now is off, saying why. Pause is pause now: the running attempt stops at the end of its turn rather than
+	// finishing, as it does when the queue page drains the queue.
+	const pause = confirmButton(
+		"Pause",
+		"Click again to pause",
+		() =>
+			act(
+				() => api.post<PanelRunPause>(`${path}/pause`),
+				(result) =>
+					result.pausing.length > 0
+						? `Pausing. ${result.pausing.length === 1 ? "The attempt stops" : `${result.pausing.length} attempts stop`} at the end of the turn; the next run resumes ${result.pausing.length === 1 ? "it" : "them"}.`
+						: "Paused. This run starts no new task.",
+				catchUp,
+			),
+		"",
 	);
+	const resume = h(
+		"button",
+		{
+			type: "button",
+			onclick: () =>
+				act(
+					() => api.post<PanelRunResume>(`${path}/resume`),
+					(result) =>
+						result.carriedOn.length > 0
+							? "Resumed. The attempt goes on without pausing."
+							: !result.idle
+								? "Resumed. The run working the queue goes on."
+								: result.queued > 0
+									? "Resumed. No run is working the queue: start one to go on."
+									: "Resumed. Nothing is waiting in the queue.",
+					(result) => {
+						offerStart = result.idle && result.queued > 0;
+						return catchUp();
+					},
+				),
+		},
+		"Resume",
+	);
+	const message = h(
+		"button",
+		{
+			type: "button",
+			"aria-expanded": "false",
+			onclick: () => {
+				messageOpen = !messageOpen;
+				render();
+			},
+		},
+		"Message",
+	);
+	const stop = confirmButton("Stop the run", "Click again to stop", () =>
+		act(() => api.post(`${path}/stop`), "Stopping. Running attempts go back to the queue.", catchUp),
+	);
+	const controlRow = h(
+		"div",
+		{ class: "row", role: "group", "aria-label": "Run controls" },
+		pause,
+		resume,
+		message,
+		stop,
+	);
+	/** Under the header: what the controls say is happening, the message form, and the offer to start a run. */
+	const noteBox = h("div");
+	const messageBox = h("div");
+	const offerBox = h("div");
 	const copyId = h(
 		"button",
 		{
@@ -308,15 +386,12 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 				h("p", { class: "lede mono row", style: "font-size: 13px" }, h("span", {}, lede), copyId),
 			),
 		);
-		const state = run.finishedAt
-			? ["verified", (run.stopReason ?? "finished").replaceAll("_", " ")]
-			: live()
-				? ["running", "running"]
-				: ["paused", "stopped without finishing"];
+		const states = runControlStates(detail);
+		if (!states.message.enabled) messageOpen = false;
 		show(
 			pills,
 			JSON.stringify([
-				state,
+				states.chip,
 				run.costUsd,
 				run.tokens,
 				run.tokensUnknown,
@@ -329,7 +404,7 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 			() =>
 				replace(
 					pills,
-					statusChip(state[0] ?? "", state[1]),
+					statusChip(states.chip.status, states.chip.label),
 					h("span", { class: "pill", title: pricesNote() }, `${usd(run.costUsd)} spent`),
 					tokensPill(run),
 					run.bound
@@ -346,7 +421,18 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 						: null,
 				),
 		);
-		stop.hidden = !live();
+		const buttons: Array<[HTMLButtonElement, ControlState]> = [
+			[pause, states.pause],
+			[resume, states.resume],
+			[message, states.message],
+			[stop, states.stop],
+		];
+		for (const [button, state] of buttons) {
+			button.disabled = !state.enabled;
+			button.title = state.title;
+		}
+		message.setAttribute("aria-expanded", String(messageOpen));
+		drawNotices(detail, states);
 		for (const { id, label } of TABS) {
 			const button = tabButtons.get(id);
 			if (!button) continue;
@@ -383,12 +469,104 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 			mounted = true;
 			replace(
 				root,
-				h("div", { class: "page-head" }, heading, h("div", { class: "row" }, pills, stop)),
+				h("div", { class: "page-head" }, heading, h("div", { class: "stack tight" }, pills, controlRow)),
+				noteBox,
+				messageBox,
+				offerBox,
 				tablist,
 				toolbar,
 				panel,
 			);
 		}
+	}
+
+	/**
+	 * What the controls say is happening, the message form and the offer to start a run. Each is drawn again only when
+	 * its words change, and the form never under a person typing in a field: it waits for `onChange`.
+	 */
+	function drawNotices(current: PanelRunDetail, states: RunControlStates): void {
+		show(noteBox, states.note ?? "", () =>
+			replace(noteBox, states.note ? h("p", { class: "notice" }, states.note) : null),
+		);
+		noteBox.hidden = !states.note;
+		const form = messageOpen && states.message.enabled ? states.messageable : undefined;
+		const formSignature = JSON.stringify(form ?? null);
+		stale = fields.focused && shown.get(messageBox) !== formSignature;
+		if (!stale) show(messageBox, formSignature, () => replace(messageBox, form ? messageForm(states) : null));
+		messageBox.hidden = !form;
+		// Until a run starts or the queue is paused again, from here or anywhere else.
+		const offering = offerStart && current.controls.idle && !current.controls.queuePaused;
+		show(offerBox, JSON.stringify(offering ? [current.controls.queued, current.controls.startsAttached] : null), () =>
+			replace(offerBox, offering ? startOffer(current) : null),
+		);
+		offerBox.hidden = !offering;
+	}
+
+	/** The drawer's message, from the run's header: to its one running attempt, or to the one chosen. */
+	function messageForm(states: RunControlStates): HTMLElement {
+		const text = fields.textarea("run-message", {
+			placeholder: "Tell the agent something. It reads it at the end of its current turn.",
+			rows: 3,
+			"aria-label": "Message",
+		});
+		const choice =
+			states.messageable.length > 1
+				? fields.select(
+						"run-message-task",
+						states.messageable.map((attempt) => ({
+							value: attempt.taskId,
+							label: `${attempt.taskId} · ${firstLine(attempt.title, 60)}`,
+						})),
+					)
+				: undefined;
+		return h(
+			"form",
+			{
+				class: "stack card",
+				onsubmit: (event: Event) => {
+					event.preventDefault();
+					const taskId = choice?.value ?? states.messageable[0]?.taskId;
+					act(
+						() => api.post(`${path}/message`, { text: text.value, ...(taskId ? { taskId } : {}) }),
+						"Sent. It reaches the agent at the end of its turn.",
+						() => {
+							fields.set("run-message", "");
+							messageOpen = false;
+							return catchUp();
+						},
+					);
+				},
+			},
+			h("h3", {}, "Send a message"),
+			choice ? h("label", { class: "field" }, "To", choice) : null,
+			text,
+			h("div", {}, h("button", { class: "primary", type: "submit" }, "Send")),
+		);
+	}
+
+	/** After a resume leaves the queue with no run (D-63, D-64): the queue's own start, attached on Free. */
+	function startOffer(current: PanelRunDetail): HTMLElement {
+		const { controls } = current;
+		return h(
+			"div",
+			{ class: "notice row between" },
+			h(
+				"span",
+				{},
+				`No run is working the queue, and ${plural(controls.queued, "task")} ${controls.queued === 1 ? "waits" : "wait"}. A paused attempt resumes its session.`,
+			),
+			runButton("Start a run", { attached: controls.startsAttached }, (confirmed) =>
+				act(
+					() => api.post<PanelRunStart>(`${queuePath(key)}/run`, confirmed),
+					runStarted,
+					() => {
+						offerStart = false;
+						window.location.hash = `#/${queuePath(key)}`;
+					},
+				),
+			),
+			controls.startsAttached ? h("span", { class: "note" }, ATTACHED_RUN_NOTE) : null,
+		);
 	}
 
 	/**
@@ -660,7 +838,7 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 			h(
 				"p",
 				{ class: "faint small" },
-				`The judge is the Decider's review of a verified task. A running task's controls (message, budget, cancel) are in its queue drawer. ${pricesNote()}`,
+				`The judge is the Decider's review of a verified task. Pause, Resume, Message and Stop are at the top of this page; a running task's budget and cancel are in its queue drawer. ${pricesNote()}`,
 			),
 		);
 	}
@@ -692,6 +870,7 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 		onChange() {
 			// The records come on the stream; only the Tasks tab reads again.
 			if (tab === "tasks") void loadTasks();
+			if (stale && !fields.focused) render();
 		},
 		stream() {
 			return {

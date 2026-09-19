@@ -19,7 +19,10 @@
  *
  * A person can steer a live attempt through the queue's control channel: a message is steered into the session, a new
  * budget takes effect at once, and a cancel stops the session at the end of its turn. Commands are read at the start of
- * each session and after each turn.
+ * each session and as each turn ends.
+ *
+ * A pause stops the session at the end of a turn too, but the attempt is not over: its session and checkpoint are kept,
+ * and the next run resumes it where it stopped (D-40, DASH-10). A resume sent before that turn ends calls it off.
  */
 
 import { existsSync } from "node:fs";
@@ -244,6 +247,8 @@ interface SessionEnd {
 	budget?: "turns" | "spend";
 	/** A person cancelled the attempt: their note, or "" when they left none. */
 	cancelled?: string;
+	/** A person paused the attempt, and the session stopped at the end of a turn: the reason, or "" when none was given. */
+	paused?: string;
 	stuck?: {
 		finding: StuckFinding;
 		/** Absent when the model was not asked again, after a fresh start. */
@@ -333,6 +338,7 @@ export class QueueTaskRunner implements TaskRunner {
 			...(end.stoppedAtTurnBudget ? { stoppedAtTurnBudget: true } : {}),
 			...(end.budget ? { budget: end.budget } : {}),
 			...(end.cancelled === undefined ? {} : { cancelled: end.cancelled }),
+			...(end.paused === undefined ? {} : { paused: end.paused }),
 			...extra,
 		});
 		if (task.budgets.turns - state.turns <= 0) {
@@ -479,6 +485,10 @@ export class QueueTaskRunner implements TaskRunner {
 		const blockedAtStart = existsSync(blockedNote);
 		let blocked = false;
 		let cancelled: string | undefined;
+		// DASH-10: a pause read from the control channel and waiting for the end of a turn, then the reason the session
+		// stopped for it.
+		let pausing: (ControlCommand & { action: "pause" }) | undefined;
+		let paused: string | undefined;
 		const abort = () => {
 			// Queued directions are cleared first, so a stopped session cannot be held open by one (D-48).
 			runtime.session.clearQueue();
@@ -499,18 +509,25 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			return [text, ...told.map((command) => personSays(command.text))].join("\n\n");
 		};
-		// A person's command from the control channel, applied to this session.
-		const applyControl = async (command: ControlCommand) => {
+		// A person's command from the control channel, applied to this session. Only a message waits on the session.
+		const applyControl = (command: ControlCommand): void => {
 			let details: Record<string, unknown>;
 			switch (command.action) {
 				case "message":
-					if (!running) {
+					// A session about to stop for a pause would drop a steered message, so it waits for the next session.
+					if (!running || pausing) {
 						held.push(command);
 						return;
 					}
-					details = { text: command.text };
-					await runtime.session.steer(personSays(command.text), undefined, { resumeIfIdle: false });
-					break;
+					pending.push(
+						runtime.session.steer(personSays(command.text), undefined, { resumeIfIdle: false }).then(
+							() => applied(command, { text: command.text }),
+							(error: unknown) => {
+								this.options.log?.(`${task.id} could not steer a person's message: ${errorText(error)}`);
+							},
+						),
+					);
+					return;
 				case "budget": {
 					details = {};
 					if (command.turns !== undefined) {
@@ -540,22 +557,35 @@ export class QueueTaskRunner implements TaskRunner {
 						abort();
 					}
 					break;
+				case "pause":
+					// Applied where a turn ends (see `turn_end` below), which is when the session stops for it.
+					pausing = command;
+					return;
+				case "resume":
+					// Calls off a pause the session has not reached yet. One it has reached has already stopped it.
+					details = pausing ? { cleared: true } : {};
+					pausing = undefined;
+					break;
 			}
 			applied(command, details);
 		};
-		// A channel that cannot be read is logged, never fatal: the attempt goes on as it was.
-		const readControl = async () => {
+		// What the channel holds for this task, applied at once. Messages go after the commands read with them, so one sent
+		// just before a pause waits for the next session instead of being steered into one about to stop. A channel that
+		// cannot be read is logged, never fatal: the attempt goes on as it was.
+		const readControl = () => {
+			if (!this.control) {
+				return;
+			}
 			try {
-				for (const command of await this.takeControl(task.id)) {
-					await applyControl(command);
+				const commands = this.takeControl(task.id);
+				for (const command of commands.filter((each) => each.action !== "message")) {
+					applyControl(command);
+				}
+				for (const command of commands.filter((each) => each.action === "message")) {
+					applyControl(command);
 				}
 			} catch (error) {
 				this.options.log?.(`${task.id} could not apply the control channel: ${errorText(error)}`);
-			}
-		};
-		const pollControl = () => {
-			if (this.control) {
-				pending.push(readControl());
 			}
 		};
 		// D-48: consults that start mid-run. Their directions are steered in while the session runs, and dropped after.
@@ -671,11 +701,20 @@ export class QueueTaskRunner implements TaskRunner {
 		};
 		const unsubscribe = runtime.session.subscribe((event) => {
 			if (event.type === "turn_end") {
+				if (paused !== undefined && event.toolResults.length === 0 && stopReasonOf(event.message) === "aborted") {
+					// DASH-10: the session stopped for a pause at the end of the turn before, and this one was cut off before
+					// it did anything. It is not counted, so the attempt resumes with the turns it really used.
+					return;
+				}
 				state.turns++;
 				sessionTurn++;
 				recordTurn(state.turns, event.toolResults.length);
-				// Read now, applied as soon as it is read: a raised budget or a cancel is settled before the session ends.
-				pollControl();
+				// Read as the turn ends and applied at once, so a pause, a cancel or a new budget sent during the turn is
+				// settled here, before another turn starts.
+				readControl();
+				if (cancelled !== undefined || overBudget) {
+					return;
+				}
 				// D-38: a BLOCKED.md written this turn ends the attempt now, not when its turns run out.
 				if (!blocked && !blockedAtStart && existsSync(blockedNote)) {
 					blocked = true;
@@ -684,6 +723,15 @@ export class QueueTaskRunner implements TaskRunner {
 				}
 				if (!outOfTurns && state.turns >= turnBudget) {
 					outOfTurns = true;
+					abort();
+					return;
+				}
+				// DASH-10: a pause stops the session here, where a whole turn has ended, as the stops above do. This turn's
+				// checkpoint is already on its way to disk, and the session waits for it before it closes, so the next run
+				// resumes from this turn.
+				if (pausing && paused === undefined) {
+					paused = pausing.reason ?? "";
+					applied(pausing, { turn: state.turns, ...(pausing.reason ? { reason: pausing.reason } : {}) });
 					abort();
 					return;
 				}
@@ -737,17 +785,22 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			await connection.bindHeadlessExtensions();
 			signal.throwIfAborted();
-			if (this.control) {
-				// What was sent while the attempt was being prepared, before the first model call.
-				await readControl();
-			}
+			// What was sent while the attempt was being prepared, before the first model call.
+			readControl();
 			const work = async (text: string) => {
 				running = true;
 				try {
 					await connection.promptAndWait(withHeld(text));
 					await connection.waitForHeadlessCompletion();
 				} catch (error) {
-					if (!overBudget && !outOfTurns && !blocked && !stopped.stuck && cancelled === undefined) {
+					if (
+						!overBudget &&
+						!outOfTurns &&
+						!blocked &&
+						!stopped.stuck &&
+						cancelled === undefined &&
+						paused === undefined
+					) {
 						throw error;
 					}
 				} finally {
@@ -783,6 +836,9 @@ export class QueueTaskRunner implements TaskRunner {
 						continue;
 					}
 					return { ...end, stoppedAtTurnBudget: true, budget: "turns" };
+				}
+				if (paused !== undefined) {
+					return { ...end, paused };
 				}
 				if (stopped.stuck) {
 					return {
@@ -895,11 +951,11 @@ export class QueueTaskRunner implements TaskRunner {
 	}
 
 	/** The control commands for `taskId` read so far and not yet applied. Commands for other tasks are kept for them. */
-	private async takeControl(taskId: string): Promise<ControlCommand[]> {
+	private takeControl(taskId: string): ControlCommand[] {
 		if (!this.control) {
 			return [];
 		}
-		for (const command of await this.control.next()) {
+		for (const command of this.control.take()) {
 			const kept = this.unread.get(command.taskId) ?? [];
 			kept.push(command);
 			this.unread.set(command.taskId, kept);
@@ -1112,4 +1168,9 @@ function sameWorktree(left: WorktreeState, right: WorktreeState): boolean {
 
 function formatUsd(value: number): string {
 	return `$${value.toFixed(2)}`;
+}
+
+/** How a turn's message ended, when it is the model's. */
+function stopReasonOf(message: { role: string }): string | undefined {
+	return message.role === "assistant" ? (message as AssistantMessage).stopReason : undefined;
 }

@@ -34,6 +34,7 @@ import {
 	newRunId,
 	orderedTasks,
 	type PlannedTask,
+	pauseQueueWork,
 	priorityFromLabels,
 	pruneQueueHistory,
 	type QueueFile,
@@ -44,6 +45,7 @@ import {
 	RunEventLog,
 	resolveGitHubToken,
 	resolveRepoIdentity,
+	resumeQueueWork,
 	runDirFor,
 	runningSupervisor,
 	runSupervisor,
@@ -904,21 +906,39 @@ async function queueStop(args: string[], cwd: string): Promise<number> {
 	return 0;
 }
 
+/**
+ * Pauses the queue, and each attempt its run is working at the end of its turn (DASH-10): the attempt keeps its session
+ * and goes back to the queue, the run stops, and the next run resumes the session where it stopped.
+ */
 async function queuePause(args: string[], cwd: string): Promise<number> {
 	const { positionals } = parseArgs({ args, strict: true, allowPositionals: true, options: {} });
 	const { store } = await openQueue(cwd);
-	const paused = await store.pause(positionals.join(" "));
+	const { paused, commands } = await pauseQueueWork(store, positionals.join(" "));
+	const attempts = commands.map((command) => command.taskId);
+	const running =
+		attempts.length === 0
+			? "No task starts until it is resumed."
+			: `${attempts.length === 1 ? `The running attempt (${attempts[0]}) stops` : `The running attempts (${attempts.join(", ")}) stop`} at the end of the current turn and go${attempts.length === 1 ? "es" : ""} back to the queue; the next run resumes ${attempts.length === 1 ? "its session" : "their sessions"}.`;
 	console.log(
-		`Queue paused${paused.reason ? `: ${paused.reason}` : ""}. A run working it finishes its current attempts, then stops. Resume with ${APP_NAME} queue resume.`,
+		`Queue paused${paused.reason ? `: ${paused.reason}` : ""}. ${running} Resume with ${APP_NAME} queue resume.`,
 	);
 	return 0;
 }
 
 async function queueResume(args: string[], cwd: string): Promise<number> {
 	parseArgs({ args, strict: true, allowPositionals: false, options: {} });
-	const { store } = await openQueue(cwd);
-	const was = await store.resume();
-	console.log(was ? `Queue resumed. Start it with ${APP_NAME} queue run.` : "The queue was not paused.");
+	const { dir, store } = await openQueue(cwd);
+	const { resumed, commands } = await resumeQueueWork(store);
+	if (!resumed && commands.length === 0) {
+		console.log("The queue was not paused.");
+		return 0;
+	}
+	const run = await runningSupervisor(dir);
+	console.log(
+		run
+			? `Queue resumed. The run working it (pid ${run.pid}) goes on${commands.length > 0 ? `, and ${commands.map((command) => command.taskId).join(", ")} ${commands.length === 1 ? "does" : "do"} not pause` : ""}.`
+			: `Queue resumed. Start it with ${APP_NAME} queue run; a paused attempt resumes its session.`,
+	);
 	return 0;
 }
 
@@ -1491,7 +1511,7 @@ async function runForeground(
 		await events.append({ type: "run.finished", ...summary });
 		const why = `${describeStopReason(summary.stopReason)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
 		log(
-			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
+			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
 		if (contract) {
 			// F6 (REPO-12): the task the person ran from the contract, as its attempt records left it.

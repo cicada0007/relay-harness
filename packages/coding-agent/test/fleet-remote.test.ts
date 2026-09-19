@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QueueStore, type Task } from "@relay/supervisor";
+import { QueueStore, readControl, type Task } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
@@ -445,7 +445,12 @@ describe("applyFleetCommand", () => {
 			status: "refused",
 			message: "The queue is paused. Resume it first.",
 		});
-		expect(await apply("queue.resume")).toEqual({ status: "applied", message: "Resumed the queue." });
+		// No run works the queue, so the resume says a run must start before anything goes on (DASH-10).
+		expect(await apply("queue.resume")).toEqual({
+			status: "applied",
+			message:
+				"Resumed the queue. No run is working it: start one to go on, and a paused attempt resumes its session.",
+		});
 		expect(await apply("queue.run", { args: { hours: 2, spendCapUsd: 5 } })).toEqual({
 			status: "applied",
 			message: "Started a run (pid 4242).",
@@ -573,6 +578,40 @@ describe("applyFleetCommand", () => {
 		expect(started).toEqual([]);
 	});
 
+	it("pauses the attempt a live run is working at the end of its turn, and a resume lets it go on (DASH-10)", async () => {
+		// A live run working t0001: this process stands in for it.
+		await scratch.store.update("t0001", (entry) => {
+			entry.status = "running";
+		});
+		writeFileSync(join(scratch.dir, "supervisor.pid"), `${process.pid}\n`);
+
+		expect(await apply("queue.pause")).toEqual({
+			status: "applied",
+			message: "Paused the queue; the running attempt stops at the end of its turn and resumes on the next run.",
+		});
+		expect((await read()).paused?.reason).toBe("paused from relayevals.com by octo");
+		expect(await apply("queue.resume")).toEqual({
+			status: "applied",
+			message: "Resumed the queue; the run working it goes on without pausing.",
+		});
+		expect(await apply("fleet.pause-all")).toEqual({
+			status: "applied",
+			message: "Paused 1 queue; the running attempt stops at the end of its turn and resumes on the next run.",
+		});
+		const sent = (await readControl(scratch.dir)).map((entry) => [
+			entry.action,
+			entry.taskId,
+			entry.action === "pause" ? entry.reason : undefined,
+		]);
+		expect(sent).toEqual([
+			["pause", "t0001", "paused from relayevals.com by octo"],
+			["resume", "t0001", undefined],
+			["pause", "t0001", "paused from relayevals.com by octo: pause all"],
+		]);
+		// The waiting task is never sent anything: only a running attempt has a turn to end.
+		expect((await read()).tasks.find((entry) => entry.id === "t0002")?.status).toBe("queued");
+	});
+
 	it("changes tasks, holds budgets to the ceilings, and reaches a running attempt only while a run works it", async () => {
 		await writeOrgPolicy({ maxTurnsPerTask: 50 }, scratch.agentDir);
 		expect(await apply("task.priority", { taskId: "t0002", args: { priority: "high" } })).toEqual({
@@ -672,10 +711,7 @@ describe("applyFleetCommand", () => {
 		expect(await apply("learning.resume")).toMatchObject({ status: "applied" });
 		expect(settingsManager.getAutoRefineSettings().enabled).toBe(true);
 
-		expect(await apply("fleet.pause-all")).toEqual({
-			status: "applied",
-			message: "Paused 1 queue; running attempts finish.",
-		});
+		expect(await apply("fleet.pause-all")).toEqual({ status: "applied", message: "Paused 1 queue." });
 		expect((await read()).paused?.reason).toBe("paused from relayevals.com by octo: pause all");
 		expect(await apply("fleet.stop-all")).toEqual({
 			status: "applied",

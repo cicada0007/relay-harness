@@ -237,7 +237,7 @@ export function boardView(params: URLSearchParams): View {
 								onclick: () =>
 									act(
 										() => api.post(`${queuePath(target.key)}/pause`),
-										"Paused. Running attempts finish first.",
+										"Paused. A running attempt stops at the end of its turn and resumes on the next run.",
 										refresh,
 									),
 							},

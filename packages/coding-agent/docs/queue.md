@@ -138,14 +138,15 @@ Running attempts finish either way. A session waits for a usage limit only when 
 
 **Stopping and pausing:**
 - `relay queue stop` stops the run working the queue, as Ctrl+C does for a foreground run. Running attempts go back to the queue and resume on the next run.
-- `relay queue pause [reason]` makes the queue claim no more tasks. A run working it finishes its current attempts and stops with "the queue was paused".
-- `relay queue resume` lifts the pause. A paused queue says so in the run report's Needs you.
+- `relay queue pause [reason]` makes the queue claim no more tasks, and pauses each attempt a run is working at the end of its turn. The attempt keeps its session and goes back to the queue without using up the attempt, the run stops with "the queue was paused", and the next run resumes the session where it stopped ([When a run stops](#when-a-run-stops)). A pause from [the panel](panel.md#pausing-a-run) or relayevals.com is the same pause.
+- `relay queue resume` lifts the pause. An attempt still finishing the turn it was asked to pause at goes on instead. With no run working the queue, start one with `relay queue run`. A paused queue says so in the run report's Needs you.
 - `relay queue quarantine [reason]` pauses the queue and stops the run working it. Until `relay queue unquarantine`, the queue cannot be resumed or run.
 
-**Steering a running task.** A run reads the queue's control channel, `control.jsonl`, when a session starts and after each turn:
+**Steering a running task.** A run reads the queue's control channel, `control.jsonl`, when a session starts and as each turn ends:
 - `relay queue message <id> <text>` tells the running session something. It arrives as "A person watching the run says: ...".
 - `relay queue budget <id> ...` raises or lowers the attempt's budgets at once. A turn budget never drops below the turns already used plus one, and a raise that comes as the old budget runs out lets the attempt go on.
 - `relay queue cancel <id> [--note <text>]` stops the attempt at the end of its turn. The task is taken off the queue with the note; its worktree and branch are kept, and the report shows it as taken off the queue.
+- `relay queue pause` sends each running attempt a pause, and `relay queue resume` a resume for one still pausing (above).
 
 Each command the run applies is logged as `control.applied` and shown under Decisions and steering. Commands sent while no run works the queue are not applied.
 
@@ -334,12 +335,12 @@ Tests that import `test` and `expect` from `e2e/relay/profile.ts` run under the 
 
 ## When a run stops
 
-A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, or the machine going down. The next `relay queue run` picks the attempt up where it was.
+A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, the machine going down, or a pause. The next `relay queue run` picks the attempt up where it was. A pause always stops at the end of a turn, so it leaves no tool call running.
 
 - **The session continues.** A tool call that was still running gets the result "outcome unknown", and the agent is told to check whether it took effect. The call is never run a second time.
 - **Budgets carry over.** The turns, spend and time the attempt had used count against its budgets. After every turn, the session writes them, with its tokens by bucket and the state of the worktree, to `<session>.checkpoint.json` beside the session file. An attempt resumed from a checkpoint written before tokens were recorded keeps its turns and spend, and its tokens are unknown from then on.
 - **The agent is told about changes.** If the worktree changed after its last completed turn, the resume prompt says so.
-- **Stops don't use up attempts.** Ctrl+C and `kill` put the attempt back in the queue without using an attempt. When runs die three times during the same attempt, the task is parked.
+- **Stops don't use up attempts.** Ctrl+C, `kill` and a pause put the attempt back in the queue without using an attempt. When runs die three times during the same attempt, the task is parked; a pause is not a death, and does not count.
 
 **Liveness:**
 - While a run works, it touches its lock every 30 seconds.
@@ -493,6 +494,6 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
-| `control.jsonl` | Messages, budgets and cancels sent to a running task |
+| `control.jsonl` | Messages, budgets, cancels, pauses and resumes sent to a running task |
 
 A task's session also records each change to the task as a `relay.queue` entry.

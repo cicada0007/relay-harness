@@ -339,6 +339,11 @@ export interface RunResult {
 	budget?: "turns" | "spend" | "time";
 	/** Set when a person cancelled the run through the control channel: their note, or "" when they left none. */
 	cancelled?: string;
+	/**
+	 * Set when a person paused the attempt through the control channel (DASH-10): the pause's reason, or "" when it gave
+	 * none. The session stopped at the end of a turn and is kept, so the next run resumes it (D-40).
+	 */
+	paused?: string;
 }
 
 export interface TaskRunner {
