@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.98] - 2026-09-19
+
+- The Claude, ChatGPT and MCP server sign-ins refuse a `RELAY_OAUTH_CALLBACK_HOST` or `PI_OAUTH_CALLBACK_HOST` that is not a loopback address (`127.0.0.1`, `::1` or `localhost`). The sign-in stops before anything listens, with a message naming the variable, instead of waiting for the sign-in code on an address other machines can reach.
+- Sign-in and token-refresh errors for Claude, ChatGPT and GitHub Copilot no longer quote the token endpoint's reply, which could hold an access, refresh or id token. They give the HTTP status and the provider's own error code and message, with anything shaped like a token replaced by `[redacted]`. A Claude sign-in or refresh that never reaches the server no longer prints a stack trace.
+- `@relay/ai/oauth` now exports `scrubSecrets` and `describeProviderError`, so code that quotes a provider's error can leave out the key or token it sent.
+- The model catalogue carries the day its prices were read, `MODEL_PRICES_AS_OF`, so spend can say which price sheet it used. `npm run generate-models` updates it only when the catalogue itself changes, so the weekly refresh still opens no pull request when nothing moved.
+- The GitHub Copilot sign-in can ask for a new device code when one expires or is declined, on the same domain and without prompting again, when the caller passes the new `onDeviceCodeEnded` callback. Without it, the sign-in fails as before. OAuth providers can say they use a device code with `usesDeviceCode`.
+
 ## [0.6.90] - 2026-09-16
 
 - The Codex provider reports a ChatGPT usage limit as a `quota` failure with the time it lifts, from websocket and HTTP errors alike, and no longer retries it or prints the response headers.

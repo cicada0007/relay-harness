@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.98] - 2026-09-19
+
+- `Input` has a `masked` flag that draws each character as `*` for secrets such as API keys. The value, editing and submit are unchanged.
+
 ## [0.6.79] - 2026-09-03
 
 - Add an optional `transform` hook to `Markdown` so callers can rewrite markdown with the exact content width before rendering.

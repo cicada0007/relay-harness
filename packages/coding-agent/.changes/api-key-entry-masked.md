@@ -1,1 +1,0 @@
-- `/login` shows an API key as `*` while you type or paste it, and a model provider's key prompt notes that the key bills your platform account, not a subscription.
