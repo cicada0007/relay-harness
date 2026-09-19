@@ -588,6 +588,46 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		return fauxAssistantMessage([fauxToolCall(name, {}, { id })], { stopReason: "toolUse" });
 	}
 
+	it("lets an attempt whose last turn is under way when a pause arrives finish and be verified (DASH-10)", async () => {
+		// The pause lands while the model is writing its final answer, a turn with no tool: that turn may be its last, so
+		// the attempt is not sent back to be resumed with nothing left to do. The queue is paused all the same, so the run
+		// stops before the next task.
+		const { task } = await store.addTask({ title: "Nearly done", brief: "Nearly done", budgets: { turns: 4 } });
+		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
+		faux.setResponses([
+			async () => {
+				await pauseQueueWork(store, "lunch");
+				return fauxAssistantMessage("all done");
+			},
+			...replies(6, "more"),
+		]);
+		const model = faux.getModel();
+		const runner = new QueueTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: `${model.provider}/${model.id}`,
+			limits: { gateRetries: 1 },
+			detectStuck: false,
+			controlDir: stateDir,
+			controlSince: 0,
+		});
+
+		const result = await runSupervisor({
+			repo,
+			store,
+			runner: leavingNote(runner),
+			commands: commands(["true"]),
+			worktreesDir,
+		});
+
+		expect(result.verified).toBe(1);
+		expect(result.paused ?? 0).toBe(0);
+		const [done] = (await store.read()).tasks;
+		expect(done?.id).toBe(task.id);
+		expect(done?.status).toBe("verified");
+		expect(done?.history.some((entry) => entry.detail?.startsWith("paused by a person"))).toBe(false);
+	});
+
 	it("pauses a live attempt at the end of its turn, keeps its session, and the next run resumes it (DASH-10)", async () => {
 		faux.setResponses([
 			fauxAssistantMessage("first turn"),

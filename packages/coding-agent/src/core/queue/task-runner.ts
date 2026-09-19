@@ -729,7 +729,10 @@ export class QueueTaskRunner implements TaskRunner {
 				// DASH-10: a pause stops the session here, where a whole turn has ended, as the stops above do. This turn's
 				// checkpoint is already on its way to disk, and the session waits for it before it closes, so the next run
 				// resumes from this turn.
-				if (pausing && paused === undefined) {
+				// ONLY AFTER A TURN THAT USED TOOLS. A turn with none may be the model's last, saying it is done: stopping
+				// there would send a finished attempt back to the queue, and the next run would pay to resume a session with
+				// nothing left to do. If the session goes on instead, the pause waits for the next turn that uses a tool.
+				if (pausing && paused === undefined && event.toolResults.length > 0) {
 					paused = pausing.reason ?? "";
 					applied(pausing, { turn: state.turns, ...(pausing.reason ? { reason: pausing.reason } : {}) });
 					abort();
