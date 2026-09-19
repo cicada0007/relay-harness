@@ -1245,6 +1245,7 @@ The remaining work is about 200 days in 66 slices, each under five days, each sh
 *Sign-in and sessions:*
 - **Relay sign-in** stays D-24's device flow with the producer key. It already proves the GitHub identity and which machine signed in, and fleet scoping depends on the second.
 - **Tokens** stay opaque per-machine tokens, not JWTs. Revocation is immediate, and a rotating refresh token would race between queue runs, daemon workers and the remote agent that share one account file. A sessions page with revoke and an idle expiry are the remaining work, and that page is scoped to the viewer (staff queries must not be reused).
+  - **Amended 20 Sep 2026 (D-64, ACCT-06):** relayevals.com/control/machines lists every live token of the signed-in person, syncing or not, and signs one out by id through the browser session only (never a bearer token; another person's id answers 404 like an unknown one). It is scoped to the viewer, team owners included: only a machine's own account may sign it out. The revocation is audited as `cli.token.revoke` in `audit_log` with no team, beside the row `relay logout` writes, with `detail.via: "control"`. Idle expiry is still to come.
 - **The plan answer** stays unsigned (D-63). It gains `seats`. Sandbox minutes, the one costly feature, are enforced on the server.
 - **The trial** still starts at the first plan question (D-63).
 - **Other CLIs' logins** are detected by presence only, never imported. Both vendors rotate refresh tokens on use, so sharing one signs the other app out.
