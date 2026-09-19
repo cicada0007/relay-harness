@@ -43,6 +43,11 @@ export interface ConfigurationMenuOptions {
 	onSelectMcpConnection: (provider: AuthSelectorProvider) => void;
 	onSelectModel: (model: Model<Api>) => void;
 	onCancel: () => void;
+	/**
+	 * Set where no browser can be used, or `/login --device` asked: the providers tab puts device-code sign-ins first
+	 * and says why in its subtitle (PROV-06).
+	 */
+	noBrowserSubtitle?: string;
 }
 
 const TAB_LABELS: Record<ConfigurationMenuTab, string> = {
@@ -133,9 +138,10 @@ export class ConfigurationMenuComponent extends Container implements Focusable {
 				header: tabBar,
 				getHeaderRows,
 				title: "Providers",
-				subtitle: "Sign in with a subscription, or use an API key.",
+				subtitle: options.noBrowserSubtitle ?? "Sign in with a subscription, or use an API key.",
 				searchPlaceholder: "Search providers",
 				groupByProvider: true,
+				preferDeviceCode: options.noBrowserSubtitle !== undefined,
 			},
 		);
 		const models = new ModelSelectorComponent(

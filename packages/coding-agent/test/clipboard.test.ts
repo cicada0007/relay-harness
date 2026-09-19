@@ -88,7 +88,7 @@ afterEach(() => {
 
 describe("copyToClipboard", () => {
 	test("local native success skips OSC 52 and shell fallbacks", async () => {
-		await copyToClipboard("hello");
+		await expect(copyToClipboard("hello")).resolves.toBe("system");
 
 		expect(mocks.clipboard.setText).toHaveBeenCalledWith("hello");
 		expect(osc52Writes()).toHaveLength(0);
@@ -104,7 +104,8 @@ describe("copyToClipboard", () => {
 			nativeResolved = true;
 		});
 
-		await copyToClipboard("hello");
+		// Over SSH the terminal's clipboard is the person's, so that is where the copy is said to have gone.
+		await expect(copyToClipboard("hello")).resolves.toBe("terminal");
 
 		expect(nativeResolved).toBe(true);
 		expect(osc52Writes()).toHaveLength(1);
@@ -115,7 +116,7 @@ describe("copyToClipboard", () => {
 		mocks.clipboard.setText.mockRejectedValue(new Error("native failed"));
 		mockedExecSync.mockReturnValue(Buffer.alloc(0));
 
-		await copyToClipboard("hello");
+		await expect(copyToClipboard("hello")).resolves.toBe("system");
 
 		expect(mockedExecSync).toHaveBeenCalledWith("pbcopy", {
 			input: "hello",
@@ -131,7 +132,7 @@ describe("copyToClipboard", () => {
 			throw new Error("pbcopy failed");
 		});
 
-		await copyToClipboard("hello");
+		await expect(copyToClipboard("hello")).resolves.toBe("terminal");
 
 		expect(osc52Writes()).toHaveLength(1);
 	});

@@ -5,6 +5,7 @@ Relay supports subscription-based providers via OAuth and API key providers via 
 ## Table of Contents
 
 - [Subscriptions](#subscriptions)
+- [Signing In Without a Browser](#signing-in-without-a-browser)
 - [API Keys](#api-keys)
 - [Auth File](#auth-file)
 - [Cloud Providers](#cloud-providers)
@@ -36,7 +37,20 @@ Anthropic subscription auth is active for Claude Pro/Max accounts. Third-party h
 ### GitHub Copilot
 
 - Press Enter for github.com, or enter your GitHub Enterprise Server domain
+- Copilot signs in with a device code: open the link on any device and enter the code. The code is copied to your clipboard as it appears, and the dialog says so ("Code copied to the clipboard."). Over SSH only your terminal is asked for the copy (OSC 52), never the far machine's own clipboard; some terminals ignore it, so the dialog says "Code sent to your terminal's clipboard."
+- If the code expires or you decline it on GitHub, the dialog says what it asked for and <kbd>r</kbd> or Enter gets a new code on the same domain, with nothing asked again. Esc stops the sign-in.
 - If you get "model not supported", enable it in VS Code: Copilot Chat → model selector → select model → "Enable"
+
+## Signing In Without a Browser
+
+Over SSH, in CI, or on a Linux machine with no display (`DISPLAY` and `WAYLAND_DISPLAY` unset), Relay does not open a browser: over SSH it would open on the far machine's screen, and elsewhere there is none. `/login --device` does the same on any machine.
+
+- **The list puts device codes first.** `/login` and first run list the sign-ins that use a code entered on any device (GitHub Copilot) first, then API keys, then the sign-ins that need a browser, and each row says which it is. Every row is still there.
+- **Claude and ChatGPT have no device code.** Choosing either says so, and offers an API key first, which works without a browser and bills your platform account. Their sign-in still works from a link: open it on another device, then paste back the address the browser ends on. The Claude sign-in itself is unchanged.
+- **Nothing opens here.** The link is shown to open on any device.
+- **Codes go on the clipboard** only when a person is at the terminal: never in a script, a pipe or CI.
+
+The same applies to signing in to Relay (`/account login`): the code is copied to the clipboard, the page is not opened over SSH, and when the code expires or is declined, <kbd>r</kbd> or Enter gets a new one.
 
 ## API Keys
 

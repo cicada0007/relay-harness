@@ -28,6 +28,11 @@ export type AuthSelectorProvider = {
 	authType: "oauth" | "api_key";
 	/** Which tab the entry belongs to. Defaults to "provider" when omitted. */
 	category?: AuthSelectorCategory;
+	/**
+	 * How a subscription signs in: a code entered on any device, or a page opened in a browser here. Set for sign-ins
+	 * only; read only when the list prefers device codes.
+	 */
+	signIn?: "device-code" | "browser";
 };
 
 /**
@@ -59,6 +64,17 @@ export interface OAuthSelectorOptions extends MenuViewportProvider {
 	/** Rows after the providers, on the providers tab, in this order. Selecting one calls onSelectAction. */
 	actions?: ReadonlyArray<AuthSelectorAction>;
 	onSelectAction?: (action: AuthSelectorAction) => void;
+	/**
+	 * No browser here (SSH, CI, no display, or `/login --device`): device-code sign-ins first, then API keys, then the
+	 * sign-ins that need a browser, each row saying which it is (PROV-06). Every row stays in the list.
+	 */
+	preferDeviceCode?: boolean;
+}
+
+/** Where an entry sorts when the list prefers device codes: a code first, a key next, a browser last. */
+function deviceCodeRank(provider: AuthSelectorProvider): number {
+	if (provider.authType === "api_key") return 1;
+	return provider.signIn === "device-code" ? 0 : 2;
 }
 
 /** One rendered list row: a provider, with every auth-type entry it groups, or an action with none. */
@@ -104,6 +120,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	private pendingChoice: ProviderDisplayRow | undefined;
 	private choiceIndex = 0;
 	private readonly groupByProvider: boolean;
+	private readonly preferDeviceCode: boolean;
 	private readonly actions: ReadonlyArray<AuthSelectorAction>;
 	private readonly onSelectAction: ((action: AuthSelectorAction) => void) | undefined;
 	private selectedIndex: number = 0;
@@ -143,6 +160,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.getAuthStatus = getAuthStatus ?? ((providerId) => this.authStorage.getAuthStatus(providerId));
 		this.viewport = options;
 		this.groupByProvider = options.groupByProvider ?? false;
+		this.preferDeviceCode = options.preferDeviceCode ?? false;
 		this.actions = options.actions ?? [];
 		this.onSelectAction = options.onSelectAction;
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => TAB_BAR_RESERVED_ROWS)) : () => 0;
@@ -262,7 +280,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		if (!this.groupByProvider) {
 			return providers.map((provider) => ({
 				name: provider.name,
-				subLabel: provider.authType === "oauth" ? "subscription" : "api key",
+				subLabel: this.entryLabel(provider),
 				entries: [provider],
 			}));
 		}
@@ -282,14 +300,24 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 				(best, entry) => (entry.name.length < best.length ? entry.name : best),
 				entries[0]?.name ?? "",
 			),
-			subLabel:
-				entries.length > 1
-					? "subscription or api key"
-					: entries[0]?.authType === "oauth"
-						? "subscription"
-						: "api key",
+			subLabel: entries.length > 1 ? this.groupLabel(entries) : entries[0] ? this.entryLabel(entries[0]) : "api key",
 			entries,
 		}));
+	}
+
+	/** A provider offering both: with no browser here, which of its two ways works without one. */
+	private groupLabel(entries: AuthSelectorProvider[]): string {
+		if (!this.preferDeviceCode) return "subscription or api key";
+		return entries.some((entry) => entry.authType === "oauth" && entry.signIn === "device-code")
+			? "subscription by device code, or api key"
+			: "api key; its subscription needs a browser";
+	}
+
+	/** "subscription" or "api key"; with no browser here, a subscription also says how it signs in. */
+	private entryLabel(provider: AuthSelectorProvider): string {
+		if (provider.authType === "api_key") return "api key";
+		if (!this.preferDeviceCode) return "subscription";
+		return provider.signIn === "device-code" ? "subscription, device code" : "subscription, needs a browser";
 	}
 
 	private sortProviders(providers: AuthSelectorProvider[]): AuthSelectorProvider[] {
@@ -297,6 +325,10 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 			const rankDelta = this.getProviderSortRank(a) - this.getProviderSortRank(b);
 			if (rankDelta !== 0) {
 				return rankDelta;
+			}
+			if (this.preferDeviceCode) {
+				const deviceDelta = deviceCodeRank(a) - deviceCodeRank(b);
+				if (deviceDelta !== 0) return deviceDelta;
 			}
 			return compareAuthSelectorProviders(a, b);
 		});

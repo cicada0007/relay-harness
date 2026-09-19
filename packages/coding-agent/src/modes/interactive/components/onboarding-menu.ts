@@ -137,6 +137,8 @@ export interface OnboardingMenuOptions {
 	onApiKey: () => void;
 	/** The Skip row: first run put off, as Esc does. */
 	onSkip: () => void;
+	/** Set where no browser can be used: the sign-in lists put device codes first and say why (PROV-06). */
+	noBrowserSubtitle?: string;
 	onSelectModel: (model: Model<Api>) => void;
 	/** The answer typed at the spend-cap step, empty for the default shown. */
 	onSpendCap: (answer: string) => void;
@@ -205,10 +207,11 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				getHeaderRows,
 				// The welcome line, and what the rows below say: a subscription first, an API key as the last way in.
 				title: firstRunWelcome(VERSION),
-				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS} ${tabKey} for every provider.`,
+				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""} ${tabKey} for every provider.`,
 				searchPlaceholder: "Search providers",
 				actions: ONBOARDING_CONNECT_ACTIONS,
 				onSelectAction,
+				preferDeviceCode: options.noBrowserSubtitle !== undefined,
 			},
 		);
 		// A second instance rather than a list swap: OAuthSelectorComponent has no
@@ -229,6 +232,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				searchPlaceholder: "Search providers",
 				actions: ONBOARDING_ALL_PROVIDER_ACTIONS,
 				onSelectAction,
+				preferDeviceCode: options.noBrowserSubtitle !== undefined,
 			},
 		);
 		const choose = new ModelSelectorComponent(

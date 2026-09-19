@@ -148,7 +148,9 @@ import { RELAY_MARK } from "../../themes/relay-mark.js";
 import { getChangelogPath, parseChangelog } from "../../utils/changelog.js";
 import { copyToClipboard } from "../../utils/clipboard.js";
 import { readClipboardImage } from "../../utils/clipboard-image.js";
+import { copyDeviceCode } from "../../utils/device-code-clipboard.js";
 import { parseGitUrl } from "../../utils/git.js";
+import { detectNoBrowser, type NoBrowser } from "../../utils/headless.js";
 import { resizeImage } from "../../utils/image-resize.js";
 import { openUrl } from "../../utils/open-url.js";
 import { getCwdRelativePath } from "../../utils/paths.js";
@@ -187,7 +189,13 @@ import {
 	formatUpdateAvailableNotice,
 } from "../shared/startup-notices.js";
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
-import { type AuthenticationResult, getAnthropicSubscriptionAuthWarning, ProviderAuthFlows } from "./auth-flows.js";
+import {
+	type AuthenticationResult,
+	getAnthropicSubscriptionAuthWarning,
+	noBrowserLead,
+	noBrowserSubtitle,
+	ProviderAuthFlows,
+} from "./auth-flows.js";
 import { AgentMessageComponent } from "./components/agent-message.js";
 import { AssistantMessageComponent } from "./components/assistant-message.js";
 import { BashExecutionComponent } from "./components/bash-execution.js";
@@ -612,6 +620,7 @@ const CONNECT_VERB_COMPLETIONS: AutocompleteItem[] = [
 	{ value: "providers", label: "providers", description: "Add or remove a model provider" },
 	{ value: "tools ", label: "tools", description: "Connect the tools Relay can use" },
 	{ value: "signout", label: "signout", description: "Sign out of a provider" },
+	{ value: "--device", label: "--device", description: "Sign in with a device code, for a machine with no browser" },
 ];
 
 const REWIND_VERB_COMPLETIONS: AutocompleteItem[] = [
@@ -1969,7 +1978,8 @@ export class InteractiveMode {
 		// Load-bearing: re-registers the built-in OAuth providers before the
 		// selector reads them.
 		this.modelRegistry.refresh();
-		const authFlows = this.createAuthFlows();
+		const noBrowser = detectNoBrowser();
+		const authFlows = this.createAuthFlows(noBrowser);
 		const allProviderOptions = authFlows
 			.getLoginProviderOptions()
 			.filter((option) => (option.category ?? "provider") === "provider");
@@ -2161,6 +2171,7 @@ export class InteractiveMode {
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
 				onSkip: () => finish("not_now"),
+				...(noBrowser ? { noBrowserSubtitle: noBrowserLead(noBrowser) } : {}),
 				onSelectModel: (model) => {
 					void (async () => {
 						try {
@@ -2237,6 +2248,8 @@ export class InteractiveMode {
 			let handle: OverlayHandle | undefined;
 			let settled = false;
 			const existing = loadRelayAccount();
+			// Over SSH, in CI or with no display, the page is opened on any device and nothing is opened here (PROV-06).
+			const browser = detectNoBrowser() === undefined;
 
 			const finish = () => {
 				if (settled) return;
@@ -2253,7 +2266,8 @@ export class InteractiveMode {
 				setState: (state) => {
 					if (!settled) component.setState(state);
 				},
-				openUrl,
+				openUrl: browser ? openUrl : () => {},
+				copyCode: (code) => copyDeviceCode(code),
 				onLinked: (account) => {
 					if (!settled) {
 						this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
@@ -2283,7 +2297,7 @@ export class InteractiveMode {
 							return;
 					}
 				},
-				{ getRows: () => this.ui.terminal.rows },
+				{ getRows: () => this.ui.terminal.rows, openBrowser: browser },
 			);
 
 			handle = this.showFullPaneOverlay(component, 78);
@@ -5324,6 +5338,12 @@ export class InteractiveMode {
 					if (commandVerb.rest === undefined && (commandVerb.word === "" || commandVerb.word === "providers")) {
 						this.editor.setText("");
 						await this.showConfigurationMenu("providers");
+						return;
+					}
+					// "/login --device": the same list, as if no browser were here (PROV-06).
+					if (commandVerb.word === "--device" && commandVerb.rest === undefined) {
+						this.editor.setText("");
+						await this.showConfigurationMenu("providers", undefined, { device: true });
 						return;
 					}
 					if (commandVerb.word === "signout" && commandVerb.rest === undefined) {
@@ -8747,9 +8767,15 @@ export class InteractiveMode {
 		void this.showConfigurationMenu("models", initialSearchInput);
 	}
 
-	private showConfigurationMenu(initialTab: ConfigurationMenuTab, initialModelSearch?: string): Promise<void> {
+	private showConfigurationMenu(
+		initialTab: ConfigurationMenuTab,
+		initialModelSearch?: string,
+		options: { device?: boolean } = {},
+	): Promise<void> {
 		const modelCatalog = this.getCachedModelCandidates();
-		const authFlows = this.createAuthFlows();
+		// The machine's own reason wins over "asked": it says more about why no browser opens.
+		const noBrowser = detectNoBrowser() ?? (options.device ? "asked" : undefined);
+		const authFlows = this.createAuthFlows(noBrowser);
 		const providerOptions = authFlows.getLoginProviderOptions();
 
 		return new Promise((resolve) => {
@@ -8846,6 +8872,7 @@ export class InteractiveMode {
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: (provider) => authenticate(provider, "providers"),
 				onSelectMcpConnection: (provider) => authenticate(provider, "mcp-connections"),
+				...(noBrowser ? { noBrowserSubtitle: noBrowserSubtitle(noBrowser) } : {}),
 				onSelectModel: (model) => {
 					void (async () => {
 						let completed = false;
@@ -9219,9 +9246,13 @@ export class InteractiveMode {
 		}
 	}
 
-	private createAuthFlows(): ProviderAuthFlows {
+	/** `noBrowser` is the machine's own reason unless a caller says otherwise (`/login --device`). */
+	private createAuthFlows(noBrowser: NoBrowser | undefined = detectNoBrowser()): ProviderAuthFlows {
 		return new ProviderAuthFlows({
 			ui: this.ui,
+			...(noBrowser ? { noBrowser } : {}),
+			// A person is at this terminal; copyDeviceCode still skips a CI run.
+			copyDeviceCode: (code) => copyDeviceCode(code),
 			modelRegistry: this.modelRegistry,
 			showStatus: (message) => this.showStatus(message),
 			showError: (message) => this.showError(message),

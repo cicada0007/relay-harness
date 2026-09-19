@@ -12,7 +12,8 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "@relay/tui";
-import { copyToClipboard } from "../../../utils/clipboard.js";
+import { type ClipboardTarget, copyToClipboard } from "../../../utils/clipboard.js";
+import { describeCodeCopy } from "../../../utils/device-code-clipboard.js";
 import { openUrl } from "../../../utils/open-url.js";
 import { getSelectListTheme, theme } from "../theme/theme.js";
 import { formatKeyText, keyHint, rawKeyHint } from "./keybinding-hints.js";
@@ -35,6 +36,20 @@ function isTextEntryKeybinding(key: string): boolean {
 
 function isPrintableInput(data: string): boolean {
 	return data.length === 1 && data >= " " && data !== "\x7f";
+}
+
+/** The code in a device sign-in's instructions ("Enter code: ABCD-1234"), or undefined when they carry none. */
+export function deviceCodeFrom(instructions: string | undefined): string | undefined {
+	const match = /^(?:Code|Enter code):\s*(.+)$/i.exec(instructions?.trim() ?? "");
+	return match?.[1]?.trim() || undefined;
+}
+
+export interface LoginDialogOptions {
+	/**
+	 * False where no browser can be used (SSH, CI, no display, or `/login --device`): the link is shown to open on any
+	 * device and nothing is opened here, which over SSH would be somebody else's screen. True unless said otherwise.
+	 */
+	openBrowser?: boolean;
 }
 
 export interface LoginPromptOptions {
@@ -68,6 +83,12 @@ export class LoginDialogComponent extends Container implements Focusable {
 	private continueRejecter?: (error: Error) => void;
 	private authUrl?: string;
 	private authActions?: Text;
+	/** The device code on screen, and the line under it that says where a copy of it went. */
+	private deviceCode?: string;
+	private deviceCodeNote?: Text;
+	// Set while an expired or declined device code asks whether to get a new one.
+	private codeEndedResolver?: (again: boolean) => void;
+	private readonly openBrowser: boolean;
 	// Set while a failed connection test asks what to do next; every key goes to it.
 	private choiceList?: SelectList;
 
@@ -87,9 +108,11 @@ export class LoginDialogComponent extends Container implements Focusable {
 		private onComplete: (success: boolean, message?: string) => void,
 		providerNameOverride?: string,
 		titleOverride?: string,
+		options: LoginDialogOptions = {},
 	) {
 		super();
 		this.tui = tui;
+		this.openBrowser = options.openBrowser ?? true;
 
 		const providerInfo = getOAuthProviders().find((p) => p.id === providerId);
 		const providerName = providerNameOverride || providerInfo?.name || providerId;
@@ -142,8 +165,17 @@ export class LoginDialogComponent extends Container implements Focusable {
 	showAuth(url: string, instructions?: string): void {
 		this.startContent();
 		this.authUrl = url;
-		this.addSectionTitle("Browser sign-in");
-		this.addMutedText("The sign-in page should already be opening. If it did not open, use the link below.");
+		const code = deviceCodeFrom(instructions);
+		this.addSectionTitle(code ? "Device code sign-in" : "Browser sign-in");
+		if (!this.openBrowser) {
+			this.addMutedText(
+				code
+					? "Open the link below in a browser on any device, sign in, and enter the code."
+					: "Open the link below in a browser on any device. No browser opens here.",
+			);
+		} else {
+			this.addMutedText("The sign-in page should already be opening. If it did not open, use the link below.");
+		}
 		this.contentContainer.addChild(new Spacer(1));
 		this.addLabel("Sign-in link");
 		const linkedUrl = getCapabilities().hyperlinks ? `\x1b]8;;${url}\x07${url}\x1b]8;;\x07` : url;
@@ -156,9 +188,42 @@ export class LoginDialogComponent extends Container implements Focusable {
 			this.addInstructions(instructions);
 		}
 
-		openUrl(url);
+		if (this.openBrowser) openUrl(url);
 
 		this.tui.requestRender();
+	}
+
+	/**
+	 * Says, under the code, that a copy of it is on the clipboard. Only while that code is still the one on screen: a copy
+	 * that finishes after a new code replaced it must not vouch for the new one.
+	 */
+	noteCodeCopied(code: string, target: ClipboardTarget): void {
+		if (this.deviceCode !== code || !this.deviceCodeNote) return;
+		this.deviceCodeNote.setText(theme.fg("success", describeCodeCopy(target)));
+		this.tui.requestRender();
+	}
+
+	/**
+	 * A device code that expired or was declined: what happened, what the code was asking for, and one key for a new one
+	 * (PLAN §8). Enter or r resolves true; Esc cancels the sign-in and resolves false.
+	 */
+	showDeviceCodeEnded(lines: string[]): Promise<boolean> {
+		this.startContent();
+		for (const line of lines) {
+			this.contentContainer.addChild(new Text(line, 0, 0));
+		}
+		this.contentContainer.addChild(new Spacer(1));
+		this.contentContainer.addChild(
+			new Text(
+				`${rawKeyHint("r", "new code")}  ${keyHint("tui.select.confirm", "new code")}  ${keyHint("tui.select.cancel", "stop")}`,
+				0,
+				0,
+			),
+		);
+		this.tui.requestRender();
+		return new Promise((resolve) => {
+			this.codeEndedResolver = resolve;
+		});
 	}
 
 	/**
@@ -365,6 +430,8 @@ export class LoginDialogComponent extends Container implements Focusable {
 		this.contentContainer.clear();
 		this.authUrl = undefined;
 		this.authActions = undefined;
+		this.deviceCode = undefined;
+		this.deviceCodeNote = undefined;
 		// The cleared panel no longer shows the paste field.
 		this.inputVisible = false;
 		this.contentContainer.addChild(new Spacer(1));
@@ -379,10 +446,13 @@ export class LoginDialogComponent extends Container implements Focusable {
 	}
 
 	private addInstructions(instructions: string): void {
-		const codeMatch = /^(?:Code|Enter code):\s*(.+)$/i.exec(instructions.trim());
-		if (codeMatch?.[1]) {
+		const code = deviceCodeFrom(instructions);
+		if (code) {
 			this.addLabel("Verification code");
-			this.contentContainer.addChild(new Text(theme.bold(theme.fg("text", codeMatch[1])), 0, 0));
+			this.contentContainer.addChild(new Text(theme.bold(theme.fg("text", code)), 0, 0));
+			this.deviceCode = code;
+			this.deviceCodeNote = new Text("", 0, 0);
+			this.contentContainer.addChild(this.deviceCodeNote);
 			return;
 		}
 		this.addLabel("Next step");
@@ -447,6 +517,22 @@ export class LoginDialogComponent extends Container implements Focusable {
 			return;
 		}
 		const kb = getKeybindings();
+
+		if (this.codeEndedResolver) {
+			const resolve = this.codeEndedResolver;
+			if (data === "r" || data === "R" || kb.matches(data, "tui.select.confirm")) {
+				this.codeEndedResolver = undefined;
+				this.startContent();
+				this.addMutedText("Asking for a new code…");
+				this.tui.requestRender();
+				resolve(true);
+			} else if (kb.matches(data, "tui.select.cancel") || shouldTreatAsBack(data)) {
+				this.codeEndedResolver = undefined;
+				this.cancel();
+				resolve(false);
+			}
+			return;
+		}
 
 		if (
 			this.authUrl &&

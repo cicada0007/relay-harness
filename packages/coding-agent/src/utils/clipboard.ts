@@ -32,7 +32,25 @@ function emitOsc52(text: string): boolean {
 	return true;
 }
 
-export async function copyToClipboard(text: string): Promise<void> {
+/**
+ * Where a copy went: the system clipboard of this machine, or only the escape sequence (OSC 52) that asks the terminal
+ * to set its own. Over SSH the second is the one that reaches the person's clipboard, and whether their terminal
+ * honours it cannot be known from here, so a caller that tells the person should say which.
+ */
+export type ClipboardTarget = "system" | "terminal";
+
+/**
+ * Asks the terminal to set its own clipboard (OSC 52), and nothing else. For a copy nobody pressed a key for, over SSH:
+ * this machine's clipboard is then the far machine's desktop, not the person's. Throws when the text is too long.
+ */
+export async function copyToTerminalClipboard(text: string): Promise<ClipboardTarget> {
+	if (!emitOsc52(text)) {
+		throw new Error("Failed to copy to clipboard");
+	}
+	return "terminal";
+}
+
+export async function copyToClipboard(text: string): Promise<ClipboardTarget> {
 	let copied = false;
 
 	const p = platform();
@@ -58,7 +76,7 @@ export async function copyToClipboard(text: string): Promise<void> {
 
 	const remote = isRemoteSession();
 	if (copied && !remote) {
-		return;
+		return "system";
 	}
 
 	const options: NativeClipboardExecOptions = { input: text, timeout: 5000, stdio: ["pipe", "ignore", "ignore"] };
@@ -117,11 +135,13 @@ export async function copyToClipboard(text: string): Promise<void> {
 	}
 
 	if (remote || !copied) {
-		const osc52Copied = emitOsc52(text);
-		copied = copied || osc52Copied;
+		if (emitOsc52(text)) {
+			return "terminal";
+		}
 	}
 
 	if (!copied) {
 		throw new Error("Failed to copy to clipboard");
 	}
+	return "system";
 }

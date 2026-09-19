@@ -33,6 +33,13 @@ export type OAuthSelectPrompt = {
 	options: OAuthSelectOption[];
 };
 
+/** A device code that can no longer be approved: it ran out of time, or the person declined it on the provider's page. */
+export type DeviceCodeEnded = {
+	reason: "expired" | "denied";
+	/** The provider's own words, scrubbed, as the sign-in would have failed with them. */
+	message: string;
+};
+
 export interface OAuthLoginCallbacks {
 	onAuth: (info: OAuthAuthInfo) => void;
 	onPrompt: (prompt: OAuthPrompt) => Promise<string>;
@@ -40,6 +47,12 @@ export interface OAuthLoginCallbacks {
 	onManualCodeInput?: () => Promise<string>;
 	/** Show an interactive selector and return the selected option id, or undefined on cancel. */
 	onSelect?: (prompt: OAuthSelectPrompt) => Promise<string | undefined>;
+	/**
+	 * A device-code sign-in whose code expired or was declined. Resolve true to ask the provider for a new code in the
+	 * same sign-in, with nothing asked again; false ends it with the error it would have ended with anyway. Without it,
+	 * the sign-in ends as before.
+	 */
+	onDeviceCodeEnded?: (ended: DeviceCodeEnded) => Promise<boolean>;
 	signal?: AbortSignal;
 }
 
@@ -52,6 +65,9 @@ export interface OAuthProviderInterface {
 
 	/** Whether login uses a local callback server and supports manual code input. */
 	usesCallbackServer?: boolean;
+
+	/** Whether login is a device-code flow: a code entered on any device, so it needs no browser on this machine. */
+	usesDeviceCode?: boolean;
 
 	/** Refresh expired credentials, return updated credentials to persist */
 	refreshToken(credentials: OAuthCredentials): Promise<OAuthCredentials>;

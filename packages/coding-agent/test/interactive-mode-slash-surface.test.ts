@@ -258,7 +258,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 
 		expect(await verbsAfter(provider, "/resume ")).toEqual(["open", "name", "export", "share", "import"]);
 		expect(await verbsAfter(provider, "/model ")).toEqual(["thinking", "priority", "shortlist"]);
-		expect(await verbsAfter(provider, "/login ")).toEqual(["providers", "tools", "signout"]);
+		expect(await verbsAfter(provider, "/login ")).toEqual(["providers", "tools", "signout", "--device"]);
 		expect(await verbsAfter(provider, "/rewind ")).toEqual(["clone", "tree"]);
 		expect(await verbsAfter(provider, "/usage ")).toEqual(["session"]);
 		expect(await verbsAfter(provider, "/login t")).toEqual(["tools"]);
@@ -275,7 +275,7 @@ describe("the thirteen rows a bare slash answers with", () => {
 		expect(await verbsAfter(provider, "/context ")).toEqual(await verbsAfter(provider, "/usage "));
 		expect(await verbsAfter(provider, "/heartbeat ")).toEqual(await verbsAfter(provider, "/repeat "));
 		expect(await verbsAfter(provider, "/chats ")).toEqual(await verbsAfter(provider, "/resume "));
-		expect(await verbsAfter(provider, "/connect ")).toEqual(["providers", "tools", "signout"]);
+		expect(await verbsAfter(provider, "/connect ")).toEqual(["providers", "tools", "signout", "--device"]);
 		expect(await verbsAfter(provider, "/connect t")).toEqual(["tools"]);
 
 		// Names that carry a verb continue past it: /effort is /model thinking, so
@@ -502,6 +502,10 @@ describe("older slash command names still run", () => {
 		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(2);
 		await submit(context, "/connect providers");
 		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(3);
+		// PROV-06: the same list, as if no browser were here.
+		await submit(context, "/login --device");
+		expect(context.showConfigurationMenu).toHaveBeenLastCalledWith("providers", undefined, { device: true });
+		expect(context.showConfigurationMenu).toHaveBeenCalledTimes(4);
 
 		await submit(context, "/logout");
 		expect(context.showLogoutSelector).toHaveBeenCalledOnce();
