@@ -663,6 +663,14 @@ The brief "Relay admin panel" (14 Sep) becomes a build plan in `docs/admin-panel
   - Unattended share and revert rate need a GitHub read of merged PRs.
   - Task horizon and continual learning show "not yet measurable" until their calibration and their arms exist.
 - **No database and no frontend framework at first.** Views are rebuilt from the logs at start and follow new lines. The UI is plain TypeScript bundled with the existing esbuild step, in Relay's tokens, with light and dark themes.
+- **Amended 19 Sep 2026 (D-64, DASH-03):** performance is met by tailing the logs incrementally, as D-64 decided, and there is still no database.
+  - **Reading.** `relay panel` reads every run log once at start. After that each `events.jsonl` is read from the byte where the last read stopped, and only the appended lines are parsed (`panel/run-log.ts`). A last line without its newline waits for it. A log that shrank, has another inode or birth time, or was rewritten in place (the same size with a new modification time, or different first bytes) is read again from the start.
+  - **Summaries.** A run's summary is folded from the same new records and kept until its log gains one, so listing every run costs a stat per log. The fold adds in file order, so it equals a summary of the whole log to the last bit, and the panel still matches the report to the cent (D-54).
+  - **Measured against DASHBOARD §11** on 19 Sep 2026, on this machine, with 5,001 runs and one run of 15,000 events:
+    - listing every run: about 100 ms once read, against a 300 ms target (460 ms before this change); 580 ms for the first read, which now happens at start;
+    - a 15,000-event run detail: 17 ms cold and 6 ms warm on the server, and 20 ms to the browser;
+    - a record reaching an open page: under 2 s, which a test holds to.
+  - **What misses.** The browser takes about 3.6 s to draw that run's 15,000 timeline lines, against a 1 s first paint. The cost is drawing, not reading, so an index would not help. It is the virtualised, paged timeline's work (DASHBOARD §9 and §11).
 
 ### D-54 `relay panel`: login, onboarding and the first admin pages
 
@@ -738,6 +746,11 @@ This builds the first slice of D-53's plan: P0 (in part), P1, and the brakes fro
   - **A failed sign-in** stays on its dialog with the provider's words, scrubbed, and offers an API key in the same place: in the terminal as a choice beside try again and another provider, in the panel as **Use an API key instead**.
   - **Resume.** The terminal's first run remembers its step in `settings.json` (`onboardingStep`) as each step opens. Finishing it, Skip or Esc ("not now") settles it for good. Closing the terminal or the interrupt key leaves it part-way, and the next start opens on the same step, even once a model is ready.
   - **Spend cap.** A third step asks the spend cap (see D-08's amendment).
+- **Amended 19 Sep 2026 (D-64, DASH-03):** "re-read when a log's size or modification time changes" is now a read from where the last read stopped (see D-53's amendment). The run page and the queue page each follow their own server-sent event stream instead of reading again on every change:
+  - `GET /api/queues/<owner>/<name>/runs/<id>/stream?from=<n>` sends `records`: the records after `n`, with the run's summary, whether it is live, and its report once it exists. Each message is what `GET …/runs/<id>?from=<n>` would answer at that moment. Its id is the record count, so a browser that reconnects resumes where it stopped. A log read again from the start comes whole, from 0.
+  - `GET /api/queues/<owner>/<name>/stream` sends `queue` and `control`, the answers of the queue's two GETs, each when it changed.
+  - Both also carry the `change` ping of `/api/stream`, so a page holds one connection: a browser opens only six to one host. Every stream needs the session cookie, as every route does.
+  - The server still polls once a second, but builds a page's message only when something changed, or every 15 s for what time alone changes. A comment every 15 s keeps a stream open, and closing the page ends it.
 
 ### D-55 `relayevals.com/install.sh` installs relay
 

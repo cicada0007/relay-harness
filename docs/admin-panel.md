@@ -53,13 +53,23 @@ Two rules from earlier work bind every page:
 
 The server holds no task titles, prompts, file paths, branch names or run logs, and this plan keeps it that way. Run detail stays on the machine that ran it.
 
-**No database at first.** The panel builds each view when a page asks for it, from the queue folders, and from the daemons for their sessions. The only thing it keeps between requests is each run log's parsed events, and it reads an `events.jsonl` whole again whenever the file's size or modification time changes. Nothing it holds is a second source of truth. A SQLite index comes only if reading a large history becomes slow, and it can be rebuilt from the logs, as the brief says.
+**No database at first.** The panel builds each view when a page asks for it, from the queue folders, and from the daemons for their sessions. What it keeps between requests is each run log's parsed records and its run's summary (DASH-03, D-64):
+- It reads every `events.jsonl` once at start, and after that from the byte where the last read stopped, parsing only the lines appended since. A last line without its newline yet waits for it.
+- A log that shrank, has another inode or birth time, or was rewritten in place (same size with a new modification time, or its first bytes changed) is read again from the start.
+- A run's summary is folded from the same new records, so listing every run costs a stat per log, not a read.
+
+Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Measured on 19 Sep 2026 with 5,001 runs and one run of 15,000 events (D-53's amendment):
+- listing every run takes about 100 ms once read, and 580 ms for the first read, which the panel now does at start;
+- a 15,000-event run detail takes 17 ms cold and 6 ms warm on the server;
+- a record reaches an open page in under two seconds, which a test holds to.
+
+What misses the target is the browser drawing a 15,000-line timeline, in about 3.6 s. That is the timeline's paging (below), not reading.
 
 **The frontend is small and has no framework.**
 - Static HTML plus TypeScript modules, bundled by the harness's existing esbuild step (`packages/coding-agent/scripts/bundle.mjs`).
 - One stylesheet in Relay's design tokens, with light and dark themes and verdict colours only inside terminal blocks.
 - Keyboard first: j/k, /, Enter.
-- The run timeline is not virtualised. It renders every event of the run, with each task's consecutive turn updates folded into one line, and a live run's page asks only for the events after the ones it already has.
+- The run timeline is not virtualised. It renders every event of the run, with each task's consecutive turn updates folded into one line. A live run's page reads the log once and then gets only the records appended since, pushed over the run's own stream.
 - No React: the panel is optional and must stay small, and the last dashboard was vanilla too.
 
 ## 2. Where this plan changes the brief
@@ -273,7 +283,9 @@ GET  /api/fleet, /api/models                                                    
 GET  /api/experiments                                                               P8
 POST /api/brakes/pause-all | stop-all | quarantine | sign-out                       P2, P3, P7
 GET  /api/audit                                                                     P2
-GET  /api/stream                           server-sent events: new event lines, queue changes, daemon roster
+GET  /api/stream                           server-sent events: `change` when a queue or run log changed
+GET  /api/queues/{repo}/stream             server-sent events: the queue's view and its commands when they change (DASH-03)
+GET  /api/queues/{repo}/runs/{runId}/stream?from=n   server-sent events: the run's records appended after n (DASH-03)
 ```
 
 ## 6. Build order
