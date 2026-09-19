@@ -7,6 +7,8 @@
 import type {
 	IndicatorTile,
 	LiveCard,
+	PanelHorizon,
+	PanelHorizonPoint,
 	PanelIndicators,
 	PanelNeedsYou,
 	PanelOverview,
@@ -32,6 +34,7 @@ import {
 	usd,
 	usdChange,
 	utcDay,
+	workTime,
 } from "../format.js";
 import { ATTACHED_RUN_NOTE, act, linkTile, pageHead, pricesNote, runButton, section, sparkline, table } from "../ui.js";
 import { needsChecklist, openCount } from "./needs.js";
@@ -187,7 +190,13 @@ function headline(data: PanelOverview): string {
 
 function indicatorTile(indicator: IndicatorTile): HTMLElement {
 	const measured = indicator.status === "measured" && indicator.value !== undefined;
-	const value = measured ? (indicator.unit === "usd" ? usd(indicator.value) : share(indicator.value)) : undefined;
+	const value = measured
+		? indicator.unit === "usd"
+			? usd(indicator.value)
+			: indicator.unit === "minutes"
+				? workTime(indicator.value)
+				: share(indicator.value)
+		: undefined;
 	const change =
 		indicator.change === undefined
 			? undefined
@@ -218,12 +227,14 @@ function indicatorTile(indicator: IndicatorTile): HTMLElement {
 					{ class: "row baseline" },
 					h("span", { class: "value" }, value),
 					change ? h("span", { class: "change num" }, `${change} vs the 30 days before`) : null,
+					indicator.horizon?.p50 ? h("span", { class: "change num" }, "at 50% success") : null,
 				)
 			: h(
 					"span",
 					{ class: "unmeasured" },
 					indicator.status === "not_measurable" ? "Not yet measurable" : "No number yet",
 				),
+		indicator.horizon ? horizonLines(indicator.horizon) : null,
 		hasSeries
 			? sparkline(indicator.series, `${indicator.title}, trailing 7 days, for each of the last 30 days`)
 			: null,
@@ -257,6 +268,51 @@ function indicatorTile(indicator: IndicatorTile): HTMLElement {
 			h("p", { class: "note" }, indicator.counter.note),
 		),
 	);
+}
+
+/**
+ * The task horizon's workings under its number (TEAM-14): each horizon with its band, and the tasks behind it. A number
+ * is never shown without the tasks it came from, and the size function says its human times are estimates.
+ */
+function horizonLines(horizon: PanelHorizon): HTMLElement | null {
+	if (!horizon.p50 || !horizon.p80) {
+		if (!horizon.needs) return null;
+		const sized =
+			horizon.tasks < horizon.minimum.tasks
+				? `${horizon.tasks} of ${horizon.minimum.tasks} sized tasks`
+				: plural(horizon.tasks, "sized task");
+		return h("p", { class: "band num" }, `${sized} · ${horizon.verified} verified · ${horizon.parked} parked`);
+	}
+	const level = `${Math.round(horizon.level * 100)}%`;
+	return h(
+		"div",
+		{ class: "stack tight" },
+		h("p", { class: "band num" }, `${level} band ${bandText(horizon.p50)}${outsideText(horizon.p50)}`),
+		h(
+			"p",
+			{ class: "band num" },
+			`At 80% success: ${workTime(horizon.p80.minutes)}, ${level} band ${bandText(horizon.p80)}${outsideText(horizon.p80)}`,
+		),
+		h(
+			"p",
+			{ class: "band num" },
+			`${plural(horizon.tasks, "task")} · ${horizon.verified} verified · ${horizon.parked} parked · size function v${horizon.sizeFunction.version}, human times ${horizon.sizeFunction.humanTimes}`,
+		),
+	);
+}
+
+/** A band with an open end says so, rather than print a number the tasks cannot speak to. */
+function bandText(point: PanelHorizonPoint): string {
+	if (point.low !== undefined && point.high !== undefined) return `${workTime(point.low)} to ${workTime(point.high)}`;
+	if (point.high !== undefined) return `up to ${workTime(point.high)}`;
+	if (point.low !== undefined) return `${workTime(point.low)} or more`;
+	return "with no end on either side";
+}
+
+function outsideText(point: PanelHorizonPoint): string {
+	if (point.outside === "above") return " · longer than any task it ran";
+	if (point.outside === "below") return " · shorter than any task it ran";
+	return "";
 }
 
 /** The status card (DASHBOARD §4 Home): the queues' counts, each opening the tasks or runs it counts. */

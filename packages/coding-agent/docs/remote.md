@@ -44,7 +44,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - **Each run** (the last 50 per repository): its id, state, start and finish times, why it stopped, how many tasks it verified, parked and cancelled, its spend, the models it used, and how many tasks it touched.
 - **Spend:** today, the last 7 days and the last 30 days, by repository, by model and by day.
 - **Ceilings:** the organization's turns and spend per task, spend per day and month, autonomy level, and retention.
-- **The Overview's four indicators**, with their counter-indicators, as the panel shows them.
+- **The Overview's four indicators**, with their counter-indicators, as the panel shows them. The task horizon goes without its number for now: relayevals.com cannot show it yet, so the site sees its counter and whether it is measured.
 - **Models:** the default model, the tiers, which providers are connected and how (a subscription, a key or the environment; never the key), and how each model has done.
 - **Learning:** whether it is on, and how many entries, snapshots and recent refinements there are.
 - **Experiments:** each study's id, task count, dates, and each arm's runs, resolved rate and interval, and spend.

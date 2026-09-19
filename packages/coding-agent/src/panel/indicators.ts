@@ -5,15 +5,36 @@
  *   Decider count toward the spend, because they are what resolving cost.
  * - Unattended share: merged pull requests the queue opened whose head is still the commit Relay pushed, over every pull
  *   request merged in the connected repositories. Its counter is the share of those reverted within 14 days.
- * - Task horizon and continual learning: not measurable yet. The horizon needs a calibrated estimate of human time, and
- *   learning needs tasks split between learning on, off and frozen. Neither exists, so neither shows a number.
+ * - Task horizon (TEAM-14): the length of task, in a person's working time, finished at 50% and at 80% success, from the
+ *   verified and parked tasks of the window, each sized by a versioned, calibrated size function (task-size.ts,
+ *   task-horizon.ts). Below the minimum sample it is not measurable, and says how many more finished tasks it needs.
+ * - Continual learning: not measurable yet. It needs tasks split between learning on, off and frozen, and no such split
+ *   exists, so it shows no number.
  */
 
 import type { Task } from "@relay/supervisor";
-import type { IndicatorTile, PanelEvent, PanelIndicators, PanelParkedRate, PanelQueue } from "./api-types.js";
+import type {
+	IndicatorTile,
+	PanelEvent,
+	PanelHorizon,
+	PanelIndicators,
+	PanelParkedRate,
+	PanelQueue,
+} from "./api-types.js";
+import { plural, workTime } from "./format.js";
 import { resolveRef } from "./git-read.js";
 import type { GitHubHistorySource } from "./github-reader.js";
 import { eventCost, eventModel, type PanelState, startOfUtcDay } from "./state.js";
+import {
+	HORIZON_LEVEL,
+	HORIZON_MAX_EXTRAPOLATION,
+	HORIZON_MIN_EACH,
+	HORIZON_MIN_TASKS,
+	type HorizonResult,
+	type HorizonSample,
+	measureHorizon,
+} from "./task-horizon.js";
+import { estimateMinutes, SIZE_FUNCTION, taskSizeFeatures } from "./task-size.js";
 
 export const INDICATOR_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -175,17 +196,18 @@ function costTile(perQueue: readonly QueueTasks[], now: number): IndicatorTile {
 }
 
 function horizonTile(perQueue: readonly QueueTasks[], now: number): IndicatorTile {
-	const { parked, finished } = parkedRate(
-		perQueue.flatMap((entry) => entry.tasks),
-		now,
-	);
+	const tasks = perQueue.flatMap((entry) => entry.tasks);
+	const { parked, finished } = parkedRate(tasks, now);
+	const { result, view, finishedInWindow } = taskHorizon(tasks, now);
+	const measured = result?.status === "measured" ? result : undefined;
 	return {
 		id: "horizon",
 		title: "Task horizon",
-		status: "not_measurable",
-		unit: "share",
+		status: measured ? "measured" : "not_measurable",
+		unit: "minutes",
+		...(measured ? { value: measured.p50.minutes } : {}),
 		series: [],
-		note: "The horizon needs each task's size in human time, from a calibrated estimate of turns, files and lines, and no calibration exists yet.",
+		note: horizonNote(result, view, finishedInWindow),
 		improving: "The 80% horizon rises month over month.",
 		counter: {
 			title: "Parked-task rate",
@@ -197,7 +219,91 @@ function horizonTile(perQueue: readonly QueueTasks[], now: number): IndicatorTil
 					: "No task finished in the last 30 days.",
 		},
 		href: "#/queue?status=parked",
+		horizon: view,
 	};
+}
+
+/**
+ * The window's verified and parked tasks, each sized by the size function, and the horizon fitted on them. A task whose
+ * records cannot size it (task-size.ts says which) is counted apart and left out of the fit.
+ */
+function taskHorizon(
+	tasks: readonly Task[],
+	now: number,
+): { result?: HorizonResult; view: PanelHorizon; finishedInWindow: number } {
+	const end = now + 1;
+	const start = end - INDICATOR_WINDOW_DAYS * DAY_MS;
+	const finishedTasks = [...verifiedIn(tasks, start, end), ...parkedIn(tasks, start, end)];
+	const samples: HorizonSample[] = [];
+	for (const task of finishedTasks) {
+		const features = taskSizeFeatures(task);
+		if (features) samples.push({ minutes: estimateMinutes(features), verified: task.status === "verified" });
+	}
+	const result = samples.length > 0 ? measuredOnce(samples) : undefined;
+	const view: PanelHorizon = {
+		sizeFunction: {
+			version: SIZE_FUNCTION.version,
+			humanTimes: SIZE_FUNCTION.humanTimes,
+			calibrationTasks: SIZE_FUNCTION.tasks,
+		},
+		tasks: samples.length,
+		verified: samples.filter((sample) => sample.verified).length,
+		parked: samples.filter((sample) => !sample.verified).length,
+		unsized: finishedTasks.length - samples.length,
+		minimum: { tasks: HORIZON_MIN_TASKS, each: HORIZON_MIN_EACH },
+		level: HORIZON_LEVEL,
+		...(result?.status === "too_few" ? { needs: result.needs } : {}),
+		...(result && result.status !== "too_few" ? { sizes: result.sizes } : {}),
+		...(result?.status === "measured" ? { p50: result.p50, p80: result.p80 } : {}),
+	};
+	return { ...(result ? { result } : {}), view, finishedInWindow: finishedTasks.length };
+}
+
+/**
+ * WHY CACHED. The fit's bootstrap refits a thousand times: a quarter of a second on 600 tasks, on the panel's one thread,
+ * and the Overview and the sync agent (every 30 seconds) both ask. The answer depends only on the sized tasks, which
+ * change when a task finishes or leaves the window, so the last one is kept against exactly those.
+ */
+let lastHorizon: { key: string; result: HorizonResult } | undefined;
+
+function measuredOnce(samples: readonly HorizonSample[]): HorizonResult {
+	const key = samples.map((sample) => `${sample.minutes}:${sample.verified ? 1 : 0}`).join(",");
+	if (lastHorizon?.key !== key) lastHorizon = { key, result: measureHorizon(samples) };
+	return lastHorizon.result;
+}
+
+/** Where the number comes from, or why there is none, with the tasks behind it every time. */
+function horizonNote(result: HorizonResult | undefined, view: PanelHorizon, finishedInWindow: number): string {
+	const left =
+		view.unsized > 0
+			? ` ${plural(view.unsized, "other finished task")} could not be sized and ${view.unsized === 1 ? "is" : "are"} left out.`
+			: "";
+	if (finishedInWindow === 0) return "No task finished in the last 30 days, so there is nothing to size.";
+	if (!result) {
+		return `None of the ${plural(finishedInWindow, "task")} that finished in 30 days can be sized: each finished before Relay recorded what an attempt changed, changed nothing, or stopped before its work was committed.`;
+	}
+	const counted = `${plural(result.tasks, "sized task")} (${result.verified} verified, ${result.parked} parked)`;
+	switch (result.status) {
+		case "too_few": {
+			const among = [
+				result.needs.parked > 0 ? `${result.needs.parked} parked` : undefined,
+				result.needs.verified > 0 ? `${result.needs.verified} verified` : undefined,
+			].filter((part) => part !== undefined);
+			return `${counted} finished in 30 days. The horizon is where success falls as tasks grow, so it needs at least ${HORIZON_MIN_TASKS}, with ${HORIZON_MIN_EACH} verified and ${HORIZON_MIN_EACH} parked: ${plural(result.needs.tasks, "more finished task")}${among.length > 0 ? `, at least ${among.join(" and ")} among them` : ""}.${left}`;
+		}
+		case "no_spread":
+			return `The ${counted} were all about the same size (${workTime(result.sizes.minMinutes)} to ${workTime(result.sizes.maxMinutes)}, estimated), so success cannot be seen to fall as tasks grow.${left}`;
+		case "no_decline":
+			return result.declining > 0
+				? `Across ${counted}, success is not clearly seen to fall as tasks grow: it fell in ${Math.round(result.declining * 100)}% of resamples, and a horizon needs ${Math.round((1 - (1 - HORIZON_LEVEL) / 2) * 1000) / 10}%.${left}`
+				: `Across ${counted}, success does not fall as tasks grow, so there is no length at which it drops to 50%.${left}`;
+		case "out_of_range":
+			return result.direction === "above"
+				? `Across ${counted}, success falls so slowly that the 50% point lies more than ${HORIZON_MAX_EXTRAPOLATION} times beyond the longest task (${workTime(result.sizes.maxMinutes)}), so it is not shown.${left}`
+				: `Across ${counted}, success is so low that the 50% point lies more than ${HORIZON_MAX_EXTRAPOLATION} times below the shortest task (${workTime(result.sizes.minMinutes)}), so it is not shown.${left}`;
+		case "measured":
+			return `From ${counted} that finished in 30 days, each sized by size function v${view.sizeFunction.version}. Its calibration's human times are ${view.sizeFunction.humanTimes === "estimated" ? "estimates, not measurements" : "measured"}. Each band is ${Math.round(HORIZON_LEVEL * 100)}%, over which tasks happened to run, and leaves out the size function's own error.${left}`;
+	}
 }
 
 function learningTile(writes: number | undefined): IndicatorTile {

@@ -387,6 +387,7 @@ tr.cursor td:first-child { box-shadow: inset 2px 0 0 var(--ink), inset 0 1px 0 v
 .indicator .more { font: 12px/1 var(--mono); color: var(--ink-faint); text-decoration: none; }
 .indicator .more:hover { color: var(--ink); }
 .indicator .improving { font-size: 12px; color: var(--ink-soft); }
+.indicator .band { font: 12px/1.4 var(--mono); color: var(--ink-soft); }
 .indicator.not_measurable, .indicator.unavailable { background: var(--paper); border-style: dashed; }
 .unmeasured { font: 500 15px/1.3 var(--mono); color: var(--ink-soft); }
 .counter { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 4px; }

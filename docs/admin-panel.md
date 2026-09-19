@@ -182,7 +182,10 @@ These definitions are as the brief wrote them, applied to this engine.
   - A PR counts as Relay's when its head branch is a task's `relay/<slug>` and every commit before merge is the task's.
   - The window is 30 days. A PR counts as reverted when it is reverted within 14 days.
   - It is computable once the panel has that read.
-- **Task horizon at 50 and 80 percent.** It needs a calibrated function from turns, files and lines to human-equivalent time, and a timed set to calibrate against. Until both exist, the tile says **not yet measurable** and shows the parked-task rate beneath.
+- **Task horizon at 50 and 80 percent** (TEAM-14). A versioned size function turns each verified or parked task's turns, files and lines into estimated human minutes. Success is fitted against ln(minutes) by logistic regression, and each horizon comes with a 95% bootstrap band and the tasks behind it.
+  - Version 1 is calibrated on 31 tasks Relay verified, whose features are measured and whose human times are estimates, not measurements. The tile says so.
+  - Below 30 sized tasks with 5 verified and 5 parked, or when success is not clearly seen to fall with size, the tile says **not yet measurable** and why. The parked-task rate stays beneath it.
+  - The method, its limits and the simulation behind the minimum are in `packages/coding-agent/docs/task-horizon.md`.
 - **Continual learning.**
   - The brief's arms are off, on and frozen. On the organisation's own task stream, each new task is assigned to an arm at random: the arm's settings apply, and the arm is recorded in `route.assigned`.
   - "On beats off" means non-overlapping 95 percent Wilson intervals on the resolved rate, at the same or lower cost. The interval code is `relay_reliable/scripts/bench/reliability/runner/bench-stats.mjs`, to be copied with its tests.
@@ -358,7 +361,7 @@ Each phase ships on its own, with tests.
 - **P2: actions.** Queue actions, run controls, pause all and stop all, and the audit view.
 - **P3: ceilings.** Policies, the spend ledger, autonomy levels (draft PRs), scope keys, and quarantine.
 - **P4: repos.** The blueprint editor and verify, secret names, and history.
-- **P5: indicators.** Cost per resolved task first, then unattended share and revert rate, then parked rate. Task horizon stays "not yet measurable" until calibrated.
+- **P5: indicators.** Cost per resolved task first, then unattended share and revert rate, then parked rate. Task horizon once calibrated (TEAM-14): with size function v1, whose calibration times are estimated, not measured.
 - **P6: learning.** Provenance, snapshot and freeze, the arms, checkpoint refs and rewind.
 - **P7:** Models, Fleet, sign-out, Settings and retention.
 - **P8:** Experiments.
