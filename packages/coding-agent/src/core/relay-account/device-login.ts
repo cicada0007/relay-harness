@@ -42,6 +42,8 @@ export type StartOutcome =
 export type PollOutcome =
 	| { kind: "granted"; token: string; producerId: string; githubLogin: string | null }
 	| { kind: "expired" }
+	/** The person declined the code on the sign-in page. Like "expired", a new code is one keypress away. */
+	| { kind: "denied" }
 	| { kind: "cancelled" }
 	| { kind: "error"; detail: string };
 
@@ -211,7 +213,7 @@ export async function awaitDeviceGrant(
 			continue;
 		}
 		if (error === "expired_token") return { kind: "expired" };
-		if (error === "access_denied") return { kind: "error", detail: "the request was declined" };
+		if (error === "access_denied") return { kind: "denied" };
 		// 409 producer_already_claimed: this machine's identity is bound to a different
 		// account, and a device code cannot re-bind it. Said plainly — the raw error
 		// name is the one thing the reader cannot act on.

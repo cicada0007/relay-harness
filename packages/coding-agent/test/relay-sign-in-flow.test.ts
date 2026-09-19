@@ -9,7 +9,7 @@
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
 import { signOutOfRelay } from "../src/core/relay-account/sign-out.js";
@@ -207,5 +207,144 @@ describe("signing out", () => {
 
 	it("is a no-op on a machine that never signed in, and says which it was", () => {
 		expect(signOutOfRelay()).toEqual({ kind: "not-signed-in" });
+	});
+});
+
+/** PROV-06: a new code on one key, the code on the clipboard, and never two codes polled at once. */
+describe("RelaySignInDriver: new codes and the clipboard", () => {
+	const STARTED_AGAIN = {
+		status: 200,
+		body: { ...STARTED.body, device_code: "dc-2", user_code: "RLAY-E5F6-G7H8" },
+	};
+
+	it("ends an expired code on a screen that offers a new one, and the new one signs in", async () => {
+		const { driver, states } = harness([
+			CHALLENGE,
+			STARTED,
+			{ status: 400, body: { error: "expired_token" } },
+			CHALLENGE,
+			STARTED_AGAIN,
+			GRANTED,
+		]);
+
+		await driver.start();
+		expect(states.at(-1)).toEqual({
+			phase: "failed",
+			message: "The code expired before it was approved.",
+			codeEnded: "expired",
+		});
+
+		await driver.start();
+		expect(states.at(-1)?.phase).toBe("linked");
+		expect(states.filter((state) => state.phase === "waiting").map((state) => state.userCode)).toContain(
+			"RLAY-E5F6-G7H8",
+		);
+		driver.dispose();
+	});
+
+	it("says a declined code was declined, and offers a new one the same way", async () => {
+		const { driver, states } = harness([CHALLENGE, STARTED, { status: 400, body: { error: "access_denied" } }]);
+
+		await driver.start();
+
+		expect(states.at(-1)).toEqual({
+			phase: "failed",
+			message: "The code was declined on the sign-in page.",
+			codeEnded: "denied",
+		});
+		driver.dispose();
+	});
+
+	it("keeps other failures as they were, with no new-code offer", async () => {
+		const { driver, states } = harness([
+			CHALLENGE,
+			STARTED,
+			{ status: 409, body: { error: "producer_already_claimed" } },
+		]);
+
+		await driver.start();
+
+		const last = states.at(-1);
+		expect(last?.phase).toBe("failed");
+		expect(last && "codeEnded" in last).toBe(false);
+		driver.dispose();
+	});
+
+	it("puts the code on the clipboard as it appears, and the waiting screen says where it went", async () => {
+		const { ports } = fakePorts([
+			CHALLENGE,
+			STARTED,
+			{ status: 400, body: { error: "authorization_pending" } },
+			{ status: 400, body: { error: "authorization_pending" } },
+			GRANTED,
+		]);
+		const states: RelaySignInState[] = [];
+		const copied: string[] = [];
+		const driver = new RelaySignInDriver({
+			ports,
+			setState: (state) => states.push(state),
+			openUrl: () => {},
+			copyCode: async (code) => {
+				copied.push(code);
+				return "terminal";
+			},
+		});
+
+		await driver.start();
+
+		expect(copied).toEqual(["RLAY-A1B2-C3D4"]);
+		expect(states).toContainEqual(expect.objectContaining({ phase: "waiting", codeCopied: "terminal" }));
+		expect(states.at(-1)?.phase).toBe("linked");
+		driver.dispose();
+	});
+
+	it("stops the old poll and its countdown when a new code is asked for while it still waits", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			const polled: string[] = [];
+			const responses: FakeResponse[] = [CHALLENGE, STARTED, CHALLENGE, STARTED_AGAIN, GRANTED];
+			// Each attempt's first sleep waits for the test, and ignores the abort, so the old attempt can be made to
+			// finish after the new one is already counting down: the order that would stop the wrong countdown.
+			const sleeps: Array<() => void> = [];
+			const ports: DeviceLoginPorts = {
+				fetch: (async (url: string, init?: RequestInit) => {
+					if (String(url).endsWith("/token")) polled.push(JSON.parse(String(init?.body)).device_code);
+					const next = responses.shift() ?? { status: 500 };
+					return { status: next.status, headers: { get: () => null }, json: async () => next.body ?? {} };
+				}) as unknown as typeof globalThis.fetch,
+				sleep: () =>
+					new Promise<void>((resolve) => {
+						sleeps.push(resolve);
+					}),
+				now: () => START_CLOCK,
+				env: { RELAY_SERVER: "https://relay.test" },
+			};
+			const states: RelaySignInState[] = [];
+			const driver = new RelaySignInDriver({ ports, setState: (state) => states.push(state), openUrl: () => {} });
+
+			const first = driver.start();
+			await vi.waitFor(() => expect(sleeps).toHaveLength(1));
+			const second = driver.start();
+			await vi.waitFor(() => expect(sleeps).toHaveLength(2));
+
+			// The old attempt wakes only now, after the new code is on screen and counting.
+			sleeps[0]?.();
+			await first;
+			const before = states.length;
+			vi.advanceTimersByTime(3000);
+			const ticks = states.slice(before);
+			expect(ticks).toHaveLength(3);
+			expect(ticks.every((state) => state.phase === "waiting" && state.userCode === "RLAY-E5F6-G7H8")).toBe(true);
+
+			sleeps[1]?.();
+			await second;
+			expect(states.at(-1)?.phase).toBe("linked");
+			// Only the new code was ever polled, and no countdown is left running.
+			expect(polled).toEqual(["dc-2"]);
+			expect(vi.getTimerCount()).toBe(0);
+			driver.dispose();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

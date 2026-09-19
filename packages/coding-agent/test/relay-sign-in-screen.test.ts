@@ -68,4 +68,51 @@ describe("the /account login screen", () => {
 		expect(output).toContain("The code expired before it was approved.");
 		expect(output).toContain("Try again");
 	});
+
+	it("offers a new code on one key once the code expired or was declined, and says what it asked for", () => {
+		const actions: string[] = [];
+		const screen = new RelaySignInComponent(
+			{ phase: "failed", message: "The code expired before it was approved.", codeEnded: "expired" },
+			(action) => actions.push(action),
+		);
+		const output = plain(screen.render(160));
+
+		expect(output).toContain("The code expired before it was approved.");
+		expect(output).toContain("link this machine to your GitHub account");
+		expect(output).toContain("Get a new code");
+		expect(output).not.toContain("Try again");
+
+		screen.handleInput("r");
+		screen.handleInput("\r");
+		expect(actions).toEqual(["sign-in", "sign-in"]);
+	});
+
+	it("ignores r on a failure that is not an ended code", () => {
+		const actions: string[] = [];
+		const screen = new RelaySignInComponent({ phase: "failed", message: "Could not reach it." }, (action) =>
+			actions.push(action),
+		);
+		screen.handleInput("r");
+		expect(actions).toEqual([]);
+	});
+
+	it("says the code is on the clipboard, and with no browser here offers no page to open", () => {
+		const output = plain(
+			new RelaySignInComponent(
+				{
+					phase: "waiting",
+					userCode: "RLAY-A1B2-C3D4",
+					verificationUri: "https://relayevals.com/device",
+					secondsRemaining: 60,
+					codeCopied: "system",
+				},
+				() => {},
+				{ openBrowser: false },
+			).render(160),
+		);
+
+		expect(output).toContain("Code copied to the clipboard.");
+		expect(output).toContain("on any device");
+		expect(output).not.toContain("Open the page again");
+	});
 });

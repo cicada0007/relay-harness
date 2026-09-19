@@ -8,6 +8,9 @@
  */
 
 import { type Component, Container, type Focusable, getKeybindings, Spacer, Text } from "@relay/tui";
+import type { ClipboardTarget } from "../../../utils/clipboard.js";
+import { describeCodeCopy } from "../../../utils/device-code-clipboard.js";
+import { RELAY_CODE_REQUEST } from "../relay-sign-in-flow.js";
 import { theme } from "../theme/theme.js";
 import { keyHint, rawKeyHint } from "./keybinding-hints.js";
 import { getMenuListLayout, MenuList, MenuPanel, MenuRow, type MenuViewportProvider } from "./menu-panel.js";
@@ -15,9 +18,17 @@ import { getMenuListLayout, MenuList, MenuPanel, MenuRow, type MenuViewportProvi
 export type RelaySignInState =
 	| { phase: "idle" }
 	| { phase: "starting" }
-	| { phase: "waiting"; userCode: string; verificationUri: string; secondsRemaining: number }
+	| {
+			phase: "waiting";
+			userCode: string;
+			verificationUri: string;
+			secondsRemaining: number;
+			/** Where a copy of the code went, once it is on the clipboard. */
+			codeCopied?: ClipboardTarget;
+	  }
 	| { phase: "linked"; account: string | null; producerId: string }
-	| { phase: "failed"; message: string };
+	/** `codeEnded`: the code expired or was declined, and a new one is one keypress away (PLAN §8). */
+	| { phase: "failed"; message: string; codeEnded?: "expired" | "denied" };
 
 export type RelaySignInAction = "sign-in" | "open-browser" | "cancel" | "skip" | "continue";
 
@@ -25,6 +36,8 @@ export interface RelaySignInOptions {
 	header?: Component;
 	getHeaderRows?: () => number;
 	getRows?: () => number;
+	/** False where no browser can be used (SSH, CI, no display): "Open the page again" is not offered. */
+	openBrowser?: boolean;
 }
 
 interface Choice {
@@ -34,7 +47,7 @@ interface Choice {
 
 const RESERVED_BASE_ROWS = 7;
 
-function choicesFor(state: RelaySignInState): Choice[] {
+function choicesFor(state: RelaySignInState, openBrowser = true): Choice[] {
 	switch (state.phase) {
 		case "idle":
 			return [
@@ -44,10 +57,12 @@ function choicesFor(state: RelaySignInState): Choice[] {
 		case "starting":
 			return [{ label: "Cancel", action: "cancel" }];
 		case "waiting":
-			return [
-				{ label: "Open the page again", action: "open-browser" },
-				{ label: "Cancel", action: "cancel" },
-			];
+			return openBrowser
+				? [
+						{ label: "Open the page again", action: "open-browser" },
+						{ label: "Cancel", action: "cancel" },
+					]
+				: [{ label: "Cancel", action: "cancel" }];
 		case "linked":
 			// "Sign in again" is the way out of a token the server has since revoked.
 			// Without it, reopening this screen on an already-linked machine offers
@@ -60,7 +75,7 @@ function choicesFor(state: RelaySignInState): Choice[] {
 			];
 		case "failed":
 			return [
-				{ label: "Try again", action: "sign-in" },
+				{ label: state.codeEnded ? "Get a new code" : "Try again", action: "sign-in" },
 				{ label: "Skip for now", action: "skip" },
 			];
 	}
@@ -75,6 +90,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private readonly listContainer: Container;
 	private readonly viewport: MenuViewportProvider;
 	private readonly getHeaderRows: () => number;
+	private readonly openBrowser: boolean;
 	private listLayout = getMenuListLayout({
 		preferredVisibleItems: 2,
 		reservedRows: RESERVED_BASE_ROWS,
@@ -89,6 +105,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 	) {
 		super();
 		this.state = initial;
+		this.openBrowser = options.openBrowser ?? true;
 		this.viewport = { getRows: options.getRows };
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => 0)) : () => 0;
 
@@ -149,8 +166,11 @@ export class RelaySignInComponent extends Container implements Focusable {
 				// The code is its own emphasised line. There is deliberately no prefilled
 				// link: a URL carrying the code is a URL an attacker can mail to someone.
 				return [
-					`${theme.fg("muted", "Open        ")}${theme.fg("text", state.verificationUri)}`,
+					`${theme.fg("muted", "Open        ")}${theme.fg("text", state.verificationUri)}${this.openBrowser ? "" : theme.fg("muted", "  on any device")}`,
 					`${theme.fg("muted", "Enter code  ")}${theme.bold(theme.fg("accent", state.userCode))}`,
+					...(state.codeCopied
+						? [`${" ".repeat(12)}${theme.fg("success", describeCodeCopy(state.codeCopied))}`]
+						: []),
 					"",
 					theme.fg(
 						"muted",
@@ -166,7 +186,13 @@ export class RelaySignInComponent extends Container implements Focusable {
 				];
 			}
 			case "failed":
-				return [theme.fg("warning", state.message)];
+				return state.codeEnded
+					? [
+							theme.fg("warning", state.message),
+							theme.fg("muted", RELAY_CODE_REQUEST),
+							rawKeyHint("r", "new code"),
+						]
+					: [theme.fg("warning", state.message)];
 		}
 	}
 
@@ -182,8 +208,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private updateLayout(): void {
 		this.listLayout = getMenuListLayout({
 			getRows: this.viewport.getRows,
-			preferredVisibleItems: Math.max(1, choicesFor(this.state).length),
-			totalItems: choicesFor(this.state).length,
+			preferredVisibleItems: Math.max(1, choicesFor(this.state, this.openBrowser).length),
+			totalItems: choicesFor(this.state, this.openBrowser).length,
 			reservedRows: RESERVED_BASE_ROWS + this.bodyLines().length + this.getHeaderRows(),
 			comfortableItemRows: 1,
 			compactItemRows: 1,
@@ -192,14 +218,19 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	private updateList(): void {
 		this.listContainer.clear();
-		for (const [index, choice] of choicesFor(this.state).entries()) {
+		for (const [index, choice] of choicesFor(this.state, this.openBrowser).entries()) {
 			this.listContainer.addChild(new MenuRow({ primary: choice.label, selected: index === this.selectedIndex }));
 		}
 	}
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
-		const choices = choicesFor(this.state);
+		const choices = choicesFor(this.state, this.openBrowser);
+		// One key for a new code once the last one expired or was declined.
+		if ((keyData === "r" || keyData === "R") && this.state.phase === "failed" && this.state.codeEnded) {
+			this.onAction("sign-in");
+			return;
+		}
 		if (kb.matches(keyData, "tui.select.up")) {
 			this.selectedIndex = Math.max(0, this.selectedIndex - 1);
 			this.updateList();

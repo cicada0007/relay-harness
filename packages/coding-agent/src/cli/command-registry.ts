@@ -390,7 +390,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "upgrade [pro|team] [--yearly]",
 		summary: "Open the page that starts Pro, a team, or a pack of sandbox minutes",
 		description:
-			"Opens relayevals.com and prints the link. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it.",
+			"Opens relayevals.com and prints the link. A machine not signed in to Relay is signed in first, in the terminal, so the plan reaches it; a script or CI is refused instead. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it.",
 		options: [
 			"--yearly   Ask for the yearly price (monthly otherwise)",
 			"--pack     500 sandbox minutes, bought once",

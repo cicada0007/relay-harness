@@ -20,6 +20,7 @@ import {
 } from "../../core/relay-account/device-login.js";
 import { loadOrCreateProducerIdentity } from "../../core/relay-account/identity.js";
 import { type RelayAccount, saveRelayAccount } from "../../core/relay-account/store.js";
+import type { ClipboardTarget } from "../../utils/clipboard.js";
 import type { RelaySignInState } from "./components/relay-sign-in.js";
 
 export interface RelaySignInDriverOptions {
@@ -29,7 +30,19 @@ export interface RelaySignInDriverOptions {
 	openUrl: (url: string) => void;
 	/** The account reached the disk. Fired before the "linked" state is rendered. */
 	onLinked?: (account: RelayAccount) => void;
+	/**
+	 * Puts the code on the clipboard as it appears, and says where it went (undefined: not copied). The terminal passes
+	 * one; the panel does not, since its page has a Copy button and a server should not write somebody's clipboard.
+	 */
+	copyCode?: (code: string) => Promise<ClipboardTarget | undefined>;
 }
+
+/**
+ * What a Relay device code asks for, said when it expired or was declined (PLAN §8: "show what was requested and why").
+ * Here rather than on the screen, so `/account login` and the plain terminal's sign-in (`relay upgrade`) say the same.
+ */
+export const RELAY_CODE_REQUEST =
+	"It asked relayevals.com to link this machine to your GitHub account, so your plan reaches it. Counts and money only, never your code.";
 
 /** The origin is passed in so the message names the host that was actually tried. */
 export function describeStartFailure(
@@ -49,13 +62,21 @@ export function describeStartFailure(
 }
 
 export function describePollFailure(outcome: PollOutcome): string {
-	return outcome.kind === "expired"
-		? "The code expired before it was approved. Try again for a fresh one."
-		: `Sign-in failed: ${outcome.kind === "error" ? outcome.detail : outcome.kind}.`;
+	switch (outcome.kind) {
+		case "expired":
+			return "The code expired before it was approved.";
+		case "denied":
+			return "The code was declined on the sign-in page.";
+		case "error":
+			return `Sign-in failed: ${outcome.detail}.`;
+		default:
+			return `Sign-in failed: ${outcome.kind}.`;
+	}
 }
 
 export class RelaySignInDriver {
 	private abort = new AbortController();
+	/** The running attempt's countdown. Each attempt clears only its own, so an old one ending never stops a new one's. */
 	private countdown: ReturnType<typeof setInterval> | undefined;
 	private lastVerificationUri: string | undefined;
 	private disposed = false;
@@ -70,8 +91,15 @@ export class RelaySignInDriver {
 	 * of a TUI callback takes the screen down with it.
 	 */
 	async start(): Promise<void> {
-		this.abort = new AbortController();
-		const signal = this.abort.signal;
+		/* A NEW ATTEMPT REPLACES THE LAST ONE. A new code asked for while an older one is still polled (a keypress, the
+		   panel's Try again) stops that poll and its countdown first: two codes are never polled at once, and whatever
+		   the old attempt resolves afterwards finds its own signal aborted and renders nothing. */
+		this.abort.abort();
+		this.stopCountdown();
+		const abort = new AbortController();
+		this.abort = abort;
+		const signal = abort.signal;
+		let countdown: ReturnType<typeof setInterval> | undefined;
 		this.emit({ phase: "starting" });
 		try {
 			// The key is minted here, on an explicit keypress — a machine that never
@@ -87,29 +115,47 @@ export class RelaySignInDriver {
 			const { userCode, verificationUri, expiresInSeconds } = started.start;
 			this.lastVerificationUri = verificationUri;
 			const startedAt = this.options.ports.now();
-			this.emit({ phase: "waiting", userCode, verificationUri, secondsRemaining: expiresInSeconds });
+			let codeCopied: ClipboardTarget | undefined;
+			const waiting = (): RelaySignInState => ({
+				phase: "waiting",
+				userCode,
+				verificationUri,
+				secondsRemaining: Math.max(0, expiresInSeconds - Math.floor((this.options.ports.now() - startedAt) / 1000)),
+				...(codeCopied ? { codeCopied } : {}),
+			});
+			this.emit(waiting());
 			// Opened only after the code is on screen: a browser that fails to launch
 			// then costs nothing, because the user can still read it.
 			this.options.openUrl(verificationUri);
-			this.countdown = setInterval(() => {
+			// On the clipboard as it appears (LOGIN_BUILD §3.2); the line under the code says so once it is there.
+			if (this.options.copyCode) {
+				void this.options
+					.copyCode(userCode)
+					.then((target) => {
+						if (!target || signal.aborted || this.disposed) return;
+						codeCopied = target;
+						this.emit(waiting());
+					})
+					.catch(() => {});
+			}
+			countdown = setInterval(() => {
 				if (signal.aborted || this.disposed) return;
-				const left = expiresInSeconds - Math.floor((this.options.ports.now() - startedAt) / 1000);
-				this.emit({
-					phase: "waiting",
-					userCode,
-					verificationUri,
-					secondsRemaining: Math.max(0, left),
-				});
+				this.emit(waiting());
 			}, 1000);
+			this.countdown = countdown;
 
 			const outcome = await awaitDeviceGrant(started.start, this.options.ports, signal);
-			this.stopCountdown();
+			this.clearCountdown(countdown);
 			if (signal.aborted || this.disposed) return;
 			if (outcome.kind !== "granted") {
 				this.emit(
 					outcome.kind === "cancelled"
 						? { phase: "idle" }
-						: { phase: "failed", message: describePollFailure(outcome) },
+						: {
+								phase: "failed",
+								message: describePollFailure(outcome),
+								...(outcome.kind === "expired" || outcome.kind === "denied" ? { codeEnded: outcome.kind } : {}),
+							},
 				);
 				return;
 			}
@@ -130,7 +176,7 @@ export class RelaySignInDriver {
 			this.options.onLinked?.(account);
 			this.emit({ phase: "linked", account: outcome.githubLogin, producerId: outcome.producerId });
 		} catch (error) {
-			this.stopCountdown();
+			this.clearCountdown(countdown);
 			if (this.disposed || signal.aborted) return;
 			this.emit({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
 		}
@@ -170,10 +216,15 @@ export class RelaySignInDriver {
 		this.options.setState(state);
 	}
 
+	/** Stops the current attempt's countdown. */
 	private stopCountdown(): void {
-		if (this.countdown) {
-			clearInterval(this.countdown);
-			this.countdown = undefined;
-		}
+		this.clearCountdown(this.countdown);
+	}
+
+	/** Stops one attempt's countdown, and forgets it only if it is still the current one. Nothing when there is none. */
+	private clearCountdown(which: ReturnType<typeof setInterval> | undefined): void {
+		if (!which) return;
+		clearInterval(which);
+		if (this.countdown === which) this.countdown = undefined;
 	}
 }

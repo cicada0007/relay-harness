@@ -1,0 +1,1 @@
+- The GitHub Copilot sign-in can ask for a new device code when one expires or is declined, on the same domain and without prompting again, when the caller passes the new `onDeviceCodeEnded` callback. Without it, the sign-in fails as before. OAuth providers can say they use a device code with `usesDeviceCode`.

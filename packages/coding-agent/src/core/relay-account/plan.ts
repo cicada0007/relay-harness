@@ -476,6 +476,28 @@ export function refreshPlanInBackground(options: PlanOptions = {}): void {
 	}
 }
 
+/* ── where a plan is changed ──────────────────────────────────────────────── */
+
+/** What `relay upgrade` asks for: a plan, or a pack of sandbox minutes. */
+export type UpgradeTarget = "pro" | "team" | "pack";
+
+/**
+ * The page that starts a plan (D-63): the free trial for an account that never used it, a checkout otherwise. One
+ * function, so `relay upgrade` and the panel's Upgrade link send a person to the same place.
+ */
+export function upgradePageUrl(
+	origin: string,
+	what: UpgradeTarget = "pro",
+	interval: "month" | "year" = "month",
+): string {
+	return what === "pack" ? `${origin}/upgrade?plan=pack` : `${origin}/upgrade?plan=${what}&interval=${interval}`;
+}
+
+/** The plan page: the plan, its invoices and cancelling, where `relay downgrade` goes. */
+export function planPageUrl(origin: string): string {
+	return `${origin}/control/plan`;
+}
+
 /* ── what a refusal says ──────────────────────────────────────────────────── */
 
 /**

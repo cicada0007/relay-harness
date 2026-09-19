@@ -305,6 +305,16 @@ describe("awaitDeviceGrant", () => {
 		});
 	});
 
+	it("reads a declined code as its own outcome, so a new code is one key away (PROV-06)", async () => {
+		const { ports } = fakePorts([{ status: 400, body: { error: "access_denied" } }]);
+		expect(await awaitDeviceGrant(start, ports, new AbortController().signal)).toEqual({ kind: "denied" });
+	});
+
+	it("reads the server's expired_token as expired", async () => {
+		const { ports } = fakePorts([{ status: 400, body: { error: "expired_token" } }]);
+		expect((await awaitDeviceGrant(start, ports, new AbortController().signal)).kind).toBe("expired");
+	});
+
 	it("stops the moment the user cancels", async () => {
 		const controller = new AbortController();
 		const { ports } = fakePorts([{ status: 400, body: { error: "authorization_pending" } }]);

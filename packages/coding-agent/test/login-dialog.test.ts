@@ -171,4 +171,60 @@ describe("LoginDialogComponent", () => {
 
 		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("company.ghe.com");
 	});
+
+	/* PROV-06: device codes and machines with no browser. */
+	it("opens nothing where no browser can be used, and says to open the link on any device", () => {
+		const dialog = new LoginDialogComponent(createFakeTui(), "anthropic", () => {}, "Anthropic", undefined, {
+			openBrowser: false,
+		});
+
+		dialog.showAuth("https://example.com/oauth", "Complete login.");
+		const output = stripAnsi(dialog.render(88).join("\n")).replace(/\s+/g, " ");
+
+		expect(mocks.execFile).not.toHaveBeenCalled();
+		expect(output).toContain("Open the link below in a browser on any device. No browser opens here.");
+		expect(output).not.toContain("should already be opening");
+	});
+
+	it("shows a device code as its own sign-in and says once it is on the clipboard", () => {
+		const dialog = new LoginDialogComponent(createFakeTui(), "github-copilot", () => {}, "GitHub Copilot");
+
+		dialog.showAuth("https://github.com/login/device", "Enter code: ABCD-1234");
+		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("Device code sign-in");
+		expect(stripAnsi(dialog.render(88).join("\n"))).not.toContain("clipboard");
+
+		// A copy that lands after a new code replaced the old one must not vouch for the new one.
+		dialog.noteCodeCopied("OLD0-0000", "system");
+		expect(stripAnsi(dialog.render(88).join("\n"))).not.toContain("clipboard");
+		dialog.noteCodeCopied("ABCD-1234", "system");
+		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("Code copied to the clipboard.");
+	});
+
+	it("asks for a new code on r or Enter once a code ended", async () => {
+		const dialog = new LoginDialogComponent(createFakeTui(), "github-copilot", () => {}, "GitHub Copilot");
+
+		const onR = dialog.showDeviceCodeEnded(["The code ABCD-1234 expired before it was approved."]);
+		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("expired before it was approved");
+		dialog.handleInput("x");
+		dialog.handleInput("r");
+		await expect(onR).resolves.toBe(true);
+		expect(stripAnsi(dialog.render(88).join("\n"))).toContain("Asking for a new code");
+
+		const onEnter = dialog.showDeviceCodeEnded(["The code EFGH-5678 was declined."]);
+		dialog.handleInput("\r");
+		await expect(onEnter).resolves.toBe(true);
+		expect(dialog.signal.aborted).toBe(false);
+	});
+
+	it("stops the sign-in on Esc once a code ended", async () => {
+		const onComplete = vi.fn();
+		const dialog = new LoginDialogComponent(createFakeTui(), "github-copilot", onComplete, "GitHub Copilot");
+
+		const answer = dialog.showDeviceCodeEnded(["The code ABCD-1234 expired before it was approved."]);
+		dialog.handleInput("\x1b");
+
+		await expect(answer).resolves.toBe(false);
+		expect(dialog.signal.aborted).toBe(true);
+		expect(onComplete).toHaveBeenCalledWith(false, "Login cancelled");
+	});
 });

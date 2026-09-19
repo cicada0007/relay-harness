@@ -1,7 +1,21 @@
 import { getModels } from "../../models.js";
 import type { Api, Model } from "../../types.js";
 import { describeProviderError, scrubSecrets } from "./safe-error.js";
-import type { OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface } from "./types.js";
+import type { DeviceCodeEnded, OAuthCredentials, OAuthLoginCallbacks, OAuthProviderInterface } from "./types.js";
+
+/**
+ * A device code GitHub will no longer accept: it expired, or the person declined it. Its own class so a caller that can
+ * ask for a new code tells it apart from every other failure; the message is the one the sign-in always failed with.
+ */
+class DeviceCodeEndedError extends Error {
+	constructor(
+		readonly reason: DeviceCodeEnded["reason"],
+		message: string,
+	) {
+		super(message);
+		this.name = "DeviceCodeEndedError";
+	}
+}
 
 type CopilotCredentials = OAuthCredentials & {
 	enterpriseUrl?: string;
@@ -229,17 +243,22 @@ async function pollForGitHubAccessToken(
 			}
 
 			const descriptionSuffix = description ? `: ${scrubSecrets(description, [deviceCode])}` : "";
-			throw new Error(`Device flow failed: ${scrubSecrets(error, [deviceCode])}${descriptionSuffix}`);
+			const message = `Device flow failed: ${scrubSecrets(error, [deviceCode])}${descriptionSuffix}`;
+			// GitHub's two ways a code dies (RFC 8628 §3.5): it ran out of time, or the person pressed Cancel.
+			if (error === "expired_token") throw new DeviceCodeEndedError("expired", message);
+			if (error === "access_denied") throw new DeviceCodeEndedError("denied", message);
+			throw new Error(message);
 		}
 	}
 
 	if (slowDownResponses > 0) {
-		throw new Error(
+		throw new DeviceCodeEndedError(
+			"expired",
 			"Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again.",
 		);
 	}
 
-	throw new Error("Device flow timed out");
+	throw new DeviceCodeEndedError("expired", "Device flow timed out");
 }
 
 export async function refreshGitHubCopilotToken(
@@ -330,12 +349,14 @@ async function enableAllGitHubCopilotModels(
  * @param options.onAuth - Callback with URL and optional instructions (user code)
  * @param options.onPrompt - Callback to prompt user for input
  * @param options.onProgress - Optional progress callback
+ * @param options.onDeviceCodeEnded - Optional: asked when a code expires or is declined; true starts a new code
  * @param options.signal - Optional AbortSignal for cancellation
  */
 export async function loginGitHubCopilot(options: {
 	onAuth: (url: string, instructions?: string) => void;
 	onPrompt: (prompt: { message: string; placeholder?: string; allowEmpty?: boolean }) => Promise<string>;
 	onProgress?: (message: string) => void;
+	onDeviceCodeEnded?: (ended: DeviceCodeEnded) => Promise<boolean>;
 	signal?: AbortSignal;
 }): Promise<OAuthCredentials> {
 	const input = await options.onPrompt({
@@ -355,16 +376,29 @@ export async function loginGitHubCopilot(options: {
 	}
 	const domain = enterpriseDomain || "github.com";
 
-	const device = await startDeviceFlow(domain);
-	options.onAuth(device.verification_uri, `Enter code: ${device.user_code}`);
-
-	const githubAccessToken = await pollForGitHubAccessToken(
-		domain,
-		device.device_code,
-		device.interval,
-		device.expires_in,
-		options.signal,
-	);
+	/* A NEW CODE, NOT A NEW SIGN-IN. A code that expired or was declined is asked for again on the same domain, with
+	   the same request, once the caller says so: nothing is prompted twice. One code is polled at a time, since the
+	   next is only requested after the last poll has ended. */
+	let githubAccessToken: string;
+	for (;;) {
+		const device = await startDeviceFlow(domain);
+		options.onAuth(device.verification_uri, `Enter code: ${device.user_code}`);
+		try {
+			githubAccessToken = await pollForGitHubAccessToken(
+				domain,
+				device.device_code,
+				device.interval,
+				device.expires_in,
+				options.signal,
+			);
+			break;
+		} catch (error) {
+			if (!(error instanceof DeviceCodeEndedError) || !options.onDeviceCodeEnded) throw error;
+			const again = await options.onDeviceCodeEnded({ reason: error.reason, message: error.message });
+			if (options.signal?.aborted) throw new Error("Login cancelled");
+			if (!again) throw error;
+		}
+	}
 	const credentials = await refreshGitHubCopilotToken(githubAccessToken, enterpriseDomain ?? undefined);
 
 	options.onProgress?.("Enabling models...");
@@ -375,12 +409,14 @@ export async function loginGitHubCopilot(options: {
 export const githubCopilotOAuthProvider: OAuthProviderInterface = {
 	id: "github-copilot",
 	name: "GitHub Copilot",
+	usesDeviceCode: true,
 
 	async login(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials> {
 		return loginGitHubCopilot({
 			onAuth: (url, instructions) => callbacks.onAuth({ url, instructions }),
 			onPrompt: callbacks.onPrompt,
 			onProgress: callbacks.onProgress,
+			...(callbacks.onDeviceCodeEnded ? { onDeviceCodeEnded: callbacks.onDeviceCodeEnded } : {}),
 			signal: callbacks.signal,
 		});
 	},

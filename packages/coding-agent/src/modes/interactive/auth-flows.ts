@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { getProviders, type OAuthProviderId, type OAuthSelectPrompt } from "@relay/ai";
-import { scrubSecrets } from "@relay/ai/oauth";
+import { type DeviceCodeEnded, scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import {
@@ -17,9 +17,11 @@ import {
 } from "../../core/provider-check.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../../core/provider-display-names.js";
 import { SERPER_CREDENTIAL_ID, SERPER_CREDENTIAL_NAME } from "../../core/websearch-credential.js";
+import type { ClipboardTarget } from "../../utils/clipboard.js";
+import { describeNoBrowser, type NoBrowser } from "../../utils/headless.js";
 import { showFullPaneOverlay } from "./components/centered-overlay.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
-import { LoginDialogComponent } from "./components/login-dialog.js";
+import { deviceCodeFrom, LoginDialogComponent } from "./components/login-dialog.js";
 import {
 	type AuthSelectorCategory,
 	type AuthSelectorProvider,
@@ -63,6 +65,34 @@ const API_KEY_INSTEAD: Readonly<Record<string, string>> = {
 	anthropic: "anthropic",
 	"openai-codex": "openai",
 };
+
+/**
+ * What a device code asks for, said when it expired or was declined (PLAN §8: "show what was requested and why"). The
+ * scope is Copilot's own device request (`read:user`), which the sign-in exchanges for a Copilot token.
+ */
+const DEVICE_CODE_REQUESTS: Readonly<Record<string, string>> = {
+	"github-copilot":
+		"It asked GitHub to let Relay use your Copilot subscription on this machine. It reads your GitHub profile and nothing else.",
+};
+
+/** The name a browser-only subscription goes by where the screen says it has no device code. */
+const SUBSCRIPTION_NAMES: Readonly<Record<string, string>> = {
+	anthropic: "Claude",
+	"openai-codex": "ChatGPT",
+};
+
+/**
+ * Why no browser, and what the order below means, where no browser can be used. First run says this much: its API-key
+ * row is on the same screen.
+ */
+export function noBrowserLead(reason: NoBrowser): string {
+	return `${describeNoBrowser(reason)} Sign-ins with a device code come first.`;
+}
+
+/** The `/login` list's subtitle where no browser can be used: the lead, and the way in that works anywhere. */
+export function noBrowserSubtitle(reason: NoBrowser): string {
+	return `${noBrowserLead(reason)} An API key works anywhere.`;
+}
 
 /** What a connection test leaves for the rest of the flow. */
 interface ConnectionTest {
@@ -132,6 +162,17 @@ export interface ProviderAuthFlowsHost {
 	 * passes it, so nothing unattended spends a request on it; without it a connection is saved untested, as before.
 	 */
 	checkProvider?(providerId: string, options: ProviderCheckRunOptions): Promise<ProviderCheck | undefined>;
+	/**
+	 * Set where no browser can be used (SSH, CI, no display) or the person asked for a device code (`/login --device`):
+	 * device-code sign-ins come first, nothing opens a browser here, and a browser-only sign-in says it has no device code
+	 * and offers an API key first (PROV-06).
+	 */
+	readonly noBrowser?: NoBrowser;
+	/**
+	 * Puts a device code on the clipboard, and says where it went; undefined when it did not (a script, CI, no clipboard).
+	 * Only the interactive host passes it, and a test passes a stand-in: nothing here touches a clipboard of its own.
+	 */
+	copyDeviceCode?(code: string): Promise<ClipboardTarget | undefined>;
 }
 
 export interface ProviderLoginOptions {
@@ -203,7 +244,12 @@ export class ProviderAuthFlows {
 					getRows: () => this.host.ui.terminal.rows,
 					initialCategory,
 					...(title === undefined ? {} : { title }),
-					...(subtitle === undefined ? {} : { subtitle }),
+					...(subtitle === undefined
+						? this.host.noBrowser
+							? { subtitle: noBrowserSubtitle(this.host.noBrowser) }
+							: {}
+						: { subtitle }),
+					preferDeviceCode: this.host.noBrowser !== undefined,
 				},
 			);
 			handle = showFullPaneOverlay(this.host.ui, selector, 78);
@@ -277,6 +323,7 @@ export class ProviderAuthFlows {
 			id: provider.id,
 			name: provider.name,
 			authType: "oauth",
+			signIn: provider.usesDeviceCode ? "device-code" : "browser",
 			// MCP integrations (mcp:<server>) are services, not model providers.
 			...(provider.id.startsWith("mcp:") ? { category: "service" as const } : {}),
 		}));
@@ -646,8 +693,18 @@ export class ProviderAuthFlows {
 			.find((provider) => provider.id === providerId);
 
 		const usesCallbackServer = providerInfo?.usesCallbackServer ?? false;
+		const noBrowser = this.host.noBrowser;
 
-		const dialog = new LoginDialogComponent(this.host.ui, providerId, (_success, _message) => {}, providerName);
+		const dialog = new LoginDialogComponent(
+			this.host.ui,
+			providerId,
+			(_success, _message) => {},
+			providerName,
+			undefined,
+			{
+				openBrowser: noBrowser === undefined,
+			},
+		);
 
 		const dialogHandle = showFullPaneOverlay(this.host.ui, dialog, {
 			maxContentWidth: 88,
@@ -666,21 +723,48 @@ export class ProviderAuthFlows {
 			this.host.ui.requestRender();
 		};
 		let signedIn = false;
+		// The device code on screen, for the words when it expires or is declined.
+		let shownCode: string | undefined;
 
 		try {
-			// D-54's notice, the panel's own sentence, before the browser opens: a Claude subscription used by a harness
-			// draws from extra usage. Enter goes on to the sign-in, which is unchanged; Esc cancels it.
-			if (kind === "provider" && providerId === "anthropic" && !noticeShown) {
-				await dialog.showContinueInfo([
-					theme.bold(theme.fg("text", "Before you sign in")),
-					theme.fg("text", ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE),
-					theme.fg("muted", `An API key bills your platform account instead: ${API_KEY_PATH}.`),
-				]);
+			if (kind === "provider" && !noticeShown) {
+				/* NO DEVICE CODE, SAID BEFORE ANYTHING STARTS (PROV-06). Where no browser can be used, a sign-in that
+				   only works through one says so and offers the API key first. The sign-in itself is untouched:
+				   choosing the link runs it exactly as it runs everywhere else, with nothing opened here. */
+				if (noBrowser && usesCallbackServer) {
+					const choice = await this.browserOnlySignIn(dialog, providerId, providerName, noBrowser);
+					if (choice !== "link") {
+						closeDialog();
+						if (choice === "api_key") return this.useApiKeyInstead(providerId);
+						if (choice === "another_provider") return this.runLogin();
+						return { status: "cancelled" };
+					}
+				}
+				// D-54's notice, the panel's own sentence, before the browser opens: a Claude subscription used by a harness
+				// draws from extra usage. Enter goes on to the sign-in, which is unchanged; Esc cancels it.
+				if (providerId === "anthropic") {
+					await dialog.showContinueInfo([
+						theme.bold(theme.fg("text", "Before you sign in")),
+						theme.fg("text", ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE),
+						theme.fg("muted", `An API key bills your platform account instead: ${API_KEY_PATH}.`),
+					]);
+				}
 				noticeShown = true;
 			}
 			await this.host.modelRegistry.authStorage.login(providerId as OAuthProviderId, {
 				onAuth: (info: { url: string; instructions?: string }) => {
 					dialog.showAuth(info.url, info.instructions);
+					// A device code goes on the clipboard as it appears (LOGIN_BUILD §3.2), and the line under it says so.
+					const code = deviceCodeFrom(info.instructions);
+					shownCode = code;
+					if (code && this.host.copyDeviceCode) {
+						void this.host
+							.copyDeviceCode(code)
+							.then((target) => {
+								if (target) dialog.noteCodeCopied(code, target);
+							})
+							.catch(() => {});
+					}
 
 					if (usesCallbackServer) {
 						dialog
@@ -697,8 +781,8 @@ export class ProviderAuthFlows {
 									manualCodeReject = undefined;
 								}
 							});
-					} else if (providerId === "github-copilot") {
-						dialog.showWaiting("Waiting for browser authentication...");
+					} else if (providerInfo?.usesDeviceCode) {
+						dialog.showWaiting("Waiting for the code to be entered and approved…");
 					}
 				},
 
@@ -711,6 +795,10 @@ export class ProviderAuthFlows {
 				},
 
 				onSelect: (prompt: OAuthSelectPrompt) => this.showOAuthLoginSelect(dialogHandle, prompt),
+
+				// One key for a new code when this one expired or was declined; the sign-in asks nothing again.
+				onDeviceCodeEnded: (ended: DeviceCodeEnded) =>
+					dialog.showDeviceCodeEnded(this.deviceCodeEndedLines(providerId, providerName, shownCode, ended)),
 
 				onManualCodeInput: () => manualCodePromise,
 
@@ -750,6 +838,62 @@ export class ProviderAuthFlows {
 					return { status: "failed" };
 			}
 		}
+	}
+
+	/**
+	 * Where no browser can be used, a sign-in that needs one (Claude, ChatGPT) says it has no device code, and offers what
+	 * works without a browser first: an API key. Its link still works from another device, pasting back where the browser
+	 * ends up, so that stays a choice. Resolves "api_key", "link", "another_provider" or, on Esc, "close".
+	 */
+	private browserOnlySignIn(
+		dialog: LoginDialogComponent,
+		providerId: string,
+		providerName: string,
+		noBrowser: NoBrowser,
+	): Promise<string> {
+		const name = SUBSCRIPTION_NAMES[providerId] ?? providerName;
+		return dialog.showConnectionTestFailed(
+			[
+				theme.bold(theme.fg("text", `${name} has no device-code sign-in`)),
+				theme.fg("text", `${describeNoBrowser(noBrowser)} ${name} signs in only through a browser.`),
+				theme.fg("text", "An API key works without a browser. It bills your platform account, not a subscription."),
+				theme.fg(
+					"muted",
+					"The sign-in link still works from another device: open it there, then paste back the address the browser ends on.",
+				),
+			],
+			[
+				{ value: "api_key", label: "Use an API key", description: "bills your platform account" },
+				{ value: "link", label: "Sign in with a link", description: "open it on another device" },
+				{ value: "another_provider", label: "Choose another provider", description: "back to the list" },
+			],
+			"close",
+			"close",
+		);
+	}
+
+	/** What an expired or declined code was, what it asked for, and the provider's own words. */
+	private deviceCodeEndedLines(
+		providerId: string,
+		providerName: string,
+		code: string | undefined,
+		ended: DeviceCodeEnded,
+	): string[] {
+		const which = code ? `The code ${code}` : "The code";
+		return [
+			theme.fg(
+				"error",
+				ended.reason === "expired"
+					? `${which} expired before it was approved.`
+					: `${which} was declined on ${providerName}'s page.`,
+			),
+			theme.fg(
+				"text",
+				DEVICE_CODE_REQUESTS[providerId] ?? `It asked ${providerName} to let Relay sign in on this machine.`,
+			),
+			theme.fg("muted", scrubSecrets(ended.message)),
+			theme.fg("muted", "A new code asks for the same thing, and nothing else is asked again."),
+		];
 	}
 
 	/**

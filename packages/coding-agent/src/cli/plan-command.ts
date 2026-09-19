@@ -11,20 +11,33 @@
  * browser and print the link; they take no card, no price and no confirmation.
  * Checkout, seats and cancelling live on relayevals.com, where the prices are
  * stated and Polar is the merchant.
+ *
+ * THE MACHINE SIGNS IN FIRST (ACCT-03). A plan bought on the web reaches a
+ * machine only through its Relay sign-in, so `upgrade` on a signed-out machine
+ * runs the device sign-in here before it opens the page (LOGIN_PLAN §3 P1). A
+ * run nobody is watching cannot approve a code, and is refused with the command
+ * to run in a terminal.
  */
 
 import { parseArgs } from "node:util";
 import { APP_NAME } from "../config.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
+import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
 import {
 	cachedPlan,
 	describePlan,
 	PLAN_LABELS,
 	type PlanState,
+	planPageUrl,
 	refreshPlanInBackground,
 	relayPlan,
+	upgradePageUrl,
 } from "../core/relay-account/plan.js";
+import { isRelayAccountLinked } from "../core/relay-account/store.js";
+import { copyDeviceCode } from "../utils/device-code-clipboard.js";
+import { detectNoBrowser, isCiRun } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
+import { signInAtTerminal, stdinKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
 
 /** Runs `relay plan [--json] [--refresh]`. Returns the process exit code. */
 export async function runPlanCommand(args: string[]): Promise<number> {
@@ -146,6 +159,56 @@ function plural(count: number, one: string, many = `${one}s`): string {
 	return `${count} ${count === 1 ? one : many}`;
 }
 
+/** What `relay upgrade` reaches outside itself, so a test can stand in for each. */
+export interface UpgradeCommandOptions {
+	/** Whether this machine is signed in to Relay: the account file unless a test says otherwise. */
+	signedIn?: () => boolean;
+	/** Whether a person is at this terminal: stdin and stdout terminals, and not CI. */
+	interactive?: boolean;
+	/** The device sign-in at this terminal. */
+	signIn?: () => Promise<TerminalSignInOutcome>;
+	/** Opens a page; nothing is opened where no browser can be used. */
+	openUrl?: (url: string) => void;
+	log?: (line: string) => void;
+	error?: (line: string) => void;
+	/** Asks relayevals.com for the plan again, without waiting; a test passes a stand-in so nothing is asked. */
+	refreshPlan?: () => void;
+	env?: NodeJS.ProcessEnv;
+}
+
+/** One definition of the sign-in's ports: the network, a real clock and a sleep a cancel cuts short. */
+function devicePorts(): DeviceLoginPorts {
+	return {
+		fetch: globalThis.fetch,
+		sleep: (ms, signal) =>
+			new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, ms);
+				signal?.addEventListener(
+					"abort",
+					() => {
+						clearTimeout(timer);
+						resolve();
+					},
+					{ once: true },
+				);
+			}),
+		now: () => Date.now(),
+	};
+}
+
+/** The device sign-in at this process's terminal: the page opened only where a browser can be. */
+function signInHere(env: NodeJS.ProcessEnv): Promise<TerminalSignInOutcome> {
+	const browser = detectNoBrowser(env) === undefined;
+	return signInAtTerminal({
+		ports: devicePorts(),
+		write: (text) => process.stdout.write(text),
+		keys: stdinKeys(),
+		openUrl: browser ? openUrl : () => {},
+		copyCode: (code) => copyDeviceCode(code, { env }),
+		redraw: process.stdout.isTTY === true,
+	});
+}
+
 /**
  * Runs `relay upgrade [pro|team] [--yearly]`.
  *
@@ -153,7 +216,11 @@ function plural(count: number, one: string, many = `${one}s`): string {
  * never used it, a checkout if they have — so this only carries what they
  * asked for. Nothing here reads a card or names a price.
  */
-export async function runUpgradeCommand(args: string[]): Promise<number> {
+export async function runUpgradeCommand(args: string[], options: UpgradeCommandOptions = {}): Promise<number> {
+	const env = options.env ?? process.env;
+	const log = options.log ?? ((line: string) => console.log(line));
+	const error = options.error ?? ((line: string) => console.error(line));
+	const open = options.openUrl ?? (detectNoBrowser(env) === undefined ? openUrl : () => {});
 	const { values, positionals } = parseArgs({
 		args,
 		strict: true,
@@ -170,21 +237,41 @@ export async function runUpgradeCommand(args: string[]): Promise<number> {
 	// Monthly unless somebody asks for the year: a mangled command should land
 	// on the smaller commitment, which is the same rule the web checkout keeps.
 	const interval = values.yearly === true ? "year" : "month";
-	const url =
-		what === "pack"
-			? `${relayServerOrigin()}/upgrade?plan=pack`
-			: `${relayServerOrigin()}/upgrade?plan=${what}&interval=${interval}`;
+	const url = upgradePageUrl(relayServerOrigin(env), what, interval);
+
+	if (!(options.signedIn ?? (() => isRelayAccountLinked()))()) {
+		const interactive =
+			options.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true && !isCiRun(env));
+		if (!interactive) {
+			// Only a person can approve a sign-in code, so a script is told what to run, and nothing is opened.
+			error(
+				`This machine is not signed in to Relay. ${APP_NAME} upgrade signs it in first, and that needs a person at a terminal.`,
+			);
+			error(
+				`Run \`${[APP_NAME, "upgrade", ...args].join(" ")}\` in a terminal, or sign in with /account login inside ${APP_NAME}.`,
+			);
+			return 1;
+		}
+		log("Sign in to Relay with GitHub first, so the plan reaches this machine.");
+		const outcome = await (options.signIn ?? (() => signInHere(env)))();
+		if (outcome.kind !== "linked") {
+			// What went wrong is already on screen, from the sign-in itself.
+			error(`Not signed in, so nothing was opened. \`${[APP_NAME, "upgrade", ...args].join(" ")}\` starts again.`);
+			return 1;
+		}
+	}
+
 	const state = cachedPlan();
 	if (what !== "pack" && state.plan.plan !== "free") {
-		console.log(`This machine is already on ${describePlan(state)}.`);
+		log(`This machine is already on ${describePlan(state)}.`);
 	}
-	console.log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what]}:`);
-	console.log(`  ${url}`);
-	console.log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
-	openUrl(url);
+	log(what === "pack" ? "Buying 500 sandbox minutes:" : `Starting ${PLAN_LABELS[what]}:`);
+	log(`  ${url}`);
+	log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
+	open(url);
 	// The plan will have changed by the time they come back, and the cache is an
 	// hour old at most — ask again in the background so the next command is right.
-	refreshPlanInBackground({ refresh: true });
+	(options.refreshPlan ?? (() => refreshPlanInBackground({ refresh: true })))();
 	return 0;
 }
 
@@ -193,7 +280,7 @@ export async function runDowngradeCommand(args: string[]): Promise<number> {
 	if (args.length > 0) {
 		throw new Error(`Usage: ${APP_NAME} downgrade`);
 	}
-	const url = `${relayServerOrigin()}/control/plan`;
+	const url = planPageUrl(relayServerOrigin());
 	const state = cachedPlan();
 	console.log(`This machine is on ${describePlan(state)}.`);
 	if (state.plan.source === "team") {
