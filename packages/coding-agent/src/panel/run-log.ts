@@ -14,13 +14,15 @@
  *   place and grown).
  *
  * A run's summary is folded from the same new records, so a list of runs never re-reads or re-sums a log that did not
- * change. The fold adds in file order, as a whole-log sum does, so the two agree to the last bit.
+ * change. The fold adds in file order, as a whole-log sum does, so the two agree to the last bit. Its turns and the
+ * budgets that bound come from the same records (DASH-04): each attempt's `attempt.progress` while it works, then
+ * its `attempt.finished`.
  */
 
 import type { Stats } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { parseEventLog } from "@relay/supervisor";
-import type { PanelEvent, PanelRunSummary } from "./api-types.js";
+import type { PanelBudget, PanelEvent, PanelRunSummary } from "./api-types.js";
 
 /** Enough of a log's first line to notice that the file was rewritten under the same name. */
 const HEAD_BYTES = 64;
@@ -39,9 +41,16 @@ export interface RunTotals {
 	readonly costUsd: number;
 	/** The worker models its attempts and routes named, in the order they first appear. */
 	readonly models: readonly string[];
+	/**
+	 * Turns each attempt has used, by task and attempt: its latest `attempt.progress` while it works, then the turns its
+	 * `attempt.finished` records, which for a resumed attempt count the turns before the resume too (D-42).
+	 */
+	readonly attemptTurns: Readonly<Record<string, number>>;
+	/** How many attempts each budget stopped, as their `attempt.finished` says. */
+	readonly bound: Readonly<Partial<Record<PanelBudget, number>>>;
 }
 
-export const EMPTY_TOTALS: RunTotals = { taskIds: [], costUsd: 0, models: [] };
+export const EMPTY_TOTALS: RunTotals = { taskIds: [], costUsd: 0, models: [], attemptTurns: {}, bound: {} };
 
 export interface RunLog {
 	/** Every complete record, in file order. A read that finds more makes a new array; one handed out never changes. */
@@ -119,6 +128,9 @@ function further(left: Cursor, right: Cursor): boolean {
 export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTotals {
 	if (events.length === 0) return totals;
 	let { first, started, finished, costUsd, taskIds, models } = totals;
+	// Copied once per fold, on the first change, so totals already handed out never change.
+	let attemptTurns: Record<string, number> | undefined;
+	let bound: Partial<Record<PanelBudget, number>> | undefined;
 	for (const event of events) {
 		first ??= event;
 		if (!started && event.type === "run.started") started = event;
@@ -132,6 +144,18 @@ export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTo
 		) {
 			models = [...models, event.model];
 		}
+		if (event.taskId && (event.type === "attempt.progress" || event.type === "attempt.finished")) {
+			const turns = numberOf(event.type === "attempt.progress" ? event.turn : event.turns);
+			if (turns !== undefined) {
+				attemptTurns ??= { ...totals.attemptTurns };
+				attemptTurns[`${event.taskId} ${numberOf(event.attempt) ?? ""}`] = turns;
+			}
+		}
+		const budget = event.type === "attempt.finished" ? budgetOf(event.budget) : undefined;
+		if (budget) {
+			bound ??= { ...totals.bound };
+			bound[budget] = (bound[budget] ?? 0) + 1;
+		}
 	}
 	return {
 		...(first ? { first } : {}),
@@ -140,6 +164,8 @@ export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTo
 		taskIds,
 		costUsd,
 		models,
+		attemptTurns: attemptTurns ?? totals.attemptTurns,
+		bound: bound ?? totals.bound,
 	};
 }
 
@@ -171,6 +197,8 @@ export function summaryOf(queueKey: string, id: string, totals: RunTotals, repor
 		...(finished && numberOf(finished.parked) !== undefined ? { parked: numberOf(finished.parked) } : {}),
 		...(finished && numberOf(finished.cancelled) !== undefined ? { cancelled: numberOf(finished.cancelled) } : {}),
 		costUsd: finishedCost ?? totals.costUsd,
+		turns: Object.values(totals.attemptTurns).reduce((sum, turns) => sum + turns, 0),
+		...(Object.keys(totals.bound).length > 0 ? { bound: { ...totals.bound } } : {}),
 		taskIds: [...totals.taskIds],
 		...(typeof started?.sandboxChecks === "boolean" ? { sandboxChecks: started.sandboxChecks } : {}),
 		report,
@@ -200,6 +228,10 @@ export function eventCost(event: PanelEvent): number {
 		default:
 			return 0;
 	}
+}
+
+function budgetOf(value: unknown): PanelBudget | undefined {
+	return value === "turns" || value === "spend" || value === "time" ? value : undefined;
 }
 
 function unchanged(cursor: Cursor, info: Stats): boolean {

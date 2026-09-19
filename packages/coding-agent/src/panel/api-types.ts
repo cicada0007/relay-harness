@@ -91,10 +91,20 @@ export interface PanelRunSummary {
 	/** Attempts a person cancelled during the run. */
 	cancelled?: number;
 	costUsd: number;
+	/**
+	 * Turns the run's attempts used: each attempt's record, or its latest progress while it has none yet (DASH-04). A
+	 * resumed attempt's record counts the turns before the resume too, as the report does.
+	 */
+	turns: number;
+	/** How many of the run's attempts each budget stopped; absent when none did (DASHBOARD §4, "which budget bound"). */
+	bound?: Partial<Record<PanelBudget, number>>;
 	taskIds: string[];
 	sandboxChecks?: boolean;
 	report: boolean;
 }
+
+/** An attempt's budgets: its turns, its spend, and the time the run gives it. */
+export type PanelBudget = "turns" | "spend" | "time";
 
 /** One line of a run's `events.jsonl`, as the engine wrote it. */
 export interface PanelEvent {

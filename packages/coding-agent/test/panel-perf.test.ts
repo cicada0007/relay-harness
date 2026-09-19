@@ -1,0 +1,475 @@
+/**
+ * DASH-04: the panel against DASHBOARD §11's targets and §14's fixture logs, with no database (D-53, D-64).
+ *
+ * - Correctness: each fixture's run summary, read the way `relay panel` reads it (a record at a time as the run writes
+ *   it, and whole by a fresh panel), matches turns, spend and the budget that bound, counted by hand.
+ * - Timing: the Runs table's route with 5,000 runs, a 15,000-record run's first read, and that run page's first paint,
+ *   each on a real panel server over loopback against a scratch home.
+ *
+ * TIMING ON A SHARED MACHINE. Each target is the median of several tries, so one slow try (another test file, a GC
+ * pause) does not fail it. The first listing of every log is measured and printed but not held to the Runs table's
+ * target, which §11 sets for a warm panel: `relay panel` reads every log when it starts. Measured on 19 Sep 2026 on
+ * a laptop, each is at least four times inside its target, which leaves room for a slower CI runner without a
+ * multiplier. Nothing here writes outside its scratch folder or calls a provider.
+ */
+
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ENV_AGENT_DIR } from "../src/config.js";
+import { AuthStorage } from "../src/core/auth-storage.js";
+import { ModelRegistry } from "../src/core/model-registry.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
+import { createPanelAccess } from "../src/panel/access.js";
+import type { PanelBudget, PanelRunDetail, PanelRunRow, PanelRunsIndex } from "../src/panel/api-types.js";
+import { FleetReader } from "../src/panel/fleet.js";
+import { createPanelServer, type PanelServer } from "../src/panel/server.js";
+import { PanelState, summarizeRun } from "../src/panel/state.js";
+import {
+	budgetStopRuns,
+	dayLongRun,
+	fiveTaskQueueRun,
+	type RunFixture,
+	stoppedRun,
+	thirtyTurnRun,
+	threeSubagentRun,
+	twoThousandTurnRun,
+	writeManyRuns,
+	writeQueue,
+	writeReport,
+	writeRunLog,
+} from "./panel-fixtures.js";
+import { paintPanel } from "./panel-headless.js";
+
+// DASHBOARD §11'S TARGETS. A miss is reported for the founder, not worked around with an index (D-64).
+
+/** §11: "Runs table under 300 ms for 5,000 runs". */
+const RUNS_TABLE_MS = 300;
+/** §11: "run detail first paint under 1 s for a 15,000-event log". Its first data must come inside that second too. */
+const RUN_FIRST_PAINT_MS = 1_000;
+const RUN_FIRST_DATA_MS = RUN_FIRST_PAINT_MS;
+/** §11's sizes. */
+const RUNS = 5_000;
+const DAY_RECORDS = 15_000;
+/** Tries per measurement; the median is held to the target. */
+const TRIES = 5;
+
+function median(values: readonly number[]): number {
+	const sorted = [...values].sort((left, right) => left - right);
+	const middle = Math.floor(sorted.length / 2);
+	return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
+
+function round(values: readonly number[]): string {
+	return values.map((value) => value.toFixed(1)).join(", ");
+}
+
+/** A panel server on a free loopback port over `home`, signed in, with no daemon and no network. */
+async function startPanel(root: string, home: string): Promise<{ panel: PanelServer; port: number; cookie: string }> {
+	const authStorage = AuthStorage.inMemory();
+	const state = new PanelState(home);
+	const panel = createPanelServer({
+		access: createPanelAccess("perf-token"),
+		state,
+		setup: {
+			authStorage,
+			modelRegistry: ModelRegistry.inMemory(authStorage),
+			settingsManager: SettingsManager.inMemory(),
+			env: {},
+		},
+		agentDir: join(root, "agent"),
+		auditFile: join(root, "agent", "audit.jsonl"),
+		github: { history: async () => ({ ok: false, reason: "No GitHub in tests." }) },
+		fleet: new FleetReader(state, join(root, "agent"), async () => []),
+		setupAdvisor: () => ({ proposeCommands: async () => [], proposeFix: async () => undefined }),
+	});
+	const port = await panel.listen(0);
+	const login = await get(port, "", "/login?token=perf-token");
+	const setCookie = login.headers["set-cookie"];
+	const cookie = String(Array.isArray(setCookie) ? setCookie[0] : setCookie).split(";")[0] ?? "";
+	return { panel, port, cookie };
+}
+
+interface Reply {
+	status: number;
+	headers: Record<string, string | string[] | undefined>;
+	text: string;
+	/** From sending the request to the last byte of the answer. */
+	ms: number;
+}
+
+function get(port: number, cookie: string, path: string): Promise<Reply> {
+	return new Promise((resolve, reject) => {
+		const start = performance.now();
+		const request = httpRequest(
+			{ host: "127.0.0.1", port, method: "GET", path, headers: { host: `127.0.0.1:${port}`, cookie } },
+			(response) => {
+				const chunks: Buffer[] = [];
+				response.on("data", (chunk: Buffer) => chunks.push(chunk));
+				response.on("end", () =>
+					resolve({
+						status: response.statusCode ?? 0,
+						headers: response.headers,
+						text: Buffer.concat(chunks).toString("utf8"),
+						ms: performance.now() - start,
+					}),
+				);
+			},
+		);
+		request.on("error", reject);
+		request.end();
+	});
+}
+
+/** What a fixture's summary must say, counted by hand from the fixture's plan. */
+interface Expected {
+	turns: number;
+	costUsd: number;
+	bound?: Partial<Record<PanelBudget, number>>;
+	stopReason: string;
+	verified: number;
+	parked: number;
+	records: number;
+	/** The tasks the run worked, as its summary lists them. */
+	taskIds: string[];
+	/** The queue's tasks after the run: turns and attempts from their attempt records. */
+	tasks: Array<{ id: string; status: string; turns: number; attempts: number }>;
+}
+
+const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
+	{
+		// One attempt of 30 turns at $0.03.
+		fixture: thirtyTurnRun,
+		expected: {
+			turns: 30,
+			costUsd: 0.9,
+			stopReason: "drained",
+			verified: 1,
+			parked: 0,
+			// run.started, attempt.started, 30 turns, attempt.finished, task.verified, run.finished.
+			records: 35,
+			taskIds: ["t0001"],
+			tasks: [{ id: "t0001", status: "verified", turns: 30, attempts: 1 }],
+		},
+	},
+	{
+		// 2,000 turns at $0.01; the reset adds attempt.stuck, attempt.viability and attempt.handoff, and no turn.
+		fixture: twoThousandTurnRun,
+		expected: {
+			turns: 2_000,
+			costUsd: 20,
+			stopReason: "drained",
+			verified: 1,
+			parked: 0,
+			records: 2_008,
+			taskIds: ["t0001"],
+			tasks: [{ id: "t0001", status: "verified", turns: 2_000, attempts: 1 }],
+		},
+	},
+	{
+		// Turns 12 + 8 + (20 + 15) + 5 + 10 = 70 at $0.02 = $1.40, five routes at $0.01 and a $0.05 review: $1.50.
+		fixture: fiveTaskQueueRun,
+		expected: {
+			turns: 70,
+			costUsd: 1.5,
+			stopReason: "drained",
+			verified: 4,
+			parked: 1,
+			// run.started; four verified tasks at turns + 4 (51); t0003's route and two attempts (42); review; run.finished.
+			records: 96,
+			taskIds: ["t0001", "t0002", "t0003", "t0004", "t0005"],
+			tasks: [
+				{ id: "t0001", status: "verified", turns: 12, attempts: 1 },
+				{ id: "t0002", status: "verified", turns: 8, attempts: 1 },
+				{ id: "t0003", status: "parked", turns: 35, attempts: 2 },
+				{ id: "t0004", status: "verified", turns: 5, attempts: 1 },
+				{ id: "t0005", status: "verified", turns: 10, attempts: 1 },
+			],
+		},
+	},
+	{
+		// Six turns at $0.05, and three subagents at $0.10 each in turn 3: $0.60.
+		fixture: threeSubagentRun,
+		expected: {
+			turns: 6,
+			costUsd: 0.6,
+			stopReason: "drained",
+			verified: 1,
+			parked: 0,
+			records: 11,
+			taskIds: ["t0001"],
+			tasks: [{ id: "t0001", status: "verified", turns: 6, attempts: 1 }],
+		},
+	},
+	{
+		// Stopped at turn 17 of an attempt at $0.02: its record has no turns, so they are its last progress.
+		fixture: stoppedRun,
+		expected: {
+			turns: 17,
+			costUsd: 0.34,
+			stopReason: "stopped",
+			verified: 0,
+			parked: 0,
+			records: 22,
+			taskIds: ["t0001"],
+			// An interrupted attempt is not counted, and its record has no turns.
+			tasks: [{ id: "t0001", status: "queued", turns: 0, attempts: 0 }],
+		},
+	},
+	{
+		// 25 turns of 25 at $0.04: the turn budget bound, and what it did was verified.
+		fixture: () => budgetStopRuns().turns,
+		expected: {
+			turns: 25,
+			costUsd: 1,
+			bound: { turns: 1 },
+			stopReason: "drained",
+			verified: 1,
+			parked: 0,
+			records: 30,
+			taskIds: ["t0001"],
+			tasks: [{ id: "t0001", status: "verified", turns: 25, attempts: 1 }],
+		},
+	},
+	{
+		// 15 turns at $0.10 reach the $1.50 attempt budget; the run's $1.50 cap then stops the run.
+		fixture: () => budgetStopRuns().spend,
+		expected: {
+			turns: 15,
+			costUsd: 1.5,
+			bound: { spend: 1 },
+			stopReason: "spend_cap",
+			verified: 0,
+			parked: 1,
+			records: 20,
+			taskIds: ["t0001"],
+			tasks: [
+				{ id: "t0001", status: "parked", turns: 15, attempts: 1 },
+				{ id: "t0002", status: "queued", turns: 0, attempts: 0 },
+			],
+		},
+	},
+	{
+		// 40 turns at $0.02, then the attempt's time ran out; the run's deadline then stops the run.
+		fixture: () => budgetStopRuns().time,
+		expected: {
+			turns: 40,
+			costUsd: 0.8,
+			bound: { time: 1 },
+			stopReason: "until",
+			verified: 0,
+			parked: 0,
+			records: 45,
+			taskIds: ["t0001"],
+			tasks: [{ id: "t0001", status: "queued", turns: 40, attempts: 1 }],
+		},
+	},
+];
+
+describe("panel run summaries on DASHBOARD §14's fixture logs", () => {
+	let root: string;
+	let home: string;
+
+	beforeAll(() => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-fixtures-")));
+		home = join(root, "agent", "supervisor");
+	});
+
+	afterAll(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	for (const { fixture: make, expected } of EXPECTED) {
+		const fixture = make();
+		it(`counts turns, spend and the budget that bound: ${fixture.name}`, async () => {
+			expect(fixture.events).toHaveLength(expected.records);
+			await writeQueue(home, root, fixture);
+			const dir = join(home, fixture.queueKey);
+			const file = join(dir, "runs", fixture.runId, "events.jsonl");
+			mkdirSync(join(dir, "runs", fixture.runId), { recursive: true });
+			writeFileSync(file, "");
+
+			// As the run writes it: seven appends, each read before the next, the way an open panel follows a run.
+			const following = new PanelState(home);
+			const step = Math.ceil(fixture.events.length / 7);
+			for (let at = 0; at < fixture.events.length; at += step) {
+				const part = fixture.events.slice(at, at + step);
+				appendFileSync(file, part.map((event) => `${JSON.stringify(event)}\n`).join(""));
+				const [live] = await following.runs(fixture.queueKey);
+				// Until the attempt's record, its turns are its latest progress, counted here from the records so far.
+				const sofar = fixture.events.slice(0, at + step);
+				if (!sofar.some((event) => event.type === "attempt.finished")) {
+					const progress = sofar.filter((event) => event.type === "attempt.progress").at(-1);
+					expect(live?.turns).toBe(progress ? progress.turn : 0);
+				}
+			}
+			writeReport(dir, fixture.runId);
+
+			const followed = (await following.allRuns()).find((row) => row.id === fixture.runId);
+			const fresh = (await new PanelState(home).allRuns()).find((row) => row.id === fixture.runId);
+			expect(followed).toEqual(fresh);
+			expectSummary(fresh, expected);
+			// D-54: the records itemize what the run spent, so their sum is the run's own total to the cent.
+			const itemized = summarizeRun(
+				fixture.queueKey,
+				fixture.runId,
+				fixture.events.filter((event) => event.type !== "run.finished"),
+				undefined,
+			);
+			expect(itemized.costUsd).toBeCloseTo(expected.costUsd, 9);
+			expect(itemized.turns).toBe(expected.turns);
+
+			const detail = await new PanelState(home).runDetail(fixture.queueKey, fixture.runId);
+			expect(detail?.events).toHaveLength(expected.records);
+			expect(detail?.state).toBe("finished");
+			const queue = await new PanelState(home).queueDetail(fixture.queueKey);
+			expect(
+				queue?.tasks.map((task) => ({
+					id: task.id,
+					status: task.status,
+					turns: task.turns,
+					attempts: task.attempts,
+				})),
+			).toEqual(expected.tasks);
+		});
+	}
+});
+
+function expectSummary(row: PanelRunRow | undefined, expected: Expected): void {
+	expect(row).toBeDefined();
+	if (!row) return;
+	expect(row.turns).toBe(expected.turns);
+	expect(row.costUsd).toBeCloseTo(expected.costUsd, 9);
+	expect(row.bound).toEqual(expected.bound);
+	expect(row.stopReason).toBe(expected.stopReason);
+	expect(row.verified).toBe(expected.verified);
+	expect(row.parked).toBe(expected.parked);
+	expect(row.state).toBe("finished");
+	expect(row.report).toBe(true);
+	expect(row.taskIds).toEqual(expected.taskIds);
+}
+
+describe("panel timing against DASHBOARD §11", () => {
+	let root: string;
+	let home: string;
+	let previousAgentDir: string | undefined;
+	let day: RunFixture;
+	let server: { panel: PanelServer; port: number; cookie: string };
+	let dayPath: string;
+	let dayHash: string;
+
+	beforeAll(async () => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-perf-")));
+		previousAgentDir = process.env[ENV_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = join(root, "agent");
+		home = join(root, "agent", "supervisor");
+		// 5,000 runs over ten repositories, and a day-long run in an eleventh: 5,001 runs, as a busy machine has.
+		expect(await writeManyRuns(home, root, 10, RUNS / 10)).toBe(RUNS);
+		day = dayLongRun(DAY_RECORDS);
+		await writeQueue(home, root, day);
+		writeRunLog(join(home, day.queueKey), day.runId, day.events);
+		writeReport(join(home, day.queueKey), day.runId);
+		const [owner, name] = day.queueKey.split("/");
+		dayPath = `/api/queues/${owner}/${name}/runs/${day.runId}`;
+		dayHash = `#/queues/${owner}/${name}/runs/${day.runId}`;
+		server = await startPanel(root, home);
+	}, 120_000);
+
+	afterAll(async () => {
+		await server?.panel.close();
+		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previousAgentDir;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("lists 5,000 runs in under 300 ms once the logs are read", async () => {
+		// The first read of every log: `relay panel` does it when it starts, so it is printed, not held to the target.
+		const first = await get(server.port, server.cookie, "/api/runs");
+		expect(first.status).toBe(200);
+		const index = JSON.parse(first.text) as PanelRunsIndex;
+		expect(index.runs).toHaveLength(RUNS + 1);
+		expect(index.runs.find((run) => run.id === day.runId)?.turns).toBe(
+			day.events.filter((event) => event.type === "attempt.progress").length,
+		);
+
+		const warm: number[] = [];
+		for (let attempt = 0; attempt < TRIES; attempt++) {
+			const reply = await get(server.port, server.cookie, "/api/runs");
+			expect(reply.status).toBe(200);
+			warm.push(reply.ms);
+		}
+		console.log(
+			`DASH-04 runs table, ${RUNS + 1} runs: first read ${first.ms.toFixed(1)} ms; warm ${round(warm)} ms (median ${median(warm).toFixed(1)}, target ${RUNS_TABLE_MS})`,
+		);
+		expect(median(warm)).toBeLessThan(RUNS_TABLE_MS);
+	}, 60_000);
+
+	it("answers a 15,000-record run page's first read in under a second, read or not", async () => {
+		expect(day.events).toHaveLength(DAY_RECORDS);
+		// A log this panel has not read yet: a fresh panel for each try.
+		const cold: number[] = [];
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const fresh = await startPanel(root, home);
+			try {
+				const reply = await get(fresh.port, fresh.cookie, `${dayPath}?from=0`);
+				expect(reply.status).toBe(200);
+				cold.push(reply.ms);
+			} finally {
+				await fresh.panel.close();
+			}
+		}
+		const warm: number[] = [];
+		for (let attempt = 0; attempt < TRIES; attempt++) {
+			const reply = await get(server.port, server.cookie, `${dayPath}?from=0`);
+			expect(reply.status).toBe(200);
+			const detail = JSON.parse(reply.text) as PanelRunDetail;
+			expect(detail.events).toHaveLength(DAY_RECORDS);
+			expect(detail.next).toBe(DAY_RECORDS);
+			warm.push(reply.ms);
+		}
+		console.log(
+			`DASH-04 run first read, ${DAY_RECORDS} records: not yet read ${round(cold)} ms (median ${median(cold).toFixed(1)}); read ${round(warm)} ms (median ${median(warm).toFixed(1)}); target ${RUN_FIRST_DATA_MS}`,
+		);
+		expect(median(cold)).toBeLessThan(RUN_FIRST_DATA_MS);
+		expect(median(warm)).toBeLessThan(RUN_FIRST_DATA_MS);
+	}, 60_000);
+
+	it("paints a 15,000-record run page in under a second, on a machine with 5,000 other runs", async () => {
+		const paints: number[] = [];
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const paint = await paintPanel({
+				port: server.port,
+				cookie: server.cookie,
+				hash: dayHash,
+				ready: (view) => view.findAll((element) => element.className === "timeline").length === 1,
+			});
+			const [timeline] = paint.view.findAll((element) => element.className === "timeline");
+			// The latest 200 lines, and the button for the earlier ones (TIMELINE_PAGE).
+			expect(timeline?.childNodes).toHaveLength(201);
+			expect(timeline?.childNodes[0]?.textContent).toContain("earlier line");
+			expect(paint.view.textContent).toContain("Run finished: ");
+			// The page then follows the run from its last record, not from the start.
+			expect(paint.streams.at(-1)).toBe(`${dayPath.slice("/api/".length)}/stream?from=${DAY_RECORDS}`);
+			paints.push(paint.ms);
+		}
+		console.log(
+			`DASH-04 run page first paint, ${DAY_RECORDS} records: ${round(paints)} ms (median ${median(paints).toFixed(1)}, target ${RUN_FIRST_PAINT_MS})`,
+		);
+		expect(median(paints)).toBeLessThan(RUN_FIRST_PAINT_MS);
+	}, 60_000);
+
+	it("does not count a page that shows something other than the run as painted", async () => {
+		const missing = dayHash.replace(day.runId, "20260918T080000Z-none");
+		await expect(
+			paintPanel({
+				port: server.port,
+				cookie: server.cookie,
+				hash: missing,
+				ready: (view) => view.findAll((element) => element.className === "timeline").length === 1,
+			}),
+		).rejects.toThrow(/showed something else: .*No such run/u);
+	}, 30_000);
+});
