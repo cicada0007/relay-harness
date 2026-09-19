@@ -582,6 +582,44 @@ describe("the page's timeline store", () => {
 		expect(latestTurn(events, 5, "t9999")).toBeUndefined();
 	});
 
+	it("says so when the stream brought records past a new filter's page while it was on its way", async () => {
+		const { events } = twoThousandTurnRun();
+		const log = { events: events.slice(0, 1_000), generation: 0 };
+		let hold: Promise<void> | undefined;
+		const store = new TimelineStore(async (query) => {
+			// The page is the log as the server read it when asked, answered after the stream has spoken.
+			const page = eventsPage(log, eventsQueryOf(new URLSearchParams(query)));
+			await hold;
+			return page;
+		});
+		expect(await store.open({})).toBe(false);
+		let release = () => {};
+		hold = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const reopening = store.open({ types: ["attempt.progress"] });
+		// Records 1,000 to 1,009 arrive on the stream while the filtered page is on its way; its answer ends at 1,000.
+		expect(store.apply({ events: events.slice(1_000, 1_010), from: 1_000, next: 1_010, generation: 0 })).toBe(
+			"taken",
+		);
+		release();
+		expect(await reopening).toBe(true);
+		expect(store.next).toBe(1_000);
+		// Asking from `next` then brings them: the page's catch-up.
+		expect(store.apply({ events: events.slice(1_000, 1_010), from: 1_000, next: 1_010, generation: 0 })).toBe(
+			"taken",
+		);
+		const pushedTurns = events.slice(1_000, 1_010).filter((event) => event.type === "attempt.progress");
+		expect(pushedTurns.length).toBeGreaterThan(0);
+		expect(store.records.filter((record) => record.index >= 1_000).map((record) => record.event)).toEqual(
+			pushedTurns,
+		);
+		// A page that is not behind what was heard says nothing more is needed.
+		hold = undefined;
+		log.events = events.slice(0, 1_010);
+		expect(await store.open({})).toBe(false);
+	});
+
 	it("drops an answer for a filter it has left, and one page is asked for at a time", async () => {
 		const { events } = twoThousandTurnRun();
 		const log = { events, generation: 0 };
@@ -869,3 +907,62 @@ describe("the run page draws every type and follows the run's stream", () => {
 function timelineLines(view: StubElement): StubElement[] {
 	return view.findAll((element) => element.tagName === "LI" && element.className.split(" ").includes("event"));
 }
+
+describe("the run page when a page finds the log started over", () => {
+	let root: string;
+	let home: string;
+	let server: TestPanel;
+	const QUEUE = "local/started-over";
+	const RUN_ID = "20260918T080000Z-over";
+	const hash = `#/queues/local/started-over/runs/${RUN_ID}`;
+	/** A log of `count` records after its start, each with words that say which log it is. */
+	const logOf = (word: string, model: string, count: number): PanelEvent[] =>
+		[
+			at("run.started", { model, base: "origin/main" }),
+			...Array.from({ length: count }, (_, turn) =>
+				at("task.requeued", { reason: `${word} ${turn}`, taskId: "t0001" }),
+			),
+		].map((event) => ({ ...event, run: RUN_ID }));
+
+	beforeAll(async () => {
+		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-over-")));
+		home = join(root, "agent", "supervisor");
+		const writer = new RunWriter(RUN_ID).task("t0001", "Fix the upload", { turns: 80 });
+		const events = logOf("first", "p/worker", 400);
+		await writeQueue(home, root, { ...writer.fixture("started over", QUEUE), events });
+		writeRunLog(join(home, QUEUE), RUN_ID, events);
+		server = await startPanel(root, home);
+	}, 60_000);
+
+	afterAll(async () => {
+		await server?.panel.close();
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("draws the new log's records, never the old lines kept at the same indexes", async () => {
+		const page = await openPanel({
+			port: server.port,
+			cookie: server.cookie,
+			hash,
+			ready: (view) => view.findAll((element) => element.className === "timeline").length === 1,
+		});
+		try {
+			await page.idle();
+			expect(timelineLines(page.view).at(-1)?.textContent).toContain("first 399");
+			// The log is written again from the start, with other records at the same indexes.
+			writeRunLog(join(home, QUEUE), RUN_ID, logOf("second", "p/other", 450));
+			// Scrolling to the top asks for the page below the newest: its answer is from the new log.
+			const pane = page.view.findAll((element) => element.className === "timeline-pane")[0];
+			if (!pane) throw new Error("No timeline pane.");
+			(pane as StubElement & { scrollTop: number }).scrollTop = 0;
+			dispatch(pane, "scroll");
+			await page.idle();
+			const lines = timelineLines(page.view);
+			expect(lines.length).toBeGreaterThan(0);
+			for (const line of lines) expect(line.textContent).not.toContain("first ");
+			expect(lines.at(-1)?.textContent).toContain("second 449");
+		} finally {
+			page.close();
+		}
+	}, 30_000);
+});

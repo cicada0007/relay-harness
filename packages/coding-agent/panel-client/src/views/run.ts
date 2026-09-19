@@ -176,14 +176,18 @@ export function runView(key: string, runId: string, openOn?: string): View {
 
 	/** Starts the timeline again from its newest page: a filter changed, or the log started over. */
 	async function reopen(): Promise<void> {
+		let behind: boolean;
 		try {
-			await store.open(filter());
+			behind = await store.open(filter());
 		} catch (error) {
 			toast(error instanceof Error ? error.message : String(error), "error");
 			return;
 		}
 		timeline.reset();
 		drawChips();
+		// Records the stream pushed while the new page was on its way are past its end: ask for them, or a run that
+		// has gone quiet (its last records, "Run finished") would never show them.
+		if (behind) void catchUp().catch((error: Error) => toast(error.message, "error"));
 	}
 
 	/** Adds what the server sent: an answer to `catchUp`, or a message of the run's stream. */

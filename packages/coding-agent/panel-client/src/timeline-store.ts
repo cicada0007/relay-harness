@@ -48,16 +48,24 @@ export class TimelineStore {
 
 	constructor(private readonly fetchEvents: FetchEvents) {}
 
-	/** Starts again from the newest page, with this filter. */
-	async open(filter: TimelineFilter): Promise<void> {
+	/**
+	 * Starts again from the newest page, with this filter. Resolves true when the run's stream brought records past the
+	 * end of that page while it was on its way: they are not in it, and the stream will not send them again, so the
+	 * caller asks for what follows `next`.
+	 */
+	async open(filter: TimelineFilter): Promise<boolean> {
 		const epoch = ++this.epoch;
 		this.loading = undefined;
+		let behind = false;
 		const opening = this.fetchEvents(eventsQuery(filter)).then((page) => {
-			if (epoch === this.epoch) this.take(filter, page);
+			if (epoch !== this.epoch) return;
+			behind = page.generation === this.generation && this.next > page.next;
+			this.take(filter, page);
 		});
 		// An older page asked for while this is on its way waits for it, so it pages below what this brought.
 		this.opened = opening.catch(() => undefined);
 		await opening;
+		return behind;
 	}
 
 	private take(filter: TimelineFilter, page: PanelRunEvents): void {

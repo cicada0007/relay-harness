@@ -59,6 +59,8 @@ export class TimelineView {
 	/** The record a jump went to: its line is marked, and keeps the focus when older records fold into it. */
 	private target: number | undefined;
 	private targetRow: HTMLLIElement | undefined;
+	/** The log generation the drawn lines, heights and open details belong to. */
+	private generation: number | undefined;
 
 	constructor(
 		private readonly store: TimelineStore,
@@ -120,6 +122,23 @@ export class TimelineView {
 		this.update();
 	}
 
+	/**
+	 * Lets go of everything drawn for a log that started over, however the store learned of it (a page, or the stream):
+	 * its indexes name other records now, so a line kept by its indexes would show the old record's words.
+	 */
+	private forget(): void {
+		this.generation = this.store.generation;
+		for (const row of this.rows.values()) row.remove();
+		this.rows = new Map();
+		this.opened.clear();
+		this.heights.clear();
+		this.measured++;
+		this.drawn = undefined;
+		this.target = undefined;
+		this.targetRow = undefined;
+		this.followLatest = true;
+	}
+
 	/** Scrolls to the newest line and follows new ones. */
 	latest(): void {
 		this.followLatest = true;
@@ -160,6 +179,7 @@ export class TimelineView {
 	}
 
 	private update(): void {
+		if (this.generation !== this.store.generation) this.forget();
 		const entries = this.store.entries;
 		const offsets = this.layout(entries);
 		const viewHeight = this.viewHeight();
