@@ -40,6 +40,7 @@ Two rules from earlier work bind every page:
 
 **The panel is local first.**
 - `relay panel` starts a small HTTP server on `127.0.0.1` and prints a URL that carries a one-time token, as Jupyter does. The panel's pages sit under `/` on that server.
+- `relay dashboard` is the same command (D-64). Either one, run while a panel is running, opens that panel with a link that works once, rather than starting a second server.
 - It is its own process. Queue runs and the daemon never wait on it, and closing it changes nothing about a run.
 - It reads what the engine already writes on this machine, and it acts only through engine commands that exist, and are tested, before the button does.
 
@@ -76,7 +77,7 @@ Nothing it holds is a second source of truth. A SQLite index comes only if that 
 | Brief says | Code or decision today | Plan |
 |---|---|---|
 | "No routing. A run uses the model its manifest names" | D-46: the queue routes each task once to the strong or fast tier; D-47 plans; D-48 and D-49 consult and review with the Decider | **Models** shows tiers, the suitability table, each task's route and the Decider's share. It changes tiers for future runs only, never for a task already routed. |
-| A web panel "served by the daemon" | The daemon speaks newline-delimited JSON over a Unix socket (`relay.daemon` v7) with no HTTP. A queue run is a separate process the daemon does not see. | A separate `relay panel` process. It talks to the daemon with the existing client (`modes/daemon/daemon-client.ts`) and reads queue folders directly. |
+| A web panel "served by the daemon" | The daemon speaks newline-delimited JSON over a Unix socket (`relay.daemon` v7) with no HTTP. A queue run is a separate process the daemon does not see. | A separate `relay panel` process. It talks to the daemon with the existing client (`modes/daemon/daemon-client.ts`) and reads queue folders directly. `relay dashboard` is the same command, and it reuses a running panel (D-64). |
 | Login with GitHub, "same App as the CLI"; roles from GitHub org and repo permissions | There is no GitHub App. The CLI signs in with an OAuth device flow and the website with GitHub OAuth (`read:user user:email`). Nothing reads org or repo permissions. | **Local:** no login. The operator is the machine's user, and the URL token keeps other local users and browsers out. **Hosted (P9):** the existing team roles (owner, admin, member). GitHub-derived roles need `read:org` and are a later decision. |
 | `budgets.json`, run manifests | Not written. Budgets live on the task (`budgets.turns`, `budgets.usd`), in run options (`--until`, `--spend-cap`) and in `run.started`. | Budget bars read those. A run header shows what `run.started` recorded. |
 | "judged-complete runs" | No judge in the engine. A task is `verified` when its gates pass in a clean checkout or sandbox, and the Decider then reviews it. | Indicators count `verified` tasks. An external judge exists only in Experiments (the bench verifier) and is labelled so. |

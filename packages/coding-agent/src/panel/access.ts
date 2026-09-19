@@ -5,9 +5,14 @@
  * a cookie, so the address bar and history stop holding the secret. Every request must name this server's own
  * loopback host (a page elsewhere that points its own name at 127.0.0.1 is refused), and every write must come from
  * the panel's own page.
+ *
+ * A second `panel` or `dashboard` on the same machine opens the running panel rather than starting another (DASH-14).
+ * It gets a link of its own, good once, by proving it holds the key the running panel wrote to the agent folder
+ * (`running.ts` says why that is safe).
  */
 
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { IncomingHttpHeaders } from "node:http";
 
 export const PANEL_COOKIE = "relay_panel";
 
@@ -16,10 +21,20 @@ export interface PanelAccess {
 	token: string;
 	/** What the cookie carries: derived from the token, so the token itself is never stored by the browser. */
 	session: string;
+	/**
+	 * Proves that a caller can read this machine's agent folder (DASH-14). The running panel writes it to a 0600 file, and
+	 * a second start proves it holds it to be given a one-time link. Unrelated to the token, and never sent: each side
+	 * proves it with an HMAC (`localProof`).
+	 */
+	localKey: string;
 }
 
-export function createPanelAccess(token: string = randomBytes(24).toString("base64url")): PanelAccess {
-	return { token, session: createHash("sha256").update(`relay-panel-session\0${token}`).digest("base64url") };
+export function createPanelAccess(token: string = randomSecret(), localKey: string = randomSecret()): PanelAccess {
+	return {
+		token,
+		session: createHash("sha256").update(`relay-panel-session\0${token}`).digest("base64url"),
+		localKey,
+	};
 }
 
 /** Compares two secrets in time that does not depend on where they differ. */
@@ -57,4 +72,61 @@ export function allowedHost(host: string | undefined, port: number): boolean {
 /** A write must come from a page this server served. */
 export function sameOrigin(origin: string | undefined, host: string | undefined): boolean {
 	return origin !== undefined && host !== undefined && origin === `http://${host}`;
+}
+
+/** A request a browser sent. Browsers add Origin or Sec-Fetch-* headers to what a page asks for; a program does not. */
+export function sentByBrowser(headers: IncomingHttpHeaders): boolean {
+	return (
+		headers.origin !== undefined || headers["sec-fetch-site"] !== undefined || headers["sec-fetch-mode"] !== undefined
+	);
+}
+
+/**
+ * An HMAC of the parts under the local key. The caller and the running panel each show they hold the key this way, so
+ * the key never crosses the socket.
+ */
+export function localProof(key: string, ...parts: string[]): string {
+	return createHmac("sha256", key).update(parts.join("\0")).digest("base64url");
+}
+
+/** How long a one-time link lasts: time to open it, and short enough that a copy left in scrollback is soon worthless. */
+export const ONE_TIME_LINK_MS = 5 * 60_000;
+/** A caller that asks again and again only ever holds the newest few. */
+const MAX_ONE_TIME_LINKS = 16;
+
+/**
+ * The links a running panel gives a second `panel` or `dashboard` (DASH-14). The link printed at start lasts as long as
+ * the panel; each of these signs one browser in, once, within ONE_TIME_LINK_MS.
+ */
+export class OneTimeLinks {
+	private links: Array<{ token: string; expiresAt: number }> = [];
+
+	constructor(private readonly now: () => number = Date.now) {}
+
+	mint(): string {
+		this.prune();
+		const token = randomSecret();
+		this.links.push({ token, expiresAt: this.now() + ONE_TIME_LINK_MS });
+		if (this.links.length > MAX_ONE_TIME_LINKS) this.links.shift();
+		return token;
+	}
+
+	/** True once for a live link: using it spends it. */
+	redeem(given: string | undefined): boolean {
+		if (given === undefined) return false;
+		this.prune();
+		const index = this.links.findIndex((link) => sameSecret(given, link.token));
+		if (index === -1) return false;
+		this.links.splice(index, 1);
+		return true;
+	}
+
+	private prune(): void {
+		const now = this.now();
+		this.links = this.links.filter((link) => link.expiresAt > now);
+	}
+}
+
+function randomSecret(): string {
+	return randomBytes(24).toString("base64url");
 }

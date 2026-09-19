@@ -120,6 +120,7 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 		case "test":
 			return runTest(args.slice(1));
 		case "panel":
+		case "dashboard":
 			return runPanel(args.slice(1));
 		case "policy":
 			return runPolicy(args.slice(1));
