@@ -429,7 +429,9 @@ async function runsIndex(services: RouteServices, params: URLSearchParams): Prom
 	// DASH-09: a row per task session only when the page asks for that view, since it is one row per attempt.
 	const taskSessions =
 		runsViewOf(params) === "sessions"
-			? (await services.state.taskSessions(runs)).filter((session) => sessionMatches(session, filters))
+			? (await services.state.taskSessions(runs, { justListed: true })).filter((session) =>
+					sessionMatches(session, filters),
+				)
 			: undefined;
 	return {
 		runs,

@@ -401,11 +401,22 @@ export class PanelState {
 	 * The task sessions of the runs given, one row per attempt, grouped by run in the order given (DASH-09). A session
 	 * with no record of its end works now or stopped under its run, as `attemptStates` tells them apart.
 	 */
-	async taskSessions(runs: readonly PanelRunRow[]): Promise<PanelTaskSessionRow[]> {
+	async taskSessions(
+		runs: readonly PanelRunRow[],
+		/** The runs came from `allRuns` in this same request, which has just read every one of their logs. */
+		options: { justListed?: boolean } = {},
+	): Promise<PanelTaskSessionRow[]> {
 		const titles = new Map<string, Map<string, string>>();
 		const rows: PanelTaskSessionRow[] = [];
-		// A few logs at a time, as a listing reads them (DASH-04); a log that did not change costs one stat.
-		const logs = await mapLimited(runs, LOG_READS_AT_ONCE, (run) => this.runLog(run.queueKey, run.id));
+		// A few logs at a time, as a listing reads them (DASH-04); a log that did not change costs one stat. Runs just
+		// listed need not even that: their logs are the ones the listing read a moment ago, so a second look at 5,000
+		// files is only time (it doubled the Runs page's sessions view on a slow machine).
+		const logs = await mapLimited(
+			runs,
+			LOG_READS_AT_ONCE,
+			async (run) =>
+				(options.justListed ? this.heldLog(run.queueKey, run.id) : undefined) ?? this.runLog(run.queueKey, run.id),
+		);
 		for (const [index, run] of runs.entries()) {
 			const log = logs[index];
 			if (!log) continue;
@@ -477,6 +488,12 @@ export class PanelState {
 			return undefined;
 		}
 		return this.readLog(join(dir, "runs", runId, "events.jsonl"));
+	}
+
+	/** A run's log as the last read left it, without looking at the file; undefined when it has not been read. */
+	private heldLog(key: string, runId: string): RunLog | undefined {
+		const dir = this.queueDir(key);
+		return dir && RUN_ID.test(runId) ? this.tail.held(join(dir, "runs", runId, "events.jsonl")) : undefined;
 	}
 
 	/** Reads a run log through the tail, remembering one it found among the logs its queue's listing checks for pruning. */

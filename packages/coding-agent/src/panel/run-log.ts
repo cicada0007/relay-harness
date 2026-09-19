@@ -146,6 +146,14 @@ export class RunLogTail {
 		return next.log;
 	}
 
+	/**
+	 * The log as the last read left it, without looking at the file again. Only for a caller that has just read it: a
+	 * listing that already read every log a moment ago must not pay a second look at each (DASH-09 over 5,000 runs).
+	 */
+	held(file: string): RunLog | undefined {
+		return this.cursors.get(file)?.log;
+	}
+
 	/** How many logs it holds. */
 	get size(): number {
 		return this.cursors.size;
