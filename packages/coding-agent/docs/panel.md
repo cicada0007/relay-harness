@@ -18,6 +18,7 @@ It prints a link and opens it. The link signs that browser in. Keep it to yourse
 - **It runs on your machine.** The server listens on `127.0.0.1` only, and nothing in it loads from another host.
 - **It is its own process.** Queue runs and the daemon never wait on it, and `relay queue` works without it. On a paid plan, closing the panel, or pressing Ctrl+C where it runs, stops nothing else. On Free, a run started from the panel stops with it ([Runs on Free](#runs-on-free)).
 - **It keeps nothing of its own** beyond its audit log and one preference: the benchmark folder, in `~/.relay/agent/panel.json`. Every page is read from the files the engine writes: each queue's `queue.json`, control channel and run logs, the run reports, the policy, settings, sign-in, learning and account files. Change something from the terminal and the panel shows it within a second.
+- **It reads each run log once.** At start it reads every run log, and after that only the lines appended since, so listing thousands of runs costs a look at each file rather than a read of it. A line still being written waits for its end. A log that shrank or was replaced is read again from the start. There is no database: the logs are the only record, as in the terminal.
 - **It changes things only the way the CLI does.** Every button calls the same engine function as a `relay` command, and every change is written to the audit log. Nothing the panel does is out of reach of the terminal.
 - **It is held to your plan, as the terminal is.** On Free, adding work is refused while another repository's queue has work in it, and starting a run while another repository is being worked ([Plans](plans.md)). A run it starts on Free works while the panel is open, as a run in a terminal does.
 
@@ -94,12 +95,14 @@ Every task on the machine in four columns: backlog, running, parked, and done in
     - for a running task: send a message, change the budget of this attempt, cancel, and its latest checkpoint;
     - every command sent to the task, and when the run applied it.
 
+A queue's page follows the queue over its own live stream: a task's turns and spend, its state and every command's progress arrive within a second or two, without the page asking again. While you type in a field, the page waits and catches up when you leave it.
+
 A running attempt is reached through the queue's control channel (`control.jsonl`). The run reads it at the end of each turn and logs `control.applied`, so the drawer shows when a command took effect, not just when it was sent. A command reaches an attempt only while a run works it. For a task that stopped mid-attempt, the panel refuses a message or cancel, and saves a new budget for the next attempt.
 
 ### Runs
 
 Every queue run on the machine, filterable by repository, state, model and date, and the interactive sessions the daemons hold. A run opens on:
-- **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail.
+- **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail. The page reads the run's log once; after that, the run's own live stream sends only the records appended since, within a second or two of the run writing them, and the timeline keeps growing while you search it. It shows the latest 200 lines; **Show 200 earlier lines** adds more, and search looks through the whole run.
 - **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, and the Decider's review.
 - **Report:** the run report.
 
@@ -224,6 +227,7 @@ Every change made from the panel, newest first, with before and after where ther
 - **Sign-in.** The link carries a random token. Opening it once swaps the token for an `HttpOnly`, `SameSite=Strict` cookie, so the token leaves the address bar.
 - **Host check.** The server answers only requests addressed to its own loopback name and port. A page elsewhere that points its own name at `127.0.0.1` gets nothing.
 - **Changes.** A change must come from the panel's own page.
+- **Live streams.** The streams a page follows need the same sign-in as every other request, and each sends only what the page could ask for itself.
 - **Content policy.** The page allows scripts, styles and requests from the panel only.
 - **Run reports.** They are shown with any HTML turned into text. Links other than http(s), mailto and in-page ones are dropped, and images show as their alt text, so a report never makes the browser fetch anything.
 - **Secrets.** Keys, tokens and account files are never sent to the page. It says only whether something is connected.

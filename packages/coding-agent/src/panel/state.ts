@@ -1,24 +1,20 @@
 /**
  * The panel's view of this machine's queues, read from the files the engine writes (D-54).
  *
- * Queues live at `<supervisor home>/<owner>/<name>/`. Every view is built from those files when it is asked for; the one
- * thing kept between requests is each run log's parsed events. A log (`runs/<id>/events.jsonl`) is read whole again
- * when its size or modification time has changed, and not otherwise. A page following a live run asks only for the
- * events after the ones it already has (`from`), but the log behind that answer is still read whole.
+ * Queues live at `<supervisor home>/<owner>/<name>/`. Every view is built from those files when it is asked for. What
+ * is kept between requests is each run log's records and its run's summary (DASH-03, D-64):
+ * - a log (`runs/<id>/events.jsonl`) is read from the byte where the last read stopped, and only the lines appended
+ *   since are parsed (`run-log.ts`); a log that shrank or is another file is read again from the start;
+ * - a run's summary is folded from those new records, and a log that did not change is not summarised again, so
+ *   listing every run costs a stat per log;
+ * - a page following a live run gets only the records after the ones it has, pushed over its own stream (`live.ts`).
  */
 
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
-import {
-	BLUEPRINT_PATH,
-	orderedTasks,
-	parseEventLog,
-	type QueueFile,
-	runningSupervisor,
-	type Task,
-} from "@relay/supervisor";
+import { basename, join, sep } from "node:path";
+import { BLUEPRINT_PATH, orderedTasks, type QueueFile, runningSupervisor, type Task } from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
 import type {
@@ -29,6 +25,7 @@ import type {
 	PanelQueueDetail,
 	PanelRunDetail,
 	PanelRunRow,
+	PanelRunState,
 	PanelRunSummary,
 	PanelSpend,
 	PanelTask,
@@ -36,6 +33,9 @@ import type {
 } from "./api-types.js";
 import { lastActionOf } from "./event-words.js";
 import { renderReport } from "./markdown.js";
+import { eventCost, type RunLog, RunLogTail, type RunTotals, summaryOf } from "./run-log.js";
+
+export { eventCost, summarizeRun } from "./run-log.js";
 
 const QUEUE_KEY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const RUN_ID = /^[A-Za-z0-9-]+$/;
@@ -43,14 +43,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** A run that has not touched its lock this long is shown as not responding. */
 const HEARTBEAT_STALE_MS = 5 * 60 * 1000;
 
-interface CachedLog {
-	size: number;
-	mtimeMs: number;
-	events: PanelEvent[];
+/** A run's summary, kept until its log gains a record or its report appears. */
+interface MemoSummary {
+	totals: RunTotals;
+	report: boolean;
+	summary: PanelRunSummary;
+}
+
+/** One run of a queue: its summary, and the totals it was made from. */
+interface RunEntry {
+	summary: PanelRunSummary;
+	totals: RunTotals;
 }
 
 export class PanelState {
-	private readonly logs = new Map<string, CachedLog>();
+	private readonly tail = new RunLogTail();
+	private readonly summaries = new Map<string, MemoSummary>();
 	/** The runs this panel started attached to itself, on Free (D-64). It stops them when it shuts down. */
 	readonly attachedRuns = new AttachedRuns();
 
@@ -107,6 +115,13 @@ export class PanelState {
 	}
 
 	async queue(key: string): Promise<PanelQueue | undefined> {
+		return (await this.queueWithRuns(key))?.queue;
+	}
+
+	/** A queue with its file and its runs, newest first, each read once. */
+	private async queueWithRuns(
+		key: string,
+	): Promise<{ queue: PanelQueue; file: QueueFile; runs: RunEntry[] } | undefined> {
 		const dir = this.queueDir(key);
 		const file = await this.readQueueFile(key);
 		if (!dir || !file) {
@@ -117,9 +132,9 @@ export class PanelState {
 			counts[task.status]++;
 		}
 		const run = await runningSupervisor(dir);
-		const runs = await this.runs(key);
+		const runs = await this.runEntries(key);
 		const repo = file.repo;
-		return {
+		const queue: PanelQueue = {
 			key,
 			name: repo.github ?? basename(repo.path),
 			path: repo.path,
@@ -142,18 +157,19 @@ export class PanelState {
 			...(this.agentDir !== undefined && !cachedPlan(this.agentDir).plan.limits.unattended
 				? { startsAttached: true }
 				: {}),
-			...(runs[0] ? { lastRun: runs[0] } : {}),
+			...(runs[0] ? { lastRun: runs[0].summary } : {}),
 			blueprint: existsSync(join(repo.path, BLUEPRINT_PATH)),
 		};
+		return { queue, file, runs };
 	}
 
 	async queueDetail(key: string): Promise<PanelQueueDetail | undefined> {
-		const queue = await this.queue(key);
-		const file = await this.readQueueFile(key);
-		if (!queue || !file) {
+		const found = await this.queueWithRuns(key);
+		if (!found) {
 			return undefined;
 		}
-		const runs = await this.runs(key);
+		const { queue, file } = found;
+		const runs = found.runs.map((entry) => entry.summary);
 		const progress = await this.latestProgress(key, runs[0]);
 		return {
 			queue,
@@ -167,56 +183,83 @@ export class PanelState {
 
 	/** Every run of a queue, newest first. */
 	async runs(key: string): Promise<PanelRunSummary[]> {
+		return (await this.runEntries(key)).map((entry) => entry.summary);
+	}
+
+	/**
+	 * Every run of a queue, newest first, with the totals behind each summary. A log is read only from where the last
+	 * read stopped, and a summary is made again only when its log gained a record or its report appeared.
+	 */
+	private async runEntries(key: string): Promise<RunEntry[]> {
 		const dir = this.queueDir(key);
 		if (!dir) {
 			return [];
 		}
-		const summaries: PanelRunSummary[] = [];
+		const reports = await reportFiles(dir);
+		const entries: RunEntry[] = [];
+		const ids = new Set<string>();
+		const files = new Set<string>();
 		for (const id of await listDirs(join(dir, "runs"))) {
 			if (!RUN_ID.test(id)) {
 				continue;
 			}
-			const events = await this.readEvents(join(dir, "runs", id, "events.jsonl"));
-			if (events.length === 0) {
+			const file = join(dir, "runs", id, "events.jsonl");
+			ids.add(id);
+			files.add(file);
+			const log = await this.tail.read(file);
+			if (!log || log.events.length === 0) {
 				continue;
 			}
-			summaries.push(summarizeRun(key, id, events, await reportFile(dir, id)));
+			entries.push({ summary: this.summaryFor(key, id, log, reports.has(id)), totals: log.totals });
 		}
-		return summaries.sort((left, right) => right.startedAt - left.startedAt);
+		// Runs pruned while the panel is open are let go of, rather than held until it stops.
+		this.tail.forgetMissing(`${join(dir, "runs")}${sep}`, files);
+		for (const memoKey of this.summaries.keys()) {
+			if (memoKey.startsWith(`${key}/`) && !ids.has(memoKey.slice(key.length + 1))) this.summaries.delete(memoKey);
+		}
+		return entries.sort((left, right) => right.summary.startedAt - left.summary.startedAt);
+	}
+
+	private summaryFor(key: string, id: string, log: RunLog, report: boolean): PanelRunSummary {
+		const memoKey = `${key}/${id}`;
+		const memo = this.summaries.get(memoKey);
+		if (memo && memo.totals === log.totals && memo.report === report) {
+			return memo.summary;
+		}
+		const summary = summaryOf(key, id, log.totals, report);
+		this.summaries.set(memoKey, { totals: log.totals, report, summary });
+		return summary;
 	}
 
 	/** One run's events, or none when the key or id is not one this home holds. */
-	async runEvents(key: string, runId: string): Promise<PanelEvent[]> {
+	async runEvents(key: string, runId: string): Promise<readonly PanelEvent[]> {
+		return (await this.runLog(key, runId))?.events ?? [];
+	}
+
+	/** One run's log as it stands, read from where the last read stopped; undefined when there is none. */
+	async runLog(key: string, runId: string): Promise<RunLog | undefined> {
 		const dir = this.queueDir(key);
 		if (!dir || !RUN_ID.test(runId)) {
-			return [];
+			return undefined;
 		}
-		return this.readEvents(join(dir, "runs", runId, "events.jsonl"));
+		return this.tail.read(join(dir, "runs", runId, "events.jsonl"));
 	}
 
 	/** Every run on this machine, newest first, with the worker models its attempts used. */
 	async allRuns(): Promise<PanelRunRow[]> {
 		const rows: PanelRunRow[] = [];
-		for (const queue of await this.queues()) {
-			const dir = this.queueDir(queue.key);
-			if (!dir) continue;
-			for (const run of await this.runs(queue.key)) {
-				const models = new Set<string>();
-				for (const event of await this.readEvents(join(dir, "runs", run.id, "events.jsonl"))) {
-					if (
-						(event.type === "attempt.started" || event.type === "route.assigned") &&
-						typeof event.model === "string"
-					) {
-						models.add(event.model);
-					}
-				}
+		for (const key of await this.queueKeys()) {
+			const found = await this.queueWithRuns(key);
+			if (!found) continue;
+			const { queue } = found;
+			for (const { summary: run, totals } of found.runs) {
+				const models = new Set(totals.models);
 				if (models.size === 0 && run.model) models.add(run.model);
-				const live = run.finishedAt === undefined && queue.run !== undefined && queue.lastRun?.id === run.id;
 				rows.push({
 					...run,
 					queueName: queue.name,
 					models: [...models].sort(),
-					state: run.finishedAt !== undefined ? "finished" : live ? "running" : "stopped",
+					state: runState(run, queue),
 				});
 			}
 		}
@@ -241,25 +284,53 @@ export class PanelState {
 		return result;
 	}
 
+	/** A run's events from `from` on, with its summary, whether it is live, and its report. */
 	async runDetail(key: string, runId: string, from = 0): Promise<PanelRunDetail | undefined> {
+		const log = await this.runLog(key, runId);
+		return log ? this.runDetailOf(key, runId, log, from, { report: true }) : undefined;
+	}
+
+	/**
+	 * The run detail for one read of its log: the GET's answer, and each message of the run's stream, which leaves the
+	 * report out once the page has it.
+	 */
+	async runDetailOf(
+		key: string,
+		runId: string,
+		log: RunLog,
+		from: number,
+		options: { report: boolean },
+	): Promise<PanelRunDetail | undefined> {
 		const dir = this.queueDir(key);
-		if (!dir || !RUN_ID.test(runId)) {
-			return undefined;
-		}
-		const events = await this.readEvents(join(dir, "runs", runId, "events.jsonl"));
-		if (events.length === 0) {
+		const file = await this.readQueueFile(key);
+		if (!dir || !file || log.events.length === 0) {
 			return undefined;
 		}
 		const report = await reportFile(dir, runId);
-		const reportText = report ? await readFile(report, "utf8").catch(() => undefined) : undefined;
-		const file = await this.readQueueFile(key);
+		const reportText = options.report && report ? await readFile(report, "utf8").catch(() => undefined) : undefined;
+		const run = this.summaryFor(key, runId, log, report !== undefined);
+		const live = await this.liveRun(key, dir, run);
 		return {
-			run: summarizeRun(key, runId, events, report),
-			queueName: file ? (file.repo.github ?? basename(file.repo.path)) : key,
-			events: events.slice(Math.max(0, from)),
-			next: events.length,
+			run,
+			queueName: file.repo.github ?? basename(file.repo.path),
+			state: run.finishedAt !== undefined ? "finished" : live ? "running" : "stopped",
+			...(live?.attached ? { attached: true } : {}),
+			events: log.events.slice(Math.max(0, from)),
+			next: log.events.length,
 			...(reportText ? { reportHtml: renderReport(reportText) } : {}),
 		};
+	}
+
+	/**
+	 * Whether a run is being worked now, as `runState` decides it: not finished, its queue's process alive, and the
+	 * queue's latest run. The queue's other runs are looked at only when the first two hold.
+	 */
+	private async liveRun(key: string, dir: string, run: PanelRunSummary): Promise<{ attached: boolean } | undefined> {
+		if (run.finishedAt !== undefined) return undefined;
+		const supervisor = await runningSupervisor(dir);
+		if (!supervisor) return undefined;
+		const latest = (await this.runEntries(key))[0];
+		return latest?.summary.id === run.id ? { attached: this.attachedRuns.holds(dir, supervisor.pid) } : undefined;
 	}
 
 	async overview(now = Date.now()): Promise<PanelOverview> {
@@ -337,9 +408,9 @@ export class PanelState {
 	}
 
 	/**
-	 * Whether any run log changed since the last call, for the live stream. A cheap stat of each log, and of the plan's
-	 * cache: whether a run starts attached to the panel follows the plan (D-64), so a page shows the change as soon as
-	 * the gate hears it from Relay.
+	 * What changes when anything a page shows changes, for the live streams. A cheap stat of each log, of the reports
+	 * folder (a report is written after its run's last event), and of the plan's cache: whether a run starts attached to
+	 * the panel follows the plan (D-64), so a page shows the change as soon as the gate hears it from Relay.
 	 */
 	async fingerprint(): Promise<string> {
 		const parts: string[] = this.agentDir === undefined ? [] : [String(await mtime(planCachePath(this.agentDir)))];
@@ -350,6 +421,7 @@ export class PanelState {
 				String(await mtime(join(dir, "queue.json"))),
 				String(await mtime(join(dir, "supervisor.pid"))),
 				String(await mtime(join(dir, "control.jsonl"))),
+				String(await mtime(join(dir, "reports"))),
 			);
 			for (const id of await listDirs(join(dir, "runs"))) {
 				const info = await stat(join(dir, "runs", id, "events.jsonl")).catch(() => undefined);
@@ -380,22 +452,16 @@ export class PanelState {
 		return progress;
 	}
 
-	/** A run log's events, re-read only when the file changed. */
-	async readEvents(file: string): Promise<PanelEvent[]> {
-		const info = await stat(file).catch(() => undefined);
-		if (!info) {
-			this.logs.delete(file);
-			return [];
-		}
-		const cached = this.logs.get(file);
-		if (cached && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
-			return cached.events;
-		}
-		const text = await readFile(file, "utf8").catch(() => "");
-		const events = parseEventLog(text) as PanelEvent[];
-		this.logs.set(file, { size: info.size, mtimeMs: info.mtimeMs, events });
-		return events;
+	/** A run log's records, read from where the last read of it stopped. */
+	async readEvents(file: string): Promise<readonly PanelEvent[]> {
+		return (await this.tail.read(file))?.events ?? [];
 	}
+}
+
+/** A run ended with `run.finished`; it runs while its queue's run is alive and it is the queue's latest; else it stopped. */
+export function runState(run: PanelRunSummary, queue: PanelQueue): PanelRunState {
+	if (run.finishedAt !== undefined) return "finished";
+	return queue.run !== undefined && queue.lastRun?.id === run.id ? "running" : "stopped";
 }
 
 export function toPanelTask(task: Task, progress?: PanelTask["progress"]): PanelTask {
@@ -437,66 +503,6 @@ export function toPanelTask(task: Task, progress?: PanelTask["progress"]): Panel
 		...(task.finishedAt === undefined ? {} : { finishedAt: task.finishedAt }),
 		...(task.status === "running" && progress ? { progress } : {}),
 	};
-}
-
-export function summarizeRun(
-	queueKey: string,
-	id: string,
-	events: readonly PanelEvent[],
-	report: string | undefined,
-): PanelRunSummary {
-	const started = events.find((event) => event.type === "run.started");
-	const finished = [...events].reverse().find((event) => event.type === "run.finished");
-	const taskIds: string[] = [];
-	let costUsd = 0;
-	for (const event of events) {
-		if (event.taskId && !taskIds.includes(event.taskId)) taskIds.push(event.taskId);
-		costUsd += eventCost(event);
-	}
-	const tiers =
-		started && typeof started.tiers === "object" && started.tiers
-			? (started.tiers as Record<string, unknown>)
-			: undefined;
-	const finishedCost = finished ? numberOf(finished.costUsd) : undefined;
-	return {
-		queueKey,
-		id,
-		startedAt: Date.parse((started ?? events[0])?.ts ?? "") || 0,
-		...(finished ? { finishedAt: Date.parse(finished.ts) || 0 } : {}),
-		...(typeof started?.model === "string" ? { model: started.model } : {}),
-		...(tiers
-			? {
-					tiers: {
-						...(typeof tiers.decider === "string" ? { decider: tiers.decider } : {}),
-						...(typeof tiers.strong === "string" ? { strong: tiers.strong } : {}),
-						...(typeof tiers.fast === "string" ? { fast: tiers.fast } : {}),
-					},
-				}
-			: {}),
-		...(typeof finished?.stopReason === "string" ? { stopReason: finished.stopReason } : {}),
-		...(finished && numberOf(finished.verified) !== undefined ? { verified: numberOf(finished.verified) } : {}),
-		...(finished && numberOf(finished.parked) !== undefined ? { parked: numberOf(finished.parked) } : {}),
-		...(finished && numberOf(finished.cancelled) !== undefined ? { cancelled: numberOf(finished.cancelled) } : {}),
-		costUsd: finishedCost ?? costUsd,
-		taskIds,
-		...(typeof started?.sandboxChecks === "boolean" ? { sandboxChecks: started.sandboxChecks } : {}),
-		report: report !== undefined,
-	};
-}
-
-/** What one event spent on models, in US dollars. Worker spend is on `attempt.finished`; the Decider's on its own events. */
-export function eventCost(event: PanelEvent): number {
-	switch (event.type) {
-		case "run.cost":
-		case "attempt.finished":
-		case "route.assigned":
-		case "consult.direction":
-		case "review.final":
-		case "plan.created":
-			return numberOf(event.costUsd) ?? 0;
-		default:
-			return 0;
-	}
 }
 
 /** Who was paid for an event's spend. */
@@ -594,6 +600,21 @@ async function reportFile(dir: string, runId: string): Promise<string | undefine
 	const names = await readdir(join(dir, "reports")).catch(() => [] as string[]);
 	const name = names.find((candidate) => candidate.endsWith(`-run-${runId}.md`));
 	return name ? join(dir, "reports", name) : undefined;
+}
+
+/**
+ * The runs a queue has a report for, from one read of its reports folder: every id a name ends `-run-<id>.md` with, as
+ * `reportFile` matches one run.
+ */
+async function reportFiles(dir: string): Promise<Set<string>> {
+	const runs = new Set<string>();
+	for (const name of await readdir(join(dir, "reports")).catch(() => [] as string[])) {
+		if (!name.endsWith(".md")) continue;
+		for (let at = name.indexOf("-run-"); at >= 0; at = name.indexOf("-run-", at + 1)) {
+			runs.add(name.slice(at + "-run-".length, -".md".length));
+		}
+	}
+	return runs;
 }
 
 async function listDirs(dir: string): Promise<string[]> {

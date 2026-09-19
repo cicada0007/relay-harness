@@ -4,7 +4,7 @@
  */
 
 import type { PanelQueue, PanelSetup } from "../../src/panel/api-types.js";
-import { api, followChanges } from "./api.js";
+import { api, followLive, type LiveStream } from "./api.js";
 import { confirmButton, h, replace, toast } from "./dom.js";
 import { auditView } from "./views/audit.js";
 import { boardView } from "./views/board.js";
@@ -59,6 +59,8 @@ let setupState: PanelSetup | undefined;
 let queues: PanelQueue[] = [];
 let current: View | undefined;
 let pendingKey: string | undefined;
+/** The one stream this tab holds: the page's own, or the shared one. */
+let following: { path: string; stop(): void } | undefined;
 
 const context: ViewContext = {
 	setSetupState(setup) {
@@ -253,6 +255,7 @@ async function show(): Promise<void> {
 	} catch (error) {
 		window.clearTimeout(slow);
 		if (pendingKey !== key) return;
+		follow(undefined);
 		crumb.textContent = "";
 		document.title = "Relay panel";
 		replace(
@@ -272,6 +275,7 @@ async function show(): Promise<void> {
 	}
 	window.clearTimeout(slow);
 	if (pendingKey !== key) return;
+	follow(view.stream?.());
 	crumb.textContent = view.title ?? "";
 	document.title = view.title ? `${view.title} · Relay panel` : "Relay panel";
 	replace(outlet, view.element);
@@ -343,16 +347,35 @@ document.addEventListener("keydown", (event) => {
 
 window.addEventListener("hashchange", () => void show());
 
-followChanges(
-	() => {
-		current?.onChange();
-		void loadShell();
-	},
-	(on) => {
-		live.className = `live ${on ? "on" : ""}`;
-		live.textContent = on ? "live" : "reconnecting";
-	},
-);
+/**
+ * Opens the page's own stream, or the shared one for a page without. One connection per tab: a browser opens only six
+ * to one host, and every stream also says when anything changed, for the navigation's counts.
+ */
+function follow(stream: LiveStream | undefined): void {
+	const path = stream?.path ?? "stream";
+	if (!stream && following?.path === path) return;
+	following?.stop();
+	const mine = {
+		path,
+		stop: followLive(stream, {
+			onChange() {
+				current?.onChange();
+				void loadShell();
+			},
+			onLive(on) {
+				live.className = `live ${on ? "on" : ""}`;
+				live.textContent = on ? "live" : "reconnecting";
+			},
+			onRefused() {
+				// The run or queue is gone; the shared stream still keeps the navigation current.
+				if (following === mine && stream) follow(undefined);
+			},
+		}),
+	};
+	following = mine;
+}
+
+follow(undefined);
 
 void loadShell()
 	.then(show)

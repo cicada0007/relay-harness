@@ -5,8 +5,8 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { type ClientRequest, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +47,7 @@ import type {
 	PanelRepoRow,
 	PanelRunDetail,
 	PanelRunsIndex,
+	PanelRunTail,
 	PanelSafety,
 	PanelSettingsView,
 	PanelSetup,
@@ -126,6 +127,84 @@ function send(
 		if (body !== undefined) req.write(body);
 		req.end();
 	});
+}
+
+interface StreamMessage {
+	event: string;
+	data: string;
+	id?: string;
+	/** When it arrived, in epoch milliseconds. */
+	at: number;
+}
+
+interface OpenStream {
+	status: number;
+	messages: StreamMessage[];
+	/** Resolves with the first message that matches, among those after the first `after` (all, by default). */
+	next(match: (message: StreamMessage) => boolean, after?: number): Promise<StreamMessage>;
+	close(): void;
+}
+
+/** Opens one of the panel's server-sent event streams and collects what it sends. */
+function openStream(port: number, path: string, headers: Record<string, string> = {}): Promise<OpenStream> {
+	return new Promise((resolve, reject) => {
+		let request: ClientRequest | undefined;
+		request = httpRequest(
+			{ host: "127.0.0.1", port, method: "GET", path, headers: { host: `127.0.0.1:${port}`, ...headers } },
+			(res) => {
+				const messages: StreamMessage[] = [];
+				const waiters: Array<() => void> = [];
+				let buffer = "";
+				res.setEncoding("utf8");
+				res.on("data", (chunk: string) => {
+					buffer += chunk;
+					let end = buffer.indexOf("\n\n");
+					while (end >= 0) {
+						const frame = buffer.slice(0, end);
+						buffer = buffer.slice(end + 2);
+						end = buffer.indexOf("\n\n");
+						const fields = new Map<string, string>();
+						for (const row of frame.split("\n")) {
+							const colon = row.indexOf(":");
+							if (colon > 0) fields.set(row.slice(0, colon), row.slice(colon + 1).trimStart());
+						}
+						const event = fields.get("event");
+						if (!event) continue;
+						messages.push({ event, data: fields.get("data") ?? "", id: fields.get("id"), at: Date.now() });
+						for (const wake of waiters.splice(0)) wake();
+					}
+				});
+				resolve({
+					status: res.statusCode ?? 0,
+					messages,
+					next(match, after = 0) {
+						return new Promise((found, timeout) => {
+							const look = () => {
+								const message = messages.slice(after).find(match);
+								if (message) found(message);
+								else waiters.push(look);
+							};
+							look();
+							setTimeout(() => timeout(new Error(`No matching message on ${path}`)), 8000).unref();
+						});
+					},
+					close: () => request?.destroy(),
+				});
+			},
+		);
+		request.on("error", (error) => {
+			if ((error as NodeJS.ErrnoException).code !== "ECONNRESET") reject(error);
+		});
+		request.end();
+	});
+}
+
+async function until(check: () => boolean, timeoutMs = 3000): Promise<void> {
+	const start = Date.now();
+	while (!check()) {
+		if (Date.now() - start > timeoutMs) throw new Error("Timed out waiting.");
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
 }
 
 describe("panel access", () => {
@@ -466,6 +545,125 @@ describe("relay panel server", () => {
 		expect((await send(port, "GET", `/api/queues/${QUEUE_KEY}/runs/..%2Fx`, { headers: { cookie } })).status).toBe(
 			404,
 		);
+	});
+
+	it("refuses every live stream without the session, and a queue or run it does not hold", async () => {
+		const streams = [
+			"/api/stream",
+			`/api/queues/${QUEUE_KEY}/stream`,
+			`/api/queues/${QUEUE_KEY}/runs/${RUN_ID}/stream`,
+		];
+		for (const path of streams) {
+			expect((await send(port, "GET", path)).status).toBe(401);
+			expect((await send(port, "GET", path, { headers: { cookie: `${PANEL_COOKIE}=forged` } })).status).toBe(401);
+			expect((await send(port, "GET", path, { headers: { cookie, host: `evil.example:${port}` } })).status).toBe(
+				421,
+			);
+		}
+		expect((await send(port, "GET", "/api/queues/local/nope/stream", { headers: { cookie } })).status).toBe(404);
+		expect(
+			(
+				await send(port, "GET", `/api/queues/${QUEUE_KEY}/runs/20260101T000000Z-none/stream`, {
+					headers: { cookie },
+				})
+			).status,
+		).toBe(404);
+		expect(
+			(await send(port, "GET", `/api/queues/${QUEUE_KEY}/runs/..%2F..%2Fx/stream`, { headers: { cookie } })).status,
+		).toBe(404);
+		expect(panel.openStreams()).toBe(0);
+	});
+
+	it("pushes a run's appended records within two seconds, as its GET would answer them", async () => {
+		const file = join(home, QUEUE_KEY, "runs", RUN_ID, "events.jsonl");
+		const stream = await openStream(port, `/api/queues/${QUEUE_KEY}/runs/${RUN_ID}/stream?from=5`, { cookie });
+		expect(stream.status).toBe(200);
+		// It starts with the run as it stands: nothing new, and the report the page may not have yet.
+		const first = JSON.parse((await stream.next((message) => message.event === "records")).data) as PanelRunTail;
+		expect(first).toEqual({
+			...(await api<PanelRunDetail>("GET", `queues/${QUEUE_KEY}/runs/${RUN_ID}?from=5`)),
+			from: 5,
+		});
+		expect(first).toMatchObject({ from: 5, next: 5, events: [], state: "finished" });
+		expect(panel.openStreams()).toBe(1);
+
+		const written = Date.now();
+		appendFileSync(
+			file,
+			`${JSON.stringify({ ts: "2026-09-17T09:05:00.000Z", type: "review.final", costUsd: 0.05, summary: "Looks right" })}\n`,
+		);
+		const arrived = await stream.next(
+			(message) => message.event === "records" && message.data.includes("review.final"),
+		);
+		expect(arrived.at - written).toBeLessThan(2000);
+		const tail = JSON.parse(arrived.data) as PanelRunTail;
+		expect(tail).toMatchObject({ from: 5, next: 6, events: [{ type: "review.final", summary: "Looks right" }] });
+		// The report came once; it is not sent again with each record.
+		expect(tail.reportHtml).toBeUndefined();
+		// The id names the log's generation and its record count, for a browser that reconnects.
+		expect(arrived.id).toBe("0.6");
+		expect(tail.run.costUsd).toBe(0.4);
+
+		// A log that starts over comes whole, from 0.
+		writeFileSync(file, `${JSON.stringify({ ts: "2026-09-17T10:00:00.000Z", type: "run.started", model: "p/x" })}\n`);
+		const reset = JSON.parse(
+			(await stream.next((message) => message.event === "records" && message.data.includes('"from":0'))).data,
+		) as PanelRunTail;
+		expect(reset).toMatchObject({ from: 0, next: 1, events: [{ type: "run.started", model: "p/x" }] });
+		// A browser that reconnects with an id from before the log started over gets it whole, not old indexes, even
+		// once the new log is longer than the old one was.
+		appendFileSync(
+			file,
+			[1, 2, 3, 4, 5, 6]
+				.map((turn) => `${JSON.stringify({ ts: "2026-09-17T10:01:00.000Z", type: "attempt.progress", turn })}\n`)
+				.join(""),
+		);
+		await stream.next((message) => message.event === "records" && message.data.includes('"next":7'));
+		const again = await openStream(port, `/api/queues/${QUEUE_KEY}/runs/${RUN_ID}/stream?from=0`, {
+			cookie,
+			"last-event-id": "0.6",
+		});
+		const whole = JSON.parse((await again.next((message) => message.event === "records")).data) as PanelRunTail;
+		expect(whole).toMatchObject({ from: 0, next: 7 });
+		expect(whole.events.map((event) => event.type)).toEqual(["run.started", ...Array(6).fill("attempt.progress")]);
+		again.close();
+
+		// Closing the page ends the stream on the server too.
+		stream.close();
+		await until(() => panel.openStreams() === 0);
+	});
+
+	it("resumes a run's stream from the last record the browser saw", async () => {
+		const stream = await openStream(port, `/api/queues/${QUEUE_KEY}/runs/${RUN_ID}/stream?from=0`, {
+			cookie,
+			"last-event-id": "0.3",
+		});
+		const first = JSON.parse((await stream.next((message) => message.event === "records")).data) as PanelRunTail;
+		expect(first.from).toBe(3);
+		expect(first.events.map((event) => event.type)).toEqual(["attempt.progress", "run.finished"]);
+		stream.close();
+	});
+
+	it("pushes a queue's view and its commands when they change, as their GETs would answer them", async () => {
+		const stream = await openStream(port, `/api/queues/${QUEUE_KEY}/stream`, { cookie });
+		expect(stream.status).toBe(200);
+		const first = await stream.next((message) => message.event === "queue");
+		expect(JSON.parse(first.data)).toEqual(await api<PanelQueueDetail>("GET", `queues/${QUEUE_KEY}`));
+		const control = await stream.next((message) => message.event === "control");
+		expect(JSON.parse(control.data)).toEqual(await api("GET", `queues/${QUEUE_KEY}/control`));
+		// Every stream also says that something changed, so a page holds one connection.
+		await stream.next((message) => message.event === "change");
+
+		const written = Date.now();
+		await new QueueStore(join(home, QUEUE_KEY)).pause("lunch");
+		const paused = await stream.next(
+			(message) => message.event === "queue" && message.data.includes('"reason":"lunch"'),
+			stream.messages.length,
+		);
+		expect(paused.at - written).toBeLessThan(2000);
+		expect((JSON.parse(paused.data) as PanelQueueDetail).queue.paused?.reason).toBe("lunch");
+		stream.close();
+		await until(() => panel.openStreams() === 0);
 	});
 
 	it("changes the queue only through the engine, refuses what the engine refuses, and audits each change", async () => {

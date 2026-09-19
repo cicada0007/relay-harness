@@ -1,9 +1,13 @@
 /**
  * One run: its timeline, read from the run's own log and followed live, and its report. Events are described in words;
  * nothing here shows raw JSON or a model's thinking.
+ *
+ * The page reads the log once, then its own stream pushes the records appended since (DASH-03): it never asks for the
+ * log again. The timeline draws its latest lines only, a page of them at a time, so a day-long run of 15,000 records
+ * opens, and takes each new record, as fast as a short one (DASHBOARD §11).
  */
 
-import type { PanelEvent, PanelQueueDetail, PanelRunDetail } from "../../../src/panel/api-types.js";
+import type { PanelEvent, PanelQueueDetail, PanelRunDetail, PanelRunTail } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
 import { type Child, confirmButton, h, replace, statusChip } from "../dom.js";
 import { clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
@@ -11,6 +15,9 @@ import { ATTACHED_RUN_LIVE, act, FieldSet, meter, table } from "../ui.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "report";
+
+/** How many timeline lines are drawn at first, and how many more each "earlier" asks for (DASHBOARD §11). */
+export const TIMELINE_PAGE = 200;
 
 const MAJOR = new Set([
 	"run.started",
@@ -37,21 +44,40 @@ export function runView(key: string, runId: string): View {
 	let queue: PanelQueueDetail | undefined;
 	let tab: RunTab = "timeline";
 	let taskFilter = "";
+	/** How many of the latest timeline lines are drawn: drawing is what a long run's page costs, not reading. */
+	let drawn = TIMELINE_PAGE;
 	const events: PanelEvent[] = [];
 	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
 
+	/** Asks for the records after the ones this page has: on opening, and after a control changed the run. */
 	async function refresh(): Promise<void> {
-		const [next, queueDetail] = await Promise.all([
-			api.get<PanelRunDetail>(`${path}?from=${events.length}`),
-			api.get<PanelQueueDetail>(queuePath(key)).catch(() => undefined),
-		]);
-		events.push(...next.events);
-		detail = next;
-		queue = queueDetail;
-		render();
+		const from = events.length;
+		apply({ ...(await api.get<PanelRunDetail>(`${path}?from=${from}`)), from });
 	}
 
-	const live = () => detail !== undefined && detail.run.finishedAt === undefined && queue?.queue.run !== undefined;
+	/** Adds what the server sent: an answer to `refresh`, or a message of the run's stream. */
+	function apply(tail: PanelRunTail): void {
+		if (tail.from > events.length) {
+			// Records this page never got: read them rather than leave a gap.
+			void refresh();
+			return;
+		}
+		// A log read again from the start comes whole, from 0; anything else starts where this page stopped.
+		events.length = tail.from;
+		events.push(...tail.events);
+		detail = { ...tail, events: [], reportHtml: tail.reportHtml ?? detail?.reportHtml };
+		// Typing in the search box keeps its focus: only the timeline is drawn again.
+		if (fields.focused && tab === "timeline") renderTimeline();
+		else render();
+	}
+
+	/** The queue's tasks, for the Tasks tab: their titles, states and budgets. */
+	async function loadQueue(): Promise<void> {
+		queue = await api.get<PanelQueueDetail>(queuePath(key)).catch(() => queue);
+		if (tab === "tasks") renderTasks();
+	}
+
+	const live = () => detail?.state === "running";
 
 	function render(): void {
 		if (!detail) return;
@@ -90,7 +116,7 @@ export function runView(key: string, runId: string): View {
 					h("span", { class: "pill" }, `${usd(run.costUsd)} spent`),
 					h("span", { class: "pill" }, run.finishedAt ? duration(run.finishedAt - run.startedAt) : "live"),
 					// D-64: a run this panel started on Free stops when the panel closes.
-					live() && queue?.queue.run?.attached
+					live() && detail.attached
 						? h("span", { class: "pill", title: ATTACHED_RUN_LIVE }, "attached to the panel")
 						: null,
 					live()
@@ -271,6 +297,7 @@ export function runView(key: string, runId: string): View {
 	function setTab(next: RunTab): void {
 		tab = next;
 		render();
+		if (next === "tasks") void loadQueue();
 	}
 
 	function renderTimeline(): void {
@@ -278,23 +305,45 @@ export function runView(key: string, runId: string): View {
 		const shown = (
 			taskFilter ? events.filter((event) => !event.taskId || event.taskId === taskFilter) : events
 		).filter((event) => !needle || `${event.taskId ?? ""} ${describe(event)}`.toLowerCase().includes(needle));
+		const entries = groupProgress(shown);
+		const hidden = Math.max(0, entries.length - drawn);
 		replace(
 			timeline,
-			groupProgress(shown).map((entry) =>
-				h(
-					"li",
-					{ class: `event ${MAJOR.has(entry.event.type) ? "major" : ""}` },
-					h("time", { datetime: entry.event.ts }, clock(entry.event.ts)),
-					h("span", { class: "dot", "aria-hidden": "true" }),
+			hidden > 0
+				? h(
+						"li",
+						{ class: "event" },
+						h(
+							"button",
+							{
+								type: "button",
+								class: "quiet",
+								onclick: () => {
+									drawn += TIMELINE_PAGE;
+									renderTimeline();
+								},
+							},
+							`Show ${plural(Math.min(hidden, TIMELINE_PAGE), "earlier line")} (${hidden} not shown)`,
+						),
+					)
+				: null,
+			entries
+				.slice(hidden)
+				.map((entry) =>
 					h(
-						"div",
-						{ class: "what" },
-						entry.event.taskId ? h("span", { class: "task" }, entry.event.taskId) : null,
-						entry.turns ? describeTurns(entry.turns) : describe(entry.event),
-						entry.turns ? null : details(entry.event),
+						"li",
+						{ class: `event ${MAJOR.has(entry.event.type) ? "major" : ""}` },
+						h("time", { datetime: entry.event.ts }, clock(entry.event.ts)),
+						h("span", { class: "dot", "aria-hidden": "true" }),
+						h(
+							"div",
+							{ class: "what" },
+							entry.event.taskId ? h("span", { class: "task" }, entry.event.taskId) : null,
+							entry.turns ? describeTurns(entry.turns) : describe(entry.event),
+							entry.turns ? null : details(entry.event),
+						),
 					),
 				),
-			),
 		);
 	}
 
@@ -314,7 +363,14 @@ export function runView(key: string, runId: string): View {
 		},
 		load: refresh,
 		onChange() {
-			if (!fields.focused) void refresh();
+			// The records come on the stream; only the Tasks tab reads the queue again.
+			if (tab === "tasks") void loadQueue();
+		},
+		stream() {
+			return {
+				path: `${path}/stream?from=${events.length}`,
+				on: { records: (data) => apply(JSON.parse(data) as PanelRunTail) },
+			};
 		},
 		dispose() {},
 	};

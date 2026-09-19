@@ -34,9 +34,10 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 
 	const agentDir = getAgentDir();
 	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
+	const state = new PanelState(supervisorHome(), agentDir);
 	const panel = createPanelServer({
 		access: createPanelAccess(),
-		state: new PanelState(supervisorHome(), agentDir),
+		state,
 		setup: {
 			authStorage,
 			modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
@@ -58,6 +59,9 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 		port = await panel.listen(0);
 		console.log(`Port ${requested} is in use, so the panel took ${port}.`);
 	}
+	// D-53: every run log is read once at start, and only new lines after that, so the first page opened does not wait
+	// on a long history (DASH-03). A log that cannot be read now is read when a page asks.
+	void state.allRuns().catch(() => {});
 
 	// Sync with relayevals.com resumes with the panel when it is on (D-57). Never fatal.
 	await ensureRemoteAgent({ agentDir });

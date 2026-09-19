@@ -139,13 +139,29 @@ export interface PanelQueueDetail {
 	runs: PanelRunSummary[];
 }
 
+/** A run ended with `run.finished`, is being worked now, or stopped without finishing. */
+export type PanelRunState = "running" | "finished" | "stopped";
+
 export interface PanelRunDetail {
 	run: PanelRunSummary;
 	queueName: string;
+	state: PanelRunState;
+	/** A live run this panel started on Free, attached to itself: it stops when the panel closes (D-64). */
+	attached?: boolean;
+	/** The records from `from` on. */
 	events: PanelEvent[];
-	/** The line count read, to ask for what follows. */
+	/** How many records the log holds, to ask for what follows. */
 	next: number;
 	reportHtml?: string;
+}
+
+/**
+ * One `records` message of a run's stream (`queues/<key>/runs/<id>/stream`, DASH-03): what `GET …/runs/<id>?from=<from>`
+ * would answer at that moment. The report comes once, in the first message after it exists.
+ */
+export interface PanelRunTail extends PanelRunDetail {
+	/** The index of the first record in `events`. Lower than the count a page holds only when the log started over. */
+	from: number;
 }
 
 export type OnboardingStepId = "connect" | "model" | "relay" | "repo" | "task" | "run";
@@ -446,7 +462,7 @@ export interface PanelRunRow extends PanelRunSummary {
 	queueName: string;
 	/** The worker models the run's attempts used. */
 	models: string[];
-	state: "running" | "finished" | "stopped";
+	state: PanelRunState;
 }
 
 export interface PanelRunsIndex {
