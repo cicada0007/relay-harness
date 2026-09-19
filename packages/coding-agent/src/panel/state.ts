@@ -9,7 +9,8 @@
  *   listing every run costs a stat per log;
  * - a page following a live run gets only the records after the ones it has, pushed over its own stream (`live.ts`);
  * - a run's spend, item by item with the model each dollar went to, is worked out once per new record too, so Usage and
- *   the Runs page's model filter sum the report's own events (D-54) without re-reading a log that did not change.
+ *   the Runs page's model filter sum the report's own events (D-54) without re-reading a log that did not change; so
+ *   is how each attempt ended, with its tokens by bucket (DASH-07).
  */
 
 import { existsSync } from "node:fs";
@@ -35,11 +36,20 @@ import type {
 	PanelStatusCounts,
 	PanelTask,
 	PanelTaskStatus,
+	PanelTokenBuckets,
 } from "./api-types.js";
 import { lastActionOf } from "./event-words.js";
 import { renderReport } from "./markdown.js";
 import { NeedsYouReader } from "./needs-you.js";
-import { boundBudget, eventCost, type RunLog, RunLogTail, type RunTotals, summaryOf } from "./run-log.js";
+import {
+	boundBudget,
+	eventCost,
+	finishedTokens,
+	type RunLog,
+	RunLogTail,
+	type RunTotals,
+	summaryOf,
+} from "./run-log.js";
 
 export { eventCost, summarizeRun } from "./run-log.js";
 
@@ -76,11 +86,22 @@ export interface SpendItem {
 	model: string;
 }
 
+/** How one attempt ended, as its `attempt.finished` says. */
+export interface AttemptEnd {
+	at: number;
+	/** The budget that stopped it, when one did. */
+	budget?: PanelBudget;
+	/** The model its spend went to, as `spendItems` counts it. */
+	model: string;
+	/** Its tokens by bucket, or "unknown" when its record names none though it used a model (DASH-07). */
+	tokens: PanelTokenBuckets | "unknown";
+}
+
 /** A run's spend item by item, and how each of its attempts ended. */
 export interface RunSpend {
 	items: readonly SpendItem[];
-	/** When each attempt ended, and the budget that stopped it when one did. */
-	attempts: ReadonlyArray<{ at: number; budget?: PanelBudget }>;
+	/** Each attempt that ended, in the order the log records them. */
+	attempts: readonly AttemptEnd[];
 	/** Every model paid, in the order first paid. */
 	models: readonly string[];
 }
@@ -682,21 +703,13 @@ export function withRunTotal(events: readonly PanelEvent[]): PanelEvent[] {
  */
 export function spendItems(events: readonly PanelEvent[]): SpendItem[] {
 	const items: SpendItem[] = [];
-	const workerModels = new Map<string, string>();
-	let runModel: string | undefined;
+	const workers = new WorkerModels();
 	for (const event of events) {
-		if (event.type === "run.started" && typeof event.model === "string") runModel = event.model;
-		if (
-			(event.type === "route.assigned" || event.type === "attempt.started") &&
-			event.taskId &&
-			typeof event.model === "string"
-		) {
-			workerModels.set(event.taskId, event.model);
-		}
+		workers.see(event);
 		const usd = eventCost(event);
 		const at = Date.parse(event.ts);
 		if (usd <= 0 || !Number.isFinite(at)) continue;
-		items.push({ at, usd, model: eventModel(event, (event.taskId && workerModels.get(event.taskId)) || runModel) });
+		items.push({ at, usd, model: eventModel(event, workers.of(event.taskId)) });
 	}
 	return items;
 }
@@ -704,14 +717,38 @@ export function spendItems(events: readonly PanelEvent[]): SpendItem[] {
 /** A run's spend from its log, with its total standing in for runs that itemized nothing (`withRunTotal`). */
 export function runSpend(events: readonly PanelEvent[]): RunSpend {
 	const items = spendItems(withRunTotal(events));
-	const attempts: Array<{ at: number; budget?: PanelBudget }> = [];
+	const attempts: AttemptEnd[] = [];
+	const workers = new WorkerModels();
 	for (const event of events) {
+		workers.see(event);
 		const at = Date.parse(event.ts);
-		if (event.type !== "attempt.finished" || !Number.isFinite(at)) continue;
+		const tokens = finishedTokens(event);
+		if (!tokens || !Number.isFinite(at)) continue;
 		const budget = boundBudget(event);
-		attempts.push({ at, ...(budget ? { budget } : {}) });
+		attempts.push({ at, ...(budget ? { budget } : {}), model: eventModel(event, workers.of(event.taskId)), tokens });
 	}
 	return { items, attempts, models: [...new Set(items.map((item) => item.model))] };
+}
+
+/** The model a task's worker is paid on: the one its route or attempt named, else the run's. */
+class WorkerModels {
+	private run: string | undefined;
+	private readonly tasks = new Map<string, string>();
+
+	see(event: PanelEvent): void {
+		if (event.type === "run.started" && typeof event.model === "string") this.run = event.model;
+		if (
+			(event.type === "route.assigned" || event.type === "attempt.started") &&
+			event.taskId &&
+			typeof event.model === "string"
+		) {
+			this.tasks.set(event.taskId, event.model);
+		}
+	}
+
+	of(taskId: string | undefined): string | undefined {
+		return (taskId && this.tasks.get(taskId)) || this.run;
+	}
 }
 
 export function computeSpend(

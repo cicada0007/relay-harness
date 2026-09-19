@@ -6,12 +6,24 @@
  * happens before any run and no run's report counts it, so it is shown beside the runs' spend, never inside it.
  *
  * Days are UTC, as the reports' dates and the ceilings' days are. Every row links to the runs behind it.
+ *
+ * Tokens by bucket (DASH-07) come from the same attempt records, each counted on the day it ended, for its repository
+ * and for the model its spend went to. An attempt logged before records carried tokens is counted as unknown, never as
+ * zero. The Decider's calls record their spend but not their tokens, so they are in no bucket.
  */
 
-import type { PanelPriceSheet, PanelUsage, PanelUsageGroup, PanelUsageRow } from "./api-types.js";
+import { addTokens, NO_TOKENS } from "@relay/supervisor";
+import type {
+	PanelPriceSheet,
+	PanelTokenBuckets,
+	PanelTokenTally,
+	PanelUsage,
+	PanelUsageGroup,
+	PanelUsageRow,
+} from "./api-types.js";
 import { HttpError } from "./http.js";
 import { runsHref } from "./run-filters.js";
-import type { PanelState, SpendItem } from "./state.js";
+import type { PanelState } from "./state.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The range a page shows when it names none: the last 30 days, today included. */
@@ -59,7 +71,16 @@ export async function computeUsage(
 	const rowFor = (key: string, label: string, href: string) => {
 		let row = rows.get(key);
 		if (!row) {
-			row = { key, label, usd: 0, plansUsd: 0, runs: 0, href, runIds: new Set() };
+			row = {
+				key,
+				label,
+				usd: 0,
+				plansUsd: 0,
+				runs: 0,
+				tokens: { counted: 0, unknown: 0 },
+				href,
+				runIds: new Set(),
+			};
 			rows.set(key, row);
 		}
 		return row;
@@ -71,7 +92,7 @@ export async function computeUsage(
 			rowFor(key, key, runsHref({ from: key, to: key }));
 		}
 	}
-	const keyOf = (item: SpendItem, queue: { key: string; name: string }) => {
+	const keyOf = (item: { at: number; model: string }, queue: { key: string; name: string }) => {
 		if (group === "day") {
 			const day = isoDay(item.at);
 			return rowFor(day, day, runsHref({ from: day, to: day }));
@@ -85,6 +106,7 @@ export async function computeUsage(
 	let runs = 0;
 	let resolved = 0;
 	const bound: PanelUsage["bound"] = { attempts: 0, turns: 0, spend: 0, time: 0 };
+	const tokens: PanelTokenTally = { counted: 0, unknown: 0 };
 	for (const { queue, file, runs: queueRuns, plans } of await state.spendSince(fromDay)) {
 		for (const { run, spend } of queueRuns) {
 			let spent = false;
@@ -101,6 +123,8 @@ export async function computeUsage(
 				if (!within(attempt.at)) continue;
 				bound.attempts++;
 				if (attempt.budget) bound[attempt.budget]++;
+				tally(tokens, attempt.tokens);
+				tally(keyOf(attempt, queue).tokens, attempt.tokens);
 			}
 		}
 		for (const item of plans) {
@@ -130,9 +154,20 @@ export async function computeUsage(
 		rows: ordered,
 		resolved: { count: resolved, ...(resolved > 0 ? { costPerTaskUsd: totalUsd / resolved } : {}) },
 		bound,
+		tokens,
 		prices,
 		href: runsHref({ from, to }),
 	};
+}
+
+/** Adds one attempt's tokens to a tally: to its buckets when its record names them, else to the unknown count. */
+function tally(into: PanelTokenTally, used: PanelTokenBuckets | "unknown"): void {
+	if (used === "unknown") {
+		into.unknown++;
+		return;
+	}
+	into.counted++;
+	into.buckets = addTokens(into.buckets ?? NO_TOKENS, used);
 }
 
 function groupOf(value: string | undefined): PanelUsageGroup {

@@ -2,7 +2,8 @@
  * DASH-04: the panel against DASHBOARD §11's targets and §14's fixture logs, with no database (D-53, D-64).
  *
  * - Correctness: each fixture's run summary, read the way `relay panel` reads it (a record at a time as the run writes
- *   it, and whole by a fresh panel), matches turns, spend and the budget that bound, counted by hand.
+ *   it, and whole by a fresh panel), matches turns, spend, tokens by bucket and the budget that bound, counted by hand.
+ *   A log older than token counts sums to unknown, never to zero (DASH-07).
  * - Timing: the Runs table's route with 5,000 runs, a 15,000-record run's first read, and that run page's first paint,
  *   each on a real panel server over loopback against a scratch home.
  *
@@ -24,6 +25,7 @@ import type {
 	PanelRunEvents,
 	PanelRunRow,
 	PanelRunsIndex,
+	PanelTokenBuckets,
 } from "../src/panel/api-types.js";
 import { PanelState, summarizeRun } from "../src/panel/state.js";
 import { EVENTS_PAGE } from "../src/panel/timeline.js";
@@ -31,11 +33,13 @@ import {
 	budgetStopRuns,
 	dayLongRun,
 	fiveTaskQueueRun,
+	olderLogRun,
 	type RunFixture,
 	stoppedRun,
 	thirtyTurnRun,
 	threeSubagentRun,
 	twoThousandTurnRun,
+	upgradedRun,
 	writeManyRuns,
 	writeQueue,
 	writeReport,
@@ -72,10 +76,17 @@ function round(values: readonly number[]): string {
 	return values.map((value) => value.toFixed(1)).join(", ");
 }
 
-/** What a fixture's summary must say, counted by hand from the fixture's plan. */
+/**
+ * What a fixture's summary must say, counted by hand from the fixture's plan. A turn's tokens are TURN_TOKENS unless the
+ * plan says otherwise: 1,200 input, 300 output, 8,000 cache read and 500 cache write.
+ */
 interface Expected {
 	turns: number;
 	costUsd: number;
+	/** Undefined when no attempt record names tokens: unknown, not zero. */
+	tokens: PanelTokenBuckets | undefined;
+	/** Attempts that used a model with no tokens on their record. */
+	tokensUnknown?: number;
 	bound?: Partial<Record<PanelBudget, number>>;
 	stopReason: string;
 	verified: number;
@@ -94,6 +105,8 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 30,
 			costUsd: 0.9,
+			// 30 turns: 36,000 input, 9,000 output, 240,000 cache read, 15,000 cache write.
+			tokens: { input: 36_000, output: 9_000, cacheRead: 240_000, cacheWrite: 15_000 },
 			stopReason: "drained",
 			verified: 1,
 			parked: 0,
@@ -109,6 +122,8 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 2_000,
 			costUsd: 20,
+			// 2,000 turns; the fresh session part-way carries the counts on, as it carries the turns.
+			tokens: { input: 2_400_000, output: 600_000, cacheRead: 16_000_000, cacheWrite: 1_000_000 },
 			stopReason: "drained",
 			verified: 1,
 			parked: 0,
@@ -123,6 +138,8 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 70,
 			costUsd: 1.5,
+			// The 70 worker turns only: the Decider's routes and review record spend, not tokens.
+			tokens: { input: 84_000, output: 21_000, cacheRead: 560_000, cacheWrite: 35_000 },
 			stopReason: "drained",
 			verified: 4,
 			parked: 1,
@@ -144,6 +161,8 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 6,
 			costUsd: 0.6,
+			// Six turns (7,200, 1,800, 48,000, 3,000) and the subagents' 45,000, 9,000, 120,000 and 30,000 in turn 3.
+			tokens: { input: 52_200, output: 10_800, cacheRead: 168_000, cacheWrite: 33_000 },
 			stopReason: "drained",
 			verified: 1,
 			parked: 0,
@@ -158,6 +177,8 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 17,
 			costUsd: 0.34,
+			// A stopped attempt's record still names what it used, as its spend.
+			tokens: { input: 20_400, output: 5_100, cacheRead: 136_000, cacheWrite: 8_500 },
 			stopReason: "stopped",
 			verified: 0,
 			parked: 0,
@@ -173,6 +194,7 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 25,
 			costUsd: 1,
+			tokens: { input: 30_000, output: 7_500, cacheRead: 200_000, cacheWrite: 12_500 },
 			bound: { turns: 1 },
 			stopReason: "drained",
 			verified: 1,
@@ -188,6 +210,7 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 15,
 			costUsd: 1.5,
+			tokens: { input: 18_000, output: 4_500, cacheRead: 120_000, cacheWrite: 7_500 },
 			bound: { spend: 1 },
 			stopReason: "spend_cap",
 			verified: 0,
@@ -206,6 +229,7 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 		expected: {
 			turns: 40,
 			costUsd: 0.8,
+			tokens: { input: 48_000, output: 12_000, cacheRead: 320_000, cacheWrite: 20_000 },
 			bound: { time: 1 },
 			stopReason: "until",
 			verified: 0,
@@ -213,6 +237,46 @@ const EXPECTED: Array<{ fixture: () => RunFixture; expected: Expected }> = [
 			records: 45,
 			taskIds: ["t0001"],
 			tasks: [{ id: "t0001", status: "queued", turns: 40, attempts: 1 }],
+		},
+	},
+	{
+		// DASH-07: 12 + 8 turns at $0.02, and neither record names tokens: unknown, never zero.
+		fixture: olderLogRun,
+		expected: {
+			turns: 20,
+			costUsd: 0.4,
+			tokens: undefined,
+			tokensUnknown: 2,
+			stopReason: "drained",
+			verified: 2,
+			parked: 0,
+			// run.started, two tasks at turns + 3 (15 and 11), run.finished.
+			records: 28,
+			taskIds: ["t0001", "t0002"],
+			tasks: [
+				{ id: "t0001", status: "verified", turns: 12, attempts: 1 },
+				{ id: "t0002", status: "verified", turns: 8, attempts: 1 },
+			],
+		},
+	},
+	{
+		// DASH-07: t0001 resumed from an older checkpoint, so its 9 turns' tokens are unknown; t0002's 4 turns of 2,500
+		// input and 400 output are counted. Spend: 9 at $0.02 and 4 at $0.01.
+		fixture: upgradedRun,
+		expected: {
+			turns: 13,
+			costUsd: 0.22,
+			tokens: { input: 10_000, output: 1_600, cacheRead: 0, cacheWrite: 0 },
+			tokensUnknown: 1,
+			stopReason: "drained",
+			verified: 2,
+			parked: 0,
+			records: 21,
+			taskIds: ["t0001", "t0002"],
+			tasks: [
+				{ id: "t0001", status: "verified", turns: 9, attempts: 1 },
+				{ id: "t0002", status: "verified", turns: 4, attempts: 1 },
+			],
 		},
 	},
 ];
@@ -232,7 +296,7 @@ describe("panel run summaries on DASHBOARD §14's fixture logs", () => {
 
 	for (const { fixture: make, expected } of EXPECTED) {
 		const fixture = make();
-		it(`counts turns, spend and the budget that bound: ${fixture.name}`, async () => {
+		it(`counts turns, spend, tokens by bucket and the budget that bound: ${fixture.name}`, async () => {
 			expect(fixture.events).toHaveLength(expected.records);
 			await writeQueue(home, root, fixture);
 			const dir = join(home, fixture.queueKey);
@@ -269,6 +333,7 @@ describe("panel run summaries on DASHBOARD §14's fixture logs", () => {
 			);
 			expect(itemized.costUsd).toBeCloseTo(expected.costUsd, 9);
 			expect(itemized.turns).toBe(expected.turns);
+			expect(itemized.tokens).toEqual(expected.tokens);
 
 			const detail = await new PanelState(home).runDetail(fixture.queueKey, fixture.runId);
 			expect(detail?.events).toHaveLength(expected.records);
@@ -291,6 +356,9 @@ function expectSummary(row: PanelRunRow | undefined, expected: Expected): void {
 	if (!row) return;
 	expect(row.turns).toBe(expected.turns);
 	expect(row.costUsd).toBeCloseTo(expected.costUsd, 9);
+	// Token counts are whole numbers, so their sums are exact.
+	expect(row.tokens).toEqual(expected.tokens);
+	expect(row.tokensUnknown).toBe(expected.tokensUnknown);
 	expect(row.bound).toEqual(expected.bound);
 	expect(row.stopReason).toBe(expected.stopReason);
 	expect(row.verified).toBe(expected.verified);

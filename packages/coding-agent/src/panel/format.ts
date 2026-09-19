@@ -6,7 +6,7 @@
  * `run-filters.ts`. The browser's own formats (a clock in the reader's locale) stay in `panel-client/src/format.ts`.
  */
 
-import type { PanelBudget } from "./api-types.js";
+import type { PanelBudget, PanelTokenBuckets } from "./api-types.js";
 
 export const DASH = "—";
 
@@ -45,4 +45,32 @@ export function shortModel(model: string | undefined): string {
 	if (!model) return DASH;
 	const slash = model.indexOf("/");
 	return slash >= 0 ? model.slice(slash + 1) : model;
+}
+
+/** A token count, short: 950, 84.2k, 1.23M. Missing is a dash, never a zero. */
+export function tokenCount(value: number | undefined): string {
+	if (value === undefined || !Number.isFinite(value)) return DASH;
+	if (value < 999.5) return String(Math.round(value));
+	let short = "";
+	// Three figures in the smallest unit that keeps them under 1,000, so 999,950 reads 1M rather than 1000k.
+	for (const [unit, size] of [
+		["k", 1e3],
+		["M", 1e6],
+		["B", 1e9],
+	] as const) {
+		const figures = Number((value / size).toPrecision(3));
+		short = `${figures}${unit}`;
+		if (figures < 1000) break;
+	}
+	return short;
+}
+
+/** A token count in full, for a screen reader or a tooltip: "1,234,567 tokens". */
+export function tokensInFull(value: number): string {
+	return `${Math.round(value).toLocaleString("en-US")} ${Math.round(value) === 1 ? "token" : "tokens"}`;
+}
+
+/** Every bucket together (DASH-07): the run header's total and the timeline's attempt-ended line. */
+export function tokenTotal(buckets: PanelTokenBuckets): number {
+	return buckets.input + buckets.output + buckets.cacheRead + buckets.cacheWrite;
 }

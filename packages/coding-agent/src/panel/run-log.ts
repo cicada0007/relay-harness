@@ -16,13 +16,13 @@
  * A run's summary is folded from the same new records, so a list of runs never re-reads or re-sums a log that did not
  * change. The fold adds in file order, as a whole-log sum does, so the two agree to the last bit. Its turns and the
  * budgets that bound come from the same records (DASH-04): each attempt's `attempt.progress` while it works, then
- * its `attempt.finished`.
+ * its `attempt.finished`. Its tokens by bucket come from each `attempt.finished`, as its spend does (DASH-07).
  */
 
 import type { Stats } from "node:fs";
 import { type FileHandle, open, stat } from "node:fs/promises";
-import { parseEventLog } from "@relay/supervisor";
-import type { PanelBudget, PanelEvent, PanelRunSummary } from "./api-types.js";
+import { addTokens, NO_TOKENS, parseEventLog, tokenBucketsOf } from "@relay/supervisor";
+import type { PanelBudget, PanelEvent, PanelRunSummary, PanelTokenBuckets } from "./api-types.js";
 
 /** Enough of a log's first line to notice that the file was rewritten under the same name. */
 const HEAD_BYTES = 64;
@@ -50,13 +50,36 @@ export interface RunTotals {
 	readonly attemptTurns: Readonly<Record<string, number>>;
 	/** How many attempts each budget stopped, as their `attempt.finished` says. */
 	readonly bound: Readonly<Partial<Record<PanelBudget, number>>>;
+	/** Tokens by bucket, summed in file order from the `attempt.finished` records that name them (DASH-07). */
+	readonly tokens?: PanelTokenBuckets;
+	/** `attempt.finished` records whose tokens are unknown (`finishedTokens`). */
+	readonly tokensUnknown: number;
 }
 
-export const EMPTY_TOTALS: RunTotals = { taskIds: [], costUsd: 0, models: [], attemptTurns: {}, bound: {} };
+export const EMPTY_TOTALS: RunTotals = {
+	taskIds: [],
+	costUsd: 0,
+	models: [],
+	attemptTurns: {},
+	bound: {},
+	tokensUnknown: 0,
+};
 
 /** The budget an `attempt.finished` record says stopped the attempt, if it names one. */
 export function boundBudget(event: PanelEvent): PanelBudget | undefined {
 	return event.type === "attempt.finished" ? budgetOf(event.budget) : undefined;
+}
+
+/**
+ * The tokens an `attempt.finished` record says its attempt used (DASH-07), by bucket. A record that names none is
+ * "unknown" when the attempt used a model (it spent something or took a turn), as every record logged before attempts
+ * carried tokens does; one that never reached a model used none. Undefined for any other record.
+ */
+export function finishedTokens(event: PanelEvent): PanelTokenBuckets | "unknown" | undefined {
+	if (event.type !== "attempt.finished") return undefined;
+	const tokens = tokenBucketsOf(event.tokens);
+	if (tokens) return tokens;
+	return (numberOf(event.costUsd) ?? 0) > 0 || (numberOf(event.turns) ?? 0) > 0 ? "unknown" : { ...NO_TOKENS };
 }
 
 export interface RunLog {
@@ -139,7 +162,7 @@ function further(left: Cursor, right: Cursor): boolean {
 /** Adds records to a run's totals; the totals handed in are not changed. */
 export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTotals {
 	if (events.length === 0) return totals;
-	let { first, last, started, finished, costUsd, taskIds, models } = totals;
+	let { first, last, started, finished, costUsd, taskIds, models, tokens, tokensUnknown } = totals;
 	// Copied once per fold, on the first change, so totals already handed out never change.
 	let attemptTurns: Record<string, number> | undefined;
 	let bound: Partial<Record<PanelBudget, number>> | undefined;
@@ -169,6 +192,9 @@ export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTo
 			bound ??= { ...totals.bound };
 			bound[budget] = (bound[budget] ?? 0) + 1;
 		}
+		const used = finishedTokens(event);
+		if (used === "unknown") tokensUnknown++;
+		else if (used) tokens = addTokens(tokens ?? NO_TOKENS, used);
 	}
 	return {
 		...(first ? { first } : {}),
@@ -180,6 +206,8 @@ export function foldRun(totals: RunTotals, events: readonly PanelEvent[]): RunTo
 		models,
 		attemptTurns: attemptTurns ?? totals.attemptTurns,
 		bound: bound ?? totals.bound,
+		...(tokens ? { tokens } : {}),
+		tokensUnknown,
 	};
 }
 
@@ -216,6 +244,8 @@ export function summaryOf(queueKey: string, id: string, totals: RunTotals, repor
 		costUsd: finishedCost ?? totals.costUsd,
 		turns: Object.values(totals.attemptTurns).reduce((sum, turns) => sum + turns, 0),
 		...(Object.keys(totals.bound).length > 0 ? { bound: { ...totals.bound } } : {}),
+		...(totals.tokens ? { tokens: { ...totals.tokens } } : {}),
+		...(totals.tokensUnknown > 0 ? { tokensUnknown: totals.tokensUnknown } : {}),
 		taskIds: [...totals.taskIds],
 		...(typeof started?.sandboxChecks === "boolean" ? { sandboxChecks: started.sandboxChecks } : {}),
 		report,

@@ -169,6 +169,8 @@ describe("fleet snapshot", () => {
 				finishedAt: Date.now(),
 				outcome: "gate_failed",
 				costUsd: 1.25,
+				// DASH-07 keeps token buckets on this machine: numbers could be sent, but this slice sends none.
+				tokens: { input: 101_101, output: 202_202, cacheRead: 303_303, cacheWrite: 404_404 },
 				turns: 12,
 				failingCommand: "SECRET-COMMAND npm test",
 			});
@@ -186,7 +188,15 @@ describe("fleet snapshot", () => {
 			`${[
 				{ ts: at, run: RUN_ID, type: "run.started", model: "p/worker", cwd: scratch.repo },
 				{ ts: at, run: RUN_ID, type: "attempt.started", taskId: "t0002", model: "p/worker", branch: "relay/x" },
-				{ ts: at, run: RUN_ID, type: "attempt.finished", taskId: "t0002", costUsd: 1.25, output: "SECRET-LOG" },
+				{
+					ts: at,
+					run: RUN_ID,
+					type: "attempt.finished",
+					taskId: "t0002",
+					costUsd: 1.25,
+					tokens: { input: 101_101, output: 202_202, cacheRead: 303_303, cacheWrite: 404_404 },
+					output: "SECRET-LOG",
+				},
 				{ ts: at, run: RUN_ID, type: "run.finished", verified: 0, parked: 1, cancelled: 2, costUsd: 1.25 },
 			]
 				.map((event) => JSON.stringify(event))
@@ -212,6 +222,7 @@ describe("fleet snapshot", () => {
 		expect(body).not.toContain(scratch.root);
 		expect(body).not.toContain("tiny/src");
 		expect(body).not.toContain("relay/x");
+		for (const leak of ["cacheWrite", "cacheRead", "101101", "404404"]) expect(body).not.toContain(leak);
 
 		expect(snapshot.schema).toBe(FLEET_SNAPSHOT_SCHEMA);
 		expect(snapshot.machine).toMatchObject({

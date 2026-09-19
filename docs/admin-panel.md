@@ -26,7 +26,7 @@ Section 2 lists where the code, or a decision already made, changes the brief. S
 Two rules from earlier work bind every page:
 
 - **A surface may not claim more than its data can prove** (`relay_reliable/docs/internal/plan6-control-surface.html`). The same document says never to build any of these:
-  - token graphs;
+  - token graphs (D-64 made one exception, DASH-07: tokens by bucket as each attempt's record gives them, on Usage and a run's page, with unknowns named; never a live token counter);
   - agent thought streams;
   - huge log panels;
   - raw JSON as a UI;
@@ -59,7 +59,7 @@ The server holds no task titles, prompts, file paths, branch names or run logs, 
 - It reads every `events.jsonl` once at start, and after that from the byte where the last read stopped, parsing only the lines appended since. A last line without its newline yet waits for it.
 - A log that shrank, has another inode or birth time, or was rewritten in place (same size with a new modification time, or its first bytes changed) is read again from the start.
 - A run's summary is folded from the same new records, so listing every run costs a stat per log, not a read. A listing stats 16 logs at a time, and looks for runs pruned since only when a log the panel has read, listed or opened, is gone (DASH-04).
-- The summary carries the run's turns and how many attempts each budget (turns, spend, time) stopped, from the same `attempt.progress` and `attempt.finished` records the report reads.
+- The summary carries the run's turns and how many attempts each budget (turns, spend, time) stopped, from the same `attempt.progress` and `attempt.finished` records the report reads, and its tokens by bucket from each `attempt.finished` (DASH-07).
 
 Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Since DASH-04, tests hold every target (`packages/coding-agent/test/panel-perf.test.ts`) on logs they generate: §14's fixture runs, 5,000 runs over ten repositories, and a day-long run of exactly 15,000 records. Measured on 19 Sep 2026 on a laptop (D-53's amendments):
 - listing 5,001 runs: about 70 ms once read, against 300 ms, and about 300 ms for the first read, which the panel does at start (DASH-03 left these at about 100 ms and 580 ms);
@@ -120,6 +120,7 @@ These are new `relay queue` subcommands, each a locked transition in `QueueStore
 
 ### 3.2 Runs (P1)
 
+- **Tokens by bucket** (built, DASH-07; D-54's amendment). `attempt.progress` carries `tokens {input, output, cacheRead, cacheWrite}`, the attempt's running totals counting those before a resume, and `attempt.finished` and the attempt record carry this run of the attempt's tokens, the same span as its `costUsd`. The turn checkpoint keeps them too. A record without `tokens` that used a model is counted as unknown, never as zero. Spend is still summed from `costUsd`, never from tokens times a rate. The Decider's calls and the fleet snapshot carry none.
 - **Handoff chain.** A fresh session after a stuck handoff overwrites `task.sessionFile`, so earlier sessions are lost from the record. `AttemptRecord` gains `sessions: string[]`, and `attempt.handoff` gains `from` and `to`.
 - **Attempt to session.** `attempt.started` gains `sessionFile`, so the timeline can open the session that made each attempt.
 
@@ -272,7 +273,7 @@ PATCH /api/queues/{repo}/tasks/{id}        priority, move, budgets              
 POST /api/queues/{repo}/tasks/{id}/retry | split | cancel                           P2
 POST /api/queues/{repo}/pause | resume | run | stop                                 P2
 GET  /api/runs?repo=&state=&model=&window=&from=&to=&bound=   filtered as the Runs page filters (DASH-06)
-GET  /api/usage?from=&to=&group=day|repo|model     spend between two UTC days, from the reports' events (DASH-06)
+GET  /api/usage?from=&to=&group=day|repo|model     spend between two UTC days, from the reports' events (DASH-06), and tokens by bucket (DASH-07)
 GET  /api/prices                           the price sheet's date, and this machine's models.json (DASH-06)
 GET  /api/runs/{repo}/{runId}              run.started, tasks, costs, report
 GET  /api/queues/{repo}/runs/{runId}/events?before=&after=&type=&task=&q=&limit=&turn=   pages of 200 (DASH-05)
