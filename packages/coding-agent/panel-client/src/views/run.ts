@@ -22,6 +22,7 @@ import type {
 	PanelRunTaskUsage,
 	PanelTokenBuckets,
 } from "../../../src/panel/api-types.js";
+import { reportHref, reportIdOf } from "../../../src/panel/report-filters.js";
 import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
 import { confirmButton, h, onEnter, replace, statusChip, toast } from "../dom.js";
@@ -166,6 +167,14 @@ export function runView(key: string, runId: string, openOn?: string): View {
 	);
 	const tasksBox = h("div", { class: "stack" });
 	const reportBox = h("div", { class: "report card" });
+	// DASH-08: the Report page ticks off this report's Needs you and links each task's own report.
+	const reportLink = h(
+		"p",
+		{ class: "note" },
+		"Its Needs you can be ticked off on ",
+		h("a", { href: reportHref(reportIdOf("run", key, runId)) }, "the Report page"),
+		", which also links each task's own report.",
+	);
 	const timelineCard = h("div", { class: "card timeline-card" }, timeline.element);
 	const panel = h("div", { id: "run-tab-panel", role: "tabpanel" });
 	let mounted = false;
@@ -339,7 +348,7 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		show(panel, tab, () => {
 			if (tab === "timeline") replace(panel, timelineCard);
 			else if (tab === "tasks") replace(panel, tasksBox);
-			else replace(panel, reportBox);
+			else replace(panel, reportLink, reportBox);
 		});
 		if (tab === "report") renderReport();
 		if (!mounted) {
@@ -512,6 +521,7 @@ export function runView(key: string, runId: string, openOn?: string): View {
 	}
 
 	function renderReport(): void {
+		reportLink.hidden = !detail?.reportHtml;
 		show(reportBox, detail?.reportHtml ?? "", () => {
 			if (!detail?.reportHtml) {
 				replace(reportBox, h("p", { class: "faint" }, "The report is written when the run ends."));

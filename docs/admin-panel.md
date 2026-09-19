@@ -7,6 +7,7 @@ Written 17 September 2026 from the brief "Relay admin panel" (14 September). Thi
   - the queue controls (move, budget, split, cancel, quarantine), the live-run control channel, and the ceilings with draft pull requests;
   - retention, learning snapshots, and the indicators that can be measured.
   - DASH-06 (19 Sep) added a thirteenth page, Usage, from DASHBOARD §4's Free set, and the Overview's status card and "Needs you" (D-56's amendment).
+  - DASH-08 (19 Sep) added a fourteenth, Reports: every run report and task report, each with its "Needs you" as a checklist, and the note record a tick writes (section 3.6, D-44's amendment).
 - **Hosted (D-57, D-58):** the same twelve pages at relayevals.com/control, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. relayevals.com/admin is the founders' company view: every user, organization and machine, as numbers. D-57 and D-58 replace the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
@@ -63,6 +64,7 @@ The server holds no task titles, prompts, file paths, branch names or run logs, 
 
 Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Since DASH-04, tests hold every target (`packages/coding-agent/test/panel-perf.test.ts`) on logs they generate: §14's fixture runs, 5,000 runs over ten repositories, and a day-long run of exactly 15,000 records. Measured on 19 Sep 2026 on a laptop (D-53's amendments):
 - listing 5,001 runs: about 70 ms once read, against 300 ms, and about 300 ms for the first read, which the panel does at start (DASH-03 left these at about 100 ms and 580 ms);
+- listing their 5,001 reports (DASH-08, held to the same 300 ms): about 60 ms once each report's heading was read, and about 160 ms for the first read;
 - a 15,000-event run page's first data: about 20 ms for a log not read yet, 3 ms for one already read, over loopback: the newest 200 events, then the run's summary (DASH-05; the whole log, 2.4 MB, took about 30 ms and 10 ms before);
 - a record reaches an open page in under two seconds, which a test holds to;
 - that run's page, first paint: about 120 ms with the panel's own script run in Node over a stand-in document (there is no headless browser in the repository; DASH-04 measured about 150 ms there and 175 ms in Chrome when the page took the whole log). Drawing all 15,000 lines took about 3.6 s, so the timeline is paged and windowed (below).
@@ -173,6 +175,22 @@ These definitions are as the brief wrote them, applied to this engine.
   - "On beats off" means non-overlapping 95 percent Wilson intervals on the resolved rate, at the same or lower cost. The interval code is `relay_reliable/scripts/bench/reliability/runner/bench-stats.mjs`, to be copied with its tests.
   - Until the arms separate, the tile says **not yet measurable**.
 
+### 3.6 Notes on a report (DASH-08)
+
+A person's tick on a report's "Needs you" is an engine record (`packages/supervisor/src/notes.ts`), written beside the run: `runs/<id>/notes.jsonl`, one JSON line per note.
+
+| Field | Meaning |
+|---|---|
+| `at` | when the note was written, as an ISO time |
+| `item` | the item's key: 16 hex digits of the SHA-256 of its words, less a closing full stop, with `-2`, `-3` for the same words again in one report (`needsItemKeys`) |
+| `done` | whether the item is done as of this note |
+| `text` | optional, what the person wrote with it, at most 2,000 characters |
+
+- **Append only.** Unticking is a new note with `done: false`; the latest note on an item says whether it is done, and the file keeps every change. It is created `0600`.
+- **One key per item, wherever it shows.** The key is the same for an item as `needsYou` gathers it (the Overview) and as the written report says it (the Report page, which reads the section back with `splitNeedsYou`), so a tick on either shows on both. A task's report takes its notes to the run its header names.
+- **Local only (D-57).** No run, report or command reads the notes, `relay remote` never sends them, and retention deletes them with their run. The panel's audit log records `report.needs-you` with the key and `done`, never the words.
+- **Refused:** a key the report does not list, a run that is not on the machine, and text past 2,000 characters.
+
 ## 4. Pages, as built
 
 Each page lists what P1 can show from today's data, and what later phases add.
@@ -235,6 +253,11 @@ Each page lists what P1 can show from today's data, and what later phases add.
   - a per-model scoreboard from verified tasks: resolved rate, cost per resolved task, median turns;
   - the tier price-order warning (D-52).
 
+**Reports** (DASH-08)
+- Every run report (the queue's `reports/`) and every finished task's report, read with `git show refs/heads/<task branch>:<recorded path>` from the queue's repository, and only from a branch the queue made for that task (`taskBranchName`) at a path in `.relay/reports/`. A task whose branch is gone is not listed.
+- Newest first, with title, run or task, when written, and how its tasks ended (from the run's `task.verified`, `task.parked` and `task.cancelled` records, or the task's status); filtered by repository, kind and date.
+- One report is rendered as the run page renders a report, in two parts around "Needs you", whose items are a checklist that writes the note record (section 3.6). The Overview's "Needs you" has the same checkboxes, and its count leaves out what is done.
+
 **Budgets and policies**
 - **P3:** the three layers side by side, autonomy levels, and scope policy. Every change is an audit event.
 
@@ -275,6 +298,9 @@ POST /api/queues/{repo}/pause | resume | run | stop                             
 GET  /api/runs?repo=&state=&model=&window=&from=&to=&bound=   filtered as the Runs page filters (DASH-06)
 GET  /api/usage?from=&to=&group=day|repo|model     spend between two UTC days, from the reports' events (DASH-06), and tokens by bucket (DASH-07)
 GET  /api/prices                           the price sheet's date, and this machine's models.json (DASH-06)
+GET  /api/reports?repo=&kind=&since=&window=      every run and task report, newest first (DASH-08)
+GET  /api/reports/{run|task}/{repo}/{id}   one report, rendered, with its Needs you items and their notes (DASH-08)
+POST /api/reports/{run|task}/{repo}/{id}/needs-you/{key}/done   {done?, text?}: a note beside the run (DASH-08)
 GET  /api/runs/{repo}/{runId}              run.started, tasks, costs, report
 GET  /api/queues/{repo}/runs/{runId}/events?before=&after=&type=&task=&q=&limit=&turn=   pages of 200 (DASH-05)
 GET  /api/queues/{repo}/runs/{runId}/tasks what each task used in the run (DASH-05)

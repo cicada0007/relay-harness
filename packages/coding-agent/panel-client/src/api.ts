@@ -53,6 +53,11 @@ export function queuePath(key: string): string {
 	return `queues/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
+/** `reports/<kind>/<owner>/<name>/<id>`, the API path of one report (DASH-08). */
+export function reportPath(id: string): string {
+	return `reports/${id.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 /** A `relay` command the panel runs for a person — planning a request, importing issues — and what it printed. */
 export interface CliJob {
 	id: string;

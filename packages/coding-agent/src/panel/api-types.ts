@@ -173,6 +173,21 @@ export interface PanelStatusCounts {
 }
 
 /**
+ * One item of a report's "Needs you", with the person's latest note on it (DASH-08). Ticking it writes a note beside
+ * the run (`runs/<id>/notes.jsonl`), never to the report or the repository.
+ */
+export interface PanelNeedsItem {
+	/** The item's key (`needsItemKeys`): the same on the Overview and on the Report page. */
+	key: string;
+	/** The item as the report writes it, in Markdown. */
+	text: string;
+	/** The same, rendered as the report is: raw HTML shown as text, and only safe links kept. */
+	html: string;
+	/** Set while the latest note on it says it is done: when, and what the person wrote with it. */
+	done?: { at: number; text?: string };
+}
+
+/**
  * "Needs you" from the latest run report (DASHBOARD §4 Home): the items `needsYou` gives for that run, gathered from its
  * log as the report is (D-44), so the page and the report list the same things.
  */
@@ -180,15 +195,75 @@ export interface PanelNeedsYou {
 	queueKey: string;
 	queueName: string;
 	runId: string;
+	/** The run report's id, for its Report page and for ticking its items (`reports/<id>/needs-you/<key>/done`). */
+	reportId: string;
 	/** When the run ended; absent for a run that stopped without a last word. */
 	finishedAt?: number;
-	items: Array<{
-		kind: string;
-		/** The item as the report writes it, in Markdown. */
-		text: string;
-		/** The same, rendered as the report is: raw HTML shown as text, and only safe links kept. */
-		html: string;
-	}>;
+	items: Array<PanelNeedsItem & { kind: string }>;
+	/** How many items are not done: the count the Overview shows. */
+	open: number;
+}
+
+/** How the tasks a report covers ended (DASHBOARD §4 Report): verified, parked, or taken off the queue by a person. */
+export interface PanelVerdicts {
+	verified: number;
+	parked: number;
+	removed: number;
+}
+
+/** A report: of a queue run (in the queue's reports folder), or of a task (committed on its branch) (D-44). */
+export interface PanelReportRow {
+	/**
+	 * `run/<owner>/<name>/<run id>` or `task/<owner>/<name>/<task id>`: the report's path under `/api/reports/` and
+	 * the page's `#/reports/`.
+	 */
+	id: string;
+	kind: "run" | "task";
+	queueKey: string;
+	queueName: string;
+	/** As the report's own heading gives it. */
+	title: string;
+	/** The run it reports on. A task report names its run only once it is read (`PanelReport`). */
+	runId?: string;
+	taskId?: string;
+	/** A task report's branch, which holds it. */
+	branch?: string;
+	/** When it was written: when the run ended or last wrote to its log, or when the task finished. */
+	at: number;
+	verdicts: PanelVerdicts;
+}
+
+/** `GET /api/reports`: every report on the machine, newest first, narrowed by the query's filters. */
+export interface PanelReportsIndex {
+	reports: PanelReportRow[];
+	/** Every repository with a report, so a filter never hides its own options. */
+	repos: Array<{ key: string; name: string }>;
+}
+
+/**
+ * One report, rendered (`GET /api/reports/<id>`). The Markdown is rendered in two parts around "Needs you", whose
+ * items come apart so the page can show them as a checklist in their place.
+ */
+export interface PanelReport extends PanelReportRow {
+	/** The report up to and including its "Needs you" heading: the whole report when it has none. */
+	beforeHtml: string;
+	/** The rest of the report, from the heading after "Needs you". */
+	afterHtml: string;
+	/** Its "Needs you" items, in its order; absent when the report has no such section. */
+	needs?: PanelNeedsItem[];
+	/** Why its items cannot be ticked, when they cannot: a task report whose run is not on this machine. */
+	readOnly?: string;
+	/** A run report's task reports, or a task report's run report, when there is one. */
+	related: PanelReportRow[];
+}
+
+/** What ticking or unticking an item wrote (`POST /api/reports/<id>/needs-you/<key>/done`). */
+export interface PanelNeedsMark {
+	key: string;
+	done: boolean;
+	at: number;
+	/** The report's items not done, after this note. */
+	open: number;
 }
 
 export interface PanelOverview {
