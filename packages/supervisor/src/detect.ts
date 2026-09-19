@@ -6,6 +6,7 @@ import {
 	BLUEPRINT_VERSION,
 	type Blueprint,
 	BROWSER_JUNIT_PATH,
+	composeStartCommand,
 	DEFAULT_JUNIT_PATH,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
@@ -91,6 +92,12 @@ export interface BrowserTestCommand {
 	origin: string;
 }
 
+/** A service a compose file at the repository's root declares, and that file (REPO-08). */
+export interface DetectedService {
+	name: string;
+	file: string;
+}
+
 /**
  * What detection read. `runtime`, the package manager, the commands, the browser test commands, `services` and
  * `secrets` reach the blueprint (D-64); the rest, such as Dockerfiles, is for display.
@@ -108,7 +115,8 @@ export interface ProjectDetection {
 	candidates: DetectedCommand[];
 	/** The Makefile, justfile and Taskfile whose targets became candidates. */
 	taskRunners: string[];
-	services: string[];
+	/** Each becomes a service the blueprint starts with `docker compose -f <file> up -d <name>` (REPO-08). */
+	services: DetectedService[];
 	/** Container files at the repository root. Named only; nothing builds them. */
 	dockerfiles: string[];
 	browserTests: BrowserTestConfig[];
@@ -225,7 +233,10 @@ export function proposeBlueprint(detection: ProjectDetection): Blueprint {
 		lint: commands("lint", "typecheck"),
 		build: commands("build"),
 		browserTests: [...new Set(detection.browserCommands.map((found) => found.command))],
-		services: [...detection.services],
+		services: detection.services.map((service) => ({
+			name: service.name,
+			start: composeStartCommand(service.name, service.file),
+		})),
 		secrets: [...detection.secrets],
 		scope: { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
 		junit,
@@ -282,8 +293,7 @@ export function describeDetection(detection: ProjectDetection): string {
 	found.push(...detection.dockerfiles);
 	const groups = found.length > 0 ? [found.join(", ")] : [];
 	if (detection.services.length > 0) {
-		// Services are listed as `name (file)`; the name is enough here.
-		groups.push(`services: ${detection.services.map((service) => service.replace(/ \([^)]*\)$/u, "")).join(", ")}`);
+		groups.push(`services: ${detection.services.map((service) => service.name).join(", ")}`);
 	}
 	if (detection.ci.length > 0) {
 		groups.push(`CI: ${detection.ci.map((file) => file.split("/").at(-1)).join(", ")}`);
@@ -1321,13 +1331,13 @@ function invocation(command: string): string[] {
  * (`docker-compose.prod.yml`) are left out: they describe servers, such as a proxy or a certificate renewer, and not
  * what the tests need.
  */
-async function detectServices(dir: string, files: string[]): Promise<string[]> {
+async function detectServices(dir: string, files: string[]): Promise<DetectedService[]> {
 	const base = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 	const variants = files
 		.filter((name) => /^(?:docker-)?compose\..+\.ya?ml$/u.test(name))
 		.filter((name) => !/[.-](?:prod|production|staging)(?=[.-])/u.test(name))
 		.sort();
-	const services = new Map<string, string>();
+	const services = new Map<string, DetectedService>();
 	for (const file of [...base.filter((name) => files.includes(name)), ...variants]) {
 		const text = await readText(join(dir, file));
 		if (!text) continue;
@@ -1339,7 +1349,8 @@ async function detectServices(dir: string, files: string[]): Promise<string[]> {
 		}
 		if (isRecord(compose) && isRecord(compose.services)) {
 			for (const name of Object.keys(compose.services)) {
-				if (!services.has(name)) services.set(name, `${name} (${file})`);
+				// A name compose would not take is not one relay puts into a command either.
+				if (!services.has(name) && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u.test(name)) services.set(name, { name, file });
 			}
 		}
 	}

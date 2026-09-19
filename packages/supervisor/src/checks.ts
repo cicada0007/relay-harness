@@ -9,6 +9,7 @@ import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import { type CommandOptions, commandSucceeded, type GateReport, type GateRun, runCommand } from "./gates.js";
 import { addDetachedWorktree, removeWorktree } from "./git.js";
+import { type DockerRunner, ServiceSession } from "./services.js";
 import type { QueueCommands } from "./supervisor.js";
 import type { Task } from "./types.js";
 
@@ -65,8 +66,13 @@ export interface CheckResult {
 	where: string;
 	/** Where the checks ran, in a sentence's words: `a clean checkout of commit abc123`. */
 	place: string;
-	/** The preparation stage that failed, when one did. Its runs are in `report`. */
-	failedStage?: "initialize" | "maintenance";
+	/**
+	 * The preparation stage that failed, when one did. Its runs are in `report`. `services` is the blueprint's services
+	 * not coming up for the test commands (REPO-08): no gate runs without what it needs.
+	 */
+	failedStage?: "initialize" | "maintenance" | "services";
+	/** What did not come up, in one line, when the services did not: `postgres did not start: exit 1 (...)`. */
+	servicesFailure?: string;
 	report: GateReport;
 	files: CheckFile[];
 	sandbox?: SandboxUse;
@@ -81,9 +87,29 @@ export interface CheckRunner {
 	check(request: CheckRequest): Promise<CheckResult>;
 }
 
+/**
+ * Whether a check's gates need the blueprint's services (REPO-08): the services are named and one of the gates is a
+ * test command. Without the list of test commands, every gate is taken to need them.
+ */
+export function gatesNeedServices(commands: QueueCommands): boolean {
+	const services = commands.services ?? [];
+	if (services.length === 0) return false;
+	const tests = commands.tests;
+	return tests === undefined || commands.gates.some((gate) => tests.includes(gate));
+}
+
 /** Checks in a detached worktree of the commit, beside the queue: files git ignores are not there (D-33). */
 export class LocalCheckRunner implements CheckRunner {
-	constructor(private readonly options: { repo: string; worktreesDir: string }) {}
+	constructor(
+		private readonly options: {
+			repo: string;
+			worktreesDir: string;
+			/** Starts and stops the blueprint's services (REPO-08). Tests replace it, so they never run Docker. */
+			docker?: DockerRunner;
+			/** Receives the services' lines, each after the task's id. */
+			log?: (line: string) => void;
+		},
+	) {}
 
 	async check(request: CheckRequest): Promise<CheckResult> {
 		const { repo, worktreesDir } = this.options;
@@ -92,6 +118,7 @@ export class LocalCheckRunner implements CheckRunner {
 		const place = `a clean checkout of commit ${head.slice(0, 12)}`;
 		await discardWorktree(repo, dir);
 		await addDetachedWorktree(repo, dir, head);
+		let services: ServiceSession | undefined;
 		try {
 			const workDir = commands.workingDirectory ? join(dir, commands.workingDirectory) : dir;
 			const commandOptions: CommandOptions = {
@@ -108,15 +135,44 @@ export class LocalCheckRunner implements CheckRunner {
 					return { where: LOCAL_CHECKS, place, failedStage: stage, report, files: [] };
 				}
 			}
+			// REPO-08: the services come up after the preparation, which needs none, and before the test commands. They run
+			// from the checkout's root, where compose files sit, whatever the working directory.
+			let gateOptions = commandOptions;
+			if (gatesNeedServices(commands)) {
+				const log = this.options.log;
+				services = new ServiceSession({
+					services: commands.services ?? [],
+					cwd: dir,
+					...(this.options.docker ? { runner: this.options.docker } : {}),
+					...(request.env ? { env: request.env } : {}),
+					...(request.signal ? { signal: request.signal } : {}),
+					...(log ? { log: (line: string) => log(`${task.id} ${line}`) } : {}),
+				});
+				const up = await services.start();
+				if (!up.ok) {
+					return {
+						where: LOCAL_CHECKS,
+						place,
+						failedStage: "services",
+						...(up.failure ? { servicesFailure: up.failure } : {}),
+						report: { passed: false, runs: up.runs },
+						files: [],
+					};
+				}
+				gateOptions = { ...commandOptions, env: services.env };
+			}
 			const files: CheckFile[] = [];
 			const seen = new Set<string>();
 			const report = await runInOrder(commands.gates, async (command) => {
-				const run = await runCommand(command, workDir, commandOptions);
+				const run = await runCommand(command, workDir, gateOptions);
 				files.push(...(await collectCheckFiles(workDir, run.command, commands.junit ?? {}, seen)));
 				return run;
 			});
 			return { where: LOCAL_CHECKS, place, report, files: capFiles(files) };
 		} finally {
+			// Down before the checkout goes, since compose reads its files from there, whether the gates passed, failed or
+			// were stopped.
+			await services?.stop();
 			await discardWorktree(repo, dir);
 		}
 	}

@@ -20,15 +20,21 @@ import {
 	branchPassOf,
 	commandsAwaitingMerge,
 	type DeferredCommand,
+	DOCKER_MISSING,
+	DockerCheck,
+	type DockerRunner,
 	describeBlueprintContents,
 	describeOutcome,
 	detectBlueprint,
+	dockerMissingLine,
 	emptySetupRecord,
 	formatDeferred,
 	formatSetupStep,
 	headCommit,
 	isVerified,
+	listedServicesLine,
 	loadBlueprintWithWarnings,
+	needsServicesReason,
 	noteBlueprintCommandLeftOut,
 	type OmittedCommand,
 	parseBlueprint,
@@ -42,6 +48,7 @@ import {
 	runSetupStep,
 	SETUP_FIELDS,
 	SETUP_RECORD_FILE,
+	type ServicesOutcome,
 	type SetupAdvisor,
 	type SetupField,
 	type SetupRecord,
@@ -50,6 +57,7 @@ import {
 	setupRecordPath,
 	verifiedBlueprint,
 	type WorkingTreeState,
+	withServices,
 	workingTreeChanges,
 	writeBlueprint,
 	writeSetupRecord,
@@ -92,6 +100,18 @@ interface SetupInput {
 	signal?: AbortSignal;
 	log?: (line: string) => void;
 	onProgress?: (progress: SetupProgress) => void;
+	/** Checks for Docker and starts and stops the blueprint's services (REPO-08). Tests give a stub: none runs Docker. */
+	docker?: DockerRunner;
+	/**
+	 * Whether Docker is here, asked once for the whole of one setup, which may try commands more than once: so it is
+	 * asked, and said missing, once. Made from `docker` when not given.
+	 */
+	dockerCheck?: DockerCheck;
+}
+
+/** The setup's one Docker check (REPO-08). */
+function dockerCheckOf(input: SetupInput): DockerCheck {
+	return input.dockerCheck ?? new DockerCheck(input.docker, input.identity.path);
 }
 
 /** A command to try, and the one it replaces when a person edited it (REPO-03). */
@@ -123,12 +143,23 @@ export async function prepareBlueprint(
 	},
 ): Promise<PreparedBlueprint> {
 	const log = input.log ?? (() => undefined);
+	const docker = dockerCheckOf(input);
 	const existing = await loadBlueprintWithWarnings(input.identity.path);
 	if (existing) {
 		for (const warning of existing.warnings) {
 			log(warning);
 		}
-		return { ...(await verifyChangedCommands(input, existing.blueprint)), omitted: [], warnings: existing.warnings };
+		// REPO-08: services the file lists the old way are not started, and its tests run as they always did.
+		const listed = listedServicesLine(existing.blueprint);
+		if (listed) {
+			log(listed);
+		}
+		const verified = await verifyChangedCommands({ ...input, dockerCheck: docker }, existing.blueprint);
+		return {
+			...(await withoutUnreachableServices(input, docker, verified)),
+			omitted: [],
+			warnings: existing.warnings,
+		};
 	}
 	// LOGIN_BUILD §4.1: said, and kept, before setup changes the working tree by writing the blueprint into it.
 	const workingTree = input.workingTree ?? (await announceRepository(input));
@@ -144,6 +175,7 @@ export async function prepareBlueprint(
 		...(input.signal ? { signal: input.signal } : {}),
 		...(input.guardMs === undefined ? {} : { guardMs: input.guardMs }),
 		...(input.advisor ? { advisor: input.advisor } : {}),
+		docker,
 		log,
 		onDetected: (text) => progress?.({ type: "detected", text }),
 		onRunning: (field, command) => progress?.({ type: "running", field, command }),
@@ -166,7 +198,7 @@ export async function prepareBlueprint(
 		log(retryHint(input.baseBranch));
 	}
 	for (const deferred of detected.deferred) {
-		log(deferredHint(deferred));
+		log(deferred.needsServices ? servicesHint(deferred) : deferredHint(deferred));
 	}
 	// Written after the blueprint, so a blueprint a person changes later is newer than the record.
 	const at = new Date().toISOString();
@@ -177,6 +209,7 @@ export async function prepareBlueprint(
 		relay: VERSION,
 		workingTree,
 		notYetVerified: detected.deferred,
+		...(detected.services ? { services: { ...detected.services, at } } : {}),
 	});
 	return {
 		blueprint: detected.blueprint,
@@ -185,6 +218,49 @@ export async function prepareBlueprint(
 		warnings: [],
 		notYetVerified: detected.deferred,
 		steps: detected.steps,
+	};
+}
+
+/**
+ * A RUN WITHOUT DOCKER (REPO-08). The test commands verified here earlier stay verified in setup.json, since they passed
+ * with their services up, but this run cannot bring the services up, so they are left out of its gates, and said to be
+ * not verified here, once. Lint and build are gates as before. A blueprint with no services, or a machine with Docker,
+ * is returned as it is; the gates start the services themselves.
+ */
+async function withoutUnreachableServices<Prepared extends { blueprint: Blueprint; notYetVerified: DeferredCommand[] }>(
+	input: SetupInput,
+	docker: DockerCheck,
+	prepared: Prepared,
+): Promise<Prepared> {
+	const { blueprint } = prepared;
+	if (blueprint.services.length === 0 || blueprint.test.length === 0 || (await docker.available(input.signal))) {
+		return prepared;
+	}
+	input.signal?.throwIfAborted();
+	input.log?.(
+		docker.tellOnce()
+			? dockerMissingLine(blueprint.services, blueprint.test)
+			: `the test ${blueprint.test.length === 1 ? "command verified here before is not a gate" : "commands verified here before are not gates"} for this run either, since the services cannot be up: ${blueprint.test.map((command) => `\`${command}\``).join(", ")}`,
+	);
+	const waiting: DeferredCommand[] = blueprint.test.map((command) => ({
+		field: "test",
+		command,
+		reason: needsServicesReason(blueprint.services, DOCKER_MISSING),
+		needsServices: true,
+	}));
+	const tests = new Set(blueprint.test);
+	return {
+		...prepared,
+		blueprint: {
+			...blueprint,
+			test: [],
+			services: [],
+			junit: Object.fromEntries(Object.entries(blueprint.junit).filter(([command]) => !tests.has(command))),
+		},
+		notYetVerified: [
+			...prepared.notYetVerified.filter((entry) => !(entry.field === "test" && tests.has(entry.command))),
+			...waiting,
+		],
 	};
 }
 
@@ -235,23 +311,37 @@ export async function trySetupCommands(
 	await addDetachedWorktree(repo, scratch, input.baseBranch);
 	const results: SetupStep[] = [];
 	const junitWritten = new Map<string, string>();
+	/** Test commands not tried because their services could not be up (REPO-08): not verified here, and not failed. */
+	const waiting: DeferredCommand[] = [];
+	let services: ServicesOutcome | undefined;
 	let commit: string | undefined;
 	try {
 		commit = await headCommit(scratch);
 		const cwd = current.workingDirectory ? join(scratch, current.workingDirectory) : scratch;
-		const run = async (field: SetupField, command: string, junitPath?: string) => {
+		const run = async (field: SetupField, command: string, junitPath?: string, env?: Record<string, string>) => {
 			input.signal?.throwIfAborted();
 			input.onProgress?.({ type: "running", field, command });
 			const tried = await runSetupStep(field, command, cwd, {
 				timeoutMs: DETECT_TIMEOUT_MS,
 				...(input.signal ? { signal: input.signal } : {}),
 				...(junitPath ? { junitPath } : {}),
+				...(env ? { env } : {}),
 				root: scratch,
 			});
 			const line = formatSetupStep(tried.step);
 			log(line);
 			input.onProgress?.({ type: "step", step: tried.step, line });
 			return tried;
+		};
+		const tryTarget = async (target: SetupCommand, env?: Record<string, string>) => {
+			const junitPath =
+				current.junit[target.command] ??
+				(target.previous === undefined ? undefined : current.junit[target.previous]);
+			const tried = await run(target.field, target.command, junitPath, env);
+			results.push(tried.step);
+			if (tried.step.outcome === "passed" && junitPath && tried.junitWritten) {
+				junitWritten.set(target.command, junitPath);
+			}
 		};
 		let prepared = true;
 		for (const command of prepare) {
@@ -263,15 +353,47 @@ export async function trySetupCommands(
 				break;
 			}
 		}
-		for (const target of prepared ? targets : []) {
-			const junitPath =
-				current.junit[target.command] ??
-				(target.previous === undefined ? undefined : current.junit[target.previous]);
-			const tried = await run(target.field, target.command, junitPath);
-			results.push(tried.step);
-			if (tried.step.outcome === "passed" && junitPath && tried.junitWritten) {
-				junitWritten.set(target.command, junitPath);
+		const tests = targets.filter((target) => target.field === "test");
+		for (const target of prepared ? targets.filter((entry) => entry.field === "initialize") : []) {
+			await tryTarget(target);
+		}
+		if (prepared && tests.length > 0 && current.services.length > 0) {
+			// REPO-08: the services up for the test commands, from the checkout's root, and down after, however they end.
+			const ran = await withServices(
+				{
+					services: current.services,
+					cwd: scratch,
+					docker: dockerCheckOf(input),
+					commands: tests.map((target) => target.command),
+					...(input.signal ? { signal: input.signal } : {}),
+					log,
+				},
+				async (env) => {
+					for (const target of tests) await tryTarget(target, env);
+				},
+			);
+			services = ran.outcome;
+			if (!ran.ran) {
+				for (const target of tests) {
+					const put: DeferredCommand = {
+						field: "test",
+						command: target.command,
+						reason: needsServicesReason(current.services, ran.reason),
+						needsServices: true,
+					};
+					waiting.push(put);
+					const line = formatDeferred(put);
+					log(line);
+					input.onProgress?.({ type: "deferred", command: put, line });
+				}
 			}
+		} else if (prepared) {
+			for (const target of tests) await tryTarget(target);
+		}
+		for (const target of prepared
+			? targets.filter((entry) => entry.field === "lint" || entry.field === "build")
+			: []) {
+			await tryTarget(target);
 		}
 	} finally {
 		await removeWorktree(repo, scratch).catch(() => undefined);
@@ -321,7 +443,19 @@ export async function trySetupCommands(
 		base: input.baseBranch,
 		...(commit ? { commit } : {}),
 		relay: VERSION,
+		...(services ? { services: { ...services, at } } : {}),
 	};
+	// Waiting, not failed: each is tried again by the next run, first, and is a gate once it passes with its services. A
+	// command verified here already stays verified: it passed with its services up before.
+	const waits = waiting.filter((put) => !isVerified(record, put.field, put.command));
+	if (waits.length > 0) {
+		const same = (entry: DeferredCommand) => (other: DeferredCommand) =>
+			other.field === entry.field && other.command === entry.command;
+		record = {
+			...record,
+			notYetVerified: [...record.notYetVerified.filter((entry) => !waits.some((put) => same(put)(entry))), ...waits],
+		};
+	}
 	await writeSetupRecord(input.queueDir, record);
 	for (const target of targets) {
 		const step = results.find((entry) => entry.field === target.field && entry.command === target.command);
@@ -486,6 +620,11 @@ function retryHint(baseBranch: string): string {
 /** What was put off, and how it gets verified later (LOGIN_PLAN §2 F3). */
 function deferredHint(command: DeferredCommand): string {
 	return `not yet verified: ${command.field} \`${command.command}\`, put off by the ten-minute guard, so it is not a gate yet. The next \`${APP_NAME} queue run\` tries it once before any task and adds it to the file if it passes; the repository's page in \`${APP_NAME} panel\` can try it now`;
+}
+
+/** What waits for its services, and when it is tried again (REPO-08). */
+function servicesHint(command: DeferredCommand): string {
+	return `not verified here: ${command.field} \`${command.command}\`, which ${command.reason}, so it is not a gate yet. The next \`${APP_NAME} queue run\` tries it first, with its services, and adds it to the file if it passes`;
 }
 
 export interface UnattendedStart {

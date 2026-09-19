@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
-import { type BlueprintScope, DEFAULT_SCOPE_ALLOW, DEFAULT_SCOPE_DENY, JUNIT_DIR } from "./blueprint.js";
+import {
+	type BlueprintScope,
+	type BlueprintService,
+	DEFAULT_SCOPE_ALLOW,
+	DEFAULT_SCOPE_DENY,
+	JUNIT_DIR,
+} from "./blueprint.js";
 import {
 	BROWSER_RESULTS_DIR,
 	type CheckFileKind,
@@ -37,6 +43,7 @@ import { parseJUnit, totalsOf } from "./report/junit.js";
 import type { LearningEntry } from "./report/model.js";
 import { renderReport } from "./report/render.js";
 import { checkScope, describeScopeViolations } from "./scope.js";
+import type { DockerRunner } from "./services.js";
 import {
 	type BranchPass,
 	formatSetupStep,
@@ -98,6 +105,11 @@ export interface QueueCommands {
 	junit?: Readonly<Record<string, string>>;
 	/** The gates the blueprint lists under `test`. The report asks only these for JUnit output. */
 	tests?: readonly string[];
+	/**
+	 * The services the test gates need, started in the clean checkout before them and brought down after (REPO-08). A
+	 * run leaves them out when Docker is not here, and the test commands out of its gates with them.
+	 */
+	services?: readonly BlueprintService[];
 }
 
 export interface SupervisorOptions {
@@ -110,6 +122,8 @@ export interface SupervisorOptions {
 	reviewer?: TaskReviewer;
 	/** Where verification runs (D-50). Without one, in a clean checkout beside the queue. */
 	checkRunner?: CheckRunner;
+	/** Starts and stops the services of checks run in a clean checkout beside the queue (REPO-08). Tests replace it. */
+	docker?: DockerRunner;
 	commands: QueueCommands;
 	worktreesDir: string;
 	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
@@ -1195,7 +1209,13 @@ async function verifyCommit(
 		};
 	}
 	const runner =
-		options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+		options.checkRunner ??
+		new LocalCheckRunner({
+			repo: options.repo,
+			worktreesDir: options.worktreesDir,
+			...(options.docker ? { docker: options.docker } : {}),
+			...(options.log ? { log: options.log } : {}),
+		});
 	const result = await runner.check({
 		task,
 		attempt,
@@ -1217,6 +1237,16 @@ async function verifyCommit(
 		...(result.quotaExhausted ? { quotaExhausted: true } : {}),
 	};
 	const failed = result.report.runs.at(-1);
+	if (result.failedStage === "services") {
+		// REPO-08: no test gate runs without the services it needs, so the check fails, as a failing install fails it.
+		const what = result.servicesFailure ? `: ${result.servicesFailure}` : "";
+		return {
+			...kept,
+			failure:
+				`The services the test commands need did not come up in ${result.place}${what}. No gate ran.\n\n${failed?.output ?? ""}`.trimEnd(),
+			...(failed ? { failingCommand: failed.command } : {}),
+		};
+	}
 	if (result.failedStage) {
 		return {
 			...kept,

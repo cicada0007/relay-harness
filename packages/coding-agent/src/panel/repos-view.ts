@@ -153,7 +153,10 @@ export async function repoDetail(context: ReposContext, key: string): Promise<Pa
 						lint: blueprint.lint,
 						build: blueprint.build,
 						browserTests: blueprint.browserTests,
-						services: blueprint.services,
+						services: [
+							...blueprint.services.map((service) => service.start),
+							...(blueprint.listedServices ?? []).map((entry) => `${entry} (listed, not started)`),
+						],
 						...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
 					},
 				}

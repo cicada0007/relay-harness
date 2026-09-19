@@ -14,14 +14,21 @@ import {
 	applySetupSteps,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	DockerCheck,
+	type DockerRunner,
+	formatDeferred,
 	formatSetupStep,
 	headCommit,
+	listedServicesLine,
+	needsServicesReason,
 	parseBlueprintWithWarnings,
 	removeWorktree,
 	runSetupStep,
 	SETUP_FIELDS,
+	type ServicesOutcome,
 	type SetupStep,
 	type VerificationRecord,
+	withServices,
 	writeSetupRecord,
 } from "@relay/supervisor";
 import { setupRecordFor } from "./control.js";
@@ -43,6 +50,13 @@ export interface VerifyBlueprintInput {
 	onWarnings?: (warnings: string[]) => void;
 	/** Said as each command completes, with the line setup prints for it. */
 	onStep?: (step: SetupStep<string>, line: string) => void;
+	/**
+	 * The services' lines (REPO-08): each one started, ready, brought down, or why none could be, each test command not
+	 * run for want of them, and, once, that services the file lists the old way are not started.
+	 */
+	onLine?: (line: string) => void;
+	/** Checks for Docker and starts and stops the blueprint's services. Tests give a stub, so none runs Docker. */
+	docker?: DockerRunner;
 }
 
 export interface BlueprintVerification {
@@ -58,6 +72,8 @@ export interface BlueprintVerification {
 	commit?: string;
 	/** Where the result was kept; absent when it was stopped, or the file could not be read. */
 	recordedIn?: string;
+	/** The services the test commands ran with, or why none could be up (REPO-08). */
+	services?: ServicesOutcome;
 }
 
 /**
@@ -78,6 +94,7 @@ export async function verifyBlueprint(input: VerifyBlueprintInput): Promise<Blue
 	let added = false;
 	let failed = false;
 	let message: string | undefined;
+	let services: ServicesOutcome | undefined;
 	try {
 		// The blueprint under test is the working tree's, which may not be committed yet.
 		const text = await readFile(join(input.repoPath, BLUEPRINT_PATH), "utf8");
@@ -85,6 +102,9 @@ export async function verifyBlueprint(input: VerifyBlueprintInput): Promise<Blue
 		blueprint = parsed.blueprint;
 		warnings = parsed.warnings;
 		input.onWarnings?.(warnings);
+		// REPO-08: services the file lists the old way are not started; said once, before anything runs.
+		const listed = listedServicesLine(blueprint);
+		if (listed) input.onLine?.(listed);
 		await mkdir(join(input.queueDir, "worktrees"), { recursive: true });
 		await addDetachedWorktree(input.repoPath, scratch, input.baseBranch);
 		added = true;
@@ -99,28 +119,63 @@ export async function verifyBlueprint(input: VerifyBlueprintInput): Promise<Blue
 			["lint", blueprint.lint],
 			["build", blueprint.build],
 		];
-		for (const [field, commands] of plan) {
+		/** Runs a field's commands in order; true when one did not pass. */
+		const runField = async (field: string, commands: string[], env?: Record<string, string>): Promise<boolean> => {
 			for (const command of commands) {
 				if (input.signal?.aborted) throw new Error("stopped");
-				const junitPath = blueprint.junit[command];
+				const junitPath = blueprint?.junit[command];
 				const { step } = await runSetupStep(field, command, cwd, {
 					timeoutMs: input.timeoutMs ?? VERIFY_TIMEOUT_MS,
 					...(input.signal ? { signal: input.signal } : {}),
 					...(junitPath ? { junitPath } : {}),
+					...(env ? { env } : {}),
 				});
 				steps.push(step);
 				input.onStep?.(step, formatSetupStep(step));
-				if (step.outcome !== "passed") {
-					failed = true;
-					break;
+				if (step.outcome !== "passed") return true;
+			}
+			return false;
+		};
+		/** Test commands not run because their services could not be up here, and why (REPO-08). */
+		let notRun: { commands: string[]; reason: string } | undefined;
+		for (const [field, commands] of plan) {
+			if (field === "test" && commands.length > 0 && blueprint.services.length > 0) {
+				// REPO-08: up for the test commands, from the checkout's root, and down after, however they end.
+				const ran = await withServices(
+					{
+						services: blueprint.services,
+						cwd: scratch,
+						docker: new DockerCheck(input.docker, scratch),
+						commands,
+						...(input.signal ? { signal: input.signal } : {}),
+						...(input.onLine ? { log: input.onLine } : {}),
+					},
+					(env) => runField(field, commands, env),
+				);
+				services = ran.outcome;
+				if (ran.ran) {
+					failed = ran.value;
+				} else {
+					notRun = { commands, reason: ran.reason };
+					for (const command of commands) {
+						const reason = needsServicesReason(blueprint.services, ran.reason);
+						input.onLine?.(formatDeferred({ field: "test", command, reason, needsServices: true }));
+					}
 				}
+			} else {
+				failed = await runField(field, commands);
 			}
 			if (failed) break;
 		}
 		const gates = blueprint.test.length + blueprint.lint.length + blueprint.build.length;
 		if (gates === 0) message = "The blueprint has no test, lint or build command.";
 		else if (failed) message = `${steps.at(-1)?.command} failed on ${input.baseBranch}.`;
-		failed = failed || gates === 0;
+		else if (notRun) {
+			// Every command that ran passed, but the file is not verified here while its tests could not run.
+			const named = notRun.commands.map((command) => `\`${command}\``).join(", ");
+			message = `${named} ${notRun.commands.length === 1 ? "needs" : "need"} the blueprint's services, and ${notRun.reason}, so ${notRun.commands.length === 1 ? "it was" : "they were"} not run and the blueprint is not verified here.`;
+		}
+		failed = failed || gates === 0 || notRun !== undefined;
 	} catch (error) {
 		failed = true;
 		message = error instanceof Error ? error.message : String(error);
@@ -139,6 +194,7 @@ export async function verifyBlueprint(input: VerifyBlueprintInput): Promise<Blue
 		startedAt,
 		finishedAt,
 		...(commit ? { commit } : {}),
+		...(services ? { services } : {}),
 	};
 	if (blueprint && !input.signal?.aborted) {
 		result.recordedIn = await recordVerification(input, blueprint, result);
@@ -172,5 +228,9 @@ async function recordVerification(
 	};
 	// The record's own time moves only when what counts as verified does, so a failing check never reads as a pass.
 	const next = passes.length > 0 ? { ...applySetupSteps(record, passes, at), base: input.baseBranch } : record;
-	return writeSetupRecord(input.queueDir, { ...next, lastVerify });
+	return writeSetupRecord(input.queueDir, {
+		...next,
+		lastVerify,
+		...(result.services ? { services: { ...result.services, at } } : {}),
+	});
 }
