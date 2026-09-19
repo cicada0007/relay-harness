@@ -1,125 +1,277 @@
 /**
- * One run: its timeline, read from the run's own log and followed live, and its report. Events are described in words;
- * nothing here shows raw JSON or a model's thinking.
+ * One run: its timeline, read from the run's own log and followed live, its tasks and its report. Events are described
+ * in words (`src/panel/timeline.ts`); nothing here shows raw JSON or a model's thinking.
  *
- * The page reads the log once, then its own stream pushes the records appended since (DASH-03): it never asks for the
- * log again. The timeline draws its latest lines only, a page of them at a time, so a day-long run of 15,000 records
- * opens, and takes each new record, as fast as a short one (DASHBOARD §11).
+ * The timeline is paged and windowed (DASH-05, DASHBOARD §9 and §11). The page asks the events endpoint for the newest
+ * 200 records, and for the next older 200 as the reader scrolls up; the run's stream pushes each record the run
+ * writes (DASH-03). Only the lines in view are drawn (`TimelineView`), so a day-long run of 15,000 records opens, and
+ * takes each new record, as fast as a short one. The type chips, the task, the search and the jump to a turn all ask
+ * the server, which pages by the same rule the page applies to what its stream brings.
+ *
+ * What a person may be using stays the same element across live updates: the tabs, chips, fields and buttons are
+ * made once and changed in place, so a keyboard's focus is never taken away by a record arriving.
  */
 
 import type {
-	PanelBudget,
-	PanelEvent,
 	PanelQueueDetail,
 	PanelRunDetail,
+	PanelRunEvents,
 	PanelRunTail,
+	PanelRunTasks,
+	PanelRunTaskUsage,
 } from "../../../src/panel/api-types.js";
+import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
-import { type Child, confirmButton, h, replace, statusChip } from "../dom.js";
-import { clock, DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
+import { confirmButton, h, onEnter, replace, statusChip, toast } from "../dom.js";
+import { DASH, dateTime, duration, firstLine, plural, shortModel, usd } from "../format.js";
+import { TimelineStore } from "../timeline-store.js";
+import { TimelineView } from "../timeline-view.js";
 import { ATTACHED_RUN_LIVE, act, BUDGET_WORDS, boundLabel, FieldSet, meter, pricesNote, table } from "../ui.js";
 import type { View } from "./types.js";
 
 type RunTab = "timeline" | "tasks" | "report";
 
-/** How many timeline lines are drawn at first, and how many more each "earlier" asks for (DASHBOARD §11). */
-export const TIMELINE_PAGE = 200;
+const TABS: ReadonlyArray<{ id: RunTab; label: string }> = [
+	{ id: "timeline", label: "Timeline" },
+	{ id: "tasks", label: "Tasks" },
+	{ id: "report", label: "Report" },
+];
 
-const MAJOR = new Set([
-	"run.started",
-	"run.finished",
-	"task.verified",
-	"task.parked",
-	"attempt.finished",
-	"review.final",
-]);
+/** How long typing in the search waits before asking the server. */
+const SEARCH_WAIT_MS = 250;
 
 /** A run page opens on its timeline, or on the tab a link names (`?tab=report` from the Overview's "Needs you"). */
 export function runView(key: string, runId: string, openOn?: string): View {
-	const root = h("div", { class: "content" });
-	const timeline = h("ol", { class: "timeline" });
-	const reportBox = h("div", { class: "report card" });
-	const tasksBox = h("div", { class: "stack" });
+	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
+	const store = new TimelineStore((query) => api.get<PanelRunEvents>(`${path}/events${query ? `?${query}` : ""}`));
+	const timeline = new TimelineView(store, (error) => toast(error.message, "error"));
 	const fields = new FieldSet();
+	let detail: PanelRunDetail | undefined;
+	let queue: PanelQueueDetail | undefined;
+	let usage: PanelRunTasks | undefined;
+	let tab: RunTab = openOn === "tasks" || openOn === "report" ? openOn : "timeline";
+	let types = new Set<string>();
+	let taskFilter = "";
+	let searchTimer: number | undefined;
+	const shown = new Map<HTMLElement, string>();
+
+	// THE PAGE'S PARTS, MADE ONCE
+
+	const root = h("div", { class: "content" });
+	const heading = h("div");
+	const pills = h("div", { class: "row" });
+	const stop = confirmButton("Stop the run", "Click again to stop", () =>
+		act(() => api.post(`${queuePath(key)}/stop`), "Stopping. Running attempts go back to the queue.", catchUp),
+	);
+	const copyId = h(
+		"button",
+		{
+			type: "button",
+			class: "quiet small-button",
+			title: "Copy the run's id",
+			onclick: () => {
+				navigator.clipboard
+					.writeText(runId)
+					.then(() => toast("Copied the run's id."))
+					.catch(() => toast("Copy did not work; select the id instead.", "error"));
+			},
+		},
+		"Copy id",
+	);
+	const tabButtons = new Map<RunTab, HTMLButtonElement>(
+		TABS.map(({ id, label }) => [
+			id,
+			h(
+				"button",
+				{
+					type: "button",
+					role: "tab",
+					id: `run-tab-${id}`,
+					"aria-controls": "run-tab-panel",
+					onclick: () => setTab(id),
+				},
+				label,
+			),
+		]),
+	);
+	const tablist = h("div", { class: "row", role: "tablist", "aria-label": "Run" }, [...tabButtons.values()]);
+	// Arrow keys move between the tabs, as a tab list's do.
+	tablist.addEventListener("keydown", (event) => {
+		if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+		const open = TABS.filter(({ id }) => !tabButtons.get(id)?.disabled);
+		const at = open.findIndex(({ id }) => id === tab);
+		const next = open[(at + (event.key === "ArrowRight" ? 1 : open.length - 1)) % open.length];
+		if (!next) return;
+		event.preventDefault();
+		setTab(next.id);
+		tabButtons.get(next.id)?.focus();
+	});
+	const taskSelect = h("select", { class: "auto-width", "aria-label": "Show one task" });
+	taskSelect.addEventListener("change", () => {
+		taskFilter = taskSelect.value;
+		void reopen();
+	});
 	const search = fields.input("search", {
 		type: "search",
 		placeholder: "Search this run",
 		"aria-label": "Search this run",
 	});
-	search.addEventListener("input", () => renderTimeline());
-	let detail: PanelRunDetail | undefined;
-	let queue: PanelQueueDetail | undefined;
-	let tab: RunTab = openOn === "tasks" || openOn === "report" ? openOn : "timeline";
-	let taskFilter = "";
-	/** How many of the latest timeline lines are drawn: drawing is what a long run's page costs, not reading. */
-	let drawn = TIMELINE_PAGE;
-	const events: PanelEvent[] = [];
-	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
+	search.addEventListener("input", () => {
+		window.clearTimeout(searchTimer);
+		searchTimer = window.setTimeout(() => void reopen(), SEARCH_WAIT_MS);
+	});
+	const chips = h("div", { class: "chips", role: "group", "aria-label": "Event types" });
+	const chipButtons = new Map<string, HTMLButtonElement>();
+	const turnField = onEnter(
+		fields.input("turn", {
+			type: "number",
+			min: 1,
+			step: 1,
+			inputmode: "numeric",
+			placeholder: "Turn",
+			"aria-label": "Turn to jump to",
+			class: "turn-input",
+		}),
+		() => void jump(),
+	);
+	const toolbar = h(
+		"div",
+		{ class: "stack" },
+		h(
+			"div",
+			{ class: "toolbar" },
+			h("div", { class: "row" }, taskSelect, search),
+			h(
+				"div",
+				{ class: "row", role: "group", "aria-label": "Jump" },
+				turnField,
+				h("button", { type: "button", onclick: () => void jump() }, "Go to turn"),
+				h("button", { type: "button", class: "quiet", onclick: () => timeline.latest() }, "Latest"),
+			),
+		),
+		chips,
+	);
+	const tasksBox = h("div", { class: "stack" });
+	const reportBox = h("div", { class: "report card" });
+	const timelineCard = h("div", { class: "card timeline-card" }, timeline.element);
+	const panel = h("div", { id: "run-tab-panel", role: "tabpanel" });
+	let mounted = false;
 
-	/** Asks for the records after the ones this page has: on opening, and after a control changed the run. */
-	async function refresh(): Promise<void> {
-		const from = events.length;
+	// READING
+
+	function filter(): TimelineFilter {
+		const q = fields.value("search");
+		return {
+			...(types.size > 0 ? { types: [...types].sort() } : {}),
+			...(taskFilter ? { task: taskFilter } : {}),
+			...(q ? { q } : {}),
+		};
+	}
+
+	/** Asks for the records after the ones this page has: on a gap in what the stream sent, and after a control. */
+	async function catchUp(): Promise<void> {
+		const from = store.next;
 		apply({ ...(await api.get<PanelRunDetail>(`${path}?from=${from}`)), from });
 	}
 
-	/** Adds what the server sent: an answer to `refresh`, or a message of the run's stream. */
-	function apply(tail: PanelRunTail): void {
-		if (tail.from > events.length) {
-			// Records this page never got: read them rather than leave a gap.
-			void refresh();
+	/** Starts the timeline again from its newest page: a filter changed, or the log started over. */
+	async function reopen(): Promise<void> {
+		let behind: boolean;
+		try {
+			behind = await store.open(filter());
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error), "error");
 			return;
 		}
-		// A log read again from the start comes whole, from 0; anything else starts where this page stopped.
-		events.length = tail.from;
-		events.push(...tail.events);
-		detail = { ...tail, events: [], reportHtml: tail.reportHtml ?? detail?.reportHtml };
-		// Typing in the search box keeps its focus: only the timeline is drawn again.
-		if (fields.focused && tab === "timeline") renderTimeline();
-		else render();
+		timeline.reset();
+		drawChips();
+		// Records the stream pushed while the new page was on its way are past its end: ask for them, or a run that
+		// has gone quiet (its last records, "Run finished") would never show them.
+		if (behind) void catchUp().catch((error: Error) => toast(error.message, "error"));
 	}
 
-	/** The queue's tasks, for the Tasks tab: their titles, states and budgets. */
-	async function loadQueue(): Promise<void> {
-		queue = await api.get<PanelQueueDetail>(queuePath(key)).catch(() => queue);
+	/** Adds what the server sent: an answer to `catchUp`, or a message of the run's stream. */
+	function apply(tail: PanelRunTail): void {
+		const applied = store.apply(tail);
+		detail = { ...tail, events: [], reportHtml: tail.reportHtml ?? detail?.reportHtml };
+		render();
+		if (applied === "restart") void reopen();
+		else if (applied === "gap") void catchUp().catch((error: Error) => toast(error.message, "error"));
+		else timeline.render();
+	}
+
+	/** The queue's tasks and what each used in this run, for the Tasks tab. */
+	async function loadTasks(): Promise<void> {
+		[queue, usage] = await Promise.all([
+			api.get<PanelQueueDetail>(queuePath(key)).catch(() => queue),
+			api.get<PanelRunTasks>(`${path}/tasks`).catch(() => usage),
+		]);
 		if (tab === "tasks") renderTasks();
 	}
 
+	async function jump(): Promise<void> {
+		const turn = Number(fields.value("turn"));
+		if (!Number.isInteger(turn) || turn < 1) {
+			toast("Type a turn number, 1 or more.", "error");
+			return;
+		}
+		let index = store.findTurn(turn);
+		if (index === undefined) {
+			const page = await timeline.loadOlder(turn);
+			index = page?.turnIndex;
+			if (index === undefined) {
+				if (page) toast(`No attempt reached turn ${turn}${taskFilter ? ` in ${taskFilter}` : ""}.`);
+				return;
+			}
+			// The pages between the newest and that turn, one after another, as scrolling up would load them.
+			while (store.start > index && !store.complete) {
+				if (!(await timeline.loadOlder())) break;
+			}
+		}
+		timeline.jump(index);
+	}
+
+	// DRAWING
+
 	const live = () => detail?.state === "running";
+
+	/** Puts a part's content in place only when its words changed, so what a person is using is left alone. */
+	function show(element: HTMLElement, signature: string, build: () => void): void {
+		if (shown.get(element) === signature) return;
+		shown.set(element, signature);
+		build();
+	}
 
 	function render(): void {
 		if (!detail) return;
 		const { run } = detail;
-		const tasks = run.taskIds;
-		replace(
-			root,
-			h(
-				"div",
-				{ class: "page-head" },
-				h(
-					"div",
-					{},
-					h("p", { class: "eyebrow" }, h("a", { href: `#/${queuePath(key)}` }, detail.queueName), " · run"),
-					h("h1", {}, dateTime(run.startedAt)),
-					h(
-						"p",
-						{ class: "lede mono", style: "font-size: 13px" },
-						[
-							run.id,
-							run.tiers?.strong
-								? `decider ${shortModel(run.tiers.decider)}, strong ${shortModel(run.tiers.strong)}, fast ${shortModel(run.tiers.fast)}`
-								: shortModel(run.model),
-							run.sandboxChecks === false ? "checks on this machine" : "checks in sandboxes when signed in",
-						].join(" · "),
-					),
-				),
-				h(
-					"div",
-					{ class: "row" },
-					run.finishedAt
-						? statusChip("verified", (run.stopReason ?? "finished").replaceAll("_", " "))
-						: live()
-							? statusChip("running", "running")
-							: statusChip("paused", "stopped without finishing"),
+		const lede = [
+			run.id,
+			run.tiers?.strong
+				? `decider ${shortModel(run.tiers.decider)}, strong ${shortModel(run.tiers.strong)}, fast ${shortModel(run.tiers.fast)}`
+				: shortModel(run.model),
+			run.sandboxChecks === false ? "checks on this machine" : "checks in sandboxes when signed in",
+		].join(" · ");
+		show(heading, JSON.stringify([detail.queueName, run.startedAt, lede]), () =>
+			replace(
+				heading,
+				h("p", { class: "eyebrow" }, h("a", { href: `#/${queuePath(key)}` }, detail?.queueName), " · run"),
+				h("h1", {}, dateTime(run.startedAt)),
+				h("p", { class: "lede mono row", style: "font-size: 13px" }, h("span", {}, lede), copyId),
+			),
+		);
+		const state = run.finishedAt
+			? ["verified", (run.stopReason ?? "finished").replaceAll("_", " ")]
+			: live()
+				? ["running", "running"]
+				: ["paused", "stopped without finishing"];
+		show(
+			pills,
+			JSON.stringify([state, run.costUsd, run.bound, run.finishedAt, live(), detail.attached, pricesNote()]),
+			() =>
+				replace(
+					pills,
+					statusChip(state[0] ?? "", state[1]),
 					h("span", { class: "pill", title: pricesNote() }, `${usd(run.costUsd)} spent`),
 					run.bound
 						? h(
@@ -130,86 +282,109 @@ export function runView(key: string, runId: string, openOn?: string): View {
 						: null,
 					h("span", { class: "pill" }, run.finishedAt ? duration(run.finishedAt - run.startedAt) : "live"),
 					// D-64: a run this panel started on Free stops when the panel closes.
-					live() && detail.attached
+					live() && detail?.attached
 						? h("span", { class: "pill", title: ATTACHED_RUN_LIVE }, "attached to the panel")
 						: null,
-					live()
-						? confirmButton("Stop the run", "Click again to stop", () =>
-								act(
-									() => api.post(`${queuePath(key)}/stop`),
-									"Stopping. Running attempts go back to the queue.",
-									refresh,
-								),
-							)
-						: null,
 				),
-			),
-			h(
-				"div",
-				{ class: "row", role: "tablist" },
-				h(
-					"button",
-					{
-						type: "button",
-						role: "tab",
-						class: tab === "timeline" ? "primary" : "",
-						"aria-selected": String(tab === "timeline"),
-						onclick: () => setTab("timeline"),
-					},
-					"Timeline",
-				),
-				h(
-					"button",
-					{
-						type: "button",
-						role: "tab",
-						class: tab === "tasks" ? "primary" : "",
-						"aria-selected": String(tab === "tasks"),
-						onclick: () => setTab("tasks"),
-					},
-					`Tasks · ${tasks.length}`,
-				),
-				h(
-					"button",
-					{
-						type: "button",
-						role: "tab",
-						class: tab === "report" ? "primary" : "",
-						"aria-selected": String(tab === "report"),
-						disabled: !detail.reportHtml,
-						title: detail.reportHtml ? "" : "The report is written when the run ends",
-						onclick: () => setTab("report"),
-					},
-					"Report",
-				),
-				tab === "timeline" && tasks.length > 1
-					? h(
-							"select",
-							{
-								"aria-label": "Show one task",
-								style: "width: auto",
-								onchange: (event: Event) => {
-									taskFilter = (event.target as HTMLSelectElement).value;
-									renderTimeline();
-								},
-							},
-							h("option", { value: "" }, "All tasks"),
-							tasks.map((task) => h("option", { value: task, selected: task === taskFilter }, task)),
-						)
-					: null,
-				tab === "timeline" ? search : null,
-			),
-			tab === "timeline" ? h("div", { class: "card" }, timeline) : tab === "tasks" ? tasksBox : reportBox,
 		);
-		if (tab === "timeline") renderTimeline();
-		else if (tab === "tasks") renderTasks();
-		else renderReport();
+		stop.hidden = !live();
+		for (const { id, label } of TABS) {
+			const button = tabButtons.get(id);
+			if (!button) continue;
+			const selected = tab === id;
+			button.className = selected ? "primary" : "";
+			button.setAttribute("aria-selected", String(selected));
+			button.tabIndex = selected ? 0 : -1;
+			if (id === "tasks") button.textContent = `${label} · ${run.taskIds.length}`;
+			if (id === "report") {
+				button.disabled = !detail.reportHtml;
+				button.title = detail.reportHtml ? "" : "The report is written when the run ends";
+			}
+		}
+		panel.setAttribute("aria-labelledby", `run-tab-${tab}`);
+		toolbar.hidden = tab !== "timeline";
+		show(taskSelect, JSON.stringify(run.taskIds), () =>
+			replace(
+				taskSelect,
+				h("option", { value: "" }, "All tasks"),
+				run.taskIds.map((task) => h("option", { value: task, selected: task === taskFilter }, task)),
+			),
+		);
+		taskSelect.hidden = run.taskIds.length < 2;
+		drawChips();
+		show(panel, tab, () => {
+			if (tab === "timeline") replace(panel, timelineCard);
+			else if (tab === "tasks") replace(panel, tasksBox);
+			else replace(panel, reportBox);
+		});
+		if (tab === "report") renderReport();
+		if (!mounted) {
+			mounted = true;
+			replace(
+				root,
+				h("div", { class: "page-head" }, heading, h("div", { class: "row" }, pills, stop)),
+				tablist,
+				toolbar,
+				panel,
+			);
+		}
+	}
+
+	/**
+	 * A chip for every type of record the run wrote, with how many; none pressed shows them all. A chip stays the same
+	 * button as its count grows, so one a keyboard is on keeps its focus.
+	 */
+	function drawChips(): void {
+		const counts = store.types;
+		const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+		const names = Object.keys(counts).sort();
+		const chip = (name: string, label: string, pressed: boolean) => {
+			let button = chipButtons.get(name);
+			if (!button) {
+				button = h("button", { type: "button", "data-type": name, onclick: () => toggleType(name) });
+				chipButtons.set(name, button);
+			}
+			button.className = `chip${pressed ? " active" : ""}`;
+			button.setAttribute("aria-pressed", String(pressed));
+			if (button.textContent !== label) button.textContent = label;
+			return button;
+		};
+		const wanted = [
+			chip("", `All · ${total.toLocaleString()}`, types.size === 0),
+			...names.map((name) =>
+				chip(name, `${name.replace(".", " ")} · ${(counts[name] ?? 0).toLocaleString()}`, types.has(name)),
+			),
+		];
+		show(chips, JSON.stringify(names), () => {
+			const focused = [...chipButtons.values()].find((button) => button === document.activeElement);
+			replace(chips, wanted);
+			focused?.focus();
+		});
+	}
+
+	function toggleType(name: string): void {
+		if (name === "") types = new Set();
+		else if (types.has(name)) types.delete(name);
+		else types.add(name);
+		drawChips();
+		void reopen();
+	}
+
+	function setTab(next: RunTab): void {
+		tab = next;
+		render();
+		if (next === "tasks") void loadTasks();
+		if (next === "timeline") timeline.render();
 	}
 
 	function renderTasks(): void {
 		if (!detail) return;
 		const byId = new Map((queue?.tasks ?? []).map((task) => [task.id, task]));
-		const rows = detail.run.taskIds.map((id) => ({ id, task: byId.get(id), usage: usageOf(events, id) }));
+		const rows = detail.run.taskIds.map((id) => ({
+			id,
+			task: byId.get(id),
+			usage: usage?.tasks[id] ?? EMPTY_USAGE,
+		}));
 		replace(
 			tasksBox,
 			table(
@@ -311,66 +486,15 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		);
 	}
 
-	function setTab(next: RunTab): void {
-		tab = next;
-		render();
-		if (next === "tasks") void loadQueue();
-	}
-
-	function renderTimeline(): void {
-		const needle = search.value.trim().toLowerCase();
-		const shown = (
-			taskFilter ? events.filter((event) => !event.taskId || event.taskId === taskFilter) : events
-		).filter((event) => !needle || `${event.taskId ?? ""} ${describe(event)}`.toLowerCase().includes(needle));
-		const entries = groupProgress(shown);
-		const hidden = Math.max(0, entries.length - drawn);
-		replace(
-			timeline,
-			hidden > 0
-				? h(
-						"li",
-						{ class: "event" },
-						h(
-							"button",
-							{
-								type: "button",
-								class: "quiet",
-								onclick: () => {
-									drawn += TIMELINE_PAGE;
-									renderTimeline();
-								},
-							},
-							`Show ${plural(Math.min(hidden, TIMELINE_PAGE), "earlier line")} (${hidden} not shown)`,
-						),
-					)
-				: null,
-			entries
-				.slice(hidden)
-				.map((entry) =>
-					h(
-						"li",
-						{ class: `event ${MAJOR.has(entry.event.type) ? "major" : ""}` },
-						h("time", { datetime: entry.event.ts }, clock(entry.event.ts)),
-						h("span", { class: "dot", "aria-hidden": "true" }),
-						h(
-							"div",
-							{ class: "what" },
-							entry.event.taskId ? h("span", { class: "task" }, entry.event.taskId) : null,
-							entry.turns ? describeTurns(entry.turns) : describe(entry.event),
-							entry.turns ? null : details(entry.event),
-						),
-					),
-				),
-		);
-	}
-
 	function renderReport(): void {
-		if (!detail?.reportHtml) {
-			replace(reportBox, h("p", { class: "faint" }, "The report is written when the run ends."));
-			return;
-		}
-		// The server renders the report with raw HTML escaped and only safe links kept.
-		reportBox.innerHTML = detail.reportHtml;
+		show(reportBox, detail?.reportHtml ?? "", () => {
+			if (!detail?.reportHtml) {
+				replace(reportBox, h("p", { class: "faint" }, "The report is written when the run ends."));
+				return;
+			}
+			// The server renders the report with raw HTML escaped and only safe links kept.
+			reportBox.innerHTML = detail.reportHtml;
+		});
 	}
 
 	return {
@@ -378,268 +502,32 @@ export function runView(key: string, runId: string, openOn?: string): View {
 		get title() {
 			return detail ? `${detail.queueName} · run` : runId;
 		},
-		load: refresh,
+		async load() {
+			// The newest page first, then the run's summary from where that page ends: the page never holds the whole log.
+			await store.open(filter());
+			const from = store.next;
+			apply({ ...(await api.get<PanelRunDetail>(`${path}?from=${from}`)), from });
+			if (tab === "tasks") void loadTasks();
+		},
 		onChange() {
-			// The records come on the stream; only the Tasks tab reads the queue again.
-			if (tab === "tasks") void loadQueue();
+			// The records come on the stream; only the Tasks tab reads again.
+			if (tab === "tasks") void loadTasks();
 		},
 		stream() {
 			return {
-				path: `${path}/stream?from=${events.length}`,
+				path: `${path}/stream?from=${store.next}`,
 				on: { records: (data) => apply(JSON.parse(data) as PanelRunTail) },
 			};
 		},
-		dispose() {},
+		dispose() {
+			window.clearTimeout(searchTimer);
+			timeline.dispose();
+		},
 	};
 }
 
-interface TaskUsage {
-	turns?: number;
-	costUsd?: number;
-	/** The attempts a budget stopped, and which budget (AttemptRecord.budget). */
-	bound: Array<{ attempt: number; budget: PanelBudget }>;
-	attempts: number;
-	handoffs: number;
-	consults: number;
-	controls: number;
-	outcome?: string;
-	review?: string;
-}
-
-/** What one task used and met in this run, from its events. */
-function usageOf(events: readonly PanelEvent[], taskId: string): TaskUsage {
-	const usage: TaskUsage = { bound: [], attempts: 0, handoffs: 0, consults: 0, controls: 0 };
-	for (const event of events) {
-		if (event.taskId !== taskId) continue;
-		if (event.type === "attempt.progress") {
-			usage.turns = num(event.turn) ?? usage.turns;
-			usage.costUsd = num(event.costUsd) ?? usage.costUsd;
-		} else if (event.type === "attempt.started") {
-			usage.attempts++;
-		} else if (event.type === "attempt.handoff") {
-			usage.handoffs++;
-		} else if (event.type === "consult.request") {
-			usage.consults++;
-		} else if (event.type === "control.applied") {
-			usage.controls++;
-		} else if (event.type === "attempt.finished") {
-			usage.outcome = text(event.outcome);
-			const budget = budgetOf(event);
-			if (budget) usage.bound.push({ attempt: num(event.attempt) ?? 1, budget });
-		} else if (event.type === "review.final") {
-			usage.review = text(event.summary) || (event.skipped ? "review skipped" : "reviewed");
-		}
-	}
-	return usage;
-}
-
-/** The budget an `attempt.finished` record says stopped the attempt, when it names one. */
-function budgetOf(event: PanelEvent): PanelBudget | undefined {
-	return event.budget === "turns" || event.budget === "spend" || event.budget === "time" ? event.budget : undefined;
-}
+const EMPTY_USAGE: PanelRunTaskUsage = { bound: [], attempts: 0, handoffs: 0, consults: 0, controls: 0 };
 
 function budgetCell(label: string, used: number | undefined, limit: number | undefined): HTMLElement {
 	return h("div", { class: "meter-cell" }, h("span", { class: "num small" }, label), meter(used, limit, label));
-}
-
-function text(value: unknown): string {
-	return typeof value === "string" ? value : "";
-}
-
-function num(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-export function describe(event: PanelEvent): string {
-	switch (event.type) {
-		case "run.started": {
-			const tiers =
-				event.tiers && typeof event.tiers === "object" ? (event.tiers as Record<string, unknown>) : undefined;
-			const routed = tiers && text(tiers.strong) && text(tiers.strong) !== text(tiers.fast);
-			return routed
-				? `Run started, routing between ${shortModel(text(tiers.strong))} and ${shortModel(text(tiers.fast))} with ${shortModel(text(tiers.decider))} deciding, base ${text(event.base) || DASH}`
-				: `Run started on ${shortModel(text(event.model)) || "the default model"}, base ${text(event.base) || DASH}`;
-		}
-		case "run.finished":
-			return `Run finished: ${num(event.verified) ?? 0} verified, ${num(event.parked) ?? 0} parked, ${num(event.retried) ?? 0} retried, ${usd(num(event.costUsd))} (${text(event.stopReason) || "done"})`;
-		case "route.assigned":
-			return `Routed to the ${text(event.tier)} tier, ${shortModel(text(event.model))}${text(event.row) ? ` (${text(event.row)})` : ""}`;
-		case "attempt.started":
-			return `Attempt ${num(event.attempt) ?? 1} started on ${text(event.branch)}`;
-		case "attempt.progress":
-			return `Turn ${num(event.turn) ?? DASH} · ${usd(num(event.costUsd))} · ${num(event.toolCalls) ?? 0} tool calls${event.changed ? " · worktree changed" : ""}`;
-		case "attempt.finished": {
-			const budget = budgetOf(event);
-			return `Attempt ${num(event.attempt) ?? 1} ended: ${text(event.outcome)}, ${num(event.turns) ?? 0} turns, ${usd(num(event.costUsd))}${budget ? `; its ${BUDGET_WORDS[budget]} budget bound` : ""}`;
-		}
-		case "attempt.stuck":
-			return `Looked stuck (${text(event.signal)}): ${firstLine(text(event.detail))}`;
-		case "attempt.viability":
-			return event.viable
-				? "Its model said the task can still be finished"
-				: `Its model said the task cannot be finished: ${firstLine(text(event.reason))}`;
-		case "attempt.handoff":
-			return "Started a fresh session";
-		case "consult.request":
-			return `Consulted the Decider: ${text(event.reason).replaceAll("_", " ")}${event.skipped ? " (not asked: budget)" : ""}`;
-		case "consult.direction":
-			return `The Decider says ${text(event.direction).replaceAll("_", " ") || "nothing"}${text(event.instructions) ? `: ${firstLine(text(event.instructions))}` : ""}`;
-		case "check.sandbox":
-			return `Checks ran in a sandbox for ${num(event.minutes) ?? 0} min`;
-		case "check.fallback":
-			return `Checks ran on this machine: ${firstLine(text(event.reason))}`;
-		case "check.tests": {
-			const tests = num(event.tests) ?? 0;
-			const failed = num(event.failed) ?? 0;
-			const skipped = num(event.skipped) ?? 0;
-			return `${text(event.command)}: ${tests - failed - skipped} passed, ${failed} failed, ${skipped} skipped`;
-		}
-		case "check.artifact":
-			return `Kept ${text(event.kind)} ${text(event.path)}`;
-		case "fix.tried": {
-			// REPO-06: the failing setup command the task was chosen to fix, and how it went on the task's branch. Since
-			// REPO-12 it is one of the task's gates, so a verified task has passed it; older runs tried it once more after.
-			const command = text(event.command);
-			const branch = text(event.branch);
-			if (text(event.outcome) === "passed") {
-				return `${command} passes on ${branch}; it becomes a gate once that branch is merged`;
-			}
-			return text(event.outcome) === "not tried"
-				? `Could not try ${command} on ${branch}: ${firstLine(text(event.detail))}`
-				: `${command} still fails on ${branch} (${firstLine(text(event.detail))}), so it is still not a gate`;
-		}
-		case "quota.tick":
-			return `Sandbox minutes: ${num(event.taskMinutes) ?? 0} of ${num(event.taskLimit) ?? DASH} for the task, ${num(event.dayMinutes) ?? 0} of ${num(event.dayLimit) ?? DASH} today`;
-		case "review.final":
-			return `${event.taskId ? "Task" : "Run"} reviewed by the Decider${text(event.summary) ? `: ${firstLine(text(event.summary), 160)}` : ""}`;
-		case "task.verified":
-			return "Verified";
-		case "task.parked":
-			return `Parked: ${firstLine(text(event.reason))}`;
-		case "task.retry":
-			return `Not verified (${text(event.outcome)}); one more attempt`;
-		case "task.requeued":
-			return `Back in the queue: ${firstLine(text(event.reason))}`;
-		case "task.interrupted":
-			return "Interrupted; back in the queue";
-		case "task.cancelled":
-			return `Cancelled by a person${text(event.note) ? `: ${firstLine(text(event.note))}` : ""}`;
-		case "control.applied":
-			return describeControl(event);
-		case "policy.block":
-			return `A policy refused an action${text(event.command) ? `: ${firstLine(text(event.command))}` : ""}`;
-		default:
-			return event.type.replaceAll(".", " ");
-	}
-}
-
-function describeControl(event: PanelEvent): string {
-	switch (text(event.action)) {
-		case "message":
-			return "Received a person's message";
-		case "budget": {
-			const parts = [
-				num(event.turns) ? `${num(event.turns)} turns` : "",
-				num(event.usd) ? usd(num(event.usd)) : "",
-			].filter(Boolean);
-			return `A person changed the budget${parts.length ? ` to ${parts.join(" and ")}` : ""}`;
-		}
-		case "cancel":
-			return "A person cancelled the task; stopping at the end of the turn";
-		default:
-			return "Applied a person's command";
-	}
-}
-
-function details(event: PanelEvent): Child {
-	const lines: Child[] = [];
-	if (event.type === "attempt.finished" && Array.isArray(event.gates)) {
-		lines.push(
-			h(
-				"div",
-				{ class: "term" },
-				(event.gates as Array<Record<string, unknown>>).map((gate) => {
-					const ok = gate.exitCode === 0 && gate.timedOut !== true;
-					return h(
-						"div",
-						{},
-						h("span", { class: ok ? "pass" : "block" }, ok ? "✓ " : "✗ "),
-						`${text(gate.command)}  `,
-						h("span", { class: "dim" }, duration(num(gate.durationMs))),
-					);
-				}),
-			),
-		);
-		if (text(event.detail)) lines.push(h("div", { class: "term log" }, text(event.detail)));
-	}
-	if (event.type === "review.final") {
-		if (text(event.summary)) lines.push(h("p", {}, text(event.summary)));
-		if (Array.isArray(event.needsYou) && event.needsYou.length > 0) {
-			lines.push(
-				h("span", { class: "eyebrow" }, "Needs you"),
-				h(
-					"ul",
-					{},
-					(event.needsYou as unknown[]).map((item) => h("li", {}, text(item))),
-				),
-			);
-		}
-		if (Array.isArray(event.changes) && event.changes.length > 0) {
-			lines.push(
-				h("span", { class: "eyebrow" }, "Changes"),
-				h(
-					"ul",
-					{},
-					(event.changes as Array<Record<string, unknown>>).map((change) =>
-						h(
-							"li",
-							{},
-							h("code", {}, text(change.path)),
-							` ${change.major ? "major" : "minor"}: ${text(change.reason)}`,
-						),
-					),
-				),
-			);
-		}
-	}
-	if (event.type === "consult.direction" && text(event.instructions).length > 80) {
-		lines.push(h("p", { style: "white-space: pre-wrap" }, text(event.instructions)));
-	}
-	if (event.type === "task.parked" && text(event.reason).includes("\n")) {
-		lines.push(h("div", { class: "term log" }, text(event.reason)));
-	}
-	if (lines.length === 0) return null;
-	return h("details", {}, h("summary", {}, "details"), h("div", { class: "detail stack" }, lines));
-}
-
-interface TimelineEntry {
-	event: PanelEvent;
-	/** A run of consecutive turn updates from one task, shown as one line. */
-	turns?: PanelEvent[];
-}
-
-export function groupProgress(events: readonly PanelEvent[]): TimelineEntry[] {
-	const entries: TimelineEntry[] = [];
-	for (const event of events) {
-		const last = entries.at(-1);
-		if (event.type === "attempt.progress" && last?.turns && last.event.taskId === event.taskId) {
-			last.turns.push(event);
-			continue;
-		}
-		entries.push(event.type === "attempt.progress" ? { event, turns: [event] } : { event });
-	}
-	return entries;
-}
-
-function describeTurns(turns: PanelEvent[]): string {
-	const first = turns[0];
-	const last = turns.at(-1);
-	if (!first || !last) return "";
-	const tools = turns.reduce((total, turn) => total + (num(turn.toolCalls) ?? 0), 0);
-	const changed = turns.some((turn) => turn.changed === true);
-	const span =
-		turns.length === 1
-			? `Turn ${num(first.turn) ?? DASH}`
-			: `Turns ${num(first.turn) ?? DASH}–${num(last.turn) ?? DASH}`;
-	return `${span} · ${usd(num(last.costUsd))} so far · ${tools} tool calls${changed ? " · worktree changed" : ""}`;
 }

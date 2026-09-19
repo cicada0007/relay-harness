@@ -419,6 +419,7 @@ export class PanelState {
 			...(live?.attached ? { attached: true } : {}),
 			events: log.events.slice(Math.max(0, from)),
 			next: log.events.length,
+			generation: log.generation,
 			...(reportText ? { reportHtml: renderReport(reportText) } : {}),
 		};
 	}

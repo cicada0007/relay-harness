@@ -63,15 +63,15 @@ The server holds no task titles, prompts, file paths, branch names or run logs, 
 
 Nothing it holds is a second source of truth. A SQLite index comes only if that stops meeting DASHBOARD §11's targets, and it can be rebuilt from the logs, as the brief says. Since DASH-04, tests hold every target (`packages/coding-agent/test/panel-perf.test.ts`) on logs they generate: §14's fixture runs, 5,000 runs over ten repositories, and a day-long run of exactly 15,000 records. Measured on 19 Sep 2026 on a laptop (D-53's amendments):
 - listing 5,001 runs: about 70 ms once read, against 300 ms, and about 300 ms for the first read, which the panel does at start (DASH-03 left these at about 100 ms and 580 ms);
-- a 15,000-event run detail: about 30 ms for a log not read yet, 10 ms for one already read, over loopback;
+- a 15,000-event run page's first data: about 20 ms for a log not read yet, 3 ms for one already read, over loopback: the newest 200 events, then the run's summary (DASH-05; the whole log, 2.4 MB, took about 30 ms and 10 ms before);
 - a record reaches an open page in under two seconds, which a test holds to;
-- that run's page, first paint: about 150 ms with the panel's own script run in Node over a stand-in document (there is no headless browser in the repository), and about 175 ms in Chrome, most of it the shell's queue list and the run's 2.4 MB of records. Drawing all 15,000 lines took about 3.6 s, so the timeline is paged (below).
+- that run's page, first paint: about 120 ms with the panel's own script run in Node over a stand-in document (there is no headless browser in the repository; DASH-04 measured about 150 ms there and 175 ms in Chrome when the page took the whole log). Drawing all 15,000 lines took about 3.6 s, so the timeline is paged and windowed (below).
 
 **The frontend is small and has no framework.**
 - Static HTML plus TypeScript modules, bundled by the harness's existing esbuild step (`packages/coding-agent/scripts/bundle.mjs`).
 - One stylesheet in Relay's design tokens, with light and dark themes and verdict colours only inside terminal blocks.
-- Keyboard first: j/k, /, Enter.
-- The run timeline is paged, not virtualised. It draws the latest 200 lines, with each task's consecutive turn updates folded into one line, and **Show 200 earlier lines** adds more; search and the task filter look through every event. A live run's page reads the log once and then gets only the records appended since, pushed over the run's own stream.
+- Keyboard first: j/k, /, Enter; every control is a native button, link, field or menu, and a test drives the run page by keyboard. Text meets WCAG AA contrast in both themes, which a test computes from the stylesheet (DASH-05).
+- The run timeline is paged and windowed (DASH-05). The page asks `…/events` for the newest 200 events and for 200 more as the reader scrolls up, and draws only the lines in view and 25 either side, with spacers for the rest. Each attempt's consecutive turn updates fold into one line, across pages. The type chips, the task, the search and Go to turn ask the server, which pages by the same rule the page applies to what the run's own stream pushes, so they look through the whole run.
 - No React: the panel is optional and must stay small, and the last dashboard was vanilla too.
 
 ## 2. Where this plan changes the brief
@@ -275,7 +275,8 @@ GET  /api/runs?repo=&state=&model=&window=&from=&to=&bound=   filtered as the Ru
 GET  /api/usage?from=&to=&group=day|repo|model     spend between two UTC days, from the reports' events (DASH-06)
 GET  /api/prices                           the price sheet's date, and this machine's models.json (DASH-06)
 GET  /api/runs/{repo}/{runId}              run.started, tasks, costs, report
-GET  /api/runs/{repo}/{runId}/events?since=offset
+GET  /api/queues/{repo}/runs/{runId}/events?before=&after=&type=&task=&q=&limit=&turn=   pages of 200 (DASH-05)
+GET  /api/queues/{repo}/runs/{runId}/tasks what each task used in the run (DASH-05)
 GET  /api/sessions, /api/sessions/{id}     through the daemon client
 POST /api/runs/{repo}/{runId}/control      pause | stop | message | budget          P2
 GET  /api/repos, /api/repos/{repo}/blueprint

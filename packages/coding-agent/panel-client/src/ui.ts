@@ -2,7 +2,9 @@
 
 import type { PanelBudget, PanelParkedRate, PanelPriceSheet, PanelRunStart } from "../../src/panel/api-types.js";
 import { type Child, confirmButton, h, toast } from "./dom.js";
-import { DASH, dateTime } from "./format.js";
+import { BUDGET_WORDS, DASH, dateTime } from "./format.js";
+
+export { BUDGET_WORDS };
 
 /** Said beside every control that starts a run, on Free, before it starts (D-64). */
 export const ATTACHED_RUN_NOTE =
@@ -185,13 +187,6 @@ export function parkedRateText(rate: PanelParkedRate): string {
 	if (rate.finished === 0) return `no task finished in the last ${rate.windowDays} days, so no parked rate yet`;
 	return `parked ${rate.parked} of the ${rate.finished} tasks that finished in the last ${rate.windowDays} days (${Math.round((rate.parked / rate.finished) * 100)}%)`;
 }
-
-/** What each budget that can stop an attempt is called on the page. */
-export const BUDGET_WORDS: Record<PanelBudget, string> = {
-	turns: "turns",
-	spend: "spend",
-	time: "time",
-};
 
 /** "turns ×2 · spend", or a dash: how many of a run's attempts each budget stopped. */
 export function boundLabel(bound: Partial<Record<PanelBudget, number>> | undefined): string {

@@ -46,6 +46,8 @@ was started; press Ctrl+C there to stop it. Run this again for another link.
 
 The left navigation follows the brief's order, with Usage after Repos. Every page is there on every plan. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `p` Repos, `c` Usage, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
 
+Every page reads in the light and the dark theme, which follows your system. Text meets WCAG AA contrast against what it is drawn on (4.5:1), and focus rings and the bars that carry numbers 3:1; a test computes both from the stylesheet's own colours, in both themes. Every control can be reached and used from the keyboard, with a visible focus ring (`test/panel-a11y.test.ts`).
+
 Every number that sums runs opens the runs behind it: a spend tile, a row by repository or by model, a day on Usage, a count on the status card. Every page that shows spend says the date of the price sheet it was worked out with, "Prices as of …". The prices are those of the model catalogue this build of Relay ships, and of your own `models.json` when you have one; the page names that file and when it last changed.
 
 ### Get started
@@ -132,7 +134,11 @@ Every queue run on the machine, filterable by repository, state, model, date and
 - `GET /api/runs` takes the same filters as query parameters (`repo`, `state`, `model`, `window`, `from`, `to`, `bound`).
 
 A run opens on:
-- **Timeline:** every event in words, followed live, with search. Turns are grouped, and the checks, consults and Decider reviews open for detail. The page reads the run's log once; after that, the run's own live stream sends only the records appended since, within a second or two of the run writing them, and the timeline keeps growing while you search it. It shows the latest 200 lines; **Show 200 earlier lines** adds more, and search looks through the whole run.
+- **Timeline:** every event in words, newest last, followed live. It scrolls in its own pane and draws only the lines in view and a few dozen either side, so a day-long run of 15,000 events opens and scrolls like a short one (DASH-05). It opens on the newest 200 events; scrolling to the top, or **Show 200 earlier events**, loads the 200 before, keeping your place. The run's own live stream adds each event within a second or two of the run writing it, and the pane follows them while it is at the bottom. The turns of one attempt fold into one line, across pages as they load, and checks, consults and Decider reviews open for detail.
+  - **Filters.** A chip for each type of event the run wrote, with how many: press one or several to see only those, or All for every type. The task menu and the search narrow it too. Each filter asks the panel for pages of what it keeps, so a search looks through the whole run, not only what is loaded, and new events that match keep arriving.
+  - **Go to turn.** Type a turn and press Enter: the timeline goes to that turn of the latest attempt that reached it (of the task chosen, when one is), loading the pages in between, and marks its line. **Latest** goes back to the end and follows new events again.
+  - **By keyboard.** Every control is a button, link, field or menu. The arrow keys move between the Timeline, Tasks and Report tabs. The pane takes focus, so the arrow keys, Page Up and Home scroll it.
+  - `GET /api/queues/<owner>/<name>/runs/<id>/events` pages a run's events, each with its index in the log: `before=<index>` gives the newest events below it (without a cursor, below the end), `after=<index>` the oldest above it, and `type` (comma-separated or repeated), `task` and `q` keep only what the timeline's filters keep. `limit` is at most 200; `turn=<n>` also answers where turn n is. The answer counts the matching events on either side of the page and each type the run wrote. It pages the events the panel already holds, so asking never reads the log again. `…/tasks` sums what each task used in the run, for the Tasks tab.
 - **Tasks:** each task's turns and spend against its budget, its attempts, fresh sessions, consults and commands, how it ended, the budget that bound each attempt a budget stopped, and the Decider's review.
 - **Report:** the run report.
 
@@ -288,13 +294,13 @@ The panel has no database. It reads the run logs the engine writes: every one wh
 | What | Target | Measured on 19 Sep 2026, on a laptop |
 |---|---|---|
 | The Runs list, once the logs are read | under 300 ms | about 70 ms; the first read, at start, about 300 ms |
-| A run page's first data | under 1 s | about 30 ms for a log not read yet, 10 ms for one already read |
-| A run page's first paint | under 1 s | about 150 ms, most of it the page's first two requests; about 175 ms in Chrome |
+| A run page's first data | under 1 s | about 20 ms for a log not read yet, 3 ms for one already read: the newest 200 events, then the run's summary |
+| A run page's first paint | under 1 s | about 120 ms |
 | A new record reaching an open page | under 2 s | held by a test |
 
 Tests hold every target (`test/panel-perf.test.ts`; the last one is in `test/panel.test.ts`):
 - Each timing is the median of several tries against a real panel server on a loopback port, over a scratch folder of runs made by the test.
-- First paint runs the page's own script, the one the panel serves, in Node, over a minimal stand-in for the browser's document. Every request, every parse and every element the page builds is real. The browser's own layout and painting are not measured, and the repository has no headless browser to drive. That part stays small: a run page draws its latest 200 lines, however long the run.
+- First paint runs the page's own script, the one the panel serves, in Node, over a minimal stand-in for the browser's document. Every request, every parse and every element the page builds is real. The browser's own layout and painting are not measured, and the repository has no headless browser to drive. That part stays small: a run page asks for its newest 200 events and draws only the lines in view and 25 either side, however long the run (DASH-05).
 - The same tests check each run's summary against values counted by hand: turns, spend, and which budget stopped an attempt. The fixture runs are:
   - a 30-turn run;
   - a 2,000-turn run with a fresh session part-way;

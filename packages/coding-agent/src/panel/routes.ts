@@ -41,6 +41,7 @@ import type {
 	PanelOverview,
 	PanelRunStart,
 	PanelRunsIndex,
+	PanelRunTasks,
 } from "./api-types.js";
 import type { AuditLog } from "./audit.js";
 import type { CliJobs, CliJobView } from "./cli-jobs.js";
@@ -74,11 +75,13 @@ import {
 	type VerifyJobs,
 	writeBlueprintText,
 } from "./repos-view.js";
+import { eventsPage, eventsQueryOf } from "./run-events.js";
 import { runFiltersOf, runMatches } from "./run-filters.js";
 import { readPanelPreferences, readSafety, readSettingsView, writePanelPreferences } from "./settings-view.js";
 import { type ProviderSignIns, type RelaySignIn, readSetup, type SetupServices, setDefaultModel } from "./setup.js";
 import type { PanelState } from "./state.js";
 import type { TaskSuggestions } from "./suggestions.js";
+import { taskUsageOf } from "./timeline.js";
 import { computeUsage, usageQuery } from "./usage.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -566,9 +569,17 @@ async function queueRoute(
 			}
 			break;
 		case "runs":
-			if (id && method === "GET") {
+			if (!id || method !== "GET") break;
+			if (action === undefined) {
 				const from = Number.parseInt(url.searchParams.get("from") ?? "0", 10);
 				return (await state.runDetail(key, id, Number.isFinite(from) ? from : 0)) ?? notFound("run");
+			}
+			if (rest.length === 5 && (action === "events" || action === "tasks")) {
+				// DASH-05: pages of the records the panel already holds for the run, and each task's use of it.
+				const query = action === "events" ? eventsQueryOf(url.searchParams) : undefined;
+				const log = await state.runLog(key, id);
+				if (!log || log.events.length === 0) return notFound("run");
+				return query ? eventsPage(log, query) : ({ tasks: taskUsageOf(log.events) } satisfies PanelRunTasks);
 			}
 			break;
 	}
