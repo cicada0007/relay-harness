@@ -31,6 +31,7 @@ import type {
 import { reportHref, reportIdOf } from "../../../src/panel/report-filters.js";
 import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
+import { lineArtifacts } from "../artifact-viewer.js";
 import { diffBlock } from "../diff.js";
 import { type Child, confirmButton, h, onEnter, replace, statusChip, toast } from "../dom.js";
 import {
@@ -85,7 +86,7 @@ const SEARCH_WAIT_MS = 250;
 export function runView(key: string, runId: string, openOn?: string, openTask?: string): View {
 	const path = `${queuePath(key)}/runs/${encodeURIComponent(runId)}`;
 	const store = new TimelineStore((query) => api.get<PanelRunEvents>(`${path}/events${query ? `?${query}` : ""}`));
-	// DASH-11: an attempt's lines open the session it worked in.
+	// DASH-11: an attempt's lines open the session it worked in. DASH-12: a check's lines open the file it kept.
 	const timeline = new TimelineView(store, (error) => toast(error.message, "error"), {
 		link: (event) =>
 			(event.type === "attempt.started" || event.type === "attempt.finished") && event.taskId
@@ -94,6 +95,7 @@ export function runView(key: string, runId: string, openOn?: string, openTask?: 
 						label: "Open session",
 					}
 				: undefined,
+		artifact: lineArtifacts(path),
 	});
 	const fields = new FieldSet();
 	let detail: PanelRunDetail | undefined;

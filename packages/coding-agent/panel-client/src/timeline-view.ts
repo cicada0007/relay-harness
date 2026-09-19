@@ -11,11 +11,14 @@
  *   of a jump) survives scrolling and new records.
  * - DASH-11: a page can give its lines a link (an attempt's Open session), and read the rest of a text a line cut to
  *   fit (a session's Show more). What Show more read is kept, so a line drawn again shows it still.
+ * - DASH-12: a line that names a file a check kept gets a button that opens it under the line (`artifact-viewer.ts`);
+ *   an open one stays open when the line is drawn again.
  */
 
-import type { PanelEvent } from "../../src/panel/api-types.js";
+import type { PanelArtifactView, PanelEvent } from "../../src/panel/api-types.js";
 import type { TimelineDetail, TimelineEntry } from "../../src/panel/timeline.js";
 import { describeEntry, EVENTS_PAGE, eventDetails, MAJOR_EVENTS } from "../../src/panel/timeline.js";
+import { artifactToggle, type LineArtifact, type RowArtifact } from "./artifact-viewer.js";
 import { h } from "./dom.js";
 import { bytes, clock, plural } from "./format.js";
 import type { TimelineStore } from "./timeline-store.js";
@@ -35,6 +38,8 @@ export interface TimelineHooks {
 	link?(event: PanelEvent): { href: string; label: string } | undefined;
 	/** Reads the whole of a text a line cut to fit. */
 	more?(event: PanelEvent): Promise<LineText>;
+	/** The file a check kept that a line names, which its button opens under it (DASH-12). */
+	artifact?(event: PanelEvent): LineArtifact | undefined;
 }
 
 /** What one line is drawn with besides its record. */
@@ -46,6 +51,8 @@ export interface RowExtras {
 	more?: () => Promise<LineText>;
 	/** Called once what it read is in place, and the line's height has changed. */
 	changed?: () => void;
+	/** The file it names, and whether it was open (DASH-12). */
+	artifact?: RowArtifact;
 }
 
 /** A line's height before it is drawn and measured: one line of text and its padding (`.event`). */
@@ -94,6 +101,8 @@ export class TimelineView {
 	private generation: number | undefined;
 	/** What Show more read, by line. */
 	private readonly expanded = new Map<string, LineText>();
+	/** The files lines opened, by line (DASH-12). */
+	private readonly artifacts = new Map<string, PanelArtifactView>();
 
 	constructor(
 		private readonly store: TimelineStore,
@@ -120,6 +129,11 @@ export class TimelineView {
 			"toggle",
 			(event) => {
 				const details = event.target as HTMLDetailsElement;
+				// A details inside a file a line opened is the file's own, not the line's.
+				if (details.closest(".artifact")) {
+					this.update();
+					return;
+				}
 				const key = details.closest<HTMLLIElement>("li.event")?.dataset.key;
 				if (!key) return;
 				if (details.open) this.opened.add(key);
@@ -166,6 +180,7 @@ export class TimelineView {
 		this.rows = new Map();
 		this.opened.clear();
 		this.expanded.clear();
+		this.artifacts.clear();
 		this.heights.clear();
 		this.measured++;
 		this.drawn = undefined;
@@ -285,16 +300,39 @@ export class TimelineView {
 		this.targetRow = targetRow;
 	}
 
-	/** A line's link, and its Show more: what it read is kept, and the line measured again. */
+	/** A line's link, its Show more and its file: what they read is kept, and the line measured again. */
 	private extrasFor(entry: TimelineEntry, key: string): RowExtras {
 		const { hooks } = this;
 		const link = hooks.link?.(entry.event);
 		const expanded = this.expanded.get(key);
 		const more = hooks.more;
 		const generation = this.store.generation;
+		const artifact = entry.turns ? undefined : hooks.artifact?.(entry.event);
+		const opened = this.artifacts.get(key);
 		return {
 			...(link ? { link } : {}),
 			...(expanded ? { expanded } : {}),
+			...(artifact
+				? {
+						artifact: {
+							...artifact,
+							...(opened ? { view: opened } : {}),
+							load: async () => {
+								try {
+									return await artifact.load();
+								} catch (error) {
+									this.failed(error instanceof Error ? error : new Error(String(error)));
+									throw error;
+								}
+							},
+							shown: (view) => {
+								if (view && generation === this.store.generation) this.artifacts.set(key, view);
+								else this.artifacts.delete(key);
+								this.update();
+							},
+						},
+					}
+				: {}),
 			...(more
 				? {
 						more: async () => {
@@ -428,6 +466,7 @@ function rowKey(entry: TimelineEntry): string {
 export function timelineRow(entry: TimelineEntry, open: boolean, extras: RowExtras = {}): HTMLLIElement {
 	const { event } = entry;
 	const details = entry.turns ? [] : eventDetails(event);
+	const file = extras.artifact ? artifactToggle(extras.artifact) : undefined;
 	return h(
 		"li",
 		{
@@ -444,6 +483,7 @@ export function timelineRow(entry: TimelineEntry, open: boolean, extras: RowExtr
 			event.taskId ? h("span", { class: "task" }, event.taskId) : null,
 			describeEntry(entry),
 			extras.link ? [" ", h("a", { class: "line-link", href: extras.link.href }, extras.link.label)] : null,
+			file ? [" ", file.button] : null,
 			details.length > 0
 				? h(
 						"details",
@@ -456,6 +496,7 @@ export function timelineRow(entry: TimelineEntry, open: boolean, extras: RowExtr
 						),
 					)
 				: null,
+			file?.box,
 		),
 	);
 }

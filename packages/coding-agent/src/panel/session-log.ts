@@ -88,27 +88,31 @@ export async function containedSessionFile(file: string, folders: readonly strin
 	);
 }
 
-function inside(root: string, file: string): boolean {
+/** Whether `file` is below `root`, both real paths. DASH-12's artifacts and subagents are held to it too. */
+export function inside(root: string, file: string): boolean {
 	const path = relative(root, file);
 	return path !== "" && !path.startsWith(`..${sep}`) && path !== ".." && !isAbsolute(path);
 }
 
 /**
  * Opens a contained file for reading, refusing a link put in its place since it was checked: the handle must be the
- * very file checked.
+ * very file checked. `real` is the real path a containment check gave, so it must still resolve to itself once the file
+ * is open: a folder on its way swapped for a link since (which O_NOFOLLOW, on the last name only, would not see) is
+ * refused too. `what` names it in a refusal; DASH-12 opens a run's artifacts and subagents' sessions the same way.
  */
-async function openContained(real: string): Promise<FileHandle> {
+export async function openContained(real: string, what = "session file"): Promise<FileHandle> {
 	const before = await lstat(real).catch(() => undefined);
 	let handle: FileHandle;
 	try {
 		handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 	} catch {
-		throw new SessionRefused(404, "The session file is no longer on this machine.");
+		throw new SessionRefused(404, `The ${what} is no longer on this machine.`);
 	}
 	const info = await handle.stat();
-	if (!before || !info.isFile() || info.dev !== before.dev || info.ino !== before.ino) {
+	const still = await realpath(real).catch(() => undefined);
+	if (!before || !info.isFile() || info.dev !== before.dev || info.ino !== before.ino || still !== real) {
 		await handle.close();
-		throw new SessionRefused(403, "The session file changed while it was being opened. Open it again.");
+		throw new SessionRefused(403, `The ${what} changed while it was being opened. Open it again.`);
 	}
 	return handle;
 }

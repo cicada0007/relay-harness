@@ -218,7 +218,15 @@ function viewFor(parts: string[], params: URLSearchParams): View {
 				const key = `${second}/${third}`;
 				if (fourth === "runs" && fifth && sixth === "sessions" && seventh && eighth && /^\d{1,6}$/u.test(eighth)) {
 					// DASH-11: an attempt's session, from its line on the run page or its row on the Runs page.
-					return attemptSessionView(key, fifth, seventh, Number(eighth), params.get("file") ?? undefined);
+					// DASH-12: `?agent=sub-…/sub-…` is one of its subagents' own sessions.
+					return attemptSessionView(
+						key,
+						fifth,
+						seventh,
+						Number(eighth),
+						params.get("file") ?? undefined,
+						params.get("agent") ?? undefined,
+					);
 				}
 				if (fourth === "runs" && fifth) {
 					return runView(key, fifth, params.get("tab") ?? undefined, params.get("task") ?? undefined);
