@@ -204,6 +204,10 @@ describe("relay queue add, list and rm", () => {
 		expect(printed()).toContain(
 			"Queue paused: lunch. The running attempt (t0001) stops at the end of the current turn and goes back to the queue; the next run resumes its session.",
 		);
+		// The attempt stops at the end of this turn, before it would read a message: refused, not lost.
+		await expect(runQueueCommand(["message", "t0001", "use the fixture"], repo)).rejects.toThrow(
+			"The queue is paused, so t0001 stops at the end of its turn before reading the message.",
+		);
 		expect(await runQueueCommand(["resume"], repo)).toBe(0);
 		expect(printed()).toContain(
 			`Queue resumed. The run working it (pid ${process.pid}) goes on, and t0001 does not pause.`,

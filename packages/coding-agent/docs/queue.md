@@ -138,7 +138,7 @@ Running attempts finish either way. A session waits for a usage limit only when 
 
 **Stopping and pausing:**
 - `relay queue stop` stops the run working the queue, as Ctrl+C does for a foreground run. Running attempts go back to the queue and resume on the next run.
-- `relay queue pause [reason]` makes the queue claim no more tasks, and pauses each attempt a run is working at the end of its turn. The attempt keeps its session and goes back to the queue without using up the attempt, the run stops with "the queue was paused", and the next run resumes the session where it stopped ([When a run stops](#when-a-run-stops)). A pause from [the panel](panel.md#pausing-a-run) or relayevals.com is the same pause.
+- `relay queue pause [reason]` makes the queue claim no more tasks, and pauses each attempt a run is working at the end of its turn. An attempt paused while it is still being prepared (its worktree or setup commands) stops before its session makes a call. The attempt keeps its session and goes back to the queue without using up the attempt, the run stops with "the queue was paused", and the next run resumes the session where it stopped ([When a run stops](#when-a-run-stops)). A pause from [the panel](panel.md#pausing-a-run) or relayevals.com is the same pause.
 - `relay queue resume` lifts the pause. An attempt still finishing the turn it was asked to pause at goes on instead. With no run working the queue, start one with `relay queue run`. A paused queue says so in the run report's Needs you.
 - `relay queue quarantine [reason]` pauses the queue and stops the run working it. Until `relay queue unquarantine`, the queue cannot be resumed or run.
 
@@ -146,7 +146,7 @@ Running attempts finish either way. A session waits for a usage limit only when 
 - `relay queue message <id> <text>` tells the running session something. It arrives as "A person watching the run says: ...".
 - `relay queue budget <id> ...` raises or lowers the attempt's budgets at once. A turn budget never drops below the turns already used plus one, and a raise that comes as the old budget runs out lets the attempt go on.
 - `relay queue cancel <id> [--note <text>]` stops the attempt at the end of its turn. The task is taken off the queue with the note; its worktree and branch are kept, and the report shows it as taken off the queue.
-- `relay queue pause` sends each running attempt a pause, and `relay queue resume` a resume for one still pausing (above).
+- `relay queue pause` sends each running attempt a pause, and `relay queue resume` a resume for one still pausing (above). While the queue is paused, `relay queue message` is refused: the attempt would stop before reading it, and the next run reads only what is sent after it starts.
 
 Each command the run applies is logged as `control.applied` and shown under Decisions and steering. Commands sent while no run works the queue are not applied.
 

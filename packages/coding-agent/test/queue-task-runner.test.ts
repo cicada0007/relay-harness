@@ -680,6 +680,47 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		);
 	});
 
+	it("stops an attempt paused while it was being prepared before its session makes a call (DASH-10)", async () => {
+		faux.setResponses([toolTurn("never_step", "call-never"), ...replies(4)]);
+		const { task } = await store.addTask({ title: "Paused early", brief: "Paused early", budgets: { turns: 3 } });
+		writeFileSync(join(stateDir, "supervisor.pid"), `${process.pid}\n`);
+		const neverStep = stepTool("never_step", "never.txt");
+		const model = faux.getModel();
+		const inner = new QueueTaskRunner({
+			agentDir,
+			sessionDir: join(stateDir, "sessions"),
+			model: `${model.provider}/${model.id}`,
+			limits: { gateRetries: 1 },
+			detectStuck: false,
+			controlDir: stateDir,
+			controlSince: 0,
+			customTools: [neverStep],
+		});
+		// The pause lands while the attempt is being prepared: the task is running, its session not yet started.
+		const runner: TaskRunner = {
+			async run(request) {
+				await pauseQueueWork(store, "before it starts");
+				return inner.run(request);
+			},
+		};
+		const events = new RunEventLog(join(root, "run"), "r1");
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir, events });
+
+		expect(summary).toMatchObject({ paused: 1, interrupted: 1, verified: 0, stopReason: "paused" });
+		const [saved] = (await store.read()).tasks;
+		expect(saved).toMatchObject({ status: "queued", attempts: 0 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["interrupted", 0]]);
+		// No turn ran after the pause: the scripted first turn's tool never wrote its file.
+		expect(existsSync(join(worktreesDir, task.id, "never.txt"))).toBe(false);
+		expect(loggedEvents(events).find((event) => event.type === "control.applied")).toMatchObject({
+			action: "pause",
+			atStart: true,
+			turn: 0,
+			reason: "before it starts",
+		});
+	});
+
 	it("goes on when a resume reaches the attempt before the turn it was paused in ends (DASH-10)", async () => {
 		faux.setResponses([toolTurn("changed_mind", "call-changed"), ...slowReplies(replies(6))]);
 		const { task } = await store.addTask({ title: "Keep going", brief: "Keep going", budgets: { turns: 3 } });

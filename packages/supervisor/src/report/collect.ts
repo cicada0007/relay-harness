@@ -769,6 +769,9 @@ function describeControl(event: LoggedEvent): string | undefined {
 		case "cancel":
 			return `a person cancelled the attempt${text(event.note) ? `: ${text(event.note)}` : ""}`;
 		case "pause":
+			if (event.atStart === true) {
+				return `a person paused the attempt, which stopped before its session made a model call${text(event.reason) ? `: ${text(event.reason)}` : ""}`;
+			}
 			return `a person paused the attempt, which stopped at the end of turn ${number(event.turn) ?? "?"}${text(event.reason) ? `: ${text(event.reason)}` : ""}`;
 		case "resume":
 			return event.cleared === true

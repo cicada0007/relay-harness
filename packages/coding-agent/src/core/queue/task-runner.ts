@@ -787,6 +787,17 @@ export class QueueTaskRunner implements TaskRunner {
 			signal.throwIfAborted();
 			// What was sent while the attempt was being prepared, before the first model call.
 			readControl();
+			// DASH-10: a pause sent while the attempt was being prepared (its worktree, its setup commands, a stuck
+			// session's judgement) stops it here, before the session makes a call: no turn is under way, so the stop is as
+			// clean as one at a turn's end, and the attempt starts no new work after a person asked it to pause.
+			if (pausing && cancelled === undefined) {
+				paused = pausing.reason ?? "";
+				applied(pausing, {
+					turn: state.turns,
+					atStart: true,
+					...(pausing.reason ? { reason: pausing.reason } : {}),
+				});
+			}
 			const work = async (text: string) => {
 				running = true;
 				try {
@@ -808,7 +819,7 @@ export class QueueTaskRunner implements TaskRunner {
 					await settle(pending);
 				}
 			};
-			if (cancelled === undefined) {
+			if (cancelled === undefined && paused === undefined) {
 				await work(prompt);
 			}
 			while (true) {

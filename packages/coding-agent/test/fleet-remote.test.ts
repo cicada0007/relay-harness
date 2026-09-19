@@ -590,6 +590,11 @@ describe("applyFleetCommand", () => {
 			message: "Paused the queue; the running attempt stops at the end of its turn and resumes on the next run.",
 		});
 		expect((await read()).paused?.reason).toBe("paused from relayevals.com by octo");
+		// The attempt stops at the end of this turn, before it would read a message, so one is refused, not lost.
+		expect(await apply("task.message", { taskId: "t0001", args: { text: "use the fixture" } })).toMatchObject({
+			status: "refused",
+			message: expect.stringContaining("t0001 is pausing"),
+		});
 		expect(await apply("queue.resume")).toEqual({
 			status: "applied",
 			message: "Resumed the queue; the run working it goes on without pausing.",

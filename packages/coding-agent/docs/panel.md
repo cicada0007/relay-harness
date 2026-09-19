@@ -170,7 +170,7 @@ A run's header has **Pause**, **Resume**, **Message** and **Stop**. Each is its 
 - **Message** tells the running attempt something, as the drawer does. With more than one attempt running, you choose which.
 - **Stop** stops the run now, as the queue's Stop does: its attempts go back to the queue and resume on the next run.
 
-While an attempt finishes its turn the run shows **pausing at the end of the turn**, and says which attempts are pausing. Pause is then off, since it was asked, and so is Message, since a session about to stop would not read it. A control that cannot act says why when you hover over it: Pause, Message and Stop need a live run, and Resume needs a paused queue that is not quarantined.
+While an attempt finishes its turn the run shows **pausing at the end of the turn**, and says which attempts are pausing. Pause is then off, since it was asked, and so is Message, since a session about to stop would not read it; a message to a pausing attempt from the queue drawer, `relay queue message` or relayevals.com is refused for the same reason. A control that cannot act says why when you hover over it: Pause, Message and Stop need a live run, and Resume needs a paused queue that is not quarantined.
 
 Pausing a queue anywhere pauses its attempts the same way: the queue page, the board, Fleet, Pause all, `relay queue pause` and a pause from relayevals.com. `POST /api/queues/<owner>/<name>/runs/<id>/pause`, `resume`, `message` (`{text, taskId?}`) and `stop` are the header's routes, and each needs the panel's session like every other route.
 

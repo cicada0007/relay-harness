@@ -237,7 +237,18 @@ export async function messageQueueTask(scope: QueueScope, id: string, args: Acti
 	const message = text(args.text, "text").trim();
 	const task = await findQueueTask(scope, id);
 	if (!(await isTaskLive(scope, task))) throw notLive(task, "a message");
+	// DASH-10: a paused queue has sent its live attempts a pause, and a session stopping for it at the end of this turn
+	// would never read the message: the next run reads only what is sent after it starts. Refused, rather than lost.
+	if ((await scope.store.read()).paused) throw pausingRefusal(id);
 	return sendControl(scope.dir, { action: "message", taskId: id, text: message });
+}
+
+/** Why a message to an attempt that is stopping for its queue's pause is refused. */
+export function pausingRefusal(id: string): HttpError {
+	return new HttpError(
+		409,
+		`${id} is pausing and would stop before reading the message. Resume the queue first, then send it.`,
+	);
 }
 
 /**

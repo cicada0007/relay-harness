@@ -138,6 +138,9 @@ function describeControl(event: PanelEvent): string {
 			return "A person cancelled the task; stopping at the end of the turn";
 		// DASH-10: a pause stops the attempt at the end of a turn, and a resume sent before then calls it off.
 		case "pause":
+			if (event.atStart === true) {
+				return `Paused by a person before the session made a call${text(event.reason) ? ` (${firstLine(text(event.reason))})` : ""}; the attempt goes back to the queue`;
+			}
 			return `Paused by a person at the end of turn ${num(event.turn) ?? DASH}${text(event.reason) ? ` (${firstLine(text(event.reason))})` : ""}; the session is kept for the next run`;
 		case "resume":
 			return event.cleared === true

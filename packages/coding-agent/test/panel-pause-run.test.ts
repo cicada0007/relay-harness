@@ -330,6 +330,10 @@ describe("pausing a live run from the panel (DASH-10)", () => {
 			reason: "lunch",
 			pausing: ["t0001"],
 		});
+		// The drawer's message would reach a session about to stop, so it is refused as the run header's is.
+		const drawer = await refused(`queues/${QUEUE_KEY}/tasks/t0001/message`, { text: "use the fixture" });
+		expect(drawer.status).toBe(409);
+		expect(drawer.text).toContain("t0001 is pausing");
 		expect(await api("POST", `queues/${QUEUE_KEY}/resume`)).toEqual({ resumed: true, carriedOn: ["t0001"] });
 		// Pause all is the same pause for every queue.
 		expect(await api("POST", "brakes/pause-all")).toEqual({ paused: 1, pausing: 1 });

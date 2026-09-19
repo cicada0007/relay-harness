@@ -23,6 +23,7 @@ import {
 	openQueueScope,
 	pauseAllQueues,
 	pauseQueue,
+	pausingRefusal,
 	type QueueScope,
 	quarantineQueue,
 	resumeQueue,
@@ -765,11 +766,9 @@ async function runControl(
 			if (!attempt) {
 				throw new HttpError(409, `This run is not working ${taskId}, so the message would not reach it.`);
 			}
-			if (attempt.pausing) {
-				// The session stops at the end of this turn, and a message read then would be held for a session this run
-				// may never start.
-				throw new HttpError(409, `${taskId} is pausing and would stop before reading the message. Resume first.`);
-			}
+			// The session stops at the end of this turn, and a message read then would be held for a session this run may
+			// never start.
+			if (attempt.pausing) throw pausingRefusal(taskId);
 			const command = await messageQueueTask(scope, taskId, body);
 			await audit.append("run.message", `${scope.key} ${taskId}`, {
 				run: runId,

@@ -1091,6 +1091,13 @@ async function queueMessage(args: string[], cwd: string): Promise<number> {
 			`Task ${id} is not running in a live run, so nothing would read the message. Give it to the task's next attempt with ${APP_NAME} queue retry ${id} --note <text> once it is parked.`,
 		);
 	}
+	// DASH-10: the queue's pause stops this attempt at the end of its turn, before it would read the message, and the next
+	// run reads only what is sent after it starts. Refused, rather than lost.
+	if ((await store.read()).paused) {
+		throw new Error(
+			`The queue is paused, so ${id} stops at the end of its turn before reading the message. Resume it with ${APP_NAME} queue resume first.`,
+		);
+	}
 	await sendControl(dir, { action: "message", taskId: id, text });
 	console.log(`Sent to ${id}: the session reads it at the end of its current turn.`);
 	return 0;
