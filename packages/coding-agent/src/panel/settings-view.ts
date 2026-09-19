@@ -14,6 +14,15 @@ import { dirname, join } from "node:path";
 import { pruneQueueHistory, resolveGitHubToken } from "@relay/supervisor";
 import { readRemoteStatus } from "../core/fleet/remote-files.js";
 import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
+import { relayServerOrigin } from "../core/relay-account/constants.js";
+import {
+	cachedPlan,
+	describePlan,
+	FREE_PLAN,
+	type PlanState,
+	planPageUrl,
+	upgradePageUrl,
+} from "../core/relay-account/plan.js";
 import { loadRelayAccount } from "../core/relay-account/store.js";
 import type { PanelEvent, PanelSafety, PanelSettingsView } from "./api-types.js";
 import type { GitHubHistorySource } from "./github-reader.js";
@@ -74,6 +83,9 @@ export async function readSettingsView(
 	}
 	const token = await resolveGitHubToken().catch(() => undefined);
 	const account = loadRelayAccount(services.accountPath);
+	// The plan from this machine's copy, never the network (D-63: nothing waits on it). Signed out is Free.
+	const planState: PlanState = account ? cachedPlan(agentDir) : { plan: FREE_PLAN, freshness: "signed-out" };
+	const origin = account?.server || relayServerOrigin(services.env ?? env);
 	return {
 		agentDir,
 		...(preferences.benchDir ? { benchDir: preferences.benchDir } : {}),
@@ -105,6 +117,13 @@ export async function readSettingsView(
 						: "No provider key in the environment. Models use stored sign-ins.",
 			},
 		],
+		plan: {
+			plan: planState.plan.plan,
+			label: describePlan(planState),
+			unknown: planState.freshness === "offline",
+			upgradeUrl: upgradePageUrl(origin),
+			planUrl: planPageUrl(origin),
+		},
 		relay: {
 			signedIn: account !== undefined,
 			server: account?.server || "https://relayevals.com",

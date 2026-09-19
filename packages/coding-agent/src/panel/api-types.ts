@@ -1542,6 +1542,22 @@ export interface PanelSafety {
 	providers: PanelProvider[];
 }
 
+/**
+ * The plan this machine is on and where it changes (ACCT-03): links to relayevals.com, the pages `relay upgrade` and
+ * `relay downgrade` open. The panel sells nothing and names no price (D-63).
+ */
+export interface PanelPlanLink {
+	plan: "free" | "pro" | "team" | "enterprise";
+	/** As `relay plan` says it, e.g. "Pro, free trial until 2026-10-02". */
+	label: string;
+	/** Free only because Relay could not be asked for three days: an upgrade may be the wrong thing to offer. */
+	unknown: boolean;
+	/** What `relay upgrade` opens. */
+	upgradeUrl: string;
+	/** What `relay downgrade` opens: the plan, invoices and cancelling. */
+	planUrl: string;
+}
+
 export interface PanelSettingsView {
 	agentDir: string;
 	benchDir?: string;
@@ -1549,6 +1565,7 @@ export interface PanelSettingsView {
 	prunable: Array<{ key: string; name: string; runs: number; reports: number; sessions: number; bytes: number }>;
 	integrations: Array<{ name: string; state: "connected" | "missing"; detail: string }>;
 	relay: PanelRelayAccount;
+	plan: PanelPlanLink;
 	notifications: Array<{ name: string; available: boolean; detail: string }>;
 	autoRefine: boolean;
 	remote: PanelRemoteView;

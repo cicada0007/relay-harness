@@ -16,9 +16,32 @@ Prices, seats and what a team adds on the web are on [relayevals.com/pricing](ht
 
 ```bash
 relay plan          # the plan this machine is on, and what it allows
-relay upgrade       # open the page that starts Pro or a team
+relay upgrade       # sign this machine in if it is not, then open the page that starts Pro or a team
 relay downgrade     # open your plan page: invoices, and cancelling
 ```
+
+## Upgrading a machine that is not signed in
+
+A plan reaches a machine only through its Relay sign-in, so `relay upgrade` on a machine that is not signed in signs it in first, in the terminal, and then opens the page:
+
+```
+Sign in to Relay with GitHub first, so the plan reaches this machine.
+Asking for a sign-in code…
+  Open   https://relayevals.com/device   (on any device)
+  Code   RLAY-C8ZV-WFCS
+  Code copied to the clipboard.
+  Waiting for approval, 14:52 left. q stops.
+Signed in to Relay as @you.
+Starting Pro:
+  https://relayevals.com/upgrade?plan=pro&interval=month
+```
+
+- **The code** is copied to the clipboard as it appears. Over SSH the copy is asked of your terminal, and the line says "Code sent to your terminal's clipboard." instead. Over SSH, in CI or with no display, no browser is opened: open the page on any device.
+- **A code that expires or is declined** says what it asked for, and <kbd>r</kbd> or Enter gets a new one. <kbd>q</kbd>, Esc or Ctrl+C stops, and nothing is opened.
+- **Nobody at the terminal** — a script, a pipe or CI — cannot approve a code, so `relay upgrade` refuses there with exit code 1 and says what to run in a terminal. It opens nothing. `/account login` inside `relay` signs in the same way.
+- A machine already signed in goes straight to the page, as before.
+
+The panel's Settings page has the same Upgrade, and signs the machine in first the same way ([the panel](panel.md#settings)).
 
 ## How the agent knows
 

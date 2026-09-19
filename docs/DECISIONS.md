@@ -1168,6 +1168,11 @@ Decided 17 Sep 2026. The founder handed over `PACKAGING_PLAN.md` (Free, Pro, Tea
 - The web surface was published and checked on the live site: `/pricing` carries the new copy without the retired promise, and `/api/plan` answers 401.
 - The founder created the five Polar products, and they were set as `relay-web` secrets. The founder confirmed, signed in, that the Pro monthly, Pro yearly and pack checkouts show $15, $144 and $10. The old Team products stay set, so the paying team keeps its price.
 - **The order was inverted, knowingly.** The release was merged before the web was deployed, so for that window a signed-in machine that updated would have read Free. The web went out within the hour. Next time, deploy the web first: the release PR body now says so.
+- **Amended 19 Sep 2026 (D-64, ACCT-03):** `relay upgrade` signs a signed-out machine in before it opens the page (LOGIN_PLAN §3 P1), because a plan reaches a machine only through its sign-in.
+  - **In the terminal**, the device sign-in runs with a plain renderer over the same driver as `/account login` (`cli/relay-sign-in-terminal.ts`): the page, the code (copied to the clipboard), a countdown, `q` to stop, and a new code on `r` or Enter when one expires or is declined. Once signed in, the page opens as before. Still no card, no price and no confirmation in the terminal.
+  - **Nobody at the terminal** (stdin or stdout not a terminal, or CI) cannot approve a code, so the command refuses with exit code 1, opens nothing, and names the command to run in a terminal and `/account login`. A stopped or failed sign-in also opens nothing.
+  - **Over SSH, in CI or with no display** no browser is opened, for the sign-in or the upgrade page; the links are printed.
+  - **The panel's Settings** shows the plan from this machine's copy (`cachedPlan`, never the network) and links to the same pages: Upgrade on Free, Your plan on a paid plan (`upgradePageUrl`, `planPageUrl` in `plan.ts`, shared with the CLI). On a signed-out machine its Upgrade runs the panel's Relay sign-in first.
 
 ### D-64 The dashboard and login specs, read against what shipped
 

@@ -10,6 +10,7 @@
 import { type Component, Container, type Focusable, getKeybindings, Spacer, Text } from "@relay/tui";
 import type { ClipboardTarget } from "../../../utils/clipboard.js";
 import { describeCodeCopy } from "../../../utils/device-code-clipboard.js";
+import { RELAY_CODE_REQUEST } from "../relay-sign-in-flow.js";
 import { theme } from "../theme/theme.js";
 import { keyHint, rawKeyHint } from "./keybinding-hints.js";
 import { getMenuListLayout, MenuList, MenuPanel, MenuRow, type MenuViewportProvider } from "./menu-panel.js";
@@ -28,13 +29,6 @@ export type RelaySignInState =
 	| { phase: "linked"; account: string | null; producerId: string }
 	/** `codeEnded`: the code expired or was declined, and a new one is one keypress away (PLAN §8). */
 	| { phase: "failed"; message: string; codeEnded?: "expired" | "denied" };
-
-/**
- * What a Relay device code asks for, said when it expired or was declined (PLAN §8: "show what was requested and why").
- * Shared by this screen and the plain terminal's (`relay upgrade`), so both say the same thing.
- */
-export const RELAY_CODE_REQUEST =
-	"It asked relayevals.com to link this machine to your GitHub account, so your plan reaches it. Counts and money only, never your code.";
 
 export type RelaySignInAction = "sign-in" | "open-browser" | "cancel" | "skip" | "continue";
 

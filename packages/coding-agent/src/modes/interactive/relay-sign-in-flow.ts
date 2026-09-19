@@ -37,6 +37,13 @@ export interface RelaySignInDriverOptions {
 	copyCode?: (code: string) => Promise<ClipboardTarget | undefined>;
 }
 
+/**
+ * What a Relay device code asks for, said when it expired or was declined (PLAN §8: "show what was requested and why").
+ * Here rather than on the screen, so `/account login` and the plain terminal's sign-in (`relay upgrade`) say the same.
+ */
+export const RELAY_CODE_REQUEST =
+	"It asked relayevals.com to link this machine to your GitHub account, so your plan reaches it. Counts and money only, never your code.";
+
 /** The origin is passed in so the message names the host that was actually tried. */
 export function describeStartFailure(
 	outcome: Exclude<StartOutcome, { kind: "started" }>,

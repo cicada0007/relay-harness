@@ -361,6 +361,7 @@ Every change made from the panel, newest first, with before and after where ther
 ### Settings
 
 - The Relay account, with sign-out, which asks relayevals.com to revoke the machine's token as `relay logout` does.
+- The plan this machine is on, as `relay plan` says it, and where it changes. On Free, **Upgrade** opens the page `relay upgrade` opens, in a new tab; on a paid plan, **Your plan** opens the plan page `relay downgrade` opens. The panel names no price and takes no payment ([Plans](plans.md)). On a machine not signed in to Relay, Upgrade signs it in first, on the page: the code, a button that opens the sign-in page and one that copies the code, and the wait. Once it is signed in, the Upgrade link takes its place. A machine that has not yet heard from Relay which plan its account is on says so under the link.
 - The relayevals.com control room (relayevals.com/control): whether this machine syncs with it and takes its commands, the last sync and its error, and switches for both. See [Remote sync](remote.md).
 - Retention, and what is older than it in each repository, with Prune now.
 - Integrations: GitHub, sandboxed checks, environment keys.
