@@ -19,6 +19,7 @@ import {
 	formatDeferred,
 	formatSetupStep,
 	headCommit,
+	listedServicesLine,
 	needsServicesReason,
 	parseBlueprintWithWarnings,
 	removeWorktree,
@@ -50,8 +51,8 @@ export interface VerifyBlueprintInput {
 	/** Said as each command completes, with the line setup prints for it. */
 	onStep?: (step: SetupStep<string>, line: string) => void;
 	/**
-	 * The services' lines (REPO-08): each one started, ready, brought down, or why none could be, and each test command
-	 * not run for want of them.
+	 * The services' lines (REPO-08): each one started, ready, brought down, or why none could be, each test command not
+	 * run for want of them, and, once, that services the file lists the old way are not started.
 	 */
 	onLine?: (line: string) => void;
 	/** Checks for Docker and starts and stops the blueprint's services. Tests give a stub, so none runs Docker. */
@@ -101,6 +102,9 @@ export async function verifyBlueprint(input: VerifyBlueprintInput): Promise<Blue
 		blueprint = parsed.blueprint;
 		warnings = parsed.warnings;
 		input.onWarnings?.(warnings);
+		// REPO-08: services the file lists the old way are not started; said once, before anything runs.
+		const listed = listedServicesLine(blueprint);
+		if (listed) input.onLine?.(listed);
 		await mkdir(join(input.queueDir, "worktrees"), { recursive: true });
 		await addDetachedWorktree(input.repoPath, scratch, input.baseBranch);
 		added = true;

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	type BlueprintService,
 	composeStartCommand,
+	listedServicesLine,
 	parseBlueprint,
 	parseBlueprintWithWarnings,
 	renderBlueprint,
@@ -89,65 +90,84 @@ const REDIS: BlueprintService = { name: "redis", start: "docker compose -f compo
 const FAST = { pollMs: 5, settleMs: 0, readyTimeoutMs: 200 };
 
 describe("the services field, in both its forms (REPO-08)", () => {
-	it("reads an older file's bare names as compose's own start command, with or without their file", () => {
-		const blueprint = parseBlueprint(
+	it("lists an older file's entries and starts none of them: upgrading starts nobody's containers", () => {
+		const parsed = parseBlueprintWithWarnings(
 			[
 				"test: npm test",
 				"services:",
 				"  - postgres",
 				"  - redis (compose.test.yaml)",
-				"  - db (my compose.yml)",
+				"  - docker compose up -d search",
+				"  - docker compose -p dev up -d mailhog",
+				"  - postgres on port 5432",
+				"  - name: cache",
 			].join("\n"),
 		);
 
-		expect(blueprint.services).toEqual([
-			{ name: "postgres", start: "docker compose up -d postgres" },
-			{ name: "redis", start: "docker compose -f compose.test.yaml up -d redis" },
-			{ name: "db", start: "docker compose -f 'my compose.yml' up -d db" },
+		expect(parsed.blueprint.services).toEqual([]);
+		expect(parsed.blueprint.listedServices).toEqual([
+			"postgres",
+			"redis (compose.test.yaml)",
+			"docker compose up -d search",
+			"docker compose -p dev up -d mailhog",
+			"postgres on port 5432",
+			"cache",
 		]);
-		expect(parseBlueprint("services: postgres").services).toEqual([
-			{ name: "postgres", start: "docker compose up -d postgres" },
-		]);
+		// Nothing is refused or passed over: each is listed, as the field always was.
+		expect(parsed.warnings).toEqual([]);
+		expect(parsed.blueprint.test).toEqual(["npm test"]);
+		expect(listedServicesLine(parsed.blueprint)).toBe(
+			"services are listed but not started; write them as `{name, start}` (or run setup again) to have relay start them before tests (postgres, redis (compose.test.yaml), docker compose up -d search, docker compose -p dev up -d mailhog, postgres on port 5432, cache)",
+		);
+		expect(parseBlueprint("services: postgres").listedServices).toEqual(["postgres"]);
+		expect(parseBlueprint("services:\n  - name: db; rm -rf ~\n").listedServices).toEqual(["db; rm -rf ~"]);
+		expect(listedServicesLine(parseBlueprint("services: []"))).toBeUndefined();
+		expect(parseBlueprint("services: []").listedServices).toBeUndefined();
 	});
 
-	it("reads the new form: a name alone, a name with a start command, and a command a person wrote with its stop", () => {
+	it("starts only an explicit entry: a mapping with a start command, compose's or a person's with its stop", () => {
 		const parsed = parseBlueprintWithWarnings(
 			[
 				"services:",
 				"  - name: postgres",
 				"    start: docker compose -f compose.yaml up -d --wait postgres",
-				"  - name: redis",
+				"  - start: docker compose up -d search",
 				"  - name: mailer",
 				"    start: ./scripts/mailer start",
 				"    stop: ./scripts/mailer stop",
-				"  - docker compose up -d search",
 			].join("\n"),
 		);
 
 		expect(parsed.blueprint.services).toEqual([
 			{ name: "postgres", start: "docker compose -f compose.yaml up -d --wait postgres" },
-			{ name: "redis", start: "docker compose up -d redis" },
-			{ name: "mailer", start: "./scripts/mailer start", stop: "./scripts/mailer stop" },
-			// The spec's example writes an entry as the command itself.
+			// Named from its command when the entry gives no name.
 			{ name: "search", start: "docker compose up -d search" },
+			{ name: "mailer", start: "./scripts/mailer start", stop: "./scripts/mailer stop" },
 		]);
+		expect(parsed.blueprint.listedServices).toBeUndefined();
 		expect(parsed.warnings).toEqual([]);
 	});
 
-	it("writes each service with its start command, and reads what it wrote back the same", () => {
+	it("writes each service with its start command, keeps a listed one as written, and reads both back the same", () => {
 		const services = [POSTGRES, { name: "mailer", start: "./scripts/mailer start", stop: "./scripts/mailer stop" }];
-		const text = renderBlueprint({ ...parseBlueprint("test: npm test"), services });
+		const text = renderBlueprint({
+			...parseBlueprint("test: npm test"),
+			services,
+			listedServices: ["redis (compose.yaml)"],
+		});
 
 		expect(text).toContain(
 			"services:\n  - name: postgres\n    start: docker compose -f compose.yaml up -d postgres\n  - name: mailer\n",
 		);
+		expect(text).toContain("  - redis (compose.yaml)\n");
 		expect(text).toContain(
 			"# services start before the test commands, in a compose project relay names itself, and come down after.",
 		);
 		expect(parseBlueprint(text).services).toEqual(services);
+		expect(parseBlueprint(text).listedServices).toEqual(["redis (compose.yaml)"]);
 	});
 
-	it("still refuses a misspelling, and a start relay could not bring down", () => {
+	it("still refuses a misspelling, and an explicit start relay could not bring down", () => {
 		expect(() => parseBlueprint("services:\n  - name: postgres\n    strat: docker compose up -d postgres\n")).toThrow(
 			'"services.strat" is not a field, and looks like a misspelling of "services.start"',
 		);
@@ -156,32 +176,31 @@ describe("the services field, in both its forms (REPO-08)", () => {
 			'a start command that is not `docker compose ... up` needs a "stop" command',
 		);
 		// Relay names the project, so what it starts is its own; a start that names one could reach the developer's.
-		expect(() => parseBlueprint("services:\n  - docker compose -p dev up -d postgres\n")).toThrow(
+		expect(() => parseBlueprint("services:\n  - start: docker compose -p dev up -d postgres\n")).toThrow(
 			"leave out -p and COMPOSE_PROJECT_NAME",
 		);
 		expect(() =>
 			parseBlueprint("services:\n  - name: db\n    start: COMPOSE_PROJECT_NAME=dev docker compose up -d db\n"),
 		).toThrow("leave out -p and COMPOSE_PROJECT_NAME");
-		// A name alone goes into compose's command as it is.
-		expect(() => parseBlueprint("services:\n  - name: db; rm -rf ~\n")).toThrow(
-			'"db; rm -rf ~" is not a compose service name, so it needs a "start" command',
-		);
 		expect(() =>
 			parseBlueprint("services:\n  - name: db\n    start: |\n      docker compose up -d db\n      true\n"),
 		).toThrow('"start" must be one line of shell');
+		expect(() => parseBlueprint("services:\n  - stop: ./scripts/mailer stop\n")).toThrow(
+			'"services" entry 1 needs a "name" and a "start" command',
+		);
 		expect(() => parseBlueprint("services:\n  postgres:\n    image: postgres\n")).toThrow(
-			'"services" must be a list of service names',
+			'"services" must be a list of mappings with "name" and "start", or of service names',
 		);
 	});
 
-	it("passes over an older file's note with a warning rather than refusing the file, and starts nothing for it", () => {
+	it("passes over a field of an entry it does not know, with the warning", () => {
 		const parsed = parseBlueprintWithWarnings(
-			"test: npm test\nservices:\n  - postgres on port 5432\n  - name: redis\n    healthcheck: redis-cli ping\n",
+			"test: npm test\nservices:\n  - name: redis\n    start: docker compose up -d redis\n    healthcheck: redis-cli ping\n",
 		);
 
 		expect(parsed.blueprint.services).toEqual([{ name: "redis", start: "docker compose up -d redis" }]);
 		expect(parsed.warnings).toEqual([
-			'.relay/blueprint.yaml: ignored the unknown field "services.healthcheck". A newer relay may have written it; if not, check its spelling. It also ignored the services entry "postgres on port 5432": an entry is a compose service\'s name, a `docker compose ... up` command, or a mapping with "name" and "start", so nothing starts it.',
+			'.relay/blueprint.yaml: ignored the unknown field "services.healthcheck". A newer relay may have written it; if not, check its spelling.',
 		]);
 	});
 
@@ -595,6 +614,13 @@ describe("setup with services (REPO-08)", () => {
 		expect(detected.blueprint.services).toEqual([
 			{ name: "postgres", start: "docker compose -f compose.yaml up -d postgres" },
 		]);
+		// Detection writes the explicit form, so the file it writes starts the service on every run after.
+		const written = renderBlueprint(detected.blueprint, { detectedOn: "main" });
+		expect(written).toContain(
+			"services:\n  - name: postgres\n    start: docker compose -f compose.yaml up -d postgres\n",
+		);
+		expect(parseBlueprint(written).services).toEqual(detected.blueprint.services);
+		expect(parseBlueprint(written).listedServices).toBeUndefined();
 		expect(detected.deferred).toEqual([]);
 		expect(detected.services).toEqual({ docker: true, up: ["postgres"] });
 		expect(lines.some((line) => /^✓ test {9}make test {3}ok {3}/u.test(line))).toBe(true);
@@ -782,6 +808,31 @@ describe("a task attempt's gates with services (REPO-08)", () => {
 			"docker compose -f compose.yaml up -d postgres",
 			"docker compose -f compose.yaml down --volumes --remove-orphans",
 		]);
+	});
+
+	it("starts nothing for services a blueprint lists the old way, and runs its test gate as before", async () => {
+		const docker = healthyDocker();
+		const legacy = parseBlueprint("test: make test\nservices:\n  - postgres (compose.yaml)\n");
+		const { task } = await store.addTask({ title: "Check it", brief: "Check it" });
+
+		const result = await new LocalCheckRunner({ repo, worktreesDir, docker }).check({
+			task,
+			attempt: 1,
+			head: git(repo, "rev-parse", "HEAD"),
+			base: "main",
+			commands: {
+				initialize: [],
+				maintenance: [],
+				gates: ['test -z "$COMPOSE_PROJECT_NAME"'],
+				tests: ['test -z "$COMPOSE_PROJECT_NAME"'],
+				services: legacy.services,
+			},
+			timeoutMs: 30_000,
+		});
+
+		expect(legacy.services).toEqual([]);
+		expect(result.report.passed).toBe(true);
+		expect(docker.calls).toEqual([]);
 	});
 
 	it("starts nothing when no gate is a test command", async () => {

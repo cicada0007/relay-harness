@@ -2,10 +2,11 @@
  * THE SERVICES THE TESTS NEED: UP BEFORE THEM, DOWN AFTER (REPO-08; LOGIN_BUILD §5.3, LOGIN_PLAN §8 "tests need a
  * service").
  *
- * The blueprint's `services` say how to start each one: `docker compose -f <file> up -d <name>` unless a person wrote
- * another command. Setup, Verify now and each task attempt's gates start them in the clean checkout the test commands
- * run in, just before those commands, wait until they are ready, and bring them down after. Only the test commands
- * need them: install, lint and build run as they always have.
+ * The blueprint's explicit `services` say how to start each one: `docker compose -f <file> up -d <name>` unless a person
+ * wrote another command. Setup, Verify now and each task attempt's gates start them in the clean checkout the test
+ * commands run in, just before those commands, wait until they are ready, and bring them down after. Only the test
+ * commands need them: install, lint and build run as they always have. A service a file lists the old way, with no
+ * start command, is never started (blueprint.ts): upgrading relay starts nobody's containers.
  *
  * ── WITHOUT DOCKER ──
  *

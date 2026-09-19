@@ -105,11 +105,8 @@ export interface BlueprintService {
 	stop?: string;
 }
 
-/** Compose's rule for a service's name, which a bare entry must follow: it is put into the start command as it is. */
+/** Compose's rule for a service's name: only such a word is read as one from a start command. */
 const SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u;
-
-/** `postgres (docker-compose.yml)`: how detection wrote an entry before services had start commands. */
-const SERVICE_IN_FILE = /^([A-Za-z0-9][A-Za-z0-9_.-]*)\s+\(([^()]+)\)$/u;
 
 /** A command that starts services with Docker Compose, v2's `docker compose` or v1's `docker-compose`, with `up`. */
 const COMPOSE_UP = /^(?:docker\s+compose|docker-compose)\s(?:.*\s)?up(?:\s|$)/u;
@@ -168,10 +165,16 @@ export interface Blueprint {
 	 */
 	browserTests: string[];
 	/**
-	 * The services the test commands need (REPO-08). They are up while the test commands run in setup, Verify now and a
-	 * task attempt's gates, and down after; without Docker, the test commands are not verified on that machine.
+	 * The services the test commands need, each with its start command (REPO-08). They are up while the test commands run
+	 * in setup, Verify now and a task attempt's gates, and down after; without Docker, the test commands are not verified
+	 * on that machine.
 	 */
 	services: BlueprintService[];
+	/**
+	 * Services the file lists the old way, without a start command: a bare name, `postgres (compose.yaml)`, a line of
+	 * text. Listed, never started, and they change nothing about the gates (REPO-08). Absent when there are none.
+	 */
+	listedServices?: string[];
 	/** Environment variable names the commands need. Values never go in this file. */
 	secrets: string[];
 	/** Where every command runs, relative to the repository root. */
@@ -486,6 +489,7 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 		build: strings("build"),
 		browserTests: strings("browser_tests"),
 		services: services.services,
+		...(services.listed.length > 0 ? { listedServices: services.listed } : {}),
 		secrets: strings("secrets"),
 		scope,
 		junit,
@@ -522,7 +526,6 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 		ignored,
 		...(version !== undefined && version > BLUEPRINT_VERSION ? { newerVersion: version } : {}),
 		...(unknownManager ? { unknownManager } : {}),
-		...(services.described.length > 0 ? { described: services.described } : {}),
 	});
 	return { blueprint, warnings: warning ? [warning] : [] };
 }
@@ -530,60 +533,41 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 /**
  * THE `services` FIELD, IN BOTH ITS FORMS (REPO-08).
  *
- * Before services were started, an entry only named one, and detection wrote `postgres (docker-compose.yml)`. Such a
- * file still loads: a bare name, with its file or without, is read as compose's own start command for it. An entry is
- * now a mapping as well, `{ name, start, stop }`, which is how detection writes one. A string that is a `docker compose
- * ... up` command is read as that command, as the spec's example writes it.
+ * ONLY AN EXPLICIT ENTRY STARTS ANYTHING: a mapping with a `start` command, `{ name, start, stop }`, which is how
+ * detection writes one now and how a person writes one by hand.
  *
- * What an older file could hold that is none of these, a note such as `postgres on 5432`, is passed over with the
- * warning rather than refused: it never started anything, and refusing it would stop a teammate's queue over a note.
+ * Every other entry is how the field was written before relay started services, when it only named them: a bare name,
+ * `postgres (docker-compose.yml)` as detection wrote it, a `docker compose ... up` line as the spec's example has it, a
+ * note, or a mapping with a name and no `start`. Such an entry is LISTED, NEVER STARTED, and its file's test commands
+ * run as they always did, with no service handling: upgrading relay starts nobody's containers and changes nobody's
+ * gates (D-09). Setup and `relay blueprint verify` say once how to have them started (`listedServicesLine`).
+ *
  * A field of a mapping that looks like a misspelling of `name`, `start` or `stop` is refused, as at the top level.
  */
 function readServices(
 	raw: unknown,
 	problems: string[],
 	ignored: string[],
-): { services: BlueprintService[]; described: string[] } {
+): { services: BlueprintService[]; listed: string[] } {
 	const services: BlueprintService[] = [];
-	const described: string[] = [];
+	const listed: string[] = [];
 	if (raw === undefined || raw === null) {
-		return { services, described };
+		return { services, listed };
 	}
 	if (typeof raw !== "string" && !Array.isArray(raw)) {
-		problems.push(`"services" must be a list of service names, or of mappings with "name" and "start"`);
-		return { services, described };
+		problems.push(`"services" must be a list of mappings with "name" and "start", or of service names`);
+		return { services, listed };
 	}
 	const entries: unknown[] = typeof raw === "string" ? [raw] : raw;
 	entries.forEach((entry, index) => {
 		const label = `"services" entry ${index + 1}`;
 		if (typeof entry === "string") {
 			const text = entry.trim();
-			if (!text) return;
-			if (SERVICE_NAME.test(text)) {
-				services.push({ name: text, start: composeStartCommand(text) });
-				return;
-			}
-			const inFile = SERVICE_IN_FILE.exec(text);
-			if (inFile) {
-				const [, name = "", file = ""] = inFile;
-				if (isAbsolute(file.trim()) || file.split(/[\\/]/u).includes("..")) {
-					problems.push(`${label} names a compose file outside the repository`);
-					return;
-				}
-				services.push({ name, start: composeStartCommand(name, file.trim()) });
-				return;
-			}
-			if (isComposeStart(text)) {
-				const service = checkedService(label, { name: composeServiceNames(text).join(" ") || text, start: text });
-				if (typeof service === "string") problems.push(service);
-				else services.push(service);
-				return;
-			}
-			described.push(text);
+			if (text) listed.push(text);
 			return;
 		}
 		if (!isRecord(entry)) {
-			problems.push(`${label} must be a service name or a mapping with "name" and "start"`);
+			problems.push(`${label} must be a mapping with "name" and "start", or a service's name`);
 			return;
 		}
 		for (const key of Object.keys(entry)) {
@@ -608,16 +592,9 @@ function readServices(
 		const start = text("start");
 		const stop = text("stop");
 		if (!start) {
-			// A name alone is compose's service, and it goes into compose's command as it is, so it must be one.
-			if (!name || !SERVICE_NAME.test(name)) {
-				problems.push(
-					name
-						? `${label}: "${name}" is not a compose service name, so it needs a "start" command`
-						: `${label} needs a "name" or a "start" command`,
-				);
-				return;
-			}
-			services.push({ name, start: composeStartCommand(name), ...(stop ? { stop } : {}) });
+			// Named, not started: nothing says how.
+			if (name) listed.push(name);
+			else problems.push(`${label} needs a "name" and a "start" command`);
 			return;
 		}
 		const service = checkedService(label, {
@@ -628,7 +605,17 @@ function readServices(
 		if (typeof service === "string") problems.push(service);
 		else services.push(service);
 	});
-	return { services, described };
+	return { services, listed };
+}
+
+/** The line setup and `relay blueprint verify` say once for a blueprint that lists services the old way (REPO-08). */
+export const LISTED_SERVICES_LINE =
+	"services are listed but not started; write them as `{name, start}` (or run setup again) to have relay start them before tests";
+
+/** `LISTED_SERVICES_LINE`, naming the entries, when the blueprint lists services the old way; otherwise undefined. */
+export function listedServicesLine(blueprint: Blueprint): string | undefined {
+	const listed = blueprint.listedServices ?? [];
+	return listed.length > 0 ? `${LISTED_SERVICES_LINE} (${listed.join(", ")})` : undefined;
 }
 
 /**
@@ -660,7 +647,7 @@ function checkedService(label: string, service: BlueprintService): BlueprintServ
  */
 function passedOverWarning(
 	source: string,
-	found: { ignored: readonly string[]; newerVersion?: number; unknownManager?: string; described?: readonly string[] },
+	found: { ignored: readonly string[]; newerVersion?: number; unknownManager?: string },
 ): string | undefined {
 	const names = found.ignored.map((name) => `"${name}"`).join(", ");
 	const [fields, them, their] = found.ignored.length === 1 ? ["field", "it", "its"] : ["fields", "them", "their"];
@@ -679,13 +666,6 @@ function passedOverWarning(
 		const lead = parts.length > 0 ? "It also ignored" : `${source}: ignored`;
 		parts.push(
 			`${lead} "package_manager: ${found.unknownManager}", a package manager this relay does not know; it knows ${PACKAGE_MANAGERS.join(", ")}.`,
-		);
-	}
-	if (found.described !== undefined && found.described.length > 0) {
-		const lead = parts.length > 0 ? "It also ignored" : `${source}: ignored`;
-		const entries = found.described.map((entry) => `"${entry}"`).join(", ");
-		parts.push(
-			`${lead} the services ${found.described.length === 1 ? "entry" : "entries"} ${entries}: an entry is a compose service's name, a \`docker compose ... up\` command, or a mapping with "name" and "start", so nothing starts ${found.described.length === 1 ? "it" : "them"}.`,
 		);
 	}
 	return parts.length > 0 ? parts.join(" ") : undefined;
@@ -756,12 +736,16 @@ export function renderBlueprint(
 	if (blueprint.browserTests.length > 0) {
 		document.browser_tests = blueprint.browserTests;
 	}
-	// Each with its start command written out, so a reader sees what runs, and can change it (REPO-08).
-	document.services = blueprint.services.map((service) => ({
-		name: service.name,
-		start: service.start,
-		...(service.stop ? { stop: service.stop } : {}),
-	}));
+	// Each with its start command written out, so a reader sees what runs, and can change it (REPO-08). What was only
+	// listed stays listed, as it was written.
+	document.services = [
+		...blueprint.services.map((service) => ({
+			name: service.name,
+			start: service.start,
+			...(service.stop ? { stop: service.stop } : {}),
+		})),
+		...(blueprint.listedServices ?? []),
+	];
 	document.secrets = blueprint.secrets;
 	if (blueprint.workingDirectory) {
 		document.working_directory = blueprint.workingDirectory;

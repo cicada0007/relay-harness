@@ -32,6 +32,7 @@ import {
 	formatSetupStep,
 	headCommit,
 	isVerified,
+	listedServicesLine,
 	loadBlueprintWithWarnings,
 	needsServicesReason,
 	noteBlueprintCommandLeftOut,
@@ -147,6 +148,11 @@ export async function prepareBlueprint(
 	if (existing) {
 		for (const warning of existing.warnings) {
 			log(warning);
+		}
+		// REPO-08: services the file lists the old way are not started, and its tests run as they always did.
+		const listed = listedServicesLine(existing.blueprint);
+		if (listed) {
+			log(listed);
 		}
 		const verified = await verifyChangedCommands({ ...input, dockerCheck: docker }, existing.blueprint);
 		return {

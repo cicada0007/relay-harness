@@ -658,6 +658,10 @@ export function describeBlueprintContents(blueprint: Blueprint): string {
 	if (blueprint.services.length > 0) {
 		parts.push(`services ${blueprint.services.map((service) => service.name).join(", ")}`);
 	}
+	if (blueprint.listedServices && blueprint.listedServices.length > 0) {
+		// Said with why, so nobody takes them for services relay starts (REPO-08).
+		parts.push(`services listed, not started: ${blueprint.listedServices.join(", ")}`);
+	}
 	if (blueprint.secrets.length > 0) {
 		parts.push(`secret names ${blueprint.secrets.join(", ")}`);
 	}

@@ -15,6 +15,8 @@ export {
 	gateCommands,
 	isComposeStart,
 	JUNIT_DIR,
+	LISTED_SERVICES_LINE,
+	listedServicesLine,
 	loadBlueprint,
 	loadBlueprintWithWarnings,
 	noteBlueprintCommandLeftOut,

@@ -231,10 +231,10 @@ describe("setup with services (REPO-08)", () => {
 	it("leaves a test command verified earlier out of a run's gates without Docker, and keeps it verified", async () => {
 		const repo = makeRepo(root, { test: "true", lint: "true" });
 		mkdirSync(join(repo, ".relay"), { recursive: true });
-		// An older relay's file: services by name, as detection wrote them before they were started.
+		// A file with no record of setup here, a teammate's, whose services are written the explicit way.
 		writeFileSync(
 			join(repo, ".relay", "blueprint.yaml"),
-			"test: make test\nlint: make lint\nservices:\n  - postgres (compose.yaml)\n",
+			"test: make test\nlint: make lint\nservices:\n  - name: postgres\n    start: docker compose -f compose.yaml up -d postgres\n",
 		);
 		const identity: RepoIdentity = { owner: "local", name: "shop", path: repo };
 		const lines: string[] = [];
@@ -263,11 +263,63 @@ describe("setup with services (REPO-08)", () => {
 		]);
 	});
 
+	it("starts nothing for services listed the old way, even with Docker, runs the tests as before, and says so once", async () => {
+		const repo = makeRepo(root, { test: "true", lint: "true" });
+		mkdirSync(join(repo, ".relay"), { recursive: true });
+		// How detection wrote services before relay started them, and how the spec's example writes one.
+		writeFileSync(
+			join(repo, ".relay", "blueprint.yaml"),
+			"test: make test\nlint: make lint\nservices:\n  - postgres (compose.yaml)\n  - docker compose up -d redis\n",
+		);
+		const identity: RepoIdentity = { owner: "local", name: "shop", path: repo };
+		const docker = healthy();
+		const lines: string[] = [];
+
+		const prepared = await prepareBlueprint({
+			identity,
+			queueDir,
+			baseBranch: "main",
+			docker,
+			log: (line) => lines.push(line),
+		});
+
+		expect(docker.calls).toEqual([]);
+		expect(lines).toEqual([
+			"services are listed but not started; write them as `{name, start}` (or run setup again) to have relay start them before tests (postgres (compose.yaml), docker compose up -d redis)",
+		]);
+		// The gates are what they were before relay started services: the tests too, with nothing started for them.
+		expect(gateCommands(prepared.blueprint)).toEqual(["make test", "make lint"]);
+		expect(prepared.blueprint.services).toEqual([]);
+		expect(prepared.notYetVerified).toEqual([]);
+		expect((await readSetupRecord(queueDir))?.services).toBeUndefined();
+
+		// A changed test command is tried as before, with no services either.
+		writeFileSync(
+			join(repo, ".relay", "blueprint.yaml"),
+			"test: make test && true\nlint: make lint\nservices:\n  - postgres (compose.yaml)\n",
+		);
+		const next: string[] = [];
+		const again = await prepareBlueprint({
+			identity,
+			queueDir,
+			baseBranch: "main",
+			docker,
+			log: (line) => next.push(line),
+		});
+		expect(docker.calls).toEqual([]);
+		expect(results(next)).toEqual(["✓ test         make test && true   ok"]);
+		expect(next.filter((line) => line.startsWith("services are listed but not started"))).toHaveLength(1);
+		expect(gateCommands(again.blueprint)).toEqual(["make test && true", "make lint"]);
+	});
+
 	it("brings the services down when a test command fails, and when setup is stopped mid-test", async () => {
 		const repo = makeRepo(root, { test: "true", lint: "true" });
 		const identity: RepoIdentity = { owner: "local", name: "shop", path: repo };
 		mkdirSync(join(repo, ".relay"), { recursive: true });
-		writeFileSync(join(repo, ".relay", "blueprint.yaml"), "test: make test\nservices: [postgres]\n");
+		writeFileSync(
+			join(repo, ".relay", "blueprint.yaml"),
+			"test: make test\nservices:\n  - name: postgres\n    start: docker compose up -d postgres\n",
+		);
 		await writeSetupRecord(queueDir, {
 			updatedAt: new Date().toISOString(),
 			verified: [],
@@ -364,6 +416,33 @@ describe("Verify now with services (REPO-08)", () => {
 		expect(docker.commands().at(-1)).toBe(DOWN);
 		expect(result.services).toEqual({ docker: true, up: ["postgres"] });
 		expect((await readSetupRecord(queueDir))?.services).toMatchObject({ docker: true, up: ["postgres"] });
+	});
+
+	it("starts nothing for services listed the old way, runs every command as before, and says so once", async () => {
+		writeFileSync(
+			join(repo, ".relay", "blueprint.yaml"),
+			"test: make test\nlint: make lint\nservices:\n  - postgres (compose.yaml)\n",
+		);
+		const docker = healthy();
+		const lines: string[] = [];
+
+		const result = await verifyBlueprint({
+			repoPath: repo,
+			baseBranch: "main",
+			queueDir,
+			docker,
+			onLine: (line) => lines.push(line),
+			onStep: (_step, line) => lines.push(line),
+		});
+
+		expect(result.passed).toBe(true);
+		expect(docker.calls).toEqual([]);
+		expect(lines.map((line) => line.replace(/ {3}\d+(\.\d)? s$/u, ""))).toEqual([
+			"services are listed but not started; write them as `{name, start}` (or run setup again) to have relay start them before tests (postgres (compose.yaml))",
+			"✓ test         make test   ok",
+			"✓ lint         make lint   ok",
+		]);
+		expect(result.services).toBeUndefined();
 	});
 
 	it("without Docker, runs the rest, says the test command was not run, and does not pass", async () => {
