@@ -29,7 +29,10 @@ const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const NEWLINE = 0x0a;
 export const SESSIONS_PAGE = 50;
 const MAX_SESSIONS_PAGE = 200;
-/** A session page holds at most this many items, and reads at most this much of the file. */
+/**
+ * A session page holds at most this many items, and ends at the first record that takes it past this much of the file.
+ * A record too big to show is still read through to find its end, a chunk at a time, but only its start is kept.
+ */
 export const SESSION_PAGE_ITEMS = 100;
 const SESSION_PAGE_BYTES = 2 * 1024 * 1024;
 /** A record bigger than this is named with its size, not read: a tool that printed megabytes. */

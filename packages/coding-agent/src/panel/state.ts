@@ -62,7 +62,7 @@ import {
 	type RunTotals,
 	summaryOf,
 } from "./run-log.js";
-import { type AttemptSession, attemptSessions } from "./task-sessions.js";
+import { type AttemptSession, attemptSessions, attemptStates } from "./task-sessions.js";
 
 export { eventCost, summarizeRun } from "./run-log.js";
 
@@ -397,8 +397,7 @@ export class PanelState {
 
 	/**
 	 * The task sessions of the runs given, one row per attempt, grouped by run in the order given (DASH-09). A session
-	 * with no record of its end works now when it is the latest such of a run that is running; otherwise its run
-	 * stopped under it.
+	 * with no record of its end works now or stopped under its run, as `attemptStates` tells them apart.
 	 */
 	async taskSessions(runs: readonly PanelRunRow[]): Promise<PanelTaskSessionRow[]> {
 		const titles = new Map<string, Map<string, string>>();
@@ -415,9 +414,8 @@ export class PanelState {
 				titles.set(run.queueKey, named);
 			}
 			const sessions = this.attemptsFor(run.queueKey, run.id, log);
-			const working =
-				run.state === "running" ? [...sessions].reverse().find((session) => !session.finished) : undefined;
-			for (const session of sessions) {
+			const states = attemptStates(sessions, run.state === "running");
+			for (const [position, session] of sessions.entries()) {
 				const title = named.get(session.taskId);
 				rows.push({
 					queueKey: run.queueKey,
@@ -432,7 +430,7 @@ export class PanelState {
 					...(session.startedAt === undefined ? {} : { startedAt: session.startedAt }),
 					...(session.finishedAt === undefined ? {} : { finishedAt: session.finishedAt }),
 					...(session.outcome ? { outcome: session.outcome } : {}),
-					state: session.finished ? "finished" : session === working ? "running" : "stopped",
+					state: states[position] ?? "stopped",
 					...(session.turns === undefined ? {} : { turns: session.turns }),
 					...(session.costUsd === undefined ? {} : { costUsd: session.costUsd }),
 					...(session.budget ? { budget: session.budget } : {}),

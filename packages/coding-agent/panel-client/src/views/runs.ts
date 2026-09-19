@@ -61,15 +61,21 @@ export function runsView(params: URLSearchParams): View {
 		if (view === "interactive") {
 			saved = await api.get<PanelSavedSessions>(`sessions?offset=${offset}`);
 		} else {
-			// The task sessions come only when asked for: one row per attempt of every run.
-			data = await api.get<PanelRunsIndex>(view === "sessions" ? "runs?view=sessions" : "runs");
+			// The task sessions come only when asked for, one row per attempt, and only for the runs the filters let
+			// through: a live run asks again on every record, and every attempt of every run is a lot to send each time.
+			data = await api.get<PanelRunsIndex>(
+				view === "sessions" ? `runs?${runsHref(filters, view).split("?")[1]}` : "runs",
+			);
 		}
 		render();
 	}
 
 	function follow(): void {
 		window.history.replaceState(null, "", runsHref(filters, view));
-		render();
+		// The task sessions were asked for with the filters, so a new filter asks again.
+		if (view === "sessions")
+			refresh().catch((error: Error) => replace(root, h("p", { class: "notice" }, error.message)));
+		else render();
 	}
 
 	function show(next: RunsView): void {
@@ -251,14 +257,16 @@ export function runsView(params: URLSearchParams): View {
 		const rows = (index.taskSessions ?? []).filter(
 			(session) => byRun.has(runKey(session.queueKey, session.runId)) && sessionMatches(session, filters),
 		);
-		const spent = rows.reduce((sum, session) => sum + (session.costUsd ?? 0), 0);
+		// The report counts an attempt's spend once it ended (D-54); a working or stopped one shows its spend so far on
+		// its row, but the sum is what the report says.
+		const spent = rows.reduce((sum, session) => sum + (session.state === "finished" ? (session.costUsd ?? 0) : 0), 0);
 		const turns = rows.reduce((sum, session) => sum + (session.turns ?? 0), 0);
 		replace(
 			root,
 			pageHead(
 				"Runs",
 				`${rows.length} task ${rows.length === 1 ? "session" : "sessions"}, ${usd(spent)}`,
-				`${turns} turns in the sessions shown. Each attempt at a task is one agent session; its turns, spend and the budget that bound are its attempt's record, as the run's report counts them. The Decider's routing, consults and reviews are its run's spend, not a session's. ${pricesNote()}`,
+				`${turns} turns in the sessions shown. Each attempt at a task is one agent session; its turns, spend and the budget that bound are its attempt's record, as the run's report counts them. The spend above sums the attempts that ended, as the report does; one still working or stopped shows its spend so far. The Decider's routing, consults and reviews are its run's spend, not a session's. ${pricesNote()}`,
 			),
 			tabs(),
 			filterBar(index),
@@ -269,7 +277,7 @@ export function runsView(params: URLSearchParams): View {
 						h(
 							"p",
 							{},
-							index.runs.length === 0
+							index.repos.length === 0
 								? "No run yet. Start one from the Queue."
 								: "No task session matches these filters.",
 						),

@@ -73,6 +73,26 @@ export function attemptSessions(events: readonly PanelEvent[]): AttemptSession[]
 	return [...sessions.values()];
 }
 
+/**
+ * Whether each session works now, ended, or stopped under its run, in the sessions' order. An attempt with no record of
+ * its end works now when its run is running and no later attempt of its task has started: a run can work several tasks
+ * at once (the supervisor's `concurrency`), so it is not only the latest such of the run. In a run that is not running,
+ * or once a later attempt of its task started, it stopped.
+ */
+export function attemptStates(
+	sessions: readonly AttemptSession[],
+	runRunning: boolean,
+): Array<"running" | "finished" | "stopped"> {
+	const latest = new Map<string, number>();
+	for (const session of sessions) {
+		latest.set(session.taskId, Math.max(latest.get(session.taskId) ?? session.attempt, session.attempt));
+	}
+	return sessions.map((session) => {
+		if (session.finished) return "finished";
+		return runRunning && latest.get(session.taskId) === session.attempt ? "running" : "stopped";
+	});
+}
+
 function numberOf(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }

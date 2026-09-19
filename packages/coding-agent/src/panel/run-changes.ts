@@ -134,7 +134,11 @@ export async function commitDiff(
 	if (on.length === 0) throw new HttpError(404, `Commit ${sha} is not on any of this run's task branches.`);
 	const [meta, numstat, patch] = await Promise.all([
 		gitOutput(repoPath, ["show", "-s", "--format=%H%x00%P%x00%an%x00%at%x00%B", commit]),
-		gitCapped(repoPath, ["show", "--format=", "--numstat", "--no-color", commit], MAX_FILE_LIST_BYTES),
+		gitCapped(
+			repoPath,
+			["show", "--format=", "--numstat", "--no-color", "--no-ext-diff", "--no-textconv", commit],
+			MAX_FILE_LIST_BYTES,
+		),
 		gitCapped(
 			repoPath,
 			["show", "--format=", "--patch", "--no-color", "--no-ext-diff", "--no-textconv", commit],

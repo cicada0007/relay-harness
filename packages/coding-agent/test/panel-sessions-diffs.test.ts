@@ -41,7 +41,7 @@ import { MAX_COMMIT_DIFF_BYTES } from "../src/panel/run-changes.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { SESSION_LARGE_RECORD_BYTES, SESSION_PAGE_ITEMS } from "../src/panel/sessions-view.js";
 import { PanelState } from "../src/panel/state.js";
-import { attemptSessions } from "../src/panel/task-sessions.js";
+import { attemptSessions, attemptStates } from "../src/panel/task-sessions.js";
 import { paintPanel } from "./panel-headless.js";
 
 const QUEUE_KEY = "local/tiny-1234abcd";
@@ -573,6 +573,21 @@ describe("the panel's task sessions, interactive sessions and commit diffs (DASH
 			]);
 		});
 
+		it("marks every attempt a running run is working on as working, not only its latest", () => {
+			const session = (taskId: string, attempt: number, finished = false) => ({ taskId, attempt, finished });
+			// Two tasks worked at once (the supervisor's concurrency), one of them after a finished first attempt, and an
+			// attempt a later one of its task replaced.
+			const sessions = [
+				session("t0001", 1, true),
+				session("t0002", 1),
+				session("t0003", 1),
+				session("t0003", 2),
+				session("t0001", 2),
+			];
+			expect(attemptStates(sessions, true)).toEqual(["finished", "running", "stopped", "running", "running"]);
+			expect(attemptStates(sessions, false)).toEqual(["finished", "stopped", "stopped", "stopped", "stopped"]);
+		});
+
 		it("comes only with view=sessions, narrowed by the run filters and by the session's model and budget", async () => {
 			expect((await api<PanelRunsIndex>("runs")).taskSessions).toBeUndefined();
 			const bound = await api<PanelRunsIndex>("runs?view=sessions&bound=turns");
@@ -600,7 +615,9 @@ describe("the panel's task sessions, interactive sessions and commit diffs (DASH
 			expect(link?.getAttribute("href")).toBe(
 				`#/queues/local/tiny-1234abcd/runs/${encodeURIComponent(finishedRun)}?task=t0001`,
 			);
-			expect(paint.view.textContent).toContain("4 task sessions");
+			// The sum is the ended attempts' spend, as the report counts it (D-54): the stopped attempt's $0.12 so far is
+			// on its row, not in the sum.
+			expect(paint.view.textContent).toContain("4 task sessions, $1.25");
 		}, 30_000);
 	});
 
