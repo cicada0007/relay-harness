@@ -187,9 +187,9 @@ A person's tick on a report's "Needs you" is an engine record (`packages/supervi
 | `text` | optional, what the person wrote with it, at most 2,000 characters |
 
 - **Append only.** Unticking is a new note with `done: false`; the latest note on an item says whether it is done, and the file keeps every change. It is created `0600`.
-- **One key per item, wherever it shows.** The key is the same for an item as `needsYou` gathers it (the Overview) and as the written report says it (the Report page, which reads the section back with `splitNeedsYou`), so a tick on either shows on both. A task's report takes its notes to the run its header names.
+- **One key per item, wherever it shows.** The key is the same for an item as `needsYou` gathers it (the Overview) and as the written report says it (the Report page, which reads the section back with `splitNeedsYou`), so a tick on either shows on both. A task's report takes its notes to the run its header names, and only when that run worked the task.
 - **Local only (D-57).** No run, report or command reads the notes, `relay remote` never sends them, and retention deletes them with their run. The panel's audit log records `report.needs-you` with the key and `done`, never the words.
-- **Refused:** a key the report does not list, a run that is not on the machine, and text past 2,000 characters.
+- **Refused:** a key the report does not list (or, for the Overview's run, that the Overview did not show: it gathers items as the repository is now, so one can be worded apart from the written report's), a run that is not on the machine, and text past 2,000 characters.
 
 ## 4. Pages, as built
 
@@ -255,7 +255,7 @@ Each page lists what P1 can show from today's data, and what later phases add.
 
 **Reports** (DASH-08)
 - Every run report (the queue's `reports/`) and every finished task's report, read with `git show refs/heads/<task branch>:<recorded path>` from the queue's repository, and only from a branch the queue made for that task (`taskBranchName`) at a path in `.relay/reports/`. A task whose branch is gone is not listed.
-- Newest first, with title, run or task, when written, and how its tasks ended (from the run's `task.verified`, `task.parked` and `task.cancelled` records, or the task's status); filtered by repository, kind and date.
+- Newest first, with title, run or task, when written, and how its tasks ended (from the run's `task.verified`, `task.parked` and `task.cancelled` records, each task counted once as the report decides it, or the task's status); filtered by repository, kind and date.
 - One report is rendered as the run page renders a report, in two parts around "Needs you", whose items are a checklist that writes the note record (section 3.6). The Overview's "Needs you" has the same checkboxes, and its count leaves out what is done.
 
 **Budgets and policies**

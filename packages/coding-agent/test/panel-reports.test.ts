@@ -5,7 +5,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -500,5 +500,54 @@ describe("the Report page (DASH-08)", () => {
 		expect(readOnly.readOnly).toContain("not on this machine");
 		expect(readOnly.related).toEqual([]);
 		expect((await tick(`task/${KEY}/t0001`, readOnly.needs?.[0]?.key ?? "")).status).toBe(409);
+	});
+
+	it("counts each task of a run once, takes the Overview's ticks, and ties a task report only to a run of its task", async () => {
+		const reportsDir = join(home, KEY, "reports");
+		// An earlier run in which t0002 was parked and then cancelled: its report calls the task parked, so it counts once.
+		const earlier = newRunId(yesterday + 3 * 60 * 60 * 1000);
+		const early = (minute: number) => new Date(yesterday + 3 * 60 * 60 * 1000 + minute * 60_000).toISOString();
+		writeLog(join(home, KEY), earlier, [
+			{ ts: early(0), type: "run.started", model: "p/strong", base: "main" },
+			{ ts: early(1), type: "task.parked", taskId: "t0002", reason: "stopped" },
+			{ ts: early(2), type: "task.cancelled", taskId: "t0002" },
+			{ ts: early(3), type: "run.finished", verified: 0, parked: 1 },
+		]);
+		writeFileSync(
+			join(reportsDir, `${early(0).slice(0, 10)}-run-${earlier}.md`),
+			`# Run report: Earlier\nRun ${earlier} on ${KEY} · base main\n\n## Needs you\n\nNothing.\n`,
+		);
+		const rows = (await get<PanelReportsIndex>("reports")).reports;
+		expect(rows.find((row) => row.id === `run/${KEY}/${earlier}`)?.verdicts).toEqual({
+			verified: 0,
+			parked: 1,
+			removed: 0,
+		});
+
+		// The Overview gathers its items as things are now, so one it shows can be worded apart from the written report's:
+		// its tick is still taken, and shows there.
+		const reportId = `run/${KEY}/${runId}`;
+		const name = readdirSync(reportsDir).find((entry) => entry.endsWith(`-run-${runId}.md`)) ?? "";
+		const first = splitNeedsYou(runReport)?.items[0] ?? "";
+		writeFileSync(join(reportsDir, name), runReport.replace(first, "Worded another way since."));
+		const shown = (await get<PanelOverview>("overview")).needsYou?.items[0]?.key ?? "";
+		expect((await get<PanelReport>(`reports/${reportId}`)).needs?.map((item) => item.key)).not.toContain(shown);
+		expect((await tick(reportId, shown)).status).toBe(200);
+		expect((await get<PanelOverview>("overview")).needsYou?.items[0]?.done).toBeDefined();
+		expect((await tick(reportId, "0123456789abcdef")).status).toBe(404);
+
+		// A task report whose header names a run of this queue that never worked the task is not ticked beside it.
+		git("checkout", "-q", "relay/add-a-health-route");
+		writeFileSync(
+			join(repo, taskPath),
+			readFileSync(join(repo, taskPath), "utf8").replace(`Run ${runId} on`, `Run ${earlier} on`),
+		);
+		git("commit", "-q", "-am", "Name another run");
+		git("checkout", "-q", "main");
+		const task = await get<PanelReport>(`reports/task/${KEY}/t0001`);
+		expect(task.readOnly).toBeDefined();
+		expect(task.related).toEqual([]);
+		expect((await tick(`task/${KEY}/t0001`, task.needs?.[0]?.key ?? "")).status).toBe(409);
+		expect(await state.runNotes(KEY, earlier)).toEqual([]);
 	});
 });

@@ -51,6 +51,16 @@ export type GatheredNeeds = Omit<PanelNeedsYou, "open">;
 export class NeedsYouReader {
 	private kept: { stamp: string; totals: RunTotals; view: GatheredNeeds } | undefined;
 
+	/**
+	 * The keys of the items last gathered for a run, as the Overview showed them. Gathering reads the repository and the
+	 * setup record as they are now, so an item's words can differ from the written report's; the Overview's tick on
+	 * such an item is still one it showed, and is taken (DASH-08).
+	 */
+	keptKeys(queueKey: string, runId: string): string[] {
+		const view = this.kept?.view;
+		return view && view.queueKey === queueKey && view.runId === runId ? view.items.map((item) => item.key) : [];
+	}
+
 	async read(source: NeedsYouSource): Promise<GatheredNeeds> {
 		const { dir, file, run, log, reportFile } = source;
 		const stamp = [

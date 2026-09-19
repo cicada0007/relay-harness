@@ -166,7 +166,7 @@ Every report on the machine, newest first: each run's report, from its queue's `
 A report opens rendered as the run page renders it, with **Needs you** as a checklist in its place:
 - **Ticking an item** keeps a note beside its run, in `runs/<id>/notes.jsonl`: when, which item, whether it is done, and any words you gave with it. Unticking it adds another note; nothing is ever rewritten. The report file, the branch and the repository do not change.
 - **One item, one note.** An item is known by a key made from its words, so the same item on a run's report, on a task's report from that run, and on the Overview is ticked once for all three.
-- **A task's report** takes its notes to the run its header names. When that run is not on this machine, the report is shown and its items cannot be ticked.
+- **A task's report** takes its notes to the run its header names. When that run is not on this machine, or did not work the task, the report is shown and its items cannot be ticked.
 - **Links:** a run's report links to each of its tasks' reports, and a task's report to its run's. Both open their run, and a task's report opens its task.
 
 The notes stay on this machine. They are not synced to relayevals.com, and no run, report or command reads them; retention deletes them with their run. The audit log records each tick as `report.needs-you` with the item's key and whether it is done, never the item's words or yours.

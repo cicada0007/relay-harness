@@ -363,6 +363,11 @@ export class PanelState {
 		return dir && RUN_ID.test(runId) ? readRunNotes(join(dir, "runs", runId)) : [];
 	}
 
+	/** The keys of the "Needs you" items the Overview last gathered for a run; none when it showed another run. */
+	overviewNeedsKeys(key: string, runId: string): string[] {
+		return this.needs.keptKeys(key, runId);
+	}
+
 	/** Appends a note against a run's report, through the engine's record (DASH-08). */
 	async writeRunNote(
 		key: string,

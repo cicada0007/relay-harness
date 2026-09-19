@@ -10,8 +10,8 @@
  * - Ticking an item appends a note beside the run the report is of (`appendRunNote`): a task report's is the run that
  *   wrote it, which its header names. Notes stay on this machine (D-57), and the report and repository are untouched.
  *
- * Listing reads each run report's first line once, and again only when the file changes, and asks git once per queue
- * which task branches are still there. A task report is read from its branch each time it is opened: one `git show`,
+ * Listing reads each run report's first line once (a run writes its report once, when it ends), and asks git once per
+ * queue which task branches are still there. A task report is read from its branch each time it is opened: one `git show`,
  * so a branch deleted or committed to since is never shown as it was.
  */
 
@@ -53,6 +53,8 @@ const REPORT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/u;
 /** A branch name with nothing git reads as an option, a range or a path of its own. */
 const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/u;
 const RUN_ID = /^[A-Za-z0-9-]+$/u;
+/** The records that say how a task ended in a run. */
+const TASK_ENDINGS = new Set(["task.verified", "task.parked", "task.cancelled"]);
 
 /** Where a task's report is: the task's branch and the recorded path, when both are the queue's own. */
 export interface TaskReportSource {
@@ -128,7 +130,7 @@ export class PanelReports {
 				? {}
 				: {
 						readOnly:
-							"Its items cannot be ticked: the run that wrote this report is not on this machine, and a note is kept beside its run.",
+							"Its items cannot be ticked: the run that wrote this report is not on this machine (or its header names a run that did not work this task), and a note is kept beside its run.",
 					}),
 			related: found.related,
 		};
@@ -147,8 +149,12 @@ export class PanelReports {
 	): Promise<{ mark: PanelNeedsMark; runId: string }> {
 		const found = await this.find(kind, key, id);
 		const split = splitNeedsYou(found.text);
-		const keys = split ? needsItemKeys(split.items) : [];
-		if (!keys.includes(item)) throw new HttpError(404, "This report's Needs you has no such item.");
+		const written = split ? needsItemKeys(split.items) : [];
+		// The Overview gathers a run's items as the repository is now, so one it shows can be worded apart from the
+		// written report's; it is still an item of this run the person was shown, so its tick is taken.
+		const shown = kind === "run" && found.notesRun ? this.state.overviewNeedsKeys(key, found.notesRun) : [];
+		const keys = written.includes(item) ? written : shown.includes(item) ? shown : undefined;
+		if (!keys) throw new HttpError(404, "This report's Needs you has no such item.");
 		if (!found.notesRun) {
 			throw new HttpError(
 				409,
@@ -221,7 +227,9 @@ export class PanelReports {
 		}
 		const runId = reportRunId(text);
 		const run = runId && RUN_ID.test(runId) ? await this.state.runLog(key, runId) : undefined;
-		const notesRun = run && run.events.length > 0 ? runId : undefined;
+		// The branch is the agent's to write on, so the header is taken only when it names a run of this task: a note
+		// never lands beside some other run of the queue.
+		const notesRun = run?.totals.taskIds.includes(task.id) ? runId : undefined;
 		const runReport = notesRun ? await this.state.reportedRun(key, notesRun) : undefined;
 		const row = this.taskRow(key, name, task);
 		return {
@@ -281,15 +289,26 @@ export class PanelReports {
 		return title || undefined;
 	}
 
-	/** How the tasks of a run ended, from its log's `task.*` records; worked out again only when the log grew. */
+	/**
+	 * How the tasks of a run ended, from its log's `task.*` records; worked out again only when the log grew. Each task
+	 * is counted once, as the report decides its state (`collectTask`): verified over parked over taken off the queue,
+	 * so a task parked and cancelled in one run is not counted twice.
+	 */
 	private runVerdicts(log: RunLog): PanelVerdicts {
 		const kept = this.verdicts.get(log.totals);
 		if (kept) return kept;
-		const verdicts: PanelVerdicts = { verified: 0, parked: 0, removed: 0 };
+		const ended = new Map<string, Set<string>>();
 		for (const event of log.events) {
-			if (event.type === "task.verified") verdicts.verified++;
-			else if (event.type === "task.parked") verdicts.parked++;
-			else if (event.type === "task.cancelled") verdicts.removed++;
+			if (!event.taskId || !TASK_ENDINGS.has(event.type)) continue;
+			const types = ended.get(event.taskId) ?? new Set<string>();
+			types.add(event.type);
+			ended.set(event.taskId, types);
+		}
+		const verdicts: PanelVerdicts = { verified: 0, parked: 0, removed: 0 };
+		for (const types of ended.values()) {
+			if (types.has("task.verified")) verdicts.verified++;
+			else if (types.has("task.parked")) verdicts.parked++;
+			else verdicts.removed++;
 		}
 		this.verdicts.set(log.totals, verdicts);
 		return verdicts;
