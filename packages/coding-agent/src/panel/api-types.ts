@@ -677,7 +677,8 @@ export interface IndicatorTile {
 	id: "horizon" | "unattended" | "learning" | "cost";
 	title: string;
 	status: "measured" | "not_measurable" | "unavailable";
-	unit: "usd" | "share";
+	/** `minutes` is the task horizon's: a person's working time. */
+	unit: "usd" | "share" | "minutes";
 	/** The trailing 30-day value. Absent unless measured. */
 	value?: number;
 	/** The value's change against the 30 days before. Absent when there is nothing to compare. */
@@ -693,6 +694,46 @@ export interface IndicatorTile {
 	href: string;
 	/** Per model, for cost per resolved task. */
 	breakdown?: Array<{ label: string; value: number; resolved: number }>;
+	/** The task horizon's workings (TEAM-14): the tasks behind it, the size function that sized them, and its bands. */
+	horizon?: PanelHorizon;
+}
+
+/**
+ * The task horizon at 50% and 80% (TEAM-14), from the verified and parked tasks of the window, each sized in a person's
+ * working time by a versioned size function. Every number comes with the tasks behind it and the function's version.
+ */
+export interface PanelHorizon {
+	/**
+	 * The function that estimated every task's human time. `humanTimes` says how its calibration set's times were obtained:
+	 * version 1's were estimated, not measured.
+	 */
+	sizeFunction: { version: number; humanTimes: "estimated" | "measured"; calibrationTasks: number };
+	/** Tasks that finished in the window with a size, by outcome. */
+	tasks: number;
+	verified: number;
+	parked: number;
+	/** Tasks that finished in the window whose records cannot size them: finished before attempts recorded their diff. */
+	unsized: number;
+	/** The fewest sized tasks the fit is tried on, and the fewest of each outcome. */
+	minimum: { tasks: number; each: number };
+	/** How many more sized tasks it needs, in all and of each outcome, while it has too few. */
+	needs?: { tasks: number; verified: number; parked: number };
+	/** The shortest and longest task behind it, in estimated minutes. */
+	sizes?: { minMinutes: number; maxMinutes: number };
+	/** The band's coverage: 0.95. */
+	level: number;
+	p50?: PanelHorizonPoint;
+	p80?: PanelHorizonPoint;
+}
+
+export interface PanelHorizonPoint {
+	/** Estimated human minutes. */
+	minutes: number;
+	/** The band's ends; each absent when the band has no end on that side within ten times the tasks behind it. */
+	low?: number;
+	high?: number;
+	/** Past the longest task behind it, or short of the shortest: an extrapolation. */
+	outside?: "above" | "below";
 }
 
 export interface PanelIndicators {

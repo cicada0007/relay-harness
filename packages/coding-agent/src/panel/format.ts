@@ -32,6 +32,17 @@ export function duration(ms: number | undefined): string {
 	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+/**
+ * A person's working time in minutes, to two figures (TEAM-14): 45 min, 4.5 min, 1.6 h, 26 h. Two figures because the
+ * task horizon's numbers are estimates with a band around them; more would claim a precision they do not have.
+ */
+export function workTime(minutes: number | undefined): string {
+	if (minutes === undefined || !Number.isFinite(minutes) || minutes < 0) return DASH;
+	if (minutes < 1) return "under 1 min";
+	if (minutes < 60) return `${Number(minutes.toPrecision(2))} min`;
+	return `${Number((minutes / 60).toPrecision(2)).toLocaleString("en-US")} h`;
+}
+
 /** A size in bytes, short: 812 B, 4.2 KB, 18 MB. Shared since DASH-11, whose session lines say how long an output was. */
 export function bytes(value: number | undefined): string {
 	if (value === undefined || !Number.isFinite(value)) return DASH;

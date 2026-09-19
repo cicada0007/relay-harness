@@ -136,7 +136,8 @@ export interface FleetIndicator {
 	id: IndicatorTile["id"];
 	title: string;
 	status: IndicatorTile["status"];
-	unit: IndicatorTile["unit"];
+	/** The units relayevals.com's closed schema takes. The task horizon's minutes are not among them yet. */
+	unit: "usd" | "share";
 	value?: number;
 	change?: number;
 	series: Array<number | null>;
@@ -640,7 +641,8 @@ function fleetRun(run: PanelRunRow): FleetRun | undefined {
 	};
 }
 
-function fleetIndicator(tile: IndicatorTile): FleetIndicator {
+export function fleetIndicator(tile: IndicatorTile): FleetIndicator {
+	if (tile.unit === "minutes") return fleetHorizon(tile);
 	return {
 		id: tile.id,
 		title: cleanText(tile.title, 60),
@@ -668,6 +670,32 @@ function fleetIndicator(tile: IndicatorTile): FleetIndicator {
 					})),
 				}
 			: {}),
+	};
+}
+
+/**
+ * The task horizon, without its number (TEAM-14). relayevals.com's schema is closed and knows no unit of minutes, so a
+ * snapshot with one would be refused whole. Until the site takes it, the tile goes as it did before it was measured: its
+ * status, words and counter, and no value. The horizon's own figures stay in this machine's panel.
+ */
+function fleetHorizon(tile: IndicatorTile): FleetIndicator {
+	const measured = tile.status === "measured";
+	return {
+		id: tile.id,
+		title: cleanText(tile.title, 60),
+		status: measured ? "unavailable" : tile.status,
+		unit: "share",
+		series: [],
+		note: measured
+			? "Measured in this machine's panel. relayevals.com does not show the task horizon yet."
+			: cleanText(tile.note, 400),
+		improving: cleanText(tile.improving, 200),
+		counter: {
+			title: cleanText(tile.counter.title, 60),
+			unit: tile.counter.unit,
+			...optionalNumber("value", tile.counter.value),
+			note: cleanText(tile.counter.note, 200),
+		},
 	};
 }
 

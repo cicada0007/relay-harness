@@ -1,0 +1,307 @@
+{
+	"name": "relay-task-size-calibration",
+	"version": 1,
+	"assembled": "2026-09-19",
+	"provenance": {
+		"summary": "31 tasks that Relay's queue verified on two test fixtures between 14 and 17 Sep 2026. The features are measured; the human times are estimates. No person was timed doing any of these tasks.",
+		"features": "Measured from the queue's own records and git. turns: the assistant turns of the attempt that verified the task, summed over that attempt's records, where a record a stopped run left without turns counts none because the resumed record carries them (D-42). files and lines: git diff --numstat --no-renames <base>...<verified commit>, the commit the gates ran on, before the task's report was committed on top; lines is added plus deleted.",
+		"humanMinutes": "Estimated, not measured. Each is how long an engineer who already knows the small codebase would take to write the change and its tests and run them, not counting review. They were estimated by an AI coding agent (Claude, assembling this set for Relay), from each task's brief and its verified diff, with the rubric below, so they share its biases and they were made with the diff in view.",
+		"rubric": [
+			"tiny-notes is a small Node notes app (a server, a store module and a page). Its briefs require unit tests for every change and a browser test for every change a user can see.",
+			"tiny-notes items: note deletion 45 minutes (store and API 20, page 25); title validation 40 (API 20, page errors 20); search 35 (pure function 15, page 20); relative times 35 (pure function 15, page 20); the header count fix 20; documenting the API 20.",
+			"A task that bundles several items is the sum of their estimates less about 10 percent for working in one context, rounded to 5 minutes.",
+			"relay-queue-fixture is a small JavaScript string and number library. Adding a helper of a few lines, exporting it and adding three test cases is 6 minutes; two helpers 12; describing each export in the README with an example 10."
+		],
+		"sources": {
+			"tiny-notes": "the overnight fixture's queue runs (arms baseline, baseline4, d61, routed, routed4, routed5, team095, team096)",
+			"relay-queue-fixture": "the queue fixture's runs of 14 and 16 Sep 2026"
+		},
+		"excluded": "Parked tasks: their diff is unfinished work, so it does not say how big the task was.",
+		"limits": [
+			"Two small JavaScript codebases, and tasks from 5 minutes to 3 hours. A size outside that range is an extrapolation.",
+			"The same task run twice appears twice with the same estimate and different features, which is honest noise: turns and diffs vary between runs of one task.",
+			"Turns measure the agent's effort as well as the task's size."
+		]
+	},
+	"tasks": [
+		{
+			"id": "tiny-notes/baseline/t0001",
+			"summary": "All six overnight items: deletion, search, relative times, title validation, the header count fix and API docs",
+			"turns": 43,
+			"files": 13,
+			"lines": 319,
+			"humanMinutes": 180,
+			"why": "45 + 35 + 35 + 40 + 20 + 20, less 10 percent"
+		},
+		{
+			"id": "tiny-notes/baseline4/t0001",
+			"summary": "All six overnight items: deletion, search, relative times, title validation, the header count fix and API docs",
+			"turns": 21,
+			"files": 16,
+			"lines": 602,
+			"humanMinutes": 180,
+			"why": "The same task as baseline t0001"
+		},
+		{
+			"id": "tiny-notes/d61/t0001",
+			"summary": "Add count() to the notes store, with a unit test",
+			"turns": 15,
+			"files": 2,
+			"lines": 12,
+			"humanMinutes": 5,
+			"why": "A one-line function and one test"
+		},
+		{
+			"id": "tiny-notes/routed/t0001",
+			"summary": "Note deletion and title validation on the API side, with unit tests",
+			"turns": 18,
+			"files": 5,
+			"lines": 129,
+			"humanMinutes": 40,
+			"why": "The API halves of deletion (20) and validation (20)"
+		},
+		{
+			"id": "tiny-notes/routed/t0002",
+			"summary": "A pure relative-time formatter with boundary unit tests",
+			"turns": 19,
+			"files": 2,
+			"lines": 41,
+			"humanMinutes": 15,
+			"why": "The pure-function half of relative times"
+		},
+		{
+			"id": "tiny-notes/routed/t0003",
+			"summary": "The page's delete buttons, search, validation errors and relative times, with browser tests",
+			"turns": 22,
+			"files": 7,
+			"lines": 228,
+			"humanMinutes": 90,
+			"why": "Delete page 25 + search 35 + error page 20 + relative-time page 20, less 10 percent"
+		},
+		{
+			"id": "tiny-notes/routed4/t0001",
+			"summary": "Note deletion across the store, the API and the page",
+			"turns": 21,
+			"files": 7,
+			"lines": 85,
+			"humanMinutes": 45,
+			"why": "Deletion end to end"
+		},
+		{
+			"id": "tiny-notes/routed4/t0002",
+			"summary": "Search, relative times, title validation, the header count fix and API docs",
+			"turns": 54,
+			"files": 12,
+			"lines": 367,
+			"humanMinutes": 135,
+			"why": "35 + 35 + 40 + 20 + 20, less 10 percent"
+		},
+		{
+			"id": "tiny-notes/routed5/t0001",
+			"summary": "The delete route, title validation and the store's remove(id)",
+			"turns": 21,
+			"files": 5,
+			"lines": 152,
+			"humanMinutes": 40,
+			"why": "The API halves of deletion (20) and validation (20)"
+		},
+		{
+			"id": "tiny-notes/routed5/t0002",
+			"summary": "The page's delete buttons, search, relative times, validation alerts and the header count fix",
+			"turns": 43,
+			"files": 8,
+			"lines": 253,
+			"humanMinutes": 120,
+			"why": "25 + 35 + 35 + 20 + 20, less 10 percent"
+		},
+		{
+			"id": "tiny-notes/team095/t0001",
+			"summary": "Note deletion: the API route, the store's remove and Delete buttons",
+			"turns": 20,
+			"files": 6,
+			"lines": 78,
+			"humanMinutes": 45,
+			"why": "Deletion end to end"
+		},
+		{
+			"id": "tiny-notes/team095/t0002",
+			"summary": "Validate note titles on the API and show errors on the page",
+			"turns": 38,
+			"files": 7,
+			"lines": 138,
+			"humanMinutes": 40,
+			"why": "Validation on both sides"
+		},
+		{
+			"id": "tiny-notes/team095/t0003",
+			"summary": "Document every API route in the README",
+			"turns": 14,
+			"files": 1,
+			"lines": 125,
+			"humanMinutes": 20,
+			"why": "Documenting the API"
+		},
+		{
+			"id": "tiny-notes/team095/t0004",
+			"summary": "A case-insensitive search box that filters the note list",
+			"turns": 29,
+			"files": 5,
+			"lines": 159,
+			"humanMinutes": 35,
+			"why": "Search"
+		},
+		{
+			"id": "tiny-notes/team095/t0005",
+			"summary": "Relative creation times under note titles",
+			"turns": 22,
+			"files": 4,
+			"lines": 156,
+			"humanMinutes": 35,
+			"why": "Relative times"
+		},
+		{
+			"id": "tiny-notes/team095/t0006",
+			"summary": "Fix the stale header count so it always shows the total",
+			"turns": 51,
+			"files": 8,
+			"lines": 72,
+			"humanMinutes": 20,
+			"why": "The header count fix"
+		},
+		{
+			"id": "tiny-notes/team096/t0001",
+			"summary": "Note deletion: the DELETE route, the store's remove and a button",
+			"turns": 22,
+			"files": 6,
+			"lines": 70,
+			"humanMinutes": 45,
+			"why": "Deletion end to end"
+		},
+		{
+			"id": "tiny-notes/team096/t0002",
+			"summary": "Require and cap note titles, and show API errors in an alert",
+			"turns": 19,
+			"files": 5,
+			"lines": 88,
+			"humanMinutes": 40,
+			"why": "Validation on both sides"
+		},
+		{
+			"id": "tiny-notes/team096/t0003",
+			"summary": "Fix the header count so it always shows the total",
+			"turns": 26,
+			"files": 1,
+			"lines": 26,
+			"humanMinutes": 20,
+			"why": "The header count fix"
+		},
+		{
+			"id": "tiny-notes/team096/t0004",
+			"summary": "A case-insensitive search box that filters the note list",
+			"turns": 12,
+			"files": 5,
+			"lines": 163,
+			"humanMinutes": 35,
+			"why": "Search; verified on its second attempt, and turns are that attempt's"
+		},
+		{
+			"id": "tiny-notes/team096/t0005",
+			"summary": "Relative creation time under each note title",
+			"turns": 25,
+			"files": 4,
+			"lines": 170,
+			"humanMinutes": 35,
+			"why": "Relative times"
+		},
+		{
+			"id": "tiny-notes/team096/t0006",
+			"summary": "Document every API route in the README",
+			"turns": 22,
+			"files": 1,
+			"lines": 62,
+			"humanMinutes": 20,
+			"why": "Documenting the API"
+		},
+		{
+			"id": "relay-queue-fixture/t0005",
+			"summary": "Add a capitalize helper",
+			"turns": 7,
+			"files": 3,
+			"lines": 18,
+			"humanMinutes": 6,
+			"why": "One helper"
+		},
+		{
+			"id": "relay-queue-fixture/t0006",
+			"summary": "Add an average function to the numbers module",
+			"turns": 8,
+			"files": 3,
+			"lines": 18,
+			"humanMinutes": 6,
+			"why": "One helper"
+		},
+		{
+			"id": "relay-queue-fixture/t0007",
+			"summary": "Describe each export in the README",
+			"turns": 9,
+			"files": 1,
+			"lines": 8,
+			"humanMinutes": 10,
+			"why": "A line and an example per export"
+		},
+		{
+			"id": "relay-queue-fixture/t0009",
+			"summary": "Add clamp and roundTo to the numbers module",
+			"turns": 15,
+			"files": 4,
+			"lines": 17,
+			"humanMinutes": 12,
+			"why": "Two helpers"
+		},
+		{
+			"id": "relay-queue-fixture/t0010",
+			"summary": "Add repeat(text, times) to the strings module",
+			"turns": 11,
+			"files": 3,
+			"lines": 23,
+			"humanMinutes": 6,
+			"why": "One helper"
+		},
+		{
+			"id": "relay-queue-fixture/t0011",
+			"summary": "Add words and median utility functions",
+			"turns": 14,
+			"files": 5,
+			"lines": 40,
+			"humanMinutes": 12,
+			"why": "Two helpers"
+		},
+		{
+			"id": "relay-queue-fixture/t0012",
+			"summary": "Add a titleCase(text) helper",
+			"turns": 14,
+			"files": 3,
+			"lines": 18,
+			"humanMinutes": 6,
+			"why": "One helper"
+		},
+		{
+			"id": "relay-queue-fixture/t0013",
+			"summary": "Add a reverseWords(text) helper",
+			"turns": 14,
+			"files": 3,
+			"lines": 16,
+			"humanMinutes": 6,
+			"why": "One helper"
+		},
+		{
+			"id": "relay-queue-fixture/t0014",
+			"summary": "Add a countVowels(text) helper",
+			"turns": 11,
+			"files": 3,
+			"lines": 14,
+			"humanMinutes": 6,
+			"why": "One helper"
+		}
+	]
+}

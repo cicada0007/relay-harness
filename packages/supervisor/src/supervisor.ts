@@ -28,7 +28,9 @@ import {
 	checkoutBranchAtHead,
 	commitAll,
 	commitFiles,
+	type DiffSize,
 	diffBetween,
+	diffSizeBetween,
 	ensureWorktree,
 	excludeFromCommits,
 	fileChangesBetween,
@@ -328,6 +330,7 @@ async function runAttempt(
 	let tokens: TokenBuckets | undefined;
 	let turns: number | undefined;
 	let budget: AttemptRecord["budget"];
+	let diff: DiffSize | undefined;
 	const record = (outcome: AttemptOutcome, extra: Partial<AttemptRecord> = {}): AttemptRecord => ({
 		attempt,
 		startedAt,
@@ -337,6 +340,7 @@ async function runAttempt(
 		...(tokens === undefined ? {} : { tokens }),
 		...(turns === undefined ? {} : { turns }),
 		...(budget ? { budget } : {}),
+		...(diff ? { diff } : {}),
 		...extra,
 		...(extra.detail === undefined ? {} : { detail: historyDetail(extra.detail) }),
 	});
@@ -465,6 +469,9 @@ async function runAttempt(
 			await commitAll(worktree, commitMessage(task, attempt));
 			const head = await headCommit(worktree);
 			changedFiles = await changedFilesBetween(options.repo, base, head);
+			// TEAM-14: the task horizon sizes a task from what its branch changes and the turns it took. A count git
+			// cannot give is no reason to fail the attempt; its record just goes without one.
+			diff = await diffSizeBetween(options.repo, base, head).catch(() => undefined);
 			if (changedFiles.includes(BLOCKED_NOTE)) {
 				// D-38: the agent says something outside the worktree stops it, and a second attempt would meet the same wall.
 				outcome = "blocked";
@@ -1465,6 +1472,7 @@ function attemptFinished(record: AttemptRecord): TaskEvent {
 		...(record.commit ? { commit: record.commit } : {}),
 		...(record.failingCommand ? { failingCommand: record.failingCommand } : {}),
 		...(record.budget ? { budget: record.budget } : {}),
+		...(record.diff ? { diff: record.diff } : {}),
 		...(record.gates && record.gates.length > 0 ? { gates: record.gates } : {}),
 		...(record.detail ? { detail: record.detail.split("\n", 1)[0] } : {}),
 	};

@@ -17,6 +17,7 @@ export {
 	tokensInFull,
 	tokenTotal,
 	usd,
+	workTime,
 } from "../../src/panel/format.js";
 
 export function ago(at: number | undefined, now = Date.now()): string {
