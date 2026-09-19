@@ -1,6 +1,7 @@
 /**
  * `relay panel`'s HTTP server (D-54). Loopback only; one link signs a browser in; every write goes through the same
- * engine calls as `relay queue`; the page follows changes over server-sent events.
+ * engine calls as `relay queue`; the page follows changes over server-sent events (`live.ts`), which need the session
+ * as every other route does.
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -27,6 +28,7 @@ import { PANEL_CLIENT_JS } from "./client-bundle.generated.js";
 import { FleetReader } from "./fleet.js";
 import { type GitHubHistorySource, GitHubReader } from "./github-reader.js";
 import { HttpError } from "./http.js";
+import { openLiveStream, streamRoute } from "./live.js";
 import { PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
 import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
@@ -36,8 +38,6 @@ import type { PanelState } from "./state.js";
 import { TaskSuggestions } from "./suggestions.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
-const STREAM_POLL_MS = 1000;
-const STREAM_KEEPALIVE_MS = 15_000;
 
 export interface PanelServerOptions {
 	access: PanelAccess;
@@ -73,6 +73,8 @@ export interface PanelServer {
 	listen(port: number): Promise<number>;
 	/** Stops the runs attached to the panel (Free, D-64), then the server. */
 	close(): Promise<void>;
+	/** How many live streams are open: closing a page must end its stream here too. */
+	openStreams(): number;
 }
 
 /** What shuts `relay panel` down: Ctrl+C, SIGTERM, and SIGHUP, which is the terminal closing. */
@@ -207,8 +209,9 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			send(response, 200, "text/javascript; charset=utf-8", PANEL_CLIENT_JS);
 			return;
 		}
-		if (url.pathname === "/api/stream") {
-			openStream(request, response);
+		const stream = method === "GET" ? streamRoute(url.pathname) : undefined;
+		if (stream) {
+			await openLiveStream(stream, { request, response, url, state, streams });
 			return;
 		}
 		if (url.pathname === "/api/audit/export" && method === "GET") {
@@ -233,42 +236,6 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			return;
 		}
 		throw new HttpError(404, "Not found.");
-	}
-
-	function openStream(request: IncomingMessage, response: ServerResponse): void {
-		response.writeHead(200, {
-			"content-type": "text/event-stream; charset=utf-8",
-			"cache-control": "no-store",
-			connection: "keep-alive",
-		});
-		response.write("retry: 2000\n\n");
-		streams.add(response);
-		let last = "";
-		let polling = false;
-		const poll = setInterval(() => {
-			if (polling) return;
-			polling = true;
-			void state
-				.fingerprint()
-				.then((fingerprint) => {
-					if (fingerprint !== last) {
-						last = fingerprint;
-						response.write(`event: change\ndata: ${Date.now()}\n\n`);
-					}
-				})
-				.catch(() => {})
-				.finally(() => {
-					polling = false;
-				});
-		}, STREAM_POLL_MS);
-		const keepalive = setInterval(() => response.write(": keepalive\n\n"), STREAM_KEEPALIVE_MS);
-		const close = () => {
-			clearInterval(poll);
-			clearInterval(keepalive);
-			streams.delete(response);
-		};
-		request.on("close", close);
-		response.on("close", close);
 	}
 
 	return {
@@ -297,6 +264,9 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			verifyJobs.dispose();
 			for (const stream of streams) stream.end();
 			return new Promise<void>((resolve) => server.close(() => resolve()));
+		},
+		openStreams() {
+			return streams.size;
 		},
 	};
 }

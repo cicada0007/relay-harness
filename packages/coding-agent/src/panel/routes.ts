@@ -672,9 +672,9 @@ async function taskRoute(
 	throw new HttpError(404, "Not found.");
 }
 
-/** Every command sent to the queue, newest first, with when a run said it applied it. */
-async function controlView(
-	services: RouteServices,
+/** Every command sent to the queue, newest first, with when a run said it applied it. Its stream sends the same. */
+export async function controlView(
+	services: Pick<RouteServices, "state">,
 	key: string,
 	dir: string,
 ): Promise<{ commands: ControlCommandView[] }> {
@@ -805,7 +805,7 @@ async function brakes(
 				const dir = state.queueDir(key);
 				const latest = (await state.runs(key))[0];
 				if (!dir || !latest) continue;
-				const events: PanelEvent[] = await state.runEvents(key, latest.id);
+				const events: readonly PanelEvent[] = await state.runEvents(key, latest.id);
 				const uses = events.some(
 					(event) => typeof event.model === "string" && event.model.startsWith(`${provider}/`),
 				);

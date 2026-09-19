@@ -1,6 +1,9 @@
 /**
  * One repository's queue: its run, its tasks in the order they run, and every control the engine enforces. A task opens
  * in a drawer with its details, its changes, and, while it runs, the live controls: a message, a new budget, cancel.
+ *
+ * The page reads the queue once, then its own stream pushes the queue and its commands whenever they change (DASH-03),
+ * so following a live run never asks again.
  */
 
 import type {
@@ -41,6 +44,8 @@ export function queueView(key: string, initialTask: string | undefined): View {
 	let tab: DrawerTab = "task";
 	let diff: { taskId: string; view?: TaskDiffView; error?: string } | undefined;
 	let checkpoint: { taskId: string; view: CheckpointView | null } | undefined;
+	/** Something arrived while a field was being typed in, so it is drawn once the typing stops. */
+	let stale = false;
 	const base = queuePath(key);
 	const add = fields.textarea("add", {
 		placeholder: "Describe a change. One task, or a request to plan into several.",
@@ -63,6 +68,13 @@ export function queueView(key: string, initialTask: string | undefined): View {
 			api.get<{ commands: ControlCommandView[] }>(`${base}/control`).catch(() => ({ commands: [] })),
 		]);
 		render();
+	}
+
+	/** Draws what the stream pushed, unless it is what the page already shows or someone is typing. */
+	function pushed(apply: () => boolean): void {
+		if (!apply()) return;
+		if (fields.focused) stale = true;
+		else render();
 	}
 
 	function render(): void {
@@ -959,7 +971,30 @@ export function queueView(key: string, initialTask: string | undefined): View {
 		},
 		load: refresh,
 		onChange() {
-			if (!fields.focused) void refresh();
+			// The queue and its commands come on the stream; this only draws what arrived during typing.
+			if (stale && !fields.focused) {
+				stale = false;
+				render();
+			}
+		},
+		stream() {
+			return {
+				path: `${base}/stream`,
+				on: {
+					queue: (text) =>
+						pushed(() => {
+							if (text === JSON.stringify(data)) return false;
+							data = JSON.parse(text) as PanelQueueDetail;
+							return true;
+						}),
+					control: (text) =>
+						pushed(() => {
+							if (text === JSON.stringify({ commands })) return false;
+							({ commands } = JSON.parse(text) as { commands: ControlCommandView[] });
+							return true;
+						}),
+				},
+			};
 		},
 		dispose() {},
 	};

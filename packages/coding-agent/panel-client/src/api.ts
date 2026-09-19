@@ -81,16 +81,36 @@ export async function addWork(queueKey: string, text: string): Promise<string | 
 	return `Imported ${text.trim()}.`;
 }
 
-/** Calls `onChange` whenever a queue or a run log changes, and says whether the stream is live. */
-export function followChanges(onChange: () => void, onLive: (live: boolean) => void): () => void {
-	const source = new EventSource("/api/stream");
+/** A page's own stream (DASH-03): its path under `/api/`, and what to do with each kind of message it sends. */
+export interface LiveStream {
+	path: string;
+	on: Record<string, (data: string) => void>;
+}
+
+export interface LiveHandlers {
+	/** A queue or a run log changed on disk. Every stream says so, so a page holds one connection. */
+	onChange(): void;
+	onLive(live: boolean): void;
+	/** The server refused the stream (the run or queue is gone), which a browser does not try again. */
+	onRefused(): void;
+}
+
+/** Follows a page's own stream, or `/api/stream` when it has none. Returns what stops it. */
+export function followLive(stream: LiveStream | undefined, handlers: LiveHandlers): () => void {
+	const source = new EventSource(`/api/${stream?.path ?? "stream"}`);
 	let timer: number | undefined;
-	source.addEventListener("open", () => onLive(true));
-	source.addEventListener("error", () => onLive(false));
+	source.addEventListener("open", () => handlers.onLive(true));
+	source.addEventListener("error", () => {
+		handlers.onLive(false);
+		if (source.readyState === EventSource.CLOSED) handlers.onRefused();
+	});
 	source.addEventListener("change", () => {
 		window.clearTimeout(timer);
-		timer = window.setTimeout(onChange, 250);
+		timer = window.setTimeout(handlers.onChange, 250);
 	});
+	for (const [event, handle] of Object.entries(stream?.on ?? {})) {
+		source.addEventListener(event, (message: MessageEvent<string>) => handle(message.data));
+	}
 	return () => {
 		window.clearTimeout(timer);
 		source.close();
