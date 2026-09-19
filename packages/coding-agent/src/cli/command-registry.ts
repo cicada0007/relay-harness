@@ -83,6 +83,19 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Cancel a scheduled prompt",
 	},
 	{
+		path: ["init"],
+		usage: "init [--repo <owner/name | url>] [--blueprint] [--yes]",
+		summary: "Connect a repository, cloning a public GitHub one when asked, then set it up",
+		description:
+			"At a terminal it asks which repository: this directory, when it is a git repository, or a clone from GitHub. A clone goes to ~/.relay/agent/repos/<owner>/<name>: the latest commit first, the rest of its history fetched in the background. A clone already there is used as it is, and a folder there that is not that repository is refused. Then it offers to set the repository up as the first queue run does: work out how to install, test, lint and build it, try each command once, and write .relay/blueprint.yaml. Only public repositories on github.com can be cloned for now.",
+		options: [
+			"--repo <repo>       Clone owner/name, https://github.com/owner/name or git@github.com:owner/name.git",
+			"--blueprint         Set it up without asking",
+			"-y, --yes           Ask nothing: without --repo, use this directory's repository",
+		],
+		examples: ["init", "init --repo acme/api", "init --repo https://github.com/acme/api --blueprint --yes"],
+	},
+	{
 		path: ["queue"],
 		usage: "queue <add|suggest|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|unquarantine|policy|prune>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",

@@ -3,16 +3,19 @@
  * A control that changes a live run goes through the run's control channel, and the page shows when the run applied it.
  */
 
-import { stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
+	clonePathFor,
 	pauseQueueNow,
 	pruneQueueHistory,
 	type QueueFile,
 	QueueStore,
+	readCloneSource,
 	readControl,
 	type Task,
 } from "@relay/supervisor";
+import { reposHome } from "../cli/repository-step.js";
 import { getSessionsDir } from "../config.js";
 import {
 	addQueueTask,
@@ -62,6 +65,7 @@ import type {
 	PanelSessionEvents,
 	PanelSessionText,
 	PanelSubagentTree,
+	RepoCloneView,
 } from "./api-types.js";
 import { artifactAnswer, artifactView, type RawAnswer, readArtifact } from "./artifacts.js";
 import type { AuditLog } from "./audit.js";
@@ -220,6 +224,20 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				const job = refused(() => services.repoJobs.start(text(body.path, "path")));
 				await audit.append("repo.add", job.path);
 				return job;
+			}
+			if (rest[0] === "clone" && rest.length === 1 && method === "POST") {
+				// REPO-04: a public GitHub repository, cloned by `relay init` into the agent directory's repos folder. What was
+				// typed is read here first, so a refusal (another host, a local path, credentials, an option) answers at once
+				// and starts nothing; the job gets only the owner and name read from it.
+				const source = refused(() => readCloneSource(text(body.repo, "repo")));
+				await mkdir(services.agentDir, { recursive: true });
+				const job = refused(() => services.cliJobs.cloneRepository(source.fullName, services.agentDir));
+				await audit.append("repo.clone", source.fullName);
+				return {
+					...job,
+					repo: source.fullName,
+					path: clonePathFor(reposHome(services.agentDir), source),
+				} satisfies RepoCloneView;
 			}
 			if (rest[0] === "jobs" && rest.length === 2 && method === "GET") {
 				return services.repoJobs.current(rest[1] ?? "") ?? notFound("job");

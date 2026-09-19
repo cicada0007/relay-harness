@@ -593,6 +593,22 @@ export interface RepoJobView {
 	commitAnswer?: { answer: "yes" | "no"; line: string; commit?: string; failed?: boolean };
 }
 
+/**
+ * Cloning a repository by its address from Add a repository (REPO-04): the `relay init` job that clones it, followed at
+ * `GET /api/jobs/<id>` like any command the panel runs, and where the clone goes, which the page then adds as a folder.
+ */
+export interface RepoCloneView {
+	id: string;
+	label: string;
+	phase: "working" | "done" | "failed";
+	lines: string[];
+	exitCode?: number;
+	/** `owner/name`, as read from what was typed. */
+	repo: string;
+	/** `~/.relay/agent/repos/<owner>/<name>`. */
+	path: string;
+}
+
 /** One of the F4 screen's first tasks (LOGIN_PLAN §2 F4, REPO-11), as the terminal's `queue suggest` shows it. */
 export interface PanelSuggestion {
 	/** What the page posts back to add it. */
