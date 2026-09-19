@@ -6,7 +6,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { VERSION } from "../config.js";
+import { APP_NAME, VERSION } from "../config.js";
 import { type RemoteAgentControl, remoteAgent } from "../core/fleet/remote.js";
 import { checkProviderConnection } from "../core/provider-check.js";
 import type { PushPorts } from "../core/queue/contract.js";
@@ -207,7 +207,10 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		const signedIn = sameSecret(cookieValue(request.headers.cookie, PANEL_COOKIE), access.session);
 		if (!signedIn) {
 			if (url.pathname.startsWith("/api/")) {
-				throw new HttpError(401, "Open the panel from the link relay panel printed.");
+				throw new HttpError(
+					401,
+					`Open the panel from the link ${APP_NAME} panel printed, or run it again for a new one.`,
+				);
 			}
 			sendHtml(response, 401, signedOutPage());
 			return;

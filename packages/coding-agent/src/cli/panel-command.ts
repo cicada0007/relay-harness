@@ -132,6 +132,10 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 		}
 
 		await stopped;
+		// The note goes first: closing can take a while (a Free run stops with the panel), and a second start in that
+		// time should start a panel of its own rather than ask one that is closing. A second Ctrl+C during the close
+		// ends the process with the default handler, which would otherwise leave the note behind.
+		await withdraw();
 		await panel.close();
 	} finally {
 		await withdraw();

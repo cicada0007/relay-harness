@@ -194,7 +194,11 @@ describe("the running panel's note and handshake", () => {
 			421,
 		);
 		// Everything under /api still needs the cookie.
-		expect((await send(port, "GET", "/api/overview")).status).toBe(401);
+		const signedOut = await send(port, "GET", "/api/overview");
+		expect(signedOut.status).toBe(401);
+		expect(JSON.parse(signedOut.text).error).toBe(
+			`Open the panel from the link ${APP_NAME} panel printed, or run it again for a new one.`,
+		);
 	});
 
 	it("gives a one-time link only to a caller that proves the local key, and that link signs a browser in once", async () => {
