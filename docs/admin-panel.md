@@ -6,6 +6,7 @@ Written 17 September 2026 from the brief "Relay admin panel" (14 September). Thi
 - **Shipped:** the brief's twelve pages and the engine controls under them. D-54 built login, onboarding and the first pages; D-56 added the rest:
   - the queue controls (move, budget, split, cancel, quarantine), the live-run control channel, and the ceilings with draft pull requests;
   - retention, learning snapshots, and the indicators that can be measured.
+  - DASH-06 (19 Sep) added a thirteenth page, Usage, from DASHBOARD §4's Free set, and the Overview's status card and "Needs you" (D-56's amendment).
 - **Hosted (D-57, D-58):** the same twelve pages at relayevals.com/control, fed by machines that turn on `relay remote`. They carry titles and numbers only, and take commands only when their person allows it. relayevals.com/admin is the founders' company view: every user, organization and machine, as numbers. D-57 and D-58 replace the two paragraphs below on where the hosted view lives.
 - **Not yet:**
   - rewind to an earlier turn;
@@ -270,7 +271,9 @@ POST /api/queues/{repo}/tasks              add (text | issue | label | plan)    
 PATCH /api/queues/{repo}/tasks/{id}        priority, move, budgets                  P2
 POST /api/queues/{repo}/tasks/{id}/retry | split | cancel                           P2
 POST /api/queues/{repo}/pause | resume | run | stop                                 P2
-GET  /api/runs?repo=&state=&since=
+GET  /api/runs?repo=&state=&model=&window=&from=&to=&bound=   filtered as the Runs page filters (DASH-06)
+GET  /api/usage?from=&to=&group=day|repo|model     spend between two UTC days, from the reports' events (DASH-06)
+GET  /api/prices                           the price sheet's date, and this machine's models.json (DASH-06)
 GET  /api/runs/{repo}/{runId}              run.started, tasks, costs, report
 GET  /api/runs/{repo}/{runId}/events?since=offset
 GET  /api/sessions, /api/sessions/{id}     through the daemon client
