@@ -1,1 +1,0 @@
-- `commitOf` is exported, for reading a ref's commit without fetching.
