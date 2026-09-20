@@ -17,10 +17,19 @@
  * runs the device sign-in here before it opens the page (LOGIN_PLAN §3 P1). A
  * run nobody is watching cannot approve a code, and is refused with the command
  * to run in a terminal.
+ *
+ * SYNC IS OFFERED ONCE, AND ONLY HERE AND AT THE TRIAL (PRO-08, D-64). A plan
+ * comes with a control room on the web, and `relay upgrade` is one of the two
+ * moments D-64 allows the machine to ask whether to sync with it; `relay plan`
+ * is the other, when it finds the trial has begun. The question itself, what a
+ * no leaves behind and why nobody at a terminal is never asked are all in
+ * `core/fleet/sync-offer.ts`. Sync stays off until somebody says yes.
  */
 
 import { parseArgs } from "node:util";
-import { APP_NAME } from "../config.js";
+import { APP_NAME, getAgentDir } from "../config.js";
+import { changeRemote, remoteAgent } from "../core/fleet/remote.js";
+import { offerRemoteSync, type SyncOfferPorts } from "../core/fleet/sync-offer.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
 import {
@@ -38,9 +47,10 @@ import { copyDeviceCode } from "../utils/device-code-clipboard.js";
 import { detectNoBrowser, isCiRun } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
 import { signInAtTerminal, stdinKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
+import { askInTerminal } from "./terminal-question.js";
 
 /** Runs `relay plan [--json] [--refresh]`. Returns the process exit code. */
-export async function runPlanCommand(args: string[]): Promise<number> {
+export async function runPlanCommand(args: string[], options: PlanCommandOptions = {}): Promise<number> {
 	const { values, positionals } = parseArgs({
 		args,
 		strict: true,
@@ -50,15 +60,32 @@ export async function runPlanCommand(args: string[]): Promise<number> {
 	if (positionals.length > 0) {
 		throw new Error(`Usage: ${APP_NAME} plan [--json] [--refresh]`);
 	}
-	const state = await relayPlan({ refresh: values.refresh === true });
+	const log = options.log ?? ((line: string) => console.log(line));
+	const state = await (options.plan ?? relayPlan)({ refresh: values.refresh === true });
 	if (values.json === true) {
-		console.log(JSON.stringify(planJson(state), null, 2));
+		// A script reading JSON is not a person at a terminal, and its output stays JSON alone.
+		log(JSON.stringify(planJson(state), null, 2));
 		return 0;
 	}
 	for (const line of planLines(state)) {
-		console.log(line);
+		log(line);
+	}
+	/* D-64's second moment. The trial begins on the server, the first time the account's plan is
+	   asked for (D-63), so this is where the machine learns of it: the answer says `trial`. The
+	   offer is made once in a machine's life, so somebody who already answered at `relay upgrade`
+	   is not asked again here. */
+	if (state.plan.source === "trial") {
+		log("");
+		await offerRemoteSync("trial", syncOffer(options, log));
 	}
 	return 0;
+}
+
+/** What `relay plan` reaches outside itself, so a test can stand in for each. */
+export interface PlanCommandOptions extends SyncOfferOptions {
+	log?: (line: string) => void;
+	/** Reads the plan; tests pass a stand-in so nothing is asked over the network. */
+	plan?: (options: { refresh: boolean }) => Promise<PlanState>;
 }
 
 /**
@@ -159,8 +186,38 @@ function plural(count: number, one: string, many = `${one}s`): string {
 	return `${count} ${count === 1 ? one : many}`;
 }
 
+/**
+ * The one offer of remote sync, wired to this process (PRO-08).
+ *
+ * `askInTerminal` is what decides whether anybody can answer: it returns
+ * undefined behind a pipe, in CI and wherever stdin or stdout is not a
+ * terminal, and `offerRemoteSync` then says nothing and remembers nothing.
+ */
+function syncOffer(options: SyncOfferOptions, log: (line: string) => void): SyncOfferPorts {
+	const agentDir = options.agentDir ?? getAgentDir();
+	return {
+		agentDir,
+		ask: options.askSync ?? ((question) => askInTerminal(question)),
+		log,
+		turnOn:
+			options.turnOnSync ??
+			(async () => {
+				await changeRemote({ agentDir, agent: remoteAgent, change: { enabled: true, control: false } });
+			}),
+	};
+}
+
+/** What the sync offer reaches outside itself, so a test can stand in for each. */
+export interface SyncOfferOptions {
+	agentDir?: string;
+	/** The yes-or-no question; undefined means nobody could answer. */
+	askSync?: (question: string) => Promise<boolean | undefined>;
+	/** Turns sync on, as `relay remote on` does. */
+	turnOnSync?: () => Promise<void>;
+}
+
 /** What `relay upgrade` reaches outside itself, so a test can stand in for each. */
-export interface UpgradeCommandOptions {
+export interface UpgradeCommandOptions extends SyncOfferOptions {
 	/** Whether this machine is signed in to Relay: the account file unless a test says otherwise. */
 	signedIn?: () => boolean;
 	/** Whether a person is at this terminal: stdin and stdout terminals, and not CI. */
@@ -272,6 +329,12 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	// The plan will have changed by the time they come back, and the cache is an
 	// hour old at most — ask again in the background so the next command is right.
 	(options.refreshPlan ?? (() => refreshPlanInBackground({ refresh: true })))();
+
+	/* D-64's first moment: a plan comes with a control room, so ask once whether to sync with it.
+	   The page is already open and the exit code is already 0 — whatever comes of this, the
+	   upgrade itself is done, and a machine that cannot answer is simply not asked. */
+	log("");
+	await offerRemoteSync("upgrade", syncOffer(options, log));
 	return 0;
 }
 

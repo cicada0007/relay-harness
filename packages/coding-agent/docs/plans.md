@@ -99,6 +99,14 @@ The one thing Relay meters. Minutes are counted from when a sandbox starts until
 
 Every account gets Pro for 14 days, once, with no card. It starts the first time your plan is asked for — the first time a signed-in machine runs a queue command, or when you open your plan page. Nothing is charged when it ends; the account goes back to Free and everything you ran stays as it is.
 
+## Being offered the control room
+
+`relay upgrade`, and the `relay plan` that finds your trial has begun, ask once whether to turn on remote sync, since a plan comes with a control room on the web. Either answer is remembered and you are not asked again, a refusal changes nothing about your plan, and nobody at a terminal is never asked. See [Being offered sync](remote.md#being-offered-sync).
+
+## Every page, on every plan
+
+relayevals.com/control has the same pages whatever plan you are on. A page whose feature is part of Pro — Sandboxes, the Router on Models, unattended runs on Schedules, a second repository on Queue — says so in one card at the top, and shows everything your machines reported underneath it all the same. A template a past trial built, tiers a machine still reports and the unattended runs it made before a plan lapsed stay: they are yours. A number a machine never sent reads as "—" with the reason, never as 0.
+
 ## What a plan never changes
 
 A run passes when your own completion command exits zero. That command runs against your own code on every plan, and no plan, trial, outage or expiry changes what counts as done.

@@ -123,6 +123,43 @@ The Audit page of `relay panel` shows these lines with the rest. relayevals.com 
 
 Each result is kept on disk until a snapshot carries it, so a crash between applying a command and reporting it loses nothing.
 
+## Reading your machines from a program
+
+Everything the control room shows is also a read-only JSON API, in the same shapes `relay panel` answers on this machine. A tool written against the local panel reads relayevals.com with the same field names and the same meanings.
+
+```
+GET https://relayevals.com/api/machines      your machines, their daemons and queue runs
+GET https://relayevals.com/api/queue         every queue, its tasks and its runs   (?repo= ?machine=)
+GET https://relayevals.com/api/runs          queue runs, newest first              (?repo= ?state= ?model= ?since= ?machine= ?limit=)
+GET https://relayevals.com/api/usage         the last 30 days, grouped by model
+GET https://relayevals.com/api/schedules     each machine's schedules and unattended runs
+GET https://relayevals.com/api/router        each machine's tiers and spend by role
+GET https://relayevals.com/api/sandboxes     your sandbox templates, where checks ran, and each sandbox run
+```
+
+**Two ways in.** Signed in to relayevals.com in a browser, or with this machine's Relay token as a bearer token — the same credential the machine already syncs and reports usage with, which `/account login` wrote to `~/.relay/agent/auth.json`:
+
+```bash
+curl -H "Authorization: Bearer $RELAY_TOKEN" https://relayevals.com/api/machines
+```
+
+A token sees what its own account sees: that account's machines, and for a team owner the accepted members' too. Signing the machine out (`relay logout`, or the machine's row on relayevals.com/control/machines) ends its reading the same second it ends its syncing.
+
+**Read only.** Nothing here starts, stops or changes anything. Commands still go the other way, on the machine's next sync.
+
+**Where it differs from the panel, and why.** The panel reads one machine's own files; this reads every machine you can see, so each answer says which machine a row came from. And a snapshot carries titles and numbers only, so a brief, a path, a branch, a process id, a schedule's expression and the rest are not there: each answer lists them under `absent`, by the panel's own name for the field, with the reason. Fields that are answered but read differently are listed under `differences`. Nothing is ever filled in with a zero or an empty list to stand in for something that was never sent.
+
+## Being offered sync
+
+Sync is off until you turn it on, and Relay asks about it at most once in a machine's life: when you run `relay upgrade`, or when `relay plan` finds your Pro trial has begun. The question says what is sent and what is not, and either answer is remembered, so you are not asked again.
+
+- **Yes** turns sync on, as `relay remote on` does. Control stays off.
+- **No** leaves everything off and says how to turn it on later. Nothing about your plan changes.
+- **In CI, behind a pipe, or anywhere nobody can answer**, nothing is printed and nothing is remembered: the question waits for the first time you run the command yourself.
+- **A machine that already syncs** is not asked at all.
+
+The answer is kept in `~/.relay/agent/remote.json`, beside your other choices.
+
 ## Turning it off
 
 - `relay remote off` stops the agent, and nothing more is sent. What relayevals.com already has stays there.

@@ -28,6 +28,13 @@ export interface RemoteSettings {
 	/** Whether commands sent from relayevals.com are applied here. Off unless a person turns it on. */
 	control: boolean;
 	label?: string;
+	/**
+	 * THE ONE OFFER OF SYNC (PRO-08, D-64). `relay upgrade` and the start of a
+	 * trial ask once whether to turn sync on; this is the answer, and its
+	 * presence is what stops it being asked again. `core/fleet/sync-offer.ts`
+	 * is the only writer.
+	 */
+	syncOffer?: { answer: "on" | "no"; at: number };
 }
 
 export interface RemoteState {
@@ -67,7 +74,20 @@ export async function readRemoteSettings(agentDir: string): Promise<RemoteSettin
 		enabled: record?.enabled === true,
 		control: record?.control === true,
 		...(label ? { label } : {}),
+		...syncOfferField(record?.syncOffer),
 	};
+}
+
+/**
+ * The remembered answer to the one sync offer, or nothing. A record that is
+ * there but malformed reads as nothing, so the offer is made again rather than
+ * an answer nobody gave being claimed (PRO-08).
+ */
+function syncOfferField(value: unknown): Pick<RemoteSettings, "syncOffer"> {
+	if (typeof value !== "object" || value === null) return {};
+	const { answer, at } = value as { answer?: unknown; at?: unknown };
+	if (answer !== "on" && answer !== "no") return {};
+	return { syncOffer: { answer, at: typeof at === "number" && Number.isFinite(at) ? at : 0 } };
 }
 
 export async function writeRemoteSettings(
@@ -83,6 +103,7 @@ export async function writeRemoteSettings(
 		enabled: settings.enabled,
 		control: settings.control,
 		...(label ? { label } : {}),
+		...(settings.syncOffer ? { syncOffer: settings.syncOffer } : {}),
 	};
 	await writeAtomically(remoteSettingsPath(agentDir), saved);
 	return saved;
