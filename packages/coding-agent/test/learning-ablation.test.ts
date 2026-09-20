@@ -8,7 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Task } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { runPolicyCommand } from "../src/cli/policy-command.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
 import { createAgentSessionFromServices, createAgentSessionServices } from "../src/core/agent-session-services.js";
+import { readOrgPolicy } from "../src/core/queue/policy.js";
 import { LearningStoreGate, learningMode } from "../src/core/refinement/learning-mode.js";
 import {
 	applyRefinementProposal,
@@ -382,5 +385,36 @@ describe("the arm reaching a session", () => {
 		} finally {
 			session.dispose();
 		}
+	});
+});
+
+describe("relay policy --learning-ablation", () => {
+	let agentDir: string;
+
+	beforeEach(() => {
+		agentDir = mkdtempSync(join(tmpdir(), "learning-policy-"));
+		process.env[ENV_AGENT_DIR] = agentDir;
+	});
+
+	afterEach(() => {
+		delete process.env[ENV_AGENT_DIR];
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+
+	it("turns the split on and off, and leaves the other ceilings alone", async () => {
+		await runPolicyCommand(["--day-usd", "50"]);
+		await runPolicyCommand(["--learning-ablation", "on"]);
+		expect(await readOrgPolicy(agentDir)).toMatchObject({ learningAblation: true, maxUsdPerDay: 50 });
+
+		await runPolicyCommand(["--learning-ablation", "off"]);
+		expect(await readOrgPolicy(agentDir)).toMatchObject({ learningAblation: false, maxUsdPerDay: 50 });
+	});
+
+	it("is off unless it is set, so nothing splits a task stream by accident", async () => {
+		expect((await readOrgPolicy(agentDir)).learningAblation).toBeUndefined();
+	});
+
+	it("refuses a word that is neither on nor off", async () => {
+		await expect(runPolicyCommand(["--learning-ablation", "yes"])).rejects.toThrow("on or off");
 	});
 });

@@ -34,16 +34,15 @@ The arm is written onto the task and onto its `route.assigned` event, so the arm
 
 ## 3. Turning it on
 
-The ablation is an organization-level policy, in `~/.relay/agent/policies.json`:
+The ablation is an organization-level policy:
 
-```json
-{
-  "version": 1,
-  "learningAblation": true
-}
+```bash
+relay policy --learning-ablation on     # split the task stream three ways
+relay policy --learning-ablation off    # back to: every task learns
+relay policy                            # what is in force now
 ```
 
-A run says so once when it starts. Leave it out, or set it to `false`, and nothing is split: every task runs with learning on, as it always has.
+It is stored as `learningAblation` in `~/.relay/agent/policies.json`, beside the spending ceilings. Leave it off and nothing is split: every task runs with learning on, as it always has. Each `relay queue run` says once, when it starts, that the split is on.
 
 Turning it on has a real cost, and it is worth being clear about it: **a third of your tasks will then run with no learning at all, and a third with the learning store held still.** If learning is helping, those tasks do worse than they would have. That is what buys the measurement.
 

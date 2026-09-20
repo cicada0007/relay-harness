@@ -245,6 +245,7 @@ relay queue policy          # the ceilings in force, and which layer sets each
 | `--month-usd <amount>` | Spend by every queue in one UTC month (`relay policy` only) |
 | `--autonomy <level>` | `propose` opens draft pull requests; `deliver`, the default, opens ones ready for review |
 | `--retention-days <n>` | Days a queue keeps its history (`relay policy` only; see below) |
+| `--learning-ablation on\|off` | Split each task between the learning arms (`relay policy` only; see below) |
 | `--clear` | Removes every ceiling of that layer |
 
 Flags change only what they name. The lower of the two layers applies.
@@ -253,7 +254,7 @@ Flags change only what they name. The lower of the two layers applies.
 - **Spend.** Before each task, a run adds up what the run logs and plans recorded today and this month. Once a daily or monthly ceiling is reached, it starts nothing more; the run ends with "a spending ceiling was reached", and the report's Needs you names the ceiling.
 - **Autonomy.** `observe` and `merge` are not enforced yet, so they cannot be set.
 - **History.** `relay queue prune [--days <n>] [--dry-run]` deletes finished runs, their reports, and the sessions of verified or removed tasks older than that. It keeps the newest run, any run that never finished, and the sessions of parked tasks. With `--retention-days` set, every `relay queue run` prunes first.
-- **The learning ablation.** `learningAblation: true` in `~/.relay/agent/policies.json` splits every task a run claims between three learning arms — off, on and frozen — fixed by the task id, so the panel can measure whether continual learning helps on your own work. It is off by default, and then every task runs with learning on. A third of your tasks then run with no learning at all, and the run says so once when it starts. [The learning ablation](learning-ablation.md).
+- **The learning ablation.** `relay policy --learning-ablation on` splits every task a run claims between three learning arms — off, on and frozen — fixed by the task id, so the panel can measure whether continual learning helps on your own work. It is off by default, and then every task runs with learning on. A third of your tasks then run with no learning at all; `relay policy` says so when you turn it on, and each run says so again when it starts. [The learning ablation](learning-ablation.md).
 
 ## Routing
 
