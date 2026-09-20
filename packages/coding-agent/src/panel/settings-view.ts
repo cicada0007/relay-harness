@@ -13,7 +13,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pruneQueueHistory, resolveGitHubToken } from "@relay/supervisor";
 import { readRemoteStatus } from "../core/fleet/remote-files.js";
-import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
+import { effectivePolicy, readOrgPolicy, readTeamCeilings } from "../core/queue/policy.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
 import {
 	cachedPlan,
@@ -159,6 +159,8 @@ export async function readSafety(
 	now = Date.now(),
 ): Promise<PanelSafety> {
 	const org = await readOrgPolicy(agentDir);
+	// D-64, C13: the team's policy can lower a repository's autonomy, never raise it.
+	const team = readTeamCeilings(agentDir);
 	const highestAutonomy: PanelSafety["highestAutonomy"] = [];
 	const quarantined: PanelSafety["quarantined"] = [];
 	const reverts: PanelSafety["reverts"] = [];
@@ -169,7 +171,7 @@ export async function readSafety(
 	for (const queue of await state.queues()) {
 		const file = await state.readQueueFile(queue.key);
 		if (!file) continue;
-		const effective = effectivePolicy(org, file.policy);
+		const effective = effectivePolicy(org, file.policy, team);
 		highestAutonomy.push({
 			key: queue.key,
 			name: queue.name,

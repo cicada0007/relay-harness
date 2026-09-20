@@ -48,6 +48,7 @@ import {
 	UNREACHABLE_LINE,
 	upgradeLine,
 } from "../relay-account/plan.js";
+import { refreshTeamPolicyInBackground } from "../relay-account/team-policy.js";
 
 /**
  * A plan limit said no. The message is the sentence to show.
@@ -91,6 +92,14 @@ export interface QueueWork {
  * needs the same answer for the router and for sandbox checks.
  */
 export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
+	/* AND THE TEAM'S CEILINGS, ASKED FOR AT THE SAME MOMENT (D-64, C13).
+	   LOGIN_BUILD §7.5 asks for a pull "at start and hourly", and this is the
+	   one function every add and every run already passes through — so it is
+	   where a machine starts. Nothing waits for it: the answer lands in
+	   `team-policy.json` for the ceilings read a moment later, and a machine
+	   that has never pulled is held to its own file, which is where it began.
+	   The hour is the cache's, so a second task costs no request. */
+	refreshTeamPolicyInBackground({ agentDir: work.agentDir });
 	const state = await relayPlan({ agentDir: work.agentDir });
 	const { limits } = state.plan;
 	if (limits.queueRepositories !== null) {

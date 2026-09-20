@@ -314,10 +314,11 @@ When no daemon is running, the page says no scheduled prompt can fire until one 
 
 ### Budgets & Policies
 
-Ceilings in three layers: the organization (kept on this machine, in `~/.relay/agent/policies.json`), each repository (in its `queue.json`), then each task.
+Ceilings in layers: a team's, if there is one (published on relayevals.com and pulled into `~/.relay/agent/team-policy.json`), the organization (kept on this machine, in `~/.relay/agent/policies.json`), each repository (in its `queue.json`), then each task.
+- **Team:** turns per task, spend per task, per day and per month, and an autonomy level. It can only LOWER what this machine already allows, never raise it, and it reaches this machine only once its person has agreed on relayevals.com. See `relay queue` docs, "A team's ceilings".
 - **Organization:** turns per task, spend per task, per day and per month, the highest autonomy level, and how many days of history to keep.
 - **Repository:** turns per task, spend per task and per day, and autonomy. It can never be above the organization's.
-- **Every table cell** shows the ceiling that applies, then the organization's and the repository's.
+- **Every table cell** shows the ceiling that applies, then the team's (when there is one), the organization's and the repository's.
 - **Refusals and stops:**
   - `relay queue add`, `plan`, `retry` and `budget`, and the panel, refuse a budget above a ceiling.
   - A run holds each attempt to the ceilings in force.

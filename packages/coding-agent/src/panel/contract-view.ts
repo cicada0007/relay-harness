@@ -18,7 +18,7 @@ import {
 	taskContract,
 } from "../core/queue/contract.js";
 import { setupRecordFor } from "../core/queue/control.js";
-import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
+import { effectivePolicy, readOrgPolicy, readTeamCeilings } from "../core/queue/policy.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
 import type { PanelContractView } from "./api-types.js";
 
@@ -39,7 +39,7 @@ export async function readContract(input: {
 	const blueprint = loaded
 		? verifiedBlueprint(loaded.blueprint, (await setupRecordFor(scope.dir, loaded.blueprint)).record)
 		: undefined;
-	const policy = effectivePolicy(await readOrgPolicy(scope.agentDir), queue.policy);
+	const policy = effectivePolicy(await readOrgPolicy(scope.agentDir), queue.policy, readTeamCeilings(scope.agentDir));
 	const result = await contractResult(
 		{ ...(queue.repo.github ? { github: queue.repo.github } : {}), draft: policy.autonomy.value === "propose" },
 		input.push,

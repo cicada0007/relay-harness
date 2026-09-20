@@ -1479,8 +1479,10 @@ export interface PanelRouterView {
 export interface CeilingView<T> {
 	org?: T;
 	repo?: T;
+	/** The team's published ceiling, when it has one (D-64, C13). It can only lower, never raise. */
+	team?: T;
 	effective?: T;
-	from?: "org" | "repo";
+	from?: "team" | "org" | "repo";
 }
 
 export interface PanelPolicies {
@@ -1502,7 +1504,7 @@ export interface PanelPolicies {
 			turns: CeilingView<number>;
 			usdPerTask: CeilingView<number>;
 			usdPerDay: CeilingView<number>;
-			autonomy: { value: AutonomyLevelView; from: "org" | "repo" | "default" };
+			autonomy: { value: AutonomyLevelView; from: "team" | "org" | "repo" | "default" };
 		};
 		quarantined?: { at: number; reason?: string };
 		/** Beside its autonomy: the share of its tasks parked in the window. */

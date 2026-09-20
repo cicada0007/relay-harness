@@ -20,6 +20,7 @@ import {
 	type FleetCommandDeps,
 	readFleetCommand,
 } from "../src/core/fleet/actions.js";
+import { EXTENSION_RETRY_MS } from "../src/core/fleet/extensions.js";
 import {
 	claimRemotePid,
 	ensureRemoteAgent,
@@ -52,6 +53,12 @@ import {
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { writeOrgPolicy } from "../src/core/queue/policy.js";
 import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
+import {
+	cachedTeamPolicy,
+	resetTeamPolicyBackoff,
+	teamPolicyCachePath,
+	writeTeamPolicyCache,
+} from "../src/core/relay-account/team-policy.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { AuditLog, panelAuditFile } from "../src/panel/audit.js";
 import { PanelState } from "../src/panel/state.js";
@@ -829,6 +836,13 @@ describe("the remote sync loop", () => {
 		rmSync(scratch.root, { recursive: true, force: true });
 	});
 
+	/* THE SNAPSHOTS THIS MACHINE POSTED, in order.
+
+	   Not `relay.requests` by index any more: since D-64 (C13) the same origin
+	   also answers GET /api/policy, which the loop asks for in the background,
+	   so a positional read of the request list was counting a pull as a sync. */
+	const snapshots = () => (relay?.requests ?? []).filter((request) => request.method === "POST");
+
 	const signIn = (origin: string) =>
 		saveRelayAccount(
 			{ server: origin, producerId: "p1", token: "tok-1", githubLogin: "octo", linkedAt: "2026-09-17T00:00:00Z" },
@@ -858,7 +872,7 @@ describe("the remote sync loop", () => {
 		});
 		expect(end).toBe("aborted");
 		expect(waits).toEqual([45_000, 30_000]);
-		const [first, second] = relay.requests;
+		const [first, second] = snapshots();
 		expect(first).toMatchObject({ method: "POST", url: "/api/fleet/sync", authorization: "Bearer tok-1" });
 		const body = first?.body as FleetSnapshot;
 		expect(body.schema).toBe(FLEET_SNAPSHOT_SCHEMA);
@@ -882,6 +896,122 @@ describe("the remote sync loop", () => {
 			"remote.queue.pause",
 			"remote.queue.resume",
 		]);
+	});
+
+	it("pulls the team policy when the reply names a version it does not hold (D-64, C13)", async () => {
+		/* THE REPLY CARRIES A NUMBER, NEVER THE DOCUMENT. A machine that holds a
+		   different version asks GET /api/policy for the document itself, so a
+		   change an admin published reaches it within one sync rather than
+		   within the hour. The pull is fire-and-forget: the sync tick does not
+		   wait for it, which is why this polls for the request. */
+		// The in-process gap guard is per process, and this suite runs many loops.
+		resetTeamPolicyBackoff();
+		relay = await fakeRelay((request) =>
+			request.method === "GET"
+				? {
+						status: 200,
+						body: {
+							version: 4,
+							team: { slug: "acme" },
+							policy: { schema: "relay.team.harness-policy/1", ceilings: { turns_per_task: 12 } },
+						},
+					}
+				: { status: 200, body: { commands: [], nextSyncSeconds: 30, teamPolicyVersion: 4 } },
+		);
+		signIn(relay.origin);
+		const controller = new AbortController();
+		await runRemoteLoop({
+			signal: controller.signal,
+			agentDir: scratch.agentDir,
+			home: scratch.home,
+			services: services(scratch),
+			sleep: async () => {
+				controller.abort();
+			},
+		});
+
+		for (let attempt = 0; attempt < 50 && cachedTeamPolicy(scratch.agentDir) === undefined; attempt += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+		const pulled = relay.requests.find((request) => request.method === "GET");
+		expect(pulled).toMatchObject({ url: "/api/policy", authorization: "Bearer tok-1" });
+		// No body goes with it: nothing about this machine leaves on this call.
+		expect(pulled?.body).toBeUndefined();
+		expect(cachedTeamPolicy(scratch.agentDir)).toEqual({
+			version: 4,
+			teamSlug: "acme",
+			ceilings: { maxTurnsPerTask: 12 },
+		});
+	});
+
+	it("rewrites a team autonomy a site cannot read, instead of going dark on a bare 400 (D-64, C13)", async () => {
+		/* THE HAZARD THIS CLOSES. `autonomyFrom: "team"` is a new value of an
+		   existing enum, not a new field. A site from before TEAM-04 refuses the
+		   whole snapshot for it with the same 400 — but an invalid enum is not an
+		   `unrecognized_keys` issue, so the answer names no path, and PRO-05's
+		   retry falls back to "leave out every extension". For a required field
+		   that retry would still carry the value, be refused again, and the
+		   machine would stop syncing for as long as the two versions disagreed.
+		   So this extension's strip REWRITES the value rather than removing the
+		   key, and the machine keeps syncing whatever the site is running. */
+		resetTeamPolicyBackoff();
+		let clock = Date.now();
+		const posted: FleetSnapshot[] = [];
+		relay = await fakeRelay((request) => {
+			const body = request.body as FleetSnapshot;
+			posted.push(body);
+			return body.queues.some((queue) => queue.effective.autonomyFrom === "team")
+				? // A bare refusal, exactly as a site before PRO-05 and before this slice answers.
+					{ status: 400, body: { error: "invalid_request" } }
+				: { status: 200, body: { commands: [], nextSyncSeconds: 30 } };
+		});
+		signIn(relay.origin);
+		/* A team policy that lowers autonomy below this machine's own default,
+		   so the snapshot really does carry `autonomyFrom: "team"`. */
+		writeTeamPolicyCache(
+			{
+				server: relay.origin,
+				producerId: "p1",
+				fetchedAt: new Date(clock).toISOString(),
+				policy: { version: 3, teamSlug: "acme", ceilings: { autonomy: "propose" } },
+			},
+			teamPolicyCachePath(scratch.agentDir),
+		);
+
+		const controller = new AbortController();
+		const slept: number[] = [];
+		const end = await runRemoteLoop({
+			signal: controller.signal,
+			agentDir: scratch.agentDir,
+			home: scratch.home,
+			services: services(scratch),
+			now: () => clock,
+			sleep: async (ms) => {
+				slept.push(ms);
+				// Only before the third tick: an hour on, the real value is offered again.
+				if (slept.length === 2) clock += EXTENSION_RETRY_MS + 60_000;
+				if (slept.length === 3) controller.abort();
+			},
+		});
+
+		expect(end).toBe("aborted");
+		const layers = posted.map((body) => body.queues[0]?.effective.autonomyFrom);
+		//  tick 1: refused, then taken.   tick 2: held out, one request.   tick 3: offered again.
+		expect(layers).toEqual(["team", "org", "org", "team", "org"]);
+
+		/* THE LEVEL ITSELF NEVER CHANGED. An older site is told the truth about
+		   what this machine will do and loses only which of the two layers above
+		   the repository asked for it. */
+		expect(posted.every((body) => body.queues[0]?.effective.autonomy === "propose")).toBe(true);
+		// And the rest of the snapshot went as it was: this is a rewrite, not a cull.
+		expect(posted[1]?.queues[0]?.key).toBe(QUEUE_KEY);
+		expect(posted[1]?.queues[0]?.counts.queued).toBe(1);
+		expect(posted[1]?.machine.controlEnabled).toBe(true);
+
+		// Syncing, not dark: no error recorded, and the acks state moved on.
+		const state = await readRemoteState(scratch.agentDir);
+		expect(state.lastError).toBeUndefined();
+		expect(state.lastSyncAt).toBeGreaterThan(0);
 	});
 
 	it("keeps unsent acks on disk, and sends them after a failed sync", async () => {
@@ -911,7 +1041,7 @@ describe("the remote sync loop", () => {
 			},
 		});
 		expect(waits).toEqual([30_000, 30_000]);
-		expect(relay.requests.map((request) => (request.body as FleetSnapshot).acks.length)).toEqual([1, 1]);
+		expect(snapshots().map((request) => (request.body as FleetSnapshot).acks.length)).toEqual([1, 1]);
 		expect((await readRemoteState(scratch.agentDir)).acks).toEqual([]);
 	});
 
@@ -950,7 +1080,7 @@ describe("the remote sync loop", () => {
 			},
 		});
 		expect(end).toBe("revoked");
-		expect(relay.requests).toHaveLength(1);
+		expect(snapshots()).toHaveLength(1);
 		expect((await readRemoteSettings(scratch.agentDir)).enabled).toBe(false);
 		expect((await readRemoteState(scratch.agentDir)).lastError).toBe(REVOKED_MESSAGE);
 
@@ -971,7 +1101,7 @@ describe("the remote sync loop", () => {
 			services: services(scratch),
 		});
 		expect(signedOut).toBe("signed-out");
-		expect(relay.requests).toHaveLength(1);
+		expect(snapshots()).toHaveLength(1);
 	});
 
 	it("refuses commands while control is off, and still syncs", async () => {
@@ -993,10 +1123,10 @@ describe("the remote sync loop", () => {
 				if (++ticks === 2) controller.abort();
 			},
 		});
-		expect((relay.requests[1]?.body as FleetSnapshot).acks).toEqual([
+		expect((snapshots()[1]?.body as FleetSnapshot).acks).toEqual([
 			{ id: pause.id, status: "refused", message: CONTROL_OFF_MESSAGE, at: expect.any(Number) },
 		]);
-		expect((relay.requests[0]?.body as FleetSnapshot).machine.controlEnabled).toBe(false);
+		expect((snapshots()[0]?.body as FleetSnapshot).machine.controlEnabled).toBe(false);
 		expect((await scratch.store.read()).paused).toBeUndefined();
 	});
 });

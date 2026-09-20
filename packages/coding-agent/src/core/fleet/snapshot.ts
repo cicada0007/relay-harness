@@ -23,7 +23,7 @@ import { daemonScheduledJobs, readSchedules, type ScheduledJobsReader } from "..
 import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
-import { effectivePolicy, type OrgPolicy, readOrgPolicy } from "../queue/policy.js";
+import { effectivePolicy, type OrgPolicy, readOrgPolicy, readTeamCeilings } from "../queue/policy.js";
 import { type FleetRouter, fleetRouter } from "./router.js";
 import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
 import { type FleetSchedules, fitScheduleFires, toFleetSchedules } from "./schedules.js";
@@ -197,7 +197,8 @@ export interface FleetQueue {
 		usdPerTask?: number;
 		usdPerDay?: number;
 		autonomy: FleetAutonomy;
-		autonomyFrom: "org" | "repo" | "default";
+		/** Which layer set the autonomy level. "team" since D-64 (C13). */
+		autonomyFrom: "team" | "org" | "repo" | "default";
 	};
 	openPullRequests: number;
 	monthUsd: number;
@@ -250,6 +251,17 @@ export interface FleetRun {
 export interface FleetSyncReply {
 	commands: FleetCommand[];
 	nextSyncSeconds: number;
+	/**
+	 * The version of the team policy this machine's person is subject to, or
+	 * null when nothing from a team restricts it (D-64, C13).
+	 *
+	 * A NUMBER, NEVER THE DOCUMENT. It tells the machine whether the copy it
+	 * holds is current, which is all a thirty-second sync needs to know about a
+	 * document that changes once a quarter; the document itself is pulled from
+	 * GET /api/policy at start and hourly. Absent from a site older than the
+	 * field, which changes nothing: the hourly pull still happens.
+	 */
+	teamPolicyVersion?: number | null;
 }
 
 export const FLEET_ACTIONS = [
@@ -521,6 +533,8 @@ async function fleetQueues(
 	now: number,
 ): Promise<FleetQueue[]> {
 	const rows = await repoRows({ state, github, agentDir, verifyJobs: new VerifyJobs(), now });
+	// D-64, C13: what the team's policy already lowered is what the site is told.
+	const team = readTeamCeilings(agentDir);
 	const runsByQueue = new Map<string, PanelRunRow[]>();
 	for (const run of await state.allRuns()) {
 		runsByQueue.set(run.queueKey, [...(runsByQueue.get(run.queueKey) ?? []), run]);
@@ -533,7 +547,7 @@ async function fleetQueues(
 		if (!file || !detail) continue;
 		const live = queueRuns.find((run) => run.queueKey === row.key);
 		const runs = (runsByQueue.get(row.key) ?? []).slice(0, FLEET_LIMITS.runs);
-		const effective = effectivePolicy(org, file.policy);
+		const effective = effectivePolicy(org, file.policy, team);
 		const policy = file.policy ?? {};
 		const activeAt = Math.max(0, runs[0]?.startedAt ?? 0, ...detail.tasks.map((task) => task.updatedAt));
 		queues.push({

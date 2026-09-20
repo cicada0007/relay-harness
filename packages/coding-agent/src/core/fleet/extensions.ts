@@ -19,12 +19,19 @@
  *
  * A new field joins by adding its extension to `SNAPSHOT_EXTENSIONS`, naming each field as the site names a field it
  * does not know: a dotted path, with `[]` for "each item of this list" (`queues[].runs[].usage`).
+ *
+ * A NEW VALUE OF AN EXISTING ENUM IS AN EXTENSION TOO, and the more dangerous kind. The site refuses it with the same
+ * 400, but an invalid enum is not an `unrecognized_keys` issue, so the refusal names no path at all and the retry falls
+ * to "leave out every extension" — which, for a field that cannot simply be removed, would still carry the value and be
+ * refused again, every sync, for as long as the two versions disagreed. So such an extension's `strip` REWRITES the
+ * value to the one every site takes rather than deleting the key (`team-autonomy.ts`).
  */
 
 import { ROUTER_EXTENSION } from "./router.js";
 import { SANDBOX_EXTENSION } from "./sandbox.js";
 import { SCHEDULES_EXTENSION } from "./schedules.js";
 import type { FleetSnapshot } from "./snapshot.js";
+import { TEAM_AUTONOMY_EXTENSION } from "./team-autonomy.js";
 import { USAGE_EXTENSION } from "./usage.js";
 
 export interface SnapshotExtension {
@@ -41,6 +48,7 @@ export const SNAPSHOT_EXTENSIONS: readonly SnapshotExtension[] = [
 	SANDBOX_EXTENSION,
 	SCHEDULES_EXTENSION,
 	ROUTER_EXTENSION,
+	TEAM_AUTONOMY_EXTENSION,
 ];
 
 /** How long extensions a site refused stay out before they are offered again. */
