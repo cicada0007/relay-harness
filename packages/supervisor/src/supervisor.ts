@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { assignLearningArm } from "./ablation.js";
 import {
 	type BlueprintScope,
 	type BlueprintService,
@@ -154,6 +155,11 @@ export interface SupervisorOptions {
 	publisher?: TaskPublisher;
 	/** What refine wrote in a task's session during the run, for the task's report (D-44). */
 	readLearning?: (task: Task) => Promise<LearningEntry[]>;
+	/**
+	 * Runs the standing learning ablation (TEAM-15, DASHBOARD §6): each task is put in one of the three learning arms,
+	 * deterministically from its id. Off unless a policy turns it on, and then every task runs with learning on.
+	 */
+	learningAblation?: boolean;
 	/**
 	 * Asked before each claim whether the run may start another task. A returned reason, such as a daily spending
 	 * ceiling that has been reached, stops the run from claiming; attempts already running finish.
@@ -371,6 +377,14 @@ async function runAttempt(
 	let commit: string | undefined;
 	let changedFiles: string[] | undefined;
 	try {
+		// TEAM-15: the arm this task's learning runs in, fixed before its first attempt and never rolled again, so a
+		// retry or an attempt a stopped run resumes counts in the arm the task started in. It is set whether or not a
+		// router is configured: the ablation covers the whole task stream, and routing is optional.
+		if (options.learningAblation && task.learningArm === undefined) {
+			task = await options.store.update(task.id, (current) => {
+				current.learningArm ??= assignLearningArm(current.id);
+			});
+		}
 		if (options.router && !task.route) {
 			task = await routeTask(task, options.router, options, summary, log);
 			signal?.throwIfAborted();
@@ -859,6 +873,9 @@ async function routeTask(
 		...(saved.profile ? { profile: saved.profile } : {}),
 		costUsd: routed.costUsd,
 		...(routed.tokens ? { tokens: routed.tokens } : {}),
+		// TEAM-15: which arm of the learning ablation the task runs in, so the arms can be counted from the run log
+		// alone. An enum, never anything the task said.
+		...(saved.learningArm ? { learningArm: saved.learningArm } : {}),
 		...(routed.skipped ? { skipped: routed.skipped } : {}),
 		...(routed.note ? { note: routed.note } : {}),
 	});

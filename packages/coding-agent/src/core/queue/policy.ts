@@ -33,6 +33,14 @@ export interface OrgPolicy {
 	autonomy?: AutonomyLevel;
 	/** Days a queue keeps finished runs, reports and task sessions. */
 	retentionDays?: number;
+	/**
+	 * Runs the standing learning ablation (TEAM-15, DASHBOARD §6): every task a run claims is put in one of the three
+	 * learning arms — off, on, frozen — deterministically from its id, so the value of continual learning can be
+	 * measured on this machine's own task stream instead of asserted. Off unless it is set here, and then every task
+	 * runs with learning on, as it always has. Turning it on splits the stream: a third of the tasks then run with no
+	 * learning at all, and a third with learning held still.
+	 */
+	learningAblation?: boolean;
 	updatedAt?: number;
 }
 
@@ -249,6 +257,10 @@ function checkOrgFields(record: Readonly<Record<string, unknown>>): OrgFields {
 	if (autonomy !== undefined && !isAutonomyLevel(autonomy)) {
 		throw new Error(`Autonomy must be one of ${AUTONOMY_LEVELS.join(", ")}.`);
 	}
+	const learningAblation = record.learningAblation;
+	if (learningAblation !== undefined && typeof learningAblation !== "boolean") {
+		throw new Error("The learning ablation is on or off: give true or false.");
+	}
 	return {
 		...(maxTurnsPerTask === undefined ? {} : { maxTurnsPerTask }),
 		...(maxUsdPerTask === undefined ? {} : { maxUsdPerTask }),
@@ -256,6 +268,7 @@ function checkOrgFields(record: Readonly<Record<string, unknown>>): OrgFields {
 		...(maxUsdPerMonth === undefined ? {} : { maxUsdPerMonth }),
 		...(autonomy === undefined ? {} : { autonomy }),
 		...(retentionDays === undefined ? {} : { retentionDays }),
+		...(learningAblation === undefined ? {} : { learningAblation }),
 	};
 }
 

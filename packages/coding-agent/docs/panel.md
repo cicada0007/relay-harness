@@ -106,7 +106,7 @@ Before a queue's first task runs, the panel shows the lines the terminal shows (
     - It says **not yet measurable** below 30 sized tasks with at least 5 verified and 5 parked, and how many more finished tasks it needs. It says so too, and why, when success is not clearly seen to fall as tasks grow, or when the 50% point lies more than ten times past every task behind it.
     - Tasks that finished before attempts recorded what they changed cannot be sized, nor can a task that changed nothing. They are counted apart and left out.
     - Its counter is the parked-task rate. [How the horizon is measured](task-horizon.md).
-  - **Continual learning** says **not yet measurable**, and why: it needs tasks split between learning on, off and frozen. Its counter, refinements written, is shown anyway.
+  - **Continual learning.** How many points more the learning-on arm resolves than the learning-off one, from the standing three-arm ablation. It says **not yet measurable** while the ablation is off, and **not enough data yet** with how many more finished tasks each arm needs while an arm is short of 20. The tile says in the same sentence whether the two arms' 95% intervals are clear of each other. Its counter, refinements written, is shown either way. [How the ablation is measured](learning-ablation.md).
 - **Running now:** a card per running task, with its repository, turn, time, spend, model, the last thing it did, and when its run stops starting tasks.
 - **Needs you:** the "Needs you" list of the newest run report, item for item, each opening the report. The panel gathers it from the run's log with the report's own code, so it lists what the report lists. The error that stopped a run is in no log, so it is read back from the written report. If the repository cannot be read, the Overview leaves the list out rather than fail.
   - Each item has a checkbox. Tick it once you have dealt with it: it is struck through, with when, and the count above the list ("3 open, 2 done") leaves it out. Untick it to show it as open again. A tick here and a tick on the [Reports](#reports) page are the same note.
@@ -342,7 +342,7 @@ relay queue policy --turns 80 --usd 5
 - **What each refinement expected:** labelled as expected, because no run records an observed outcome yet.
 - **Snapshots:** take one, or restore one. Restoring takes a snapshot of the current state first, so it can be undone.
 - **Pause learning:** refine stops writing, and sessions still read what it wrote.
-- **Did it help** stays **not yet measurable** until learning arms exist.
+- **The learning ablation:** each arm (off, on, frozen) with its resolved rate, 95% Wilson interval, turns per task and spend per task. The interval is shown only once an arm has 20 finished tasks; below that the row says how many more it needs. **Did it help** shows the difference in points between the learning-on and learning-off arms, or says the ablation is off, or that there is not enough data yet. [How the ablation is measured](learning-ablation.md).
 
 ### Experiments
 

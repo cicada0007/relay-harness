@@ -1,3 +1,5 @@
+// TEAM-15: the standing learning ablation's arms and how a task lands in one.
+export { assignLearningArm, LEARNING_ARMS, type LearningArm } from "./ablation.js";
 export {
 	addTestGate,
 	BLUEPRINT_PATH,

@@ -186,10 +186,10 @@ These definitions are as the brief wrote them, applied to this engine.
   - Version 1 is calibrated on 31 tasks Relay verified, whose features are measured and whose human times are estimates, not measurements. The tile says so.
   - Below 30 sized tasks with 5 verified and 5 parked, or when success is not clearly seen to fall with size, the tile says **not yet measurable** and why. The parked-task rate stays beneath it.
   - The method, its limits and the simulation behind the minimum are in `packages/coding-agent/docs/task-horizon.md`.
-- **Continual learning.**
-  - The brief's arms are off, on and frozen. On the organisation's own task stream, each new task is assigned to an arm at random: the arm's settings apply, and the arm is recorded in `route.assigned`.
-  - "On beats off" means non-overlapping 95 percent Wilson intervals on the resolved rate, at the same or lower cost. The interval code is `relay_reliable/scripts/bench/reliability/runner/bench-stats.mjs`, to be copied with its tests.
-  - Until the arms separate, the tile says **not yet measurable**.
+- **Continual learning** (TEAM-15). The arms are off, on and frozen. Turned on by `relay policy --learning-ablation on` (`learningAblation` in the organisation's policy), each task is assigned to an arm from its task id — so the same task always lands in the same arm and no task is counted twice — and the arm is written onto the task and into `route.assigned`.
+  - `on` reads and writes the learning store, `frozen` reads it and writes nothing back, `off` does neither. /refine still runs in `frozen`, so the arms cost about the same.
+  - "On beats off" means non-overlapping 95 percent Wilson intervals on the resolved rate, at the same or lower cost. The interval is `wilson` in `packages/coding-agent/src/panel/experiments.ts`, the same function the Experiments page uses, rather than a second copy of the bench's.
+  - Below 20 finished tasks in an arm the tile says **not enough data yet** and how many more each arm needs; with the ablation off it says **not yet measurable**. The method and its limits are in `packages/coding-agent/docs/learning-ablation.md`.
 
 ### 3.6 Notes on a report (DASH-08)
 

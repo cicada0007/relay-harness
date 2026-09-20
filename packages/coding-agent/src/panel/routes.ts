@@ -168,7 +168,13 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			break;
 		case "indicators":
 			if (method === "GET") {
-				return computeIndicators({ state, github: services.github, learningWrites: await learningWrites(state) });
+				return computeIndicators({
+					state,
+					github: services.github,
+					learningWrites: await learningWrites(state),
+					// TEAM-15: the same policy switch the Learning page reads, so the tile and the page agree.
+					learningAblation: (await readOrgPolicy(services.agentDir)).learningAblation === true,
+				});
 			}
 			break;
 		case "board":

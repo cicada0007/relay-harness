@@ -1355,7 +1355,7 @@ async function runForeground(
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
 	checkAutonomyEnforced(policy.autonomy.value);
-	const { retentionDays } = await readOrgPolicy();
+	const { retentionDays, learningAblation } = await readOrgPolicy();
 	if (retentionDays !== undefined) {
 		// D-56: before this run's lock is taken, since pruning refuses a queue a live run works. Never fatal.
 		await pruneQueueHistory(dir, { olderThanMs: retentionDays * DAY_MS }).then(
@@ -1572,6 +1572,13 @@ async function runForeground(
 		log(
 			`autonomy ${policy.autonomy.value} (${describeLayer(policy.autonomy.from)}): verified tasks open ${draft ? "draft pull requests" : "pull requests ready for review"}; ${describeCeilings(policy)}`,
 		);
+		if (learningAblation) {
+			// TEAM-15: said once per run, because a third of its tasks will run with no learning at all and a third with
+			// the learning store held still.
+			log(
+				"the learning ablation is on: each task runs in one of three arms (off, on, frozen), fixed by its id, and the panel's Learning page compares them",
+			);
+		}
 		if (routing.routerWithoutPlan) {
 			// D-63: said once per run, and it names the plan rather than a setting
 			// that would change nothing on this one.
@@ -1626,6 +1633,8 @@ async function runForeground(
 			events,
 			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
+			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
+			...(learningAblation ? { learningAblation: true } : {}),
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,

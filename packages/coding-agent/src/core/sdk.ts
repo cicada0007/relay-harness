@@ -404,6 +404,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		prewarmIpythonKernel: options.prewarmIpythonKernel,
 		autonomous: options.autonomous,
 		serializedRefine: options.serializedRefine,
+		learningMode: options.learningMode,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		teamRole,

@@ -326,7 +326,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["policy"],
-		usage: "policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--month-usd <amount>] [--autonomy <level>] [--retention-days <n>] [--clear]",
+		usage: "policy [--turns <n>] [--usd <amount>] [--day-usd <amount>] [--month-usd <amount>] [--autonomy <level>] [--retention-days <n>] [--learning-ablation on|off] [--clear]",
 		summary: "Show or set the organization's ceilings, which every queue on this machine is held to",
 		description:
 			"Without flags, prints the policy. Flags change only what they name. Days and months are UTC. A repository's own ceilings (relay queue policy) may only be lower.",
@@ -337,6 +337,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"--month-usd <amount>    Most every queue together may spend in a month",
 			"--autonomy <level>      propose (draft pull requests) or deliver (ready ones)",
 			"--retention-days <n>    Days a queue keeps finished runs and sessions; runs prune at start",
+			"--learning-ablation on|off  Split each task between the learning arms (off, on, frozen) to measure whether learning helps",
 			"--clear                 Remove every ceiling",
 		],
 		examples: ["policy --day-usd 50 --month-usd 500", "policy --autonomy propose --retention-days 30"],

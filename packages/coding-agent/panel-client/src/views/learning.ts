@@ -1,13 +1,17 @@
 /**
  * Learning: what refine has written for this machine, what each refinement expected, snapshots to go back to, and the
- * switch that stops refine writing. Every entry is an expectation: no run records an observed outcome yet, so nothing
- * here says a refinement helped.
+ * switch that stops refine writing. Every entry is an expectation: no run records an observed outcome, so nothing in
+ * the entries themselves says a refinement helped.
+ *
+ * Whether learning helps at all is answered in one place only: the three-arm ablation (TEAM-15), which runs the same
+ * task stream with learning on, off and frozen and compares the arms. Until every arm has enough finished tasks the
+ * page says so and shows no rate.
  */
 
-import type { PanelLearning, PanelLearningEntry } from "../../../src/panel/api-types.js";
+import type { PanelLearning, PanelLearningArm, PanelLearningEntry } from "../../../src/panel/api-types.js";
 import { api } from "../api.js";
 import { confirmButton, h, replace } from "../dom.js";
-import { ago, DASH, dateTime, firstLine, plural } from "../format.js";
+import { ago, DASH, dateTime, firstLine, plural, share, usd } from "../format.js";
 import { act, FieldSet, flag, pageHead, section, table } from "../ui.js";
 import type { View } from "./types.js";
 
@@ -44,7 +48,7 @@ export function learningView(): View {
 			pageHead(
 				"Learning",
 				learning.enabled ? "Refine is writing" : "Refine is paused",
-				"What the harness has written about how to work, and whether it helped. It helps only when the measurement says so, and there is no measurement yet.",
+				"What the harness has written about how to work, and whether it helped. It helps only when the ablation below says so.",
 				learning.enabled
 					? confirmButton(
 							"Pause learning",
@@ -69,7 +73,7 @@ export function learningView(): View {
 					"div",
 					{ class: "tile" },
 					h("span", { class: "eyebrow" }, "Did it help"),
-					h("span", { class: "unmeasured" }, "Not yet measurable"),
+					didItHelp(learning.ablation),
 					h("span", { class: "note" }, learning.ablation.note),
 				),
 				h(
@@ -243,6 +247,53 @@ export function learningView(): View {
 				),
 			),
 			section(
+				"The learning ablation",
+				h(
+					"p",
+					{ class: "muted small" },
+					learning.ablation.enabled
+						? "Each task is put in one of three arms from its id, so the same task always lands in the same arm: on reads and writes what has been learned, frozen reads it and writes nothing back, off does neither. An arm's rate is shown only once it has enough finished tasks to mean something."
+						: "The three-arm ablation is off, so every task runs with learning on. Turn it on in the organization's policy to split the task stream between learning on, off and frozen and measure what learning is worth here.",
+				),
+				table(
+					[
+						{ label: "Arm", cell: (row: PanelLearningArm) => h("span", { class: "pill" }, row.arm) },
+						{
+							label: "Resolved",
+							class: "num",
+							cell: (row) => (row.finished > 0 ? `${row.resolved}/${row.finished}` : DASH),
+						},
+						{ label: "Rate", class: "num", cell: (row) => share(row.rate) },
+						{
+							label: "95% interval",
+							class: "num",
+							// Shown only once the arm has enough tasks: below that the interval is nearly the whole range
+							// and printing it invites reading a difference into noise.
+							cell: (row) =>
+								row.finished >= learning.ablation.minPerArm && row.low !== undefined && row.high !== undefined
+									? `${share(row.low)} – ${share(row.high)}`
+									: DASH,
+						},
+						{
+							label: "Turns per task",
+							class: "num",
+							cell: (row) => (row.turns === undefined ? DASH : String(Math.round(row.turns))),
+						},
+						{ label: "Spend per task", class: "num", cell: (row) => usd(row.usdPerTask) },
+						{
+							label: "Still needs",
+							class: "num",
+							cell: (row) => {
+								const need = learning.ablation.needs.find((entry) => entry.arm === row.arm);
+								return need ? plural(need.tasks, "task") : DASH;
+							},
+						},
+					],
+					learning.ablation.arms,
+					{ empty: "No arm has run yet." },
+				),
+			),
+			section(
 				"By repository",
 				table(
 					[
@@ -263,6 +314,24 @@ export function learningView(): View {
 		onChange() {},
 		dispose() {},
 	};
+}
+
+/** The tile's answer: a difference in points once every arm has enough tasks, and otherwise plainly that it has not. */
+function didItHelp(ablation: PanelLearning["ablation"]): HTMLElement {
+	const on = ablation.arms.find((arm) => arm.arm === "on")?.rate;
+	const off = ablation.arms.find((arm) => arm.arm === "off")?.rate;
+	if (ablation.status !== "measured" || on === undefined || off === undefined) {
+		return h("span", { class: "unmeasured" }, ablation.enabled ? "Not enough data yet" : "Not yet measurable");
+	}
+	const separated = (ablation.separated ?? []).some(
+		([left, right]) => (left === "on" && right === "off") || (left === "off" && right === "on"),
+	);
+	const points = Math.round((on - off) * 100);
+	return h(
+		"span",
+		{ class: separated ? "value" : "unmeasured" },
+		`${points > 0 ? "+" : points < 0 ? "\u2212" : "\u00b1"}${Math.abs(points)} pts`,
+	);
 }
 
 function provenance(entry: PanelLearningEntry): string {

@@ -201,7 +201,6 @@ import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.js
 import {
 	type AutoRefineReason,
 	type AutoRefineReview,
-	appendGlobalRefinement,
 	applyRefinementProposal,
 	generateRefinementId,
 	getGlobalHarnessStateDir,
@@ -209,8 +208,8 @@ import {
 	getRefinementHistory,
 	type HarnessState,
 	inferRefinementResultScope,
-	loadGlobalRefinementHistory,
-	loadHarnessState,
+	type LearningMode,
+	LearningStoreGate,
 	mergeHarnessStates,
 	mergeRefinementHistory,
 	normalizeRefinementProposal,
@@ -219,7 +218,6 @@ import {
 	type RefinementPlan,
 	type RefinementResult,
 	reviewAutoRefine,
-	saveHarnessState,
 } from "./refinement/index.js";
 import { cachedPlan, type PlanLimits } from "./relay-account/plan.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
@@ -473,6 +471,12 @@ export interface AgentSessionConfig {
 	 * never overlaps the primary model request. Default: false.
 	 */
 	serializedRefine?: boolean;
+	/**
+	 * Which arm of the learning ablation this session runs in (TEAM-15): `on` reads and writes the global learning
+	 * store, `frozen` reads it and writes nothing, `off` does neither. Default: `on`, which is what every session did
+	 * before the ablation existed.
+	 */
+	learningMode?: LearningMode;
 	/**
 	 * Initial goal to seed at session creation. Only applied when rlmDepth
 	 * is 0 and no persisted thread_goal_state entry exists in the branch.
@@ -1265,6 +1269,8 @@ export class AgentSession {
 	private _refineAbortController?: AbortController;
 	private readonly _autoRefineReviewer?: AutoRefineReviewer;
 	private readonly _serializedRefine: boolean;
+	/** The one door between this session and the learning store on disk (TEAM-15). */
+	private readonly _learning: LearningStoreGate;
 	/** Subagents may use only this session's model (D-46). */
 	private readonly _fixedModel: boolean;
 	private _teamRole: TeamRole | undefined;
@@ -1318,6 +1324,7 @@ export class AgentSession {
 		this._prewarmIpythonKernel = (config.prewarmIpythonKernel ?? false) && this._rlmDepth === 0;
 		this._autoRefineReviewer = config.autoRefineReviewer;
 		this._serializedRefine = config.serializedRefine ?? false;
+		this._learning = new LearningStoreGate(config.learningMode);
 		this._fixedModel = config.fixedModel ?? false;
 		this._teamRole = config.teamRole;
 		this._modelHealth = config.modelHealth;
@@ -4363,6 +4370,11 @@ export class AgentSession {
 
 	get rlmDepth(): number {
 		return this._rlmDepth;
+	}
+
+	/** Which arm of the learning ablation this session runs in (TEAM-15): `on`, `frozen` or `off`. */
+	get learningMode(): LearningMode {
+		return this._learning.mode;
 	}
 
 	get rlmMaxDepth(): number {
@@ -8215,14 +8227,14 @@ export class AgentSession {
 	private _loadMergedHarnessState(): HarnessState {
 		const localHarnessStateDir = this._localHarnessStateDir();
 		return mergeHarnessStates(
-			loadHarnessState(getGlobalHarnessStateDir(), "global"),
-			localHarnessStateDir ? loadHarnessState(localHarnessStateDir, "local") : undefined,
+			this._learning.load(getGlobalHarnessStateDir(), "global"),
+			localHarnessStateDir ? this._learning.load(localHarnessStateDir, "local") : undefined,
 		);
 	}
 
 	private _loadRefinementHistory(): RefinementResult[] {
 		return mergeRefinementHistory(
-			loadGlobalRefinementHistory(getGlobalHarnessStateDir()),
+			this._learning.loadGlobalHistory(getGlobalHarnessStateDir()),
 			getRefinementHistory(this.sessionManager.getEntries().filter((entry) => entry.type === "custom")),
 		);
 	}
@@ -8386,8 +8398,8 @@ export class AgentSession {
 		if (!options.rollbackId && requestedScope === "local" && !localHarnessStateDir) {
 			throw new Error("Local harness refinement requires a persisted session; use global refinement instead.");
 		}
-		const globalPlanningState = loadHarnessState(globalHarnessStateDir, "global");
-		const localPlanningState = localHarnessStateDir ? loadHarnessState(localHarnessStateDir, "local") : undefined;
+		const globalPlanningState = this._learning.load(globalHarnessStateDir, "global");
+		const localPlanningState = localHarnessStateDir ? this._learning.load(localHarnessStateDir, "local") : undefined;
 		const planningState =
 			requestedScope === "global"
 				? globalPlanningState
@@ -8406,7 +8418,7 @@ export class AgentSession {
 			throw new Error("Local harness refinement requires a persisted session; use global refinement instead.");
 		}
 		const baselineState = rollbackTarget
-			? loadHarnessState(baselineHarnessStateDir, baselineScope)
+			? this._learning.load(baselineHarnessStateDir, baselineScope)
 			: baselineScope === "global"
 				? globalPlanningState
 				: localPlanningState!;
@@ -8515,7 +8527,7 @@ export class AgentSession {
 			}
 			// Re-read the target state immediately before applying so concurrent kernel
 			// (`rlm.harness`) writes during the LLM pass are not clobbered.
-			const state = loadHarnessState(targetHarnessStateDir, targetScope);
+			const state = this._learning.load(targetHarnessStateDir, targetScope);
 			const proposal = {
 				...plan.proposal,
 				edits: plan.proposal.edits.map((edit) => {
@@ -8540,13 +8552,18 @@ export class AgentSession {
 				scope: targetScope,
 				baselineState: plan.baselineState,
 			});
-			result.harnessStatePath = saveHarnessState(targetHarnessStateDir, state);
+			// TEAM-15: a frozen or off arm leaves the global store exactly as it found it, so there is no path to record
+			// and nothing to sync. The session is still told what refine concluded, which is what makes the arms cost
+			// the same.
+			result.harnessStatePath = this._learning.save(targetHarnessStateDir, state, targetScope);
 			if (targetScope === "global") {
-				appendGlobalRefinement(globalHarnessStateDir, result);
+				this._learning.appendGlobal(globalHarnessStateDir, result);
 			}
-			// REFINE WROTE, SO SYNC SOONER (PRO-06, LOGIN_BUILD §10). relayevals.com counts what refine wrote and never
-			// reads one; the nudge writes nothing when no sync agent is running on this machine.
-			nudgeRemoteSync("refine");
+			if (result.harnessStatePath) {
+				// REFINE WROTE, SO SYNC SOONER (PRO-06, LOGIN_BUILD §10). relayevals.com counts what refine wrote and never
+				// reads one; the nudge writes nothing when no sync agent is running on this machine.
+				nudgeRemoteSync("refine");
+			}
 			let refinementAuditAppendError: { error: unknown } | undefined;
 			try {
 				this.sessionManager.appendCustomEntry("relay.refinement", result);

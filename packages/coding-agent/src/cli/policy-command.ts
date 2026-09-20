@@ -28,6 +28,7 @@ export async function runPolicyCommand(args: string[]): Promise<number> {
 			"month-usd": { type: "string" },
 			autonomy: { type: "string" },
 			"retention-days": { type: "string" },
+			"learning-ablation": { type: "string" },
 			clear: { type: "boolean" },
 		},
 	});
@@ -42,6 +43,9 @@ export async function runPolicyCommand(args: string[]): Promise<number> {
 		...(values["retention-days"] === undefined
 			? {}
 			: { retentionDays: positiveInteger(values["retention-days"], "--retention-days") }),
+		...(values["learning-ablation"] === undefined
+			? {}
+			: { learningAblation: onOrOff(values["learning-ablation"], "--learning-ablation") }),
 	};
 	const changing = Object.keys(given).length > 0;
 	if (values.clear && changing) {
@@ -58,9 +62,22 @@ export async function runPolicyCommand(args: string[]): Promise<number> {
 		// Only the ceilings are read from what is passed, so the version and the old time are not carried over.
 		policy = await writeOrgPolicy({ ...policy, ...given });
 		console.log("Saved the organization's ceilings. Every queue on this machine is held to them from its next task.");
+		if (given.learningAblation === true) {
+			// TEAM-15: said here, because turning it on costs resolved tasks and the person should hear that now.
+			console.log(
+				"The learning ablation is on. From the next task, a third of this machine's tasks run with no learning and a third with what was learned held still, so the panel's Learning page can say whether learning helps.",
+			);
+		}
 	}
 	console.log(formatOrgPolicy(policy).join("\n"));
 	return 0;
+}
+
+/** `on` or `off` for a switch, so a policy flag reads the way the thing it names does. */
+function onOrOff(value: string, flag: string): boolean {
+	if (value === "on") return true;
+	if (value === "off") return false;
+	throw new Error(`${flag} is on or off.`);
 }
 
 export function formatOrgPolicy(policy: OrgPolicy): string[] {
@@ -74,6 +91,7 @@ export function formatOrgPolicy(policy: OrgPolicy): string[] {
 		row("spend per month", money(policy.maxUsdPerMonth)),
 		row("autonomy", policy.autonomy ?? "deliver (default)"),
 		row("keep history", policy.retentionDays === undefined ? "forever" : `${policy.retentionDays} days`),
+		row("learning ablation", policy.learningAblation ? "on (tasks split three ways)" : "off (every task learns)"),
 		...(policy.updatedAt === undefined ? [] : [`Last changed ${new Date(policy.updatedAt).toISOString()}.`]),
 		`Days and months are UTC. Set a repository's lower ceilings with ${APP_NAME} queue policy.`,
 	];
