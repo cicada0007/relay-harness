@@ -1,2 +1,0 @@
-- `relay remote` now syncs when something happens, as well as every 30 seconds: when a session ends, when `/refine` writes, and when a schedule is added, named or cancelled. relayevals.com shows what just happened instead of what happened up to half a minute ago.
-- A burst of those events is still one sync, and no two syncs are closer than 20 seconds, so a busy machine stays well inside what relayevals.com takes from it. While the site is unreachable the agent keeps its 30-second-to-5-minute backoff: events never shorten it.

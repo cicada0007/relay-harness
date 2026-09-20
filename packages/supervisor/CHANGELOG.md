@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.99] - 2026-09-20
+
+- `commitOf` is exported, for reading a ref's commit without fetching.
+- `route.assigned` and `review.final` carry the Decider's tokens by bucket beside `costUsd`, and a plan record keeps its planning calls' tokens (PRO-04).
+- A standing three-arm learning ablation (TEAM-15): with `learningAblation` set in the organization's policy, every task a run claims is put in the off, on or frozen learning arm, fixed by its task id so a retry never moves it, and the arm is written onto the task and onto its `route.assigned` event.
+
 ## [0.6.98] - 2026-09-19
 
 - `detectProject` reads more of a repository: runtimes from `.tool-versions`, `requires-python`, the Pipfile, `rust-toolchain(.toml)`, `.ruby-version`, the Gemfile and `global.json`; Bundler, pdm, pipenv and every development or test requirements file; justfile and Taskfile targets, after the manifests' own commands; pytest, mypy and pyright configuration, then pdm and hatch scripts for the checks those leave out; every root compose file except a deployment's (`prod`, `production`, `staging`); Dockerfiles; and Playwright or Cypress configurations. The blueprint it proposes keeps the same fields.
