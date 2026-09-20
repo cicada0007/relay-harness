@@ -1,3 +1,4 @@
+import type { LearningArm } from "./ablation.js";
 import type { RunReview, TaskReview } from "./consult.js";
 import type { DiffSize, FileChangeStatus } from "./git.js";
 import type { DeciderSkip, TaskProfile, TaskRoute, WorkerTier } from "./route.js";
@@ -150,6 +151,12 @@ export interface Task {
 	planId?: string;
 	/** Where the task runs, fixed before its first attempt (D-46). */
 	route?: TaskRoute;
+	/**
+	 * Which arm of the standing learning ablation this task's learning runs in, fixed before its first attempt so every
+	 * attempt of the task runs the same way (TEAM-15, DASHBOARD §6). Absent while the ablation is off, which is the
+	 * default: every task then runs with learning on, as it always has.
+	 */
+	learningArm?: LearningArm;
 	status: TaskStatus;
 	/** Completed attempts. Interrupted attempts are not counted. */
 	attempts: number;

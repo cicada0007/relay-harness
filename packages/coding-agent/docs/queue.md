@@ -253,6 +253,7 @@ Flags change only what they name. The lower of the two layers applies.
 - **Spend.** Before each task, a run adds up what the run logs and plans recorded today and this month. Once a daily or monthly ceiling is reached, it starts nothing more; the run ends with "a spending ceiling was reached", and the report's Needs you names the ceiling.
 - **Autonomy.** `observe` and `merge` are not enforced yet, so they cannot be set.
 - **History.** `relay queue prune [--days <n>] [--dry-run]` deletes finished runs, their reports, and the sessions of verified or removed tasks older than that. It keeps the newest run, any run that never finished, and the sessions of parked tasks. With `--retention-days` set, every `relay queue run` prunes first.
+- **The learning ablation.** `learningAblation: true` in `~/.relay/agent/policies.json` splits every task a run claims between three learning arms — off, on and frozen — fixed by the task id, so the panel can measure whether continual learning helps on your own work. It is off by default, and then every task runs with learning on. A third of your tasks then run with no learning at all, and the run says so once when it starts. [The learning ablation](learning-ablation.md).
 
 ## Routing
 
@@ -270,7 +271,7 @@ Each task runs on one model, chosen once, just before its first attempt.
    | `large-or-cross-file` | size L, several files, or medium risk | strong |
 
    When no row matches, the task takes the Decider's suggested tier.
-3. **Route.** The tier's model, the row and the policy version are written into the task, and the run logs `route.assigned`.
+3. **Route.** The tier's model, the row and the policy version are written into the task, and the run logs `route.assigned`. With the [learning ablation](learning-ablation.md) turned on, the task's learning arm is fixed just before this and logged on the same event.
 
 **Rules:**
 - **The route is fixed.** Retries, resumed runs and later runs keep it. A task's subagents use its model and no other.

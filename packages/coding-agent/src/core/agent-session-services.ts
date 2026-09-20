@@ -13,6 +13,7 @@ import { createHerdrAgentStateExtension } from "./extensions/builtin/herdr-agent
 import type { SessionStartEvent, ToolDefinition } from "./extensions/index.js";
 import { McpManager } from "./mcp/mcp-manager.js";
 import { ModelRegistry } from "./model-registry.js";
+import type { LearningMode } from "./refinement/learning-mode.js";
 import { DefaultResourceLoader, type DefaultResourceLoaderOptions, type ResourceLoader } from "./resource-loader.js";
 import type { SubagentRuntimeHost } from "./rlm-runtime.js";
 import { type CreateAgentSessionResult, createAgentSession } from "./sdk.js";
@@ -68,6 +69,8 @@ export interface AgentSessionCreationOptions {
 	prewarmIpythonKernel?: boolean;
 	autonomous?: AgentAutonomousConfig;
 	serializedRefine?: boolean;
+	/** Which arm of the learning ablation this session runs in (TEAM-15). Default: `on`. */
+	learningMode?: LearningMode;
 	executionMode?: AgentExecutionMode;
 	telemetryDisabled?: true;
 	/**
@@ -272,6 +275,7 @@ export async function createAgentSessionFromServices(
 		prewarmIpythonKernel: options.prewarmIpythonKernel,
 		autonomous: options.autonomous,
 		serializedRefine: options.serializedRefine,
+		learningMode: options.learningMode,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 	});

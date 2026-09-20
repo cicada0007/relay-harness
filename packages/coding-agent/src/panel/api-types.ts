@@ -1548,7 +1548,50 @@ export interface PanelLearning {
 	snapshots: Array<{ id: string; label?: string; createdAt: number; entries: number }>;
 	/** Refinements the queue's task sessions recorded, per repository, in the last 30 days. */
 	queueLearning: Array<{ key: string; name: string; writes: number }>;
-	ablation: { status: "not_measurable"; note: string };
+	ablation: PanelLearningAblation;
+}
+
+/**
+ * ONE ARM OF THE LEARNING ABLATION (TEAM-15). Every field is a count, a share or dollars: an arm is three words and
+ * some numbers, and nothing a task said is anywhere near it.
+ */
+export interface PanelLearningArm {
+	arm: "off" | "on" | "frozen";
+	/** Tasks of this arm that finished, verified or parked. The denominator of the rate. */
+	finished: number;
+	resolved: number;
+	/** resolved / finished. Absent when no task of the arm has finished. */
+	rate?: number;
+	/** The 95% Wilson interval around the rate, from experiments.ts. Absent with the rate. */
+	low?: number;
+	high?: number;
+	/** Mean assistant turns per finished task. Absent when no attempt of the arm recorded its turns. */
+	turns?: number;
+	/** Finished tasks whose attempts recorded turns, which the mean is over. */
+	turnsFrom?: number;
+	/** What the arm's tasks spent on models, from the same events the run reports sum (D-54). */
+	usd: number;
+	/** usd / finished. Absent when no task of the arm has finished. */
+	usdPerTask?: number;
+}
+
+/**
+ * The three-arm learning ablation as it stands (DASHBOARD §6 Learning (org)). `not_measurable` covers both an ablation
+ * nobody turned on and one that has not gathered enough finished tasks: `enabled` and `needs` say which.
+ */
+export interface PanelLearningAblation {
+	status: "measured" | "not_measurable";
+	/** Whether the organization's policy is splitting the task stream between the arms. */
+	enabled: boolean;
+	arms: PanelLearningArm[];
+	/** Finished tasks an arm needs before its rate is shown at all. */
+	minPerArm: number;
+	/** How many more finished tasks each short arm needs. Empty once every arm has enough. */
+	needs: Array<{ arm: "off" | "on" | "frozen"; tasks: number }>;
+	/** Pairs of arms whose 95% intervals do not overlap. Absent until the ablation is measured. */
+	separated?: Array<["off" | "on" | "frozen", "off" | "on" | "frozen"]>;
+	/** Where the numbers come from, or what is still missing. */
+	note: string;
 }
 
 export interface ExperimentArm {

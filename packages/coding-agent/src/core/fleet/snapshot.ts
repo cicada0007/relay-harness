@@ -346,7 +346,16 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 			...(org.autonomy ? { orgAutonomy: org.autonomy } : {}),
 			...optionalNumber("retentionDays", org.retentionDays),
 		},
-		indicators: (await computeIndicators({ state, github: services.github, learningWrites: writes30d, now })).tiles
+		indicators: (
+			await computeIndicators({
+				state,
+				github: services.github,
+				learningWrites: writes30d,
+				// TEAM-15: the same policy switch the Learning page reads, so the tile and the page agree.
+				learningAblation: org.learningAblation === true,
+				now,
+			})
+		).tiles
 			.slice(0, FLEET_LIMITS.indicators)
 			.map(fleetIndicator),
 		models: await fleetModels(services, state),

@@ -208,7 +208,8 @@ function now(): string {
 	return new Date().toISOString();
 }
 
-function emptyHarnessState(): HarnessState {
+/** A harness state with nothing in it: what a session that may not read the store works from (TEAM-15). */
+export function emptyHarnessState(): HarnessState {
 	return {
 		schema: 1,
 		entries: {

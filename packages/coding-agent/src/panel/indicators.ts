@@ -8,8 +8,10 @@
  * - Task horizon (TEAM-14): the length of task, in a person's working time, finished at 50% and at 80% success, from the
  *   verified and parked tasks of the window, each sized by a versioned, calibrated size function (task-size.ts,
  *   task-horizon.ts). Below the minimum sample it is not measurable, and says how many more finished tasks it needs.
- * - Continual learning: not measurable yet. It needs tasks split between learning on, off and frozen, and no such split
- *   exists, so it shows no number.
+ * - Continual learning (TEAM-15): the standing three-arm ablation. With the split turned on in the organization's
+ *   policy, each task runs with learning on, off or frozen, fixed by its id, and the tile shows how much more the
+ *   learning-on arm resolves than the learning-off one, with the Wilson intervals behind it. Until every arm has enough
+ *   finished tasks it says so and what it still needs, and shows no number at all.
  */
 
 import type { Task } from "@relay/supervisor";
@@ -24,6 +26,7 @@ import type {
 import { plural, workTime } from "./format.js";
 import { resolveRef } from "./git-read.js";
 import type { GitHubHistorySource } from "./github-reader.js";
+import { type AblationInput, learningLift, liftSeparated, measureAblation } from "./learning-ablation.js";
 import { eventCost, eventModel, type PanelState, startOfUtcDay } from "./state.js";
 import {
 	HORIZON_LEVEL,
@@ -52,6 +55,8 @@ export interface IndicatorInputs {
 	github: GitHubHistorySource;
 	/** Refinements written in the window, for the learning tile's counter. */
 	learningWrites?: number;
+	/** Whether the organization's policy is splitting the task stream between the learning arms (TEAM-15). */
+	learningAblation?: boolean;
 	now?: number;
 }
 
@@ -70,7 +75,7 @@ export async function computeIndicators(inputs: IndicatorInputs): Promise<PanelI
 		tiles: [
 			horizonTile(perQueue, now),
 			await unattendedTile(perQueue, inputs.github, now),
-			learningTile(inputs.learningWrites),
+			learningTile(perQueue, inputs.learningWrites, inputs.learningAblation === true, now),
 			costTile(perQueue, now),
 		],
 	};
@@ -306,14 +311,41 @@ function horizonNote(result: HorizonResult | undefined, view: PanelHorizon, fini
 	}
 }
 
-function learningTile(writes: number | undefined): IndicatorTile {
+/**
+ * What the standing ablation says learning is worth: the learning-on arm's resolved rate less the learning-off arm's,
+ * over the same 30 days as every other tile. The number is shown only once every arm has enough finished tasks; short
+ * of that the tile says how many more each arm needs and shows nothing, because a difference between two arms of five
+ * tasks is noise with a decimal point on it.
+ *
+ * There is no series: an arm's rate is a rate over the whole window, not a value per day, and a seven-day rolling
+ * version of it would be built on two or three tasks an arm.
+ */
+function learningTile(
+	perQueue: readonly QueueTasks[],
+	writes: number | undefined,
+	ablationEnabled: boolean,
+	now: number,
+): IndicatorTile {
+	const end = now + 1;
+	const inputs: AblationInput[] = perQueue.map(({ tasks, events }) => ({ tasks, events }));
+	const ablation = measureAblation(inputs, {
+		enabled: ablationEnabled,
+		from: end - INDICATOR_WINDOW_DAYS * DAY_MS,
+		to: end,
+	});
+	const lift = learningLift(ablation);
+	const separated = liftSeparated(ablation);
 	return {
 		id: "learning",
 		title: "Continual learning",
-		status: "not_measurable",
+		status: lift === undefined ? "not_measurable" : "measured",
 		unit: "share",
+		...(lift === undefined ? {} : { value: lift }),
 		series: [],
-		note: "Every task runs with learning on, so there is no learning-off or frozen arm to compare against.",
+		note:
+			lift === undefined
+				? ablation.note
+				: `${ablation.note} Learning on resolves ${Math.round(Math.abs(lift) * 100)} points ${lift >= 0 ? "more" : "less"} than learning off${separated ? ", and their intervals are clear of each other" : ", but their 95% intervals overlap, so the difference may be nothing"}.`,
 		improving:
 			"The learning-on arm resolves more than learning off, outside the 95% interval, at the same cost or less.",
 		counter: {

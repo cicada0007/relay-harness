@@ -457,6 +457,9 @@ export class QueueTaskRunner implements TaskRunner {
 				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
+				// TEAM-15: the arm the supervisor put this task in decides how much of the learning store the session
+				// gets. A task with no arm runs with learning on, which is what every task did before the ablation.
+				...(task.learningArm ? { learningMode: task.learningArm } : {}),
 				// Nobody waits on a queue session, so priority processing (`/fast`) would only multiply its cost.
 				serviceTier: "default",
 				// Seeds only a new session; a resumed one keeps the goal it already has.
