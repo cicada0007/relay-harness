@@ -102,6 +102,7 @@ import {
 	type VerifyJobs,
 	writeBlueprintText,
 } from "./repos-view.js";
+import { readRouterView } from "./router-view.js";
 import { commitDiff, commitParam, runCommits, runTaskBranches } from "./run-changes.js";
 import { eventsPage, eventsQueryOf } from "./run-events.js";
 import { runFiltersOf, runMatches, runsViewOf, sessionMatches, utcDayStart } from "./run-filters.js";
@@ -335,6 +336,11 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				await audit.append("models.tiers", undefined, tiers);
 				return readModels(setup, await allTasks(state), services.agentDir);
 			}
+			break;
+		case "router":
+			// DASHBOARD §10's GET /api/router (PRO-04). Every plan reads it (D-64); on Free it says every tier is one model.
+			if (rest.length === 0 && method === "GET")
+				return readRouterView(setup, state, { agentDir: services.agentDir });
 			break;
 		case "policies":
 			if (rest.length === 0 && method === "GET") return readPolicies(state, services.agentDir);

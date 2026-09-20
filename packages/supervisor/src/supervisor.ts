@@ -815,6 +815,7 @@ function reviewFields(outcome: ReviewOutcome<TaskReview | RunReview>): Record<st
 		...(review && "changes" in review ? { changes: review.changes } : {}),
 		...(outcome.decider ? { decider: outcome.decider } : {}),
 		costUsd: outcome.costUsd,
+		...(outcome.tokens ? { tokens: outcome.tokens } : {}),
 		...(outcome.skipped ? { skipped: outcome.skipped } : {}),
 		...(outcome.note ? { note: outcome.note } : {}),
 	};
@@ -857,6 +858,7 @@ async function routeTask(
 		policyVersion: route.policyVersion,
 		...(saved.profile ? { profile: saved.profile } : {}),
 		costUsd: routed.costUsd,
+		...(routed.tokens ? { tokens: routed.tokens } : {}),
 		...(routed.skipped ? { skipped: routed.skipped } : {}),
 		...(routed.note ? { note: routed.note } : {}),
 	});

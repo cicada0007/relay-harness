@@ -1,0 +1,1 @@
+- `route.assigned` and `review.final` carry the Decider's tokens by bucket beside `costUsd`, and a plan record keeps its planning calls' tokens (PRO-04).

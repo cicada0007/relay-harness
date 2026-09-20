@@ -256,7 +256,12 @@ describe("consults of the Decider from a task's session (D-48)", () => {
 		expect(events.find((event) => event.type === "consult.direction")).toMatchObject({
 			decider: DECIDER,
 			costUsd: 0.01,
+			// PRO-04: the consult's tokens by bucket, beside its spend.
+			tokens: { input: expect.any(Number), output: expect.any(Number), cacheRead: 0, cacheWrite: 0 },
 		});
+		expect(
+			(events.find((event) => event.type === "consult.direction")?.tokens as { output: number }).output,
+		).toBeGreaterThan(0);
 		expect(deciderCosts).toEqual([0.01]);
 		expect(budget.spentUsd).toBeCloseTo(0.01);
 		expect(deciderSeen[0]?.systemPrompt).toBe(CONSULT_SYSTEM_PROMPT);
@@ -564,7 +569,9 @@ describe("the Decider's reviews (D-49)", () => {
 			},
 			decider: `${REVIEW_PROVIDER}/decider`,
 			costUsd: 0.02,
+			tokens: { input: expect.any(Number), output: expect.any(Number), cacheRead: 0, cacheWrite: 0 },
 		});
+		expect(outcome.tokens?.input).toBeGreaterThan(0);
 		expect(budget.spentUsd).toBeCloseTo(0.02);
 		expect(seen[0]?.systemPrompt).toBe(TASK_REVIEW_SYSTEM_PROMPT);
 		const request = text(seen[0] as Context);

@@ -64,6 +64,7 @@ import {
 	type TaskBudgets,
 	type TaskPriority,
 	type TaskSuggestion,
+	type TokenBuckets,
 	writePlanRecord,
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
@@ -728,6 +729,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		decider,
 		tasks: planned,
 		costUsd: answer.costUsd,
+		tokens: answer.tokens,
 		calls: answer.calls,
 		...(after === undefined ? {} : { after }),
 		...(priority ? { priority } : {}),
@@ -754,6 +756,8 @@ export async function addPlannedTasks(input: {
 	decider: string;
 	tasks: readonly PlannedTask[];
 	costUsd: number;
+	/** The planning calls' tokens by bucket (PRO-04). */
+	tokens?: TokenBuckets;
 	calls: number;
 	after?: string;
 	priority?: TaskPriority;
@@ -787,6 +791,7 @@ export async function addPlannedTasks(input: {
 		prompt: input.request,
 		decider: input.decider,
 		costUsd: input.costUsd,
+		...(input.tokens ? { tokens: input.tokens } : {}),
 		calls: input.calls,
 		taskIds: [...ids.values()],
 	});

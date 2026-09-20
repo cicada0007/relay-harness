@@ -24,6 +24,7 @@ import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
 import { effectivePolicy, type OrgPolicy, readOrgPolicy } from "../queue/policy.js";
+import { type FleetRouter, fleetRouter } from "./router.js";
 import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
 import { type FleetSchedules, fitScheduleFires, toFleetSchedules } from "./schedules.js";
 import { type FleetPricing, type FleetRunUsage, type FleetUsage, fleetRunUsage, fleetUsageBlocks } from "./usage.js";
@@ -142,6 +143,8 @@ export interface FleetSnapshot {
 	sandbox?: FleetSandbox;
 	/** PRO-01: numbers, and a label its person typed. Optional on relayevals.com, which may not take it yet. */
 	schedules?: FleetSchedules;
+	/** The router's tiers and spend by role (PRO-04). Optional: see `SNAPSHOT_EXTENSIONS`. */
+	router?: FleetRouter;
 }
 
 export interface FleetIndicator {
@@ -353,6 +356,7 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		acks: fleetAcks(input.acks),
 		...(await fleetUsageBlocks(state, services.modelRegistry, agentDir, now)),
 		schedules: await fleetSchedules(state, services, now),
+		router: await fleetRouter(services, state, agentDir, now),
 	};
 	// PRO-03: the sandbox numbers of the queues above, read from this machine's git and run logs only.
 	snapshot.sandbox = await fleetSandbox(

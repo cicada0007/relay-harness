@@ -4,20 +4,37 @@
  * sessions and tasks that start afterwards; a task already routed keeps its model.
  */
 
-import type { PanelModelsView, PanelProvider } from "../../../src/panel/api-types.js";
-import { api } from "../api.js";
+import type {
+	PanelModelsView,
+	PanelProvider,
+	PanelRouterRun,
+	PanelRouterTier,
+	PanelRouterView,
+} from "../../../src/panel/api-types.js";
+import { api, queuePath } from "../api.js";
 import { h, replace } from "../dom.js";
-import { DASH, share, shortModel, usd } from "../format.js";
-import { act, FieldSet, flag, pageHead, pricesNote, section, table } from "../ui.js";
+import { DASH, dateTime, share, shortModel, usd } from "../format.js";
+import { act, FieldSet, flag, pageHead, pricesNote, section, table, tile } from "../ui.js";
 import type { View, ViewContext } from "./types.js";
 
 export function modelsView(context: ViewContext): View {
 	const root = h("div", { class: "content" });
 	const fields = new FieldSet();
 	let data: PanelModelsView | undefined;
+	let router: PanelRouterView | undefined;
+	let routerError: string | undefined;
 
 	async function refresh(): Promise<void> {
-		data = await api.get<PanelModelsView>("models");
+		const [models, routed] = await Promise.all([
+			api.get<PanelModelsView>("models"),
+			api.get<PanelRouterView>("router").then(
+				(view) => ({ view }),
+				(error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }),
+			),
+		]);
+		data = models;
+		router = "view" in routed ? routed.view : undefined;
+		routerError = "error" in routed ? routed.error : undefined;
 		render();
 	}
 
@@ -179,6 +196,7 @@ export function modelsView(context: ViewContext): View {
 					),
 				),
 			),
+			routerSections(router, routerError),
 			section(
 				"How tasks are routed",
 				h(
@@ -256,6 +274,152 @@ export function modelsView(context: ViewContext): View {
 		onChange() {},
 		dispose() {},
 	};
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+   THE ROUTER (PRO-04): tiers best first, and spend by role
+   ──────────────────────────────────────────────────────────────────────────── */
+
+const TIER_WORDS: Record<PanelRouterTier["tier"], string> = { decider: "Decider", strong: "Strong", fast: "Fast" };
+
+const SOURCE_WORDS: Record<PanelRouterTier["source"], string> = {
+	set: "set by you",
+	chosen: "chosen by Relay",
+	default: "the default model",
+};
+
+function routerSections(router: PanelRouterView | undefined, error: string | undefined): HTMLElement {
+	if (!router) {
+		return section(
+			"Tiers, best first",
+			h("p", { class: "notice" }, `The router could not be read: ${error ?? DASH}`),
+		);
+	}
+	return h("div", { class: "stack" }, tiersSection(router), roleSpendSection(router));
+}
+
+/** The suitability table as this machine has it: each tier's model, where it came from, and its list best first. */
+function tiersSection(router: PanelRouterView): HTMLElement {
+	return section(
+		"Tiers, best first",
+		h(
+			"p",
+			{ class: "muted small" },
+			"Each tier takes the first model on its list that this machine can run and no provider has refused lately. A tier you set keeps your model.",
+		),
+		router.included
+			? null
+			: h(
+					"p",
+					{ class: "notice" },
+					"This machine's plan does not include the router, so every tier is the default model and the Decider is not consulted. Routing is part of Pro and Team: relay upgrade.",
+				),
+		router.problem ? h("p", { class: "notice" }, router.problem) : null,
+		table(
+			[
+				{ label: "Tier", cell: (tier: PanelRouterTier) => TIER_WORDS[tier.tier] },
+				{ label: "Uses", class: "mono", cell: (tier) => tier.model ?? DASH },
+				{ label: "How", cell: (tier) => SOURCE_WORDS[tier.source] },
+				{
+					label: "Best first",
+					class: "mono",
+					cell: (tier) =>
+						tier.candidates.length === 0
+							? DASH
+							: h(
+									"span",
+									{},
+									tier.candidates.map((candidate, index) => [
+										index > 0 ? ", then " : "",
+										candidate === tier.model ? h("strong", {}, `${candidate} (in use)`) : candidate,
+									]),
+								),
+				},
+			],
+			router.tiers,
+		),
+	);
+}
+
+/** Spend by role over 30 days and per run, from the reports' own events, and the same tokens at frontier list prices. */
+function roleSpendSection(router: PanelRouterView): HTMLElement {
+	const { spend, frontier } = router;
+	const frontierName = frontier ? frontier.name : "the frontier model";
+	const frontierHead = frontier ? `At ${frontier.name} list prices` : "At frontier list prices";
+	return section(
+		"Spend by role",
+		h(
+			"p",
+			{ class: "muted small" },
+			"The last 30 days (UTC), split from the same records the run reports add up, so the parts add up to the Overview's spend.",
+		),
+		h(
+			"div",
+			{ class: "tiles" },
+			tile(
+				"Decider",
+				usd(spend.deciderUsd),
+				spend.planningUsd > 0
+					? `routing, consults and reviews, and ${usd(spend.planningUsd)} of planning before runs`
+					: "routing, consults and reviews",
+			),
+			tile("Workers", usd(spend.workerUsd), "the strong and fast tiers' attempts"),
+			spend.unattributedUsd > 0
+				? tile(
+						"Not attributed",
+						usd(spend.unattributedUsd),
+						"runs logged only as a total, before attempts carried their own cost",
+					)
+				: null,
+			tile("Total", usd(spend.totalUsd), "the Overview's 30-day spend"),
+		),
+		h("p", { class: "small" }, comparisonText(spend.totalUsd, spend.comparedUsd, spend.frontierUsd, router)),
+		table(
+			[
+				{
+					label: "Run",
+					cell: (run: PanelRouterRun) =>
+						h(
+							"a",
+							{ class: "title", href: `#/${queuePath(run.queueKey)}/runs/${encodeURIComponent(run.runId)}` },
+							dateTime(run.startedAt),
+						),
+				},
+				{ label: "Repository", cell: (run) => run.queueName },
+				{ label: "Decider", class: "num", cell: (run) => (run.unattributedUsd > 0 ? DASH : usd(run.deciderUsd)) },
+				{ label: "Workers", class: "num", cell: (run) => (run.unattributedUsd > 0 ? DASH : usd(run.workerUsd)) },
+				{ label: "Spend", class: "num", cell: (run) => usd(run.totalUsd) },
+				{ label: frontierHead, class: "num", cell: (run) => runComparison(run) },
+			],
+			router.runs,
+			{ empty: "No run has spent anything on this machine yet." },
+		),
+		h(
+			"p",
+			{ class: "faint small" },
+			`A dash is a number the run's log does not hold: a run logged only as a total has no split, and calls from before token counts were recorded are not compared. ${frontier ? `${frontierName} is ${frontier.model}, the first model on the Decider's list that the catalogue prices: $${frontier.perMillion.input} in, $${frontier.perMillion.output} out, $${frontier.perMillion.cacheRead} cache read and $${frontier.perMillion.cacheWrite} cache write per million tokens, as of ${frontier.pricesAsOf}.` : ""}`,
+		),
+	);
+}
+
+/** What the range's comparison says, or why there is none. Never a saving: list prices, same token counts. */
+function comparisonText(totalUsd: number, comparedUsd: number, frontierUsd: number, router: PanelRouterView): string {
+	if (!router.frontier)
+		return "No model on the Decider's list has a price in this build's catalogue, so there is no comparison.";
+	if (totalUsd <= 0) return "Nothing was spent in the last 30 days.";
+	if (comparedUsd <= 0) {
+		return `${DASH} None of this spend recorded its tokens, so it cannot be priced at ${router.frontier.name}'s list prices. Calls record them from this version on.`;
+	}
+	const part = comparedUsd < totalUsd ? `Of this spend, ${usd(comparedUsd)} recorded its tokens. ` : "";
+	const difference = frontierUsd - comparedUsd;
+	const direction = difference >= 0 ? `${usd(difference)} more` : `${usd(-difference)} less`;
+	return `${part}The same tokens at ${router.frontier.name}'s list prices would cost ${usd(frontierUsd)}, ${direction} than ${usd(comparedUsd)}. A comparison at list prices, not a measured saving: a frontier model would have taken other turns.`;
+}
+
+function runComparison(run: PanelRouterRun): string {
+	if (run.comparedUsd <= 0) return DASH;
+	if (run.comparedUsd < run.totalUsd) return `${usd(run.frontierUsd)} for ${usd(run.comparedUsd)} of it`;
+	return usd(run.frontierUsd);
 }
 
 function perMillion(value: number): string {

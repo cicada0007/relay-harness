@@ -462,6 +462,7 @@ describe("relay queue add, list and rm", () => {
 			decider: "faux/decider",
 			tasks,
 			costUsd: 0.04,
+			tokens: { input: 12_000, output: 1_500, cacheRead: 0, cacheWrite: 0 },
 			calls: 1,
 			after: "t0001",
 			priority: "high",
@@ -493,6 +494,8 @@ describe("relay queue add, list and rm", () => {
 			prompt: "Add repeat, document it, and harden auth.",
 			decider: "faux/decider",
 			costUsd: 0.04,
+			// PRO-04: the planning calls' tokens, for the Router page's comparison at list prices.
+			tokens: { input: 12_000, output: 1_500, cacheRead: 0, cacheWrite: 0 },
 			calls: 1,
 			taskIds: ["t0002", "t0003", "t0004"],
 		});

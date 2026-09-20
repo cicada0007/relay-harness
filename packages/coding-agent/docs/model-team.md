@@ -62,6 +62,16 @@ When that happens, Relay:
 
 ## Where to see it
 
-The Models page of [`relay panel`](panel.md) shows each tier's model, whether you set it or the team chose it, and each tier's list.
+The Models page of [`relay panel`](panel.md) shows each tier's model, whether you set it or the team chose it, and each tier's list, best first, with the model in use marked. So does relayevals.com/control/models for each machine that turned on [remote sync](remote.md).
+
+## Spend by role
+
+The same pages split spend between the roles: the **Decider** (routing a task, consults, reviews, and planning with `relay queue plan`) and the **workers** (the strong and fast tiers' attempts).
+
+- **From the report's own records.** Each dollar is read from the event the run report counts, so the Decider and the workers add up to a run's spend to the cent, and 30 days add up to the Overview's spend.
+- **Not attributed.** A run logged before attempts carried their own cost has only its total. It is counted, and shown as not attributed rather than guessed into a role.
+- **The frontier comparison.** Beside the split is what the same tokens, bucket by bucket (input, output, cache read, cache write), would cost at the frontier model's list prices. The frontier model is the first on the planner's list that the model catalogue this build ships prices: Fable 5.1 (`anthropic/claude-fable-5-1`), the model Relay ranks most capable and puts on the hardest role. Its prices carry the catalogue's date. The model is fixed, so the comparison means the same on every machine and does not move when you change a tier.
+- **A comparison, not a saving.** A frontier model would have taken other turns, and another provider counts tokens its own way. The page says so.
+- **Calls with no tokens are left out.** The Decider's calls record their tokens from this version on, and attempts since token buckets arrived. Spend from earlier calls is counted in its role but not compared, and the page says how much of the spend the comparison covers.
 
 See also [settings.md](settings.md#queue-routing) and [queue.md](queue.md#routing).

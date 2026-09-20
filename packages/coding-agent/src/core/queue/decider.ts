@@ -46,6 +46,7 @@ import {
 	type TaskAssessment,
 	type TaskReview,
 	type TaskReviewInput,
+	type TokenBuckets,
 } from "@relay/supervisor";
 import type { ModelRegistry } from "../model-registry.js";
 import { type ModelRefusal, modelName, modelRefusal } from "../model-team.js";
@@ -112,6 +113,11 @@ export interface DeciderAnswer<T> {
 	error?: string;
 	/** What the calls cost, in US dollars. */
 	costUsd: number;
+	/**
+	 * The same calls' tokens by bucket, summed from the same responses as `costUsd` (PRO-04). Kept beside the spend so
+	 * a page can price the Decider's usage at another model's list prices; spend itself is never worked out from them.
+	 */
+	tokens: TokenBuckets;
 	calls: number;
 	/** `provider/id` of the model the call ended on, which differs from the one asked when a refusal moved it (D-61). */
 	model: string;
@@ -461,13 +467,14 @@ async function askForJson<T>(
 	const tried = new Set([name]);
 	const messages: Message[] = [userMessage(request)];
 	let costUsd = 0;
+	const tokens: TokenBuckets = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	let calls = 0;
 	let problems: string[] = [];
 	let round = 0;
 	while (round < rounds) {
 		const auth = await registry.getApiKeyAndHeaders(model);
 		if (!auth.ok || !auth.apiKey) {
-			return { error: `${name} has no credentials; connect it with /login`, costUsd, calls, model: name };
+			return { error: `${name} has no credentials; connect it with /login`, costUsd, tokens, calls, model: name };
 		}
 		if (round > 0) {
 			messages.push(
@@ -485,11 +492,12 @@ async function askForJson<T>(
 			);
 		} catch (error) {
 			signal?.throwIfAborted();
-			return { error: `${name} failed: ${errorText(error)}`, costUsd, calls, model: name };
+			return { error: `${name} failed: ${errorText(error)}`, costUsd, tokens, calls, model: name };
 		}
 		calls++;
 		const cost = response.usage.cost.total;
 		costUsd += Number.isFinite(cost) ? cost : 0;
+		addUsage(tokens, response.usage);
 		signal?.throwIfAborted();
 		if (response.stopReason === "error" || response.stopReason === "aborted") {
 			// D-61: a model the provider will not serve is replaced, and the same round is asked of its replacement.
@@ -507,6 +515,7 @@ async function askForJson<T>(
 			return {
 				error: `${name} failed: ${response.errorMessage ?? `the call ended with ${response.stopReason}`}`,
 				costUsd,
+				tokens,
 				calls,
 				model: name,
 			};
@@ -517,7 +526,7 @@ async function askForJson<T>(
 		const checked: Checked<T> =
 			value === undefined ? { ok: false, problems: ["The answer holds no JSON object."] } : check(value);
 		if (checked.ok) {
-			return { value: checked.value, costUsd, calls, model: name };
+			return { value: checked.value, costUsd, tokens, calls, model: name };
 		}
 		problems = checked.problems;
 		messages.push(response);
@@ -526,9 +535,19 @@ async function askForJson<T>(
 	return {
 		error: `its answer failed the check${rounds > 1 ? " twice" : ""}: ${problems.join(" ")}`,
 		costUsd,
+		tokens,
 		calls,
 		model: name,
 	};
+}
+
+/** Adds one response's tokens to the call's tally. A count that is not a number adds nothing, as for an attempt's. */
+function addUsage(tokens: TokenBuckets, usage: AssistantMessage["usage"]): void {
+	const count = (value: number) => (Number.isFinite(value) && value > 0 ? value : 0);
+	tokens.input += count(usage.input);
+	tokens.output += count(usage.output);
+	tokens.cacheRead += count(usage.cacheRead);
+	tokens.cacheWrite += count(usage.cacheWrite);
 }
 
 function userMessage(text: string): Message {

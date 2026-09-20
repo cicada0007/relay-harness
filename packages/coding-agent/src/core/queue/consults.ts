@@ -134,6 +134,7 @@ export class TaskConsults {
 			...(answer.value ? { direction: answer.value.direction, instructions: answer.value.instructions } : {}),
 			decider: answer.model,
 			costUsd: answer.costUsd,
+			tokens: answer.tokens,
 			...(answer.error ? { note: answer.error } : {}),
 		});
 		log?.(

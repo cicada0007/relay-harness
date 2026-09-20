@@ -52,8 +52,14 @@ export class QueueReviewer implements TaskReviewer {
 		budget.record(answer.costUsd, answer.calls);
 		const decider = answer.model;
 		if (answer.value === undefined) {
-			return { decider, costUsd: answer.costUsd, skipped: "failed", note: answer.error ?? "no answer" };
+			return {
+				decider,
+				costUsd: answer.costUsd,
+				tokens: answer.tokens,
+				skipped: "failed",
+				note: answer.error ?? "no answer",
+			};
 		}
-		return { review: answer.value, decider, costUsd: answer.costUsd };
+		return { review: answer.value, decider, costUsd: answer.costUsd, tokens: answer.tokens };
 	}
 }

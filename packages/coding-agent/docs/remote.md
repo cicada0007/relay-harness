@@ -51,6 +51,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - **Ceilings:** the organization's turns and spend per task, spend per day and month, autonomy level, and retention.
 - **The Overview's four indicators**, with their counter-indicators, as the panel shows them. The task horizon goes without its number for now: relayevals.com cannot show it yet, so the site sees its counter and whether it is measured.
 - **Models:** the default model, the tiers, which providers are connected and how (a subscription, a key or the environment; never the key), and how each model has done.
+- **The router:** whether this machine's plan includes it; for each tier, whether you set it, Relay chose it or it is the default model, the model it uses and its list best first; and spend by role, the Decider's and the workers', for the last 30 days and the last 50 runs (by run id), with what the same tokens would cost at the frontier model's list prices (dated by the price sheet). Model names here are only ids from Relay's own model catalogue: a model you define in `models.json` is sent as "set" without its name. No token counts are sent, only dollars.
 - **Learning:** whether it is on, and how many entries, snapshots and recent refinements there are.
 - **Experiments:** each study's id, task count, dates, and each arm's runs, resolved rate and interval, and spend.
 - **Command results:** for each command applied or refused since the last snapshot, its id, the result, and a one-line message in Relay's words.

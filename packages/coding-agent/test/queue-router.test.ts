@@ -389,6 +389,9 @@ describe("relay queue routing (D-46, D-47)", () => {
 			doneCriteria: ["repeat('ab', 2) returns 'abab'"],
 			costUsd: 0.03,
 		});
+		// PRO-04: the call's tokens by bucket ride with its spend, so the Router page can price them at list prices.
+		expect(result.tokens?.input).toBeGreaterThan(0);
+		expect(result.tokens?.output).toBeGreaterThan(0);
 		expect(budget.spentUsd).toBeCloseTo(0.03);
 		expect(budget.calls).toBe(1);
 		expect(budget.exhausted).toBe(false);

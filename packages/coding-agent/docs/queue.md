@@ -444,7 +444,7 @@ Every report has the same sections, from docs/plan.md's "The run report":
 
 **Where the numbers come from:** the run's `events.jsonl`, its test files and git. A table longer than 50 rows becomes a count, and the full table goes in a file beside the report.
 
-The report shows spend, not tokens. Each attempt's `attempt.finished` also records its tokens by bucket (`tokens`: `input`, `output`, `cacheRead`, `cacheWrite`), which [`relay panel`](panel.md#usage) shows by run and on Usage. Tokens stay on this machine: remote sync sends none.
+The report shows spend, not tokens. Each attempt's `attempt.finished` also records its tokens by bucket (`tokens`: `input`, `output`, `cacheRead`, `cacheWrite`), which [`relay panel`](panel.md#usage) shows by run and on Usage. The Decider's events (`route.assigned`, `consult.direction`, `review.final`) and each plan record carry the same `tokens` beside their `costUsd`, from the same responses, so the Models page can price a run's usage at the frontier model's list prices ([model-team.md](model-team.md#spend-by-role)). Spend is never worked out from tokens. Token counts stay on this machine: remote sync sends none.
 
 **Where reports go:**
 - **Task report:** each task's report is at `.relay/reports/<date>-<slug>.md` on its branch, and its pull request body is the same text.
