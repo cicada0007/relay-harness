@@ -24,7 +24,7 @@ import {
 } from "@relay/supervisor";
 import { verifyBlueprint } from "../core/queue/blueprint-verify.js";
 import { notYetVerifiedCommands } from "../core/queue/control.js";
-import { effectivePolicy, readOrgPolicy } from "../core/queue/policy.js";
+import { effectivePolicy, readOrgPolicy, readTeamCeilings } from "../core/queue/policy.js";
 import { readTurnCheckpoint } from "../core/turn-checkpoint.js";
 import type {
 	BlueprintStatus,
@@ -59,6 +59,7 @@ export interface ReposContext {
 export async function repoRows(context: ReposContext): Promise<PanelRepoRow[]> {
 	const now = context.now ?? Date.now();
 	const org = await readOrgPolicy(context.agentDir);
+	const team = readTeamCeilings(context.agentDir);
 	const spend = computeSpend(await context.state.eventsSince(now - 31 * DAY_MS), now);
 	const rows: PanelRepoRow[] = [];
 	for (const queue of await context.state.queues()) {
@@ -84,7 +85,7 @@ export async function repoRows(context: ReposContext): Promise<PanelRepoRow[]> {
 			...(queue.paused ? { paused: queue.paused } : {}),
 			...(file.quarantined ? { quarantined: { ...file.quarantined } } : {}),
 			running: queue.run !== undefined,
-			autonomy: effectivePolicy(org, file.policy).autonomy.value,
+			autonomy: effectivePolicy(org, file.policy, team).autonomy.value,
 		});
 	}
 	return rows;

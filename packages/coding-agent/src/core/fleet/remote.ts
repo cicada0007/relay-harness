@@ -23,6 +23,7 @@ import { AuthStorage } from "../auth-storage.js";
 import { ModelRegistry } from "../model-registry.js";
 import type { startUnattendedRun } from "../queue/control.js";
 import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-account/store.js";
+import { refreshTeamPolicyInBackground, shouldRefetch } from "../relay-account/team-policy.js";
 import { SettingsManager } from "../settings-manager.js";
 import { applyFleetCommand, readFleetCommand } from "./actions.js";
 import { EXTENSION_RETRY_MS, refusedExtensions, refusedFields, withoutExtensions } from "./extensions.js";
@@ -479,7 +480,26 @@ async function syncOnce(input: {
 	// Clock differences between this machine and the server must not expire commands: the reply's own date is used.
 	const served = Date.parse(response.headers.get("date") ?? "");
 	const receivedAt = Number.isFinite(served) ? served : now();
-	const { commands: rawCommands, nextSyncSeconds } = reply as { commands?: unknown; nextSyncSeconds?: unknown };
+	const {
+		commands: rawCommands,
+		nextSyncSeconds,
+		teamPolicyVersion,
+	} = reply as { commands?: unknown; nextSyncSeconds?: unknown; teamPolicyVersion?: unknown };
+	/* THE TEAM POLICY'S VERSION (D-64, C13). A number the machine compares with
+	   the copy it holds, so a change an admin published reaches it within one
+	   sync instead of within the hour; null means nothing from a team applies
+	   and drops the copy. A site that does not send the field (undefined) says
+	   nothing either way, and the hourly pull is left to do its work. */
+	if (typeof teamPolicyVersion === "number" || teamPolicyVersion === null) {
+		const version =
+			typeof teamPolicyVersion === "number" && Number.isInteger(teamPolicyVersion) && teamPolicyVersion >= 1
+				? teamPolicyVersion
+				: null;
+		if (shouldRefetch(version, agentDir)) {
+			// Not awaited: a sync tick must never wait on another request.
+			refreshTeamPolicyInBackground({ agentDir, refresh: true });
+		}
+	}
 	const sent = new Set(acks.map((ack) => ack.id));
 	let pending: FleetAck[] = state.acks.filter((ack) => !sent.has(ack.id));
 	const saveState = (acksNow: FleetAck[]) =>

@@ -102,6 +102,7 @@ import {
 	effectivePolicy,
 	type OrgPolicy,
 	readOrgPolicy,
+	readTeamCeilings,
 } from "../core/queue/policy.js";
 import { QueueReviewer } from "../core/queue/reviewer.js";
 import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } from "../core/queue/router.js";
@@ -112,6 +113,7 @@ import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/que
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
 import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
+import { cachedTeamPolicy } from "../core/relay-account/team-policy.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
 import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
@@ -1556,6 +1558,8 @@ async function runForeground(
 		const router = new QueueRouter({ routing, budget, log });
 		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
 		const draft = policy.autonomy.value === "propose";
+		// D-64, C13: the version of the team policy whose ceilings this run started under.
+		const teamPolicyVersion = cachedTeamPolicy()?.version;
 		const publisher = await publisherFor(identity, { draft });
 		log(
 			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
@@ -1602,8 +1606,7 @@ async function runForeground(
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			// PRO-01: a run nobody is at a terminal for is listed with the machine's schedules, by this mark.
 			...(startedUnattended ? { unattended: true } : {}),
-			autonomy: policy.autonomy.value,
-			ceilings: ceilingsOf(policy),
+			...runPolicyManifest(policy, teamPolicyVersion),
 		});
 		eventsStarted = true;
 		// LOGIN_PLAN §3 P3: an unattended run starts the sandbox image now, and checks here until it is ready.
@@ -1987,7 +1990,7 @@ function formatAdded(task: Task, created: boolean): string {
 
 /** The ceilings in force for the queue: the organization's policy over the repository's (D-56). */
 async function policyOf(queue: QueueFile): Promise<EffectivePolicy> {
-	return effectivePolicy(await readOrgPolicy(), queue.policy);
+	return effectivePolicy(await readOrgPolicy(), queue.policy, readTeamCeilings());
 }
 
 function givenBudgets(turns: number | undefined, usd: number | undefined): Partial<TaskBudgets> {
@@ -2004,6 +2007,31 @@ async function taskIn(store: QueueStore, id: string): Promise<Task> {
 
 function describeBudgets(budgets: TaskBudgets): string {
 	return `${plural(budgets.turns, "turn")}${budgets.usd === undefined ? "" : ` and ${formatUsd(budgets.usd)}`} per attempt`;
+}
+
+/**
+ * WHICH POLICIES BOUND A RUN, for its `run.started` event — the manifest
+ * LOGIN_BUILD §7.5 asks to record the policy version on.
+ *
+ * The autonomy level and the ceilings as they were AFTER every layer was
+ * applied, plus the team policy's version when one of those layers was a team's
+ * (D-64, C13). The version is a number beside them, and deliberately not folded
+ * into `policyVersion`, which is the model-routing policy's hash: two different
+ * documents, two different fields, so a reader is never left guessing which one
+ * a number belongs to.
+ *
+ * ABSENT IS NOT ZERO. A run no team policy applied to leaves the field out
+ * rather than recording a version 0 that was never published.
+ */
+export function runPolicyManifest(
+	policy: EffectivePolicy,
+	teamPolicyVersion: number | undefined,
+): { autonomy: AutonomyLevel; ceilings: Record<string, number>; teamPolicyVersion?: number } {
+	return {
+		autonomy: policy.autonomy.value,
+		ceilings: ceilingsOf(policy),
+		...(teamPolicyVersion === undefined ? {} : { teamPolicyVersion }),
+	};
 }
 
 /** The ceilings a run started under, for its `run.started` event. */
@@ -2028,7 +2056,7 @@ function describeCeilings(policy: EffectivePolicy): string {
 }
 
 function describeLayer(from: EffectivePolicy["autonomy"]["from"]): string {
-	return from === "org" ? "organization" : from === "repo" ? "repository" : "default";
+	return from === "team" ? "team" : from === "org" ? "organization" : from === "repo" ? "repository" : "default";
 }
 
 /** The ceilings in force for a repository, and the layer that sets each. */

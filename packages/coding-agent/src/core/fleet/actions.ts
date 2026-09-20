@@ -49,6 +49,7 @@ import {
 	effectivePolicy,
 	type OrgPolicy,
 	readOrgPolicy,
+	readTeamCeilings,
 } from "../queue/policy.js";
 import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
@@ -96,7 +97,12 @@ async function checkScopePlan(
 
 /** The ceilings in force, read at the moment of the change, since either layer may have changed since the scope opened. */
 export async function queueCeilings(scope: QueueScope): Promise<EffectivePolicy> {
-	return effectivePolicy(await readOrgPolicy(scope.agentDir), (await scope.store.read()).policy);
+	// D-64, C13: the team's pulled policy sits above both, and can only lower a ceiling.
+	return effectivePolicy(
+		await readOrgPolicy(scope.agentDir),
+		(await scope.store.read()).policy,
+		readTeamCeilings(scope.agentDir),
+	);
 }
 
 export async function findQueueTask(scope: QueueScope, id: string): Promise<Task> {

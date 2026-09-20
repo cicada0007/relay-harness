@@ -22,6 +22,7 @@ import {
 	type OrgPolicy,
 	orgPolicyPath,
 	readOrgPolicy,
+	readTeamCeilings,
 	writeOrgPolicy,
 } from "../core/queue/policy.js";
 import type { CeilingView, PanelPolicies } from "./api-types.js";
@@ -39,6 +40,8 @@ const AUTONOMY_WORDS: Record<AutonomyLevel, string> = {
 
 export async function readPolicies(state: PanelState, agentDir: string, now = Date.now()): Promise<PanelPolicies> {
 	const org = await readOrgPolicy(agentDir);
+	// D-64, C13: above both, and restrict-only.
+	const team = readTeamCeilings(agentDir);
 	const today = Math.floor(now / DAY_MS) * DAY_MS;
 	const month = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
 	const repos: PanelPolicies["repos"] = [];
@@ -48,15 +51,30 @@ export async function readPolicies(state: PanelState, agentDir: string, now = Da
 		const file = await state.readQueueFile(queue.key);
 		if (!file) continue;
 		everyTask.push(...file.tasks);
-		const effective = effectivePolicy(org, file.policy);
+		const effective = effectivePolicy(org, file.policy, team);
 		repos.push({
 			key: queue.key,
 			name: queue.name,
 			policy: { ...file.policy },
 			effective: {
-				turns: ceilingView(org.maxTurnsPerTask, file.policy?.maxTurnsPerTask, effective.maxTurnsPerTask),
-				usdPerTask: ceilingView(org.maxUsdPerTask, file.policy?.maxUsdPerTask, effective.maxUsdPerTask),
-				usdPerDay: ceilingView(org.maxUsdPerDay, file.policy?.maxUsdPerDay, effective.maxUsdPerDay),
+				turns: ceilingView(
+					org.maxTurnsPerTask,
+					file.policy?.maxTurnsPerTask,
+					effective.maxTurnsPerTask,
+					team?.maxTurnsPerTask,
+				),
+				usdPerTask: ceilingView(
+					org.maxUsdPerTask,
+					file.policy?.maxUsdPerTask,
+					effective.maxUsdPerTask,
+					team?.maxUsdPerTask,
+				),
+				usdPerDay: ceilingView(
+					org.maxUsdPerDay,
+					file.policy?.maxUsdPerDay,
+					effective.maxUsdPerDay,
+					team?.maxUsdPerDay,
+				),
 				autonomy: effective.autonomy,
 			},
 			...(file.quarantined ? { quarantined: { ...file.quarantined } } : {}),
@@ -141,10 +159,12 @@ function ceilingView(
 	org: number | undefined,
 	repo: number | undefined,
 	effective: Ceiling<number> | undefined,
+	team?: number,
 ): CeilingView<number> {
 	return {
 		...(org === undefined ? {} : { org }),
 		...(repo === undefined ? {} : { repo }),
+		...(team === undefined ? {} : { team }),
 		...(effective ? { effective: effective.value, from: effective.from } : {}),
 	};
 }

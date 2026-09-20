@@ -226,8 +226,9 @@ It names the budget that bound, from the task's attempt records: its turns, its 
 
 ## Budgets and policies
 
-Ceilings come in two layers. Each task's budgets must be at or below both.
+Ceilings come in three layers. Each task's budgets must be at or below all of them.
 
+- **Team:** an admin publishes them once on relayevals.com, on the team's Policy page. Every member's machine pulls them and applies them above its own. They can only LOWER a ceiling or narrow autonomy, never raise one — see "A team's ceilings" below.
 - **Organization:** `relay policy` sets them for every queue on this machine, in `~/.relay/agent/policies.json`.
 - **Repository:** `relay queue policy` sets a repository's own. They may only be at or below the organization's.
 
@@ -248,11 +249,21 @@ relay queue policy          # the ceilings in force, and which layer sets each
 | `--learning-ablation on\|off` | Split each task between the learning arms (`relay policy` only; see below) |
 | `--clear` | Removes every ceiling of that layer |
 
-Flags change only what they name. The lower of the two layers applies.
+Flags change only what they name. The lowest of the layers applies.
 
 - **Budgets.** `add`, `plan`, `retry` and `budget` refuse a budget above a ceiling, and say which layer to raise. A run holds each attempt to the ceilings in force when it starts, and a task without a spend budget takes the per-task spend ceiling.
 - **Spend.** Before each task, a run adds up what the run logs and plans recorded today and this month. Once a daily or monthly ceiling is reached, it starts nothing more; the run ends with "a spending ceiling was reached", and the report's Needs you names the ceiling.
 - **Autonomy.** `observe` and `merge` are not enforced yet, so they cannot be set.
+### A team's ceilings
+
+A team publishes one policy on relayevals.com, on its Policy page: turns per task, spend per task, per day and per month, and an autonomy level. Every member's machine asks for it, whether it syncs or not.
+
+- **It can only restrict.** Each ceiling in force is the lowest of the three layers, so a team ceiling above this machine's own `policies.json` changes nothing at all. Your own file is the floor, always. A refusal names the layer that set the ceiling, and a team's says to ask a team admin rather than offering a command that would change nothing.
+- **You agree to it.** A member who has not agreed on relayevals.com is not subject to the policy, and the team's Policy page lists who has not. Agreeing once covers later versions, because a later version can only ask for less.
+- **When it arrives.** The machine asks when it next adds or starts work, and at most once an hour. A machine with `relay remote` on also learns the version from each sync reply, so a change reaches it within one sync. The document is kept in `~/.relay/agent/team-policy.json`.
+- **Offline.** The last copy stands, with no expiry: forgetting a ceiling would raise it. It is dropped only when relayevals.com says there is nothing to apply — the team published nothing, you are on no team, or you have not agreed.
+- **On the record.** A run's `run.started` event records the version of the team policy that bound it.
+
 - **History.** `relay queue prune [--days <n>] [--dry-run]` deletes finished runs, their reports, and the sessions of verified or removed tasks older than that. It keeps the newest run, any run that never finished, and the sessions of parked tasks. With `--retention-days` set, every `relay queue run` prunes first.
 - **The learning ablation.** `relay policy --learning-ablation on` splits every task a run claims between three learning arms — off, on and frozen — fixed by the task id, so the panel can measure whether continual learning helps on your own work. It is off by default, and then every task runs with learning on. A third of your tasks then run with no learning at all; `relay policy` says so when you turn it on, and each run says so again when it starts. [The learning ablation](learning-ablation.md).
 
