@@ -44,7 +44,7 @@ was started; press Ctrl+C there to stop it. Run this again for another link.
 
 ## Pages
 
-The left navigation follows the brief's order, with Reports after Runs and Usage after Repos. Every page is there on every plan. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `t` Reports, `p` Repos, `c` Usage, `f` Fleet, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
+The left navigation follows the brief's order, with Reports after Runs and Usage after Repos. Every page is there on every plan. `g` then a letter goes to a page: `o` Overview, `q` Queue, `r` Runs, `t` Reports, `p` Repos, `c` Usage, `f` Fleet, `h` Schedules, `m` Models, `b` Budgets & Policies, `l` Learning, `e` Experiments, `x` Brakes, `u` Audit, `s` Settings, `n` Get started. In a table, `j` and `k` move through the rows and Enter opens one. `/` searches where a page has a search box.
 
 Every page reads in the light and the dark theme, which follows your system. Text meets WCAG AA contrast against what it is drawn on (4.5:1), and focus rings and the bars that carry numbers 3:1; a test computes both from the stylesheet's own colours, in both themes. Every control can be reached and used from the keyboard, with a visible focus ring (`test/panel-a11y.test.ts`).
 
@@ -291,6 +291,14 @@ This machine:
 - what the history takes on disk.
 
 A view across machines is on relayevals.com, once a machine turns on [remote sync](remote.md).
+
+### Schedules
+
+What runs later or on a timetable on this machine, on every plan:
+- **Scheduled prompts and heartbeats**, as the daemons hold them (`relay schedule list --all`): the label you gave each, or "no label", with its prompt under it; its schedule as written; whether it is active, paused, done or cancelled; when it fires next and fired last; how many times it has; and its last 50 fires, each with what came of it, how long it took and the session it prompted. The agent's own heartbeats for its subagents are left out.
+- **Unattended queue runs:** each repository a run worked with nobody at a terminal (`relay queue run --unattended`, or a run the panel or relayevals.com started on a paid plan) in the last 30 days, whether one is working now and when it stops starting tasks, and its runs as its fires.
+
+When no daemon is running, the page says no scheduled prompt can fire until one starts. When a daemon does not answer, it says the list may be missing its schedules. The prompts are shown because this page is the machine's own; with [remote sync](remote.md) on, relayevals.com sees the times, counts and labels, never a prompt. Name a schedule with `relay schedule add --label` or `relay schedule edit --label`.
 
 ### Models
 

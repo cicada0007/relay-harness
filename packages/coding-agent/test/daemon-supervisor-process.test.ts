@@ -1375,6 +1375,7 @@ describe("daemon supervisor resident workers", () => {
 			activeSessionId: firstActiveSessionId,
 			schedule: "every 1h",
 			prompt: "check status",
+			label: "Status check",
 		});
 		expect(addedCron.success).toBe(true);
 		const cronJob = (addedCron.success ? addedCron.data : undefined) as { job?: { id?: string } } | undefined;
@@ -1382,7 +1383,13 @@ describe("daemon supervisor resident workers", () => {
 			throw new Error("Supervisor did not persist the cron job");
 		}
 		const listedCron = await client.request({ type: "cron_list", activeSessionId: firstActiveSessionId });
-		expect(listedCron).toMatchObject({ success: true, data: { jobs: [{ id: cronJob.job.id }] } });
+		expect(listedCron).toMatchObject({
+			success: true,
+			data: { jobs: [{ id: cronJob.job.id, label: "Status check" }] },
+		});
+		// PRO-01: a label is changed where its job lives, which the supervisor finds as it finds one to cancel.
+		const renamed = await client.request({ type: "cron_edit", jobId: cronJob.job.id, label: "Hourly status" });
+		expect(renamed).toMatchObject({ success: true, data: { job: { id: cronJob.job.id, label: "Hourly status" } } });
 		const cancelledCron = await client.request({ type: "cron_cancel", jobId: cronJob.job.id });
 		expect(cancelledCron.success).toBe(true);
 		const activeSessionIds = summaries.map((summary) => summary.activeSessionId ?? summary.id);

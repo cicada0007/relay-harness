@@ -4,12 +4,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { AgentMessage } from "@relay/agent-core";
 import chalk from "chalk";
 import { spawn } from "child_process";
-import { expandTildePath } from "../config.js";
+import { APP_NAME, expandTildePath } from "../config.js";
 import type { AgentSessionEvent } from "../core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../core/agent-session-config.js";
-import { type AgentCronJob, formatAgentCronJob } from "../core/cron-jobs.js";
+import { type AgentCronJob, formatAgentCronJob, MAX_SCHEDULE_LABEL_LENGTH } from "../core/cron-jobs.js";
 import { looksLikeSessionPath } from "../core/session-resolver.js";
-import { DaemonClient, type DaemonClientMessageListener } from "../modes/daemon/daemon-client.js";
+import {
+	DaemonCapabilityUnavailableError,
+	DaemonClient,
+	type DaemonClientMessageListener,
+} from "../modes/daemon/daemon-client.js";
 import type { DaemonOutbound, DaemonResponse } from "../modes/daemon/daemon-protocol.js";
 import { matchesSessionIdSuffix } from "../modes/daemon/daemon-session-id.js";
 import type { SessionSummary } from "../modes/daemon/daemon-session-list.js";
@@ -1019,23 +1023,31 @@ async function runCron(client: DaemonClient, args: string[], json: boolean): Pro
 	}
 
 	if (subcommand === "add" || subcommand === "schedule") {
+		const usage = "Usage: relay schedule add <agent> <schedule> [--label <text>] -- <message>";
 		const separator = args.indexOf("--");
 		if (separator < 0) {
-			throw new Error("Usage: relay schedule add <agent> <schedule> -- <message>");
+			throw new Error(usage);
 		}
-		const activeSessionId = args[1];
+		const { rest: before, label } = takeLabelOption(args.slice(1, separator));
+		const activeSessionId = before[0];
 		if (!activeSessionId) {
-			throw new Error("Usage: relay schedule add <agent> <schedule> -- <message>");
+			throw new Error(usage);
 		}
-		const schedule = args.slice(2, separator).join(" ").trim();
+		const schedule = before.slice(1).join(" ").trim();
 		const message = args
 			.slice(separator + 1)
 			.join(" ")
 			.trim();
 		if (!schedule || !message) {
-			throw new Error("Usage: relay schedule add <agent> <schedule> -- <message>");
+			throw new Error(usage);
 		}
-		const response = await client.request({ type: "cron_add", activeSessionId, schedule, prompt: message });
+		const response = await client.request({
+			type: "cron_add",
+			activeSessionId,
+			schedule,
+			prompt: message,
+			...(label ? { label } : {}),
+		});
 		const data = requireSuccess(response);
 		if (json) {
 			printJson(data);
@@ -1043,6 +1055,44 @@ async function runCron(client: DaemonClient, args: string[], json: boolean): Pro
 		}
 		const job = getCronJob(data);
 		console.log(job ? `Scheduled ${job.id} next=${job.nextRunAt ?? "-"}` : "Scheduled prompt.");
+		if (label && job && job.label !== label) {
+			// A daemon older than labels takes the schedule and drops the name without a word.
+			console.log(
+				`The agent daemon running now predates schedule labels, so this schedule has none. Once it has restarted, as \`${APP_NAME} update\` does, name it with: ${APP_NAME} schedule edit <job-id> --label <text>`,
+			);
+		}
+		return;
+	}
+
+	if (subcommand === "edit") {
+		const usage = "Usage: relay schedule edit <job-id> --label <text>";
+		const { rest, label } = takeLabelOption(args.slice(1));
+		const jobId = rest[0];
+		if (!jobId || rest.length !== 1 || label === undefined) {
+			throw new Error(usage);
+		}
+		let response: Awaited<ReturnType<typeof client.request>>;
+		try {
+			response = await client.request({ type: "cron_edit", jobId, label });
+		} catch (error) {
+			throw scheduleLabelDaemonError(error);
+		}
+		if (!response.success && /Unknown daemon command/u.test(response.error ?? "")) {
+			throw scheduleLabelDaemonError(new Error(response.error));
+		}
+		const data = requireSuccess(response);
+		if (json) {
+			printJson(data);
+			return;
+		}
+		const job = getCronJob(data);
+		console.log(
+			job
+				? job.label
+					? `Named ${job.id} "${job.label}"`
+					: `Cleared the label of ${job.id}`
+				: "Updated the schedule.",
+		);
 		return;
 	}
 
@@ -1664,7 +1714,7 @@ function getCronJobs(value: unknown): AgentCronJob[] | undefined {
 	return Array.isArray(jobs) ? (jobs as AgentCronJob[]) : undefined;
 }
 
-function getCronJob(value: unknown): { id: string; nextRunAt?: string } | undefined {
+function getCronJob(value: unknown): { id: string; nextRunAt?: string; label?: string } | undefined {
 	if (!value || typeof value !== "object") {
 		return undefined;
 	}
@@ -1672,8 +1722,61 @@ function getCronJob(value: unknown): { id: string; nextRunAt?: string } | undefi
 	if (!job || typeof job !== "object" || typeof (job as { id?: unknown }).id !== "string") {
 		return undefined;
 	}
-	const candidate = job as { id: string; nextRunAt?: unknown };
-	return { id: candidate.id, ...(typeof candidate.nextRunAt === "string" ? { nextRunAt: candidate.nextRunAt } : {}) };
+	const candidate = job as { id: string; nextRunAt?: unknown; label?: unknown };
+	return {
+		id: candidate.id,
+		...(typeof candidate.nextRunAt === "string" ? { nextRunAt: candidate.nextRunAt } : {}),
+		...(typeof candidate.label === "string" ? { label: candidate.label } : {}),
+	};
+}
+
+/**
+ * Takes `--label <text>` or `--label=<text>` out of a schedule command's words (PRO-01). A label names a schedule
+ * for its person and is the one text of it `relay remote` sends, so it is held to a task title's bound: one line of at
+ * most MAX_SCHEDULE_LABEL_LENGTH characters. A longer one is refused rather than cut, so what is sent is what was typed.
+ * An empty label clears one on `edit`.
+ */
+export function takeLabelOption(words: readonly string[]): { rest: string[]; label?: string } {
+	const rest: string[] = [];
+	let label: string | undefined;
+	for (let index = 0; index < words.length; index++) {
+		const word = words[index] as string;
+		let value: string | undefined;
+		if (word === "--label") {
+			value = words[index + 1];
+			if (value === undefined) {
+				throw new Error("--label needs a value: --label <text>");
+			}
+			index++;
+		} else if (word.startsWith("--label=")) {
+			value = word.slice("--label=".length);
+		} else {
+			rest.push(word);
+			continue;
+		}
+		if (/[\r\n]/u.test(value)) {
+			throw new Error("A schedule's label is one line.");
+		}
+		label = value.trim();
+		if (label.length > MAX_SCHEDULE_LABEL_LENGTH) {
+			throw new Error(
+				`A schedule's label is at most ${MAX_SCHEDULE_LABEL_LENGTH} characters, like a task's title; this one is ${label.length}.`,
+			);
+		}
+	}
+	return { rest, ...(label === undefined ? {} : { label }) };
+}
+
+/** A daemon older than labels refuses `cron_edit` before it is sent, or answers that it does not know it. */
+function scheduleLabelDaemonError(error: unknown): Error {
+	const message = error instanceof Error ? error.message : String(error);
+	return error instanceof DaemonCapabilityUnavailableError || /Unknown daemon command/u.test(message)
+		? new Error(
+				`The agent daemon running now predates schedule labels. Try again once it has restarted, as \`${APP_NAME} update\` does.`,
+			)
+		: error instanceof Error
+			? error
+			: new Error(message);
 }
 
 function isAgentMessageDelivery(

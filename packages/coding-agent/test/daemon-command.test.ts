@@ -388,6 +388,44 @@ describe("daemon command", () => {
 		});
 	});
 
+	it("sends a schedule's --label with it, and names one by its job id (PRO-01)", async () => {
+		await expect(
+			handleDaemonCommand([
+				"daemon",
+				"--socket",
+				"/tmp/relay.sock",
+				"cron",
+				"add",
+				"active-1",
+				"0",
+				"9",
+				"*",
+				"*",
+				"1-5",
+				"--label",
+				"Morning check",
+				"--",
+				"check status",
+			]),
+		).resolves.toBe(true);
+		await expect(
+			handleDaemonCommand(["daemon", "--socket", "/tmp/relay.sock", "cron", "edit", "job-1", "--label", "Nightly"]),
+		).resolves.toBe(true);
+
+		expect(daemonClientMock.instances[0]?.requests[0]).toEqual({
+			type: "cron_add",
+			activeSessionId: "active-1",
+			schedule: "0 9 * * 1-5",
+			prompt: "check status",
+			label: "Morning check",
+		});
+		expect(daemonClientMock.instances[1]?.requests[0]).toEqual({
+			type: "cron_edit",
+			jobId: "job-1",
+			label: "Nightly",
+		});
+	});
+
 	it("resolves agent names before filtering scheduled prompts", async () => {
 		daemonClientMock.behavior.sessions = [makeSessionSummary("active-1", "session-1", "alpha")];
 

@@ -26,6 +26,26 @@ export type AgentRlmHeartbeatStatusUpdate = "pause" | "resume";
  */
 export type AgentHeartbeatDeliveryMode = "steer" | "follow_up";
 
+/** What came of one fire: the prompt went in, it was skipped, it failed, or the daemon stopped under it. */
+export type AgentCronFireOutcome = "ran" | "skipped" | "failed" | "interrupted";
+
+/**
+ * One time a job fired, as numbers (PRO-01): when it was claimed, what came of it, how long that took, and the session
+ * the prompt went into. Nothing of the prompt or its answer is kept here; the session holds those.
+ */
+export interface AgentCronFire {
+	/** Epoch milliseconds. */
+	at: number;
+	outcome: AgentCronFireOutcome;
+	durationMs?: number;
+	sessionId?: string;
+}
+
+/** How many fires a job keeps, newest last. */
+export const MAX_CRON_FIRES = 50;
+/** A schedule's label is bounded like a task's title: one line, at most this long. */
+export const MAX_SCHEDULE_LABEL_LENGTH = 200;
+
 export interface AgentCronSchedule {
 	kind: AgentCronScheduleKind;
 	expression: string;
@@ -53,6 +73,8 @@ export interface AgentCronJob {
 	lastSkippedAt?: string;
 	lastError?: string;
 	runCount: number;
+	/** The last MAX_CRON_FIRES fires, oldest first. Absent on a job that has not fired since fires were kept. */
+	fires?: AgentCronFire[];
 }
 
 export interface CreateAgentCronJobInput {
@@ -237,7 +259,7 @@ export class AgentCronJobStore {
 			sessionId: input.sessionId,
 			sessionFile: input.sessionFile,
 			cwd: input.cwd,
-			label: normalizeOptionalLabel(input.label),
+			label: normalizeScheduleLabel(input.label),
 			prompt,
 			schedule: parsed.schedule,
 			createdAt: nowIso,
@@ -247,6 +269,31 @@ export class AgentCronJobStore {
 		};
 		this.writeJobs([...this.readJobs(), job]);
 		return job;
+	}
+
+	/**
+	 * Names a scheduled prompt, or clears its name with an empty label (PRO-01). The label is what the person typed to
+	 * tell their schedules apart, bounded like a task title, and it is the one text of a schedule that
+	 * `relay remote` sends. A heartbeat is not named this way: its label can be the agent's own words.
+	 */
+	setLabel(id: string, label: string, now = new Date()): AgentCronJob | undefined {
+		let updated: AgentCronJob | undefined;
+		const jobs = this.readJobs().map((job) => {
+			if (job.id !== id) {
+				return job;
+			}
+			if (isHeartbeatCronJob(job)) {
+				throw new Error("A heartbeat is not named with a label; only a scheduled prompt is.");
+			}
+			const { label: _previous, ...rest } = job;
+			const next = normalizeScheduleLabel(label);
+			updated = { ...rest, ...(next ? { label: next } : {}), updatedAt: now.toISOString() };
+			return updated;
+		});
+		if (updated) {
+			this.writeJobs(jobs);
+		}
+		return updated;
 	}
 
 	/**
@@ -652,15 +699,22 @@ export class AgentCronJobStore {
 					: job.schedule.kind === "interval"
 						? nextRunAtForSchedule(job.schedule, now)
 						: undefined;
-			updated = {
-				...job,
-				status: job.schedule.kind === "once" ? "completed" : "active",
-				nextRunAt: nextRunAt?.toISOString(),
-				lastRunAt: now.toISOString(),
-				lastError,
-				runCount: job.runCount + 1,
-				updatedAt: now.toISOString(),
-			};
+			updated = withFire(
+				{
+					...job,
+					status: job.schedule.kind === "once" ? "completed" : "active",
+					nextRunAt: nextRunAt?.toISOString(),
+					lastRunAt: now.toISOString(),
+					lastError,
+					runCount: job.runCount + 1,
+					updatedAt: now.toISOString(),
+				},
+				{
+					at: now.getTime(),
+					outcome: result.error === undefined ? "ran" : "failed",
+					sessionId: job.sessionId,
+				},
+			);
 			return updated;
 		});
 		if (updated) {
@@ -681,12 +735,15 @@ export class AgentCronJobStore {
 				return job;
 			}
 			const nextRunAt = nextRunAtForSchedule(job.schedule, now);
-			updated = {
-				...job,
-				nextRunAt: nextRunAt?.toISOString(),
-				lastSkippedAt: now.toISOString(),
-				updatedAt: now.toISOString(),
-			};
+			updated = withFire(
+				{
+					...job,
+					nextRunAt: nextRunAt?.toISOString(),
+					lastSkippedAt: now.toISOString(),
+					updatedAt: now.toISOString(),
+				},
+				{ at: now.getTime(), outcome: "skipped" },
+			);
 			return updated;
 		});
 		if (updated) {
@@ -724,6 +781,8 @@ export class AgentCronJobStore {
 				return [];
 			}
 			const now = result.now ?? new Date();
+			const claimed = claimTime(dispatch, now);
+			const durationMs = Math.max(0, now.getTime() - claimed);
 			state.dispatches = state.dispatches.filter((candidate) => candidate.id !== dispatchId);
 			state.jobs = state.jobs.map((job) => {
 				if (job.id !== dispatch.jobId || job.status !== "active") {
@@ -731,23 +790,34 @@ export class AgentCronJobStore {
 				}
 				if (result.outcome === "skipped" && result.error === undefined) {
 					const nextRunAt = nextRunAtForSchedule(job.schedule, now);
-					updated = {
-						...job,
-						status: job.schedule.kind === "once" ? "completed" : job.status,
-						nextRunAt: nextRunAt?.toISOString(),
-						lastSkippedAt: now.toISOString(),
-						updatedAt: now.toISOString(),
-					};
+					updated = withFire(
+						{
+							...job,
+							status: job.schedule.kind === "once" ? "completed" : job.status,
+							nextRunAt: nextRunAt?.toISOString(),
+							lastSkippedAt: now.toISOString(),
+							updatedAt: now.toISOString(),
+						},
+						{ at: claimed, outcome: "skipped", durationMs },
+					);
 					return updated;
 				}
-				updated = {
-					...job,
-					status: job.schedule.kind === "once" ? "completed" : job.status,
-					lastRunAt: now.toISOString(),
-					lastError: result.error === undefined ? undefined : errorMessage(result.error),
-					runCount: job.runCount + 1,
-					updatedAt: now.toISOString(),
-				};
+				updated = withFire(
+					{
+						...job,
+						status: job.schedule.kind === "once" ? "completed" : job.status,
+						lastRunAt: now.toISOString(),
+						lastError: result.error === undefined ? undefined : errorMessage(result.error),
+						runCount: job.runCount + 1,
+						updatedAt: now.toISOString(),
+					},
+					{
+						at: claimed,
+						outcome: result.error === undefined ? "ran" : "failed",
+						durationMs,
+						sessionId: job.sessionId,
+					},
+				);
 				return updated;
 			});
 			return [];
@@ -1533,7 +1603,7 @@ function readJobsState(path: string): CronJobsState {
 	}
 	const parsed = JSON.parse(readFileSync(path, "utf-8")) as CronJobsFile;
 	return {
-		jobs: Array.isArray(parsed.jobs) ? parsed.jobs.filter(isAgentCronJob) : [],
+		jobs: Array.isArray(parsed.jobs) ? parsed.jobs.filter(isAgentCronJob).map(withReadableFires) : [],
 		dispatches: Array.isArray(parsed.dispatches) ? parsed.dispatches.filter(isAgentCronDispatchRecord) : [],
 	};
 }
@@ -1583,7 +1653,10 @@ function claimDueInState(state: CronJobsState, dueAt: Date, claimedAt: Date): Ag
 			? { ...job, nextRunAt, updatedAt: claimedAt.toISOString() }
 			: withoutNextRunAt({ ...job, updatedAt: claimedAt.toISOString() });
 		if (claimedJobIds.has(job.id)) {
-			return { ...advanced, lastSkippedAt: claimedAt.toISOString() };
+			return withFire(
+				{ ...advanced, lastSkippedAt: claimedAt.toISOString() },
+				{ at: claimedAt.getTime(), outcome: "skipped", durationMs: 0 },
+			);
 		}
 		const dispatch: AgentCronDispatchRecord = {
 			id: randomUUID(),
@@ -1611,17 +1684,22 @@ function recoverInterruptedInState(
 		return;
 	}
 	const interruptedIds = new Set(interrupted.map((dispatch) => dispatch.jobId));
+	const claimedAtByJob = new Map(interrupted.map((dispatch) => [dispatch.jobId, claimTime(dispatch, now)]));
 	state.dispatches = dispatchIds ? state.dispatches.filter((dispatch) => !dispatchIds.has(dispatch.id)) : [];
 	state.jobs = state.jobs.map((job) => {
 		if (!interruptedIds.has(job.id) || job.status !== "active") {
 			return job;
 		}
-		const next = {
-			...job,
-			status: job.schedule.kind === "once" ? ("completed" as const) : job.status,
-			lastError: "Interrupted before scheduled operation completion",
-			updatedAt: now.toISOString(),
-		};
+		const claimed = claimedAtByJob.get(job.id) ?? now.getTime();
+		const next = withFire(
+			{
+				...job,
+				status: job.schedule.kind === "once" ? ("completed" as const) : job.status,
+				lastError: "Interrupted before scheduled operation completion",
+				updatedAt: now.toISOString(),
+			},
+			{ at: claimed, outcome: "interrupted", durationMs: Math.max(0, now.getTime() - claimed) },
+		);
 		recovered.push(next);
 		return next;
 	});
@@ -1675,12 +1753,66 @@ function normalizeOptionalLabel(label: string | undefined): string | undefined {
 	return trimmed ? trimmed : undefined;
 }
 
+/**
+ * A scheduled prompt's label as it is kept: its first line, trimmed, at most MAX_SCHEDULE_LABEL_LENGTH characters and
+ * never cut inside a character. The CLI refuses a longer one rather than cut it; this holds the line for any other way
+ * in.
+ */
+export function normalizeScheduleLabel(label: string | undefined): string | undefined {
+	let line = (label ?? "").split(/\r?\n|\r/u, 1)[0]?.trim() ?? "";
+	if (line.length > MAX_SCHEDULE_LABEL_LENGTH) {
+		line = line.slice(0, MAX_SCHEDULE_LABEL_LENGTH);
+		if (/[\ud800-\udbff]$/u.test(line)) line = line.slice(0, -1);
+		line = line.trimEnd();
+	}
+	return line ? line : undefined;
+}
+
+/** The job with one more fire, keeping the newest MAX_CRON_FIRES. */
+function withFire(job: AgentCronJob, fire: AgentCronFire): AgentCronJob {
+	return { ...job, fires: [...(job.fires ?? []), fire].slice(-MAX_CRON_FIRES) };
+}
+
+/** When a dispatch was claimed, in epoch milliseconds; `fallback` when the record's time does not parse. */
+function claimTime(dispatch: AgentCronDispatchRecord, fallback: Date): number {
+	const claimed = Date.parse(dispatch.claimedAt);
+	return Number.isFinite(claimed) ? claimed : fallback.getTime();
+}
+
+/** A job as read from disk, keeping only the fires that are well formed, at most MAX_CRON_FIRES of them. */
+export function withReadableFires(job: AgentCronJob): AgentCronJob {
+	const raw: unknown = (job as { fires?: unknown }).fires;
+	if (raw === undefined) {
+		return job;
+	}
+	const fires = (Array.isArray(raw) ? raw : []).filter(isAgentCronFire).slice(-MAX_CRON_FIRES);
+	return { ...job, fires };
+}
+
+function isAgentCronFire(value: unknown): value is AgentCronFire {
+	if (!value || typeof value !== "object") {
+		return false;
+	}
+	const candidate = value as Partial<AgentCronFire>;
+	return (
+		typeof candidate.at === "number" &&
+		Number.isFinite(candidate.at) &&
+		(candidate.outcome === "ran" ||
+			candidate.outcome === "skipped" ||
+			candidate.outcome === "failed" ||
+			candidate.outcome === "interrupted") &&
+		(candidate.durationMs === undefined ||
+			(typeof candidate.durationMs === "number" && Number.isFinite(candidate.durationMs))) &&
+		(candidate.sessionId === undefined || typeof candidate.sessionId === "string")
+	);
+}
+
 function withoutNextRunAt(job: AgentCronJob): AgentCronJob {
 	const { nextRunAt: _nextRunAt, ...rest } = job;
 	return rest;
 }
 
-function isAgentCronJob(value: unknown): value is AgentCronJob {
+export function isAgentCronJob(value: unknown): value is AgentCronJob {
 	if (!value || typeof value !== "object") {
 		return false;
 	}

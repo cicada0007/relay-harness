@@ -263,6 +263,7 @@ const DAEMON_COMMAND_TYPES: ReadonlySet<string> = new Set([
 	"heartbeat_manage",
 	"cron_add",
 	"cron_cancel",
+	"cron_edit",
 	"heartbeat_get",
 	"heartbeat_set",
 	"heartbeat_update",
@@ -2100,6 +2101,8 @@ export class DaemonSupervisor {
 				}
 				return response;
 			}
+			// A job is edited where it lives, found as a cancel finds it.
+			case "cron_edit":
 			case "cron_cancel": {
 				if (command.activeSessionId) {
 					const match = await this.findWorkerForClient(client, command.activeSessionId);

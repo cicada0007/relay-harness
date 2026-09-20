@@ -105,6 +105,7 @@ import {
 import { commitDiff, commitParam, runCommits, runTaskBranches } from "./run-changes.js";
 import { eventsPage, eventsQueryOf } from "./run-events.js";
 import { runFiltersOf, runMatches, runsViewOf, sessionMatches, utcDayStart } from "./run-filters.js";
+import { daemonScheduledJobs, readSchedules, type ScheduledJobsReader } from "./schedules-view.js";
 import {
 	containedSessionFile,
 	type SessionLogTail,
@@ -150,6 +151,8 @@ export interface RouteServices {
 	push?: PushPorts;
 	/** Starts a queue run in the background; tests replace it. */
 	startRun?: typeof startUnattendedRun;
+	/** Reads the machine's scheduled jobs for the Schedules page (PRO-01); the agent daemons by default. */
+	scheduledJobs?: ScheduledJobsReader;
 }
 
 export type Body = Record<string, unknown>;
@@ -312,6 +315,12 @@ export async function route(services: RouteServices, method: string, url: URL, b
 				await refusedAsync(() => services.fleet.command(socketPath, rest[1] as "restart" | "shutdown"));
 				await audit.append(`daemon.${rest[1]}`, socketPath);
 				return { ok: true };
+			}
+			break;
+		case "schedules":
+			// PRO-01: this machine's schedules, prompts included, since they are its own; every plan sees them (D-64).
+			if (rest.length === 0 && method === "GET") {
+				return readSchedules({ state, jobs: services.scheduledJobs ?? daemonScheduledJobs() });
 			}
 			break;
 		case "models":

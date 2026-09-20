@@ -616,6 +616,17 @@ function validateScheduleArgs(args: string[]): boolean {
 		fail(`Usage: ${APP_NAME} ${getCommandSpec(["schedule", "cancel"])!.usage}`);
 		return false;
 	}
+	if (subcommand === "edit") {
+		const words = args.slice(1).filter((arg) => arg !== "--json");
+		const operands = words.filter(
+			(arg, index) => !arg.startsWith("--label") && words[index - 1] !== "--label" && !arg.startsWith("-"),
+		);
+		if (operands.length === 1 && words.some((arg) => arg === "--label" || arg.startsWith("--label="))) {
+			return true;
+		}
+		fail(`Usage: ${APP_NAME} ${getCommandSpec(["schedule", "edit"])!.usage}`);
+		return false;
+	}
 	return true;
 }
 

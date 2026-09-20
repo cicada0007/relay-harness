@@ -1588,6 +1588,8 @@ async function runForeground(
 			gates,
 			...(deadline === undefined ? {} : { until: new Date(deadline).toISOString() }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+			// PRO-01: a run nobody is at a terminal for is listed with the machine's schedules, by this mark.
+			...(startedUnattended ? { unattended: true } : {}),
 			autonomy: policy.autonomy.value,
 			ceilings: ceilingsOf(policy),
 		});
