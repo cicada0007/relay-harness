@@ -90,7 +90,12 @@ relayevals.com refuses a whole snapshot that carries a field it does not know, s
   - `remote-state.json`: the last sync, the last error, and command results not yet sent;
   - `remote.pid`: the agent's process id;
   - `remote.log`: its output.
+  - `remote-nudge`: an empty file whose time says something changed, so a sync does not wait for the timer.
 - `relay remote status` shows whether sync and control are on, the account, whether the agent is running, when the last sync was, the last error, and how many command results are waiting to be sent.
+- **It also syncs when something happens**, not only every 30 seconds: when a session ends, when `/refine` writes, and when a schedule is added, named or cancelled. Those happen in other processes, so each touches `remote-nudge` in the agent folder and the agent notices. A machine with no sync agent running writes nothing at all.
+  - **A burst is one sync.** The file says "something changed", never how often, so ten events while the agent is waiting wake it once.
+  - **And never faster than every 20 seconds.** relayevals.com takes 20 syncs per 5 minutes from a machine; the floor holds this agent to 15, whatever happens on the machine. An event under the floor is not lost: the next sync carries it, because a snapshot is the whole machine and not a list of changes.
+  - **While the site is down, the timer is the only clock.** Events do not shorten a backoff, so an outage and a busy machine together cannot become a tight retry loop.
 - **When the site cannot be reached**, the agent waits and tries again: 30 seconds, then 1, 2 and 5 minutes. It never stops a run or the panel.
 - **When the sign-in is revoked** on relayevals.com, the agent stops and turns sync off. `relay remote status` then says: "The Relay sign-in was revoked; run relay remote on after signing in again."
 - **When you sign out** of Relay on this machine, the agent stops. It starts again with the next `relay panel` or `relay queue run` once you sign in.
@@ -98,7 +103,7 @@ relayevals.com refuses a whole snapshot that carries a field it does not know, s
 
 ## Commands from relayevals.com
 
-With control on, each snapshot's reply can carry commands. The agent applies them in order, through the same functions and ceilings as `relay panel`. These are the commands:
+With control on, each snapshot's reply can carry commands. The agent applies them in order, through the same functions and ceilings as `relay panel`. Some of them carry text you typed on relayevals.com — a new task's brief, a message to a running attempt, a scheduled prompt — and relayevals.com keeps that text until the machine has it, because the machine has to receive it. That is your own text, given for that purpose; it is not text this machine sent. These are the commands:
 - **Queues:** pause, resume, stop the run, start a run (with hours and a spend cap), quarantine and lift a quarantine, and add a task. A pause drains, as `relay queue pause` does: the queue takes no new task, and the attempt a run is working finishes. Stopping that attempt at the end of its turn is a pause now, from the run's page in `relay panel` or `relay queue pause --now` on the machine; relayevals.com has no command for it yet ([Pausing a run](panel.md#pausing-a-run)). A resume from here also calls off a pause now the attempt has not reached. A run started from here keeps working with nobody at the machine, so it is an unattended run: on Free it is refused, and nothing starts ([Plans](plans.md)).
 - **Tasks:**
   - retry, change priority, move, change the budget, split, cancel;
@@ -106,13 +111,16 @@ With control on, each snapshot's reply can carry commands. The agent applies the
 - **Ceilings:** replace a repository's or the organization's.
 - **Learning:** pause or resume.
 - **Brakes:** pause every queue (running attempts finish), or stop every queue and run.
+- **Schedules:** add a scheduled prompt, name one, or cancel one. An add names the agent to prompt (its name, as `relay agents` lists it), when it fires (a cron expression, `every 30m`, `in 2 hours` or `at <ISO date>`), the prompt itself and, if you like, a name for it. It goes to the agent daemon running that agent, exactly as `relay schedule add` does. **The prompt is stored, not run:** it is sent to the agent when the schedule fires, never when the command arrives. Naming and cancelling take a schedule's id and reach whichever daemon holds it, as `relay schedule edit` and `relay schedule cancel` do. A heartbeat and an unattended queue run are not `relay schedule` entries and are not offered.
+- **Tiers:** set the decider, strong and fast tiers, through the same function as the panel's Models page, with the same refusal for a model this machine cannot use. A tier sent empty goes back to the default model. Tasks routed from then on use the new tiers; a task already routed keeps its model.
 
 A command is refused, with the reason sent back, when:
 - control is off on this machine ("This machine does not take commands from relayevals.com. Turn it on with `relay remote on --control`.");
 - it was sent more than 10 minutes before the machine received it;
 - the repository or task is not on this machine;
 - the engine refuses it, for example a budget above a ceiling or a task in the wrong state (the engine's own message is sent);
-- it is a message or cancel for a task no run is working.
+- it is a message or cancel for a task no run is working;
+- it names a schedule no daemon here has, which is what happens when it was cancelled on the machine after relayevals.com last saw it ("No schedule &lt;id&gt; on this machine. It may have been cancelled since this page last saw it."), or no agent daemon is running at all.
 
 Every command, applied or refused, is one line in the panel's audit log (`~/.relay/agent/audit.jsonl`). The line has:
 - the action as `remote.<action>`, such as `remote.queue.pause`;

@@ -86,6 +86,7 @@ import {
 	resolveHeartbeatStreamingBehavior,
 	shouldDeferHeartbeatCronJob,
 } from "../../core/cron-jobs.js";
+import { nudgeRemoteSync } from "../../core/fleet/nudge.js";
 import { ORPHAN_PROCESS_JOURNAL_ENV } from "../../core/orphan-process-journal.js";
 import { PromptAdmissionCancelledError, waitForPromptAdmission } from "../../core/prompt-admission.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../../core/rlm-runtime.js";
@@ -4710,10 +4711,14 @@ export class AgentDaemon {
 				return success(command.id, "heartbeat_manage", { heartbeat });
 			}
 
+			/* A SCHEDULE CHANGED, SO SYNC SOONER (PRO-06). `relay remote` shows this machine's schedules, and its
+			   timer would otherwise take up to half a minute to notice. The nudge writes nothing when no sync agent
+			   is running here. */
 			case "cron_add": {
 				const state = this.getSessionState(command.activeSessionId);
 				const job = this.createCronJobForState(state, command.schedule, command.prompt, command.label);
 				this.scheduleRosterFlush();
+				nudgeRemoteSync("schedule");
 				return success(command.id, "cron_add", { job });
 			}
 
@@ -4728,6 +4733,7 @@ export class AgentDaemon {
 				}
 				this.cronScheduler.wake();
 				this.scheduleRosterFlush();
+				nudgeRemoteSync("schedule");
 				return success(command.id, "cron_cancel", { job });
 			}
 
@@ -4737,6 +4743,7 @@ export class AgentDaemon {
 					throw new Error(`No cron job found: ${command.jobId}`);
 				}
 				this.scheduleRosterFlush();
+				nudgeRemoteSync("schedule");
 				return success(command.id, "cron_edit", { job });
 			}
 
@@ -6545,6 +6552,12 @@ export class AgentDaemon {
 			this.rosterReporter.removedAgentIds.set(this.rosterAgentIdForState(state), state.runtime.session.sessionId);
 		}
 		this.scheduleRosterFlush();
+		/* A SESSION ENDED, SO SYNC SOONER (PRO-06, LOGIN_BUILD §10). A subagent’s session is plumbing inside one
+		   session a person had, not a session of their own, so it is not an event here — the same line the Schedules
+		   page draws. */
+		if (state.runtime.metadata.kind !== "subagent") {
+			nudgeRemoteSync("session-end");
+		}
 		if (isEmptyDraftSession) {
 			const sessionFile = state.runtime.session.sessionFile;
 			if (sessionFile) {
