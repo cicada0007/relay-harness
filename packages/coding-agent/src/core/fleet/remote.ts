@@ -25,6 +25,7 @@ import type { startUnattendedRun } from "../queue/control.js";
 import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-account/store.js";
 import { SettingsManager } from "../settings-manager.js";
 import { applyFleetCommand, readFleetCommand } from "./actions.js";
+import { EXTENSION_RETRY_MS, refusedExtensions, refusedFields, withoutExtensions } from "./extensions.js";
 import {
 	isProcessAlive,
 	type RemoteSettings,
@@ -36,7 +37,13 @@ import {
 	writeRemoteSettings,
 	writeRemoteState,
 } from "./remote-files.js";
-import { buildFleetSnapshot, type FleetAck, type FleetSnapshotServices, fleetAcks } from "./snapshot.js";
+import {
+	buildFleetSnapshot,
+	type FleetAck,
+	type FleetSnapshot,
+	type FleetSnapshotServices,
+	fleetAcks,
+} from "./snapshot.js";
 
 const SYNC_PATH = "/api/fleet/sync";
 const MACHINES_PATH = "/api/fleet/machines";
@@ -237,6 +244,7 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 	const audit = new AuditLog(panelAuditFile(agentDir));
 	let failures = 0;
 	let lastError: string | undefined;
+	let held: HeldExtensions | undefined;
 	while (!options.signal.aborted) {
 		const settings = await readRemoteSettings(agentDir);
 		if (!settings.enabled) {
@@ -249,7 +257,18 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 			log(SIGNED_OUT_MESSAGE);
 			return "signed-out";
 		}
-		const tick = await syncOnce({ agentDir, home, settings, account, services, fetchImpl, now, audit, options });
+		const tick = await syncOnce({
+			agentDir,
+			home,
+			settings,
+			account,
+			services,
+			fetchImpl,
+			now,
+			audit,
+			options,
+			held,
+		});
 		if (tick.kind === "revoked") {
 			await writeRemoteSettings(agentDir, { ...settings, enabled: false });
 			log(REVOKED_MESSAGE);
@@ -260,6 +279,12 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 			failures = 0;
 			if (lastError) log("synced again");
 			lastError = undefined;
+			held = tick.held;
+			if (tick.withheld) {
+				log(
+					`relayevals.com does not take ${tick.withheld.join(", ")} yet; synced without ${tick.withheld.length === 1 ? "it" : "them"}, and offers ${tick.withheld.length === 1 ? "it" : "them"} again in an hour`,
+				);
+			}
 			if (tick.applied > 0) log(`applied or refused ${tick.applied} ${tick.applied === 1 ? "command" : "commands"}`);
 			waitSeconds = tick.nextSyncSeconds;
 		} else {
@@ -274,8 +299,22 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 	return "aborted";
 }
 
+/** Extensions the site refused, left out of each snapshot until `until` (extensions.ts). */
+interface HeldExtensions {
+	names: string[];
+	until: number;
+}
+
 type TickResult =
-	| { kind: "synced"; nextSyncSeconds: number; applied: number }
+	| {
+			kind: "synced";
+			nextSyncSeconds: number;
+			applied: number;
+			/** What to leave out of the next snapshots. */
+			held?: HeldExtensions;
+			/** Extensions this sync found the site refuses, and left out. */
+			withheld?: string[];
+	  }
 	| { kind: "failed"; message: string; retryAfterSeconds?: number }
 	| { kind: "revoked" };
 
@@ -289,16 +328,18 @@ async function syncOnce(input: {
 	now: () => number;
 	audit: AuditLog;
 	options: RemoteLoopOptions;
+	/** Extensions the site refused within the hour, still left out. */
+	held: HeldExtensions | undefined;
 }): Promise<TickResult> {
 	const { agentDir, settings, account, services, now } = input;
 	const attemptAt = now();
 	const state = await readRemoteState(agentDir);
 	const acks = fleetAcks(state.acks);
-	let body: string;
+	let snapshot: FleetSnapshot;
 	try {
 		await services.settingsManager.reload();
 		services.modelRegistry.refresh();
-		const snapshot = await buildFleetSnapshot({
+		snapshot = await buildFleetSnapshot({
 			agentDir,
 			home: input.home,
 			services,
@@ -306,18 +347,39 @@ async function syncOnce(input: {
 			machine: { ...(settings.label ? { label: settings.label } : {}), controlEnabled: settings.control },
 			now: attemptAt,
 		});
-		body = JSON.stringify(snapshot);
 	} catch (error) {
 		return failed(agentDir, attemptAt, `The snapshot could not be read: ${errorText(error)}`);
 	}
-	let response: Response;
-	try {
-		response = await input.fetchImpl(`${serverOf(account)}${SYNC_PATH}`, {
+	const post = (body: string) =>
+		input.fetchImpl(`${serverOf(account)}${SYNC_PATH}`, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${account.token}` },
 			body,
 			signal: AbortSignal.any([input.options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
 		});
+	// Extensions a site refused within the hour stay out (extensions.ts).
+	let held = input.held && input.held.until > attemptAt ? input.held : undefined;
+	let withheld: string[] | undefined;
+	const body = JSON.stringify(held ? withoutExtensions(snapshot, held.names) : snapshot);
+	let response: Response;
+	try {
+		response = await post(body);
+		if (response.status === 400) {
+			// A refusal may be a field this relay knows and the site does not yet: the snapshot goes again at once
+			// without the extensions it names, so a site that is behind never stops the rest syncing.
+			const names = refusedExtensions(refusedFields(await response.json().catch(() => undefined))).filter(
+				(name) => !held?.names.includes(name),
+			);
+			const without = [...(held?.names ?? []), ...names];
+			const retry = names.length > 0 ? JSON.stringify(withoutExtensions(snapshot, without)) : body;
+			if (retry !== body) {
+				response = await post(retry);
+				if (response.ok) {
+					held = { names: without, until: attemptAt + EXTENSION_RETRY_MS };
+					withheld = names;
+				}
+			}
+		}
 	} catch (error) {
 		return failed(agentDir, attemptAt, `relayevals.com could not be reached: ${errorText(error)}`);
 	}
@@ -370,7 +432,13 @@ async function syncOnce(input: {
 		typeof nextSyncSeconds === "number" && Number.isFinite(nextSyncSeconds) && nextSyncSeconds > 0
 			? nextSyncSeconds
 			: DEFAULT_SYNC_SECONDS;
-	return { kind: "synced", nextSyncSeconds: seconds, applied: commands.length };
+	return {
+		kind: "synced",
+		nextSyncSeconds: seconds,
+		applied: commands.length,
+		...(held ? { held } : {}),
+		...(withheld ? { withheld } : {}),
+	};
 }
 
 async function failed(agentDir: string, at: number, message: string): Promise<{ kind: "failed"; message: string }> {

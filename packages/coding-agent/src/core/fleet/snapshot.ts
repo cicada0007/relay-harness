@@ -23,6 +23,7 @@ import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
 import { effectivePolicy, type OrgPolicy, readOrgPolicy } from "../queue/policy.js";
+import { type FleetPricing, type FleetRunUsage, type FleetUsage, fleetRunUsage, fleetUsageBlocks } from "./usage.js";
 
 export const FLEET_SNAPSHOT_SCHEMA = "relay.fleet.snapshot/1";
 /** The server takes up to 512 KB; the margin covers the headers' share of what a proxy counts. */
@@ -130,6 +131,10 @@ export interface FleetSnapshot {
 	};
 	experiments: FleetExperiment[];
 	acks: FleetAck[];
+	/** The last 30 days as `relay panel`'s Usage page counts them (PRO-05). Optional: see `SNAPSHOT_EXTENSIONS`. */
+	usage?: FleetUsage;
+	/** The price sheet this machine's spend was worked out with (PRO-05). Optional: see `SNAPSHOT_EXTENSIONS`. */
+	pricing?: FleetPricing;
 }
 
 export interface FleetIndicator {
@@ -228,6 +233,8 @@ export interface FleetRun {
 	costUsd: number;
 	models: string[];
 	taskCount: number;
+	/** Turns, the budgets that bound and tokens, from its attempt records (PRO-05). See `SNAPSHOT_EXTENSIONS`. */
+	usage?: FleetRunUsage;
 }
 
 export interface FleetSyncReply {
@@ -335,6 +342,7 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		},
 		experiments: await fleetExperiments(agentDir),
 		acks: fleetAcks(input.acks),
+		...(await fleetUsageBlocks(state, services.modelRegistry, agentDir, now)),
 	};
 	return fitSnapshot(snapshot, MAX_SNAPSHOT_BYTES);
 }
@@ -638,6 +646,7 @@ function fleetRun(run: PanelRunRow): FleetRun | undefined {
 		costUsd: money(run.costUsd),
 		models: run.models.slice(0, FLEET_LIMITS.runModels).map((model) => cleanText(model, 120)),
 		taskCount: run.taskIds.length,
+		usage: fleetRunUsage(run),
 	};
 }
 
