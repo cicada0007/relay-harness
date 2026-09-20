@@ -566,7 +566,8 @@ describe("syncing with a site that does not know the new fields yet (PRO-05)", (
 		const state = await readRemoteState(scratch.agentDir);
 		expect(state.lastError).toBeUndefined();
 		expect(state.lastSyncAt).toBeGreaterThan(0);
-		expect(log.filter((line) => line.includes("does not take usage yet"))).toHaveLength(2);
+		// A bare 400 names nothing, so every extension is left out and the line names them all (usage, then sandbox).
+		expect(log.filter((line) => line.includes("does not take usage"))).toHaveLength(2);
 		// What went is the snapshot as it was before, whole: the queue, its run and its spend.
 		const sent = relay.requests[1]?.body;
 		expect(sent?.queues[0]?.runs[0]?.id).toBe("20260919T090000Z-abcd");

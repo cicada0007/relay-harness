@@ -168,6 +168,7 @@ export {
 export {
 	addDetachedWorktree,
 	baseCommit,
+	commitOf,
 	currentBranch,
 	type DiffSize,
 	defaultBaseBranch,

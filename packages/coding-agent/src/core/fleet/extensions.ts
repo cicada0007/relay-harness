@@ -21,6 +21,7 @@
  * does not know: a dotted path, with `[]` for "each item of this list" (`queues[].runs[].usage`).
  */
 
+import { SANDBOX_EXTENSION } from "./sandbox.js";
 import type { FleetSnapshot } from "./snapshot.js";
 import { USAGE_EXTENSION } from "./usage.js";
 
@@ -33,7 +34,7 @@ export interface SnapshotExtension {
 	strip(snapshot: FleetSnapshot): void;
 }
 
-export const SNAPSHOT_EXTENSIONS: readonly SnapshotExtension[] = [USAGE_EXTENSION];
+export const SNAPSHOT_EXTENSIONS: readonly SnapshotExtension[] = [USAGE_EXTENSION, SANDBOX_EXTENSION];
 
 /** How long extensions a site refused stay out before they are offered again. */
 export const EXTENSION_RETRY_MS = 60 * 60 * 1000;

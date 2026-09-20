@@ -23,6 +23,7 @@ import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
 import { effectivePolicy, type OrgPolicy, readOrgPolicy } from "../queue/policy.js";
+import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
 import { type FleetPricing, type FleetRunUsage, type FleetUsage, fleetRunUsage, fleetUsageBlocks } from "./usage.js";
 
 export const FLEET_SNAPSHOT_SCHEMA = "relay.fleet.snapshot/1";
@@ -135,6 +136,8 @@ export interface FleetSnapshot {
 	usage?: FleetUsage;
 	/** The price sheet this machine's spend was worked out with (PRO-05). Optional: see `SNAPSHOT_EXTENSIONS`. */
 	pricing?: FleetPricing;
+	/** Each queue's current sandbox template key and where its checks ran (PRO-03). Optional: see `SNAPSHOT_EXTENSIONS`. */
+	sandbox?: FleetSandbox;
 }
 
 export interface FleetIndicator {
@@ -344,6 +347,12 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		acks: fleetAcks(input.acks),
 		...(await fleetUsageBlocks(state, services.modelRegistry, agentDir, now)),
 	};
+	// PRO-03: the sandbox numbers of the queues above, read from this machine's git and run logs only.
+	snapshot.sandbox = await fleetSandbox(
+		state,
+		snapshot.queues.map((queue) => queue.key),
+		now,
+	);
 	return fitSnapshot(snapshot, MAX_SNAPSHOT_BYTES);
 }
 
@@ -840,5 +849,12 @@ export function fitSnapshot(snapshot: FleetSnapshot, maxBytes: number): FleetSna
 			snapshot.queues = snapshot.queues.filter((queue) => !gone.has(queue));
 		},
 	);
+	if (snapshot.sandbox) {
+		// PRO-03: a queue dropped to fit takes its sandbox entry with it.
+		snapshot.sandbox = sandboxOfKeptQueues(
+			snapshot.sandbox,
+			snapshot.queues.map((queue) => queue.key),
+		);
+	}
 	return snapshot;
 }

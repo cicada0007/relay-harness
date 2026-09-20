@@ -363,6 +363,8 @@ When this machine is signed in to Relay with `/account login`, the supervisor ch
 
 The report says where every check ran, and lists each check that ran on this machine under Needs you, with the reason.
 
+**On relayevals.com.** With [remote sync](remote.md) on, the Sandboxes page of relayevals.com/control shows each repository's templates, marks one stale when the lockfiles, `initialize` or runtime on the base branch have moved since it was built (the next sandboxed run builds the new one), counts the checks that ran in a sandbox and those that ran on this machine instead over the last 30 days, and lists each sandbox's minutes. The machine sends only the key a check of the base branch would ask for now, worked out from its own git, and those counts; why a check ran here stays in the report.
+
 ## Browser tests
 
 `relay test browser init` adds Relay's deterministic Playwright profile to the Node project in the current folder, when it has no Playwright set-up of its own:
