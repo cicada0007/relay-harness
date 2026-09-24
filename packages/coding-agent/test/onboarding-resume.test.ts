@@ -2,9 +2,8 @@
  * First run, end to end in the terminal (PROV-07 items 2, 6 and 7, PROV-08 item 8): the steps are remembered as they
  * open, so a start after the terminal closed opens on the same one; finishing, Skip and "not now" settle it for good;
  * the spend cap lands in policies.json; the API-key row opens the key providers; the optional Relay account step is
- * shown only to a machine not signed in to Relay, and every way out of it goes on to the last screen. The sign-ins
- * are stand-ins, so no provider and no relayevals.com is called, and settings, policies and the Relay account live in
- * a scratch agent folder.
+ * shown only to a machine not signed in to Relay, and Esc always goes on from it. The sign-ins are stand-ins, so no
+ * provider and no relayevals.com is called, and settings, policies and the Relay account live in a scratch agent folder.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -385,8 +384,9 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 	});
 
 	/* The optional Relay account step (first-run login, 25 Sep 2026): shown only to a machine not signed in to Relay,
-	   and never a wall. Skip, Esc, a sign-in that is stopped and one that fails all go on to the last screen, which
-	   says where the account stands; first run itself is settled only by the last screen, as before. */
+	   and never a wall. Skip, Esc and a sign-in that is stopped go on to the last screen, and one that fails offers Try
+	   again beside Skip for now. The last screen says where the account stands; first run itself is settled only by the
+	   last screen, as before. */
 	describe("the Relay account step", () => {
 		it("is not shown to a machine already signed in to Relay, and the last screen names the account", async () => {
 			signInToRelay();
@@ -434,16 +434,36 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 			expect(loadRelayAccount()).toBeUndefined();
 		});
 
-		it("goes on to the last screen when the sign-in fails, and says why", async () => {
+		/* A failed sign-in stays on its screen with Try again beside Skip for now, rather than jumping to the last step:
+		   one key retries it there. Skipping on from the failure still carries the reason to the last screen. */
+		it("stays on the step when the sign-in fails, says why, and Skip carries the reason to the last screen", async () => {
 			const first = await start(false, {
 				responses: [CHALLENGE, { status: 401, body: { error: "invalid_claim" } }],
 			});
 			await walkTo(first, "relay");
 			first.menu().handleInput("\r"); // Sign in with GitHub
+			await vi.waitFor(() => expect(screen(first)).toContain("Sign-in was refused"));
+			expect(first.menu().getActiveStep()).toBe("relay");
+			expect(screen(first)).toContain("Try again");
+			expect(screen(first)).toContain("Skip for now");
+			skipRelay(first);
 			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
 			await vi.waitFor(() => expect(screen(first)).toContain("Sign-in was refused"));
 			expect(screen(first)).toContain("/account login tries again.");
 			expect(loadRelayAccount()).toBeUndefined();
+		});
+
+		it("signs in on Try again after a failure", async () => {
+			const first = await start(false, {
+				responses: [CHALLENGE, { status: 401, body: { error: "invalid_claim" } }, CHALLENGE, STARTED, GRANTED],
+			});
+			await walkTo(first, "relay");
+			first.menu().handleInput("\r"); // Sign in with GitHub
+			await vi.waitFor(() => expect(screen(first)).toContain("Try again"));
+			first.menu().handleInput("\r"); // Try again
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
+			await vi.waitFor(() => expect(screen(first)).toContain("Relay account @octocat"));
 		});
 
 		it("signs in with GitHub, opening the page with the code filled in, and the last screen names the account", async () => {

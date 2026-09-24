@@ -2008,7 +2008,7 @@ export class InteractiveMode {
 			let capLine: string | undefined;
 			// The Relay account step's sign-in: made on its first "Sign in with GitHub", and stopped whenever the flow ends.
 			let relayDriver: RelaySignInDriver | undefined;
-			// Why that sign-in did not finish, said on the last screen, which the step goes on to either way.
+			// Why that sign-in did not finish, said on the last screen when the person skips on from the failure.
 			let relayProblem: string | undefined;
 			let menu: OnboardingMenuComponent;
 			this.rememberOnboardingStep(initialStep);
@@ -2149,9 +2149,10 @@ export class InteractiveMode {
 					.then(connected)
 					.catch(failed);
 			};
-			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so every way out of it goes on to the last step: Skip,
-			   Esc, Continue, a sign-in that finishes, and one that fails or is stopped. Only back and the interrupt key go
-			   anywhere else, as on every step. */
+			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so Skip, Esc, Cancel and a sign-in that finishes all go on
+			   to the last step. A sign-in that fails stays on its screen, which says why and offers Try again (or a new code)
+			   beside Skip for now: a code that ran out while the person was in the browser is fixed with one key, not by
+			   finding /account login later. Only back and the interrupt key go anywhere else, as on every step. */
 			const relayState = (state: RelaySignInState) => {
 				if (settled) return;
 				menu.setRelaySignInState(state);
@@ -2161,7 +2162,6 @@ export class InteractiveMode {
 					goTo("ready");
 				} else if (state.phase === "failed") {
 					relayProblem = state.message;
-					goTo("ready");
 				}
 			};
 			const relayAction = (action: RelaySignInAction) => {

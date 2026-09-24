@@ -9,7 +9,8 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
  *
  * The Relay account ("relay") is the one optional step, and only a machine not signed in to Relay is shown it
  * (onboardingSteps). It links the machine to relayevals.com, so its plan and machines show up there; Relay runs
- * without it, so skipping it, Esc, and a sign-in that fails or is stopped all go on to the last step.
+ * without it, so skipping it, Esc, and a sign-in that is stopped all go on to the last step; one that fails offers Try
+ * again beside Skip for now.
  *
  * Still absent, deliberately: the mockup also drew a scan for other coding agents
  * to orchestrate. This product does not drive other agents, and a step that cannot
