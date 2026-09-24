@@ -503,6 +503,8 @@ export interface RelaySignInView {
 	phase: SignInPhase;
 	userCode?: string;
 	verificationUri?: string;
+	/** The same page with the code filled in, when relayevals.com sent one: what "Open the sign-in page" opens. */
+	verificationUriComplete?: string;
 	secondsRemaining?: number;
 	account?: string | null;
 	message?: string;

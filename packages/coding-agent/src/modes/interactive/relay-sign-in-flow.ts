@@ -78,7 +78,8 @@ export class RelaySignInDriver {
 	private abort = new AbortController();
 	/** The running attempt's countdown. Each attempt clears only its own, so an old one ending never stops a new one's. */
 	private countdown: ReturnType<typeof setInterval> | undefined;
-	private lastVerificationUri: string | undefined;
+	/** The page the last code opened, for "Open the page again". */
+	private lastPage: string | undefined;
 	private disposed = false;
 
 	constructor(private readonly options: RelaySignInDriverOptions) {}
@@ -112,21 +113,25 @@ export class RelaySignInDriver {
 				return;
 			}
 
-			const { userCode, verificationUri, expiresInSeconds } = started.start;
-			this.lastVerificationUri = verificationUri;
+			const { userCode, verificationUri, verificationUriComplete, expiresInSeconds } = started.start;
+			// The browser gets the page with the code already in it where the server sent one; the screen keeps the
+			// short page, which is the one a person types on another device.
+			const page = verificationUriComplete ?? verificationUri;
+			this.lastPage = page;
 			const startedAt = this.options.ports.now();
 			let codeCopied: ClipboardTarget | undefined;
 			const waiting = (): RelaySignInState => ({
 				phase: "waiting",
 				userCode,
 				verificationUri,
+				...(verificationUriComplete ? { verificationUriComplete } : {}),
 				secondsRemaining: Math.max(0, expiresInSeconds - Math.floor((this.options.ports.now() - startedAt) / 1000)),
 				...(codeCopied ? { codeCopied } : {}),
 			});
 			this.emit(waiting());
 			// Opened only after the code is on screen: a browser that fails to launch
 			// then costs nothing, because the user can still read it.
-			this.options.openUrl(verificationUri);
+			this.options.openUrl(page);
 			// On the clipboard as it appears (LOGIN_BUILD §3.2); the line under the code says so once it is there.
 			if (this.options.copyCode) {
 				void this.options
@@ -183,7 +188,7 @@ export class RelaySignInDriver {
 	}
 
 	openVerificationPage(): void {
-		if (this.lastVerificationUri) this.options.openUrl(this.lastVerificationUri);
+		if (this.lastPage) this.options.openUrl(this.lastPage);
 	}
 
 	/** The user backed out of an attempt but is still on the screen. */

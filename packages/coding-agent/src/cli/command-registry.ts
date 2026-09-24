@@ -420,6 +420,13 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"Cancelling keeps the plan until the period already paid for ends, and the agent keeps working afterwards on Free.",
 	},
 	{
+		path: ["login"],
+		usage: "login",
+		summary: "Sign this machine in to your Relay account (optional)",
+		description:
+			"Opens the sign-in page on relayevals.com and prints it with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. Relay works without it, and a script or CI is told what to run instead. This is not the model sign-in: /login inside the agent connects a model provider.",
+	},
+	{
 		path: ["logout"],
 		usage: "logout",
 		summary: "Sign this machine out of Relay and revoke its token",

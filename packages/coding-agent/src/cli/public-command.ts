@@ -21,6 +21,7 @@ import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
 import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
+import { runLoginCommand } from "./login-command.js";
 import { runLogoutCommand } from "./logout-command.js";
 import { runPanelCommand } from "./panel-command.js";
 import { runDowngradeCommand, runPlanCommand, runUpgradeCommand } from "./plan-command.js";
@@ -135,6 +136,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runUpgrade(args.slice(1));
 		case "downgrade":
 			return runDowngrade(args.slice(1));
+		case "login":
+			return runLogin(args.slice(1));
 		case "logout":
 			return runLogout(args.slice(1));
 		case "remote":
@@ -360,6 +363,12 @@ async function runUpgrade(args: string[]): Promise<PublicCommandResult> {
 
 async function runDowngrade(args: string[]): Promise<PublicCommandResult> {
 	return finish(await runDowngradeCommand(args));
+}
+
+/* Relay's sign-in, the one `/account login` runs. The model's sign-in is /login inside the
+   agent; before this was a command, `relay login` went to the agent as a prompt. */
+async function runLogin(args: string[]): Promise<PublicCommandResult> {
+	return finish(await runLoginCommand(args));
 }
 
 /* Relay's sign-out, the one `/account logout` runs. Providers are signed out

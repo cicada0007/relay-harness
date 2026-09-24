@@ -21,7 +21,10 @@ export type RelaySignInState =
 	| {
 			phase: "waiting";
 			userCode: string;
+			/** The short page, the one shown. */
 			verificationUri: string;
+			/** The page with the code filled in, when the server sent one: opened, never shown. */
+			verificationUriComplete?: string;
 			secondsRemaining: number;
 			/** Where a copy of the code went, once it is on the clipboard. */
 			codeCopied?: ClipboardTarget;
@@ -163,8 +166,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 			case "starting":
 				return [theme.fg("muted", "Contacting the sign-in service…")];
 			case "waiting": {
-				// The code is its own emphasised line. There is deliberately no prefilled
-				// link: a URL carrying the code is a URL an attacker can mail to someone.
+				// The code is its own emphasised line, under the short page a person types on
+				// another device. The page opened here may carry the code; it is never shown.
 				return [
 					`${theme.fg("muted", "Open        ")}${theme.fg("text", state.verificationUri)}${this.openBrowser ? "" : theme.fg("muted", "  on any device")}`,
 					`${theme.fg("muted", "Enter code  ")}${theme.bold(theme.fg("accent", state.userCode))}`,

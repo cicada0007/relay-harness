@@ -27,8 +27,14 @@ export interface DeviceStart {
 	deviceCode: string;
 	/** Shown to the user, e.g. RLAY-C8ZV-WFCS. */
 	userCode: string;
-	/** Carries no code on purpose: a prefilled link is a link an attacker can mail. */
+	/** The short page, with no code in it: the one printed, for typing on another device. */
 	verificationUri: string;
+	/**
+	 * The same page with this code filled in (RFC 8628 §3.3.1), when the server sends one: the page a sign-in OPENS in
+	 * the browser here, so nobody has to type the code. Never printed. A prefilled link is one an attacker could mail,
+	 * which is why the page only fills the field: it still shows the machine asking and waits for Approve.
+	 */
+	verificationUriComplete?: string;
 	expiresInSeconds: number;
 	intervalSeconds: number;
 }
@@ -141,12 +147,14 @@ export async function startDeviceLogin(
 		if (typeof body.device_code !== "string" || typeof body.user_code !== "string") {
 			return { kind: "unreachable", detail: "start returned an unexpected body" };
 		}
+		const verificationUriComplete = onOrigin(body.verification_uri_complete, origin);
 		return {
 			kind: "started",
 			start: {
 				deviceCode: body.device_code,
 				userCode: body.user_code,
 				verificationUri: typeof body.verification_uri === "string" ? body.verification_uri : `${origin}/device`,
+				...(verificationUriComplete ? { verificationUriComplete } : {}),
 				expiresInSeconds: typeof body.expires_in === "number" ? body.expires_in : MAX_LIFETIME_SECONDS,
 				intervalSeconds: typeof body.interval === "number" ? body.interval : 5,
 			},
@@ -154,6 +162,22 @@ export async function startDeviceLogin(
 	} catch (error) {
 		if (signal.aborted) return { kind: "unreachable", detail: "cancelled" };
 		return { kind: "unreachable", detail: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+/**
+ * A page from the server that is on the server's own origin, or undefined.
+ *
+ * The prefilled page is opened in a browser without anyone reading it first, so it must be on the origin this sign-in
+ * talks to: one anywhere else is ignored, and the short page is opened instead. Starting with the origin and a slash
+ * also keeps it from reading as an option to `open` or `xdg-open`.
+ */
+function onOrigin(value: unknown, origin: string): string | undefined {
+	if (typeof value !== "string" || !value.startsWith(`${origin}/`)) return undefined;
+	try {
+		return new URL(value).origin === new URL(origin).origin ? value : undefined;
+	} catch {
+		return undefined;
 	}
 }
 

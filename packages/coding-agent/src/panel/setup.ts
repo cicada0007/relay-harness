@@ -251,6 +251,9 @@ export class RelaySignIn {
 							phase: "waiting",
 							userCode: state.userCode,
 							verificationUri: state.verificationUri,
+							...(state.verificationUriComplete
+								? { verificationUriComplete: state.verificationUriComplete }
+								: {}),
 							secondsRemaining: state.secondsRemaining,
 						};
 						break;
