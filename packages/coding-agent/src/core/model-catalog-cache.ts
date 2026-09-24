@@ -220,7 +220,8 @@ function viewFromStored(stored: StoredCatalog | undefined): ModelCatalogView {
 	return createView(merged.models, day, merged.fromCatalog);
 }
 
-const viewCache = new Map<string, { mtimeMs: number; size: number; view: ModelCatalogView }>();
+/** Keyed by path; a write is a rename, so a new inode (or mtime, or size) means a new file. */
+const viewCache = new Map<string, { ino: number; mtimeMs: number; size: number; view: ModelCatalogView }>();
 const VIEW_CACHE_ENTRIES = 8;
 
 /**
@@ -229,7 +230,7 @@ const VIEW_CACHE_ENTRIES = 8;
  */
 export function loadModelCatalog(cachePath?: string): ModelCatalogView {
 	if (!cachePath) return bundledView();
-	let stats: { mtimeMs: number; size: number };
+	let stats: { ino: number; mtimeMs: number; size: number };
 	try {
 		stats = statSync(cachePath);
 	} catch {
@@ -237,10 +238,12 @@ export function loadModelCatalog(cachePath?: string): ModelCatalogView {
 		return bundledView();
 	}
 	const cached = viewCache.get(cachePath);
-	if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) return cached.view;
+	if (cached && cached.ino === stats.ino && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
+		return cached.view;
+	}
 	const view = viewFromStored(readStoredCatalog(cachePath));
 	viewCache.delete(cachePath);
-	viewCache.set(cachePath, { mtimeMs: stats.mtimeMs, size: stats.size, view });
+	viewCache.set(cachePath, { ino: stats.ino, mtimeMs: stats.mtimeMs, size: stats.size, view });
 	if (viewCache.size > VIEW_CACHE_ENTRIES) {
 		const oldest = viewCache.keys().next().value;
 		if (oldest !== undefined) viewCache.delete(oldest);
