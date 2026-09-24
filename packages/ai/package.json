@@ -98,7 +98,7 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/paranormal07/relay-harness.git",
+		"url": "git+https://github.com/cicada0007/relay-harness.git",
 		"directory": "packages/ai"
 	},
 	"engines": {
