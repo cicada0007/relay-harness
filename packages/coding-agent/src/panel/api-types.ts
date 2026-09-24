@@ -837,10 +837,10 @@ export interface PanelTaskSessionRow {
 
 /**
  * The price sheet every spend was worked out with: each provider's price per token, from the catalogue this build of
- * Relay ships, and a `models.json` of this machine's own where there is one.
+ * Relay ships or the newer one it downloaded, and a `models.json` of this machine's own where there is one.
  */
 export interface PanelPriceSheet {
-	/** The day the catalogue's prices were read (UTC, YYYY-MM-DD). */
+	/** The day the catalogue's prices were read (UTC, YYYY-MM-DD): the download's while its prices are in use. */
 	asOf: string;
 	/** `models.json` in the agent folder, which can set its own prices, and when it last changed. */
 	custom?: { changedAt: number };

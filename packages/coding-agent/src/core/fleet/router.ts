@@ -10,10 +10,11 @@
  *
  * ── NUMBERS, ENUMS AND CATALOGUE IDS ONLY (D-57) ──
  *
- * Model names are only ids the catalogue this build ships lists, checked here and matched by the site's regex: a model
- * a person defines in `models.json` goes as `set` without its name, and a tier setting's text is never sent. No token
- * counts, only dollars. The price date of the frontier comparison is the price sheet's (`pricing.asOf`, PRO-05): both
- * are the catalogue's `MODEL_PRICES_AS_OF`, so it is sent once.
+ * Model names are only ids the catalogue lists (the build's, or the one relay downloaded from relayevals.com), checked
+ * here and matched by the site's regex: a model a person defines in `models.json` goes as `set` without its name, and a
+ * tier setting's text is never sent. No token counts, only dollars. The price date of the frontier comparison is the
+ * price sheet's (`pricing.asOf`, PRO-05), sent once: the frontier is a flagship, which a downloaded catalogue lists
+ * whenever one is applied, so both dates are the same one.
  *
  * ── OPTIONAL ON THE SITE ──
  *
@@ -31,6 +32,7 @@ import {
 	runRoleSpend,
 } from "../../panel/router-view.js";
 import type { PanelState } from "../../panel/state.js";
+import { getModelCatalogCachePath, loadModelCatalog, type ModelCatalogView } from "../model-catalog-cache.js";
 import type { SnapshotExtension } from "./extensions.js";
 import type { FleetSnapshot, FleetSnapshotServices } from "./snapshot.js";
 
@@ -66,9 +68,9 @@ const CATALOGUE_ID = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:@~/-]+$/u;
 const QUEUE_KEY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/u;
 const RUN_ID = /^[A-Za-z0-9-]+$/u;
 
-/** A model name the snapshot may carry: one the catalogue this build ships lists, so never text a person wrote. */
-function catalogueId(name: string | undefined): string | undefined {
-	return name !== undefined && name.length <= 120 && CATALOGUE_ID.test(name) && catalogueModel(name)
+/** A model name the snapshot may carry: one the catalogue lists, so never text a person wrote. */
+function catalogueId(name: string | undefined, catalogue: ModelCatalogView): string | undefined {
+	return name !== undefined && name.length <= 120 && CATALOGUE_ID.test(name) && catalogueModel(name, catalogue)
 		? name
 		: undefined;
 }
@@ -98,16 +100,17 @@ export async function fleetRouter(
 	now: number,
 ): Promise<FleetRouter> {
 	const included = routerIncluded(agentDir, now);
-	const frontier = frontierModel();
+	const catalogue = loadModelCatalog(getModelCatalogCachePath(agentDir));
+	const frontier = frontierModel(catalogue);
 	const { tiers } = await readRouterTiers(services, { router: included, agentDir });
 	const tier = (role: "decider" | "strong" | "fast"): FleetRouterTier => {
 		const found = tiers.find((entry) => entry.tier === role);
-		const model = catalogueId(found?.model);
+		const model = catalogueId(found?.model, catalogue);
 		return {
 			source: found?.source ?? "default",
 			...(model ? { model } : {}),
 			candidates: (found?.candidates ?? [])
-				.flatMap((candidate) => catalogueId(candidate) ?? [])
+				.flatMap((candidate) => catalogueId(candidate, catalogue) ?? [])
 				.slice(0, ROUTER_LIMITS.candidates),
 		};
 	};
@@ -124,7 +127,7 @@ export async function fleetRouter(
 		});
 	}
 	const spend = rangeRoleSpend(await state.eventsSince(now - 31 * DAY_MS), now, frontier);
-	const frontierId = catalogueId(frontier?.model);
+	const frontierId = catalogueId(frontier?.model, catalogue);
 	return {
 		included,
 		tiers: { decider: tier("decider"), strong: tier("strong"), fast: tier("fast") },

@@ -20,6 +20,7 @@ import { AuditLog, panelAuditFile } from "../../panel/audit.js";
 import { GitHubReader } from "../../panel/github-reader.js";
 import { PanelState } from "../../panel/state.js";
 import { AuthStorage } from "../auth-storage.js";
+import { getModelCatalogCachePath } from "../model-catalog-cache.js";
 import { ModelRegistry } from "../model-registry.js";
 import type { startUnattendedRun } from "../queue/control.js";
 import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-account/store.js";
@@ -588,7 +589,11 @@ function defaultServices(agentDir: string, home: string): FleetSnapshotServices 
 	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
 	return {
 		authStorage,
-		modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
+		modelRegistry: ModelRegistry.create(
+			authStorage,
+			join(agentDir, "models.json"),
+			getModelCatalogCachePath(agentDir),
+		),
 		settingsManager: SettingsManager.create(agentDir, agentDir),
 		accountPath: relayAccountPath(agentDir),
 		github: new GitHubReader(),

@@ -11,7 +11,8 @@
  * attributed, never guessed into a role.
  *
  * THE FRONTIER COMPARISON IS A COMPARISON, NOT A SAVING. It takes the tokens each call recorded, bucket by bucket, and
- * prices them at the frontier model's rates in the catalogue this build ships, with the catalogue's date. It is what
+ * prices them at the frontier model's rates in the catalogue this machine has (the build's, corrected by the last
+ * downloaded one), with the date those rates were read. It is what
  * the same token counts would cost at list prices, not what a frontier run would have cost: another model would have
  * taken other turns, and another provider counts tokens its own way. Calls that recorded no tokens (the Decider's before
  * this slice, attempts before DASH-07) are left out of it and counted apart, never estimated.
@@ -21,8 +22,9 @@
  * comparison means the same on every machine and does not move when a person changes a tier.
  */
 
-import { type Api, getModels, getProviders, MODEL_PRICES_AS_OF, type Model } from "@relay/ai";
+import type { Api, Model } from "@relay/ai";
 import { type TokenBuckets, tokenBucketsOf } from "@relay/supervisor";
+import { getModelCatalogCachePath, loadModelCatalog, type ModelCatalogView } from "../core/model-catalog-cache.js";
 import { ModelHealth, TEAM_CANDIDATES, TEAM_ROLES } from "../core/model-team.js";
 import { loadRouting } from "../core/queue/router.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
@@ -72,25 +74,31 @@ export interface FrontierModel {
 	name: string;
 	/** US dollars per million tokens, by bucket, as the catalogue lists them. */
 	cost: Model<Api>["cost"];
-	/** The day the catalogue's prices were read. */
+	/** The day these prices were read: the downloaded catalogue's when it listed the model, else the build's. */
 	pricesAsOf: string;
 }
 
-/** The model the catalogue this build ships lists under `provider/id`, or undefined. Never a machine's `models.json`. */
-export function catalogueModel(name: string): Model<Api> | undefined {
+/**
+ * The model the catalogue lists under `provider/id`, or undefined. Never a machine's `models.json`. Without a
+ * `catalogue`, the one this build ships.
+ */
+export function catalogueModel(name: string, catalogue: ModelCatalogView = loadModelCatalog()): Model<Api> | undefined {
 	const slash = name.indexOf("/");
 	if (slash <= 0) return undefined;
-	const provider = getProviders().find((known) => known === name.slice(0, slash));
-	const id = name.slice(slash + 1);
-	return provider === undefined ? undefined : getModels(provider).find((model) => model.id === id);
+	return catalogue.find(name.slice(0, slash), name.slice(slash + 1));
 }
 
 /** The first model on the Decider's best-first list that the catalogue prices; undefined if none is (see the header). */
-export function frontierModel(): FrontierModel | undefined {
+export function frontierModel(catalogue: ModelCatalogView = loadModelCatalog()): FrontierModel | undefined {
 	for (const name of TEAM_CANDIDATES.decider) {
-		const model = catalogueModel(name);
+		const model = catalogueModel(name, catalogue);
 		if (model && (model.cost.input > 0 || model.cost.output > 0)) {
-			return { model: name, name: model.name, cost: { ...model.cost }, pricesAsOf: MODEL_PRICES_AS_OF };
+			return {
+				model: name,
+				name: model.name,
+				cost: { ...model.cost },
+				pricesAsOf: catalogue.priceDate(model.provider, model.id),
+			};
 		}
 	}
 	return undefined;
@@ -231,7 +239,7 @@ export async function readRouterView(
 ): Promise<PanelRouterView> {
 	const now = options.now ?? Date.now();
 	const included = routerIncluded(options.agentDir, now);
-	const frontier = frontierModel();
+	const frontier = frontierModel(loadModelCatalog(getModelCatalogCachePath(options.agentDir)));
 	const { tiers, problem } = await readRouterTiers(services, { router: included, agentDir: options.agentDir });
 	const runs: PanelRouterRun[] = [];
 	for (const run of (await state.allRuns()).slice(0, options.runs ?? ROUTER_RUNS)) {

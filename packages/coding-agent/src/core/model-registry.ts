@@ -29,6 +29,7 @@ import type { Validator } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { getAgentDir } from "../config.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
+import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
 	resolveConfigValueOrThrow,
@@ -432,6 +433,7 @@ export class ModelRegistry {
 	private constructor(
 		readonly authStorage: AuthStorage,
 		private modelsJsonPath: string | undefined,
+		private catalogPath: string | undefined,
 	) {
 		this.loadModels();
 	}
@@ -440,16 +442,28 @@ export class ModelRegistry {
 		this.onOAuthProvidersReset = hook;
 	}
 
-	static create(authStorage: AuthStorage, modelsJsonPath: string = join(getAgentDir(), "models.json")): ModelRegistry {
-		return new ModelRegistry(authStorage, modelsJsonPath);
+	/**
+	 * `catalogPath` is the downloaded catalogue (`getModelCatalogCachePath(agentDir)`). With no arguments both files are
+	 * the default agent folder's. A caller that names its own `models.json` names the catalogue too, or gets the bundled
+	 * catalogue alone, so a test's registry never reads a catalogue it did not put there.
+	 */
+	static create(authStorage: AuthStorage, modelsJsonPath?: string, catalogPath?: string): ModelRegistry {
+		if (modelsJsonPath === undefined) {
+			return new ModelRegistry(
+				authStorage,
+				join(getAgentDir(), "models.json"),
+				catalogPath ?? getModelCatalogCachePath(),
+			);
+		}
+		return new ModelRegistry(authStorage, modelsJsonPath, catalogPath);
 	}
 
 	static inMemory(authStorage: AuthStorage): ModelRegistry {
-		return new ModelRegistry(authStorage, undefined);
+		return new ModelRegistry(authStorage, undefined, undefined);
 	}
 
 	/**
-	 * Reload models from disk (built-in + custom from models.json).
+	 * Reload models from disk: built-in (the bundled catalogue plus the last downloaded one) and custom from models.json.
 	 */
 	refresh(): void {
 		this.providerRequestConfigs.clear();
@@ -511,34 +525,33 @@ export class ModelRegistry {
 		this.models = combined;
 	}
 
-	/** Load built-in models and apply provider/model overrides */
+	/**
+	 * Load built-in models and apply provider/model overrides. Built-in means the bundled catalogue plus what the last
+	 * downloaded catalogue added or corrected, read from disk here, synchronously, so a model fetched yesterday resolves
+	 * at startup today. models.json still applies on top of both.
+	 */
 	private loadBuiltInModels(
 		overrides: Map<string, ProviderOverride>,
 		modelOverrides: Map<string, Map<string, ModelOverride>>,
 	): Model<Api>[] {
-		return getProviders().flatMap((provider) => {
-			const models = getModels(provider as KnownProvider) as Model<Api>[];
-			const providerOverride = overrides.get(provider);
-			const perModelOverrides = modelOverrides.get(provider);
+		return loadModelCatalog(this.catalogPath).models.map((m) => {
+			let model = m;
 
-			return models.map((m) => {
-				let model = m;
+			const providerOverride = overrides.get(m.provider);
+			if (providerOverride) {
+				model = {
+					...model,
+					baseUrl: providerOverride.baseUrl ?? model.baseUrl,
+					compat: mergeCompat(model.compat, providerOverride.compat),
+				};
+			}
 
-				if (providerOverride) {
-					model = {
-						...model,
-						baseUrl: providerOverride.baseUrl ?? model.baseUrl,
-						compat: mergeCompat(model.compat, providerOverride.compat),
-					};
-				}
+			const modelOverride = modelOverrides.get(m.provider)?.get(m.id);
+			if (modelOverride) {
+				model = applyModelOverride(model, modelOverride);
+			}
 
-				const modelOverride = perModelOverrides?.get(m.id);
-				if (modelOverride) {
-					model = applyModelOverride(model, modelOverride);
-				}
-
-				return model;
-			});
+			return model;
 		});
 	}
 
