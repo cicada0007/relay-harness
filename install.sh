@@ -128,12 +128,7 @@ main() {
 		relay_screen "Relay installed" "" "Checking your shell PATH." ""
 		configure_standalone_node_path
 	elif command -v "$relay_cmd" >/dev/null 2>&1; then
-		if [ "$relay_screen_enabled" = 1 ]; then
-			relay_screen "Relay installed" "" "Run it with: $relay_cmd" ""
-		else
-			printf '\nRelay was installed successfully.\n'
-			printf '\nRun it with: %s\n' "$relay_cmd"
-		fi
+		print_relay_welcome
 	else
 		if [ "$relay_screen_enabled" = 1 ]; then
 			relay_screen "Relay installed" "" "PATH update needed for $relay_cmd." ""
@@ -150,6 +145,25 @@ Check npm's global bin directory with:
 Then add that directory to your shell PATH.
 EOF
 	fi
+}
+
+# The last thing a working install prints: a welcome, and what to do next. Only a
+# model connection is needed, and running the command walks through it; the Relay
+# account is optional, and `login` is the terminal's way to it. The two are named
+# apart, because both are called signing in.
+print_relay_welcome() {
+	if [ "$relay_screen_enabled" = 1 ]; then
+		relay_screen "Welcome to Relay" "" "Relay is installed. What to do next is below." ""
+		relay_restore_terminal
+	else
+		printf '\nWelcome to Relay. It is installed.\n'
+	fi
+	relay_welcome_width=$((${#relay_cmd} + 6))
+	printf '\nNext\n'
+	printf '  cd your-project\n'
+	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd" "connect a model and start coding"
+	printf '\nOptional\n'
+	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd login" "sign this machine in to your Relay account"
 }
 
 create_temp_dir() {
@@ -1318,11 +1332,7 @@ configure_standalone_node_path() {
 	if original_relay_path=$(resolve_relay_with_original_path); then
 		case "$original_relay_path" in
 			"$RELAY_STANDALONE_NODE_BIN/"*)
-				if [ "$relay_screen_enabled" = 1 ]; then
-					relay_screen "Relay installed" "" "Run it with: $relay_cmd" ""
-				else
-					printf '\nRun it with: %s\n' "$relay_cmd"
-				fi
+				print_relay_welcome
 				return 0
 				;;
 		esac
