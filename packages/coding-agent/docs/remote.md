@@ -18,8 +18,11 @@ The same switches are on the Settings page of [`relay panel`](panel.md), under *
 ## Before you start
 
 Remote sync uses the Relay account this machine is signed in to. `relay remote on` refuses until it is signed in. To sign in, do one of these:
+- run `relay login` in your terminal;
 - start `relay` and run `/account login`;
 - use **Sign in to Relay** on the Get started page of `relay panel`.
+
+`/login` inside `relay` is a different thing: it connects a model.
 
 Each signed-in person sees the machines they signed in. A team owner also sees the machines of the team's members, but only a machine's own account can send it commands.
 

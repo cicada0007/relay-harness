@@ -96,7 +96,7 @@ relay --offline
 
 ### Session cost reporting
 
-Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account** with `/account login`, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured: the two are unrelated channels, so turning analytics off does not turn this off.
+Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account** with `relay login` or `/account login`, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured: the two are unrelated channels, so turning analytics off does not turn this off.
 
 What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, the cost in whole micro-dollars, and, for a `relay queue` task, the whole sandbox minutes its checks used. Every field is a number apart from an opaque session id, so there is no field a prompt, a path, a branch, a repository name or a model could travel in. The server's schema refuses anything else rather than trusting the client.
 
