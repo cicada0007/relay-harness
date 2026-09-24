@@ -175,6 +175,29 @@ describe("RelaySignInDriver", () => {
 		expect(states).toEqual([]);
 	});
 
+	it("opens the page with the code filled in where the server sends one, and shows the short page", async () => {
+		const prefilled = {
+			status: 200,
+			body: { ...STARTED.body, verification_uri_complete: "https://relay.test/device?code=RLAY-A1B2-C3D4" },
+		};
+		const { driver, states, opened } = harness([CHALLENGE, prefilled, GRANTED]);
+
+		await driver.start();
+		driver.openVerificationPage();
+
+		expect(states[1]).toMatchObject({
+			phase: "waiting",
+			verificationUri: "https://relay.test/device",
+			verificationUriComplete: "https://relay.test/device?code=RLAY-A1B2-C3D4",
+		});
+		// The first page on its own, and "Open the page again" opens the same one.
+		expect(opened).toEqual([
+			"https://relay.test/device?code=RLAY-A1B2-C3D4",
+			"https://relay.test/device?code=RLAY-A1B2-C3D4",
+		]);
+		driver.dispose();
+	});
+
 	it("opens the verification page again on request, and not before there is one", async () => {
 		const { driver, opened } = harness([CHALLENGE, STARTED, GRANTED]);
 

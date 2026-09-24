@@ -38,7 +38,7 @@ Starting Pro:
 
 - **The code** is copied to the clipboard as it appears. Over SSH the copy is asked of your terminal, and the line says "Code sent to your terminal's clipboard." instead. Over SSH, in CI or with no display, no browser is opened: open the page on any device.
 - **A code that expires or is declined** says what it asked for, and <kbd>r</kbd> or Enter gets a new one. <kbd>q</kbd>, Esc or Ctrl+C stops, and nothing is opened.
-- **Nobody at the terminal** — a script, a pipe or CI — cannot approve a code, so `relay upgrade` refuses there with exit code 1 and says what to run in a terminal. It opens nothing. `/account login` inside `relay` signs in the same way.
+- **Nobody at the terminal** — a script, a pipe or CI — cannot approve a code, so `relay upgrade` refuses there with exit code 1 and says what to run in a terminal. It opens nothing. `relay login` signs in the same way without opening a plan page, and so does `/account login` inside `relay`.
 - A machine already signed in goes straight to the page, as before.
 
 The panel's Settings page has the same Upgrade, and signs the machine in first the same way ([the panel](panel.md#settings)).

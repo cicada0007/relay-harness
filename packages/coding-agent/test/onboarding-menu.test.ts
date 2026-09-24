@@ -5,7 +5,8 @@ import { VERSION } from "../src/config.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
-import type { OnboardingStep } from "../src/modes/interactive/onboarding-steps.js";
+import type { RelaySignInAction } from "../src/modes/interactive/components/relay-sign-in.js";
+import { type OnboardingStep, onboardingSteps } from "../src/modes/interactive/onboarding-steps.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { createHarness, type Harness } from "./suite/harness.js";
 
@@ -28,6 +29,8 @@ describe("OnboardingMenuComponent", () => {
 			onSkip?: () => void;
 			onSpendCap?: (answer: string) => void;
 			onReadyChoice?: (choice: "Start coding" | "Change model") => void;
+			onRelayAction?: (action: RelaySignInAction) => void;
+			steps?: OnboardingStep[];
 			getRows?: () => number;
 			connectOptions?: AuthSelectorProvider[];
 		} = {},
@@ -55,6 +58,7 @@ describe("OnboardingMenuComponent", () => {
 			configuredProviders: new Set([primary.provider]),
 			currentModel: primary,
 			readySummary: { rows: [{ label: "model", value: "Faux One" }] },
+			...(options.steps ? { steps: options.steps } : {}),
 			initialStep: options.initialStep ?? "connect",
 			getRows: options.getRows,
 			requestRender: options.requestRender ?? (() => {}),
@@ -64,6 +68,7 @@ describe("OnboardingMenuComponent", () => {
 			onSelectModel: () => {},
 			onSpendCap: options.onSpendCap ?? (() => {}),
 			onReadyChoice: options.onReadyChoice ?? (() => {}),
+			onRelayAction: options.onRelayAction ?? (() => {}),
 			onBack: options.onBack ?? (() => {}),
 			onCancel: options.onCancel ?? (() => {}),
 			onLeave: options.onLeave ?? (() => {}),
@@ -103,15 +108,24 @@ describe("OnboardingMenuComponent", () => {
 		expect(flat).not.toContain("paste an API key");
 	});
 
+	/* Changed 25 Sep 2026 (first-run login): the first step is named for the model provider it connects, and a machine
+	   not signed in to Relay has an optional Relay account step before the last screen. D-24 had kept that step out;
+	   the founder asked for it back, optional and skippable. */
 	it("shows where the user is and what is still ahead", async () => {
 		const menu = await createMenu();
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("▶ 01 sign in");
+		expect(output).toContain("▶ 01 model provider");
 		expect(output).toContain("· 02 model");
 		expect(output).toContain("· 03 spend cap");
-		expect(output).toContain("· 04 ready");
-		// No Relay account step: the terminal's first run is the model, its cap and the last screen (D-24).
-		const stepBar = output.split("\n").find((line) => line.includes("01 sign in")) ?? "";
+		expect(output).toContain("· 04 Relay account");
+		expect(output).toContain("· 05 ready");
+	});
+
+	it("leaves the Relay account step off the bar for a machine already signed in to Relay", async () => {
+		const menu = await createMenu({ steps: onboardingSteps(true) });
+		const output = stripAnsi(menu.render(120).join("\n"));
+		const stepBar = output.split("\n").find((line) => line.includes("01 model provider")) ?? "";
+		expect(stepBar).toContain("· 04 ready");
 		expect(stepBar).not.toContain("account");
 	});
 
@@ -120,17 +134,69 @@ describe("OnboardingMenuComponent", () => {
 		menu.markStepComplete("connect");
 		menu.setActiveStep("choose");
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("✓ 01 sign in");
+		expect(output).toContain("✓ 01 model provider");
 		expect(output).toContain("▶ 02 model");
 	});
 
 	it("shows the steps before a resumed one as done", async () => {
 		const menu = await createMenu({ initialStep: "cap" });
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("✓ 01 sign in");
+		expect(output).toContain("✓ 01 model provider");
 		expect(output).toContain("✓ 02 model");
 		expect(output).toContain("▶ 03 spend cap");
-		expect(output).toContain("· 04 ready");
+		expect(output).toContain("· 04 Relay account");
+		expect(output).toContain("· 05 ready");
+
+		// Resumed past it, the Relay account was skipped, not done: a signed-in machine would not have the step at all.
+		const last = stripAnsi((await createMenu({ initialStep: "ready" })).render(120).join("\n"));
+		expect(last).toContain("✓ 03 spend cap");
+		expect(last).toContain("· 04 Relay account");
+		expect(last).toContain("▶ 05 ready");
+	});
+
+	it("offers the Relay account as optional, with /account login's own screen, and Esc skips only that step", async () => {
+		const actions: RelaySignInAction[] = [];
+		const onCancel = vi.fn();
+		const menu = await createMenu({
+			initialStep: "relay",
+			onRelayAction: (action) => actions.push(action),
+			onCancel,
+		});
+		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
+		expect(flat).toContain("▶ 04 Relay account");
+		expect(flat).toContain("Sign in to Relay");
+		expect(flat).toContain(
+			"Optional. Links this machine to your Relay account, so your plan and machines show up at relayevals.com.",
+		);
+		expect(flat).toContain("counts and money, never your code");
+		expect(flat).toContain("Sign in with GitHub");
+		expect(flat).toContain("Skip for now");
+		// Esc skips this one step here; it is not the "not now" that ends first run, and Ctrl+C leaves first run instead.
+		expect(flat).not.toContain("not now");
+		expect(flat).toContain("Esc skip");
+		expect(flat).not.toContain("Ctrl+C skip");
+
+		menu.handleInput("\r");
+		menu.handleInput("\x1b[B");
+		menu.handleInput("\r");
+		menu.handleInput("\x1b");
+		expect(actions).toEqual(["sign-in", "skip", "skip"]);
+		expect(onCancel).not.toHaveBeenCalled();
+	});
+
+	it("shows the short page and the code while the Relay sign-in waits, never the prefilled link", async () => {
+		const menu = await createMenu({ initialStep: "relay" });
+		menu.setRelaySignInState({
+			phase: "waiting",
+			userCode: "RLAY-A1B2-C3D4",
+			verificationUri: "https://relayevals.com/device",
+			verificationUriComplete: "https://relayevals.com/device?code=RLAY-A1B2-C3D4",
+			secondsRemaining: 600,
+		});
+		const output = stripAnsi(menu.render(120).join("\n"));
+		expect(output).toContain("https://relayevals.com/device");
+		expect(output).toContain("RLAY-A1B2-C3D4");
+		expect(output).not.toContain("?code=");
 	});
 
 	/* PROV-07 item 2 and PROV-08 item 8: after the subscriptions, the API-key row, then Skip. The list opens on the
@@ -226,6 +292,14 @@ describe("OnboardingMenuComponent", () => {
 		menu.setActiveStep("ready");
 		expect(menu.focused).toBe(true);
 		expect(stripAnsi(menu.render(120).join("\n"))).toContain("Relay is ready");
+	});
+
+	// There is no /relay command; the Ready screen used to name one.
+	it("names the commands that change the setup later, /account among them", async () => {
+		const menu = await createMenu({ initialStep: "ready" });
+		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
+		expect(flat).toContain("You can change any of this later with /login, /model and /account.");
+		expect(flat).not.toContain("/relay");
 	});
 
 	it("widens to every provider on Tab, and back again", async () => {

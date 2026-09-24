@@ -214,6 +214,7 @@ relay schedule <list|add|edit|cancel>
 relay status
 relay doctor [--fix]
 relay shutdown [--force]
+relay login
 relay logout
 
 relay package install <source> [--local]

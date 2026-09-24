@@ -31,7 +31,6 @@ import { APP_NAME, getAgentDir } from "../config.js";
 import { changeRemote, remoteAgent } from "../core/fleet/remote.js";
 import { offerRemoteSync, type SyncOfferPorts } from "../core/fleet/sync-offer.js";
 import { relayServerOrigin } from "../core/relay-account/constants.js";
-import type { DeviceLoginPorts } from "../core/relay-account/device-login.js";
 import {
 	cachedPlan,
 	describePlan,
@@ -43,10 +42,10 @@ import {
 	upgradePageUrl,
 } from "../core/relay-account/plan.js";
 import { isRelayAccountLinked } from "../core/relay-account/store.js";
-import { copyDeviceCode } from "../utils/device-code-clipboard.js";
-import { detectNoBrowser, isCiRun } from "../utils/headless.js";
+import { detectNoBrowser } from "../utils/headless.js";
 import { openUrl } from "../utils/open-url.js";
-import { signInAtTerminal, stdinKeys, type TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
+import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
+import type { TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
 import { askInTerminal } from "./terminal-question.js";
 
 /** Runs `relay plan [--json] [--refresh]`. Returns the process exit code. */
@@ -233,39 +232,6 @@ export interface UpgradeCommandOptions extends SyncOfferOptions {
 	env?: NodeJS.ProcessEnv;
 }
 
-/** One definition of the sign-in's ports: the network, a real clock and a sleep a cancel cuts short. */
-function devicePorts(): DeviceLoginPorts {
-	return {
-		fetch: globalThis.fetch,
-		sleep: (ms, signal) =>
-			new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, ms);
-				signal?.addEventListener(
-					"abort",
-					() => {
-						clearTimeout(timer);
-						resolve();
-					},
-					{ once: true },
-				);
-			}),
-		now: () => Date.now(),
-	};
-}
-
-/** The device sign-in at this process's terminal: the page opened only where a browser can be. */
-function signInHere(env: NodeJS.ProcessEnv): Promise<TerminalSignInOutcome> {
-	const browser = detectNoBrowser(env) === undefined;
-	return signInAtTerminal({
-		ports: devicePorts(),
-		write: (text) => process.stdout.write(text),
-		keys: stdinKeys(),
-		openUrl: browser ? openUrl : () => {},
-		copyCode: (code) => copyDeviceCode(code, { env }),
-		redraw: process.stdout.isTTY === true,
-	});
-}
-
 /**
  * Runs `relay upgrade [pro|team] [--yearly]`.
  *
@@ -297,8 +263,7 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	const url = upgradePageUrl(relayServerOrigin(env), what, interval);
 
 	if (!(options.signedIn ?? (() => isRelayAccountLinked()))()) {
-		const interactive =
-			options.interactive ?? (process.stdin.isTTY === true && process.stdout.isTTY === true && !isCiRun(env));
+		const interactive = options.interactive ?? personAtTerminal(env);
 		if (!interactive) {
 			// Only a person can approve a sign-in code, so a script is told what to run, and nothing is opened.
 			error(

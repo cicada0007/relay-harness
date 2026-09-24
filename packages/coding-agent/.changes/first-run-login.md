@@ -1,0 +1,5 @@
+- Added `relay login`, which signs this machine in to your Relay account from the shell, with a short welcome before it and the next steps after it. It used to reach the agent as a prompt.
+- The Relay sign-in now opens relayevals.com with the code already filled in when the site sends that page; the short page and the code are still printed, for another device.
+- Added an optional Relay account step to first-run setup, after the spend cap and only on a machine not signed in to Relay. Skip, Esc and a stopped sign-in go on to the last step; a sign-in that fails says why and offers Try again beside Skip for now.
+- Changed the installer's last screen to a welcome with the next steps, and `relay login` as the optional one.
+- Fixed the first-run Ready screen naming a `/relay` command that does not exist; it names `/account`.

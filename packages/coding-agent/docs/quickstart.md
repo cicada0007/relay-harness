@@ -42,7 +42,7 @@ Prefer a browser? `relay panel` opens a local page that walks through signing in
 
 The first time Relay starts on a machine with no model it can use, it opens a short setup. It starts with Relay's version and one promise: "Relay never bills for models; this uses your own account."
 
-1. **Sign in.** The list offers subscription sign-ins first: Claude, ChatGPT and GitHub Copilot. After them come **API key — bills your platform account**, then **Skip**. The list never opens with the API-key row selected. Tab shows every provider.
+1. **Model provider.** The list offers subscription sign-ins first: Claude, ChatGPT and GitHub Copilot. After them come **API key — bills your platform account**, then **Skip**. The list never opens with the API-key row selected. Tab shows every provider.
    - Before a Claude subscription sign-in, the dialog says that a third-party harness draws from extra usage, billed per token. Enter goes on to the browser; Esc cancels.
    - If a sign-in fails, the dialog stays open with the provider's error. It offers **Use an API key instead** there, beside trying again or choosing another provider.
 2. **Model.** A short list, picked for what you signed in to.
@@ -50,9 +50,12 @@ The first time Relay starts on a machine with no model it can use, it opens a sh
    - Enter accepts it. To change it, type two amounts, such as `10 50`, or type `none` for no cap.
    - The answer is saved as the organization's per-task and daily ceilings in `~/.relay/agent/policies.json`, the same ones `relay policy --usd --day-usd` sets. Every queue on the machine is held to them.
    - A task still stops at 80 turns when that comes first. Ceilings already in the file are what Enter keeps.
-4. **Ready.** What was set up, including the connection test's timed result.
+4. **Relay account (optional).** Shown only when this machine is not signed in to Relay. **Sign in with GitHub** links it to your Relay account, so your plan and machines show up at relayevals.com: counts and money, never your code. **Skip for now** or Esc goes on to the last step; a sign-in that fails says why and offers **Try again**. `relay login` in the terminal, or `/account login` inside `relay`, signs in later.
+5. **Ready.** What was set up, including the connection test's timed result and the Relay account.
 
 Esc ("not now") or **Skip** puts setup off, and it does not open again: `/login` signs in whenever you are ready. Ctrl+C, or closing the terminal, leaves setup part-way. The next `relay` opens it on the same step.
+
+Two different sign-ins: `/login` connects a model provider, and Relay needs one; `relay login` (or `/account login` inside `relay`) signs this machine in to your Relay account, and is optional.
 
 ## First Task
 

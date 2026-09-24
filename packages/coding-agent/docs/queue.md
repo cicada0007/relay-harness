@@ -357,7 +357,7 @@ A command is offered only for a plain version such as `22` or `3.12.4`, and it r
 
 ## Sandbox checks
 
-When this machine is signed in to Relay with `/account login`, the supervisor checks each commit in a fresh E2B sandbox instead of a checkout on this machine. Relay's E2B key stays on Relay's server; the harness is given one sandbox at a time, with that sandbox's own access token.
+When this machine is signed in to Relay (`relay login`, or `/account login` inside `relay`), the supervisor checks each commit in a fresh E2B sandbox instead of a checkout on this machine. Relay's E2B key stays on Relay's server; the harness is given one sandbox at a time, with that sandbox's own access token.
 
 - **Template.** A repository's first check builds its template. A sandbox gets the commit's tracked files, runs `initialize`, installs Playwright's Chromium when `package.json` names Playwright, and is saved as a snapshot. The template is named by `initialize`, the runtime and the lockfiles, so it is built again only when one of them changes.
 - **Built early, unattended.** An unattended run (`--unattended`, or the panel or relayevals.com on a paid plan) starts that build as it begins, from the base branch, and does not wait for it: "Building this repository's sandbox image in the background; checks run on this machine until it is ready." The terminal that starts the first such run says so too. Checks that come before it is ready run on this machine, each saying why; once it is ready they run in sandboxes. A run that ends while the build is still going waits for it, so the next run does not start it again. A foreground run builds the template at its first check, as before.

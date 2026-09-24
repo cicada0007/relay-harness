@@ -683,7 +683,7 @@ export function setupView(context: ViewContext): View {
 									"a",
 									{
 										class: "button primary",
-										href: view.verificationUri ?? "#",
+										href: view.verificationUriComplete ?? view.verificationUri ?? "#",
 										target: "_blank",
 										rel: "noopener noreferrer",
 									},

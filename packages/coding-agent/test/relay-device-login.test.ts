@@ -133,6 +133,72 @@ describe("startDeviceLogin", () => {
 		]);
 	});
 
+	it("reads the page with the code filled in, when the server sends one on its own origin", async () => {
+		const { ports } = fakePorts([
+			{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+			{
+				status: 200,
+				body: {
+					device_code: "dc",
+					user_code: "RLAY-A1B2-C3D4",
+					verification_uri: "https://relay.test/device",
+					verification_uri_complete: "https://relay.test/device?code=RLAY-A1B2-C3D4",
+				},
+			},
+		]);
+		const outcome = await startDeviceLogin(
+			loadOrCreateProducerIdentity(scratchKey()),
+			ports,
+			new AbortController().signal,
+		);
+
+		expect(outcome).toMatchObject({
+			kind: "started",
+			start: {
+				verificationUri: "https://relay.test/device",
+				verificationUriComplete: "https://relay.test/device?code=RLAY-A1B2-C3D4",
+			},
+		});
+	});
+
+	it("ignores a prefilled page that is not on the server's origin, and keeps the short one", async () => {
+		/* The prefilled page is opened without anyone reading it first. One somewhere else, one that only starts like
+		   the origin, one hiding another host behind a user name, and one that is not a URL at all are all dropped; an
+		   older server sends none, which is the same answer. */
+		for (const foreign of [
+			"https://evil.test/device?code=RLAY-A1B2-C3D4",
+			"https://relay.test.evil.test/device?code=RLAY-A1B2-C3D4",
+			"https://relay.test@evil.test/device?code=RLAY-A1B2-C3D4",
+			"http://relay.test/device?code=RLAY-A1B2-C3D4",
+			"-a Calculator",
+			42,
+			undefined,
+		]) {
+			const { ports } = fakePorts([
+				{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+				{
+					status: 200,
+					body: {
+						device_code: "dc",
+						user_code: "RLAY-A1B2-C3D4",
+						verification_uri: "https://relay.test/device",
+						verification_uri_complete: foreign,
+					},
+				},
+			]);
+			const outcome = await startDeviceLogin(
+				loadOrCreateProducerIdentity(scratchKey()),
+				ports,
+				new AbortController().signal,
+			);
+
+			expect(outcome.kind).toBe("started");
+			if (outcome.kind !== "started") continue;
+			expect(outcome.start.verificationUri).toBe("https://relay.test/device");
+			expect(outcome.start).not.toHaveProperty("verificationUriComplete");
+		}
+	});
+
 	it("sends only the fields the server's strict schema allows", async () => {
 		const { ports, calls } = fakePorts([
 			{ status: 200, body: { nonce: "nonce-value-long-enough" } },

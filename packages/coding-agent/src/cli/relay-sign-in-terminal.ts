@@ -1,6 +1,6 @@
 /**
  * The Relay device sign-in at a plain terminal (ACCT-03): the page, the code and the wait, printed rather than drawn,
- * for `relay upgrade` on a machine that is not signed in yet (LOGIN_PLAN §3 P1).
+ * for `relay login`, and for `relay upgrade` on a machine that is not signed in yet (LOGIN_PLAN §3 P1).
  *
  * THE SAME SIGN-IN. The protocol is RelaySignInDriver's, which `/account login` and the panel follow too: the same
  * requests, the same account file, the same new code on one key when a code expires or is declined. Only the rendering

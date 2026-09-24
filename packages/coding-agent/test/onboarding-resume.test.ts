@@ -1,8 +1,9 @@
 /**
  * First run, end to end in the terminal (PROV-07 items 2, 6 and 7, PROV-08 item 8): the steps are remembered as they
  * open, so a start after the terminal closed opens on the same one; finishing, Skip and "not now" settle it for good;
- * the spend cap lands in policies.json; the API-key row opens the key providers. The sign-in itself is a stand-in, so
- * no provider is called, and settings and policies live in a scratch agent folder.
+ * the spend cap lands in policies.json; the API-key row opens the key providers; the optional Relay account step is
+ * shown only to a machine not signed in to Relay, and Esc always goes on from it. The sign-ins are stand-ins, so no
+ * provider and no relayevals.com is called, and settings, policies and the Relay account live in a scratch agent folder.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -15,13 +16,17 @@ import { ENV_AGENT_DIR } from "../src/config.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
 import { orgPolicyPath } from "../src/core/queue/policy.js";
+import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
+import { loadRelayAccount, type RelayAccount, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import type { AgentConnectionModel } from "../src/modes/agent-connection/types.js";
 import type { AuthenticationResult, ProviderLoginOptions } from "../src/modes/interactive/auth-flows.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import type { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
+import type { RelaySignInState } from "../src/modes/interactive/components/relay-sign-in.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import type { OnboardingStep } from "../src/modes/interactive/onboarding-steps.js";
+import { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-flow.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { createHarness, type Harness } from "./suite/harness.js";
 
@@ -44,7 +49,52 @@ interface FirstRunHost {
 	showError(message: string): void;
 	ensureModelProviderConfigured(): Promise<boolean>;
 	completeModelSelection(model: AgentConnectionModel): Promise<void>;
+	createRelaySignInDriver(
+		setState: (state: RelaySignInState) => void,
+		onLinked: (account: RelayAccount) => void,
+	): RelaySignInDriver;
 }
+
+interface FakeResponse {
+	status: number;
+	body?: unknown;
+}
+
+/** relayevals.com, standing in: answers from a queue, and with `hold` a poll waits until the sign-in is stopped. */
+function relayServer(responses: FakeResponse[], hold = false): DeviceLoginPorts {
+	let clock = Date.parse("2026-09-25T12:00:00Z");
+	return {
+		fetch: (async () => {
+			const next = responses.shift() ?? { status: 500 };
+			return { status: next.status, headers: { get: () => null }, json: async () => next.body ?? {} };
+		}) as unknown as typeof globalThis.fetch,
+		sleep: (ms: number, signal?: AbortSignal) =>
+			hold
+				? new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }))
+				: Promise.resolve().then(() => {
+						clock += ms;
+					}),
+		now: () => clock,
+		env: { RELAY_SERVER: "https://relay.test" },
+	};
+}
+
+const CHALLENGE = { status: 200, body: { nonce: "nonce-value-long-enough" } };
+const STARTED = {
+	status: 200,
+	body: {
+		device_code: "dc",
+		user_code: "RLAY-A1B2-C3D4",
+		verification_uri: "https://relay.test/device",
+		verification_uri_complete: "https://relay.test/device?code=RLAY-A1B2-C3D4",
+		expires_in: 900,
+		interval: 5,
+	},
+};
+const GRANTED = {
+	status: 200,
+	body: { access_token: "cli-token", producer_id: "producer:abc", github_login: "octocat" },
+};
 
 interface Start {
 	host: FirstRunHost;
@@ -55,6 +105,8 @@ interface Start {
 	statuses: string[];
 	loginProvider: ReturnType<typeof vi.fn>;
 	runLogin: ReturnType<typeof vi.fn>;
+	/** The pages the Relay sign-in opened. */
+	opened: string[];
 }
 
 describe("first run in the terminal: resume, settle, spend cap", () => {
@@ -85,9 +137,10 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 
 	/**
 	 * One start of `relay` on this machine: settings read afresh from the scratch agent folder, as a new process would.
-	 * `signedIn` says whether a provider is already there, as it is after a sign-in that worked before a quit.
+	 * `signedIn` says whether a provider is already there, as it is after a sign-in that worked before a quit. `relay`
+	 * is what relayevals.com answers the Relay account step's sign-in with.
 	 */
-	async function start(signedIn: boolean): Promise<Start> {
+	async function start(signedIn: boolean, relay: { responses?: FakeResponse[]; hold?: boolean } = {}): Promise<Start> {
 		const harness = await createHarness();
 		harnesses.push(harness);
 		const model = harness.getModel() as AgentConnectionModel;
@@ -134,6 +187,15 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		host.showError = (message) => statuses.push(`error: ${message}`);
 		host.ensureModelProviderConfigured = async () => true;
 		host.completeModelSelection = async () => {};
+		const pages: string[] = [];
+		// The real driver against a stand-in server; the page is recorded rather than opened, and nothing is copied.
+		host.createRelaySignInDriver = (setState, onLinked) =>
+			new RelaySignInDriver({
+				ports: relayServer(relay.responses ?? [], relay.hold),
+				setState,
+				openUrl: (url) => pages.push(url),
+				onLinked,
+			});
 		const opened = host.shouldRunOnboarding();
 		return {
 			host,
@@ -146,6 +208,7 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 			statuses,
 			loginProvider,
 			runLogin,
+			opened: pages,
 		};
 	}
 
@@ -167,10 +230,29 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		await vi.waitFor(() => expect(screen(first)).toContain("Spend cap: $25 per task, $100 per day"));
 		if (step === "cap") return;
 		menu.handleInput("\r"); // the cap shown
+		// This machine is not signed in to Relay, so the optional Relay account step comes before the last screen.
+		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
+		if (step === "relay") return;
+		skipRelay(first);
 		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("ready"));
 	}
 
-	it.each(["connect", "choose", "cap", "ready"] as const)(
+	/** "Skip for now", the second choice on the Relay account step. */
+	function skipRelay(first: Start): void {
+		first.menu().handleInput("\x1b[B");
+		first.menu().handleInput("\r");
+	}
+
+	const signInToRelay = () =>
+		saveRelayAccount({
+			server: "https://relay.test",
+			producerId: "producer:abc",
+			token: "cli-token",
+			githubLogin: "octocat",
+			linkedAt: "2026-09-25T12:00:00.000Z",
+		});
+
+	it.each(["connect", "choose", "cap", "relay", "ready"] as const)(
 		"opens on %s again at the next start when the terminal closed there",
 		async (step) => {
 			const first = await start(false);
@@ -261,6 +343,9 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		const menu = first.menu();
 		for (const key of "10 50") menu.handleInput(key);
 		menu.handleInput("\r");
+		// The Relay account step (this machine is not signed in) comes between the cap and the last screen.
+		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
+		skipRelay(first);
 		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("ready"));
 		const policy = JSON.parse(readFileSync(orgPolicyPath(agentDir), "utf8"));
 		expect(policy).toMatchObject({ version: 1, maxUsdPerTask: 10, maxUsdPerDay: 50 });
@@ -290,8 +375,130 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		const menu = first.menu();
 		for (const key of "none") menu.handleInput(key);
 		menu.handleInput("\r");
+		// The Relay account step (this machine is not signed in) comes between the cap and the last screen.
+		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
+		skipRelay(first);
 		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("ready"));
 		expect(existsSync(orgPolicyPath(agentDir))).toBe(false);
 		await vi.waitFor(() => expect(screen(first)).toContain("spend cap none"));
+	});
+
+	/* The optional Relay account step (first-run login, 25 Sep 2026): shown only to a machine not signed in to Relay,
+	   and never a wall. Skip, Esc and a sign-in that is stopped go on to the last screen, and one that fails offers Try
+	   again beside Skip for now. The last screen says where the account stands; first run itself is settled only by the
+	   last screen, as before. */
+	describe("the Relay account step", () => {
+		it("is not shown to a machine already signed in to Relay, and the last screen names the account", async () => {
+			signInToRelay();
+			const first = await start(false);
+			await walkTo(first, "cap");
+			first.menu().handleInput("\r"); // the cap shown
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			expect(screen(first)).toContain("▶ 04 ready");
+			expect(screen(first)).not.toContain("04 Relay account");
+			await vi.waitFor(() => expect(screen(first)).toContain("Relay account @octocat"));
+		});
+
+		it("goes on to the last screen on Skip, and says the machine is not signed in and how to sign in later", async () => {
+			const first = await start(false);
+			await walkTo(first, "relay");
+			const flat = screen(first);
+			expect(flat).toContain("Sign in with GitHub");
+			expect(flat).toContain("Skip for now");
+			skipRelay(first);
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			expect(screen(first)).toContain("Relay account not signed in; /account login signs in later");
+			expect(first.menu().isStepComplete("relay")).toBe(false);
+			// Skipping the step is not "not now": first run is still open, on its last screen.
+			expect(first.settings.getOnboardingShown()).toBe(false);
+			first.menu().handleInput("\r"); // Start coding
+			await expect(first.run).resolves.toBe(true);
+			expect(first.settings.getOnboardingShown()).toBe(true);
+			expect(loadRelayAccount()).toBeUndefined();
+		});
+
+		it("goes on to the last screen on Esc, before a sign-in and while one waits, and stops the wait", async () => {
+			const idle = await start(false);
+			await walkTo(idle, "relay");
+			idle.menu().handleInput("\x1b");
+			await vi.waitFor(() => expect(idle.menu().getActiveStep()).toBe("ready"));
+			expect(idle.settings.getOnboardingShown()).toBe(false);
+
+			const waiting = await start(false, { responses: [CHALLENGE, STARTED], hold: true });
+			await walkTo(waiting, "relay");
+			waiting.menu().handleInput("\r"); // Sign in with GitHub
+			await vi.waitFor(() => expect(screen(waiting)).toContain("RLAY-A1B2-C3D4"));
+			waiting.menu().handleInput("\x1b");
+			await vi.waitFor(() => expect(waiting.menu().getActiveStep()).toBe("ready"));
+			expect(screen(waiting)).toContain("Relay account not signed in");
+			expect(loadRelayAccount()).toBeUndefined();
+		});
+
+		/* A failed sign-in stays on its screen with Try again beside Skip for now, rather than jumping to the last step:
+		   one key retries it there. Skipping on from the failure still carries the reason to the last screen. */
+		it("stays on the step when the sign-in fails, says why, and Skip carries the reason to the last screen", async () => {
+			const first = await start(false, {
+				responses: [CHALLENGE, { status: 401, body: { error: "invalid_claim" } }],
+			});
+			await walkTo(first, "relay");
+			first.menu().handleInput("\r"); // Sign in with GitHub
+			await vi.waitFor(() => expect(screen(first)).toContain("Sign-in was refused"));
+			expect(first.menu().getActiveStep()).toBe("relay");
+			expect(screen(first)).toContain("Try again");
+			expect(screen(first)).toContain("Skip for now");
+			skipRelay(first);
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			await vi.waitFor(() => expect(screen(first)).toContain("Sign-in was refused"));
+			expect(screen(first)).toContain("/account login tries again.");
+			expect(loadRelayAccount()).toBeUndefined();
+		});
+
+		it("signs in on Try again after a failure", async () => {
+			const first = await start(false, {
+				responses: [CHALLENGE, { status: 401, body: { error: "invalid_claim" } }, CHALLENGE, STARTED, GRANTED],
+			});
+			await walkTo(first, "relay");
+			first.menu().handleInput("\r"); // Sign in with GitHub
+			await vi.waitFor(() => expect(screen(first)).toContain("Try again"));
+			first.menu().handleInput("\r"); // Try again
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
+			await vi.waitFor(() => expect(screen(first)).toContain("Relay account @octocat"));
+		});
+
+		it("signs in with GitHub, opening the page with the code filled in, and the last screen names the account", async () => {
+			const first = await start(false, { responses: [CHALLENGE, STARTED, GRANTED] });
+			await walkTo(first, "relay");
+			first.menu().handleInput("\r"); // Sign in with GitHub
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
+			expect(loadRelayAccount()).toMatchObject({ token: "cli-token", githubLogin: "octocat" });
+			expect(first.menu().isStepComplete("relay")).toBe(true);
+			await vi.waitFor(() => expect(screen(first)).toContain("Relay account @octocat"));
+			expect(first.statuses).toContain("Signed in to Relay as octocat.");
+		});
+
+		it("opens on the step again when the terminal closed there, or on the last screen once signed in since", async () => {
+			const first = await start(false);
+			await walkTo(first, "relay");
+			first.menu().handleInput("\x03");
+			await expect(first.run).resolves.toBe(true);
+			expect(savedStep()).toBe("relay");
+
+			expect((await start(true)).menu().getActiveStep()).toBe("relay");
+
+			// Signed in some other way in between (relay login, /account login): the step is not asked again.
+			signInToRelay();
+			const later = await start(true);
+			expect(later.menu().getActiveStep()).toBe("ready");
+			expect(screen(later)).not.toContain("04 Relay account");
+		});
+
+		it("goes back to the spend cap on the back key", async () => {
+			const first = await start(false);
+			await walkTo(first, "relay");
+			first.menu().handleInput("\x1b[D");
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("cap"));
+		});
 	});
 });
