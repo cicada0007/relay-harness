@@ -5,14 +5,23 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 
 /**
  * The decisions first-run onboarding walks a user through, in order: sign in to a model provider, choose a model,
- * set a spend cap, confirm.
+ * set a spend cap, sign in to Relay, confirm.
+ *
+ * The Relay account ("relay") is the one optional step, and only a machine not signed in to Relay is shown it
+ * (onboardingSteps). It links the machine to relayevals.com, so its plan and machines show up there; Relay runs
+ * without it, so skipping it, Esc, and a sign-in that fails or is stopped all go on to the last step.
  *
  * Still absent, deliberately: the mockup also drew a scan for other coding agents
  * to orchestrate. This product does not drive other agents, and a step that cannot
  * do what it says is worse than no step.
  */
-export const ONBOARDING_STEPS = ["connect", "choose", "cap", "ready"] as const;
+export const ONBOARDING_STEPS = ["connect", "choose", "cap", "relay", "ready"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+
+/** The steps this machine's first run walks: every one, less the Relay account when the machine is signed in. */
+export function onboardingSteps(signedInToRelay: boolean): OnboardingStep[] {
+	return ONBOARDING_STEPS.filter((step) => step !== "relay" || !signedInToRelay);
+}
 
 export interface OnboardingFlowOutcome {
 	/** Reached the final step and confirmed it. */
@@ -37,12 +46,17 @@ export function isOnboardingStep(value: unknown): value is OnboardingStep {
  *
  * Every step after "connect" needs a model provider; one signed out since, or a step name from another version, opens
  * on "connect" instead. With nothing saved, a provider already there (a key in the environment, a sign-in from before)
- * skips straight to choosing a model.
+ * skips straight to choosing a model. A step this run does not walk (the Relay account, on a machine signed in since
+ * it was left there) opens on the next one it does.
  */
-export function resumeOnboardingStep(saved: string | undefined, hasProvider: boolean): OnboardingStep {
+export function resumeOnboardingStep(
+	saved: string | undefined,
+	hasProvider: boolean,
+	steps: ReadonlyArray<OnboardingStep> = ONBOARDING_STEPS,
+): OnboardingStep {
 	if (!hasProvider) return "connect";
-	if (saved !== undefined && isOnboardingStep(saved)) return saved;
-	return "choose";
+	if (saved === undefined || !isOnboardingStep(saved)) return "choose";
+	return ONBOARDING_STEPS.slice(ONBOARDING_STEPS.indexOf(saved)).find((step) => steps.includes(step)) ?? "ready";
 }
 
 /** First run's welcome line (PLAN F1), in the terminal and in the panel's Get started. */

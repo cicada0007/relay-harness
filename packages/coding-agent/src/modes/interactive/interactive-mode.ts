@@ -120,7 +120,7 @@ import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/que
 import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
-import { isRelayAccountLinked, loadRelayAccount } from "../../core/relay-account/store.js";
+import { isRelayAccountLinked, loadRelayAccount, type RelayAccount } from "../../core/relay-account/store.js";
 import { type RelayAccountStatus, USAGE_REPORT_CONTENTS } from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
@@ -233,7 +233,7 @@ import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
 } from "./components/refinement-outcome-message.js";
-import { RelaySignInComponent } from "./components/relay-sign-in.js";
+import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState } from "./components/relay-sign-in.js";
 import { ScopedModelsSelectorComponent } from "./components/scoped-models-selector.js";
 import { SessionStripComponent } from "./components/session-strip.js";
 import { SettingsSelectorComponent } from "./components/settings-selector.js";
@@ -291,6 +291,7 @@ import {
 	getRecommendedModels,
 	type OnboardingFlowOutcome,
 	type OnboardingStep,
+	onboardingSteps,
 	parseSpendCapAnswer,
 	proposedSpendCap,
 	resumeOnboardingStep,
@@ -1956,7 +1957,8 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * First run: sign in to a model provider, choose a model, set a spend cap, confirm.
+	 * First run: sign in to a model provider, choose a model, set a spend cap, sign in to Relay (optional, and only on a
+	 * machine not signed in yet), confirm.
 	 *
 	 * This used to open the model menu directly, which meant a new user's first
 	 * screen was 1,144 models in alphabetical order, nearly all of them marked
@@ -1989,18 +1991,25 @@ export class InteractiveMode {
 			let handle: OverlayHandle | undefined;
 			let settled = false;
 			let removed = false;
+			// The Relay account is offered only to a machine not signed in to Relay yet; every other step is walked by all.
+			const steps = onboardingSteps(isRelayAccountLinked());
 			// Where the flow opens, computed once: the step it was left on, when that still makes sense. `lastStep`
 			// starts here rather than at a literal, so an abort on the very first screen reports the screen the user was
 			// actually looking at.
 			const initialStep: OnboardingStep = resumeOnboardingStep(
 				this.settingsManager.getOnboardingStep(),
 				this.connectionConfiguredProviders.size > 0,
+				steps,
 			);
 			let lastStep: OnboardingStep = initialStep;
 			let providerConnected = false;
 			// The spend cap is asked once per flow; changing the model afterwards goes straight back to the last step.
 			let capAnswered = false;
 			let capLine: string | undefined;
+			// The Relay account step's sign-in: made on its first "Sign in with GitHub", and stopped whenever the flow ends.
+			let relayDriver: RelaySignInDriver | undefined;
+			// Why that sign-in did not finish, said on the last screen, which the step goes on to either way.
+			let relayProblem: string | undefined;
 			let menu: OnboardingMenuComponent;
 			this.rememberOnboardingStep(initialStep);
 
@@ -2013,6 +2022,8 @@ export class InteractiveMode {
 			const finish = (end: "completed" | "not_now" | "left") => {
 				if (settled) return;
 				settled = true;
+				// Leaving must never leave a Relay sign-in polling behind it.
+				relayDriver?.dispose();
 				hide();
 				if (end === "not_now") {
 					this.showStatus(`Setup put off. /login signs in to a model provider whenever you are ready.`);
@@ -2028,6 +2039,20 @@ export class InteractiveMode {
 			// The connection test's timed line (PROV-03). Its status line goes to the chat, which this overlay covers, so
 			// the ready step repeats it.
 			let lastCheck: ProviderCheck | undefined;
+			// Read from the account file rather than remembered, so the row is right however the machine got signed in.
+			const relayAccountRow = () => {
+				const account = loadRelayAccount();
+				return {
+					label: "Relay account",
+					value: account
+						? account.githubLogin
+							? `@${account.githubLogin}`
+							: "signed in"
+						: relayProblem
+							? `not signed in. ${relayProblem} /account login tries again.`
+							: "not signed in; /account login signs in later",
+				};
+			};
 			const summariseRows = (): OnboardingReadySummary => {
 				const model = this.getCurrentModel();
 				const providers = [...this.connectionConfiguredProviders];
@@ -2039,6 +2064,7 @@ export class InteractiveMode {
 							: []),
 						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
 						...(capLine ? [{ label: "spend cap", value: capLine }] : []),
+						relayAccountRow(),
 						{ label: "config", value: getAgentDir() },
 					],
 					...(readyWarning ? { warning: readyWarning } : {}),
@@ -2123,6 +2149,44 @@ export class InteractiveMode {
 					.then(connected)
 					.catch(failed);
 			};
+			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so every way out of it goes on to the last step: Skip,
+			   Esc, Continue, a sign-in that finishes, and one that fails or is stopped. Only back and the interrupt key go
+			   anywhere else, as on every step. */
+			const relayState = (state: RelaySignInState) => {
+				if (settled) return;
+				menu.setRelaySignInState(state);
+				if (state.phase === "linked") {
+					relayProblem = undefined;
+					menu.markStepComplete("relay");
+					goTo("ready");
+				} else if (state.phase === "failed") {
+					relayProblem = state.message;
+					goTo("ready");
+				}
+			};
+			const relayAction = (action: RelaySignInAction) => {
+				if (settled) return;
+				switch (action) {
+					case "sign-in":
+						relayDriver ??= this.createRelaySignInDriver(relayState, (account) => {
+							if (settled) return;
+							this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
+						});
+						void relayDriver.start();
+						return;
+					case "open-browser":
+						relayDriver?.openVerificationPage();
+						return;
+					case "cancel":
+						relayDriver?.cancel();
+						goTo("ready");
+						return;
+					case "skip":
+					case "continue":
+						goTo("ready");
+						return;
+				}
+			};
 			const saveSpendCap = async (answer: string) => {
 				const parsed = parseSpendCapAnswer(answer, proposal);
 				if (parsed.kind === "invalid") {
@@ -2148,7 +2212,7 @@ export class InteractiveMode {
 				if (settled) return;
 				capAnswered = true;
 				menu.markStepComplete("cap");
-				goTo("ready");
+				goTo(steps.includes("relay") ? "relay" : "ready");
 			};
 
 			menu = new OnboardingMenuComponent({
@@ -2165,6 +2229,7 @@ export class InteractiveMode {
 				configuredProviders: this.connectionConfiguredProviders,
 				currentModel: this.getCurrentModel(),
 				readySummary: summariseRows(),
+				steps,
 				initialStep,
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
@@ -2191,6 +2256,8 @@ export class InteractiveMode {
 				onSpendCap: (answer) => {
 					void saveSpendCap(answer);
 				},
+				onRelayAction: relayAction,
+				relayOpenBrowser: noBrowser === undefined,
 				onReadyChoice: (choice) => {
 					if (choice === "Change model") {
 						goTo("choose");
@@ -2202,7 +2269,11 @@ export class InteractiveMode {
 				onBack: () => {
 					if (lastStep === "choose") goTo("connect");
 					else if (lastStep === "cap") goTo("choose");
-					else if (lastStep === "ready") goTo("cap");
+					else if (lastStep === "relay") {
+						// Back from a sign-in in flight stops it; the step opens on its first screen again.
+						relayDriver?.cancel();
+						goTo("cap");
+					} else if (lastStep === "ready") goTo(steps.includes("relay") ? "relay" : "cap");
 				},
 				onCancel: () => finish("not_now"),
 				onLeave: () => finish("left"),
@@ -2237,6 +2308,23 @@ export class InteractiveMode {
 	}
 
 	/**
+	 * The Relay device sign-in wired to this terminal, for `/account login` and first run's Relay account step: the page
+	 * opened only where a browser can be used (PROV-06), and the code put on the clipboard.
+	 */
+	private createRelaySignInDriver(
+		setState: (state: RelaySignInState) => void,
+		onLinked: (account: RelayAccount) => void,
+	): RelaySignInDriver {
+		return new RelaySignInDriver({
+			ports: this.createRelaySignInPorts(),
+			setState,
+			openUrl: detectNoBrowser() === undefined ? openUrl : () => {},
+			copyCode: (code) => copyDeviceCode(code),
+			onLinked,
+		});
+	}
+
+	/**
 	 * `/account login`: the device sign-in screen, as its own overlay.
 	 *
 	 * Opens on "linked" when the machine is already signed in, so the same screen
@@ -2261,19 +2349,16 @@ export class InteractiveMode {
 				resolve();
 			};
 
-			const driver = new RelaySignInDriver({
-				ports: this.createRelaySignInPorts(),
-				setState: (state) => {
+			const driver = this.createRelaySignInDriver(
+				(state) => {
 					if (!settled) component.setState(state);
 				},
-				openUrl: browser ? openUrl : () => {},
-				copyCode: (code) => copyDeviceCode(code),
-				onLinked: (account) => {
+				(account) => {
 					if (!settled) {
 						this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
 					}
 				},
-			});
+			);
 
 			const component = new RelaySignInComponent(
 				existing

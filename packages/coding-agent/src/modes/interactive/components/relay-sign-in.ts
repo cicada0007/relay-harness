@@ -41,6 +41,10 @@ export interface RelaySignInOptions {
 	getRows?: () => number;
 	/** False where no browser can be used (SSH, CI, no display): "Open the page again" is not offered. */
 	openBrowser?: boolean;
+	/** In place of the line under the title, where the screen is a step of something else (first run). */
+	subtitle?: string;
+	/** The skip hint names Esc alone: in first run the interrupt key leaves the whole setup part-way instead. */
+	escapeOnlyHint?: boolean;
 }
 
 interface Choice {
@@ -114,7 +118,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 		this.panel = new MenuPanel({
 			title: "Sign in to Relay",
-			subtitle: "Links this machine to your account. Relay works without it.",
+			subtitle: options.subtitle ?? "Links this machine to your account. Relay works without it.",
 		});
 		this.addChild(this.panel);
 		if (options.header) this.panel.addChild(options.header);
@@ -127,7 +131,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 		this.panel.addChild(new Spacer(1));
 		this.panel.addChild(
 			new Text(
-				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "skip")}`,
+				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "skip", { primaryOnly: options.escapeOnlyHint === true })}`,
 				1,
 				0,
 			),

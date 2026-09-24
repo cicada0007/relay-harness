@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	shutdownCalls: [] as Array<[boolean, boolean]>,
 	mcpCommands: [] as string[][],
 	logoutCommands: [] as string[][],
+	loginCommands: [] as string[][],
 }));
 
 // The real sign-out is relay-logout.test.ts's, against a scratch account. Here
@@ -16,6 +17,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../src/cli/logout-command.js", () => ({
 	runLogoutCommand: async (args: string[]) => {
 		mocks.logoutCommands.push(args);
+		return 0;
+	},
+}));
+
+// The real sign-in is relay-upgrade.test.ts's, against a stand-in server. Here only the routing is checked.
+vi.mock("../src/cli/login-command.js", () => ({
+	runLoginCommand: async (args: string[]) => {
+		mocks.loginCommands.push(args);
 		return 0;
 	},
 }));
@@ -79,6 +88,7 @@ describe("public command routing", () => {
 		mocks.shutdownCalls.length = 0;
 		mocks.mcpCommands.length = 0;
 		mocks.logoutCommands.length = 0;
+		mocks.loginCommands.length = 0;
 		process.exitCode = undefined;
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
@@ -182,6 +192,26 @@ describe("public command routing", () => {
 		const help = formatCommandHelp(["logout"]) ?? "";
 		expect(help).toContain(`${APP_NAME} logout`);
 		expect(help).toContain("Model providers stay signed in");
+	});
+
+	it("routes relay login to Relay's sign-in, as a command rather than a prompt to the agent", async () => {
+		expect(PUBLIC_COMMAND_NAMES.has("login")).toBe(true);
+		await expect(handlePublicCommand(["login"])).resolves.toMatchObject({ handled: true });
+		expect(mocks.loginCommands).toEqual([[]]);
+		expect(process.exitCode).toBeUndefined();
+
+		expect(formatTopLevelHelp()).toMatch(/\n {2}login\s+Sign this machine in to your Relay account \(optional\)/u);
+		await expect(handlePublicCommand(["help", "login"])).resolves.toMatchObject({ handled: true });
+		await expect(handlePublicCommand(["login", "--help"])).resolves.toMatchObject({ handled: true });
+		const help = vi
+			.mocked(console.log)
+			.mock.calls.map((call) => String(call[0]))
+			.join("\n");
+		expect(help).toContain(`Usage:\n  ${APP_NAME} login`);
+		expect(help).toContain("/login inside the agent connects a model provider");
+		// Help is printed, not a sign-in started.
+		expect(mocks.loginCommands).toEqual([[]]);
+		expect(process.exitCode).toBeUndefined();
 	});
 
 	it("routes MCP management without entering agent startup", async () => {

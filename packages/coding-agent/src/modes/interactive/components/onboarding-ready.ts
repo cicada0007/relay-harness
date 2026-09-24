@@ -65,7 +65,7 @@ export class OnboardingReadyComponent extends Container implements Focusable {
 
 		this.panel = new MenuPanel({
 			title: "Relay is ready",
-			subtitle: "You can change any of this later with /login, /model and /relay.",
+			subtitle: "You can change any of this later with /login, /model and /account.",
 		});
 		this.addChild(this.panel);
 		if (options.header) {

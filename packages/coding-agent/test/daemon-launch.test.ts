@@ -216,6 +216,8 @@ describe("shouldStartDaemonEarly", () => {
 		["version", ["--version"]],
 		["model listing", ["--list-models"]],
 		["management command after global flags", ["--daemon-socket", "/tmp/prime.sock", "status"]],
+		// It used to start the daemon and reach the agent as the prompt "login".
+		["relay login", ["login"]],
 		["startup benchmark", []],
 	])("does not start early for %s", (label, args) => {
 		expect(shouldStartDaemonEarly(args, label === "startup benchmark")).toBe(false);

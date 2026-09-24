@@ -32,14 +32,23 @@ import {
 	type OnboardingReadySummary,
 } from "./onboarding-ready.js";
 import { OnboardingSpendCapComponent } from "./onboarding-spend-cap.js";
+import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState } from "./relay-sign-in.js";
 
-/** "Sign in" for providers, as PLAN §9 has it; "connect" is kept for repositories. */
+/**
+ * The first step is named for what it connects, a model provider: with a Relay account step on the same bar, "sign
+ * in" alone read as either of the two sign-ins. "Connect" is still kept for repositories (PLAN §9).
+ */
 const STEP_LABELS: Record<OnboardingStep, string> = {
-	connect: "sign in",
+	connect: "model provider",
 	choose: "model",
 	cap: "spend cap",
+	relay: "Relay account",
 	ready: "ready",
 };
+
+/** What the Relay account step is for, said once and as optional; the screen's own body keeps the privacy sentence. */
+const RELAY_STEP_SUBTITLE =
+	"Optional. Links this machine to your Relay account, so your plan and machines show up at relayevals.com.";
 
 /**
  * The rows after the sign-ins on the first list: the API key (D-64), after every subscription and never pre-selected,
@@ -64,6 +73,7 @@ const ONBOARDING_ALL_PROVIDER_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
  */
 class OnboardingStepBar implements Component {
 	constructor(
+		private readonly steps: ReadonlyArray<OnboardingStep>,
 		private readonly getActiveStep: () => OnboardingStep,
 		private readonly isComplete: (step: OnboardingStep) => boolean,
 	) {}
@@ -79,7 +89,7 @@ class OnboardingStepBar implements Component {
 	private getLines(width: number): string[] {
 		const safeWidth = Math.max(1, width);
 		const active = this.getActiveStep();
-		const labels = ONBOARDING_STEPS.map((step, index) => {
+		const labels = this.steps.map((step, index) => {
 			const number = String(index + 1).padStart(2, "0");
 			if (step === active) {
 				return theme.bold(theme.fg("accent", `▶ ${number} ${STEP_LABELS[step]}`));
@@ -92,8 +102,10 @@ class OnboardingStepBar implements Component {
 		const lines = this.wrapItems(labels, theme.fg("muted", "   "), safeWidth);
 		const backKey = keyText("app.modal.back", { primaryOnly: true });
 		const cancelKey = keyText("tui.select.cancel", { primaryOnly: true });
-		// Esc is the explicit "not now" (PLAN §9): it settles first run as surely as finishing it.
-		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", " not now")}`;
+		// Esc is the explicit "not now" (PLAN §9): it settles first run as surely as finishing it. On the optional Relay
+		// account it skips that step alone, and the last step follows.
+		const cancelWord = active === "relay" ? " skip" : " not now";
+		const hint = `${theme.fg("dim", backKey)}${theme.fg("muted", " back · ")}${theme.fg("dim", cancelKey)}${theme.fg("muted", cancelWord)}`;
 		return [...lines, ...wrapTextWithAnsi(hint, safeWidth)];
 	}
 
@@ -129,6 +141,8 @@ export interface OnboardingMenuOptions {
 	configuredProviders: ReadonlySet<string>;
 	currentModel: Model<Api> | undefined;
 	readySummary: OnboardingReadySummary;
+	/** The steps this run walks, in order: every one unless the caller leaves the Relay account out. */
+	steps?: ReadonlyArray<OnboardingStep>;
 	initialStep: OnboardingStep;
 	getRows?: () => number;
 	requestRender: () => void;
@@ -142,6 +156,10 @@ export interface OnboardingMenuOptions {
 	onSelectModel: (model: Model<Api>) => void;
 	/** The answer typed at the spend-cap step, empty for the default shown. */
 	onSpendCap: (answer: string) => void;
+	/** A choice on the Relay account step's sign-in screen; the caller runs the sign-in and sends back its states. */
+	onRelayAction: (action: RelaySignInAction) => void;
+	/** False where no browser can be used: the Relay account step offers no page to open again. */
+	relayOpenBrowser?: boolean;
 	onReadyChoice: (choice: OnboardingReadyChoice) => void;
 	onBack: () => void;
 	/** Esc: "not now", which settles first run. */
@@ -151,7 +169,7 @@ export interface OnboardingMenuOptions {
 }
 
 /**
- * First-run setup as four steps in one mounted overlay.
+ * First-run setup as four or five steps in one mounted overlay.
  *
  * The bodies are built once and swapped, exactly as ConfigurationMenuComponent
  * swaps tabs. This is not a stylistic choice: a stack of overlays would have to
@@ -166,6 +184,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		connectAll: OAuthSelectorComponent;
 		choose: ModelSelectorComponent;
 		cap: OnboardingSpendCapComponent;
+		relay: RelaySignInComponent;
 		ready: OnboardingReadyComponent;
 	};
 	private activeStep: OnboardingStep;
@@ -178,11 +197,13 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	constructor(private readonly options: OnboardingMenuOptions) {
 		super();
 		this.activeStep = options.initialStep;
-		// Opening part-way (resumed, or with a provider already there) means the steps before it were done.
+		// Opening part-way (resumed, or with a provider already there) means the steps before it were done. Not the Relay
+		// account: a machine still on the bar was not signed in, so that step was skipped, not done.
 		for (const step of ONBOARDING_STEPS.slice(0, ONBOARDING_STEPS.indexOf(options.initialStep))) {
-			this.completed.add(step);
+			if (step !== "relay") this.completed.add(step);
 		}
 		const stepBar = new OnboardingStepBar(
+			options.steps ?? ONBOARDING_STEPS,
 			() => this.activeStep,
 			(step) => this.completed.has(step),
 		);
@@ -257,13 +278,22 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			},
 		);
 		const cap = new OnboardingSpendCapComponent(options.onSpendCap, options.onCancel, { header: stepBar });
+		// The same sign-in screen as /account login, under the step bar.
+		const relay = new RelaySignInComponent({ phase: "idle" }, options.onRelayAction, {
+			header: stepBar,
+			getHeaderRows,
+			getRows: options.getRows,
+			openBrowser: options.relayOpenBrowser ?? true,
+			subtitle: RELAY_STEP_SUBTITLE,
+			escapeOnlyHint: true,
+		});
 		const ready = new OnboardingReadyComponent(options.readySummary, options.onReadyChoice, options.onCancel, {
 			header: stepBar,
 			getHeaderRows,
 			getRows: options.getRows,
 		});
 
-		this.bodies = { connect, connectAll, choose, cap, ready };
+		this.bodies = { connect, connectAll, choose, cap, relay, ready };
 		this.addChild(this.activeBody);
 	}
 
@@ -271,12 +301,14 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		| OAuthSelectorComponent
 		| ModelSelectorComponent
 		| OnboardingSpendCapComponent
+		| RelaySignInComponent
 		| OnboardingReadyComponent {
 		if (this.activeStep === "connect") {
 			return this.showingAllProviders ? this.bodies.connectAll : this.bodies.connect;
 		}
 		if (this.activeStep === "choose") return this.bodies.choose;
 		if (this.activeStep === "cap") return this.bodies.cap;
+		if (this.activeStep === "relay") return this.bodies.relay;
 		return this.bodies.ready;
 	}
 
@@ -366,6 +398,12 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	/** Why the spend-cap answer was not taken; the step stays open. */
 	showSpendCapProblem(message: string): void {
 		this.bodies.cap.showProblem(message);
+		this.options.requestRender();
+	}
+
+	/** The Relay account step's sign-in, as its driver reports it. */
+	setRelaySignInState(state: RelaySignInState): void {
+		this.bodies.relay.setState(state);
 		this.options.requestRender();
 	}
 

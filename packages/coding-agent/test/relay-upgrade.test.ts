@@ -1,5 +1,6 @@
 /**
- * ACCT-03: `relay upgrade` signs the machine in first, at a plain terminal (LOGIN_PLAN §3 P1).
+ * ACCT-03: `relay upgrade` signs the machine in first, at a plain terminal (LOGIN_PLAN §3 P1). `relay login` is the
+ * same sign-in on its own, with a welcome in front of it (first-run login, 25 Sep 2026).
  *
  * The sign-in is the real driver against a fake server whose clock only moves when the client sleeps; the keys, the
  * clipboard and the browser are stand-ins; the account is written to a scratch agent folder. Nothing reaches
@@ -10,11 +11,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type LoginCommandOptions, runLoginCommand } from "../src/cli/login-command.js";
 import { runUpgradeCommand, type UpgradeCommandOptions } from "../src/cli/plan-command.js";
 import { signInAtTerminal, type TerminalKeys, type TerminalSignInOutcome } from "../src/cli/relay-sign-in-terminal.js";
 import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
-import { loadRelayAccount } from "../src/core/relay-account/store.js";
+import { loadRelayAccount, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { RELAY_CODE_REQUEST } from "../src/modes/interactive/relay-sign-in-flow.js";
 import type { ClipboardTarget } from "../src/utils/clipboard.js";
 
@@ -52,6 +54,11 @@ const STARTED = {
 	},
 };
 const STARTED_AGAIN = { status: 200, body: { ...STARTED.body, device_code: "dc-2", user_code: "RLAY-E5F6-G7H8" } };
+/** A server that also sends the page with the code filled in (RFC 8628 §3.3.1). */
+const STARTED_PREFILLED = {
+	status: 200,
+	body: { ...STARTED.body, verification_uri_complete: "https://relay.test/device?code=RLAY-A1B2-C3D4" },
+};
 const PENDING = { status: 400, body: { error: "authorization_pending" } };
 const GRANTED = {
 	status: 200,
@@ -204,6 +211,16 @@ describe("the Relay sign-in at a plain terminal", () => {
 		expect(outcome.kind).toBe("failed");
 		expect(run.output()).toContain("Sign-in was refused");
 	});
+
+	it("opens the page with the code already in it where the server sends one, and prints the short page", async () => {
+		const run = terminal([CHALLENGE, STARTED_PREFILLED, GRANTED]);
+
+		await expect(run.outcome).resolves.toMatchObject({ kind: "linked" });
+		expect(run.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
+		// The printed page stays the short one, typed on another device, with the code beside it.
+		expect(run.output()).toContain("  Open   https://relay.test/device   (on any device)");
+		expect(run.output()).not.toContain("?code=");
+	});
 });
 
 describe("relay upgrade", () => {
@@ -299,5 +316,122 @@ describe("relay upgrade", () => {
 		}
 		expect(run.signIn).not.toHaveBeenCalled();
 		expect(run.opened).toEqual([]);
+	});
+});
+
+describe("relay login", () => {
+	function capture(options: LoginCommandOptions = {}) {
+		const logs: string[] = [];
+		const errors: string[] = [];
+		const signIn = vi.fn(async (): Promise<TerminalSignInOutcome> => ({ kind: "linked", account: "octocat" }));
+		const merged: LoginCommandOptions = {
+			log: (line) => logs.push(line),
+			error: (line) => errors.push(line),
+			signIn,
+			env: {},
+			...options,
+		};
+		return { options: merged, logs, errors, signIn };
+	}
+
+	it("says who a signed-in machine is signed in as, and how to switch, and signs nothing in", async () => {
+		saveRelayAccount({
+			server: "https://relay.test",
+			producerId: "producer:abc",
+			token: "cli-token",
+			githubLogin: "octocat",
+			linkedAt: "2026-09-25T12:00:00.000Z",
+		});
+		const run = capture({ interactive: false });
+
+		expect(await runLoginCommand([], run.options)).toBe(0);
+
+		expect(run.signIn).not.toHaveBeenCalled();
+		expect(run.logs).toEqual([
+			"Signed in to Relay as @octocat.",
+			`To use another account, run \`${APP_NAME} logout\`, then \`${APP_NAME} login\`.`,
+		]);
+		expect(run.errors).toEqual([]);
+	});
+
+	it("welcomes, names the model's sign-in apart, signs in at the terminal and says what to do next", async () => {
+		let sign: ReturnType<typeof terminal> | undefined;
+		const run = capture({
+			interactive: true,
+			signIn: () => {
+				sign = terminal([CHALLENGE, STARTED_PREFILLED, PENDING, GRANTED]);
+				return sign.outcome;
+			},
+		});
+
+		expect(await runLoginCommand([], run.options)).toBe(0);
+
+		expect(run.logs.slice(0, 3)).toEqual([
+			"Sign in to Relay",
+			`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login.`,
+			"Signing in reports what each session costs to your account: counts and money, never your code.",
+		]);
+		expect(sign?.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
+		expect(sign?.output()).toContain("  Code   RLAY-A1B2-C3D4");
+		expect(sign?.output()).toContain("Signed in to Relay as @octocat.");
+		expect(run.logs.slice(-3)).toEqual([
+			"Next:",
+			"  cd your-project",
+			`  ${APP_NAME}    connect a model and start coding`,
+		]);
+		expect(loadRelayAccount()).toMatchObject({ token: "cli-token", githubLogin: "octocat" });
+		expect(run.errors).toEqual([]);
+	});
+
+	it("says calmly how to try again when the sign-in is stopped or fails", async () => {
+		for (const outcome of [
+			{ kind: "cancelled" },
+			{ kind: "failed", message: "Sign-in was refused." },
+		] satisfies TerminalSignInOutcome[]) {
+			const run = capture({ interactive: true, signIn: async () => outcome });
+
+			expect(await runLoginCommand([], run.options)).toBe(1);
+
+			expect(run.errors).toEqual([
+				`Not signed in. Run \`${APP_NAME} login\` to try again; ${APP_NAME} works without it.`,
+			]);
+			expect(run.logs).not.toContain("Next:");
+		}
+		expect(loadRelayAccount()).toBeUndefined();
+	});
+
+	it("refuses a run nobody is watching, and says what to run, before asking anything of the network", async () => {
+		const run = capture({ interactive: false });
+
+		expect(await runLoginCommand([], run.options)).toBe(1);
+
+		expect(run.signIn).not.toHaveBeenCalled();
+		expect(run.logs).toEqual([]);
+		expect(run.errors).toEqual([
+			"Signing in to Relay needs a person at a terminal, to approve a code in the browser.",
+			`Run \`${APP_NAME} login\` in a terminal, or use /account login inside ${APP_NAME}.`,
+		]);
+	});
+
+	it("reads CI as nobody watching, even at a terminal, as relay upgrade does", async () => {
+		const run = capture({ env: { CI: "true" } });
+		const saved = [process.stdin, process.stdout].map((stream) => Object.getOwnPropertyDescriptor(stream, "isTTY"));
+		for (const stream of [process.stdin, process.stdout]) {
+			Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+		}
+		try {
+			expect(await runLoginCommand([], run.options)).toBe(1);
+		} finally {
+			[process.stdin, process.stdout].forEach((stream, index) => {
+				const descriptor = saved[index];
+				if (descriptor) Object.defineProperty(stream, "isTTY", descriptor);
+				else Reflect.deleteProperty(stream, "isTTY");
+			});
+		}
+		expect(run.signIn).not.toHaveBeenCalled();
+	});
+
+	it("takes no arguments", async () => {
+		await expect(runLoginCommand(["octocat"], capture().options)).rejects.toThrow(`Usage: ${APP_NAME} login`);
 	});
 });

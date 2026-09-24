@@ -10,6 +10,7 @@ import {
 	getConnectProviderOptions,
 	getRecommendedModels,
 	ONBOARDING_STEPS,
+	onboardingSteps,
 	parseSpendCapAnswer,
 	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
@@ -179,6 +180,20 @@ describe("resumeOnboardingStep", () => {
 	it("starts fresh at choosing a model when a provider is already there", () => {
 		expect(resumeOnboardingStep(undefined, true)).toBe("choose");
 		expect(resumeOnboardingStep(undefined, false)).toBe("connect");
+	});
+
+	it("opens on the last screen when it was left on the Relay account and the machine has signed in since", () => {
+		expect(resumeOnboardingStep("relay", true, onboardingSteps(false))).toBe("relay");
+		expect(resumeOnboardingStep("relay", true, onboardingSteps(true))).toBe("ready");
+		expect(resumeOnboardingStep("cap", true, onboardingSteps(true))).toBe("cap");
+		expect(resumeOnboardingStep("relay", false, onboardingSteps(true))).toBe("connect");
+	});
+});
+
+describe("onboardingSteps", () => {
+	it("offers the Relay account, before the last screen, only to a machine not signed in to Relay", () => {
+		expect(onboardingSteps(false)).toEqual(["connect", "choose", "cap", "relay", "ready"]);
+		expect(onboardingSteps(true)).toEqual(["connect", "choose", "cap", "ready"]);
 	});
 });
 
