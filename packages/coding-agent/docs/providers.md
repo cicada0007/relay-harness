@@ -263,8 +263,8 @@ Testing… ok (claude-haiku-4-5 responded in 1.2 s)
 
 Relay's model list has three layers, and a later one wins:
 
-1. **The list this release ships.** It is built from the curated model catalogue at [PrimeIntellect-ai/prime-agent-catalog](https://github.com/PrimeIntellect-ai/prime-agent-catalog) when the release is made. A fresh install, an offline machine and the first start before any download use it.
-2. **The list Relay downloads.** Relay asks relayevals.com for the current catalogue, a mirror of the same file that is updated hourly. It asks in the background when a terminal starts, when a daemon worker starts, and when `/model` opens, and at most once an hour; it never delays startup. The last good copy is kept in `~/.relay/agent/catalog/models.json`, so a model that appeared yesterday is there today, offline too.
+1. **The list this release ships.** It is built from a curated public model catalogue when the release is made. A fresh install, an offline machine and the first start before any download use it.
+2. **The list Relay downloads.** Relay asks relayevals.com for the current catalogue, a copy of the same curated file that relayevals.com updates hourly. It asks in the background when a terminal starts, when a daemon worker starts, and when `/model` opens, and at most once an hour; it never delays startup. The last good copy is kept in `~/.relay/agent/catalog/models.json`, so a model that appeared yesterday is there today, offline too.
    - A download can add models and correct names, prices, context windows and thinking levels.
    - It never removes a model the release ships, so a `--model` you rely on keeps working.
    - It can never change where your credentials are sent. A downloaded model is used only on a provider endpoint (API and base URL) the release already has, with the release's own headers.

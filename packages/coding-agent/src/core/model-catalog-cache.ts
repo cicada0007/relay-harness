@@ -283,7 +283,7 @@ export interface ModelCatalogRefreshOptions {
 	cachePath: string;
 	/** The catalogue URL, usually `resolveModelCatalogUrl()`. Undefined asks nothing. */
 	url: string | undefined;
-	/** Injected so tests never reach the network. Production passes `globalThis.fetch`. */
+	/** Injected so tests never reach the network. The CLI entry points pass the global fetch. */
 	fetch: typeof fetch;
 	env?: NodeJS.ProcessEnv;
 	now?: () => number;
