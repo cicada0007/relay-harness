@@ -373,9 +373,11 @@ function readOpenAICodexAccountId(token: string): string | undefined {
  * through `getExecutableModels()` and lose the model, while `/model` reads the unfiltered `getAvailable()`
  * and keeps offering it.
  *
- * Catalog behaviour measured 2026-08-13; see #702.
+ * Catalog behaviour measured 2026-08-13; see #702. Raised to 0.153.4 on 25 Sep 2026, the version upstream
+ * prime-agent reports since adding GPT-6 Astra to the Codex catalog (prime-agent #2074): at 0.147.0 the catalogue
+ * listed gpt-6-astra, sol and luna for ChatGPT sign-ins and this discovery dropped them.
  */
-const OPENAI_CODEX_CLIENT_VERSION = "0.147.0";
+const OPENAI_CODEX_CLIENT_VERSION = "0.153.4";
 
 function openAICodexModelsUrl(baseUrl: string): string {
 	const normalized = baseUrl.replace(/\/+$/, "");
