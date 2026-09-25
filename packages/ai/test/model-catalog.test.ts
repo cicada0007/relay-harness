@@ -144,10 +144,14 @@ describe("isModelCompat", () => {
 describe("the bundled catalogue", () => {
 	it("has the models that were missing before the sync from upstream", () => {
 		// The 25 Sep 2026 report: Opus 5.5 and GPT-6 Astra were out, and nothing brought them in without a release.
-		expect(getModel("anthropic", "claude-opus-5-5" as never)).toMatchObject({ id: "claude-opus-5-5" });
-		expect(getModel("openai", "gpt-6-astra" as never)).toMatchObject({ id: "gpt-6-astra" });
-		expect(getModel("openai-codex", "gpt-6-astra" as never)).toMatchObject({ id: "gpt-6-astra" });
-		expect(getModel("github-copilot", "gpt-6-astra" as never)).toMatchObject({ id: "gpt-6-astra" });
+		expect(getModel("anthropic", "claude-opus-5-5")).toMatchObject({ id: "claude-opus-5-5" });
+		expect(getModel("openai", "gpt-6-astra")).toMatchObject({ id: "gpt-6-astra" });
+		expect(getModel("openai-codex", "gpt-6-astra")).toMatchObject({ id: "gpt-6-astra" });
+		expect(getModel("github-copilot", "gpt-6-astra")).toMatchObject({ id: "gpt-6-astra" });
+		for (const id of ["gpt-6-sol", "gpt-6-luna"] as const) {
+			expect(getModel("openai", id)).toMatchObject({ id });
+			expect(getModel("openai-codex", id)).toMatchObject({ id });
+		}
 	});
 
 	it("still has a model for every KnownProvider", () => {

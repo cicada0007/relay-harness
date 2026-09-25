@@ -361,9 +361,10 @@ function readOpenAICodexAccountId(token: string): string | undefined {
  * than an error. Relay's own package version is far below the Codex CLI's version line, so it must
  * report a supported Codex client version here instead.
  *
- * Shipping a new Codex model takes two edits, and both are required:
- * 1. Add the model to `codexModels` in `packages/ai/scripts/generate-models.ts` and regenerate. That list is
- *    explicit, not fetched, so an unlisted model does not exist for Relay at all.
+ * Shipping a new Codex model takes two steps, and both are required:
+ * 1. The model must be in the model catalogue: upstream's curated catalog.v1.json, which relay downloads at
+ *    runtime (core/model-catalog-cache.ts) and `npm run sync-models -w @relay/ai` compiles in. A model the
+ *    catalogue does not list does not exist for Relay at all.
  * 2. Raise this constant to a Codex CLI release whose catalog includes that model. `getExecutableModels()`
  *    below intersects the registry with the discovered catalog, so a listed model the catalog omits is
  *    dropped.
