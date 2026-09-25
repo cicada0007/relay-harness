@@ -1,1 +1,0 @@
-- ChatGPT sign-ins now list GPT-6 Astra, Sol and Luna: the Codex model discovery reports client version 0.153.4, which the Codex catalog requires for them.
