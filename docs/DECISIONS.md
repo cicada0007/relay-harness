@@ -1330,3 +1330,36 @@ The remaining work is about 200 days in 66 slices, each under five days, each sh
 **Left open, for its own decision:**
 - `/api/entitlements/refresh` still issues signed team-member certificates, although D-02 says entitlements stay deleted. It needs either a recorded reason or removal.
 - Keychain storage must be tested with detached and headless processes before it replaces `auth.json`: the unattended runner, the daemon, the remote agent, launchd and SSH sessions. A background process can be refused keychain access, and that would break unattended runs, the core Pro feature.
+
+## 2026-09-25
+
+### D-65 The model catalogue updates itself, and cannot move a key
+
+Decided 25 Sep 2026, after the founder's "new model is not updated like opus 5.5, astra 5.6 etc.".
+
+**Context.**
+- Relay's models came only from `packages/ai/src/models.generated.ts`, compiled into each release and last refreshed on 10 Sep. It had no `claude-opus-5-5`, no `gpt-6-sol` or `gpt-6-luna`, and no GPT-6 model on ChatGPT (Codex).
+- The weekly `refresh-models.yml` could not fix that. Its 14 Sep PR was never merged, its 21 Sep run produced a file that failed to compile (TS2536: a `KnownProvider` had vanished), and a model still reached people only after a PR, a merge and a release. The repository is private and its Actions budget is $0.
+- Upstream (prime-agent #2507, 22 Sep) moved to a curated catalogue repository, `PrimeIntellect-ai/prime-agent-catalog`, that its CLI fetches at runtime.
+
+**Decision.**
+- **Relay downloads the catalogue.** It reads `${DOWNLOAD_BASE_URL}/models/catalog.v1.json` on relayevals.com, which the relay-downloads-router worker mirrors hourly from upstream. The mirror is the kill switch: a bad upstream push can be frozen there without a release.
+  - It asks in the background at interactive start, when a daemon worker starts and when `/model` opens. It asks at most once an hour across every relay process, because the time of the attempt is written to disk before asking.
+  - The request is a plain GET with `If-None-Match`: no token, no machine id, no user agent of ours. It has a 5 s timeout, an 8 MB cap and `redirect: "error"`.
+  - The last good copy is kept at `<agentDir>/catalog/models.json` (written atomically, mode 0600). The registry reads it synchronously whenever it loads, so a model fetched yesterday resolves at startup today.
+- **A catalogue can add models and correct prices. It can never change where credentials go.** A downloaded model is kept only when its (provider, api, baseUrl) is exactly a transport a bundled model uses, and its api, baseUrl and headers are then the bundled model's. This holds even if the mirror is wrong or compromised, so it lives in the CLI (`core/provider-model-catalog.ts`).
+- **What merges, and what wins.** The build's list, then the download, then `models.json`, which wins over both.
+  - A download corrects a bundled model's name, reasoning, thinking levels, input, prices and windows. The bundled model keeps its own api, baseUrl, headers and compat.
+  - It adds ids the build does not have. A new model's `compat` must use flags this build types; routing preferences (`openRouterRouting`, `vercelGatewayRouting`) are refused, because which upstream providers see a person's prompts is their choice.
+  - It never removes a bundled model, so a pinned `--model` never breaks overnight.
+- **The newer price sheet wins.** A copy dated before the build's `MODEL_PRICES_AS_OF` is not applied, so an upgrade is never overruled by a download from before it. The price sheet's date is the download's `asOf` while its prices are in use, and the frontier comparison's date is the download's only for a model it listed. An `asOf` later than the day of the fetch is not believed.
+- **The last good copy stands.** A failed request, an answer that is not a catalogue, or one that lost more than a quarter of the models the last copy had changes nothing but the time of the attempt. The mirror applies its own count guard as well.
+- **Offline means offline.** `RELAY_OFFLINE`, `PI_OFFLINE` and `--offline` fetch nothing. A source checkout has no release channel and fetches nothing. `RELAY_MODEL_CATALOG_URL` overrides the address (https, or http to 127.0.0.1 or localhost for tests); an override that is not accepted fetches nothing rather than falling back to the default.
+- **Tests never reach the network.** The fetch is injected, and only the CLI's entry points create a fetcher. A registry built on its own `models.json` reads no downloaded catalogue unless it names one.
+- **The bundled list tracks upstream too.** `npm run sync-models -w @relay/ai` rebuilds `models.generated.ts` from upstream's `catalog.v1.json` (or a local copy). It keeps only providers and APIs this build supports, never removes a model the file has, carries this fork's headers and compat forward, lists every new transport for review, and writes nothing if a `KnownProvider` would be left with no model.
+  - `scripts/generate-models.ts` is deleted. It had not produced a compiling file since 21 Sep, and a second generator with its own rules would undo each sync. What it knew that upstream does not (Copilot and Kimi headers, Copilot's openai-completions compat, models upstream does not list) is in the committed file, which the sync keeps.
+  - `refresh-models.yml` runs the sync on `workflow_dispatch` only. The Cloudflare mirror does the scheduled part.
+
+**Not done.**
+- Whether the Codex backend lists the GPT-6 models at `OPENAI_CODEX_CLIENT_VERSION` 0.147.0 is not checked. If it does not, `/model` offers them while `rlm` delegation and `find_models()` drop them, as that constant's comment describes.
+- Prime Inference is not a provider in this build, so its catalogue entries are dropped.
