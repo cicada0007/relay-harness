@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.101] - 2026-09-25
+
+- New models reach Relay without a release. Relay now asks relayevals.com for the current model catalogue (a copy of a curated public catalogue, updated hourly) in the background when a terminal starts, when a daemon worker starts and when `/model` opens, at most once an hour, and keeps the last good copy in `~/.relay/agent/catalog/models.json`. The request is a plain GET that sends nothing identifying. A download can add models and correct names, prices, context windows and thinking levels; it never removes a model the release ships, and it can never change where credentials are sent, because a downloaded model is used only on a provider endpoint the release already has, with the release's own headers. `models.json` still wins over both. `--offline` or `RELAY_OFFLINE=1` turns it off, and `RELAY_MODEL_CATALOG_URL` reads the file from another https address.
+- The price sheet's date (`relay panel`'s "prices as of", and the `pricing.asOf` that `relay remote` sends) is the downloaded catalogue's date while its prices are in use, and the release's otherwise. A copy older than the release's own catalogue is not applied.
+- The bundled model list now includes Claude Opus 5.5 (Anthropic, Bedrock, OpenRouter and the Vercel AI Gateway) and GPT-6 Sol and Luna (OpenAI and OpenRouter), GPT-6 Astra, Sol and Luna on ChatGPT (Codex), and the other models the catalogue added since 10 Sep 2026. GitHub Copilot's GPT-6 Astra now uses the Responses API, as Copilot's other GPT-5-and-later models do.
+- ChatGPT sign-ins now list GPT-6 Astra, Sol and Luna: the Codex model discovery reports client version 0.153.4, which the Codex catalog requires for them.
+
 ## [0.6.100] - 2026-09-25
 
 - Added `relay login`, which signs this machine in to your Relay account from the shell, with a short welcome before it and the next steps after it. It used to reach the agent as a prompt.

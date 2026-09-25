@@ -1,1 +1,0 @@
-- Claude models now think by version rather than by a list of names: 4.6 and later think adaptively and are never sent a thinking budget, and Fable and Mythos 5 and later are never sent sampling parameters. A Claude that arrives in the downloaded catalogue between releases gets the request its generation accepts.

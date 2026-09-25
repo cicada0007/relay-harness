@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.101] - 2026-09-25
+
+- Added `parseModelCatalog` and `isModelCompat`, the validator for the model catalogue's `catalog.v1.json`: a strict per-model schema (no unknown fields, no control characters in ids or names, bounded prices and windows, only the `compat` flags this build types, never routing preferences), duplicate detection and a 20,000-model cap. The envelope accepts extra keys such as the mirror's `asOf` and `source`.
+- `src/models.generated.ts` is now rebuilt from a curated public model catalogue by `npm run sync-models`, which replaces `npm run generate-models`. It keeps only providers and APIs this build supports, never removes a model the file already has, keeps this fork's headers and compat, lists every new transport for review, and refuses to write a file that has lost a `KnownProvider`. The old `scripts/generate-models.ts` is removed.
+- Refreshed the bundled catalogue: 1,185 models before, 1,232 after, with `claude-opus-5-5` and `gpt-6-astra`, `gpt-6-sol` and `gpt-6-luna` on the providers upstream lists them for. `MODEL_PRICES_AS_OF` is the day of the sync.
+- Claude models now think by version rather than by a list of names: 4.6 and later think adaptively and are never sent a thinking budget, and Fable and Mythos 5 and later are never sent sampling parameters. A Claude that arrives in the downloaded catalogue between releases gets the request its generation accepts.
+
 ## [0.6.98] - 2026-09-19
 
 - The Claude, ChatGPT and MCP server sign-ins refuse a `RELAY_OAUTH_CALLBACK_HOST` or `PI_OAUTH_CALLBACK_HOST` that is not a loopback address (`127.0.0.1`, `::1` or `localhost`). The sign-in stops before anything listens, with a message naming the variable, instead of waiting for the sign-in code on an address other machines can reach.
