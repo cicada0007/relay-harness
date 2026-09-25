@@ -21,8 +21,8 @@
  * For a product whose results people must be able to re-check, a build whose
  * output depends on what a third party published this morning is the wrong
  * foundation. models.generated.ts is committed and is now the build's input;
- * refreshing it is `npm run generate-models`, run deliberately, reviewed as a
- * diff like any other change.
+ * refreshing it is `npm run sync-models` (it replaced `generate-models` on 25
+ * Sep 2026), run deliberately, reviewed as a diff like any other change.
  *
  * This reads package.json rather than running a build: the point is to stop a
  * generator being wired into compilation again, which is a statement about the
@@ -42,12 +42,13 @@ const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf
 describe("the build is reproducible", () => {
 	it("does not regenerate the model catalogue while compiling", () => {
 		expect(manifest.scripts.build).not.toContain("generate-models");
+		expect(manifest.scripts.build).not.toContain("sync-models");
 	});
 
 	it("keeps regeneration available as a deliberate command", () => {
 		/* The generator is not the problem — running it implicitly was. It stays
 		   a script someone can run, whose output is reviewed as a diff. */
-		expect(manifest.scripts["generate-models"]).toContain("generate-models.ts");
+		expect(manifest.scripts["sync-models"]).toContain("sync-models.ts");
 	});
 
 	it("has no other build step that fetches anything", () => {

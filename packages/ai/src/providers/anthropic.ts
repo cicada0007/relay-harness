@@ -42,6 +42,7 @@ import {
 	truncateRawPayload,
 } from "../utils/stream-failure.js";
 
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "./claude-thinking.js";
 import { resolveCloudflareBaseUrl } from "./cloudflare.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { adjustMaxTokensForThinking, buildBaseOptions } from "./simple-options.js";
@@ -740,34 +741,19 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
  * `thinking: {type: "disabled"}` (and any sampling params) with a 400.
  */
 function isAlwaysOnAdaptiveThinkingModel(modelId: string): boolean {
-	return modelId.includes("fable-5") || modelId.includes("mythos-5") || modelId.includes("mythos-preview");
+	return isAlwaysOnThinkingClaude(modelId);
 }
 
 /**
- * Check if a model supports adaptive thinking (Opus 4.6+, Sonnet 4.6)
+ * Check if a model supports adaptive thinking: Claude 4.6 and later, by version (claude-thinking.ts).
  */
 function supportsAdaptiveThinking(modelId: string): boolean {
-	// Adaptive-thinking model IDs (with or without date suffix).
-	return (
-		modelId.includes("opus-4-6") ||
-		modelId.includes("opus-4.6") ||
-		modelId.includes("opus-5") ||
-		modelId.includes("opus-4-7") ||
-		modelId.includes("opus-4.7") ||
-		modelId.includes("opus-4-8") ||
-		modelId.includes("opus-4.8") ||
-		modelId.includes("sonnet-4-6") ||
-		modelId.includes("sonnet-4.6") ||
-		modelId.includes("sonnet-5") ||
-		modelId.includes("fable-5") ||
-		modelId.includes("mythos-5") ||
-		modelId.includes("mythos-preview")
-	);
+	return isAdaptiveThinkingClaude(modelId);
 }
 
 /**
  * Map ThinkingLevel to Anthropic effort levels for adaptive thinking. The effort is
- * driven by each model's `thinkingLevelMap` (see generate-models.ts); the switch is a
+ * driven by each model's `thinkingLevelMap` (from the model catalogue); the switch is a
  * fallback for levels without an explicit mapping.
  */
 function mapThinkingLevelToEffort(

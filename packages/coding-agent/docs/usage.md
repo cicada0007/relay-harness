@@ -396,9 +396,10 @@ relay --tools ipython -p "Review the code"
 | `RELAY_SESSION_DIR` | Override session storage directory; overridden by `--session-dir` |
 | `RELAY_CODING_AGENT_SESSION_DIR` | Legacy alias for `RELAY_SESSION_DIR` |
 | `RELAY_PACKAGE_DIR` | Override package directory, useful for Nix/Guix store paths |
-| `RELAY_OFFLINE` | Disable startup network operations, including update checks and package update checks |
+| `RELAY_OFFLINE` | Disable startup network operations, including update checks, package update checks and the model catalogue download |
 | `RELAY_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
+| `RELAY_MODEL_CATALOG_URL` | Read the model catalogue from another https address (see [providers.md](providers.md#where-models-come-from)) |
 | `RELAY_CACHE_RETENTION` | Set to `long` for extended prompt cache where supported |
 | `RELAY_SHARE_VIEWER_URL` | Point `/chats share` at a session viewer you run; without it it prints the gist URL |
 | `RELAY_TRACES_API_KEY` | API key used only for opt-in trace sharing |

@@ -1259,11 +1259,11 @@ Create a new provider file (for example `amazon-bedrock.ts`) that exports:
 - Add credential detection in `env-api-keys.ts` for the new provider
 - Ensure `streamSimple` handles auth lookup via `getEnvApiKey()` or provider-specific auth
 
-#### 4. Model Generation (`scripts/generate-models.ts`)
+#### 4. Models (`scripts/sync-models.ts`)
 
-- Add logic to fetch and parse models from the provider's source (e.g., models.dev API)
-- Map provider model data to the standardized `Model` interface
-- Handle provider-specific quirks (pricing format, capability flags, model ID transformations)
+- Add the provider to `KnownProvider` (and its API to `KnownApi`) in `src/types.ts`
+- Run `npm run sync-models` to take its models from the upstream model catalogue (`PrimeIntellect-ai/prime-agent-catalog`), and review the diff: the script lists new transports, added models, and models it kept because upstream does not list them
+- Provider-specific request quirks belong in `compat` and in the provider implementation, not in the sync
 
 #### 5. Tests (`test/`)
 

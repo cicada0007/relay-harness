@@ -87,6 +87,11 @@ import {
 	shouldDeferHeartbeatCronJob,
 } from "../../core/cron-jobs.js";
 import { nudgeRemoteSync } from "../../core/fleet/nudge.js";
+import {
+	getModelCatalogCachePath,
+	ModelCatalogUpdater,
+	resolveModelCatalogUrl,
+} from "../../core/model-catalog-cache.js";
 import { ORPHAN_PROCESS_JOURNAL_ENV } from "../../core/orphan-process-journal.js";
 import { PromptAdmissionCancelledError, waitForPromptAdmission } from "../../core/prompt-admission.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../../core/rlm-runtime.js";
@@ -463,6 +468,13 @@ export async function runDaemonMode(options: DaemonModeOptions): Promise<never> 
 	const socketPath = normalizeSocketPath(options.socketPath ?? defaultDaemonSocketPath());
 	const daemon = new AgentDaemon(socketPath, options);
 	await daemon.start();
+	daemon.watchModelCatalog(
+		new ModelCatalogUpdater({
+			cachePath: getModelCatalogCachePath(options.defaultSessionConfig.agentDir),
+			url: resolveModelCatalogUrl(),
+			fetch: (input, init) => fetch(input, init),
+		}),
+	);
 	return new Promise(() => {});
 }
 
@@ -698,6 +710,27 @@ export class AgentDaemon {
 			this.rosterHeartbeatTimer.unref();
 		}
 		this.startSupervisorMonitor();
+	}
+
+	/**
+	 * Ask for a newer model catalogue now that the socket is listening: in the background, at most hourly, and not at all
+	 * offline. When the copy on disk changed, every live session's registry reloads it, so model lists, `--model`
+	 * lookups and delegation see what it added without waiting for someone to open /model. Sessions opened later read it
+	 * as they load.
+	 */
+	watchModelCatalog(catalog: ModelCatalogUpdater): void {
+		catalog.onChange(() => {
+			for (const state of this.sessions.values()) {
+				try {
+					state.runtime.session.modelRegistry.refresh();
+				} catch (error) {
+					this.log(
+						`Model catalogue reload failed for ${state.activeSessionId}: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+			}
+		});
+		void catalog.refresh();
 	}
 
 	private supervisorSocketPathFromEnv(): string | undefined {

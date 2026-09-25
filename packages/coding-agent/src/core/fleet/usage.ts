@@ -21,15 +21,16 @@
  *
  * ── NUMBERS, DAYS AND CATALOGUE IDS ONLY (D-57) ──
  *
- * Counts, dollars, UTC days and model ids. The price sheet names only models in the catalogue this build ships, by
- * their `provider/id`; a model a person defined in `models.json` is counted there, never named.
+ * Counts, dollars, UTC days and model ids. The price sheet names only models in the catalogue (the build's, or the one
+ * relay downloaded), by their `provider/id`; a model a person defined in `models.json` is counted there, never named.
  */
 
-import { type Api, getModels, getProviders, type KnownProvider, type Model } from "@relay/ai";
+import type { Api, Model } from "@relay/ai";
 import type { PanelRunRow, PanelTokenBuckets, PanelTokenTally } from "../../panel/api-types.js";
 import { readPriceSheet } from "../../panel/prices.js";
 import type { PanelState } from "../../panel/state.js";
 import { computeUsage } from "../../panel/usage.js";
+import { getModelCatalogCachePath, loadModelCatalog, type ModelCatalogView } from "../model-catalog-cache.js";
 import type { ModelRegistry } from "../model-registry.js";
 import type { SnapshotExtension } from "./extensions.js";
 import type { FleetSnapshot } from "./snapshot.js";
@@ -93,7 +94,7 @@ export interface FleetUsage {
 
 /** The price sheet (DASHBOARD §4 Usage: "the price sheet and its date are shown"). */
 export interface FleetPricing {
-	/** The day the catalogue this build of Relay ships read its prices (UTC, YYYY-MM-DD). */
+	/** The day the catalogue in use read its prices (UTC, YYYY-MM-DD): the downloaded one's while its prices are in use. */
 	asOf: string;
 	/** When `models.json` in the agent folder, which can set prices of its own, last changed. */
 	customChangedAt?: number;
@@ -163,6 +164,7 @@ export async function fleetUsageBlocks(
 			...(prices.custom ? { customChangedAt: count(prices.custom.changedAt) } : {}),
 			...rates(
 				registry,
+				loadModelCatalog(getModelCatalogCachePath(agentDir)),
 				rows.map((row) => row.key),
 			),
 		},
@@ -172,20 +174,24 @@ export async function fleetUsageBlocks(
 /**
  * The rates of the catalogue models among `models`, as the registry has them now (a `models.json` override included),
  * and how many of `models` the catalogue does not list. "unknown model", where spend could not be put on a model, is
- * neither.
+ * neither. The catalogue is this machine's (the build's, corrected by the download), so a price the download corrected
+ * is the catalogue's, not blamed on `models.json`.
  */
-function rates(registry: ModelRegistry, models: readonly string[]): Pick<FleetPricing, "rates" | "uncatalogued"> {
-	const catalogue = catalogueModels();
+function rates(
+	registry: ModelRegistry,
+	catalogue: ModelCatalogView,
+	models: readonly string[],
+): Pick<FleetPricing, "rates" | "uncatalogued"> {
 	const found: FleetPricing["rates"] = [];
 	let uncatalogued = 0;
 	for (const key of new Set(models)) {
 		if (key === "unknown model") continue;
-		const listed = catalogue.get(key);
+		const slash = key.indexOf("/");
+		const listed = slash > 0 ? catalogue.find(key.slice(0, slash), key.slice(slash + 1)) : undefined;
 		if (!listed) {
 			uncatalogued++;
 			continue;
 		}
-		const slash = key.indexOf("/");
 		const used = registry.find(key.slice(0, slash), key.slice(slash + 1)) ?? listed;
 		found.push({
 			model: key,
@@ -197,21 +203,6 @@ function rates(registry: ModelRegistry, models: readonly string[]): Pick<FleetPr
 		});
 	}
 	return { rates: found, uncatalogued };
-}
-
-let catalogueCache: Map<string, Model<Api>> | undefined;
-
-/** Every model the catalogue this build ships lists, by `provider/id`, as spend by model names them. */
-function catalogueModels(): Map<string, Model<Api>> {
-	if (!catalogueCache) {
-		catalogueCache = new Map();
-		for (const provider of getProviders()) {
-			for (const model of getModels(provider as KnownProvider) as Model<Api>[]) {
-				catalogueCache.set(`${provider}/${model.id}`, model);
-			}
-		}
-	}
-	return catalogueCache;
 }
 
 function sameCost(left: Model<Api>, right: Model<Api>): boolean {

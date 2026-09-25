@@ -44,6 +44,7 @@ import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { recordStreamFailure, streamFailureFromStopReason } from "../utils/stream-failure.js";
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "./claude-thinking.js";
 import { adjustMaxTokensForThinking, buildBaseOptions, clampReasoning } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
 
@@ -491,19 +492,7 @@ function getModelMatchCandidates(modelId: string, modelName?: string): string[] 
 }
 
 function supportsAdaptiveThinking(modelId: string, modelName?: string): boolean {
-	const candidates = getModelMatchCandidates(modelId, modelName);
-	return candidates.some(
-		(s) =>
-			s.includes("opus-4-6") ||
-			s.includes("opus-4-7") ||
-			s.includes("opus-4-8") ||
-			s.includes("opus-5") ||
-			s.includes("sonnet-4-6") ||
-			s.includes("sonnet-5") ||
-			s.includes("fable-5") ||
-			s.includes("mythos-5") ||
-			s.includes("mythos-preview"),
-	);
+	return getModelMatchCandidates(modelId, modelName).some(isAdaptiveThinkingClaude);
 }
 
 /**
@@ -511,7 +500,7 @@ function supportsAdaptiveThinking(modelId: string, modelName?: string): boolean 
  */
 function supportsAlwaysOnAdaptiveThinking(modelId: string, modelName?: string): boolean {
 	const candidates = getModelMatchCandidates(modelId, modelName);
-	return candidates.some((s) => s.includes("fable-5") || s.includes("mythos-5") || s.includes("mythos-preview"));
+	return candidates.some(isAlwaysOnThinkingClaude);
 }
 
 function mapThinkingLevelToEffort(

@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 import { APP_NAME, getAgentDir } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
+import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { ModelRegistry } from "../core/model-registry.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { createPanelAccess, ONE_TIME_LINK_MS } from "../panel/access.js";
@@ -77,7 +78,11 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 		state,
 		setup: {
 			authStorage,
-			modelRegistry: ModelRegistry.create(authStorage, join(agentDir, "models.json")),
+			modelRegistry: ModelRegistry.create(
+				authStorage,
+				join(agentDir, "models.json"),
+				getModelCatalogCachePath(agentDir),
+			),
 			settingsManager: SettingsManager.create(cwd, agentDir),
 		},
 		agentDir,

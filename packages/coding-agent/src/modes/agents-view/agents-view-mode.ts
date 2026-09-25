@@ -16,6 +16,7 @@ import {
 import { APP_TITLE, appendRotatingLog, getAgentDir, getClientErrorLogPath, VERSION } from "../../config.js";
 import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
 import { KeybindingsManager } from "../../core/keybindings.js";
+import type { ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
 import { SessionManager } from "../../core/session-manager.js";
 import {
 	getDisplayedBuiltinSlashCommands,
@@ -128,6 +129,8 @@ export interface AgentsViewModeOptions {
 	initialSession?: SessionSummary;
 	/** When set, the first view is rooted at this session's direct children. */
 	initialScopeKey?: AgentsViewScopeKey;
+	/** The downloaded model catalogue, handed to each chat so its /model list can ask for a newer one. */
+	modelCatalog?: ModelCatalogUpdater;
 }
 
 export type AgentsViewRunResult =
@@ -491,6 +494,7 @@ async function runAgentsViewLoop(
 				agentsViewOwnsStartupNotices: true,
 				sessionDepth: opened.summary.rlmDepth,
 				sessionHasChildren: result.hasChildren,
+				modelCatalog: options.modelCatalog,
 			});
 			try {
 				const interactiveResult = await interactiveMode.run();

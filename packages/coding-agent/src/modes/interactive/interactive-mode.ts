@@ -112,6 +112,7 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
+import type { ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
@@ -939,6 +940,12 @@ export interface InteractiveModeOptions {
 	promptStashStore?: ClientPromptStashStore;
 	/** Initial stable session id used to scope prompt stash state. */
 	promptStashSessionId?: string;
+	/**
+	 * The downloaded model catalogue (core/model-catalog-cache.ts). Asked in the background at startup and when the
+	 * model list opens, at most hourly; when the copy on disk changes, the model list reloads. Left out, nothing is
+	 * fetched, which is what tests want.
+	 */
+	modelCatalog?: ModelCatalogUpdater;
 }
 
 export interface InteractiveModeRunResult {
@@ -1109,6 +1116,9 @@ export class InteractiveMode {
 	private connectionModelsFetchedAt = 0;
 	private connectionModelsRefreshVersion = 0;
 	private connectionModelsRefreshInFlight: { version: number; promise: Promise<AgentConnectionModel[]> } | undefined;
+	private unsubscribeModelCatalog?: () => void;
+	/** Set while the configuration menu is open, so a catalogue that changes under it shows at once. */
+	private refreshOpenModelList?: () => void;
 	private connectionState: AgentConnectionState | undefined;
 	private connectionResourceSnapshot: AgentConnectionResourceSnapshot | undefined;
 	private heartbeatCatalog: AgentConnectionHeartbeat[] = [];
@@ -1681,6 +1691,8 @@ export class InteractiveMode {
 				})
 			: undefined;
 		const tmuxKeyboardWarningPromise = ownsGlobalStartupNotices ? checkTmuxKeyboardSetup() : undefined;
+		this.watchModelCatalog();
+		void this.options.modelCatalog?.refresh();
 
 		const {
 			migratedProviders,
@@ -8849,7 +8861,26 @@ export class InteractiveMode {
 	}
 
 	private showModelSelector(initialSearchInput?: string): void {
+		void this.options.modelCatalog?.refresh();
 		void this.showConfigurationMenu("models", initialSearchInput);
+	}
+
+	/**
+	 * A downloaded catalogue reaches this list through the connection's registry, which reads the catalogue from disk
+	 * whenever it reloads. So when the copy on disk changes, the cached list is dropped and the connection asked again,
+	 * which reloads the registry, and a menu that is open shows the new models in place.
+	 */
+	private watchModelCatalog(): void {
+		const catalog = this.options.modelCatalog;
+		if (!catalog || this.unsubscribeModelCatalog) return;
+		this.unsubscribeModelCatalog = catalog.onChange(() => {
+			this.invalidateConnectionModelRefresh();
+			this.connectionModelsFetchedAt = 0;
+			void this.getConnectionAvailableModels().then(
+				() => this.refreshOpenModelList?.(),
+				() => undefined,
+			);
+		});
 	}
 
 	private showConfigurationMenu(
@@ -8892,8 +8923,17 @@ export class InteractiveMode {
 			const finish = () => {
 				if (settled) return;
 				settled = true;
+				if (this.refreshOpenModelList === updateOpenModelList) this.refreshOpenModelList = undefined;
 				hide();
 				resolve();
+			};
+			const updateOpenModelList = () => {
+				if (!settled)
+					menu.updateModels(
+						this.getCurrentModel(),
+						this.getCachedModelCandidates(),
+						this.connectionConfiguredProviders,
+					);
 			};
 			const refreshModels = (force: boolean) => {
 				const refreshPromise = this.getModelSelectorRefreshPromise({ force });
@@ -8985,6 +9025,7 @@ export class InteractiveMode {
 				onCancel: finish,
 			});
 			handle = this.showFullPaneOverlay(menu, 96);
+			this.refreshOpenModelList = updateOpenModelList;
 			refreshModels(initialModelSearch !== undefined);
 		});
 	}
@@ -10876,6 +10917,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		if (this.unsubscribe) {
 			this.unsubscribe();
 		}
+		this.unsubscribeModelCatalog?.();
+		this.unsubscribeModelCatalog = undefined;
 		void this.rosterBar?.dispose();
 		this.rosterBar = undefined;
 		if (this.isInitialized) {

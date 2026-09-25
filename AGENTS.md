@@ -18,7 +18,7 @@
 - Always ask before removing functionality or code that appears to be intentional
 - Do not preserve backward compatibility unless the user explicitly asks for it
 - Never hardcode key checks with, eg. `matchesKey(keyData, "ctrl+x")`. All keybindings must be configurable. Add default to matching object (`DEFAULT_EDITOR_KEYBINDINGS` or `DEFAULT_APP_KEYBINDINGS`)
-- NEVER modify `packages/ai/src/models.generated.ts` directly. Update `packages/ai/scripts/generate-models.ts` instead.
+- NEVER modify `packages/ai/src/models.generated.ts` directly. Run `npm run sync-models -w @relay/ai` instead (section 4 below).
 
 ## Commands
 
@@ -155,13 +155,20 @@ Create provider file exporting:
 - Register the provider in `packages/ai/src/providers/register-builtins.ts` via lazy loader wrappers, do not statically import provider implementation modules there
 - Add credential detection in `packages/ai/src/env-api-keys.ts`
 
-### 4. Model Generation (`packages/ai/scripts/generate-models.ts`)
+### 4. Models (`packages/ai/scripts/sync-models.ts`)
 
-- Add logic to fetch/parse models from provider source
-- Map to standardized `Model` interface
+- Models come from upstream's curated catalogue,
+  `PrimeIntellect-ai/prime-agent-catalog`'s `models/catalog.v1.json`. Relay
+  downloads it at runtime through the relayevals.com mirror, and the sync
+  script compiles it into `src/models.generated.ts` for fresh installs and
+  offline use. A new provider's models arrive once its name is in
+  `KnownProvider` and its api in `KnownApi`; there is no per-provider scraper
+  to write.
 - **Regeneration is a deliberate step, never part of a build.** Run
-  `npm run generate-models -w @relay/ai`, review the diff, and commit it like
-  any other change. The build compiles the committed
+  `npm run sync-models -w @relay/ai` (or pass a local `catalog.v1.json`),
+  review the diff, and commit it like any other change. Read the script's
+  "NEW TRANSPORTS" lines first: bundled transports decide where a downloaded
+  catalogue may send a key. The build compiles the committed
   `src/models.generated.ts`; it does not refresh it.
 
   It used to. `build` was `npm run generate-models && tsgo`, so every build

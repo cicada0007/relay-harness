@@ -1,0 +1,63 @@
+/**
+ * How a Claude model thinks is read from its version, so a Claude that arrives in the downloaded catalogue between
+ * releases gets the request its generation accepts: never a thinking budget for 4.6 and later (the newest reject one
+ * with a 400), and never sampling parameters for Fable or Mythos.
+ */
+
+import { describe, expect, it } from "vitest";
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "../src/providers/claude-thinking.js";
+
+describe("adaptive thinking, by version", () => {
+	it.each([
+		"claude-opus-4-6",
+		"claude-opus-4.6",
+		"claude-opus-4-8",
+		"claude-sonnet-4-6",
+		"claude-opus-5",
+		"claude-opus-5-5",
+		"claude-sonnet-5",
+		"claude-fable-5-1",
+		"claude-mythos-5",
+		"claude-mythos-preview",
+		// Never shipped yet: the reason this is a rule and not a list.
+		"claude-opus-6",
+		"claude-haiku-5",
+		"anthropic.claude-opus-5-5-20260901-v1:0",
+		"anthropic/claude-opus-5.5",
+	])("%s thinks adaptively", (id) => {
+		expect(isAdaptiveThinkingClaude(id)).toBe(true);
+	});
+
+	it.each([
+		"claude-opus-4-5",
+		"claude-opus-4-5-20251101",
+		"claude-haiku-4-5-20251001",
+		"claude-opus-4-1",
+		// A date suffix is not a minor version: this is Sonnet 4, which takes a budget.
+		"claude-sonnet-4-20250514",
+		"claude-3-7-sonnet-20250219",
+		"gpt-6-astra",
+	])("%s takes a thinking budget, or is not Claude", (id) => {
+		expect(isAdaptiveThinkingClaude(id)).toBe(false);
+	});
+});
+
+describe("thinking every turn", () => {
+	it("is Fable and Mythos 5 and later, and the Mythos preview", () => {
+		for (const id of [
+			"claude-fable-5",
+			"claude-fable-5-1",
+			"claude-fable-6",
+			"claude-mythos-5",
+			"claude-mythos-preview",
+		]) {
+			expect(isAlwaysOnThinkingClaude(id)).toBe(true);
+		}
+	});
+
+	it("is not Opus or Sonnet, which can turn thinking off", () => {
+		for (const id of ["claude-opus-5-5", "claude-sonnet-5", "claude-opus-6"]) {
+			expect(isAlwaysOnThinkingClaude(id)).toBe(false);
+		}
+	});
+});

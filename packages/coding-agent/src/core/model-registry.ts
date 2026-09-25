@@ -29,6 +29,7 @@ import type { Validator } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { getAgentDir } from "../config.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
+import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
 	resolveConfigValueOrThrow,
@@ -360,9 +361,10 @@ function readOpenAICodexAccountId(token: string): string | undefined {
  * than an error. Relay's own package version is far below the Codex CLI's version line, so it must
  * report a supported Codex client version here instead.
  *
- * Shipping a new Codex model takes two edits, and both are required:
- * 1. Add the model to `codexModels` in `packages/ai/scripts/generate-models.ts` and regenerate. That list is
- *    explicit, not fetched, so an unlisted model does not exist for Relay at all.
+ * Shipping a new Codex model takes two steps, and both are required:
+ * 1. The model must be in the model catalogue: upstream's curated catalog.v1.json, which relay downloads at
+ *    runtime (core/model-catalog-cache.ts) and `npm run sync-models -w @relay/ai` compiles in. A model the
+ *    catalogue does not list does not exist for Relay at all.
  * 2. Raise this constant to a Codex CLI release whose catalog includes that model. `getExecutableModels()`
  *    below intersects the registry with the discovered catalog, so a listed model the catalog omits is
  *    dropped.
@@ -371,9 +373,11 @@ function readOpenAICodexAccountId(token: string): string | undefined {
  * through `getExecutableModels()` and lose the model, while `/model` reads the unfiltered `getAvailable()`
  * and keeps offering it.
  *
- * Catalog behaviour measured 2026-08-13; see #702.
+ * Catalog behaviour measured 2026-08-13; see #702. Raised to 0.153.4 on 25 Sep 2026, the version upstream
+ * prime-agent reports since adding GPT-6 Astra to the Codex catalog (prime-agent #2074): at 0.147.0 the catalogue
+ * listed gpt-6-astra, sol and luna for ChatGPT sign-ins and this discovery dropped them.
  */
-const OPENAI_CODEX_CLIENT_VERSION = "0.147.0";
+const OPENAI_CODEX_CLIENT_VERSION = "0.153.4";
 
 function openAICodexModelsUrl(baseUrl: string): string {
 	const normalized = baseUrl.replace(/\/+$/, "");
@@ -432,6 +436,7 @@ export class ModelRegistry {
 	private constructor(
 		readonly authStorage: AuthStorage,
 		private modelsJsonPath: string | undefined,
+		private catalogPath: string | undefined,
 	) {
 		this.loadModels();
 	}
@@ -440,16 +445,28 @@ export class ModelRegistry {
 		this.onOAuthProvidersReset = hook;
 	}
 
-	static create(authStorage: AuthStorage, modelsJsonPath: string = join(getAgentDir(), "models.json")): ModelRegistry {
-		return new ModelRegistry(authStorage, modelsJsonPath);
+	/**
+	 * `catalogPath` is the downloaded catalogue (`getModelCatalogCachePath(agentDir)`). With no arguments both files are
+	 * the default agent folder's. A caller that names its own `models.json` names the catalogue too, or gets the bundled
+	 * catalogue alone, so a test's registry never reads a catalogue it did not put there.
+	 */
+	static create(authStorage: AuthStorage, modelsJsonPath?: string, catalogPath?: string): ModelRegistry {
+		if (modelsJsonPath === undefined) {
+			return new ModelRegistry(
+				authStorage,
+				join(getAgentDir(), "models.json"),
+				catalogPath ?? getModelCatalogCachePath(),
+			);
+		}
+		return new ModelRegistry(authStorage, modelsJsonPath, catalogPath);
 	}
 
 	static inMemory(authStorage: AuthStorage): ModelRegistry {
-		return new ModelRegistry(authStorage, undefined);
+		return new ModelRegistry(authStorage, undefined, undefined);
 	}
 
 	/**
-	 * Reload models from disk (built-in + custom from models.json).
+	 * Reload models from disk: built-in (the bundled catalogue plus the last downloaded one) and custom from models.json.
 	 */
 	refresh(): void {
 		this.providerRequestConfigs.clear();
@@ -511,34 +528,33 @@ export class ModelRegistry {
 		this.models = combined;
 	}
 
-	/** Load built-in models and apply provider/model overrides */
+	/**
+	 * Load built-in models and apply provider/model overrides. Built-in means the bundled catalogue plus what the last
+	 * downloaded catalogue added or corrected, read from disk here, synchronously, so a model fetched yesterday resolves
+	 * at startup today. models.json still applies on top of both.
+	 */
 	private loadBuiltInModels(
 		overrides: Map<string, ProviderOverride>,
 		modelOverrides: Map<string, Map<string, ModelOverride>>,
 	): Model<Api>[] {
-		return getProviders().flatMap((provider) => {
-			const models = getModels(provider as KnownProvider) as Model<Api>[];
-			const providerOverride = overrides.get(provider);
-			const perModelOverrides = modelOverrides.get(provider);
+		return loadModelCatalog(this.catalogPath).models.map((m) => {
+			let model = m;
 
-			return models.map((m) => {
-				let model = m;
+			const providerOverride = overrides.get(m.provider);
+			if (providerOverride) {
+				model = {
+					...model,
+					baseUrl: providerOverride.baseUrl ?? model.baseUrl,
+					compat: mergeCompat(model.compat, providerOverride.compat),
+				};
+			}
 
-				if (providerOverride) {
-					model = {
-						...model,
-						baseUrl: providerOverride.baseUrl ?? model.baseUrl,
-						compat: mergeCompat(model.compat, providerOverride.compat),
-					};
-				}
+			const modelOverride = modelOverrides.get(m.provider)?.get(m.id);
+			if (modelOverride) {
+				model = applyModelOverride(model, modelOverride);
+			}
 
-				const modelOverride = perModelOverrides?.get(m.id);
-				if (modelOverride) {
-					model = applyModelOverride(model, modelOverride);
-				}
-
-				return model;
-			});
+			return model;
 		});
 	}
 

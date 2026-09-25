@@ -57,6 +57,7 @@ import { exportFromFile } from "./core/export-html/index.js";
 import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
+import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
 import type { ModelRegistry } from "./core/model-registry.js";
 import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
@@ -160,6 +161,18 @@ function reportDiagnostics(diagnostics: readonly AgentSessionRuntimeDiagnostic[]
 function isTruthyEnvFlag(value: string | undefined): boolean {
 	if (!value) return false;
 	return value === "1" || value.toLowerCase() === "true" || value.toLowerCase() === "yes";
+}
+
+/**
+ * The downloaded model catalogue for an interactive terminal. It is asked in the background as the terminal starts (at
+ * most hourly, never blocking, and not at all offline or from a source checkout), and again when the /model list opens.
+ */
+function createInteractiveModelCatalog(agentDir: string): ModelCatalogUpdater {
+	return new ModelCatalogUpdater({
+		cachePath: getModelCatalogCachePath(agentDir),
+		url: resolveModelCatalogUrl(),
+		fetch: (input, init) => fetch(input, init),
+	});
 }
 
 export type ClientMode = AgentExecutionMode;
@@ -1368,6 +1381,9 @@ export async function main(args: string[], options?: MainOptions) {
 		return;
 	}
 	if (useDaemonInteractive) {
+		// Asked here rather than in a chat, because the agents view may be what opens first.
+		const modelCatalog = createInteractiveModelCatalog(agentDir);
+		void modelCatalog.refresh();
 		const prepared = await prepareRuntimeServices({
 			config: defaultSessionConfig,
 			cwd: sessionManager.getCwd(),
@@ -1449,6 +1465,7 @@ export async function main(args: string[], options?: MainOptions) {
 				initialSession,
 				initialScopeKey,
 				verbose: parsed.verbose,
+				modelCatalog,
 			});
 		};
 		if (
@@ -1527,6 +1544,7 @@ export async function main(args: string[], options?: MainOptions) {
 			// unified catalog index is not built until the agents view opens. Retained
 			// child snapshots augment this running-child fallback inside chat.
 			sessionHasChildren: summary.hasRunningRlmChildren === true,
+			modelCatalog,
 		});
 
 		await preloadCodeHighlighter();
@@ -1710,6 +1728,8 @@ export async function main(args: string[], options?: MainOptions) {
 			initialImages,
 			initialMessages: parsed.messages,
 			verbose: parsed.verbose,
+			// InteractiveMode.run() asks for it, so the startup benchmark (init only) fetches nothing.
+			modelCatalog: createInteractiveModelCatalog(agentDir),
 		});
 		if (startupBenchmark) {
 			await interactiveMode.init();

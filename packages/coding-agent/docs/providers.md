@@ -1,6 +1,6 @@
 # Providers
 
-Relay supports subscription-based providers via OAuth and API key providers via environment variables or the auth file. Its built-in model catalog is updated with each Relay release.
+Relay supports subscription-based providers via OAuth and API key providers via environment variables or the auth file. Its model list comes with each release and is kept current between releases; see [Where Models Come From](#where-models-come-from).
 
 ## Table of Contents
 
@@ -10,6 +10,7 @@ Relay supports subscription-based providers via OAuth and API key providers via 
 - [Auth File](#auth-file)
 - [Cloud Providers](#cloud-providers)
 - [Testing a Connection](#testing-a-connection)
+- [Where Models Come From](#where-models-come-from)
 - [Custom Providers](#custom-providers)
 - [Resolution Order](#resolution-order)
 
@@ -257,6 +258,23 @@ Testing… ok (claude-haiku-4-5 responded in 1.2 s)
 - **After the test** the status line carries the timed result, and first-run setup repeats it on its last screen.
 - **Where results are kept:** `~/.relay/agent/provider-checks.json`, beside `model-health.json`. It holds each provider's latest test: the model, the outcome, the time taken, when it ran and the scrubbed error. It never holds a key or token. A model the provider refuses during the test is also set aside in `model-health.json` (see [model-team.md](model-team.md#when-a-provider-refuses-a-model)), so trying again asks another model.
 - **Only when you are there to see it:** print mode, the daemon and queue runs never connect a provider, so they never send this request. Keys set in the environment are not tested.
+
+## Where Models Come From
+
+Relay's model list has three layers, and a later one wins:
+
+1. **The list this release ships.** It is built from a curated public model catalogue when the release is made. A fresh install, an offline machine and the first start before any download use it.
+2. **The list Relay downloads.** Relay asks relayevals.com for the current catalogue, a copy of the same curated file that relayevals.com updates hourly. It asks in the background when a terminal starts, when a daemon worker starts, and when `/model` opens, and at most once an hour; it never delays startup. The last good copy is kept in `~/.relay/agent/catalog/models.json`, so a model that appeared yesterday is there today, offline too.
+   - A download can add models and correct names, prices, context windows and thinking levels.
+   - It never removes a model the release ships, so a `--model` you rely on keeps working.
+   - It can never change where your credentials are sent. A downloaded model is used only on a provider endpoint (API and base URL) the release already has, with the release's own headers.
+3. **Your `models.json`.** Its models and overrides win over both. See [models.md](models.md).
+
+The request is a plain `GET` with an `If-None-Match` tag. It sends nothing that identifies you: no token, no account, no machine id.
+
+To turn it off, start Relay with `--offline` or set `RELAY_OFFLINE=1`. Relay then fetches nothing and uses the last good copy, or the release's list. `RELAY_MODEL_CATALOG_URL` reads the file from another https address. A Relay run from a source checkout has no release channel and downloads nothing.
+
+The "prices as of" date beside spend in `relay panel` is the downloaded catalogue's date while its prices are in use, and the release's date otherwise.
 
 ## Custom Providers
 
