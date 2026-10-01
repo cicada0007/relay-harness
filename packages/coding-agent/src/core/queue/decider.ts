@@ -48,6 +48,7 @@ import {
 	type TaskReviewInput,
 	type TokenBuckets,
 } from "@relay/supervisor";
+import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { type ModelRefusal, modelName, modelRefusal } from "../model-team.js";
 import { taskText } from "./task-text.js";
@@ -495,9 +496,13 @@ async function askForJson<T>(
 			return { error: `${name} failed: ${errorText(error)}`, costUsd, tokens, calls, model: name };
 		}
 		calls++;
-		const cost = response.usage.cost.total;
-		costUsd += Number.isFinite(cost) ? cost : 0;
-		addUsage(tokens, response.usage);
+		// On the Claude plan route, what Claude Code used beyond the streamed request counts toward the queue's spend too.
+		for (const usage of [response.usage, claudePlanOverheadUsage(response)]) {
+			if (!usage) continue;
+			const cost = usage.cost.total;
+			costUsd += Number.isFinite(cost) ? cost : 0;
+			addUsage(tokens, usage);
+		}
 		signal?.throwIfAborted();
 		if (response.stopReason === "error" || response.stopReason === "aborted") {
 			// D-61: a model the provider will not serve is replaced, and the same round is asked of its replacement.

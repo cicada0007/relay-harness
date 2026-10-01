@@ -263,7 +263,7 @@ export async function checkProviderConnection(options: ProviderCheckOptions): Pr
 				return record(options.agentDir, { ...base, outcome: "ok", latencyMs: result.latencyMs });
 			}
 			const refusal = modelRefusal(response);
-			if (refusal) health.markRefused(modelName(result.model), scrubSecrets(refusal.reason, sent), refusal.until);
+			if (refusal) health.hold(modelName(result.model), { ...refusal, reason: scrubSecrets(refusal.reason, sent) });
 			return record(options.agentDir, {
 				...base,
 				outcome: "failed",

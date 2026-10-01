@@ -54,6 +54,7 @@ import {
 } from "@relay/supervisor";
 import { getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
+import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import type { ToolDefinition } from "../extensions/types.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
@@ -191,10 +192,21 @@ export class AttemptSpend {
 		this.messages.add(message);
 	}
 
+	/** Each message's usage, and on the Claude plan route what Claude Code used beyond it (overhead.ts). */
+	private *usages(): Iterable<AssistantMessage["usage"]> {
+		for (const message of this.messages) {
+			yield message.usage;
+			const overhead = claudePlanOverheadUsage(message);
+			if (overhead) {
+				yield overhead;
+			}
+		}
+	}
+
 	get costUsd(): number {
 		let total = 0;
-		for (const message of this.messages) {
-			const cost = message.usage.cost.total;
+		for (const usage of this.usages()) {
+			const cost = usage.cost.total;
 			if (Number.isFinite(cost)) {
 				total += cost;
 			}
@@ -205,7 +217,7 @@ export class AttemptSpend {
 	/** The same messages' tokens by bucket (DASH-07), a subagent's included. A count that is not a number adds nothing. */
 	get tokens(): TokenBuckets {
 		const total: TokenBuckets = { ...NO_TOKENS };
-		for (const { usage } of this.messages) {
+		for (const usage of this.usages()) {
 			total.input += tokenCount(usage.input);
 			total.output += tokenCount(usage.output);
 			total.cacheRead += tokenCount(usage.cacheRead);

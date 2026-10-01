@@ -89,6 +89,11 @@ export interface ClaudePlanSettings {
 	 * the global settings only: it names a program, so a project's settings cannot set it.
 	 */
 	executable?: string;
+	/**
+	 * Lets autonomous mode, /unattended and relay queue run on Claude plan models, which count against the plan's limits.
+	 * Off unless true; read from the global settings only, so a project cannot opt a person in.
+	 */
+	allowUnattended?: boolean;
 }
 
 export interface WarningSettings {
@@ -1281,6 +1286,20 @@ export class SettingsManager {
 		}
 		this.globalSettings.claude.executable = executable;
 		this.markModified("claude", "executable");
+		this.save();
+	}
+
+	/** `claude.allowUnattended`, from the global settings only. */
+	getClaudeAllowUnattended(): boolean {
+		return this.globalSettings.claude?.allowUnattended === true;
+	}
+
+	setClaudeAllowUnattended(allow: boolean | undefined): void {
+		if (!this.globalSettings.claude) {
+			this.globalSettings.claude = {};
+		}
+		this.globalSettings.claude.allowUnattended = allow;
+		this.markModified("claude", "allowUnattended");
 		this.save();
 	}
 

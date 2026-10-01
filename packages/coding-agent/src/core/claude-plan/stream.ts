@@ -14,6 +14,7 @@ import { streamClaudePlanLive } from "./conversation.js";
 import { buildClaudePlanEnv } from "./env.js";
 import type { ClaudePlanLoadedRuntime, ClaudePlanStreamDeps, StreamClaudePlanLive } from "./live.js";
 import { emptyClaudePlanOutput, streamClaudePlanOneShot } from "./oneshot.js";
+import { attachClaudePlanOverhead, ClaudePlanOverheadAccumulator, tapClaudePlanOverhead } from "./overhead.js";
 import { type ClaudeAgentSdkModule, createClaudeRuntime } from "./port.js";
 import { CLAUDE_PLAN_LOGIN_COMMAND, rememberClaudePlanExecutable } from "./provider.js";
 import {
@@ -48,16 +49,46 @@ export function isClaudePlanOneShot(context: Context): boolean {
 	return (context.tools?.length ?? 0) === 0;
 }
 
-/** The provider stream function over `deps`: no tools, one-shot; tools, the live path. */
+/** The live conversations' unattached overhead, per Relay session id (overhead.ts). */
+const conversationOverhead = new Map<string, ClaudePlanOverheadAccumulator>();
+
+function conversationOverheadFor(sessionId: string): ClaudePlanOverheadAccumulator {
+	let accumulator = conversationOverhead.get(sessionId);
+	if (!accumulator) {
+		accumulator = new ClaudePlanOverheadAccumulator();
+		conversationOverhead.set(sessionId, accumulator);
+	}
+	return accumulator;
+}
+
+/**
+ * The provider stream function over `deps`: no tools, one-shot; tools, the live path. Every query's frames are metered,
+ * and what Claude Code used beyond the streamed requests is attached to the call's message (overhead.ts).
+ */
 export function createClaudePlanStreamFn(
 	deps: ClaudePlanStreamDeps,
 	live: StreamClaudePlanLive = streamClaudePlanLive,
 ): ClaudePlanStreamFn {
 	return (model, context, options) => {
 		try {
-			return isClaudePlanOneShot(context)
-				? streamClaudePlanOneShot(model, context, options, deps)
-				: live(model, context, options, deps);
+			const oneShot = isClaudePlanOneShot(context);
+			const callOverhead = new ClaudePlanOverheadAccumulator();
+			const sessionId = options?.sessionId;
+			const sinks = {
+				conversation: sessionId ? conversationOverheadFor(sessionId) : callOverhead,
+				oneShot: callOverhead,
+			};
+			const metered: ClaudePlanStreamDeps = {
+				...deps,
+				loadRuntime: async (signal) => {
+					const loaded = await deps.loadRuntime(signal);
+					return { ...loaded, runtime: tapClaudePlanOverhead(loaded.runtime, sinks) };
+				},
+			};
+			const stream = oneShot
+				? streamClaudePlanOneShot(model, context, options, metered)
+				: live(model, context, options, metered);
+			return attachClaudePlanOverhead(stream, model, oneShot ? sinks.oneShot : sinks.conversation);
 		} catch (error) {
 			return claudePlanFailedStream(model, error);
 		}
@@ -150,21 +181,60 @@ export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig
 	};
 }
 
-let configuredStreamFn: ClaudePlanStreamFn | undefined;
+/** The process default: sessions configured with {@link configureClaudePlanSession} use their own. */
+let defaultStreamFn: ClaudePlanStreamFn | undefined;
+const sessionStreamFns = new Map<string, ClaudePlanStreamFn>();
 
 /**
- * Sets the settings the provider stream runs with (the `claude.executable` override, npmCommand, install consent),
- * dropping the binary resolved so far. Call it where settings are known, and again when they change.
+ * Sets the process default the provider stream runs with (the `claude.executable` override, npmCommand), dropping the
+ * binary resolved so far. It never asks before installing: install consent belongs to one session, so it is set with
+ * {@link configureClaudePlanSession}. Calls from a session nothing configured (a queue Decider call, an inline subagent)
+ * use this default.
  */
-export function configureClaudePlanStream(config: ClaudePlanStreamConfig, live?: StreamClaudePlanLive): void {
-	configuredStreamFn = createClaudePlanStreamFn(createDefaultClaudePlanStreamDeps(config), live);
+export function configureClaudePlanStream(
+	config: Omit<ClaudePlanStreamConfig, "consent">,
+	live?: StreamClaudePlanLive,
+): void {
+	defaultStreamFn = createClaudePlanStreamFn(
+		createDefaultClaudePlanStreamDeps({ ...config, consent: undefined }),
+		live,
+	);
 }
 
 /**
- * The `claude-agent-sdk` api's stream function, for registerApiProvider's `stream` and `streamSimple`. Uses the last
- * {@link configureClaudePlanStream} settings, or the defaults (installed runtime only, no override).
+ * The settings one Relay session's calls run with, keyed by its session id (the `options.sessionId` of each call; a
+ * side question's `<id>#side` uses its parent's). A daemon worker hosts interactive and headless sessions in one
+ * process, so only the session a person is at gets `consent`. Forget it when the session is disposed.
  */
-export const streamClaudePlan: ClaudePlanStreamFn = (model, context, options) => {
-	configuredStreamFn ??= createClaudePlanStreamFn(createDefaultClaudePlanStreamDeps());
-	return configuredStreamFn(model, context, options);
-};
+export function configureClaudePlanSession(
+	sessionId: string,
+	config: ClaudePlanStreamConfig,
+	live?: StreamClaudePlanLive,
+): void {
+	sessionStreamFns.set(sessionId, createClaudePlanStreamFn(createDefaultClaudePlanStreamDeps(config), live));
+}
+
+/** Drops a disposed session's settings and unattached overhead. */
+export function forgetClaudePlanSession(sessionId: string): void {
+	for (const id of [sessionId, `${sessionId}#side`]) {
+		sessionStreamFns.delete(id);
+		conversationOverhead.delete(id);
+	}
+}
+
+function streamFnFor(sessionId: string | undefined): ClaudePlanStreamFn {
+	if (sessionId !== undefined) {
+		const own = sessionStreamFns.get(sessionId) ?? sessionStreamFns.get(sessionId.replace(/#side$/, ""));
+		if (own) return own;
+	}
+	defaultStreamFn ??= createClaudePlanStreamFn(createDefaultClaudePlanStreamDeps());
+	return defaultStreamFn;
+}
+
+/**
+ * The `claude-agent-sdk` api's stream function, for registerApiProvider's `stream` and `streamSimple`. Uses the calling
+ * session's {@link configureClaudePlanSession} settings, else the {@link configureClaudePlanStream} default, else the
+ * defaults (installed runtime only, no override).
+ */
+export const streamClaudePlan: ClaudePlanStreamFn = (model, context, options) =>
+	streamFnFor(options?.sessionId)(model, context, options);
