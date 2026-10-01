@@ -29,6 +29,22 @@ export const CANNED_AUTH_STATUS = {
 	bedrock: { loggedIn: true, authMethod: "third_party", apiProvider: "bedrock" },
 } as const;
 
+/**
+ * The SDK's `initializationResult().account`, as the real binaries answer it (2.1.283 and 2.1.286, observed 2 Oct 2026
+ * on a real claude.ai Max login; the signed-out and key shapes from S6's capture). A claude.ai login has NO tokenSource.
+ * The email and organization are placeholders, never a real account's.
+ */
+export const REAL_SDK_ACCOUNT = {
+	claudeAiMax: {
+		email: "<email>",
+		organization: "<organization>",
+		subscriptionType: "Claude Max",
+		apiProvider: "firstParty",
+	},
+	signedOut: { tokenSource: "none", apiProvider: "firstParty" },
+	apiKeyInEnvironment: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" },
+} as const;
+
 export type CannedState = keyof typeof CANNED_AUTH_STATUS | "hang";
 
 export interface StubClaude {

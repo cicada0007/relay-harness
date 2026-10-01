@@ -54,10 +54,11 @@ import {
 import { anthropicSignInRemovedMessage, anthropicSignInWasRemoved } from "./core/anthropic-subscription.js";
 import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./core/auth-guidance.js";
 import { AuthStorage } from "./core/auth-storage.js";
-import { claudePlanInstallConsent } from "./core/claude-plan/auth.js";
 import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "./core/claude-plan/migrate.js";
 import { isClaudePlanEnabled } from "./core/claude-plan/runtime.js";
 import {
+	type ClaudePlanInstallListener,
+	claudePlanInstallToStderr,
 	configureClaudePlanSession,
 	configureClaudePlanStream,
 	forgetClaudePlanSession,
@@ -1471,8 +1472,8 @@ export async function main(args: string[], options?: MainOptions) {
 		});
 		if (isClaudePlanEnabled()) {
 			// The claude-plan provider's settings (stream.ts), per session: a daemon worker hosts interactive and headless
-			// sessions in one process. Only a person at a terminal is asked before the SDK runtime is downloaded; any other
-			// run fails with not_installed and the one-line fix.
+			// sessions in one process. A missing Claude runtime is downloaded without a question everywhere; a person at a
+			// screen sees the line and its tick there, any other run gets the one line on stderr.
 			const runner = created.session.extensionRunner;
 			const sessionId = created.session.sessionId;
 			const streamConfig = {
@@ -1480,16 +1481,17 @@ export async function main(args: string[], options?: MainOptions) {
 				executableOverride: services.settingsManager.getClaudeExecutable(),
 				npmCommand: services.settingsManager.getNpmCommand(),
 			};
-			configureClaudePlanStream(streamConfig);
+			const onScreen: ClaudePlanInstallListener = (event) => {
+				if (runner.hasUI()) runner.getUIContext().notify(event.line, "info");
+				else claudePlanInstallToStderr(event);
+			};
+			const interactiveRun = config.executionMode === "interactive";
+			// The process default serves calls no session configured (an inline subagent of this session, a side question):
+			// in a TUI process stderr would draw over the screen, so it says it where this session's person sees it.
+			configureClaudePlanStream({ ...streamConfig, ...(interactiveRun ? { onInstall: onScreen } : {}) });
 			configureClaudePlanSession(sessionId, {
 				...streamConfig,
-				...(config.executionMode === "interactive"
-					? {
-							consent: claudePlanInstallConsent(
-								async (title, message) => runner.hasUI() && runner.getUIContext().confirm(title, message),
-							),
-						}
-					: {}),
+				...(interactiveRun ? { onInstall: onScreen } : {}),
 			});
 			created.session.registerDisposeCallback(() => forgetClaudePlanSession(sessionId));
 			const hookWarning = claudePlanExtensionHookWarning(created.session.model, runner);

@@ -1,9 +1,9 @@
 /**
  * Moving people who used Relay's old Claude Pro/Max sign-in onto the Claude plan route, as close to automatic as it
  * can be without presenting Relay as Claude Code:
- * 1. the first interactive start asks once to continue on the plan; a yes signs in through Claude Code and moves saved
- *    anthropic/<id> choices and the session's model without a second question;
- * 2. the question names Claude Code's claude.ai plan when Claude Code is already signed in;
+ * 1. the first interactive start asks one Y/n question, Yes first; Yes runs the one-step Claude Pro/Max sign-in, which
+ *    moves saved anthropic/<id> choices and the session's model with no further question;
+ * 2. the question names the Claude plan when Claude is already signed in with a Claude account;
  * 3. runs without a terminal keep working once the machine signed in to the plan, and otherwise fail fast with
  *    `relay login claude`;
  * 4. `relay update` and the installer say what to run when the old sign-in is still there.
@@ -94,29 +94,33 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 		if (options.executable) settingsManager.setClaudeExecutable(options.executable);
 		const modelRegistry = ModelRegistry.inMemory(authStorage);
 		const current = modelRegistry.find("anthropic", "claude-opus-5-5");
-		const connect = vi.fn(async () => {
-			if (options.connects === false) return { status: "failed" as const };
-			authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
-			return { status: "success" as const, providerId: CLAUDE_PLAN_PROVIDER, providerName: "Claude plan" };
-		});
 		const self: any = {
 			settingsManager,
 			modelRegistry,
-			claudePlanSwitchInProgress: false,
 			showExtensionConfirm: vi.fn(async () => options.answer),
 			showWarning: vi.fn(),
 			showStatus: vi.fn(),
-			maybeOfferClaudePlanRemap: vi.fn(async () => {}),
-			createAuthFlows: () => ({ connectClaudePlanConfirmed: connect }),
+			moveSavedChoicesToClaudePlan: vi.fn(async () => {}),
 			getCurrentModel: () => current,
 			applySelectedModel: vi.fn(async () => {}),
 		};
-		self.moveToClaudePlanAfterSwitch = (InteractiveMode as any).prototype.moveToClaudePlanAfterSwitch;
+		self.adoptClaudePlan = (InteractiveMode as any).prototype.adoptClaudePlan;
+		// The one-step sign-in as auth-flows runs it: the marker, then the model switch, then the line.
+		const connect = vi.fn(async () => {
+			if (options.connects === false) return { status: "failed" as const };
+			authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			modelRegistry.refresh();
+			const adopted = await self.adoptClaudePlan();
+			self.showStatus(`Signed in with your Claude Max plan.${adopted.using ? ` Using ${adopted.using}.` : ""}`);
+			if (adopted.moved) self.showStatus(adopted.moved);
+			return { status: "success" as const, providerId: CLAUDE_PLAN_PROVIDER, providerName: "Claude plan" };
+		});
+		self.createAuthFlows = () => ({ connectClaudePlanConfirmed: connect });
 		const start = () => (InteractiveMode as any).prototype.continueOnClaudePlanAfterSignInRemoval.call(self);
 		return { self, start, connect, settingsManager, authStorage };
 	}
 
-	it("asks once, naming Claude Code's plan, and a yes signs in and moves every saved choice without a second question", async () => {
+	it("asks once, naming the Claude plan, and a yes signs in and moves every saved choice with no second question", async () => {
 		markRemoved();
 		const stub = writeStubClaude(dir, { state: "max" });
 		const { self, start, connect, settingsManager } = startHost({ answer: true, executable: stub.path });
@@ -125,7 +129,7 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 
 		expect(self.showExtensionConfirm).toHaveBeenCalledTimes(1);
 		expect(self.showExtensionConfirm).toHaveBeenCalledWith(
-			"Relay's old Claude sign-in was replaced. Claude Code is signed in as your Max plan — use it?",
+			"Relay's Claude sign-in changed. Use your Claude Max plan?",
 			CLAUDE_PLAN_NOTICE,
 		);
 		expect(connect).toHaveBeenCalledTimes(1);
@@ -135,29 +139,61 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 		expect(self.applySelectedModel).toHaveBeenCalledWith(
 			expect.objectContaining({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-opus-5-5" }),
 		);
-		expect(self.showStatus).toHaveBeenCalledTimes(1);
-		expect(self.showStatus).toHaveBeenCalledWith(
-			"Saved model choices now use the Claude plan route: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5; this session: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
-		);
+		expect(self.showStatus.mock.calls.map(([line]: [string]) => line)).toEqual([
+			"Signed in with your Claude Max plan. Using Claude Opus 5.5.",
+			"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
+		]);
 		expect(self.showWarning).not.toHaveBeenCalled();
 		expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(true);
 		// Only `--version` and `auth status`: Relay never ran a login or a model call of its own here.
 		expect(stub.calls().every((call) => call.args[0] === "--version" || call.args[1] === "status")).toBe(true);
 
-		// The next start does not ask again; it leaves the ask-once remap offer to its own checks.
+		// The next start does not ask again; it moves whatever is left, with no question.
 		const next = startHost({ answer: true, executable: stub.path });
 		await next.start();
 		expect(next.self.showExtensionConfirm).not.toHaveBeenCalled();
-		expect(next.self.maybeOfferClaudePlanRemap).toHaveBeenCalledTimes(1);
+		expect(next.self.moveSavedChoicesToClaudePlan).toHaveBeenCalledTimes(1);
 	});
 
-	it("asks the general question when Claude Code's login cannot be read yet (no runtime installed)", async () => {
+	it("after a sign-in, leaves a session model that runs, and moves a missing one to Claude Sonnet 5.5", async () => {
+		const authStorage = AuthStorage.inMemory({
+			[CLAUDE_PLAN_PROVIDER]: { ...CLAUDE_PLAN_CREDENTIAL },
+			openai: { type: "api_key", key: "test-openai-key" },
+		});
+		const modelRegistry = ModelRegistry.inMemory(authStorage);
+		const adopt = (InteractiveMode as any).prototype.adoptClaudePlan;
+		const runs = modelRegistry.getAvailable().find((model) => model.provider === "openai")!;
+		const kept: any = {
+			settingsManager: SettingsManager.inMemory({ defaultProvider: runs.provider, defaultModel: runs.id }),
+			modelRegistry,
+			getCurrentModel: () => runs,
+			applySelectedModel: vi.fn(async () => {}),
+		};
+		await expect(adopt.call(kept)).resolves.toEqual({});
+		expect(kept.applySelectedModel).not.toHaveBeenCalled();
+
+		const none: any = {
+			settingsManager: SettingsManager.inMemory(),
+			modelRegistry,
+			getCurrentModel: () => undefined,
+			applySelectedModel: vi.fn(async () => {}),
+		};
+		await expect(adopt.call(none)).resolves.toEqual({ using: "Claude Sonnet 5.5" });
+		expect(none.applySelectedModel).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-sonnet-5-5" }),
+		);
+		expect(`${none.settingsManager.getDefaultProvider()}/${none.settingsManager.getDefaultModel()}`).toBe(
+			"claude-plan/claude-sonnet-5-5",
+		);
+	});
+
+	it("asks the general question when Claude's login cannot be read yet (Claude not downloaded)", async () => {
 		markRemoved();
 		const { self, start } = startHost({ answer: true });
 		await start();
 		expect(self.showExtensionConfirm).toHaveBeenCalledWith(CLAUDE_PLAN_SWITCH_QUESTION, CLAUDE_PLAN_NOTICE);
 		expect(CLAUDE_PLAN_SWITCH_QUESTION).toBe(
-			"Relay's old Claude sign-in was replaced. Continue with your Claude plan through Claude Code?",
+			"Relay's Claude sign-in changed. Sign in with your Claude Pro/Max plan now?",
 		);
 	});
 
@@ -189,13 +225,11 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 		expect(self.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN);
 	});
 
-	it("names the plan in one keypress' question, from Claude Code's own `auth status`", async () => {
+	it("names the plan in one keypress' question, from Claude's own `auth status`", async () => {
 		expect(claudePlanSwitchQuestion({ subscriptionType: "pro" })).toBe(
-			"Relay's old Claude sign-in was replaced. Claude Code is signed in as your Pro plan — use it?",
+			"Relay's Claude sign-in changed. Use your Claude Pro plan?",
 		);
-		expect(claudePlanSwitchQuestion({})).toBe(
-			"Relay's old Claude sign-in was replaced. Claude Code is signed in with your Claude account — use it?",
-		);
+		expect(claudePlanSwitchQuestion({})).toBe("Relay's Claude sign-in changed. Use your Claude account?");
 		expect(claudePlanSwitchQuestion(undefined)).toBe(CLAUDE_PLAN_SWITCH_QUESTION);
 
 		const stub = writeStubClaude(dir, { state: "max" });
@@ -281,7 +315,6 @@ describe("3. runs without a terminal", () => {
 			agentDir,
 			authStorage,
 			settings,
-			ask: async () => true,
 			log: (line) => logs.push(line),
 			error: (line) => logs.push(`error: ${line}`),
 			signIn: async (options) => {
@@ -291,6 +324,7 @@ describe("3. runs without a terminal", () => {
 					status: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" },
 					executable: { path: "/fake/claude", claudeCodeVersion: "2.1.286", source: "override" },
 					signedInNow: false,
+					installed: false,
 				};
 			},
 			checkConnection: async () => ({
@@ -301,9 +335,10 @@ describe("3. runs without a terminal", () => {
 			}),
 		});
 		expect(code).toBe(0);
-		expect(logs.at(-1)).toBe(
-			"Saved model choices now use the Claude plan route: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
-		);
+		expect(logs.slice(-2)).toEqual([
+			"Signed in with your Claude Max plan.",
+			"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
+		]);
 		expect(settings.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
 	});
 
@@ -324,7 +359,12 @@ describe("3. runs without a terminal", () => {
 		);
 		writeFileSync(
 			join(workspace.agentDir, "settings.json"),
-			JSON.stringify({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" }),
+			JSON.stringify({
+				defaultProvider: "anthropic",
+				defaultModel: "claude-opus-5-5",
+				// The download a missing Claude starts: a stand-in npm that fails at once, so nothing reaches npm.
+				npmCommand: [process.execPath, "-e", "process.exit(1)"],
+			}),
 		);
 		return workspace;
 	}
@@ -352,14 +392,15 @@ describe("3. runs without a terminal", () => {
 		const workspace = oldMachine(true);
 		const result = await runIsolatedCli(workspace, ["--print", "hello"], { daemon: false });
 		expect(result.stderr).toContain(
-			"Saved model choices now use the Claude plan route: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
+			"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
 		);
 		const settings = JSON.parse(readFileSync(join(workspace.agentDir, "settings.json"), "utf8"));
 		expect(settings).toMatchObject({ defaultProvider: CLAUDE_PLAN_PROVIDER, defaultModel: "claude-opus-5-5" });
-		// The scratch machine has no Claude Agent SDK runtime: the run reaches the route, which says how to install it,
-		// rather than the old sign-in's refusal. Nothing went out.
+		// The scratch machine has no Claude runtime: the run reaches the route, which downloads it with no question and
+		// one line on stderr (here a stand-in npm fails at once), rather than the old sign-in's refusal. Nothing went out.
 		expect(result.stderr + result.stdout).not.toContain("Run `relay login claude` once to keep using");
-		expect(result.stderr).toContain("The Claude Agent SDK runtime is not installed.");
+		expect(result.stderr).toMatch(/Getting Claude ready \(one-time, about \d+ MB\)…/);
+		expect(result.stderr).toContain("Couldn't get Claude ready.");
 		expect(readLines(workspace.networkLog)).toEqual([]);
 	}, 60_000);
 });

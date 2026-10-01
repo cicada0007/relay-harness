@@ -78,14 +78,16 @@ import {
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import { CLAUDE_PLAN_NOTICE } from "../../core/claude-plan/auth.js";
 import {
+	adoptClaudePlanModels,
 	anthropicSignInRemovedNotice,
 	claudePlanSwitchQuestion,
 	describeClaudePlanSwitchRemap,
-	offerClaudePlanRemapAfterSignInRemoval,
 	readExistingClaudePlanLogin,
+	remapAfterClaudePlanSwitch,
 	takeAnthropicSignInRemovedMoment,
 } from "../../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
+import { claudePlanModelLabel, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import {
 	type AgentCronJob,
@@ -139,6 +141,7 @@ import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../cor
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
 import type { ThinkingDisplay } from "../../core/settings-manager.js";
+import { takeUnshownResourceWarnings } from "../../core/shown-resource-warnings.js";
 import { parseSkillBlock } from "../../core/skill-blocks.js";
 import {
 	BUILTIN_SLASH_COMMAND_ALIAS_ROWS,
@@ -1058,10 +1061,6 @@ export class InteractiveMode {
 	private escapeRepeatExpiresAt = 0;
 	private escapeRepeatTimer: ReturnType<typeof setTimeout> | undefined = undefined;
 	private anthropicSubscriptionTokenWarningShown = false;
-	/** The Claude plan remap offer under way, so a /login during the start-up offer does not ask twice. */
-	private claudePlanRemapOffer: Promise<void> | undefined;
-	/** The start-up switch to the Claude plan is signing in; its own yes covers the remap, so /login's offer waits. */
-	private claudePlanSwitchInProgress = false;
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
@@ -2021,7 +2020,7 @@ export class InteractiveMode {
 			.getLoginProviderOptions()
 			.filter((option) => (option.category ?? "provider") === "provider");
 		const connectOptions = getConnectProviderOptions(allProviderOptions);
-		// Present only while the Claude plan route is on; first run lists it after the API-key row.
+		// Present only while the Claude plan route is on; first run lists it first.
 		const claudePlanOption = allProviderOptions.find((option) => option.id === CLAUDE_PLAN_PROVIDER);
 
 		return new Promise((resolve) => {
@@ -2076,6 +2075,9 @@ export class InteractiveMode {
 			// The connection test's timed line (PROV-03). Its status line goes to the chat, which this overlay covers, so
 			// the ready step repeats it.
 			let lastCheck: ProviderCheck | undefined;
+			// The line a Claude Pro/Max sign-in ended on ("Signed in with your Claude Max plan. Using Claude Sonnet 5.5."),
+			// repeated on the last step for the same reason.
+			let claudePlanLine: string | undefined;
 			// Read from the account file rather than remembered, so the row is right however the machine got signed in.
 			const relayAccountRow = () => {
 				const account = loadRelayAccount();
@@ -2096,7 +2098,8 @@ export class InteractiveMode {
 				return {
 					rows: [
 						{ label: "provider", value: providers.length > 0 ? providers.join(", ") : "none" },
-						...(lastCheck
+						...(claudePlanLine ? [{ label: "Claude", value: claudePlanLine }] : []),
+						...(lastCheck && !claudePlanLine
 							? [{ label: "test", value: `${lastCheck.provider}: ${providerCheckResult(lastCheck)}` }]
 							: []),
 						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
@@ -2157,6 +2160,15 @@ export class InteractiveMode {
 				providerConnected = true;
 				if (result.check) lastCheck = result.check;
 				menu.markStepComplete("connect");
+				if (result.providerId === CLAUDE_PLAN_PROVIDER && result.message) {
+					claudePlanLine = result.message;
+					// The sign-in already chose the model (Claude Sonnet 5.5 when there was none that runs): nothing to ask.
+					if (this.getCurrentModel()?.provider === CLAUDE_PLAN_PROVIDER) {
+						menu.markStepComplete("choose");
+						goTo(capAnswered ? "ready" : "cap");
+						return;
+					}
+				}
 				const catalog = this.getCachedModelCandidates();
 				menu.updateModels(
 					this.getCurrentModel(),
@@ -2814,6 +2826,8 @@ export class InteractiveMode {
 		extensions?: Array<{ path: string; sourceInfo?: AgentConnectionSourceInfo }>;
 		force?: boolean;
 		showDiagnosticsWhenQuiet?: boolean;
+		/** A start, not /reload: a skill, prompt or theme warning already shown for its file as it is now is not repeated. */
+		onlyUnshownWarnings?: boolean;
 	}): void {
 		const showListing = options?.force === true || this.options.verbose === true;
 		const showDiagnostics = showListing || options?.showDiagnosticsWhenQuiet === true;
@@ -2972,7 +2986,18 @@ export class InteractiveMode {
 		}
 
 		if (showDiagnostics) {
-			const skillDiagnostics = resourceSnapshot?.diagnostics.skills ?? [];
+			const fileDiagnostics = [
+				...(resourceSnapshot?.diagnostics.skills ?? []),
+				...(resourceSnapshot?.diagnostics.prompts ?? []),
+				...(resourceSnapshot?.diagnostics.themes ?? []),
+			];
+			const toShow =
+				options?.onlyUnshownWarnings === true && !showListing
+					? new Set(takeUnshownResourceWarnings(fileDiagnostics))
+					: new Set(fileDiagnostics);
+			const shown = (diagnostics: readonly AgentConnectionResourceDiagnostic[] | undefined) =>
+				(diagnostics ?? []).filter((diagnostic) => toShow.has(diagnostic));
+			const skillDiagnostics = shown(resourceSnapshot?.diagnostics.skills);
 			if (skillDiagnostics.length > 0) {
 				const warningLines = this.formatDiagnostics(skillDiagnostics, sourceInfos);
 				this.chatContainer.addChild(
@@ -2985,7 +3010,7 @@ export class InteractiveMode {
 				this.chatContainer.addChild(new Spacer(1));
 			}
 
-			const promptDiagnostics = resourceSnapshot?.diagnostics.prompts ?? [];
+			const promptDiagnostics = shown(resourceSnapshot?.diagnostics.prompts);
 			if (promptDiagnostics.length > 0) {
 				const warningLines = this.formatDiagnostics(promptDiagnostics, sourceInfos);
 				this.chatContainer.addChild(
@@ -3025,7 +3050,7 @@ export class InteractiveMode {
 				this.chatContainer.addChild(new Spacer(1));
 			}
 
-			const themeDiagnostics = resourceSnapshot?.diagnostics.themes ?? [];
+			const themeDiagnostics = shown(resourceSnapshot?.diagnostics.themes);
 			if (themeDiagnostics.length > 0) {
 				const warningLines = this.formatDiagnostics(themeDiagnostics, sourceInfos);
 				this.chatContainer.addChild(
@@ -3121,7 +3146,7 @@ export class InteractiveMode {
 
 		const extensionRunner = localSessionHost.getExtensionRunner();
 		this.setupExtensionShortcuts(extensionRunner);
-		this.showLoadedResources({ force: false, showDiagnosticsWhenQuiet: true });
+		this.showLoadedResources({ force: false, showDiagnosticsWhenQuiet: true, onlyUnshownWarnings: true });
 	}
 
 	private applyRuntimeSettings(): void {
@@ -3437,7 +3462,7 @@ export class InteractiveMode {
 			setRegisteredThemes(this.uiServices.getThemes());
 			await this.refreshConnectionCatalog();
 			this.setupAutocompleteProvider();
-			this.showLoadedResources({ force: false, showDiagnosticsWhenQuiet: true });
+			this.showLoadedResources({ force: false, showDiagnosticsWhenQuiet: true, onlyUnshownWarnings: true });
 		}
 		this.subscribeToAgent();
 		await this.subscribeToRosterBar();
@@ -8737,15 +8762,15 @@ export class InteractiveMode {
 
 	/**
 	 * Once, on the first interactive start after the migration deleted the stored Claude Pro/Max sign-in
-	 * (claude-plan/migrate.ts): while the Claude plan route is on, one question offers to continue on it, naming Claude
-	 * Code's claude.ai login when there is one. Yes runs the Claude plan sign-in (the runtime download still asks first)
-	 * and moves saved anthropic/<id> choices and this session's model to claude-plan/<id> without a second question,
-	 * said in one line. No, a failed sign-in or the route off shows the notice with `relay login claude`. On every
-	 * other start, the ask-once remap offer for a machine that signed in to the route another way.
+	 * (claude-plan/migrate.ts): while the Claude plan route is on, one Y/n question with Yes first, naming the Claude plan
+	 * when Claude is already signed in here. Yes runs the one-step Claude Pro/Max sign-in, which moves saved
+	 * anthropic/<id> choices and this session's model to the plan and says so in one line. No, a failed sign-in or the
+	 * route off shows the notice with `relay login claude`. On every other start, a machine signed in to the plan moves
+	 * what is left of those choices with one line and no question.
 	 */
 	private async continueOnClaudePlanAfterSignInRemoval(): Promise<void> {
 		if (!takeAnthropicSignInRemovedMoment()) {
-			void this.maybeOfferClaudePlanRemap();
+			await this.moveSavedChoicesToClaudePlan().catch(() => undefined);
 			return;
 		}
 		const notice = anthropicSignInRemovedNotice();
@@ -8761,78 +8786,74 @@ export class InteractiveMode {
 				this.showWarning(notice);
 				return;
 			}
-			this.claudePlanSwitchInProgress = true;
-			let connected: boolean;
-			try {
-				connected = (await this.createAuthFlows().connectClaudePlanConfirmed()).status === "success";
-			} finally {
-				this.claudePlanSwitchInProgress = false;
-			}
-			if (!connected) {
-				this.showWarning(notice);
-				return;
-			}
-			const moved = await this.moveToClaudePlanAfterSwitch();
-			if (moved.length > 0) {
-				this.showStatus(describeClaudePlanSwitchRemap(moved));
-			}
+			const connected = (await this.createAuthFlows().connectClaudePlanConfirmed()).status === "success";
+			if (!connected) this.showWarning(notice);
 		} catch {
 			this.showWarning(notice);
 		}
 	}
 
-	/** After the start-up switch's yes: saved choices and this session's Anthropic model move to the Claude plan. */
-	private async moveToClaudePlanAfterSwitch(): Promise<string[]> {
-		const outcome = await offerClaudePlanRemapAfterSignInRemoval({
-			interactive: true,
+	/**
+	 * Right after a Claude Pro/Max sign-in, with no question (auth-flows adoptClaudePlan): saved anthropic/<id> picks
+	 * Anthropic cannot run here move to claude-plan/<id>, and a session model that is missing or cannot run becomes the
+	 * same model on the plan, else the new default (Claude Sonnet 5.5, or the best runnable claude-plan model).
+	 */
+	private async adoptClaudePlan(): Promise<{ using?: string; moved?: string }> {
+		const adoption = adoptClaudePlanModels({
 			settings: this.settingsManager,
-			authStorage: this.modelRegistry.authStorage,
-			executableOverride: this.settingsManager.getClaudeExecutable(),
-			// The person said yes to continuing on the Claude plan; that covers moving their choices.
-			ask: async () => true,
-		}).catch(() => undefined);
-		const changes = outcome?.kind === "remapped" ? [...outcome.changes] : [];
+			registry: this.modelRegistry,
+			agentDir: getAgentDir(),
+		});
+		const available = this.modelRegistry.getAvailable();
+		const runs = (model: { provider: string; id: string }) =>
+			available.some((candidate) => candidate.provider === model.provider && candidate.id === model.id);
 		const current = this.getCurrentModel();
-		const target =
-			current?.provider === "anthropic" ? this.modelRegistry.find(CLAUDE_PLAN_PROVIDER, current.id) : undefined;
-		if (current && target) {
-			try {
-				await this.applySelectedModel(target);
-				changes.push(`this session: anthropic/${current.id} -> ${CLAUDE_PLAN_PROVIDER}/${current.id}`);
-			} catch {
-				// The session keeps its model; /model switches it.
+		let using: string | undefined;
+		if (!current || !runs(current)) {
+			const sameOnPlan =
+				current?.provider === "anthropic"
+					? available.find((model) => model.provider === CLAUDE_PLAN_PROVIDER && model.id === current.id)
+					: undefined;
+			const target = sameOnPlan ?? adoption.defaultModel ?? pickClaudePlanModel(available);
+			if (target) {
+				try {
+					await this.applySelectedModel(target);
+					using = claudePlanModelLabel(target);
+				} catch {
+					// The session keeps its model; /model switches it.
+				}
 			}
 		}
-		return changes;
+		await this.settingsManager.flush();
+		return {
+			...(using ? { using } : {}),
+			...(adoption.moved.length > 0 ? { moved: describeClaudePlanSwitchRemap(adoption.moved) } : {}),
+		};
 	}
 
 	/**
-	 * Once per machine, with a yes: moves saved anthropic/<id> choices onto the Claude plan route after the removed
-	 * Claude sign-in, while the route is on and the person is signed in to it (claude-plan/migrate.ts). Asked at start
-	 * and again after a /login, so signing in to the plan offers it at once.
+	 * A machine that used Relay's removed Claude sign-in and is signed in to the Claude plan: saved anthropic/<id>
+	 * choices move to the plan with one line, as a run without a terminal moves them (migrate.ts
+	 * remapAfterClaudePlanSwitch). An earlier no to the old question stands.
 	 */
-	private maybeOfferClaudePlanRemap(): Promise<void> {
-		this.claudePlanRemapOffer ??= this.offerClaudePlanRemap().finally(() => {
-			this.claudePlanRemapOffer = undefined;
+	private async moveSavedChoicesToClaudePlan(): Promise<void> {
+		const moved = remapAfterClaudePlanSwitch({
+			settings: this.settingsManager,
+			authStorage: this.modelRegistry.authStorage,
+			agentDir: getAgentDir(),
 		});
-		return this.claudePlanRemapOffer;
-	}
-
-	private async offerClaudePlanRemap(): Promise<void> {
-		try {
-			const outcome = await offerClaudePlanRemapAfterSignInRemoval({
-				interactive: true,
-				settings: this.settingsManager,
-				authStorage: this.modelRegistry.authStorage,
-				executableOverride: this.settingsManager.getClaudeExecutable(),
-				ask: (question, changes) => this.showExtensionConfirm(question, changes.join("\n")),
-			});
-			if (outcome?.kind === "remapped") {
-				this.showStatus(`Saved model choices now use the Claude plan route: ${outcome.changes.join("; ")}`);
-			}
-		} catch {
-			// The offer is a convenience; saved choices stay as they are.
-		}
+		if (!moved) return;
+		await this.settingsManager.flush();
+		// The session started on the old anthropic/<id> pick, which cannot run here: the same model on the plan.
+		const current = this.getCurrentModel();
+		const available = this.modelRegistry.getAvailable();
+		const target =
+			current?.provider === "anthropic" &&
+			!available.some((model) => model.provider === current.provider && model.id === current.id)
+				? available.find((model) => model.provider === CLAUDE_PLAN_PROVIDER && model.id === current.id)
+				: undefined;
+		if (target) await this.applySelectedModel(target).catch(() => undefined);
+		this.showStatus(describeClaudePlanSwitchRemap(moved));
 	}
 
 	/** Once per run: the Anthropic key in use is a Claude subscription token, which Anthropic refuses as an API key. */
@@ -9537,10 +9558,8 @@ export class InteractiveMode {
 			},
 			onLoginCompleted: () => {
 				void this.maybeWarnAboutAnthropicSubscriptionToken();
-				// Signing in to the Claude plan is when a machine that used the removed sign-in can move its saved picks;
-				// the start-up switch moves them itself, its yes covering it.
-				if (!this.claudePlanSwitchInProgress) void this.maybeOfferClaudePlanRemap();
 			},
+			adoptClaudePlan: () => this.adoptClaudePlan(),
 			// A person is at the sign-in screen, so a connection is tested there (PROV-03). Print mode and the daemon
 			// never create these flows.
 			checkProvider: (providerId, options) =>

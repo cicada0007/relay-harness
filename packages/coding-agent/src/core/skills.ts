@@ -152,7 +152,10 @@ function validateDescription(description: string | undefined): string[] {
 	const errors: string[] = [];
 
 	if (!description || description.trim() === "") {
-		errors.push("description is required");
+		// What to add and where, said once (shown-resource-warnings.ts) rather than on every start.
+		errors.push(
+			'description is required, so this skill is not loaded. Add a line like "description: what it does and when to use it" to the frontmatter between the --- lines at the top of this file.',
+		);
 	} else if (description.length > MAX_DESCRIPTION_LENGTH) {
 		errors.push(`description exceeds ${MAX_DESCRIPTION_LENGTH} characters (${description.length})`);
 	}

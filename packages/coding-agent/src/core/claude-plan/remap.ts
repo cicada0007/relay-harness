@@ -1,13 +1,11 @@
 /**
- * Moving a machine that used Relay's removed Claude Pro/Max sign-in onto the Claude plan route: its saved model choices
- * that name `anthropic/<id>` (the default model and the global tier pins) can name `claude-plan/<id>` instead, and a
- * restored session's Anthropic model can resume on the same id there.
+ * Moving a machine onto the Claude plan route: saved model choices that name `anthropic/<id>` (the default model and
+ * the global tier pins) can name `claude-plan/<id>` instead, a restored session's Anthropic model can resume on the same
+ * id there, and a missing or unrunnable model becomes Claude Sonnet 5.5 (pickClaudePlanModel).
  *
- * At a terminal only with the person's yes (the start-up question to continue on the Claude plan is that yes), only
- * while the route is on, and only when Claude Code is signed in to claude.ai. A run without a terminal moves the same
- * choices only on a machine already signed in to the route, which is the switch (migrate.ts
- * remapAfterClaudePlanSwitch); before that it fails with the one-line fix. What this file needs to know about the old
- * sign-in is one boolean, `usedRemovedSignIn`, which the migration that deleted it supplies.
+ * Nothing here asks: a Claude Pro/Max sign-in moves the picks Anthropic cannot run here (migrate.ts
+ * adoptClaudePlanModels), and a machine that used Relay's removed Claude sign-in and is signed in to the route moves
+ * them on its next start (migrate.ts remapAfterClaudePlanSwitch).
  */
 import type { SettingsManager } from "../settings-manager.js";
 import { CLAUDE_PLAN_PROVIDER, CLAUDE_PLAN_PROVIDER_NAME } from "./provider.js";
@@ -78,37 +76,31 @@ export function applyClaudePlanRemap(settings: RemapSettings, plan: ClaudePlanRe
 	}
 }
 
-export interface OfferClaudePlanRemapOptions {
-	/** The machine used Relay's removed Claude Pro/Max sign-in (from the migration that deleted it). */
-	usedRemovedSignIn: boolean;
-	/** A person is at this terminal. */
-	interactive: boolean;
-	/** The Claude plan route is on (claudePlanSwitch). */
-	routeActive: boolean;
-	/** Claude Code is signed in to claude.ai (readClaudeAuthStatus plus claudePlanCredentialProblem). */
-	claudeCodeSignedIn: () => Promise<boolean>;
-	settings: RemapSettings;
-	/** The yes-or-no question; anything but true is no. */
-	ask: (question: string, changes: string[]) => Promise<boolean | undefined>;
+/** The model a Claude Pro/Max sign-in switches to when the current one is missing or cannot run. */
+export const CLAUDE_PLAN_DEFAULT_MODEL_ID = "claude-sonnet-5-5";
+
+/** Next best, in order, when Sonnet 5.5 is not runnable here (an older \`claude.executable\`). */
+const CLAUDE_PLAN_FALLBACK_ORDER = ["claude-opus-5-5", "claude-fable-5-1"];
+
+/**
+ * The claude-plan model to use when the current one is missing or cannot run: Claude Sonnet 5.5, else the best other
+ * runnable claude-plan model (Opus 5.5, Fable 5.1, then any Sonnet, any Opus, the first). `available` is what can run.
+ */
+export function pickClaudePlanModel<T extends { provider: string; id: string }>(
+	available: readonly T[],
+): T | undefined {
+	const plan = available.filter((model) => model.provider === CLAUDE_PLAN_PROVIDER);
+	for (const id of [CLAUDE_PLAN_DEFAULT_MODEL_ID, ...CLAUDE_PLAN_FALLBACK_ORDER]) {
+		const hit = plan.find((model) => model.id === id);
+		if (hit) return hit;
+	}
+	return (
+		plan.find((model) => model.id.includes("sonnet")) ?? plan.find((model) => model.id.includes("opus")) ?? plan[0]
+	);
 }
 
-export type ClaudePlanRemapOutcome =
-	| { kind: "remapped"; changes: string[] }
-	| { kind: "declined" }
-	| { kind: "skipped"; reason: "not_used" | "not_interactive" | "route_off" | "not_signed_in" | "nothing_to_change" };
-
-export const CLAUDE_PLAN_REMAP_QUESTION = `Use the ${CLAUDE_PLAN_PROVIDER_NAME} (your Claude Code sign-in) for the Claude models Relay's removed Claude sign-in ran?`;
-
-/** Asks once, at a terminal, before any saved choice moves from anthropic/<id> to claude-plan/<id>. */
-export async function offerClaudePlanRemap(options: OfferClaudePlanRemapOptions): Promise<ClaudePlanRemapOutcome> {
-	if (!options.usedRemovedSignIn) return { kind: "skipped", reason: "not_used" };
-	if (!options.interactive) return { kind: "skipped", reason: "not_interactive" };
-	if (!options.routeActive) return { kind: "skipped", reason: "route_off" };
-	const plan = planClaudePlanRemap(options.settings);
-	const changes = describeClaudePlanRemap(plan);
-	if (changes.length === 0) return { kind: "skipped", reason: "nothing_to_change" };
-	if (!(await options.claudeCodeSignedIn().catch(() => false))) return { kind: "skipped", reason: "not_signed_in" };
-	if ((await options.ask(CLAUDE_PLAN_REMAP_QUESTION, changes)) !== true) return { kind: "declined" };
-	applyClaudePlanRemap(options.settings, plan);
-	return { kind: "remapped", changes };
+/** "Claude Sonnet 5.5" for the claude-plan model named "Claude Sonnet 5.5 (Claude plan)". */
+export function claudePlanModelLabel(model: { name?: string; id: string }): string {
+	const name = model.name?.replace(new RegExp(`\\s*\\(${CLAUDE_PLAN_PROVIDER_NAME}\\)$`), "").trim();
+	return name || model.id;
 }

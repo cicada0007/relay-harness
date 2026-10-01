@@ -4,25 +4,31 @@
  * the `claude.executable` override. Nothing runs a real Claude Code, a real login or a model call.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getApiProvider, resetApiProviders } from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage, EXTERNAL_CREDENTIAL_API_KEY } from "../../src/core/auth-storage.js";
 import {
-	CLAUDE_PLAN_ADOPT_DECLINED,
+	CLAUDE_NOT_SIGNED_IN,
 	CLAUDE_PLAN_CREDENTIAL,
+	CLAUDE_PLAN_INSTALLED_LINE,
+	CLAUDE_PLAN_SIGN_IN_NEEDS_TERMINAL,
 	CLAUDE_PLAN_SUBSCRIPTION_ONLY,
 	type ClaudeInteractiveRunner,
 	type ClaudePlanInitializer,
 	checkClaudePlanConnection,
+	classifyClaudePlanAccount,
 	claudePlanAccountProblem,
-	claudePlanAdoptQuestion,
-	claudePlanInstallConsent,
-	describeRuntimeInstall,
+	claudePlanCredentialProblem,
+	claudePlanInstallLine,
+	claudePlanSignedInLine,
+	describeClaudePlanFailure,
+	describeSubscription,
 	findClaudePlanExecutable,
 	hasClaudePlanMarker,
+	isClaudeAccountLogin,
 	parseClaudeAuthStatus,
 	readClaudeAuthStatus,
 	removeClaudePlanMarker,
@@ -42,6 +48,7 @@ import {
 	CLAUDE_AGENT_SDK_VERSION,
 	ClaudePlanRuntimeError,
 	detectClaudeCodePlatform,
+	type EnsureClaudeAgentSdkRuntimeOptions,
 	type RuntimeInstallRequest,
 } from "../../src/core/claude-plan/runtime.js";
 import { CLAUDE_AGENT_SDK_BINARIES } from "../../src/core/claude-plan/runtime-lock.generated.js";
@@ -49,7 +56,7 @@ import { configureClaudePlanStream } from "../../src/core/claude-plan/stream.js"
 import { readModelCatalogClaudePlanEnabled } from "../../src/core/model-catalog-cache.js";
 import { describeUnavailableModel, ModelRegistry } from "../../src/core/model-registry.js";
 import { checkProviderConnection, PROVIDER_CHECKS_FILE } from "../../src/core/provider-check.js";
-import { CANNED_AUTH_STATUS, writeStubClaude } from "./stub-claude.js";
+import { CANNED_AUTH_STATUS, REAL_SDK_ACCOUNT, writeStubClaude } from "./stub-claude.js";
 
 const ON = { RELAY_CLAUDE_PLAN: "1" };
 
@@ -131,57 +138,50 @@ describe("claude auth status", () => {
 });
 
 describe("signInToClaudePlan", () => {
-	function signIn(stubPath: string, overrides: Partial<Parameters<typeof signInToClaudePlan>[0]> = {}) {
-		const confirm = vi.fn(async () => true);
+	function signIn(stubPath: string | undefined, overrides: Partial<Parameters<typeof signInToClaudePlan>[0]> = {}) {
 		const runLogin = vi.fn(runLoginQuietly);
-		const consent = vi.fn((_request: RuntimeInstallRequest) => true);
+		const progress = vi.fn((_line: string) => {});
 		const authStorage = AuthStorage.create(authPath);
 		const result = signInToClaudePlan({
 			authStorage,
 			agentDir,
 			env: parentEnv(dir),
-			executableOverride: stubPath,
-			consent,
-			confirmExistingLogin: confirm,
+			...(stubPath ? { executableOverride: stubPath } : {}),
 			runLogin,
+			progress,
 			...overrides,
 		});
-		return { result, confirm, runLogin, consent, authStorage };
+		return { result, runLogin, progress, authStorage };
 	}
 
-	it("uses an existing Max login once the person says so, and stores only the marker at 0600", async () => {
+	it("uses an existing Max login with no question, and stores only the marker at 0600", async () => {
 		const stub = writeStubClaude(dir, { state: "max" });
-		const { result, confirm, runLogin, consent, authStorage } = signIn(stub.path);
-		await expect(result).resolves.toMatchObject({ kind: "connected", signedInNow: false });
-		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ subscriptionType: "max" }));
+		const { result, runLogin, progress, authStorage } = signIn(stub.path);
+		await expect(result).resolves.toMatchObject({
+			kind: "connected",
+			signedInNow: false,
+			installed: false,
+			status: { subscriptionType: "max" },
+		});
 		expect(runLogin).not.toHaveBeenCalled();
-		// The override needs no runtime download.
-		expect(consent).not.toHaveBeenCalled();
+		// The override needs no download, so nothing is said about one.
+		expect(progress).not.toHaveBeenCalled();
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toEqual(CLAUDE_PLAN_CREDENTIAL);
 		const onDisk = readFileSync(authPath, "utf8");
 		expect(JSON.parse(onDisk)).toEqual({ "claude-plan": { type: "external", source: "claude-code" } });
 		expect(onDisk).not.toContain("person@example.com");
 		expect(statSync(authPath).mode & 0o777).toBe(0o600);
+		expect(claudePlanSignedInLine("max")).toBe("Signed in with your Claude Max plan.");
 	});
 
-	it("asks before using the login, naming the plan, and connects nothing when the answer is no", async () => {
-		expect(claudePlanAdoptQuestion({ subscriptionType: "max" })).toBe(
-			"Use your Claude Code sign-in (Max) for Claude models in Relay? It is shared with your Claude Code.",
-		);
-		const stub = writeStubClaude(dir, { state: "max" });
-		const { result, authStorage } = signIn(stub.path, { confirmExistingLogin: async () => false });
-		await expect(result).resolves.toEqual({ kind: "declined", message: CLAUDE_PLAN_ADOPT_DECLINED });
-		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
-	});
-
-	it("runs `claude auth login --claudeai` when Claude Code is signed out, then checks again", async () => {
+	it("opens the browser sign-in (`claude auth login --claudeai`) when Claude is signed out, then checks again", async () => {
 		const stub = writeStubClaude(dir, { state: "loggedOut", afterLogin: "max" });
-		const { result, confirm, runLogin, authStorage } = signIn(stub.path);
+		const { result, runLogin, progress, authStorage } = signIn(stub.path);
 		await expect(result).resolves.toMatchObject({ kind: "connected", signedInNow: true });
 		expect(runLogin).toHaveBeenCalledTimes(1);
 		expect(runLogin.mock.calls[0]?.[1]).toEqual(["auth", "login", "--claudeai"]);
 		expect(runLogin.mock.calls[0]?.[2].env).not.toHaveProperty("ANTHROPIC_API_KEY");
-		expect(confirm).not.toHaveBeenCalled();
+		expect(progress).toHaveBeenCalledWith("Opening the Claude sign-in page in your browser…");
 		expect(stub.calls().map((call) => call.args.slice(0, 2).join(" "))).toEqual([
 			"--version",
 			"auth status",
@@ -191,84 +191,188 @@ describe("signInToClaudePlan", () => {
 		expect(hasClaudePlanMarker(authStorage)).toBe(true);
 	});
 
-	it("says so when `claude auth login` did not finish", async () => {
+	it("says what happened and what to do when the browser sign-in did not finish", async () => {
 		const stub = writeStubClaude(dir, { state: "loggedOut" });
 		const { result, authStorage } = signIn(stub.path, { runLogin: async () => 1 });
-		await expect(result).rejects.toMatchObject({ code: "login_failed" });
+		await expect(result).rejects.toMatchObject({
+			code: "login_failed",
+			message:
+				"The Claude sign-in didn't finish (exit code 1). Try again, and finish signing in on the page that opens.",
+		});
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
 	});
 
+	it("with nobody to open the sign-in page (a script), a signed-out Claude says what to run", async () => {
+		const stub = writeStubClaude(dir, { state: "loggedOut" });
+		const { result, authStorage } = signIn(stub.path, { runLogin: undefined });
+		await expect(result).rejects.toMatchObject({
+			code: "not_signed_in",
+			message: CLAUDE_PLAN_SIGN_IN_NEEDS_TERMINAL,
+		});
+		expect(CLAUDE_PLAN_SIGN_IN_NEEDS_TERMINAL).toBe(
+			"Claude isn't signed in. Run relay login claude in a terminal to open the sign-in page.",
+		);
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
+		expect(stub.calls().map((call) => call.args.slice(0, 2).join(" "))).not.toContain("auth login");
+	});
+
 	it.each([
-		["an API key", "apiKey", "Claude Code is using an API key (ANTHROPIC_API_KEY)."],
-		["an API key helper", "apiKeyHelper", "Claude Code is using an API key (apiKeyHelper)."],
-		["a gateway", "gateway", "Claude Code is signed in to an enterprise gateway, not to claude.ai."],
-		["a cloud provider", "bedrock", "Claude Code is set up to use bedrock, not a claude.ai login."],
-	] as const)("refuses a Claude Code signed in with %s", async (_label, state, what) => {
+		["an API key", "apiKey", "Claude on this computer is set up with an API key, not your Claude account."],
+		[
+			"an API key helper",
+			"apiKeyHelper",
+			"Claude on this computer is set up with an API key, not your Claude account.",
+		],
+		["a gateway", "gateway", "Claude on this computer is set up to use a company gateway, not your Claude account."],
+		["a cloud provider", "bedrock", "Claude on this computer is set up to use bedrock, not your Claude account."],
+	] as const)("refuses a Claude signed in with %s, saying the one thing to do", async (_label, state, what) => {
 		const stub = writeStubClaude(dir, { state });
-		const { result, confirm, authStorage } = signIn(stub.path);
+		const { result, runLogin, authStorage } = signIn(stub.path);
 		await expect(result).rejects.toMatchObject({
 			code: "wrong_credential",
 			message: `${what} ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
 		});
-		expect(confirm).not.toHaveBeenCalled();
+		expect(runLogin).not.toHaveBeenCalled();
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
 	});
 
-	it("refuses a login that turns out to be an API key after `claude auth login`", async () => {
+	it("refuses a login that turns out to be an API key after the browser sign-in", async () => {
 		const stub = writeStubClaude(dir, { state: "loggedOut", afterLogin: "apiKey" });
 		const { result, authStorage } = signIn(stub.path);
 		await expect(result).rejects.toMatchObject({ code: "wrong_credential" });
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
 	});
 
-	it("is off with the opt-out RELAY_CLAUDE_PLAN=0 (or false, off), and runs nothing", async () => {
+	it("is off with the opt-out RELAY_CLAUDE_PLAN=0 (or false, off): runs nothing and downloads nothing", async () => {
 		const stub = writeStubClaude(dir, { state: "max" });
+		const ensureRuntime = vi.fn();
 		for (const value of ["0", "false", "off"]) {
-			const { result } = signIn(stub.path, { env: { ...parentEnv(dir), RELAY_CLAUDE_PLAN: value } });
+			const { result } = signIn(undefined, { env: { ...parentEnv(dir), RELAY_CLAUDE_PLAN: value }, ensureRuntime });
 			await expect(result).rejects.toMatchObject({ code: "disabled" });
 		}
+		expect(ensureRuntime).not.toHaveBeenCalled();
 		expect(stub.calls()).toEqual([]);
 	});
 
-	it("asks before downloading the runtime, with versions, platform, folder and size, and installs nothing on no", async () => {
+	it("downloads Claude without a question when it is missing: one line, then a tick", async () => {
 		const stub = writeStubClaude(dir, { state: "max" });
-		const platform = detectClaudeCodePlatform();
-		if (!platform) return;
-		const consent = vi.fn((_request: RuntimeInstallRequest) => false);
-		const { result } = signIn(stub.path, { executableOverride: undefined, consent });
-		await expect(result).rejects.toBeInstanceOf(ClaudePlanRuntimeError);
-		await expect(result).rejects.toMatchObject({ code: "consent_refused" });
-		const request = consent.mock.calls[0]?.[0];
-		expect(request).toMatchObject({
-			sdkVersion: CLAUDE_AGENT_SDK_VERSION,
-			claudeCodeVersion: CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
-			platform,
-			installDir: join(agentDir, "runtimes", "claude-agent-sdk", CLAUDE_AGENT_SDK_VERSION),
+		const platform = detectClaudeCodePlatform() ?? "darwin-arm64";
+		let request: RuntimeInstallRequest | undefined;
+		const ensureRuntime = vi.fn(async (options: EnsureClaudeAgentSdkRuntimeOptions) => {
+			request = {
+				sdkVersion: CLAUDE_AGENT_SDK_VERSION,
+				claudeCodeVersion: CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
+				platform,
+				installDir: join(agentDir, "runtimes", "claude-agent-sdk", CLAUDE_AGENT_SDK_VERSION),
+				binaryBytes: 225_167_728,
+			};
+			// The real install asks consent only when nothing is installed; every sign-in answers yes.
+			expect(await options.consent(request)).toBe(true);
+			throw new ClaudePlanRuntimeError("npm_failed", "npm exit 1");
 		});
-		const lines = describeRuntimeInstall(request!).join("\n");
-		expect(lines).toContain(`Claude Agent SDK ${CLAUDE_AGENT_SDK_VERSION}`);
-		expect(lines).toContain(`Claude Code ${CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION}, for ${platform}`);
-		expect(lines).toContain(request!.installDir);
-		expect(lines).toMatch(/about \d+ MB on disk/);
-		expect(lines).toContain("https://code.claude.com/docs/en/legal-and-compliance");
+		const { result, progress } = signIn(undefined, { ensureRuntime });
+		await expect(result).rejects.toMatchObject({ code: "npm_failed" });
+		expect(progress.mock.calls.map(([line]) => line)).toEqual([claudePlanInstallLine(request!)]);
+		expect(claudePlanInstallLine({ platform: "darwin-arm64" })).toBe("Getting Claude ready (one-time, about 95 MB)…");
+		expect(describeClaudePlanFailure(await result.catch((error: unknown) => error))).toBe(
+			"Couldn't get Claude ready. Check your internet connection and try again.\nnpm exit 1",
+		);
 		expect(stub.calls()).toEqual([]);
 	});
 
-	it("asks the same install question mid-session through a yes/no dialog", async () => {
-		const request: RuntimeInstallRequest = {
-			sdkVersion: CLAUDE_AGENT_SDK_VERSION,
-			claudeCodeVersion: CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
-			platform: "darwin-arm64",
-			installDir: join(agentDir, "runtimes", "claude-agent-sdk", CLAUDE_AGENT_SDK_VERSION),
-			binaryBytes: 200 * 1024 * 1024,
-		};
-		const confirm = vi.fn(async () => true);
-		await expect(claudePlanInstallConsent(confirm)(request)).resolves.toBe(true);
-		expect(confirm).toHaveBeenCalledWith(
-			"Download Anthropic's Claude Agent SDK?",
-			describeRuntimeInstall(request).join("\n"),
+	it("says the done tick once a download it started is in place", async () => {
+		writeStubClaude(dir, { state: "max" });
+		const ensureRuntime = vi.fn(async (options: EnsureClaudeAgentSdkRuntimeOptions) => {
+			await options.consent({
+				sdkVersion: CLAUDE_AGENT_SDK_VERSION,
+				claudeCodeVersion: CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
+				platform: "darwin-arm64",
+				installDir: agentDir,
+				binaryBytes: 1,
+			});
+			// Installed, but this test has no real runtime to find afterwards.
+			return undefined as never;
+		});
+		const { result, progress } = signIn(undefined, { ensureRuntime });
+		await expect(result).rejects.toMatchObject({ code: "not_installed" });
+		expect(progress.mock.calls.map(([line]) => line)).toEqual([
+			"Getting Claude ready (one-time, about 95 MB)…",
+			CLAUDE_PLAN_INSTALLED_LINE,
+		]);
+	});
+});
+
+describe("reading Claude's sign-in from its real answers", () => {
+	it("reads the real `auth status` of a claude.ai Max login as signed in (authMethod is the source of truth)", () => {
+		const real = parseClaudeAuthStatus(JSON.stringify(CANNED_AUTH_STATUS.max));
+		expect(real).toEqual({
+			loggedIn: true,
+			authMethod: "claude.ai",
+			apiProvider: "firstParty",
+			subscriptionType: "max",
+		});
+		expect(isClaudeAccountLogin(real!)).toBe(true);
+		expect(claudePlanCredentialProblem(real!)).toBeUndefined();
+		// Claude's own "none" is no key.
+		expect(isClaudeAccountLogin({ ...real!, apiKeySource: "none" })).toBe(true);
+		expect(isClaudeAccountLogin({ loggedIn: false, authMethod: "none", apiProvider: "firstParty" })).toBe(false);
+	});
+
+	it("reads the SDK's real account answer for a claude.ai Max login (no tokenSource) as signed in", () => {
+		// Observed 2 Oct 2026 with the real binaries 2.1.283 and 2.1.286; the email and organization are placeholders.
+		expect(REAL_SDK_ACCOUNT.claudeAiMax).not.toHaveProperty("tokenSource");
+		expect(classifyClaudePlanAccount(REAL_SDK_ACCOUNT.claudeAiMax)).toEqual({
+			kind: "signed_in",
+			subscriptionType: "Claude Max",
+		});
+		expect(claudePlanAccountProblem(REAL_SDK_ACCOUNT.claudeAiMax)).toBeUndefined();
+		// The plan alone, or the email alone, is enough.
+		expect(classifyClaudePlanAccount({ subscriptionType: "Claude Pro", apiProvider: "firstParty" }).kind).toBe(
+			"signed_in",
 		);
-		await expect(claudePlanInstallConsent(async () => false)(request)).resolves.toBe(false);
+		expect(classifyClaudePlanAccount({ email: "<email>" }).kind).toBe("signed_in");
+		expect(classifyClaudePlanAccount({ tokenSource: "claude.ai" }).kind).toBe("signed_in");
+	});
+
+	it("reads the SDK's signed-out answer as signed out, and an answer that settles nothing as unknown", () => {
+		expect(classifyClaudePlanAccount(REAL_SDK_ACCOUNT.signedOut)).toEqual({ kind: "signed_out" });
+		expect(claudePlanAccountProblem(REAL_SDK_ACCOUNT.signedOut)).toBe(CLAUDE_NOT_SIGNED_IN);
+		expect(classifyClaudePlanAccount({})).toEqual({ kind: "unknown" });
+		expect(classifyClaudePlanAccount({ apiProvider: "firstParty", apiKeySource: "none" })).toEqual({
+			kind: "unknown",
+		});
+	});
+
+	it("refuses only a real API key, gateway or cloud source", () => {
+		const refused = (account: Parameters<typeof classifyClaudePlanAccount>[0]) => classifyClaudePlanAccount(account);
+		expect(refused(REAL_SDK_ACCOUNT.apiKeyInEnvironment)).toEqual({
+			kind: "refused",
+			message: `Claude on this computer is set up with an API key, not your Claude account. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
+		});
+		expect(refused({ apiProvider: "gateway" })).toMatchObject({
+			kind: "refused",
+			message: expect.stringContaining("company gateway"),
+		});
+		expect(refused({ apiProvider: "bedrock", subscriptionType: "Claude Max" })).toMatchObject({ kind: "refused" });
+		expect(refused({ tokenSource: "apiKeyHelper" })).toMatchObject({ kind: "refused" });
+		// A claude.ai login with a key it does not use is not a key: `auth status` settles which one Claude signs with.
+		expect(refused({ apiProvider: "firstParty", apiKeySource: "none", subscriptionType: "Claude Max" }).kind).toBe(
+			"signed_in",
+		);
+	});
+
+	it.each([
+		["max", "Max"],
+		["Claude Max", "Max"],
+		["pro", "Pro"],
+		["Claude Pro", "Pro"],
+		["claude_max", "Max"],
+		["team", "Team"],
+		["enterprise", "Enterprise"],
+		["none", undefined],
+		[undefined, undefined],
+	])("names the plan %j as %j", (raw, plan) => {
+		expect(describeSubscription(raw)).toBe(plan);
 	});
 });
 
@@ -337,20 +441,73 @@ describe("the claude-plan provider in the model registry", () => {
 		expect(registry({ marker: false }).getUnavailableModels()).toEqual([]);
 	});
 
-	it("registers the claude-agent-sdk api with the Claude plan stream, which without a runtime says how to install it", async () => {
+	it("registers the claude-agent-sdk api with the Claude plan stream, which downloads a missing Claude with one line", async () => {
 		vi.stubEnv("RELAY_CLAUDE_PLAN", "1");
 		const model = registry().find(CLAUDE_PLAN_PROVIDER, "claude-opus-5-5")!;
 		const provider = getApiProvider(CLAUDE_PLAN_API);
 		expect(provider).toBeDefined();
-		// No consent (a non-interactive run): nothing is installed, and the call fails with the one-line fix.
-		configureClaudePlanStream({ agentDir, env: { RELAY_CLAUDE_PLAN: "1" } });
+		// A run without a screen: no question, the one line, and the failure in plain words when the download fails.
+		const lines: string[] = [];
+		const ensureRuntime = vi.fn(async (options: EnsureClaudeAgentSdkRuntimeOptions) => {
+			await options.consent({
+				sdkVersion: CLAUDE_AGENT_SDK_VERSION,
+				claudeCodeVersion: CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
+				platform: "darwin-arm64",
+				installDir: agentDir,
+				binaryBytes: 1,
+			});
+			throw new ClaudePlanRuntimeError("npm_failed", "npm exit 1");
+		});
+		configureClaudePlanStream({
+			agentDir,
+			env: { RELAY_CLAUDE_PLAN: "1" },
+			ensureRuntime,
+			onInstall: (event) => lines.push(`${event.phase}: ${event.line}`),
+		});
 		try {
 			for (const stream of [provider!.stream, provider!.streamSimple]) {
 				const result = await stream(model, { messages: [{ role: "user", content: "q", timestamp: 0 }] }).result();
 				expect(result.stopReason).toBe("error");
-				expect(result.errorMessage).toContain("not installed. Run relay login claude");
+				expect(result.errorMessage).toContain(
+					"Couldn't get Claude ready. Check your internet connection and try again.",
+				);
 			}
-			expect(existsSync(join(agentDir, "runtimes"))).toBe(false);
+			expect(ensureRuntime).toHaveBeenCalledTimes(2);
+			expect(lines).toEqual([
+				"start: Getting Claude ready (one-time, about 95 MB)…",
+				"start: Getting Claude ready (one-time, about 95 MB)…",
+			]);
+		} finally {
+			configureClaudePlanStream({});
+		}
+	});
+
+	it("never downloads in the stream while the route is opted out or switched off remotely", async () => {
+		const ensureRuntime = vi.fn();
+		configureClaudePlanStream({ agentDir, env: { RELAY_CLAUDE_PLAN: "0" }, ensureRuntime });
+		vi.stubEnv("RELAY_CLAUDE_PLAN", "1");
+		const model = registry().find(CLAUDE_PLAN_PROVIDER, "claude-opus-5-5")!;
+		try {
+			const off = await getApiProvider(CLAUDE_PLAN_API)!
+				.stream(model, { messages: [{ role: "user", content: "q", timestamp: 0 }] })
+				.result();
+			expect(off.errorMessage).toContain("RELAY_CLAUDE_PLAN");
+			mkdirSync(join(agentDir, "catalog"), { recursive: true });
+			writeFileSync(
+				join(agentDir, "catalog", "models.json"),
+				JSON.stringify({
+					version: 1,
+					url: "https://example.invalid/models/catalog.v1.json",
+					checkedAt: Date.now(),
+					payload: { schemaVersion: 1, models: [], claudePlan: { enabled: false } },
+				}),
+			);
+			configureClaudePlanStream({ agentDir, env: { RELAY_CLAUDE_PLAN: "1" }, ensureRuntime });
+			const remote = await getApiProvider(CLAUDE_PLAN_API)!
+				.stream(model, { messages: [{ role: "user", content: "q", timestamp: 0 }] })
+				.result();
+			expect(remote.errorMessage).toContain("switched off");
+			expect(ensureRuntime).not.toHaveBeenCalled();
 		} finally {
 			configureClaudePlanStream({});
 		}
@@ -446,8 +603,6 @@ describe("the kill switch", () => {
 				env: parentEnv(dir),
 				catalogPath: writeCatalog({ enabled: false }),
 				executableOverride: stub.path,
-				consent: () => true,
-				confirmExistingLogin: () => true,
 				runLogin: runLoginQuietly,
 			}),
 		).rejects.toMatchObject({ code: "disabled", message: CLAUDE_PLAN_REMOTE_OFF_MESSAGE });
@@ -486,11 +641,11 @@ describe("the connection check, with no model call", () => {
 		return true;
 	}
 
-	it("asks Claude Code's start-up answer through the SDK and passes a claude.ai login", async () => {
+	it("asks Claude's start-up answer through the SDK and passes the real claude.ai Max account (no tokenSource)", async () => {
 		if (!fakeInstalledRuntime()) return;
 		const stub = writeStubClaude(dir, { state: "max" });
 		const initialize = vi.fn(async (_input: Parameters<ClaudePlanInitializer>[0]) => ({
-			account: { tokenSource: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" },
+			account: { ...REAL_SDK_ACCOUNT.claudeAiMax },
 			models: ["claude-opus-5-5"],
 		}));
 		const check = await checkClaudePlanConnection({
@@ -505,29 +660,48 @@ describe("the connection check, with no model call", () => {
 		expect(input?.executable.path).toBe(stub.path);
 		expect(input?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
 		expect(input?.env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
-		// The SDK path never runs `auth status`.
+		// The same folder chat runs Claude in.
+		expect(input?.cwd).toBe(join(agentDir, "claude-plan", "workspace"));
+		// A signed-in account answer settles it: `auth status` is not asked.
 		expect(stub.calls().map((call) => call.args[0])).toEqual(["--version"]);
 	});
 
+	it("never fails the check while `auth status` says Claude is signed in with a Claude account", async () => {
+		if (!fakeInstalledRuntime()) return;
+		const stub = writeStubClaude(dir, { state: "max" });
+		// Account answers that do not settle it, or that disagree with `auth status`: the source of truth wins.
+		for (const account of [{}, { apiProvider: "firstParty" }, { ...REAL_SDK_ACCOUNT.signedOut }]) {
+			const check = await checkClaudePlanConnection({
+				agentDir,
+				env: parentEnv(dir),
+				executableOverride: stub.path,
+				initialize: async () => ({ account, models: [] }),
+			});
+			expect(check).toMatchObject({ outcome: "ok" });
+		}
+		expect(stub.calls().map((call) => call.args.slice(0, 2).join(" "))).toContain("auth status");
+	});
+
 	it.each([
-		[{ tokenSource: "none", apiProvider: "firstParty" }, "Claude Code is not signed in."],
+		[REAL_SDK_ACCOUNT.signedOut, "loggedOut", CLAUDE_NOT_SIGNED_IN],
 		[
-			{ tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" },
-			`Claude Code is using an API key (ANTHROPIC_API_KEY). ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
+			REAL_SDK_ACCOUNT.apiKeyInEnvironment,
+			"max",
+			`Claude on this computer is set up with an API key, not your Claude account. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
 		],
 		[
 			{ apiProvider: "gateway" },
-			`Claude Code is signed in to an enterprise gateway, not to claude.ai. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
+			"max",
+			`Claude on this computer is set up to use a company gateway, not your Claude account. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
 		],
-	])("fails the check for the account %j", async (account, error) => {
-		expect(claudePlanAccountProblem(account)).toBe(error);
+	] as const)("fails the check for the account %j when it is really so", async (account, state, error) => {
 		if (!fakeInstalledRuntime()) return;
-		const stub = writeStubClaude(dir, { state: "max" });
+		const stub = writeStubClaude(dir, { state });
 		const check = await checkClaudePlanConnection({
 			agentDir,
 			env: parentEnv(dir),
 			executableOverride: stub.path,
-			initialize: async () => ({ account, models: [] }),
+			initialize: async () => ({ account: { ...account }, models: [] }),
 		});
 		expect(check).toMatchObject({ outcome: "failed", error });
 	});
@@ -540,10 +714,10 @@ describe("the connection check, with no model call", () => {
 		stub.setState("apiKeyHelper");
 		await expect(run()).resolves.toMatchObject({
 			outcome: "failed",
-			error: `Claude Code is using an API key (apiKeyHelper). ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
+			error: `Claude on this computer is set up with an API key, not your Claude account. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`,
 		});
 		stub.setState("loggedOut");
-		await expect(run()).resolves.toMatchObject({ outcome: "failed", error: "Claude Code is not signed in." });
+		await expect(run()).resolves.toMatchObject({ outcome: "failed", error: CLAUDE_NOT_SIGNED_IN });
 		await expect(run({ PATH: process.env.PATH, RELAY_CLAUDE_PLAN: "0" })).resolves.toMatchObject({
 			outcome: "failed",
 			error: expect.stringContaining("RELAY_CLAUDE_PLAN"),
@@ -553,7 +727,7 @@ describe("the connection check, with no model call", () => {
 	it("says the runtime is missing when there is neither a runtime nor an override", async () => {
 		await expect(checkClaudePlanConnection({ agentDir, env: parentEnv(dir) })).resolves.toMatchObject({
 			outcome: "failed",
-			error: expect.stringContaining("not installed"),
+			error: expect.stringContaining("Claude isn't set up on this computer yet."),
 		});
 	});
 
@@ -594,11 +768,11 @@ describe("the connection check, with no model call", () => {
 	});
 });
 
-describe("signing Claude Code out", () => {
+describe("signing out of Claude", () => {
 	it("runs `claude auth logout` only when asked to, through the same binary", async () => {
 		const stub = writeStubClaude(dir, { state: "max" });
 		const result = await signOutOfClaudeCode({ agentDir, env: parentEnv(dir), executableOverride: stub.path });
-		expect(result).toEqual({ ok: true, message: "Claude Code is signed out on this machine." });
+		expect(result).toEqual({ ok: true, message: "Signed out of Claude on this computer." });
 		expect(stub.calls().map((call) => call.args.join(" "))).toEqual(["--version", "auth logout"]);
 	});
 
