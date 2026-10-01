@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.102] - 2026-10-01
+
+- Added Claude Sonnet 5.5 to the bundled model catalogue (Claude API and Bedrock global), at $2 / $10 per million input / output tokens.
+- Fixed Claude Opus 5.5 and Sonnet 5.5 failing with a 400 when thinking was off (side questions, compaction, summaries, the queue's Decider, /refine): these models cannot turn thinking off, so those requests now run at their lowest effort (low). Fable's requests are unchanged.
+- Fixed thinking blocks with a signature but no text being dropped from replayed turns.
+
 ## [0.6.101] - 2026-09-25
 
 - Added `parseModelCatalog` and `isModelCompat`, the validator for the model catalogue's `catalog.v1.json`: a strict per-model schema (no unknown fields, no control characters in ids or names, bounded prices and windows, only the `compat` flags this build types, never routing preferences), duplicate detection and a 20,000-model cap. The envelope accepts extra keys such as the mirror's `asOf` and `source`.
