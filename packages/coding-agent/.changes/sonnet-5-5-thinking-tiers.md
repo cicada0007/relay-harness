@@ -1,2 +1,0 @@
-- Changed the model team: Claude Sonnet 5.5 is now the first worker model and Claude Opus 5.5 the planner after Fable; GPT-6 Astra replaces GPT-5.6 Astra, which no catalogue lists.
-- Changed `/effort off` and `--thinking off` on models that always think (Fable, Opus 5.5, Sonnet 5.5) to say "Thinking can't be turned off on this model; using low." and use low, instead of rejecting the level.
