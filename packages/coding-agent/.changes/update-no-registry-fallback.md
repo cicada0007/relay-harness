@@ -1,0 +1,2 @@
+- Fixed `relay update` installing a package by name from the public npm registry when relayevals.com could not be reached; it now stops with an error and the installer command instead.
+- Fixed `relay update` failing with `EALLOWREMOTE` on npm 12: it now downloads the release tarball, checks its SHA-256 against the release's SHA256SUMS and manifest, and installs the verified local file.

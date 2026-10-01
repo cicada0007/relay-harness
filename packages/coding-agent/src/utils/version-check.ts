@@ -11,10 +11,19 @@ const STABLE_VERSION_MANIFEST_PATH = "latest.json";
 const BETA_VERSION_MANIFEST_PATH = "beta.json";
 const DEFAULT_VERSION_CHECK_TIMEOUT_MS = 10000;
 
+export interface ReleaseTarball {
+	package?: string;
+	file: string;
+	sha256: string;
+}
+
 export interface LatestPiRelease {
 	version: string;
 	packageName?: string;
-	installSpec?: string;
+	/** Absolute URL of the CLI tarball named by the manifest's `tarball` field. */
+	tarballUrl?: string;
+	/** Per-file checksums from the manifest's `tarballs` list. */
+	tarballs?: ReleaseTarball[];
 }
 
 interface ParsedVersion {
@@ -91,7 +100,7 @@ export function isNewerPackageVersion(candidateVersion: string, currentVersion: 
 	return candidateVersion.trim() !== currentVersion.trim();
 }
 
-function getRelayDownloadBaseUrl(): string {
+export function getRelayDownloadBaseUrl(): string {
 	return (process.env.RELAY_DOWNLOAD_BASE_URL?.trim() || DEFAULT_RELAY_DOWNLOAD_BASE_URL).replace(/\/+$/, "");
 }
 
@@ -114,35 +123,65 @@ function resolveReleaseUrl(baseUrl: string, pathOrUrl: string): string | undefin
 	}
 }
 
-export async function getLatestPiRelease(
-	currentVersion: string,
-	options: { timeoutMs?: number } = {},
-): Promise<LatestPiRelease | undefined> {
-	if (
-		(process.env.RELAY_SKIP_VERSION_CHECK ?? process.env.PI_SKIP_VERSION_CHECK) ||
-		(process.env.RELAY_OFFLINE ?? process.env.PI_OFFLINE)
-	)
-		return undefined;
-	if (getRelayDownloadBaseUrl() === "") return undefined;
+function isVersionCheckDisabled(): boolean {
+	return !!(process.env.RELAY_SKIP_VERSION_CHECK ?? process.env.PI_SKIP_VERSION_CHECK);
+}
 
-	const baseUrl = getRelayDownloadBaseUrl();
-	const response = await fetch(`${baseUrl}/${getReleaseManifestPath(currentVersion)}`, {
+function isOffline(): boolean {
+	return !!(process.env.RELAY_OFFLINE ?? process.env.PI_OFFLINE);
+}
+
+function parseReleaseTarballs(value: unknown): ReleaseTarball[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const tarballs: ReleaseTarball[] = [];
+	for (const entry of value) {
+		if (!entry || typeof entry !== "object") continue;
+		const { file, sha256, package: packageName } = entry as { file?: unknown; sha256?: unknown; package?: unknown };
+		if (typeof file !== "string" || !file.trim() || typeof sha256 !== "string" || !sha256.trim()) continue;
+		const tarball: ReleaseTarball = { file: file.trim(), sha256: sha256.trim().toLowerCase() };
+		if (typeof packageName === "string" && packageName.trim()) {
+			tarball.package = packageName.trim();
+		}
+		tarballs.push(tarball);
+	}
+	return tarballs;
+}
+
+/**
+ * Fetch and parse the channel's release manifest. Throws with a short reason on
+ * any failure: no answer, a non-2xx status, or a body that is not a manifest.
+ */
+async function fetchReleaseManifest(
+	baseUrl: string,
+	currentVersion: string,
+	timeoutMs: number,
+): Promise<{ manifestUrl: string; release: LatestPiRelease }> {
+	const manifestUrl = `${baseUrl}/${getReleaseManifestPath(currentVersion)}`;
+	const response = await fetch(manifestUrl, {
 		headers: {
 			"User-Agent": getRelayUserAgent(currentVersion),
 			accept: "application/json",
 		},
-		signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_VERSION_CHECK_TIMEOUT_MS),
+		signal: AbortSignal.timeout(timeoutMs),
 	});
-	if (!response.ok) return undefined;
+	if (!response.ok) {
+		throw new Error(`${manifestUrl} answered HTTP ${response.status}`);
+	}
 
-	const data = (await response.json()) as {
+	let data: {
 		package?: unknown;
 		packageName?: unknown;
 		tarball?: unknown;
+		tarballs?: unknown;
 		version?: unknown;
 	};
-	if (typeof data.version !== "string" || !data.version.trim()) {
-		return undefined;
+	try {
+		data = (await response.json()) as typeof data;
+	} catch {
+		throw new Error(`${manifestUrl} did not return a release manifest`);
+	}
+	if (!data || typeof data !== "object" || typeof data.version !== "string" || !data.version.trim()) {
+		throw new Error(`${manifestUrl} did not return a release manifest`);
 	}
 	const packageName =
 		typeof data.package === "string" && data.package.trim()
@@ -150,15 +189,137 @@ export async function getLatestPiRelease(
 			: typeof data.packageName === "string" && data.packageName.trim()
 				? data.packageName.trim()
 				: undefined;
-	const installSpec = typeof data.tarball === "string" ? resolveReleaseUrl(baseUrl, data.tarball) : undefined;
+	const tarballUrl = typeof data.tarball === "string" ? resolveReleaseUrl(baseUrl, data.tarball) : undefined;
+	const tarballs = parseReleaseTarballs(data.tarballs);
 	const release: LatestPiRelease = { version: normalizeReleaseVersion(data.version) };
 	if (packageName) {
 		release.packageName = packageName;
 	}
-	if (installSpec) {
-		release.installSpec = installSpec;
+	if (tarballUrl) {
+		release.tarballUrl = tarballUrl;
 	}
-	return release;
+	if (tarballs) {
+		release.tarballs = tarballs;
+	}
+	return { manifestUrl, release };
+}
+
+export async function getLatestPiRelease(
+	currentVersion: string,
+	options: { timeoutMs?: number } = {},
+): Promise<LatestPiRelease | undefined> {
+	if (isVersionCheckDisabled() || isOffline()) return undefined;
+	const baseUrl = getRelayDownloadBaseUrl();
+	if (baseUrl === "") return undefined;
+	try {
+		return (
+			await fetchReleaseManifest(baseUrl, currentVersion, options.timeoutMs ?? DEFAULT_VERSION_CHECK_TIMEOUT_MS)
+		).release;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Everything `relay update` needs to download and verify one release, the way
+ * install.sh does: the CLI tarball, the release's SHA256SUMS, and the checksum
+ * the manifest itself publishes for that file.
+ */
+export interface SelfUpdateRelease {
+	version: string;
+	packageName?: string;
+	tarballUrl: string;
+	tarballFile: string;
+	manifestSha256: string;
+	checksumsUrl: string;
+}
+
+export type SelfUpdateReleaseResult =
+	| { ok: true; release: SelfUpdateRelease }
+	| {
+			ok: false;
+			reason: "no-channel" | "offline" | "version-check-disabled" | "unreachable" | "invalid";
+			detail: string;
+	  };
+
+const SAFE_TARBALL_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const SAFE_RELEASE_VERSION = /^[0-9A-Za-z][0-9A-Za-z.-]*$/;
+
+function isLoopbackHost(hostname: string): boolean {
+	return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+}
+
+/**
+ * Resolve the release `relay update` should install. Never returns a registry
+ * package name: a release is a tarball on this build's channel with a published
+ * checksum, or the update does not happen.
+ */
+export async function resolveSelfUpdateRelease(
+	currentVersion: string,
+	options: { timeoutMs?: number } = {},
+): Promise<SelfUpdateReleaseResult> {
+	const baseUrl = getRelayDownloadBaseUrl();
+	if (baseUrl === "") {
+		return { ok: false, reason: "no-channel", detail: "this build was not installed from a release channel" };
+	}
+	if (isOffline()) {
+		return { ok: false, reason: "offline", detail: "RELAY_OFFLINE is set" };
+	}
+	if (isVersionCheckDisabled()) {
+		return { ok: false, reason: "version-check-disabled", detail: "RELAY_SKIP_VERSION_CHECK is set" };
+	}
+
+	let manifestUrl: string;
+	let release: LatestPiRelease;
+	try {
+		({ manifestUrl, release } = await fetchReleaseManifest(
+			baseUrl,
+			currentVersion,
+			options.timeoutMs ?? DEFAULT_VERSION_CHECK_TIMEOUT_MS,
+		));
+	} catch (error: unknown) {
+		return { ok: false, reason: "unreachable", detail: error instanceof Error ? error.message : String(error) };
+	}
+
+	if (!SAFE_RELEASE_VERSION.test(release.version)) {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} names an invalid version` };
+	}
+	if (!release.tarballUrl) {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} does not name a release tarball` };
+	}
+	let tarballUrl: URL;
+	try {
+		tarballUrl = new URL(release.tarballUrl);
+	} catch {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} names an invalid tarball URL` };
+	}
+	if (!release.tarballUrl.startsWith(`${baseUrl}/`)) {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} names a tarball outside ${baseUrl}` };
+	}
+	if (tarballUrl.protocol !== "https:" && !(tarballUrl.protocol === "http:" && isLoopbackHost(tarballUrl.hostname))) {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} names a tarball that is not served over HTTPS` };
+	}
+	const tarballFile = decodeURIComponent(tarballUrl.pathname.split("/").at(-1) ?? "");
+	if (!SAFE_TARBALL_FILE.test(tarballFile)) {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} names an unexpected tarball file` };
+	}
+	const manifestSha256 = release.tarballs?.find((tarball) => tarball.file === tarballFile)?.sha256;
+	if (!manifestSha256 || !SHA256_HEX.test(manifestSha256)) {
+		return { ok: false, reason: "invalid", detail: `${manifestUrl} publishes no SHA-256 for ${tarballFile}` };
+	}
+
+	const selfUpdateRelease: SelfUpdateRelease = {
+		version: release.version,
+		tarballUrl: tarballUrl.toString(),
+		tarballFile,
+		manifestSha256,
+		checksumsUrl: `${baseUrl}/releases/v${release.version}/SHA256SUMS`,
+	};
+	if (release.packageName) {
+		selfUpdateRelease.packageName = release.packageName;
+	}
+	return { ok: true, release: selfUpdateRelease };
 }
 
 export async function getLatestPiVersion(

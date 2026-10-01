@@ -9,6 +9,7 @@ import {
 	ENV_LEGACY_SESSION_DIR,
 	ENV_SESSION_DIR,
 	getDaemonLogPath,
+	getReinstallCommand,
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	getSessionsDir,
@@ -171,22 +172,26 @@ function createFakeBunScript(bunBin: string): string {
 }
 
 describe("detectInstallMethod", () => {
+	// Self-update installs only a tarball it downloaded and verified, so every
+	// command below installs a local file. A registry spec is refused outright.
+	const tarballPath = join(tmpdir(), "relay-update-test", "relay-worker-0.73.0.tgz");
+
 	test("detects pnpm from Windows .pnpm install paths", () => {
 		setExecPath(
 			"C:\\Users\\Admin\\Documents\\pnpm-repository\\global\\5\\.pnpm\\@earendil-works+pi-coding-agent@0.67.68\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js",
 		);
 
 		expect(detectInstallMethod()).toBe("pnpm");
-		expect(getUpdateInstruction("@relay/coding-agent")).toBe("Run: pnpm install -g @relay/coding-agent");
+		expect(getUpdateInstruction("@relay/coding-agent")).toBe(`Run: ${APP_NAME} update`);
 	});
 
 	test("does not self-update unknown wrapper installs", () => {
 		setExecPath("/usr/local/bin/node");
 
 		expect(detectInstallMethod()).toBe("unknown");
-		expect(getSelfUpdateCommand("@relay/coding-agent")).toBeUndefined();
+		expect(getSelfUpdateCommand("@relay/coding-agent", undefined, tarballPath)).toBeUndefined();
 		expect(getUpdateInstruction("@relay/coding-agent")).toBe(
-			"Update @relay/coding-agent using the package manager, wrapper, or source checkout that provides this installation.",
+			`Update ${APP_NAME} using the package manager, wrapper, or source checkout that provides this installation, or reinstall with: ${getReinstallCommand()}`,
 		);
 	});
 
@@ -194,7 +199,7 @@ describe("detectInstallMethod", () => {
 		createHomebrewInstall();
 
 		expect(detectInstallMethod()).toBe("homebrew");
-		expect(getSelfUpdateCommand("relay")).toBeUndefined();
+		expect(getSelfUpdateCommand("relay", undefined, tarballPath)).toBeUndefined();
 		// The formula is the app's own name, so the expectation is derived rather than
 		// written out — this assertion is what caught the rename, and a literal here
 		// would just have to be edited again next time.
@@ -202,71 +207,51 @@ describe("detectInstallMethod", () => {
 		expect(getUpdateInstruction("relay")).toBe(`Update with: brew upgrade ${APP_NAME}`);
 	});
 
+	test.each([
+		["a bare package name", "relay-worker"],
+		["a scoped package name", "@relay/coding-agent"],
+		["a remote tarball URL", "https://downloads.example.test/relay/relay-0.73.0.tgz"],
+		["a relative tarball path", "relay-worker-0.73.0.tgz"],
+		["an absolute path that is not a tarball", join(tmpdir(), "relay-worker")],
+	])("refuses to build a self-update command from %s", (_name, spec) => {
+		createNpmPrefixInstall();
+
+		expect(() => getSelfUpdateCommand("@relay/coding-agent", undefined, spec)).toThrow(
+			"only a downloaded release tarball can be installed",
+		);
+	});
+
+	test("points recovery at the public installer, never at a registry name", () => {
+		expect(getReinstallCommand()).toBe("curl -fsSL https://relayevals.com/install.sh | bash");
+	});
+
 	test("self-updates npm installs from custom prefixes", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@relay/coding-agent");
+		const command = getSelfUpdateCommand("@relay/coding-agent", undefined, tarballPath);
 
 		expect(detectInstallMethod()).toBe("npm");
 		expect(command).toEqual({
 			command: "npm",
-			args: ["--prefix", prefix, "install", "-g", "@relay/coding-agent"],
-			display: `npm --prefix ${prefix} install -g @relay/coding-agent`,
-		});
-	});
-
-	test("self-updates renamed packages from the current install prefix", () => {
-		const { prefix } = createNpmPrefixInstall();
-
-		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, "@new-scope/pi");
-
-		expect(command).toEqual({
-			command: "npm",
-			args: ["--prefix", prefix, "install", "-g", "@new-scope/pi"],
-			display: `npm --prefix ${prefix} uninstall -g @mariozechner/pi-coding-agent && npm --prefix ${prefix} install -g @new-scope/pi`,
-			steps: [
-				{
-					command: "npm",
-					args: ["--prefix", prefix, "uninstall", "-g", "@mariozechner/pi-coding-agent"],
-					display: `npm --prefix ${prefix} uninstall -g @mariozechner/pi-coding-agent`,
-				},
-				{
-					command: "npm",
-					args: ["--prefix", prefix, "install", "-g", "@new-scope/pi"],
-					display: `npm --prefix ${prefix} install -g @new-scope/pi`,
-				},
-			],
-		});
-	});
-
-	test("self-updates tarball specs without uninstalling the same logical package first", () => {
-		const { prefix } = createNpmPrefixInstall();
-		const tarballUrl = "https://downloads.example.test/relay/relay-0.73.0.tgz";
-
-		const command = getSelfUpdateCommand("@relay/coding-agent", undefined, tarballUrl);
-
-		expect(command).toEqual({
-			command: "npm",
-			args: ["--prefix", prefix, "install", "-g", tarballUrl],
-			display: `npm --prefix ${prefix} install -g ${tarballUrl}`,
+			args: ["--prefix", prefix, "install", "-g", tarballPath],
+			display: `npm --prefix ${prefix} install -g ${tarballPath}`,
 		});
 	});
 
 	test("self-updates renamed tarball packages by uninstalling the old package after install", () => {
 		const { prefix } = createNpmPrefixInstall();
-		const tarballUrl = "https://downloads.example.test/relay/relay-0.73.0.tgz";
 
-		const command = getSelfUpdateCommand("@relay/coding-agent", undefined, tarballUrl, "relay");
+		const command = getSelfUpdateCommand("@relay/coding-agent", undefined, tarballPath, "relay");
 
 		expect(command).toEqual({
 			command: "npm",
-			args: ["--prefix", prefix, "install", "-g", tarballUrl],
-			display: `npm --prefix ${prefix} install -g ${tarballUrl} && npm --prefix ${prefix} uninstall -g @relay/coding-agent`,
+			args: ["--prefix", prefix, "install", "-g", tarballPath],
+			display: `npm --prefix ${prefix} install -g ${tarballPath} && npm --prefix ${prefix} uninstall -g @relay/coding-agent`,
 			steps: [
 				{
 					command: "npm",
-					args: ["--prefix", prefix, "install", "-g", tarballUrl],
-					display: `npm --prefix ${prefix} install -g ${tarballUrl}`,
+					args: ["--prefix", prefix, "install", "-g", tarballPath],
+					display: `npm --prefix ${prefix} install -g ${tarballPath}`,
 				},
 				{
 					command: "npm",
@@ -280,29 +265,29 @@ describe("detectInstallMethod", () => {
 	test("self-update respects configured npmCommand", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@relay/coding-agent", ["npm", "--prefix", prefix]);
+		const command = getSelfUpdateCommand("@relay/coding-agent", ["npm", "--prefix", prefix], tarballPath);
 
 		expect(command).toEqual({
 			command: "npm",
-			args: ["--prefix", prefix, "install", "-g", "@relay/coding-agent"],
-			display: `npm --prefix ${prefix} install -g @relay/coding-agent`,
+			args: ["--prefix", prefix, "install", "-g", tarballPath],
+			display: `npm --prefix ${prefix} install -g ${tarballPath}`,
 		});
 	});
 
 	test("self-update treats empty npmCommand as unset", () => {
 		const { prefix } = createNpmPrefixInstall();
 
-		const command = getSelfUpdateCommand("@relay/coding-agent", []);
+		const command = getSelfUpdateCommand("@relay/coding-agent", [], tarballPath);
 
-		expect(command?.args).toEqual(["--prefix", prefix, "install", "-g", "@relay/coding-agent"]);
+		expect(command?.args).toEqual(["--prefix", prefix, "install", "-g", tarballPath]);
 	});
 
 	test("quotes npm self-update display paths", () => {
 		const { prefix } = createNpmPrefixInstall("pi prefix ");
 
-		const command = getSelfUpdateCommand("@relay/coding-agent");
+		const command = getSelfUpdateCommand("@relay/coding-agent", undefined, tarballPath);
 
-		expect(command?.display).toBe(`npm --prefix "${prefix}" install -g @relay/coding-agent`);
+		expect(command?.display).toBe(`npm --prefix "${prefix}" install -g ${tarballPath}`);
 	});
 
 	test("does not infer Windows npm custom prefixes from package paths", () => {
@@ -311,92 +296,92 @@ describe("detectInstallMethod", () => {
 		setExecPath(`${packageDir}\\dist\\cli.js`);
 
 		expect(detectInstallMethod()).toBe("npm");
-		expect(getUpdateInstruction("@relay/coding-agent")).toBe("Run: npm install -g @relay/coding-agent");
+		expect(getUpdateInstruction("@relay/coding-agent")).toBe(`Run: ${APP_NAME} update`);
 	});
 
 	test("self-updates bun global installs from bun pm bin", () => {
 		createBunGlobalInstall();
 
-		const command = getSelfUpdateCommand("@relay/coding-agent");
+		const command = getSelfUpdateCommand("@relay/coding-agent", undefined, tarballPath);
 
 		expect(detectInstallMethod()).toBe("bun");
 		expect(command).toEqual({
 			command: "bun",
-			args: ["install", "-g", "@relay/coding-agent"],
-			display: "bun install -g @relay/coding-agent",
+			args: ["install", "-g", tarballPath],
+			display: `bun install -g ${tarballPath}`,
 		});
 	});
 
-	test("self-updates renamed pnpm global installs by removing the old package first", () => {
+	test("self-updates renamed pnpm global installs by removing the old package after install", () => {
 		createPnpmGlobalInstall();
 
-		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, "@new-scope/pi");
+		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, tarballPath, "@new-scope/pi");
 
 		expect(detectInstallMethod()).toBe("pnpm");
 		expect(command).toEqual({
 			command: "pnpm",
-			args: ["install", "-g", "@new-scope/pi"],
-			display: "pnpm remove -g @mariozechner/pi-coding-agent && pnpm install -g @new-scope/pi",
+			args: ["install", "-g", tarballPath],
+			display: `pnpm install -g ${tarballPath} && pnpm remove -g @mariozechner/pi-coding-agent`,
 			steps: [
+				{
+					command: "pnpm",
+					args: ["install", "-g", tarballPath],
+					display: `pnpm install -g ${tarballPath}`,
+				},
 				{
 					command: "pnpm",
 					args: ["remove", "-g", "@mariozechner/pi-coding-agent"],
 					display: "pnpm remove -g @mariozechner/pi-coding-agent",
 				},
-				{
-					command: "pnpm",
-					args: ["install", "-g", "@new-scope/pi"],
-					display: "pnpm install -g @new-scope/pi",
-				},
 			],
 		});
 	});
 
-	test("self-updates renamed yarn global installs by removing the old package first", () => {
+	test("self-updates renamed yarn global installs by removing the old package after install", () => {
 		createYarnGlobalInstall();
 
-		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, "@new-scope/pi");
+		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, tarballPath, "@new-scope/pi");
 
 		expect(detectInstallMethod()).toBe("yarn");
 		expect(command).toEqual({
 			command: "yarn",
-			args: ["global", "add", "@new-scope/pi"],
-			display: "yarn global remove @mariozechner/pi-coding-agent && yarn global add @new-scope/pi",
+			args: ["global", "add", tarballPath],
+			display: `yarn global add ${tarballPath} && yarn global remove @mariozechner/pi-coding-agent`,
 			steps: [
+				{
+					command: "yarn",
+					args: ["global", "add", tarballPath],
+					display: `yarn global add ${tarballPath}`,
+				},
 				{
 					command: "yarn",
 					args: ["global", "remove", "@mariozechner/pi-coding-agent"],
 					display: "yarn global remove @mariozechner/pi-coding-agent",
 				},
-				{
-					command: "yarn",
-					args: ["global", "add", "@new-scope/pi"],
-					display: "yarn global add @new-scope/pi",
-				},
 			],
 		});
 	});
 
-	test("self-updates renamed bun global installs by removing the old package first", () => {
+	test("self-updates renamed bun global installs by removing the old package after install", () => {
 		createBunGlobalInstall();
 
-		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, "@new-scope/pi");
+		const command = getSelfUpdateCommand("@mariozechner/pi-coding-agent", undefined, tarballPath, "@new-scope/pi");
 
 		expect(detectInstallMethod()).toBe("bun");
 		expect(command).toEqual({
 			command: "bun",
-			args: ["install", "-g", "@new-scope/pi"],
-			display: "bun uninstall -g @mariozechner/pi-coding-agent && bun install -g @new-scope/pi",
+			args: ["install", "-g", tarballPath],
+			display: `bun install -g ${tarballPath} && bun uninstall -g @mariozechner/pi-coding-agent`,
 			steps: [
+				{
+					command: "bun",
+					args: ["install", "-g", tarballPath],
+					display: `bun install -g ${tarballPath}`,
+				},
 				{
 					command: "bun",
 					args: ["uninstall", "-g", "@mariozechner/pi-coding-agent"],
 					display: "bun uninstall -g @mariozechner/pi-coding-agent",
-				},
-				{
-					command: "bun",
-					args: ["install", "-g", "@new-scope/pi"],
-					display: "bun install -g @new-scope/pi",
 				},
 			],
 		});
@@ -406,8 +391,11 @@ describe("detectInstallMethod", () => {
 		const { packageDir } = createNpmPrefixInstall();
 		chmodSync(packageDir, 0o500);
 
-		expect(getSelfUpdateCommand("@relay/coding-agent")).toBeUndefined();
-		expect(getSelfUpdateUnavailableInstruction("@relay/coding-agent")).toContain("the install path is not writable");
+		expect(getSelfUpdateCommand("@relay/coding-agent", undefined, tarballPath)).toBeUndefined();
+		const instruction = getSelfUpdateUnavailableInstruction("@relay/coding-agent");
+		expect(instruction).toContain("is not writable");
+		expect(instruction).toContain(getReinstallCommand());
+		expect(instruction).not.toContain("install -g");
 	});
 });
 

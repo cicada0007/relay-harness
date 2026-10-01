@@ -7,7 +7,7 @@
  * relayevals.com, GitHub or this machine's clipboard.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import { runUpgradeCommand, type UpgradeCommandOptions } from "../src/cli/plan-c
 import { signInAtTerminal, type TerminalKeys, type TerminalSignInOutcome } from "../src/cli/relay-sign-in-terminal.js";
 import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
+import { planRecheckPath } from "../src/core/relay-account/plan.js";
 import { loadRelayAccount, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { RELAY_CODE_REQUEST } from "../src/modes/interactive/relay-sign-in-flow.js";
 import type { ClipboardTarget } from "../src/utils/clipboard.js";
@@ -251,6 +252,17 @@ describe("relay upgrade", () => {
 		expect(run.opened).toEqual(["https://relayevals.com/upgrade?plan=pro&interval=month"]);
 		expect(run.logs).toContain("  https://relayevals.com/upgrade?plan=pro&interval=month");
 		expect(run.refreshPlan).toHaveBeenCalledOnce();
+	});
+
+	it("asks for the plan again, and keeps asking every minute while the checkout may be under way", async () => {
+		/* The page opens before anybody has paid, so the answer the refresh gets
+		   is the old plan. Without the window that answer stood for an hour. */
+		const run = capture({ signedIn: () => true, interactive: false });
+
+		expect(await runUpgradeCommand([], run.options)).toBe(0);
+
+		expect(run.refreshPlan).toHaveBeenCalledOnce();
+		expect(existsSync(planRecheckPath(agentDir))).toBe(true);
 	});
 
 	it("signs a signed-out machine in first, then opens the page", async () => {

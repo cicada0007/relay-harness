@@ -4,8 +4,8 @@ Relay splits work between models by role. Top models plan and decide. Lighter mo
 
 | Role | Setting | What it does | Models, best first |
 |------|---------|--------------|--------------------|
-| Planner | `models.tiers.decider` | Plans the session you talk to, and the Decider of `relay queue` | Fable 5.1, Fable 5, GPT-5.6 Astra, Opus 5, GPT-5.5 |
-| Worker | `models.tiers.strong` | Child agents and queue tasks: implementation, refactors, debugging | Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra |
+| Planner | `models.tiers.decider` | Plans the session you talk to, and the Decider of `relay queue` | Fable 5.1, Fable 5, Opus 5.5, GPT-6 Astra, Opus 5, GPT-5.5 |
+| Worker | `models.tiers.strong` | Child agents and queue tasks: implementation, refactors, debugging | Sonnet 5.5, Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra |
 | Light worker | `models.tiers.fast` | Child agents and queue tasks: small, mechanical work | Haiku 4.5, GPT-5.6 Luna, GPT-5.6 Terra |
 
 Choosing a model for each piece of work is part of Pro ([Plans](plans.md)). Without it, every tier is your default model: a new session starts on it, queue tasks run on it, a child without a named model uses its parent's, and `models.tiers` is ignored with a note. Naming a model yourself always works — `--model`, `/model`, and `rlm(model="provider/id")`.
@@ -15,6 +15,7 @@ Choosing a model for each piece of work is part of Pro ([Plans](plans.md)). With
 - **A tier you set** uses that model.
 - **An unset tier** uses the first model on its list that one of your sign-ins can run. A model the list names but your account cannot run is skipped. For example, a ChatGPT sign-in runs only some Codex models.
 - **When nothing on the list can run,** the session uses your default model, and a queue tier uses the default model as before.
+- **Thinking on Fable, Opus 5.5 and Sonnet 5.5** can't be turned off. A thinking level of `off` becomes `low`. Relay's own steps that run without thinking (the Decider, `/refine`, compaction, summaries) run Opus 5.5 and Sonnet 5.5 at `low`, and Fable at the provider's default effort.
 
 ## The session you talk to
 

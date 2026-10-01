@@ -1521,7 +1521,7 @@ describe("AgentSession rlm recursion", () => {
 		const worker = await root.runRlmChild("build the API", { name: "api" });
 		const light = await root.runRlmChild("rename a variable", { name: "rename", tier: "fast" });
 		const hard = await root.runRlmChild("design the schema", { name: "design", tier: "planner" });
-		expect(worker.model).toBe("anthropic/claude-sonnet-5");
+		expect(worker.model).toBe("anthropic/claude-sonnet-5-5");
 		expect(light.model).toBe("anthropic/claude-haiku-4-5");
 		expect(hard.model).toBe("anthropic/claude-fable-5-1");
 		await vi.waitFor(() => expect(hosted).toHaveLength(3));

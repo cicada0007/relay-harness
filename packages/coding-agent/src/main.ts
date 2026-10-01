@@ -69,6 +69,7 @@ import {
 	type ProjectCode,
 	trustProjectCode,
 } from "./core/project-trust.js";
+import { refreshPlanIfStale } from "./core/relay-account/plan.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
@@ -81,6 +82,7 @@ import { canonicalSessionPath, SessionAlreadyActiveError } from "./core/session-
 import { SessionManager } from "./core/session-manager.js";
 import { SettingsManager } from "./core/settings-manager.js";
 import { isTelemetryEnabled } from "./core/telemetry.js";
+import { thinkingOffUnavailableMessage } from "./core/thinking-levels.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
 import { runMigrations, showDeprecationWarnings } from "./migrations.js";
 import { isDaemonCatalogProcess, runDaemonCatalogProcess } from "./modes/daemon/daemon-catalog-process.js";
@@ -1389,6 +1391,12 @@ export async function main(args: string[], options?: MainOptions) {
 					usage,
 				});
 			},
+			/* The same root, the same rule: a signed-in machine whose plan copy is
+			   missing or stale asks for it in the background when the session
+			   starts and before each turn, and nothing waits on the answer. */
+			refreshPlan: (onChange) => {
+				refreshPlanIfStale({ agentDir: services.agentDir, onChange });
+			},
 			...resolvedSessionOptions,
 			// Main agents boot their kernel in the background at session creation;
 			// subagent sessions (rlmDepth > 0) keep the lazy first-call start.
@@ -1405,6 +1413,13 @@ export async function main(args: string[], options?: MainOptions) {
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
+			const requestedThinking = config.thinking ?? sessionOptions.thinkingLevel;
+			if (requestedThinking === "off" && created.session.thinkingLevel !== "off") {
+				diagnostics.push({
+					type: "warning",
+					message: thinkingOffUnavailableMessage(created.session.thinkingLevel),
+				});
+			}
 		}
 
 		return {

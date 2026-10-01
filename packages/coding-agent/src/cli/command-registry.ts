@@ -394,18 +394,19 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "plan [--json] [--refresh]",
 		summary: "Show the plan this machine is on, what it allows and its sandbox minutes",
 		description:
-			"The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. A machine that is not signed in runs as Free. Nothing but the sign-in leaves the machine.",
+			"The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free. Nothing but the sign-in leaves the machine.",
 		options: [
 			"--json     Print the answer, and how old this machine's copy of it is",
-			"--refresh  Ask now rather than using the hour-old answer",
+			"--refresh  Ask now rather than using the hour-old answer, e.g. right after paying",
 		],
+		examples: ["plan", "plan --refresh", "plan --json"],
 	},
 	{
 		path: ["upgrade"],
 		usage: "upgrade [pro|team] [--yearly]",
 		summary: "Open the page that starts Pro, a team, or a pack of sandbox minutes",
 		description:
-			"Opens relayevals.com and prints the link. A machine not signed in to Relay is signed in first, in the terminal, so the plan reaches it; a script or CI is refused instead. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it.",
+			"Opens relayevals.com and prints the link. A machine not signed in to Relay is signed in first, in the terminal, so the plan reaches it; a script or CI is refused instead. Nothing is bought in the terminal: the page states the price, takes the payment through Polar, and starts the free trial instead when the account has never used it. For two hours afterwards the machine asks for its plan again whenever its answer is more than a minute old, so the new plan applies as soon as the checkout is done.",
 		options: [
 			"--yearly   Ask for the yearly price (monthly otherwise)",
 			"--pack     500 sandbox minutes, bought once",

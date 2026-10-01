@@ -34,6 +34,7 @@ import { relayServerOrigin } from "../core/relay-account/constants.js";
 import {
 	cachedPlan,
 	describePlan,
+	markPlanChanging,
 	PLAN_LABELS,
 	type PlanState,
 	planPageUrl,
@@ -291,9 +292,13 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	log(`  ${url}`);
 	log("Sign in there with the GitHub account this machine is signed in with, so the agent sees the plan.");
 	open(url);
-	// The plan will have changed by the time they come back, and the cache is an
-	// hour old at most — ask again in the background so the next command is right.
-	(options.refreshPlan ?? (() => refreshPlanInBackground({ refresh: true })))();
+	/* The page is open and nobody has paid yet, so the answer this asks for is
+	   still the old plan. markPlanChanging is what makes paying show: for the
+	   next two hours any answer older than a minute is asked again, by the next
+	   session turn, queue command or `relay plan`, until the plan has changed. */
+	const agentDir = options.agentDir ?? getAgentDir();
+	markPlanChanging(agentDir);
+	(options.refreshPlan ?? (() => refreshPlanInBackground({ agentDir, refresh: true })))();
 
 	/* D-64's first moment: a plan comes with a control room, so ask once whether to sync with it.
 	   The page is already open and the exit code is already 0 — whatever comes of this, the
