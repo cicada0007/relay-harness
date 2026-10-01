@@ -189,6 +189,13 @@ export function describeRuntimeInstall(request: RuntimeInstallRequest): string[]
 	];
 }
 
+/** The install question S6's sign-in asks, for a session that needs the runtime mid-run: asked as a yes/no dialog. */
+export function claudePlanInstallConsent(
+	confirm: (title: string, message: string) => Promise<boolean>,
+): (request: RuntimeInstallRequest) => Promise<boolean> {
+	return (request) => confirm("Download Anthropic's Claude Agent SDK?", describeRuntimeInstall(request).join("\n"));
+}
+
 /** What the person agrees to by connecting, said before the sign-in and beside the route in the panel. */
 export const CLAUDE_PLAN_NOTICE = [
 	"Usage counts against your Claude plan's limits, shared with your own Claude Code.",

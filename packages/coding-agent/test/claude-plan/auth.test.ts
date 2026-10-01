@@ -4,7 +4,7 @@
  * the `claude.executable` override. Nothing runs a real Claude Code, a real login or a model call.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getApiProvider, resetApiProviders } from "@relay/ai";
@@ -19,6 +19,7 @@ import {
 	checkClaudePlanConnection,
 	claudePlanAccountProblem,
 	claudePlanAdoptQuestion,
+	claudePlanInstallConsent,
 	describeRuntimeInstall,
 	findClaudePlanExecutable,
 	hasClaudePlanMarker,
@@ -44,6 +45,7 @@ import {
 	type RuntimeInstallRequest,
 } from "../../src/core/claude-plan/runtime.js";
 import { CLAUDE_AGENT_SDK_BINARIES } from "../../src/core/claude-plan/runtime-lock.generated.js";
+import { configureClaudePlanStream } from "../../src/core/claude-plan/stream.js";
 import { readModelCatalogClaudePlanEnabled } from "../../src/core/model-catalog-cache.js";
 import { describeUnavailableModel, ModelRegistry } from "../../src/core/model-registry.js";
 import { checkProviderConnection, PROVIDER_CHECKS_FILE } from "../../src/core/provider-check.js";
@@ -247,6 +249,23 @@ describe("signInToClaudePlan", () => {
 		expect(lines).toContain("https://code.claude.com/docs/en/legal-and-compliance");
 		expect(stub.calls()).toEqual([]);
 	});
+
+	it("asks the same install question mid-session through a yes/no dialog", async () => {
+		const request: RuntimeInstallRequest = {
+			sdkVersion: CLAUDE_AGENT_SDK_VERSION,
+			claudeCodeVersion: CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
+			platform: "darwin-arm64",
+			installDir: join(agentDir, "runtimes", "claude-agent-sdk", CLAUDE_AGENT_SDK_VERSION),
+			binaryBytes: 200 * 1024 * 1024,
+		};
+		const confirm = vi.fn(async () => true);
+		await expect(claudePlanInstallConsent(confirm)(request)).resolves.toBe(true);
+		expect(confirm).toHaveBeenCalledWith(
+			"Download Anthropic's Claude Agent SDK?",
+			describeRuntimeInstall(request).join("\n"),
+		);
+		await expect(claudePlanInstallConsent(async () => false)(request)).resolves.toBe(false);
+	});
 });
 
 describe("the auth.json marker", () => {
@@ -314,13 +333,23 @@ describe("the claude-plan provider in the model registry", () => {
 		expect(registry({ marker: false }).getUnavailableModels()).toEqual([]);
 	});
 
-	it("registers the claude-agent-sdk api, whose stream is not implemented yet", () => {
+	it("registers the claude-agent-sdk api with the Claude plan stream, which without a runtime says how to install it", async () => {
 		vi.stubEnv("RELAY_CLAUDE_PLAN", "1");
 		const model = registry().find(CLAUDE_PLAN_PROVIDER, "claude-opus-5-5")!;
 		const provider = getApiProvider(CLAUDE_PLAN_API);
 		expect(provider).toBeDefined();
-		expect(() => provider!.stream(model, { messages: [] })).toThrow(/not yet implemented \(S7\/S8\)/);
-		expect(() => provider!.streamSimple(model, { messages: [] })).toThrowError(ClaudePlanRuntimeError);
+		// No consent (a non-interactive run): nothing is installed, and the call fails with the one-line fix.
+		configureClaudePlanStream({ agentDir, env: { RELAY_CLAUDE_PLAN: "1" } });
+		try {
+			for (const stream of [provider!.stream, provider!.streamSimple]) {
+				const result = await stream(model, { messages: [{ role: "user", content: "q", timestamp: 0 }] }).result();
+				expect(result.stopReason).toBe("error");
+				expect(result.errorMessage).toContain("not installed. Run relay login claude");
+			}
+			expect(existsSync(join(agentDir, "runtimes"))).toBe(false);
+		} finally {
+			configureClaudePlanStream({});
+		}
 	});
 
 	it("with the flag unset lists nothing, registers nothing, and ignores a stored marker", () => {

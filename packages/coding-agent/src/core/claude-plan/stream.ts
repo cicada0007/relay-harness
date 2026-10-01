@@ -6,15 +6,16 @@
  * which signs in with the person's own Claude Code login. `options.apiKey` and `options.headers` are not read.
  */
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@relay/ai";
 import { createAssistantMessageEventStream, formatStreamFailureMessage, recordStreamFailure } from "@relay/ai";
-import { getAgentDir, VERSION } from "../../config.js";
+import { VERSION } from "../../config.js";
+import { claudePlanWorkspaceDir } from "./auth.js";
 import { streamClaudePlanLive } from "./conversation.js";
 import { buildClaudePlanEnv } from "./env.js";
 import type { ClaudePlanLoadedRuntime, ClaudePlanStreamDeps, StreamClaudePlanLive } from "./live.js";
 import { emptyClaudePlanOutput, streamClaudePlanOneShot } from "./oneshot.js";
 import { type ClaudeAgentSdkModule, createClaudeRuntime } from "./port.js";
+import { CLAUDE_PLAN_LOGIN_COMMAND, rememberClaudePlanExecutable } from "./provider.js";
 import {
 	ClaudePlanRuntimeError,
 	ensureClaudeAgentSdkRuntime,
@@ -63,11 +64,6 @@ export function createClaudePlanStreamFn(
 	};
 }
 
-/** The fixed folder Claude Code runs in. Same path as S6's claudePlanWorkspaceDir() (auth.ts). */
-export function claudePlanStreamWorkspaceDir(agentDir: string = getAgentDir()): string {
-	return join(agentDir, "claude-plan", "workspace");
-}
-
 export interface ClaudePlanStreamConfig {
 	agentDir?: string;
 	/** The kill switch (RELAY_CLAUDE_PLAN) and the parent environment for the child's allowlist. Defaults to process.env. */
@@ -105,7 +101,7 @@ export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig
 			if (!config.consent) {
 				throw new ClaudePlanRuntimeError(
 					"not_installed",
-					"The Claude Agent SDK runtime is not installed. Sign in to the Claude plan with /login to install it.",
+					`The Claude Agent SDK runtime is not installed. Run ${CLAUDE_PLAN_LOGIN_COMMAND} (or /login, then Claude plan) to install it.`,
 				);
 			}
 			runtime = await ensureClaudeAgentSdkRuntime({
@@ -121,6 +117,8 @@ export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig
 			probeEnv: buildEnv({}),
 			...(config.executableOverride !== undefined ? { override: config.executableOverride } : {}),
 		});
+		// The model list greys out what this binary is too old for (provider.ts claudePlanUnavailableReason).
+		rememberClaudePlanExecutable(executable);
 		const sdk = await loadClaudeAgentSdk(runtime, { env });
 		// Always the checked binary: the runtime's own, or the `claude.executable` override.
 		const query: ClaudeAgentSdkModule["query"] = (params) =>
@@ -143,7 +141,7 @@ export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig
 			return pending;
 		},
 		workspaceDir() {
-			const dir = claudePlanStreamWorkspaceDir(config.agentDir);
+			const dir = claudePlanWorkspaceDir(config.agentDir);
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			return dir;
 		},

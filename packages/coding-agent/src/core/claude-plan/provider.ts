@@ -15,9 +15,9 @@ import {
 	CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
 	CLAUDE_PLAN_FLAG_ENV,
 	type ClaudeCodeExecutable,
-	ClaudePlanRuntimeError,
 	isClaudePlanEnabled,
 } from "./runtime.js";
+import { streamClaudePlan } from "./stream.js";
 
 export const CLAUDE_PLAN_PROVIDER = "claude-plan";
 export const CLAUDE_PLAN_API = "claude-agent-sdk";
@@ -108,17 +108,13 @@ export function claudePlanUnavailableReason(
 	return `needs Claude Code ${minimum} or newer; Relay's Claude plan runtime has ${claudeCodeVersion}`;
 }
 
-function streamNotImplemented(): never {
-	throw new ClaudePlanRuntimeError(
-		"not_implemented",
-		"Claude plan models cannot run yet: streaming through Claude Code is not yet implemented (S7/S8).",
-	);
-}
-
-/** Registers the `claude-agent-sdk` api. Called by the model registry whenever it loads with the route on. */
+/**
+ * Registers the `claude-agent-sdk` api with S7/S8's stream (one-shot without tools, the live conversation with them).
+ * Called by the model registry whenever it loads with the route on; its settings come from configureClaudePlanStream.
+ */
 export function registerClaudePlanApiProvider(): void {
 	registerApiProvider(
-		{ api: CLAUDE_PLAN_API, stream: streamNotImplemented, streamSimple: streamNotImplemented },
+		{ api: CLAUDE_PLAN_API, stream: streamClaudePlan, streamSimple: streamClaudePlan },
 		CLAUDE_PLAN_PROVIDER,
 	);
 }

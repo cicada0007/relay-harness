@@ -54,6 +54,9 @@ import {
 import { ANTHROPIC_SIGN_IN_REMOVED, anthropicSignInWasRemoved } from "./core/anthropic-subscription.js";
 import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./core/auth-guidance.js";
 import { AuthStorage } from "./core/auth-storage.js";
+import { claudePlanInstallConsent } from "./core/claude-plan/auth.js";
+import { isClaudePlanEnabled } from "./core/claude-plan/runtime.js";
+import { configureClaudePlanStream } from "./core/claude-plan/stream.js";
 import { exportFromFile } from "./core/export-html/index.js";
 import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
@@ -1447,6 +1450,23 @@ export async function main(args: string[], options?: MainOptions) {
 			// Only seed initial goal for top-level sessions (rlmDepth 0).
 			initialGoal: (runtimeSessionOptions?.rlmDepth ?? 0) === 0 ? config.initialGoal : undefined,
 		});
+		if (isClaudePlanEnabled()) {
+			// The claude-plan provider's settings (stream.ts). Only a person at a terminal is asked before the SDK runtime
+			// is downloaded; any other run fails with not_installed and the one-line fix.
+			const runner = created.session.extensionRunner;
+			configureClaudePlanStream({
+				agentDir: services.agentDir,
+				executableOverride: services.settingsManager.getClaudeExecutable(),
+				npmCommand: services.settingsManager.getNpmCommand(),
+				...(config.executionMode === "interactive"
+					? {
+							consent: claudePlanInstallConsent(
+								async (title, message) => runner.hasUI() && runner.getUIContext().confirm(title, message),
+							),
+						}
+					: {}),
+			});
+		}
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
