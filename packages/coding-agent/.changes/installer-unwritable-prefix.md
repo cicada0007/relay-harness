@@ -1,0 +1,2 @@
+- Fixed the installer failing with npm's EACCES error when npm's global folder belongs to root (Node from nodejs.org on macOS, distro Node on Linux): it now installs Relay into `~/.relay/npm-global` without sudo and without changing npm's settings, offers to add that folder to your PATH, and `relay update` keeps updating that copy.
+- Fixed the installer exiting with no message when Relay's folder is not on your PATH: it now prints the exact `export PATH=...` line, or offers to add it. It no longer runs `npm bin -g`, which npm 9 removed.
