@@ -12,6 +12,8 @@ export interface ClaudePlanLoadedRuntime {
 	runtime: ClaudeRuntime;
 	/** Undefined only for test runtimes. */
 	executable?: ClaudeCodeExecutable;
+	/** The installed @anthropic-ai/claude-agent-sdk version (recorded with each conversation start). */
+	sdkVersion?: string;
 }
 
 /** What both paths need from the outside world; tests pass fakes. */

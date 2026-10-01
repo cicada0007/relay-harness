@@ -1,31 +1,38 @@
 /**
- * The Claude-plan live path (S8): a provider call with tools advances the session's Claude Code conversation by exactly
- * one model turn. stream.ts (S7) sends calls without tools to the one-shot path and calls with tools here; the
- * signature is live.ts's StreamClaudePlanLive. The turn pump itself is sdk-conversation.ts, the per-session registry
- * and process cap registry.ts.
+ * The Claude-plan live path: a provider call with tools advances the session's Claude Code conversation by exactly one
+ * model turn. stream.ts (S7) sends calls without tools to the one-shot path and calls with tools here; the signature
+ * is live.ts's StreamClaudePlanLive. The turn pump itself is sdk-conversation.ts, the per-session registry and process
+ * cap registry.ts.
  *
- * What is synced between Relay's context and the conversation: the conversation remembers the AssistantMessage it last
- * produced; when Relay's context ends with that message followed by tool results and/or user messages, those are
- * delivered and the conversation advances ("extend"). Anything else (a new or LRU-closed conversation over existing
- * history, a retry after an error, compaction, a provider switch, a changed system prompt or tool set) restarts the
- * conversation and replays the history as text. TODO(S9): replace that restart with lineage (resume, resumeSessionAt,
- * resumeDropsTurn) so retries, cancellations and prompt or tool changes are lossless.
+ * What is synced between Relay's context and the conversation is lineage.ts's job (S9): every AssistantMessage this
+ * path produces carries providerState naming its Claude Code transcript and the entry it ended on, and planSync
+ * decides from Relay's context whether the live conversation simply continues ("extend"), or the transcript is resumed
+ * at that entry (after a retry, a cancelled turn, a prompt or tool change, a process restart), or a new transcript is
+ * seeded with the history as text (compaction, a provider switch, a context edit, a missing transcript).
  */
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import {
 	type AssistantMessage,
 	type AssistantMessageEventStream,
 	type Context,
 	createAssistantMessageEventStream,
 	formatStreamFailureMessage,
-	type Message,
 	type Model,
 	recordStreamFailure,
 	type SimpleStreamOptions,
-	type ToolResultMessage,
-	type UserMessage,
 } from "@relay/ai";
+import { type ClaudePlanConversationEvent, emitClaudePlanConversationEvent } from "./conversation-events.js";
 import { type ClaudePlanError, claudePlanErrorToStreamFailure } from "./errors.js";
-import type { ClaudePlanStreamDeps } from "./live.js";
+import {
+	buildReseedMessages,
+	type ClaudePlanProviderState,
+	lineageHashOf,
+	planSync,
+	type ReseedReason,
+	type SyncPlan,
+} from "./lineage.js";
+import type { ClaudePlanLoadedRuntime, ClaudePlanStreamDeps } from "./live.js";
 import type { ClaudeProcessSpawner } from "./process-tree.js";
 import {
 	ClaudePlanCapacityError,
@@ -34,12 +41,14 @@ import {
 } from "./registry.js";
 import {
 	type ClaudePlanSteerDelivery,
-	type ClaudePlanTurnRecord,
+	type ClaudePlanTurnInput,
+	isResumeFailure,
 	SdkConversation,
 	type SdkConversationOptions,
 } from "./sdk-conversation.js";
+import { ClaudePlanSessionLockedError, lockClaudePlanSession } from "./session-lock.js";
 import { claudePlanThinking } from "./thinking.js";
-import { toolSetSignature } from "./tools.js";
+import { claudeConfigDir, claudeTranscriptHasEntry } from "./transcripts.js";
 
 /** live.ts's deps, plus knobs tests and later slices can set. Every extra is optional. */
 export interface ClaudePlanLiveDeps extends ClaudePlanStreamDeps {
@@ -51,95 +60,12 @@ export interface ClaudePlanLiveDeps extends ClaudePlanStreamDeps {
 	drainTimeoutMs?: number;
 	/** Starts the child; defaults to a detached process group (process-tree.ts). */
 	spawnClaudeCodeProcess?: ClaudeProcessSpawner;
-}
-
-export type LiveTurnPlan =
-	| { kind: "extend"; toolResults: ToolResultMessage[]; userMessages: UserMessage[] }
-	| { kind: "start"; userMessages: UserMessage[] }
-	| { kind: "reseed"; userMessages: UserMessage[]; reason: string };
-
-function isOurs(message: Message, last: ClaudePlanTurnRecord): boolean {
-	return (
-		message.role === "assistant" && message.timestamp === last.timestamp && message.responseId === last.responseId
-	);
-}
-
-/**
- * Decides how Relay's context maps onto the conversation. `last` is what the conversation last produced (undefined for
- * a new conversation).
- */
-export function planLiveTurn(context: Context, last: ClaudePlanTurnRecord | undefined): LiveTurnPlan {
-	const messages = context.messages;
-	let lastAssistant = -1;
-	for (let index = messages.length - 1; index >= 0; index--) {
-		if (messages[index].role === "assistant") {
-			lastAssistant = index;
-			break;
-		}
-	}
-	if (last && lastAssistant >= 0 && isOurs(messages[lastAssistant], last)) {
-		const tail = messages.slice(lastAssistant + 1);
-		const toolResults: ToolResultMessage[] = [];
-		const userMessages: UserMessage[] = [];
-		let consistent = true;
-		for (const message of tail) {
-			if (message.role === "toolResult" && userMessages.length === 0) toolResults.push(message);
-			else if (message.role === "user") userMessages.push(message);
-			else consistent = false;
-		}
-		const nothingToSend = toolResults.length === 0 && userMessages.length === 0;
-		const resultsWithoutParked = toolResults.length > 0 && !last.parked;
-		if (consistent && !nothingToSend && !resultsWithoutParked) return { kind: "extend", toolResults, userMessages };
-		return reseedPlan(messages, "context does not continue the conversation's last turn");
-	}
-	if (!last && lastAssistant < 0 && messages.every((message) => message.role === "user") && messages.length > 0) {
-		return { kind: "start", userMessages: messages as UserMessage[] };
-	}
-	return reseedPlan(
-		messages,
-		last ? "context diverged from the conversation" : "new conversation over existing history",
-	);
-}
-
-const RESEED_RESULT_LIMIT = 20_000;
-
-function textOf(content: UserMessage["content"] | ToolResultMessage["content"]): string {
-	if (typeof content === "string") return content;
-	return content.map((block) => (block.type === "text" ? block.text : `[image ${block.mimeType} omitted]`)).join("\n");
-}
-
-/**
- * Replays history as text in one user message ("already ran" framing), followed by the trailing user messages with
- * their images. A stopgap until S9's lossless resume.
- */
-function reseedPlan(messages: readonly Message[], reason: string): LiveTurnPlan {
-	let tailStart = messages.length;
-	while (tailStart > 0 && messages[tailStart - 1].role === "user") tailStart--;
-	const history = messages.slice(0, tailStart);
-	const trailing = messages.slice(tailStart) as UserMessage[];
-	if (history.length === 0) return { kind: "start", userMessages: trailing };
-	const lines: string[] = [
-		"[Earlier in this conversation, replayed as text because the Claude Code conversation was restarted. The tool calls below already ran and their results are shown; do not run them again.]",
-	];
-	for (const message of history) {
-		if (message.role === "user") lines.push(`User: ${textOf(message.content)}`);
-		else if (message.role === "toolResult") {
-			const text = textOf(message.content);
-			const clipped = text.length > RESEED_RESULT_LIMIT ? `${text.slice(0, RESEED_RESULT_LIMIT)}…[truncated]` : text;
-			lines.push(`Tool result (${message.toolName}${message.isError ? ", error" : ""}): ${clipped}`);
-		} else {
-			for (const block of message.content) {
-				if (block.type === "text" && block.text.trim()) lines.push(`Assistant: ${block.text}`);
-				else if (block.type === "toolCall") {
-					lines.push(`Assistant called ${block.name} with ${JSON.stringify(block.arguments)}`);
-				}
-			}
-		}
-	}
-	lines.push("[End of the replayed conversation.]");
-	if (trailing.length === 0) lines.push("Continue from the last tool result.");
-	const replay: UserMessage = { role: "user", content: lines.join("\n\n"), timestamp: Date.now() };
-	return { kind: "reseed", userMessages: [replay, ...trailing], reason };
+	/** Where the per-transcript locks live; defaults to `<workspace>/../locks` (<agentDir>/claude-plan/locks). */
+	lockDir?: string;
+	/** Whether a transcript and the entry to resume at exist; defaults to reading the child's Claude config dir. */
+	hasTranscript?: (state: ClaudePlanProviderState) => boolean;
+	/** Where start/resume/reseed events go; defaults to the process-wide listeners (AgentSession records them). */
+	onConversationEvent?: (event: ClaudePlanConversationEvent) => void;
 }
 
 function failStream(stream: AssistantMessageEventStream, model: Model<any>, error: ClaudePlanError): void {
@@ -188,6 +114,67 @@ export function streamClaudePlanLive(
 	return stream;
 }
 
+/** How a plan that needs a new conversation starts it. */
+interface StartSpec {
+	action: ClaudePlanConversationEvent["action"];
+	reason: string;
+	sdkSessionId?: string;
+	resume?: { leafUuid: string; dropsTurn?: string };
+	input: ClaudePlanTurnInput;
+}
+
+function describeResume(plan: Extract<SyncPlan, { resume: unknown }>): string {
+	switch (plan.kind) {
+		case "restart":
+			return `restart: ${plan.changed.join(", ")}`;
+		case "reissue":
+		case "rewind":
+			return plan.optionsChanged.length > 0 ? `${plan.kind} (${plan.optionsChanged.join(", ")} changed)` : plan.kind;
+		default:
+			return "extend";
+	}
+}
+
+function startSpecFor(plan: Exclude<SyncPlan, { kind: "invalid" } | { kind: "extend"; via: "live" }>): StartSpec {
+	switch (plan.kind) {
+		case "start":
+			return {
+				action: "start",
+				reason: "new conversation",
+				input: { toolResults: [], userMessages: plan.userMessages },
+			};
+		case "reseed":
+			return {
+				action: "reseed",
+				reason: `${plan.reason}: ${plan.detail}`,
+				input: { toolResults: [], userMessages: plan.userMessages },
+			};
+		default:
+			return {
+				action: "resume",
+				reason: describeResume(plan),
+				sdkSessionId: plan.resume.sdkSessionId,
+				resume: {
+					leafUuid: plan.resume.leafUuid,
+					...(plan.resume.dropsTurn ? { dropsTurn: plan.resume.dropsTurn } : {}),
+				},
+				input: {
+					toolResults: plan.toolResults,
+					userMessages: plan.userMessages,
+					openToolCalls: plan.openToolCalls,
+				},
+			};
+	}
+}
+
+function reseedSpec(context: Context, reason: ReseedReason, detail: string): StartSpec {
+	return {
+		action: "reseed",
+		reason: `${reason}: ${detail}`,
+		input: { toolResults: [], userMessages: buildReseedMessages(context.messages, reason, Date.now()) },
+	};
+}
+
 async function runLiveTurn(
 	model: Model<any>,
 	context: Context,
@@ -216,34 +203,67 @@ async function runLiveTurn(
 		thinkingBudgets: options?.thinkingBudgets,
 		maxTokens: options?.maxTokens,
 	});
+	const env = deps.buildEnv({ maxOutputTokens: thinking.maxOutputTokens });
+	const hasTranscript =
+		deps.hasTranscript ??
+		((state: ClaudePlanProviderState) =>
+			claudeTranscriptHasEntry(claudeConfigDir(env), state.sdkSessionId, state.leafUuid));
+	const emit = deps.onConversationEvent ?? emitClaudePlanConversationEvent;
+	const lineagePrefixHash = lineageHashOf(context.messages);
 
-	let conversation = registry.get(sessionId);
-	if (
-		conversation &&
-		(conversation.systemPrompt !== systemPrompt || toolSetSignature(conversation.tools) !== toolSetSignature(tools))
-	) {
-		// TODO(S9): resume the same transcript with the new prompt or tools instead of replaying it as text.
-		await registry.close(sessionId);
-		conversation = undefined;
-	}
-	let plan = planLiveTurn(context, conversation?.lastTurn);
-	if (conversation && plan.kind !== "extend") {
-		await registry.close(sessionId);
-		conversation = undefined;
-		plan = planLiveTurn(context, undefined);
+	const live = registry.get(sessionId);
+	const plan = planSync(live?.view(), context, { hasTranscript });
+	if (plan.kind === "invalid") {
+		failStream(stream, model, { kind: "invalid_request", message: plan.message });
+		return;
 	}
 
-	try {
-		registry.assertCanStream(conversation);
-		if (!conversation) {
-			const live = await deps.loadRuntime(signal);
+	const runOn = (conversation: SdkConversation, input: ClaudePlanTurnInput) =>
+		conversation.runTurn({ model, stream, signal, effort: thinking.effort, input, lineagePrefixHash });
+
+	if (plan.kind === "extend" && plan.via === "live") {
+		if (!live) throw new Error("planSync chose the live conversation, but there is none.");
+		try {
+			registry.assertCanStream(live);
+		} catch (error) {
+			failStream(stream, model, capacityError(error));
+			return;
+		}
+		await runOn(live, { toolResults: plan.toolResults, userMessages: plan.userMessages });
+		return;
+	}
+
+	const previousSdkSessionId = live?.transcriptId;
+	if (live) await registry.close(sessionId);
+
+	let runtime: ClaudePlanLoadedRuntime | undefined;
+	const start = async (spec: StartSpec): Promise<{ conversation: SdkConversation; spec: StartSpec } | undefined> => {
+		try {
+			registry.assertCanStream();
+			runtime ??= await deps.loadRuntime(signal);
+			const loaded = runtime;
+			const sdkSessionId = spec.sdkSessionId ?? randomUUID();
+			const lockDir = deps.lockDir ?? join(dirname(deps.workspaceDir()), "locks");
+			let release: () => Promise<void>;
+			try {
+				release = await lockClaudePlanSession(lockDir, sdkSessionId);
+			} catch (error) {
+				if (error instanceof ClaudePlanSessionLockedError && error.inThisProcess && spec.action === "resume") {
+					// A forked Relay session here points at a transcript another session is using: give it its own.
+					return start(reseedSpec(context, "session-in-use", error.message));
+				}
+				throw error;
+			}
 			const conversationOptions: SdkConversationOptions = {
-				runtime: live.runtime,
+				runtime: loaded.runtime,
 				sessionId,
+				sdkSessionId,
+				...(spec.resume ? { resume: spec.resume } : {}),
+				...(loaded.executable ? { cliVersion: loaded.executable.claudeCodeVersion } : {}),
 				model: model.id,
 				systemPrompt,
 				cwd: deps.workspaceDir(),
-				env: deps.buildEnv({ maxOutputTokens: thinking.maxOutputTokens }),
+				env,
 				tools,
 				...(thinking.thinking ? { thinking: thinking.thinking } : {}),
 				...(thinking.effort ? { effort: thinking.effort } : {}),
@@ -253,27 +273,59 @@ async function runLiveTurn(
 				...(deps.spawnClaudeCodeProcess ? { spawnClaudeCodeProcess: deps.spawnClaudeCodeProcess } : {}),
 				...(deps.stderr ? { stderr: deps.stderr } : {}),
 			};
-			conversation = await registry.create(sessionId, () => new SdkConversation(conversationOptions));
+			let conversation: SdkConversation;
+			try {
+				conversation = await registry.create(sessionId, () => new SdkConversation(conversationOptions));
+			} catch (error) {
+				await release();
+				throw error;
+			}
+			if (conversation.state === "closed") void release();
+			conversation.onStateChange((state) => {
+				if (state === "closed") void release();
+			});
+			emit({
+				relaySessionId: sessionId,
+				action: spec.action,
+				reason: spec.reason,
+				sdkSessionId,
+				...(spec.resume ? { resumeAt: spec.resume.leafUuid } : {}),
+				...(spec.resume?.dropsTurn ? { dropsTurn: spec.resume.dropsTurn } : {}),
+				...(spec.action === "reseed" && previousSdkSessionId ? { previousSdkSessionId } : {}),
+				...(loaded.executable ? { cliVersion: loaded.executable.claudeCodeVersion } : {}),
+				...(loaded.sdkVersion ? { sdkVersion: loaded.sdkVersion } : {}),
+				timestamp: Date.now(),
+			});
+			return { conversation, spec };
+		} catch (error) {
+			// The ceiling fails at once (a tool-visible error for an rlm parent), never waits; a missing runtime or a
+			// bad binary is a ClaudePlanRuntimeError with its own message; a transcript another process holds is refused.
+			failStream(stream, model, capacityError(error));
+			return undefined;
 		}
-	} catch (error) {
-		// The ceiling fails at once (a tool-visible error for an rlm parent), never waits; a missing runtime or a bad
-		// binary is a ClaudePlanRuntimeError with its own message.
-		failStream(stream, model, {
-			kind: "unknown",
-			message: messageOf(error),
-			...(error instanceof ClaudePlanCapacityError ? { providerErrorType: "claude_plan_capacity" } : {}),
-		});
-		return;
-	}
+	};
 
-	await conversation.runTurn({
-		model,
-		stream,
-		signal,
-		effort: thinking.effort,
-		input:
-			plan.kind === "extend"
-				? { toolResults: plan.toolResults, userMessages: plan.userMessages }
-				: { toolResults: [], userMessages: plan.userMessages },
-	});
+	let spec = startSpecFor(plan);
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const started = await start(spec);
+		if (!started) return;
+		const result = await runOn(started.conversation, started.spec.input);
+		if (!isResumeFailure(result)) return;
+		// The CLI refused the resume before any request (a rejected rewind, a transcript it cannot load): nothing reached
+		// the stream, so seed a new transcript instead. Never retry the same fork: the refusal is deterministic.
+		await registry.close(sessionId);
+		spec = reseedSpec(context, result.resumeFailed, result.message);
+	}
+	failStream(stream, model, { kind: "unknown", message: "Claude Code refused to start the conversation." });
+}
+
+function capacityError(error: unknown): ClaudePlanError {
+	if (error instanceof ClaudePlanSessionLockedError) {
+		return { kind: "invalid_request", message: error.message, providerErrorType: "claude_plan_session_locked" };
+	}
+	return {
+		kind: "unknown",
+		message: messageOf(error),
+		...(error instanceof ClaudePlanCapacityError ? { providerErrorType: "claude_plan_capacity" } : {}),
+	};
 }

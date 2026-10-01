@@ -95,15 +95,21 @@ import {
 	setAutonomousEnabled,
 } from "./autonomous.js";
 import { type BashResult, executeBashWithOperations } from "./bash-executor.js";
+import {
+	CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE,
+	onClaudePlanConversationEvent,
+} from "./claude-plan/conversation-events.js";
 import { claudePlanOverheadUsage, SDK_OVERHEAD_USAGE_ENTRY } from "./claude-plan/overhead.js";
 import { closeClaudePlanConversation } from "./claude-plan/registry.js";
 import { claudePlanExtensionHookWarning, claudePlanUnattendedRefusal } from "./claude-plan/unattended.js";
 import {
 	COMPACT_SKILL_NAME,
 	type CompactionResult,
+	type CompactionSettings,
 	calculateContextTokens,
 	collectEntriesForBranchSummary,
 	compact,
+	compactionSettingsForModel,
 	estimateContextTokens,
 	generateBranchSummary,
 	prepareCompaction,
@@ -1106,6 +1112,7 @@ export class AgentSession {
 	}>;
 
 	private _unsubscribeAgent?: () => void;
+	private _unsubscribeClaudePlanEvents?: () => void;
 	private _eventListeners: AgentSessionEventListener[] = [];
 	private _lastSessionActionSnapshot: SessionActionSnapshot = {
 		queuedCount: 0,
@@ -1379,6 +1386,12 @@ export class AgentSession {
 		}
 
 		this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
+		// Each Claude Code transcript the Claude plan route starts, resumes or reseeds for this session is recorded.
+		this._unsubscribeClaudePlanEvents = onClaudePlanConversationEvent((event) => {
+			if (this._disposed || event.relaySessionId !== this.sessionId) return;
+			const { relaySessionId: _relaySessionId, ...data } = event;
+			this.sessionManager.appendCustomEntry(CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE, data);
+		});
 		this._installAgentToolHooks();
 		this._installAgentTurnHook();
 		this._installAgentContinuationHook();
@@ -2866,8 +2879,13 @@ export class AgentSession {
 		}
 	}
 
+	/** The compaction settings for a model (the current one by default), with the Claude plan route's extra reserve. */
+	private _compactionSettings(model: Model<any> | undefined = this.model): CompactionSettings {
+		return compactionSettingsForModel(this.settingsManager.getCompactionSettings(), model);
+	}
+
 	private async _thresholdCompactionNeeded(context: ShouldStopAfterTurnContext): Promise<boolean> {
-		const settings = this.settingsManager.getCompactionSettings();
+		const settings = this._compactionSettings();
 		if (!settings.enabled) return false;
 
 		const contextWindow = this.model?.contextWindow ?? 0;
@@ -3128,10 +3146,7 @@ export class AgentSession {
 						reason: "no active turn; compaction can only be requested while a turn is running",
 					};
 				}
-				const preparation = prepareCompaction(
-					this.sessionManager.getBranch(),
-					this.settingsManager.getCompactionSettings(),
-				);
+				const preparation = prepareCompaction(this.sessionManager.getBranch(), this._compactionSettings());
 				if (!preparation) {
 					const lastEntry = this.sessionManager.getBranch().at(-1);
 					return {
@@ -4284,6 +4299,8 @@ export class AgentSession {
 			this._disconnectFromAgent();
 			this._eventListeners = [];
 			cleanupSessionResources(this.sessionId);
+			this._unsubscribeClaudePlanEvents?.();
+			this._unsubscribeClaudePlanEvents = undefined;
 			void closeClaudePlanConversation(this.sessionId).catch(() => undefined);
 		} finally {
 			void this._startDisposeCallbacks();
@@ -7806,7 +7823,7 @@ export class AgentSession {
 	}): Promise<CompactionResult> {
 		const { model, apiKey, headers, customInstructions, signal } = options;
 		const pathEntries = this.sessionManager.getBranch();
-		const settings = this.settingsManager.getCompactionSettings();
+		const settings = this._compactionSettings();
 
 		const preparation = prepareCompaction(pathEntries, settings);
 		if (!preparation) {
@@ -8791,7 +8808,7 @@ export class AgentSession {
 			if (skipAbortedCheck) return false;
 		}
 
-		const settings = this.settingsManager.getCompactionSettings();
+		const settings = this._compactionSettings();
 		const contextWindow = this.model?.contextWindow ?? 0;
 
 		// Skip overflow check if the message came from a different model.

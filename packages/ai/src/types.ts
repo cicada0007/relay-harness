@@ -221,6 +221,17 @@ export interface UserMessage {
 	timestamp: number; // Unix timestamp in milliseconds
 }
 
+/**
+ * Opaque state a provider attaches to the AssistantMessage it produced, so a later call can continue the provider's own
+ * record of the conversation (for example a Claude Code transcript it resumes) instead of replaying history. Persisted
+ * with the message in the session file and restored with it; providers that do not set it ignore it, and a message
+ * without it behaves exactly as before. `kind` names the owner; everything else is that provider's business.
+ */
+export interface AssistantMessageProviderState {
+	kind: string;
+	[key: string]: unknown;
+}
+
 export interface AssistantMessage {
 	role: "assistant";
 	content: (TextContent | ThinkingContent | ToolCall)[];
@@ -230,6 +241,7 @@ export interface AssistantMessage {
 	responseModel?: string; // Concrete `chunk.model` when different from the requested `model` (e.g. OpenRouter `auto` -> `anthropic/...`)
 	responseId?: string; // Provider-specific response/message identifier when the upstream API exposes one
 	diagnostics?: AssistantMessageDiagnostic[]; // Redacted provider/runtime diagnostics for failures and recoveries.
+	providerState?: AssistantMessageProviderState; // The producing provider's continuation state (see the type).
 	usage: Usage;
 	stopReason: StopReason;
 	stopReasonRaw?: string; // Provider's raw stop/finish reason when it mapped to "error" (e.g. "refusal", "SAFETY")

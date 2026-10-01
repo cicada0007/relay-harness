@@ -222,6 +222,31 @@ Setup: `persistSession: true`, a fixed `sessionId` and a fixed `cwd`. The transc
   completed on the server — verify before assuming it succeeded, and retry if needed." and sends it in
   the same user message as the new prompt.
 
+### Resume facts S9 relies on (1 Oct 2026, same binary)
+
+Observed against the mock with the real binary; `packages/coding-agent/test/claude-plan/resume.e2e.test.ts` keeps them
+checked.
+
+- `resumeSessionAt` accepts any transcript-entry uuid: the assistant frame uuids and the `user` tool_result frame uuids
+  the CLI emits are all chain entries.
+- **A resumed transcript whose leaf is a `tool_use` takes the results as a client user message of `tool_result`
+  blocks.** The next request carried exactly Relay's result, with no synthesized "interrupted" result. That holds after
+  a `kill -9` while the handler was parked and after a retry fork. The dangling-tool_use synthesis above applies only
+  when the next message carries no result for the call.
+- The CLI records API-error replies in the transcript (`isApiErrorMessage`) but leaves them out of later requests. A
+  prompt sent after a failed turn is merged into the previous user message.
+- A resumed process sends nothing until it gets a message on stdin, not even `system/init`.
+  `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` did not change that.
+- `kill -9` while idle, then `resumeSessionAt` at the last assistant uuid: the next request held the history once, with
+  no duplicate `tool_use`.
+- The CLI writes the tool_use entry shortly after the `assistant` frame, not before Relay's turn ends. A kill in that
+  window leaves the leaf missing, and lineage reseeds.
+- **The system prompt is recorded in the transcript by default** (a `prompt_snapshot` attachment). On every resume the
+  first launch's prompt is sent, and a new `systemPrompt` is ignored. `systemPrompt: {type: "custom", prompt,
+  snapshot: false}` renders it fresh on every request, which is what port.ts now passes for conversations. The hosted
+  MCP tool set is not frozen: a tool added on resume appeared in the next request.
+- The SDK's in-process `deleteSession(id, {dir: <workspace>})` removed the transcript from `$CLAUDE_CONFIG_DIR/projects`.
+
 ## Errors (`CLAUDE_CODE_MAX_RETRIES=0`)
 
 | API response | `assistant.error` | assistant text | `result.terminal_reason` / `api_error_status` |
