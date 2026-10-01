@@ -99,8 +99,15 @@ describe("buildClaudePlanEnv", () => {
 	it("does not let a parent override the fixed flags", () => {
 		const overridden = buildClaudePlanEnv({
 			relayVersion: "1",
-			parentEnv: { DISABLE_COMPACT: "0", ENABLE_TOOL_SEARCH: "true", CLAUDE_AGENT_SDK_CLIENT_APP: "other/1" },
+			parentEnv: {
+				DISABLE_COMPACT: "0",
+				ENABLE_TOOL_SEARCH: "true",
+				CLAUDE_AGENT_SDK_CLIENT_APP: "other/1",
+				CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "0",
+			},
 		});
+		// Without it the CLI calls api.anthropic.com for bootstrap and telemetry even with a custom base URL (S5 spike).
+		expect(overridden.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
 		expect(overridden.DISABLE_COMPACT).toBe("1");
 		expect(overridden.ENABLE_TOOL_SEARCH).toBe("false");
 		expect(overridden.CLAUDE_AGENT_SDK_CLIENT_APP).toBe("relay/1");

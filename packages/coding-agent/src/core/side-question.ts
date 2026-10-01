@@ -1,5 +1,6 @@
 import { Agent, type AgentMessage } from "@relay/agent-core";
 import type { AssistantMessage, UserMessage } from "@relay/ai";
+import { sideQuestionSessionId } from "./claude-plan/live.js";
 
 export type SideQuestionStatus = "running" | "complete" | "cancelled" | "error";
 
@@ -94,7 +95,7 @@ export function startSideQuestion(
 		onPayload: parent.onPayload,
 		onResponse: parent.onResponse,
 		shouldStopAfterTurn: () => true,
-		sessionId: parent.sessionId,
+		sessionId: sideQuestionSessionId(parent.sessionId, model.api),
 		thinkingBudgets: parent.thinkingBudgets,
 		transport: "sse",
 		maxRetryDelayMs: parent.maxRetryDelayMs,
