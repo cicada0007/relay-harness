@@ -23,6 +23,7 @@ import {
 	type UserMessage,
 } from "@relay/ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { deleteClaudePlanTranscripts } from "../../src/core/claude-plan/cleanup.js";
 import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "../../src/core/claude-plan/conversation.js";
 import type { ClaudePlanConversationEvent } from "../../src/core/claude-plan/conversation-events.js";
 import { buildClaudePlanEnv } from "../../src/core/claude-plan/env.js";
@@ -316,6 +317,22 @@ describe.skipIf(!SDK_DIR)("claude-plan lineage with the real Claude Code binary 
 			expect(mock.messageRequests().length).toBe(requests);
 		} finally {
 			holder.kill("SIGKILL");
+		}
+
+		// Deleting the Relay session deletes its transcripts through the SDK's deleteSession (scratch config dir).
+		const previousConfig = process.env.CLAUDE_CONFIG_DIR;
+		process.env.CLAUDE_CONFIG_DIR = config;
+		try {
+			expect(findClaudeTranscript(config, newState.sdkSessionId)).toBeDefined();
+			const deleted = await deleteClaudePlanTranscripts([newState.sdkSessionId], {
+				agentDir: join(scratch, "agent"),
+				loadDeleteSession: async () => sdk.deleteSession,
+			});
+			expect(deleted).toEqual([newState.sdkSessionId]);
+			expect(findClaudeTranscript(config, newState.sdkSessionId)).toBeUndefined();
+		} finally {
+			if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+			else process.env.CLAUDE_CONFIG_DIR = previousConfig;
 		}
 		expect(proxy.attempts).toEqual([]);
 		expect(mock.unknownRequests()).toEqual([]);

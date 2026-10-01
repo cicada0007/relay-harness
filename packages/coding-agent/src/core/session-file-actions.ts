@@ -9,6 +9,8 @@ export type DeleteSessionFileResult = { ok: true; method: "trash" | "unlink" } |
 
 export interface DeleteSessionFileOptions {
 	afterFileRemoved?: () => void;
+	/** Removes the Claude Code transcripts the session used; defaults to claude-plan/cleanup.ts (tests replace it). */
+	deleteClaudePlanTranscripts?: (sdkSessionIds: string[]) => Promise<unknown>;
 }
 
 /**
@@ -83,8 +85,10 @@ export async function deleteSessionFile(
 		await deleteSessionArtifacts(sessionPath);
 		if (claudeTranscripts.length > 0) {
 			// The Claude Code transcripts the session used on the Claude plan route go with it (best effort).
-			const { deleteClaudePlanTranscripts } = await import("./claude-plan/cleanup.js");
-			await deleteClaudePlanTranscripts(claudeTranscripts).catch(() => undefined);
+			const remove =
+				options.deleteClaudePlanTranscripts ??
+				(async (ids: string[]) => (await import("./claude-plan/cleanup.js")).deleteClaudePlanTranscripts(ids));
+			await remove(claudeTranscripts).catch(() => undefined);
 		}
 	}
 	return result;
