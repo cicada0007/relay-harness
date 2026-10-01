@@ -54,24 +54,41 @@ export interface Reply {
 	text: string;
 	/** From sending the request to the last byte of the answer. */
 	ms: number;
+	/**
+	 * The CPU time this thread spent over that same span: the panel answering and the client reading the answer, both
+	 * in this process, without the time the thread waited for a core while other processes had them. The wall time on
+	 * a Node too old to tell them apart (before 22.19).
+	 */
+	cpuMs: number;
+}
+
+/** This thread's CPU time so far in milliseconds, or undefined when the runtime cannot say. */
+function threadCpuMs(): number | undefined {
+	if (typeof process.threadCpuUsage !== "function") return undefined;
+	const { user, system } = process.threadCpuUsage();
+	return (user + system) / 1_000;
 }
 
 export function get(port: number, cookie: string, path: string): Promise<Reply> {
 	return new Promise((resolve, reject) => {
 		const start = performance.now();
+		const cpuStart = threadCpuMs();
 		const request = httpRequest(
 			{ host: "127.0.0.1", port, method: "GET", path, headers: { host: `127.0.0.1:${port}`, cookie } },
 			(response) => {
 				const chunks: Buffer[] = [];
 				response.on("data", (chunk: Buffer) => chunks.push(chunk));
-				response.on("end", () =>
+				response.on("end", () => {
+					const ms = performance.now() - start;
+					const cpuEnd = threadCpuMs();
 					resolve({
 						status: response.statusCode ?? 0,
 						headers: response.headers,
 						text: Buffer.concat(chunks).toString("utf8"),
-						ms: performance.now() - start,
-					}),
-				);
+						ms,
+						cpuMs: cpuStart === undefined || cpuEnd === undefined ? ms : cpuEnd - cpuStart,
+					});
+				});
 			},
 		);
 		request.on("error", reject);
