@@ -262,8 +262,7 @@ describe("/login", () => {
 			status: "success",
 		});
 		expect(statusMessages).toEqual([
-			"Signed in with your Claude Pro plan.",
-			"Saved model choices now use your Claude plan: default model: a -> b",
+			"Signed in with your Claude Pro plan.\nSaved model choices now use your Claude plan: default model: a -> b",
 		]);
 	});
 

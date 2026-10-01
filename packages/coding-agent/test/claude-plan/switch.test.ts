@@ -111,8 +111,8 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 			authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
 			modelRegistry.refresh();
 			const adopted = await self.adoptClaudePlan();
-			self.showStatus(`Signed in with your Claude Max plan.${adopted.using ? ` Using ${adopted.using}.` : ""}`);
-			if (adopted.moved) self.showStatus(adopted.moved);
+			const line = `Signed in with your Claude Max plan.${adopted.using ? ` Using ${adopted.using}.` : ""}`;
+			self.showStatus(adopted.moved ? `${line}\n${adopted.moved}` : line);
 			return { status: "success" as const, providerId: CLAUDE_PLAN_PROVIDER, providerName: "Claude plan" };
 		});
 		self.createAuthFlows = () => ({ connectClaudePlanConfirmed: connect });
@@ -140,8 +140,7 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 			expect.objectContaining({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-opus-5-5" }),
 		);
 		expect(self.showStatus.mock.calls.map(([line]: [string]) => line)).toEqual([
-			"Signed in with your Claude Max plan. Using Claude Opus 5.5.",
-			"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
+			"Signed in with your Claude Max plan. Using Claude Opus 5.5.\nSaved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
 		]);
 		expect(self.showWarning).not.toHaveBeenCalled();
 		expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(true);
@@ -171,6 +170,18 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 		};
 		await expect(adopt.call(kept)).resolves.toEqual({});
 		expect(kept.applySelectedModel).not.toHaveBeenCalled();
+
+		// A session that started with no model (its anthropic default could not run) takes the moved default.
+		const movedDefault: any = {
+			settingsManager: SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" }),
+			modelRegistry,
+			getCurrentModel: () => undefined,
+			applySelectedModel: vi.fn(async () => {}),
+		};
+		await expect(adopt.call(movedDefault)).resolves.toMatchObject({ using: "Claude Opus 5.5" });
+		expect(movedDefault.applySelectedModel).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-opus-5-5" }),
+		);
 
 		const none: any = {
 			settingsManager: SettingsManager.inMemory(),

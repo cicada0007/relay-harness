@@ -1017,8 +1017,8 @@ export class ProviderAuthFlows {
 			await this.host.onAuthChanged?.();
 			const adopted = (await this.host.adoptClaudePlan?.().catch(() => undefined)) ?? {};
 			const message = `${claudePlanSignedInLine(result.status.subscriptionType)}${adopted.using ? ` Using ${adopted.using}.` : ""}`;
-			this.host.showStatus(message);
-			if (adopted.moved) this.host.showStatus(adopted.moved);
+			// One status entry: a second showStatus right after would replace the first line.
+			this.host.showStatus(adopted.moved ? `${message}\n${adopted.moved}` : message);
 			this.host.onLoginCompleted?.();
 			return {
 				status: "success",

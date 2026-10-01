@@ -8796,7 +8796,7 @@ export class InteractiveMode {
 	/**
 	 * Right after a Claude Pro/Max sign-in, with no question (auth-flows adoptClaudePlan): saved anthropic/<id> picks
 	 * Anthropic cannot run here move to claude-plan/<id>, and a session model that is missing or cannot run becomes the
-	 * same model on the plan, else the new default (Claude Sonnet 5.5, or the best runnable claude-plan model).
+	 * same model on the plan, else the saved default (moved to the plan, or Claude Sonnet 5.5 when it could not run).
 	 */
 	private async adoptClaudePlan(): Promise<{ using?: string; moved?: string }> {
 		const adoption = adoptClaudePlanModels({
@@ -8814,7 +8814,13 @@ export class InteractiveMode {
 				current?.provider === "anthropic"
 					? available.find((model) => model.provider === CLAUDE_PLAN_PROVIDER && model.id === current.id)
 					: undefined;
-			const target = sameOnPlan ?? adoption.defaultModel ?? pickClaudePlanModel(available);
+			// Else the saved default, which the adoption just made runnable (moved to the plan, or Claude Sonnet 5.5).
+			const savedDefault = available.find(
+				(model) =>
+					model.provider === this.settingsManager.getDefaultProvider() &&
+					model.id === this.settingsManager.getDefaultModel(),
+			);
+			const target = sameOnPlan ?? savedDefault ?? pickClaudePlanModel(available);
 			if (target) {
 				try {
 					await this.applySelectedModel(target);
