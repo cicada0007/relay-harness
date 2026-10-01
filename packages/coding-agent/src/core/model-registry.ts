@@ -35,6 +35,14 @@ import {
 	isAnthropicSubscriptionToken,
 } from "./anthropic-subscription.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
+import {
+	CLAUDE_PLAN_PROVIDER,
+	CLAUDE_PLAN_PROVIDER_NAME,
+	claudePlanModels,
+	claudePlanUnavailableReason,
+	isClaudePlanActive,
+	registerClaudePlanApiProvider,
+} from "./claude-plan/provider.js";
 import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
@@ -467,6 +475,8 @@ export class ModelRegistry {
 		private modelsJsonPath: string | undefined,
 		private catalogPath: string | undefined,
 	) {
+		// A claude-plan model the Claude Code binary is too old for (core/claude-plan/provider.ts).
+		this.addUnavailableReasonSource((model) => claudePlanUnavailableReason(model));
 		this.loadModels();
 	}
 
@@ -545,7 +555,7 @@ export class ModelRegistry {
 		}
 
 		const builtInModels = this.loadBuiltInModels(overrides, modelOverrides);
-		let combined = this.mergeCustomModels(builtInModels, customModels);
+		let combined = this.withClaudePlanModels(this.mergeCustomModels(builtInModels, customModels), builtInModels);
 
 		for (const oauthProvider of this.authStorage.getOAuthProviders()) {
 			const cred = this.authStorage.get(oauthProvider.id);
@@ -555,6 +565,13 @@ export class ModelRegistry {
 		}
 
 		this.models = combined;
+	}
+
+	/** With the Claude plan route on, its api is registered and the anthropic catalogue is listed again under it. */
+	private withClaudePlanModels(models: Model<Api>[], builtInModels: Model<Api>[]): Model<Api>[] {
+		if (!isClaudePlanActive({ catalogPath: this.catalogPath })) return models;
+		registerClaudePlanApiProvider();
+		return [...models.filter((model) => model.provider !== CLAUDE_PLAN_PROVIDER), ...claudePlanModels(builtInModels)];
 	}
 
 	/**
@@ -1287,6 +1304,7 @@ export class ModelRegistry {
 			registeredProvider?.oauth?.name ??
 			oauthProvider?.name ??
 			BUILT_IN_PROVIDER_DISPLAY_NAMES[provider] ??
+			(provider === CLAUDE_PLAN_PROVIDER ? CLAUDE_PLAN_PROVIDER_NAME : undefined) ??
 			provider
 		);
 	}

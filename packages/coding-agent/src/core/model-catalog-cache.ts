@@ -251,6 +251,21 @@ export function loadModelCatalog(cachePath?: string): ModelCatalogView {
 	return view;
 }
 
+/**
+ * The catalogue's remote switch for the Claude plan route: `claudePlan.enabled` in the last good download. False only
+ * when the download says `false`; undefined when there is no download or it says nothing. It can only turn the route
+ * off where the local RELAY_CLAUDE_PLAN flag turned it on (core/claude-plan/provider.ts), never on.
+ */
+export function readModelCatalogClaudePlanEnabled(cachePath?: string): boolean | undefined {
+	if (!cachePath) return undefined;
+	const payload = readStoredCatalog(cachePath)?.payload;
+	const claudePlan =
+		typeof payload === "object" && payload !== null ? (payload as { claudePlan?: unknown }).claudePlan : undefined;
+	const enabled =
+		typeof claudePlan === "object" && claudePlan !== null ? (claudePlan as { enabled?: unknown }).enabled : undefined;
+	return typeof enabled === "boolean" ? enabled : undefined;
+}
+
 /* ────────────────────────────────────────────────────────────────────────────
    ASKING FOR A NEWER ONE
    ──────────────────────────────────────────────────────────────────────────── */

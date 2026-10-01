@@ -14,7 +14,9 @@
  */
 
 import { APP_NAME } from "../config.js";
+import { isClaudePlanEnabled } from "../core/claude-plan/runtime.js";
 import { loadRelayAccount } from "../core/relay-account/store.js";
+import { type ClaudePlanLoginCommandOptions, runClaudePlanLoginCommand } from "./claude-plan-login.js";
 import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
 import type { TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
 
@@ -27,14 +29,24 @@ export interface LoginCommandOptions {
 	log?: (line: string) => void;
 	error?: (line: string) => void;
 	env?: NodeJS.ProcessEnv;
+	/** `relay login claude` (RELAY_CLAUDE_PLAN=1 only); tests stand in for it. */
+	claudePlanLogin?: (options: ClaudePlanLoginCommandOptions) => Promise<number>;
 }
 
 /** Runs `relay login`. Returns the process exit code: 0 once the machine is signed in, 1 when it is not. */
 export async function runLoginCommand(args: string[], options: LoginCommandOptions = {}): Promise<number> {
+	const env = options.env ?? process.env;
+	if (args.length === 1 && args[0] === "claude" && isClaudePlanEnabled(env)) {
+		return (options.claudePlanLogin ?? runClaudePlanLoginCommand)({
+			interactive: options.interactive ?? personAtTerminal(env),
+			env,
+			...(options.log ? { log: options.log } : {}),
+			...(options.error ? { error: options.error } : {}),
+		});
+	}
 	if (args.length > 0) {
 		throw new Error(`Usage: ${APP_NAME} login`);
 	}
-	const env = options.env ?? process.env;
 	const log = options.log ?? ((line: string) => console.log(line));
 	const error = options.error ?? ((line: string) => console.error(line));
 

@@ -193,7 +193,10 @@ export function setupView(context: ViewContext): View {
 	function connectBody(providers: PanelProvider[]): Child {
 		if (!setup) return null;
 		const recommended = providers.filter((provider) => provider.recommended);
-		const others = providers.filter((provider) => !provider.recommended && provider.connected);
+		// A provider signed in from a terminal (signInCommand) is listed signed in or not, with the command.
+		const others = providers.filter(
+			(provider) => !provider.recommended && (provider.connected || provider.signInCommand !== undefined),
+		);
 		return h(
 			"div",
 			{ class: "stack" },
@@ -219,11 +222,13 @@ export function setupView(context: ViewContext): View {
 						provider.notice ? h("p", { class: "notice" }, provider.notice) : null,
 						provider.connected
 							? null
-							: h(
-									"button",
-									{ class: "primary", type: "button", onclick: () => startProvider(provider.id) },
-									`Sign in with ${provider.name}`,
-								),
+							: provider.signInCommand
+								? h("p", { class: "mono" }, `Run in a terminal: ${provider.signInCommand}`)
+								: h(
+										"button",
+										{ class: "primary", type: "button", onclick: () => startProvider(provider.id) },
+										`Sign in with ${provider.name}`,
+									),
 						flows.get(`provider:${provider.id}`) ?? null,
 					),
 				),
