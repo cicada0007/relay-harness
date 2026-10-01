@@ -26,6 +26,7 @@ import {
 	prepareDaemonUpdateRestart,
 	runDaemonUpdateRestartCoordinator,
 } from "../src/package-manager-cli.js";
+import { createFakeRelease, fakeReleaseFetch } from "./release-fixtures.js";
 
 interface MockSessionSummary {
 	id: string;
@@ -527,7 +528,7 @@ describe("self-update daemon restart", () => {
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ npmCommand: ["npm"] }, null, 2));
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async () => Response.json({ version: "999.0.0" })),
+			fakeReleaseFetch(createFakeRelease({ baseUrl: "https://downloads.example.test/relay", version: "999.0.0" })),
 		);
 	});
 
@@ -579,7 +580,7 @@ describe("self-update daemon restart", () => {
 		process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] = "1";
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async () => Response.json({ version: "0.2.6" })),
+			fakeReleaseFetch(createFakeRelease({ baseUrl: "https://downloads.example.test/relay", version: "0.2.6" })),
 		);
 
 		await expect(handlePackageCommand(["update", "--self"])).resolves.toBe(true);
