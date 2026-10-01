@@ -74,6 +74,7 @@ import { canonicalSessionPath, SessionAlreadyActiveError } from "./core/session-
 import { SessionManager } from "./core/session-manager.js";
 import { SettingsManager } from "./core/settings-manager.js";
 import { isTelemetryEnabled } from "./core/telemetry.js";
+import { thinkingOffUnavailableMessage } from "./core/thinking-levels.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
 import { runMigrations, showDeprecationWarnings } from "./migrations.js";
 import { isDaemonCatalogProcess, runDaemonCatalogProcess } from "./modes/daemon/daemon-catalog-process.js";
@@ -1346,6 +1347,13 @@ export async function main(args: string[], options?: MainOptions) {
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
+			const requestedThinking = config.thinking ?? sessionOptions.thinkingLevel;
+			if (requestedThinking === "off" && created.session.thinkingLevel !== "off") {
+				diagnostics.push({
+					type: "warning",
+					message: thinkingOffUnavailableMessage(created.session.thinkingLevel),
+				});
+			}
 		}
 
 		return {

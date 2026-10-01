@@ -580,9 +580,9 @@ describe("relay queue routing (D-46, D-47)", () => {
 
 		// When the replacement is refused too, the next candidate this sign-in can run takes over.
 		expect((await routed.replaceDecider(resolveModel(anthropic, "anthropic/claude-fable-5"), refusal))?.id).toBe(
-			"claude-opus-5",
+			"claude-opus-5-5",
 		);
-		expect(moves.map((move) => move.to)).toEqual(["anthropic/claude-fable-5", "anthropic/claude-opus-5"]);
+		expect(moves.map((move) => move.to)).toEqual(["anthropic/claude-fable-5", "anthropic/claude-opus-5-5"]);
 
 		// A Decider set in settings is kept, and its refusal is not recorded for the team.
 		const pinnedHealth = ModelHealth.inMemory();
