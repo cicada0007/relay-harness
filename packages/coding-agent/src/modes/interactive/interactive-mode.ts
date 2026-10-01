@@ -76,7 +76,10 @@ import {
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
-import { takeAnthropicSignInRemovedNotice } from "../../core/claude-plan/migrate.js";
+import {
+	offerClaudePlanRemapAfterSignInRemoval,
+	takeAnthropicSignInRemovedNotice,
+} from "../../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER } from "../../core/claude-plan/provider.js";
 import {
 	type AgentCronJob,
@@ -1859,6 +1862,7 @@ export class InteractiveMode {
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
 		this.showAnthropicSignInRemovedNotice();
+		void this.maybeOfferClaudePlanRemap();
 		void this.maybeWarnAboutAnthropicSubscriptionToken();
 		void deliverStartupPrompts().then(
 			() => settleStartupPrompts("admitted"),
@@ -8724,6 +8728,27 @@ export class InteractiveMode {
 		const notice = takeAnthropicSignInRemovedNotice();
 		if (notice) {
 			this.showWarning(notice);
+		}
+	}
+
+	/**
+	 * Once per machine, with a yes: moves saved anthropic/<id> choices onto the Claude plan route after the removed
+	 * Claude sign-in, while the route is on and the person is signed in to it (claude-plan/migrate.ts).
+	 */
+	private async maybeOfferClaudePlanRemap(): Promise<void> {
+		try {
+			const outcome = await offerClaudePlanRemapAfterSignInRemoval({
+				interactive: true,
+				settings: this.settingsManager,
+				authStorage: this.modelRegistry.authStorage,
+				executableOverride: this.settingsManager.getClaudeExecutable(),
+				ask: (question, changes) => this.showExtensionConfirm(question, changes.join("\n")),
+			});
+			if (outcome?.kind === "remapped") {
+				this.showStatus(`Saved model choices now use the Claude plan route: ${outcome.changes.join("; ")}`);
+			}
+		} catch {
+			// The offer is a convenience; saved choices stay as they are.
 		}
 	}
 

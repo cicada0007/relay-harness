@@ -5,16 +5,19 @@ import { getAgentDir } from "../config.js";
 /*
  * RELAY'S CLAUDE PRO/MAX SIGN-IN IS REMOVED (0.6.103). It signed in with Claude Code's own OAuth client and presented
  * itself to Anthropic as Claude Code. Relay no longer does either: Claude runs on an Anthropic API key, Bedrock or
- * OpenRouter. On first start a stored sign-in is deleted (claude-plan/migrate.ts). A Claude plan route through
- * Anthropic's official Agent SDK is coming.
+ * OpenRouter, or, while RELAY_CLAUDE_PLAN=1, on the Claude plan route through Claude Code (claude-plan/). On first
+ * start a stored sign-in is deleted (claude-plan/migrate.ts).
  */
 
 /** Subscription sign-ins `/login`, first run and the panel never start, even if an extension registers one. */
 export const RETIRED_SIGN_INS: ReadonlySet<string> = new Set(["anthropic"]);
 
-/** The one-line fix, said once after the stored sign-in is deleted and wherever the removed sign-in is asked for. */
+/**
+ * The one-line fix, said wherever the removed sign-in is asked for. The once-only notice after the migration adds the
+ * Claude plan route while it is on (claude-plan/migrate.ts anthropicSignInRemovedNotice).
+ */
 export const ANTHROPIC_SIGN_IN_REMOVED =
-	"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming.";
+	"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter.";
 
 /** Why an Anthropic model cannot run on a machine that used the removed sign-in and has no other Anthropic credential. */
 export const ANTHROPIC_SIGN_IN_REMOVED_REASON =

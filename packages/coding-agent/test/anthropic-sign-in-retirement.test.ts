@@ -83,7 +83,7 @@ describe("on a machine that used the removed Claude sign-in", () => {
 
 	it("says what to use instead of the sign-in, in one line", () => {
 		expect(ANTHROPIC_SIGN_IN_REMOVED).toBe(
-			"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming.",
+			"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter.",
 		);
 		expect(ANTHROPIC_SIGN_IN_REMOVED).not.toContain("\n");
 	});

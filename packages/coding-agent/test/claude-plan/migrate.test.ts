@@ -7,10 +7,22 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANTHROPIC_SIGN_IN_REMOVED, ANTHROPIC_SIGN_IN_REMOVED_FILE } from "../../src/core/anthropic-subscription.js";
-import { migrateRemovedAnthropicSignIn, takeAnthropicSignInRemovedNotice } from "../../src/core/claude-plan/migrate.js";
+import { AuthStorage } from "../../src/core/auth-storage.js";
+import { CLAUDE_PLAN_CREDENTIAL } from "../../src/core/claude-plan/auth.js";
+import {
+	anthropicSignInRemovedNotice,
+	CLAUDE_PLAN_REMAP_ASKED_FILE,
+	migrateRemovedAnthropicSignIn,
+	offerClaudePlanRemapAfterSignInRemoval,
+	takeAnthropicSignInRemovedNotice,
+} from "../../src/core/claude-plan/migrate.js";
+import { CLAUDE_PLAN_PROVIDER } from "../../src/core/claude-plan/provider.js";
+import { CLAUDE_PLAN_REMAP_QUESTION } from "../../src/core/claude-plan/remap.js";
+import { CLAUDE_PLAN_FLAG_ENV } from "../../src/core/claude-plan/runtime.js";
 import { ModelHealth } from "../../src/core/model-team.js";
+import { SettingsManager } from "../../src/core/settings-manager.js";
 
 const SIGN_IN = { type: "oauth", access: "test-access", refresh: "test-refresh", expires: 1 };
 const OPENAI_KEY = { type: "api_key", key: "test-openai-key" };
@@ -83,7 +95,7 @@ describe("removing the stored Claude sign-in", () => {
 		expect(takeAnthropicSignInRemovedNotice(agentDir)).toBeUndefined();
 
 		migrateRemovedAnthropicSignIn(agentDir);
-		expect(takeAnthropicSignInRemovedNotice(agentDir)).toBe(ANTHROPIC_SIGN_IN_REMOVED);
+		expect(takeAnthropicSignInRemovedNotice(agentDir, {})).toBe(ANTHROPIC_SIGN_IN_REMOVED);
 		expect(takeAnthropicSignInRemovedNotice(agentDir)).toBeUndefined();
 		// The record stays, so later runs that would have used the sign-in still get the fix.
 		expect(existsSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE))).toBe(true);
@@ -115,5 +127,122 @@ describe("removing the stored Claude sign-in", () => {
 		expect(after.refusal("openrouter/anthropic/claude-opus-5-5")).toBeDefined();
 		expect(statSync(join(agentDir, "model-health.json")).mode & 0o777).toBe(0o600);
 		expect(migrateRemovedAnthropicSignIn(agentDir).releasedHolds).toEqual([]);
+	});
+});
+
+describe("the removal notice and the Claude plan route", () => {
+	const ON = { [CLAUDE_PLAN_FLAG_ENV]: "1" };
+
+	it("names the Claude plan route only while it is on", () => {
+		expect(anthropicSignInRemovedNotice({})).toBe(ANTHROPIC_SIGN_IN_REMOVED);
+		expect(anthropicSignInRemovedNotice({})).not.toMatch(/Claude plan/);
+		expect(anthropicSignInRemovedNotice(ON)).toBe(
+			`${ANTHROPIC_SIGN_IN_REMOVED} Or use your Claude plan through Claude Code: /login, then Claude plan.`,
+		);
+		expect(anthropicSignInRemovedNotice(ON)).not.toContain("\n");
+	});
+
+	describe("offering to move saved Anthropic choices onto the route", () => {
+		let agentDir: string;
+
+		beforeEach(() => {
+			agentDir = mkdtempSync(join(tmpdir(), "relay-remap-"));
+			// The machine used the removed sign-in: the migration deleted it.
+			writeFileSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE), '{"removedAt":"x","noticeShown":true}\n');
+		});
+
+		afterEach(() => {
+			rmSync(agentDir, { recursive: true, force: true });
+		});
+
+		const settings = () =>
+			SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" });
+		const signedIn = () => AuthStorage.inMemory({ [CLAUDE_PLAN_PROVIDER]: { ...CLAUDE_PLAN_CREDENTIAL } });
+
+		it("asks once, at a terminal, while the route is on and the person is signed in to it", async () => {
+			const ask = vi.fn(async () => true);
+			const saved = settings();
+			const options = {
+				interactive: true,
+				settings: saved,
+				authStorage: signedIn(),
+				ask,
+				agentDir,
+				env: ON,
+				claudeCodeSignedIn: async () => true,
+			};
+
+			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toEqual({
+				kind: "remapped",
+				changes: ["default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5"],
+			});
+			expect(ask).toHaveBeenCalledWith(CLAUDE_PLAN_REMAP_QUESTION, expect.any(Array));
+			expect(saved.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
+			expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(true);
+
+			await expect(offerClaudePlanRemapAfterSignInRemoval({ ...options, settings: settings() })).resolves.toBe(
+				undefined,
+			);
+			expect(ask).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not ask again after a no", async () => {
+			const options = {
+				interactive: true,
+				settings: settings(),
+				authStorage: signedIn(),
+				ask: async () => false,
+				agentDir,
+				env: ON,
+				claudeCodeSignedIn: async () => true,
+			};
+			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toEqual({ kind: "declined" });
+			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toBe(undefined);
+		});
+
+		it("never asks off a terminal, with the route off, or without the route's sign-in, and asks later when they change", async () => {
+			const ask = vi.fn(async () => false);
+			const claudeCodeSignedIn = vi.fn(async () => true);
+			const base = { settings: settings(), ask, agentDir, claudeCodeSignedIn };
+
+			await expect(
+				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: false, authStorage: signedIn(), env: ON }),
+			).resolves.toEqual({ kind: "skipped", reason: "not_interactive" });
+			await expect(
+				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: {} }),
+			).resolves.toEqual({ kind: "skipped", reason: "route_off" });
+			await expect(
+				offerClaudePlanRemapAfterSignInRemoval({
+					...base,
+					interactive: true,
+					authStorage: AuthStorage.inMemory(),
+					env: ON,
+				}),
+			).resolves.toEqual({ kind: "skipped", reason: "not_signed_in" });
+			expect(claudeCodeSignedIn).not.toHaveBeenCalled();
+			expect(ask).not.toHaveBeenCalled();
+			expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(false);
+
+			await expect(
+				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: ON }),
+			).resolves.toEqual({ kind: "declined" });
+		});
+
+		it("never asks a machine that did not use the removed sign-in", async () => {
+			rmSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE));
+			const ask = vi.fn(async () => true);
+			await expect(
+				offerClaudePlanRemapAfterSignInRemoval({
+					interactive: true,
+					settings: settings(),
+					authStorage: signedIn(),
+					ask,
+					agentDir,
+					env: ON,
+					claudeCodeSignedIn: async () => true,
+				}),
+			).resolves.toEqual({ kind: "skipped", reason: "not_used" });
+			expect(ask).not.toHaveBeenCalled();
+		});
 	});
 });
