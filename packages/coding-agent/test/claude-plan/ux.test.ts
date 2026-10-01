@@ -17,8 +17,10 @@ import { APP_NAME } from "../../src/config.js";
 import { AuthStorage } from "../../src/core/auth-storage.js";
 import {
 	CLAUDE_CODE_LOGOUT_QUESTION,
+	CLAUDE_NOT_SIGNED_IN,
 	CLAUDE_PLAN_CREDENTIAL,
 	CLAUDE_PLAN_NOTICE,
+	type ClaudePlanSignInResult,
 	type signInToClaudePlan,
 } from "../../src/core/claude-plan/auth.js";
 import {
@@ -27,12 +29,7 @@ import {
 	CLAUDE_PLAN_PROVIDER,
 	forgetClaudePlanExecutable,
 } from "../../src/core/claude-plan/provider.js";
-import {
-	CLAUDE_PLAN_REMAP_QUESTION,
-	offerClaudePlanRemap,
-	remapAnthropicModelRef,
-	remapSessionModel,
-} from "../../src/core/claude-plan/remap.js";
+import { remapAnthropicModelRef, remapSessionModel } from "../../src/core/claude-plan/remap.js";
 import { KeybindingsManager } from "../../src/core/keybindings.js";
 import { ModelRegistry } from "../../src/core/model-registry.js";
 import type { ProviderCheck } from "../../src/core/provider-check.js";
@@ -119,6 +116,21 @@ function hostFor(authStorage: AuthStorage, extra: Partial<ProviderAuthFlowsHost>
 
 const rowKey = (option: AuthSelectorProvider) => `${option.id}:${option.authType}:${option.name}`;
 
+const connected = (subscriptionType = "max", extra: Partial<ClaudePlanSignInResult> = {}): ClaudePlanSignInResult => ({
+	kind: "connected",
+	status: { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType },
+	executable: { path: "/fake/claude", claudeCodeVersion: "2.1.286", source: "bundled" },
+	signedInNow: false,
+	installed: false,
+	...extra,
+});
+const ok: ProviderCheck = {
+	provider: CLAUDE_PLAN_PROVIDER,
+	outcome: "ok",
+	latencyMs: 300,
+	checkedAt: new Date(0).toISOString(),
+};
+
 describe("/login", () => {
 	it("with RELAY_CLAUDE_PLAN=0 lists exactly what it lists by default, less the Claude plan row", () => {
 		flag(false);
@@ -129,11 +141,12 @@ describe("/login", () => {
 		expect(on.filter((option) => option.id !== CLAUDE_PLAN_PROVIDER).map(rowKey)).toEqual(off.map(rowKey));
 	});
 
-	it("offers 'Claude plan (signs in through Claude Code)' right after the Anthropic API key row", () => {
+	it("offers 'Claude Pro/Max — sign in with your Claude account' right after the Anthropic API key row", () => {
 		flag(true);
 		const options = new ProviderAuthFlows(hostFor(AuthStorage.inMemory()).host).getLoginProviderOptions();
 		const at = options.findIndex((option) => option.id === CLAUDE_PLAN_PROVIDER);
 		expect(options[at]).toMatchObject({ name: CLAUDE_PLAN_LOGIN_LABEL, authType: "external" });
+		expect(CLAUDE_PLAN_LOGIN_LABEL).toBe("Claude Pro/Max — sign in with your Claude account");
 		expect(options[at - 1]).toMatchObject({ id: "anthropic", authType: "api_key" });
 		// Never as an API-key row of its own.
 		expect(options.filter((option) => option.id === CLAUDE_PLAN_PROVIDER)).toHaveLength(1);
@@ -170,142 +183,138 @@ describe("/login", () => {
 			.split("\n")
 			.map((line) => line.trim())
 			.filter((line) =>
-				/^(›\s*)?(ChatGPT|Amazon Bedrock|Anthropic|Claude plan|Cerebras)/.test(line.replace(/^[>›▶]\s*/, "")),
+				/^(›\s*)?(ChatGPT|Amazon Bedrock|Anthropic|Claude Pro\/Max|Cerebras)/.test(line.replace(/^[>›▶]\s*/, "")),
 			)
 			.map((line) => line.replace(/^[>›▶]\s*/, "").split(/\s{2,}/)[0]);
 		expect(names).toEqual(["ChatGPT", "Amazon Bedrock", "Anthropic", CLAUDE_PLAN_LOGIN_LABEL, "Cerebras"]);
 	});
 
-	it("signs in: the notice, the question before using an existing login, then a check with no model call", async () => {
-		flag(true);
-		const authStorage = AuthStorage.inMemory();
-		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
-			const yes = await options.confirmExistingLogin({
-				loggedIn: true,
-				authMethod: "claude.ai",
-				apiProvider: "firstParty",
-				subscriptionType: "max",
-			});
-			if (!yes) return { kind: "declined", message: "declined" };
-			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
-			return {
-				kind: "connected",
-				status: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" },
-				executable: { path: "/fake/claude", claudeCodeVersion: "2.1.286", source: "bundled" },
-				signedInNow: false,
-			};
-		});
-		const check: ProviderCheck = {
-			provider: CLAUDE_PLAN_PROVIDER,
-			outcome: "ok",
-			latencyMs: 300,
-			checkedAt: new Date(0).toISOString(),
-		};
-		const checkProvider = vi.fn(async () => check);
-		const runInTerminal = <T>(run: () => Promise<T>) => run();
-		const { host, overlays, statusMessages } = hostFor(authStorage, {
+	function claudeHost(
+		authStorage: AuthStorage,
+		signIn: typeof signInToClaudePlan,
+		checks: ProviderCheck[],
+		extra: Partial<ProviderAuthFlowsHost> = {},
+	) {
+		const checkProvider = vi.fn(async () => checks.shift() ?? ok);
+		const openSignInPage = vi.fn(async () => 0);
+		const adoptClaudePlan = vi.fn(async () => ({ using: "Claude Sonnet 5.5" }));
+		const made = hostFor(authStorage, {
 			checkProvider,
-			claudePlan: {
-				agentDir: dir,
-				executableOverride: () => "/fake/claude",
-				npmCommand: () => undefined,
-				runInTerminal,
-				signIn,
-			},
-		});
-		const flows = new ProviderAuthFlows(host);
-		const row = flows.getLoginProviderOptions().find((option) => option.id === CLAUDE_PLAN_PROVIDER)!;
-		const result = flows.loginProvider(row);
-
-		expect(screen(overlays[0])).toContain(CLAUDE_PLAN_NOTICE.slice(0, 60));
-		overlays[0]?.handleInput?.(ENTER);
-		await vi.waitFor(() =>
-			expect(screen(overlays[0])).toContain("Use your Claude Code sign-in (Max) for Claude models in Relay?"),
-		);
-		overlays[0]?.handleInput?.(ENTER);
-
-		await expect(result).resolves.toMatchObject({
-			status: "success",
-			providerId: CLAUDE_PLAN_PROVIDER,
-			authType: "external",
-			check,
-		});
-		expect(signIn).toHaveBeenCalledWith(
-			expect.objectContaining({ agentDir: dir, executableOverride: "/fake/claude", authStorage }),
-		);
-		expect(checkProvider).toHaveBeenCalledWith(CLAUDE_PLAN_PROVIDER, expect.anything());
-		expect(statusMessages.at(-1)).toContain("Connected Claude plan through your Claude Code sign-in");
-		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toEqual(CLAUDE_PLAN_CREDENTIAL);
-	});
-
-	it("after the start-up yes, signs in with no second notice and uses an existing claude.ai login", async () => {
-		flag(true);
-		const authStorage = AuthStorage.inMemory();
-		const asked: string[] = [];
-		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
-			const status = {
-				loggedIn: true,
-				authMethod: "claude.ai",
-				apiProvider: "firstParty",
-				subscriptionType: "pro",
-			} as const;
-			if (!(await options.confirmExistingLogin(status))) return { kind: "declined", message: "declined" };
-			asked.push("adopted");
-			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
-			return {
-				kind: "connected",
-				status,
-				executable: { path: "/fake/claude", claudeCodeVersion: "2.1.286", source: "bundled" },
-				signedInNow: false,
-			};
-		});
-		const check: ProviderCheck = {
-			provider: CLAUDE_PLAN_PROVIDER,
-			outcome: "ok",
-			latencyMs: 200,
-			checkedAt: new Date(0).toISOString(),
-		};
-		const { host, overlays } = hostFor(authStorage, {
-			checkProvider: vi.fn(async () => check),
-			claudePlan: {
-				agentDir: dir,
-				executableOverride: () => "/fake/claude",
-				npmCommand: () => undefined,
-				runInTerminal: (run) => run(),
-				signIn,
-			},
-		});
-		await expect(new ProviderAuthFlows(host).connectClaudePlanConfirmed()).resolves.toMatchObject({
-			status: "success",
-			providerId: CLAUDE_PLAN_PROVIDER,
-		});
-		// No key was pressed: neither the notice nor the adopt question waited for one.
-		expect(asked).toEqual(["adopted"]);
-		expect(overlays.map((overlay) => screen(overlay)).join("\n")).not.toContain("Use your Claude Code sign-in (Pro)");
-		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toEqual(CLAUDE_PLAN_CREDENTIAL);
-	});
-
-	it("connects nothing when the notice is declined", async () => {
-		flag(true);
-		const signIn = vi.fn();
-		const { host, overlays } = hostFor(AuthStorage.inMemory(), {
+			adoptClaudePlan,
 			claudePlan: {
 				agentDir: dir,
 				executableOverride: () => undefined,
 				npmCommand: () => undefined,
 				runInTerminal: (run) => run(),
 				signIn,
+				openSignInPage,
 			},
+			...extra,
 		});
-		const result = new ProviderAuthFlows(host).loginProvider({
-			id: CLAUDE_PLAN_PROVIDER,
-			name: CLAUDE_PLAN_LOGIN_LABEL,
+		return { ...made, checkProvider, openSignInPage, adoptClaudePlan };
+	}
+
+	it("signs in in one step with no question, checks, switches the model and says it in one line", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			options.progress?.("Getting Claude ready (one-time, about 95 MB)…");
+			options.progress?.("✓ Claude is ready.");
+			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			return connected("max", { installed: true });
+		});
+		const { host, overlays, statusMessages, checkProvider, adoptClaudePlan } = claudeHost(authStorage, signIn, [ok]);
+		const flows = new ProviderAuthFlows(host);
+		const row = flows.getLoginProviderOptions().find((option) => option.id === CLAUDE_PLAN_PROVIDER)!;
+
+		// No key is pressed anywhere.
+		await expect(flows.loginProvider(row)).resolves.toMatchObject({
+			status: "success",
+			providerId: CLAUDE_PLAN_PROVIDER,
 			authType: "external",
+			check: ok,
+			message: "Signed in with your Claude Max plan. Using Claude Sonnet 5.5.",
 		});
+		expect(signIn).toHaveBeenCalledWith(expect.objectContaining({ agentDir: dir, authStorage }));
+		expect(signIn.mock.calls[0]?.[0].runLogin).toBeTypeOf("function");
+		expect(checkProvider).toHaveBeenCalledWith(CLAUDE_PLAN_PROVIDER, expect.anything());
+		expect(adoptClaudePlan).toHaveBeenCalledTimes(1);
+		expect(statusMessages).toEqual(["Signed in with your Claude Max plan. Using Claude Sonnet 5.5."]);
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toEqual(CLAUDE_PLAN_CREDENTIAL);
+		// What the dialog said, in plain words: no Claude Code, SDK, runtime, npm or MCP.
+		const shown = overlays.map((overlay) => screen(overlay)).join("\n");
+		for (const word of ["Claude Code", "Agent SDK", "runtime", "npm", "MCP"]) expect(shown).not.toContain(word);
+	});
+
+	it("names the plan from Claude's own answer, and says nothing about a model that already runs", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			return connected("Claude Pro");
+		});
+		const { host, statusMessages } = claudeHost(authStorage, signIn, [ok], {
+			adoptClaudePlan: async () => ({
+				moved: "Saved model choices now use your Claude plan: default model: a -> b",
+			}),
+		});
+		await expect(new ProviderAuthFlows(host).connectClaudePlanConfirmed()).resolves.toMatchObject({
+			status: "success",
+		});
+		expect(statusMessages).toEqual([
+			"Signed in with your Claude Pro plan.\nSaved model choices now use your Claude plan: default model: a -> b",
+		]);
+	});
+
+	it("when the check finds Claude signed out, Enter opens the sign-in page and the check runs again", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			return connected();
+		});
+		const signedOut: ProviderCheck = { ...ok, outcome: "failed", error: CLAUDE_NOT_SIGNED_IN };
+		const { host, overlays, openSignInPage } = claudeHost(authStorage, signIn, [signedOut, ok]);
+		const result = new ProviderAuthFlows(host).connectClaudePlan();
+		await vi.waitFor(() =>
+			expect(screen(overlays[0])).toContain("Claude isn't signed in. Press Enter to open the sign-in page."),
+		);
+		expect(screen(overlays[0])).not.toContain("Use an API key");
+		overlays[0]?.handleInput?.(ENTER);
+		await expect(result).resolves.toMatchObject({ status: "success", check: ok });
+		expect(openSignInPage).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps nothing noted when Claude stays signed out and the person says not now", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			return connected();
+		});
+		const signedOut: ProviderCheck = { ...ok, outcome: "failed", error: CLAUDE_NOT_SIGNED_IN };
+		const { host, overlays, errorMessages, openSignInPage } = claudeHost(authStorage, signIn, [signedOut]);
+		const result = new ProviderAuthFlows(host).connectClaudePlan();
+		await vi.waitFor(() => expect(screen(overlays[0])).toContain(CLAUDE_NOT_SIGNED_IN));
 		overlays[0]?.handleInput?.(DOWN);
 		overlays[0]?.handleInput?.(ENTER);
-		await expect(result).resolves.toEqual({ status: "cancelled" });
-		expect(signIn).not.toHaveBeenCalled();
+		await expect(result).resolves.toEqual({ status: "failed" });
+		expect(openSignInPage).not.toHaveBeenCalled();
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
+		expect(errorMessages).toEqual(["Claude isn't signed in. /login, then Claude Pro/Max, opens the sign-in page."]);
+	});
+
+	it("says a failed sign-in in plain words, and connects nothing", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const { ClaudePlanAuthError } = await import("../../src/core/claude-plan/auth.js");
+		const signIn = vi.fn<typeof signInToClaudePlan>(async () => {
+			throw new ClaudePlanAuthError("login_failed", "The Claude sign-in didn't finish. Try again.");
+		});
+		const { host, errorMessages, checkProvider } = claudeHost(authStorage, signIn, []);
+		await expect(new ProviderAuthFlows(host).connectClaudePlan()).resolves.toEqual({ status: "failed" });
+		expect(errorMessages).toEqual(["The Claude sign-in didn't finish. Try again."]);
+		expect(checkProvider).not.toHaveBeenCalled();
 	});
 });
 
@@ -313,7 +322,7 @@ describe("/logout", () => {
 	async function logout(choice: "keep" | "sign-out") {
 		flag(true);
 		const authStorage = AuthStorage.inMemory({ [CLAUDE_PLAN_PROVIDER]: CLAUDE_PLAN_CREDENTIAL });
-		const signOut = vi.fn(async () => ({ ok: true, message: "Claude Code is signed out on this machine." }));
+		const signOut = vi.fn(async () => ({ ok: true, message: "Signed out of Claude on this computer." }));
 		const { host, overlays, statusMessages } = hostFor(authStorage, {
 			claudePlan: {
 				agentDir: dir,
@@ -334,30 +343,33 @@ describe("/logout", () => {
 		return { authStorage, signOut, statusMessages };
 	}
 
-	it("removes only the marker and keeps Claude Code signed in unless asked", async () => {
+	it("removes only the marker and keeps Claude signed in unless asked", async () => {
 		const { authStorage, signOut, statusMessages } = await logout("keep");
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
 		expect(signOut).not.toHaveBeenCalled();
-		expect(statusMessages.at(-1)).toContain("Claude Code stays signed in");
+		expect(statusMessages.at(-1)).toBe(
+			"Relay no longer uses your Claude account. You stay signed in to Claude on this computer.",
+		);
 	});
 
 	it("runs `claude auth logout` only after the person chose it", async () => {
 		const { signOut, statusMessages } = await logout("sign-out");
 		expect(signOut).toHaveBeenCalledTimes(1);
-		expect(statusMessages.at(-1)).toBe("Claude Code is signed out on this machine.");
+		expect(statusMessages.at(-1)).toBe("Signed out of Claude on this computer.");
 	});
 });
 
 describe("first run", () => {
-	it("keeps its rows with the route off, and lists the Claude plan after the API-key row with it on", () => {
+	it("keeps its rows with the route off, and leads with Claude Pro/Max with it on", () => {
 		expect(onboardingConnectActions(false)).toBe(ONBOARDING_CONNECT_ACTIONS);
-		expect(onboardingConnectActions(true).map((action) => action.id)).toEqual(["api-key", "claude-plan", "skip"]);
-		// A clear choice for people who pay for Claude Pro/Max.
-		expect(onboardingConnectActions(true)[1]).toMatchObject({
-			label: "Use your Claude Pro/Max plan",
-			detail: "signs in through Claude Code",
+		expect(onboardingConnectActions(true).map((action) => action.id)).toEqual(["claude-plan", "api-key", "skip"]);
+		// Named for what the person has, in plain words.
+		expect(onboardingConnectActions(true)[0]).toMatchObject({
+			label: "Claude Pro/Max",
+			detail: "sign in with your Claude account",
+			first: true,
 		});
-		expect(onboardingConnectActions(true)[1]?.label).toBe(ONBOARDING_CLAUDE_PLAN_ROW.label);
+		expect(onboardingConnectActions(true)[0]?.label).toBe(ONBOARDING_CLAUDE_PLAN_ROW.label);
 	});
 
 	function menu(onClaudePlan?: () => void): OnboardingMenuComponent {
@@ -395,21 +407,16 @@ describe("first run", () => {
 		text
 			.split("\n")
 			.map((line) => line.trim())
-			.filter((line) =>
-				/^(›\s*)?(ChatGPT|API key|Claude plan|Use your Claude Pro\/Max plan|Skip)\b/.test(
-					line.replace(/^[>›▶]\s*/, ""),
-				),
-			)
+			.filter((line) => /^(›\s*)?(ChatGPT|API key|Claude Pro\/Max|Skip)\b/.test(line.replace(/^[>›▶]\s*/, "")))
 			.map((line) => line.replace(/^[>›▶]\s*/, "").split(/\s{2,}/)[0]);
 
-	it("shows the same connect screen with the route off as before, and the Claude plan row only when given", () => {
+	it("shows the same connect screen with the route off as before, and Claude Pro/Max first, selected, when given", () => {
 		const before = rows(screen(menu()));
 		expect(before).toEqual(["ChatGPT", "API key", "Skip"]);
 		const onClaudePlan = vi.fn();
 		const withPlan = menu(onClaudePlan);
-		expect(rows(screen(withPlan))).toEqual(["ChatGPT", "API key", ONBOARDING_CLAUDE_PLAN_ROW.label, "Skip"]);
-		withPlan.handleInput(DOWN);
-		withPlan.handleInput(DOWN);
+		expect(rows(screen(withPlan))).toEqual([ONBOARDING_CLAUDE_PLAN_ROW.label, "ChatGPT", "API key", "Skip"]);
+		// The main way in: Enter alone picks it.
 		withPlan.handleInput(ENTER);
 		expect(onClaudePlan).toHaveBeenCalledTimes(1);
 	});
@@ -426,7 +433,7 @@ describe("the panel", () => {
 		expect(on.filter((provider) => provider.id !== CLAUDE_PLAN_PROVIDER)).toEqual(off);
 	});
 
-	it("shows the route's status and the command to run, since it cannot run Claude Code's sign-in", () => {
+	it("shows the route's status and the command to run, since it cannot open Claude's browser sign-in", () => {
 		flag(true);
 		const signedOut = AuthStorage.inMemory();
 		const entry = listProviders({ authStorage: signedOut, modelRegistry: ModelRegistry.inMemory(signedOut) }).find(
@@ -434,10 +441,10 @@ describe("the panel", () => {
 		);
 		expect(entry).toEqual({
 			id: CLAUDE_PLAN_PROVIDER,
-			name: "Claude plan",
+			name: "Claude Pro/Max",
 			connected: false,
 			recommended: false,
-			notice: `Not signed in. The panel cannot run Claude Code's browser sign-in: run ${APP_NAME} login claude in a terminal. ${CLAUDE_PLAN_NOTICE}`,
+			notice: `Not signed in. Run ${APP_NAME} login claude in a terminal to sign in with your Claude account. ${CLAUDE_PLAN_NOTICE}`,
 			signInCommand: `${APP_NAME} login claude`,
 		});
 		const signedIn = AuthStorage.inMemory({ [CLAUDE_PLAN_PROVIDER]: CLAUDE_PLAN_CREDENTIAL });
@@ -448,7 +455,7 @@ describe("the panel", () => {
 		).toMatchObject({
 			connected: true,
 			via: "subscription",
-			notice: expect.stringContaining("Connected through your Claude Code sign-in."),
+			notice: expect.stringContaining("Signed in with your Claude account."),
 			signInCommand: CLAUDE_PLAN_LOGIN_COMMAND,
 		});
 		expect(() => new ProviderSignIns(signedOut, () => {}).start(CLAUDE_PLAN_PROVIDER)).toThrow(
@@ -499,55 +506,76 @@ describe("relay login claude", () => {
 		expect(claudePlanLogin).toHaveBeenCalledWith(expect.objectContaining({ interactive: false }));
 	});
 
-	it("needs a person at the terminal", async () => {
-		const errors: string[] = [];
+	it("without a person at the terminal, uses an existing login and opens no browser", async () => {
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			expect(options.runLogin).toBeUndefined();
+			return connected();
+		});
+		const logs: string[] = [];
 		const code = await runClaudePlanLoginCommand({
 			interactive: false,
-			env: { RELAY_CLAUDE_PLAN: "1" },
-			agentDir: dir,
-			error: (line) => errors.push(line),
-		});
-		expect(code).toBe(1);
-		expect(errors.join("\n")).toContain("needs a person at a terminal");
-	});
-
-	it("asks before using an existing login, then checks the connection", async () => {
-		const logs: string[] = [];
-		const asked: string[] = [];
-		const code = await runClaudePlanLoginCommand({
-			interactive: true,
-			env: { RELAY_CLAUDE_PLAN: "1" },
+			env: {},
 			agentDir: dir,
 			authStorage: AuthStorage.inMemory(),
-			settings: { getClaudeExecutable: () => "/fake/claude", getNpmCommand: () => undefined },
-			ask: async (question) => {
-				asked.push(question);
-				return true;
-			},
+			settings: { getClaudeExecutable: () => undefined, getNpmCommand: () => undefined },
+			log: (line) => logs.push(line),
+			error: (line) => logs.push(`error: ${line}`),
+			signIn,
+			checkConnection: async () => ok,
+		});
+		expect(code).toBe(0);
+		expect(logs).toEqual([CLAUDE_PLAN_LOGIN_LABEL, "Signed in with your Claude Max plan."]);
+	});
+
+	it("signs in with no question, says the one-time download, and switches a missing default to Claude Sonnet 5.5", async () => {
+		const logs: string[] = [];
+		const settings = SettingsManager.inMemory();
+		const authStorage = AuthStorage.inMemory();
+		const code = await runClaudePlanLoginCommand({
+			interactive: true,
+			env: {},
+			agentDir: dir,
+			authStorage,
+			settings,
+			modelRegistry: ModelRegistry.inMemory(authStorage),
 			log: (line) => logs.push(line),
 			error: (line) => logs.push(`error: ${line}`),
 			signIn: async (options) => {
-				await options.confirmExistingLogin({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "pro" });
-				return {
-					kind: "connected",
-					status: { loggedIn: true, authMethod: "claude.ai", subscriptionType: "pro" },
-					executable: { path: "/fake/claude", claudeCodeVersion: "2.1.286", source: "override" },
-					signedInNow: false,
-				};
+				options.progress?.("Getting Claude ready (one-time, about 95 MB)…");
+				options.progress?.("✓ Claude is ready.");
+				options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+				return connected("max", { installed: true });
 			},
-			checkConnection: async () => ({
-				provider: CLAUDE_PLAN_PROVIDER,
-				outcome: "ok",
-				latencyMs: 250,
-				checkedAt: new Date(0).toISOString(),
-			}),
+			checkConnection: async () => ok,
 		});
 		expect(code).toBe(0);
-		expect(asked).toEqual([
-			"Use your Claude Code sign-in (Pro) for Claude models in Relay? It is shared with your Claude Code.",
+		expect(logs).toEqual([
+			CLAUDE_PLAN_LOGIN_LABEL,
+			"Getting Claude ready (one-time, about 95 MB)…",
+			"✓ Claude is ready.",
+			"Signed in with your Claude Max plan. Using Claude Sonnet 5.5.",
 		]);
-		expect(logs[0]).toBe(CLAUDE_PLAN_LOGIN_LABEL);
-		expect(logs.at(-1)).toContain("no model was asked");
+		expect(`${settings.getDefaultProvider()}/${settings.getDefaultModel()}`).toBe("claude-plan/claude-sonnet-5-5");
+		for (const word of ["Claude Code", "Agent SDK", "runtime", "npm", "MCP"]) {
+			expect(logs.join("\n")).not.toContain(word);
+		}
+	});
+
+	it("says the one fix when the check finds Claude signed out", async () => {
+		const errors: string[] = [];
+		const code = await runClaudePlanLoginCommand({
+			interactive: true,
+			env: {},
+			agentDir: dir,
+			authStorage: AuthStorage.inMemory(),
+			settings: { getClaudeExecutable: () => undefined, getNpmCommand: () => undefined },
+			log: () => {},
+			error: (line) => errors.push(line),
+			signIn: async () => connected(),
+			checkConnection: async () => ({ ...ok, outcome: "failed", error: CLAUDE_NOT_SIGNED_IN }),
+		});
+		expect(code).toBe(1);
+		expect(errors).toEqual(["Claude isn't signed in. Run relay login claude again to open the sign-in page."]);
 	});
 });
 
@@ -561,74 +589,5 @@ describe("moving saved Anthropic choices onto the route", () => {
 			id: "claude-sonnet-5-5",
 		});
 		expect(remapSessionModel({ provider: "openai", id: "gpt-5.4" })).toBeUndefined();
-	});
-
-	function settings(): SettingsManager {
-		return SettingsManager.inMemory({
-			defaultProvider: "anthropic",
-			defaultModel: "claude-opus-5-5",
-			models: { tiers: { decider: "anthropic/claude-opus-5-5", fast: "openai/gpt-5.4-mini" } },
-		});
-	}
-
-	it("asks first, at a terminal only, and remaps the default model and the tier pins on yes", async () => {
-		const ask = vi.fn(async () => true);
-		const base = { usedRemovedSignIn: true, routeActive: true, claudeCodeSignedIn: async () => true, ask };
-		const quiet = settings();
-		await expect(offerClaudePlanRemap({ ...base, interactive: false, settings: quiet })).resolves.toEqual({
-			kind: "skipped",
-			reason: "not_interactive",
-		});
-		expect(ask).not.toHaveBeenCalled();
-		expect(quiet.getDefaultProvider()).toBe("anthropic");
-
-		const declined = settings();
-		await expect(
-			offerClaudePlanRemap({ ...base, interactive: true, settings: declined, ask: async () => false }),
-		).resolves.toEqual({ kind: "declined" });
-		expect(declined.getDefaultProvider()).toBe("anthropic");
-
-		const remapped = settings();
-		await expect(offerClaudePlanRemap({ ...base, interactive: true, settings: remapped })).resolves.toEqual({
-			kind: "remapped",
-			changes: [
-				"default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
-				"decider tier: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
-			],
-		});
-		expect(ask).toHaveBeenCalledWith(CLAUDE_PLAN_REMAP_QUESTION, expect.any(Array));
-		expect(remapped.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
-		expect(remapped.getDefaultModel()).toBe("claude-opus-5-5");
-		expect(remapped.getModelsSettings().tiers).toEqual({
-			decider: "claude-plan/claude-opus-5-5",
-			fast: "openai/gpt-5.4-mini",
-		});
-	});
-
-	it("never remaps when the machine did not use the old sign-in, the route is off, or Claude Code is signed out", async () => {
-		const ask = vi.fn(async () => true);
-		const base = {
-			usedRemovedSignIn: true,
-			interactive: true,
-			routeActive: true,
-			claudeCodeSignedIn: async () => true,
-			ask,
-		};
-		await expect(offerClaudePlanRemap({ ...base, usedRemovedSignIn: false, settings: settings() })).resolves.toEqual({
-			kind: "skipped",
-			reason: "not_used",
-		});
-		await expect(offerClaudePlanRemap({ ...base, routeActive: false, settings: settings() })).resolves.toEqual({
-			kind: "skipped",
-			reason: "route_off",
-		});
-		await expect(
-			offerClaudePlanRemap({ ...base, claudeCodeSignedIn: async () => false, settings: settings() }),
-		).resolves.toEqual({ kind: "skipped", reason: "not_signed_in" });
-		await expect(offerClaudePlanRemap({ ...base, settings: SettingsManager.inMemory() })).resolves.toEqual({
-			kind: "skipped",
-			reason: "nothing_to_change",
-		});
-		expect(ask).not.toHaveBeenCalled();
 	});
 });

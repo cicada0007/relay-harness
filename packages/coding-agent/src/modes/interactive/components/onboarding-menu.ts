@@ -59,23 +59,26 @@ export const ONBOARDING_CONNECT_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
 	{ id: "skip", label: SKIP_ROW.label, detail: SKIP_ROW.detail },
 ];
 
-/** The first-run row for people who pay for Claude Pro/Max: their plan, through Anthropic's own Claude Code. */
+/** The first-run row for people who pay for Claude Pro/Max, named for what they have. */
 export const ONBOARDING_CLAUDE_PLAN_ROW = {
-	label: "Use your Claude Pro/Max plan",
-	detail: "signs in through Claude Code",
+	label: "Claude Pro/Max",
+	detail: "sign in with your Claude account",
 } as const;
 
 /**
  * With the Claude plan route on (the default; RELAY_CLAUDE_PLAN=0 or the catalogue's switch turns it off), its row
- * follows the API-key row: Anthropic's own API key stays the first way to Claude models, and the plan route is the next.
+ * leads the list and is the one selected when it opens: signing in with a Claude plan is the main way Relay is used.
  */
 export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray<AuthSelectorAction> {
 	if (!withClaudePlan) return ONBOARDING_CONNECT_ACTIONS;
-	const [apiKey, ...rest] = ONBOARDING_CONNECT_ACTIONS;
 	return [
-		...(apiKey ? [apiKey] : []),
-		{ id: "claude-plan", label: ONBOARDING_CLAUDE_PLAN_ROW.label, detail: ONBOARDING_CLAUDE_PLAN_ROW.detail },
-		...rest,
+		{
+			id: "claude-plan",
+			label: ONBOARDING_CLAUDE_PLAN_ROW.label,
+			detail: ONBOARDING_CLAUDE_PLAN_ROW.detail,
+			first: true,
+		},
+		...ONBOARDING_CONNECT_ACTIONS,
 	];
 }
 
@@ -171,7 +174,7 @@ export interface OnboardingMenuOptions {
 	onApiKey: () => void;
 	/** The Skip row: first run put off, as Esc does. */
 	onSkip: () => void;
-	/** The Claude plan row, after the API-key row; set only while that route is on. */
+	/** The Claude Pro/Max row, first in the list; set only while that route is on. */
 	onClaudePlan?: () => void;
 	/** Set where no browser can be used: the sign-in lists put device codes first and say why (PROV-06). */
 	noBrowserSubtitle?: string;

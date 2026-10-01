@@ -414,7 +414,12 @@ export interface SdkAccountInfo {
 	email?: string;
 	organization?: string;
 	subscriptionType?: string;
+	/**
+	 * Absent for a real claude.ai login (observed with Claude Code 2.1.283 and 2.1.286: that answer is {email,
+	 * organization, subscriptionType: "Claude Max", apiProvider}); "none" when signed out. Never required.
+	 */
 	tokenSource?: string;
+	/** Set when a key is in play; "none" (or absent) is no key. */
 	apiKeySource?: string;
 	/** "firstParty" for Anthropic itself; "bedrock", "vertex", "foundry", ..., or "gateway" otherwise. */
 	apiProvider?: string;

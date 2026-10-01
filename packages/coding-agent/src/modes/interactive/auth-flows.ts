@@ -10,10 +10,14 @@ import {
 } from "../../core/anthropic-subscription.js";
 import {
 	CLAUDE_CODE_LOGOUT_QUESTION,
+	CLAUDE_NOT_SIGNED_IN,
 	CLAUDE_PLAN_NOTICE,
-	claudePlanAdoptQuestion,
+	type ClaudeInteractiveRunner,
+	claudePlanSignedInLine,
 	defaultClaudeInteractiveRunner,
-	describeRuntimeInstall,
+	describeClaudePlanFailure,
+	openClaudeSignInPage,
+	removeClaudePlanMarker,
 	signInToClaudePlan,
 	signOutOfClaudeCode,
 } from "../../core/claude-plan/auth.js";
@@ -23,7 +27,6 @@ import {
 	CLAUDE_PLAN_PROVIDER,
 	CLAUDE_PLAN_PROVIDER_NAME,
 } from "../../core/claude-plan/provider.js";
-import { ClaudePlanRuntimeError } from "../../core/claude-plan/runtime.js";
 import { getModelCatalogCachePath } from "../../core/model-catalog-cache.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import {
@@ -59,6 +62,8 @@ export type AuthenticationResult =
 			kind?: "provider" | "service";
 			/** The test request made right after connecting (PROV-03), when the host runs one and it ran. */
 			check?: ProviderCheck;
+			/** The line the sign-in ended on, for a screen that covers the status line (first run). */
+			message?: string;
 	  }
 	| { status: "cancelled" }
 	| { status: "failed" };
@@ -185,6 +190,12 @@ export interface ProviderAuthFlowsHost {
 	copyDeviceCode?(code: string): Promise<ClipboardTarget | undefined>;
 	/** What the Claude plan sign-in needs from a host with a terminal (used while the route is on). */
 	readonly claudePlan?: ClaudePlanAuthHost;
+	/**
+	 * Right after a Claude Pro/Max sign-in, with no question: moves saved anthropic/<id> picks and a missing or
+	 * unrunnable model (the default and the open session) to the plan. Returns the model now used when it changed, by
+	 * name ("Claude Sonnet 5.5"), and the one summary line of moved picks.
+	 */
+	adoptClaudePlan?(): Promise<{ using?: string; moved?: string }>;
 }
 
 /** The Claude plan sign-in's needs: where Relay keeps its files, two settings, and the terminal itself. */
@@ -201,6 +212,7 @@ export interface ClaudePlanAuthHost {
 	/** Test seams. */
 	readonly signIn?: typeof signInToClaudePlan;
 	readonly signOut?: typeof signOutOfClaudeCode;
+	readonly openSignInPage?: typeof openClaudeSignInPage;
 }
 
 export interface ProviderLoginOptions {
@@ -452,7 +464,7 @@ export class ProviderAuthFlows {
 			authType === "oauth"
 				? `Signed in to ${providerName}. Credentials saved to ${getAuthPath()}`
 				: authType === "external"
-					? `Connected ${providerName} through your Claude Code sign-in. Claude Code keeps the login; ${getAuthPath()} only notes it`
+					? `Connected ${providerName}; ${getAuthPath()} only notes it`
 					: `Saved API key for ${providerName}. Credentials saved to ${getAuthPath()}`;
 		await this.host.onAuthChanged?.();
 		this.host.showStatus(`${actionLabel}${statusSuffix ? `. ${statusSuffix}` : ""}`);
@@ -930,111 +942,157 @@ export class ProviderAuthFlows {
 	}
 
 	/**
-	 * The Claude plan sign-in (on unless RELAY_CLAUDE_PLAN=0): the notice, the runtime download with consent, then Claude Code's own
-	 * `claude auth status`. An existing claude.ai login is used once the person says so; with none, the TUI is suspended
-	 * and Anthropic's `claude auth login` runs in the terminal. The check after it makes no model call.
+	 * The Claude Pro/Max sign-in (on unless RELAY_CLAUDE_PLAN=0), in one step and with no question: Claude is downloaded
+	 * the first time (one line, then a tick), Claude's own login on this computer is used when it is a Claude account,
+	 * and with none the TUI hands the terminal to Claude's browser sign-in. A check with the binary, environment and
+	 * folder chat uses follows (no model call), then the model switch (host.adoptClaudePlan), said in one line: "Signed
+	 * in with your Claude Max plan. Using Claude Sonnet 5.5." If the check finds Claude signed out, the one fix is offered:
+	 * Enter opens the sign-in page.
 	 */
-	/**
-	 * The same sign-in after the person already said yes to continuing on the Claude plan (the first start after Relay's
-	 * old Claude sign-in was removed): no second notice, and an existing claude.ai login in Claude Code is used, since
-	 * the question named it when it could. The runtime download still asks first.
-	 */
-	connectClaudePlanConfirmed(): Promise<AuthenticationResult> {
-		return this.signInToClaudePlan({ confirmed: true });
+	connectClaudePlan(): Promise<AuthenticationResult> {
+		return this.signInToClaudePlan();
 	}
 
-	private async signInToClaudePlan(options: { confirmed?: boolean } = {}): Promise<AuthenticationResult> {
+	/** The start-up switch's yes (interactive-mode): the same one-step sign-in. */
+	connectClaudePlanConfirmed(): Promise<AuthenticationResult> {
+		return this.signInToClaudePlan();
+	}
+
+	private async signInToClaudePlan(): Promise<AuthenticationResult> {
 		const claudePlan = this.host.claudePlan;
 		const name = CLAUDE_PLAN_PROVIDER_NAME;
+		const title = "Claude Pro/Max";
 		if (!claudePlan) {
-			this.host.showError(`Signing in to the ${name} needs a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`);
+			this.host.showError(`Signing in with your Claude account needs a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`);
 			return { status: "failed" };
 		}
-		const dialog = new LoginDialogComponent(this.host.ui, CLAUDE_PLAN_PROVIDER, () => {}, name, `${name} sign-in`);
+		const dialog = new LoginDialogComponent(this.host.ui, CLAUDE_PLAN_PROVIDER, () => {}, title, `${title} sign-in`);
 		const handle = showFullPaneOverlay(this.host.ui, dialog, 88);
 		const closeDialog = () => {
 			handle.hide();
 			this.host.ui.requestRender();
 		};
-		const choose = async (lines: string[], yes: SelectItem, no: SelectItem): Promise<boolean> =>
-			(await dialog.showConnectionTestFailed(lines, [yes, no], no.value, "cancel")) === yes.value;
+		const progress = (message: string) => dialog.showProgress(message, "Signing in with your Claude account");
+		// Claude's own browser sign-in gets the whole terminal; the dialog comes back after it.
+		const runLogin: ClaudeInteractiveRunner = (binary, args, options) => {
+			handle.setHidden(true);
+			return claudePlan
+				.runInTerminal(() => defaultClaudeInteractiveRunner(binary, args, options))
+				.finally(() => {
+					handle.setHidden(false);
+					handle.focus();
+					this.host.ui.requestRender();
+				});
+		};
+		const where = {
+			agentDir: claudePlan.agentDir,
+			...(claudePlan.env ? { env: claudePlan.env } : {}),
+			executableOverride: claudePlan.executableOverride(),
+		};
 		try {
-			const go =
-				options.confirmed === true ||
-				(await choose(
-					[theme.bold(theme.fg("text", CLAUDE_PLAN_LOGIN_LABEL)), theme.fg("text", CLAUDE_PLAN_NOTICE)],
-					{ value: "continue", label: "Continue", description: "sign in through Claude Code" },
-					{ value: "cancel", label: "Cancel", description: "nothing changes" },
-				));
-			if (!go) {
-				closeDialog();
-				return { status: "cancelled" };
-			}
+			progress(CLAUDE_PLAN_NOTICE);
 			const result = await (claudePlan.signIn ?? signInToClaudePlan)({
 				authStorage: this.host.modelRegistry.authStorage,
-				agentDir: claudePlan.agentDir,
+				...where,
 				catalogPath: getModelCatalogCachePath(claudePlan.agentDir),
-				...(claudePlan.env ? { env: claudePlan.env } : {}),
-				executableOverride: claudePlan.executableOverride(),
 				npmCommand: claudePlan.npmCommand(),
 				signal: dialog.signal,
-				consent: (request) =>
-					choose(
-						describeRuntimeInstall(request).map((line) => theme.fg("text", line)),
-						{ value: "install", label: "Download and continue", description: "installs it for this user" },
-						{ value: "cancel", label: "Cancel", description: "nothing is downloaded" },
-					),
-				confirmExistingLogin: async (status) =>
-					options.confirmed === true ||
-					choose(
-						[theme.fg("text", claudePlanAdoptQuestion(status))],
-						{ value: "use", label: "Use it", description: "Relay notes it; Claude Code keeps the login" },
-						{ value: "cancel", label: "Cancel", description: "nothing changes" },
-					),
-				runLogin: (binary, args, options) => {
-					// Anthropic's own sign-in gets the whole terminal; the dialog comes back after it.
-					handle.setHidden(true);
-					return claudePlan
-						.runInTerminal(() => defaultClaudeInteractiveRunner(binary, args, options))
-						.finally(() => {
-							handle.setHidden(false);
-							handle.focus();
-							this.host.ui.requestRender();
-						});
-				},
-				progress: (message) => dialog.showProgress(message),
+				runLogin,
+				progress,
 			});
-			if (result.kind === "declined") {
+			const check = await this.checkClaudePlan(dialog, progress, () =>
+				(claudePlan.openSignInPage ?? openClaudeSignInPage)({ ...where, runLogin }),
+			);
+			if (check === "not_now") {
 				closeDialog();
-				this.host.showStatus(result.message);
-				return { status: "cancelled" };
+				// Claude is signed out after all: nothing would run, so nothing stays noted as signed in.
+				removeClaudePlanMarker(this.host.modelRegistry.authStorage);
+				this.host.modelRegistry.refresh();
+				await this.host.onAuthChanged?.();
+				this.host.showError(`${CLAUDE_NOT_SIGNED_IN} /login, then Claude Pro/Max, opens the sign-in page.`);
+				return { status: "failed" };
 			}
-			const test = await this.testConnection(dialog, CLAUDE_PLAN_PROVIDER, name, "external");
 			closeDialog();
-			return await this.finishConnection(CLAUDE_PLAN_PROVIDER, name, "external", "provider", test);
+			this.host.modelRegistry.refresh();
+			await this.host.onAuthChanged?.();
+			const adopted = (await this.host.adoptClaudePlan?.().catch(() => undefined)) ?? {};
+			const message = `${claudePlanSignedInLine(result.status.subscriptionType)}${adopted.using ? ` Using ${adopted.using}.` : ""}`;
+			// One status entry: a second showStatus right after would replace the first line.
+			this.host.showStatus(adopted.moved ? `${message}\n${adopted.moved}` : message);
+			this.host.onLoginCompleted?.();
+			return {
+				status: "success",
+				providerId: CLAUDE_PLAN_PROVIDER,
+				providerName: name,
+				authType: "external",
+				kind: "provider",
+				...(check ? { check } : {}),
+				message,
+			};
 		} catch (error: unknown) {
 			closeDialog();
-			if (error instanceof ClaudePlanRuntimeError && error.code === "consent_refused") {
-				this.host.showStatus(`Not connected: the Claude Agent SDK was not downloaded.`);
-				return { status: "cancelled" };
-			}
-			const errorMsg = scrubSecrets(error instanceof Error ? error.message : String(error));
-			if (errorMsg === "Login cancelled" || dialog.signal.aborted) return { status: "cancelled" };
-			this.host.showError(`Could not connect the ${name}: ${errorMsg}`);
+			if (dialog.signal.aborted) return { status: "cancelled" };
+			const errorMsg = scrubSecrets(describeClaudePlanFailure(error));
+			if (errorMsg === "Login cancelled") return { status: "cancelled" };
+			this.host.showError(errorMsg);
 			return { status: "failed" };
+		}
+	}
+
+	/**
+	 * The check after a Claude Pro/Max sign-in, through the host (recorded like every provider check): undefined when it
+	 * was skipped or the host runs none. When Claude turns out to be signed out, the one fix: Enter opens the sign-in
+	 * page, then the check runs again; "not_now" when the person declines. Any other failure offers Try again.
+	 */
+	private async checkClaudePlan(
+		dialog: LoginDialogComponent,
+		progress: (message: string) => void,
+		openSignInPage: () => Promise<unknown>,
+	): Promise<ProviderCheck | "not_now" | undefined> {
+		const checkProvider = this.host.checkProvider;
+		if (!checkProvider) return undefined;
+		this.host.modelRegistry.refresh();
+		for (;;) {
+			progress("Checking that Claude is ready…");
+			const check = await checkProvider(CLAUDE_PLAN_PROVIDER, { signal: dialog.signal }).catch(() => undefined);
+			if (dialog.signal.aborted || !check || check.outcome === "ok") return check;
+			if (check.error === CLAUDE_NOT_SIGNED_IN) {
+				const choice = await dialog.showConnectionTestFailed(
+					[theme.fg("error", `${CLAUDE_NOT_SIGNED_IN} Press Enter to open the sign-in page.`)],
+					[
+						{ value: "login", label: "Open the sign-in page", description: "sign in with your Claude account" },
+						{ value: "not_now", label: "Not now", description: "sign in later with /login" },
+					],
+					"not_now",
+					"not now",
+				);
+				if (choice !== "login") return "not_now";
+				await openSignInPage();
+				continue;
+			}
+			const choice = await dialog.showConnectionTestFailed(
+				[
+					theme.fg("error", providerCheckHeadline(check)),
+					...(check.error ? [theme.fg("text", scrubSecrets(check.error))] : []),
+				],
+				[
+					{ value: "retry", label: "Try again", description: "ask Claude once more" },
+					{ value: "continue", label: "Continue", description: "you are signed in; fix it later with /login" },
+				],
+				"continue",
+				"continue",
+			);
+			if (choice !== "retry") return check;
 		}
 	}
 
 	/** After /logout removed the marker: Claude Code stays signed in unless the person asks to sign it out too. */
 	private async afterClaudePlanLogout(): Promise<void> {
-		const name = CLAUDE_PLAN_PROVIDER_NAME;
-		this.host.showStatus(
-			`Relay no longer uses your Claude Code sign-in for the ${name}. Claude Code stays signed in.`,
-		);
+		this.host.showStatus(`Relay no longer uses your Claude account. You stay signed in to Claude on this computer.`);
 		const claudePlan = this.host.claudePlan;
 		if (!claudePlan) return;
-		const keep = "Keep Claude Code signed in";
-		const signOut = "Sign Claude Code out too";
+		const keep = "Stay signed in to Claude";
+		const signOut = "Sign out of Claude too";
 		const answer = await new Promise<string | undefined>((resolve) => {
 			let handle: OverlayHandle | undefined;
 			const done = (value: string | undefined) => {

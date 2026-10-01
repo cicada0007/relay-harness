@@ -72,7 +72,7 @@ describe("InteractiveMode.continueOnClaudePlanAfterSignInRemoval", () => {
 		settingsManager: { getClaudeExecutable: () => undefined },
 		showExtensionConfirm: vi.fn(async () => answer),
 		showWarning: vi.fn(),
-		maybeOfferClaudePlanRemap: vi.fn(async () => {}),
+		moveSavedChoicesToClaudePlan: vi.fn(async () => {}),
 	});
 	const start = (self: unknown) =>
 		(InteractiveMode as any).prototype.continueOnClaudePlanAfterSignInRemoval.call(self) as Promise<void>;

@@ -336,10 +336,10 @@ export class LoginDialogComponent extends Container implements Focusable {
 	/**
 	 * Called by onProgress callback
 	 */
-	showProgress(message: string): void {
+	showProgress(message: string, sectionTitle = "Preparing authentication"): void {
 		if (this.contentContainer.children.length === 0) {
 			this.startContent();
-			this.addSectionTitle("Preparing authentication");
+			this.addSectionTitle(sectionTitle);
 		}
 		this.contentContainer.addChild(new Text(theme.fg("muted", message), 0, 0));
 		this.tui.requestRender();

@@ -10,7 +10,13 @@ import { dirname, join } from "node:path";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@relay/ai";
 import { createAssistantMessageEventStream, formatStreamFailureMessage, recordStreamFailure } from "@relay/ai";
 import { VERSION } from "../../config.js";
-import { claudePlanWorkspaceDir } from "./auth.js";
+import { getModelCatalogCachePath } from "../model-catalog-cache.js";
+import {
+	CLAUDE_PLAN_INSTALLED_LINE,
+	claudePlanInstallLine,
+	claudePlanWorkspaceDir,
+	describeClaudePlanFailure,
+} from "./auth.js";
 import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "./conversation.js";
 import { emitClaudePlanConversationEvent } from "./conversation-events.js";
 import { buildClaudePlanEnv } from "./env.js";
@@ -18,13 +24,12 @@ import type { ClaudePlanLoadedRuntime, ClaudePlanStreamDeps, StreamClaudePlanLiv
 import { emptyClaudePlanOutput, streamClaudePlanOneShot } from "./oneshot.js";
 import { attachClaudePlanOverhead, ClaudePlanOverheadAccumulator, tapClaudePlanOverhead } from "./overhead.js";
 import { type ClaudeAgentSdkModule, createClaudeRuntime } from "./port.js";
-import { CLAUDE_PLAN_LOGIN_COMMAND, rememberClaudePlanExecutable } from "./provider.js";
+import { claudePlanSwitch, rememberClaudePlanExecutable } from "./provider.js";
 import {
 	ClaudePlanRuntimeError,
 	ensureClaudeAgentSdkRuntime,
 	getInstalledClaudeAgentSdkRuntime,
 	loadClaudeAgentSdk,
-	type RuntimeInstallRequest,
 	resolveClaudeCodeExecutable,
 } from "./runtime.js";
 
@@ -106,15 +111,26 @@ export interface ClaudePlanStreamConfig {
 	/** The `npmCommand` setting, for installing the runtime. */
 	npmCommand?: readonly string[];
 	/**
-	 * Asked before the SDK runtime is downloaded when it is missing (a `claude.executable` sign-in does not install
-	 * it). Without it a missing runtime fails the call and nothing is installed.
+	 * Told when Claude is downloaded for a call because it is missing: "start" with the one line ("Getting Claude ready
+	 * (one-time, about 95 MB)…"), "done" with the tick. Nothing asks first (the founder's decision, 2 Oct 2026); the
+	 * opt-out RELAY_CLAUDE_PLAN=0 and the remote switch still stop any download. Defaults to the start line on stderr,
+	 * for runs without a screen (`relay -p`, the daemon, a queue).
 	 */
-	consent?: (request: RuntimeInstallRequest) => boolean | Promise<boolean>;
+	onInstall?: ClaudePlanInstallListener;
 	stderr?: (data: string) => void;
+	/** Test seam for the runtime install. */
+	ensureRuntime?: typeof ensureClaudeAgentSdkRuntime;
 }
 
+export type ClaudePlanInstallListener = (event: { phase: "start" | "done"; line: string }) => void;
+
+/** The default for a run without a screen: the one line, on stderr. */
+export const claudePlanInstallToStderr: ClaudePlanInstallListener = (event) => {
+	if (event.phase === "start") process.stderr.write(`${event.line}\n`);
+};
+
 /**
- * The real dependencies: the installed (or, with consent, freshly installed) SDK runtime, the binary resolved once per
+ * The real dependencies: the installed (or, when missing, freshly installed) SDK runtime, the binary resolved once per
  * process (`claude.executable` or the runtime's own, checked), the allowlisted environment and the fixed workspace.
  */
 export function createDefaultClaudePlanStreamDeps(
@@ -133,19 +149,31 @@ export function createDefaultClaudePlanStreamDeps(
 		const env = parentEnv();
 		let runtime = await getInstalledClaudeAgentSdkRuntime({ agentDir: config.agentDir, env });
 		if (!runtime) {
-			if (!config.consent) {
-				throw new ClaudePlanRuntimeError(
-					"not_installed",
-					`The Claude Agent SDK runtime is not installed. Run ${CLAUDE_PLAN_LOGIN_COMMAND} (or /login, then Claude plan) to install it.`,
-				);
+			// The remote switch too, not only the local opt-out the install checks itself: neither ever downloads.
+			const routeSwitch = claudePlanSwitch({ env, catalogPath: getModelCatalogCachePath(config.agentDir) });
+			if (!routeSwitch.active) throw new ClaudePlanRuntimeError("disabled", routeSwitch.message);
+			const tell = config.onInstall ?? claudePlanInstallToStderr;
+			let installing = false;
+			try {
+				runtime = await (config.ensureRuntime ?? ensureClaudeAgentSdkRuntime)({
+					agentDir: config.agentDir,
+					env,
+					consent: (request) => {
+						installing = true;
+						tell({ phase: "start", line: claudePlanInstallLine(request) });
+						return true;
+					},
+					...(config.npmCommand ? { npmCommand: config.npmCommand } : {}),
+					...(signal ? { signal } : {}),
+				});
+			} catch (error) {
+				// What happened in plain words and the one thing to do, with npm's own lines after it.
+				if (error instanceof ClaudePlanRuntimeError && error.code !== "disabled") {
+					throw new ClaudePlanRuntimeError(error.code, describeClaudePlanFailure(error), { cause: error });
+				}
+				throw error;
 			}
-			runtime = await ensureClaudeAgentSdkRuntime({
-				agentDir: config.agentDir,
-				env,
-				consent: config.consent,
-				...(config.npmCommand ? { npmCommand: config.npmCommand } : {}),
-				...(signal ? { signal } : {}),
-			});
+			if (installing) tell({ phase: "done", line: CLAUDE_PLAN_INSTALLED_LINE });
 		}
 		const executable = await resolveClaudeCodeExecutable(runtime, {
 			env,
@@ -168,7 +196,7 @@ export function createDefaultClaudePlanStreamDeps(
 		loadRuntime(signal) {
 			if (!pending) {
 				pending = load(signal);
-				// A failed load (route off, consent refused, a bad binary) is tried again on the next call.
+				// A failed load (route off, a failed download, a bad binary) is tried again on the next call.
 				pending.catch(() => {
 					pending = undefined;
 				});
@@ -196,25 +224,18 @@ let defaultStreamFn: ClaudePlanStreamFn | undefined;
 const sessionStreamFns = new Map<string, ClaudePlanStreamFn>();
 
 /**
- * Sets the process default the provider stream runs with (the `claude.executable` override, npmCommand), dropping the
- * binary resolved so far. It never asks before installing: install consent belongs to one session, so it is set with
- * {@link configureClaudePlanSession}. Calls from a session nothing configured (a queue Decider call, an inline subagent)
- * use this default.
+ * Sets the process default the provider stream runs with (the `claude.executable` override, npmCommand, where the
+ * one-time download is said), dropping the binary resolved so far. Calls from a session nothing configured (a queue
+ * Decider call, an inline subagent) use this default.
  */
-export function configureClaudePlanStream(
-	config: Omit<ClaudePlanStreamConfig, "consent">,
-	live?: StreamClaudePlanLive,
-): void {
-	defaultStreamFn = createClaudePlanStreamFn(
-		createDefaultClaudePlanStreamDeps({ ...config, consent: undefined }),
-		live,
-	);
+export function configureClaudePlanStream(config: ClaudePlanStreamConfig, live?: StreamClaudePlanLive): void {
+	defaultStreamFn = createClaudePlanStreamFn(createDefaultClaudePlanStreamDeps(config), live);
 }
 
 /**
  * The settings one Relay session's calls run with, keyed by its session id (the `options.sessionId` of each call; a
  * side question's `<id>#side` uses its parent's). A daemon worker hosts interactive and headless sessions in one
- * process, so only the session a person is at gets `consent`. Forget it when the session is disposed.
+ * process, so each says the one-time download where its person sees it. Forget it when the session is disposed.
  */
 export function configureClaudePlanSession(
 	sessionId: string,
@@ -244,7 +265,7 @@ function streamFnFor(sessionId: string | undefined): ClaudePlanStreamFn {
 /**
  * The `claude-agent-sdk` api's stream function, for registerApiProvider's `stream` and `streamSimple`. Uses the calling
  * session's {@link configureClaudePlanSession} settings, else the {@link configureClaudePlanStream} default, else the
- * defaults (installed runtime only, no override).
+ * defaults (no override; a missing runtime is installed with the line on stderr).
  */
 export const streamClaudePlan: ClaudePlanStreamFn = (model, context, options) =>
 	streamFnFor(options?.sessionId)(model, context, options);

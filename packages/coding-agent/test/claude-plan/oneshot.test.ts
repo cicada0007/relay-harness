@@ -610,18 +610,23 @@ describe("callers reach the one-shot path with no tools", () => {
 });
 
 describe("createDefaultClaudePlanStreamDeps", () => {
-	it("fails in the stream while the route is opted out, and installs nothing without consent", async () => {
+	it("fails in the stream while the route is opted out, and otherwise downloads a missing Claude with no question", async () => {
 		const agentDir = mkdtempSync(join(tmpdir(), "cp-deps-"));
 		try {
-			const off = createDefaultClaudePlanStreamDeps({ agentDir, env: { RELAY_CLAUDE_PLAN: "0" } });
+			const ensureRuntime = vi.fn(async () => {
+				throw new ClaudePlanRuntimeError("npm_failed", "offline");
+			});
+			const off = createDefaultClaudePlanStreamDeps({ agentDir, env: { RELAY_CLAUDE_PLAN: "0" }, ensureRuntime });
 			await expect(off.loadRuntime()).rejects.toMatchObject({ code: "disabled" });
+			expect(ensureRuntime).not.toHaveBeenCalled();
 			// On by default: no RELAY_CLAUDE_PLAN at all.
-			const on = createDefaultClaudePlanStreamDeps({ agentDir, env: {} });
-			await expect(on.loadRuntime()).rejects.toMatchObject({ code: "not_installed" });
+			const on = createDefaultClaudePlanStreamDeps({ agentDir, env: {}, ensureRuntime });
+			await expect(on.loadRuntime()).rejects.toMatchObject({ code: "npm_failed" });
+			expect(ensureRuntime).toHaveBeenCalledTimes(1);
 			expect(existsSync(join(agentDir, "runtimes"))).toBe(false);
 			const result = await createClaudePlanStreamFn(on)(MODEL, { messages: [user("q")] }).result();
 			expect(result.stopReason).toBe("error");
-			expect(result.errorMessage).toMatch(/not installed/);
+			expect(result.errorMessage).toMatch(/Couldn't get Claude ready/);
 		} finally {
 			rmSync(agentDir, { recursive: true, force: true });
 		}

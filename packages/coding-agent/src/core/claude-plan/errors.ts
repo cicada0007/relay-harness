@@ -13,6 +13,7 @@
  * error text keeps the phrases overflow.ts and the auth-failure check match ("Prompt is too long", "401").
  */
 import { StreamFailureError, type StreamFailureKind, streamFailureMessage } from "@relay/ai";
+import { APP_NAME } from "../../config.js";
 import type { SdkAssistantMessage, SdkRateLimitEvent, SdkResultMessage } from "./port.js";
 
 export type ClaudePlanErrorKind =
@@ -220,9 +221,9 @@ function streamFailureKind(err: ClaudePlanError): StreamFailureKind {
 function detailFor(err: ClaudePlanError): string | undefined {
 	switch (err.kind) {
 		case "not_logged_in":
-			return `Claude Code is not signed in (${err.message}). Sign in with /login and choose the Claude plan, or run \`claude auth login\` in a terminal.`;
+			return `Claude isn't signed in (${err.message}). Choose Claude Pro/Max in /login, or run \`${APP_NAME} login claude\`, to open the sign-in page.`;
 		case "version_too_old":
-			return `${err.message} Update Relay to get a newer Claude Code.`;
+			return `${err.message} Update Relay to get a newer Claude.`;
 		case "refusal":
 		case "aborted":
 			return undefined;
