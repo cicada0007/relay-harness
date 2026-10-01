@@ -64,7 +64,8 @@ export type ClaudePlanRuntimeErrorCode =
 	| "not_installed"
 	| "executable_invalid"
 	| "version_probe_failed"
-	| "load_failed";
+	| "load_failed"
+	| "not_implemented";
 
 export class ClaudePlanRuntimeError extends Error {
 	readonly code: ClaudePlanRuntimeErrorCode;

@@ -1,11 +1,19 @@
 /**
- * How a Claude Code turn's failure is classified for Relay. Shared by the one-shot path (S7) and the live conversation
- * (S8). The CLI reports API failures as a `result` with `is_error: true` (subtype "success") after a synthetic
- * `assistant` frame whose `error` field and text carry the cause; the S5 spike recorded what CLI 2.1.286 sends for each
- * (docs/claude-plan-spike.md, "Errors"). Classification reads `api_error_status` and the verbatim text, not only the
- * enum: a generic 400 arrives as `unknown`, and a 529 as `server_error`.
+ * How a failed Claude Code turn becomes a Relay error.
+ *
+ * The CLI reports every API failure as a `result` with `is_error: true` (subtype "success", spike-verified for CLI
+ * 2.1.286), preceded by a synthetic `assistant` frame whose `error` field holds a coarse SDKAssistantMessageError and
+ * whose text is the CLI's own wording. The enum alone is not enough: a generic 400 arrives as `unknown` and a 529 as
+ * `server_error` (docs/claude-plan-spike.md, "Errors"), so classification reads `api_error_status`, the terminal
+ * reason and the text as well.
+ *
+ * The result is turned into the same StreamFailureError that packages/ai's providers throw, so the message persists
+ * with a `provider_stream_failure` diagnostic ({kind, status, retryAt, providerErrorType}). That diagnostic is what
+ * agent-session's retry and usage-limit logic, model-team's refusal holds and the queue's requeue path read, and the
+ * error text keeps the phrases overflow.ts and the auth-failure check match ("Prompt is too long", "401").
  */
-import type { SdkAssistantMessage, SdkRateLimitEvent, SdkResultMessage } from "./sdk-types.js";
+import { StreamFailureError, type StreamFailureKind, streamFailureMessage } from "@relay/ai";
+import type { SdkAssistantMessage, SdkRateLimitEvent, SdkResultMessage } from "./port.js";
 
 export type ClaudePlanErrorKind =
 	| "quota"
@@ -22,135 +30,239 @@ export type ClaudePlanErrorKind =
 
 export interface ClaudePlanError {
 	kind: ClaudePlanErrorKind;
-	/** The CLI's own text, verbatim. */
+	/** The CLI's or API's own words, verbatim where there are any. */
 	message: string;
+	/** The HTTP status of the failed API request, when the CLI reported one. */
 	status?: number;
-	/** When a usage limit lifts, in epoch milliseconds, when the CLI said. */
+	/** When a usage limit lifts, in epoch milliseconds. */
 	retryAt?: number;
 	terminalReason?: string;
+	/** The CLI's typed cause (SDKAssistantMessageError, or the internal `api_error` kind), for diagnostics. */
+	providerErrorType?: string;
 }
 
-function assistantText(message: SdkAssistantMessage | undefined): string {
-	if (!message) return "";
-	return message.message.content
-		.filter((block): block is { type: "text"; text: string } => block.type === "text" && "text" in block)
+/** Fields the CLI stamps on API-error assistant frames; marked @internal in sdk.d.ts, so read defensively. */
+interface ApiErrorFields {
+	api_error?: unknown;
+	api_error_status?: unknown;
+	is_api_error_message?: unknown;
+}
+
+const NOT_LOGGED_IN = /not logged in/i;
+const PROMPT_TOO_LONG = /prompt is too long/i;
+/** Anthropic's "claude_code_version_too_old" refusal. Unverified offline: matched on the kind and on its wording. */
+const VERSION_TOO_OLD =
+	/claude_code_version_too_old|version_too_old|below (?:a|the) (?:required )?minimum(?: required)? version|requires? a newer (?:version of )?claude code|update claude code/i;
+/** A plan or spend allowance used up, as opposed to a short-term request rate limit. */
+const USAGE_LIMIT =
+	/hit your (?:[\w-]+ )*limit|usage limit reached|spend limit reached|out of (?:extra )?usage|limit reached[^.]*resets|usage_not_included/i;
+/** The legacy CLI wording "Claude AI usage limit reached|<epoch seconds>". */
+const USAGE_LIMIT_EPOCH = /usage limit reached\|(\d{9,13})/i;
+
+function textOf(message: SdkAssistantMessage | undefined): string {
+	const content = message?.message?.content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.filter(
+			(block): block is { type: "text"; text: string } => block.type === "text" && typeof block.text === "string",
+		)
 		.map((block) => block.text)
-		.join("")
+		.join("\n")
 		.trim();
 }
 
-function resultText(result: SdkResultMessage): string {
-	if (typeof result.result === "string" && result.result.trim()) return result.result.trim();
-	if (Array.isArray(result.errors) && result.errors.length > 0) return result.errors.join("; ");
-	return "";
+function statusOf(result: SdkResultMessage, assistant: SdkAssistantMessage | undefined): number | undefined {
+	const fromResult = result.api_error_status;
+	if (typeof fromResult === "number") return fromResult;
+	const fromAssistant = (assistant as (SdkAssistantMessage & ApiErrorFields) | undefined)?.api_error_status;
+	return typeof fromAssistant === "number" ? fromAssistant : undefined;
 }
 
-const VERSION_TOO_OLD =
-	/claude_code_version_too_old|(?:update|upgrade) (?:claude code|your client)|version.{0,40}too old/i;
-const NOT_LOGGED_IN = /not logged in|please run \/login/i;
-const USAGE_LIMIT = /usage limit|limit reached|out of (?:extra )?usage|billing/i;
+/** Seconds or milliseconds since the epoch, as milliseconds. */
+export function epochToMs(value: number): number {
+	return value < 1e12 ? value * 1000 : value;
+}
+
+function byStatus(status: number | undefined): ClaudePlanErrorKind {
+	if (status === undefined) return "unknown";
+	if (status === 401 || status === 403) return "auth";
+	if (status === 429) return "rate_limit";
+	if (status === 400 || status === 404 || status === 413 || status === 422) return "invalid_request";
+	if (status >= 500) return "overloaded";
+	return "unknown";
+}
 
 /**
- * The error a finished turn carries, or undefined when it completed normally. `lastAssistant` is the turn's last
- * `assistant` frame: for an API failure it is the CLI's synthetic message with `error` set and the verbatim text.
+ * The error a finished Claude Code turn ended with, or undefined when it succeeded. `lastAssistant` is the turn's last
+ * `assistant` frame (the synthetic API-error frame on failure). `rateLimit` is the turn's rejected `rate_limit_event`
+ * (from {@link classifyRateLimitEvent}): a rate-limit failure after one is the plan's usage limit, lifting at its
+ * `resetsAt`.
  */
 export function classifyClaudePlanResult(
 	result: SdkResultMessage,
 	lastAssistant?: SdkAssistantMessage,
+	rateLimit?: ClaudePlanError,
 ): ClaudePlanError | undefined {
 	const terminalReason = result.terminal_reason;
+	const terminal = terminalReason ? { terminalReason } : {};
 	if (terminalReason === "aborted_streaming" || terminalReason === "aborted_tools") {
-		return { kind: "aborted", message: "Request was aborted", terminalReason };
+		return { kind: "aborted", message: "Request was aborted", providerErrorType: terminalReason, ...terminal };
 	}
+	const failed = result.is_error || result.subtype !== "success";
+	if (!failed) {
+		if (result.stop_reason === "refusal") {
+			return { kind: "refusal", message: "Model refused to respond", providerErrorType: "refusal", ...terminal };
+		}
+		return undefined;
+	}
+
+	const status = statusOf(result, lastAssistant);
+	const statusField = status === undefined ? {} : { status };
+	const assistantText = textOf(lastAssistant);
+	const resultText = typeof result.result === "string" ? result.result.trim() : "";
+	const errorsText = Array.isArray(result.errors) ? result.errors.join("\n").trim() : "";
+	const message = assistantText || resultText || errorsText || `Claude Code turn failed (${result.subtype})`;
+	const apiError = (lastAssistant as (SdkAssistantMessage & ApiErrorFields) | undefined)?.api_error;
 	const assistantError = lastAssistant?.error;
-	const refused = result.stop_reason === "refusal";
-	if (!result.is_error && !assistantError && !refused) return undefined;
+	// "unknown" says nothing; the terminal reason ("api_error") says more.
+	const providerErrorType =
+		typeof apiError === "string"
+			? apiError
+			: assistantError && assistantError !== "unknown"
+				? assistantError
+				: (terminalReason ?? result.subtype);
+	const base = { message, providerErrorType, ...statusField, ...terminal };
 
-	const status = typeof result.api_error_status === "number" ? result.api_error_status : undefined;
-	const message =
-		assistantText(lastAssistant) ||
-		resultText(result) ||
-		(refused ? "Claude declined to respond" : "Claude Code failed");
-	const base = { message, ...(status !== undefined ? { status } : {}), ...(terminalReason ? { terminalReason } : {}) };
-
-	if (refused) return { kind: "refusal", ...base };
-	if (terminalReason === "prompt_too_long" || /prompt is too long/i.test(message)) {
-		return { kind: "prompt_too_long", ...base };
+	if (result.stop_reason === "refusal") return { ...base, kind: "refusal" };
+	if (apiError === "claude_code_version_too_old" || VERSION_TOO_OLD.test(message)) {
+		return { ...base, kind: "version_too_old", providerErrorType: "claude_code_version_too_old" };
 	}
-	if (VERSION_TOO_OLD.test(message)) return { kind: "version_too_old", ...base };
-	if (NOT_LOGGED_IN.test(message)) return { kind: "not_logged_in", ...base };
+	if (terminalReason === "prompt_too_long" || PROMPT_TOO_LONG.test(message)) {
+		return { ...base, kind: "prompt_too_long", status: status ?? 400 };
+	}
+	if (NOT_LOGGED_IN.test(message)) return { ...base, kind: "not_logged_in", status: status ?? 401 };
+
+	const usageLimit = (): ClaudePlanError => {
+		const epoch = USAGE_LIMIT_EPOCH.exec(message)?.[1];
+		const retryAt = rateLimit?.retryAt ?? (epoch ? epochToMs(Number(epoch)) : undefined);
+		return { ...base, kind: "quota", ...(retryAt === undefined ? {} : { retryAt }) };
+	};
+
 	switch (assistantError) {
 		case "authentication_failed":
 		case "oauth_org_not_allowed":
 		case "account_on_hold":
 		case "verification_required":
 		case "cloud_credential_error":
-			return { kind: "auth", ...base };
+			return { ...base, kind: "auth", status: status ?? 401 };
 		case "billing_error":
-			return { kind: "quota", ...base };
+			return usageLimit();
 		case "rate_limit":
-			return { kind: USAGE_LIMIT.test(message) ? "quota" : "rate_limit", ...base };
+			return rateLimit || USAGE_LIMIT.test(message) ? usageLimit() : { ...base, kind: "rate_limit" };
 		case "overloaded":
-			return { kind: "overloaded", ...base };
+		case "server_error":
+			return { ...base, kind: "overloaded" };
 		case "invalid_request":
 		case "model_not_found":
-			return { kind: "invalid_request", ...base };
+			return { ...base, kind: "invalid_request" };
+		default:
+			break;
 	}
-	if (status === 401 || status === 403) return { kind: "auth", ...base };
-	if (status === 429) return { kind: USAGE_LIMIT.test(message) ? "quota" : "rate_limit", ...base };
-	if (status === 529 || /overloaded/i.test(message)) return { kind: "overloaded", ...base };
-	// A 400 the CLI reports as `unknown` ("API Error: 400 <message>"), including a third-party-use refusal: verbatim.
-	if (status === 400 || status === 404 || status === 413) return { kind: "invalid_request", ...base };
-	return { kind: "unknown", ...base };
+	if (USAGE_LIMIT.test(message) || (rateLimit && status === 429)) return usageLimit();
+	return { ...base, kind: byStatus(status) };
 }
 
 /**
- * A `rate_limit_event` that means the plan's allowance is used up (`status: "rejected"`), with when it lifts.
- * Warnings and allowed states are not errors.
+ * A `rate_limit_event` that rejects requests: the plan's usage limit, lifting at `resetsAt`. Undefined for "allowed"
+ * and "allowed_warning", and while the account is running on extra usage (the request goes through).
  */
 export function classifyRateLimitEvent(
-	message: SdkRateLimitEvent | { type: string; [key: string]: unknown },
+	msg: SdkRateLimitEvent | { type: string; [key: string]: unknown },
 ): ClaudePlanError | undefined {
-	if (message.type !== "rate_limit_event") return undefined;
-	const info = (message as SdkRateLimitEvent).rate_limit_info;
+	if (msg.type !== "rate_limit_event") return undefined;
+	const info = (msg as SdkRateLimitEvent).rate_limit_info;
 	if (!info || info.status !== "rejected") return undefined;
-	const resetsAt = typeof info.resetsAt === "number" && info.resetsAt > 0 ? info.resetsAt : undefined;
-	// The CLI reports resetsAt in epoch seconds; accept milliseconds too.
-	const retryAt = resetsAt === undefined ? undefined : resetsAt < 1e12 ? resetsAt * 1000 : resetsAt;
-	const window = typeof info.rateLimitType === "string" ? ` (${info.rateLimitType})` : "";
-	const when = retryAt === undefined ? "" : `; it resets at ${new Date(retryAt).toISOString()}`;
+	if (info.isUsingOverage === true || info.overageInUse === true) return undefined;
+	const retryAt = typeof info.resetsAt === "number" && info.resetsAt > 0 ? epochToMs(info.resetsAt) : undefined;
+	const window = typeof info.rateLimitType === "string" ? ` (${info.rateLimitType.replace(/_/g, " ")})` : "";
+	const resets = retryAt === undefined ? "" : `; resets at ${new Date(retryAt).toISOString()}`;
 	return {
 		kind: "quota",
-		message: `Claude plan usage limit reached${window}${when}`,
+		message: `Claude plan usage limit reached${window}${resets}`,
 		status: 429,
-		...(retryAt !== undefined ? { retryAt } : {}),
+		providerErrorType: typeof info.rateLimitType === "string" ? info.rateLimitType : "rate_limit",
+		...(retryAt === undefined ? {} : { retryAt }),
 	};
 }
 
-/** Labels match @relay/ai's streamFailureMessage, so the same wording reaches the person whatever the provider. */
-const KIND_LABELS: Record<ClaudePlanErrorKind, string> = {
-	quota: "Provider usage limit reached",
-	rate_limit: "Provider rate limit exceeded",
-	auth: "Provider authentication failed",
-	overloaded: "Provider overloaded",
-	invalid_request: "Provider rejected the request",
-	prompt_too_long: "Provider rejected the request",
-	version_too_old: "Provider rejected the request",
-	refusal: "Model refused to respond",
-	aborted: "Request was aborted",
-	not_logged_in: "Provider authentication failed",
-	unknown: "Provider stream failed",
-};
+function streamFailureKind(err: ClaudePlanError): StreamFailureKind {
+	switch (err.kind) {
+		case "quota":
+			return "quota";
+		case "rate_limit":
+			return "rate_limit";
+		case "auth":
+		case "not_logged_in":
+			return "auth";
+		case "overloaded":
+			return err.status === undefined || err.status === 529 ? "overloaded" : "server_error";
+		case "invalid_request":
+		case "prompt_too_long":
+		case "version_too_old":
+			return "invalid_request";
+		case "refusal":
+			return "refusal";
+		default:
+			return "unknown";
+	}
+}
+
+function detailFor(err: ClaudePlanError): string | undefined {
+	switch (err.kind) {
+		case "not_logged_in":
+			return `Claude Code is not signed in (${err.message}). Sign in with /login and choose the Claude plan, or run \`claude auth login\` in a terminal.`;
+		case "version_too_old":
+			return `${err.message} Update Relay to get a newer Claude Code.`;
+		case "refusal":
+		case "aborted":
+			return undefined;
+		default:
+			return err.message;
+	}
+}
 
 /**
- * The stopReason and errorMessage an AssistantMessage carries for this error. The message keeps the CLI's text verbatim
- * after the label, so agent-session's overflow check sees "prompt is too long" and the person sees the real cause.
+ * The StreamFailureError for a Claude-plan error. Throw it inside a provider stream and let the shared catch set
+ * `errorMessage` (formatStreamFailureMessage) and record the diagnostic (recordStreamFailure), exactly as anthropic.ts
+ * does for its own failures.
  */
-export function claudePlanErrorToStopReason(error: ClaudePlanError): {
+export function claudePlanErrorToStreamFailure(err: ClaudePlanError): StreamFailureError {
+	const kind = streamFailureKind(err);
+	const info = {
+		kind,
+		...(err.providerErrorType ? { providerErrorType: err.providerErrorType } : {}),
+		...(err.status !== undefined ? { status: err.status } : {}),
+		...(err.retryAt !== undefined ? { retryAt: err.retryAt } : {}),
+	};
+	// streamFailureMessage("unknown") would hide the CLI's words behind "Provider stream failed"; keep them.
+	const message =
+		err.kind === "aborted"
+			? "Request was aborted"
+			: kind === "unknown"
+				? err.message
+				: streamFailureMessage(info, detailFor(err));
+	return new StreamFailureError(message, info);
+}
+
+/**
+ * The stop reason and error text an AssistantMessage gets for a Claude-plan error. Pair it with the
+ * `provider_stream_failure` diagnostic (recordStreamFailure with {@link claudePlanErrorToStreamFailure}'s error) so the
+ * retry and usage-limit logic sees the structured kind too.
+ */
+export function claudePlanErrorToStopReason(err: ClaudePlanError): {
 	stopReason: "error" | "aborted";
 	errorMessage: string;
 } {
-	if (error.kind === "aborted") return { stopReason: "aborted", errorMessage: "Request was aborted" };
-	const qualifier = error.status !== undefined ? ` (${error.status})` : "";
-	return { stopReason: "error", errorMessage: `${KIND_LABELS[error.kind]}${qualifier}: ${error.message}` };
+	if (err.kind === "aborted") return { stopReason: "aborted", errorMessage: "Request was aborted" };
+	return { stopReason: "error", errorMessage: claudePlanErrorToStreamFailure(err).message };
 }

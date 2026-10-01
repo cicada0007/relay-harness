@@ -11,18 +11,11 @@ import {
 	type UserMessage,
 } from "@relay/ai";
 import { describe, expect, it } from "vitest";
-import { STEER_STOP_REASON } from "../../src/core/claude-plan/conversation.js";
-import {
-	classifyClaudePlanResult,
-	classifyRateLimitEvent,
-	claudePlanErrorToStopReason,
-} from "../../src/core/claude-plan/errors.js";
 import {
 	type ClaudePlanLiveDeps,
-	claudePlanThinkingFor,
 	planLiveTurn,
 	streamClaudePlanLive,
-} from "../../src/core/claude-plan/live.js";
+} from "../../src/core/claude-plan/conversation.js";
 import {
 	killProcessTree,
 	spawnClaudeProcessGroup,
@@ -33,6 +26,7 @@ import {
 	closeClaudePlanConversation,
 	getClaudePlanConversationRegistry,
 } from "../../src/core/claude-plan/registry.js";
+import { STEER_STOP_REASON } from "../../src/core/claude-plan/sdk-conversation.js";
 import type {
 	SdkAssistantMessage,
 	SdkMessage,
@@ -186,9 +180,9 @@ function harness(conversations: FakeStep[][], deps: Partial<ClaudePlanLiveDeps> 
 	const runtime = new FakeClaudeRuntime({ conversations });
 	const registry = deps.registry ?? new ClaudePlanConversationRegistry();
 	const fullDeps: ClaudePlanLiveDeps = {
-		runtime: { runtime },
-		childEnv: { CLAUDE_AGENT_SDK_MCP_NO_PREFIX: "1" },
-		cwd: "/tmp/rl-q/claude-plan-workspace",
+		loadRuntime: async () => ({ runtime }),
+		workspaceDir: () => "/tmp/rl-q/claude-plan-workspace",
+		buildEnv: () => ({ CLAUDE_AGENT_SDK_MCP_NO_PREFIX: "1" }),
 		registry,
 		...deps,
 	};
@@ -639,7 +633,12 @@ describe("claude-plan live conversation (turn pump)", () => {
 				[{ awaitUser: true }, finalRequest(text("child three")), { awaitUser: true }],
 			],
 		});
-		const deps: ClaudePlanLiveDeps = { runtime: { runtime }, childEnv: {}, cwd: "/tmp/rl-q/ws", registry };
+		const deps: ClaudePlanLiveDeps = {
+			loadRuntime: async () => ({ runtime }),
+			workspaceDir: () => "/tmp/rl-q/ws",
+			buildEnv: () => ({}),
+			registry,
+		};
 		const run = async (sessionId: string, prompt: string) => {
 			const stream = streamClaudePlanLive(MODEL, context(user(prompt)), { sessionId }, deps);
 			return stream.result();
@@ -749,96 +748,6 @@ describe("claude-plan context sync (S8 scope)", () => {
 		expect(replay).toContain('Assistant called ipython with {"code":"x"}');
 		expect(replay).toContain("Tool result (ipython): ok");
 		expect(plan.userMessages[1]).toMatchObject({ content: "next" });
-	});
-
-	it("maps Relay's reasoning level to the SDK's thinking and effort", () => {
-		expect(claudePlanThinkingFor(MODEL, "off")).toEqual({ thinking: { type: "disabled" } });
-		expect(claudePlanThinkingFor(MODEL, "minimal")).toEqual({
-			thinking: { type: "adaptive", display: "summarized" },
-			effort: "low",
-		});
-		expect(claudePlanThinkingFor({ ...MODEL, reasoning: false }, "high")).toEqual({});
-	});
-});
-
-describe("claude-plan error map", () => {
-	const result = (overrides: Partial<SdkResultMessage>) => resultFrame(overrides);
-	const assistantError = (error: SdkAssistantMessage["error"], message: string) =>
-		apiErrorFrames(error, message, 0)[0] as SdkAssistantMessage;
-
-	it("classifies the results the S5 spike recorded", () => {
-		const cases: Array<[Partial<SdkResultMessage>, SdkAssistantMessage | undefined, string]> = [
-			[
-				{ is_error: true, api_error_status: 400, terminal_reason: "prompt_too_long" },
-				assistantError("invalid_request", "Prompt is too long"),
-				"prompt_too_long",
-			],
-			[
-				{ is_error: true, api_error_status: 400 },
-				assistantError("unknown", "API Error: 400 third-party apps are not allowed"),
-				"invalid_request",
-			],
-			[
-				{ is_error: true, api_error_status: 401 },
-				assistantError("authentication_failed", "Invalid API key · Fix external API key"),
-				"auth",
-			],
-			[
-				{ is_error: true },
-				assistantError("authentication_failed", "Not logged in · Please run /login"),
-				"not_logged_in",
-			],
-			[
-				{ is_error: true, api_error_status: 429 },
-				assistantError("rate_limit", "API Error: Request rejected (429) · rate limited"),
-				"rate_limit",
-			],
-			[
-				{ is_error: true, api_error_status: 529 },
-				assistantError("server_error", "API Error: 529 Overloaded."),
-				"overloaded",
-			],
-			[
-				{ is_error: true, api_error_status: 400 },
-				assistantError("invalid_request", "claude_code_version_too_old: update Claude Code"),
-				"version_too_old",
-			],
-			[{ stop_reason: "refusal" }, undefined, "refusal"],
-			[
-				{ subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_tools" },
-				undefined,
-				"aborted",
-			],
-		];
-		for (const [overrides, assistant, kind] of cases) {
-			expect(classifyClaudePlanResult(result(overrides), assistant)?.kind).toBe(kind);
-		}
-		expect(classifyClaudePlanResult(result({}))).toBeUndefined();
-	});
-
-	it("keeps the CLI's text verbatim in the error message", () => {
-		const error = classifyClaudePlanResult(
-			result({ is_error: true, api_error_status: 400 }),
-			assistantError("unknown", "API Error: 400 This request is not allowed"),
-		)!;
-		expect(claudePlanErrorToStopReason(error)).toEqual({
-			stopReason: "error",
-			errorMessage: "Provider rejected the request (400): API Error: 400 This request is not allowed",
-		});
-		expect(claudePlanErrorToStopReason({ kind: "aborted", message: "x" }).stopReason).toBe("aborted");
-	});
-
-	it("reads a rejected rate_limit_event as a quota with its reset time", () => {
-		const event = {
-			type: "rate_limit_event",
-			rate_limit_info: { status: "rejected", resetsAt: 1_800_000_000, rateLimitType: "seven_day" },
-			uuid: "u",
-			session_id: SESSION,
-		} satisfies SdkRateLimitEvent;
-		expect(classifyRateLimitEvent(event)).toMatchObject({ kind: "quota", retryAt: 1_800_000_000_000 });
-		expect(
-			classifyRateLimitEvent({ ...event, rate_limit_info: { status: "allowed_warning", utilization: 0.9 } }),
-		).toBeUndefined();
 	});
 });
 

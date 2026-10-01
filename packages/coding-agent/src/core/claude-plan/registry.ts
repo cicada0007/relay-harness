@@ -8,7 +8,7 @@
  * (finished turns, nothing parked) are closed least recently used first. At the hard ceiling of streaming
  * conversations a new turn fails at once with an error the caller (an rlm parent's tool) sees, instead of waiting.
  */
-import type { SdkConversation, SdkConversationState } from "./conversation.js";
+import type { SdkConversation, SdkConversationState } from "./sdk-conversation.js";
 
 export interface ClaudePlanRegistryLimits {
 	/** Live processes above which idle conversations are closed, least recently used first. */
@@ -75,6 +75,8 @@ export class ClaudePlanConversationRegistry {
 	async create(sessionId: string, start: () => SdkConversation): Promise<SdkConversation> {
 		await this.close(sessionId);
 		await this.evictIdle(this.limits.softCap - 1);
+		// Checked again here: a concurrent turn may have started streaming while the runtime loaded.
+		this.assertCanStream();
 		const conversation = start();
 		this.conversations.set(sessionId, conversation);
 		conversation.onStateChange((state) => {
