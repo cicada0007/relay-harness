@@ -233,7 +233,7 @@ describe("install", () => {
 		const args = calls.args[0];
 		expect(args.slice(0, 2)).toEqual(["ci", "--prefix"]);
 		expect(args[2]).not.toBe(installDir);
-		expect(args).toEqual(runtimeNpmArgs(args[2]));
+		expect(args).toEqual(runtimeNpmArgs(args[2], `${args[2]}-npm-cache`));
 		expect(args).toEqual(expect.arrayContaining(["--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund"]));
 		const lock = calls.locks[0];
 		expect(lock.packages[""].dependencies).toEqual({

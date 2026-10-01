@@ -170,12 +170,18 @@ export function runtimeInstallFiles(platform: string): { packageJson: object; lo
 	return { packageJson: { ...CLAUDE_AGENT_SDK_RUNTIME_PACKAGE_JSON, dependencies }, lock };
 }
 
-/** The npm arguments for an install into `dir`. */
-export function runtimeNpmArgs(dir: string): string[] {
+/**
+ * The npm arguments for an install into `dir`. `npm ci` rather than `npm install <spec>`: it installs exactly the
+ * shipped lockfile, refuses when package.json and the lock disagree, never rewrites the lock, and checks every tarball
+ * against the lock's sha512. A throwaway `cache` keeps the ~95 MB download out of the person's ~/.npm.
+ */
+export function runtimeNpmArgs(dir: string, cacheDir: string): string[] {
 	return [
 		"ci",
 		"--prefix",
 		dir,
+		"--cache",
+		cacheDir,
 		"--ignore-scripts",
 		"--legacy-peer-deps",
 		"--omit=optional",
@@ -522,17 +528,22 @@ async function installInto(
 	compromised: () => Error | undefined,
 ): Promise<ClaudeAgentSdkRuntime> {
 	const temp = await mkdtemp(join(root, `.tmp-${CLAUDE_AGENT_SDK_VERSION}-`));
+	const cacheDir = `${temp}-npm-cache`;
 	try {
 		const { packageJson, lock } = runtimeInstallFiles(platform);
 		await writeFile(join(temp, "package.json"), `${JSON.stringify(packageJson, null, 2)}\n`);
 		await writeFile(join(temp, "package-lock.json"), `${JSON.stringify(lock, null, 2)}\n`);
 		const runNpm = options.runNpm ?? defaultNpmRunner;
 		const started = Date.now();
-		const result = await runNpm(options.npmCommand?.length ? options.npmCommand : ["npm"], runtimeNpmArgs(temp), {
-			cwd: temp,
-			env: options.npmEnv ?? npmChildEnv(process.env),
-			signal: options.signal,
-		});
+		const result = await runNpm(
+			options.npmCommand?.length ? options.npmCommand : ["npm"],
+			runtimeNpmArgs(temp, cacheDir),
+			{
+				cwd: temp,
+				env: options.npmEnv ?? npmChildEnv(process.env),
+				signal: options.signal,
+			},
+		);
 		if (result.code !== 0) {
 			const detail = (result.stderr || result.stdout).trim().split("\n").slice(-12).join("\n");
 			throw new ClaudePlanRuntimeError(
@@ -558,6 +569,7 @@ async function installInto(
 		return runtime;
 	} finally {
 		await removeQuietly(temp);
+		await removeQuietly(cacheDir);
 	}
 }
 

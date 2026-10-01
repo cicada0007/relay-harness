@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildClaudePlanEnv } from "../../src/core/claude-plan/env.js";
 
 const SECRETS: Record<string, string> = {
-	ANTHROPIC_API_KEY: "sk-ant-api-planted",
+	ANTHROPIC_API_KEY: "planted-anthropic-key",
 	ANTHROPIC_AUTH_TOKEN: "planted",
 	ANTHROPIC_BASE_URL: "https://gateway.example.com",
 	ANTHROPIC_OAUTH_TOKEN: "planted",
@@ -14,7 +14,7 @@ const SECRETS: Record<string, string> = {
 	CLAUDE_CODE_USE_FOUNDRY: "1",
 	CLAUDE_CODE_EXTRA_BODY: "{}",
 	CLAUDECODE: "1",
-	OPENAI_API_KEY: "sk-proj-planted",
+	OPENAI_API_KEY: "planted-openai-key",
 	OPENROUTER_API_KEY: "planted",
 	GEMINI_API_KEY: "planted",
 	AWS_ACCESS_KEY_ID: "planted",
@@ -36,17 +36,17 @@ const SECRETS: Record<string, string> = {
 };
 
 const ALLOWED: Record<string, string> = {
-	HOME: "/home/test",
+	HOME: "/h/test",
 	PATH: "/usr/bin:/bin",
 	TMPDIR: "/tmp/x",
 	LANG: "en_US.UTF-8",
 	LC_ALL: "en_US.UTF-8",
 	TERM: "xterm-256color",
-	XDG_CONFIG_HOME: "/home/test/.config",
+	XDG_CONFIG_HOME: "/h/test/.config",
 	HTTPS_PROXY: "http://proxy:8080",
 	no_proxy: "localhost",
 	NODE_EXTRA_CA_CERTS: "/etc/ca.pem",
-	CLAUDE_CONFIG_DIR: "/home/test/.claude-work",
+	CLAUDE_CONFIG_DIR: "/h/test/.claude-work",
 };
 
 describe("buildClaudePlanEnv", () => {
@@ -126,7 +126,7 @@ describe("buildClaudePlanEnv", () => {
 
 	it("uses process.env when no parent is given, still filtered", () => {
 		const previous = process.env.ANTHROPIC_API_KEY;
-		process.env.ANTHROPIC_API_KEY = "sk-ant-api-from-process";
+		process.env.ANTHROPIC_API_KEY = "planted-from-process";
 		try {
 			expect(buildClaudePlanEnv({ relayVersion: "1" }).ANTHROPIC_API_KEY).toBeUndefined();
 		} finally {
