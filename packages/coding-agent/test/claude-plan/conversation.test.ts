@@ -1025,72 +1025,85 @@ describe.skipIf(process.platform === "win32")("claude-plan process tree", () => 
 });
 
 describe("deleting a session whose /fork copy still resumes its Claude Code transcript", () => {
-	it("keeps the transcript the fork names, removes the rest, and the fork resumes losslessly", async () => {
-		const root = mkdtempSync(join(tmpdir(), "cp-fork-"));
-		const configDir = join(root, "claude-config");
-		const sessionsDir = join(root, "sessions");
-		const events: ClaudePlanConversationEvent[] = [];
-		const h = harness(
-			[
-				[{ awaitUser: true }, finalRequest(text("First."))],
-				[{ awaitUser: true }, finalRequest(text("Resumed."))],
-			],
-			{
-				// The real transcript check, on a scratch Claude config dir.
-				hasTranscript: (state) => claudeTranscriptHasEntry(configDir, state.sdkSessionId, state.leafUuid),
-				onConversationEvent: (event) => events.push(event),
-			},
-		);
-		try {
-			const prompt = user("Hello.");
-			const first = await h.turn(context(prompt));
-			const state = readClaudePlanState(first)!;
-			expect(state).toBeDefined();
-			// What Claude Code wrote for that turn: the transcript, holding the entry the fork resumes at.
-			const transcripts = join(configDir, "projects", "workspace");
-			mkdirSync(transcripts, { recursive: true });
-			writeFileSync(join(transcripts, `${state.sdkSessionId}.jsonl`), `{"uuid":"${state.leafUuid}"}\n`);
-			const onlyOriginal = "0d4b7c1e-2f3a-4b5c-8d6e-7f8091a2b3c4";
-			writeFileSync(join(transcripts, `${onlyOriginal}.jsonl`), "{}\n");
-
-			const original = SessionManager.create(join(root, "project"), sessionsDir);
-			original.appendMessage(prompt);
-			original.appendMessage(first);
-			const fork = SessionManager.forkFrom(original.getSessionFile()!, join(root, "project"), sessionsDir);
-			const forkFile = fork.getSessionFile()!;
-			// After the fork the original went on and reseeded: a transcript only it used, which goes with it.
-			original.appendCustomEntry("claude_plan_conversation", { action: "reseed", sdkSessionId: onlyOriginal });
-
-			const asked: string[][] = [];
-			const result = await deleteSessionFile(original.getSessionFile()!, {
-				deleteClaudePlanTranscripts: async (ids) => {
-					asked.push(ids);
-					return deleteClaudePlanTranscripts(ids, {
-						loadDeleteSession: async () => async (id) => rmSync(findClaudeTranscript(configDir, id)!),
-					});
+	it.each([
+		["in the same sessions folder", false],
+		["in another cwd's sessions folder", true],
+	])(
+		"keeps the transcript a fork %s names, removes the rest, and the fork resumes losslessly",
+		async (_where, otherCwd) => {
+			const root = mkdtempSync(join(tmpdir(), "cp-fork-"));
+			const configDir = join(root, "claude-config");
+			const sessionsRoot = join(root, "sessions");
+			const sessionsDir = otherCwd ? join(sessionsRoot, "project-a") : sessionsRoot;
+			const forkDir = otherCwd ? join(sessionsRoot, "project-b") : sessionsRoot;
+			const events: ClaudePlanConversationEvent[] = [];
+			const h = harness(
+				[
+					[{ awaitUser: true }, finalRequest(text("First."))],
+					[{ awaitUser: true }, finalRequest(text("Resumed."))],
+				],
+				{
+					// The real transcript check, on a scratch Claude config dir.
+					hasTranscript: (state) => claudeTranscriptHasEntry(configDir, state.sdkSessionId, state.leafUuid),
+					onConversationEvent: (event) => events.push(event),
 				},
-			});
-			expect(result.ok).toBe(true);
-			expect(asked).toEqual([[onlyOriginal]]);
-			expect(findClaudeTranscript(configDir, onlyOriginal)).toBeUndefined();
-			expect(claudeTranscriptHasEntry(configDir, state.sdkSessionId, state.leafUuid)).toBe(true);
+			);
+			try {
+				const prompt = user("Hello.");
+				const first = await h.turn(context(prompt));
+				const state = readClaudePlanState(first)!;
+				expect(state).toBeDefined();
+				// What Claude Code wrote for that turn: the transcript, holding the entry the fork resumes at.
+				const transcripts = join(configDir, "projects", "workspace");
+				mkdirSync(transcripts, { recursive: true });
+				writeFileSync(join(transcripts, `${state.sdkSessionId}.jsonl`), `{"uuid":"${state.leafUuid}"}\n`);
+				const onlyOriginal = "0d4b7c1e-2f3a-4b5c-8d6e-7f8091a2b3c4";
+				writeFileSync(join(transcripts, `${onlyOriginal}.jsonl`), "{}\n");
 
-			// The fork, after a restart: no live conversation, so it resumes the transcript at the leaf.
-			await h.registry.closeAll();
-			const restored = SessionManager.open(forkFile, sessionsDir).buildSessionContext().messages;
-			const next = user("And then?");
-			const second = await h.turn(context(...(restored as Context["messages"]), next));
-			expect(second.content).toEqual([{ type: "text", text: "Resumed." }]);
-			expect(h.port(1).options).toMatchObject({ resume: state.sdkSessionId, resumeSessionAt: state.leafUuid });
-			// Lossless: only the new prompt is sent, no replay of the history.
-			expect(h.port(1).sent).toHaveLength(1);
-			expect(JSON.stringify(h.port(1).sent[0].message.content)).toContain("And then?");
-			expect(JSON.stringify(h.port(1).sent[0].message.content)).not.toContain("Hello.");
-			expect(events.map((event) => event.action)).toEqual(["start", "resume"]);
-			expect(existsSync(forkFile)).toBe(true);
-		} finally {
-			await h.registry.closeAll();
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
+				const original = SessionManager.create(join(root, "project"), sessionsDir);
+				original.appendMessage(prompt);
+				original.appendMessage(first);
+				const fork = SessionManager.forkFrom(
+					original.getSessionFile()!,
+					join(root, otherCwd ? "project-b" : "project"),
+					forkDir,
+				);
+				const forkFile = fork.getSessionFile()!;
+				// After the fork the original went on and reseeded: a transcript only it used, which goes with it.
+				original.appendCustomEntry("claude_plan_conversation", { action: "reseed", sdkSessionId: onlyOriginal });
+
+				const asked: string[][] = [];
+				const result = await deleteSessionFile(original.getSessionFile()!, {
+					sessionsRoot,
+					deleteClaudePlanTranscripts: async (ids) => {
+						asked.push(ids);
+						return deleteClaudePlanTranscripts(ids, {
+							loadDeleteSession: async () => async (id) => rmSync(findClaudeTranscript(configDir, id)!),
+						});
+					},
+				});
+				expect(result.ok).toBe(true);
+				expect(asked).toEqual([[onlyOriginal]]);
+				expect(findClaudeTranscript(configDir, onlyOriginal)).toBeUndefined();
+				expect(claudeTranscriptHasEntry(configDir, state.sdkSessionId, state.leafUuid)).toBe(true);
+
+				// The fork, after a restart: no live conversation, so it resumes the transcript at the leaf.
+				await h.registry.closeAll();
+				const restored = SessionManager.open(forkFile, forkDir).buildSessionContext().messages;
+				const next = user("And then?");
+				const second = await h.turn(context(...(restored as Context["messages"]), next));
+				expect(second.content).toEqual([{ type: "text", text: "Resumed." }]);
+				expect(h.port(1).options).toMatchObject({ resume: state.sdkSessionId, resumeSessionAt: state.leafUuid });
+				// Lossless: only the new prompt is sent, no replay of the history.
+				expect(h.port(1).sent).toHaveLength(1);
+				expect(JSON.stringify(h.port(1).sent[0].message.content)).toContain("And then?");
+				expect(JSON.stringify(h.port(1).sent[0].message.content)).not.toContain("Hello.");
+				expect(events.map((event) => event.action)).toEqual(["start", "resume"]);
+				expect(existsSync(forkFile)).toBe(true);
+			} finally {
+				await h.registry.closeAll();
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
 });

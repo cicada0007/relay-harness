@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readFileSync } from "node:fs";
 import { rm, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { getSessionsDir } from "../config.js";
 import { claudePlanSessionIdsIn } from "./claude-plan/conversation-events.js";
 import { getSessionArtifactPathForFile } from "./session-manager.js";
 
@@ -11,6 +12,8 @@ export interface DeleteSessionFileOptions {
 	afterFileRemoved?: () => void;
 	/** Removes the Claude Code transcripts the session used; defaults to claude-plan/cleanup.ts (tests replace it). */
 	deleteClaudePlanTranscripts?: (sdkSessionIds: string[]) => Promise<unknown>;
+	/** Where other sessions that may share a transcript live; defaults to the sessions root (getSessionsDir()). */
+	sessionsRoot?: string;
 }
 
 /**
@@ -68,28 +71,50 @@ function claudePlanTranscriptsOf(sessionPath: string): string[] {
 	}
 }
 
-/**
- * The Claude Code session ids the other session files in the same folder still name. A `/fork` copy (or any session
- * forked from this one) carries the same providerState, so it resumes those transcripts; deleting them would make it
- * reseed.
- */
-function claudePlanTranscriptsReferencedElsewhere(sessionPath: string): Set<string> {
-	const ids = new Set<string>();
-	const dir = dirname(sessionPath);
-	const own = resolve(sessionPath);
-	let names: string[];
+/** How deep the search for other session files goes under a folder (per-cwd folders, child-session folders). */
+const SESSION_SEARCH_DEPTH = 4;
+
+/** Every `.jsonl` under `dir`, `depth` levels down at most; symbolic links are not followed. */
+function sessionFilesUnder(dir: string, depth: number, into: Set<string>): void {
+	let entries: Dirent[];
 	try {
-		names = readdirSync(dir);
+		entries = readdirSync(dir, { withFileTypes: true });
 	} catch {
-		return ids;
+		return;
 	}
-	for (const name of names) {
-		if (!name.endsWith(".jsonl")) continue;
-		const path = join(dir, name);
-		if (resolve(path) === own) continue;
-		for (const id of claudePlanTranscriptsOf(path)) ids.add(id);
+	for (const entry of entries) {
+		const path = join(dir, entry.name);
+		if (entry.isFile() && entry.name.endsWith(".jsonl")) into.add(resolve(path));
+		else if (entry.isDirectory() && depth > 0) sessionFilesUnder(path, depth - 1, into);
 	}
-	return ids;
+}
+
+/**
+ * Which of `ids` another session file still names: in the deleted session's own folder and anywhere under the sessions
+ * root (every cwd's folder). A `/fork` copy, in this folder or another cwd's, carries the same providerState and
+ * resumes those transcripts; deleting them would make it reseed.
+ */
+function claudePlanTranscriptsReferencedElsewhere(
+	sessionPath: string,
+	ids: readonly string[],
+	sessionsRoot: string,
+): Set<string> {
+	const files = new Set<string>();
+	sessionFilesUnder(dirname(sessionPath), 0, files);
+	sessionFilesUnder(sessionsRoot, SESSION_SEARCH_DEPTH, files);
+	files.delete(resolve(sessionPath));
+	const stillUsed = new Set<string>();
+	for (const file of files) {
+		if (stillUsed.size === ids.length) break;
+		let text: string;
+		try {
+			text = readFileSync(file, "utf8");
+		} catch {
+			continue;
+		}
+		for (const id of ids) if (text.includes(id)) stillUsed.add(id);
+	}
+	return stillUsed;
 }
 
 /**
@@ -108,9 +133,15 @@ export async function deleteSessionFile(
 		options.afterFileRemoved?.();
 		await deleteSessionArtifacts(sessionPath);
 		// The Claude Code transcripts the session used on the Claude plan route go with it (best effort), except those
-		// another session in the same folder (a fork) still resumes.
+		// another session (a fork, in any cwd's folder) still resumes.
 		const stillUsed =
-			claudeTranscripts.length > 0 ? claudePlanTranscriptsReferencedElsewhere(sessionPath) : new Set();
+			claudeTranscripts.length > 0
+				? claudePlanTranscriptsReferencedElsewhere(
+						sessionPath,
+						claudeTranscripts,
+						options.sessionsRoot ?? getSessionsDir(),
+					)
+				: new Set<string>();
 		const removable = claudeTranscripts.filter((id) => !stillUsed.has(id));
 		if (removable.length > 0) {
 			const remove =
