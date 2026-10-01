@@ -193,13 +193,7 @@ choose_npm_prefix() {
 npm_prefix_is_writable() {
 	npm_prefix_dir="$1"
 	relay_dir_is_writable "$npm_prefix_dir/lib/node_modules" || return 1
-	relay_dir_is_writable "$npm_prefix_dir/bin" || return 1
-	# An earlier `sudo npm install -g` leaves a root-owned package folder inside
-	# a prefix that is otherwise the user's (Homebrew), and npm cannot replace it.
-	if [ -e "$npm_prefix_dir/lib/node_modules/$relay_package" ]; then
-		[ -w "$npm_prefix_dir/lib/node_modules/$relay_package" ] || return 1
-	fi
-	return 0
+	relay_dir_is_writable "$npm_prefix_dir/bin"
 }
 
 # Whether npm could create or write to this folder: the folder itself when it
