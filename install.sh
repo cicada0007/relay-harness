@@ -60,6 +60,8 @@ relay_screen_render_lab_width=0
 relay_screen_compact=0
 relay_download_dir=
 relay_bootstrap_kernel_on_install=0
+relay_system_npm_prefix=
+relay_user_npm_prefix=
 relay_screen_title=
 relay_screen_status=
 relay_screen_detail=
@@ -106,6 +108,8 @@ main() {
 		fi
 	fi
 
+	choose_npm_prefix
+
 	version="$(resolve_relay_version "$@")"
 	tarball_name="$relay_package-$version.tgz"
 	tarball_url="$relay_base_url/releases/v$version/$tarball_name"
@@ -126,25 +130,113 @@ main() {
 
 	if [ "${RELAY_NODE_INSTALLED_STANDALONE:-0}" = 1 ]; then
 		relay_screen "Relay installed" "" "Checking your shell PATH." ""
-		configure_standalone_node_path
+		configure_relay_path "$RELAY_STANDALONE_NODE_BIN" "standalone Node.js" "Relay standalone Node.js"
+	elif [ -n "$relay_user_npm_prefix" ]; then
+		if [ "$relay_screen_enabled" != 1 ]; then
+			print_user_npm_prefix_note
+		fi
+		relay_screen "Relay installed" "" "Checking your shell PATH." ""
+		configure_relay_path "$relay_user_npm_prefix/bin" "Relay's npm folder" "Relay npm folder"
+		if [ "$relay_screen_enabled" = 1 ]; then
+			relay_restore_terminal
+			printf '\n'
+			print_user_npm_prefix_note
+		fi
 	elif command -v "$relay_cmd" >/dev/null 2>&1; then
 		print_relay_welcome
+	elif relay_npm_bin=$(relay_npm_bin_dir); then
+		configure_relay_path "$relay_npm_bin" "npm's global bin folder" "Relay: npm global bin folder"
 	else
 		if [ "$relay_screen_enabled" = 1 ]; then
 			relay_screen "Relay installed" "" "PATH update needed for $relay_cmd." ""
 			relay_restore_terminal
-		else
-			printf '\nRelay was installed successfully.\n'
 		fi
-		cat <<EOF
-The $relay_cmd command was installed, but it is not on your PATH yet.
-Check npm's global bin directory with:
-
-  npm bin -g
-
-Then add that directory to your shell PATH.
-EOF
+		printf '\nThe %s command was installed, but it is not on your PATH yet.\n' "$relay_cmd"
+		printf 'Add the bin folder inside the path printed by "npm prefix -g" to your shell PATH.\n'
 	fi
+}
+
+# npm installs -g packages into its prefix. When root owns that prefix, which is
+# the case for Node from the nodejs.org installer on macOS, for distro or
+# NodeSource Node on Linux, and for the Node this script installs with apt or
+# apk, npm fails with EACCES and advises running as root. Find that out before
+# npm runs and install into a folder this account owns instead. npm's own
+# configuration is left alone: the folder is passed with --prefix to this one
+# install, and `relay update` infers the same --prefix from where it runs.
+choose_npm_prefix() {
+	if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+		return 0
+	fi
+	npm_global_prefix=$(npm prefix -g 2>/dev/null) || return 0
+	[ -n "$npm_global_prefix" ] || return 0
+	if npm_prefix_is_writable "$npm_global_prefix"; then
+		return 0
+	fi
+
+	if [ -z "${HOME:-}" ]; then
+		relay_restore_terminal
+		printf '\nerror: npm installs global packages into %s, which this account cannot write to,\n' "$npm_global_prefix" >&2
+		printf 'and HOME is not set, so there is no folder of your own to install into instead.\n' >&2
+		printf 'Set HOME, or point npm at a folder you own with NPM_CONFIG_PREFIX, then run this installer again.\n' >&2
+		exit 1
+	fi
+
+	relay_system_npm_prefix="$npm_global_prefix"
+	relay_user_npm_prefix="$HOME/.relay/npm-global"
+	if [ "$relay_screen_enabled" != 1 ]; then
+		printf 'npm installs global packages into %s, which this account cannot write to.\n' "$relay_system_npm_prefix"
+		printf 'Relay will install into %s instead. It does not use sudo\n' "$(relay_display_path "$relay_user_npm_prefix")"
+		printf 'and does not change npm'"'"'s settings.\n\n'
+	fi
+}
+
+npm_prefix_is_writable() {
+	npm_prefix_dir="$1"
+	relay_dir_is_writable "$npm_prefix_dir/lib/node_modules" || return 1
+	relay_dir_is_writable "$npm_prefix_dir/bin" || return 1
+	# An earlier `sudo npm install -g` leaves a root-owned package folder inside
+	# a prefix that is otherwise the user's (Homebrew), and npm cannot replace it.
+	if [ -e "$npm_prefix_dir/lib/node_modules/$relay_package" ]; then
+		[ -w "$npm_prefix_dir/lib/node_modules/$relay_package" ] || return 1
+	fi
+	return 0
+}
+
+# Whether npm could create or write to this folder: the folder itself when it
+# exists, otherwise the nearest folder above it that does.
+relay_dir_is_writable() {
+	writable_target="$1"
+	while [ ! -e "$writable_target" ]; do
+		writable_parent=$(dirname "$writable_target")
+		[ "$writable_parent" != "$writable_target" ] || return 1
+		writable_target="$writable_parent"
+	done
+	[ -d "$writable_target" ] && [ -w "$writable_target" ]
+}
+
+relay_display_path() {
+	case "$1" in
+		"${HOME:-/nonexistent}"/*) printf '~/%s' "${1#"$HOME"/}" ;;
+		*) printf '%s' "$1" ;;
+	esac
+}
+
+print_user_npm_prefix_note() {
+	printf 'Relay is installed in %s, a folder this account owns, because\n' "$(relay_display_path "$relay_user_npm_prefix")"
+	printf 'npm'"'"'s global folder (%s) is not writable without sudo.\n' "$relay_system_npm_prefix"
+	printf '"%s update" keeps updating this copy. npm'"'"'s settings were not changed.\n\n' "$relay_cmd"
+}
+
+# Where npm put the command: Relay's own folder when the installer chose it,
+# otherwise npm's global bin folder. `npm bin -g` is gone since npm 9.
+relay_npm_bin_dir() {
+	if [ -n "$relay_user_npm_prefix" ]; then
+		printf '%s/bin' "$relay_user_npm_prefix"
+		return 0
+	fi
+	npm_bin_prefix=$(npm prefix -g 2>/dev/null) || return 1
+	[ -n "$npm_bin_prefix" ] || return 1
+	printf '%s/bin' "$npm_bin_prefix"
 }
 
 # The last thing a working install prints: a welcome, and what to do next. Only a
@@ -1328,10 +1420,17 @@ run_with_sudo() {
 	fi
 }
 
-configure_standalone_node_path() {
+# Put a bin folder this script installed into on the user's PATH: the standalone
+# Node.js folder, Relay's own npm folder, or npm's global bin folder. Asks before
+# it edits a shell profile; with no terminal to ask on, it prints the line to add.
+#   $1 the bin folder, $2 what to call it, $3 the comment written above the line
+configure_relay_path() {
+	relay_path_bin="$1"
+	relay_path_label="$2"
+	relay_path_comment="$3"
 	if original_relay_path=$(resolve_relay_with_original_path); then
 		case "$original_relay_path" in
-			"$RELAY_STANDALONE_NODE_BIN/"*)
+			"$relay_path_bin/"*)
 				print_relay_welcome
 				return 0
 				;;
@@ -1339,14 +1438,14 @@ configure_standalone_node_path() {
 		if [ "$relay_screen_enabled" = 1 ]; then
 			relay_screen "Relay installed" "" "PATH update needed for $relay_cmd." ""
 		else
-			printf '%s was installed, but your shell is not using that install yet.\n' "$relay_cmd"
+			printf '%s was installed in %s, but your shell is not using that install yet.\n' "$relay_cmd" "$relay_path_bin"
 			printf 'Your shell currently resolves %s to: %s\n' "$relay_cmd" "$original_relay_path"
 		fi
 	else
 		if [ "$relay_screen_enabled" = 1 ]; then
 			relay_screen "Relay installed" "" "PATH update needed for $relay_cmd." ""
 		else
-			printf '%s was installed, but your shell is not using that install yet.\n' "$relay_cmd"
+			printf '%s was installed in %s, but your shell is not using that install yet.\n' "$relay_cmd" "$relay_path_bin"
 		fi
 	fi
 
@@ -1355,21 +1454,21 @@ configure_standalone_node_path() {
 			relay_restore_terminal
 			printf '\n'
 		fi
-		print_standalone_path_manual_instructions
+		print_relay_path_manual_instructions
 		return 0
 	}
 
-	if shell_profile_has_standalone_node_path "$profile"; then
+	if shell_profile_has_relay_path "$profile"; then
 		if [ "$relay_screen_enabled" = 1 ]; then
 			relay_screen "Relay installed" "" "Run: $(relay_source_profile_command "$profile")" ""
 		else
-			printf '%s already contains %s.\n' "$profile" "$RELAY_STANDALONE_NODE_BIN"
+			printf '%s already contains %s.\n' "$profile" "$relay_path_bin"
 			printf 'Restart your shell or run: %s\n' "$(relay_source_profile_command "$profile")"
 		fi
 		return 0
 	fi
 
-	prompt_add_standalone_node_path "$profile"
+	prompt_add_relay_path "$profile"
 }
 
 resolve_relay_with_original_path() {
@@ -1414,48 +1513,48 @@ detect_shell_profile() {
 	esac
 }
 
-shell_profile_has_standalone_node_path() {
+shell_profile_has_relay_path() {
 	profile="$1"
-	[ -f "$profile" ] && grep -F "$RELAY_STANDALONE_NODE_BIN" "$profile" >/dev/null 2>&1
+	[ -f "$profile" ] && grep -F "$relay_path_bin" "$profile" >/dev/null 2>&1
 }
 
-prompt_add_standalone_node_path() {
+prompt_add_relay_path() {
 	profile="$1"
-	path_line=$(standalone_node_path_line)
+	path_line=$(relay_path_line)
 
 	if ! relay_prompt_yes_no \
-		"Add standalone Node.js to your PATH?" \
+		"Add $relay_path_label to your PATH?" \
 		"Updates $profile so future shells can run $relay_cmd." \
 		"Update PATH? [Y/n]"; then
 		if [ "$relay_screen_enabled" = 1 ]; then
 			relay_restore_terminal
 			printf '\n'
 		fi
-		print_standalone_path_manual_instructions
+		print_relay_path_manual_instructions
 		return 0
 	fi
 
 	mkdir -p "$(dirname "$profile")"
 	{
-		printf '\n# Relay standalone Node.js\n'
+		printf '\n# %s\n' "$relay_path_comment"
 		printf '%s\n' "$path_line"
 	} >>"$profile"
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Relay installed" "" "Run: $(relay_source_profile_command "$profile")" ""
 	else
-		printf 'Added %s to %s.\n' "$RELAY_STANDALONE_NODE_BIN" "$profile"
+		printf 'Added %s to %s.\n' "$relay_path_bin" "$profile"
 		printf 'Restart your shell or run: %s\n' "$(relay_source_profile_command "$profile")"
 	fi
 }
 
-print_standalone_path_manual_instructions() {
+print_relay_path_manual_instructions() {
 	printf 'Add this to your shell profile to use %s from new shells:\n\n' "$relay_cmd"
-	printf '  %s\n' "$(standalone_node_path_line)"
+	printf '  %s\n' "$(relay_path_line)"
 	printf '\nThen restart your shell and run: %s\n' "$relay_cmd"
 }
 
-standalone_node_path_line() {
-	printf 'export PATH="%s:$PATH"' "$RELAY_STANDALONE_NODE_BIN"
+relay_path_line() {
+	printf 'export PATH="%s:$PATH"' "$relay_path_bin"
 }
 
 relay_shell_quote() {
@@ -1545,9 +1644,16 @@ confirm_install() {
 	version="$1"
 	tarball_url="$2"
 
+	install_question="Install Relay v$version globally with npm?"
+	install_detail="Downloads the verified release and runs npm install -g."
+	if [ -n "$relay_user_npm_prefix" ]; then
+		install_question="Install Relay v$version for this user with npm?"
+		install_detail="npm's global folder is not writable; installs into $(relay_display_path "$relay_user_npm_prefix")."
+	fi
+
 	if relay_prompt_yes_no \
-		"Install Relay v$version globally with npm?" \
-		"Downloads the verified release and runs npm install -g." \
+		"$install_question" \
+		"$install_detail" \
 		"Install? [Y/n]"; then
 		return 0
 	else
@@ -1651,7 +1757,14 @@ clear_stale_relay_alias() {
 # is a shell-profile problem the caller already handles further down, and it is
 # not a sign that the install is broken.
 verify_relay_runs() {
-	relay_bin=$(command -v "$relay_cmd" 2>/dev/null)
+	if [ -n "$relay_user_npm_prefix" ]; then
+		# The installer chose this folder, so the command must be in it.
+		relay_bin="$relay_user_npm_prefix/bin/$relay_cmd"
+	else
+		# `|| relay_bin=` matters: under `set -e` a bare failing assignment
+		# ended the script here, silently, whenever relay was not on PATH.
+		relay_bin=$(command -v "$relay_cmd" 2>/dev/null) || relay_bin=
+	fi
 
 	if [ -z "$relay_bin" ]; then
 		# A clean container often has npm's global bin outside PATH, and the
@@ -1659,8 +1772,7 @@ verify_relay_runs() {
 		# to mean "not checked": that is exactly how a broken install slipped
 		# through on the box that reported this. Ask npm where it put the
 		# command and test THAT.
-		relay_npm_bin=$(npm bin -g 2>/dev/null) || relay_npm_bin=
-		[ -n "$relay_npm_bin" ] || relay_npm_bin=$(npm prefix -g 2>/dev/null)/bin
+		relay_npm_bin=$(relay_npm_bin_dir) || return 0
 		[ -x "$relay_npm_bin/$relay_cmd" ] || return 0
 		relay_bin="$relay_npm_bin/$relay_cmd"
 	fi
@@ -1692,7 +1804,7 @@ Finalizing npm install."
 			"Installing Relay" \
 			"Installing Relay" \
 			"$npm_install_details" \
-			env RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1 RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1 RELAY_INSTALL_UV=1 npm install -g --no-fund --no-audit --loglevel=error --progress=false "$tarball_path"
+			run_relay_npm_install "$tarball_path" RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1 RELAY_BOOTSTRAP_KERNEL_ON_INSTALL=1 RELAY_INSTALL_UV=1
 	else
 		npm_install_details="Preparing global install.
 Linking command binaries.
@@ -1703,7 +1815,18 @@ Finalizing npm install."
 			"Installing Relay" \
 			"Installing Relay" \
 			"$npm_install_details" \
-			env RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1 npm install -g --no-fund --no-audit --loglevel=error --progress=false "$tarball_path"
+			run_relay_npm_install "$tarball_path" RELAY_BOOTSTRAP_TOOLS_ON_INSTALL=1
+	fi
+}
+
+#   $1 the tarball, then the environment assignments for npm's install scripts
+run_relay_npm_install() {
+	npm_tarball_path="$1"
+	shift
+	if [ -n "$relay_user_npm_prefix" ]; then
+		env "$@" npm install -g --prefix "$relay_user_npm_prefix" --no-fund --no-audit --loglevel=error --progress=false "$npm_tarball_path"
+	else
+		env "$@" npm install -g --no-fund --no-audit --loglevel=error --progress=false "$npm_tarball_path"
 	fi
 }
 
