@@ -192,7 +192,7 @@ describe("dispatch", () => {
 		expect(h.runtime.oneShots).toHaveLength(0);
 	});
 
-	it("passes the live path the same deps", async () => {
+	it("passes the live path the same deps, its runtime metered for Claude Code's overhead", async () => {
 		let seen: ClaudePlanStreamDeps | undefined;
 		const live: StreamClaudePlanLive = (model, _context, _options, deps) => {
 			seen = deps;
@@ -201,7 +201,11 @@ describe("dispatch", () => {
 		const h = harness([], live);
 		const tools = [{ name: "ipython", description: "Run Python", parameters: Type.Object({}) }];
 		await h.streamFn(MODEL, { messages: [user("hi")], tools }).result();
-		expect(seen).toBe(h.deps);
+		expect(seen?.workspaceDir).toBe(h.deps.workspaceDir);
+		expect(seen?.buildEnv).toBe(h.deps.buildEnv);
+		const loaded = await seen?.loadRuntime();
+		expect(loaded?.runtime).not.toBe(h.runtime);
+		expect(loaded?.runtime.runOnce).toBeTypeOf("function");
 	});
 });
 

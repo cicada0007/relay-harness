@@ -511,7 +511,7 @@ async function runAttempt(
 				task,
 				result.providerLimit,
 				record("interrupted", {
-					detail: `the model provider's usage limit: ${result.providerLimit.message}`,
+					detail: `${result.providerLimit.what ?? "the model provider's usage limit"}: ${result.providerLimit.message}`,
 				}),
 			);
 			return;
@@ -663,7 +663,7 @@ async function holdForProviderLimit(
 	await emit(options, log, saved, attemptFinished(held));
 	await emit(options, log, saved, {
 		type: "task.requeued",
-		reason: `the model provider's usage limit: ${limit.message}`,
+		reason: `${limit.what ?? "the model provider's usage limit"}: ${limit.message}`,
 	});
 	log(`${task.id} back in the queue, and the run stops: ${limit.message}`);
 }

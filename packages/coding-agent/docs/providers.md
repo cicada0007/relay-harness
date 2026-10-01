@@ -34,12 +34,26 @@ The ChatGPT sign-in waits for your browser on a local port bound to `127.0.0.1`.
 
 ### Claude
 
-Relay's Claude Pro/Max sign-in has been removed. Claude needs an Anthropic API key, Amazon Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming.
+Relay's Claude Pro/Max sign-in has been removed. Claude needs an Anthropic API key, Amazon Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is in preview behind a flag: see [Claude plan (preview)](#claude-plan-preview).
 
 - **Every Claude model runs on an Anthropic API key.** Run `/login`, choose Anthropic's API key and paste one, or set `ANTHROPIC_API_KEY`. [Amazon Bedrock](#amazon-bedrock) and OpenRouter (`OPENROUTER_API_KEY`) serve Claude too.
 - **A sign-in you had is deleted on the first start of 0.6.103.** Relay removes only the stored Claude sign-in from `~/.relay/agent/auth.json` (an Anthropic API key there is kept), says so once, and lifts the holds the old sign-in left on Fable 5.1, Opus 5.5 and Sonnet 5.5 in `model-health.json`.
 - **`ANTHROPIC_OAUTH_TOKEN` is no longer read**, and a Claude subscription token (`sk-ant-oat…`) pasted or set as an API key is refused with the same message instead of failing with a 401.
 - **Runs without a terminal** (`relay -p`, the daemon, the queue) that would have used the removed sign-in stop at once with the fix, instead of retrying.
+
+### Claude plan (preview)
+
+A preview, off unless `RELAY_CLAUDE_PLAN=1` is set in the environment, and Relay's model catalogue can switch it off again. It is not offered to everyone while Anthropic has not confirmed that a third-party app may use a Claude subscription this way.
+
+- **What it is.** Claude models run through your own Claude Code login, by way of Anthropic's official Claude Agent SDK and the Claude Code binary it ships. Relay never sees your Claude credentials: `~/.relay/agent/auth.json` holds only a marker that says to use Claude Code's login, and your email is never stored. Usage counts against your Claude plan's limits, which you share with your own Claude Code; programmatic and unattended use drains them faster.
+- **Signing in.** `/login`, then "Claude plan (signs in through Claude Code)", or `relay login claude`. Relay asks before it downloads the SDK runtime from npm (about 95 MB, Anthropic's software under Anthropic's terms). If Claude Code is already signed in, Relay asks whether to use that login; otherwise Anthropic's own `claude auth login` runs in your browser. The check after it makes no model call. The panel shows the command to run instead. `/logout` only stops Relay using the route; it offers `claude auth logout` and never runs it without asking.
+- **What a request carries.** The official Claude Code binary makes every request, never Relay, and Relay never presents itself as Claude Code. Each request has the SDK's identity line ("You are a Claude agent, built on Anthropic's Claude Agent SDK."), Anthropic's `x-anthropic-billing-header` (the Claude Code version and the `sdk-ts` entrypoint), Relay's system prompt as written, and an environment block Claude Code adds (working folder, git state, platform, OS, model and date). Relay's tools go through as MCP tools; Claude Code's own tools, memory, `CLAUDE.md` files and compaction are off.
+- **What it does not send.** Claude Code's nonessential traffic (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`): its telemetry and other calls besides the model requests. No Anthropic key, OAuth token or other provider key from your environment reaches the binary. Claude Code still writes its own `~/.claude.json` on each run, as it does when you use it.
+- **Models.** They are listed under "Claude plan". One the installed Claude Code is too old for is greyed out with "update Relay", and one Anthropic refuses as needing a newer Claude Code is set aside until the binary changes. With no Anthropic API key, the model team's Claude choices (`models.tiers` and its automatic candidates) run on the plan.
+- **Unattended use.** Autonomous mode, `/unattended` and `relay queue` on a Claude plan model are refused with a one-line explanation unless [`claude.allowUnattended`](settings.md#claude-plan-preview) is `true`. Interactive sessions never ask. Queue tasks on the plan run one at a time, and when the plan's limit is hit the task goes back to the queue without spending an attempt and the run stops; the run's report says when the limit resets.
+- **Cost.** Dollar figures are an estimate at API list price, and the panel and the TUI say so: you pay through your Claude plan. What Claude Code uses beyond Relay's own requests is written beside the reply as an `sdk_overhead_usage` entry in the session file and counted in the session's spend, the queue's spend ledger and [session cost reporting](settings.md#session-cost-reporting), but never in a goal's or an autonomous run's budget.
+- **Extensions.** `before_provider_request` and `after_provider_response` handlers never see these requests, since Claude Code sends them; Relay warns when such handlers are registered while a Claude plan model is active.
+- **Settings.** `claude.executable` runs your own Claude Code binary instead of the SDK's, and `claude.allowUnattended` allows unattended use. See [settings.md](settings.md#claude-plan-preview).
 
 ### GitHub Copilot
 

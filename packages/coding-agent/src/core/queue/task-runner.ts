@@ -1143,6 +1143,9 @@ function viabilityFrom(answer: ConsultAnswer): ViabilityAnswer {
 	}
 }
 
+/** The providerErrorType of a Claude plan call refused because another process holds the session's lock (S9). */
+export const CLAUDE_PLAN_SESSION_LOCKED = "claude_plan_session_locked";
+
 /**
  * The last model call's failure, when the session ended on one. A provider's usage limit is named as such, since the
  * session has already waited for it as long as it would (see `AgentSession`).
@@ -1165,6 +1168,13 @@ export function lastModelFailure(
 		}
 		const error = message.errorMessage ?? `the agent stopped with ${message.stopReason}`;
 		const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details;
+		if (message.stopReason === "error" && failure?.providerErrorType === CLAUDE_PLAN_SESSION_LOCKED) {
+			// Another Relay process holds this task's Claude plan session: not now, and not the task's fault.
+			return {
+				error,
+				providerLimit: { message: error, what: "another Relay process using this task's Claude plan session" },
+			};
+		}
 		if (message.stopReason !== "error" || failure?.kind !== "quota") {
 			return { error };
 		}

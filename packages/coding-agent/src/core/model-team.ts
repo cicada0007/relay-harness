@@ -296,6 +296,8 @@ export function modelRefusal(
 	const text = message.errorMessage;
 	const reason = text.replace(/\s+/g, " ").trim().slice(0, 300);
 	const type = typeof details.providerErrorType === "string" ? details.providerErrorType : "";
+	// Another Relay process holds the session (claude-plan lock): nothing is wrong with the model.
+	if (type === "claude_plan_session_locked") return undefined;
 	if (message.provider === CLAUDE_PLAN_PROVIDER && type === "claude_code_version_too_old") {
 		// Anthropic refuses this model from this Claude Code; a newer binary (a Relay update or claude.executable) may run it.
 		return { until: now + CLAUDE_CODE_VERSION_HOLD_MS, reason, claudeCodeVersion: claudeCodeVersion() };

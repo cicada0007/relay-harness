@@ -331,6 +331,8 @@ export interface ProviderLimit {
 	message: string;
 	/** When the limit lifts, in epoch milliseconds, when the provider said. */
 	retryAt?: number;
+	/** What stopped the run, in words, when it is not the provider's usage limit. */
+	what?: string;
 }
 
 export interface RunResult {
