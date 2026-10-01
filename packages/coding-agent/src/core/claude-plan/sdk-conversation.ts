@@ -194,13 +194,14 @@ class AsyncQueue<T> implements AsyncIterable<T> {
 		options: { signal?: AbortSignal; timeoutMs?: number } = {},
 	): Promise<{ value: T } | "ended" | "abort" | "timeout" | "poke"> {
 		for (;;) {
+			// An abort wins over buffered frames, so a fast stream cannot delay it.
+			if (options.signal?.aborted) return "abort";
 			if (this.items.length > 0) return { value: this.items.shift()! };
 			if (this.poked) {
 				this.poked = false;
 				return "poke";
 			}
 			if (this.ended) return "ended";
-			if (options.signal?.aborted) return "abort";
 			const outcome = await new Promise<"wake" | "abort" | "timeout">((resolve) => {
 				let timer: ReturnType<typeof setTimeout> | undefined;
 				const onAbort = () => finish("abort");
@@ -562,7 +563,7 @@ export class SdkConversation {
 		let rateLimit: ClaudePlanError | undefined;
 		/** Tool calls of requests whose message_stop has arrived. */
 		const stopped: ToolCall[] = [];
-		const parkedThisTurn: ParkedToolCall[] = [];
+		const parkedThisTurn: ParkedToolCall[] = [...this.broker.parkedCalls];
 		const unsubscribe = this.broker.onPark((call) => {
 			parkedThisTurn.push(call);
 			this.frames.poke();
