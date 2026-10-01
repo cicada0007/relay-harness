@@ -4209,6 +4209,7 @@ export class AgentSession {
 			return;
 		}
 		this._disposed = true;
+		this._plannerAwaitsPlanFrom = undefined;
 		for (const run of this._unsettledRlmChildRuns) run.suppressTerminalNotice = true;
 		for (const controller of this._rlmQuiescenceWaitAborts) controller.abort();
 		this._sessionActionCommitDisposeAbortController.abort();
@@ -7240,6 +7241,7 @@ export class AgentSession {
 	}
 
 	private _onPlanChanged(): void {
+		if (this._disposed) return;
 		if (!this.isStreaming) this._sessionPlanLimits = undefined;
 		void this._adoptPlannerIfPlanAllows().catch(() => undefined);
 	}
