@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "../config.js";
 import type { AuthCredential, AuthStatus } from "./auth-storage.js";
+import { isModelRunnableByClaudeCode } from "./claude-plan/models.js";
 
 /**
  * What signing in to Anthropic with a Claude subscription means for a harness like this one. Shown wherever that
@@ -31,31 +32,9 @@ export const ANTHROPIC_SIGN_IN_MODEL_REASON =
 /** The Claude Code version the sign-in reports (packages/ai/src/providers/anthropic.ts). Frozen; never raised. */
 const SIGN_IN_CLAUDE_CODE_VERSION = "2.1.75";
 
-/**
- * Anthropic models that a Claude sign-in gets only from a newer Claude Code, and the oldest version that gets each.
- * From Anthropic's refusals: Fable 5.1 (D-60's live test), Opus 5.5 and Sonnet 5.5.
- */
-export const SIGN_IN_MIN_CLAUDE_CODE_VERSION: Readonly<Record<string, string>> = {
-	"claude-fable-5-1": "2.1.251",
-	"claude-opus-5-5": "2.1.280",
-	"claude-sonnet-5-5": "2.1.284",
-};
-
-function compareVersions(left: string, right: string): number {
-	const a = left.split(".").map(Number);
-	const b = right.split(".").map(Number);
-	for (let index = 0; index < Math.max(a.length, b.length); index++) {
-		const difference = (a[index] ?? 0) - (b[index] ?? 0);
-		if (difference !== 0) return difference;
-	}
-	return 0;
-}
-
 /** Whether a Claude sign-in is refused this Anthropic model id (a dated id such as `claude-opus-5-5-20260901` too). */
 export function signInRefusesModel(modelId: string): boolean {
-	const base = /^(.*?)(?:-\d{8})?$/.exec(modelId)?.[1] ?? modelId;
-	const minimum = SIGN_IN_MIN_CLAUDE_CODE_VERSION[base];
-	return minimum !== undefined && compareVersions(SIGN_IN_CLAUDE_CODE_VERSION, minimum) < 0;
+	return !isModelRunnableByClaudeCode(modelId, SIGN_IN_CLAUDE_CODE_VERSION);
 }
 
 /**
