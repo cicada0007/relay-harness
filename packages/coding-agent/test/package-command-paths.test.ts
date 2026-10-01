@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,9 @@ import {
 	VERSION,
 } from "../src/config.js";
 import { main } from "../src/main.js";
+import { createFakeRelease, fakeReleaseFetch } from "./release-fixtures.js";
+
+const releaseBaseUrl = "https://downloads.example.test/relay";
 
 function restoreEnv(name: string, value: string | undefined): void {
 	if (value === undefined) {
@@ -40,6 +43,8 @@ describe("package commands", () => {
 	let originalPiPackageDir: string | undefined;
 	let originalRelayDownloadBaseUrl: string | undefined;
 	let originalTmpDir: string | undefined;
+	let originalRelayOffline: string | undefined;
+	let originalRelaySkipVersionCheck: string | undefined;
 	let originalExitCode: typeof process.exitCode;
 	let originalExecPath: string;
 
@@ -62,6 +67,8 @@ describe("package commands", () => {
 		originalPiPackageDir = process.env.PI_PACKAGE_DIR;
 		originalRelayDownloadBaseUrl = process.env.RELAY_DOWNLOAD_BASE_URL;
 		originalTmpDir = process.env.TMPDIR;
+		originalRelayOffline = process.env.RELAY_OFFLINE;
+		originalRelaySkipVersionCheck = process.env.RELAY_SKIP_VERSION_CHECK;
 		originalExitCode = process.exitCode;
 		originalExecPath = process.execPath;
 		process.exitCode = undefined;
@@ -71,7 +78,7 @@ describe("package commands", () => {
 		// exist. Builds carry their own (the packer stamps it); a source checkout is
 		// published nowhere and has none, which would short-circuit the fetch these
 		// tests mock. Individual tests override this with a URL they assert on.
-		process.env.RELAY_DOWNLOAD_BASE_URL = "https://downloads.example.test/relay";
+		process.env.RELAY_DOWNLOAD_BASE_URL = releaseBaseUrl;
 		process.chdir(projectDir);
 	});
 
@@ -83,6 +90,9 @@ describe("package commands", () => {
 		restoreEnv("PI_PACKAGE_DIR", originalPiPackageDir);
 		restoreEnv("RELAY_DOWNLOAD_BASE_URL", originalRelayDownloadBaseUrl);
 		restoreEnv("TMPDIR", originalTmpDir);
+		// main() sets both when it sees RELAY_OFFLINE, so restore both.
+		restoreEnv("RELAY_OFFLINE", originalRelayOffline);
+		restoreEnv("RELAY_SKIP_VERSION_CHECK", originalRelaySkipVersionCheck);
 		Object.defineProperty(process, "execPath", { value: originalExecPath, configurable: true });
 		rmSync(tempDir, { recursive: true, force: true });
 	});
@@ -193,36 +203,67 @@ describe("package commands", () => {
 		}
 	});
 
-	it("uses global npmCommand and the release manifest install spec for forced self updates", async () => {
-		const globalPrefix = join(tempDir, "global-prefix");
-		const projectPrefix = join(tempDir, "project-prefix");
-		const selfPackageDir = join(globalPrefix, "lib", "node_modules", "@earendil-works", "pi-coding-agent");
-		const fakeNpmPath = join(tempDir, "fake-npm.cjs");
-		const recordPath = join(tempDir, "self-update.json");
-		const tarballUrl = "https://downloads.example.test/relay/relay-current.tgz";
-		mkdirSync(selfPackageDir, { recursive: true });
-		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
+	/**
+	 * A fake npm that records every call it gets, plus the SHA-256 of any local
+	 * file it was asked to install, so a test can prove npm saw the verified
+	 * download and never a registry name. `failInstall` makes `install` exit 23.
+	 */
+	function writeRecordingNpm(fakeNpmPath: string, recordPath: string, options: { failInstall?: boolean } = {}): void {
 		writeFileSync(
 			fakeNpmPath,
-			`const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
-if(args.includes("root")) console.log(path.join(prefix,"lib","node_modules"));
-else fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(args));
+			`const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
+if(args.includes("root")) { console.log(path.join(prefix,"lib","node_modules")); process.exit(0); }
+const target=args[args.length-1];
+const sha256=fs.existsSync(target)?crypto.createHash("sha256").update(fs.readFileSync(target)).digest("hex"):undefined;
+const records=fs.existsSync(${JSON.stringify(recordPath)})?JSON.parse(fs.readFileSync(${JSON.stringify(recordPath)},"utf-8")):[];
+records.push({args,sha256});
+fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(records));
+if(${options.failInstall ? "true" : "false"} && args.includes("install")) process.exit(23);
 `,
 		);
+	}
+
+	function readNpmRecords(recordPath: string): Array<{ args: string[]; sha256?: string }> {
+		return JSON.parse(readFileSync(recordPath, "utf-8")) as Array<{ args: string[]; sha256?: string }>;
+	}
+
+	function setUpGlobalSelfInstall(scope = "@earendil-works"): {
+		globalPrefix: string;
+		fakeNpmPath: string;
+		recordPath: string;
+	} {
+		const globalPrefix = join(tempDir, "global-prefix");
+		const selfPackageDir = join(globalPrefix, "lib", "node_modules", scope, "pi-coding-agent");
+		const fakeNpmPath = join(tempDir, "fake-npm.cjs");
+		const recordPath = join(tempDir, "self-update.json");
+		mkdirSync(selfPackageDir, { recursive: true });
 		writeFileSync(
 			join(agentDir, "settings.json"),
 			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", globalPrefix] }, null, 2),
-		);
-		writeFileSync(
-			join(projectDir, CONFIG_DIR_NAME, "settings.json"),
-			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", projectPrefix] }, null, 2),
 		);
 		process.env.PI_PACKAGE_DIR = selfPackageDir;
 		Object.defineProperty(process, "execPath", {
 			value: join(selfPackageDir, "dist", "cli.js"),
 			configurable: true,
 		});
-		const fetchMock = vi.fn(async () => Response.json({ tarball: tarballUrl, version: VERSION }));
+		return { globalPrefix, fakeNpmPath, recordPath };
+	}
+
+	function leftoverUpdateDownloads(): string[] {
+		return readdirSync(tempDir).filter((name) => name.startsWith("relay-update-"));
+	}
+
+	it("uses global npmCommand and installs the verified download for forced self updates", async () => {
+		const { globalPrefix, fakeNpmPath, recordPath } = setUpGlobalSelfInstall();
+		const projectPrefix = join(tempDir, "project-prefix");
+		writeRecordingNpm(fakeNpmPath, recordPath);
+		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
+		writeFileSync(
+			join(projectDir, CONFIG_DIR_NAME, "settings.json"),
+			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", projectPrefix] }, null, 2),
+		);
+		const release = createFakeRelease({ baseUrl: releaseBaseUrl, version: VERSION });
+		const fetchMock = fakeReleaseFetch(release);
 		vi.stubGlobal("fetch", fetchMock);
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -233,157 +274,153 @@ else fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(args));
 
 			expect(process.exitCode).toBeUndefined();
 			expect(errorSpy).not.toHaveBeenCalled();
-			expect(fetchMock).toHaveBeenCalledOnce();
-			const recordedArgs = JSON.parse(readFileSync(recordPath, "utf-8")) as string[];
-			expect(recordedArgs).toContain(globalPrefix);
-			expect(recordedArgs).toContain(tarballUrl);
-			expect(recordedArgs).not.toContain(projectPrefix);
+			expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+				`${releaseBaseUrl}/latest.json`,
+				release.checksumsUrl,
+				release.tarballUrl,
+			]);
+			const [record] = readNpmRecords(recordPath);
+			expect(record.args).toContain(globalPrefix);
+			expect(record.args).not.toContain(projectPrefix);
+			const installed = record.args[record.args.length - 1];
+			expect(installed.startsWith(tempDir)).toBe(true);
+			expect(installed.endsWith(release.file)).toBe(true);
+			expect(record.sha256).toBe(release.sha256);
+			expect(leftoverUpdateDownloads()).toEqual([]);
 		} finally {
 			logSpy.mockRestore();
 			errorSpy.mockRestore();
 		}
 	});
 
-	it("uses the current package name when the update check omits packageName", async () => {
-		const globalPrefix = join(tempDir, "global-prefix");
-		const selfPackageDir = join(globalPrefix, "lib", "node_modules", "@mariozechner", "pi-coding-agent");
-		const fakeNpmPath = join(tempDir, "fake-npm.cjs");
-		const recordPath = join(tempDir, "self-update.json");
-		mkdirSync(selfPackageDir, { recursive: true });
-		writeFileSync(
-			fakeNpmPath,
-			`const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
-if(args.includes("root")) console.log(path.join(prefix,"lib","node_modules"));
-else fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(args));
-`,
-		);
-		writeFileSync(
-			join(agentDir, "settings.json"),
-			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", globalPrefix] }, null, 2),
-		);
-		process.env.PI_PACKAGE_DIR = selfPackageDir;
-		Object.defineProperty(process, "execPath", {
-			value: join(selfPackageDir, "dist", "cli.js"),
-			configurable: true,
+	it("installs the verified Relay tarball and then removes the old package name", async () => {
+		const { fakeNpmPath, recordPath } = setUpGlobalSelfInstall();
+		writeRecordingNpm(fakeNpmPath, recordPath);
+		const release = createFakeRelease({
+			baseUrl: releaseBaseUrl,
+			version: getNewerPatchVersion(),
+			packageName: "relay",
 		});
-		const fetchMock = vi.fn(async () => Response.json({ version: getNewerPatchVersion() }));
+		vi.stubGlobal("fetch", fakeReleaseFetch(release));
+
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		try {
+			await expect(runSelfUpdateInstallChild(["update", "--self"])).resolves.toBeUndefined();
+
+			expect(process.exitCode).toBeUndefined();
+			expect(errorSpy).not.toHaveBeenCalled();
+			const records = readNpmRecords(recordPath);
+			expect(records.map((record) => record.args.slice(-3))).toEqual([
+				["install", "-g", expect.stringMatching(new RegExp(`${release.file.replaceAll(".", "\\.")}$`))],
+				["uninstall", "-g", PACKAGE_NAME],
+			]);
+			expect(records[0].sha256).toBe(release.sha256);
+			expect(logSpy.mock.calls.map(([message]) => String(message)).join("\n")).toContain(
+				`from v${VERSION} to v${release.version}`,
+			);
+		} finally {
+			logSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+
+	it.each([
+		[
+			"the manifest request fails",
+			{
+				manifest: async () => {
+					throw new TypeError("fetch failed");
+				},
+			},
+			"Could not reach downloads.example.test to check for updates",
+		],
+		[
+			"the manifest answers 503",
+			{ manifest: async () => new Response("unavailable", { status: 503 }) },
+			"Could not reach downloads.example.test to check for updates",
+		],
+		[
+			"the manifest is an HTML page",
+			{ manifest: async () => new Response("<!doctype html><title>404</title>", { status: 200 }) },
+			"Could not reach downloads.example.test to check for updates",
+		],
+		[
+			"the manifest names no tarball",
+			{ manifest: async () => Response.json({ version: "v999.0.0", package: "relay-worker" }) },
+			"cannot be installed from",
+		],
+	])("never installs a registry package when %s", async (_name, overrides, expected) => {
+		const { fakeNpmPath, recordPath } = setUpGlobalSelfInstall();
+		writeRecordingNpm(fakeNpmPath, recordPath);
+		const release = createFakeRelease({ baseUrl: releaseBaseUrl, version: getNewerPatchVersion() });
+		vi.stubGlobal("fetch", fakeReleaseFetch(release, overrides));
+
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		try {
+			await expect(main(["update"])).resolves.toBeUndefined();
+
+			expect(process.exitCode).toBe(1);
+			const stderr = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
+			expect(stderr).toContain(expected);
+			expect(stderr).toContain("reinstall with: curl -fsSL https://relayevals.com/install.sh | bash");
+			expect(stderr).not.toContain("install -g");
+			expect(existsSync(recordPath)).toBe(false);
+		} finally {
+			logSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+
+	it.each([
+		["RELAY_OFFLINE", "RELAY_OFFLINE is set"],
+		["RELAY_SKIP_VERSION_CHECK", "RELAY_SKIP_VERSION_CHECK is set"],
+	])("refuses to self-update without contacting anything when %s is set", async (name, expected) => {
+		const { fakeNpmPath, recordPath } = setUpGlobalSelfInstall();
+		writeRecordingNpm(fakeNpmPath, recordPath);
+		process.env[name] = "1";
+		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
 		try {
-			await expect(runSelfUpdateInstallChild(["update", "--self"])).resolves.toBeUndefined();
+			await expect(main(["update"])).resolves.toBeUndefined();
 
-			expect(process.exitCode).toBeUndefined();
-			expect(errorSpy).not.toHaveBeenCalled();
-			expect(fetchMock).toHaveBeenCalledOnce();
-			const recordedArgs = JSON.parse(readFileSync(recordPath, "utf-8")) as string[];
-			expect(recordedArgs).toContain(PACKAGE_NAME);
+			expect(process.exitCode).toBe(1);
+			const stderr = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
+			expect(stderr).toContain(expected);
+			expect(stderr).toContain("curl -fsSL https://relayevals.com/install.sh | bash");
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(existsSync(recordPath)).toBe(false);
 		} finally {
 			logSpy.mockRestore();
 			errorSpy.mockRestore();
 		}
 	});
 
-	it("installs the active package name from the update check during self-update", async () => {
-		const globalPrefix = join(tempDir, "global-prefix");
-		const selfPackageDir = join(globalPrefix, "lib", "node_modules", "@mariozechner", "pi-coding-agent");
-		const fakeNpmPath = join(tempDir, "fake-npm.cjs");
-		const recordPath = join(tempDir, "self-update.json");
-		mkdirSync(selfPackageDir, { recursive: true });
-		writeFileSync(
-			fakeNpmPath,
-			`const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
-if(args.includes("root")) console.log(path.join(prefix,"lib","node_modules"));
-else {
-	const records=fs.existsSync(${JSON.stringify(recordPath)})?JSON.parse(fs.readFileSync(${JSON.stringify(recordPath)},"utf-8")):[];
-	records.push(args);
-	fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(records));
-}
-`,
-		);
-		writeFileSync(
-			join(agentDir, "settings.json"),
-			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", globalPrefix] }, null, 2),
-		);
-		process.env.PI_PACKAGE_DIR = selfPackageDir;
-		Object.defineProperty(process, "execPath", {
-			value: join(selfPackageDir, "dist", "cli.js"),
-			configurable: true,
-		});
-		const activePackageName = PACKAGE_NAME === "@new-scope/pi" ? "@newer-scope/pi" : "@new-scope/pi";
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async () => Response.json({ packageName: activePackageName, version: "0.73.0" })),
-		);
+	it("refuses to install a download whose SHA-256 does not match", async () => {
+		const { fakeNpmPath, recordPath } = setUpGlobalSelfInstall();
+		writeRecordingNpm(fakeNpmPath, recordPath);
+		const release = createFakeRelease({ baseUrl: releaseBaseUrl, version: getNewerPatchVersion() });
+		vi.stubGlobal("fetch", fakeReleaseFetch(release, { tarball: async () => new Response("tampered") }));
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
 		try {
-			await expect(runSelfUpdateInstallChild(["update", "--self"])).resolves.toBeUndefined();
+			await expect(main(["update"])).resolves.toBeUndefined();
 
-			expect(process.exitCode).toBeUndefined();
-			expect(errorSpy).not.toHaveBeenCalled();
-			const recordedCalls = JSON.parse(readFileSync(recordPath, "utf-8")) as string[][];
-			expect(recordedCalls).toEqual([
-				expect.arrayContaining(["uninstall", "-g", PACKAGE_NAME]),
-				expect.arrayContaining(["install", "-g", activePackageName]),
-			]);
-		} finally {
-			logSpy.mockRestore();
-			errorSpy.mockRestore();
-		}
-	});
-
-	it("installs the Relay tarball from the update manifest during self-update", async () => {
-		const globalPrefix = join(tempDir, "global-prefix");
-		const selfPackageDir = join(globalPrefix, "lib", "node_modules", "@earendil-works", "pi-coding-agent");
-		const fakeNpmPath = join(tempDir, "fake-npm.cjs");
-		const recordPath = join(tempDir, "self-update.json");
-		const baseUrl = "https://downloads.example.test/relay";
-		const tarballPath = "releases/v0.73.0/relay-0.73.0.tgz";
-		mkdirSync(selfPackageDir, { recursive: true });
-		writeFileSync(
-			fakeNpmPath,
-			`const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
-if(args.includes("root")) console.log(path.join(prefix,"lib","node_modules"));
-else {
-	const records=fs.existsSync(${JSON.stringify(recordPath)})?JSON.parse(fs.readFileSync(${JSON.stringify(recordPath)},"utf-8")):[];
-	records.push(args);
-	fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(records));
-}
-`,
-		);
-		writeFileSync(
-			join(agentDir, "settings.json"),
-			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", globalPrefix] }, null, 2),
-		);
-		process.env.PI_PACKAGE_DIR = selfPackageDir;
-		process.env.RELAY_DOWNLOAD_BASE_URL = baseUrl;
-		Object.defineProperty(process, "execPath", {
-			value: join(selfPackageDir, "dist", "cli.js"),
-			configurable: true,
-		});
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async () => Response.json({ package: "relay", tarball: tarballPath, version: "0.73.0" })),
-		);
-
-		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-		try {
-			await expect(runSelfUpdateInstallChild(["update", "--self"])).resolves.toBeUndefined();
-
-			expect(process.exitCode).toBeUndefined();
-			expect(errorSpy).not.toHaveBeenCalled();
-			const recordedCalls = JSON.parse(readFileSync(recordPath, "utf-8")) as string[][];
-			expect(recordedCalls).toEqual([
-				expect.arrayContaining(["install", "-g", `${baseUrl}/${tarballPath}`]),
-				expect.arrayContaining(["uninstall", "-g", PACKAGE_NAME]),
-			]);
+			expect(process.exitCode).toBe(1);
+			const stderr = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
+			expect(stderr).toContain("failed SHA-256 verification");
+			expect(stderr).toContain("curl -fsSL https://relayevals.com/install.sh | bash");
+			expect(existsSync(recordPath)).toBe(false);
+			expect(leftoverUpdateDownloads()).toEqual([]);
 		} finally {
 			logSpy.mockRestore();
 			errorSpy.mockRestore();
@@ -391,39 +428,10 @@ else {
 	});
 
 	it("does not self-update when the same-version manifest uses the Relay package alias", async () => {
-		const globalPrefix = join(tempDir, "global-prefix");
-		const selfPackageDir = join(globalPrefix, "lib", "node_modules", "@earendil-works", "pi-coding-agent");
-		const fakeNpmPath = join(tempDir, "fake-npm.cjs");
-		const recordPath = join(tempDir, "self-update.json");
-		const baseUrl = "https://downloads.example.test/relay";
-		mkdirSync(selfPackageDir, { recursive: true });
-		writeFileSync(
-			fakeNpmPath,
-			`const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
-if(args.includes("root")) console.log(path.join(prefix,"lib","node_modules"));
-else fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(args));
-`,
-		);
-		writeFileSync(
-			join(agentDir, "settings.json"),
-			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", globalPrefix] }, null, 2),
-		);
-		process.env.PI_PACKAGE_DIR = selfPackageDir;
-		process.env.RELAY_DOWNLOAD_BASE_URL = baseUrl;
-		Object.defineProperty(process, "execPath", {
-			value: join(selfPackageDir, "dist", "cli.js"),
-			configurable: true,
-		});
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async () =>
-				Response.json({
-					package: "relay",
-					tarball: "releases/current/relay.tgz",
-					version: VERSION,
-				}),
-			),
-		);
+		const { fakeNpmPath, recordPath } = setUpGlobalSelfInstall();
+		writeRecordingNpm(fakeNpmPath, recordPath);
+		const release = createFakeRelease({ baseUrl: releaseBaseUrl, version: VERSION, packageName: "relay" });
+		vi.stubGlobal("fetch", fakeReleaseFetch(release));
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -441,39 +449,15 @@ else fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(args));
 		}
 	});
 
-	it("fails self-update when renamed npm package installation fails", async () => {
-		const globalPrefix = join(tempDir, "global-prefix");
-		const selfPackageDir = join(globalPrefix, "lib", "node_modules", "@mariozechner", "pi-coding-agent");
-		const fakeNpmPath = join(tempDir, "fake-npm-fail.cjs");
-		const recordPath = join(tempDir, "self-update-fail.json");
-		mkdirSync(selfPackageDir, { recursive: true });
-		writeFileSync(
-			fakeNpmPath,
-			`const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2),prefix=args[args.indexOf("--prefix")+1];
-if(args.includes("root")) {
-	console.log(path.join(prefix,"lib","node_modules"));
-	process.exit(0);
-}
-const records=fs.existsSync(${JSON.stringify(recordPath)})?JSON.parse(fs.readFileSync(${JSON.stringify(recordPath)},"utf-8")):[];
-records.push(args);
-fs.writeFileSync(${JSON.stringify(recordPath)},JSON.stringify(records));
-if(args.includes("install")) process.exit(23);
-`,
-		);
-		writeFileSync(
-			join(agentDir, "settings.json"),
-			JSON.stringify({ npmCommand: [originalExecPath, fakeNpmPath, "--prefix", globalPrefix] }, null, 2),
-		);
-		process.env.PI_PACKAGE_DIR = selfPackageDir;
-		Object.defineProperty(process, "execPath", {
-			value: join(selfPackageDir, "dist", "cli.js"),
-			configurable: true,
+	it("fails self-update when npm cannot install the verified download, and points at the installer", async () => {
+		const { fakeNpmPath, recordPath } = setUpGlobalSelfInstall("@mariozechner");
+		writeRecordingNpm(fakeNpmPath, recordPath, { failInstall: true });
+		const release = createFakeRelease({
+			baseUrl: releaseBaseUrl,
+			version: getNewerPatchVersion(),
+			packageName: "relay",
 		});
-		const activePackageName = PACKAGE_NAME === "@new-scope/pi" ? "@newer-scope/pi" : "@new-scope/pi";
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async () => Response.json({ packageName: activePackageName, version: "0.73.0" })),
-		);
+		vi.stubGlobal("fetch", fakeReleaseFetch(release));
 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -484,13 +468,16 @@ if(args.includes("install")) process.exit(23);
 			expect(process.exitCode).toBe(1);
 			const stdout = logSpy.mock.calls.map(([message]) => String(message)).join("\n");
 			const stderr = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
-			expect(stdout).not.toContain(`Updated pi`);
+			expect(stdout).not.toContain(`Updated ${APP_NAME}`);
 			expect(stderr).toContain("exited with code 23");
-			const recordedCalls = JSON.parse(readFileSync(recordPath, "utf-8")) as string[][];
-			expect(recordedCalls).toEqual([
-				expect.arrayContaining(["uninstall", "-g", PACKAGE_NAME]),
-				expect.arrayContaining(["install", "-g", activePackageName]),
-			]);
+			expect(stderr).toContain(
+				"If this keeps failing, reinstall with: curl -fsSL https://relayevals.com/install.sh | bash",
+			);
+			const records = readNpmRecords(recordPath);
+			expect(records).toHaveLength(1);
+			expect(records[0].args.slice(-3, -1)).toEqual(["install", "-g"]);
+			expect(records[0].sha256).toBe(release.sha256);
+			expect(leftoverUpdateDownloads()).toEqual([]);
 		} finally {
 			logSpy.mockRestore();
 			errorSpy.mockRestore();
