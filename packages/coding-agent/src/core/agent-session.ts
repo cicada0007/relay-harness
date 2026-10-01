@@ -495,6 +495,16 @@ export interface AgentSessionConfig {
 	teamRole?: TeamRole;
 	/** Where refused models are recorded. Default: `model-health.json` in the agent directory. */
 	modelHealth?: ModelHealth;
+	/**
+	 * Asks for this machine's plan (D-63) in the background when its copy is stale, and calls back when the answer
+	 * changed what the plan allows. Never waited on. Unset, the session reads the cache only.
+	 */
+	refreshPlan?: (onChange: () => void) => void;
+	/**
+	 * This new session would have started on the decider tier's model had the plan on disk included the router (D-60,
+	 * D-63). When a refresh then finds that it does, the session moves to that model before its first turn.
+	 */
+	plannerAwaitsPlan?: boolean;
 }
 
 export interface ExtensionBindings {
@@ -1275,8 +1285,11 @@ export class AgentSession {
 	private readonly _fixedModel: boolean;
 	private _teamRole: TeamRole | undefined;
 	private _modelHealth: ModelHealth | undefined;
-	/** What this machine's plan allows (D-63), read from the cache once per session. */
+	/** What this machine's plan allows (D-63), read from the cache at the start of each turn. */
 	private _sessionPlanLimits: PlanLimits | undefined;
+	private readonly _refreshPlan: ((onChange: () => void) => void) | undefined;
+	/** The model the session started on while it waited for the plan to allow the decider's, until that is settled. */
+	private _plannerAwaitsPlanFrom: Model<any> | undefined;
 	/** Models refused during the current prompt, so one turn never tries the same model twice. */
 	private _refusedTeamModels = new Set<string>();
 	private _refineInFlight?: Promise<void>;
@@ -1328,6 +1341,9 @@ export class AgentSession {
 		this._fixedModel = config.fixedModel ?? false;
 		this._teamRole = config.teamRole;
 		this._modelHealth = config.modelHealth;
+		this._refreshPlan = config.refreshPlan;
+		this._plannerAwaitsPlanFrom = config.plannerAwaitsPlan ? config.agent.state.model : undefined;
+		this._startPlanRefresh();
 		this._rlmSessionDir = config.rlmSessionDir;
 		this._rlmParentNodeId = config.rlmParentNodeId;
 		this._rlmParentAgent = config.rlmParentAgent;
@@ -4580,7 +4596,10 @@ export class AgentSession {
 			await this._waitForRefineIdle();
 		}
 		if (policy.flushPendingBashBeforeValidation) this._flushPendingBashMessages();
-		if (policy.validateModelAndAuth) await this._validateCanStartAgentRun();
+		if (policy.validateModelAndAuth) {
+			await this._refreshPlanForTurn();
+			await this._validateCanStartAgentRun();
+		}
 		steps.afterValidation?.();
 		if (!policy.flushPendingBashBeforeValidation) this._flushPendingBashMessages();
 
@@ -7199,16 +7218,74 @@ export class AgentSession {
 	}
 
 	/**
-	 * What this machine's plan lets a session do (D-63), read once per session.
+	 * What this machine's plan lets a session do (D-63), read once per turn.
 	 *
 	 * From the cache on disk, never the network: a turn may not wait on an HTTP
-	 * request, and the CLI refreshes that cache around the session. Read once so
-	 * a plan that changes mid-session does not change what a run is doing
+	 * request. The session asks for the plan in the background when it starts
+	 * and before each turn (`refreshPlan`), and the answer applies from the next
+	 * turn, so a plan that changes mid-run does not change what the run is doing
 	 * halfway through it.
 	 */
 	private _planLimits(): PlanLimits {
 		this._sessionPlanLimits ??= cachedPlan(this._agentDir).plan.limits;
 		return this._sessionPlanLimits;
+	}
+
+	private _startPlanRefresh(): void {
+		try {
+			this._refreshPlan?.(() => this._onPlanChanged());
+		} catch {
+			/* Asking for the plan is never a reason to disturb a session. */
+		}
+	}
+
+	private _onPlanChanged(): void {
+		if (!this.isStreaming) this._sessionPlanLimits = undefined;
+		void this._adoptPlannerIfPlanAllows().catch(() => undefined);
+	}
+
+	/** Before a turn: read the plan again, ask for it if the copy is stale, and apply what a finished answer allows. */
+	private async _refreshPlanForTurn(): Promise<void> {
+		if (!this.isStreaming) this._sessionPlanLimits = undefined;
+		this._startPlanRefresh();
+		await this._adoptPlannerIfPlanAllows();
+	}
+
+	/**
+	 * A new session that started on the default model only because the plan on
+	 * disk did not include the router moves to the decider's model once it does
+	 * — before its first turn, and only while nobody has chosen a model since.
+	 */
+	private async _adoptPlannerIfPlanAllows(): Promise<void> {
+		const startedOn = this._plannerAwaitsPlanFrom;
+		if (startedOn === undefined) return;
+		const untouched = () =>
+			this.agent.state.messages.length === 0 &&
+			!this.isStreaming &&
+			this.model === startedOn &&
+			this._teamRole === undefined &&
+			!this._fixedModel;
+		if (!untouched()) {
+			this._plannerAwaitsPlanFrom = undefined;
+			return;
+		}
+		if (!cachedPlan(this._agentDir).plan.limits.router) return;
+		this._plannerAwaitsPlanFrom = undefined;
+		const planner = await chooseTeamModel("decider", {
+			registry: this._modelRegistry,
+			settings: this.settingsManager,
+			health: this._teamModelHealth(),
+		}).catch(() => undefined);
+		if (!planner || planner.model === startedOn || !untouched()) return;
+
+		const thinkingLevel = this._getThinkingLevelForModelSwitch();
+		const serviceTier = this._getServiceTierForModelSwitch();
+		this.agent.state.model = planner.model;
+		this.sessionManager.appendModelChange(planner.model.provider, planner.model.id);
+		this.setThinkingLevel(thinkingLevel);
+		this._clampServiceTierForModel(serviceTier);
+		this._teamRole = "decider";
+		this._trackModelSelectEmitError(this._queueModelSelectEmit(planner.model, startedOn, "set"));
 	}
 
 	/**

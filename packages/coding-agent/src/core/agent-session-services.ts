@@ -81,6 +81,11 @@ export interface AgentSessionCreationOptions {
 	 * never imports the account layer. See SessionUsage in core/telemetry.ts.
 	 */
 	onSessionUsage?: (usage: SessionUsage) => void;
+	/**
+	 * Asks for this machine's plan in the background when its copy is stale, calling back when it changed (D-63).
+	 * Threaded from the composition root like `onSessionUsage`, so a session built without it never asks.
+	 */
+	refreshPlan?: (onChange: () => void) => void;
 	initialGoal?: { objective: string; tokenBudget?: number };
 	/** Subagents may use only the session's model (D-46). */
 	fixedModel?: boolean;
@@ -281,6 +286,7 @@ export async function createAgentSessionFromServices(
 		learningMode: options.learningMode,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
+		refreshPlan: options.refreshPlan,
 	});
 	if (result.session.rlmDepth === 0 && !options.telemetryDisabled) {
 		installAgentTelemetry(result.session, {

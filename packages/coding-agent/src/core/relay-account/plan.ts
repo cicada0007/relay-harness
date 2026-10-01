@@ -47,6 +47,18 @@ export const PLAN_GRACE_MS = 72 * 60 * 60 * 1_000;
 /** Nothing waits on this: a queue run that cannot ask in five seconds proceeds on what it has. */
 const REQUEST_TIMEOUT_MS = 5_000;
 
+/**
+ * After `relay upgrade`, how long the machine keeps asking more often than hourly.
+ *
+ * The page opens before anybody has paid, so the answer `relay upgrade` gets is
+ * the old plan. Without this window that answer would stand for the hour, and
+ * somebody who has just paid would be told their machine is on Free.
+ */
+export const PLAN_RECHECK_WINDOW_MS = 2 * 60 * 60 * 1_000;
+
+/** Inside that window: an answer older than a minute is asked again. */
+export const PLAN_RECHECK_INTERVAL_MS = 60 * 1_000;
+
 export type RelayPlanName = "free" | "pro" | "team" | "enterprise";
 
 /** Where the plan comes from: nothing, the one free trial, a person's own subscription, or their team's. */
@@ -364,6 +376,103 @@ export function planToWire(plan: RelayPlan): Record<string, unknown> {
 /** Forgets the plan. Called on sign-out, so the next account starts with a question rather than an answer. */
 export function clearPlanCache(path: string = planCachePath()): void {
 	rmSync(path, { force: true });
+	rmSync(planRecheckPathBeside(path), { force: true });
+}
+
+/* ── after `relay upgrade` ────────────────────────────────────────────────── */
+
+/** The plan the machine had when somebody went to change it, and until when to keep asking. */
+interface PlanRecheck {
+	until: string;
+	plan: RelayPlanName;
+	source: RelayPlanSource;
+	packMinutes: number;
+}
+
+export function planRecheckPath(agentDir: string = getAgentDir()): string {
+	return join(agentDir, "plan-recheck.json");
+}
+
+function planRecheckPathBeside(cachePath: string): string {
+	return join(dirname(cachePath), "plan-recheck.json");
+}
+
+function readPlanRecheck(path: string): PlanRecheck | undefined {
+	if (!existsSync(path)) return undefined;
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<PlanRecheck>;
+		if (typeof parsed.until !== "string" || !Number.isFinite(Date.parse(parsed.until))) return undefined;
+		return {
+			until: parsed.until,
+			plan: parsed.plan === "pro" || parsed.plan === "team" || parsed.plan === "enterprise" ? parsed.plan : "free",
+			source:
+				parsed.source === "trial" || parsed.source === "personal" || parsed.source === "team"
+					? parsed.source
+					: "none",
+			packMinutes: typeof parsed.packMinutes === "number" ? parsed.packMinutes : 0,
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Somebody has gone to change this machine's plan: ask again every minute for
+ * the next two hours, until the answer is a different plan.
+ *
+ * `relay upgrade` calls this as it opens the page. Sessions, queue commands and
+ * `relay plan` then treat an answer older than a minute as stale, so whichever
+ * of them runs first after the checkout picks the new plan up.
+ */
+export function markPlanChanging(agentDir: string = getAgentDir(), now: number = Date.now()): void {
+	const current = cachedPlan(agentDir, now).plan;
+	const marker: PlanRecheck = {
+		until: new Date(now + PLAN_RECHECK_WINDOW_MS).toISOString(),
+		plan: current.plan,
+		source: current.source,
+		packMinutes: current.sandbox?.packMinutes ?? 0,
+	};
+	try {
+		mkdirSync(agentDir, { recursive: true });
+		writeFileSync(planRecheckPath(agentDir), `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600 });
+	} catch {
+		/* Without the marker the machine asks again within the hour, as before. */
+	}
+}
+
+/** Whether an answer shows the change somebody went to make: another plan, or more pack minutes. */
+function recheckSettled(marker: PlanRecheck, plan: RelayPlan): boolean {
+	return (
+		plan.plan !== marker.plan ||
+		plan.source !== marker.source ||
+		(plan.sandbox?.packMinutes ?? 0) > marker.packMinutes
+	);
+}
+
+/**
+ * Whether a cached answer still stands, beyond its age.
+ *
+ * It does not once a trial or a paid period it names has ended since it was
+ * asked — that is when the plan changes on the server — or while somebody is
+ * in the middle of changing it.
+ */
+function answerStillStands(cache: PlanCache, ageMs: number, now: number, recheck: PlanRecheck | undefined): boolean {
+	if (ageMs > PLAN_TTL_MS) return false;
+	const fetchedAt = now - ageMs;
+	for (const boundary of [cache.plan.trialEndsAt, cache.plan.renewsAt]) {
+		const at = boundary === null ? Number.NaN : Date.parse(boundary);
+		if (Number.isFinite(at) && at > fetchedAt && at <= now) return false;
+	}
+	if (recheck !== undefined && Date.parse(recheck.until) > now && ageMs > PLAN_RECHECK_INTERVAL_MS) return false;
+	return true;
+}
+
+/** The cache, when it belongs to this account and still answers without asking. */
+function currentCache(account: RelayAccount, path: string, now: number): PlanCache | undefined {
+	const usable = usableCache(account, path, now, PLAN_TTL_MS);
+	if (usable === undefined) return undefined;
+	const recheck = readPlanRecheck(planRecheckPathBeside(path));
+	return answerStillStands(usable.cache, usable.ageMs, now, recheck) ? usable.cache : undefined;
 }
 
 /** The cache, when it belongs to this account and is not older than `maxAgeMs`. */
@@ -409,9 +518,9 @@ export async function relayPlan(options: PlanOptions = {}): Promise<PlanState> {
 	}
 
 	if (options.refresh !== true) {
-		const fresh = usableCache(account, path, now, PLAN_TTL_MS);
+		const fresh = currentCache(account, path, now);
 		if (fresh !== undefined) {
-			return { plan: fresh.cache.plan, freshness: "cache", checkedAt: fresh.cache.fetchedAt };
+			return { plan: fresh.plan, freshness: "cache", checkedAt: fresh.fetchedAt };
 		}
 	}
 
@@ -420,6 +529,11 @@ export async function relayPlan(options: PlanOptions = {}): Promise<PlanState> {
 	if (answer.kind === "plan") {
 		const fetchedAt = new Date(now).toISOString();
 		writePlanCache({ server: account.server, producerId: account.producerId, fetchedAt, plan: answer.plan }, path);
+		const recheckPath = planRecheckPathBeside(path);
+		const recheck = readPlanRecheck(recheckPath);
+		if (recheck !== undefined && (Date.parse(recheck.until) <= now || recheckSettled(recheck, answer.plan))) {
+			rmSync(recheckPath, { force: true });
+		}
 		return { plan: answer.plan, freshness: "server", checkedAt: fetchedAt };
 	}
 	if (answer.kind === "signed_out") {
@@ -444,7 +558,8 @@ export async function relayPlan(options: PlanOptions = {}): Promise<PlanState> {
  *
  * For anything inside a session, where a turn may not wait on an HTTP request
  * and a stale answer is better than a slow one. A machine that has never asked
- * reads as Free here; the CLI refreshes the cache around it.
+ * reads as Free here until `refreshPlanIfStale`, which a session starts when it
+ * starts and before each turn, has written the cache.
  */
 export function cachedPlan(agentDir: string = getAgentDir(), now: number = Date.now()): PlanState {
 	const account = loadRelayAccount(relayAccountPath(agentDir));
@@ -474,6 +589,88 @@ export function refreshPlanInBackground(options: PlanOptions = {}): void {
 	} catch {
 		/* An unreadable home directory is not a reason to disturb anything. */
 	}
+}
+
+/**
+ * Whether this machine should ask for its plan: it is signed in, and its copy
+ * is missing, older than an hour, past a trial or period it names, or older
+ * than a minute while an upgrade is under way. Reads files only.
+ */
+export function planNeedsRefresh(agentDir: string = getAgentDir(), now: number = Date.now()): boolean {
+	const account = loadRelayAccount(relayAccountPath(agentDir));
+	if (account === undefined || !account.server) return false;
+	return currentCache(account, planCachePath(agentDir), now) === undefined;
+}
+
+export interface PlanRefreshOptions {
+	readonly agentDir?: string;
+	readonly ports?: PlanPorts;
+	readonly env?: NodeJS.ProcessEnv;
+	/** Called once the answer is in, when it changed what the plan allows. Never called for an unchanged plan. */
+	readonly onChange?: (state: PlanState) => void;
+}
+
+/** One question at a time per agent directory, however many sessions start together. */
+const inFlightRefreshes = new Map<string, Promise<PlanState>>();
+
+/** And at most one a minute: a machine that cannot reach Relay is not asked again every turn. */
+const lastRefreshAt = new Map<string, number>();
+
+/**
+ * For sessions: ask for the plan in the background when this machine's copy is
+ * stale, and say so when the answer changes what the session may do.
+ *
+ * Returns whether a question was asked (or joined), never a promise, so a
+ * session cannot wait on it by accident. A machine that is not signed in, or
+ * runs with `--offline`, asks nothing.
+ */
+export function refreshPlanIfStale(options: PlanRefreshOptions = {}): boolean {
+	try {
+		if (planRefreshOffline(options.env ?? process.env)) return false;
+		const agentDir = options.agentDir ?? getAgentDir();
+		const now = options.ports?.now?.() ?? Date.now();
+		if (!planNeedsRefresh(agentDir, now)) return false;
+		const before = cachedPlan(agentDir, now).plan;
+		let pending = inFlightRefreshes.get(agentDir);
+		if (pending === undefined) {
+			const last = lastRefreshAt.get(agentDir);
+			if (last !== undefined && now >= last && now - last < PLAN_RECHECK_INTERVAL_MS) return false;
+			lastRefreshAt.set(agentDir, now);
+			const asked = relayPlan({ agentDir, ports: options.ports });
+			pending = asked;
+			inFlightRefreshes.set(agentDir, asked);
+			void asked
+				.finally(() => {
+					if (inFlightRefreshes.get(agentDir) === asked) inFlightRefreshes.delete(agentDir);
+				})
+				.catch(() => undefined);
+		}
+		const onChange = options.onChange;
+		void pending
+			.then((state) => {
+				if (onChange !== undefined && planAllowsDifferently(before, state.plan)) onChange(state);
+			})
+			.catch(() => undefined);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The same rule `--offline` sets: RELAY_OFFLINE (or PI_OFFLINE) is 1, true or yes. */
+function planRefreshOffline(env: NodeJS.ProcessEnv): boolean {
+	const value = env.RELAY_OFFLINE ?? env.PI_OFFLINE;
+	return value !== undefined && /^(1|true|yes)$/iu.test(value);
+}
+
+function planAllowsDifferently(before: RelayPlan, after: RelayPlan): boolean {
+	return (
+		before.plan !== after.plan ||
+		before.limits.router !== after.limits.router ||
+		before.limits.unattended !== after.limits.unattended ||
+		before.limits.sandboxChecks !== after.limits.sandboxChecks ||
+		before.limits.queueRepositories !== after.limits.queueRepositories
+	);
 }
 
 /* ── where a plan is changed ──────────────────────────────────────────────── */
