@@ -331,8 +331,13 @@ export interface ProviderLimit {
 	message: string;
 	/** When the limit lifts, in epoch milliseconds, when the provider said. */
 	retryAt?: number;
-	/** What stopped the run, in words, when it is not the provider's usage limit. */
+	/**
+	 * What stopped the run, as a clause ("this task's Claude plan session is open in another Relay process"), when it is
+	 * not the provider's usage limit. Reports then say this instead of naming a usage limit.
+	 */
 	what?: string;
+	/** What to do about `what`, as a sentence, when it is set. */
+	nextStep?: string;
 }
 
 export interface RunResult {

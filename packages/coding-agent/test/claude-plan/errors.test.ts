@@ -15,7 +15,11 @@ import type {
 	SdkTerminalReason,
 } from "../../src/core/claude-plan/port.js";
 import { modelRefusal } from "../../src/core/model-team.js";
-import { lastModelFailure } from "../../src/core/queue/task-runner.js";
+import {
+	CLAUDE_PLAN_SESSION_LOCKED,
+	CLAUDE_PLAN_SESSION_LOCKED_WHAT,
+	lastModelFailure,
+} from "../../src/core/queue/task-runner.js";
 
 /** The `result` frame CLI 2.1.286 ends a turn with (spike: every API failure is subtype "success", is_error true). */
 function result(overrides: Partial<SdkResultMessage> = {}): SdkResultMessage {
@@ -176,6 +180,29 @@ describe("classifyClaudePlanResult: the spike's observed failures", () => {
 			retryAt: resetsAt * 1000,
 		});
 		expect(modelRefusal(message, resetsAt * 1000 - 60_000)?.until).toBe(resetsAt * 1000);
+	});
+
+	it("a session open in another Relay process stops the queue run as that, with what to do, not as a usage limit", () => {
+		const message = {
+			role: "assistant",
+			stopReason: "error",
+			errorMessage: "Claude plan: this session is open in another Relay process",
+			diagnostics: [
+				{
+					type: "provider_stream_failure",
+					details: { kind: "unknown", providerErrorType: CLAUDE_PLAN_SESSION_LOCKED },
+				},
+			],
+		};
+		expect(lastModelFailure([message])).toEqual({
+			error: message.errorMessage,
+			providerLimit: {
+				message: message.errorMessage,
+				what: "this task's Claude plan session is open in another Relay process",
+				nextStep: "Close that Relay session, or let it finish, then run `relay queue run` again",
+			},
+		});
+		expect(CLAUDE_PLAN_SESSION_LOCKED_WHAT).toBe("this task's Claude plan session is open in another Relay process");
 	});
 
 	it("a usage-limit text alone is quota, and the legacy '|<epoch>' form carries its reset", () => {

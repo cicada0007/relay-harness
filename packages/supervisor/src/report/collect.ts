@@ -746,7 +746,16 @@ function providerLimitOf(value: unknown): ReportData["providerLimit"] {
 	const limit = value as Record<string, unknown>;
 	const message = text(limit.message);
 	const retryAt = number(limit.retryAt);
-	return message ? { message, ...(retryAt === undefined ? {} : { retryAt }) } : undefined;
+	const what = text(limit.what);
+	const nextStep = text(limit.nextStep);
+	return message
+		? {
+				message,
+				...(retryAt === undefined ? {} : { retryAt }),
+				...(what ? { what } : {}),
+				...(nextStep ? { nextStep } : {}),
+			}
+		: undefined;
 }
 
 function describeCancel(note: string | undefined): string {

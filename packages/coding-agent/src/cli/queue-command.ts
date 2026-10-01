@@ -1693,7 +1693,7 @@ async function runForeground(
 			await sandboxImage.done;
 		}
 		await events.append({ type: "run.finished", ...summary });
-		const why = `${describeStopReason(summary.stopReason)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
+		const why = `${describeStopReason(summary.stopReason, summary.providerLimit)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
 		log(
 			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
@@ -1705,6 +1705,7 @@ async function runForeground(
 					task,
 					since: startedAt,
 					stopReason: summary.stopReason,
+					...(summary.providerLimit?.what ? { providerLimitWhat: summary.providerLimit.what } : {}),
 					...(summary.ceiling ? { ceiling: summary.ceiling } : {}),
 					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 					plan,

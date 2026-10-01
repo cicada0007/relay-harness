@@ -289,6 +289,8 @@ export interface FirstResultInput {
 	/** When the run started: its attempts are the records since. */
 	since: number;
 	stopReason: StopReason;
+	/** What stopped a provider_limit run when it was not a usage limit (ProviderLimit.what). */
+	providerLimitWhat?: string;
 	/** The spending ceiling that stopped the run, as the run described it. */
 	ceiling?: string;
 	spendCapUsd?: number;
@@ -346,7 +348,7 @@ function describeStop(input: FirstResultInput): string {
 		case "stopped":
 			return "the run was stopped";
 		case "provider_limit":
-			return "the model provider's usage limit stopped the run";
+			return input.providerLimitWhat ?? "the model provider's usage limit stopped the run";
 		case "spend_cap":
 			return "the run reached its spend cap";
 		case "ceiling":

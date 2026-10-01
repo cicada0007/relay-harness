@@ -52,7 +52,7 @@ import {
 	type TokenBuckets,
 	tokenBucketsOf,
 } from "@relay/supervisor";
-import { getAgentDir } from "../../config.js";
+import { APP_NAME, getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
 import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import type { ToolDefinition } from "../extensions/types.js";
@@ -1146,6 +1146,9 @@ function viabilityFrom(answer: ConsultAnswer): ViabilityAnswer {
 /** The providerErrorType of a Claude plan call refused because another process holds the session's lock (S9). */
 export const CLAUDE_PLAN_SESSION_LOCKED = "claude_plan_session_locked";
 
+/** What reports say stopped a run on CLAUDE_PLAN_SESSION_LOCKED, instead of a provider's usage limit. */
+export const CLAUDE_PLAN_SESSION_LOCKED_WHAT = "this task's Claude plan session is open in another Relay process";
+
 /**
  * The last model call's failure, when the session ended on one. A provider's usage limit is named as such, since the
  * session has already waited for it as long as it would (see `AgentSession`).
@@ -1172,7 +1175,11 @@ export function lastModelFailure(
 			// Another Relay process holds this task's Claude plan session: not now, and not the task's fault.
 			return {
 				error,
-				providerLimit: { message: error, what: "another Relay process using this task's Claude plan session" },
+				providerLimit: {
+					message: error,
+					what: CLAUDE_PLAN_SESSION_LOCKED_WHAT,
+					nextStep: `Close that Relay session, or let it finish, then run \`${APP_NAME} queue run\` again`,
+				},
 			};
 		}
 		if (message.stopReason !== "error" || failure?.kind !== "quota") {

@@ -167,7 +167,7 @@ export function summarize(data: ReportData): string {
 		sentences.push(`The run stopped on an error: ${firstLine(data.error)}`);
 	} else if (data.stopReason) {
 		sentences.push(
-			`The run ended because ${describeStopReason(data.stopReason)}, after ${formatDuration(data.finishedAt - data.startedAt)}`,
+			`The run ended because ${describeStopReason(data.stopReason, data.providerLimit)}, after ${formatDuration(data.finishedAt - data.startedAt)}`,
 		);
 	}
 	return sentences.map(endSentence).join(" ");
@@ -332,6 +332,13 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		items.push({
 			kind: "budget",
 			text: `A spending ceiling stopped the run${waiting}${data.ceiling ? `: ${firstLine(data.ceiling)}` : ""}. Raise it with \`relay policy\` or \`relay queue policy\`, or wait for the next day or month, then run \`relay queue run\``,
+		});
+	} else if (data.stopReason === "provider_limit" && data.providerLimit?.what) {
+		// Not a usage limit (a Claude plan session open in another Relay process): say what it was, and what to do.
+		const limit = data.providerLimit;
+		items.push({
+			kind: "run",
+			text: `The run stopped because ${limit.what}${waiting}. ${limit.nextStep ?? "Run `relay queue run` again once that is resolved"}${limit.message ? `. Relay said: ${firstLine(limit.message)}` : ""}`,
 		});
 	} else if (data.stopReason === "provider_limit") {
 		const limit = data.providerLimit;

@@ -876,7 +876,7 @@ describe("runSupervisor", () => {
 			error: "Claude plan: this session is open in another Relay process",
 			providerLimit: {
 				message: "Claude plan: this session is open in another Relay process",
-				what: "another Relay process using this task's Claude plan session",
+				what: "this task's Claude plan session is open in another Relay process",
 			},
 		}));
 
@@ -887,7 +887,7 @@ describe("runSupervisor", () => {
 		const [first, second] = (await store.read()).tasks;
 		expect(first).toMatchObject({ status: "queued", attempts: 0 });
 		expect(first?.history.at(-1)?.detail).toBe(
-			"another Relay process using this task's Claude plan session: Claude plan: this session is open in another Relay process",
+			"this task's Claude plan session is open in another Relay process: Claude plan: this session is open in another Relay process",
 		);
 		expect(second).toMatchObject({ status: "queued", attempts: 0 });
 	});

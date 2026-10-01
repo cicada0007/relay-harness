@@ -29,7 +29,7 @@ export interface ReportData {
 	/** The error that stopped the run, when one did. */
 	error?: string;
 	/** The usage limit that stopped the run, when one did. */
-	providerLimit?: { message: string; retryAt?: number };
+	providerLimit?: { message: string; retryAt?: number; what?: string; nextStep?: string };
 	/** The spending ceiling that stopped the run, when one did. */
 	ceiling?: string;
 	spendCapUsd?: number;
