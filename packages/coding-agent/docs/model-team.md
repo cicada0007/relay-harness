@@ -56,7 +56,7 @@ When that happens, Relay:
 3. runs the turn again;
 4. prints "*model* was refused … Continuing on *model*".
 
-Some refusals are known ahead and the team never tries those models: Fable 5.1, Opus 5.5 and Sonnet 5.5 on a Claude Pro/Max sign-in ([providers.md](providers.md#claude-promax-retiring)).
+Some refusals are known ahead and the team never tries those models: a model the credential in use cannot run is unavailable, with the reason, and the team takes the next one.
 
 - **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too. A refusal met by the test after `/login` is kept there as well ([providers.md](providers.md#testing-a-connection)).
 - **Not refusals:** a rate limit, an overloaded provider or a malformed request. Those are retried as before.

@@ -1,79 +1,42 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "../config.js";
-import type { AuthCredential, AuthStatus } from "./auth-storage.js";
-import { isModelRunnableByClaudeCode } from "./claude-plan/models.js";
-
-/**
- * What signing in to Anthropic with a Claude subscription means for a harness like this one. Shown wherever that
- * sign-in is active: in the terminal and in `relay panel`.
- */
-export const ANTHROPIC_SUBSCRIPTION_AUTH_WARNING =
-	"Anthropic subscription auth is active. Third-party harness usage draws from extra usage and is billed per token, not your Claude plan limits. Manage extra usage at https://claude.ai/settings/usage.";
 
 /*
- * RETIRING THE CLAUDE PRO/MAX SIGN-IN (0.6.102). The sign-in presents itself to Anthropic as an old Claude Code release,
- * and Anthropic serves newer models to a sign-in only from a newer Claude Code. That version is never raised: the
- * sign-in takes no new sign-ins, a stored one keeps working on the models it can still run, and the models it cannot
- * run are unavailable on it with the reason below. An Anthropic API key runs every model.
+ * RELAY'S CLAUDE PRO/MAX SIGN-IN IS REMOVED (0.6.103). It signed in with Claude Code's own OAuth client and presented
+ * itself to Anthropic as Claude Code. Relay no longer does either: Claude runs on an Anthropic API key, Bedrock or
+ * OpenRouter. On first start a stored sign-in is deleted (claude-plan/migrate.ts). A Claude plan route through
+ * Anthropic's official Agent SDK is coming.
  */
 
-/** Subscription sign-ins `/login`, first run and the panel no longer start. A sign-in already stored keeps working. */
+/** Subscription sign-ins `/login`, first run and the panel never start, even if an extension registers one. */
 export const RETIRED_SIGN_INS: ReadonlySet<string> = new Set(["anthropic"]);
 
-/** Said where a retired sign-in is asked for anyway. */
-export const ANTHROPIC_SIGN_IN_RETIRED =
-	"Relay's Claude Pro/Max sign-in is being retired and takes no new sign-ins. Use an Anthropic API key (/login, then an API key), Bedrock or OpenRouter.";
+/** The one-line fix, said once after the stored sign-in is deleted and wherever the removed sign-in is asked for. */
+export const ANTHROPIC_SIGN_IN_REMOVED =
+	"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming.";
 
-/** Why a model is unavailable on a Claude Pro/Max sign-in. */
-export const ANTHROPIC_SIGN_IN_MODEL_REASON =
-	"needs an Anthropic API key, Bedrock or OpenRouter (Claude plan sign-in returns in a later release)";
+/** Why an Anthropic model cannot run on a machine that used the removed sign-in and has no other Anthropic credential. */
+export const ANTHROPIC_SIGN_IN_REMOVED_REASON =
+	"needs an Anthropic API key (/login), Bedrock or OpenRouter: Relay's Claude Pro/Max sign-in has been removed";
 
-/** The Claude Code version the sign-in reports (packages/ai/src/providers/anthropic.ts). Frozen; never raised. */
-const SIGN_IN_CLAUDE_CODE_VERSION = "2.1.75";
+/** Written under the agent folder when the migration deletes a stored sign-in. */
+export const ANTHROPIC_SIGN_IN_REMOVED_FILE = "anthropic-sign-in-removed.json";
 
-/** Whether a Claude sign-in is refused this Anthropic model id (a dated id such as `claude-opus-5-5-20260901` too). */
-export function signInRefusesModel(modelId: string): boolean {
-	return !isModelRunnableByClaudeCode(modelId, SIGN_IN_CLAUDE_CODE_VERSION);
+const SUBSCRIPTION_TOKEN_PREFIX = "sk-ant-oat";
+
+/** Whether a key is a Claude subscription token (`sk-ant-oat…`), which is not an Anthropic API key. */
+export function isAnthropicSubscriptionToken(key: string | undefined): boolean {
+	return typeof key === "string" && key.trim().startsWith(SUBSCRIPTION_TOKEN_PREFIX);
 }
 
 /**
- * Whether the credential Anthropic requests use is a Claude subscription: a stored sign-in, or `ANTHROPIC_OAUTH_TOKEN`
- * when nothing is stored. A `--api-key` for the run, an API key, or nothing at all is not.
+ * Whether this machine used the removed sign-in: the migration deleted a stored one, or `ANTHROPIC_OAUTH_TOKEN` (which
+ * Relay no longer reads) is set. Runs that would have used it fail with the one-line fix rather than "no API key".
  */
-export function isAnthropicSubscriptionCredential(status: AuthStatus, stored: AuthCredential | undefined): boolean {
-	if (status.source === "stored") {
-		return stored?.type === "oauth";
-	}
-	return status.source === "environment" && status.label === "ANTHROPIC_OAUTH_TOKEN";
-}
-
-/** The one-time notice for a machine that still has the sign-in stored. */
-export const ANTHROPIC_SIGN_IN_RETIRING_NOTICE =
-	"Relay's Claude Pro/Max sign-in is being retired. It keeps working for current models for now. Fable 5.1, Opus 5.5 and Sonnet 5.5 need an Anthropic API key, Bedrock or OpenRouter.";
-
-const RETIRING_NOTICE_FILE = "anthropic-sign-in-retiring-notice.json";
-
-/**
- * The retirement notice, once per machine: returned the first time it is asked for while a Claude sign-in is stored,
- * and recorded under the agent folder so it is not shown again. Undefined when there is no stored sign-in, or it was
- * shown before.
- */
-export function takeAnthropicSignInRetiringNotice(
-	stored: AuthCredential | undefined,
+export function anthropicSignInWasRemoved(
 	agentDir: string = getAgentDir(),
-	now: () => Date = () => new Date(),
-): string | undefined {
-	if (stored?.type !== "oauth") return undefined;
-	const file = join(agentDir, RETIRING_NOTICE_FILE);
-	if (existsSync(file)) return undefined;
-	try {
-		mkdirSync(agentDir, { recursive: true });
-		const temp = `${file}.${process.pid}.tmp`;
-		writeFileSync(temp, `${JSON.stringify({ shownAt: now().toISOString() })}\n`, { mode: 0o600 });
-		renameSync(temp, file);
-	} catch {
-		// A record that could not be written means the notice may show again; it still shows now.
-	}
-	return ANTHROPIC_SIGN_IN_RETIRING_NOTICE;
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	return Boolean(env.ANTHROPIC_OAUTH_TOKEN?.trim()) || existsSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE));
 }

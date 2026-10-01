@@ -13,9 +13,8 @@ import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
 import { scrubSecrets } from "@relay/ai/oauth";
 import { VERSION } from "../config.js";
 import {
-	ANTHROPIC_SIGN_IN_RETIRED,
-	ANTHROPIC_SIGN_IN_RETIRING_NOTICE,
-	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	ANTHROPIC_SIGN_IN_REMOVED,
+	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
@@ -60,10 +59,8 @@ export interface SetupServices {
 	env?: NodeJS.ProcessEnv;
 }
 
-/** What to know about a provider while it is connected through a subscription sign-in. */
-const SUBSCRIPTION_NOTICES: Record<string, string> = {
-	anthropic: `${ANTHROPIC_SIGN_IN_RETIRING_NOTICE} ${ANTHROPIC_SUBSCRIPTION_AUTH_WARNING}`,
-};
+/** What to know about a provider while it is connected through a subscription sign-in. None today. */
+const SUBSCRIPTION_NOTICES: Record<string, string> = {};
 
 export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 	const providers = listProviders(services);
@@ -338,7 +335,7 @@ export class ProviderSignIns {
 
 	start(providerId: string): ProviderSignInView {
 		if (RETIRED_SIGN_INS.has(providerId)) {
-			throw new Error(ANTHROPIC_SIGN_IN_RETIRED);
+			throw new Error(ANTHROPIC_SIGN_IN_REMOVED);
 		}
 		const provider = this.authStorage.getOAuthProviders().find((candidate) => candidate.id === providerId);
 		if (!provider) {
@@ -487,6 +484,10 @@ export class ProviderSignIns {
 		}
 		if (/\s/.test(value) || value.length > MAX_KEY_LENGTH) {
 			throw new Error("That does not look like one API key. Paste the key alone, with nothing around it.");
+		}
+		// A Claude subscription token is not an Anthropic API key: refuse it with the fix, before it is saved.
+		if (providerId === "anthropic" && isAnthropicSubscriptionToken(value)) {
+			throw new Error(ANTHROPIC_SIGN_IN_REMOVED);
 		}
 		for (const session of this.sessions.values()) {
 			if (session.view.provider === providerId && !session.finished) {

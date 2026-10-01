@@ -623,6 +623,11 @@ describe("the panel's sign-in, then its test", () => {
 			],
 			["providers/openai/key", "   ", "key is required."],
 			["providers/openai/key", "export OPENAI_API_KEY=abc", "That does not look like one API key."],
+			[
+				"providers/anthropic/key",
+				["sk", "ant", "oat01", "test"].join("-"),
+				"Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login)",
+			],
 		] as const) {
 			const reply = await request("POST", path, { key });
 			expect(reply.status).toBe(400);
@@ -631,12 +636,13 @@ describe("the panel's sign-in, then its test", () => {
 		}
 		expect(authStorage.get("openai")).toBeUndefined();
 		expect(authStorage.get("github-copilot")).toBeUndefined();
+		expect(authStorage.get("anthropic")).toBeUndefined();
 	});
 
-	it("refuses to start the retiring Claude sign-in, and saves nothing", async () => {
+	it("refuses to start the removed Claude sign-in, and saves nothing", async () => {
 		const reply = await request("POST", "providers/anthropic/sign-in");
 		expect(reply.status).toBe(400);
-		expect(reply.text).toContain("Claude Pro/Max sign-in is being retired");
+		expect(reply.text).toContain("Claude Pro/Max sign-in has been removed");
 		expect(authStorage.get("anthropic")).toBeUndefined();
 	});
 

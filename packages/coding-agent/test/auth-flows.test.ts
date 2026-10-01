@@ -6,7 +6,7 @@ import { registerOAuthProvider, unregisterOAuthProvider } from "@relay/ai/oauth"
 import type { Component, OverlayHandle, TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANTHROPIC_SIGN_IN_RETIRED } from "../src/core/anthropic-subscription.js";
+import { ANTHROPIC_SIGN_IN_REMOVED } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import {
@@ -499,8 +499,24 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		}
 	});
 
-	/* 0.6.102: the Claude Pro/Max sign-in is being retired. /login and first run no longer offer it, Anthropic's API key
-	   still is, and a direct start says why and never runs the sign-in. */
+	it("refuses a Claude subscription token pasted as an Anthropic API key, with the fix, and saves nothing", async () => {
+		const { host, overlays, errorMessages } = createCheckingHost();
+		const result = new ProviderAuthFlows(host).loginProvider({
+			id: "anthropic",
+			name: "Anthropic",
+			authType: "api_key",
+		});
+		overlays[0]?.handleInput?.(`\x1b[200~${["sk", "ant", "oat01", "test"].join("-")}\x1b[201~`);
+		overlays[0]?.handleInput?.("\r");
+
+		await expect(result).resolves.toEqual({ status: "failed" });
+		expect(errorMessages).toEqual([`Failed to save API key for Anthropic: ${ANTHROPIC_SIGN_IN_REMOVED}`]);
+		expect(asked).toEqual([]);
+		expect(authStorage.get("anthropic")).toBeUndefined();
+	});
+
+	/* 0.6.103: Relay's Claude Pro/Max sign-in is removed. /login and first run never offer it, even when an extension
+	   registers one, Anthropic's API key still is, and a direct start says why and never runs the sign-in. */
 	it("no longer offers the Claude Pro/Max sign-in, keeps Anthropic's API key, and refuses a direct start", async () => {
 		const login = vi.fn(async () => ({
 			access: "test-access-token",
@@ -532,7 +548,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 
 		const refused = await flows.loginProvider({ id: "anthropic", name: "Anthropic", authType: "oauth" });
 		expect(refused).toEqual({ status: "failed" });
-		expect(errorMessages).toEqual([ANTHROPIC_SIGN_IN_RETIRED]);
+		expect(errorMessages).toEqual([ANTHROPIC_SIGN_IN_REMOVED]);
 		expect(login).not.toHaveBeenCalled();
 		expect(authStorage.get("anthropic")).toBeUndefined();
 	});

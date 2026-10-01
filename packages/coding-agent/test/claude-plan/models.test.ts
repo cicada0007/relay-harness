@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { signInRefusesModel } from "../../src/core/anthropic-subscription.js";
 import {
 	compareClaudeCodeVersions,
 	isModelRunnableByClaudeCode,
@@ -46,12 +45,6 @@ describe("Claude Code minimum versions", () => {
 		expect(compareClaudeCodeVersions("2.1.100", "2.1.99")).toBeGreaterThan(0);
 		expect(compareClaudeCodeVersions("2.1.286", "2.1.286")).toBe(0);
 		expect(compareClaudeCodeVersions("2.0.999", "2.1.0")).toBeLessThan(0);
-	});
-
-	it("keeps the retired sign-in's refusals", () => {
-		expect(signInRefusesModel("claude-opus-5-5")).toBe(true);
-		expect(signInRefusesModel("claude-fable-5-1")).toBe(true);
-		expect(signInRefusesModel("claude-opus-4-8")).toBe(false);
 	});
 });
 

@@ -1,12 +1,14 @@
 import { setKeybindings, type TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANTHROPIC_SIGN_IN_MODEL_REASON } from "../src/core/anthropic-subscription.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import { describeUnavailableModel } from "../src/core/model-registry.js";
 import { ModelSelectorComponent } from "../src/modes/interactive/components/model-selector.js";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
 import { createHarness, type Harness } from "./suite/harness.js";
+
+/** A reason a model cannot run, as the Claude-plan route will give for a model above its Claude Code version. */
+const GATE_REASON = "needs a newer Claude Code (test gate)";
 
 function createFakeTui(): TUI {
 	return {
@@ -114,7 +116,7 @@ describe("ModelSelectorComponent", () => {
 		harnesses.push(harness);
 
 		const alpha = harness.getModel("alpha")!;
-		const beta = { ...harness.getModel("beta")!, unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON };
+		const beta = { ...harness.getModel("beta")!, unavailableReason: GATE_REASON };
 		const selected: string[] = [];
 		const selector = new ModelSelectorComponent(
 			createFakeTui(),
@@ -133,15 +135,15 @@ describe("ModelSelectorComponent", () => {
 		expect(selector.render(200).join("\n")).toContain(theme.fg("dim", "beta"));
 
 		selector.handleInput("\x1b[B");
-		expect(text()).toContain(`Beta · unavailable: ${ANTHROPIC_SIGN_IN_MODEL_REASON}`);
+		expect(text()).toContain(`Beta · unavailable: ${GATE_REASON}`);
 
 		selector.handleInput("\r");
 		expect(selected).toEqual([]);
-		expect(text()).toContain(describeUnavailableModel(beta, ANTHROPIC_SIGN_IN_MODEL_REASON));
+		expect(text()).toContain(describeUnavailableModel(beta, GATE_REASON));
 
 		// Moving on clears the refusal, and a runnable model is still chosen as before.
 		selector.handleInput("\x1b[B");
-		expect(text()).not.toContain(describeUnavailableModel(beta, ANTHROPIC_SIGN_IN_MODEL_REASON));
+		expect(text()).not.toContain(describeUnavailableModel(beta, GATE_REASON));
 		selector.handleInput("\r");
 		expect(selected).toEqual(["alpha"]);
 	});

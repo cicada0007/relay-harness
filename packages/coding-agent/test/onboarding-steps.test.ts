@@ -82,8 +82,8 @@ describe("getConnectProviderOptions", () => {
 		expect(getConnectProviderOptions(all).map((o) => o.id)).toEqual(["openai-codex", "github-copilot"]);
 	});
 
-	// 0.6.102: the Claude Pro/Max sign-in is being retired and takes no new sign-ins. Anthropic stays on the key row.
-	it("does not offer the retiring Claude Pro/Max sign-in, even when the caller lists it", () => {
+	// 0.6.103: Relay's Claude Pro/Max sign-in is removed. Anthropic stays on the key row.
+	it("does not offer the removed Claude Pro/Max sign-in, even when the caller lists it", () => {
 		const offered = getConnectProviderOptions(all).map((o) => `${o.id}:${o.authType}`);
 		expect(offered).not.toContain("anthropic:oauth");
 		expect(FIRST_RUN_API_KEY_PROVIDERS).toContain("anthropic");

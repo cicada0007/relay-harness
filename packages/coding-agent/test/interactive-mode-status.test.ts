@@ -16,7 +16,6 @@ import {
 import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
-import { ANTHROPIC_SIGN_IN_MODEL_REASON } from "../src/core/anthropic-subscription.js";
 import { formatNoModelsAvailableMessage } from "../src/core/auth-guidance.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { AgentCronJob } from "../src/core/cron-jobs.js";
@@ -53,6 +52,9 @@ import { formatSplashCwd, InteractiveMode, truncatePathMiddle } from "../src/mod
 import type { PromptStashState } from "../src/modes/interactive/prompt-stash-state.js";
 import { QueueSelection } from "../src/modes/interactive/queue-selection.js";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
+
+/** A reason a model cannot run, as the Claude-plan route will give for a model above its Claude Code version. */
+const GATE_REASON = "needs a newer Claude Code (test gate)";
 
 function renderLastLine(container: Container, width = 120): string {
 	const last = container.children[container.children.length - 1];
@@ -2688,7 +2690,7 @@ describe("InteractiveMode model selection persistence", () => {
 		const runnable = createModel("anthropic", "claude-opus-5");
 		const gated = {
 			...createModel("anthropic", "claude-opus-5-5"),
-			unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON,
+			unavailableReason: GATE_REASON,
 		};
 		const { fakeThis, getSelector } = createSelectorOverlayHarness({
 			connectionModels: [runnable],
@@ -2704,7 +2706,7 @@ describe("InteractiveMode model selection persistence", () => {
 		expect(fakeThis.getCachedModelCandidates().map((model) => model.id)).toContain("claude-opus-5-5");
 
 		await harness.handleModelCommand("claude-opus-5-5");
-		expect(fakeThis.showError).toHaveBeenCalledWith(`anthropic/claude-opus-5-5 ${ANTHROPIC_SIGN_IN_MODEL_REASON}.`);
+		expect(fakeThis.showError).toHaveBeenCalledWith(`anthropic/claude-opus-5-5 ${GATE_REASON}.`);
 		expect(fakeThis.agentConnection.setModel).not.toHaveBeenCalled();
 
 		const result = fakeThis.showConfigurationMenu("models", "opus");

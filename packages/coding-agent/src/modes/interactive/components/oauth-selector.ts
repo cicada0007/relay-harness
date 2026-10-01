@@ -295,7 +295,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		}
 		return [...byId.values()].map((entries) => ({
 			// The shortest variant is the provider's plain name; longer ones carry an
-			// auth-type qualifier (e.g. "Anthropic (Claude Pro/Max)").
+			// auth-type qualifier (e.g. "ChatGPT Plus/Pro (Codex Subscription)").
 			name: entries.reduce(
 				(best, entry) => (entry.name.length < best.length ? entry.name : best),
 				entries[0]?.name ?? "",

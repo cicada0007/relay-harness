@@ -107,8 +107,8 @@ export const FIRST_RUN_API_KEY_PROVIDERS: ReadonlyArray<string> = ["anthropic", 
  * outside this process (`gcloud auth application-default login`, AWS credentials),
  * so offering them here would promise a sign-in this dialog cannot finish.
  *
- * The Claude Pro/Max sign-in is absent since 0.6.102: it is being retired and takes
- * no new sign-ins (core/anthropic-subscription.ts). Anthropic is on the API-key row.
+ * Relay's Claude Pro/Max sign-in was removed in 0.6.103 (core/anthropic-subscription.ts).
+ * Anthropic is on the API-key row.
  */
 export const RECOMMENDED_CONNECT_PROVIDERS: ReadonlyArray<{ id: string; authType: "oauth" | "api_key" }> = [
 	{ id: "openai-codex", authType: "oauth" },

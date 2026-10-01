@@ -3317,8 +3317,7 @@ describe("DaemonAgentConnection", () => {
 	});
 
 	it("keeps a catalog model's unavailable reason from a daemon that sends it, and copes with one that does not", async () => {
-		const reason =
-			"needs an Anthropic API key, Bedrock or OpenRouter (Claude plan sign-in returns in a later release)";
+		const reason = "needs a newer Claude Code (test gate)";
 		const runnable = getModel("anthropic", "claude-opus-4-5");
 		const gated = { ...getModel("anthropic", "claude-opus-4-6"), unavailableReason: reason };
 

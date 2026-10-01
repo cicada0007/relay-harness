@@ -99,7 +99,7 @@ class WarningSettingsSubmenu extends Container {
 			{
 				id: "anthropic-extra-usage",
 				label: "Anthropic extra usage",
-				description: "Warn when Anthropic subscription auth may use paid extra usage",
+				description: "No effect since 0.6.103 (Relay's Claude Pro/Max sign-in was removed)",
 				currentValue: (this.state.anthropicExtraUsage ?? true) ? "true" : "false",
 				values: ["true", "false"],
 			},

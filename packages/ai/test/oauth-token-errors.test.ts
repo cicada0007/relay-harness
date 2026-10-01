@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { refreshAnthropicToken } from "../src/utils/oauth/anthropic.js";
 import { refreshGitHubCopilotToken } from "../src/utils/oauth/github-copilot.js";
 import { loginOpenAICodex, refreshOpenAICodexToken } from "../src/utils/oauth/openai-codex.js";
 import { describeProviderError, scrubSecrets } from "../src/utils/oauth/safe-error.js";
@@ -47,52 +46,6 @@ function expectNoTokenMaterial(message: string): void {
 describe.sequential("OAuth errors carry no token material", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
-	});
-
-	it("Claude: a failed refresh keeps the status and the provider's error, not the body", async () => {
-		stubReply(
-			{
-				error: "invalid_grant",
-				error_description: `Refresh token ${SENT_REFRESH_TOKEN} is invalid`,
-				...TOKEN_FIELDS,
-			},
-			400,
-		);
-
-		const message = await errorMessageOf(refreshAnthropicToken(SENT_REFRESH_TOKEN));
-
-		expect(message).toContain("status=400");
-		expect(message).toContain("invalid_grant: Refresh token [redacted] is invalid");
-		expectNoTokenMaterial(message);
-	});
-
-	it("Claude: a refresh that never reaches the server says why, without the stack or what was sent", async () => {
-		// A network error whose cause echoes the request, the way a proxy's error page can.
-		const cause = new Error(`upstream rejected refresh_token=${SENT_REFRESH_TOKEN} with ${ACCESS_TOKEN}`);
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async (): Promise<Response> => {
-				throw new TypeError("fetch failed", { cause });
-			}),
-		);
-
-		const message = await errorMessageOf(refreshAnthropicToken(SENT_REFRESH_TOKEN));
-
-		expect(message).toContain("Anthropic token refresh request failed");
-		expect(message).toContain("TypeError: fetch failed");
-		expect(message).toContain("cause=Error: upstream rejected");
-		expect(message).not.toContain("stack=");
-		expect(message).not.toMatch(/\bat .+:\d+:\d+/);
-		for (const secret of [ACCESS_TOKEN, SENT_REFRESH_TOKEN]) expect(message).not.toContain(secret);
-	});
-
-	it("Claude: a refresh reply that is not JSON is reported without its text", async () => {
-		stubReply(`{"access_token":"${ACCESS_TOKEN}","refresh_token":"${REFRESH_TOKEN}","id_token":"${ID_TOKEN}"`, 200);
-
-		const message = await errorMessageOf(refreshAnthropicToken(SENT_REFRESH_TOKEN));
-
-		expect(message).toContain("Anthropic token refresh returned invalid JSON");
-		expectNoTokenMaterial(message);
 	});
 
 	it("ChatGPT: a failed refresh keeps the status and the provider's error, not the body", async () => {

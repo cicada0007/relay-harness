@@ -75,7 +75,7 @@ ${providerList}
 
 Examples:
   npx @relay/ai login              # interactive provider selection
-  npx @relay/ai login anthropic    # login to specific provider
+  npx @relay/ai login openai-codex # login to specific provider
   npx @relay/ai list               # list providers
 `);
 		return;

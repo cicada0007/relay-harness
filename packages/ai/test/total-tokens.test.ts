@@ -12,12 +12,9 @@ import { hasBedrockCredentials } from "./bedrock-utils.js";
 import { hasCloudflareWorkersAICredentials } from "./cloudflare-utils.js";
 import { resolveApiKey } from "./oauth.js";
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 const LONG_SYSTEM_PROMPT = `You are a helpful assistant. Be concise in your responses.
 
@@ -104,15 +101,15 @@ describe("totalTokens field", () => {
 		});
 	});
 
-	describe("Anthropic (OAuth)", () => {
-		it.skipIf(!anthropicOAuthToken)(
+	describe("Anthropic (API Key, claude-sonnet-4-6)", () => {
+		it.skipIf(!anthropicApiKey)(
 			"claude-sonnet-4 - should return totalTokens equal to sum of components",
 			{ retry: 3, timeout: 60000 },
 			async () => {
 				const llm = getModel("anthropic", "claude-sonnet-4-6");
 
-				console.log(`\nAnthropic OAuth / ${llm.id}:`);
-				const { first, second } = await testTotalTokensWithCache(llm, { apiKey: anthropicOAuthToken });
+				console.log(`\nAnthropic / ${llm.id}:`);
+				const { first, second } = await testTotalTokensWithCache(llm, { apiKey: anthropicApiKey });
 
 				logUsage("First request", first);
 				logUsage("Second request", second);
