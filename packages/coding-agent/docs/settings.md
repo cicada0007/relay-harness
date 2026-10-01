@@ -422,3 +422,5 @@ Project settings (`.relay/agent/settings.json`) override global settings. Nested
   "compaction": { "enabled": true, "reserveTokens": 8192 }
 }
 ```
+
+A project's `npmCommand`, `shellPath` and `shellCommandPrefix` name programs Relay runs, and its `extensions` and `packages` are code. They apply only once the folder is trusted; until then the global values are used and the project's extensions and packages are left out. An interactive start asks, and `relay trust` trusts the current folder. See [extensions.md](extensions.md#project-extensions-run-only-in-a-trusted-folder).

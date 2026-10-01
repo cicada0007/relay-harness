@@ -64,6 +64,7 @@ import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import {
 	formatProjectTrustPrompt,
+	formatUntrustedProjectNotice,
 	PROJECT_TRUST_CHOICES,
 	type ProjectCode,
 	trustProjectCode,
@@ -1642,6 +1643,15 @@ export async function main(args: string[], options?: MainOptions) {
 		initTheme(settingsManager.getTheme(), false);
 		time("initTheme");
 
+		// The session runs in the daemon, whose diagnostics need not reach this terminal, so the one line about an
+		// untrusted folder's code is said here, where the person who can run `relay trust` will see it.
+		const projectTrust = settingsManager.getProjectCodeTrust();
+		const untrustedProjectNotice =
+			!projectTrust.trusted && projectTrust.code ? formatUntrustedProjectNotice(projectTrust.code) : undefined;
+		if (untrustedProjectNotice) {
+			reportDiagnostics([{ type: "warning", message: untrustedProjectNotice }]);
+		}
+
 		daemonReady = (await awaitDaemonReady(daemonReady)).ready;
 		let connection: DaemonAgentConnection;
 		let summary: SessionSummary;
@@ -1662,7 +1672,9 @@ export async function main(args: string[], options?: MainOptions) {
 			}
 			throw error;
 		}
-		const diagnostics = summary.diagnostics ?? [];
+		const diagnostics = (summary.diagnostics ?? []).filter(
+			(diagnostic) => diagnostic.message !== untrustedProjectNotice,
+		);
 		reportDiagnostics(diagnostics);
 		if (diagnostics.some((diagnostic) => diagnostic.type === "error")) {
 			await connection.dispose();

@@ -107,7 +107,7 @@ relay -e ./my-extension.ts
 
 ## Extension Locations
 
-> **Security:** Extensions run with your full system permissions and can execute arbitrary code. Only install from sources you trust.
+> **Security:** Extensions run with your full system permissions and can execute arbitrary code. Only install from sources you trust. Project-local extensions run only after you trust the folder; see [Project extensions run only in a trusted folder](#project-extensions-run-only-in-a-trusted-folder).
 
 Extensions are auto-discovered from:
 
@@ -134,6 +134,20 @@ Additional paths via `settings.json`:
 ```
 
 To share extensions via npm or git as Relay packages, see [packages.md](packages.md).
+
+### Project extensions run only in a trusted folder
+
+A repository can ship code in its `.relay/agent`: extensions under `.relay/agent/extensions`, and `extensions` and `packages` in `.relay/agent/settings.json`. Loading an extension runs it with your permissions, and installing a package runs its install scripts, so none of this runs until you trust the folder. A cloned repository does not get to run code just because you started `relay` in it.
+
+- **Interactive start.** The first time `relay` starts in a folder whose `.relay/agent` names code, it lists what would run and asks: *Yes, this time*, *Yes, always for this folder*, or *No, start without it*. Escape is no.
+- **`relay -p`, JSON, RPC, ACP, the daemon and `relay queue`.** Nothing is asked. The project's code is left out and one line says so, with the command to run: `relay trust`. The daemon also writes that line to its log.
+- **`relay trust [dir]`** trusts the folder (the current one by default) for the code it holds now, and prints what that is. `relay trust --revoke` forgets it.
+
+Trust is kept in `~/.relay/agent/trusted-projects.json`, per absolute folder path and a fingerprint of the code: every file under `.relay/agent/extensions` (except `node_modules` and `.git`), every extension file the project's settings name, and the project's `extensions`, `packages`, `npmCommand`, `shellPath` and `shellCommandPrefix` settings. When any of that changes, through a `git pull` or an edit, the folder is asked about again; until then the code does not run. A change Relay makes itself, such as `relay package install --local`, keeps a trusted folder trusted.
+
+A `relay queue` task worktree, or any linked git worktree, is covered by its repository's trust while its code is the same as what was trusted. Code a task changes in its own worktree does not run.
+
+Global extensions in `~/.relay/agent/extensions`, packages and extensions in `~/.relay/agent/settings.json`, and paths passed with `-e` are yours and load as before. The fingerprint covers what Relay loads directly; code an extension imports from elsewhere in the repository is not part of it, so review the extension itself before trusting. The installed contents of project packages under `.relay/agent/npm` and `.relay/agent/git` are trusted by their source in settings: pin versions there.
 
 ## Available Imports
 

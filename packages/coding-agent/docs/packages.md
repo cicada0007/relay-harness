@@ -34,7 +34,7 @@ relay update                        # update Relay
 relay update --force                # reinstall Relay even if current
 ```
 
-By default, `package install` and `package remove` write to global settings (`~/.relay/agent/settings.json`). Use `--local` to write to project settings (`.relay/agent/settings.json`) instead. Project settings can be shared with your team, and Relay installs any missing packages automatically on startup.
+By default, `package install` and `package remove` write to global settings (`~/.relay/agent/settings.json`). Use `--local` to write to project settings (`.relay/agent/settings.json`) instead. Project settings can be shared with your team, and Relay installs any missing packages automatically on startup, once the folder is trusted: a project's packages are neither installed nor loaded until you answer the trust question or run `relay trust` (see [extensions.md](extensions.md#project-extensions-run-only-in-a-trusted-folder)).
 
 To try a package without installing it, use `--extension` or `-e`. This installs to a temporary directory for the current run only:
 
