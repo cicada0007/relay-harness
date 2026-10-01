@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@relay/ai";
 import { createAssistantMessageEventStream, formatStreamFailureMessage, recordStreamFailure } from "@relay/ai";
 import { getAgentDir, VERSION } from "../../config.js";
+import { streamClaudePlanLive } from "./conversation.js";
 import { buildClaudePlanEnv } from "./env.js";
 import type { ClaudePlanLoadedRuntime, ClaudePlanStreamDeps, StreamClaudePlanLive } from "./live.js";
 import { emptyClaudePlanOutput, streamClaudePlanOneShot } from "./oneshot.js";
@@ -41,13 +42,6 @@ export function claudePlanFailedStream(model: Model<Api>, error: unknown): Assis
 	return stream;
 }
 
-/** Stands in for conversation.ts's `streamClaudePlanLive` until S8 lands. */
-export const streamClaudePlanLiveUnavailable: StreamClaudePlanLive = (model) =>
-	claudePlanFailedStream(
-		model,
-		new ClaudePlanRuntimeError("not_implemented", "live conversations are not available yet"),
-	);
-
 /** Whether a call takes the one-shot path: it offers the model no tools. */
 export function isClaudePlanOneShot(context: Context): boolean {
 	return (context.tools?.length ?? 0) === 0;
@@ -56,7 +50,7 @@ export function isClaudePlanOneShot(context: Context): boolean {
 /** The provider stream function over `deps`: no tools, one-shot; tools, the live path. */
 export function createClaudePlanStreamFn(
 	deps: ClaudePlanStreamDeps,
-	live: StreamClaudePlanLive = streamClaudePlanLiveUnavailable,
+	live: StreamClaudePlanLive = streamClaudePlanLive,
 ): ClaudePlanStreamFn {
 	return (model, context, options) => {
 		try {

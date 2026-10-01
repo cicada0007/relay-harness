@@ -95,6 +95,7 @@ import {
 	setAutonomousEnabled,
 } from "./autonomous.js";
 import { type BashResult, executeBashWithOperations } from "./bash-executor.js";
+import { closeClaudePlanConversation } from "./claude-plan/registry.js";
 import {
 	COMPACT_SKILL_NAME,
 	type CompactionResult,
@@ -4268,6 +4269,7 @@ export class AgentSession {
 			this._disconnectFromAgent();
 			this._eventListeners = [];
 			cleanupSessionResources(this.sessionId);
+			void closeClaudePlanConversation(this.sessionId).catch(() => undefined);
 		} finally {
 			void this._startDisposeCallbacks();
 		}

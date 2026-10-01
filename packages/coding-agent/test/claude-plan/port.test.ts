@@ -176,7 +176,7 @@ describe("tool naming", () => {
 function fakeSdk() {
 	const calls: Array<{ prompt: string | AsyncIterable<SdkUserMessage>; options?: SdkQueryOptions }> = [];
 	const control: string[] = [];
-	const sdk: ClaudeAgentSdkModule = {
+	const sdk: Pick<ClaudeAgentSdkModule, "query"> = {
 		query(params) {
 			calls.push(params);
 			const messages: SdkMessage[] = [{ type: "system", subtype: "init" }];

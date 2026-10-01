@@ -16,15 +16,24 @@ import type {
  *
  * - `emit` pushes messages to `messages`.
  * - `awaitUser` blocks until Relay calls send().
- * - `callTool` invokes the hosted tool handler (as the CLI does after the
- *   model's message_stop) and blocks until it resolves, so a parked handler
- *   parks the script too.
+ * - `callTool` invokes the hosted tool handler and blocks until it resolves,
+ *   so a parked handler parks the script too. With `detach: true` it starts
+ *   the handler and moves on, as CLI 2.1.286 does: the handler is invoked
+ *   right after the tool_use `assistant` frame and the request's
+ *   content_block_stop/message_delta/message_stop follow while it is parked.
+ * - `awaitTools` blocks until every detached handler has settled, or until an
+ *   interrupt is pending (the real CLI gives up on parked handlers then).
+ * - `postToolBatch` runs the PostToolBatch hooks the conversation registered,
+ *   then the `onStop` steps when one returned `continue: false`, else the
+ *   `onContinue` steps.
  * - `awaitInterrupt` blocks until Relay calls interrupt().
  */
 export type FakeStep =
 	| { emit: SdkMessage[] }
 	| { awaitUser: true }
-	| { callTool: { name: string; input: Record<string, unknown>; toolUseId?: string } }
+	| { callTool: { name: string; input: Record<string, unknown>; toolUseId?: string; detach?: boolean } }
+	| { awaitTools: true }
+	| { postToolBatch: { onStop?: FakeStep[]; onContinue?: FakeStep[] } }
 	| { awaitInterrupt: true };
 
 export interface FakeToolCall {
@@ -42,6 +51,8 @@ export class FakeConversationPort implements ConversationPort {
 	readonly flagSettings: Array<{ effortLevel?: EffortLevel; [key: string]: unknown }> = [];
 	interrupts = 0;
 	closed = false;
+	/** What each PostToolBatch hook call returned. */
+	readonly hookOutputs: unknown[] = [];
 	/** Resolves when the script has run to the end (or the port closed). */
 	readonly done: Promise<void>;
 
@@ -51,6 +62,7 @@ export class FakeConversationPort implements ConversationPort {
 	private stepWaiter: (() => void) | undefined;
 	private pendingInterrupts = 0;
 	private scriptEnded = false;
+	private readonly detached = new Set<Promise<void>>();
 
 	constructor(
 		readonly options: ConversationOptions,
@@ -124,23 +136,51 @@ export class FakeConversationPort implements ConversationPort {
 	}
 
 	private async run(): Promise<void> {
-		for (const step of this.steps) {
-			if (this.closed) break;
+		await this.runSteps(this.steps);
+		this.scriptEnded = true;
+		this.wakeMessages();
+	}
+
+	/** Returns false when the port closed mid-script. */
+	private async runSteps(steps: FakeStep[]): Promise<boolean> {
+		for (const step of steps) {
+			if (this.closed) return false;
 			if ("emit" in step) {
 				this.queue.push(...step.emit);
 				this.wakeMessages();
 			} else if ("awaitUser" in step) {
-				if (!(await this.until(() => this.unreadUsers.length > 0))) break;
+				if (!(await this.until(() => this.unreadUsers.length > 0))) return false;
 				this.unreadUsers.shift();
 			} else if ("awaitInterrupt" in step) {
-				if (!(await this.until(() => this.pendingInterrupts > 0))) break;
+				if (!(await this.until(() => this.pendingInterrupts > 0))) return false;
 				this.pendingInterrupts--;
+			} else if ("awaitTools" in step) {
+				if (!(await this.until(() => this.detached.size === 0 || this.pendingInterrupts > 0))) return false;
+			} else if ("postToolBatch" in step) {
+				const matchers = this.options.hooks?.PostToolBatch ?? [];
+				let stop = false;
+				for (const matcher of matchers) {
+					for (const hook of matcher.hooks) {
+						const output = await hook({ hook_event_name: "PostToolBatch" }, undefined, {
+							signal: new AbortController().signal,
+						});
+						this.hookOutputs.push(output);
+						if ((output as { continue?: boolean } | undefined)?.continue === false) stop = true;
+					}
+				}
+				const next = stop ? step.postToolBatch.onStop : step.postToolBatch.onContinue;
+				if (next && !(await this.runSteps(next))) return false;
+			} else if (step.callTool.detach) {
+				const pending: Promise<void> = this.callTool(step.callTool).finally(() => {
+					this.detached.delete(pending);
+					this.wakeStep();
+				});
+				this.detached.add(pending);
 			} else {
 				await this.callTool(step.callTool);
 			}
 		}
-		this.scriptEnded = true;
-		this.wakeMessages();
+		return true;
 	}
 
 	private async callTool(call: { name: string; input: Record<string, unknown>; toolUseId?: string }) {

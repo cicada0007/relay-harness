@@ -182,12 +182,13 @@ describe("dispatch", () => {
 		expect(h.runtime.oneShots).toHaveLength(2);
 	});
 
-	it("hands a call with tools to the live path, which fails cleanly until S8 lands", async () => {
+	it("hands a call with tools to the live path (S8's streamClaudePlanLive), which needs a session id", async () => {
 		const h = harness([]);
 		const tools = [{ name: "ipython", description: "Run Python", parameters: Type.Object({ code: Type.String() }) }];
 		const result = await h.streamFn(MODEL, { messages: [user("hi")], tools }).result();
 		expect(result.stopReason).toBe("error");
-		expect(result.errorMessage).toBe("live conversations are not available yet");
+		expect(result.errorMessage).toContain("needs a session id");
+		expect(h.runtime.conversations).toHaveLength(0);
 		expect(h.runtime.oneShots).toHaveLength(0);
 	});
 
