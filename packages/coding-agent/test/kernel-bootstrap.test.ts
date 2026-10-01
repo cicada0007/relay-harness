@@ -10,6 +10,7 @@ import {
 	getKernelVenvDir,
 	type KernelPythonSkill,
 	resolveRuntimeIdentity,
+	resolveRuntimeSource,
 } from "../src/core/kernel/bootstrap.js";
 
 let tempDir = "";
@@ -29,7 +30,7 @@ function writeBootstrapVersion(venv: string, pythonSkills: readonly KernelPython
 	writeFileSync(
 		join(venv, ".bootstrap-version"),
 		`${JSON.stringify({
-			schema: 9,
+			schema: 10,
 			runtime: runtimeIdentity,
 			snapshot: "dill",
 			extraUvArgs: DEFAULT_RLM_EXTRA_UV_ARGS,
@@ -173,26 +174,31 @@ describe("kernel bootstrap", () => {
 		expect(getKernelVenvDir()).toBe(venv);
 	});
 
-	it("bootstraps a missing venv with uv, relay-runtime, and default extra packages", async () => {
+	it("bootstraps a missing venv from the hash-pinned lock and the bundled relay-runtime source", async () => {
 		const logPath = installFakeUv();
 		const venv = join(tempDir, "kernel-venv");
+		const python = join(venv, "bin", "python");
+		const runtime = await resolveRuntimeSource();
 		process.env.RELAY_KERNEL_VENV = venv;
 
-		await expect(ensureKernelPython()).resolves.toBe(join(venv, "bin", "python"));
+		await expect(ensureKernelPython()).resolves.toBe(python);
 
 		const log = readFileSync(logPath, "utf8");
 		expect(log).toContain("python install 3.11");
 		expect(log).toContain(`venv ${venv} --python 3.11 --seed`);
-		expect(log).toContain("pip install --python");
+		expect(log).toContain(`pip install --python ${python} --require-hashes -r ${runtime.lockFile}`);
+		expect(log).toContain(`pip install --python ${python} --no-deps ${runtime.dir}`);
 		expect(log).not.toContain("ipykernel");
-		expect(log).toContain("relay-runtime");
-		expect(log).toContain("dill");
-		for (const uvArg of DEFAULT_RLM_EXTRA_UV_ARGS) {
-			expect(log).toContain(uvArg);
+		const pipArgs = log
+			.split("\n")
+			.filter((line) => line.startsWith("pip "))
+			.flatMap((line) => line.split(" "));
+		for (const bareName of ["relay-runtime", "dill", ...DEFAULT_RLM_EXTRA_UV_ARGS]) {
+			expect(pipArgs).not.toContain(bareName);
 		}
 		const version = JSON.parse(readFileSync(join(venv, ".bootstrap-version"), "utf8"));
 		expect(version).toEqual({
-			schema: 9,
+			schema: 10,
 			runtime: runtimeIdentity,
 			snapshot: "dill",
 			extraUvArgs: DEFAULT_RLM_EXTRA_UV_ARGS,
@@ -240,6 +246,26 @@ describe("kernel bootstrap", () => {
 				pyprojectHash: pyprojectHash(pythonSkill.pyprojectPath),
 			},
 		]);
+	});
+
+	it("resolves a Python skill's relay-runtime dependency to the bundled source", async () => {
+		const logPath = installFakeUv();
+		const venv = join(tempDir, "kernel-venv");
+		const runtime = await resolveRuntimeSource();
+		const pythonSkill = createPythonSkillWithDependency("websearch", "relay-runtime");
+		const plainSkill = createPythonSkill("plain-skill");
+		process.env.RELAY_KERNEL_VENV = venv;
+
+		await expect(ensureKernelPython({ pythonSkills: [pythonSkill, plainSkill] })).resolves.toBe(
+			join(venv, "bin", "python"),
+		);
+
+		const lines = readFileSync(logPath, "utf8").split("\n");
+		const skillLine = lines.find((line) => line.includes(`--editable ${pythonSkill.packagePath}`));
+		expect(skillLine?.split(" ")).toContain(runtime.dir);
+		expect(skillLine?.split(" ")).not.toContain("relay-runtime");
+		const plainLine = lines.find((line) => line.includes(`--editable ${plainSkill.packagePath}`));
+		expect(plainLine?.split(" ")).not.toContain(runtime.dir);
 	});
 
 	it("installs sibling Python skill dependencies with dependent editable packages", async () => {
@@ -430,7 +456,7 @@ dependencies = ["httpx"]
 		writeFileSync(
 			join(venv, ".bootstrap-version"),
 			`${JSON.stringify({
-				schema: 9,
+				schema: 10,
 				runtime: "sha256:stale",
 				snapshot: "dill",
 				extraUvArgs: DEFAULT_RLM_EXTRA_UV_ARGS,
