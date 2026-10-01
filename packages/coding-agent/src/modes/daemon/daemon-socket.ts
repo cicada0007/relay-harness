@@ -1,10 +1,13 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 
-export { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
+import { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
+
+export { normalizeSocketPath };
 
 const DAEMON_SOCKET_MODE = 0o600;
 const DAEMON_SOCKET_DIR_MODE = 0o700;
@@ -12,6 +15,8 @@ const DAEMON_SOCKET_RELEASE_GRACE_MS = 1000;
 const DAEMON_SOCKET_RELEASE_POLL_MS = 25;
 const DAEMON_SOCKET_LOCK_STALE_MS = 5000;
 const DAEMON_SOCKET_LOCK_UPDATE_MS = 1000;
+/** How long the workers of a supervisor that is restarting itself wait for its successor. */
+export const DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS = 60_000;
 
 export class DaemonSocketPathLease {
 	private released = false;
@@ -266,4 +271,48 @@ function canConnectToUnixSocket(socketPath: string): Promise<boolean> {
 
 function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * A supervisor restarting itself (`relay daemon restart`) records that here before it lets go of its workers. Workers
+ * that lose their supervisor wait for the successor only while this is fresh; otherwise they stop rather than outlive
+ * the daemon. The file sits next to the socket, where every worker already knows to look.
+ */
+export function daemonSupervisorRestartIntentPath(socketPath: string): string {
+	const normalized = normalizeSocketPath(socketPath);
+	const key = createHash("sha256").update(normalized).digest("hex").slice(0, 12);
+	return join(dirname(normalized), `.supervisor-restart-${key}.json`);
+}
+
+export function writeDaemonSupervisorRestartIntent(socketPath: string): void {
+	if (process.platform === "win32") {
+		return;
+	}
+	const record = { pid: process.pid, expiresAt: Date.now() + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS };
+	writeFileSync(daemonSupervisorRestartIntentPath(socketPath), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+}
+
+export function hasFreshDaemonSupervisorRestartIntent(socketPath: string, now = Date.now()): boolean {
+	if (process.platform === "win32") {
+		return false;
+	}
+	try {
+		const record = JSON.parse(readFileSync(daemonSupervisorRestartIntentPath(socketPath), "utf8")) as unknown;
+		if (!record || typeof record !== "object") {
+			return false;
+		}
+		const expiresAt = (record as { expiresAt?: unknown }).expiresAt;
+		return (
+			typeof expiresAt === "number" && expiresAt > now && expiresAt <= now + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function clearDaemonSupervisorRestartIntent(socketPath: string): void {
+	if (process.platform === "win32") {
+		return;
+	}
+	rmSync(daemonSupervisorRestartIntentPath(socketPath), { force: true });
 }

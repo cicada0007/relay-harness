@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentMessage } from "@relay/agent-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProcessStartId } from "../src/core/session-lease.js";
@@ -19,6 +19,10 @@ import {
 	success,
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import {
+	DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS,
+	writeDaemonSupervisorRestartIntent,
+} from "../src/modes/daemon/daemon-socket.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import {
 	DAEMON_WORKER_STARTUP_GATE_COMMIT,
@@ -145,7 +149,8 @@ interface SupervisorMonitorHarness {
 	shuttingDown: boolean;
 	supervisorMonitorTimer?: ReturnType<typeof setTimeout>;
 	canConnectToSupervisor: (socketPath: string) => Promise<boolean>;
-	launchReplacementSupervisor: (socketPath: string) => Promise<void>;
+	shutdown: (exitCode: number) => Promise<never>;
+	log: (message: string) => void;
 	scheduleSupervisorAvailabilityCheck: (socketPath: string, delayMs: number) => void;
 }
 
@@ -293,8 +298,21 @@ function createHarness(canConnect: () => Promise<boolean>): SupervisorMonitorHar
 		supervisorClaims: new Map<object, object>(),
 		shuttingDown: false,
 		canConnectToSupervisor: vi.fn(canConnect),
-		launchReplacementSupervisor: vi.fn(async () => undefined),
+		shutdown: vi.fn(async () => undefined),
+		log: vi.fn(),
 	}) as SupervisorMonitorHarness;
+}
+
+function orphanSocketDir(): string {
+	const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-orphan-test-"));
+	supervisorRegistryDirs.add(directory);
+	return directory;
+}
+
+function checkAvailability(daemon: SupervisorMonitorHarness, socketPath: string): Promise<void> {
+	return (
+		daemon as unknown as { checkSupervisorAvailability(socketPath: string): Promise<void> }
+	).checkSupervisorAvailability(socketPath);
 }
 
 describe("daemon worker supervisor monitoring", () => {
@@ -998,7 +1016,12 @@ describe("daemon worker supervisor monitoring", () => {
 		type ShutdownHarness = {
 			socketLease?: { release(): Promise<void> };
 			ownership?: { release(): Promise<void> };
-			shutdown(exitCode: number, stopWorkers: boolean, relaunch?: boolean, forceWorkers?: boolean): Promise<never>;
+			shutdown(
+				exitCode: number,
+				workers: "archive" | "preserve" | "detach",
+				relaunch?: boolean,
+				forceWorkers?: boolean,
+			): Promise<never>;
 		};
 		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
 			shuttingDown: false,
@@ -1014,7 +1037,7 @@ describe("daemon worker supervisor monitoring", () => {
 		}) as ShutdownHarness;
 
 		try {
-			await expect(supervisor.shutdown(42, false)).rejects.toThrow("exit 42");
+			await expect(supervisor.shutdown(42, "detach")).rejects.toThrow("exit 42");
 			expect(cleanupSocket).toHaveBeenCalledOnce();
 			expect(leaseRelease).toHaveBeenCalledOnce();
 			expect(ownershipRelease).toHaveBeenCalledOnce();
@@ -1072,11 +1095,16 @@ describe("daemon worker supervisor monitoring", () => {
 			snapshotCacheRoot: join(root, "cache"),
 			log,
 		}) as {
-			shutdown(exitCode: number, stopWorkers: boolean, relaunch?: boolean, forceWorkers?: boolean): Promise<never>;
+			shutdown(
+				exitCode: number,
+				workers: "archive" | "preserve" | "detach",
+				relaunch?: boolean,
+				forceWorkers?: boolean,
+			): Promise<never>;
 		};
 
 		try {
-			const shutdown = supervisor.shutdown(0, true, false, true).then(
+			const shutdown = supervisor.shutdown(0, "archive", false, true).then(
 				() => undefined,
 				(error: unknown) => error,
 			);
@@ -1115,6 +1143,68 @@ describe("daemon worker supervisor monitoring", () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(daemon.canConnectToSupervisor).toHaveBeenCalledOnce();
 		expect(daemon.supervisorMonitorTimer).toBeUndefined();
+	});
+
+	it("stops a worker whose supervisor stays unreachable, and never launches one", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		const daemon = createHarness(async () => false);
+
+		await checkAvailability(daemon, socketPath);
+		vi.setSystemTime(1_009_000);
+		await checkAvailability(daemon, socketPath);
+		expect(daemon.shutdown).not.toHaveBeenCalled();
+		vi.setSystemTime(1_010_000);
+		await checkAvailability(daemon, socketPath);
+		expect(daemon.shutdown).toHaveBeenCalledOnce();
+		expect(daemon.shutdown).toHaveBeenCalledWith(0);
+		expect(daemon.log).toHaveBeenCalledWith(expect.stringContaining("is gone; stopping this worker"));
+		// No launch lease or replacement was attempted next to the socket.
+		expect(readdirSync(dirname(socketPath))).toEqual([]);
+	});
+
+	it("waits for a successor while the supervisor's restart intent is fresh", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		writeDaemonSupervisorRestartIntent(socketPath);
+		const daemon = createHarness(async () => false);
+
+		for (const now of [1_000_000, 1_030_000, 1_059_000]) {
+			vi.setSystemTime(now);
+			await checkAvailability(daemon, socketPath);
+		}
+		expect(daemon.shutdown).not.toHaveBeenCalled();
+
+		// Once the intent has expired the worker is an orphan like any other.
+		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS);
+		await checkAvailability(daemon, socketPath);
+		vi.setSystemTime(1_010_000 + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS);
+		await checkAvailability(daemon, socketPath);
+		expect(daemon.shutdown).toHaveBeenCalledOnce();
+	});
+
+	it("restarts the grace period when the supervisor answers again", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		let reachable = false;
+		const daemon = createHarness(async () => reachable);
+
+		await checkAvailability(daemon, socketPath);
+		vi.setSystemTime(1_008_000);
+		reachable = true;
+		await checkAvailability(daemon, socketPath);
+		reachable = false;
+		vi.setSystemTime(1_009_000);
+		await checkAvailability(daemon, socketPath);
+		vi.setSystemTime(1_018_000);
+		await checkAvailability(daemon, socketPath);
+		expect(daemon.shutdown).not.toHaveBeenCalled();
+		vi.setSystemTime(1_019_000);
+		await checkAvailability(daemon, socketPath);
+		expect(daemon.shutdown).toHaveBeenCalledOnce();
 	});
 
 	it("skips socket probes while an authenticated supervisor connection is active", async () => {

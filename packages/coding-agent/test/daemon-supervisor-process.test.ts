@@ -257,8 +257,8 @@ async function waitForExit(child: ChildProcess): Promise<void> {
 	});
 }
 
-async function waitForProcessGone(pid: number): Promise<void> {
-	const deadline = Date.now() + 10_000;
+async function waitForProcessGone(pid: number, timeoutMs = 10_000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		try {
 			process.kill(pid, 0);
@@ -270,6 +270,88 @@ async function waitForProcessGone(pid: number): Promise<void> {
 		await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
 	}
 	throw new Error(`Worker ${pid} remained alive after daemon shutdown`);
+}
+
+/** Pid-only liveness: never reads another process's arguments or environment. */
+function isProcessRunning(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+async function canConnect(socketPath: string): Promise<boolean> {
+	const client = new DaemonClient(socketPath);
+	try {
+		await client.connect(250);
+		return true;
+	} catch {
+		return false;
+	} finally {
+		client.close();
+	}
+}
+
+async function startSupervisorWithTwoWorkers(label: string): Promise<{
+	agentDir: string;
+	projectDir: string;
+	sessionDir: string;
+	sessionFiles: string[];
+	socketPath: string;
+	supervisor: ChildProcess;
+	supervisorPid: number;
+	pids: number[];
+}> {
+	const root = tempDir();
+	const agentDir = join(root, "agent");
+	const projectDir = join(root, "project");
+	const sessionDir = join(agentDir, "sessions");
+	const socketPath = join(tmpdir(), `prime-supervisor-${label}-${process.pid}-${randomUUID().slice(0, 8)}.sock`);
+	mkdirSync(projectDir, { recursive: true });
+	const sessionFiles = Array.from({ length: 2 }, (_, index) => {
+		const manager = SessionManager.create(projectDir, sessionDir);
+		manager.appendMessage({ role: "user", content: `${label} root ${index}`, timestamp: index + 1 });
+		const sessionFile = manager.getSessionFile();
+		if (!sessionFile) {
+			throw new Error("Fixture session did not persist");
+		}
+		return sessionFile;
+	});
+	const supervisor = spawnSupervisor(agentDir, socketPath, projectDir);
+	const client = await connectEventually(socketPath, supervisor);
+	try {
+		const created = await Promise.all(
+			sessionFiles.map((sessionPath) =>
+				client.request({
+					type: "create",
+					sessionPath,
+					config: { cwd: projectDir, agentDir, sessionDir, noTools: true, noExtensions: true },
+				}),
+			),
+		);
+		const pids = created.map((response) => {
+			if (!response.success) {
+				throw new Error(response.error);
+			}
+			const pid = requireSummary(response.data).workerPid;
+			if (!pid) {
+				throw new Error("Resident root did not expose a worker pid");
+			}
+			workerPids.add(pid);
+			return pid;
+		});
+		expect(new Set(pids).size).toBe(2);
+		const supervisorPid = client.hello?.supervisorPid;
+		if (!supervisorPid) {
+			throw new Error("Daemon hello did not expose its supervisor pid");
+		}
+		expect(pids).not.toContain(supervisorPid);
+		return { agentDir, projectDir, sessionDir, sessionFiles, socketPath, supervisor, supervisorPid, pids };
+	} finally {
+		client.close();
+	}
 }
 
 async function waitForCondition(predicate: () => boolean, failureMessage: string, timeoutMs = 10_000): Promise<void> {
@@ -715,9 +797,15 @@ describe("daemon supervisor resident workers", () => {
 			supportsExtensionUi: false,
 		});
 
-		supervisor.kill("SIGTERM");
+		// The supervisor dies unexpectedly and a client starts a replacement, which adopts the worker within its grace.
+		const supervisorPid = client.hello?.supervisorPid;
+		if (!supervisorPid) {
+			throw new Error("Daemon hello did not expose its supervisor pid");
+		}
+		process.kill(supervisorPid, "SIGKILL");
 		await waitForExit(supervisor);
 		children.delete(supervisor);
+		spawnSupervisor(agentDir, socketPath, projectDir);
 		await connection.dispose();
 
 		await waitForProcessGone(summary.workerPid);
@@ -1283,11 +1371,12 @@ describe("daemon supervisor resident workers", () => {
 		const listed = await client.request({ type: "list" });
 		expect(listed.success).toBe(true);
 		expect(requireSessionList(listed.success ? listed.data : undefined)).toHaveLength(2);
-		supervisor.kill("SIGTERM");
+		// A planned restart (`relay daemon restart`) keeps the workers for the successor to adopt.
+		const restarted = await client.request({ type: "restart" });
+		expect(restarted.success).toBe(true);
 		await waitForExit(supervisor);
 		children.delete(supervisor);
 		client.close();
-
 		const replacementClient = await connectEventually(socketPath);
 		const adopted = await replacementClient.request({ type: "list" });
 		expect(adopted.success).toBe(true);
@@ -1306,6 +1395,77 @@ describe("daemon supervisor resident workers", () => {
 			}),
 		);
 	}, 60_000);
+
+	it("stops every worker and leaves nothing behind when the supervisor gets SIGTERM", async () => {
+		const { agentDir, projectDir, sessionDir, sessionFiles, socketPath, supervisor, supervisorPid, pids } =
+			await startSupervisorWithTwoWorkers("sigterm");
+
+		const signalledAt = Date.now();
+		supervisor.kill("SIGTERM");
+		await waitForExit(supervisor);
+		children.delete(supervisor);
+		await Promise.all(pids.map((pid) => waitForProcessGone(pid)));
+		const stoppedWithinMs = Date.now() - signalledAt;
+		expect(stoppedWithinMs).toBeLessThan(15_000);
+		expect(isProcessRunning(supervisorPid)).toBe(false);
+		expect(pids.filter(isProcessRunning)).toEqual([]);
+		expect(existsSync(socketPath)).toBe(false);
+
+		// Nothing comes back on its own: no worker survives to start a new supervisor.
+		await new Promise((resolveDelay) => setTimeout(resolveDelay, 5000));
+		expect(existsSync(socketPath)).toBe(false);
+		expect(await canConnect(socketPath)).toBe(false);
+		expect(pids.filter(isProcessRunning)).toEqual([]);
+		for (const pid of pids) workerPids.delete(pid);
+
+		// The sessions were stopped, not archived (unlike `relay shutdown`): they stay registered and open again.
+		expect(countWorkerDescriptors(agentDir)).toBe(2);
+		for (const sessionFile of sessionFiles) {
+			expect((await readSessionInfo(sessionFile))?.state).not.toEqual({ status: "archived" });
+		}
+		const nextSupervisor = spawnSupervisor(agentDir, socketPath, projectDir);
+		const nextClient = await connectEventually(socketPath, nextSupervisor);
+		const reopened = await nextClient.request({
+			type: "create",
+			sessionPath: sessionFiles[0],
+			config: { cwd: projectDir, agentDir, sessionDir, noTools: true, noExtensions: true },
+		});
+		if (!reopened.success) {
+			throw new Error(reopened.error);
+		}
+		const reopenedPid = requireSummary(reopened.data).workerPid;
+		if (reopenedPid) workerPids.add(reopenedPid);
+		expect(reopenedPid).toEqual(expect.any(Number));
+		expect(pids).not.toContain(reopenedPid);
+		await nextClient.request({ type: "shutdown" });
+		nextClient.close();
+		await waitForSocketGone(socketPath);
+	}, 90_000);
+
+	it("stops orphaned workers without starting a new supervisor when the supervisor is SIGKILLed", async () => {
+		const { agentDir, socketPath, supervisor, supervisorPid, pids } = await startSupervisorWithTwoWorkers("sigkill");
+
+		// The spawned process is tsx's wrapper; SIGKILL cannot be relayed, so kill the supervisor itself.
+		const killedAt = Date.now();
+		process.kill(supervisorPid, "SIGKILL");
+		await waitForProcessGone(supervisorPid);
+		await waitForExit(supervisor);
+		children.delete(supervisor);
+		await Promise.all(pids.map((pid) => waitForProcessGone(pid, 25_000)));
+		expect(Date.now() - killedAt).toBeLessThan(25_000);
+		expect(pids.filter(isProcessRunning)).toEqual([]);
+
+		await new Promise((resolveDelay) => setTimeout(resolveDelay, 5000));
+		expect(await canConnect(socketPath)).toBe(false);
+		expect(pids.filter(isProcessRunning)).toEqual([]);
+		for (const pid of pids) workerPids.delete(pid);
+		// The workers stopped themselves; their sessions stay registered for the next supervisor.
+		expect(countWorkerDescriptors(agentDir)).toBe(2);
+		// A killed supervisor cannot remove its own socket or socket lock.
+		daemonSockets.delete(socketPath);
+		rmSync(socketPath, { force: true });
+		rmSync(`${socketPath}.lock`, { recursive: true, force: true });
+	}, 90_000);
 
 	it("hosts resident roots in isolated worker processes without a session cap", {
 		tags: ["process-stress"],
@@ -1428,7 +1588,9 @@ describe("daemon supervisor resident workers", () => {
 		const listed = await client.request({ type: "list" });
 		expect(listed.success).toBe(true);
 		expect(requireSessionList(listed.success ? listed.data : undefined)).toHaveLength(PROCESS_STRESS_WORKERS);
-		supervisor.kill("SIGTERM");
+		// A planned restart (`relay daemon restart`) keeps the workers for the successor to adopt.
+		const restarted = await client.request({ type: "restart" });
+		expect(restarted.success).toBe(true);
 		await waitForExit(supervisor);
 		children.delete(supervisor);
 		client.close();
@@ -1544,9 +1706,15 @@ describe("daemon supervisor resident workers", () => {
 		}
 		expect(replacementMessageCounts.at(-1)).toBe(2);
 
-		firstSupervisor.kill("SIGTERM");
+		// The supervisor dies unexpectedly and a replacement adopts the worker before its orphan grace runs out.
+		const firstSupervisorPid = client.hello?.supervisorPid;
+		if (!firstSupervisorPid) {
+			throw new Error("Daemon hello did not expose its supervisor pid");
+		}
+		process.kill(firstSupervisorPid, "SIGKILL");
 		await waitForExit(firstSupervisor);
 		children.delete(firstSupervisor);
+		spawnSupervisor(agentDir, socketPath, projectDir);
 
 		const reconnectDeadline = Date.now() + 15_000;
 		while (!connectionEvents.includes("connection_status:connected") && Date.now() < reconnectDeadline) {
@@ -1696,8 +1864,9 @@ describe("daemon supervisor resident workers", () => {
 		}
 		const job = (scheduled.data as { heartbeat: { id: string } }).heartbeat;
 
+		const restarted = await client.request({ type: "restart" });
+		expect(restarted.success).toBe(true);
 		client.close();
-		supervisor.kill("SIGKILL");
 		await waitForExit(supervisor);
 		children.delete(supervisor);
 
@@ -1705,7 +1874,7 @@ describe("daemon supervisor resident workers", () => {
 		store.registerSessionArtifact(sessionManager.getSessionId(), artifactDir);
 		await waitForCondition(
 			() => store.list().find((candidate) => candidate.id === job.id)?.lastSkippedAt !== undefined,
-			"Resident worker did not advance its heartbeat without the supervisor",
+			"Resident worker did not advance its heartbeat across the supervisor restart",
 			15_000,
 		);
 		expect(store.list().find((candidate) => candidate.id === job.id)).toBeDefined();
