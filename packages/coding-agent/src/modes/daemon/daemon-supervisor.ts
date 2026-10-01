@@ -6467,6 +6467,23 @@ export class DaemonSupervisor {
 		}
 	}
 
+	/**
+	 * Remove the stop marker at the end of a deliberate stop, but only when every worker this supervisor knew of has
+	 * been confirmed stopped and none is still being started. A worker that did not stop (or one still opening) keeps
+	 * the marker, so when it finds this supervisor gone it stops too instead of starting a replacement.
+	 */
+	private clearStopIntentIfWorkersStopped(): void {
+		const running = this.workers.size;
+		const opening = this.openingWorkers.size;
+		if (running === 0 && opening === 0) {
+			clearDaemonSupervisorStopIntent(this.socketPath);
+			return;
+		}
+		this.log(
+			`Keeping the stop marker: ${running} worker(s) not confirmed stopped, ${opening} still starting; they stop when they find the supervisor gone`,
+		);
+	}
+
 	private async runCleanupStep(label: string, action: () => void | Promise<void>): Promise<void> {
 		try {
 			await action();
@@ -6486,7 +6503,8 @@ export class DaemonSupervisor {
 
 	/**
 	 * Stop the supervisor. `workers` says what happens to the resident workers:
-	 * A stop (`archive` or `preserve`) first writes the stop marker, so workers never mistake it for a crash.
+	 * A stop (`archive` or `preserve`) first writes the stop marker, so workers never mistake it for a crash, and removes
+	 * it at the end once every worker is confirmed stopped (a worker that could not be keeps it).
 	 * - `archive` (`relay shutdown`): stop each one, archive its session and cancel its heartbeats;
 	 * - `preserve` (SIGTERM, SIGINT, SIGHUP): stop each one, gracefully and then by killing its process group, without
 	 *   archiving its session or cancelling its heartbeats, so the session opens again later;
@@ -6568,6 +6586,11 @@ export class DaemonSupervisor {
 			client.socket.end();
 		}
 		await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()) ?? resolveClose());
+		if (workers !== "detach") {
+			// The stop is done. The marker is only for workers that could still be running; once every worker is
+			// confirmed stopped, remove it so a deliberate stop leaves nothing behind.
+			await this.runCleanupStep("supervisor stop intent", () => this.clearStopIntentIfWorkersStopped());
+		}
 		await this.runCleanupStep("daemon socket", () => this.cleanupSocket());
 		await this.runCleanupStep("supervisor cache", () => {
 			rmSync(this.snapshotCacheRoot, { recursive: true, force: true });

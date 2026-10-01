@@ -40,7 +40,7 @@ Normal interactive sessions use resident workers:
 - A replacement supervisor adopts live workers and their active-session IDs, and clears both markers once it is ready.
 - A worker crash affects one root tree. Recovery retries after 250 ms, 1 second, and 5 seconds; three failures mark that root failed.
 - `relay shutdown` stops the supervisor and all workers, archives their sessions and cancels their heartbeats; `--force` also terminates unresponsive worker process groups and tracked children.
-- SIGTERM, SIGINT or SIGHUP to the supervisor stops the whole daemon: it writes the stop marker, stops accepting connections, asks each worker to shut down, kills the process group of any worker that has not stopped within a few seconds, removes its socket and exits. Sessions are not archived and heartbeats are kept, so each session opens again later.
+- SIGTERM, SIGINT or SIGHUP to the supervisor stops the whole daemon: it writes the stop marker, stops accepting connections, asks each worker to shut down, kills the process group of any worker that has not stopped within a few seconds, removes its socket and exits. Once every worker is confirmed stopped it also removes the stop marker; if any worker could not be confirmed stopped, the marker stays so that worker stops when it finds the supervisor gone. Sessions are not archived and heartbeats are kept, so each session opens again later.
 - To stop the daemon, use `relay shutdown`, `relay daemon shutdown` or one of those signals. SIGKILL cannot be told from a crash, so its workers start a replacement supervisor.
 
 There is no fixed session, worker, client, or workload cap in this layer.

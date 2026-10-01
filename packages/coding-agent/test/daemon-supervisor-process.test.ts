@@ -17,7 +17,11 @@ import { readSessionInfo, SessionManager } from "../src/core/session-manager.js"
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import { DaemonClient, getDaemonSocketCloseReason } from "../src/modes/daemon/daemon-client.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
-import { clearDaemonSupervisorStopIntent, writeDaemonSupervisorStopIntent } from "../src/modes/daemon/daemon-socket.js";
+import {
+	clearDaemonSupervisorStopIntent,
+	daemonSupervisorIntentPath,
+	writeDaemonSupervisorStopIntent,
+} from "../src/modes/daemon/daemon-socket.js";
 import {
 	type DaemonWorkerDescriptor,
 	type DaemonWorkerFrameHeader,
@@ -1412,6 +1416,8 @@ describe("daemon supervisor resident workers", () => {
 		expect(isProcessRunning(supervisorPid)).toBe(false);
 		expect(pids.filter(isProcessRunning)).toEqual([]);
 		expect(existsSync(socketPath)).toBe(false);
+		// Every worker was confirmed stopped, so the stop leaves no marker behind.
+		expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
 
 		// Nothing comes back on its own: no worker survives to start a new supervisor.
 		await new Promise((resolveDelay) => setTimeout(resolveDelay, 5000));
@@ -1442,6 +1448,10 @@ describe("daemon supervisor resident workers", () => {
 		await nextClient.request({ type: "shutdown" });
 		nextClient.close();
 		await waitForSocketGone(socketPath);
+		await waitForExit(nextSupervisor);
+		children.delete(nextSupervisor);
+		// `relay shutdown` stopped its one worker, so it leaves no marker behind either.
+		expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
 	}, 90_000);
 
 	it("recovers from a supervisor crash: a worker starts a replacement that adopts the same workers", async () => {

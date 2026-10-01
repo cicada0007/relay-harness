@@ -21,6 +21,8 @@ import {
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import {
 	DAEMON_SUPERVISOR_INTENT_TTL_MS,
+	daemonSupervisorIntentPath,
+	hasFreshDaemonSupervisorStopIntent,
 	writeDaemonSupervisorRestartIntent,
 	writeDaemonSupervisorStopIntent,
 } from "../src/modes/daemon/daemon-socket.js";
@@ -1125,6 +1127,154 @@ describe("daemon worker supervisor monitoring", () => {
 			existsSpy.mockRestore();
 			aliveSpy.mockRestore();
 		}
+	});
+
+	describe("the stop marker at the end of a deliberate stop", () => {
+		type StopMarkerHarness = {
+			shutdown(
+				exitCode: number,
+				workers: "archive" | "preserve" | "detach",
+				relaunch?: boolean,
+				forceWorkers?: boolean,
+			): Promise<never>;
+		};
+		type FakeWorker = { descriptor: { workerId: string; ownerClientId?: string } };
+
+		function fakeWorker(workerId: string): FakeWorker {
+			return { descriptor: { workerId } };
+		}
+
+		/**
+		 * A supervisor stopped through `shutdown`, with `stopWorker` replaced: `stops` decides whether each worker stops
+		 * (and leaves the roster, as the real stop does) or fails. Every stop attempt records whether the marker was
+		 * fresh at that moment.
+		 */
+		function stopMarkerHarness(options: {
+			workers: FakeWorker[];
+			stops: (worker: FakeWorker) => boolean;
+			opening?: number;
+		}) {
+			const socketPath = join(orphanSocketDir(), "supervisor.sock");
+			const workers = new Map(options.workers.map((worker) => [worker.descriptor.workerId, worker]));
+			const markerFreshDuringStop: boolean[] = [];
+			const log = vi.fn();
+			const stopWorker = vi.fn(async (worker: FakeWorker) => {
+				markerFreshDuringStop.push(hasFreshDaemonSupervisorStopIntent(socketPath));
+				if (!options.stops(worker)) {
+					throw new Error(`Session worker ${worker.descriptor.workerId} did not stop after SIGKILL`);
+				}
+				workers.delete(worker.descriptor.workerId);
+			});
+			const openingWorkers = new Map<string, Promise<unknown>>();
+			for (let index = 0; index < (options.opening ?? 0); index++) {
+				openingWorkers.set(`opening-${index}`, new Promise(() => {}));
+			}
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				shuttingDown: false,
+				signalCleanupHandlers: [],
+				socketPath,
+				workers,
+				openingWorkers,
+				clients: new Set(),
+				stopWorker,
+				hasPersistedWorkerDescriptors: vi.fn(() => true),
+				catalog: { stop: vi.fn(async () => undefined) },
+				cleanupSocket: vi.fn(),
+				snapshotCacheRoot: join(socketPath, "..", "cache"),
+				log,
+			}) as StopMarkerHarness;
+			return { supervisor, socketPath, workers, markerFreshDuringStop, stopWorker, log };
+		}
+
+		async function runShutdown(
+			supervisor: StopMarkerHarness,
+			workers: "archive" | "preserve" | "detach",
+		): Promise<void> {
+			const exit = vi.spyOn(process, "exit").mockImplementation(((code?: string | number | null) => {
+				throw new Error(`exit ${code}`);
+			}) as typeof process.exit);
+			try {
+				await expect(supervisor.shutdown(0, workers)).rejects.toThrow("exit 0");
+				expect(exit).toHaveBeenCalledWith(0);
+			} finally {
+				exit.mockRestore();
+			}
+		}
+
+		it("removes the marker after a signal stop once every worker is confirmed stopped", async () => {
+			const { supervisor, socketPath, workers, markerFreshDuringStop, stopWorker } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a"), fakeWorker("worker-b")],
+				stops: () => true,
+			});
+
+			await runShutdown(supervisor, "preserve");
+
+			expect(stopWorker).toHaveBeenCalledTimes(2);
+			expect(markerFreshDuringStop).toEqual([true, true]);
+			expect(workers.size).toBe(0);
+			expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
+		});
+
+		it("removes the marker after `relay shutdown` once every worker is confirmed stopped", async () => {
+			const { supervisor, socketPath, markerFreshDuringStop } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a")],
+				stops: () => true,
+			});
+
+			await runShutdown(supervisor, "archive");
+
+			expect(markerFreshDuringStop).toEqual([true]);
+			expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
+		});
+
+		it("removes the marker after a stop with no workers", async () => {
+			const { supervisor, socketPath, stopWorker } = stopMarkerHarness({ workers: [], stops: () => true });
+
+			await runShutdown(supervisor, "preserve");
+
+			expect(stopWorker).not.toHaveBeenCalled();
+			expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
+		});
+
+		it("keeps the marker when a worker could not be confirmed stopped", async () => {
+			const { supervisor, socketPath, workers, stopWorker, log } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a"), fakeWorker("worker-stuck")],
+				stops: (worker) => worker.descriptor.workerId !== "worker-stuck",
+			});
+
+			await runShutdown(supervisor, "preserve");
+
+			// The stuck worker was asked twice (graceful, then forced) and is still registered.
+			expect(stopWorker.mock.calls.filter(([worker]) => worker.descriptor.workerId === "worker-stuck")).toHaveLength(
+				2,
+			);
+			expect([...workers.keys()]).toEqual(["worker-stuck"]);
+			expect(hasFreshDaemonSupervisorStopIntent(socketPath)).toBe(true);
+			expect(log).toHaveBeenCalledWith(expect.stringContaining("Keeping the stop marker: 1 worker(s)"));
+		});
+
+		it("keeps the marker when a worker is still starting at the end of the stop", async () => {
+			const { supervisor, socketPath, log } = stopMarkerHarness({ workers: [], stops: () => true, opening: 1 });
+
+			await runShutdown(supervisor, "preserve");
+
+			expect(hasFreshDaemonSupervisorStopIntent(socketPath)).toBe(true);
+			expect(log).toHaveBeenCalledWith(expect.stringContaining("1 still starting"));
+		});
+
+		it("leaves the stop marker alone on a planned restart", async () => {
+			const { supervisor, socketPath, stopWorker } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a")],
+				stops: () => true,
+			});
+			writeDaemonSupervisorStopIntent(socketPath);
+
+			await runShutdown(supervisor, "detach");
+
+			expect(stopWorker).not.toHaveBeenCalled();
+			// A restart neither writes nor removes the stop marker; the successor clears both markers once it is ready.
+			expect(hasFreshDaemonSupervisorStopIntent(socketPath)).toBe(true);
+		});
 	});
 
 	it("does not poll a healthy supervisor after the startup check", async () => {
