@@ -69,6 +69,7 @@ import {
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "../core/claude-plan/migrate.js";
 import { isClaudePlanEnabled } from "../core/claude-plan/runtime.js";
 import { configureClaudePlanStream } from "../core/claude-plan/stream.js";
 import { claudePlanUnattendedRefusal, isClaudePlanModel } from "../core/claude-plan/unattended.js";
@@ -1489,6 +1490,16 @@ async function runForeground(
 			return 0;
 		}
 		const services = await sessionServices();
+		// Signed in to the Claude plan after the removed Claude sign-in: saved anthropic/<id> choices move to the route.
+		const movedToClaudePlan = remapAfterClaudePlanSwitch({
+			settings: services.settingsManager,
+			authStorage: services.modelRegistry.authStorage,
+			agentDir: getAgentDir(),
+		});
+		if (movedToClaudePlan) {
+			await services.settingsManager.flush();
+			console.log(describeClaudePlanSwitchRemap(movedToClaudePlan));
+		}
 		const routing = await loadRouting({
 			settings: services.settingsManager,
 			registry: services.modelRegistry,

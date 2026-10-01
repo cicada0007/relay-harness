@@ -250,6 +250,29 @@ print_relay_welcome() {
 	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd" "connect a model and start coding"
 	printf '\nOptional\n'
 	printf '  %-*s  %s\n' "$relay_welcome_width" "$relay_cmd login" "sign this machine in to your Relay account"
+	print_relay_claude_plan_reminder
+}
+
+# Relay 0.6.103 replaced its old Claude Pro/Max sign-in with the Claude plan
+# route, which signs in through Anthropic's own Claude Code. A machine that still
+# has the old sign-in stored (or whose first start has not said so yet) is told
+# in one line how to keep its Claude plan. Only the shape of auth.json is read:
+# whether the "anthropic" entry is a sign-in ("type": "oauth"), never a value.
+relay_has_old_claude_sign_in() {
+	relay_agent_dir="${RELAY_CODING_AGENT_DIR:-$HOME/.relay/agent}"
+	relay_auth_file="$relay_agent_dir/auth.json"
+	if [ -f "$relay_auth_file" ] &&
+		tr -d ' \t\r\n' <"$relay_auth_file" 2>/dev/null | grep -q '"anthropic":{"type":"oauth"'; then
+		return 0
+	fi
+	relay_removed_file="$relay_agent_dir/anthropic-sign-in-removed.json"
+	[ -f "$relay_removed_file" ] &&
+		tr -d ' \t\r\n' <"$relay_removed_file" 2>/dev/null | grep -q '"noticeShown":false'
+}
+
+print_relay_claude_plan_reminder() {
+	relay_has_old_claude_sign_in || return 0
+	printf '\nYour old Claude Pro/Max sign-in was replaced. Run `%s login claude` once to keep using your Claude plan, or start %s and it will ask.\n' "$relay_cmd" "$relay_cmd"
 }
 
 create_temp_dir() {

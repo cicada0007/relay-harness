@@ -76,11 +76,16 @@ import {
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import { CLAUDE_PLAN_NOTICE } from "../../core/claude-plan/auth.js";
 import {
+	anthropicSignInRemovedNotice,
+	claudePlanSwitchQuestion,
+	describeClaudePlanSwitchRemap,
 	offerClaudePlanRemapAfterSignInRemoval,
-	takeAnthropicSignInRemovedNotice,
+	readExistingClaudePlanLogin,
+	takeAnthropicSignInRemovedMoment,
 } from "../../core/claude-plan/migrate.js";
-import { CLAUDE_PLAN_PROVIDER } from "../../core/claude-plan/provider.js";
+import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import {
 	type AgentCronJob,
@@ -118,7 +123,7 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
-import type { ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
+import { getModelCatalogCachePath, type ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
 import { catalogUnavailableReason, describeUnavailableModel } from "../../core/model-registry.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
@@ -1055,6 +1060,8 @@ export class InteractiveMode {
 	private anthropicSubscriptionTokenWarningShown = false;
 	/** The Claude plan remap offer under way, so a /login during the start-up offer does not ask twice. */
 	private claudePlanRemapOffer: Promise<void> | undefined;
+	/** The start-up switch to the Claude plan is signing in; its own yes covers the remap, so /login's offer waits. */
+	private claudePlanSwitchInProgress = false;
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
@@ -1863,11 +1870,11 @@ export class InteractiveMode {
 			}
 		};
 
+		// Before first run: a machine whose Claude sign-in was just removed is asked to continue on the Claude plan.
+		await this.continueOnClaudePlanAfterSignInRemoval();
 		await this.runStartupOnboarding();
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
-		this.showAnthropicSignInRemovedNotice();
-		void this.maybeOfferClaudePlanRemap();
 		void this.maybeWarnAboutAnthropicSubscriptionToken();
 		void deliverStartupPrompts().then(
 			() => settleStartupPrompts("admitted"),
@@ -8728,12 +8735,75 @@ export class InteractiveMode {
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
 	}
 
-	/** Once, after the startup migration deleted the stored Claude Pro/Max sign-in (claude-plan/migrate.ts). */
-	private showAnthropicSignInRemovedNotice(): void {
-		const notice = takeAnthropicSignInRemovedNotice();
-		if (notice) {
+	/**
+	 * Once, on the first interactive start after the migration deleted the stored Claude Pro/Max sign-in
+	 * (claude-plan/migrate.ts): while the Claude plan route is on, one question offers to continue on it, naming Claude
+	 * Code's claude.ai login when there is one. Yes runs the Claude plan sign-in (the runtime download still asks first)
+	 * and moves saved anthropic/<id> choices and this session's model to claude-plan/<id> without a second question,
+	 * said in one line. No, a failed sign-in or the route off shows the notice with `relay login claude`. On every
+	 * other start, the ask-once remap offer for a machine that signed in to the route another way.
+	 */
+	private async continueOnClaudePlanAfterSignInRemoval(): Promise<void> {
+		if (!takeAnthropicSignInRemovedMoment()) {
+			void this.maybeOfferClaudePlanRemap();
+			return;
+		}
+		const notice = anthropicSignInRemovedNotice();
+		if (!isClaudePlanActive({ catalogPath: getModelCatalogCachePath() })) {
+			this.showWarning(notice);
+			return;
+		}
+		try {
+			const existing = await readExistingClaudePlanLogin({
+				executableOverride: this.settingsManager.getClaudeExecutable(),
+			});
+			if (!(await this.showExtensionConfirm(claudePlanSwitchQuestion(existing), CLAUDE_PLAN_NOTICE))) {
+				this.showWarning(notice);
+				return;
+			}
+			this.claudePlanSwitchInProgress = true;
+			let connected: boolean;
+			try {
+				connected = (await this.createAuthFlows().connectClaudePlanConfirmed()).status === "success";
+			} finally {
+				this.claudePlanSwitchInProgress = false;
+			}
+			if (!connected) {
+				this.showWarning(notice);
+				return;
+			}
+			const moved = await this.moveToClaudePlanAfterSwitch();
+			if (moved.length > 0) {
+				this.showStatus(describeClaudePlanSwitchRemap(moved));
+			}
+		} catch {
 			this.showWarning(notice);
 		}
+	}
+
+	/** After the start-up switch's yes: saved choices and this session's Anthropic model move to the Claude plan. */
+	private async moveToClaudePlanAfterSwitch(): Promise<string[]> {
+		const outcome = await offerClaudePlanRemapAfterSignInRemoval({
+			interactive: true,
+			settings: this.settingsManager,
+			authStorage: this.modelRegistry.authStorage,
+			executableOverride: this.settingsManager.getClaudeExecutable(),
+			// The person said yes to continuing on the Claude plan; that covers moving their choices.
+			ask: async () => true,
+		}).catch(() => undefined);
+		const changes = outcome?.kind === "remapped" ? [...outcome.changes] : [];
+		const current = this.getCurrentModel();
+		const target =
+			current?.provider === "anthropic" ? this.modelRegistry.find(CLAUDE_PLAN_PROVIDER, current.id) : undefined;
+		if (current && target) {
+			try {
+				await this.applySelectedModel(target);
+				changes.push(`this session: anthropic/${current.id} -> ${CLAUDE_PLAN_PROVIDER}/${current.id}`);
+			} catch {
+				// The session keeps its model; /model switches it.
+			}
+		}
+		return changes;
 	}
 
 	/**
@@ -9467,8 +9537,9 @@ export class InteractiveMode {
 			},
 			onLoginCompleted: () => {
 				void this.maybeWarnAboutAnthropicSubscriptionToken();
-				// Signing in to the Claude plan is when a machine that used the removed sign-in can move its saved picks.
-				void this.maybeOfferClaudePlanRemap();
+				// Signing in to the Claude plan is when a machine that used the removed sign-in can move its saved picks;
+				// the start-up switch moves them itself, its yes covering it.
+				if (!this.claudePlanSwitchInProgress) void this.maybeOfferClaudePlanRemap();
 			},
 			// A person is at the sign-in screen, so a connection is tested there (PROV-03). Print mode and the daemon
 			// never create these flows.

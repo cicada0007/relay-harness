@@ -442,7 +442,7 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 }
 
 /** Whether auth.json holds the route's marker. */
-export function hasClaudePlanMarker(authStorage: AuthStorage): boolean {
+export function hasClaudePlanMarker(authStorage: Pick<AuthStorage, "get">): boolean {
 	const credential = authStorage.get(CLAUDE_PLAN_PROVIDER);
 	return credential?.type === "external" && credential.source === "claude-code";
 }

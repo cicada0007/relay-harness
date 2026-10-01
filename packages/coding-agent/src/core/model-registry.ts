@@ -31,10 +31,12 @@ import { getAgentDir } from "../config.js";
 import {
 	anthropicSignInRemovedMessage,
 	anthropicSignInRemovedReason,
+	anthropicSignInSwitchedReason,
 	anthropicSignInWasRemoved,
 	isAnthropicSubscriptionToken,
 } from "./anthropic-subscription.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
+import { hasClaudePlanMarker } from "./claude-plan/auth.js";
 import {
 	CLAUDE_PLAN_PROVIDER,
 	CLAUDE_PLAN_PROVIDER_NAME,
@@ -809,6 +811,10 @@ export class ModelRegistry {
 	 */
 	getUnavailableReason(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
 		if (model.provider === "anthropic" && this.needsRemovedAnthropicSignIn()) {
+			// Already signed in to the Claude plan route that replaced it: the same model there.
+			if (hasClaudePlanMarker(this.authStorage) && this.find(CLAUDE_PLAN_PROVIDER, model.id)) {
+				return anthropicSignInSwitchedReason(model.id);
+			}
 			return anthropicSignInRemovedReason({ catalogPath: this.catalogPath });
 		}
 		for (const source of this.unavailableReasonSources) {

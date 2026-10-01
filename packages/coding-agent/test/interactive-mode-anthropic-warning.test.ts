@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
-import { ANTHROPIC_SIGN_IN_REMOVED, ANTHROPIC_SIGN_IN_REMOVED_FILE } from "../src/core/anthropic-subscription.js";
+import {
+	ANTHROPIC_SIGN_IN_REMOVED,
+	ANTHROPIC_SIGN_IN_REMOVED_FILE,
+	ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN,
+} from "../src/core/anthropic-subscription.js";
 import { ANTHROPIC_SIGN_IN_REPLACED_NOTICE } from "../src/core/claude-plan/migrate.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 
@@ -47,7 +51,7 @@ describe("InteractiveMode.maybeWarnAboutAnthropicSubscriptionToken", () => {
 	});
 });
 
-describe("InteractiveMode.showAnthropicSignInRemovedNotice", () => {
+describe("InteractiveMode.continueOnClaudePlanAfterSignInRemoval", () => {
 	let agentDir: string;
 	let previous: string | undefined;
 
@@ -60,28 +64,48 @@ describe("InteractiveMode.showAnthropicSignInRemovedNotice", () => {
 	afterEach(() => {
 		if (previous === undefined) delete process.env[ENV_AGENT_DIR];
 		else process.env[ENV_AGENT_DIR] = previous;
+		vi.unstubAllEnvs();
 		rmSync(agentDir, { recursive: true, force: true });
 	});
 
-	const show = (self: unknown) => (InteractiveMode as any).prototype.showAnthropicSignInRemovedNotice.call(self);
+	const host = (answer: boolean): any => ({
+		settingsManager: { getClaudeExecutable: () => undefined },
+		showExtensionConfirm: vi.fn(async () => answer),
+		showWarning: vi.fn(),
+		maybeOfferClaudePlanRemap: vi.fn(async () => {}),
+	});
+	const start = (self: unknown) =>
+		(InteractiveMode as any).prototype.continueOnClaudePlanAfterSignInRemoval.call(self) as Promise<void>;
 
-	test("tells a machine whose sign-in the migration deleted once, across starts", () => {
+	test("asks a machine whose sign-in the migration deleted once, across starts; a no shows the notice", async () => {
 		writeFileSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE), '{"removedAt":"x","noticeShown":false}\n');
-		const first: any = { showWarning: vi.fn() };
-		show(first);
-		show(first);
+		const first = host(false);
+		await start(first);
+		await start(first);
+		expect(first.showExtensionConfirm).toHaveBeenCalledTimes(1);
 		expect(first.showWarning).toHaveBeenCalledTimes(1);
 		// The Claude plan route is on by default, so the notice leads with it.
 		expect(first.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REPLACED_NOTICE);
 
-		const nextStart: any = { showWarning: vi.fn() };
-		show(nextStart);
+		const nextStart = host(true);
+		await start(nextStart);
+		expect(nextStart.showExtensionConfirm).not.toHaveBeenCalled();
 		expect(nextStart.showWarning).not.toHaveBeenCalled();
 	});
 
-	test("says nothing to a machine that never had the sign-in", () => {
-		const self: any = { showWarning: vi.fn() };
-		show(self);
+	test("with the route opted out, tells the old one-line fix once, without asking", async () => {
+		vi.stubEnv("RELAY_CLAUDE_PLAN", "0");
+		writeFileSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE), '{"removedAt":"x","noticeShown":false}\n');
+		const self = host(true);
+		await start(self);
+		expect(self.showExtensionConfirm).not.toHaveBeenCalled();
+		expect(self.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN);
+	});
+
+	test("says nothing to a machine that never had the sign-in", async () => {
+		const self = host(true);
+		await start(self);
 		expect(self.showWarning).not.toHaveBeenCalled();
+		expect(self.showExtensionConfirm).not.toHaveBeenCalled();
 	});
 });

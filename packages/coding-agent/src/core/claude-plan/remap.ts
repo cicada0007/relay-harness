@@ -3,9 +3,11 @@
  * that name `anthropic/<id>` (the default model and the global tier pins) can name `claude-plan/<id>` instead, and a
  * restored session's Anthropic model can resume on the same id there.
  *
- * Only ever with the person's yes, only at a terminal (a non-interactive run never remaps; it fails with the one-line
- * fix instead), only while the route is on, and only when Claude Code is signed in to claude.ai. What this file needs to
- * know about the old sign-in is one boolean, `usedRemovedSignIn`, which the migration that deleted it supplies.
+ * At a terminal only with the person's yes (the start-up question to continue on the Claude plan is that yes), only
+ * while the route is on, and only when Claude Code is signed in to claude.ai. A run without a terminal moves the same
+ * choices only on a machine already signed in to the route, which is the switch (migrate.ts
+ * remapAfterClaudePlanSwitch); before that it fails with the one-line fix. What this file needs to know about the old
+ * sign-in is one boolean, `usedRemovedSignIn`, which the migration that deleted it supplies.
  */
 import type { SettingsManager } from "../settings-manager.js";
 import { CLAUDE_PLAN_PROVIDER, CLAUDE_PLAN_PROVIDER_NAME } from "./provider.js";

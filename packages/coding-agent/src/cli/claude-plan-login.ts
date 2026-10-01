@@ -17,12 +17,24 @@ import {
 	describeRuntimeInstall,
 	signInToClaudePlan,
 } from "../core/claude-plan/auth.js";
+import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_LOGIN_LABEL, CLAUDE_PLAN_PROVIDER_NAME, claudePlanSwitch } from "../core/claude-plan/provider.js";
+import type { RemapSettings } from "../core/claude-plan/remap.js";
 import { ClaudePlanRuntimeError } from "../core/claude-plan/runtime.js";
 import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { providerCheckResult } from "../core/provider-check.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { askInTerminal } from "./terminal-question.js";
+
+function isRemapSettings(settings: Partial<RemapSettings>): settings is RemapSettings {
+	return (
+		typeof settings.getDefaultProvider === "function" &&
+		typeof settings.getDefaultModel === "function" &&
+		typeof settings.setDefaultModelAndProvider === "function" &&
+		typeof settings.getGlobalSettings === "function" &&
+		typeof settings.setModelTiers === "function"
+	);
+}
 
 export interface ClaudePlanLoginCommandOptions {
 	/** Whether a person is at this terminal. */
@@ -30,7 +42,7 @@ export interface ClaudePlanLoginCommandOptions {
 	env?: NodeJS.ProcessEnv;
 	agentDir?: string;
 	authStorage?: AuthStorage;
-	settings?: Pick<SettingsManager, "getClaudeExecutable" | "getNpmCommand">;
+	settings?: Pick<SettingsManager, "getClaudeExecutable" | "getNpmCommand"> & Partial<RemapSettings>;
 	/** A yes-or-no question; undefined when nobody answered. */
 	ask?: (question: string) => Promise<boolean | undefined>;
 	log?: (line: string) => void;
@@ -95,6 +107,14 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 		if (check?.outcome === "ok") {
 			log(`Connected the ${CLAUDE_PLAN_PROVIDER_NAME} through your Claude Code sign-in.`);
 			log(`Connection check: ${providerCheckResult(check)}; no model was asked.`);
+			// On a machine that used Relay's removed Claude sign-in, this was the switch: saved anthropic/<id> choices move.
+			if (isRemapSettings(settings)) {
+				const moved = remapAfterClaudePlanSwitch({ settings, authStorage, agentDir, env, catalogPath });
+				if (moved) {
+					await (settings as Partial<Pick<SettingsManager, "flush">>).flush?.();
+					log(describeClaudePlanSwitchRemap(moved));
+				}
+			}
 			return 0;
 		}
 		error(

@@ -934,7 +934,16 @@ export class ProviderAuthFlows {
 	 * `claude auth status`. An existing claude.ai login is used once the person says so; with none, the TUI is suspended
 	 * and Anthropic's `claude auth login` runs in the terminal. The check after it makes no model call.
 	 */
-	private async signInToClaudePlan(): Promise<AuthenticationResult> {
+	/**
+	 * The same sign-in after the person already said yes to continuing on the Claude plan (the first start after Relay's
+	 * old Claude sign-in was removed): no second notice, and an existing claude.ai login in Claude Code is used, since
+	 * the question named it when it could. The runtime download still asks first.
+	 */
+	connectClaudePlanConfirmed(): Promise<AuthenticationResult> {
+		return this.signInToClaudePlan({ confirmed: true });
+	}
+
+	private async signInToClaudePlan(options: { confirmed?: boolean } = {}): Promise<AuthenticationResult> {
 		const claudePlan = this.host.claudePlan;
 		const name = CLAUDE_PLAN_PROVIDER_NAME;
 		if (!claudePlan) {
@@ -950,11 +959,13 @@ export class ProviderAuthFlows {
 		const choose = async (lines: string[], yes: SelectItem, no: SelectItem): Promise<boolean> =>
 			(await dialog.showConnectionTestFailed(lines, [yes, no], no.value, "cancel")) === yes.value;
 		try {
-			const go = await choose(
-				[theme.bold(theme.fg("text", CLAUDE_PLAN_LOGIN_LABEL)), theme.fg("text", CLAUDE_PLAN_NOTICE)],
-				{ value: "continue", label: "Continue", description: "sign in through Claude Code" },
-				{ value: "cancel", label: "Cancel", description: "nothing changes" },
-			);
+			const go =
+				options.confirmed === true ||
+				(await choose(
+					[theme.bold(theme.fg("text", CLAUDE_PLAN_LOGIN_LABEL)), theme.fg("text", CLAUDE_PLAN_NOTICE)],
+					{ value: "continue", label: "Continue", description: "sign in through Claude Code" },
+					{ value: "cancel", label: "Cancel", description: "nothing changes" },
+				));
 			if (!go) {
 				closeDialog();
 				return { status: "cancelled" };
@@ -973,7 +984,8 @@ export class ProviderAuthFlows {
 						{ value: "install", label: "Download and continue", description: "installs it for this user" },
 						{ value: "cancel", label: "Cancel", description: "nothing is downloaded" },
 					),
-				confirmExistingLogin: (status) =>
+				confirmExistingLogin: async (status) =>
+					options.confirmed === true ||
 					choose(
 						[theme.fg("text", claudePlanAdoptQuestion(status))],
 						{ value: "use", label: "Use it", description: "Relay notes it; Claude Code keeps the login" },

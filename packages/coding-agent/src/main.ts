@@ -55,6 +55,7 @@ import { anthropicSignInRemovedMessage, anthropicSignInWasRemoved } from "./core
 import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./core/auth-guidance.js";
 import { AuthStorage } from "./core/auth-storage.js";
 import { claudePlanInstallConsent } from "./core/claude-plan/auth.js";
+import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "./core/claude-plan/migrate.js";
 import { isClaudePlanEnabled } from "./core/claude-plan/runtime.js";
 import {
 	configureClaudePlanSession,
@@ -1270,6 +1271,19 @@ export async function main(args: string[], options?: MainOptions) {
 	const agentDir = getAgentDir();
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	reportDiagnostics(collectSettingsDiagnostics(startupSettingsManager, "startup session lookup"));
+	if (appMode !== "interactive") {
+		// A machine that used the removed Claude sign-in and has since signed in to the Claude plan keeps working on it:
+		// its saved anthropic/<id> choices move to the route (an interactive start asks instead).
+		const moved = remapAfterClaudePlanSwitch({
+			settings: startupSettingsManager,
+			authStorage: AuthStorage.create(join(agentDir, "auth.json")),
+			agentDir,
+		});
+		if (moved) {
+			await startupSettingsManager.flush();
+			console.error(chalk.dim(describeClaudePlanSwitchRemap(moved)));
+		}
+	}
 	const startupBenchmark = isTruthyEnvFlag(process.env.RELAY_STARTUP_BENCHMARK ?? process.env.PI_STARTUP_BENCHMARK);
 	if (startupBenchmark && appMode !== "interactive") {
 		console.error(chalk.red("Error: PI_STARTUP_BENCHMARK only supports interactive mode"));

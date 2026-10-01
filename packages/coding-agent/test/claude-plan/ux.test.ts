@@ -238,6 +238,53 @@ describe("/login", () => {
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toEqual(CLAUDE_PLAN_CREDENTIAL);
 	});
 
+	it("after the start-up yes, signs in with no second notice and uses an existing claude.ai login", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const asked: string[] = [];
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			const status = {
+				loggedIn: true,
+				authMethod: "claude.ai",
+				apiProvider: "firstParty",
+				subscriptionType: "pro",
+			} as const;
+			if (!(await options.confirmExistingLogin(status))) return { kind: "declined", message: "declined" };
+			asked.push("adopted");
+			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			return {
+				kind: "connected",
+				status,
+				executable: { path: "/fake/claude", claudeCodeVersion: "2.1.286", source: "bundled" },
+				signedInNow: false,
+			};
+		});
+		const check: ProviderCheck = {
+			provider: CLAUDE_PLAN_PROVIDER,
+			outcome: "ok",
+			latencyMs: 200,
+			checkedAt: new Date(0).toISOString(),
+		};
+		const { host, overlays } = hostFor(authStorage, {
+			checkProvider: vi.fn(async () => check),
+			claudePlan: {
+				agentDir: dir,
+				executableOverride: () => "/fake/claude",
+				npmCommand: () => undefined,
+				runInTerminal: (run) => run(),
+				signIn,
+			},
+		});
+		await expect(new ProviderAuthFlows(host).connectClaudePlanConfirmed()).resolves.toMatchObject({
+			status: "success",
+			providerId: CLAUDE_PLAN_PROVIDER,
+		});
+		// No key was pressed: neither the notice nor the adopt question waited for one.
+		expect(asked).toEqual(["adopted"]);
+		expect(overlays.map((overlay) => screen(overlay)).join("\n")).not.toContain("Use your Claude Code sign-in (Pro)");
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toEqual(CLAUDE_PLAN_CREDENTIAL);
+	});
+
 	it("connects nothing when the notice is declined", async () => {
 		flag(true);
 		const signIn = vi.fn();
