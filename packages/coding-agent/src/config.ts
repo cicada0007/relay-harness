@@ -13,7 +13,7 @@ import {
 	statSync,
 } from "fs";
 import { homedir } from "os";
-import { basename, dirname, join, resolve, sep, win32 } from "path";
+import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "path";
 import { fileURLToPath } from "url";
 import { shouldUseWindowsShell } from "./utils/child-process.js";
 import { normalizeSocketPath } from "./utils/daemon-socket-path.js";
@@ -143,6 +143,16 @@ function isDirectPackageArtifactSpec(updateSpec: string): boolean {
 	);
 }
 
+/**
+ * Self-update installs only a release tarball it downloaded and verified itself.
+ * Anything else, above all a bare package name, would be resolved against the
+ * public npm registry, where Relay's package names are not ours to trust.
+ */
+function isLocalTarballPath(updateSpec: string): boolean {
+	const spec = updateSpec.trim();
+	return (isAbsolute(spec) || win32.isAbsolute(spec)) && spec.toLowerCase().endsWith(".tgz");
+}
+
 function getDefaultUpdatePackageName(installedPackageName: string, updateSpec: string): string {
 	if (isDirectPackageArtifactSpec(updateSpec)) {
 		return installedPackageName;
@@ -150,10 +160,14 @@ function getDefaultUpdatePackageName(installedPackageName: string, updateSpec: s
 	return updateSpec;
 }
 
+function isPackageManagerInstallMethod(method: InstallMethod): boolean {
+	return method === "npm" || method === "pnpm" || method === "yarn" || method === "bun";
+}
+
 function getSelfUpdateCommandForMethod(
 	method: InstallMethod,
 	installedPackageName: string,
-	updateSpec = installedPackageName,
+	updateSpec: string,
 	npmCommand?: string[],
 	updatePackageName = getDefaultUpdatePackageName(installedPackageName, updateSpec),
 ): SelfUpdateCommand | undefined {
@@ -306,53 +320,72 @@ function isManagedByGlobalPackageManager(method: InstallMethod, packageName: str
 	);
 }
 
+/**
+ * The command that installs a downloaded release tarball over this installation.
+ * `tarballPath` must be the absolute path of a local .tgz; registry specs are refused.
+ */
 export function getSelfUpdateCommand(
 	packageName: string,
-	npmCommand?: string[],
-	updateSpec = packageName,
-	updatePackageName = getDefaultUpdatePackageName(packageName, updateSpec),
+	npmCommand: string[] | undefined,
+	tarballPath: string,
+	updatePackageName = getDefaultUpdatePackageName(packageName, tarballPath),
 ): SelfUpdateCommand | undefined {
+	if (!isLocalTarballPath(tarballPath)) {
+		throw new Error(
+			`Refusing to self-update from ${tarballPath}: only a downloaded release tarball can be installed.`,
+		);
+	}
 	const method = detectInstallMethod();
-	const command = getSelfUpdateCommandForMethod(method, packageName, updateSpec, npmCommand, updatePackageName);
+	const command = getSelfUpdateCommandForMethod(method, packageName, tarballPath, npmCommand, updatePackageName);
 	if (!command || !isManagedByGlobalPackageManager(method, packageName, npmCommand) || !isSelfUpdatePathWritable()) {
 		return undefined;
 	}
 	return command;
 }
 
-export function getSelfUpdateUnavailableInstruction(
-	packageName: string,
-	npmCommand?: string[],
-	updateSpec = packageName,
-	updatePackageName = getDefaultUpdatePackageName(packageName, updateSpec),
-): string {
+/**
+ * The installer to recover with. It is the one recovery that never resolves a
+ * package name against a registry: it downloads the release tarball and checks
+ * it against SHA256SUMS before npm sees it. The site-root copy is the script
+ * relayevals.com/install documents; a build published to another channel points
+ * at that channel's own copy.
+ */
+export function getReinstallCommand(): string {
+	const canonicalOrigin = "https://relayevals.com";
+	let channelOrigin: string | undefined;
+	try {
+		channelOrigin = DOWNLOAD_BASE_URL ? new URL(DOWNLOAD_BASE_URL).origin : undefined;
+	} catch {
+		channelOrigin = undefined;
+	}
+	const installerUrl =
+		channelOrigin && channelOrigin !== canonicalOrigin
+			? `${DOWNLOAD_BASE_URL}/install.sh`
+			: `${canonicalOrigin}/install.sh`;
+	return `curl -fsSL ${installerUrl} | bash`;
+}
+
+export function getSelfUpdateUnavailableInstruction(packageName: string, npmCommand?: string[]): string {
 	const method = detectInstallMethod();
 	if (method === "bun-binary") {
-		// Point at the channel this build came from rather than a hardcoded page —
-		// this used to send users to Prime Intellect's releases, which ships a
-		// different product. A build with no channel cannot name one honestly.
-		return DOWNLOAD_BASE_URL
-			? `Reinstall with: curl -fsSL ${DOWNLOAD_BASE_URL}/install.sh | bash`
-			: "Reinstall using the installer you originally used.";
+		return `Reinstall with: ${getReinstallCommand()}`;
 	}
 	if (method === "homebrew") {
 		return `Update with: brew upgrade ${APP_NAME}`;
 	}
-	const command = getSelfUpdateCommandForMethod(method, packageName, updateSpec, npmCommand, updatePackageName);
-	if (command) {
+	if (isPackageManagerInstallMethod(method)) {
 		if (isManagedByGlobalPackageManager(method, packageName, npmCommand) && !isSelfUpdatePathWritable()) {
-			return `This installation is managed by a global ${method} install, but the install path is not writable. Update it yourself with: ${command.display}`;
+			return `This installation is managed by a global ${method} install, but ${getPackageDir()} is not writable. Make it writable, or reinstall with: ${getReinstallCommand()}`;
 		}
-		return `This installation is not managed by a global ${method} install. Update it with the package manager, wrapper, or source checkout that provides it.`;
+		return `This installation is not managed by a global ${method} install. Update it with the package manager, wrapper, or source checkout that provides it, or reinstall with: ${getReinstallCommand()}`;
 	}
-	return `Update ${updateSpec} using the package manager, wrapper, or source checkout that provides this installation.`;
+	return `Update ${APP_NAME} using the package manager, wrapper, or source checkout that provides this installation, or reinstall with: ${getReinstallCommand()}`;
 }
 
 export function getUpdateInstruction(packageName: string): string {
 	const method = detectInstallMethod();
-	const command = getSelfUpdateCommandForMethod(method, packageName);
-	if (command) {
-		return `Run: ${command.display}`;
+	if (isPackageManagerInstallMethod(method)) {
+		return `Run: ${APP_NAME} update`;
 	}
 	return getSelfUpdateUnavailableInstruction(packageName);
 }

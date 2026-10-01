@@ -56,13 +56,18 @@ The stable `latest.json` and beta `beta.json` manifests use the same JSON shape:
 
 ```json
 {
-  "version": "0.73.1",
+  "version": "v0.73.1",
   "package": "relay-worker",
-  "tarball": "releases/v0.73.1/relay-0.73.1.tgz"
+  "tarball": "releases/v0.73.1/relay-worker-0.73.1.tgz",
+  "tarballs": [
+    { "package": "relay-worker", "file": "relay-worker-0.73.1.tgz", "sha256": "<64 hex digits>" }
+  ]
 }
 ```
 
-`version` is required. `package` is optional and may also be named `packageName`; it defaults to the current package name. `tarball` is optional; when present, Relay installs that tarball instead of the package name. Relative tarball paths resolve against `RELAY_DOWNLOAD_BASE_URL`.
+`version` is required. `package` is optional and may also be named `packageName`; it defaults to the current package name, and when it differs, `relay update` removes the old package after installing the new one. `tarball` is resolved against the channel and must stay under it.
+
+`relay update` installs only a tarball it has verified. It does what `install.sh` does: it downloads `releases/v<version>/SHA256SUMS` and the tarball, checks the tarball's SHA-256 against both `SHA256SUMS` and the manifest's `tarballs` entry, and runs `npm install -g` on the downloaded file. npm 12 refuses to install a remote tarball URL, but installs a local file. If the manifest cannot be read, names no tarball, or publishes no checksum for it, or if the download fails verification, `relay update` stops with an error and exits non-zero. It never falls back to installing a package by name from a registry. `RELAY_OFFLINE` and `RELAY_SKIP_VERSION_CHECK` also stop `relay update`, because it cannot check the channel. To recover, reinstall with `curl -fsSL https://relayevals.com/install.sh | bash`.
 
 ### Pseudonymous usage analytics
 

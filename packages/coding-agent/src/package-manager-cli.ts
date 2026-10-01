@@ -1,7 +1,8 @@
 import type { ImageContent, TextContent, UserMessage } from "@relay/ai";
 import chalk from "chalk";
 import { spawn } from "child_process";
-import { lstatSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync } from "fs";
+import { lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync } from "fs";
+import { tmpdir } from "os";
 import { basename, join, resolve, sep } from "path";
 import { selectConfig } from "./cli/config-selector.js";
 import {
@@ -34,6 +35,7 @@ import {
 	getAgentDir,
 	getDaemonUpdateRestartManifestPath,
 	getLegacyDaemonUpdateRestartManifestPath,
+	getReinstallCommand,
 	getSelfUpdateCommand,
 	getSelfUpdateUnavailableInstruction,
 	PACKAGE_NAME,
@@ -68,7 +70,14 @@ import {
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
 } from "./modes/daemon/daemon-worker-protocol.js";
 import { shouldUseWindowsShell } from "./utils/child-process.js";
-import { getLatestPiRelease, isNewerPackageVersion } from "./utils/version-check.js";
+import { downloadVerifiedReleaseTarball } from "./utils/self-update-download.js";
+import {
+	getRelayDownloadBaseUrl,
+	isNewerPackageVersion,
+	resolveSelfUpdateRelease,
+	type SelfUpdateRelease,
+	type SelfUpdateReleaseResult,
+} from "./utils/version-check.js";
 
 export type PackageCommand = "install" | "remove" | "update" | "list";
 
@@ -407,13 +416,9 @@ function reportDaemonUpdateRestartStatus(status: DaemonUpdateRestartStatus): voi
 	}
 }
 
-function printSelfUpdateUnavailable(
-	npmCommand?: string[],
-	updateSpec = PACKAGE_NAME,
-	updatePackageName = updateSpec,
-): void {
+function printSelfUpdateUnavailable(npmCommand?: string[]): void {
 	console.error(`error: ${APP_NAME} cannot self-update this installation.`);
-	console.error(getSelfUpdateUnavailableInstruction(PACKAGE_NAME, npmCommand, updateSpec, updatePackageName));
+	console.error(getSelfUpdateUnavailableInstruction(PACKAGE_NAME, npmCommand));
 
 	const entrypoint = process.argv[1];
 	if (entrypoint) {
@@ -422,42 +427,86 @@ function printSelfUpdateUnavailable(
 	}
 }
 
-function printSelfUpdateFallback(command: SelfUpdateCommand): void {
-	console.error(chalk.dim(`If this keeps failing, run this command yourself: ${command.display}`));
+function printSelfUpdateFallback(): void {
+	console.error(chalk.dim(`If this keeps failing, reinstall with: ${getReinstallCommand()}`));
 }
 
-interface SelfUpdatePlan {
-	installSpec: string;
-	packageName: string;
-	shouldRun: boolean;
-	targetVersion?: string;
+function describeReleaseChannelHost(): string {
+	try {
+		return new URL(getRelayDownloadBaseUrl()).host || "the release server";
+	} catch {
+		return "the release server";
+	}
 }
+
+function printSelfUpdateCheckFailure(result: Extract<SelfUpdateReleaseResult, { ok: false }>): void {
+	const reinstall = getReinstallCommand();
+	switch (result.reason) {
+		case "no-channel":
+			console.error(
+				chalk.red(
+					`error: This build of ${APP_NAME} has no release channel to update from. Update the checkout that provides it, or reinstall with: ${reinstall}`,
+				),
+			);
+			return;
+		case "offline":
+		case "version-check-disabled":
+			console.error(
+				chalk.red(
+					`error: Could not check ${describeReleaseChannelHost()} for updates because ${result.detail}. Unset it and try again, or reinstall with: ${reinstall}`,
+				),
+			);
+			return;
+		case "unreachable":
+			console.error(
+				chalk.red(
+					`error: Could not reach ${describeReleaseChannelHost()} to check for updates. Try again, or reinstall with: ${reinstall}`,
+				),
+			);
+			console.error(chalk.dim(result.detail));
+			return;
+		case "invalid":
+			console.error(
+				chalk.red(
+					`error: The release manifest on ${describeReleaseChannelHost()} cannot be installed from. Try again later, or reinstall with: ${reinstall}`,
+				),
+			);
+			console.error(chalk.dim(result.detail));
+			return;
+	}
+}
+
+type SelfUpdatePlan =
+	| { kind: "unavailable" }
+	| { kind: "up-to-date" }
+	| { kind: "install"; release: SelfUpdateRelease; packageName: string };
 
 function setSelfUpdateNoChangeExitCode(): void {
 	process.exitCode =
 		process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] === "1" ? SELF_UPDATE_NOT_ATTEMPTED_EXIT_CODE : undefined;
 }
 
+/**
+ * Decide what `relay update` installs. There is no fallback: if the channel's
+ * manifest cannot be read, or does not name a tarball with a published
+ * checksum, the update stops here. Earlier releases fell back to
+ * `npm install -g <package name>`, which resolves against the public npm
+ * registry, where Relay does not own its package names.
+ */
 async function getSelfUpdatePlan(force: boolean): Promise<SelfUpdatePlan> {
-	try {
-		const latestRelease = await getLatestPiRelease(VERSION);
-		const packageName = latestRelease?.packageName ?? PACKAGE_NAME;
-		const installSpec = latestRelease?.installSpec ?? packageName;
-		const packageRenameRequiresUpdate = !latestRelease?.installSpec && packageName !== PACKAGE_NAME;
-		if (
-			force ||
-			!latestRelease ||
-			packageRenameRequiresUpdate ||
-			isNewerPackageVersion(latestRelease.version, VERSION)
-		) {
-			return { installSpec, packageName, shouldRun: true, targetVersion: latestRelease?.version };
-		}
-	} catch {
-		return { installSpec: PACKAGE_NAME, packageName: PACKAGE_NAME, shouldRun: true };
+	const result = await resolveSelfUpdateRelease(VERSION);
+	if (!result.ok) {
+		printSelfUpdateCheckFailure(result);
+		return { kind: "unavailable" };
+	}
+	const release = result.release;
+	const packageName = release.packageName ?? PACKAGE_NAME;
+	if (force || isNewerPackageVersion(release.version, VERSION)) {
+		return { kind: "install", release, packageName };
 	}
 
 	console.log(chalk.green(`${APP_NAME} is already up to date (v${VERSION})`));
-	return { installSpec: PACKAGE_NAME, packageName: PACKAGE_NAME, shouldRun: false };
+	return { kind: "up-to-date" };
 }
 
 /**
@@ -1621,47 +1670,65 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 				}
 				if (updateTargetIncludesSelf(target)) {
 					const selfUpdatePlan = await getSelfUpdatePlan(options.force);
-					if (!selfUpdatePlan.shouldRun) {
+					if (selfUpdatePlan.kind === "unavailable") {
+						process.exitCode = 1;
+						return true;
+					}
+					if (selfUpdatePlan.kind === "up-to-date") {
 						setSelfUpdateNoChangeExitCode();
 						return true;
 					}
-					const selfUpdateCommand = getSelfUpdateCommand(
-						PACKAGE_NAME,
-						selfUpdateNpmCommand,
-						selfUpdatePlan.installSpec,
-						selfUpdatePlan.packageName,
-					);
-					if (!selfUpdateCommand) {
-						printSelfUpdateUnavailable(
+					const { release } = selfUpdatePlan;
+					const daemonSocketPath = resolveUpdateDaemonSocketPath(options.daemonSocketPath);
+					const downloadDir = mkdtempSync(join(tmpdir(), "relay-update-"));
+					try {
+						const tarballPath = join(downloadDir, release.tarballFile);
+						const selfUpdateCommand = getSelfUpdateCommand(
+							PACKAGE_NAME,
 							selfUpdateNpmCommand,
-							selfUpdatePlan.installSpec,
+							tarballPath,
 							selfUpdatePlan.packageName,
 						);
-						process.exitCode = 1;
-						return true;
-					}
-					// Confirm before the install, since upgrading the daemon afterward stops and resumes busy work.
-					const daemonSocketPath = resolveUpdateDaemonSocketPath(options.daemonSocketPath);
-					const daemonProbe = await probeRunningDaemonSessions(daemonSocketPath);
-					if (!(await confirmDaemonSessionLossBeforeUpdate(daemonProbe, options.force))) {
-						if (process.stdin.isTTY) {
-							console.log(chalk.dim("Update cancelled."));
+						if (!selfUpdateCommand) {
+							printSelfUpdateUnavailable(selfUpdateNpmCommand);
+							process.exitCode = 1;
+							return true;
 						}
-						process.exitCode = 1;
-						return true;
+						// Confirm before the install, since upgrading the daemon afterward stops and resumes busy work.
+						const daemonProbe = await probeRunningDaemonSessions(daemonSocketPath);
+						if (!(await confirmDaemonSessionLossBeforeUpdate(daemonProbe, options.force))) {
+							if (process.stdin.isTTY) {
+								console.log(chalk.dim("Update cancelled."));
+							}
+							process.exitCode = 1;
+							return true;
+						}
+						console.log(chalk.dim(`Downloading ${APP_NAME} v${release.version} from ${release.tarballUrl}...`));
+						try {
+							await downloadVerifiedReleaseTarball(release, tarballPath, VERSION);
+						} catch (error: unknown) {
+							console.error(
+								chalk.red(
+									`error: Could not download and verify ${APP_NAME} v${release.version}: ${formatUnknownError(error)}`,
+								),
+							);
+							console.error(chalk.dim(`Try again, or reinstall with: ${getReinstallCommand()}`));
+							process.exitCode = 1;
+							return true;
+						}
+						try {
+							await runSelfUpdate(selfUpdateCommand);
+						} catch (error: unknown) {
+							const message = error instanceof Error ? error.message : "Unknown package command error";
+							console.error(chalk.red(`Error: ${message}`));
+							printSelfUpdateFallback();
+							process.exitCode = 1;
+							return true;
+						}
+					} finally {
+						rmSync(downloadDir, { recursive: true, force: true });
 					}
-					try {
-						await runSelfUpdate(selfUpdateCommand);
-					} catch (error: unknown) {
-						const message = error instanceof Error ? error.message : "Unknown package command error";
-						console.error(chalk.red(`Error: ${message}`));
-						printSelfUpdateFallback(selfUpdateCommand);
-						process.exitCode = 1;
-						return true;
-					}
-					const versionChange = selfUpdatePlan.targetVersion
-						? ` from v${VERSION} to v${selfUpdatePlan.targetVersion}`
-						: "";
+					const versionChange = ` from v${VERSION} to v${release.version}`;
 					console.log(chalk.green(`Updated ${APP_NAME}${versionChange}`));
 					if (process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] === "1") {
 						return true;
