@@ -12,12 +12,9 @@ import { hasBedrockCredentials } from "./bedrock-utils.js";
 import { hasCloudflareWorkersAICredentials } from "./cloudflare-utils.js";
 import { resolveApiKey } from "./oauth.js";
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 async function testEmptyMessage<TApi extends Api>(llm: Model<TApi>, options: StreamOptionsWithExtras = {}) {
 	const emptyMessage: UserMessage = {
@@ -547,30 +544,26 @@ describe("AI Providers Empty Message Tests", () => {
 		});
 	});
 
-	describe("Anthropic OAuth Provider Empty Messages", () => {
+	describe("Anthropic API Key Provider Empty Messages", () => {
 		const llm = getModel("anthropic", "claude-haiku-4-5");
 
-		it.skipIf(!anthropicOAuthToken)("should handle empty content array", { retry: 3, timeout: 30000 }, async () => {
-			await testEmptyMessage(llm, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle empty content array", { retry: 3, timeout: 30000 }, async () => {
+			await testEmptyMessage(llm, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle empty string content", { retry: 3, timeout: 30000 }, async () => {
-			await testEmptyStringMessage(llm, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle empty string content", { retry: 3, timeout: 30000 }, async () => {
+			await testEmptyStringMessage(llm, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)(
-			"should handle whitespace-only content",
-			{ retry: 3, timeout: 30000 },
-			async () => {
-				await testWhitespaceOnlyMessage(llm, { apiKey: anthropicOAuthToken });
-			},
-		);
+		it.skipIf(!anthropicApiKey)("should handle whitespace-only content", { retry: 3, timeout: 30000 }, async () => {
+			await testWhitespaceOnlyMessage(llm, { apiKey: anthropicApiKey });
+		});
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should handle empty assistant message in conversation",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await testEmptyAssistantMessage(llm, { apiKey: anthropicOAuthToken });
+				await testEmptyAssistantMessage(llm, { apiKey: anthropicApiKey });
 			},
 		);
 	});

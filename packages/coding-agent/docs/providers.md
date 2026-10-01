@@ -21,7 +21,7 @@ Use `/login` in interactive mode, then select a provider:
 - ChatGPT Plus/Pro (Codex)
 - GitHub Copilot
 
-The Claude Pro/Max sign-in is being retired: `/login`, first run and `relay panel` no longer offer it. See [Claude Pro/Max (retiring)](#claude-promax-retiring).
+Claude has no subscription sign-in in Relay: use an Anthropic API key, Amazon Bedrock or OpenRouter. See [Claude](#claude).
 
 Use `/logout` to clear credentials. Tokens are stored in `~/.relay/agent/auth.json` and auto-refresh when expired.
 
@@ -32,15 +32,14 @@ The ChatGPT sign-in waits for your browser on a local port bound to `127.0.0.1`.
 - Requires ChatGPT Plus or Pro subscription
 - Officially endorsed by OpenAI: [Codex for OSS](https://developers.openai.com/community/codex-for-oss)
 
-### Claude Pro/Max (retiring)
+### Claude
 
-Relay's Claude Pro/Max sign-in is being retired. It takes no new sign-ins; a Claude plan sign-in returns in a later release.
+Relay's Claude Pro/Max sign-in has been removed. Claude needs an Anthropic API key, Amazon Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming.
 
-- **A sign-in you already have keeps working** for current models, such as Fable 5, Opus 5, Sonnet 5 and Haiku 4.5. Its use draws from [extra usage](https://claude.ai/settings/usage) and is billed per token, not against Claude plan limits.
-- **Fable 5.1, Opus 5.5 and Sonnet 5.5 are unavailable on it.** Anthropic serves them to a Claude sign-in only from a newer client than this sign-in reports. They need an Anthropic API key, Bedrock or OpenRouter. `/model` does not list them while the sign-in is the Anthropic credential in use; asked for by name (`/model`, `--model`, `models.tiers`, the default model), Relay says why instead of sending the request. The model team skips them and takes the next model on its list.
-- **The same applies to `ANTHROPIC_OAUTH_TOKEN`**, a Claude subscription token, when no Anthropic credential is stored.
-- **Relay tells you once.** The first start of `relay` on a machine that still has the sign-in shows the retirement notice; it records that it did in `~/.relay/agent/anthropic-sign-in-retiring-notice.json`.
-- **To move to a key,** run `/login`, choose Anthropic's API key and paste one; the key replaces the sign-in. `/logout` removes the sign-in.
+- **Every Claude model runs on an Anthropic API key.** Run `/login`, choose Anthropic's API key and paste one, or set `ANTHROPIC_API_KEY`. [Amazon Bedrock](#amazon-bedrock) and OpenRouter (`OPENROUTER_API_KEY`) serve Claude too.
+- **A sign-in you had is deleted on the first start of 0.6.103.** Relay removes only the stored Claude sign-in from `~/.relay/agent/auth.json` (an Anthropic API key there is kept), says so once, and lifts the holds the old sign-in left on Fable 5.1, Opus 5.5 and Sonnet 5.5 in `model-health.json`.
+- **`ANTHROPIC_OAUTH_TOKEN` is no longer read**, and a Claude subscription token (`sk-ant-oat…`) pasted or set as an API key is refused with the same message instead of failing with a 401.
+- **Runs without a terminal** (`relay -p`, the daemon, the queue) that would have used the removed sign-in stop at once with the fix, instead of retrying.
 
 ### GitHub Copilot
 
@@ -258,7 +257,7 @@ When you sign in or save a key with `/login` (or during first-run setup, or on t
 Testing… ok (claude-haiku-4-5 responded in 1.2 s)
 ```
 
-- **Which model:** the provider's light model when it has one (Claude Haiku 4.5, GPT-5.6 Luna), otherwise the provider's default model. The request asks for one word and at most 16 tokens back. With a Claude sign-in it draws from extra usage like any other request.
+- **Which model:** the provider's light model when it has one (Claude Haiku 4.5, GPT-5.6 Luna), otherwise the provider's default model. The request asks for one word and at most 16 tokens back. On a subscription it counts like any other request.
 - **When it fails,** the dialog stays open and quotes the provider's error with anything that looks like a key or token replaced by `[redacted]`. You can try again, paste a different key or use an API key instead, choose another provider, or keep it and continue. Nothing is removed: the status line says the credential is still saved, and `/logout` removes it.
 - **When the provider does not answer** within 20 seconds, the test ends as "no answer", not as a failure.
 - **Esc** skips the test, as does **Skip the test** in the panel. The credential is saved either way.

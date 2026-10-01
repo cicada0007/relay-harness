@@ -134,7 +134,7 @@ or in settings:
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `warnings.anthropicExtraUsage` | boolean | `true` | Show a warning when Anthropic subscription auth may use paid extra usage |
+| `warnings.anthropicExtraUsage` | boolean | `true` | No effect since 0.6.103: it warned about extra usage on Relay's Claude Pro/Max sign-in, which was removed |
 
 ```json
 {

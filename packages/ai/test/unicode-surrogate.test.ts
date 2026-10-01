@@ -15,12 +15,9 @@ import { resolveApiKey } from "./oauth.js";
 
 const emptySchema = Type.Object({});
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 async function testEmojiInToolResults<TApi extends Api>(llm: Model<TApi>, options: StreamOptionsWithExtras = {}) {
 	const toolCallId = llm.provider === "mistral" ? "testtool1" : "test_1";
@@ -345,26 +342,26 @@ describe("AI Providers Unicode Surrogate Pair Tests", () => {
 		});
 	});
 
-	describe("Anthropic OAuth Provider Unicode Handling", () => {
+	describe("Anthropic API Key Provider Unicode Handling", () => {
 		const llm = getModel("anthropic", "claude-haiku-4-5");
 
-		it.skipIf(!anthropicOAuthToken)("should handle emoji in tool results", { retry: 3, timeout: 30000 }, async () => {
-			await testEmojiInToolResults(llm, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle emoji in tool results", { retry: 3, timeout: 30000 }, async () => {
+			await testEmojiInToolResults(llm, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should handle real-world LinkedIn comment data with emoji",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await testRealWorldLinkedInData(llm, { apiKey: anthropicOAuthToken });
+				await testRealWorldLinkedInData(llm, { apiKey: anthropicApiKey });
 			},
 		);
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should handle unpaired high surrogate (0xD83D) in tool results",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await testUnpairedHighSurrogate(llm, { apiKey: anthropicOAuthToken });
+				await testUnpairedHighSurrogate(llm, { apiKey: anthropicApiKey });
 			},
 		);
 	});

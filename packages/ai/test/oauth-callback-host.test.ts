@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMcpOAuthProvider } from "../src/mcp/oauth.js";
-import { loginAnthropic } from "../src/utils/oauth/anthropic.js";
 import { resolveOAuthCallbackHost } from "../src/utils/oauth/callback-host.js";
 import { loginOpenAICodex } from "../src/utils/oauth/openai-codex.js";
 
@@ -56,16 +55,6 @@ describe.sequential("sign-in with a non-loopback callback host", () => {
 		onAuth: vi.fn(),
 		onPrompt: vi.fn(async () => ""),
 		onManualCodeInput: vi.fn(async () => ""),
-	});
-
-	it("refuses to start the Claude sign-in", async () => {
-		vi.stubEnv("RELAY_OAUTH_CALLBACK_HOST", "0.0.0.0");
-		const fetchMock = stubNetwork();
-		const options = callbacks();
-
-		await expect(loginAnthropic(options)).rejects.toThrow(/RELAY_OAUTH_CALLBACK_HOST .*not a loopback address/);
-		expect(options.onAuth).not.toHaveBeenCalled();
-		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("refuses to start the ChatGPT sign-in", async () => {

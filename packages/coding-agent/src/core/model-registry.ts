@@ -29,9 +29,10 @@ import type { Validator } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { getAgentDir } from "../config.js";
 import {
-	ANTHROPIC_SIGN_IN_MODEL_REASON,
-	isAnthropicSubscriptionCredential,
-	signInRefusesModel,
+	ANTHROPIC_SIGN_IN_REMOVED,
+	ANTHROPIC_SIGN_IN_REMOVED_REASON,
+	anthropicSignInWasRemoved,
+	isAnthropicSubscriptionToken,
 } from "./anthropic-subscription.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
 import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
@@ -287,6 +288,9 @@ export function catalogUnavailableReason(model: object): string | undefined {
 	return typeof reason === "string" && reason.length > 0 ? reason : undefined;
 }
 
+/** Why a model cannot run (a sentence predicate such as "needs …"), or undefined when this source has no objection. */
+export type UnavailableReasonSource = (model: Pick<Model<Api>, "provider" | "id">) => string | undefined;
+
 /** What is said when a model that cannot run is asked for: `--model`, `/model`, the Models tab and the session. */
 export function describeUnavailableModel(model: Pick<Model<Api>, "provider" | "id">, reason: string): string {
 	return `${model.provider}/${model.id} ${reason}.`;
@@ -453,6 +457,7 @@ export class ModelRegistry {
 	private registeredProviders: Map<string, ProviderConfigInput> = new Map();
 	private openAICodexModelsCache: { authFingerprint: string; modelIds: Set<string>; refreshedAt: number } | undefined;
 	private loadError: string | undefined = undefined;
+	private unavailableReasonSources: UnavailableReasonSource[] = [];
 
 	/** Re-register dynamic OAuth providers (e.g. user MCP servers) after refresh() resets the registry. */
 	private onOAuthProvidersReset?: () => void;
@@ -774,30 +779,46 @@ export class ModelRegistry {
 	 * This is a fast check that doesn't refresh OAuth tokens.
 	 */
 	getAvailable(): Model<Api>[] {
-		const onClaudeSignIn = this.usesClaudeSignIn();
-		return this.models.filter(
-			(model) => this.hasConfiguredAuth(model) && !(onClaudeSignIn && this.refusedOnClaudeSignIn(model)),
-		);
+		return this.models.filter((model) => this.hasConfiguredAuth(model) && !this.getUnavailableReason(model));
 	}
 
 	/**
-	 * Why a model this machine has credentials for still cannot run, or undefined when it can. Today one case: a model
-	 * Anthropic serves a Claude Pro/Max sign-in only from a newer Claude Code (anthropic-subscription.ts), while that
-	 * sign-in is the Anthropic credential in use. With an Anthropic API key the same model is available.
+	 * Why a model cannot run from here, said wherever it is asked for (`--model`, `/model`, a restored session, the
+	 * default model, the queue), or undefined when nothing but credentials stands in its way. Today one case: an
+	 * Anthropic model with no Anthropic credential on a machine that used Relay's removed Claude Pro/Max sign-in, which
+	 * gets the one-line fix instead of "no API key" (anthropic-subscription.ts). A route that cannot run some models
+	 * with credentials in place (the Claude-plan route above its Claude Code version) adds its reasons with
+	 * addUnavailableReasonSource(), and getUnavailableModels() then lists those models with them.
 	 */
 	getUnavailableReason(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
-		return this.refusedOnClaudeSignIn(model) && this.usesClaudeSignIn() ? ANTHROPIC_SIGN_IN_MODEL_REASON : undefined;
+		if (model.provider === "anthropic" && this.needsRemovedAnthropicSignIn()) {
+			return ANTHROPIC_SIGN_IN_REMOVED_REASON;
+		}
+		for (const source of this.unavailableReasonSources) {
+			const reason = source(model);
+			if (reason) return reason;
+		}
+		return undefined;
 	}
 
-	private refusedOnClaudeSignIn(model: Pick<Model<Api>, "provider" | "id">): boolean {
-		return model.provider === "anthropic" && signInRefusesModel(model.id);
+	/**
+	 * Whether Anthropic requests from here would have used Relay's removed Claude sign-in: the machine used it
+	 * (anthropicSignInWasRemoved) and has no other Anthropic credential.
+	 */
+	needsRemovedAnthropicSignIn(): boolean {
+		return !this.hasProviderAuth("anthropic") && anthropicSignInWasRemoved();
 	}
 
-	private usesClaudeSignIn(): boolean {
-		return isAnthropicSubscriptionCredential(
-			this.authStorage.getAuthStatus("anthropic"),
-			this.authStorage.get("anthropic"),
-		);
+	/**
+	 * Adds a source of reasons a model cannot run although its provider has credentials: the model is then listed as
+	 * unavailable with the reason (getUnavailableModels, the catalog), refused by name, and never picked. Returns a
+	 * function that removes the source.
+	 */
+	addUnavailableReasonSource(source: UnavailableReasonSource): () => void {
+		this.unavailableReasonSources.push(source);
+		return () => {
+			this.unavailableReasonSources = this.unavailableReasonSources.filter((candidate) => candidate !== source);
+		};
 	}
 
 	async refreshAvailableModels(): Promise<Model<Api>[]> {
@@ -810,10 +831,11 @@ export class ModelRegistry {
 	 * `unavailableReason`. Listed for a person, never picked: getAvailable() leaves them out.
 	 */
 	getUnavailableModels(): ModelCatalogEntry[] {
-		if (!this.usesClaudeSignIn()) return [];
-		return this.models
-			.filter((model) => this.refusedOnClaudeSignIn(model) && this.hasConfiguredAuth(model))
-			.map((model) => ({ ...model, unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON }));
+		return this.models.flatMap((model) => {
+			if (!this.hasConfiguredAuth(model)) return [];
+			const unavailableReason = this.getUnavailableReason(model);
+			return unavailableReason ? [{ ...model, unavailableReason }] : [];
+		});
 	}
 
 	async refreshModelCatalog(): Promise<ModelCatalogSnapshot> {
@@ -893,7 +915,11 @@ export class ModelRegistry {
 	 * Get API key for a model.
 	 */
 	hasConfiguredAuth(model: Model<Api>): boolean {
-		return this.authStorage.hasAuth(model.provider) || this.hasConfiguredProviderRequestAuth(model.provider);
+		return this.hasProviderAuth(model.provider);
+	}
+
+	private hasProviderAuth(provider: string): boolean {
+		return this.authStorage.hasAuth(provider) || this.hasConfiguredProviderRequestAuth(provider);
 	}
 
 	private fingerprintProviderRequestAuthSource(source: ProviderRequestAuthSource["source"], material: string): string {
@@ -1187,6 +1213,10 @@ export class ModelRegistry {
 				}
 			}
 			this.setLastProviderAuthSourceToken(model.provider, apiKey === undefined ? undefined : authSourceToken);
+			// A Claude subscription token is not an API key: Anthropic would answer 401. Say what to use instead.
+			if (model.provider === "anthropic" && isAnthropicSubscriptionToken(apiKey)) {
+				return { ok: false, error: ANTHROPIC_SIGN_IN_REMOVED };
+			}
 
 			const providerHeaders = resolveHeadersOrThrow(providerConfig?.headers, `provider "${model.provider}"`);
 			const modelHeaders = resolveHeadersOrThrow(
@@ -1294,7 +1324,7 @@ export class ModelRegistry {
 	}
 
 	/**
-	 * Check if a model is using OAuth credentials (subscription).
+	 * Whether a model runs on a stored subscription sign-in (ChatGPT, GitHub Copilot), which can expire.
 	 */
 	isUsingOAuth(model: Model<Api>): boolean {
 		const cred = this.authStorage.get(model.provider);

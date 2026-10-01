@@ -134,6 +134,23 @@ export class ModelHealth {
 			if (record.until > now) kept[key] = record;
 		}
 		kept[name] = { until, reason: reason.slice(0, 300) };
+		this.save(kept);
+	}
+
+	/** Lifts the holds `matches` picks, so those models may be chosen again. Returns the names it lifted. */
+	release(matches: (name: string, reason: string) => boolean): string[] {
+		this.reload();
+		const kept: Record<string, HealthRecord> = {};
+		const released: string[] = [];
+		for (const [key, record] of Object.entries(this.records)) {
+			if (matches(key, record.reason)) released.push(key);
+			else kept[key] = record;
+		}
+		if (released.length > 0) this.save(kept);
+		return released;
+	}
+
+	private save(kept: Record<string, HealthRecord>): void {
 		this.records = kept;
 		if (!this.file) return;
 		try {

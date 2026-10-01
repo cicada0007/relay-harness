@@ -13,12 +13,9 @@ import { hasBedrockCredentials } from "./bedrock-utils.js";
 import { hasCloudflareWorkersAICredentials } from "./cloudflare-utils.js";
 import { resolveApiKey } from "./oauth.js";
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 const calculateSchema = Type.Object({
 	expression: Type.String({ description: "The mathematical expression to evaluate" }),
@@ -247,14 +244,14 @@ describe("Tool Call Without Result Tests", () => {
 		});
 	});
 
-	describe("Anthropic OAuth Provider", () => {
+	describe("Anthropic API Key Provider", () => {
 		const model = getModel("anthropic", "claude-haiku-4-5");
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should filter out tool calls without corresponding tool results",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await testToolCallWithoutResult(model, { apiKey: anthropicOAuthToken });
+				await testToolCallWithoutResult(model, { apiKey: anthropicApiKey });
 			},
 		);
 	});

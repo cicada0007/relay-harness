@@ -21,12 +21,9 @@ import { resolveApiKey } from "./oauth.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 const calculatorSchema = Type.Object({
 	a: Type.Number({ description: "First number" }),
@@ -1072,67 +1069,67 @@ describe("Generate E2E Tests", () => {
 		},
 	);
 
-	describe("Anthropic OAuth Provider (claude-sonnet-4-6)", () => {
+	describe("Anthropic API Key Provider (claude-sonnet-4-6)", () => {
 		const model = getModel("anthropic", "claude-sonnet-4-6");
 
-		it.skipIf(!anthropicOAuthToken)("should complete basic text generation", { retry: 3 }, async () => {
-			await basicTextGeneration(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should complete basic text generation", { retry: 3 }, async () => {
+			await basicTextGeneration(model, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle tool calling", { retry: 3 }, async () => {
-			await handleToolCall(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle tool calling", { retry: 3 }, async () => {
+			await handleToolCall(model, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle streaming", { retry: 3 }, async () => {
-			await handleStreaming(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle streaming", { retry: 3 }, async () => {
+			await handleStreaming(model, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle thinking", { retry: 3 }, async () => {
-			await handleThinking(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true });
+		it.skipIf(!anthropicApiKey)("should handle thinking", { retry: 3 }, async () => {
+			await handleThinking(model, { apiKey: anthropicApiKey, thinkingEnabled: true });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle multi-turn with thinking and tools", { retry: 3 }, async () => {
-			await multiTurn(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true });
+		it.skipIf(!anthropicApiKey)("should handle multi-turn with thinking and tools", { retry: 3 }, async () => {
+			await multiTurn(model, { apiKey: anthropicApiKey, thinkingEnabled: true });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle image input", { retry: 3 }, async () => {
-			await handleImage(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle image input", { retry: 3 }, async () => {
+			await handleImage(model, { apiKey: anthropicApiKey });
 		});
 	});
 
-	describe("Anthropic OAuth Provider (claude-opus-4-6 with adaptive thinking)", () => {
+	describe("Anthropic API Key Provider (claude-opus-4-6 with adaptive thinking)", () => {
 		const model = getModel("anthropic", "claude-opus-4-6");
 
-		it.skipIf(!anthropicOAuthToken)("should complete basic text generation", { retry: 3 }, async () => {
-			await basicTextGeneration(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should complete basic text generation", { retry: 3 }, async () => {
+			await basicTextGeneration(model, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle tool calling", { retry: 3 }, async () => {
-			await handleToolCall(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle tool calling", { retry: 3 }, async () => {
+			await handleToolCall(model, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle streaming", { retry: 3 }, async () => {
-			await handleStreaming(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle streaming", { retry: 3 }, async () => {
+			await handleStreaming(model, { apiKey: anthropicApiKey });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle adaptive thinking with effort high", { retry: 3 }, async () => {
-			await handleThinking(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true, effort: "high" });
+		it.skipIf(!anthropicApiKey)("should handle adaptive thinking with effort high", { retry: 3 }, async () => {
+			await handleThinking(model, { apiKey: anthropicApiKey, thinkingEnabled: true, effort: "high" });
 		});
 
-		it.skipIf(!anthropicOAuthToken)("should handle adaptive thinking with effort medium", { retry: 3 }, async () => {
-			await handleThinking(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true, effort: "medium" });
+		it.skipIf(!anthropicApiKey)("should handle adaptive thinking with effort medium", { retry: 3 }, async () => {
+			await handleThinking(model, { apiKey: anthropicApiKey, thinkingEnabled: true, effort: "medium" });
 		});
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should handle multi-turn with adaptive thinking and tools",
 			{ retry: 3 },
 			async () => {
-				await multiTurn(model, { apiKey: anthropicOAuthToken, thinkingEnabled: true, effort: "high" });
+				await multiTurn(model, { apiKey: anthropicApiKey, thinkingEnabled: true, effort: "high" });
 			},
 		);
 
-		it.skipIf(!anthropicOAuthToken)("should handle image input", { retry: 3 }, async () => {
-			await handleImage(model, { apiKey: anthropicOAuthToken });
+		it.skipIf(!anthropicApiKey)("should handle image input", { retry: 3 }, async () => {
+			await handleImage(model, { apiKey: anthropicApiKey });
 		});
 	});
 

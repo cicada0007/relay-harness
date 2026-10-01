@@ -51,7 +51,8 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionServices,
 } from "./core/agent-session-services.js";
-import { formatNoModelsAvailableMessage } from "./core/auth-guidance.js";
+import { ANTHROPIC_SIGN_IN_REMOVED, anthropicSignInWasRemoved } from "./core/anthropic-subscription.js";
+import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./core/auth-guidance.js";
 import { AuthStorage } from "./core/auth-storage.js";
 import { exportFromFile } from "./core/export-html/index.js";
 import type { ExtensionFactory } from "./core/extensions/types.js";
@@ -894,6 +895,16 @@ async function resolvePreparedStartupModel(options: {
 	return { model, modelFallbackMessage };
 }
 
+/**
+ * Why a run without a terminal (`-p`, rpc, acp) has no model. On a machine that used Relay's removed Claude sign-in
+ * and has no other Anthropic credential, the one-line fix; otherwise the general help.
+ */
+function formatNoModelForRun(authStorage: Pick<AuthStorage, "hasAuth"> = AuthStorage.create()): string {
+	return anthropicSignInWasRemoved() && !authStorage.hasAuth("anthropic")
+		? ANTHROPIC_SIGN_IN_REMOVED
+		: formatNoModelsAvailableMessage();
+}
+
 async function promptForMissingSessionCwd(
 	issue: SessionCwdIssue,
 	settingsManager: SettingsManager,
@@ -1707,7 +1718,8 @@ export async function main(args: string[], options?: MainOptions) {
 			process.exit(1);
 		}
 		if (!summary.model) {
-			console.error(chalk.red(summary.modelFallbackMessage ?? formatNoModelsAvailableMessage()));
+			const fallback = summary.modelFallbackMessage;
+			console.error(chalk.red(fallback && !isNoModelsAvailableMessage(fallback) ? fallback : formatNoModelForRun()));
 			await connection.dispose();
 			process.exit(1);
 		}
@@ -1788,7 +1800,7 @@ export async function main(args: string[], options?: MainOptions) {
 	time("createAgentSession");
 
 	if (appMode !== "interactive" && appMode !== "daemon" && !session.model) {
-		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		console.error(chalk.red(formatNoModelForRun(services.authStorage)));
 		process.exit(1);
 	}
 

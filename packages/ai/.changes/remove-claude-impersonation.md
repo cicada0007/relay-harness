@@ -1,0 +1,3 @@
+- Removed the Anthropic Claude Pro/Max OAuth sign-in (`loginAnthropic`, `refreshAnthropicToken`, `anthropicOAuthProvider` and `relay-ai login anthropic`) and everything that made Anthropic requests look like Claude Code: its user agent, beta headers, system prompt and tool-name mapping. The `anthropic` provider takes API keys only.
+- Removed `ANTHROPIC_OAUTH_TOKEN`: only `ANTHROPIC_API_KEY` is read for Anthropic.
+- Changed the `anthropic` provider to refuse a Claude subscription token passed as an API key, before any request, with a message saying to use an Anthropic API key, Amazon Bedrock or OpenRouter, instead of failing with a 401.

@@ -75,8 +75,8 @@ import {
 	uploadAgentTraceFile,
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
-import { takeAnthropicSignInRetiringNotice } from "../../core/anthropic-subscription.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import { takeAnthropicSignInRemovedNotice } from "../../core/claude-plan/migrate.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -196,7 +196,7 @@ import {
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
 import {
 	type AuthenticationResult,
-	getAnthropicSubscriptionAuthWarning,
+	getAnthropicSubscriptionTokenWarning,
 	noBrowserLead,
 	noBrowserSubtitle,
 	ProviderAuthFlows,
@@ -1047,7 +1047,7 @@ export class InteractiveMode {
 	private escapeRepeatAction: "tree" | "clear" | undefined;
 	private escapeRepeatExpiresAt = 0;
 	private escapeRepeatTimer: ReturnType<typeof setTimeout> | undefined = undefined;
-	private anthropicSubscriptionWarningShown = false;
+	private anthropicSubscriptionTokenWarningShown = false;
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
@@ -1857,8 +1857,8 @@ export class InteractiveMode {
 		await this.runStartupOnboarding();
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
-		this.showAnthropicSignInRetiringNotice();
-		void this.maybeWarnAboutAnthropicSubscriptionAuth();
+		this.showAnthropicSignInRemovedNotice();
+		void this.maybeWarnAboutAnthropicSubscriptionToken();
 		void deliverStartupPrompts().then(
 			() => settleStartupPrompts("admitted"),
 			() => settleStartupPrompts("admitted"),
@@ -2089,7 +2089,7 @@ export class InteractiveMode {
 				};
 			};
 			const summarise = async (): Promise<OnboardingReadySummary> => {
-				readyWarning = await getAnthropicSubscriptionAuthWarning(this.modelRegistry, this.getCurrentModel());
+				readyWarning = await getAnthropicSubscriptionTokenWarning(this.modelRegistry, this.getCurrentModel());
 				// Resumed on the last screen, the cap was answered by an earlier start: the file says what it was.
 				if (capLine === undefined) {
 					const policy = await readOrgPolicy().catch(() => undefined);
@@ -8494,7 +8494,7 @@ export class InteractiveMode {
 			return;
 		}
 
-		// An older daemon leaves out a model the Anthropic credential in use cannot run; asked for by name, say why.
+		// An older daemon leaves out a model the credential in use cannot run; asked for by name, say why.
 		const unavailable = findExactModelReferenceMatch(searchTerm, this.modelRegistry.getAll());
 		const reason = unavailable ? this.modelRegistry.getUnavailableReason(unavailable) : undefined;
 		if (unavailable && reason) {
@@ -8552,7 +8552,7 @@ export class InteractiveMode {
 		this.showStatus(`Switching model: ${model.id}`);
 		await this.applySelectedModel(model);
 		this.showStatus(`Model: ${model.id}`);
-		void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
+		void this.maybeWarnAboutAnthropicSubscriptionToken(model);
 	}
 
 	private async ensureModelProviderConfigured(
@@ -8715,28 +8715,26 @@ export class InteractiveMode {
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
 	}
 
-	/** Once per machine, to a machine that still has the retiring Claude Pro/Max sign-in stored. */
-	private showAnthropicSignInRetiringNotice(): void {
-		const notice = takeAnthropicSignInRetiringNotice(this.modelRegistry.authStorage.get("anthropic"));
+	/** Once, after the startup migration deleted the stored Claude Pro/Max sign-in (claude-plan/migrate.ts). */
+	private showAnthropicSignInRemovedNotice(): void {
+		const notice = takeAnthropicSignInRemovedNotice();
 		if (notice) {
 			this.showWarning(notice);
 		}
 	}
 
-	private async maybeWarnAboutAnthropicSubscriptionAuth(
+	/** Once per run: the Anthropic key in use is a Claude subscription token, which Anthropic refuses as an API key. */
+	private async maybeWarnAboutAnthropicSubscriptionToken(
 		model: Model<any> | undefined = this.getCurrentModel(),
 	): Promise<void> {
-		if (this.settingsManager.getWarnings().anthropicExtraUsage === false) {
+		if (this.anthropicSubscriptionTokenWarningShown) {
 			return;
 		}
-		if (this.anthropicSubscriptionWarningShown) {
-			return;
-		}
-		const warning = await getAnthropicSubscriptionAuthWarning(this.modelRegistry, model);
+		const warning = await getAnthropicSubscriptionTokenWarning(this.modelRegistry, model);
 		if (!warning) {
 			return;
 		}
-		this.anthropicSubscriptionWarningShown = true;
+		this.anthropicSubscriptionTokenWarningShown = true;
 		this.showWarning(warning);
 	}
 
@@ -9426,7 +9424,7 @@ export class InteractiveMode {
 				this.updateEditorBorderColor();
 			},
 			onLoginCompleted: () => {
-				void this.maybeWarnAboutAnthropicSubscriptionAuth();
+				void this.maybeWarnAboutAnthropicSubscriptionToken();
 			},
 			// A person is at the sign-in screen, so a connection is tested there (PROV-03). Print mode and the daemon
 			// never create these flows.

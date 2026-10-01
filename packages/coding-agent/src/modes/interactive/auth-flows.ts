@@ -4,8 +4,8 @@ import { type DeviceCodeEnded, scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import {
-	ANTHROPIC_SIGN_IN_RETIRED,
-	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	ANTHROPIC_SIGN_IN_REMOVED,
+	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../../core/anthropic-subscription.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
@@ -56,14 +56,11 @@ export const API_KEY_BILLING_NOTE = "Note: this bills your platform account, not
 /** Where the API-key path is, in words that hold on every screen that names it. */
 const API_KEY_PATH = "/login, then an API key";
 
-export { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING };
-
 /**
  * Where "use an API key instead" goes after a subscription sign-in fails its test: the platform that sells keys for
  * the same models. A provider missing here (Copilot) has no key of its own, so the list of key providers opens.
  */
 const API_KEY_INSTEAD: Readonly<Record<string, string>> = {
-	anthropic: "anthropic",
 	"openai-codex": "openai",
 };
 
@@ -78,7 +75,6 @@ const DEVICE_CODE_REQUESTS: Readonly<Record<string, string>> = {
 
 /** The name a browser-only subscription goes by where the screen says it has no device code. */
 const SUBSCRIPTION_NAMES: Readonly<Record<string, string>> = {
-	anthropic: "Claude",
 	"openai-codex": "ChatGPT",
 };
 
@@ -103,27 +99,21 @@ interface ConnectionTest {
 	next: "continue" | "replace_key" | "another_provider" | "api_key";
 }
 
-function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): boolean {
-	return typeof apiKey === "string" && apiKey.startsWith("sk-ant-oat");
-}
-
-export async function getAnthropicSubscriptionAuthWarning(
+/**
+ * The removal notice when the Anthropic key in use is a Claude subscription token (`sk-ant-oat…`), which Relay no
+ * longer signs in with and Anthropic answers with a 401 as an API key. Undefined for any other model or key.
+ */
+export async function getAnthropicSubscriptionTokenWarning(
 	modelRegistry: ModelRegistry,
 	model: { provider: string } | undefined,
 ): Promise<string | undefined> {
 	if (!model || model.provider !== "anthropic") {
 		return undefined;
 	}
-
-	const storedCredential = modelRegistry.authStorage.get("anthropic");
-	if (storedCredential?.type === "oauth") {
-		return ANTHROPIC_SUBSCRIPTION_AUTH_WARNING;
-	}
-
 	try {
 		const apiKey = await modelRegistry.getApiKeyForProvider(model.provider);
-		if (isAnthropicSubscriptionAuthKey(apiKey)) {
-			return ANTHROPIC_SUBSCRIPTION_AUTH_WARNING;
+		if (isAnthropicSubscriptionToken(apiKey)) {
+			return ANTHROPIC_SIGN_IN_REMOVED;
 		}
 	} catch {
 		// Ignore auth lookup failures for warning-only checks.
@@ -260,7 +250,7 @@ export class ProviderAuthFlows {
 	loginProvider(providerOption: AuthSelectorProvider): Promise<AuthenticationResult> {
 		const kind = providerOption.category === "service" ? "service" : "provider";
 		if (providerOption.authType === "oauth" && RETIRED_SIGN_INS.has(providerOption.id)) {
-			this.host.showError(ANTHROPIC_SIGN_IN_RETIRED);
+			this.host.showError(ANTHROPIC_SIGN_IN_REMOVED);
 			return Promise.resolve({ status: "failed" });
 		}
 		if (providerOption.authType === "oauth") {
@@ -324,7 +314,7 @@ export class ProviderAuthFlows {
 		const authStorage = this.host.modelRegistry.authStorage;
 		const oauthProviders = authStorage.getOAuthProviders();
 		const oauthProviderIds = new Set(oauthProviders.map((provider) => provider.id));
-		// A retired sign-in is not offered; its API key still is (isApiKeyLoginProvider), and a stored sign-in still works.
+		// The removed Claude sign-in is never offered, even if an extension registers one; its API key still is.
 		const options: AuthSelectorProvider[] = oauthProviders
 			.filter((provider) => !RETIRED_SIGN_INS.has(provider.id))
 			.map((provider) => ({
@@ -505,7 +495,7 @@ export class ProviderAuthFlows {
 					: []),
 				theme.fg("muted", kept),
 			];
-			// A Claude key lives where the Claude sign-in does, so pasting one replaces the sign-in.
+			// A provider whose key lives where its sign-in does: pasting a key replaces the sign-in.
 			const keyReplaces = API_KEY_INSTEAD[providerId] === providerId;
 			const choices: SelectItem[] = [
 				{ value: "retry", label: "Try again", description: "send the test request once more" },
@@ -623,6 +613,10 @@ export class ProviderAuthFlows {
 			let apiKey = await askForKey();
 			if (!apiKey) {
 				throw new Error("API key cannot be empty.");
+			}
+			// A Claude subscription token is not an Anthropic API key: refuse it with the fix, before it is saved.
+			if (providerId === "anthropic" && isAnthropicSubscriptionToken(apiKey)) {
+				throw new Error(ANTHROPIC_SIGN_IN_REMOVED);
 			}
 
 			for (;;) {
@@ -840,7 +834,7 @@ export class ProviderAuthFlows {
 	}
 
 	/**
-	 * Where no browser can be used, a sign-in that needs one (Claude, ChatGPT) says it has no device code, and offers what
+	 * Where no browser can be used, a sign-in that needs one (ChatGPT) says it has no device code, and offers what
 	 * works without a browser first: an API key. Its link still works from another device, pasting back where the browser
 	 * ends up, so that stays a choice. Resolves "api_key", "link", "another_provider" or, on Esc, "close".
 	 */

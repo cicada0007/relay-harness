@@ -17,6 +17,7 @@ import {
 } from "fs";
 import { basename, dirname, join } from "path";
 import { CONFIG_DIR_NAME, getAgentDir, getBinDir, getSessionsDir } from "./config.js";
+import { migrateRemovedAnthropicSignIn } from "./core/claude-plan/migrate.js";
 import { migrateKeybindingsConfig } from "./core/keybindings.js";
 import { readFirstLineSync } from "./utils/file-lines.js";
 
@@ -406,6 +407,8 @@ export function runMigrations(cwd: string): {
 	deprecationWarnings: string[];
 } {
 	const migratedAuthProviders = migrateAuthToAuthJson();
+	// 0.6.103: Relay's Claude Pro/Max sign-in is removed; its stored tokens are deleted here (notice on the next TUI start).
+	migrateRemovedAnthropicSignIn();
 	migrateSessionsFromAgentRoot();
 	migrateLegacySessionDirsToSessionRoot();
 	migrateToolsToBin();

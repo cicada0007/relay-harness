@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runInitCommand } from "../src/cli/init-command.js";
 import { runQueueCommand } from "../src/cli/queue-command.js";
 import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
-import { ANTHROPIC_SIGN_IN_RETIRED } from "../src/core/anthropic-subscription.js";
+import { ANTHROPIC_SIGN_IN_REMOVED } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
@@ -314,7 +314,7 @@ describe("panel setup", () => {
 		});
 		const providers = listProviders({ authStorage: signedOut, modelRegistry: ModelRegistry.inMemory(signedOut) });
 		expect(providers.map((provider) => provider.id)).not.toContain("linear");
-		// The page offers a sign-in on every recommended row; the retiring Claude sign-in is not one of them.
+		// The page offers a sign-in on every recommended row; the removed Claude sign-in is not one of them.
 		expect(providers.filter((provider) => provider.recommended).map((provider) => provider.id)).toEqual([
 			"openai-codex",
 			"github-copilot",
@@ -332,14 +332,13 @@ describe("panel setup", () => {
 		const connected = listProviders({ authStorage: signedIn, modelRegistry: ModelRegistry.inMemory(signedIn) });
 		const anthropic = connected.find((provider) => provider.id === "anthropic");
 		expect(anthropic).toMatchObject({ connected: true, via: "subscription", recommended: false });
-		expect(anthropic?.notice).toContain("Claude Pro/Max sign-in is being retired");
-		expect(anthropic?.notice).toContain("Opus 5.5 and Sonnet 5.5 need an Anthropic API key, Bedrock or OpenRouter");
-		expect(anthropic?.notice).toContain("is active");
+		// A sign-in left over from before 0.6.103 (the startup migration deletes it) carries no notice of its own.
+		expect(anthropic?.notice).toBeUndefined();
 	});
 
-	it("refuses to start the retiring Claude sign-in", () => {
+	it("refuses to start the removed Claude sign-in", () => {
 		const signIns = new ProviderSignIns(AuthStorage.inMemory(), () => {});
-		expect(() => signIns.start("anthropic")).toThrow(ANTHROPIC_SIGN_IN_RETIRED);
+		expect(() => signIns.start("anthropic")).toThrow(ANTHROPIC_SIGN_IN_REMOVED);
 	});
 });
 

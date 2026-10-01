@@ -73,6 +73,8 @@ For each built-in provider, Relay maintains a list of tool-capable models, updat
 - OpenAI ChatGPT Plus/Pro (Codex)
 - GitHub Copilot
 
+**Claude:** Relay's Claude Pro/Max sign-in has been removed. Claude needs an Anthropic API key, Amazon Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming. See [docs/providers.md](docs/providers.md#claude).
+
 **API keys:**
 - Anthropic
 - OpenAI
@@ -377,7 +379,7 @@ The default export can also be `async`. Relay waits for async extension factorie
 - Git checkpointing and auto-commit
 - SSH and sandbox execution
 - MCP server integration
-- Make Relay look like Claude Code
+- Your own look and feel for the TUI
 - Games while waiting (yes, Doom runs)
 - ...anything you can dream up
 

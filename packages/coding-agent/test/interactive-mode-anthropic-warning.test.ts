@@ -1,113 +1,57 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
-import { ANTHROPIC_SIGN_IN_RETIRING_NOTICE } from "../src/core/anthropic-subscription.js";
+import { ANTHROPIC_SIGN_IN_REMOVED, ANTHROPIC_SIGN_IN_REMOVED_FILE } from "../src/core/anthropic-subscription.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 
-function createSettingsManager(warnings: { anthropicExtraUsage?: boolean } = {}) {
+// Built so this file does not carry a token-shaped literal.
+const SUBSCRIPTION_TOKEN = ["sk", "ant", "oat01", "test"].join("-");
+
+function host(apiKey: string | undefined) {
 	return {
-		getWarnings: vi.fn().mockReturnValue(warnings),
+		anthropicSubscriptionTokenWarningShown: false,
+		modelRegistry: { getApiKeyForProvider: vi.fn().mockResolvedValue(apiKey) },
+		showWarning: vi.fn(),
 	};
 }
 
-describe("InteractiveMode.maybeWarnAboutAnthropicSubscriptionAuth", () => {
-	test("warns once when Anthropic subscription auth is detected", async () => {
-		const fakeThis: any = {
-			anthropicSubscriptionWarningShown: false,
-			settingsManager: createSettingsManager(),
-			modelRegistry: {
-				authStorage: {
-					get: vi.fn().mockReturnValue(undefined),
-				},
-				getApiKeyForProvider: vi.fn().mockResolvedValue("sk-ant-oat01-test"),
-			},
-			showWarning: vi.fn(),
-		};
+const warn = (self: unknown, model: { provider: string }) =>
+	(InteractiveMode as any).prototype.maybeWarnAboutAnthropicSubscriptionToken.call(self, model);
 
-		await (InteractiveMode as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
-			provider: "anthropic",
-		});
-		await (InteractiveMode as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
-			provider: "anthropic",
-		});
+describe("InteractiveMode.maybeWarnAboutAnthropicSubscriptionToken", () => {
+	test("says, once, that a Claude subscription token is not an API key", async () => {
+		const self: any = host(SUBSCRIPTION_TOKEN);
 
-		expect(fakeThis.showWarning).toHaveBeenCalledTimes(1);
-		expect(fakeThis.modelRegistry.getApiKeyForProvider).toHaveBeenCalledTimes(1);
+		await warn(self, { provider: "anthropic" });
+		await warn(self, { provider: "anthropic" });
+
+		expect(self.showWarning).toHaveBeenCalledTimes(1);
+		expect(self.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REMOVED);
+		expect(self.modelRegistry.getApiKeyForProvider).toHaveBeenCalledTimes(1);
 	});
 
-	test("warns when Anthropic OAuth is stored even if token refresh lookup would fail", async () => {
-		const fakeThis: any = {
-			anthropicSubscriptionWarningShown: false,
-			settingsManager: createSettingsManager(),
-			modelRegistry: {
-				authStorage: {
-					get: vi.fn().mockReturnValue({ type: "oauth" }),
-				},
-				getApiKeyForProvider: vi.fn().mockResolvedValue(undefined),
-			},
-			showWarning: vi.fn(),
-		};
-
-		await (InteractiveMode as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
-			provider: "anthropic",
-		});
-
-		expect(fakeThis.showWarning).toHaveBeenCalledTimes(1);
-		expect(fakeThis.modelRegistry.getApiKeyForProvider).not.toHaveBeenCalled();
+	test("says nothing for an Anthropic API key", async () => {
+		const self: any = host("test-anthropic-key");
+		await warn(self, { provider: "anthropic" });
+		expect(self.showWarning).not.toHaveBeenCalled();
 	});
 
-	test("does not warn for non-Anthropic models", async () => {
-		const fakeThis: any = {
-			anthropicSubscriptionWarningShown: false,
-			settingsManager: createSettingsManager(),
-			modelRegistry: {
-				authStorage: {
-					get: vi.fn(),
-				},
-				getApiKeyForProvider: vi.fn(),
-			},
-			showWarning: vi.fn(),
-		};
-
-		await (InteractiveMode as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
-			provider: "openai",
-		});
-
-		expect(fakeThis.showWarning).not.toHaveBeenCalled();
-		expect(fakeThis.modelRegistry.getApiKeyForProvider).not.toHaveBeenCalled();
-	});
-
-	test("does not warn when Anthropic extra usage warning is disabled", async () => {
-		const fakeThis: any = {
-			anthropicSubscriptionWarningShown: false,
-			settingsManager: createSettingsManager({ anthropicExtraUsage: false }),
-			modelRegistry: {
-				authStorage: {
-					get: vi.fn(),
-				},
-				getApiKeyForProvider: vi.fn(),
-			},
-			showWarning: vi.fn(),
-		};
-
-		await (InteractiveMode as any).prototype.maybeWarnAboutAnthropicSubscriptionAuth.call(fakeThis, {
-			provider: "anthropic",
-		});
-
-		expect(fakeThis.showWarning).not.toHaveBeenCalled();
-		expect(fakeThis.modelRegistry.authStorage.get).not.toHaveBeenCalled();
-		expect(fakeThis.modelRegistry.getApiKeyForProvider).not.toHaveBeenCalled();
+	test("does not look up keys for other providers", async () => {
+		const self: any = host(SUBSCRIPTION_TOKEN);
+		await warn(self, { provider: "openai" });
+		expect(self.showWarning).not.toHaveBeenCalled();
+		expect(self.modelRegistry.getApiKeyForProvider).not.toHaveBeenCalled();
 	});
 });
 
-describe("InteractiveMode.showAnthropicSignInRetiringNotice", () => {
+describe("InteractiveMode.showAnthropicSignInRemovedNotice", () => {
 	let agentDir: string;
 	let previous: string | undefined;
 
 	beforeEach(() => {
-		agentDir = mkdtempSync(join(tmpdir(), "relay-retiring-"));
+		agentDir = mkdtempSync(join(tmpdir(), "relay-removed-notice-"));
 		previous = process.env[ENV_AGENT_DIR];
 		process.env[ENV_AGENT_DIR] = agentDir;
 	});
@@ -118,29 +62,24 @@ describe("InteractiveMode.showAnthropicSignInRetiringNotice", () => {
 		rmSync(agentDir, { recursive: true, force: true });
 	});
 
-	function host(stored: unknown) {
-		return {
-			modelRegistry: { authStorage: { get: vi.fn().mockReturnValue(stored) } },
-			showWarning: vi.fn(),
-		};
-	}
+	const show = (self: unknown) => (InteractiveMode as any).prototype.showAnthropicSignInRemovedNotice.call(self);
 
-	test("tells a machine with the Claude sign-in stored once, across starts", () => {
-		const signedIn = { type: "oauth", access: "a", refresh: "r", expires: Date.now() + 60_000 };
-		const first: any = host(signedIn);
-		(InteractiveMode as any).prototype.showAnthropicSignInRetiringNotice.call(first);
-		(InteractiveMode as any).prototype.showAnthropicSignInRetiringNotice.call(first);
+	test("tells a machine whose sign-in the migration deleted once, across starts", () => {
+		writeFileSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE), '{"removedAt":"x","noticeShown":false}\n');
+		const first: any = { showWarning: vi.fn() };
+		show(first);
+		show(first);
 		expect(first.showWarning).toHaveBeenCalledTimes(1);
-		expect(first.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_RETIRING_NOTICE);
+		expect(first.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REMOVED);
 
-		const nextStart: any = host(signedIn);
-		(InteractiveMode as any).prototype.showAnthropicSignInRetiringNotice.call(nextStart);
+		const nextStart: any = { showWarning: vi.fn() };
+		show(nextStart);
 		expect(nextStart.showWarning).not.toHaveBeenCalled();
 	});
 
-	test("says nothing to a machine without the sign-in", () => {
-		const withKey: any = host({ type: "api_key", key: "test-anthropic-key" });
-		(InteractiveMode as any).prototype.showAnthropicSignInRetiringNotice.call(withKey);
-		expect(withKey.showWarning).not.toHaveBeenCalled();
+	test("says nothing to a machine that never had the sign-in", () => {
+		const self: any = { showWarning: vi.fn() };
+		show(self);
+		expect(self.showWarning).not.toHaveBeenCalled();
 	});
 });

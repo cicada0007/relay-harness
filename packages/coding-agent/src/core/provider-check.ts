@@ -7,8 +7,8 @@
  * then shows up while the person is still on the sign-in screen, not in their first run.
  *
  * WHICH MODEL. The light model the team gives small tasks (`fast` in model-team.ts) when this provider has one this
- * machine can run, else the provider's default model, else its first. A Claude sign-in pays per token for a
- * third-party harness (D-54), so the cheapest sensible model is asked, with a few words and at most 16 tokens back.
+ * machine can run, else the provider's default model, else its first. A subscription may bill a third-party harness
+ * per token (D-54), so the cheapest sensible model is asked, with a few words and at most 16 tokens back.
  * A model `model-health.json` holds as refused is skipped, so "try again" after a refusal asks another model.
  *
  * WHAT IS KEPT. `provider-checks.json` beside `model-health.json`, the latest test per provider: the model, the
