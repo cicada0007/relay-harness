@@ -79,7 +79,7 @@ The kernel is created lazily on first Python REPL use. Python resolution is:
 2. `~/.relay/agent/kernel-venv/bin/python`, bootstrapped with `uv`; or
 3. the XDG data location when `~/.prime` is not writable.
 
-The managed environment includes Python 3.11, `relay-runtime`, `dill`, and the default Python packages. A bootstrap marker detects stale environments.
+The managed environment includes Python 3.11, `relay-runtime`, `dill`, and the default Python packages. `relay-runtime` is installed only from the copy bundled with Relay, never from a package index; if that copy is missing or broken, setup stops and asks for a reinstall. The third-party packages are installed at pinned versions with hash checks from `relay-runtime/requirements.lock.txt`, exported from `relay-runtime/uv.lock`. A bootstrap marker detects stale environments.
 
 Startup spawns `python -m rlm.repl` and exchanges newline-delimited JSON over stdio: the runtime announces itself with a single `ready` event, then requests and events flow one JSON object per line (see `relay-runtime/src/rlm/repl.md`).
 

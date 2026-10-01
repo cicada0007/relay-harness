@@ -10,6 +10,24 @@ dependencies = [
 
 [dependency-groups]
 dev = ["dill"]
+# Default packages the kernel venv gets beside the runtime. The kernel installs
+# them, with the runtime's dependencies and dill, from requirements.lock.txt.
+# After changing any dependency here, run `uv lock`, then the `uv export` command
+# in that file's header.
+kernel = [
+  "requests==2.34.2",
+  "httpx==0.28.1",
+  "pyyaml==6.0.3",
+  "tomli==2.4.1",
+  "python-dotenv==1.2.3",
+  "pandas==3.0.6",
+  "numpy==2.4.6",
+  "scipy==1.17.1",
+  "beautifulsoup4==4.15.0",
+  "lxml==6.1.3",
+  "pydantic==2.13.4",
+  "tyro==1.0.16",
+]
 
 [build-system]
 requires = ["hatchling"]
