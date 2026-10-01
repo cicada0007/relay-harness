@@ -4,7 +4,7 @@
  * checkpoints that must equal the same scenario on the local anthropic loop.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AssistantMessage } from "@relay/ai";
 import {
@@ -178,9 +178,7 @@ function stepTool(
 		parameters: Type.Object({}),
 		execute: async () => {
 			await during();
-			const [worktree] = existsSync(worktreesDir)
-				? execFileSync("ls", [worktreesDir], { encoding: "utf8" }).split("\n")
-				: [];
+			const [worktree] = existsSync(worktreesDir) ? readdirSync(worktreesDir) : [];
 			writeFileSync(join(worktreesDir, worktree ?? "", file), "done\n");
 			return { content: [{ type: "text", text: `wrote ${file}` }], details: {} };
 		},
@@ -275,11 +273,11 @@ export const scenarios: Scenario[] = [
 			expect(last?.errorMessage).toBe(CLAUDE_PLAN_UNATTENDED_REFUSED);
 			autonomous.dispose();
 
-			// An interactive session runs, and turning autonomous mode on is refused in the same words.
+			// An interactive session runs, and turning unattended mode on is refused in the same words.
 			const interactive = await world.session({
 				customTools: [recordingTool("ipython", () => ({ content: [{ type: "text", text: "ok" }] }))],
 			});
-			await interactive.prompt("/autonomous on");
+			await interactive.prompt("/unattended on");
 			await interactive.waitForIdle();
 			expect(interactive.getAutonomousStatus().enabled).toBe(false);
 			expect(JSON.stringify(interactive.messages)).toContain(`Command failed: ${CLAUDE_PLAN_UNATTENDED_REFUSED}`);
@@ -340,7 +338,7 @@ export const scenarios: Scenario[] = [
 			// A new Relay process: every Claude Code conversation of this one is gone.
 			await world.restartProcess();
 			await resumeQueueWork(store);
-			execFileSync("rm", ["-f", join(stateDir, "supervisor.pid")]);
+			rmSync(join(stateDir, "supervisor.pid"), { force: true });
 			const second = await runSupervisor({
 				repo,
 				store,
@@ -383,7 +381,7 @@ export const scenarios: Scenario[] = [
 			const { store, repo, stateDir, worktreesDir } = await queueWorld(world, { retry: { enabled: false } });
 			await store.addTask({ title: "Reach the service", brief: "Reach the service", budgets: { turns: 6 } });
 			const blockedStep = stepTool(worktreesDir, "probe_service", "probe.txt", async () => {
-				const [worktree] = execFileSync("ls", [worktreesDir], { encoding: "utf8" }).split("\n");
+				const [worktree] = readdirSync(worktreesDir);
 				writeFileSync(
 					join(worktreesDir, worktree ?? "", "BLOCKED.md"),
 					"# Blocked\n\nThe service cannot be reached.\n",
@@ -435,7 +433,7 @@ export const scenarios: Scenario[] = [
 	},
 	{
 		name: "a nested rlm child",
-		compare: ["parentStops", "childStops", "turnRequests", "childAnswer"],
+		compare: ["parentStops", "childStops", "turnRequests", "childOutcome"],
 		async run(world) {
 			const registry = getClaudePlanConversationRegistry();
 			const limits = registry.limits;
@@ -444,6 +442,8 @@ export const scenarios: Scenario[] = [
 			let parent: AgentSession | undefined;
 			let parentStateWhileChildRan: string | undefined;
 			let childSessionFile: string | undefined;
+			let child: AgentSession | undefined;
+			let childOutcome: string | undefined;
 			const spawn = recordingTool("ipython", async () => {
 				const handle = await parent!.runRlmChild("Say hi to the parent.");
 				const done = deferred<string>();
@@ -456,10 +456,11 @@ export const scenarios: Scenario[] = [
 						done.resolve(`${event.child.status}: ${event.child.answerPreview ?? event.child.error ?? ""}`);
 					}
 				});
-				const outcome = await done.promise;
+				childOutcome = await done.promise;
 				unsubscribe();
-				childSessionFile = parent!.getRlmChildSession(handle.rlm_child_id)?.sessionFile;
-				return { content: [{ type: "text", text: `child ${outcome}` }] };
+				child = parent!.getRlmChildSession(handle.rlm_child_id);
+				childSessionFile = child?.sessionFile;
+				return { content: [{ type: "text", text: `child ${childOutcome}` }] };
 			});
 			parent = await world.session({ customTools: [spawn] });
 			world.script({
@@ -471,7 +472,7 @@ export const scenarios: Scenario[] = [
 			});
 			await parent.prompt("Ask a subagent to say hi.");
 			await parent.waitForIdle();
-			const child = assistantsOf(parent);
+			expect(childOutcome).toBe("done: Hi from the child.");
 			if (isPlan(world)) {
 				expect(parentStateWhileChildRan).toBe("parked");
 				const parentEntries = conversationEntries(parent.sessionManager.getSessionFile());
@@ -482,9 +483,9 @@ export const scenarios: Scenario[] = [
 			}
 			const checkpoints = {
 				parentStops: stopReasons(parent),
-				childStops: child.length,
+				childStops: child ? stopReasons(child) : undefined,
 				turnRequests: world.turnRequests().length,
-				childAnswer: spawn.runs.length,
+				childOutcome,
 			};
 			registry.limits = limits;
 			parent.dispose();

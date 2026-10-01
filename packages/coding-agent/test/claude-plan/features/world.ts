@@ -19,7 +19,7 @@ import { type AssistantMessage, type Model, Type } from "@relay/ai";
 import { ENV_AGENT_DIR } from "../../../src/config.js";
 import type { AgentSession } from "../../../src/core/agent-session.js";
 import { AuthStorage } from "../../../src/core/auth-storage.js";
-import type { ClaudeAgentSdkModule, ClaudeRuntime } from "../../../src/core/claude-plan/port.js";
+import type { ClaudeAgentSdkModule } from "../../../src/core/claude-plan/port.js";
 import { spawnClaudeProcessGroup } from "../../../src/core/claude-plan/process-tree.js";
 import { getClaudePlanConversationRegistry } from "../../../src/core/claude-plan/registry.js";
 import {
@@ -63,7 +63,7 @@ export interface World {
 	/**
 	 * Scripts the model. Requests that offer tools (Relay's turns) take `turns` in order; requests without tools (the
 	 * one-shot path: compaction summaries, the Decider, refine plans) take `oneShots`. Past the end, `fallback` answers,
-	 * else the request is recorded as unscripted and refused with a 400 nobody retries twice.
+	 * else the request is recorded as unscripted and refused with a 400.
 	 */
 	script(script: ModelScript): void;
 	/** Requests no scripted reply answered. */
@@ -73,8 +73,6 @@ export interface World {
 	oneShotRequests(): CapturedRequest[];
 	/** The model spec Relay's queue resolves (`provider/id`). */
 	modelSpec: string;
-	/** The fake mode's emulated Claude Code (undefined in other modes). */
-	emulator: EmulatedClaudeCode | undefined;
 	/** A fresh model registry (a new Relay process re-reads auth and the catalogue). */
 	modelRegistry(): ModelRegistry;
 	model(registry: ModelRegistry): Model<any>;
@@ -100,9 +98,6 @@ function offersTools(request: CapturedRequest): boolean {
 
 export interface SessionOptions extends Partial<CreateAgentSessionOptions> {
 	settings?: Partial<Settings>;
-	/** Reopen this session file (a resume in a new process). */
-	sessionFile?: string;
-	inMemory?: boolean;
 }
 
 /** A Relay-side tool the scenarios hand the model; records each run. */
@@ -171,11 +166,8 @@ export async function createWorld(mode: FeatureMode): Promise<World> {
 		...(proxy ? { HTTPS_PROXY: proxy.url, HTTP_PROXY: proxy.url, NO_PROXY: "127.0.0.1,localhost" } : {}),
 	};
 
-	let emulator: EmulatedClaudeCode | undefined;
 	if (mode === "fake") {
-		emulator = new EmulatedClaudeCode({ baseUrl: mock.url });
-		const runtime: ClaudeRuntime = emulator;
-		setFeatureRuntime({ kind: "emulated", runtime });
+		setFeatureRuntime({ kind: "emulated", runtime: new EmulatedClaudeCode({ baseUrl: mock.url }) });
 	} else if (mode === "real") {
 		if (!SDK_DIR) throw new Error("real mode needs CLAUDE_PLAN_SDK_DIR");
 		const sdkEntry = join(SDK_DIR, "node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs");
@@ -251,7 +243,6 @@ export async function createWorld(mode: FeatureMode): Promise<World> {
 		home,
 		configDir,
 		stderr,
-		emulator,
 		egress: () => proxy?.attempts ?? [],
 		modelRegistry() {
 			const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
@@ -266,14 +257,8 @@ export async function createWorld(mode: FeatureMode): Promise<World> {
 		},
 		async session(options = {}) {
 			const registry = options.modelRegistry ?? world.modelRegistry();
-			const { settings, sessionFile, inMemory, ...rest } = options;
-			const sessionManager =
-				rest.sessionManager ??
-				(inMemory
-					? SessionManager.inMemory()
-					: sessionFile
-						? SessionManager.open(sessionFile, sessionsDir)
-						: SessionManager.create(cwd, sessionsDir));
+			const { settings, ...rest } = options;
+			const sessionManager = rest.sessionManager ?? SessionManager.create(cwd, sessionsDir);
 			const { session } = await createAgentSession({
 				cwd,
 				agentDir,
