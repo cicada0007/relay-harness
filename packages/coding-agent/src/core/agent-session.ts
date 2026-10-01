@@ -101,7 +101,11 @@ import {
 } from "./claude-plan/conversation-events.js";
 import { claudePlanOverheadUsage, SDK_OVERHEAD_USAGE_ENTRY } from "./claude-plan/overhead.js";
 import { closeClaudePlanConversation } from "./claude-plan/registry.js";
-import { claudePlanExtensionHookWarning, claudePlanUnattendedRefusal } from "./claude-plan/unattended.js";
+import {
+	claudePlanExtensionHookWarning,
+	claudePlanUnattendedRefusal,
+	isClaudePlanModel,
+} from "./claude-plan/unattended.js";
 import {
 	COMPACT_SKILL_NAME,
 	type CompactionResult,
@@ -11330,7 +11334,11 @@ export class AgentSession {
 	}
 
 	private _isStructuredPermanentProviderRetryExhausted(message: AssistantMessage): boolean {
-		return this._retryAttempt > 0 && this._isStructuredPermanentProviderFailure(message);
+		if (!this._isStructuredPermanentProviderFailure(message)) return false;
+		// On the Claude plan, Claude Code has already retried what is worth retrying, and asking again after the API refused
+		// the request (a 400 such as a classifier's, an auth failure, a refusal) is one more request against the person's
+		// plan for the same refusal.
+		return this._retryAttempt > 0 || isClaudePlanModel(message);
 	}
 
 	private _getProviderStreamFailureAuthStatus(message: AssistantMessage): number | undefined {
