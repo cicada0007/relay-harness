@@ -2359,6 +2359,12 @@ export class AgentSession {
 	}
 
 	private async _shouldStopAfterTurn(context: ShouldStopAfterTurnContext): Promise<boolean> {
+		// On the Claude plan the next turn hands Claude Code its tool results at once, and it then makes a request against
+		// the person's plan. Let this turn's events reach the session's listeners first, so one that stops the session at
+		// this boundary (the queue: a pause, BLOCKED.md, the turn budget) stops it before that request leaves.
+		if (isClaudePlanModel(this.model)) {
+			await this._agentEventQueue;
+		}
 		if (this._stopGoalContinuationForTerminalMessage(context.message)) {
 			return true;
 		}

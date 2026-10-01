@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -20,6 +22,7 @@ import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "../../src/core/cl
 import type { ClaudePlanConversationEvent } from "../../src/core/claude-plan/conversation-events.js";
 import { lineageHashOf, lineageStep, readClaudePlanState } from "../../src/core/claude-plan/lineage.js";
 import {
+	type ClaudeProcessSpawner,
 	killProcessTree,
 	spawnClaudeProcessGroup,
 	trackClaudeProcess,
@@ -690,6 +693,72 @@ describe("claude-plan live conversation (turn pump)", () => {
 		expect(registry.get("parent")?.state).toBe("parked");
 		await registry.closeAll();
 		expect(runtime.conversations.every((port) => port.closed)).toBe(true);
+	});
+
+	it("kills Claude Code before closing a conversation with a parked call, so it never answers the call itself", async () => {
+		const order: string[] = [];
+		const child = Object.assign(new EventEmitter(), {
+			stdin: new PassThrough(),
+			stdout: new PassThrough(),
+			killed: false,
+			exitCode: null as number | null,
+			signalCode: null as NodeJS.Signals | null,
+			kill(signal: NodeJS.Signals) {
+				order.push(`kill ${signal}`);
+				child.signalCode = signal;
+				setImmediate(() => child.emit("exit", null, signal));
+				return true;
+			},
+		});
+		class SpawningRuntime extends FakeClaudeRuntime {
+			override startConversation(options: Parameters<FakeClaudeRuntime["startConversation"]>[0]) {
+				options.spawnClaudeCodeProcess?.({
+					command: "claude",
+					args: [],
+					env: {},
+					signal: new AbortController().signal,
+				});
+				const port = super.startConversation(options) as FakeConversationPort;
+				const close = port.close.bind(port);
+				port.close = () => {
+					order.push(`close input (parked call settled: ${port.toolCalls[0]?.result !== undefined})`);
+					close();
+				};
+				return port;
+			}
+		}
+		const runtime = new SpawningRuntime({
+			conversations: [
+				[
+					{ awaitUser: true },
+					...toolRequest({ content: [toolUse("toolu_close", "slow()")] }),
+					{ postToolBatch: { onContinue: [finalRequest(text("a request Relay never asked for"), 2)] } },
+					{ awaitUser: true },
+				],
+			],
+		});
+		const registry = new ClaudePlanConversationRegistry();
+		const deps: ClaudePlanLiveDeps = {
+			loadRuntime: async () => ({ runtime }),
+			workspaceDir: () => "/tmp/rl-q/claude-plan-workspace",
+			buildEnv: () => ({ CLAUDE_AGENT_SDK_MCP_NO_PREFIX: "1" }),
+			registry,
+			lockDir: LOCK_DIR,
+			hasTranscript: () => true,
+			onConversationEvent: () => undefined,
+			spawnClaudeCodeProcess: () => child as unknown as ReturnType<ClaudeProcessSpawner>,
+		};
+		const first = await streamClaudePlanLive(
+			MODEL,
+			context(user("Run slow()")),
+			{ sessionId: SESSION },
+			deps,
+		).result();
+		expect(first.stopReason).toBe("toolUse");
+		expect(registry.get(SESSION)?.state).toBe("parked");
+
+		await registry.close(SESSION);
+		expect(order).toEqual(["kill SIGKILL", "close input (parked call settled: false)"]);
 	});
 
 	it("closeClaudePlanConversation closes a session's conversation in the process-wide registry", async () => {

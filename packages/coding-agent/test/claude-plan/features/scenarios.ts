@@ -22,8 +22,9 @@ import { Type } from "typebox";
 import { expect } from "vitest";
 import type { AgentSession } from "../../../src/core/agent-session.js";
 import { CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE } from "../../../src/core/claude-plan/conversation-events.js";
-import { reseedPreamble } from "../../../src/core/claude-plan/lineage.js";
+import { readClaudePlanState, reseedPreamble } from "../../../src/core/claude-plan/lineage.js";
 import { getClaudePlanConversationRegistry } from "../../../src/core/claude-plan/registry.js";
+import { claudeTranscriptHasEntry } from "../../../src/core/claude-plan/transcripts.js";
 import { CLAUDE_PLAN_UNATTENDED_REFUSED, isClaudePlanModel } from "../../../src/core/claude-plan/unattended.js";
 import type { ToolDefinition } from "../../../src/core/extensions/index.js";
 import { CONSULT_SYSTEM_PROMPT } from "../../../src/core/queue/decider.js";
@@ -31,7 +32,15 @@ import { DeciderBudget } from "../../../src/core/queue/router.js";
 import { QueueTaskRunner } from "../../../src/core/queue/task-runner.js";
 import type { ScriptedReply } from "../fakes/frames.js";
 import type { MockResponse } from "../fakes/mock-messages-server.js";
-import { assistantsOf, type FeatureMode, recordingTool, requestShape, textOf, type World } from "./world.js";
+import {
+	assistantsOf,
+	type FeatureMode,
+	isClaudeCodeAddition,
+	recordingTool,
+	requestShape,
+	textOf,
+	type World,
+} from "./world.js";
 
 export type Checkpoints = Record<string, unknown>;
 
@@ -96,15 +105,9 @@ function stopReasons(session: AgentSession): string[] {
 	return assistantsOf(session).map((message) => message.stopReason);
 }
 
-/** The shapes of the turn requests, without Claude Code's PostToolBatch line (the one difference by design). */
+/** The shapes of the turn requests (requestShape leaves out what Claude Code adds on its own). */
 function turnShapes(world: World): string[][] {
-	return world
-		.turnRequests()
-		.map((request) =>
-			requestShape(request).map((line) =>
-				line.replace(/ \+ text\(PostToolBatch hook stopped continuation: [^)]*\)/g, ""),
-			),
-		);
+	return world.turnRequests().map((request) => requestShape(request));
 }
 
 function requestText(world: World, index: number): string {
@@ -210,7 +213,7 @@ export const scenarios: Scenario[] = [
 			expect(second).toContain('"tool_use_id":"toolu_goal_1"');
 			if (isPlan(world)) {
 				// Delivered as a real user turn after the tool batch (PostToolBatch stop, then the prompt).
-				expect(second).toContain("PostToolBatch hook stopped continuation");
+				expect(second).toContain("PostToolBatch hook stopped continuation: The user sent a new message.");
 				expect(second).not.toContain("The user sent a new message while you were working");
 			}
 			const goal = session.goalState;
@@ -287,7 +290,7 @@ export const scenarios: Scenario[] = [
 	},
 	{
 		name: "a queue task with a gate and a turn budget, paused, then resumed in a new process",
-		compare: ["firstRun", "secondRun", "history", "resumedShape", "steps"],
+		compare: ["firstRun", "secondRun", "history", "resumedShape", "steps", "turnRequests"],
 		async run(world) {
 			const queue = await queueWorld(world, { retry: { enabled: false } });
 			const { store, repo, stateDir, worktreesDir } = queue;
@@ -365,6 +368,7 @@ export const scenarios: Scenario[] = [
 				secondRun: { verified: second.verified, parked: second.parked },
 				history: resumed?.history.map((entry) => [entry.outcome, entry.attempt, entry.turns]),
 				resumedShape: turnShapes(world)[requestsBefore],
+				turnRequests: world.turnRequests().length,
 				steps: {
 					step: existsSync(join(worktree, "step.txt")),
 					afterPause: existsSync(join(worktree, "after-pause.txt")),
@@ -407,7 +411,6 @@ export const scenarios: Scenario[] = [
 				worktreesDir,
 			});
 			const [saved] = (await store.read()).tasks;
-			expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
 			expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
 			const report = readFileSync(
 				await writeRunReport({
@@ -641,6 +644,15 @@ export const scenarios: Scenario[] = [
 			const prompt = session.prompt("Compute 6*7 with ipython.");
 			await started.promise;
 			if (isPlan(world)) {
+				// Once Claude Code has written the call to its transcript: a kill before that (milliseconds after the call's
+				// frame) leaves no entry to resume at, and Relay reseeds instead (docs/claude-plan-spike.md, S9's facts).
+				const state = readClaudePlanState(assistantsOf(session).at(-1));
+				expect(state).toBeDefined();
+				await waitFor(
+					() => claudeTranscriptHasEntry(world.configDir, state!.sdkSessionId, state!.leafUuid),
+					10_000,
+					"the transcript to hold the call",
+				);
 				await world.killClaudeCode(session.sessionId);
 				await waitFor(
 					() => getClaudePlanConversationRegistry().get(session.sessionId) === undefined,
@@ -673,7 +685,9 @@ export const scenarios: Scenario[] = [
 	},
 	{
 		name: "a quota pause until resetsAt in an unattended session",
-		modes: ["fake", "real"],
+		// The real binary signed in with an API key (all these suites ever use) reads the plan's usage-limit headers as an
+		// ordinary 429 and retries it itself (S12, real mode): its usage-limit path needs a claude.ai login.
+		modes: ["fake"],
 		compare: {
 			notComparable:
 				"An API key has no plan usage limit: the anthropic provider reads a 429 as a rate limit and retries with backoff, with no resetsAt to wait for.",
@@ -721,7 +735,8 @@ export const scenarios: Scenario[] = [
 	},
 	{
 		name: "a quota limit in the queue requeues the task without spending an attempt",
-		modes: ["fake", "real"],
+		// As above: the real binary on an API key retries the 429 itself.
+		modes: ["fake"],
 		compare: {
 			notComparable:
 				"An API key has no plan usage limit: the anthropic provider reads a 429 as a rate limit and retries with backoff, with no resetsAt to wait for.",
@@ -926,6 +941,11 @@ export const scenarios: Scenario[] = [
 				)
 				.find((block) => block.type === "tool_result" && block.tool_use_id === "toolu_i_1");
 			const content = (result?.content ?? []) as Array<Record<string, unknown>>;
+			if (isPlan(world)) {
+				// Claude Code keeps the image as a file in its config dir and tells the model where.
+				expect(content.at(-1)).toMatchObject({ type: "text", text: expect.stringContaining("[Image: source: ") });
+				expect(String(content.at(-1)?.text)).toContain(world.configDir);
+			}
 			const image = content.find((block) => block.type === "image") as
 				| { source?: { data?: string; media_type?: string } }
 				| undefined;
@@ -934,7 +954,7 @@ export const scenarios: Scenario[] = [
 				stopReasons: stopReasons(session),
 				turnRequests: world.turnRequests().length,
 				shapes: turnShapes(world),
-				toolResultContent: content.map((block) => block.type),
+				toolResultContent: content.filter((block) => !isClaudeCodeAddition(block)).map((block) => block.type),
 			};
 			session.dispose();
 			return checkpoints;

@@ -1063,12 +1063,17 @@ export class SdkConversation {
 
 	/**
 	 * Ends the conversation: closes stdin and the query, settles parked handlers, waits briefly for the child to exit,
-	 * then kills its process tree. Idempotent.
+	 * then kills its process tree. A conversation closed mid-turn is killed before anything else. Idempotent.
 	 */
 	close(reason = "closed"): Promise<void> {
 		if (this.closing) return this.closing;
+		// Mid-turn (a handler parked, a request streaming), ending stdin is no stop to Claude Code: it takes a parked call as
+		// interrupted and makes one more model request on its own before it exits, a request Relay never asked for (S12,
+		// real binary). Kill it first; the transcript keeps the call, and a later resume answers it with Relay's result.
+		const midTurn = this._state === "parked" || this._state === "streaming" || this.broker.parkedCount > 0;
 		this.setState("closed");
 		this.closing = (async () => {
+			if (midTurn) this.process?.killTree("SIGKILL");
 			try {
 				this.port.close();
 			} catch {

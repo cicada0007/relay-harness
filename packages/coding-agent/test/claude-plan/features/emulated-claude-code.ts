@@ -24,8 +24,8 @@
  *   dangling tool_use synthesis) work across emulated processes, and kill() leaves exactly what was written.
  */
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type {
 	ClaudeRuntime,
 	ConversationOptions,
@@ -44,6 +44,9 @@ import type {
 import { claudeConfigDir } from "../../../src/core/claude-plan/transcripts.js";
 
 export const EMULATED_CLAUDE_CODE_VERSION = "2.1.286";
+
+/** How long the emulated CLI takes to act on stdin closing (it reacts to a kill at once). */
+const EOF_REACTION_MS = 100;
 
 const INTERRUPTED_TOOL_REJECTION =
 	"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
@@ -204,6 +207,14 @@ function describeApiError(
 	return { error: "unknown", text: `API Error: ${status} ${message}`, terminal: "api_error" };
 }
 
+function deferredSignal(): { promise: Promise<void>; resolve: () => void } {
+	let resolve!: () => void;
+	const promise = new Promise<void>((r) => {
+		resolve = r;
+	});
+	return { promise, resolve };
+}
+
 type BlockListener = (block: Record<string, unknown>, messageId: string, uuid: string) => void;
 
 interface EmulatorConfig {
@@ -274,10 +285,14 @@ class EmulatedProcess {
 		waiter?.();
 	}
 
+	/** Called once when the process has ended (the child's exit). */
+	onEnd: (() => void) | undefined;
+
 	end(failure?: Error): void {
 		if (this.ended) return;
 		this.failure = failure;
 		this.ended = true;
+		this.onEnd?.();
 		const waiter = this.outWaiter;
 		this.outWaiter = undefined;
 		waiter?.();
@@ -638,10 +653,12 @@ export class EmulatedConversation implements ConversationPort {
 	private inboxWaiter: (() => void) | undefined;
 	private readonly midTurn: SdkUserMessage[] = [];
 	private _closed = false;
+	/** Resolves when stdin closes (Query.close()): a parked batch is then taken as interrupted, and the turn goes on. */
+	private readonly inputClosed = deferredSignal();
 	private transcript: Transcript;
 	private leaf: string | null = null;
 	private turnRunning = false;
-	/** Set by a PostToolBatch stop: the next prompt is merged into the tool_result message with this text. */
+	/** Set by a PostToolBatch stop: the next prompt is followed by this line, as a system message. */
 	private hookStopText: string | undefined;
 	private resumeCheck: { dropsTurn?: string; refusal?: string } | undefined;
 	readonly models: Array<string | undefined> = [];
@@ -679,6 +696,19 @@ export class EmulatedConversation implements ConversationPort {
 		} else {
 			this.transcript = new Transcript(configDir, options.cwd, sessionId, persist);
 		}
+		// A stand-in child through Relay's own spawner (process-tree.ts), so Relay tracks, signals and kills a real
+		// process group as it does the binary's: when the stand-in dies (kill -9, Relay's tree kill), so does this one.
+		const child = options.spawnClaudeCodeProcess?.({
+			command: globalThis.process.execPath,
+			args: ["-e", "setInterval(() => {}, 1 << 30)"],
+			cwd: options.cwd,
+			env: { PATH: options.env.PATH ?? "" },
+			signal: new AbortController().signal,
+		});
+		child?.once("exit", () => this.kill());
+		this.process.onEnd = () => {
+			if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+		};
 		void this.loop();
 	}
 
@@ -723,10 +753,18 @@ export class EmulatedConversation implements ConversationPort {
 		this.process.setEffort(settings.effortLevel);
 	}
 
+	/**
+	 * Query.close(): stdin ends and the SDK's MCP transport closes. As the real binary does (S12, real mode), a call
+	 * still parked is then taken as interrupted ("The tool call was interrupted before a result was received…") and
+	 * the turn goes on to its next model request before the process exits; an idle process exits at once.
+	 */
 	close(): void {
 		if (this._closed) return;
 		this._closed = true;
-		this.process.terminate();
+		// Claude Code takes a moment to act on the end of its input; a SIGKILL Relay sends first (process-tree.ts) is
+		// immediate for the real binary, and reaches this stand-in's exit handler well within it.
+		setTimeout(() => this.inputClosed.resolve(), EOF_REACTION_MS);
+		if (!this.turnRunning) this.process.terminate();
 		const waiter = this.inboxWaiter;
 		this.inboxWaiter = undefined;
 		waiter?.();
@@ -752,6 +790,25 @@ export class EmulatedConversation implements ConversationPort {
 		}
 	}
 
+	/**
+	 * The real binary keeps each image an MCP tool returns as a file under its config dir and adds a line naming it
+	 * after the image (S12, real mode).
+	 */
+	private withImageSources(blocks: ApiContent): ApiContent {
+		const out: ApiContent = [];
+		for (const block of blocks) {
+			out.push(block);
+			if (block.type !== "image") continue;
+			const source = block.source as { data?: string; media_type?: string } | undefined;
+			const dir = join(dirname(this.transcript.file), this.transcript.sessionId, "tool-results");
+			const file = join(dir, `mcp-relay-blob-${Date.now()}-${randomUUID().slice(0, 6)}.png`);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(file, Buffer.from(source?.data ?? "", "base64"));
+			out.push({ type: "text", text: `[Image: source: ${file}]` });
+		}
+		return out;
+	}
+
 	private hostedTools(): Array<{ name: string; description: string; input_schema: Record<string, unknown> }> {
 		return (this.options.tools?.tools ?? []).map((tool) => ({
 			name: tool.name,
@@ -770,7 +827,10 @@ export class EmulatedConversation implements ConversationPort {
 		try {
 			for (;;) {
 				const input = await this.nextInput();
-				if (!input) return;
+				if (!input) {
+					this.process.terminate();
+					return;
+				}
 				this.turnRunning = true;
 				try {
 					await this.turn(input);
@@ -815,7 +875,7 @@ export class EmulatedConversation implements ConversationPort {
 		process.init(this.hostedTools().map((tool) => tool.name));
 
 		// The prompt: a dangling tool_use at the leaf without a result in this message gets the synthesized error first;
-		// a PostToolBatch stop adds its line after the results.
+		// a PostToolBatch stop adds its line as a system message after it.
 		const content = userContent(input.message.content);
 		const leafEntry = this.leaf ? this.transcript.get(this.leaf) : undefined;
 		if (leafEntry?.type === "assistant") {
@@ -838,16 +898,20 @@ export class EmulatedConversation implements ConversationPort {
 				})),
 			);
 		}
-		if (this.hookStopText) {
-			content.unshift({ type: "text", text: this.hookStopText });
-			this.hookStopText = undefined;
-		}
 		this.append({
 			type: "user",
 			uuid: input.uuid ?? randomUUID(),
 			message: { role: "user", content },
 			clientPrompt: true,
 		});
+		if (this.hookStopText) {
+			this.append({
+				type: "system",
+				uuid: randomUUID(),
+				message: { role: "system", content: [{ type: "text", text: this.hookStopText }] },
+			});
+			this.hookStopText = undefined;
+		}
 
 		for (;;) {
 			for (const steer of this.midTurn.splice(0)) {
@@ -1004,12 +1068,24 @@ export class EmulatedConversation implements ConversationPort {
 				return;
 			}
 
-			// The batch: every result, or an interrupt first (the parked handlers are then given up on).
-			const settled = await Promise.race([
-				Promise.all(pending.map((call) => call.result.then((result) => ({ id: call.id, result })))),
+			// The batch: every result, or an interrupt first (the parked handlers are then given up on), or stdin closing
+			// (the parked calls are then taken as interrupted, and the loop goes on).
+			const raced = await Promise.race([
+				// A handler that settles after the query closed answers no one: the SDK closed its MCP transport.
+				Promise.all(pending.map((call) => call.result.then((result) => ({ id: call.id, result })))).then(
+					(results) => (this._closed ? new Promise<never>(() => {}) : results),
+				),
 				process.onInterrupt().then(() => "interrupt" as const),
+				this.inputClosed.promise.then(() => "closed" as const),
 			]);
 			if (process.isKilled) return;
+			const settled =
+				raced === "closed"
+					? pending.map((call) => ({
+							id: call.id,
+							result: { content: [{ type: "text" as const, text: DANGLING_TOOL_RESULT }], isError: true },
+						}))
+					: raced;
 			if (settled === "interrupt") {
 				this.append({
 					type: "user",
@@ -1041,7 +1117,7 @@ export class EmulatedConversation implements ConversationPort {
 					content: settled.map(({ id, result }) => ({
 						type: "tool_result",
 						tool_use_id: id,
-						content: mcpToBlocks(result),
+						content: this.withImageSources(mcpToBlocks(result)),
 						...(result.isError ? { is_error: true } : {}),
 					})),
 				},

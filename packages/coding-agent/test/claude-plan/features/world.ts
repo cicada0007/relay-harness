@@ -300,11 +300,6 @@ export async function createWorld(mode: FeatureMode): Promise<World> {
 		async killClaudeCode(sessionId) {
 			const conversation = getClaudePlanConversationRegistry().get(sessionId);
 			if (!conversation) throw new Error(`no live Claude Code conversation for ${sessionId}`);
-			if (mode === "fake") {
-				const port = emulator!.conversations.at(-1)!;
-				port.kill();
-				return;
-			}
 			const pid = conversation.pid;
 			if (!pid) throw new Error("the conversation has no pid");
 			process.kill(pid, "SIGKILL");
@@ -361,14 +356,21 @@ export function requestShape(request: CapturedRequest | undefined): string[] {
 	return lines;
 }
 
-function isClaudeCodeAddition(block: Record<string, unknown>): boolean {
+/**
+ * Text Claude Code adds to a request on its own: the environment block, reminders, the PostToolBatch stop line, and
+ * the path of the file it keeps a tool's image in. The scenarios assert these where they matter; comparisons with
+ * Relay's own loop leave them out.
+ */
+export function isClaudeCodeAddition(block: Record<string, unknown>): boolean {
 	if (block.type !== "text") return false;
 	const text = String(block.text);
 	return (
 		text.startsWith("<system-reminder>") ||
 		text.startsWith("# Environment") ||
 		/^<total_tokens>/.test(text) ||
-		text.includes("You have been invoked in the following environment")
+		text.includes("You have been invoked in the following environment") ||
+		text.startsWith("PostToolBatch hook stopped continuation: ") ||
+		text.startsWith("[Image: source: ")
 	);
 }
 
