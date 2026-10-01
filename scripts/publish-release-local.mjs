@@ -1,0 +1,658 @@
+#!/usr/bin/env node
+/**
+ * Publish a Relay release from this machine, doing what the Release Relay
+ * workflow (.github/workflows/build-binaries.yml) does on a push to main.
+ *
+ * GitHub Actions no longer runs for this repository (the account's spending
+ * limit refuses every job), so a merged version bump publishes nothing. This
+ * script is the workflow's production path, step for step, with two
+ * substitutions: uploads go through the operator's `wrangler login` instead of
+ * R2 S3 keys stored as repository secrets, and GitHub calls go through the
+ * operator's `gh` login instead of the workflow token.
+ *
+ *   node scripts/publish-release-local.mjs            # dry run: build, check, pack, print the plan
+ *   node scripts/publish-release-local.mjs --publish  # the same, then upload and create the release
+ *
+ * Options: --version x.y.z (must equal package.json), --beta-run <number>.<attempt>
+ * (only when no workflow run exists for HEAD).
+ *
+ * Run it from a clean checkout of origin/main. It refuses otherwise.
+ */
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import {
+	betaReleaseNotes,
+	betaVersion,
+	CLOUDFLARE_ACCOUNT_ID,
+	compareRelease,
+	DEFAULT_BRANCH,
+	extractReleaseNotes,
+	failureReason,
+	installBaseUrl,
+	keyPrefixFromBaseUrl,
+	manifestShape,
+	objectMetadata,
+	parseSha256Sums,
+	productionReleaseArgs,
+	publicUrl,
+	R2_BUCKET,
+	RELEASE_BASE_URL,
+	redact,
+	refusalReasons,
+	renderInstaller,
+	uploadPlan,
+	withRetries,
+	wranglerPutArgs,
+} from "./lib/local-release.mjs";
+
+const WORKFLOW_FILE = "build-binaries.yml";
+
+function parseArgs(argv) {
+	const parsed = { publish: false, version: undefined, betaRun: undefined };
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		if (arg === "--publish") parsed.publish = true;
+		else if (arg === "--version") parsed.version = String(argv[++i] ?? "").replace(/^v/u, "");
+		else if (arg === "--beta-run") {
+			const match = /^(\d+)\.(\d+)$/u.exec(String(argv[++i] ?? ""));
+			if (!match) throw new Error("--beta-run takes <run_number>.<run_attempt>, e.g. 164.2");
+			parsed.betaRun = { number: Number(match[1]), attempt: Number(match[2]), source: "--beta-run" };
+		} else if (arg === "--help" || arg === "-h") {
+			console.log(
+				"Usage: node scripts/publish-release-local.mjs [--publish] [--version x.y.z] [--beta-run <number>.<attempt>]\n" +
+					"Without --publish: build, check, pack and print what would be uploaded. Uploads nothing.",
+			);
+			process.exit(0);
+		} else throw new Error(`unknown argument: ${arg}`);
+	}
+	return parsed;
+}
+
+/* Whatever fails, print its reason and not the child's command line. */
+for (const event of ["uncaughtException", "unhandledRejection"]) {
+	process.on(event, (error) => {
+		console.error(`\nFAILED: ${failureReason(error)}`);
+		process.exit(1);
+	});
+}
+
+const args = parseArgs(process.argv.slice(2));
+const originalEnv = { ...process.env };
+
+/** Capture a command's stdout. Throws with the command's own reason, never its command line. */
+function capture(cmd, cmdArgs, options = {}) {
+	return execFileSync(cmd, cmdArgs, {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+		maxBuffer: 64 * 1024 * 1024,
+		...options,
+	}).trim();
+}
+
+function succeeds(cmd, cmdArgs, options = {}) {
+	try {
+		return { ok: true, out: capture(cmd, cmdArgs, options) };
+	} catch (error) {
+		return { ok: false, out: failureReason(error) };
+	}
+}
+
+const root = capture("git", ["rev-parse", "--show-toplevel"]);
+const git = (...gitArgs) => capture("git", gitArgs, { cwd: root });
+
+function repoSlug() {
+	const url = git("remote", "get-url", "origin");
+	const match = /github\.com[:/](.+?)(?:\.git)?$/u.exec(url);
+	if (!match) throw new Error(`origin is not a GitHub remote: ${url}`);
+	return match[1];
+}
+
+const repo = repoSlug();
+const gh = (ghArgs) => capture("gh", ghArgs, { cwd: root, env: originalEnv });
+
+/** wrangler from PATH, outside any project, pinned to the bucket's account. */
+const wranglerOptions = {
+	cwd: os.tmpdir(),
+	env: { ...originalEnv, CLOUDFLARE_ACCOUNT_ID },
+};
+
+function sleep(ms) {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** A GET that bypasses any cache and asks for the bytes exactly as stored. */
+async function get(url, method = "GET") {
+	const response = await fetch(`${url}?nocache=${Date.now()}`, {
+		method,
+		headers: { "accept-encoding": "identity", "cache-control": "no-cache" },
+		redirect: "error",
+	});
+	const body = Buffer.from(await response.arrayBuffer());
+	return { status: response.status, contentType: response.headers.get("content-type"), body };
+}
+
+async function getText(url) {
+	const { status, body } = await get(url);
+	if (status !== 200) throw new Error(`GET ${url} -> HTTP ${status}`);
+	return body.toString("utf8");
+}
+
+const line = (text = "") => console.log(text);
+const section = (title) => line(`\n== ${title}`);
+
+// ---------------------------------------------------------------------------
+// 1. Preflight: the same release context the workflow resolves, plus the
+//    refusals that make running it from a laptop safe.
+// ---------------------------------------------------------------------------
+
+section("preflight");
+/* main only: --tags would fail on the `beta` tag, which every release moves. */
+git("fetch", "-q", "origin", `+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}`);
+const head = git("rev-parse", "HEAD");
+const originMain = git("rev-parse", `origin/${DEFAULT_BRANCH}`);
+const packageVersion = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+const version = packageVersion;
+const tag = `v${version}`;
+
+let liveStable;
+try {
+	liveStable = (await getText(`${RELEASE_BASE_URL}/stable`)).trim();
+} catch (error) {
+	line(`could not read ${RELEASE_BASE_URL}/stable — ${failureReason(error)}`);
+}
+
+function remoteTagCommit(name) {
+	const out = git("ls-remote", "origin", `refs/tags/${name}`, `refs/tags/${name}^{}`);
+	const rows = out
+		.split("\n")
+		.filter(Boolean)
+		.map((row) => row.split("\t"));
+	const peeled = rows.find(([, ref]) => ref.endsWith("^{}"));
+	return (peeled ?? rows[0])?.[0];
+}
+
+const whoami = succeeds("wrangler", ["whoami"], wranglerOptions);
+/* Not `gh auth status`: it exits 1 when any stored account is stale, even
+   when the active one works. What matters is push access to this repository. */
+const ghPush = succeeds("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { env: originalEnv });
+const ghAuth = { ok: ghPush.ok && ghPush.out === "true" };
+
+let betaRun = args.betaRun;
+if (betaRun === undefined && ghAuth.ok) {
+	const found = succeeds("gh", [
+		"api",
+		`repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?head_sha=${head}&event=push&per_page=1`,
+		"--jq",
+		".workflow_runs[0] | [.run_number, .run_attempt, .id] | @tsv",
+	]);
+	const [number, attempt, id] = found.ok ? found.out.split("\t") : [];
+	if (number && attempt) {
+		betaRun = { number: Number(number), attempt: Number(attempt), source: `workflow run ${id}` };
+	}
+}
+
+const facts = {
+	nodeMajor: Number(process.versions.node.split(".")[0]),
+	pathNodeMajor: Number(succeeds("node", ["-p", "process.versions.node"]).out.split(".")[0]),
+	dirty: git("status", "--porcelain"),
+	head,
+	originMain,
+	packageVersion,
+	requestedVersion: args.version,
+	liveStable,
+	tagCommit: remoteTagCommit(tag),
+	wranglerOk: whoami.ok && whoami.out.includes(CLOUDFLARE_ACCOUNT_ID),
+	ghOk: ghAuth.ok,
+	uvOk: succeeds("uv", ["--version"]).ok,
+	betaRun,
+};
+
+const beta = betaRun ? betaVersion(version, betaRun.number, betaRun.attempt, head) : undefined;
+line(`repository        ${repo} at ${root}`);
+line(`HEAD              ${head} (origin/${DEFAULT_BRANCH} ${originMain})`);
+line(`production        ${tag}  (live stable: ${liveStable ?? "unknown"})`);
+line(`beta              ${beta ? `v${beta}  (run ${betaRun.number}.${betaRun.attempt} from ${betaRun.source})` : "unknown"}`);
+line(`tag ${tag}       ${facts.tagCommit ? `exists at ${facts.tagCommit}` : "does not exist yet"}`);
+line(`node              ${process.version} (PATH: ${facts.pathNodeMajor})`);
+line(`wrangler          ${facts.wranglerOk ? `logged in, account ${CLOUDFLARE_ACCOUNT_ID}` : "NOT usable"}`);
+line(`gh                ${facts.ghOk ? `logged in with push access to ${repo}` : "NOT usable"}`);
+
+const reasons = refusalReasons(facts);
+if (reasons.length > 0) {
+	console.error("\nREFUSING:");
+	for (const reason of reasons) console.error(`  - ${reason}`);
+	process.exit(1);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Build job: npm ci, npm run build, uv, npm run check:release, pack.
+//
+// In the environment a fresh CI runner has: no credentials, CI=true, and a
+// HOME of its own. The suite must not see this machine's HOME — the AI
+// package's live tests refresh and save ~/.relay/agent/auth.json — and a short
+// TMPDIR keeps socket paths under the platform limit the way /tmp does on Linux.
+// Package caches stay shared so a release does not re-download the world.
+// ---------------------------------------------------------------------------
+
+const scratch = mkdtempSync("/tmp/relay-release-");
+const buildHome = path.join(scratch, "home");
+const buildTmp = path.join(scratch, "tmp");
+mkdirSync(buildHome, { recursive: true });
+mkdirSync(buildTmp, { recursive: true });
+
+function buildEnv(extra = {}) {
+	const env = {};
+	for (const [name, value] of Object.entries(originalEnv)) {
+		if (/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|^CLOUDFLARE_|^AWS_|^RELAY_/iu.test(name)) continue;
+		env[name] = value;
+	}
+	const realHome = os.homedir();
+	env.HOME = buildHome;
+	env.TMPDIR = buildTmp;
+	env.CI = "true";
+	env.npm_config_cache = originalEnv.npm_config_cache ?? path.join(realHome, ".npm");
+	const uvCache = path.join(realHome, ".cache", "uv");
+	if (existsSync(uvCache)) env.UV_CACHE_DIR = originalEnv.UV_CACHE_DIR ?? uvCache;
+	const uvPython = path.join(realHome, ".local", "share", "uv", "python");
+	if (existsSync(uvPython)) env.UV_PYTHON_INSTALL_DIR = originalEnv.UV_PYTHON_INSTALL_DIR ?? uvPython;
+	return { ...env, ...extra };
+}
+
+function step(title, cmd, cmdArgs, extraEnv = {}) {
+	section(title);
+	line(`$ ${[cmd, ...cmdArgs].join(" ")}`);
+	const result = spawnSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", env: buildEnv(extraEnv) });
+	if (result.status !== 0) {
+		rmSync(scratch, { recursive: true, force: true });
+		console.error(`\n${title} failed (exit ${result.status ?? result.signal}). Nothing was uploaded.`);
+		process.exit(1);
+	}
+}
+
+const releaseDir = path.join(root, "packages", "coding-agent", "release");
+const productionOut = "packages/coding-agent/release/production";
+const betaOut = "packages/coding-agent/release/beta";
+
+step("Install dependencies", "npm", ["ci"]);
+step("Build", "npm", ["run", "build"]);
+step("Check", "npm", ["run", "check:release"]);
+step(
+	"Pack production release",
+	"npm",
+	[
+		"run",
+		"release:pack",
+		"--",
+		"--channel",
+		"stable",
+		"--version",
+		version,
+		"--base-url",
+		RELEASE_BASE_URL,
+		"--out-dir",
+		productionOut,
+	],
+	{ RELAY_DOWNLOAD_BASE_URL: RELEASE_BASE_URL },
+);
+step(
+	"Pack beta release",
+	"npm",
+	["run", "release:pack", "--", "--channel", "beta", "--version", beta, "--base-url", RELEASE_BASE_URL, "--out-dir", betaOut],
+	{ RELAY_DOWNLOAD_BASE_URL: RELEASE_BASE_URL },
+);
+rmSync(scratch, { recursive: true, force: true });
+
+/* `npm run check` runs biome with --write. If it changed anything, the
+   artifacts were built from something that is not origin/main. */
+const dirtyAfter = git("status", "--porcelain");
+if (dirtyAfter !== "") {
+	console.error(`\nREFUSING: the build changed tracked files, so the artifacts are not origin/main:\n${dirtyAfter}`);
+	process.exit(1);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Publish job inputs: installers, release notes, the upload plan.
+// ---------------------------------------------------------------------------
+
+const productionDir = path.join(root, productionOut, "artifacts");
+const betaDir = path.join(root, betaOut, "artifacts");
+const local = path.join(releaseDir, "local-publish");
+rmSync(local, { recursive: true, force: true });
+mkdirSync(local, { recursive: true });
+
+const installerSource = readFileSync(path.join(root, "install.sh"), "utf8");
+const installers = {
+	stable: path.join(local, "relay-install.sh"),
+	beta: path.join(local, "relay-install-beta.sh"),
+};
+writeFileSync(installers.stable, renderInstaller(installerSource, RELEASE_BASE_URL, "stable"));
+writeFileSync(installers.beta, renderInstaller(installerSource, RELEASE_BASE_URL, "beta"));
+
+const notesFile = path.join(local, "release-notes.md");
+writeFileSync(
+	notesFile,
+	extractReleaseNotes(readFileSync(path.join(root, "packages", "coding-agent", "CHANGELOG.md"), "utf8"), version),
+);
+const betaNotesFile = path.join(local, "beta-release-notes.md");
+writeFileSync(betaNotesFile, betaReleaseNotes(head));
+
+const tarballsIn = (dir) => readdirSync(dir).filter((name) => name.endsWith(".tgz"));
+const filesIn = (dir) =>
+	readdirSync(dir)
+		.sort()
+		.map((name) => path.join(dir, name));
+
+/* The workflow's own guards before it uploads anything. */
+const productionManifest = JSON.parse(readFileSync(path.join(productionDir, "latest.json"), "utf8"));
+const betaManifest = JSON.parse(readFileSync(path.join(betaDir, "beta.json"), "utf8"));
+for (const required of [
+	path.join(productionDir, productionManifest.tarball.split("/").pop()),
+	path.join(productionDir, "SHA256SUMS"),
+	path.join(productionDir, "stable"),
+	path.join(betaDir, betaManifest.tarball.split("/").pop()),
+	path.join(betaDir, "SHA256SUMS"),
+	path.join(betaDir, "beta"),
+]) {
+	if (!existsSync(required)) throw new Error(`the packer did not write ${required}`);
+}
+
+const latestMainSha = () => gh(["api", `repos/${repo}/commits/${DEFAULT_BRANCH}`, "--jq", ".sha"]);
+const betaAdvances = latestMainSha() === head;
+
+const keyPrefix = keyPrefixFromBaseUrl(RELEASE_BASE_URL);
+const plan = uploadPlan({
+	keyPrefix,
+	production: { version, dir: productionDir, tarballs: tarballsIn(productionDir) },
+	beta: { version: beta, dir: betaDir, tarballs: tarballsIn(betaDir), advance: betaAdvances },
+	installers,
+});
+for (const entry of plan) {
+	const bytes = readFileSync(entry.file);
+	entry.size = statSync(entry.file).size;
+	entry.sha256 = sha256(bytes);
+	entry.url = publicUrl(RELEASE_BASE_URL, keyPrefix, entry.key);
+}
+
+section(`upload plan (bucket ${R2_BUCKET}, key prefix "${keyPrefix}")`);
+for (const entry of plan) {
+	line(
+		`${entry.stage.padEnd(9)} ${entry.key}\n          ${entry.contentType} | ${entry.cacheControl} | ` +
+			`${entry.size} bytes | sha256 ${entry.sha256}`,
+	);
+}
+if (!betaAdvances) line("\nmain has moved past HEAD: the beta pointers stay where they are, as in the workflow.");
+
+// ---------------------------------------------------------------------------
+// 4. Equivalence with the release the workflow last published (read-only).
+// ---------------------------------------------------------------------------
+
+section("equivalence with the live release the workflow published");
+const diffs = [];
+
+async function liveChannel(channel, manifestName) {
+	const channelTag = (await getText(`${RELEASE_BASE_URL}/${channel}`)).trim();
+	const channelVersion = channelTag.replace(/^v/u, "");
+	const sums = parseSha256Sums(await getText(`${RELEASE_BASE_URL}/releases/${channelTag}/SHA256SUMS`));
+	const names = [...sums.keys(), "SHA256SUMS"];
+	const contentTypes = new Map();
+	for (const name of names) {
+		const method = name.endsWith(".tgz") ? "HEAD" : "GET";
+		contentTypes.set(name, (await get(`${RELEASE_BASE_URL}/releases/${channelTag}/${name}`, method)).contentType);
+	}
+	const manifest = JSON.parse(await getText(`${RELEASE_BASE_URL}/${manifestName}`));
+	return { tag: channelTag, version: channelVersion, names, contentTypes, manifest };
+}
+
+const liveProduction = await liveChannel("stable", "latest.json");
+const liveBeta = await liveChannel("beta", "beta.json");
+
+diffs.push(
+	...compareRelease(
+		`releases/${liveProduction.tag}`,
+		liveProduction,
+		{ names: [...tarballsIn(productionDir), "SHA256SUMS"], version },
+	),
+	...compareRelease(`releases/${liveBeta.tag}`, liveBeta, { names: [...tarballsIn(betaDir), "SHA256SUMS"], version: beta }),
+);
+
+for (const [label, liveManifest, ours] of [
+	["latest.json", liveProduction.manifest, productionManifest],
+	["beta.json", liveBeta.manifest, betaManifest],
+]) {
+	const [a, b] = [JSON.stringify(manifestShape(liveManifest)), JSON.stringify(manifestShape(ours))];
+	if (a !== b) diffs.push(`${label}: live shape ${a}, this run ${b}`);
+}
+
+for (const name of ["latest.json", "stable", "beta.json", "beta", "install.sh", "install-beta.sh"]) {
+	const live = await get(`${RELEASE_BASE_URL}/${name}`);
+	const want = objectMetadata(name).contentType;
+	if (live.contentType !== want) diffs.push(`${name}: served as ${live.contentType} live, this run sets ${want}`);
+}
+
+/* The renderer, proven on the release before: rendering that tag's install.sh
+   must reproduce the live installers byte for byte. */
+let previousInstaller;
+try {
+	const previousCommit = remoteTagCommit(liveProduction.tag);
+	if (!previousCommit) throw new Error(`no tag ${liveProduction.tag}`);
+	previousInstaller = execFileSync("git", ["show", `${previousCommit}:install.sh`], {
+		cwd: root,
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "ignore"],
+		maxBuffer: 16 * 1024 * 1024,
+	});
+} catch {
+	previousInstaller = undefined;
+}
+if (previousInstaller !== undefined) {
+	for (const [name, channel] of [
+		["install.sh", "stable"],
+		["install-beta.sh", "beta"],
+	]) {
+		const live = (await get(`${RELEASE_BASE_URL}/${name}`)).body;
+		if (!live.equals(Buffer.from(renderInstaller(previousInstaller, RELEASE_BASE_URL, channel)))) {
+			diffs.push(`${name}: rendering ${liveProduction.tag}:install.sh does not reproduce the live file`);
+		}
+	}
+	line(`installer: rendering ${liveProduction.tag}:install.sh reproduces both live installers`);
+} else {
+	diffs.push(`installer: could not read ${liveProduction.tag}:install.sh to reproduce the live installers`);
+}
+
+for (const [label, releaseTag, dir, liveVersion, ourVersion] of [
+	["GitHub release", liveProduction.tag, productionDir, liveProduction.version, version],
+	["GitHub beta release", "beta", betaDir, liveBeta.version, beta],
+]) {
+	const assets = succeeds("gh", ["release", "view", releaseTag, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"]);
+	if (!assets.ok) {
+		diffs.push(`${label}: could not read ${releaseTag} — ${assets.out}`);
+		continue;
+	}
+	diffs.push(
+		...compareRelease(
+			`${label} ${releaseTag}`,
+			{ names: assets.out.split("\n").filter(Boolean), version: liveVersion },
+			{ names: readdirSync(dir), version: ourVersion },
+		),
+	);
+}
+
+line(`compared against ${liveProduction.tag} and v${liveBeta.version}:`);
+line("  object names under releases/, latest.json/beta.json shape, content types of every object,");
+line("  installer rendering, GitHub release assets.");
+line("  Cache-Control is not observable from outside: the router replaces it on every response");
+line("  (public, max-age=300, must-revalidate, no-transform). Each object's own value is set from");
+line("  the workflow's flags, as listed in the plan above.");
+if (diffs.length > 0) {
+	console.error("\nDIFFERENCES:");
+	for (const diff of diffs) console.error(`  - ${diff}`);
+	if (args.publish) {
+		console.error("\nREFUSING to publish something that differs from what the workflow publishes.");
+		process.exit(1);
+	}
+} else {
+	line("result: equivalent");
+}
+
+// ---------------------------------------------------------------------------
+// 5. GitHub release commands.
+// ---------------------------------------------------------------------------
+
+const productionReleaseExists = succeeds("gh", ["release", "view", tag, "--repo", repo]).ok;
+const productionGh = productionReleaseArgs({
+	repo,
+	version,
+	target: head,
+	notesFile,
+	files: filesIn(productionDir),
+	exists: productionReleaseExists,
+});
+
+section("GitHub");
+line(`$ gh ${productionGh.join(" ")}`);
+line(
+	betaAdvances
+		? `then: move tag beta to ${head}, replace the beta release's assets with ${betaDir}/*, ` +
+				`title "Beta (v${beta})", prerelease`
+		: "beta release: unchanged (main has moved on)",
+);
+line(`\nrelease notes (${notesFile}):\n${readFileSync(notesFile, "utf8")}`);
+
+if (!args.publish) {
+	line("DRY RUN — nothing uploaded, no tag or release created. Re-run with --publish to publish.");
+	process.exit(0);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Upload. Immutable files first, each verified from the public address;
+//    then the pointers; then stable, last.
+// ---------------------------------------------------------------------------
+
+const RETRY = { attempts: 3, pause: (n) => sleep(2000 * n) };
+
+function put(entry) {
+	withRetries(() => capture("wrangler", wranglerPutArgs(entry), wranglerOptions), {
+		...RETRY,
+		onRetry: (n, error) => line(`  retry ${n} for ${entry.key} — ${failureReason(error)}`),
+	});
+}
+
+async function verify(entry) {
+	for (let n = 1; n <= 3; n += 1) {
+		const live = await get(entry.url);
+		const liveSha = sha256(live.body);
+		if (live.status === 200 && liveSha === entry.sha256 && live.contentType === entry.contentType) return;
+		if (n === 3) {
+			throw new Error(
+				`${entry.url}: HTTP ${live.status}, sha256 ${liveSha}, content-type ${live.contentType}; ` +
+					`expected sha256 ${entry.sha256}, content-type ${entry.contentType}`,
+			);
+		}
+		sleep(2000 * n);
+	}
+}
+
+async function upload(entries) {
+	for (const entry of entries) {
+		try {
+			put(entry);
+			await verify(entry);
+		} catch (error) {
+			console.error(`\nFAILED: ${entry.key} — ${redact(failureReason(error))}`);
+			console.error("Stopped before anything that would point at it. Fix the cause and re-run.");
+			process.exit(1);
+		}
+		line(`  ok  ${entry.key}`);
+	}
+}
+
+section("upload");
+await upload(plan.filter((entry) => entry.stage === "immutable"));
+const isBetaPointer = (entry) => entry.name === "beta" || entry.name === "beta.json";
+await upload(plan.filter((entry) => entry.stage === "pointer" && !isBetaPointer(entry)));
+/* The workflow checks main again right before it moves the beta pointers. */
+const betaPointers = plan.filter(isBetaPointer);
+const stillAdvances = betaAdvances && latestMainSha() === head;
+if (stillAdvances) await upload(betaPointers);
+else if (betaPointers.length > 0) line("  main moved on during the publish: beta pointers left in place");
+
+const stableNow = (await getText(`${RELEASE_BASE_URL}/stable`)).trim();
+if (stableNow !== liveStable) {
+	console.error(`\nREFUSING to move stable: it changed from ${liveStable} to ${stableNow} during this run.`);
+	process.exit(1);
+}
+await upload(plan.filter((entry) => entry.stage === "channel"));
+
+// ---------------------------------------------------------------------------
+// 7. GitHub releases, as the workflow creates them.
+// ---------------------------------------------------------------------------
+
+section("GitHub release");
+try {
+	gh(productionGh);
+	line(`  ok  ${tag}`);
+} catch (error) {
+	console.error(`FAILED: GitHub release ${tag} — ${failureReason(error)}. R2 is published; re-run only this:`);
+	console.error(`  gh ${productionGh.join(" ")}`);
+	process.exitCode = 1;
+}
+
+if (stillAdvances) {
+	try {
+		const tagExists = succeeds("gh", ["api", `repos/${repo}/git/ref/tags/beta`]).ok;
+		if (tagExists) {
+			gh(["api", "--method", "PATCH", `repos/${repo}/git/refs/tags/beta`, "-F", `sha=${head}`, "-F", "force=true"]);
+		} else {
+			gh(["api", "--method", "POST", `repos/${repo}/git/refs`, "-f", "ref=refs/tags/beta", "-f", `sha=${head}`]);
+		}
+		const releaseId = succeeds("gh", ["api", `repos/${repo}/releases/tags/beta`, "--jq", ".id"]);
+		const betaMeta = ["--title", `Beta (v${beta})`, "--target", head, "--notes-file", betaNotesFile, "--prerelease"];
+		if (releaseId.ok && releaseId.out !== "") {
+			const assetIds = gh(["api", `repos/${repo}/releases/${releaseId.out}/assets`, "--jq", ".[].id"])
+				.split("\n")
+				.filter(Boolean);
+			for (const id of assetIds) gh(["api", "--method", "DELETE", `repos/${repo}/releases/assets/${id}`]);
+			gh(["release", "edit", "beta", ...betaMeta, "--repo", repo]);
+		} else {
+			gh(["release", "create", "beta", ...betaMeta, "--repo", repo]);
+		}
+		gh(["release", "upload", "beta", ...filesIn(betaDir), "--clobber", "--repo", repo]);
+		line(`  ok  beta (v${beta})`);
+	} catch (error) {
+		console.error(`FAILED: GitHub beta release — ${failureReason(error)}. R2 is published.`);
+		process.exitCode = 1;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 8. What is live now.
+// ---------------------------------------------------------------------------
+
+section("live now");
+const finalStable = (await getText(`${RELEASE_BASE_URL}/stable`)).trim();
+const finalLatest = JSON.parse(await getText(`${RELEASE_BASE_URL}/latest.json`));
+const tarballUrl = `${installBaseUrl(RELEASE_BASE_URL)}/${finalLatest.tarball}`;
+const tarballSha = sha256((await get(tarballUrl)).body);
+const expectedSha = finalLatest.tarballs.find((t) => finalLatest.tarball.endsWith(`/${t.file}`))?.sha256;
+const installer = (await get(`${RELEASE_BASE_URL}/install.sh`)).body;
+const installerLines = installer
+	.toString("utf8")
+	.split("\n")
+	.filter((l) => /^relay_base_url="\$\{RELAY_DOWNLOAD_BASE_URL|^relay_default_release_channel=/u.test(l));
+line(`stable            ${finalStable}${finalStable === tag ? "" : `  (EXPECTED ${tag})`}`);
+line(`latest.json       ${finalLatest.version}`);
+line(`tarball           ${tarballUrl}`);
+line(`                  sha256 ${tarballSha} ${tarballSha === expectedSha ? "matches latest.json" : "DOES NOT MATCH latest.json"}`);
+line(
+	`install.sh        sha256 ${sha256(installer)} ${sha256(installer) === plan.find((e) => e.name === "install.sh")?.sha256 ? "matches this build" : "DIFFERS from this build"}`,
+);
+for (const l of installerLines) line(`                  ${l}`);
+line("                  (the installer carries no version; it installs whatever `stable` names)");
+if (finalStable !== tag || tarballSha !== expectedSha) process.exitCode = 1;

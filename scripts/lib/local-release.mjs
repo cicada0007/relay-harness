@@ -1,0 +1,358 @@
+/**
+ * The decisions behind scripts/publish-release-local.mjs, with no I/O.
+ *
+ * That script does what .github/workflows/build-binaries.yml does on a push to
+ * main, from the founder's Mac, because GitHub Actions no longer runs. Every
+ * rule here is a transcription of a line in that workflow, and each function
+ * names the step it copies. If the workflow changes, this file has to change
+ * with it: packages/coding-agent/test/publish-release-local.test.ts reads the
+ * YAML and fails when the two disagree on a content type, a cache header or the
+ * pack command.
+ */
+
+/** vars.R2_PUBLIC_BASE_URL, the value the workflow builds every address from. */
+export const RELEASE_BASE_URL = "https://relayevals.com/harness";
+
+/** The bucket behind relayevals.com (relay_reliable infra/cloudflare/relay-downloads-router/wrangler.toml). */
+export const R2_BUCKET = "relay-downloads";
+
+/** The Cloudflare account that owns the bucket (relay_reliable scripts/publish-web-surface.mjs). */
+export const CLOUDFLARE_ACCOUNT_ID = "84e47b16ab0c4d834474dfcadf74e6a3";
+
+export const DEFAULT_BRANCH = "main";
+
+/** The workflow's node-version. */
+export const REQUIRED_NODE_MAJOR = 22;
+
+const IMMUTABLE = "public, max-age=31536000, immutable";
+const NO_CACHE = "no-cache";
+
+/**
+ * "Derive the R2 key prefix":
+ *   KEY_PREFIX="$(printf '%s' "${R2_PUBLIC_BASE_URL#*://}" | cut -s -d/ -f2-)"
+ *   KEY_PREFIX="${KEY_PREFIX%/}"; non-empty -> append "/"
+ */
+export function keyPrefixFromBaseUrl(baseUrl) {
+	const schemeAt = baseUrl.indexOf("://");
+	const afterScheme = schemeAt === -1 ? baseUrl : baseUrl.slice(schemeAt + 3);
+	const slash = afterScheme.indexOf("/");
+	let prefix = slash === -1 ? "" : afterScheme.slice(slash + 1);
+	if (prefix.endsWith("/")) prefix = prefix.slice(0, -1);
+	return prefix === "" ? "" : `${prefix}/`;
+}
+
+/** "Prepare installer": INSTALL_BASE_URL="${R2_PUBLIC_BASE_URL%/}" (one slash, as the shell strips it). */
+export function installBaseUrl(baseUrl) {
+	return baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
+}
+
+/** The public address of an object, through the router that serves the bucket. */
+export function publicUrl(baseUrl, keyPrefix, key) {
+	if (!key.startsWith(keyPrefix)) throw new Error(`${key} is outside the key prefix ${keyPrefix}`);
+	return `${installBaseUrl(baseUrl)}/${key.slice(keyPrefix.length)}`;
+}
+
+/** "Prepare installer": the two replaceAll calls, per channel. */
+export function renderInstaller(source, baseUrl, channel) {
+	return source
+		.replaceAll("__RELAY_DOWNLOAD_BASE_URL__", installBaseUrl(baseUrl))
+		.replaceAll("__RELAY_DEFAULT_RELEASE_CHANNEL__", channel);
+}
+
+function escapeRegExp(text) {
+	return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+/**
+ * "Extract production release notes":
+ *   awk "/^## \[${V}\]/{flag=1; next} /^## \[/{flag=0} flag" CHANGELOG.md
+ *   empty -> "Release v${V}"
+ */
+export function extractReleaseNotes(changelog, version) {
+	const start = new RegExp(`^## \\[${escapeRegExp(version)}\\]`, "u");
+	const lines = changelog.split("\n");
+	/* awk reads records, so a trailing newline does not make an extra empty line. */
+	if (lines.at(-1) === "") lines.pop();
+	let flag = false;
+	let out = "";
+	for (const line of lines) {
+		if (start.test(line)) {
+			flag = true;
+			continue;
+		}
+		if (line.startsWith("## [")) flag = false;
+		if (flag) out += `${line}\n`;
+	}
+	return out === "" ? `Release v${version}\n` : out;
+}
+
+/** "Resolve release context": "${production_version}-beta.${RUN_NUMBER}.${RUN_ATTEMPT}.${GITHUB_SHA_VALUE::7}" */
+export function betaVersion(version, runNumber, runAttempt, sha) {
+	return `${version}-beta.${runNumber}.${runAttempt}.${sha.slice(0, 7)}`;
+}
+
+export function isPlainSemver(version) {
+	return /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(version);
+}
+
+/** Negative, zero or positive, for plain x.y.z versions with or without a leading v. */
+export function compareSemver(a, b) {
+	const parts = (v) => v.replace(/^v/u, "").split(/[.-]/u).slice(0, 3).map(Number);
+	const [x, y] = [parts(a), parts(b)];
+	for (let i = 0; i < 3; i += 1) {
+		if (x[i] !== y[i]) return x[i] - y[i];
+	}
+	return 0;
+}
+
+/**
+ * The Content-Type and Cache-Control the workflow's `aws s3 cp` flags give each
+ * object, by file name. Anything else is not something the workflow uploads.
+ */
+export function objectMetadata(name) {
+	if (name.endsWith(".tgz")) return { contentType: "application/gzip", cacheControl: IMMUTABLE };
+	switch (name) {
+		case "SHA256SUMS":
+			return { contentType: "text/plain", cacheControl: IMMUTABLE };
+		case "latest.json":
+		case "beta.json":
+			return { contentType: "application/json", cacheControl: NO_CACHE };
+		case "stable":
+		case "beta":
+			return { contentType: "text/plain", cacheControl: NO_CACHE };
+		case "install.sh":
+		case "install-beta.sh":
+			return { contentType: "text/x-shellscript", cacheControl: NO_CACHE };
+		default:
+			throw new Error(`the release workflow uploads no object named ${name}`);
+	}
+}
+
+/**
+ * Every object to upload, in the order this script uploads them.
+ *
+ * The workflow's order is production, then beta. This keeps every upload it
+ * makes and changes only the order, so that nothing points at a file before the
+ * file is there:
+ *
+ *   1. immutable  — each release's tarballs and SHA256SUMS (verified one by one)
+ *   2. pointer    — latest.json, beta.json, beta, install.sh, install-beta.sh
+ *   3. channel    — stable, LAST: the moment it changes, every installer and
+ *                   every `relay update` starts fetching this release.
+ *
+ * `production` and `beta` are { version, dir, tarballs } where `dir` holds the
+ * packer's artifacts and `tarballs` their file names. `beta.advance` is the
+ * workflow's "Advance beta release" condition (main has not moved on);
+ * without it the beta release's immutable files still go up and its pointers do
+ * not, exactly as there.
+ */
+export function uploadPlan({ keyPrefix, production, beta, installers }) {
+	const entry = (stage, key, file, name) => ({ stage, name, key, file, ...objectMetadata(name) });
+	const immutable = (release) => [
+		...[...release.tarballs]
+			.sort()
+			.map((name) =>
+				entry("immutable", `${keyPrefix}releases/v${release.version}/${name}`, `${release.dir}/${name}`, name),
+			),
+		entry(
+			"immutable",
+			`${keyPrefix}releases/v${release.version}/SHA256SUMS`,
+			`${release.dir}/SHA256SUMS`,
+			"SHA256SUMS",
+		),
+	];
+
+	const plan = [...immutable(production)];
+	if (beta) plan.push(...immutable(beta));
+	plan.push(entry("pointer", `${keyPrefix}latest.json`, `${production.dir}/latest.json`, "latest.json"));
+	if (beta?.advance) {
+		plan.push(entry("pointer", `${keyPrefix}beta.json`, `${beta.dir}/beta.json`, "beta.json"));
+		plan.push(entry("pointer", `${keyPrefix}beta`, `${beta.dir}/beta`, "beta"));
+	}
+	plan.push(entry("pointer", `${keyPrefix}install.sh`, installers.stable, "install.sh"));
+	plan.push(entry("pointer", `${keyPrefix}install-beta.sh`, installers.beta, "install-beta.sh"));
+	plan.push(entry("channel", `${keyPrefix}stable`, `${production.dir}/stable`, "stable"));
+	return plan;
+}
+
+/** `wrangler r2 object put` arguments for one plan entry. No credential is ever an argument. */
+export function wranglerPutArgs(entry, bucket = R2_BUCKET) {
+	return [
+		"r2",
+		"object",
+		"put",
+		`${bucket}/${entry.key}`,
+		"--file",
+		entry.file,
+		"--content-type",
+		entry.contentType,
+		"--cache-control",
+		entry.cacheControl,
+		"--remote",
+	];
+}
+
+/** Lines of SHA256SUMS ("<hex>  <file>") as a Map of file -> hex. */
+export function parseSha256Sums(text) {
+	const sums = new Map();
+	for (const line of text.split("\n")) {
+		const match = /^([0-9a-f]{64}) {2}(\S+)$/u.exec(line.trim());
+		if (match) sums.set(match[2], match[1]);
+	}
+	return sums;
+}
+
+/** A file name with its release version replaced, so two releases can be compared. */
+export function versionless(name, version) {
+	return name.replaceAll(version, "<version>");
+}
+
+/**
+ * Same names (modulo version) and the same content types as a release that the
+ * workflow published. `live` and `planned` are { names: string[], contentTypes:
+ * Map(name -> type) | undefined, version }. Returns human-readable differences;
+ * an empty list means equivalent.
+ */
+export function compareRelease(label, live, planned) {
+	const diffs = [];
+	const liveNames = new Set(live.names.map((n) => versionless(n, live.version)));
+	const plannedNames = new Set(planned.names.map((n) => versionless(n, planned.version)));
+	for (const name of liveNames) {
+		if (!plannedNames.has(name)) diffs.push(`${label}: live has ${name}, this run would not upload it`);
+	}
+	for (const name of plannedNames) {
+		if (!liveNames.has(name)) diffs.push(`${label}: this run would upload ${name}, live has no such object`);
+	}
+	if (live.contentTypes) {
+		for (const [name, type] of live.contentTypes) {
+			const generic = versionless(name, live.version);
+			const ours = planned.names.find((n) => versionless(n, planned.version) === generic);
+			if (ours === undefined) continue;
+			const want = objectMetadata(ours).contentType;
+			if (type !== want) diffs.push(`${label}: ${generic} is served as ${type} live, this run sets ${want}`);
+		}
+	}
+	return diffs;
+}
+
+/** The fields of latest.json / beta.json, so a shape change is a visible difference. */
+export function manifestShape(manifest) {
+	return {
+		keys: Object.keys(manifest).sort(),
+		tarballKeys: [...new Set((manifest.tarballs ?? []).flatMap((t) => Object.keys(t)))].sort(),
+		tarballPath: versionless(manifest.tarball ?? "", String(manifest.version ?? "").replace(/^v/u, "")),
+		packages: (manifest.tarballs ?? []).map((t) => t.package).sort(),
+	};
+}
+
+/**
+ * Every reason not to run, from facts the caller gathered. An empty list means
+ * go. Applied to the dry run too: a dry run that would be refused for real is a
+ * rehearsal of something that cannot happen.
+ */
+export function refusalReasons(facts) {
+	const reasons = [];
+	const version = facts.packageVersion;
+	if (facts.nodeMajor !== REQUIRED_NODE_MAJOR || facts.pathNodeMajor !== REQUIRED_NODE_MAJOR) {
+		reasons.push(
+			`Node ${REQUIRED_NODE_MAJOR} is required (the workflow builds on node-version ${REQUIRED_NODE_MAJOR}); ` +
+				`this script runs on Node ${facts.nodeMajor} and \`node\` on PATH is ${facts.pathNodeMajor}. ` +
+				`Put ~/.nvm/versions/node/v22.*/bin first on PATH.`,
+		);
+	}
+	if (facts.dirty !== "") reasons.push(`the working tree is not clean:\n${facts.dirty}`);
+	if (facts.head !== facts.originMain) {
+		reasons.push(`HEAD (${facts.head}) is not origin/${DEFAULT_BRANCH} (${facts.originMain}). Check out origin/main.`);
+	}
+	if (facts.requestedVersion !== undefined && facts.requestedVersion !== version) {
+		reasons.push(`--version ${facts.requestedVersion} does not match the root package.json version ${version}`);
+	}
+	if (!isPlainSemver(version)) reasons.push(`Production version must be plain semver like 0.0.1: ${version}`);
+	if (facts.liveStable === undefined) {
+		reasons.push("could not read the live stable channel, so cannot tell whether this version is already out");
+	} else if (facts.liveStable === `v${version}`) {
+		reasons.push(`v${version} is already the live stable channel. Nothing to publish.`);
+	} else if (isPlainSemver(facts.liveStable.replace(/^v/u, "")) && compareSemver(facts.liveStable, version) > 0) {
+		reasons.push(`the live stable channel is ${facts.liveStable}, newer than v${version}; publishing would move it back`);
+	}
+	if (facts.tagCommit && facts.tagCommit !== facts.head) {
+		reasons.push(`Production v${version} already points to ${facts.tagCommit}, not ${facts.head}.`);
+	}
+	if (!facts.wranglerOk) {
+		reasons.push(
+			`\`wrangler whoami\` failed or is not logged in to account ${CLOUDFLARE_ACCOUNT_ID}. Run \`wrangler login\`.`,
+		);
+	}
+	if (!facts.ghOk) reasons.push("`gh` is not logged in with push access to the repository. Run `gh auth login`.");
+	if (!facts.uvOk) reasons.push("`uv` is not on PATH; `npm run check:release` provisions a Python kernel with it.");
+	if (facts.betaRun === undefined) {
+		reasons.push(
+			`no Release Relay workflow run exists for ${facts.head}, so the beta version has no run number. ` +
+				"Pass --beta-run <run_number>.<run_attempt>.",
+		);
+	}
+	return reasons;
+}
+
+/**
+ * The gh invocations of "Create production GitHub release", as argument arrays.
+ * `exists` is whether `gh release view v<ver>` succeeded.
+ */
+export function productionReleaseArgs({ repo, version, target, notesFile, files, exists }) {
+	const tag = `v${version}`;
+	if (exists) return ["release", "upload", tag, ...files, "--clobber", "--repo", repo];
+	return [
+		"release",
+		"create",
+		tag,
+		"--title",
+		tag,
+		"--target",
+		target,
+		"--notes-file",
+		notesFile,
+		...files,
+		"--repo",
+		repo,
+	];
+}
+
+/** "Advance beta release": notes text, exactly as its printf writes it. */
+export function betaReleaseNotes(sha) {
+	return `Automated beta build from \`${DEFAULT_BRANCH}\` (\`${sha}\`).\n`;
+}
+
+/** One printable line about a failure, with any bearer credential scrubbed. */
+export function redact(text) {
+	return String(text).replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/giu, "$1 [redacted]");
+}
+
+/**
+ * Never the first line of an execFileSync error, which is the child's command
+ * line. Prefers a line that names an error; redacts whichever it keeps.
+ */
+export function failureReason(error) {
+	const lines = [String(error?.stderr ?? ""), String(error?.message ?? error ?? "")]
+		.join("\n")
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line !== "" && !line.startsWith("Command failed:"));
+	const line = lines.find((l) => /error/iu.test(l)) ?? lines[0] ?? `exit ${error?.status}`;
+	return redact(line);
+}
+
+/** Up to `attempts` tries, pausing between them. Throws the last failure. */
+export function withRetries(attempt, { attempts = 3, pause = () => {}, onRetry = () => {} } = {}) {
+	let failure;
+	for (let n = 1; n <= attempts; n += 1) {
+		try {
+			return attempt(n);
+		} catch (error) {
+			failure = error;
+			if (n === attempts) break;
+			onRetry(n, error);
+			pause(n);
+		}
+	}
+	throw failure;
+}

@@ -1,0 +1,439 @@
+/**
+ * scripts/publish-release-local.mjs publishes releases from a laptop because
+ * GitHub Actions no longer runs. It is only safe while it does exactly what
+ * .github/workflows/build-binaries.yml does, so most of these tests read the
+ * workflow itself: a change to a content type, a cache header or the pack
+ * command there fails here until the local path changes with it.
+ */
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+import {
+	betaReleaseNotes,
+	betaVersion,
+	compareRelease,
+	extractReleaseNotes,
+	failureReason,
+	installBaseUrl,
+	keyPrefixFromBaseUrl,
+	manifestShape,
+	objectMetadata,
+	parseSha256Sums,
+	productionReleaseArgs,
+	publicUrl,
+	RELEASE_BASE_URL,
+	type ReleaseFacts,
+	redact,
+	refusalReasons,
+	renderInstaller,
+	uploadPlan,
+	withRetries,
+	wranglerPutArgs,
+} from "../../../scripts/lib/local-release.mjs";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const workflowText = readFileSync(join(repoRoot, ".github/workflows/build-binaries.yml"), "utf8");
+const workflow = parse(workflowText) as {
+	jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }>;
+};
+const runOf = (job: string, step: string): string => {
+	const found = workflow.jobs[job].steps.find((s) => s.name === step);
+	if (!found?.run) throw new Error(`workflow step "${step}" not found in job ${job}`);
+	return found.run;
+};
+
+/** Every `aws s3 cp` in the publish job: destination file name, content type, cache control. */
+function workflowUploads(): Array<{ name: string; contentType: string; cacheControl: string }> {
+	const uploads: Array<{ name: string; contentType: string; cacheControl: string }> = [];
+	for (const step of workflow.jobs.publish.steps) {
+		const run = (step.run ?? "").replace(/\\\n\s*/gu, " ");
+		const re =
+			/aws s3 cp \S+ +"s3:\/\/\$\{R2_BUCKET\}\/\$\{KEY_PREFIX\}(.*?)" +--endpoint-url "\$R2_ENDPOINT_URL" +--content-type (\S+) +--cache-control ('[^']*'|\S+)/gu;
+		for (const match of run.matchAll(re)) {
+			const destination = match[1];
+			const name = destination.includes("basename") ? "artifact.tgz" : destination.split("/").pop()!;
+			uploads.push({ name, contentType: match[2], cacheControl: match[3].replace(/^'|'$/gu, "") });
+		}
+	}
+	return uploads;
+}
+
+const facts = (overrides: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
+	nodeMajor: 22,
+	pathNodeMajor: 22,
+	dirty: "",
+	head: "f6280ad0232f88d14444af40b89a11a9e26586a2",
+	originMain: "f6280ad0232f88d14444af40b89a11a9e26586a2",
+	packageVersion: "0.6.104",
+	liveStable: "v0.6.103",
+	tagCommit: undefined,
+	wranglerOk: true,
+	ghOk: true,
+	uvOk: true,
+	betaRun: { number: 164, attempt: 2, source: "test" },
+	...overrides,
+});
+
+describe("matches the workflow", () => {
+	it("uses the same object metadata as every aws s3 cp in the publish job", () => {
+		const uploads = workflowUploads();
+		expect(uploads.length).toBeGreaterThanOrEqual(12);
+		for (const upload of uploads) {
+			expect(objectMetadata(upload.name), upload.name).toEqual({
+				contentType: upload.contentType,
+				cacheControl: upload.cacheControl,
+			});
+		}
+		expect(new Set(uploads.map((u) => u.name))).toEqual(
+			new Set([
+				"artifact.tgz",
+				"SHA256SUMS",
+				"latest.json",
+				"stable",
+				"install.sh",
+				"install-beta.sh",
+				"beta.json",
+				"beta",
+			]),
+		);
+	});
+
+	it("packs with the workflow's flags", () => {
+		const script = readFileSync(join(repoRoot, "scripts/publish-release-local.mjs"), "utf8");
+		const production = runOf("build", "Pack production release");
+		expect(production).toContain("--channel stable");
+		expect(production).toContain("--out-dir packages/coding-agent/release/production");
+		expect(script).toContain('const productionOut = "packages/coding-agent/release/production"');
+		expect(runOf("build", "Pack beta release")).toContain("--out-dir packages/coding-agent/release/beta");
+		expect(script).toContain('const betaOut = "packages/coding-agent/release/beta"');
+		for (const command of ["npm ci", "npm run build", "npm run check:release"]) {
+			expect(workflowText).toContain(`run: ${command}`);
+		}
+		expect(script).toContain('step("Install dependencies", "npm", ["ci"])');
+		expect(script).toContain('step("Build", "npm", ["run", "build"])');
+		expect(script).toContain('step("Check", "npm", ["run", "check:release"])');
+	});
+
+	it("derives the key prefix exactly as the shell does", () => {
+		expect(keyPrefixFromBaseUrl("https://relayevals.com/harness")).toBe("harness/");
+		expect(keyPrefixFromBaseUrl("https://relayevals.com/harness/")).toBe("harness/");
+		expect(keyPrefixFromBaseUrl("https://relayevals.com")).toBe("");
+		expect(keyPrefixFromBaseUrl("https://relayevals.com/")).toBe("");
+		expect(keyPrefixFromBaseUrl("https://host/a/b")).toBe("a/b/");
+		expect(keyPrefixFromBaseUrl(RELEASE_BASE_URL)).toBe("harness/");
+	});
+
+	it("renders the installer with the workflow's two substitutions", () => {
+		const source = 'base="__RELAY_DOWNLOAD_BASE_URL__"\nchannel="__RELAY_DEFAULT_RELEASE_CHANNEL__"\n';
+		expect(renderInstaller(source, "https://relayevals.com/harness/", "beta")).toBe(
+			'base="https://relayevals.com/harness"\nchannel="beta"\n',
+		);
+		expect(installBaseUrl("https://relayevals.com/harness")).toBe("https://relayevals.com/harness");
+		const real = readFileSync(join(repoRoot, "install.sh"), "utf8");
+		const rendered = renderInstaller(real, RELEASE_BASE_URL, "stable");
+		expect(rendered).toContain(':-https://relayevals.com/harness}"\nrelay_base_url=');
+		expect(rendered).toContain('relay_default_release_channel="stable"');
+	});
+
+	it("names the beta version as the release context does", () => {
+		expect(betaVersion("0.6.104", 164, 2, "f6280ad0232f88d14444af40b89a11a9e26586a2")).toBe(
+			"0.6.104-beta.164.2.f6280ad",
+		);
+		expect(betaReleaseNotes("abc")).toBe("Automated beta build from `main` (`abc`).\n");
+	});
+});
+
+describe("release notes", () => {
+	const changelog = [
+		"# Changelog",
+		"",
+		"## [0.6.104] - 2026-10-02",
+		"",
+		"- Changed one.",
+		"- Fixed two.",
+		"",
+		"## [0.6.103] - 2026-10-01",
+		"",
+		"- Older.",
+		"",
+	].join("\n");
+
+	it("takes the version's section and stops at the next one", () => {
+		expect(extractReleaseNotes(changelog, "0.6.104")).toBe("\n- Changed one.\n- Fixed two.\n\n");
+		expect(extractReleaseNotes(changelog, "0.6.103")).toBe("\n- Older.\n");
+	});
+
+	it("falls back to the workflow's one-line note", () => {
+		expect(extractReleaseNotes(changelog, "0.6.105")).toBe("Release v0.6.105\n");
+	});
+
+	it("does not take a longer version for a shorter one", () => {
+		expect(extractReleaseNotes(changelog, "0.6.10")).toBe("Release v0.6.10\n");
+	});
+
+	it("finds the real changelog's current section", () => {
+		const real = readFileSync(join(repoRoot, "packages/coding-agent/CHANGELOG.md"), "utf8");
+		const version = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")).version as string;
+		expect(extractReleaseNotes(real, version)).not.toBe(`Release v${version}\n`);
+	});
+});
+
+describe("upload plan", () => {
+	const tarballs = (v: string) =>
+		["relay-worker", "relay-ai", "relay-core", "relay-tui", "relay-supervisor"].map((n) => `${n}-${v}.tgz`);
+	const plan = uploadPlan({
+		keyPrefix: "harness/",
+		production: { version: "0.6.104", dir: "/p", tarballs: tarballs("0.6.104") },
+		beta: {
+			version: "0.6.104-beta.164.2.f6280ad",
+			dir: "/b",
+			tarballs: tarballs("0.6.104-beta.164.2.f6280ad"),
+			advance: true,
+		},
+		installers: { stable: "/i/stable.sh", beta: "/i/beta.sh" },
+	});
+
+	it("uploads immutable files first and stable last", () => {
+		const stages = plan.map((e) => e.stage);
+		expect(stages.lastIndexOf("immutable")).toBeLessThan(stages.indexOf("pointer"));
+		expect(plan.at(-1)).toMatchObject({ key: "harness/stable", file: "/p/stable", stage: "channel" });
+		expect(plan.filter((e) => e.stage === "channel")).toHaveLength(1);
+	});
+
+	it("puts every object under the release prefix the workflow uses", () => {
+		expect(plan.map((e) => e.key)).toEqual([
+			"harness/releases/v0.6.104/relay-ai-0.6.104.tgz",
+			"harness/releases/v0.6.104/relay-core-0.6.104.tgz",
+			"harness/releases/v0.6.104/relay-supervisor-0.6.104.tgz",
+			"harness/releases/v0.6.104/relay-tui-0.6.104.tgz",
+			"harness/releases/v0.6.104/relay-worker-0.6.104.tgz",
+			"harness/releases/v0.6.104/SHA256SUMS",
+			"harness/releases/v0.6.104-beta.164.2.f6280ad/relay-ai-0.6.104-beta.164.2.f6280ad.tgz",
+			"harness/releases/v0.6.104-beta.164.2.f6280ad/relay-core-0.6.104-beta.164.2.f6280ad.tgz",
+			"harness/releases/v0.6.104-beta.164.2.f6280ad/relay-supervisor-0.6.104-beta.164.2.f6280ad.tgz",
+			"harness/releases/v0.6.104-beta.164.2.f6280ad/relay-tui-0.6.104-beta.164.2.f6280ad.tgz",
+			"harness/releases/v0.6.104-beta.164.2.f6280ad/relay-worker-0.6.104-beta.164.2.f6280ad.tgz",
+			"harness/releases/v0.6.104-beta.164.2.f6280ad/SHA256SUMS",
+			"harness/latest.json",
+			"harness/beta.json",
+			"harness/beta",
+			"harness/install.sh",
+			"harness/install-beta.sh",
+			"harness/stable",
+		]);
+	});
+
+	it("leaves the beta pointers alone when main has moved on, as the workflow does", () => {
+		const held = uploadPlan({
+			keyPrefix: "harness/",
+			production: { version: "0.6.104", dir: "/p", tarballs: tarballs("0.6.104") },
+			beta: {
+				version: "0.6.104-beta.1.1.abcdef0",
+				dir: "/b",
+				tarballs: tarballs("0.6.104-beta.1.1.abcdef0"),
+				advance: false,
+			},
+			installers: { stable: "/i/stable.sh", beta: "/i/beta.sh" },
+		});
+		expect(held.map((e) => e.name)).not.toContain("beta.json");
+		expect(held.map((e) => e.name)).not.toContain("beta");
+		expect(held.filter((e) => e.key.includes("-beta.1.1.abcdef0/"))).toHaveLength(6);
+	});
+
+	it("maps keys to public addresses through the router", () => {
+		expect(publicUrl(RELEASE_BASE_URL, "harness/", "harness/releases/v0.6.104/SHA256SUMS")).toBe(
+			"https://relayevals.com/harness/releases/v0.6.104/SHA256SUMS",
+		);
+		expect(() => publicUrl(RELEASE_BASE_URL, "harness/", "site/x")).toThrow();
+	});
+
+	it("passes metadata to wrangler as flags and no credential", () => {
+		const args = wranglerPutArgs(plan[0]);
+		expect(args).toEqual([
+			"r2",
+			"object",
+			"put",
+			"relay-downloads/harness/releases/v0.6.104/relay-ai-0.6.104.tgz",
+			"--file",
+			"/p/relay-ai-0.6.104.tgz",
+			"--content-type",
+			"application/gzip",
+			"--cache-control",
+			"public, max-age=31536000, immutable",
+			"--remote",
+		]);
+		expect(args.join(" ")).not.toMatch(/token|bearer|secret/iu);
+	});
+
+	it("refuses to invent metadata for an object the workflow never uploads", () => {
+		expect(() => objectMetadata("notes.md")).toThrow(/uploads no object/u);
+	});
+});
+
+describe("refusals", () => {
+	it("goes when everything holds", () => {
+		expect(refusalReasons(facts())).toEqual([]);
+	});
+
+	it.each([
+		["a dirty tree", { dirty: " M install.sh" }, /not clean/u],
+		["HEAD behind origin/main", { originMain: "0".repeat(40) }, /is not origin\/main/u],
+		["Node 25", { nodeMajor: 25 }, /Node 22 is required/u],
+		["Node 25 on PATH", { pathNodeMajor: 25 }, /Node 22 is required/u],
+		["a version that is already stable", { liveStable: "v0.6.104" }, /already the live stable/u],
+		["a version older than stable", { liveStable: "v0.6.105" }, /newer than v0\.6\.104/u],
+		["an unreadable stable", { liveStable: undefined }, /could not read the live stable/u],
+		["a requested version that is not package.json's", { requestedVersion: "0.6.105" }, /does not match/u],
+		["a non-plain version", { packageVersion: "0.6.104-rc.1" }, /plain semver/u],
+		["a tag on another commit", { tagCommit: "1".repeat(40) }, /already points to/u],
+		["no wrangler login", { wranglerOk: false }, /wrangler login/u],
+		["no gh login", { ghOk: false }, /gh auth login/u],
+		["no uv", { uvOk: false }, /uv/u],
+		["no beta run number", { betaRun: undefined }, /--beta-run/u],
+	] as const)("refuses %s", (_label, overrides, pattern) => {
+		const reasons = refusalReasons(facts(overrides as Partial<ReleaseFacts>));
+		expect(reasons).toHaveLength(1);
+		expect(reasons[0]).toMatch(pattern);
+	});
+
+	it("allows a retry when the tag already points at HEAD", () => {
+		expect(refusalReasons(facts({ tagCommit: facts().head }))).toEqual([]);
+	});
+});
+
+describe("equivalence with a live release", () => {
+	const live = {
+		version: "0.6.103",
+		names: ["relay-ai-0.6.103.tgz", "relay-worker-0.6.103.tgz", "SHA256SUMS"],
+		contentTypes: new Map<string, string | null>([
+			["relay-ai-0.6.103.tgz", "application/gzip"],
+			["relay-worker-0.6.103.tgz", "application/gzip"],
+			["SHA256SUMS", "text/plain"],
+		]),
+	};
+
+	it("matches names modulo version", () => {
+		expect(
+			compareRelease("r", live, {
+				version: "0.6.104",
+				names: ["relay-ai-0.6.104.tgz", "relay-worker-0.6.104.tgz", "SHA256SUMS"],
+			}),
+		).toEqual([]);
+	});
+
+	it("reports a missing or extra object", () => {
+		const diffs = compareRelease("r", live, {
+			version: "0.6.104",
+			names: ["relay-ai-0.6.104.tgz", "SHA256SUMS", "x.tgz"],
+		});
+		expect(diffs).toHaveLength(2);
+	});
+
+	it("reports a content type the live object does not have", () => {
+		const changed = { ...live, contentTypes: new Map([["SHA256SUMS", "application/octet-stream"]]) };
+		expect(
+			compareRelease("r", changed, {
+				version: "0.6.104",
+				names: live.names.map((n) => n.replace("0.6.103", "0.6.104")),
+			}),
+		).toEqual(["r: SHA256SUMS is served as application/octet-stream live, this run sets text/plain"]);
+	});
+
+	it("compares manifest shapes without versions", () => {
+		const manifest = (v: string) => ({
+			version: `v${v}`,
+			package: "relay-worker",
+			tarball: `releases/v${v}/relay-worker-${v}.tgz`,
+			tarballs: [{ package: "relay-ai", file: `relay-ai-${v}.tgz`, sha256: "x" }],
+		});
+		expect(manifestShape(manifest("0.6.103"))).toEqual(manifestShape(manifest("0.6.104")));
+	});
+
+	it("parses SHA256SUMS", () => {
+		const sums = parseSha256Sums(`${"a".repeat(64)}  relay-ai-0.6.103.tgz\n${"b".repeat(64)}  SHA\n\n`);
+		expect([...sums.keys()]).toEqual(["relay-ai-0.6.103.tgz", "SHA"]);
+	});
+});
+
+describe("GitHub release", () => {
+	it("creates the release at the main commit with the extracted notes", () => {
+		expect(
+			productionReleaseArgs({
+				repo: "o/r",
+				version: "0.6.104",
+				target: "abc",
+				notesFile: "/n.md",
+				files: ["/p/a.tgz", "/p/stable"],
+				exists: false,
+			}),
+		).toEqual([
+			"release",
+			"create",
+			"v0.6.104",
+			"--title",
+			"v0.6.104",
+			"--target",
+			"abc",
+			"--notes-file",
+			"/n.md",
+			"/p/a.tgz",
+			"/p/stable",
+			"--repo",
+			"o/r",
+		]);
+	});
+
+	it("re-uploads with --clobber when the release exists", () => {
+		expect(
+			productionReleaseArgs({
+				repo: "o/r",
+				version: "0.6.104",
+				target: "abc",
+				notesFile: "/n.md",
+				files: ["/p/a"],
+				exists: true,
+			}),
+		).toEqual(["release", "upload", "v0.6.104", "/p/a", "--clobber", "--repo", "o/r"]);
+	});
+});
+
+describe("failure output", () => {
+	it("never prints a bearer credential or the child's command line", () => {
+		const error = Object.assign(new Error("Command failed: curl -H Authorization: Bearer abc.def"), {
+			stderr: "✘ [ERROR] upload failed: Bearer sekrit-token-123",
+		});
+		const reason = failureReason(error);
+		expect(reason).not.toContain("sekrit");
+		expect(reason).not.toContain("Command failed");
+		expect(redact("Authorization: Bearer x.y_z")).toBe("Authorization: Bearer [redacted]");
+	});
+
+	it("retries, then throws the last failure", () => {
+		let calls = 0;
+		expect(() =>
+			withRetries(
+				() => {
+					calls += 1;
+					throw new Error(`try ${calls}`);
+				},
+				{ attempts: 3 },
+			),
+		).toThrow("try 3");
+		expect(calls).toBe(3);
+		expect(
+			withRetries(
+				(n) =>
+					n < 2
+						? (() => {
+								throw new Error("x");
+							})()
+						: n,
+				{ attempts: 3 },
+			),
+		).toBe(2);
+	});
+});
