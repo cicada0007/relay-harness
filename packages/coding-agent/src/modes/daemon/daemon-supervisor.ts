@@ -110,6 +110,7 @@ import {
 	acquireDaemonSocketPathLease,
 	cleanupDaemonSocketPath,
 	clearDaemonSupervisorRestartIntent,
+	clearDaemonSupervisorStopIntent,
 	type DaemonSocketIdentity,
 	type DaemonSocketPathLease,
 	defaultDaemonSocketDir,
@@ -119,6 +120,7 @@ import {
 	prepareDaemonSocketPath,
 	restrictDaemonSocketPath,
 	writeDaemonSupervisorRestartIntent,
+	writeDaemonSupervisorStopIntent,
 } from "./daemon-socket.js";
 import {
 	acquireDaemonSupervisorOwnership,
@@ -799,10 +801,11 @@ export class DaemonSupervisor {
 			this.rosterWatchdogTimer.unref();
 			await this.ownership.updatePhase("owner");
 			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`);
-			// The predecessor's restart, if this is one, is complete: its workers are adopted.
+			// A predecessor's restart, if this is one, is complete (its workers are adopted), and an earlier stop is over.
 			await this.runCleanupStep("supervisor restart intent", () =>
 				clearDaemonSupervisorRestartIntent(this.socketPath),
 			);
+			await this.runCleanupStep("supervisor stop intent", () => clearDaemonSupervisorStopIntent(this.socketPath));
 			this.markReady();
 		} catch (error) {
 			const startupError = error instanceof Error ? error : new Error(String(error));
@@ -6483,6 +6486,7 @@ export class DaemonSupervisor {
 
 	/**
 	 * Stop the supervisor. `workers` says what happens to the resident workers:
+	 * A stop (`archive` or `preserve`) first writes the stop marker, so workers never mistake it for a crash.
 	 * - `archive` (`relay shutdown`): stop each one, archive its session and cancel its heartbeats;
 	 * - `preserve` (SIGTERM, SIGINT, SIGHUP): stop each one, gracefully and then by killing its process group, without
 	 *   archiving its session or cancelling its heartbeats, so the session opens again later;
@@ -6499,6 +6503,10 @@ export class DaemonSupervisor {
 			process.exit(exitCode);
 		}
 		this.shuttingDown = true;
+		if (workers !== "detach") {
+			// Before anything else: if this process dies mid-stop, its workers must still read it as a stop, not a crash.
+			await this.runCleanupStep("supervisor stop intent", () => writeDaemonSupervisorStopIntent(this.socketPath));
+		}
 		this.clearIdleEvictionTimer();
 		this.clearRosterWatchdogTimer();
 		await this.idleEvictionSweep?.catch(() => undefined);
@@ -6542,7 +6550,8 @@ export class DaemonSupervisor {
 			}
 		} else {
 			if (relaunch) {
-				// Tell the workers a successor is coming before they lose this supervisor; without this they stop.
+				// Tell the workers a successor is coming before they lose this supervisor, so they wait for it to adopt
+				// them instead of starting a replacement of their own.
 				await this.runCleanupStep("supervisor restart intent", () =>
 					writeDaemonSupervisorRestartIntent(this.socketPath),
 				);

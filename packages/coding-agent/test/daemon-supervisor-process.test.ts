@@ -17,6 +17,7 @@ import { readSessionInfo, SessionManager } from "../src/core/session-manager.js"
 import { DaemonAgentConnection } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import { DaemonClient, getDaemonSocketCloseReason } from "../src/modes/daemon/daemon-client.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import { clearDaemonSupervisorStopIntent, writeDaemonSupervisorStopIntent } from "../src/modes/daemon/daemon-socket.js";
 import {
 	type DaemonWorkerDescriptor,
 	type DaemonWorkerFrameHeader,
@@ -797,7 +798,7 @@ describe("daemon supervisor resident workers", () => {
 			supportsExtensionUi: false,
 		});
 
-		// The supervisor dies unexpectedly and a client starts a replacement, which adopts the worker within its grace.
+		// The supervisor crashes; the worker starts a replacement, which adopts it. tsx's wrapper cannot relay SIGKILL.
 		const supervisorPid = client.hello?.supervisorPid;
 		if (!supervisorPid) {
 			throw new Error("Daemon hello did not expose its supervisor pid");
@@ -805,14 +806,15 @@ describe("daemon supervisor resident workers", () => {
 		process.kill(supervisorPid, "SIGKILL");
 		await waitForExit(supervisor);
 		children.delete(supervisor);
-		spawnSupervisor(agentDir, socketPath, projectDir);
 		await connection.dispose();
 
-		await waitForProcessGone(summary.workerPid);
+		// After a kill the replacement first waits out the dead supervisor's socket lock, so allow for a loaded host.
+		await waitForProcessGone(summary.workerPid, 30_000);
 		workerPids.delete(summary.workerPid);
 		await waitForCondition(
 			() => countWorkerDescriptors(agentDir) === 0,
 			"Adopted client-owned worker descriptor was not removed",
+			15_000,
 		);
 		const replacementClient = await connectEventually(socketPath);
 		await replacementClient.request({ type: "shutdown" });
@@ -1442,17 +1444,40 @@ describe("daemon supervisor resident workers", () => {
 		await waitForSocketGone(socketPath);
 	}, 90_000);
 
-	it("stops orphaned workers without starting a new supervisor when the supervisor is SIGKILLed", async () => {
-		const { agentDir, socketPath, supervisor, supervisorPid, pids } = await startSupervisorWithTwoWorkers("sigkill");
+	it("recovers from a supervisor crash: a worker starts a replacement that adopts the same workers", async () => {
+		const { socketPath, supervisor, supervisorPid, pids } = await startSupervisorWithTwoWorkers("crash");
 
-		// The spawned process is tsx's wrapper; SIGKILL cannot be relayed, so kill the supervisor itself.
-		const killedAt = Date.now();
+		// No stop or restart marker: to the workers this is a crash. tsx's wrapper cannot relay SIGKILL.
 		process.kill(supervisorPid, "SIGKILL");
 		await waitForProcessGone(supervisorPid);
 		await waitForExit(supervisor);
 		children.delete(supervisor);
-		await Promise.all(pids.map((pid) => waitForProcessGone(pid, 25_000)));
-		expect(Date.now() - killedAt).toBeLessThan(25_000);
+
+		const replacementClient = await connectEventually(socketPath);
+		expect(replacementClient.hello?.supervisorPid).not.toBe(supervisorPid);
+		const adopted = await replacementClient.request({ type: "list" });
+		expect(adopted.success).toBe(true);
+		expect(
+			new Set(requireSessionList(adopted.success ? adopted.data : undefined).map((summary) => summary.workerPid)),
+		).toEqual(new Set(pids));
+		expect(pids.filter(isProcessRunning)).toEqual(pids);
+		await replacementClient.request({ type: "shutdown" });
+		replacementClient.close();
+		await waitForSocketGone(socketPath);
+		await Promise.all(pids.map((pid) => waitForProcessGone(pid)));
+		for (const pid of pids) workerPids.delete(pid);
+	}, 90_000);
+
+	it("stops the workers and starts nothing when the supervisor dies after marking a stop", async () => {
+		const { agentDir, socketPath, supervisor, supervisorPid, pids } = await startSupervisorWithTwoWorkers("stopkill");
+
+		// A supervisor killed mid-stop: the stop marker is written, the stop never reaches the workers.
+		writeDaemonSupervisorStopIntent(socketPath);
+		process.kill(supervisorPid, "SIGKILL");
+		await waitForProcessGone(supervisorPid);
+		await waitForExit(supervisor);
+		children.delete(supervisor);
+		await Promise.all(pids.map((pid) => waitForProcessGone(pid, 15_000)));
 		expect(pids.filter(isProcessRunning)).toEqual([]);
 
 		await new Promise((resolveDelay) => setTimeout(resolveDelay, 5000));
@@ -1461,10 +1486,11 @@ describe("daemon supervisor resident workers", () => {
 		for (const pid of pids) workerPids.delete(pid);
 		// The workers stopped themselves; their sessions stay registered for the next supervisor.
 		expect(countWorkerDescriptors(agentDir)).toBe(2);
-		// A killed supervisor cannot remove its own socket or socket lock.
+		// A killed supervisor cannot remove its own socket, socket lock or stop marker.
 		daemonSockets.delete(socketPath);
 		rmSync(socketPath, { force: true });
 		rmSync(`${socketPath}.lock`, { recursive: true, force: true });
+		clearDaemonSupervisorStopIntent(socketPath);
 	}, 90_000);
 
 	it("hosts resident roots in isolated worker processes without a session cap", {
@@ -1706,7 +1732,7 @@ describe("daemon supervisor resident workers", () => {
 		}
 		expect(replacementMessageCounts.at(-1)).toBe(2);
 
-		// The supervisor dies unexpectedly and a replacement adopts the worker before its orphan grace runs out.
+		// The supervisor crashes; the worker starts a replacement, which adopts it. tsx's wrapper cannot relay SIGKILL.
 		const firstSupervisorPid = client.hello?.supervisorPid;
 		if (!firstSupervisorPid) {
 			throw new Error("Daemon hello did not expose its supervisor pid");
@@ -1714,7 +1740,6 @@ describe("daemon supervisor resident workers", () => {
 		process.kill(firstSupervisorPid, "SIGKILL");
 		await waitForExit(firstSupervisor);
 		children.delete(firstSupervisor);
-		spawnSupervisor(agentDir, socketPath, projectDir);
 
 		const reconnectDeadline = Date.now() + 15_000;
 		while (!connectionEvents.includes("connection_status:connected") && Date.now() < reconnectDeadline) {
@@ -1864,9 +1889,13 @@ describe("daemon supervisor resident workers", () => {
 		}
 		const job = (scheduled.data as { heartbeat: { id: string } }).heartbeat;
 
-		const restarted = await client.request({ type: "restart" });
-		expect(restarted.success).toBe(true);
+		// The supervisor crashes (tsx's wrapper cannot relay SIGKILL, so kill the supervisor itself).
+		const supervisorPid = client.hello?.supervisorPid;
+		if (!supervisorPid) {
+			throw new Error("Daemon hello did not expose its supervisor pid");
+		}
 		client.close();
+		process.kill(supervisorPid, "SIGKILL");
 		await waitForExit(supervisor);
 		children.delete(supervisor);
 
@@ -1874,7 +1903,7 @@ describe("daemon supervisor resident workers", () => {
 		store.registerSessionArtifact(sessionManager.getSessionId(), artifactDir);
 		await waitForCondition(
 			() => store.list().find((candidate) => candidate.id === job.id)?.lastSkippedAt !== undefined,
-			"Resident worker did not advance its heartbeat across the supervisor restart",
+			"Resident worker did not advance its heartbeat without the supervisor",
 			15_000,
 		);
 		expect(store.list().find((candidate) => candidate.id === job.id)).toBeDefined();

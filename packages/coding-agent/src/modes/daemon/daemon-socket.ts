@@ -15,8 +15,8 @@ const DAEMON_SOCKET_RELEASE_GRACE_MS = 1000;
 const DAEMON_SOCKET_RELEASE_POLL_MS = 25;
 const DAEMON_SOCKET_LOCK_STALE_MS = 5000;
 const DAEMON_SOCKET_LOCK_UPDATE_MS = 1000;
-/** How long the workers of a supervisor that is restarting itself wait for its successor. */
-export const DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS = 60_000;
+/** How long a supervisor's restart or stop marker stays fresh (see {@link daemonSupervisorIntentPath}). */
+export const DAEMON_SUPERVISOR_INTENT_TTL_MS = 60_000;
 
 export class DaemonSocketPathLease {
 	private released = false;
@@ -273,46 +273,73 @@ function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type DaemonSupervisorIntent = "restart" | "stop";
+
 /**
- * A supervisor restarting itself (`relay daemon restart`) records that here before it lets go of its workers. Workers
- * that lose their supervisor wait for the successor only while this is fresh; otherwise they stop rather than outlive
- * the daemon. The file sits next to the socket, where every worker already knows to look.
+ * Short-lived markers a supervisor leaves next to its socket so its workers can tell a planned exit from a crash. The
+ * file sits next to the socket, where every worker already knows to look.
+ * - `restart` (`relay daemon restart`): a successor is coming; workers wait for it to adopt them.
+ * - `stop` (a stop signal or `relay shutdown`): the daemon is being stopped on purpose; workers exit and never start a
+ *   replacement, even if the supervisor dies before it reaches them.
+ * A supervisor that vanishes with neither marker fresh has crashed, and a worker starts a replacement.
  */
-export function daemonSupervisorRestartIntentPath(socketPath: string): string {
+export function daemonSupervisorIntentPath(socketPath: string, intent: DaemonSupervisorIntent): string {
 	const normalized = normalizeSocketPath(socketPath);
 	const key = createHash("sha256").update(normalized).digest("hex").slice(0, 12);
-	return join(dirname(normalized), `.supervisor-restart-${key}.json`);
+	return join(dirname(normalized), `.supervisor-${intent}-${key}.json`);
 }
 
-export function writeDaemonSupervisorRestartIntent(socketPath: string): void {
+function writeDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent): void {
 	if (process.platform === "win32") {
 		return;
 	}
-	const record = { pid: process.pid, expiresAt: Date.now() + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS };
-	writeFileSync(daemonSupervisorRestartIntentPath(socketPath), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+	const record = { pid: process.pid, expiresAt: Date.now() + DAEMON_SUPERVISOR_INTENT_TTL_MS };
+	writeFileSync(daemonSupervisorIntentPath(socketPath, intent), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
-export function hasFreshDaemonSupervisorRestartIntent(socketPath: string, now = Date.now()): boolean {
+function hasFreshDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent, now: number): boolean {
 	if (process.platform === "win32") {
 		return false;
 	}
 	try {
-		const record = JSON.parse(readFileSync(daemonSupervisorRestartIntentPath(socketPath), "utf8")) as unknown;
+		const record = JSON.parse(readFileSync(daemonSupervisorIntentPath(socketPath, intent), "utf8")) as unknown;
 		if (!record || typeof record !== "object") {
 			return false;
 		}
 		const expiresAt = (record as { expiresAt?: unknown }).expiresAt;
-		return (
-			typeof expiresAt === "number" && expiresAt > now && expiresAt <= now + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS
-		);
+		return typeof expiresAt === "number" && expiresAt > now && expiresAt <= now + DAEMON_SUPERVISOR_INTENT_TTL_MS;
 	} catch {
 		return false;
 	}
 }
 
-export function clearDaemonSupervisorRestartIntent(socketPath: string): void {
+function clearDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent): void {
 	if (process.platform === "win32") {
 		return;
 	}
-	rmSync(daemonSupervisorRestartIntentPath(socketPath), { force: true });
+	rmSync(daemonSupervisorIntentPath(socketPath, intent), { force: true });
+}
+
+export function writeDaemonSupervisorRestartIntent(socketPath: string): void {
+	writeDaemonSupervisorIntent(socketPath, "restart");
+}
+
+export function hasFreshDaemonSupervisorRestartIntent(socketPath: string, now = Date.now()): boolean {
+	return hasFreshDaemonSupervisorIntent(socketPath, "restart", now);
+}
+
+export function clearDaemonSupervisorRestartIntent(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "restart");
+}
+
+export function writeDaemonSupervisorStopIntent(socketPath: string): void {
+	writeDaemonSupervisorIntent(socketPath, "stop");
+}
+
+export function hasFreshDaemonSupervisorStopIntent(socketPath: string, now = Date.now()): boolean {
+	return hasFreshDaemonSupervisorIntent(socketPath, "stop", now);
+}
+
+export function clearDaemonSupervisorStopIntent(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "stop");
 }

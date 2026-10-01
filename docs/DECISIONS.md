@@ -1384,17 +1384,18 @@ Decided 1 Oct 2026, after the founder's "every model is working other than opus 
 
 ## 2026-10-02
 
-### D-67 Stopping the daemon with a signal stops its workers, and workers never start a daemon
+### D-67 Stopping the daemon with a signal stops its workers, and only a crash starts a new supervisor
 
-Decided 2 Oct 2026, after the founder sent SIGTERM to the background daemon in a scratch agent folder and its workers kept running and started a new daemon on the same socket.
+Decided 2 Oct 2026, after the founder sent SIGTERM to the background daemon in a scratch agent folder and its workers kept running and started a new daemon on the same socket. Amended the same day: crash recovery stays.
 
 **Context.**
-- The supervisor's SIGTERM, SIGINT and SIGHUP handler stopped only the supervisor and left resident workers running on purpose. `docs/daemon.md` said workers that lose the supervisor socket take a launch lease and start a replacement, and a process test SIGTERMed the supervisor to prove the replacement adopted its workers. So a signal never stopped anything: the next supervisor came back within seconds.
-- `relay daemon restart` already relaunches the supervisor itself and keeps the workers. `relay update` stops the workers through its manifest and starts the successor from the client. Neither needs a worker to start a supervisor.
+- The supervisor's SIGTERM, SIGINT and SIGHUP handler stopped only the supervisor and left resident workers running on purpose. Workers that lose the supervisor socket take a launch lease and start a replacement, which is how a crashed supervisor heals itself. To a worker, a signal looked like a crash, so a signal never stopped anything.
+- `relay daemon restart` already relaunches the supervisor itself and keeps the workers. `relay update` stops the workers through its manifest and starts the successor from the client.
 
-**Decision.**
-- **A signal stops the whole daemon.** The supervisor stops accepting connections, closes attached clients with the `shutdown` reason (so a terminal does not start a new daemon), asks each worker to shut down, kills the process group of any worker still running after the bounded stop, removes its socket and ownership records, and exits.
-- **It does not archive.** Unlike `relay shutdown`, a signal keeps each session and its heartbeats, because the operating system sends one at logout and reboot. Worker descriptors stay, so a session opens again later; a client-owned worker's descriptor is removed, since only its client could resume it.
-- **Workers never start a supervisor.** A worker whose supervisor stops answering waits while the supervisor's restart intent is fresh (written by `relay daemon restart` next to the socket, 60 s) or a shutdown or update admission is active, and otherwise stops after 10 s, killing its tracked detached children. This also covers SIGKILL and supervisor crashes.
+**Decision.** Workers tell a deliberate stop, a planned restart and a crash apart:
+- **A deliberate stop stops everything.** A signal or `relay shutdown` first writes a stop marker next to the socket (60 s). The supervisor then stops accepting connections, closes attached clients with the `shutdown` reason (so a terminal does not start a new daemon), asks each worker to shut down, kills the process group of any worker still running after the bounded stop, removes its socket and ownership records, and exits. A worker that finds the supervisor gone and a fresh stop marker stops too and never starts a supervisor, so a supervisor killed mid-stop is still a stop.
+- **A signal does not archive.** Unlike `relay shutdown`, a signal keeps each session and its heartbeats, because the operating system sends one at logout and reboot. Worker descriptors stay, so a session opens again later; a client-owned worker's descriptor is removed, since only its client could resume it.
+- **A planned restart keeps the workers.** `relay daemon restart` writes a restart marker (60 s) before letting go of its workers; they wait and the successor adopts them.
+- **A crash still heals itself.** A supervisor that vanishes with neither marker fresh has crashed (a crash, an out-of-memory kill, SIGKILL). As before, one worker takes the launch lease and starts a replacement, which adopts the running workers. A ready supervisor clears both markers.
 
-**Consequence.** A supervisor crash no longer heals itself in the background: its workers stop after 10 s unless a client starts a supervisor first, which adopts them. Their sessions are kept and open again, and a goal session is relaunched by the next supervisor as after any worker crash.
+**Consequence.** SIGKILL by a person cannot be told from a crash, so it does not stop the daemon. The documented ways to stop it are `relay shutdown`, `relay daemon shutdown` and SIGTERM, SIGINT or SIGHUP.

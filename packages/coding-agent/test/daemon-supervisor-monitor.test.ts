@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { AgentMessage } from "@relay/agent-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProcessStartId } from "../src/core/session-lease.js";
@@ -20,8 +20,9 @@ import {
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
 import {
-	DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS,
+	DAEMON_SUPERVISOR_INTENT_TTL_MS,
 	writeDaemonSupervisorRestartIntent,
+	writeDaemonSupervisorStopIntent,
 } from "../src/modes/daemon/daemon-socket.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import {
@@ -149,6 +150,7 @@ interface SupervisorMonitorHarness {
 	shuttingDown: boolean;
 	supervisorMonitorTimer?: ReturnType<typeof setTimeout>;
 	canConnectToSupervisor: (socketPath: string) => Promise<boolean>;
+	launchReplacementSupervisor: (socketPath: string) => Promise<void>;
 	shutdown: (exitCode: number) => Promise<never>;
 	log: (message: string) => void;
 	scheduleSupervisorAvailabilityCheck: (socketPath: string, delayMs: number) => void;
@@ -298,6 +300,7 @@ function createHarness(canConnect: () => Promise<boolean>): SupervisorMonitorHar
 		supervisorClaims: new Map<object, object>(),
 		shuttingDown: false,
 		canConnectToSupervisor: vi.fn(canConnect),
+		launchReplacementSupervisor: vi.fn(async () => undefined),
 		shutdown: vi.fn(async () => undefined),
 		log: vi.fn(),
 	}) as SupervisorMonitorHarness;
@@ -1145,26 +1148,31 @@ describe("daemon worker supervisor monitoring", () => {
 		expect(daemon.supervisorMonitorTimer).toBeUndefined();
 	});
 
-	it("stops a worker whose supervisor stays unreachable, and never launches one", async () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(1_000_000);
+	it("starts a replacement supervisor when the supervisor vanished without a stop or restart marker", async () => {
 		const socketPath = join(orphanSocketDir(), "supervisor.sock");
 		const daemon = createHarness(async () => false);
 
 		await checkAvailability(daemon, socketPath);
-		vi.setSystemTime(1_009_000);
-		await checkAvailability(daemon, socketPath);
+
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledOnce();
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledWith(socketPath);
 		expect(daemon.shutdown).not.toHaveBeenCalled();
-		vi.setSystemTime(1_010_000);
-		await checkAvailability(daemon, socketPath);
-		expect(daemon.shutdown).toHaveBeenCalledOnce();
-		expect(daemon.shutdown).toHaveBeenCalledWith(0);
-		expect(daemon.log).toHaveBeenCalledWith(expect.stringContaining("is gone; stopping this worker"));
-		// No launch lease or replacement was attempted next to the socket.
-		expect(readdirSync(dirname(socketPath))).toEqual([]);
 	});
 
-	it("waits for a successor while the supervisor's restart intent is fresh", async () => {
+	it("stops instead of starting a supervisor when the supervisor left a fresh stop marker", async () => {
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		writeDaemonSupervisorStopIntent(socketPath);
+		const daemon = createHarness(async () => false);
+
+		await checkAvailability(daemon, socketPath);
+
+		expect(daemon.shutdown).toHaveBeenCalledOnce();
+		expect(daemon.shutdown).toHaveBeenCalledWith(0);
+		expect(daemon.launchReplacementSupervisor).not.toHaveBeenCalled();
+		expect(daemon.log).toHaveBeenCalledWith(expect.stringContaining("was stopped; stopping this worker"));
+	});
+
+	it("waits for the successor while a restart marker is fresh, and recovers once it has expired", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
 		const socketPath = join(orphanSocketDir(), "supervisor.sock");
@@ -1175,36 +1183,27 @@ describe("daemon worker supervisor monitoring", () => {
 			vi.setSystemTime(now);
 			await checkAvailability(daemon, socketPath);
 		}
+		expect(daemon.launchReplacementSupervisor).not.toHaveBeenCalled();
 		expect(daemon.shutdown).not.toHaveBeenCalled();
 
-		// Once the intent has expired the worker is an orphan like any other.
-		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS);
+		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_INTENT_TTL_MS);
 		await checkAvailability(daemon, socketPath);
-		vi.setSystemTime(1_010_000 + DAEMON_SUPERVISOR_RESTART_INTENT_TTL_MS);
-		await checkAvailability(daemon, socketPath);
-		expect(daemon.shutdown).toHaveBeenCalledOnce();
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledOnce();
+		expect(daemon.shutdown).not.toHaveBeenCalled();
 	});
 
-	it("restarts the grace period when the supervisor answers again", async () => {
+	it("treats an expired stop marker as a crash", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(1_000_000);
 		const socketPath = join(orphanSocketDir(), "supervisor.sock");
-		let reachable = false;
-		const daemon = createHarness(async () => reachable);
+		writeDaemonSupervisorStopIntent(socketPath);
+		const daemon = createHarness(async () => false);
 
+		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_INTENT_TTL_MS);
 		await checkAvailability(daemon, socketPath);
-		vi.setSystemTime(1_008_000);
-		reachable = true;
-		await checkAvailability(daemon, socketPath);
-		reachable = false;
-		vi.setSystemTime(1_009_000);
-		await checkAvailability(daemon, socketPath);
-		vi.setSystemTime(1_018_000);
-		await checkAvailability(daemon, socketPath);
+
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledOnce();
 		expect(daemon.shutdown).not.toHaveBeenCalled();
-		vi.setSystemTime(1_019_000);
-		await checkAvailability(daemon, socketPath);
-		expect(daemon.shutdown).toHaveBeenCalledOnce();
 	});
 
 	it("skips socket probes while an authenticated supervisor connection is active", async () => {

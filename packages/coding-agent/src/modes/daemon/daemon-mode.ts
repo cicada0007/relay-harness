@@ -6,12 +6,14 @@
  * disposing the underlying agent loop.
  */
 
+import { spawn } from "node:child_process";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type Api, getLogger, type Model } from "@relay/ai";
+import { createCliSubprocessEnv, createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
 import {
 	appendRotatingLog,
 	getCronJobsPath,
@@ -90,6 +92,7 @@ import {
 	ModelCatalogUpdater,
 	resolveModelCatalogUrl,
 } from "../../core/model-catalog-cache.js";
+import { ORPHAN_PROCESS_JOURNAL_ENV } from "../../core/orphan-process-journal.js";
 import { PromptAdmissionCancelledError, waitForPromptAdmission } from "../../core/prompt-admission.js";
 import type { CreateRlmSubagentRuntimeOptions, SubagentRuntimeHost } from "../../core/rlm-runtime.js";
 import {
@@ -186,23 +189,29 @@ import {
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
 	hasFreshDaemonSupervisorRestartIntent,
+	hasFreshDaemonSupervisorStopIntent,
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
 	restrictDaemonSocketPath,
 } from "./daemon-socket.js";
 import { assertDaemonSupervisorOwnerCurrent, isDaemonShutdownAdmissionActive } from "./daemon-supervisor-ownership.js";
 import {
+	DAEMON_WORKER_ACTIVE_SESSION_ID_ENV,
 	DAEMON_WORKER_PEER_TRANSPORT_CAPABILITY,
 	DAEMON_WORKER_RECOVERY_JOURNAL_ENV,
 	DAEMON_WORKER_RESUME_GOAL_ENV,
+	DAEMON_WORKER_ROLE_ENV,
 	DAEMON_WORKER_ROSTER_CAPABILITY,
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
+	DAEMON_WORKER_TOKEN_ENV,
 	type DaemonWorkerCommand,
 	type DaemonWorkerFrameHeader,
 	type DaemonWorkerPeerGrant,
 	type DaemonWorkerRosterOutbound,
 	isDaemonWorkerFrameHeader,
 	ROSTER_HEARTBEAT_INTERVAL_MS,
+	SESSION_LEASE_OWNER_ID_ENV,
+	SESSION_LEASES_ENABLED_ENV,
 } from "./daemon-worker-protocol.js";
 import { MutationDrainLatch } from "./mutation-drain-latch.js";
 import {
@@ -362,9 +371,6 @@ const DAEMON_CLIENT_CAPABILITY_SET: ReadonlySet<string> = new Set(DAEMON_SUPPORT
 const CLIENT_CATCHUP_RETRY_MS = 250;
 const UPDATE_RESTART_ABORT_BASH_TIMEOUT_MS = 5000;
 const SUPERVISOR_FENCE_POLL_MS = 250;
-/** How long a worker outlives an unreachable supervisor that left no restart intent. */
-const SUPERVISOR_ORPHAN_GRACE_MS = 10_000;
-const SUPERVISOR_ORPHAN_POLL_MS = 1000;
 const UPDATE_RESTART_MARKER =
 	"<relay_update_interrupted>\n" +
 	"Relay was updated and intentionally interrupted this session. Continue from the saved transcript and restored tool/kernel state. Any running model, tool, bash, or child-agent work may have been partially completed.\n" +
@@ -554,8 +560,7 @@ export class AgentDaemon {
 	private restoreActiveSessionId: string | undefined;
 	private supervisorMonitorTimer?: ReturnType<typeof setTimeout>;
 	private supervisorFenceTimer?: ReturnType<typeof setTimeout>;
-	/** When this worker first found its supervisor unreachable with no planned successor. */
-	private supervisorUnreachableSince?: number;
+	private supervisorLaunchInProgress = false;
 	private readonly supervisorClaims = new Map<DaemonSocketClient, BoundSupervisorGenerationClaim>();
 	private readonly peerGrants = new Map<string, DaemonWorkerPeerGrant>();
 	private readonly peerClaims = new Map<DaemonSocketClient, DaemonWorkerPeerGrant>();
@@ -761,39 +766,36 @@ export class AgentDaemon {
 	}
 
 	/**
-	 * A worker never starts a supervisor. When its supervisor is gone it waits for a planned successor (a
-	 * `relay daemon restart`, or a coordinated update or shutdown that owns its fate) and otherwise stops once the
-	 * supervisor has been unreachable for {@link SUPERVISOR_ORPHAN_GRACE_MS}. Its descriptor stays, so the session
-	 * is not lost and opens again under the next supervisor.
+	 * Tell a deliberate stop, a planned restart and a crash apart when the supervisor stops answering. A fresh stop
+	 * marker means the daemon is being stopped on purpose, so this worker stops too and never starts a supervisor. A
+	 * fresh restart marker means a successor is coming to adopt it, so it waits. Neither means the supervisor crashed,
+	 * so the worker starts a replacement that adopts the running workers.
 	 */
 	private async checkSupervisorAvailability(supervisorSocketPath: string): Promise<void> {
 		if (this.shuttingDown || this.hasAuthenticatedSupervisorConnection()) {
-			this.supervisorUnreachableSince = undefined;
 			return;
 		}
 		if (await isDaemonShutdownAdmissionActive()) {
-			this.supervisorUnreachableSince = undefined;
 			this.scheduleSupervisorAvailabilityCheck(supervisorSocketPath, 5000);
 			return;
 		}
 		if (await this.canConnectToSupervisor(supervisorSocketPath)) {
-			this.supervisorUnreachableSince = undefined;
+			return;
+		}
+		if (hasFreshDaemonSupervisorStopIntent(supervisorSocketPath)) {
+			this.log(`supervisor on ${supervisorSocketPath} was stopped; stopping this worker`);
+			killTrackedDetachedChildren();
+			await this.shutdown(0);
 			return;
 		}
 		if (hasFreshDaemonSupervisorRestartIntent(supervisorSocketPath)) {
-			this.supervisorUnreachableSince = undefined;
-			this.scheduleSupervisorAvailabilityCheck(supervisorSocketPath, SUPERVISOR_ORPHAN_POLL_MS);
+			this.scheduleSupervisorAvailabilityCheck(supervisorSocketPath, 1000);
 			return;
 		}
-		const now = Date.now();
-		this.supervisorUnreachableSince ??= now;
-		if (now - this.supervisorUnreachableSince < SUPERVISOR_ORPHAN_GRACE_MS) {
-			this.scheduleSupervisorAvailabilityCheck(supervisorSocketPath, SUPERVISOR_ORPHAN_POLL_MS);
-			return;
+		await this.launchReplacementSupervisor(supervisorSocketPath);
+		if (!this.shuttingDown && !this.hasAuthenticatedSupervisorConnection()) {
+			this.scheduleSupervisorAvailabilityCheck(supervisorSocketPath, 5000);
 		}
-		this.log(`supervisor on ${supervisorSocketPath} is gone; stopping this worker`);
-		killTrackedDetachedChildren();
-		await this.shutdown(0);
 	}
 
 	private hasAuthenticatedSupervisorConnection(): boolean {
@@ -889,6 +891,112 @@ export class AgentDaemon {
 			socket.once("connect", () => finish(true));
 			socket.once("error", () => finish(false));
 		});
+	}
+
+	private async launchReplacementSupervisor(supervisorSocketPath: string): Promise<void> {
+		if (this.supervisorLaunchInProgress || this.shuttingDown) {
+			return;
+		}
+		this.supervisorLaunchInProgress = true;
+		const key = createHash("sha256").update(supervisorSocketPath).digest("hex").slice(0, 12);
+		const lockDirectory = join(dirname(supervisorSocketPath), `.supervisor-launch-${key}.lock`);
+		let ownsLock = false;
+		try {
+			for (let attempt = 0; attempt < 3 && !ownsLock; attempt++) {
+				const token = randomUUID();
+				const candidateDirectory = `${lockDirectory}.candidate-${process.pid}-${token}`;
+				mkdirSync(candidateDirectory, { mode: 0o700 });
+				writeFileSync(join(candidateDirectory, "pid"), `${process.pid}\n`, {
+					mode: 0o600,
+				});
+				try {
+					renameSync(candidateDirectory, lockDirectory);
+					ownsLock = true;
+					break;
+				} catch (error) {
+					rmSync(candidateDirectory, { recursive: true, force: true });
+					const code = (error as NodeJS.ErrnoException).code;
+					if (code !== "EEXIST" && code !== "ENOTEMPTY") {
+						throw error;
+					}
+					let ownerPid: number | undefined;
+					try {
+						ownerPid = Number(readFileSync(join(lockDirectory, "pid"), "utf8").trim());
+					} catch {
+						// An invalid owner is reclaimed atomically below.
+					}
+					if (ownerPid && this.isProcessAlive(ownerPid)) {
+						return;
+					}
+					const staleDirectory = `${lockDirectory}.stale-${process.pid}-${token}`;
+					try {
+						renameSync(lockDirectory, staleDirectory);
+						rmSync(staleDirectory, { recursive: true, force: true });
+					} catch (reclaimError) {
+						if ((reclaimError as NodeJS.ErrnoException).code !== "ENOENT") {
+							throw reclaimError;
+						}
+					}
+				}
+			}
+			if (!ownsLock) {
+				return;
+			}
+			if (await this.canConnectToSupervisor(supervisorSocketPath)) {
+				return;
+			}
+			if (await isDaemonShutdownAdmissionActive()) {
+				return;
+			}
+			// A stop or restart that began while the lease was taken still wins over a crash recovery.
+			if (
+				hasFreshDaemonSupervisorStopIntent(supervisorSocketPath) ||
+				hasFreshDaemonSupervisorRestartIntent(supervisorSocketPath)
+			) {
+				return;
+			}
+			const launch = createCliSubprocessLaunchSpec(["--mode", "daemon", "--daemon-socket", supervisorSocketPath]);
+			const environment = createCliSubprocessEnv();
+			delete environment[DAEMON_WORKER_ROLE_ENV];
+			delete environment[DAEMON_WORKER_TOKEN_ENV];
+			delete environment[DAEMON_WORKER_ACTIVE_SESSION_ID_ENV];
+			delete environment[DAEMON_WORKER_RECOVERY_JOURNAL_ENV];
+			delete environment[DAEMON_WORKER_SUPERVISOR_SOCKET_ENV];
+			delete environment[ORPHAN_PROCESS_JOURNAL_ENV];
+			delete environment[SESSION_LEASES_ENABLED_ENV];
+			delete environment[SESSION_LEASE_OWNER_ID_ENV];
+			const child = spawn(launch.command, launch.args, {
+				cwd: this.options.defaultSessionConfig.cwd ?? process.cwd(),
+				detached: true,
+				env: environment,
+				stdio: "ignore",
+			});
+			child.unref();
+			const deadline = Date.now() + 10_000;
+			while (!this.shuttingDown && Date.now() < deadline) {
+				if (await this.canConnectToSupervisor(supervisorSocketPath)) {
+					this.log(`launched replacement supervisor on ${supervisorSocketPath}`);
+					return;
+				}
+				await delay(50);
+			}
+		} catch (error) {
+			this.log(`failed to launch replacement supervisor: ${String(error)}`);
+		} finally {
+			if (ownsLock) {
+				rmSync(lockDirectory, { recursive: true, force: true });
+			}
+			this.supervisorLaunchInProgress = false;
+		}
+	}
+
+	private isProcessAlive(pid: number): boolean {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch (error) {
+			return (error as NodeJS.ErrnoException).code === "EPERM";
+		}
 	}
 
 	private cleanupSocketPath(): void {
