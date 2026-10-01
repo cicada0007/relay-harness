@@ -833,6 +833,65 @@ describe("runSupervisor", () => {
 		expect(new Set((await store.read()).tasks.map((task) => task.commit)).size).toBe(3);
 	});
 
+	it("runs the agents of tasks marked runsAlone one at a time, while other tasks still overlap", async () => {
+		for (const name of ["plan-a", "plan-b", "key-c"]) {
+			await store.addTask({ title: `Create ${name}`, brief: `Create ${name}` });
+		}
+		let active = 0;
+		let maxActive = 0;
+		let planActive = 0;
+		let maxPlanActive = 0;
+		const runner = new ScriptedRunner(async ({ cwd, task }) => {
+			const onPlan = task.title.includes("plan-");
+			active++;
+			if (onPlan) planActive++;
+			maxActive = Math.max(maxActive, active);
+			maxPlanActive = Math.max(maxPlanActive, planActive);
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			writeFileSync(join(cwd, `${task.title.slice(-6)}.txt`), "x\n");
+			active--;
+			if (onPlan) planActive--;
+			return {};
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["ls *.txt > /dev/null"]),
+			worktreesDir,
+			concurrency: 3,
+			runsAlone: (task) => task.title.includes("plan-"),
+		});
+
+		expect(summary.verified).toBe(3);
+		expect(maxPlanActive).toBe(1);
+		expect(maxActive).toBeGreaterThan(1);
+	});
+
+	it("puts a task back without spending its attempt when another process holds what it needs", async () => {
+		await store.addTask({ title: "Locked elsewhere", brief: "Locked elsewhere" });
+		await store.addTask({ title: "Waits its turn", brief: "Waits its turn" });
+		const runner = new ScriptedRunner(() => ({
+			error: "Claude plan: this session is open in another Relay process",
+			providerLimit: {
+				message: "Claude plan: this session is open in another Relay process",
+				what: "another Relay process using this task's Claude plan session",
+			},
+		}));
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary).toMatchObject({ interrupted: 1, stopReason: "provider_limit" });
+		expect(runner.requests).toHaveLength(1);
+		const [first, second] = (await store.read()).tasks;
+		expect(first).toMatchObject({ status: "queued", attempts: 0 });
+		expect(first?.history.at(-1)?.detail).toBe(
+			"another Relay process using this task's Claude plan session: Claude plan: this session is open in another Relay process",
+		);
+		expect(second).toMatchObject({ status: "queued", attempts: 0 });
+	});
+
 	it("verifies only committed work, so a file git ignores cannot make the gates pass", async () => {
 		writeFileSync(join(repo, ".gitignore"), "generated.txt\n");
 		git(repo, "add", ".gitignore");

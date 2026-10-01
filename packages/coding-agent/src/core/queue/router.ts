@@ -178,7 +178,7 @@ export async function loadRouting(options: {
 			if (!auto.includes("decider")) {
 				return undefined;
 			}
-			health.markRefused(name, refusal.reason, refusal.until);
+			health.hold(name, refusal);
 			refusedDeciders.add(name);
 			if (policy.tiers.decider !== name) {
 				// Another call already moved the Decider off this model.

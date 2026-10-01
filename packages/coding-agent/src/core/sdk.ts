@@ -7,6 +7,7 @@ import type { AgentSessionCreationOptions } from "./agent-session-services.js";
 import { formatNoModelsAvailableMessage } from "./auth-guidance.js";
 import { AuthStorage } from "./auth-storage.js";
 import type { AgentAutonomousConfig } from "./autonomous.js";
+import { claudePlanUnattendedRefusal } from "./claude-plan/unattended.js";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.js";
 import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefinition } from "./extensions/index.js";
 import { McpManager } from "./mcp/mcp-manager.js";
@@ -311,6 +312,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	};
 
 	const extensionRunnerRef: { current?: ExtensionRunner } = {};
+	const sessionRef: { current?: AgentSession } = {};
 
 	agent = new Agent({
 		initialState: {
@@ -322,6 +324,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		},
 		convertToLlm: convertToLlmWithBlockImages,
 		streamFn: async (model, context, options) => {
+			// Unattended (autonomous) use of the Claude plan route needs claude.allowUnattended. The session's inline
+			// subagents share this function, so they are held to their parent's mode.
+			const unattendedRefusal = sessionRef.current?.getAutonomousStatus().enabled
+				? claudePlanUnattendedRefusal([model], settingsManager)
+				: undefined;
+			if (unattendedRefusal) {
+				throw new Error(unattendedRefusal);
+			}
 			const auth = await modelRegistry.getApiKeyAndHeaders(model);
 			if (!auth.ok) {
 				throw new Error(auth.error);
@@ -421,6 +431,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		refreshPlan: options.refreshPlan,
 		plannerAwaitsPlan,
 	});
+	sessionRef.current = session;
 	const extensionsResult = resourceLoader.getExtensions();
 
 	return {

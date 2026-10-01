@@ -99,7 +99,9 @@ import {
 	CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE,
 	onClaudePlanConversationEvent,
 } from "./claude-plan/conversation-events.js";
+import { claudePlanOverheadUsage, SDK_OVERHEAD_USAGE_ENTRY } from "./claude-plan/overhead.js";
 import { closeClaudePlanConversation } from "./claude-plan/registry.js";
+import { claudePlanExtensionHookWarning, claudePlanUnattendedRefusal } from "./claude-plan/unattended.js";
 import {
 	COMPACT_SKILL_NAME,
 	type CompactionResult,
@@ -2105,6 +2107,10 @@ export class AgentSession {
 			return false;
 		}
 		if (command.kind === "on") {
+			const refusal = claudePlanUnattendedRefusal([this.model], this.settingsManager);
+			if (refusal) {
+				throw new Error(refusal);
+			}
 			setAutonomousEnabled(this._autonomousState, true, { cwd: this._cwd });
 		} else if (command.kind === "off") {
 			setAutonomousEnabled(this._autonomousState, false);
@@ -3766,6 +3772,15 @@ export class AgentSession {
 				this._lastAssistantMessage = event.message;
 
 				const assistantMsg = event.message as AssistantMessage;
+				// What Claude Code used beyond this reply (Claude plan route), kept beside it; budgets never count it.
+				const overhead = claudePlanOverheadUsage(assistantMsg);
+				if (overhead) {
+					this.sessionManager.appendCustomEntry(SDK_OVERHEAD_USAGE_ENTRY, {
+						provider: assistantMsg.provider,
+						model: assistantMsg.model,
+						usage: overhead,
+					});
+				}
 				if (assistantMsg.stopReason !== "error") {
 					addAutonomousUsage(this._autonomousState, assistantMsg.usage);
 				}
@@ -7215,6 +7230,10 @@ export class AgentSession {
 			previousModel,
 			source,
 		});
+		const hookWarning = claudePlanExtensionHookWarning(nextModel, this._extensionRunner);
+		if (hookWarning && this._extensionRunner.hasUI()) {
+			this._extensionRunner.getUIContext().notify(hookWarning, "warning");
+		}
 	}
 
 	private _queueModelSelectEmit(
@@ -7335,7 +7354,7 @@ export class AgentSession {
 		if (!refusal) return false;
 		const refusedName = modelName(current);
 		const health = this._teamModelHealth();
-		health.markRefused(refusedName, refusal.reason, refusal.until);
+		health.hold(refusedName, refusal);
 		this._refusedTeamModels.add(refusedName);
 		const next = await chooseTeamModel(role, {
 			registry: this._modelRegistry,
@@ -12176,11 +12195,15 @@ export class AgentSession {
 			if (message.role === "assistant") {
 				const assistantMsg = message as AssistantMessage;
 				toolCalls += assistantMsg.content.filter((c) => c.type === "toolCall").length;
-				totalInput += assistantMsg.usage.input;
-				totalOutput += assistantMsg.usage.output;
-				totalCacheRead += assistantMsg.usage.cacheRead;
-				totalCacheWrite += assistantMsg.usage.cacheWrite;
-				totalCost += assistantMsg.usage.cost.total;
+				// On the Claude plan route, Claude Code's own use beside the reply is spend too (not a budget's).
+				for (const usage of [assistantMsg.usage, claudePlanOverheadUsage(assistantMsg)]) {
+					if (!usage) continue;
+					totalInput += usage.input;
+					totalOutput += usage.output;
+					totalCacheRead += usage.cacheRead;
+					totalCacheWrite += usage.cacheWrite;
+					totalCost += usage.cost.total;
+				}
 			}
 		}
 

@@ -54,6 +54,7 @@ import {
 } from "@relay/supervisor";
 import { getAgentDir } from "../../config.js";
 import { InProcessAgentConnection } from "../../modes/agent-connection/index.js";
+import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import type { ToolDefinition } from "../extensions/types.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
@@ -191,10 +192,21 @@ export class AttemptSpend {
 		this.messages.add(message);
 	}
 
+	/** Each message's usage, and on the Claude plan route what Claude Code used beyond it (overhead.ts). */
+	private *usages(): Iterable<AssistantMessage["usage"]> {
+		for (const message of this.messages) {
+			yield message.usage;
+			const overhead = claudePlanOverheadUsage(message);
+			if (overhead) {
+				yield overhead;
+			}
+		}
+	}
+
 	get costUsd(): number {
 		let total = 0;
-		for (const message of this.messages) {
-			const cost = message.usage.cost.total;
+		for (const usage of this.usages()) {
+			const cost = usage.cost.total;
 			if (Number.isFinite(cost)) {
 				total += cost;
 			}
@@ -205,7 +217,7 @@ export class AttemptSpend {
 	/** The same messages' tokens by bucket (DASH-07), a subagent's included. A count that is not a number adds nothing. */
 	get tokens(): TokenBuckets {
 		const total: TokenBuckets = { ...NO_TOKENS };
-		for (const { usage } of this.messages) {
+		for (const usage of this.usages()) {
 			total.input += tokenCount(usage.input);
 			total.output += tokenCount(usage.output);
 			total.cacheRead += tokenCount(usage.cacheRead);
@@ -1131,6 +1143,9 @@ function viabilityFrom(answer: ConsultAnswer): ViabilityAnswer {
 	}
 }
 
+/** The providerErrorType of a Claude plan call refused because another process holds the session's lock (S9). */
+export const CLAUDE_PLAN_SESSION_LOCKED = "claude_plan_session_locked";
+
 /**
  * The last model call's failure, when the session ended on one. A provider's usage limit is named as such, since the
  * session has already waited for it as long as it would (see `AgentSession`).
@@ -1153,6 +1168,13 @@ export function lastModelFailure(
 		}
 		const error = message.errorMessage ?? `the agent stopped with ${message.stopReason}`;
 		const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure")?.details;
+		if (message.stopReason === "error" && failure?.providerErrorType === CLAUDE_PLAN_SESSION_LOCKED) {
+			// Another Relay process holds this task's Claude plan session: not now, and not the task's fault.
+			return {
+				error,
+				providerLimit: { message: error, what: "another Relay process using this task's Claude plan session" },
+			};
+		}
 		if (message.stopReason !== "error" || failure?.kind !== "quota") {
 			return { error };
 		}

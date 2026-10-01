@@ -69,6 +69,9 @@ import {
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { isClaudePlanEnabled } from "../core/claude-plan/runtime.js";
+import { configureClaudePlanStream } from "../core/claude-plan/stream.js";
+import { claudePlanUnattendedRefusal, isClaudePlanModel } from "../core/claude-plan/unattended.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1495,6 +1498,25 @@ async function runForeground(
 			router: plan.plan.limits.router,
 		});
 		model = routing.defaultModel;
+		// The Claude plan route (RELAY_CLAUDE_PLAN=1) counts against the person's plan: a queue on it needs their opt-in,
+		// runs its calls with their claude.executable, and works its plan tasks one at a time.
+		const planRefusal = claudePlanUnattendedRefusal(
+			[routing.defaultModel, ...Object.values(routing.policy.tiers)],
+			services.settingsManager,
+		);
+		if (planRefusal) {
+			failure = planRefusal;
+			console.error(planRefusal);
+			return 1;
+		}
+		if (isClaudePlanEnabled()) {
+			configureClaudePlanStream({
+				agentDir: getAgentDir(),
+				executableOverride: services.settingsManager.getClaudeExecutable(),
+				npmCommand: services.settingsManager.getNpmCommand(),
+			});
+		}
+		const defaultModel = routing.defaultModel;
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
 		const deciderBudgetUsd =
 			spendCapUsd === undefined ? undefined : Math.round(spendCapUsd * routing.policy.deciderShare * 1e6) / 1e6;
@@ -1648,6 +1670,7 @@ async function runForeground(
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
+			runsAlone: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
 			...(publisher ? { publisher } : {}),
 			// D-56: the ceilings are read again before each task, so a change made during the run holds at once.
 			beforeClaim: async () => {

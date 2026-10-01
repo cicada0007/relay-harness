@@ -13,7 +13,7 @@ import type {
 } from "../../../src/panel/api-types.js";
 import { api, queuePath } from "../api.js";
 import { h, replace } from "../dom.js";
-import { DASH, dateTime, share, shortModel, usd } from "../format.js";
+import { DASH, dateTime, share, shortModel, usd, usdFor } from "../format.js";
 import { act, FieldSet, flag, pageHead, pricesNote, section, table, tile } from "../ui.js";
 import type { View, ViewContext } from "./types.js";
 
@@ -230,7 +230,7 @@ export function modelsView(context: ViewContext): View {
 							class: "num",
 							cell: (row) => (row.medianTurns === undefined ? DASH : String(row.medianTurns)),
 						},
-						{ label: "Spend", class: "num", cell: (row) => usd(row.costUsd) },
+						{ label: "Spend", class: "num", cell: (row) => usdFor(row.model, row.costUsd) },
 					],
 					models.scoreboard,
 					{ empty: "No routed task has finished on this machine yet." },

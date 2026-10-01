@@ -56,7 +56,12 @@ import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./co
 import { AuthStorage } from "./core/auth-storage.js";
 import { claudePlanInstallConsent } from "./core/claude-plan/auth.js";
 import { isClaudePlanEnabled } from "./core/claude-plan/runtime.js";
-import { configureClaudePlanStream } from "./core/claude-plan/stream.js";
+import {
+	configureClaudePlanSession,
+	configureClaudePlanStream,
+	forgetClaudePlanSession,
+} from "./core/claude-plan/stream.js";
+import { claudePlanExtensionHookWarning } from "./core/claude-plan/unattended.js";
 import { exportFromFile } from "./core/export-html/index.js";
 import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
@@ -1451,13 +1456,19 @@ export async function main(args: string[], options?: MainOptions) {
 			initialGoal: (runtimeSessionOptions?.rlmDepth ?? 0) === 0 ? config.initialGoal : undefined,
 		});
 		if (isClaudePlanEnabled()) {
-			// The claude-plan provider's settings (stream.ts). Only a person at a terminal is asked before the SDK runtime
-			// is downloaded; any other run fails with not_installed and the one-line fix.
+			// The claude-plan provider's settings (stream.ts), per session: a daemon worker hosts interactive and headless
+			// sessions in one process. Only a person at a terminal is asked before the SDK runtime is downloaded; any other
+			// run fails with not_installed and the one-line fix.
 			const runner = created.session.extensionRunner;
-			configureClaudePlanStream({
+			const sessionId = created.session.sessionId;
+			const streamConfig = {
 				agentDir: services.agentDir,
 				executableOverride: services.settingsManager.getClaudeExecutable(),
 				npmCommand: services.settingsManager.getNpmCommand(),
+			};
+			configureClaudePlanStream(streamConfig);
+			configureClaudePlanSession(sessionId, {
+				...streamConfig,
 				...(config.executionMode === "interactive"
 					? {
 							consent: claudePlanInstallConsent(
@@ -1466,6 +1477,9 @@ export async function main(args: string[], options?: MainOptions) {
 						}
 					: {}),
 			});
+			created.session.registerDisposeCallback(() => forgetClaudePlanSession(sessionId));
+			const hookWarning = claudePlanExtensionHookWarning(created.session.model, runner);
+			if (hookWarning) diagnostics.push({ type: "warning", message: hookWarning });
 		}
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
