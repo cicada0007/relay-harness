@@ -1837,6 +1837,11 @@ export class DaemonAgentConnection implements AgentConnection {
 				void this.reconnectAfterUpdate();
 				return;
 			}
+			// One terminal close per window: a daemon stop can report itself twice, once as the supervisor's socket
+			// closing for shutdown and once as the worker's session_closed over the direct link.
+			if (this.terminalCloseEmitted) {
+				return;
+			}
 			this.terminalCloseEmitted = true;
 			await this.emit({ type: "closed", error: this.formatDaemonSessionClosedError(message.reason) });
 		}

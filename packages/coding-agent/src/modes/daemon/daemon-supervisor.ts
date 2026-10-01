@@ -111,11 +111,13 @@ import {
 	cleanupDaemonSocketPath,
 	clearDaemonSupervisorRestartIntent,
 	clearDaemonSupervisorStopIntent,
+	clearDaemonSupervisorStoppedRecord,
 	type DaemonSocketIdentity,
 	type DaemonSocketPathLease,
 	defaultDaemonSocketDir,
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
+	hasDeliberateDaemonStopSince,
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
 	restrictDaemonSocketPath,
@@ -377,6 +379,11 @@ interface DaemonSupervisorOptions {
 	socketPath?: string;
 	defaultSessionConfig: AgentSessionRuntimeConfig;
 	descriptorDir?: string;
+	/**
+	 * When this supervisor was launched (ms since the epoch). A deliberate stop that began after this time makes a
+	 * supervisor still waiting for the socket stand down. Defaults to construction time.
+	 */
+	launchedAt?: number;
 }
 
 interface PersistedSupervisorConfig {
@@ -429,6 +436,16 @@ class SupervisorRecoveryCancelledError extends Error {
 class SnapshotLoadInvalidatedError extends Error {}
 
 class WorkerStopTimeoutError extends Error {}
+
+/** Startup ended without serving because the daemon was stopped on purpose after this supervisor was launched. */
+export class DaemonSupervisorStoodDownError extends Error {
+	constructor(socketPath: string) {
+		super(
+			`Not starting: the Relay daemon on ${socketPath} was stopped on purpose after this supervisor was launched`,
+		);
+		this.name = "DaemonSupervisorStoodDownError";
+	}
+}
 
 function isSupervisorGenerationStale(error: unknown): boolean {
 	return (
@@ -646,8 +663,19 @@ function normalizeCapabilities(
 
 export async function runDaemonSupervisorMode(options: DaemonSupervisorOptions): Promise<never> {
 	const socketPath = normalizeSocketPath(options.socketPath ?? defaultDaemonSocketPath());
-	const supervisor = new DaemonSupervisor(socketPath, options);
-	await supervisor.start();
+	// The process start, not module load: it is the closest to when the client launched this supervisor.
+	const supervisor = new DaemonSupervisor(socketPath, {
+		...options,
+		launchedAt: options.launchedAt ?? performance.timeOrigin,
+	});
+	try {
+		await supervisor.start();
+	} catch (error) {
+		if (error instanceof DaemonSupervisorStoodDownError) {
+			process.exit(0);
+		}
+		throw error;
+	}
 	return new Promise(() => {});
 }
 
@@ -698,6 +726,7 @@ export class DaemonSupervisor {
 	private idleEvictionTimer?: ReturnType<typeof setTimeout>;
 	private idleEvictionSweep?: Promise<void>;
 	private idleEvictionFence?: Promise<void>;
+	private readonly launchedAt: number;
 
 	constructor(
 		private readonly socketPath: string,
@@ -708,6 +737,7 @@ export class DaemonSupervisor {
 			this.rejectReady = rejectReady;
 		});
 		void this.ready.catch(() => undefined);
+		this.launchedAt = options.launchedAt ?? Date.now();
 		const agentDir = options.defaultSessionConfig.agentDir;
 		if (!agentDir) {
 			throw new Error("Daemon supervisor config is missing agentDir");
@@ -730,6 +760,12 @@ export class DaemonSupervisor {
 				throw new Error("Daemon supervisor config is missing agentDir");
 			}
 			this.socketLease = await acquireDaemonSocketPathLease(this.socketPath);
+			// A supervisor launched before a deliberate stop may have waited for the socket lock all through it (a second
+			// client started the daemon at the same moment). The daemon was stopped on purpose: stand down rather than
+			// serve with no workers. After a crash there is no stop marker, so it takes over as before.
+			if (hasDeliberateDaemonStopSince(this.socketPath, this.launchedAt)) {
+				throw new DaemonSupervisorStoodDownError(this.socketPath);
+			}
 			await waitForDaemonStartupFence(this.socketPath);
 			this.ownership = await acquireDaemonSupervisorOwnership({
 				socketPath: this.socketPath,
@@ -806,10 +842,15 @@ export class DaemonSupervisor {
 				clearDaemonSupervisorRestartIntent(this.socketPath),
 			);
 			await this.runCleanupStep("supervisor stop intent", () => clearDaemonSupervisorStopIntent(this.socketPath));
+			await this.runCleanupStep("supervisor stop record", () => clearDaemonSupervisorStoppedRecord(this.socketPath));
 			this.markReady();
 		} catch (error) {
 			const startupError = error instanceof Error ? error : new Error(String(error));
-			this.log(`Daemon supervisor startup failed: ${startupError.stack ?? startupError.message}`);
+			this.log(
+				startupError instanceof DaemonSupervisorStoodDownError
+					? startupError.message
+					: `Daemon supervisor startup failed: ${startupError.stack ?? startupError.message}`,
+			);
 			await this.cleanupSupervisorResources();
 			this.rejectReady(startupError);
 			throw startupError;

@@ -7,6 +7,8 @@
 - Changed runs without a screen (`relay -p`, the daemon, queues) to get Claude ready on their own when a Claude Pro/Max model needs it, with one line on stderr. `RELAY_CLAUDE_PLAN=0` and the remote switch still stop any download.
 - Changed skill warnings to say what to add (a `description:` line in the frontmatter) and to show once per file version instead of at every start.
 - Fixed stopping the background daemon with a signal leaving its workers running, which then started a new daemon.
+- Fixed a second daemon started at the same moment staying up with no workers after the daemon was stopped.
+- Fixed the daemon-shutdown message appearing twice in an attached window.
 
 ## [0.6.103] - 2026-10-01
 

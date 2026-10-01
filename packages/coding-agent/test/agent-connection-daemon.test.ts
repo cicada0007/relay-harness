@@ -1990,6 +1990,30 @@ describe("DaemonAgentConnection", () => {
 		expect(closedError).toContain("The Relay daemon shut down while this window was attached.");
 	});
 
+	it("shows the shutdown message once when the worker's session notice arrives after the socket closed for shutdown", async () => {
+		const fakeClient = new FakeDaemonClient();
+		const connection = new DaemonAgentConnection(asDaemonClient(fakeClient), "active-original");
+		const closedEvents: AgentConnectionEvent[] = [];
+		connection.subscribe((event) => {
+			if (event.type === "closed") {
+				closedEvents.push(event);
+			}
+		});
+		await connection.attach();
+
+		// A signal stop: the supervisor closes the window's socket for shutdown first, then the worker, stopping,
+		// reports session_closed over the direct link.
+		fakeClient.emitClose(new DaemonSocketClosedError("/tmp/relay.sock", "shutdown"));
+		await Promise.resolve();
+		fakeClient.emitMessage({ type: "session_closed", activeSessionId: "active-original", reason: "shutdown" });
+		await Promise.resolve();
+
+		expect(fakeClient.reconnectCount).toBe(0);
+		expect(closedEvents).toHaveLength(1);
+		const closedError = closedEvents[0]?.type === "closed" ? closedEvents[0].error : undefined;
+		expect(closedError).toContain("The Relay daemon shut down while this window was attached.");
+	});
+
 	it.each([
 		["killed", "The daemon stopped this agent session."],
 		["completed", "The daemon closed this agent session after it completed."],

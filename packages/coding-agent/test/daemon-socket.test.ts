@@ -4,13 +4,18 @@ import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	cleanupDaemonSocketPath,
+	clearDaemonSupervisorStopIntent,
+	clearDaemonSupervisorStoppedRecord,
+	DAEMON_SUPERVISOR_INTENT_TTL_MS,
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
+	hasDeliberateDaemonStopSince,
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
+	writeDaemonSupervisorStopIntent,
 } from "../src/modes/daemon/daemon-socket.js";
 
 describe("normalizeSocketPath", () => {
@@ -252,5 +257,53 @@ describe("defaultDaemonSocketPath", () => {
 			}
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("hasDeliberateDaemonStopSince", () => {
+	const directories: string[] = [];
+	afterEach(() => {
+		vi.useRealTimers();
+		for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+	});
+	function socketPathInTempDir(): string {
+		const directory = mkdtempSync(join(tmpdir(), "pa-socket-stop-"));
+		directories.push(directory);
+		return join(directory, "daemon.sock");
+	}
+
+	it("tells a supervisor launched before a deliberate stop to stand down, and one launched after it to serve", () => {
+		if (process.platform === "win32") return;
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = socketPathInTempDir();
+		const launchedBefore = 999_000;
+		writeDaemonSupervisorStopIntent(socketPath);
+		const launchedAfter = 1_000_500;
+
+		vi.setSystemTime(1_002_000);
+		expect(hasDeliberateDaemonStopSince(socketPath, launchedBefore)).toBe(true);
+		expect(hasDeliberateDaemonStopSince(socketPath, launchedAfter)).toBe(false);
+
+		// A clean stop removes the workers' stop marker but keeps the record of when the stop began.
+		clearDaemonSupervisorStopIntent(socketPath);
+		expect(hasDeliberateDaemonStopSince(socketPath, launchedBefore)).toBe(true);
+		expect(hasDeliberateDaemonStopSince(socketPath, launchedAfter)).toBe(false);
+
+		// A ready supervisor removes the record.
+		clearDaemonSupervisorStoppedRecord(socketPath);
+		expect(hasDeliberateDaemonStopSince(socketPath, launchedBefore)).toBe(false);
+	});
+
+	it("treats no marker (a crash) and an expired one as no deliberate stop", () => {
+		if (process.platform === "win32") return;
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = socketPathInTempDir();
+		expect(hasDeliberateDaemonStopSince(socketPath, 0)).toBe(false);
+
+		writeDaemonSupervisorStopIntent(socketPath);
+		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_INTENT_TTL_MS);
+		expect(hasDeliberateDaemonStopSince(socketPath, 0)).toBe(false);
 	});
 });
