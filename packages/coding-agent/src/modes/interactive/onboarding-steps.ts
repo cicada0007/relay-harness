@@ -1,4 +1,5 @@
 import type { Api, KnownProvider, Model } from "@relay/ai";
+import { catalogUnavailableReason } from "../../core/model-registry.js";
 import { defaultModelPerProvider } from "../../core/model-resolver.js";
 import type { OrgPolicy } from "../../core/queue/policy.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
@@ -170,6 +171,8 @@ export function getRecommendedModels(
 	const byProvider = new Map<string, Model<Api>[]>();
 	for (const model of catalog) {
 		if (!connectedProviders.has(model.provider)) continue;
+		// Recommended means it runs: a model the credential in use cannot run is listed elsewhere, never suggested.
+		if (catalogUnavailableReason(model)) continue;
 		const list = byProvider.get(model.provider);
 		if (list) list.push(model);
 		else byProvider.set(model.provider, [model]);

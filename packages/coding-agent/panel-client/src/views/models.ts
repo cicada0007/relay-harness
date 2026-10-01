@@ -41,10 +41,13 @@ export function modelsView(context: ViewContext): View {
 	function render(): void {
 		if (!data) return;
 		const models = data;
-		const choices = models.models.map((model) => ({
-			value: `${model.provider}/${model.id}`,
-			label: `${model.name} · ${model.provider}/${model.id}`,
-		}));
+		// A model this machine's credential cannot run is listed below with why, never offered as a tier or the default.
+		const choices = models.models
+			.filter((model) => model.available)
+			.map((model) => ({
+				value: `${model.provider}/${model.id}`,
+				label: `${model.name} · ${model.provider}/${model.id}`,
+			}));
 		const tierSelect = (tier: "decider" | "strong" | "fast") =>
 			fields.select(
 				`tier-${tier}`,
@@ -245,8 +248,11 @@ export function modelsView(context: ViewContext): View {
 						{
 							label: "Model",
 							cell: (model: PanelModelsView["models"][number]) => [
-								h("div", { class: "title" }, model.name),
+								h("div", { class: model.available ? "title" : "title faint" }, model.name),
 								h("div", { class: "sub" }, `${model.provider}/${model.id}`),
+								...(model.unavailableReason
+									? [h("div", { class: "sub faint" }, `Unavailable: ${model.unavailableReason}`)]
+									: []),
 							],
 						},
 						{ label: "Input", class: "num", cell: (model) => perMillion(model.costPerMillion.input) },
