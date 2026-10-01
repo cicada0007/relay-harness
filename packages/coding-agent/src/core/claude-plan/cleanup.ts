@@ -3,9 +3,10 @@
  * `<sdkSessionId>.jsonl` and its subagent folder from the workspace's project dir). Best effort: a route that is off,
  * a runtime that is not installed or a transcript already gone is not an error, and nothing is installed for it.
  */
+
+import { claudePlanWorkspaceDir } from "./auth.js";
 import type { ClaudeAgentSdkModule } from "./port.js";
 import { getInstalledClaudeAgentSdkRuntime, isClaudePlanEnabled, loadClaudeAgentSdk } from "./runtime.js";
-import { claudePlanStreamWorkspaceDir } from "./stream.js";
 
 export interface DeleteClaudePlanTranscriptsOptions {
 	agentDir?: string;
@@ -37,7 +38,7 @@ export async function deleteClaudePlanTranscripts(
 		return [];
 	}
 	if (!deleteSession) return [];
-	const dir = claudePlanStreamWorkspaceDir(options.agentDir);
+	const dir = claudePlanWorkspaceDir(options.agentDir);
 	const deleted: string[] = [];
 	for (const id of sdkSessionIds) {
 		try {

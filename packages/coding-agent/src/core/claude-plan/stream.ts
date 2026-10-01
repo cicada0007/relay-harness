@@ -6,11 +6,13 @@
  * which signs in with the person's own Claude Code login. `options.apiKey` and `options.headers` are not read.
  */
 import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@relay/ai";
 import { createAssistantMessageEventStream, formatStreamFailureMessage, recordStreamFailure } from "@relay/ai";
 import { VERSION } from "../../config.js";
 import { claudePlanWorkspaceDir } from "./auth.js";
-import { streamClaudePlanLive } from "./conversation.js";
+import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "./conversation.js";
+import { emitClaudePlanConversationEvent } from "./conversation-events.js";
 import { buildClaudePlanEnv } from "./env.js";
 import type { ClaudePlanLoadedRuntime, ClaudePlanStreamDeps, StreamClaudePlanLive } from "./live.js";
 import { emptyClaudePlanOutput, streamClaudePlanOneShot } from "./oneshot.js";
@@ -84,7 +86,9 @@ export interface ClaudePlanStreamConfig {
  * The real dependencies: the installed (or, with consent, freshly installed) SDK runtime, the binary resolved once per
  * process (`claude.executable` or the runtime's own, checked), the allowlisted environment and the fixed workspace.
  */
-export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig = {}): ClaudePlanStreamDeps {
+export function createDefaultClaudePlanStreamDeps(
+	config: ClaudePlanStreamConfig = {},
+): ClaudePlanStreamDeps & Pick<ClaudePlanLiveDeps, "lockDir" | "onConversationEvent"> {
 	const parentEnv = (): NodeJS.ProcessEnv => config.env ?? process.env;
 	const buildEnv = (options: { maxOutputTokens?: number }) =>
 		buildClaudePlanEnv({
@@ -146,6 +150,12 @@ export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig
 			return dir;
 		},
 		buildEnv,
+		// The live path's S9 pieces (conversation.ts): per-transcript locks under <agentDir>/claude-plan/locks, and
+		// start/resume/reseed events to the process-wide listeners AgentSession records as claude_plan_conversation
+		// entries. hasTranscript is left to conversation.ts's default, claudeTranscriptHasEntry on the Claude config dir
+		// of the environment built for that very call, so the check always reads where the child writes.
+		lockDir: join(dirname(claudePlanWorkspaceDir(config.agentDir)), "locks"),
+		onConversationEvent: emitClaudePlanConversationEvent,
 		...(config.stderr ? { stderr: config.stderr } : {}),
 	};
 }

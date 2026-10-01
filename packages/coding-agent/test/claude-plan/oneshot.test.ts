@@ -16,6 +16,7 @@ import {
 } from "@relay/ai";
 import { Type } from "typebox";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { emitClaudePlanConversationEvent } from "../../src/core/claude-plan/conversation-events.js";
 import type { ClaudePlanStreamDeps, StreamClaudePlanLive } from "../../src/core/claude-plan/live.js";
 import { sideQuestionSessionId } from "../../src/core/claude-plan/live.js";
 import { buildOneShotPrompt } from "../../src/core/claude-plan/oneshot.js";
@@ -641,6 +642,9 @@ describe("createDefaultClaudePlanStreamDeps", () => {
 			expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
 			expect(env.ANTHROPIC_API_KEY).toBeUndefined();
 			expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+			// S9's live-path pieces: transcript locks beside the workspace, events to the listeners AgentSession records.
+			expect(deps.lockDir).toBe(join(agentDir, "claude-plan", "locks"));
+			expect(deps.onConversationEvent).toBe(emitClaudePlanConversationEvent);
 		} finally {
 			rmSync(agentDir, { recursive: true, force: true });
 		}

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { rm, unlink } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { claudePlanSessionIdsIn } from "./claude-plan/conversation-events.js";
 import { getSessionArtifactPathForFile } from "./session-manager.js";
 
@@ -69,6 +69,30 @@ function claudePlanTranscriptsOf(sessionPath: string): string[] {
 }
 
 /**
+ * The Claude Code session ids the other session files in the same folder still name. A `/fork` copy (or any session
+ * forked from this one) carries the same providerState, so it resumes those transcripts; deleting them would make it
+ * reseed.
+ */
+function claudePlanTranscriptsReferencedElsewhere(sessionPath: string): Set<string> {
+	const ids = new Set<string>();
+	const dir = dirname(sessionPath);
+	const own = resolve(sessionPath);
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch {
+		return ids;
+	}
+	for (const name of names) {
+		if (!name.endsWith(".jsonl")) continue;
+		const path = join(dir, name);
+		if (resolve(path) === own) continue;
+		for (const id of claudePlanTranscriptsOf(path)) ids.add(id);
+	}
+	return ids;
+}
+
+/**
  * Delete a session file, trying the `trash` CLI first, then falling back to unlink.
  * Also permanently removes the session's artifact directory, but only
  * once the session file itself is gone — otherwise a failed delete would orphan a
@@ -83,12 +107,16 @@ export async function deleteSessionFile(
 	if (result.ok) {
 		options.afterFileRemoved?.();
 		await deleteSessionArtifacts(sessionPath);
-		if (claudeTranscripts.length > 0) {
-			// The Claude Code transcripts the session used on the Claude plan route go with it (best effort).
+		// The Claude Code transcripts the session used on the Claude plan route go with it (best effort), except those
+		// another session in the same folder (a fork) still resumes.
+		const stillUsed =
+			claudeTranscripts.length > 0 ? claudePlanTranscriptsReferencedElsewhere(sessionPath) : new Set();
+		const removable = claudeTranscripts.filter((id) => !stillUsed.has(id));
+		if (removable.length > 0) {
 			const remove =
 				options.deleteClaudePlanTranscripts ??
 				(async (ids: string[]) => (await import("./claude-plan/cleanup.js")).deleteClaudePlanTranscripts(ids));
-			await remove(claudeTranscripts).catch(() => undefined);
+			await remove(removable).catch(() => undefined);
 		}
 	}
 	return result;
