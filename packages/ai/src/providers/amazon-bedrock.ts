@@ -317,7 +317,14 @@ export const streamSimpleBedrock: StreamFunction<"bedrock-converse-stream", Simp
 ): AssistantMessageEventStream => {
 	const base = buildBaseOptions(model, options, undefined);
 	if (!options?.reasoning || options.reasoning === "off") {
-		return streamBedrock(model, context, { ...base, reasoning: undefined } satisfies BedrockOptions);
+		// A Claude that thinks every turn would run at the default effort (high) without a level: use its lowest.
+		const alwaysThinks =
+			model.reasoning && isAnthropicClaudeModel(model) && supportsAlwaysOnAdaptiveThinking(model.id, model.name);
+		const lowest = alwaysThinks ? clampThinkingLevel(model, "off") : "off";
+		return streamBedrock(model, context, {
+			...base,
+			reasoning: alwaysThinks ? (lowest === "off" ? "low" : lowest) : undefined,
+		} satisfies BedrockOptions);
 	}
 
 	if (isAnthropicClaudeModel(model)) {
@@ -496,7 +503,7 @@ function supportsAdaptiveThinking(modelId: string, modelName?: string): boolean 
 }
 
 /**
- * Fable/Mythos models think every turn and reject sampling params with a 400.
+ * Fable/Mythos 5+ and Opus/Sonnet 5.5+ think every turn and reject sampling params with a 400.
  */
 function supportsAlwaysOnAdaptiveThinking(modelId: string, modelName?: string): boolean {
 	const candidates = getModelMatchCandidates(modelId, modelName);

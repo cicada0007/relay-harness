@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getModel } from "../src/models.js";
-import { type BedrockOptions, streamBedrock } from "../src/providers/amazon-bedrock.js";
-import type { Context, Model } from "../src/types.js";
+import { type BedrockOptions, streamBedrock, streamSimpleBedrock } from "../src/providers/amazon-bedrock.js";
+import type { Context, Model, SimpleStreamOptions } from "../src/types.js";
 
 interface BedrockThinkingPayload {
 	inferenceConfig?: { maxTokens?: number; temperature?: number };
@@ -134,6 +134,50 @@ describe("Bedrock thinking payload", () => {
 		expect(payload.additionalModelRequestFields?.thinking).toEqual({ type: "adaptive" });
 		expect(payload.additionalModelRequestFields?.output_config).toEqual({ effort: "high" });
 		expect(payload.additionalModelRequestFields?.anthropic_beta).toBeUndefined();
+	});
+});
+
+describe("Bedrock Claude that thinks every turn, with thinking off", () => {
+	async function captureSimplePayload(
+		model: Model<"bedrock-converse-stream">,
+		options?: SimpleStreamOptions,
+	): Promise<BedrockThinkingPayload> {
+		let capturedPayload: BedrockThinkingPayload | undefined;
+		const s = streamSimpleBedrock(model, makeContext(), {
+			...options,
+			signal: AbortSignal.abort(),
+			onPayload: (payload) => {
+				capturedPayload = payload as BedrockThinkingPayload;
+				return payload;
+			},
+		});
+		for await (const event of s) {
+			if (event.type === "error") break;
+		}
+		if (!capturedPayload) throw new Error("Expected Bedrock payload to be captured before request abort");
+		return capturedPayload;
+	}
+
+	it.each([
+		"global.anthropic.claude-sonnet-5-5",
+		"global.anthropic.claude-opus-5-5",
+		"global.anthropic.claude-fable-5",
+	] as const)("runs %s at its lowest effort rather than the default", async (id) => {
+		for (const reasoning of [undefined, "off"] as const) {
+			const payload = await captureSimplePayload(getModel("amazon-bedrock", id), {
+				maxTokens: 2048,
+				...(reasoning ? { reasoning } : {}),
+			});
+
+			expect(payload.additionalModelRequestFields?.thinking).toEqual({ type: "adaptive", display: "summarized" });
+			expect(payload.additionalModelRequestFields?.output_config).toEqual({ effort: "low" });
+		}
+	});
+
+	it("leaves thinking out for Claude Opus 5, which can turn it off", async () => {
+		const payload = await captureSimplePayload(getModel("amazon-bedrock", "global.anthropic.claude-opus-5"));
+
+		expect(payload.additionalModelRequestFields).toBeUndefined();
 	});
 });
 

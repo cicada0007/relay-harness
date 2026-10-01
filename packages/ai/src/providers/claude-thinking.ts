@@ -28,12 +28,17 @@ export function isAdaptiveThinkingClaude(candidate: string): boolean {
 }
 
 /**
- * Fable and Mythos 5 and later think every turn: they reject an explicit `thinking: {type: "disabled"}` and any
- * sampling parameters with a 400.
+ * Claude models that think every turn: they reject an explicit `thinking: {type: "disabled"}` and any sampling
+ * parameters with a 400. Fable and Mythos 5 and later, and Opus and Sonnet 5.5 and later. Opus 5 and Sonnet 5 still
+ * accept `disabled`; Sonnet 5.5's lowest setting is `between_tools`, Opus 5.5's is adaptive thinking at low effort.
  */
 export function isAlwaysOnThinkingClaude(candidate: string): boolean {
 	if (candidate.toLowerCase().includes("mythos-preview")) return true;
 	const version = claudeVersion(candidate);
 	if (!version) return false;
-	return (version.family === "fable" || version.family === "mythos") && version.major >= 5;
+	if (version.family === "fable" || version.family === "mythos") return version.major >= 5;
+	if (version.family === "opus" || version.family === "sonnet") {
+		return version.major > 5 || (version.major === 5 && version.minor >= 5);
+	}
+	return false;
 }
