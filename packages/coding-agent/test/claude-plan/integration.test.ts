@@ -12,9 +12,11 @@ import {
 	type AssistantMessage,
 	type Context,
 	fauxAssistantMessage,
+	fauxToolCall,
 	getModel,
 	type Model,
 	registerFauxProvider,
+	Type,
 	type Usage,
 } from "@relay/ai";
 import { QueueStore, runSupervisor } from "@relay/supervisor";
@@ -521,6 +523,51 @@ describe("a plan limit in the queue", () => {
 				nextStep: "Close that Relay session, or let it finish, then run `relay queue run` again",
 			},
 		});
+	});
+});
+
+describe("a stop at a turn boundary", () => {
+	let harness: Harness | undefined;
+
+	afterEach(() => {
+		harness?.cleanup();
+		harness = undefined;
+	});
+
+	it("lands before the next Claude plan request, as the queue's pause, BLOCKED.md and turn budget expect", async () => {
+		harness = await createHarness({
+			provider: "claude-plan",
+			// The session's own work on turn_end (extensions, persistence) takes a moment, as it does in a real run.
+			extensionFactories: [
+				(pi) => {
+					pi.on("turn_end", async () => {
+						await new Promise((resolve) => setTimeout(resolve, 50));
+					});
+				},
+			],
+			tools: [
+				{
+					name: "step",
+					label: "step",
+					description: "Does one step.",
+					parameters: Type.Object({}),
+					execute: async () => ({ content: [{ type: "text", text: "done" }], details: {} }),
+				},
+			],
+		});
+		const session = harness.session;
+		// What the queue's task runner does: it stops the session from its turn_end listener.
+		session.subscribe((event) => {
+			if (event.type === "turn_end") void session.abort();
+		});
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("step", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage("a request nobody asked for"),
+		]);
+		await session.prompt("Take one step.");
+		await session.waitForIdle();
+		expect(harness.faux.state.callCount).toBe(1);
+		expect(session.messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult"]);
 	});
 });
 
