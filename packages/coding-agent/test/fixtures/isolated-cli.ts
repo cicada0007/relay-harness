@@ -4,7 +4,7 @@
  * non-loopback connection in every process the CLI starts (daemon and workers too). Nothing reaches the network.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -184,9 +184,76 @@ export async function runLoopbackGuardProbe(workspace: IsolatedCliWorkspace): Pr
 	return stdout;
 }
 
-/** Kills leftover CLI processes, shuts down every scratch daemon and removes every scratch root. Call in afterEach. */
+const delay = (ms: number) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+
+/** Every descendant of `pid` (daemon workers, their kernels), by parent pid. Pids only; never arguments. */
+function descendantPids(pid: number): number[] {
+	const found: number[] = [];
+	const pending = [pid];
+	while (pending.length > 0) {
+		const parent = pending.pop()!;
+		const listed = spawnSync("pgrep", ["-P", String(parent)], { encoding: "utf8" });
+		for (const line of (listed.stdout ?? "").split("\n")) {
+			const child = Number.parseInt(line, 10);
+			if (child > 0 && !found.includes(child)) {
+				found.push(child);
+				pending.push(child);
+			}
+		}
+	}
+	return found;
+}
+
+function isAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/** Waits up to `timeoutMs` for every pid to exit, then SIGKILLs any still running and waits for those too. */
+async function waitForExit(pids: readonly number[], timeoutMs: number): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (pids.some(isAlive) && Date.now() < deadline) await delay(25);
+	const stuck = pids.filter(isAlive);
+	for (const pid of stuck) {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// Exited meanwhile.
+		}
+	}
+	const killDeadline = Date.now() + 2000;
+	while (stuck.some(isAlive) && Date.now() < killDeadline) await delay(25);
+}
+
+/**
+ * Removes a scratch root. A process that just exited may still have a write in flight (CI saw ENOTEMPTY from rmdir),
+ * so the removal is retried, bounded, rather than failing the test that used the root.
+ */
+async function removeRoot(root: string): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (attempt >= 20 || (code !== "ENOTEMPTY" && code !== "EBUSY" && code !== "EPERM")) throw error;
+			await delay(100);
+		}
+	}
+}
+
+/**
+ * Kills leftover CLI processes, shuts down every scratch daemon, waits (bounded) for every process they started to
+ * exit, and removes every scratch root. Call in afterEach.
+ */
 export async function cleanupIsolatedCli(): Promise<void> {
+	const exiting: number[] = [];
 	for (const child of children) {
+		if (child.pid !== undefined) exiting.push(child.pid, ...descendantPids(child.pid));
 		if (child.exitCode === null && child.signalCode === null) {
 			child.kill("SIGKILL");
 		}
@@ -196,6 +263,10 @@ export async function cleanupIsolatedCli(): Promise<void> {
 		const client = new DaemonClient(socketPath);
 		try {
 			await client.connect(500);
+			const supervisorPid = client.hello?.supervisorPid;
+			if (supervisorPid !== undefined && supervisorPid !== process.pid) {
+				exiting.push(supervisorPid, ...descendantPids(supervisorPid));
+			}
 			await client.request({ type: "shutdown" }, 5000);
 		} catch {
 			// The daemon may never have published its socket.
@@ -203,12 +274,14 @@ export async function cleanupIsolatedCli(): Promise<void> {
 			client.close();
 		}
 		for (let attempt = 0; attempt < 50 && existsSync(socketPath); attempt++) {
-			await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+			await delay(20);
 		}
 	}
 	daemonSockets.clear();
+	// The daemon, its workers and any CLI child may still be writing into the roots: let them finish first.
+	await waitForExit([...new Set(exiting)], 10_000);
 	for (const root of tempRoots) {
-		rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+		await removeRoot(root);
 	}
 	tempRoots.clear();
 }
