@@ -105,9 +105,11 @@ export const FIRST_RUN_API_KEY_PROVIDERS: ReadonlyArray<string> = ["anthropic", 
  * amazon-bedrock and google-vertex are deliberately absent: their real setup runs
  * outside this process (`gcloud auth application-default login`, AWS credentials),
  * so offering them here would promise a sign-in this dialog cannot finish.
+ *
+ * The Claude Pro/Max sign-in is absent since 0.6.102: it is being retired and takes
+ * no new sign-ins (core/anthropic-subscription.ts). Anthropic is on the API-key row.
  */
 export const RECOMMENDED_CONNECT_PROVIDERS: ReadonlyArray<{ id: string; authType: "oauth" | "api_key" }> = [
-	{ id: "anthropic", authType: "oauth" },
 	{ id: "openai-codex", authType: "oauth" },
 	{ id: "github-copilot", authType: "oauth" },
 ];

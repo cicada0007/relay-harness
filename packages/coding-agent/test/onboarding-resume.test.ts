@@ -164,7 +164,6 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		host.getCurrentModel = () => current;
 		host.createAuthFlows = () => ({
 			getLoginProviderOptions: () => [
-				{ id: "anthropic", name: "Anthropic", authType: "oauth" },
 				{ id: "openai-codex", name: "ChatGPT", authType: "oauth" },
 				{ id: "github-copilot", name: "GitHub Copilot", authType: "oauth" },
 				{ id: "openai", name: "OpenAI", authType: "api_key" },
@@ -328,7 +327,8 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 	it("opens the key providers, masked entry next, from the API-key row, and goes on as a sign-in does", async () => {
 		const first = await start(false);
 		const menu = first.menu();
-		for (let row = 0; row < 3; row++) menu.handleInput("\x1b[B");
+		// Two subscription rows (ChatGPT, GitHub Copilot), then the API-key row.
+		for (let row = 0; row < 2; row++) menu.handleInput("\x1b[B");
 		menu.handleInput("\r");
 		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("choose"));
 		expect(first.loginProvider).not.toHaveBeenCalled();

@@ -1,0 +1,3 @@
+- Changed the Claude Pro/Max sign-in to take no new sign-ins: `/login`, first run and `relay panel` no longer offer it, and a sign-in already stored keeps working for current models. Use an Anthropic API key, Bedrock or OpenRouter instead; a Claude plan sign-in returns in a later release.
+- Changed Fable 5.1, Opus 5.5 and Sonnet 5.5 to show as unavailable on a Claude Pro/Max sign-in, with the reason, instead of failing at Anthropic: `/model` leaves them out, `--model`, `models.tiers` and the default model say why, and the model team takes the next model. With an Anthropic API key they are available as before.
+- Added a one-time notice for machines that still have the Claude Pro/Max sign-in, saying it is being retired and which models need an API key.

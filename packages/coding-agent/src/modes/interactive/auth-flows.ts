@@ -4,8 +4,9 @@ import { type DeviceCodeEnded, scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import {
+	ANTHROPIC_SIGN_IN_RETIRED,
 	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
-	ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE,
+	RETIRED_SIGN_INS,
 } from "../../core/anthropic-subscription.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import {
@@ -258,6 +259,10 @@ export class ProviderAuthFlows {
 
 	loginProvider(providerOption: AuthSelectorProvider): Promise<AuthenticationResult> {
 		const kind = providerOption.category === "service" ? "service" : "provider";
+		if (providerOption.authType === "oauth" && RETIRED_SIGN_INS.has(providerOption.id)) {
+			this.host.showError(ANTHROPIC_SIGN_IN_RETIRED);
+			return Promise.resolve({ status: "failed" });
+		}
 		if (providerOption.authType === "oauth") {
 			return this.showLoginDialog(providerOption.id, providerOption.name, kind);
 		}
@@ -319,14 +324,17 @@ export class ProviderAuthFlows {
 		const authStorage = this.host.modelRegistry.authStorage;
 		const oauthProviders = authStorage.getOAuthProviders();
 		const oauthProviderIds = new Set(oauthProviders.map((provider) => provider.id));
-		const options: AuthSelectorProvider[] = oauthProviders.map((provider) => ({
-			id: provider.id,
-			name: provider.name,
-			authType: "oauth",
-			signIn: provider.usesDeviceCode ? "device-code" : "browser",
-			// MCP integrations (mcp:<server>) are services, not model providers.
-			...(provider.id.startsWith("mcp:") ? { category: "service" as const } : {}),
-		}));
+		// A retired sign-in is not offered; its API key still is (isApiKeyLoginProvider), and a stored sign-in still works.
+		const options: AuthSelectorProvider[] = oauthProviders
+			.filter((provider) => !RETIRED_SIGN_INS.has(provider.id))
+			.map((provider) => ({
+				id: provider.id,
+				name: provider.name,
+				authType: "oauth",
+				signIn: provider.usesDeviceCode ? "device-code" : "browser",
+				// MCP integrations (mcp:<server>) are services, not model providers.
+				...(provider.id.startsWith("mcp:") ? { category: "service" as const } : {}),
+			}));
 
 		const modelProviders = new Set(this.host.modelRegistry.getAll().map((model) => model.provider));
 		for (const providerId of modelProviders) {
@@ -739,15 +747,6 @@ export class ProviderAuthFlows {
 						if (choice === "another_provider") return this.runLogin();
 						return { status: "cancelled" };
 					}
-				}
-				// D-54's notice, the panel's own sentence, before the browser opens: a Claude subscription used by a harness
-				// draws from extra usage. Enter goes on to the sign-in, which is unchanged; Esc cancels it.
-				if (providerId === "anthropic") {
-					await dialog.showContinueInfo([
-						theme.bold(theme.fg("text", "Before you sign in")),
-						theme.fg("text", ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE),
-						theme.fg("muted", `An API key bills your platform account instead: ${API_KEY_PATH}.`),
-					]);
 				}
 				noticeShown = true;
 			}

@@ -7344,8 +7344,11 @@ export class AgentSession {
 			throw new Error(`No API key for ${model.provider}/${model.id}`);
 		}
 		if (!(await this._modelRegistry.canUseModel(model))) {
+			const reason = this._modelRegistry.getUnavailableReason(model);
 			throw new Error(
-				`Model "${model.provider}/${model.id}" is not available with the credentials configured for it.`,
+				reason
+					? `${model.provider}/${model.id} ${reason}.`
+					: `Model "${model.provider}/${model.id}" is not available with the credentials configured for it.`,
 			);
 		}
 
@@ -9220,7 +9223,7 @@ export class AgentSession {
 				refreshTools: () => this._refreshToolRegistry(),
 				getCommands,
 				setModel: async (model) => {
-					if (!this.modelRegistry.hasConfiguredAuth(model)) return false;
+					if (!(await this.modelRegistry.canUseModel(model))) return false;
 					await this.setModel(model);
 					return true;
 				},

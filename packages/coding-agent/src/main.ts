@@ -548,7 +548,15 @@ function buildSessionOptions(
 		if (resolved.error) {
 			diagnostics.push({ type: "error", message: resolved.error });
 		}
-		if (resolved.model) {
+		// A key passed with --api-key is the run's credential, so only without one can the stored credential refuse it.
+		const unavailable =
+			resolved.model && !config.apiKey ? modelRegistry.getUnavailableReason(resolved.model) : undefined;
+		if (resolved.model && unavailable) {
+			diagnostics.push({
+				type: "error",
+				message: `${resolved.model.provider}/${resolved.model.id} ${unavailable}.`,
+			});
+		} else if (resolved.model) {
 			options.model = resolved.model;
 			// Allow "--model <pattern>:<thinking>" as a shorthand.
 			// Explicit --thinking still takes precedence (applied later).
@@ -836,11 +844,12 @@ async function resolvePreparedStartupModel(options: {
 
 	if (!model && hasExistingSession && existingSession.model) {
 		const restoredModel = modelRegistry.find(existingSession.model.provider, existingSession.model.modelId);
-		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel)) {
+		const unavailable = restoredModel ? modelRegistry.getUnavailableReason(restoredModel) : undefined;
+		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel) && !unavailable) {
 			model = restoredModel;
 		}
 		if (!model) {
-			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}`;
+			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}${unavailable ? `: it ${unavailable}` : ""}`;
 		}
 	}
 
@@ -870,6 +879,8 @@ async function resolvePreparedStartupModel(options: {
 			modelFallbackMessage = formatNoModelsAvailableMessage();
 		} else if (modelFallbackMessage) {
 			modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
+		} else {
+			modelFallbackMessage = result.fallbackMessage;
 		}
 	}
 

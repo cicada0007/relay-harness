@@ -345,14 +345,19 @@ export class QueueRouter implements TaskRouter {
 }
 
 /**
- * Says why a model cannot run, when the account's own catalog lists other models of its provider and not this one: a
- * ChatGPT account, for one, runs only some Codex models. A provider with no runnable model at all is not judged, since
- * its catalog may simply have failed to load.
+ * Says why a model cannot run: the registry's own reason (a model a Claude Pro/Max sign-in cannot run), or the account's
+ * own catalog listing other models of its provider and not this one: a ChatGPT account, for one, runs only some Codex
+ * models. A provider with no runnable model at all is not judged, since its catalog may simply have failed to load.
  */
 async function unrunnable(registry: ModelRegistry): Promise<(name: string) => string | undefined> {
 	const runnable = (await registry.getExecutableModels()).map(modelName);
 	return (name) => {
-		const provider = name.slice(0, name.indexOf("/") + 1);
+		const slash = name.indexOf("/");
+		const unavailable = registry.getUnavailableReason({ provider: name.slice(0, slash), id: name.slice(slash + 1) });
+		if (unavailable) {
+			return `${unavailable}.`;
+		}
+		const provider = name.slice(0, slash + 1);
 		const sameProvider = runnable.filter((candidate) => candidate.startsWith(provider));
 		if (sameProvider.length === 0 || sameProvider.includes(name)) {
 			return undefined;
