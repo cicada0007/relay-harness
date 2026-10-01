@@ -34,6 +34,9 @@ import {
 	type SimpleStreamOptions,
 } from "@relay/ai";
 import { scrubSecrets } from "@relay/ai/oauth";
+import { type ClaudePlanConnectionCheckOptions, checkClaudePlanConnection } from "./claude-plan/auth.js";
+import { CLAUDE_PLAN_PROVIDER } from "./claude-plan/provider.js";
+import { getModelCatalogCachePath } from "./model-catalog-cache.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { defaultModelPerProvider } from "./model-resolver.js";
 import { ModelHealth, modelName, modelRefusal, TEAM_CANDIDATES } from "./model-team.js";
@@ -86,6 +89,10 @@ export interface ProviderCheckOptions extends ProviderCheckRunOptions {
 	timeoutMs?: number;
 	complete?: ProviderCheckCompletion;
 	now?: () => number;
+	/** The `claude.executable` setting, for the Claude plan route's check. */
+	claudeExecutable?: string;
+	/** The Claude plan route's check, which makes no model call; tests pass a stand-in. */
+	checkClaudePlan?: (options: ClaudePlanConnectionCheckOptions) => Promise<ProviderCheck | undefined>;
 }
 
 /**
@@ -141,6 +148,19 @@ export async function checkProviderConnection(options: ProviderCheckOptions): Pr
 	const now = options.now ?? Date.now;
 	const complete = options.complete ?? completeSimple;
 	const timeoutMs = options.timeoutMs ?? PROVIDER_CHECK_TIMEOUT_MS;
+	if (provider === CLAUDE_PLAN_PROVIDER) {
+		// The Claude plan route is checked through Claude Code's own start-up answer, never with a model call.
+		const check = await (options.checkClaudePlan ?? checkClaudePlanConnection)({
+			...(options.agentDir
+				? { agentDir: options.agentDir, catalogPath: getModelCatalogCachePath(options.agentDir) }
+				: {}),
+			...(options.claudeExecutable ? { executableOverride: options.claudeExecutable } : {}),
+			...(options.signal ? { signal: options.signal } : {}),
+			timeoutMs,
+			now,
+		});
+		return check ? record(options.agentDir, check) : undefined;
+	}
 	const health = options.agentDir ? ModelHealth.create(options.agentDir) : ModelHealth.inMemory();
 	if (options.signal?.aborted) return undefined;
 

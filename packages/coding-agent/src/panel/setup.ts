@@ -19,6 +19,12 @@ import {
 	RETIRED_SIGN_INS,
 } from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
+import { CLAUDE_PLAN_NOTICE } from "../core/claude-plan/auth.js";
+import {
+	CLAUDE_PLAN_LOGIN_COMMAND,
+	CLAUDE_PLAN_PROVIDER,
+	CLAUDE_PLAN_PROVIDER_NAME,
+} from "../core/claude-plan/provider.js";
 import type { ModelRegistry } from "../core/model-registry.js";
 import { describeProviderCheck, type ProviderCheck, type ProviderCheckRunOptions } from "../core/provider-check.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../core/provider-display-names.js";
@@ -166,7 +172,11 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 	const ids = [...new Set([...recommended, ...oauth, ...authStorage.list(), ...configured])].filter(
 		(id) => recommended.includes(id) || withModels.has(id),
 	);
+	// The registry lists claude-plan models only while that route is on (RELAY_CLAUDE_PLAN=1, not switched off).
+	const claudePlan = withModels.has(CLAUDE_PLAN_PROVIDER);
+	if (claudePlan && !ids.includes(CLAUDE_PLAN_PROVIDER)) ids.push(CLAUDE_PLAN_PROVIDER);
 	return ids.map((id) => {
+		if (id === CLAUDE_PLAN_PROVIDER) return claudePlanProvider(authStorage);
 		const status = authStorage.getAuthStatus(id);
 		const stored = authStorage.get(id);
 		const via: PanelProvider["via"] = !status.configured
@@ -190,6 +200,25 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 			...(via === "subscription" && SUBSCRIPTION_NOTICES[id] ? { notice: SUBSCRIPTION_NOTICES[id] } : {}),
 		};
 	});
+}
+
+/**
+ * The Claude plan route as the panel shows it: connected or not, and the terminal command that signs in, since the
+ * panel cannot run Claude Code's browser sign-in.
+ */
+function claudePlanProvider(authStorage: AuthStorage): PanelProvider {
+	const connected = authStorage.get(CLAUDE_PLAN_PROVIDER)?.type === "external";
+	return {
+		id: CLAUDE_PLAN_PROVIDER,
+		name: CLAUDE_PLAN_PROVIDER_NAME,
+		connected,
+		...(connected ? { via: "subscription" as const } : {}),
+		recommended: false,
+		notice: connected
+			? `Connected through your Claude Code sign-in. ${CLAUDE_PLAN_NOTICE}`
+			: `Not signed in. The panel cannot run Claude Code's browser sign-in: run ${CLAUDE_PLAN_LOGIN_COMMAND} in a terminal. ${CLAUDE_PLAN_NOTICE}`,
+		signInCommand: CLAUDE_PLAN_LOGIN_COMMAND,
+	};
 }
 
 /** The API-key row's platforms that this build has models for, in PLAN F1's order. */
@@ -339,6 +368,11 @@ export class ProviderSignIns {
 	start(providerId: string): ProviderSignInView {
 		if (RETIRED_SIGN_INS.has(providerId)) {
 			throw new Error(ANTHROPIC_SIGN_IN_RETIRED);
+		}
+		if (providerId === CLAUDE_PLAN_PROVIDER) {
+			throw new Error(
+				`The ${CLAUDE_PLAN_PROVIDER_NAME} signs in through Claude Code in a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`,
+			);
 		}
 		const provider = this.authStorage.getOAuthProviders().find((candidate) => candidate.id === providerId);
 		if (!provider) {

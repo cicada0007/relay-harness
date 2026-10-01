@@ -33,7 +33,27 @@ export interface SdkQuery extends AsyncGenerator<SdkMessage, void> {
 	setModel(model?: string): Promise<void>;
 	streamInput(stream: AsyncIterable<SdkUserMessage>): Promise<void>;
 	accountInfo(): Promise<SdkAccountInfo>;
+	/** The CLI's answer to the SDK's `initialize` request: account and models, with no model call. */
+	initializationResult(): Promise<SdkInitializationResult>;
+	supportedModels(): Promise<SdkModelInfo[]>;
 	close(): void;
+}
+
+/** ModelInfo: one row of the CLI's model list. */
+export interface SdkModelInfo {
+	value: string;
+	/** The wire model id an alias row resolves to (`sonnet` -> `claude-sonnet-5-5`). */
+	resolvedModel?: string;
+	displayName: string;
+	description: string;
+	[field: string]: unknown;
+}
+
+/** SDKControlInitializeResponse, the fields Relay reads. */
+export interface SdkInitializationResult {
+	models: SdkModelInfo[];
+	account: SdkAccountInfo;
+	[field: string]: unknown;
 }
 
 /** AccountInfo: who the binary is signed in as and which credential it uses. */
@@ -43,6 +63,8 @@ export interface SdkAccountInfo {
 	subscriptionType?: string;
 	tokenSource?: string;
 	apiKeySource?: string;
+	/** "firstParty" for Anthropic itself; "bedrock", "vertex", "foundry", ..., or "gateway" otherwise. */
+	apiProvider?: string;
 	[field: string]: unknown;
 }
 

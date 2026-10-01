@@ -35,6 +35,7 @@ export type TelemetryOnboardingOutcome = "success" | "error" | "aborted";
 export type TelemetryAuthCategory =
 	| "oauth"
 	| "api_key"
+	| "external"
 	| "runtime_api_key"
 	| "environment"
 	| "models_json"

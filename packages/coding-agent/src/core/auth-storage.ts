@@ -30,7 +30,22 @@ export type OAuthCredential = {
 	type: "oauth";
 } & OAuthCredentials;
 
-export type AuthCredential = ApiKeyCredential | OAuthCredential;
+/**
+ * A sign-in another program owns, recorded so Relay knows to use it: no secret is stored. Today only the Claude plan
+ * route (`claude-plan`), whose login is the person's own Claude Code login (core/claude-plan/auth.ts).
+ */
+export type ExternalCredential = {
+	type: "external";
+	source: "claude-code";
+};
+
+export type AuthCredential = ApiKeyCredential | OAuthCredential | ExternalCredential;
+
+/**
+ * What getApiKey returns for an external credential, as getEnvApiKey does for ambient Vertex and Bedrock credentials:
+ * a non-empty value that says "configured" to every caller and is never sent anywhere as a key.
+ */
+export const EXTERNAL_CREDENTIAL_API_KEY = "<authenticated>";
 
 export type AuthStorageData = Record<string, AuthCredential>;
 
@@ -317,6 +332,9 @@ export class AuthStorage {
 				return resolvedKey === undefined ? undefined : `api_key:command:${credential.key}\0${resolvedKey}`;
 			}
 			return `api_key:${credential.key}\0${resolveConfigValue(credential.key) ?? ""}`;
+		}
+		if (credential.type === "external") {
+			return `external:${credential.source}`;
 		}
 		const provider = getOAuthProvider(providerId);
 		const apiKey = provider?.getApiKey(credential) ?? credential.access;
@@ -850,6 +868,15 @@ export class AuthStorage {
 						sourceToken: this.getAuthSourceTokenForCandidate(providerId, storedCandidate),
 					};
 				}
+			}
+		}
+		if (cred?.type === "external") {
+			const storedCandidate = this.getStoredAuthCandidate(providerId);
+			if (storedCandidate && !this.isAuthSourceStale(providerId, storedCandidate)) {
+				return {
+					apiKey: EXTERNAL_CREDENTIAL_API_KEY,
+					sourceToken: this.getAuthSourceTokenForCandidate(providerId, storedCandidate),
+				};
 			}
 		}
 		// Stored auth wins over environment variables.

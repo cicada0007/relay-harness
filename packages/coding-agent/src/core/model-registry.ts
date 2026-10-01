@@ -34,6 +34,14 @@ import {
 	signInRefusesModel,
 } from "./anthropic-subscription.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
+import {
+	CLAUDE_PLAN_PROVIDER,
+	CLAUDE_PLAN_PROVIDER_NAME,
+	claudePlanModels,
+	claudePlanUnavailableReason,
+	isClaudePlanActive,
+	registerClaudePlanApiProvider,
+} from "./claude-plan/provider.js";
 import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
 import {
@@ -287,6 +295,9 @@ export function catalogUnavailableReason(model: object): string | undefined {
 	return typeof reason === "string" && reason.length > 0 ? reason : undefined;
 }
 
+/** Why a model cannot run (a sentence predicate such as "needs …"), or undefined when this source has no objection. */
+export type UnavailableReasonSource = (model: Pick<Model<Api>, "provider" | "id">) => string | undefined;
+
 /** What is said when a model that cannot run is asked for: `--model`, `/model`, the Models tab and the session. */
 export function describeUnavailableModel(model: Pick<Model<Api>, "provider" | "id">, reason: string): string {
 	return `${model.provider}/${model.id} ${reason}.`;
@@ -453,6 +464,7 @@ export class ModelRegistry {
 	private registeredProviders: Map<string, ProviderConfigInput> = new Map();
 	private openAICodexModelsCache: { authFingerprint: string; modelIds: Set<string>; refreshedAt: number } | undefined;
 	private loadError: string | undefined = undefined;
+	private unavailableReasonSources: UnavailableReasonSource[] = [];
 
 	/** Re-register dynamic OAuth providers (e.g. user MCP servers) after refresh() resets the registry. */
 	private onOAuthProvidersReset?: () => void;
@@ -462,6 +474,8 @@ export class ModelRegistry {
 		private modelsJsonPath: string | undefined,
 		private catalogPath: string | undefined,
 	) {
+		// A claude-plan model the Claude Code binary is too old for (core/claude-plan/provider.ts).
+		this.addUnavailableReasonSource((model) => claudePlanUnavailableReason(model));
 		this.loadModels();
 	}
 
@@ -540,7 +554,7 @@ export class ModelRegistry {
 		}
 
 		const builtInModels = this.loadBuiltInModels(overrides, modelOverrides);
-		let combined = this.mergeCustomModels(builtInModels, customModels);
+		let combined = this.withClaudePlanModels(this.mergeCustomModels(builtInModels, customModels), builtInModels);
 
 		for (const oauthProvider of this.authStorage.getOAuthProviders()) {
 			const cred = this.authStorage.get(oauthProvider.id);
@@ -550,6 +564,13 @@ export class ModelRegistry {
 		}
 
 		this.models = combined;
+	}
+
+	/** With the Claude plan route on, its api is registered and the anthropic catalogue is listed again under it. */
+	private withClaudePlanModels(models: Model<Api>[], builtInModels: Model<Api>[]): Model<Api>[] {
+		if (!isClaudePlanActive({ catalogPath: this.catalogPath })) return models;
+		registerClaudePlanApiProvider();
+		return [...models.filter((model) => model.provider !== CLAUDE_PLAN_PROVIDER), ...claudePlanModels(builtInModels)];
 	}
 
 	/**
@@ -776,7 +797,10 @@ export class ModelRegistry {
 	getAvailable(): Model<Api>[] {
 		const onClaudeSignIn = this.usesClaudeSignIn();
 		return this.models.filter(
-			(model) => this.hasConfiguredAuth(model) && !(onClaudeSignIn && this.refusedOnClaudeSignIn(model)),
+			(model) =>
+				this.hasConfiguredAuth(model) &&
+				!(onClaudeSignIn && this.refusedOnClaudeSignIn(model)) &&
+				!this.reasonFromSources(model),
 		);
 	}
 
@@ -786,7 +810,28 @@ export class ModelRegistry {
 	 * sign-in is the Anthropic credential in use. With an Anthropic API key the same model is available.
 	 */
 	getUnavailableReason(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
-		return this.refusedOnClaudeSignIn(model) && this.usesClaudeSignIn() ? ANTHROPIC_SIGN_IN_MODEL_REASON : undefined;
+		if (this.refusedOnClaudeSignIn(model) && this.usesClaudeSignIn()) return ANTHROPIC_SIGN_IN_MODEL_REASON;
+		return this.reasonFromSources(model);
+	}
+
+	private reasonFromSources(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
+		for (const source of this.unavailableReasonSources) {
+			const reason = source(model);
+			if (reason) return reason;
+		}
+		return undefined;
+	}
+
+	/**
+	 * Adds a source of reasons a model cannot run although its provider has credentials: the model is then listed as
+	 * unavailable with the reason (getUnavailableModels, the catalog), refused by name, and never picked. Returns a
+	 * function that removes the source.
+	 */
+	addUnavailableReasonSource(source: UnavailableReasonSource): () => void {
+		this.unavailableReasonSources.push(source);
+		return () => {
+			this.unavailableReasonSources = this.unavailableReasonSources.filter((candidate) => candidate !== source);
+		};
 	}
 
 	private refusedOnClaudeSignIn(model: Pick<Model<Api>, "provider" | "id">): boolean {
@@ -810,10 +855,14 @@ export class ModelRegistry {
 	 * `unavailableReason`. Listed for a person, never picked: getAvailable() leaves them out.
 	 */
 	getUnavailableModels(): ModelCatalogEntry[] {
-		if (!this.usesClaudeSignIn()) return [];
-		return this.models
-			.filter((model) => this.refusedOnClaudeSignIn(model) && this.hasConfiguredAuth(model))
-			.map((model) => ({ ...model, unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON }));
+		const onClaudeSignIn = this.usesClaudeSignIn();
+		return this.models.flatMap((model) => {
+			const unavailableReason =
+				onClaudeSignIn && this.refusedOnClaudeSignIn(model)
+					? ANTHROPIC_SIGN_IN_MODEL_REASON
+					: this.reasonFromSources(model);
+			return unavailableReason && this.hasConfiguredAuth(model) ? [{ ...model, unavailableReason }] : [];
+		});
 	}
 
 	async refreshModelCatalog(): Promise<ModelCatalogSnapshot> {
@@ -1257,6 +1306,7 @@ export class ModelRegistry {
 			registeredProvider?.oauth?.name ??
 			oauthProvider?.name ??
 			BUILT_IN_PROVIDER_DISPLAY_NAMES[provider] ??
+			(provider === CLAUDE_PLAN_PROVIDER ? CLAUDE_PLAN_PROVIDER_NAME : undefined) ??
 			provider
 		);
 	}

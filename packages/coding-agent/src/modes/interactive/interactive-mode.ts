@@ -77,6 +77,7 @@ import {
 } from "../../core/agent-traces.js";
 import { takeAnthropicSignInRetiringNotice } from "../../core/anthropic-subscription.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import { CLAUDE_PLAN_PROVIDER } from "../../core/claude-plan/provider.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -2004,6 +2005,8 @@ export class InteractiveMode {
 			.getLoginProviderOptions()
 			.filter((option) => (option.category ?? "provider") === "provider");
 		const connectOptions = getConnectProviderOptions(allProviderOptions);
+		// Present only while the Claude plan route is on; first run lists it after the API-key row.
+		const claudePlanOption = allProviderOptions.find((option) => option.id === CLAUDE_PLAN_PROVIDER);
 
 		return new Promise((resolve) => {
 			let handle: OverlayHandle | undefined;
@@ -2254,6 +2257,7 @@ export class InteractiveMode {
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
 				onSkip: () => finish("not_now"),
+				...(claudePlanOption ? { onClaudePlan: () => connect(claudePlanOption) } : {}),
 				...(noBrowser ? { noBrowserSubtitle: noBrowserLead(noBrowser) } : {}),
 				onSelectModel: (model) => {
 					void (async () => {
@@ -9435,9 +9439,32 @@ export class InteractiveMode {
 					registry: this.modelRegistry,
 					provider: providerId,
 					agentDir: getAgentDir(),
+					claudeExecutable: this.settingsManager.getClaudeExecutable(),
 					...options,
 				}),
+			// Only reachable while the Claude plan route is on: its /login row exists only then.
+			claudePlan: {
+				agentDir: getAgentDir(),
+				executableOverride: () => this.settingsManager.getClaudeExecutable(),
+				npmCommand: () => this.settingsManager.getNpmCommand(),
+				runInTerminal: (run) => this.runWithTerminalHandedOver(run),
+			},
 		});
+	}
+
+	/** Stops the TUI so a child program owns the terminal (Claude Code's own sign-in), then restores it. */
+	private async runWithTerminalHandedOver<T>(run: () => Promise<T>): Promise<T> {
+		await this.ui.terminal.drainInput(1000).catch(() => undefined);
+		this.ui.stop();
+		try {
+			return await run();
+		} finally {
+			this.ui.start();
+			if (this.fullscreenEnabled) {
+				this.applyFullscreen(true);
+			}
+			this.ui.requestRender(true);
+		}
 	}
 
 	private async handleMcpCommand(args: string | undefined): Promise<void> {

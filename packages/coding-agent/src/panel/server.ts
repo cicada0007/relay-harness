@@ -128,6 +128,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 					registry: setup.modelRegistry,
 					provider: providerId,
 					agentDir: options.agentDir,
+					claudeExecutable: setup.settingsManager.getClaudeExecutable(),
 					...run,
 				}),
 		);
