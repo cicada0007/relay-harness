@@ -21,15 +21,17 @@ import {
 import { Type } from "typebox";
 import { expect } from "vitest";
 import type { AgentSession } from "../../../src/core/agent-session.js";
+import { deleteClaudePlanTranscripts } from "../../../src/core/claude-plan/cleanup.js";
 import { CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE } from "../../../src/core/claude-plan/conversation-events.js";
 import { readClaudePlanState, reseedPreamble } from "../../../src/core/claude-plan/lineage.js";
 import { getClaudePlanConversationRegistry } from "../../../src/core/claude-plan/registry.js";
-import { claudeTranscriptHasEntry } from "../../../src/core/claude-plan/transcripts.js";
+import { claudeTranscriptHasEntry, findClaudeTranscript } from "../../../src/core/claude-plan/transcripts.js";
 import { CLAUDE_PLAN_UNATTENDED_REFUSED, isClaudePlanModel } from "../../../src/core/claude-plan/unattended.js";
 import type { ToolDefinition } from "../../../src/core/extensions/index.js";
 import { CONSULT_SYSTEM_PROMPT } from "../../../src/core/queue/decider.js";
 import { DeciderBudget } from "../../../src/core/queue/router.js";
 import { QueueTaskRunner } from "../../../src/core/queue/task-runner.js";
+import { deleteSessionFile } from "../../../src/core/session-file-actions.js";
 import type { ScriptedReply } from "../fakes/frames.js";
 import type { MockResponse } from "../fakes/mock-messages-server.js";
 import {
@@ -958,6 +960,30 @@ export const scenarios: Scenario[] = [
 				toolResultContent: content.filter((block) => !isClaudeCodeAddition(block)).map((block) => block.type),
 			};
 			session.dispose();
+			if (isPlan(world)) {
+				// Deleting the Relay session deletes the image Claude Code kept, with its transcript (privacy).
+				const imageFile = /\[Image: source: ([^\]]+)\]/.exec(String(content.at(-1)?.text))?.[1];
+				expect(imageFile && existsSync(imageFile)).toBe(true);
+				const sdkSessionId = readClaudePlanState(
+					session.messages.filter((message) => message.role === "assistant").at(-1) as AssistantMessage,
+				)?.sdkSessionId;
+				expect(sdkSessionId).toBeDefined();
+				const previousConfig = process.env.CLAUDE_CONFIG_DIR;
+				process.env.CLAUDE_CONFIG_DIR = world.configDir; // the in-process SDK reads it, as the child did
+				try {
+					const result = await deleteSessionFile(session.sessionManager.getSessionFile()!, {
+						sessionsRoot: world.sessionsDir,
+						deleteClaudePlanTranscripts: (ids) =>
+							deleteClaudePlanTranscripts(ids, { agentDir: world.agentDir, configDir: world.configDir }),
+					});
+					expect(result.ok).toBe(true);
+				} finally {
+					if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+					else process.env.CLAUDE_CONFIG_DIR = previousConfig;
+				}
+				expect(existsSync(imageFile!)).toBe(false);
+				expect(findClaudeTranscript(world.configDir, sdkSessionId!)).toBeUndefined();
+			}
 			return checkpoints;
 		},
 	},

@@ -1147,6 +1147,7 @@ describe("deleting a session whose /fork copy still resumes its Claude Code tran
 					deleteClaudePlanTranscripts: async (ids) => {
 						asked.push(ids);
 						return deleteClaudePlanTranscripts(ids, {
+							configDir,
 							loadDeleteSession: async () => async (id) => rmSync(findClaudeTranscript(configDir, id)!),
 						});
 					},

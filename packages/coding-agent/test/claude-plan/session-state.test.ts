@@ -3,7 +3,7 @@
  * `claude_plan_conversation` entries AgentSession records, transcript deletion with the Relay session, and the
  * compaction reserve on the Claude plan route.
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AssistantMessage } from "@relay/ai";
@@ -137,23 +137,66 @@ describe("claude-plan session state", () => {
 	});
 
 	it("deleteClaudePlanTranscripts calls the SDK's deleteSession in the workspace and ignores failures", async () => {
-		const calls: Array<[string, unknown]> = [];
-		const deleted = await deleteClaudePlanTranscripts(["a", "b"], {
-			agentDir: "/agent",
-			loadDeleteSession: async () => async (id, options) => {
-				calls.push([id, options]);
-				if (id === "b") throw new Error("not found");
-			},
-		});
-		expect(deleted).toEqual(["a"]);
-		expect(calls).toEqual([
-			["a", { dir: join("/agent", "claude-plan", "workspace") }],
-			["b", { dir: join("/agent", "claude-plan", "workspace") }],
-		]);
-		expect(await deleteClaudePlanTranscripts(["a"], { loadDeleteSession: async () => undefined })).toEqual([]);
+		const a = "0a0a0a0a-1111-4222-8333-444455556666";
+		const b = "0b0b0b0b-1111-4222-8333-444455556666";
+		const empty = mkdtempSync(join(tmpdir(), "cp-config-"));
+		try {
+			const calls: Array<[string, unknown]> = [];
+			const deleted = await deleteClaudePlanTranscripts([a, b, "not-a-session-id"], {
+				agentDir: "/agent",
+				configDir: empty,
+				loadDeleteSession: async () => async (id, options) => {
+					calls.push([id, options]);
+					if (id === b) throw new Error("not found");
+				},
+			});
+			expect(deleted).toEqual([a]);
+			expect(calls).toEqual([
+				[a, { dir: join("/agent", "claude-plan", "workspace") }],
+				[b, { dir: join("/agent", "claude-plan", "workspace") }],
+			]);
+			expect(
+				await deleteClaudePlanTranscripts([a], { configDir: empty, loadDeleteSession: async () => undefined }),
+			).toEqual([]);
+		} finally {
+			rmSync(empty, { recursive: true, force: true });
+		}
 		expect(claudePlanSessionIdsIn(`{"sdkSessionId":"${SDK_SESSION}"} {"sdkSessionId":"${SDK_SESSION}"}`)).toEqual([
 			SDK_SESSION,
 		]);
+	});
+
+	it("removes the transcript folder and its tool-result images when the SDK cannot (route off, no runtime, empty transcript)", async () => {
+		const configDir = mkdtempSync(join(tmpdir(), "cp-config-"));
+		try {
+			const project = join(configDir, "projects", "-agent-claude-plan-workspace");
+			const gone = "0c0c0c0c-1111-4222-8333-444455556666";
+			const kept = "0d0d0d0d-1111-4222-8333-444455556666";
+			for (const id of [gone, kept]) {
+				mkdirSync(join(project, id, "tool-results"), { recursive: true });
+				writeFileSync(join(project, id, "tool-results", "mcp-relay-blob-1.png"), "png");
+				writeFileSync(join(project, `${id}.jsonl`), "");
+			}
+			// No runtime: nothing to ask the SDK, and the leftovers are removed directly.
+			expect(
+				await deleteClaudePlanTranscripts([gone], { configDir, loadDeleteSession: async () => undefined }),
+			).toEqual([gone]);
+			expect(existsSync(join(project, gone))).toBe(false);
+			expect(existsSync(join(project, `${gone}.jsonl`))).toBe(false);
+			// The SDK skips an empty transcript ("not found") and leaves its folder: it is removed after it.
+			expect(
+				await deleteClaudePlanTranscripts([kept], {
+					configDir,
+					loadDeleteSession: async () => async () => {
+						throw new Error("Session not found in project directory");
+					},
+				}),
+			).toEqual([kept]);
+			expect(existsSync(join(project, kept, "tool-results"))).toBe(false);
+			expect(readdirSync(project)).toEqual([]);
+		} finally {
+			rmSync(configDir, { recursive: true, force: true });
+		}
 	});
 
 	it("reserves 8k more tokens before compaction on the Claude plan route only", () => {
