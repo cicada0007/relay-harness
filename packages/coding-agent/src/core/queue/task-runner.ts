@@ -453,7 +453,10 @@ export class QueueTaskRunner implements TaskRunner {
 				services,
 				sessionManager: factoryOptions.sessionManager,
 				sessionStartEvent: factoryOptions.sessionStartEvent,
-				model: modelSpec ? resolveModel(services.modelRegistry, modelSpec) : undefined,
+				// A pinned model that cannot run stops the attempt; it never falls back to the default model.
+				model: modelSpec
+					? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
+					: undefined,
 				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),

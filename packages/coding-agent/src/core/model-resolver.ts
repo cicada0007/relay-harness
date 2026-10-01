@@ -458,6 +458,49 @@ export function resolveCliModel(options: {
 	};
 }
 
+/**
+ * A model the person named cannot run. Session creation refuses to start with it rather than falling back to another
+ * model, which could be another provider's: their prompt and money would go somewhere they did not choose.
+ */
+export class RequestedModelError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "RequestedModelError";
+	}
+}
+
+/**
+ * Resolves a model the person named and says, in one line naming it, why it cannot run: not found, refused by the
+ * credential in use (`getUnavailableReason`), or, when `requireCredentials` is set, no credential for its provider. A
+ * key passed with `--api-key` is the run's credential, so with one the stored credential cannot refuse the model.
+ */
+export function resolveRequestedModel(options: {
+	cliProvider?: string;
+	cliModel: string;
+	modelRegistry: ModelRegistry;
+	apiKey?: string;
+	requireCredentials?: boolean;
+}): ResolveCliModelResult {
+	const { modelRegistry, apiKey } = options;
+	const resolved = resolveCliModel(options);
+	const model = resolved.model;
+	if (!model || apiKey) {
+		return resolved;
+	}
+	const unavailable = modelRegistry.getUnavailableReason(model);
+	if (unavailable) {
+		return { ...resolved, model: undefined, error: `${model.provider}/${model.id} ${unavailable}.` };
+	}
+	if (options.requireCredentials && !modelRegistry.hasConfiguredAuth(model)) {
+		return {
+			...resolved,
+			model: undefined,
+			error: `${model.provider}/${model.id} cannot run: no credentials for ${model.provider}. Start ${APP_NAME} and connect one with /login, or pass --api-key.`,
+		};
+	}
+	return resolved;
+}
+
 export interface InitialModelResult {
 	model: Model<Api> | undefined;
 	thinkingLevel: ThinkingLevel;
@@ -466,7 +509,7 @@ export interface InitialModelResult {
 
 /**
  * Find the initial model to use based on priority:
- * 1. CLI args (provider + model)
+ * 1. CLI args (model, optionally with provider); throws RequestedModelError when that model cannot run, never falls back
  * 2. First model from scoped models (if not continuing/resuming)
  * 3. Restored from session (if continuing/resuming)
  * 4. Saved default from settings
@@ -500,21 +543,18 @@ export async function findInitialModel(options: {
 		cachedAvailableModels ??= await modelRegistry.refreshAvailableModels();
 		return cachedAvailableModels;
 	};
-	if (cliProvider && cliModel) {
-		const resolved = resolveCliModel({
-			cliProvider,
-			cliModel,
-			modelRegistry,
-		});
-		if (resolved.error) {
-			log.error(resolved.error, { cliProvider, cliModel });
-			console.error(chalk.red(resolved.error));
-			process.exit(1);
+	if (cliModel) {
+		const resolved = resolveRequestedModel({ cliProvider, cliModel, modelRegistry });
+		if (!resolved.model) {
+			const message = resolved.error ?? `Model "${cliModel}" not found.`;
+			log.error(message, { cliProvider, cliModel });
+			throw new RequestedModelError(message);
 		}
-		const resolvedModel = resolved.model;
-		if (resolvedModel) {
-			return { model: resolvedModel, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
-		}
+		return {
+			model: resolved.model,
+			thinkingLevel: resolved.thinkingLevel ?? DEFAULT_THINKING_LEVEL,
+			fallbackMessage: undefined,
+		};
 	}
 	if (scopedModels.length > 0 && !isContinuing) {
 		return {

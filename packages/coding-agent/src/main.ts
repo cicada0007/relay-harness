@@ -59,8 +59,14 @@ import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
-import { describeUnavailableModel, type ModelRegistry } from "./core/model-registry.js";
-import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
+import type { ModelRegistry } from "./core/model-registry.js";
+import {
+	findInitialModel,
+	RequestedModelError,
+	resolveModelScope,
+	resolveRequestedModel,
+	type ScopedModel,
+} from "./core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import {
@@ -536,6 +542,8 @@ function buildSessionOptions(
 	options: CreateAgentSessionOptions;
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/** Why the model the person named cannot run; the session must not start on another one. */
+	modelError?: string;
 } {
 	const options: CreateAgentSessionOptions = {};
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
@@ -544,27 +552,25 @@ function buildSessionOptions(
 	// Model from CLI
 	// - supports --provider <name> --model <pattern>
 	// - supports --model <provider>/<pattern>
+	let modelError: string | undefined;
 	if (config.model) {
-		const resolved = resolveCliModel({
+		const resolved = resolveRequestedModel({
 			cliProvider: config.provider,
 			cliModel: config.model,
 			modelRegistry,
+			apiKey: config.apiKey,
+			// Print, JSON and RPC runs have no way to sign in, so a named model without credentials is refused at startup.
+			requireCredentials:
+				config.executionMode === "print" || config.executionMode === "json" || config.executionMode === "rpc",
 		});
 		if (resolved.warning) {
 			diagnostics.push({ type: "warning", message: resolved.warning });
 		}
 		if (resolved.error) {
+			modelError = resolved.error;
 			diagnostics.push({ type: "error", message: resolved.error });
 		}
-		// A key passed with --api-key is the run's credential, so only without one can the stored credential refuse it.
-		const unavailable =
-			resolved.model && !config.apiKey ? modelRegistry.getUnavailableReason(resolved.model) : undefined;
-		if (resolved.model && unavailable) {
-			diagnostics.push({
-				type: "error",
-				message: describeUnavailableModel(resolved.model, unavailable),
-			});
-		} else if (resolved.model) {
+		if (resolved.model) {
 			options.model = resolved.model;
 			// Allow "--model <pattern>:<thinking>" as a shorthand.
 			// Explicit --thinking still takes precedence (applied later).
@@ -628,7 +634,7 @@ function buildSessionOptions(
 		options.autonomous = mergeAutonomousConfig(undefined, config.autonomous);
 	}
 
-	return { options, cliThinkingFromModel, diagnostics };
+	return { options, cliThinkingFromModel, diagnostics, modelError };
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
@@ -718,6 +724,7 @@ interface PreparedRuntimeServices {
 	sessionOptions: CreateAgentSessionOptions;
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	modelError?: string;
 }
 
 export function daemonServerDefaultSessionConfig(config: AgentSessionRuntimeConfig): AgentSessionRuntimeConfig {
@@ -808,6 +815,7 @@ async function prepareRuntimeServices(options: {
 		options: sessionOptions,
 		cliThinkingFromModel,
 		diagnostics: sessionOptionDiagnostics,
+		modelError,
 	} = buildSessionOptions(
 		config,
 		scopedModels,
@@ -835,6 +843,7 @@ async function prepareRuntimeServices(options: {
 		sessionOptions,
 		cliThinkingFromModel,
 		diagnostics,
+		modelError,
 	};
 }
 
@@ -1396,6 +1405,11 @@ export async function main(args: string[], options?: MainOptions) {
 			sessionOptionsOverride: runtimeSessionOptions,
 		});
 		const { services, sessionOptions, diagnostics } = prepared;
+		// Diagnostics do not stop every caller (a daemon's create reply drops them), so a named model that cannot run
+		// stops the session here, before anything can fall back to another provider's model.
+		if (prepared.modelError && !runtimeSessionOptions?.model) {
+			throw new RequestedModelError(prepared.modelError);
+		}
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);
 
 		const created = await createAgentSessionFromServices({
@@ -1754,7 +1768,7 @@ export async function main(args: string[], options?: MainOptions) {
 			sessionConfig: defaultSessionConfig,
 		});
 	} catch (error) {
-		if (error instanceof SessionAlreadyActiveError) {
+		if (error instanceof SessionAlreadyActiveError || error instanceof RequestedModelError) {
 			console.error(chalk.red(`Error: ${error.message}`));
 			process.exit(1);
 		}

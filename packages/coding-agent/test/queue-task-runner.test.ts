@@ -330,6 +330,39 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
 	});
 
+	it("fails an attempt pinned to a model that cannot run before any model call, never on another model", async () => {
+		const savedKey = process.env.MISTRAL_API_KEY;
+		delete process.env.MISTRAL_API_KEY;
+		try {
+			faux.setResponses(replies(4));
+			await store.addTask({ title: "Anything", brief: "Anything" });
+			const runner = new QueueTaskRunner({
+				agentDir,
+				sessionDir: join(stateDir, "sessions"),
+				model: "mistral/devstral-medium-latest",
+				limits: { gateRetries: 1 },
+				detectStuck: false,
+			});
+			const refusal = "No model with credentials for mistral/devstral-medium-latest";
+			await expect(runner.preflight(repo)).rejects.toThrow(refusal);
+
+			const summary = await runSupervisor({
+				repo,
+				store,
+				runner: leavingNote(runner),
+				commands: commands(["true"]),
+				worktreesDir,
+			});
+
+			expect(summary.verified).toBe(0);
+			const [saved] = (await store.read()).tasks;
+			expect(saved?.lastFailure).toContain(refusal);
+			expect(faux.getPendingResponseCount()).toBe(4);
+		} finally {
+			if (savedKey !== undefined) process.env.MISTRAL_API_KEY = savedKey;
+		}
+	});
+
 	it("counts a failed model call as a failed attempt", async () => {
 		faux.setResponses([
 			fauxAssistantMessage("", { stopReason: "error", errorMessage: "upstream exploded" }),
