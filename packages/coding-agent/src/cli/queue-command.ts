@@ -71,6 +71,7 @@ import {
 import { APP_NAME, getAgentDir } from "../config.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
+import { formatUntrustedProjectNotice } from "../core/project-trust.js";
 import { offerBlueprintCommit } from "../core/queue/blueprint-commit.js";
 import type { DeciderAccess } from "../core/queue/consults.js";
 import {
@@ -1357,6 +1358,12 @@ async function runForeground(
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
 	checkAutonomyEnforced(policy.autonomy.value);
+	// A run never asks whether to trust the repository. Its own code stays out of every attempt until `relay trust`;
+	// a task worktree follows the repository's trust while its code is the same.
+	const projectTrust = SettingsManager.create(identity.path, getAgentDir()).getProjectCodeTrust();
+	if (!projectTrust.trusted && projectTrust.code) {
+		log(formatUntrustedProjectNotice(projectTrust.code));
+	}
 	const { retentionDays, learningAblation } = await readOrgPolicy();
 	if (retentionDays !== undefined) {
 		// D-56: before this run's lock is taken, since pruning refuses a queue a live run works. Never fatal.

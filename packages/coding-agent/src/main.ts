@@ -62,6 +62,13 @@ import type { ModelRegistry } from "./core/model-registry.js";
 import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
+import {
+	formatProjectTrustPrompt,
+	formatUntrustedProjectNotice,
+	PROJECT_TRUST_CHOICES,
+	type ProjectCode,
+	trustProjectCode,
+} from "./core/project-trust.js";
 import { refreshPlanIfStale } from "./core/relay-account/plan.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
@@ -921,6 +928,54 @@ async function promptForMissingSessionCwd(
 	});
 }
 
+/**
+ * Asks before a folder's own code runs: the first time relay starts in a folder whose `.relay/agent` names code, and
+ * again whenever that code changes. Nothing is recorded for a no or an Escape, and services leave the code out.
+ */
+async function askProjectTrustAtStart(cwd: string, agentDir: string, settingsManager: SettingsManager): Promise<void> {
+	const trust = SettingsManager.create(cwd, agentDir).getProjectCodeTrust();
+	if (trust.trusted || !trust.code) {
+		return;
+	}
+	const choice = await promptForProjectTrust(trust.code, settingsManager);
+	if (choice === PROJECT_TRUST_CHOICES.always) {
+		trustProjectCode(agentDir, trust.code, "folder");
+	} else if (choice === PROJECT_TRUST_CHOICES.once) {
+		trustProjectCode(agentDir, trust.code, "session");
+	}
+}
+
+async function promptForProjectTrust(code: ProjectCode, settingsManager: SettingsManager): Promise<string | undefined> {
+	initTheme(settingsManager.getTheme());
+	setKeybindings(KeybindingsManager.create());
+
+	return new Promise((resolve) => {
+		const ui = new TUI(new ProcessTerminal(), settingsManager.getShowHardwareCursor());
+		ui.setClearOnShrink(settingsManager.getClearOnShrink());
+
+		let settled = false;
+		const finish = (result: string | undefined) => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			ui.stop();
+			resolve(result);
+		};
+
+		const selector = new ExtensionSelectorComponent(
+			formatProjectTrustPrompt(code),
+			[PROJECT_TRUST_CHOICES.once, PROJECT_TRUST_CHOICES.always, PROJECT_TRUST_CHOICES.no],
+			(option) => finish(option),
+			() => finish(undefined),
+			{ tui: ui },
+		);
+		ui.addChild(selector);
+		ui.setFocus(selector);
+		ui.start();
+	});
+}
+
 function getDaemonSummaryActiveSessionId(summary: SessionSummary): string {
 	return summary.activeSessionId ?? summary.id;
 }
@@ -1291,6 +1346,10 @@ export async function main(args: string[], options?: MainOptions) {
 	}
 	time("createSessionManager");
 
+	if (appMode === "interactive" && !startupBenchmark) {
+		await askProjectTrustAtStart(sessionManager.getCwd(), agentDir, startupSettingsManager);
+	}
+
 	const telemetrySettingsManager =
 		sessionManager.getCwd() === cwd
 			? startupSettingsManager
@@ -1610,6 +1669,15 @@ export async function main(args: string[], options?: MainOptions) {
 		initTheme(settingsManager.getTheme(), false);
 		time("initTheme");
 
+		// The session runs in the daemon, whose diagnostics need not reach this terminal, so the one line about an
+		// untrusted folder's code is said here, where the person who can run `relay trust` will see it.
+		const projectTrust = settingsManager.getProjectCodeTrust();
+		const untrustedProjectNotice =
+			!projectTrust.trusted && projectTrust.code ? formatUntrustedProjectNotice(projectTrust.code) : undefined;
+		if (untrustedProjectNotice) {
+			reportDiagnostics([{ type: "warning", message: untrustedProjectNotice }]);
+		}
+
 		daemonReady = (await awaitDaemonReady(daemonReady)).ready;
 		let connection: DaemonAgentConnection;
 		let summary: SessionSummary;
@@ -1630,7 +1698,9 @@ export async function main(args: string[], options?: MainOptions) {
 			}
 			throw error;
 		}
-		const diagnostics = summary.diagnostics ?? [];
+		const diagnostics = (summary.diagnostics ?? []).filter(
+			(diagnostic) => diagnostic.message !== untrustedProjectNotice,
+		);
 		reportDiagnostics(diagnostics);
 		if (diagnostics.some((diagnostic) => diagnostic.type === "error")) {
 			await connection.dispose();

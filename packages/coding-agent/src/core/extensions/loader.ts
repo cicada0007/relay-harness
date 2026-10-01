@@ -13,6 +13,7 @@ import { CONFIG_DIR_NAME, getAgentDir, isBunBinary } from "../../config.js";
 import { createEventBus, type EventBus } from "../event-bus.js";
 import type { ExecOptions } from "../exec.js";
 import { execCommand } from "../exec.js";
+import { SettingsManager } from "../settings-manager.js";
 import { createSyntheticSourceInfo } from "../source-info.js";
 import type {
 	Extension,
@@ -579,8 +580,11 @@ export async function discoverAndLoadExtensions(
 		}
 	};
 
-	const localExtDir = path.join(cwd, CONFIG_DIR_NAME, "extensions");
-	addPaths(discoverExtensionsInDir(localExtDir));
+	// A project's own extensions run only in a folder trusted for them (core/project-trust.ts).
+	if (SettingsManager.create(cwd, agentDir).getProjectCodeTrust().trusted) {
+		const localExtDir = path.join(cwd, CONFIG_DIR_NAME, "extensions");
+		addPaths(discoverExtensionsInDir(localExtDir));
+	}
 
 	const globalExtDir = path.join(agentDir, "extensions");
 	addPaths(discoverExtensionsInDir(globalExtDir));

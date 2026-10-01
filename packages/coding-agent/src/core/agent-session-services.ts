@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { ThinkingLevel } from "@relay/agent-core";
-import type { Model, ServiceTier } from "@relay/ai";
+import { getLogger, type Model, type ServiceTier } from "@relay/ai";
 import { getAgentDir } from "../config.js";
 import type { AgentSessionMessageController } from "./agent-messages.js";
 import type { AgentObserveController } from "./agent-observe.js";
@@ -14,6 +14,7 @@ import type { SessionStartEvent, ToolDefinition } from "./extensions/index.js";
 import { McpManager } from "./mcp/mcp-manager.js";
 import { getModelCatalogCachePath } from "./model-catalog-cache.js";
 import { ModelRegistry } from "./model-registry.js";
+import { formatUntrustedProjectNotice } from "./project-trust.js";
 import type { LearningMode } from "./refinement/learning-mode.js";
 import { DefaultResourceLoader, type DefaultResourceLoaderOptions, type ResourceLoader } from "./resource-loader.js";
 import type { SubagentRuntimeHost } from "./rlm-runtime.js";
@@ -22,6 +23,8 @@ import type { SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
 import type { SessionUsage } from "./telemetry.js";
 import { installAgentTelemetry, isTelemetryEnabled } from "./telemetry.js";
+
+const log = getLogger("coding-agent.project-trust");
 
 export interface AgentSessionRuntimeDiagnostic {
 	type: "info" | "warning" | "error";
@@ -230,6 +233,12 @@ export async function createAgentSessionServices(
 	}
 	extensionsResult.runtime.pendingProviderRegistrations = [];
 	diagnostics.push(...applyExtensionFlagValues(resourceLoader, options.extensionFlagValues));
+	const untrustedProjectCode = resourceLoader.getUntrustedProjectCode();
+	if (untrustedProjectCode) {
+		const message = formatUntrustedProjectNotice(untrustedProjectCode);
+		diagnostics.push({ type: "warning", message });
+		log.warn(message, { dir: untrustedProjectCode.dir });
+	}
 
 	return {
 		cwd,
