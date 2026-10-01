@@ -517,7 +517,8 @@ describe("a plan limit in the queue", () => {
 			error: locked.errorMessage,
 			providerLimit: {
 				message: locked.errorMessage,
-				what: "another Relay process using this task's Claude plan session",
+				what: "this task's Claude plan session is open in another Relay process",
+				nextStep: "Close that Relay session, or let it finish, then run `relay queue run` again",
 			},
 		});
 	});
