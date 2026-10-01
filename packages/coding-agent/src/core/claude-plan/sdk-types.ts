@@ -402,7 +402,8 @@ export interface SdkQueryOptions {
 	spawnClaudeCodeProcess?: (options: SdkSpawnOptions) => SdkSpawnedProcess;
 	stderr?: (data: string) => void;
 	strictMcpConfig?: boolean;
-	systemPrompt?: string | string[];
+	/** A custom prompt; `snapshot: false` renders it fresh on every request instead of recording it in the transcript. */
+	systemPrompt?: string | string[] | { type: "custom"; prompt: string | string[]; snapshot?: boolean };
 	thinking?: SdkThinkingConfig;
 	tools?: string[];
 	verbatimPrompts?: boolean;

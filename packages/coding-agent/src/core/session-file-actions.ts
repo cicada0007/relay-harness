@@ -1,13 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { rm, unlink } from "node:fs/promises";
 import { basename } from "node:path";
+import { claudePlanSessionIdsIn } from "./claude-plan/conversation-events.js";
 import { getSessionArtifactPathForFile } from "./session-manager.js";
 
 export type DeleteSessionFileResult = { ok: true; method: "trash" | "unlink" } | { ok: false; error: string };
 
 export interface DeleteSessionFileOptions {
 	afterFileRemoved?: () => void;
+	/** Removes the Claude Code transcripts the session used; defaults to claude-plan/cleanup.ts (tests replace it). */
+	deleteClaudePlanTranscripts?: (sdkSessionIds: string[]) => Promise<unknown>;
 }
 
 /**
@@ -55,6 +58,16 @@ async function removeSessionFile(sessionPath: string): Promise<DeleteSessionFile
 	}
 }
 
+/** The Claude Code session ids a session file names (none for sessions that never used the Claude plan route). */
+function claudePlanTranscriptsOf(sessionPath: string): string[] {
+	try {
+		const text = readFileSync(sessionPath, "utf8");
+		return text.includes('"sdkSessionId"') ? claudePlanSessionIdsIn(text) : [];
+	} catch {
+		return [];
+	}
+}
+
 /**
  * Delete a session file, trying the `trash` CLI first, then falling back to unlink.
  * Also permanently removes the session's artifact directory, but only
@@ -65,10 +78,18 @@ export async function deleteSessionFile(
 	sessionPath: string,
 	options: DeleteSessionFileOptions = {},
 ): Promise<DeleteSessionFileResult> {
+	const claudeTranscripts = claudePlanTranscriptsOf(sessionPath);
 	const result = await removeSessionFile(sessionPath);
 	if (result.ok) {
 		options.afterFileRemoved?.();
 		await deleteSessionArtifacts(sessionPath);
+		if (claudeTranscripts.length > 0) {
+			// The Claude Code transcripts the session used on the Claude plan route go with it (best effort).
+			const remove =
+				options.deleteClaudePlanTranscripts ??
+				(async (ids: string[]) => (await import("./claude-plan/cleanup.js")).deleteClaudePlanTranscripts(ids));
+			await remove(claudeTranscripts).catch(() => undefined);
+		}
 	}
 	return result;
 }
