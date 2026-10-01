@@ -59,6 +59,7 @@ import {
 	lineageStep,
 	type ReseedReason,
 	type SentPrompt,
+	type StampedTurn,
 	systemPromptHash,
 	toolsHash,
 	userMessagesFingerprint,
@@ -98,6 +99,9 @@ export type ClaudePlanSteerDelivery = "user-turn" | "mid-turn-system";
 
 /** How long abort waits for the interrupted turn's `result` before closing the process. */
 export const CLAUDE_PLAN_DRAIN_TIMEOUT_MS = 10_000;
+
+/** How many stamped turns a live conversation remembers for rewind validation. */
+const MAX_REMEMBERED_TURNS = 64;
 
 /** The neutral text the CLI shows the model after a PostToolBatch stop ("PostToolBatch hook stopped continuation: …"). */
 export const STEER_STOP_REASON = "The user sent a new message.";
@@ -402,8 +406,8 @@ export class SdkConversation {
 	private cliVersion: string;
 	/** The newest transcript entry seen: an assistant or user frame's uuid, or the client uuid of a prompt sent. */
 	private entryLeaf: string | undefined;
-	/** The leaf stamped onto the last AssistantMessage, and what happened to the transcript since. */
-	private stampedLeaf: string | undefined;
+	/** The leaves stamped onto AssistantMessages (newest last), and what happened to the transcript since. */
+	private turns: StampedTurn[] = [];
 	private moved = false;
 	private promptsSince: SentPrompt[] = [];
 	private deliveredToolCallIds: string[] = [];
@@ -433,7 +437,7 @@ export class SdkConversation {
 		if (options.resume) {
 			// The transcript is at the fork point until something new reaches it.
 			this.entryLeaf = options.resume.leafUuid;
-			this.stampedLeaf = options.resume.leafUuid;
+			this.turns.push({ leafUuid: options.resume.leafUuid, promptsBefore: [], deliveredBefore: [] });
 		}
 		this.hostedToolNames = new Set(options.tools.map((tool) => tool.name));
 		const spawnProcess =
@@ -517,7 +521,8 @@ export class SdkConversation {
 	view(): LiveConversationView {
 		return {
 			sdkSessionId: this.sdkSessionId,
-			leafUuid: this.stampedLeaf,
+			leafUuid: this.turns.at(-1)?.leafUuid,
+			turns: [...this.turns],
 			moved: this.moved,
 			promptsSince: [...this.promptsSince],
 			deliveredToolCallIds: [...this.deliveredToolCallIds],
@@ -571,7 +576,12 @@ export class SdkConversation {
 		};
 		output.providerState = state;
 		state.lineageHash = lineageStep(prefixHash, output);
-		this.stampedLeaf = this.entryLeaf;
+		this.turns.push({
+			leafUuid: this.entryLeaf,
+			promptsBefore: this.promptsSince,
+			deliveredBefore: this.deliveredToolCallIds,
+		});
+		if (this.turns.length > MAX_REMEMBERED_TURNS) this.turns.shift();
 		this.moved = false;
 		this.promptsSince = [];
 		this.deliveredToolCallIds = [];

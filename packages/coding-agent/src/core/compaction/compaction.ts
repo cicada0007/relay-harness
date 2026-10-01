@@ -113,6 +113,22 @@ export const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
 	keepRecentTokens: 20000,
 };
 /**
+ * Extra tokens reserved on the Claude plan route (api "claude-agent-sdk"): every request Claude Code makes carries its
+ * own identity and billing lines, an environment block and `<total_tokens>` reminders on top of Relay's context, none
+ * of which Relay's usage numbers anticipate (docs/claude-plan-spike.md, "Request shape").
+ */
+export const CLAUDE_PLAN_COMPACTION_RESERVE_EXTRA_TOKENS = 8192;
+
+/** The compaction settings for a model: the configured ones, with the Claude plan route's extra reserve. */
+export function compactionSettingsForModel(
+	settings: CompactionSettings,
+	model: { api: string } | undefined,
+): CompactionSettings {
+	if (model?.api !== "claude-agent-sdk") return settings;
+	return { ...settings, reserveTokens: settings.reserveTokens + CLAUDE_PLAN_COMPACTION_RESERVE_EXTRA_TOKENS };
+}
+
+/**
  * Calculate total context tokens from usage.
  * Uses the native totalTokens field when available, falls back to computing from components.
  *

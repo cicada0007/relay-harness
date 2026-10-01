@@ -154,11 +154,20 @@ export interface SentPrompt {
 	count: number;
 }
 
+/** A turn the live conversation stamped, and what reached the transcript between the previous stamp and it. */
+export interface StampedTurn {
+	leafUuid: string;
+	promptsBefore: readonly SentPrompt[];
+	deliveredBefore: readonly string[];
+}
+
 export interface LiveConversationView {
 	sdkSessionId: string | undefined;
-	/** The leaf of the last turn this process stamped onto an AssistantMessage. */
+	/** The leaf of the last turn this process stamped onto an AssistantMessage (turns.at(-1)). */
 	leafUuid: string | undefined;
-	/** True when anything reached the transcript after that turn (a prompt, tool results, a failed attempt). */
+	/** The turns this process stamped (or resumed at), oldest first; bounded. */
+	turns: readonly StampedTurn[];
+	/** True when anything reached the transcript after the last stamped turn (a prompt, tool results, a failure). */
 	moved: boolean;
 	/** Prompts sent since that turn, oldest first. */
 	promptsSince: readonly SentPrompt[];
@@ -334,8 +343,17 @@ export function planSync(
 	];
 
 	const sameSession = live !== undefined && live.sdkSessionId === state.sdkSessionId;
-	const atAnchor = sameSession && live.leafUuid === state.leafUuid;
-	if (atAnchor && !live.moved) {
+	let turnIndex = -1;
+	if (sameSession) {
+		for (let index = live.turns.length - 1; index >= 0; index--) {
+			if (live.turns[index].leafUuid === state.leafUuid) {
+				turnIndex = index;
+				break;
+			}
+		}
+	}
+	const atLatest = sameSession && turnIndex >= 0 && turnIndex === live.turns.length - 1;
+	if (atLatest && !live.moved) {
 		const changed = changedFrom(live.systemPromptHash, live.toolsHash);
 		const needsResume = changed.length > 0 || (toolResults.length > 0 && !live.parked);
 		if (!needsResume) return { kind: "extend", via: "live", ...tail };
@@ -353,12 +371,14 @@ export function planSync(
 	}
 	const resume: ResumeTarget = { sdkSessionId: state.sdkSessionId, leafUuid: state.leafUuid };
 
-	if (atAnchor) {
-		// The live transcript moved past the anchor: a failed attempt (retry, refused model) or a turn Relay removed.
+	if (sameSession && turnIndex >= 0) {
+		// The live transcript moved past the anchor: a failed attempt (retry, refused model) or turns Relay removed.
 		const optionsChanged = changedFrom(live.systemPromptHash, live.toolsHash);
-		const rest = optionsChanged.length === 0 ? continuationAfterFailure(live, toolResults, userMessages) : undefined;
-		if (rest) return { kind: "extend", via: "live", toolResults: [], userMessages: rest, openToolCalls: [] };
-		const sent = live.promptsSince;
+		if (atLatest && optionsChanged.length === 0) {
+			const rest = continuationAfterFailure(live, toolResults, userMessages);
+			if (rest) return { kind: "extend", via: "live", toolResults: [], userMessages: rest, openToolCalls: [] };
+		}
+		const sent = [...live.turns.slice(turnIndex + 1).flatMap((turn) => turn.promptsBefore), ...live.promptsSince];
 		const dropsTurn = sent.length === 1 ? sent[0].uuid : undefined;
 		if (sent.length === 0) return { kind: "reissue", resume, optionsChanged, ...tail };
 		const first = sent[0];
