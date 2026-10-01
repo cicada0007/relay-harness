@@ -107,6 +107,9 @@ function closeServer(server: Server): Promise<void> {
 	return new Promise((resolveClose) => server.close(() => resolveClose()));
 }
 
+/** The sign-in link a panel prints when it starts. */
+const PANEL_LINK = /http:\/\/127\.0\.0\.1:\d+\/login\?token=\S+/u;
+
 function tokenIn(link: string): string {
 	return new URL(link).searchParams.get("token") ?? "";
 }
@@ -333,9 +336,11 @@ describe("relay panel and relay dashboard", () => {
 			output += chunk.toString();
 		});
 		const exited = new Promise<number | null>((resolveExit) => child.on("exit", (code) => resolveExit(code)));
+		// The panel prints its first line and its sign-in link in separate writes, which can reach the pipe apart: wait
+		// for the link too, or a reader of it finds nothing (`new URL("")`: "Invalid URL").
 		await until(
 			"a panel to start",
-			() => output.includes("Relay panel is running") || child.exitCode !== null,
+			() => (output.includes("Relay panel is running") && PANEL_LINK.test(output)) || child.exitCode !== null,
 			() => output,
 		);
 		expect(child.exitCode, output).toBeNull();
@@ -409,7 +414,7 @@ describe("relay panel and relay dashboard", () => {
 		expect(note.pid).toBe(first.child.pid);
 		expect(Date.now() - Date.parse(note.startedAt)).toBeLessThan(60_000);
 		expect(readFileSync(runningPanelKeyPath(agentDir), "utf8")).not.toContain("stale-key");
-		const printed = /http:\/\/127\.0\.0\.1:\d+\/login\?token=\S+/u.exec(first.output())?.[0] ?? "";
+		const printed = PANEL_LINK.exec(first.output())?.[0] ?? "";
 		expect(new URL(printed).port).toBe(String(note.port));
 		for (const file of [runningPanelPath(agentDir), runningPanelKeyPath(agentDir)]) {
 			expect(readFileSync(file, "utf8")).not.toContain(tokenIn(printed));
