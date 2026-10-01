@@ -13,6 +13,7 @@ import { createPanelAccess } from "../src/panel/access.js";
 import { FleetReader } from "../src/panel/fleet.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { PanelState } from "../src/panel/state.js";
+import { cpuSpan, threadCpuMs } from "./thread-cpu.js";
 
 export interface TestPanel {
 	panel: PanelServer;
@@ -62,13 +63,6 @@ export interface Reply {
 	cpuMs: number;
 }
 
-/** This thread's CPU time so far in milliseconds, or undefined when the runtime cannot say. */
-function threadCpuMs(): number | undefined {
-	if (typeof process.threadCpuUsage !== "function") return undefined;
-	const { user, system } = process.threadCpuUsage();
-	return (user + system) / 1_000;
-}
-
 export function get(port: number, cookie: string, path: string): Promise<Reply> {
 	return new Promise((resolve, reject) => {
 		const start = performance.now();
@@ -86,7 +80,7 @@ export function get(port: number, cookie: string, path: string): Promise<Reply> 
 						headers: response.headers,
 						text: Buffer.concat(chunks).toString("utf8"),
 						ms,
-						cpuMs: cpuStart === undefined || cpuEnd === undefined ? ms : cpuEnd - cpuStart,
+						cpuMs: cpuSpan(cpuStart, cpuEnd, ms),
 					});
 				});
 			},

@@ -14,13 +14,14 @@
  * a laptop, each is at least four times inside its target, which leaves room for a slower CI runner without a
  * multiplier. Nothing here writes outside its scratch folder or calls a provider.
  *
- * The three 300 ms listings hold the CPU time the test's thread spends on a request, not its wall time. The panel and
- * the client share that thread, and on an idle machine a warm listing is almost all CPU on it (on 1 Oct 2026: 67, 70
- * and 99 ms of CPU for 77, 84 and 110 ms of wall time). With 132 other test files running in parallel, the wall time of
- * the same requests was 180-560 ms, mostly time spent waiting for a core, so a wall-clock median failed a panel that
- * had not changed; their CPU time rose only to 120-200 ms, the cost of landing on slower cores. A panel that does more
- * work per request, such as reading the logs again (the first listing, at 340 ms of CPU idle) or a slower summary,
- * still misses the target however busy the machine is. Both times are printed.
+ * Every target holds the CPU time the test's thread spends, not wall time. The panel, the client reading its answers
+ * and the headless page all run on that thread, and on an idle machine their work is almost all CPU on it (on 1 Oct
+ * 2026 the three warm listings took 67, 70 and 99 ms of CPU for 77, 84 and 110 ms of wall time). With 132 other test
+ * files running in parallel, the wall time of the same requests was 180-560 ms and of the first paint 1.1-1.4 s, mostly
+ * time spent waiting for a core, so a wall-clock median failed a panel that had not changed; the listings' CPU time
+ * rose only to 120-200 ms and the paint's to under 300 ms, the cost of landing on slower cores. A panel that does more
+ * work, such as reading the logs again (the first listing, at 340 ms of CPU idle) or a summary ten times slower
+ * (900-2,000 ms of CPU, idle or loaded), still misses the target however busy the machine is. Both times are printed.
  */
 
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -501,10 +502,10 @@ describe("panel timing against DASHBOARD §11", () => {
 			const detail = JSON.parse(summary.text) as PanelRunDetail;
 			expect(detail.events).toHaveLength(0);
 			expect(detail.next).toBe(DAY_RECORDS);
-			return page.ms + summary.ms;
+			return { ms: page.ms + summary.ms, cpuMs: page.cpuMs + summary.cpuMs };
 		};
 		// A log this panel has not read yet: a fresh panel for each try.
-		const cold: number[] = [];
+		const cold: Array<{ ms: number; cpuMs: number }> = [];
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const fresh = await startPanel(root, home, "perf-token");
 			try {
@@ -513,19 +514,22 @@ describe("panel timing against DASHBOARD §11", () => {
 				await fresh.panel.close();
 			}
 		}
-		const warm: number[] = [];
+		const warm: Array<{ ms: number; cpuMs: number }> = [];
 		for (let attempt = 0; attempt < TRIES; attempt++) {
 			warm.push(await firstRead(server.port, server.cookie));
 		}
+		const coldCpu = cold.map((read) => read.cpuMs);
+		const warmCpu = warm.map((read) => read.cpuMs);
 		console.log(
-			`DASH-04 run first read, ${DAY_RECORDS} records: not yet read ${round(cold)} ms (median ${median(cold).toFixed(1)}); read ${round(warm)} ms (median ${median(warm).toFixed(1)}); target ${RUN_FIRST_DATA_MS}`,
+			`DASH-04 run first read, ${DAY_RECORDS} records: not yet read ${round(cold.map((read) => read.ms))} ms, CPU ${round(coldCpu)} ms (median ${median(coldCpu).toFixed(1)}); read ${round(warm.map((read) => read.ms))} ms, CPU ${round(warmCpu)} ms (median ${median(warmCpu).toFixed(1)}); target ${RUN_FIRST_DATA_MS}`,
 		);
-		expect(median(cold)).toBeLessThan(RUN_FIRST_DATA_MS);
-		expect(median(warm)).toBeLessThan(RUN_FIRST_DATA_MS);
+		expect(median(coldCpu)).toBeLessThan(RUN_FIRST_DATA_MS);
+		expect(median(warmCpu)).toBeLessThan(RUN_FIRST_DATA_MS);
 	}, 60_000);
 
 	it("paints a 15,000-record run page in under a second, on a machine with 5,000 other runs", async () => {
 		const paints: number[] = [];
+		const cpu: number[] = [];
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const paint = await paintPanel({
 				port: server.port,
@@ -544,11 +548,12 @@ describe("panel timing against DASHBOARD §11", () => {
 			// The page then follows the run from its last record, not from the start.
 			expect(paint.streams.at(-1)).toBe(`${dayPath.slice("/api/".length)}/stream?from=${DAY_RECORDS}`);
 			paints.push(paint.ms);
+			cpu.push(paint.cpuMs);
 		}
 		console.log(
-			`DASH-04 run page first paint, ${DAY_RECORDS} records: ${round(paints)} ms (median ${median(paints).toFixed(1)}, target ${RUN_FIRST_PAINT_MS})`,
+			`DASH-04 run page first paint, ${DAY_RECORDS} records: ${round(paints)} ms (median ${median(paints).toFixed(1)}); CPU ${round(cpu)} ms (median ${median(cpu).toFixed(1)}, target ${RUN_FIRST_PAINT_MS})`,
 		);
-		expect(median(paints)).toBeLessThan(RUN_FIRST_PAINT_MS);
+		expect(median(cpu)).toBeLessThan(RUN_FIRST_PAINT_MS);
 	}, 60_000);
 
 	it("does not count a page that shows something other than the run as painted", async () => {
