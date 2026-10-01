@@ -142,6 +142,11 @@ export interface SupervisorOptions {
 	/** Also told about every task state change, for example to record it in the task's session. Failures are logged, never fatal. */
 	onTaskEvent?: (task: Task, event: TaskEvent) => Promise<void> | void;
 	concurrency?: number;
+	/**
+	 * Tasks whose agent runs one at a time whatever the concurrency, such as tasks on a subscription plan whose limits
+	 * assume one person's use. Asked once a task is routed; the rest of an attempt (worktree, gates) still overlaps.
+	 */
+	runsAlone?: (task: Task) => boolean;
 	/** Epoch ms after which no new attempt starts. Running attempts finish. */
 	deadline?: number;
 	/** Model spend in US dollars after which no new attempt starts. Running attempts finish. */
@@ -240,7 +245,8 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 	}
 	const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 1));
 	const worked: string[] = [];
-	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log, worked)));
+	const alone = new SoloLane();
+	await Promise.all(Array.from({ length: concurrency }, () => work(options, summary, log, worked, alone)));
 	await reviewRun(options, summary, log, worked);
 	if (options.signal?.aborted) {
 		summary.stopReason = "stopped";
@@ -271,11 +277,31 @@ async function checkGatelessRun(options: SupervisorOptions, log: (line: string) 
 	);
 }
 
+/** One agent run at a time for the tasks `runsAlone` picks; the others never wait on it. */
+class SoloLane {
+	private tail: Promise<void> = Promise.resolve();
+
+	async run<T>(job: () => Promise<T>): Promise<T> {
+		const previous = this.tail;
+		let release = () => {};
+		this.tail = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await previous;
+		try {
+			return await job();
+		} finally {
+			release();
+		}
+	}
+}
+
 async function work(
 	options: SupervisorOptions,
 	summary: SupervisorSummary,
 	log: (line: string) => void,
 	worked: string[],
+	alone: SoloLane,
 ) {
 	while (!options.signal?.aborted) {
 		if (summary.stopReason === "provider_limit") {
@@ -315,7 +341,7 @@ async function work(
 		if (!worked.includes(claim.task.id)) {
 			worked.push(claim.task.id);
 		}
-		await runAttempt(claim.task, options, summary, log);
+		await runAttempt(claim.task, options, summary, log, alone);
 	}
 }
 
@@ -324,6 +350,7 @@ async function runAttempt(
 	runOptions: SupervisorOptions,
 	summary: SupervisorSummary,
 	log: (line: string) => void,
+	alone: SoloLane,
 ): Promise<void> {
 	// REPO-12: a task chosen to fix a failing setup command is verified by that command as well as the gates, and its
 	// agent is told so. Everything else this attempt does is the run's own.
@@ -419,22 +446,24 @@ async function runAttempt(
 			}
 		}
 		const retry = attempt > 1 ? await retryBrief(worktree, base, task) : undefined;
-		const result = await runAgent(
-			task,
-			attempt,
-			worktree,
-			base,
-			retry,
-			options,
-			(spent, used) => {
-				costUsd = spent;
-				tokens = used;
-				summary.costUsd += spent;
-			},
-			(spent) => {
-				summary.costUsd += spent;
-			},
-		);
+		const run = () =>
+			runAgent(
+				task,
+				attempt,
+				worktree,
+				base,
+				retry,
+				options,
+				(spent, used) => {
+					costUsd = spent;
+					tokens = used;
+					summary.costUsd += spent;
+				},
+				(spent) => {
+					summary.costUsd += spent;
+				},
+			);
+		const result = options.runsAlone?.(task) ? await alone.run(run) : await run();
 		signal?.throwIfAborted();
 		turns = result.turns;
 		budget = result.budget;

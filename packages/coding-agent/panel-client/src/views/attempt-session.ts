@@ -35,7 +35,7 @@ import type { TimelineFilter } from "../../../src/panel/timeline.js";
 import { api, queuePath } from "../api.js";
 import { lineArtifacts } from "../artifact-viewer.js";
 import { h, onEnter, replace, statusChip, toast } from "../dom.js";
-import { bytes, DASH, plural, shortModel, tokenCount, tokenTotal, usd } from "../format.js";
+import { bytes, DASH, plural, shortModel, tokenCount, tokenTotal, usd, usdFor } from "../format.js";
 import { TimelineStore } from "../timeline-store.js";
 import { TimelineView } from "../timeline-view.js";
 import { FieldSet, pageHead } from "../ui.js";
@@ -331,7 +331,7 @@ export function attemptSessionView(
 									about.outcome === "verified" ? "verified" : "parked",
 									words(about.outcome) || "ended",
 								),
-					` ${about.turns === undefined ? DASH : plural(about.turns, "turn")} · ${usd(about.costUsd)}`,
+					` ${about.turns === undefined ? DASH : plural(about.turns, "turn")} · ${usdFor(about.model, about.costUsd)}`,
 					current ? ` · ${current.name}${live ? "" : `, ${bytes(Math.max(read, current.bytes ?? 0))}`}` : "",
 					". Read from this machine's saved session. Nothing here changes it or sends it anywhere.",
 				],

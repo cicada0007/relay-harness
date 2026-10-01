@@ -11,7 +11,7 @@
  */
 
 import type { PanelEvent, PanelTokenBuckets } from "./api-types.js";
-import { bytes, firstLine, plural, shortModel, tokenCount, tokenTotal, usd } from "./format.js";
+import { bytes, firstLine, plural, shortModel, tokenCount, tokenTotal, usd, usdFor } from "./format.js";
 import type { TimelineDetail } from "./timeline.js";
 
 /** Every kind of line a session's timeline has, in the order its type chips show them. */
@@ -176,7 +176,8 @@ function describeContext(event: PanelEvent): string {
 function describeModelCall(event: PanelEvent): string {
 	const turn = num(event.turn);
 	const model = text(event.model);
-	const head = `${turn ? `Turn ${turn}` : "Model call"}${model ? ` · ${shortModel(model)}` : ""}`;
+	const what = text(event.what) === "overhead" ? "Claude Code's own model use" : turn ? `Turn ${turn}` : "Model call";
+	const head = `${what}${model ? ` · ${shortModel(model)}` : ""}`;
 	if (event.large === true) return `${head} · ${tooBig(event)}`;
 	const tokens = tokensOf(event.tokens);
 	const cost = num(event.costUsd);
@@ -186,7 +187,7 @@ function describeModelCall(event: PanelEvent): string {
 	return [
 		head,
 		tokens ? `${tokenCount(tokenTotal(tokens))} tokens` : "",
-		cost === undefined ? "" : usd(cost),
+		cost === undefined ? "" : usdFor(model, cost),
 		calls ? plural(calls, "tool call") : "",
 		error
 			? `failed: ${error}`

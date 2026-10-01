@@ -27,7 +27,7 @@ import {
 } from "../../../src/panel/run-filters.js";
 import { api, queuePath } from "../api.js";
 import { h, replace, statusChip } from "../dom.js";
-import { ago, bytes, DASH, dateTime, duration, shortModel, usd } from "../format.js";
+import { ago, bytes, DASH, dateTime, duration, shortModel, usd, usdFor } from "../format.js";
 import { BUDGET_WORDS, boundLabel, FieldSet, pageHead, pricesNote, section, table } from "../ui.js";
 import { attemptSessionHref } from "./attempt-session.js";
 import type { View } from "./types.js";
@@ -449,7 +449,7 @@ function sessionsTable(rows: readonly PanelTaskSessionRow[], runs: ReadonlyMap<s
 				h("td", { class: "num" }, String(session.attempt)),
 				h("td", { class: "mono small" }, shortModel(session.model)),
 				h("td", { class: "num" }, session.turns === undefined ? DASH : String(session.turns)),
-				h("td", { class: "num" }, usd(session.costUsd)),
+				h("td", { class: "num" }, usdFor(session.model, session.costUsd)),
 				h("td", { class: "mono small nowrap" }, session.budget ? BUDGET_WORDS[session.budget] : DASH),
 				h("td", {}, sessionStateChip(session)),
 				h(

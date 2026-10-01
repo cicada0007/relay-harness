@@ -81,6 +81,7 @@ import {
 	takeAnthropicSignInRemovedNotice,
 } from "../../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER } from "../../core/claude-plan/provider.js";
+import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -1288,6 +1289,8 @@ export class InteractiveMode {
 				return usage && typeof usage.percent === "number" && usage.tokens !== null ? usage.percent : undefined;
 			},
 			costUsd: () => this.sessionCostUsd,
+			// The Claude plan route bills the person's plan; its dollars are what the same tokens would cost on the API.
+			costEstimateLabel: () => (isClaudePlanModel(this.getCurrentModel()) ? CLAUDE_PLAN_COST_LABEL : undefined),
 		});
 		// Repaint the branch in place rather than waiting for the next keystroke.
 		this.footerDataProvider.onBranchChange(() => this.ui.requestRender());
@@ -10423,6 +10426,9 @@ export class InteractiveMode {
 			const tree = await this.agentConnection.getContextTree();
 			const width = Math.max(60, Math.min(this.ui.terminal.columns - 2, 120));
 			info = formatContextTree(tree, width);
+			if (isClaudePlanModel(this.getCurrentModel())) {
+				info += `\n${theme.fg("dim", `Claude plan dollar figures are an ${CLAUDE_PLAN_COST_LABEL}: you pay through your Claude plan.`)}`;
+			}
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 			return;

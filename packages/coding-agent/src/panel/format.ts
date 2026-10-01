@@ -23,6 +23,15 @@ export function usd(value: number | undefined): string {
 	return `$${value.toFixed(2)}`;
 }
 
+/** How a Claude plan model's dollars are labelled: the person pays through their Claude plan, not per token. */
+export const CLAUDE_PLAN_COST_LABEL = "estimate at API list price";
+
+/** Dollars spent on `model` (`provider/id`), labelled as an estimate when the model ran on the Claude plan route. */
+export function usdFor(model: string | undefined, value: number | undefined): string {
+	const text = usd(value);
+	return model?.startsWith("claude-plan/") && text !== DASH ? `${text} (${CLAUDE_PLAN_COST_LABEL})` : text;
+}
+
 export function duration(ms: number | undefined): string {
 	if (ms === undefined || !Number.isFinite(ms) || ms < 0) return DASH;
 	const seconds = Math.round(ms / 1000);

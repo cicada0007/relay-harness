@@ -84,6 +84,11 @@ export interface UsagePayload {
 	readonly cost_micros: number;
 	/** Sandbox minutes a check used (D-50). Sent only when there are some, so older servers still take every other report. */
 	readonly sandbox_minutes?: number;
+	/**
+	 * "claude-plan" for a session on the Claude plan route, whose cost is an estimate at API list price (the person pays
+	 * through their Claude plan). Sent only then, so other reports are unchanged; it never names the account.
+	 */
+	readonly via?: "claude-plan";
 }
 
 /** Whole, non-negative, and within what the server will accept. */
@@ -118,6 +123,7 @@ export function toUsagePayload(usage: SessionUsage): UsagePayload {
 		...(usage.sandboxMinutes !== undefined && usage.sandboxMinutes > 0
 			? { sandbox_minutes: bounded(Math.ceil(usage.sandboxMinutes), MAX_COUNT) }
 			: {}),
+		...(usage.via === "claude-plan" ? { via: "claude-plan" as const } : {}),
 	};
 }
 

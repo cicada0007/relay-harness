@@ -44,6 +44,8 @@ export interface SessionStripData {
 	contextPercent: () => number | undefined;
 	/** Dollars spent in this session, from the cached stats refresh. */
 	costUsd: () => number | undefined;
+	/** Set when the spend is an estimate rather than a bill: the Claude plan route, at API list price. */
+	costEstimateLabel?: () => string | undefined;
 }
 
 interface Segment {
@@ -99,7 +101,11 @@ export class SessionStripComponent {
 
 		const cost = this.data.costUsd();
 		if (cost !== undefined && cost > 0) {
-			segments.push({ priority: 3, text: `${theme.fg("dim", "cost")} ${theme.fg("muted", formatCost(cost))}` });
+			const estimate = this.data.costEstimateLabel?.();
+			segments.push({
+				priority: 3,
+				text: `${theme.fg("dim", "cost")} ${theme.fg("muted", formatCost(cost))}${estimate ? ` ${theme.fg("dim", `(${estimate})`)}` : ""}`,
+			});
 		}
 
 		return segments;
