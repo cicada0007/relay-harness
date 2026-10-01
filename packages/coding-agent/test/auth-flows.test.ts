@@ -6,7 +6,7 @@ import { registerOAuthProvider, unregisterOAuthProvider } from "@relay/ai/oauth"
 import type { Component, OverlayHandle, TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE } from "../src/core/anthropic-subscription.js";
+import { ANTHROPIC_SIGN_IN_RETIRED } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import {
@@ -20,6 +20,7 @@ import {
 	ProviderAuthFlows,
 	type ProviderAuthFlowsHost,
 } from "../src/modes/interactive/auth-flows.js";
+import { getConnectProviderOptions } from "../src/modes/interactive/onboarding-steps.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
 function _jsonResponse(body: unknown, status: number = 200): Response {
@@ -462,10 +463,10 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		await expect(result).resolves.toEqual({ status: "cancelled" });
 	});
 
-	it("offers an API key after a subscription sign-in fails its test, and says the key replaces the sign-in", async () => {
+	it("offers an API key after a subscription sign-in fails its test, and says the key keeps the sign-in", async () => {
 		registerOAuthProvider({
-			id: "anthropic",
-			name: "Anthropic (test)",
+			id: "openai-codex",
+			name: "ChatGPT (test)",
 			login: async () => ({ access: "test-access-token", refresh: "test-refresh", expires: Date.now() + 3_600_000 }),
 			refreshToken: async (credentials) => credentials,
 			getApiKey: (credentials) => credentials.access,
@@ -474,32 +475,33 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		replies.push((model) =>
 			answer(model, { content: [], stopReason: "error", errorMessage: "Provider usage limit reached (429)" }),
 		);
+		try {
+			const result = new ProviderAuthFlows(host).loginProvider({
+				id: "openai-codex",
+				name: "ChatGPT",
+				authType: "oauth",
+			});
+			await vi.waitFor(() => expect(screen(overlays[0])).toContain("Use an API key instead"));
+			expect(asked).toHaveLength(1);
+			expect(asked[0]).toMatch(/^openai-codex\//);
+			expect(screen(overlays[0])).toContain("The ChatGPT sign-in is still saved; nothing was removed.");
+			expect(screen(overlays[0])).toContain("Use an API key instead          keeps this sign-in");
 
-		const result = new ProviderAuthFlows(host).loginProvider({
-			id: "anthropic",
-			name: "Anthropic",
-			authType: "oauth",
-		});
-		// D-54's notice comes first; Enter goes on to the sign-in.
-		expect(screen(overlays[0]).replace(/\s+/g, " ")).toContain("draws from extra usage");
-		overlays[0]?.handleInput?.("\r");
-		await vi.waitFor(() => expect(screen(overlays[0])).toContain("Use an API key instead"));
-		expect(asked).toEqual(["anthropic/claude-haiku-4-5"]);
-		expect(screen(overlays[0])).toContain("The Anthropic sign-in is still saved; nothing was removed.");
-		expect(screen(overlays[0])).toContain("Use an API key instead          replaces this sign-in");
-
-		overlays[0]?.handleInput?.("\x1b[B");
-		overlays[0]?.handleInput?.("\r");
-		await vi.waitFor(() => expect(overlays).toHaveLength(2));
-		expect(screen(overlays[1])).toContain("Enter API key:");
-		expect(authStorage.get("anthropic")).toMatchObject({ type: "oauth" });
-		overlays[1]?.handleInput?.("\x1b");
-		await expect(result).resolves.toEqual({ status: "cancelled" });
+			overlays[0]?.handleInput?.("\x1b[B");
+			overlays[0]?.handleInput?.("\r");
+			await vi.waitFor(() => expect(overlays).toHaveLength(2));
+			expect(screen(overlays[1])).toContain("Enter API key:");
+			expect(authStorage.get("openai-codex")).toMatchObject({ type: "oauth" });
+			overlays[1]?.handleInput?.("\x1b");
+			await expect(result).resolves.toEqual({ status: "cancelled" });
+		} finally {
+			unregisterOAuthProvider("openai-codex");
+		}
 	});
 
-	/* PROV-07 item 4: before a Claude subscription sign-in, the terminal says what the panel says (D-54), in the same
-	   sentence, and nothing about the sign-in itself changes: Enter goes on to it, Esc cancels before it starts. */
-	it("says a Claude subscription draws from extra usage before the sign-in starts, in the panel's own sentence", async () => {
+	/* 0.6.102: the Claude Pro/Max sign-in is being retired. /login and first run no longer offer it, Anthropic's API key
+	   still is, and a direct start says why and never runs the sign-in. */
+	it("no longer offers the Claude Pro/Max sign-in, keeps Anthropic's API key, and refuses a direct start", async () => {
 		const login = vi.fn(async () => ({
 			access: "test-access-token",
 			refresh: "test-refresh",
@@ -512,30 +514,27 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 			refreshToken: async (credentials) => credentials,
 			getApiKey: (credentials) => credentials.access,
 		});
-		const { host, overlays } = createCheckingHost();
+		const { host, overlays, errorMessages } = createCheckingHost();
+		const flows = new ProviderAuthFlows(host);
 
-		const cancelled = new ProviderAuthFlows(host).loginProvider({
-			id: "anthropic",
-			name: "Anthropic",
-			authType: "oauth",
-		});
-		const notice = screen(overlays[0]).replace(/\s+/g, " ");
-		expect(notice).toContain("Sign in to Anthropic");
-		expect(notice).toContain(ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE);
-		expect(notice).toContain("An API key bills your platform account instead");
+		const options = flows.getLoginProviderOptions().map((option) => `${option.id}:${option.authType}`);
+		expect(options).not.toContain("anthropic:oauth");
+		expect(options).toContain("anthropic:api_key");
+		expect(options).toContain("openai-codex:oauth");
+		expect(getConnectProviderOptions(flows.getLoginProviderOptions()).map((option) => option.id)).not.toContain(
+			"anthropic",
+		);
+
+		const login1 = flows.runLogin({ authType: "oauth" });
+		expect(screen(overlays[0])).not.toContain("Anthropic (test)");
 		overlays[0]?.handleInput?.("\x1b");
-		await expect(cancelled).resolves.toEqual({ status: "cancelled" });
+		await expect(login1).resolves.toEqual({ status: "cancelled" });
+
+		const refused = await flows.loginProvider({ id: "anthropic", name: "Anthropic", authType: "oauth" });
+		expect(refused).toEqual({ status: "failed" });
+		expect(errorMessages).toEqual([ANTHROPIC_SIGN_IN_RETIRED]);
 		expect(login).not.toHaveBeenCalled();
 		expect(authStorage.get("anthropic")).toBeUndefined();
-
-		const signedIn = new ProviderAuthFlows(host).loginProvider({
-			id: "anthropic",
-			name: "Anthropic",
-			authType: "oauth",
-		});
-		overlays[1]?.handleInput?.("\r");
-		await expect(signedIn).resolves.toMatchObject({ status: "success", providerId: "anthropic", authType: "oauth" });
-		expect(login).toHaveBeenCalledTimes(1);
 	});
 
 	it("shows no such notice before another provider's sign-in", async () => {

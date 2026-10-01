@@ -75,6 +75,7 @@ import {
 	uploadAgentTraceFile,
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
+import { takeAnthropicSignInRetiringNotice } from "../../core/anthropic-subscription.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
 import {
 	type AgentCronJob,
@@ -1853,6 +1854,7 @@ export class InteractiveMode {
 		await this.runStartupOnboarding();
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
+		this.showAnthropicSignInRetiringNotice();
 		void this.maybeWarnAboutAnthropicSubscriptionAuth();
 		void deliverStartupPrompts().then(
 			() => settleStartupPrompts("admitted"),
@@ -8483,6 +8485,14 @@ export class InteractiveMode {
 			return;
 		}
 
+		// A model the Anthropic credential in use cannot run is not listed; asked for by name, say why.
+		const unavailable = findExactModelReferenceMatch(searchTerm, this.modelRegistry.getAll());
+		const reason = unavailable ? this.modelRegistry.getUnavailableReason(unavailable) : undefined;
+		if (unavailable && reason) {
+			this.showError(`${unavailable.provider}/${unavailable.id} ${reason}.`);
+			return;
+		}
+
 		this.showModelSelector(searchTerm);
 	}
 
@@ -8691,6 +8701,14 @@ export class InteractiveMode {
 		const models = await this.getModelCandidates();
 		const uniqueProviders = new Set(models.map((m) => m.provider));
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
+	}
+
+	/** Once per machine, to a machine that still has the retiring Claude Pro/Max sign-in stored. */
+	private showAnthropicSignInRetiringNotice(): void {
+		const notice = takeAnthropicSignInRetiringNotice(this.modelRegistry.authStorage.get("anthropic"));
+		if (notice) {
+			this.showWarning(notice);
+		}
 	}
 
 	private async maybeWarnAboutAnthropicSubscriptionAuth(

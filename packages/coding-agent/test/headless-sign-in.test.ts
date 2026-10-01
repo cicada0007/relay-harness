@@ -12,6 +12,7 @@ import { type OAuthLoginCallbacks, registerOAuthProvider, unregisterOAuthProvide
 import type { Component, OverlayHandle, TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ANTHROPIC_SIGN_IN_RETIRED } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import {
@@ -340,15 +341,15 @@ describe("signing in with no browser here", () => {
 		expect(mocks.copyToClipboard).not.toHaveBeenCalled();
 	});
 
-	/* Claude's sign-in is untouched (D-64): the screen before it says there is no device code and offers a key first. */
-	function registerClaude() {
+	/* A browser-only sign-in (ChatGPT) says before anything starts that it has no device code, and offers a key first. */
+	function registerChatGpt() {
 		const login = vi.fn(async (callbacks: OAuthLoginCallbacks) => {
-			callbacks.onAuth({ url: "https://claude.example/authorize?state=s", instructions: "Complete login." });
+			callbacks.onAuth({ url: "https://chatgpt.example/authorize?state=s", instructions: "Complete login." });
 			return { access: "test-access-token", refresh: "test-refresh", expires: Date.now() + 3_600_000 };
 		});
 		register({
-			id: "anthropic",
-			name: "Anthropic (test)",
+			id: "openai-codex",
+			name: "ChatGPT (test)",
 			usesCallbackServer: true,
 			login,
 			refreshToken: async (credentials) => credentials,
@@ -357,27 +358,25 @@ describe("signing in with no browser here", () => {
 		return login;
 	}
 
-	it("says plainly that Claude has no device code, and leads to the masked API-key entry", async () => {
-		const login = registerClaude();
+	it("says plainly that a browser-only sign-in has no device code, and leads to the masked API-key entry", async () => {
+		const login = registerChatGpt();
 		const { host, overlays } = createHost({ noBrowser: "ssh" });
 
 		const result = new ProviderAuthFlows(host).loginProvider({
-			id: "anthropic",
-			name: "Anthropic",
+			id: "openai-codex",
+			name: "ChatGPT",
 			authType: "oauth",
 		});
 		const offer = screen(overlays[0]);
-		expect(offer).toContain("Claude has no device-code sign-in");
+		expect(offer).toContain("ChatGPT has no device-code sign-in");
 		expect(offer).toContain(
-			"This is an SSH session, so no browser opens here. Claude signs in only through a browser.",
+			"This is an SSH session, so no browser opens here. ChatGPT signs in only through a browser.",
 		);
 		expect(offer).toContain(
 			"An API key works without a browser. It bills your platform account, not a subscription.",
 		);
 		expect(offer).toContain("Use an API key");
 		expect(offer).toContain("Sign in with a link");
-		// Nothing presents Relay as anything but Relay, and nothing about the sign-in itself is on this screen.
-		expect(offer).not.toContain("Claude Code");
 
 		overlays[0]?.handleInput?.("\r");
 		await vi.waitFor(() => expect(overlays).toHaveLength(2));
@@ -388,40 +387,61 @@ describe("signing in with no browser here", () => {
 		expect(login).not.toHaveBeenCalled();
 	});
 
-	it("still runs the unchanged Claude sign-in from a link when chosen, opening nothing here", async () => {
-		const login = registerClaude();
+	it("still runs the browser-only sign-in from a link when chosen, opening nothing here", async () => {
+		const login = registerChatGpt();
 		const { host, overlays } = createHost({ noBrowser: "asked" });
 
 		const result = new ProviderAuthFlows(host).loginProvider({
-			id: "anthropic",
-			name: "Anthropic",
+			id: "openai-codex",
+			name: "ChatGPT",
 			authType: "oauth",
 		});
 		expect(screen(overlays[0])).toContain("You asked for a device-code sign-in.");
 		overlays[0]?.handleInput?.("\x1b[B");
 		overlays[0]?.handleInput?.("\r");
-		// D-54's notice follows, exactly as with a browser; Enter goes on to the sign-in.
-		await vi.waitFor(() => expect(screen(overlays[0])).toContain("draws from extra usage"));
-		overlays[0]?.handleInput?.("\r");
 
-		await expect(result).resolves.toMatchObject({ status: "success", providerId: "anthropic" });
+		await expect(result).resolves.toMatchObject({ status: "success", providerId: "openai-codex" });
 		expect(login).toHaveBeenCalledTimes(1);
 		expect(mocks.openUrl).not.toHaveBeenCalled();
 	});
 
 	it("shows no such screen where a browser can be used", async () => {
-		registerClaude();
+		const login = registerChatGpt();
 		const { host, overlays } = createHost();
 
 		const result = new ProviderAuthFlows(host).loginProvider({
-			id: "anthropic",
-			name: "Anthropic",
+			id: "openai-codex",
+			name: "ChatGPT",
 			authType: "oauth",
 		});
+		await expect(result).resolves.toMatchObject({ status: "success", providerId: "openai-codex" });
 		expect(screen(overlays[0])).not.toContain("device-code");
-		expect(screen(overlays[0])).toContain("draws from extra usage");
-		overlays[0]?.handleInput?.("\x1b");
-		await expect(result).resolves.toEqual({ status: "cancelled" });
+		expect(login).toHaveBeenCalledTimes(1);
+	});
+
+	/* 0.6.102: the Claude Pro/Max sign-in is being retired. Asked for anyway, it is refused before any screen. */
+	it("refuses the retiring Claude sign-in before any screen, with or without a browser", async () => {
+		const login = vi.fn();
+		register({
+			id: "anthropic",
+			name: "Anthropic (test)",
+			usesCallbackServer: true,
+			login,
+			refreshToken: async (credentials) => credentials,
+			getApiKey: (credentials) => credentials.access,
+		});
+		for (const noBrowser of ["ssh", undefined] as const) {
+			const { host, overlays, errorMessages } = createHost(noBrowser ? { noBrowser } : {});
+			const result = await new ProviderAuthFlows(host).loginProvider({
+				id: "anthropic",
+				name: "Anthropic",
+				authType: "oauth",
+			});
+			expect(result).toEqual({ status: "failed" });
+			expect(overlays).toHaveLength(0);
+			expect(errorMessages).toEqual([ANTHROPIC_SIGN_IN_RETIRED]);
+		}
+		expect(login).not.toHaveBeenCalled();
 	});
 
 	it("says the same of ChatGPT, whose sign-in here has no device endpoint", async () => {

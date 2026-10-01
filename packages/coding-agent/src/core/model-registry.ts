@@ -28,6 +28,11 @@ import { type Static, type TProperties, Type } from "typebox";
 import type { Validator } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { getAgentDir } from "../config.js";
+import {
+	ANTHROPIC_SIGN_IN_MODEL_REASON,
+	isAnthropicSubscriptionCredential,
+	signInRefusesModel,
+} from "./anthropic-subscription.js";
 import type { AuthSourceToken, AuthStatus, AuthStorage } from "./auth-storage.js";
 import { getModelCatalogCachePath, loadModelCatalog } from "./model-catalog-cache.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "./provider-display-names.js";
@@ -750,7 +755,30 @@ export class ModelRegistry {
 	 * This is a fast check that doesn't refresh OAuth tokens.
 	 */
 	getAvailable(): Model<Api>[] {
-		return this.models.filter((model) => this.hasConfiguredAuth(model));
+		const onClaudeSignIn = this.usesClaudeSignIn();
+		return this.models.filter(
+			(model) => this.hasConfiguredAuth(model) && !(onClaudeSignIn && this.refusedOnClaudeSignIn(model)),
+		);
+	}
+
+	/**
+	 * Why a model this machine has credentials for still cannot run, or undefined when it can. Today one case: a model
+	 * Anthropic serves a Claude Pro/Max sign-in only from a newer Claude Code (anthropic-subscription.ts), while that
+	 * sign-in is the Anthropic credential in use. With an Anthropic API key the same model is available.
+	 */
+	getUnavailableReason(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
+		return this.refusedOnClaudeSignIn(model) && this.usesClaudeSignIn() ? ANTHROPIC_SIGN_IN_MODEL_REASON : undefined;
+	}
+
+	private refusedOnClaudeSignIn(model: Pick<Model<Api>, "provider" | "id">): boolean {
+		return model.provider === "anthropic" && signInRefusesModel(model.id);
+	}
+
+	private usesClaudeSignIn(): boolean {
+		return isAnthropicSubscriptionCredential(
+			this.authStorage.getAuthStatus("anthropic"),
+			this.authStorage.get("anthropic"),
+		);
 	}
 
 	async refreshAvailableModels(): Promise<Model<Api>[]> {
@@ -760,14 +788,16 @@ export class ModelRegistry {
 
 	async refreshModelCatalog(): Promise<ModelCatalogSnapshot> {
 		const availableModels = await this.refreshAvailableModels();
+		const onClaudeSignIn = this.usesClaudeSignIn();
 		return {
-			models: this.models,
+			// A model unavailable on the credential in use is left out, so a client that lists by provider skips it too.
+			models: onClaudeSignIn ? this.models.filter((model) => !this.refusedOnClaudeSignIn(model)) : this.models,
 			configuredProviders: [...new Set(availableModels.map((model) => model.provider))],
 		};
 	}
 
 	async canUseModel(model: Model<Api>): Promise<boolean> {
-		return this.hasConfiguredAuth(model);
+		return this.hasConfiguredAuth(model) && this.getUnavailableReason(model) === undefined;
 	}
 
 	async getExecutableModels(): Promise<Model<Api>[]> {
