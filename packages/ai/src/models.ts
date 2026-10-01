@@ -1,4 +1,5 @@
 import { MODELS } from "./models.generated.js";
+import { isAlwaysOnThinkingClaude } from "./providers/claude-thinking.js";
 import type { Api, KnownProvider, Model, ModelThinkingLevel, Usage } from "./types.js";
 
 /** The day the bundled catalogue's prices were read (UTC, `YYYY-MM-DD`): the date of the price sheet every spend uses. */
@@ -67,10 +68,17 @@ export function calculateCost<TApi extends Api>(
 
 const EXTENDED_THINKING_LEVELS: ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+/**
+ * A Claude that thinks every turn has no "off", whatever its catalogue entry says: upstream's entry for
+ * anthropic/claude-sonnet-5-5 leaves `off` out of its map, and a downloaded catalogue replaces the bundled one. So
+ * "off" clamps to the model's lowest level instead of being sent as `thinking: {type: "disabled"}`, which is a 400.
+ */
 export function getSupportedThinkingLevels<TApi extends Api>(model: Model<TApi>): ModelThinkingLevel[] {
 	if (!model.reasoning) return ["off"];
+	const alwaysThinks = typeof model.id === "string" && isAlwaysOnThinkingClaude(model.id);
 
 	return EXTENDED_THINKING_LEVELS.filter((level) => {
+		if (level === "off" && alwaysThinks) return false;
 		const mapped = model.thinkingLevelMap?.[level];
 		if (mapped === null) return false;
 		if (level === "xhigh" || level === "max") return mapped !== undefined;

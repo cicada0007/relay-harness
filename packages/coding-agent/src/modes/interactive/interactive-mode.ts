@@ -143,6 +143,7 @@ import {
 	captureOnboardingCompleted,
 	type TelemetryOnboardingOutcome,
 } from "../../core/telemetry.js";
+import { thinkingOffUnavailableMessage } from "../../core/thinking-levels.js";
 import { type TruncationResult, truncateTail } from "../../core/tools/truncate.js";
 import { isSelfUpdateSource } from "../../package-manager-cli.js";
 import { RELAY_MARK } from "../../themes/relay-mark.js";
@@ -8816,6 +8817,10 @@ export class InteractiveMode {
 			this.showThinkingSelector(levels);
 			return;
 		}
+		if (requested === "off" && !levels.includes("off") && levels[0]) {
+			this.applyThinkingLevel(levels[0], thinkingOffUnavailableMessage(levels[0]));
+			return;
+		}
 		if (!levels.includes(requested as ThinkingLevel)) {
 			this.showError(`Unknown thinking level '${requested}'. Available: ${levels.join(", ")}`);
 			return;
@@ -8846,14 +8851,14 @@ export class InteractiveMode {
 		});
 	}
 
-	private applyThinkingLevel(level: ThinkingLevel): void {
+	private applyThinkingLevel(level: ThinkingLevel, status = `Thinking level: ${level}`): void {
 		void this.agentConnection
 			.setThinkingLevel(level)
 			.then(() => {
 				this.patchConnectionState({ thinkingLevel: level });
 				this.footer.invalidate();
 				this.updateEditorBorderColor();
-				this.showStatus(`Thinking level: ${level}`);
+				this.showStatus(status);
 			})
 			.catch((error) => {
 				this.showError(error instanceof Error ? error.message : String(error));

@@ -30,12 +30,14 @@ export const TEAM_CANDIDATES: Readonly<Record<TeamRole, readonly string[]>> = {
 	decider: [
 		"anthropic/claude-fable-5-1",
 		"anthropic/claude-fable-5",
-		"openai-codex/gpt-5.6-astra",
-		"openai/gpt-5.6-astra",
+		"anthropic/claude-opus-5-5",
+		"openai-codex/gpt-6-astra",
+		"openai/gpt-6-astra",
 		"anthropic/claude-opus-5",
 		"openai-codex/gpt-5.5",
 	],
 	strong: [
+		"anthropic/claude-sonnet-5-5",
 		"anthropic/claude-sonnet-5",
 		"anthropic/claude-opus-4-7",
 		"openai-codex/gpt-5.6-sol",
@@ -252,7 +254,7 @@ export function shortModelName(name: string): string {
 	return id;
 }
 
-/** "Sonnet 5, then Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra": a role's candidates in words. */
+/** "Sonnet 5.5, then Sonnet 5, Opus 4.7, GPT-5.6 Sol, GPT-5.6 Terra": a role's candidates in words. */
 export function describeCandidates(role: TeamRole): string {
 	const names = [...new Set(TEAM_CANDIDATES[role].map(shortModelName))];
 	const [first, ...rest] = names;

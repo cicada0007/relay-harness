@@ -28,12 +28,29 @@ export function isAdaptiveThinkingClaude(candidate: string): boolean {
 }
 
 /**
- * Fable and Mythos 5 and later think every turn: they reject an explicit `thinking: {type: "disabled"}` and any
- * sampling parameters with a 400.
+ * Claude models that think every turn: they reject an explicit `thinking: {type: "disabled"}` and any sampling
+ * parameters with a 400. Fable and Mythos 5 and later, and Opus and Sonnet 5.5 and later. Opus 5 and Sonnet 5 still
+ * accept `disabled`; Sonnet 5.5's lowest setting is `between_tools`, Opus 5.5's is adaptive thinking at low effort.
  */
 export function isAlwaysOnThinkingClaude(candidate: string): boolean {
 	if (candidate.toLowerCase().includes("mythos-preview")) return true;
 	const version = claudeVersion(candidate);
 	if (!version) return false;
-	return (version.family === "fable" || version.family === "mythos") && version.major >= 5;
+	if (version.family === "fable" || version.family === "mythos") return version.major >= 5;
+	return isOpusOrSonnetSince55(version);
+}
+
+function isOpusOrSonnetSince55(version: { family: string; major: number; minor: number }): boolean {
+	if (version.family !== "opus" && version.family !== "sonnet") return false;
+	return version.major > 5 || (version.major === 5 && version.minor >= 5);
+}
+
+/**
+ * Asked to run with thinking off, these run at their lowest effort: Opus and Sonnet 5.5 and later, whose predecessors
+ * took `thinking: {type: "disabled"}`. Fable and Mythos never took it, and keep leaving `thinking` out of the request
+ * (the API's default effort), exactly as before 5.5 arrived.
+ */
+export function isLowestEffortWhenOffClaude(candidate: string): boolean {
+	const version = claudeVersion(candidate);
+	return version !== undefined && isOpusOrSonnetSince55(version);
 }
