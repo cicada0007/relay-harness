@@ -47,6 +47,7 @@ import {
 import type { SessionActionRecoverySnapshot } from "./core/agent-session.js";
 import { SESSION_ACTION_RECOVERY_FORMAT_VERSION } from "./core/agent-session.js";
 import type { AgentSessionRuntimeMetadata } from "./core/agent-session-runtime.js";
+import { claudePlanUpdateReminder } from "./core/claude-plan/migrate.js";
 import { type CustomMessage, isSessionSlashCommand } from "./core/messages.js";
 import { DefaultPackageManager } from "./core/package-manager.js";
 import { SettingsManager } from "./core/settings-manager.js";
@@ -1730,6 +1731,10 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 					}
 					const versionChange = ` from v${VERSION} to v${release.version}`;
 					console.log(chalk.green(`Updated ${APP_NAME}${versionChange}`));
+					const claudePlanReminder = claudePlanUpdateReminder(agentDir);
+					if (claudePlanReminder) {
+						console.log(claudePlanReminder);
+					}
 					if (process.env[SELF_UPDATE_INTERACTIVE_CHILD_ENV] === "1") {
 						return true;
 					}

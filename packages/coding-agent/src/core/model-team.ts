@@ -15,6 +15,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
+import { CLAUDE_PLAN_PROVIDER, claudePlanClaudeCodeVersion } from "./claude-plan/provider.js";
 import type { ModelRegistry } from "./model-registry.js";
 import type { SettingsManager } from "./settings-manager.js";
 
@@ -67,9 +68,22 @@ export function teamRoleFromName(value: unknown): TeamRole | undefined {
 /** How long a refused model is set aside when the provider gives no time of its own. */
 export const DEFAULT_REFUSAL_HOLD_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * How long a claude-plan model refused as needing a newer Claude Code is set aside. The hold is keyed to the binary's
+ * version and lifts as soon as that changes, so this only bounds a hold nothing ever lifts.
+ */
+export const CLAUDE_CODE_VERSION_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
+
 interface HealthRecord {
 	until: number;
 	reason: string;
+	/** The Claude Code version a claude_code_version_too_old refusal was for; the hold lifts when the binary changes. */
+	claudeCodeVersion?: string;
+}
+
+export interface ModelHealthOptions {
+	/** The Claude Code version the claude-plan route runs now. Defaults to the one last resolved in this process. */
+	claudeCodeVersion?: () => string;
 }
 
 interface HealthFile {
@@ -82,18 +96,23 @@ interface HealthFile {
  * child on the machine skips a refused model, not only the one that hit the refusal.
  */
 export class ModelHealth {
+	private readonly claudeCodeVersion: () => string;
+
 	private constructor(
 		private readonly file: string | undefined,
 		private records: Record<string, HealthRecord>,
-	) {}
-
-	static create(agentDir: string): ModelHealth {
-		const file = join(agentDir, "model-health.json");
-		return new ModelHealth(file, ModelHealth.read(file));
+		options: ModelHealthOptions,
+	) {
+		this.claudeCodeVersion = options.claudeCodeVersion ?? claudePlanClaudeCodeVersion;
 	}
 
-	static inMemory(records: Record<string, HealthRecord> = {}): ModelHealth {
-		return new ModelHealth(undefined, { ...records });
+	static create(agentDir: string, options: ModelHealthOptions = {}): ModelHealth {
+		const file = join(agentDir, "model-health.json");
+		return new ModelHealth(file, ModelHealth.read(file), options);
+	}
+
+	static inMemory(records: Record<string, HealthRecord> = {}, options: ModelHealthOptions = {}): ModelHealth {
+		return new ModelHealth(undefined, { ...records }, options);
 	}
 
 	private static read(file: string): Record<string, HealthRecord> {
@@ -106,8 +125,13 @@ export class ModelHealth {
 			for (const [name, value] of Object.entries(models as Record<string, unknown>)) {
 				const until = (value as { until?: unknown } | null)?.until;
 				const reason = (value as { reason?: unknown } | null)?.reason;
+				const claudeCodeVersion = (value as { claudeCodeVersion?: unknown } | null)?.claudeCodeVersion;
 				if (typeof until === "number" && Number.isFinite(until)) {
-					records[name] = { until, reason: typeof reason === "string" ? reason.slice(0, 300) : "" };
+					records[name] = {
+						until,
+						reason: typeof reason === "string" ? reason.slice(0, 300) : "",
+						...(typeof claudeCodeVersion === "string" ? { claudeCodeVersion } : {}),
+					};
 				}
 			}
 			return records;
@@ -120,20 +144,52 @@ export class ModelHealth {
 		if (this.file) this.records = ModelHealth.read(this.file);
 	}
 
+	/** Whether a record still holds: not expired, and for a version refusal, still the same Claude Code. */
+	private holds(record: HealthRecord, now: number): boolean {
+		if (record.until <= now) return false;
+		return record.claudeCodeVersion === undefined || record.claudeCodeVersion === this.claudeCodeVersion();
+	}
+
 	/** Why a model is set aside right now, or undefined when it may be used. */
 	refusal(name: string, now = Date.now()): string | undefined {
 		this.reload();
 		const record = this.records[name];
-		return record && record.until > now ? record.reason || "refused recently" : undefined;
+		return record && this.holds(record, now) ? record.reason || "refused recently" : undefined;
 	}
 
-	markRefused(name: string, reason: string, until: number, now = Date.now()): void {
+	/**
+	 * Sets a model aside until `until`. With `claudeCodeVersion` (a claude_code_version_too_old refusal), the hold also
+	 * lifts once the route runs another Claude Code.
+	 */
+	markRefused(name: string, reason: string, until: number, now = Date.now(), claudeCodeVersion?: string): void {
 		this.reload();
 		const kept: Record<string, HealthRecord> = {};
 		for (const [key, record] of Object.entries(this.records)) {
-			if (record.until > now) kept[key] = record;
+			if (this.holds(record, now)) kept[key] = record;
 		}
-		kept[name] = { until, reason: reason.slice(0, 300) };
+		kept[name] = { until, reason: reason.slice(0, 300), ...(claudeCodeVersion ? { claudeCodeVersion } : {}) };
+		this.save(kept);
+	}
+
+	/** Sets a model aside for a refusal modelRefusal() found. */
+	hold(name: string, refusal: ModelRefusal, now = Date.now()): void {
+		this.markRefused(name, refusal.reason, refusal.until, now, refusal.claudeCodeVersion);
+	}
+
+	/** Lifts the holds `matches` picks, so those models may be chosen again. Returns the names it lifted. */
+	release(matches: (name: string, reason: string) => boolean): string[] {
+		this.reload();
+		const kept: Record<string, HealthRecord> = {};
+		const released: string[] = [];
+		for (const [key, record] of Object.entries(this.records)) {
+			if (matches(key, record.reason)) released.push(key);
+			else kept[key] = record;
+		}
+		if (released.length > 0) this.save(kept);
+		return released;
+	}
+
+	private save(kept: Record<string, HealthRecord>): void {
 		this.records = kept;
 		if (!this.file) return;
 		try {
@@ -176,15 +232,25 @@ export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions
 	const now = options.now ?? Date.now();
 	const excluded = new Set((options.exclude ?? []).map((name) => name.toLowerCase()));
 	const executable = new Set((await registry.getExecutableModels()).map((model) => modelName(model).toLowerCase()));
-	const usable = (name: string): Model<Api> | undefined => {
-		const slash = name.indexOf("/");
-		if (slash <= 0) return undefined;
-		const model = registry.find(name.slice(0, slash), name.slice(slash + 1));
+	const runnable = (model: Model<Api> | undefined): Model<Api> | undefined => {
 		if (!model) return undefined;
 		const key = modelName(model).toLowerCase();
 		if (excluded.has(key) || !executable.has(key) || !registry.hasConfiguredAuth(model)) return undefined;
 		if (health.refusal(modelName(model), now)) return undefined;
 		return model;
+	};
+	const usable = (name: string): Model<Api> | undefined => {
+		const slash = name.indexOf("/");
+		if (slash <= 0) return undefined;
+		const provider = name.slice(0, slash);
+		const id = name.slice(slash + 1);
+		const model = registry.find(provider, id);
+		const direct = runnable(model);
+		if (direct || provider !== "anthropic") return direct;
+		// No Anthropic credential (or only the removed Claude sign-in): the same model through the Claude plan route,
+		// which the registry lists only while the route is on, and runs only when signed in and the binary is new enough.
+		if (model && registry.hasConfiguredAuth(model)) return undefined;
+		return runnable(registry.find(CLAUDE_PLAN_PROVIDER, id));
 	};
 	const pinned = settings.getModelsSettings().tiers?.[role]?.trim();
 	if (pinned) {
@@ -202,6 +268,8 @@ export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions
 export interface ModelRefusal {
 	until: number;
 	reason: string;
+	/** For a claude-plan model refused as needing a newer Claude Code: the version refused, which keys the hold. */
+	claudeCodeVersion?: string;
 }
 
 const MODEL_REFUSAL =
@@ -211,7 +279,11 @@ const MODEL_REFUSAL =
  * Whether an assistant error means the model itself cannot be used from here, as opposed to a transient failure the
  * retry loop should wait out. Returns when to try the model again, or undefined when the error is not a refusal.
  */
-export function modelRefusal(message: AssistantMessage, now = Date.now()): ModelRefusal | undefined {
+export function modelRefusal(
+	message: AssistantMessage,
+	now = Date.now(),
+	claudeCodeVersion: () => string = claudePlanClaudeCodeVersion,
+): ModelRefusal | undefined {
 	if (message.stopReason !== "error" || !message.errorMessage) return undefined;
 	const failure = message.diagnostics?.find((diagnostic) => diagnostic.type === "provider_stream_failure");
 	const details = (failure?.details ?? {}) as {
@@ -224,6 +296,12 @@ export function modelRefusal(message: AssistantMessage, now = Date.now()): Model
 	const text = message.errorMessage;
 	const reason = text.replace(/\s+/g, " ").trim().slice(0, 300);
 	const type = typeof details.providerErrorType === "string" ? details.providerErrorType : "";
+	// Another Relay process holds the session (claude-plan lock): nothing is wrong with the model.
+	if (type === "claude_plan_session_locked") return undefined;
+	if (message.provider === CLAUDE_PLAN_PROVIDER && type === "claude_code_version_too_old") {
+		// Anthropic refuses this model from this Claude Code; a newer binary (a Relay update or claude.executable) may run it.
+		return { until: now + CLAUDE_CODE_VERSION_HOLD_MS, reason, claudeCodeVersion: claudeCodeVersion() };
+	}
 	if (kind === "quota" || /usage_not_included/i.test(type)) {
 		// A plan that does not include the model, or an allowance spent until a stated time.
 		const retryAt = typeof details.retryAt === "number" && details.retryAt > now ? details.retryAt : undefined;

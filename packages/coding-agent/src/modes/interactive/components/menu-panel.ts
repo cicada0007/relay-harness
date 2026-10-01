@@ -337,6 +337,8 @@ interface MenuRowOptions {
 	secondary?: string;
 	meta?: string;
 	selected: boolean;
+	/** A row that is listed but cannot be chosen: its primary text is drawn in the theme's dim colour. */
+	dimmed?: boolean;
 }
 
 export class MenuRow implements Component, FullWidthMenuComponent {
@@ -365,9 +367,10 @@ export class MenuRow implements Component, FullWidthMenuComponent {
 		const safeWidth = Math.max(ROW_PADDING_X * 2 + 1, width);
 		const meta = this.options.meta ? theme.fg("muted", this.options.meta) : "";
 		const secondary = this.options.secondary ? theme.fg("muted", this.options.secondary) : "";
+		const primaryColor = this.options.dimmed ? "dim" : "text";
 		const primary = this.options.selected
-			? theme.bold(theme.fg("text", this.options.primary))
-			: theme.fg("text", this.options.primary);
+			? theme.bold(theme.fg(primaryColor, this.options.primary))
+			: theme.fg(primaryColor, this.options.primary);
 		const innerWidth = Math.max(1, safeWidth - ROW_PADDING_X * 2);
 		const metaWidth = visibleWidth(meta);
 		const gap = meta ? 2 : 0;

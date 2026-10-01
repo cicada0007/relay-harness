@@ -13,12 +13,9 @@ import { hasAzureOpenAICredentials, resolveAzureDeploymentName } from "./azure-u
 import { hasBedrockCredentials } from "./bedrock-utils.js";
 import { resolveApiKey } from "./oauth.js";
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 async function handleToolWithImageResult<TApi extends Api>(model: Model<TApi>, options?: StreamOptionsWithExtras) {
 	if (!model.input.includes("image")) {
@@ -361,22 +358,22 @@ describe("Tool Results with Images", () => {
 		});
 	});
 
-	describe("Anthropic OAuth Provider (claude-sonnet-4-5)", () => {
+	describe("Anthropic API Key Provider (claude-sonnet-4-5)", () => {
 		const model = getModel("anthropic", "claude-sonnet-4-5");
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should handle tool result with only image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await handleToolWithImageResult(model, { apiKey: anthropicOAuthToken });
+				await handleToolWithImageResult(model, { apiKey: anthropicApiKey });
 			},
 		);
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should handle tool result with text and image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await handleToolWithTextAndImageResult(model, { apiKey: anthropicOAuthToken });
+				await handleToolWithTextAndImageResult(model, { apiKey: anthropicApiKey });
 			},
 		);
 	});

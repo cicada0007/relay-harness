@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.103] - 2026-10-01
+
+- Removed the Anthropic Claude Pro/Max OAuth sign-in (`loginAnthropic`, `refreshAnthropicToken`, `anthropicOAuthProvider` and `relay-ai login anthropic`) and everything that made Anthropic requests look like Claude Code: its user agent, beta headers, system prompt and tool-name mapping. The `anthropic` provider takes API keys only. Relay's coding agent replaces the sign-in with its Claude plan route, through Anthropic's official Claude Agent SDK.
+- Removed `ANTHROPIC_OAUTH_TOKEN`: only `ANTHROPIC_API_KEY` is read for Anthropic.
+- Changed the `anthropic` provider to refuse a Claude subscription token passed as an API key, before any request, with a message saying to use an Anthropic API key, Amazon Bedrock or OpenRouter, instead of failing with a 401.
+
 ## [0.6.102] - 2026-10-01
 
 - Added Claude Sonnet 5.5 to the bundled model catalogue (Claude API and Bedrock global), at $2 / $10 per million input / output tokens.

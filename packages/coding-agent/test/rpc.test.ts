@@ -8,7 +8,7 @@ import { RpcClient } from "../src/modes/rpc/rpc-client.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-describe.skipIf(!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_OAUTH_TOKEN)("RPC mode", () => {
+describe.skipIf(!process.env.ANTHROPIC_API_KEY)("RPC mode", () => {
 	let client: RpcClient;
 	let sessionDir: string;
 

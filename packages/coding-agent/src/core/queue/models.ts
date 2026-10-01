@@ -24,26 +24,30 @@ export async function resolveDefaultModel(
 	registry: ModelRegistry,
 	spec?: string,
 ): Promise<Model<Api>> {
-	const model = spec
-		? resolveModel(registry, spec)
-		: (
-				await findInitialModel({
-					scopedModels: [],
-					isContinuing: false,
-					defaultProvider: settings.getDefaultProvider(),
-					defaultModelId: settings.getDefaultModel(),
-					defaultThinkingLevel: settings.getDefaultThinkingLevel(),
-					modelRegistry: registry,
-				})
-			).model;
+	const initial = spec
+		? { model: resolveModel(registry, spec), fallbackMessage: undefined }
+		: await findInitialModel({
+				scopedModels: [],
+				isContinuing: false,
+				defaultProvider: settings.getDefaultProvider(),
+				defaultModelId: settings.getDefaultModel(),
+				defaultThinkingLevel: settings.getDefaultThinkingLevel(),
+				modelRegistry: registry,
+			});
+	const model = initial.model;
+	// The default model could not run and nothing else can: say why (the removed Claude sign-in names its fix).
+	if (!model && initial.fallbackMessage) {
+		throw new Error(initial.fallbackMessage);
+	}
+	// Asked first, so a model that needs the removed Claude sign-in gets the one-line fix, not "no credentials".
+	const unavailable = model ? registry.getUnavailableReason(model) : undefined;
+	if (model && unavailable) {
+		throw new Error(`${model.provider}/${model.id} ${unavailable}.`);
+	}
 	if (!model || !registry.hasConfiguredAuth(model)) {
 		throw new Error(
 			`No model with credentials${spec ? ` for ${spec}` : ""}. Start ${APP_NAME} and connect one with /login.`,
 		);
-	}
-	const unavailable = registry.getUnavailableReason(model);
-	if (unavailable) {
-		throw new Error(`${model.provider}/${model.id} ${unavailable}.`);
 	}
 	return model;
 }

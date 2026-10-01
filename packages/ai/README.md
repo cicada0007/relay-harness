@@ -1040,7 +1040,7 @@ In Node.js environments, you can set environment variables to avoid passing API 
 |----------|------------------------|
 | OpenAI | `OPENAI_API_KEY` |
 | Azure OpenAI | `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_BASE_URL` (e.g. `https://{resource}.openai.azure.com`) or `AZURE_OPENAI_RESOURCE_NAME`. Supports `*.openai.azure.com` and `*.cognitiveservices.azure.com`; root endpoints auto-normalize to `/openai/v1`. Optional: `AZURE_OPENAI_API_VERSION` (default `v1`), `AZURE_OPENAI_DEPLOYMENT_NAME_MAP`. |
-| Anthropic | `ANTHROPIC_API_KEY` or `ANTHROPIC_OAUTH_TOKEN` |
+| Anthropic | `ANTHROPIC_API_KEY` |
 | DeepSeek | `DEEPSEEK_API_KEY` |
 | Google | `GEMINI_API_KEY` |
 | Vertex AI | `GOOGLE_CLOUD_API_KEY` or `GOOGLE_CLOUD_PROJECT` (or `GCLOUD_PROJECT`) + `GOOGLE_CLOUD_LOCATION` + ADC |
@@ -1089,9 +1089,10 @@ const key = getEnvApiKey('openai');  // checks OPENAI_API_KEY
 
 Several providers require OAuth authentication instead of static API keys:
 
-- **Anthropic** (Claude Pro/Max subscription)
 - **OpenAI Codex** (ChatGPT Plus/Pro subscription, access to GPT-5.x Codex models)
 - **GitHub Copilot** (Copilot subscription)
+
+Claude has no OAuth sign-in here: use an Anthropic API key, Amazon Bedrock or OpenRouter. The `anthropic` provider refuses a Claude subscription token (`sk-ant-oat…`) passed as an API key, before any request. Relay's coding agent (`@relay/coding-agent`) runs Claude plans through Anthropic's official Claude Agent SDK instead (its `claude-plan` provider); this package does not.
 
 For paid Cloud Code Assist subscriptions, set `GOOGLE_CLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT_ID` to your project ID.
 
@@ -1142,7 +1143,7 @@ The quickest way to authenticate:
 
 ```bash
 npx relay-ai login              # interactive provider selection
-npx relay-ai login anthropic    # login to specific provider
+npx relay-ai login openai-codex # login to specific provider
 npx relay-ai list               # list available providers
 ```
 
@@ -1155,7 +1156,6 @@ The library provides login and token refresh functions via the `relay-ai/oauth` 
 ```typescript
 import {
   // Login functions (return credentials, do not store)
-  loginAnthropic,
   loginOpenAICodex,
   loginGitHubCopilot,
   loginGeminiCli,

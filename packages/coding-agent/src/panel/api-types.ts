@@ -442,6 +442,11 @@ export interface PanelProvider {
 	recommended: boolean;
 	/** Shown beside the provider before and after signing in. */
 	notice?: string;
+	/**
+	 * Set for a sign-in the panel cannot run (the Claude plan's, which is Claude Code's own browser sign-in): the
+	 * terminal command that signs in, shown instead of a sign-in button.
+	 */
+	signInCommand?: string;
 }
 
 export interface PanelModel {
@@ -1411,7 +1416,13 @@ export interface PanelModelsView {
 	deciderShare: number;
 	suitability: Array<{ row: string; tier: string; when: string }>;
 	priceWarnings: string[];
-	models: Array<PanelModel & { available: boolean; cacheRead: number; cacheWrite: number }>;
+	/**
+	 * Models this machine can run, and those its credential cannot (`available: false`, with `unavailableReason`):
+	 * listed so they are not taken for missing, never offered as a tier or the default.
+	 */
+	models: Array<
+		PanelModel & { available: boolean; unavailableReason?: string; cacheRead: number; cacheWrite: number }
+	>;
 	scoreboard: Array<{
 		model: string;
 		attempts: number;

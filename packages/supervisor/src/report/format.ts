@@ -1,5 +1,5 @@
 import type { StopReason } from "../supervisor.js";
-import type { AttemptOutcome, Task } from "../types.js";
+import type { AttemptOutcome, ProviderLimit, Task } from "../types.js";
 
 /** Where a task's report is committed on its branch (D-14). */
 export const TASK_REPORTS_DIR = ".relay/reports";
@@ -25,7 +25,8 @@ export function runReportFileName(runId: string, date: Date): string {
 	return `${date.toISOString().slice(0, 10)}-run-${runId}.md`;
 }
 
-export function describeStopReason(reason: StopReason): string {
+/** Why the run ended, as a clause. A provider_limit stop that was not a usage limit says what it was (ProviderLimit.what). */
+export function describeStopReason(reason: StopReason, providerLimit?: Pick<ProviderLimit, "what">): string {
 	switch (reason) {
 		case "drained":
 			return "nothing left to run";
@@ -36,7 +37,7 @@ export function describeStopReason(reason: StopReason): string {
 		case "stopped":
 			return "it was stopped";
 		case "provider_limit":
-			return "the model provider's usage limit was reached";
+			return providerLimit?.what ?? "the model provider's usage limit was reached";
 		case "paused":
 			return "the queue was paused";
 		case "ceiling":

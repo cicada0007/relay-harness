@@ -22,6 +22,7 @@ import { request as httpRequest } from "node:http";
 import { performance } from "node:perf_hooks";
 import { createContext, Script } from "node:vm";
 import { PANEL_CLIENT_JS } from "../src/panel/client-bundle.generated.js";
+import { cpuSpan, threadCpuMs } from "./thread-cpu.js";
 
 /** What a listener gets: enough of a DOM event for the page's own handlers. */
 export interface StubEvent {
@@ -383,6 +384,11 @@ export interface StubStream {
 export interface PanelPaint {
 	/** From running the page's script to its view being put into the page, in milliseconds. */
 	ms: number;
+	/**
+	 * This thread's CPU time over that same span: the page's script and the panel answering it, both in this process,
+	 * without time spent waiting for a core. The wall time on a Node too old to tell them apart.
+	 */
+	cpuMs: number;
 	/** The view that was put into the page. */
 	view: StubElement;
 	/** The live streams the page opened, by path under `/api/`. */
@@ -417,7 +423,7 @@ export async function paintPanel(options: {
 }): Promise<PanelPaint> {
 	const page = await openPanel(options);
 	page.close();
-	return { ms: page.ms, view: page.view, streams: page.streams };
+	return { ms: page.ms, cpuMs: page.cpuMs, view: page.view, streams: page.streams };
 }
 
 /** As `paintPanel`, and keeps the page running for the test to drive. The test must `close` it. */
@@ -535,6 +541,7 @@ export async function openPanel(options: {
 	try {
 		paint = await new Promise<PanelPaint>((resolve, reject) => {
 			let start = 0;
+			let cpuStart: number | undefined;
 			// A page whose script failed says so in a toast on the body, so the error carries what the page showed.
 			const timeout = setTimeout(
 				() =>
@@ -550,11 +557,13 @@ export async function openPanel(options: {
 				if (!(parent instanceof StubElement) || parent.id !== "main") return;
 				if (!(child instanceof StubElement) || child.className !== "content") return;
 				const ms = performance.now() - start;
+				const cpuMs = cpuSpan(cpuStart, threadCpuMs(), ms);
 				clearTimeout(timeout);
-				if (options.ready(child)) resolve({ ms, view: child, streams });
+				if (options.ready(child)) resolve({ ms, cpuMs, view: child, streams });
 				else reject(new Error(`The page showed something else: ${child.textContent.slice(0, 300)}`));
 			});
 			start = performance.now();
+			cpuStart = threadCpuMs();
 			new Script(PANEL_CLIENT_JS, { filename: "panel.js" }).runInContext(context);
 		});
 	} catch (error) {

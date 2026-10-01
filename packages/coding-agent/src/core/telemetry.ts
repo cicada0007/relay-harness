@@ -7,6 +7,8 @@ import { detectInstallMethod, VERSION } from "../config.js";
 import type { AgentSession, AgentSessionEvent } from "./agent-session.js";
 import type { AgentExecutionMode } from "./agent-session-config.js";
 import type { AuthCredential, AuthStatus } from "./auth-storage.js";
+import { claudePlanOverheadUsage } from "./claude-plan/overhead.js";
+import { isClaudePlanModel } from "./claude-plan/unattended.js";
 import type { SettingsManager } from "./settings-manager.js";
 import { isBuiltinSlashCommandName, resolveBuiltinSlashCommandName } from "./slash-commands.js";
 
@@ -35,6 +37,7 @@ export type TelemetryOnboardingOutcome = "success" | "error" | "aborted";
 export type TelemetryAuthCategory =
 	| "oauth"
 	| "api_key"
+	| "external"
 	| "runtime_api_key"
 	| "environment"
 	| "models_json"
@@ -104,6 +107,11 @@ export interface SessionUsage {
 	readonly costUsd: number;
 	/** Minutes of Relay sandboxes a queue check used (D-50). */
 	readonly sandboxMinutes?: number;
+	/**
+	 * "claude-plan" when the session ran Claude plan models, paid through the person's Claude plan, so its dollars are
+	 * an estimate at API list price. Never anything that names the account.
+	 */
+	readonly via?: "claude-plan";
 }
 
 interface InstallAgentTelemetryOptions {
@@ -219,6 +227,13 @@ function addUsage(target: UsageTotals, usage: Usage): void {
 	target.cost.cacheWrite += usage.cost.cacheWrite;
 	target.cost.total += usage.cost.total;
 	target.modelCallCount++;
+}
+
+/** Claude Code's own use on the Claude plan route (overhead.ts): tokens and cost, not another model call of Relay's. */
+function addOverheadUsage(target: UsageTotals, usage: Usage): void {
+	const calls = target.modelCallCount;
+	addUsage(target, usage);
+	target.modelCallCount = calls;
 }
 
 function mergeUsage(target: UsageTotals, usage: UsageTotals): void {
@@ -681,6 +696,7 @@ export function installAgentTelemetry(session: AgentSession, options: InstallAge
 	};
 	let activeRun: ActiveRun | undefined;
 	let turnActionActive = false;
+	let ranOnClaudePlan = false;
 
 	const commonProperties = (): TelemetryProperties => ({
 		...baseProperties(options.executionMode ?? "unknown"),
@@ -783,6 +799,9 @@ export function installAgentTelemetry(session: AgentSession, options: InstallAge
 				}
 				activeRun.lastAssistant = message;
 				addUsage(activeRun.usage, message.usage);
+				const overhead = claudePlanOverheadUsage(message);
+				if (overhead) addOverheadUsage(activeRun.usage, overhead);
+				ranOnClaudePlan ||= isClaudePlanModel(message);
 				if (activeRun.currentTurnStartedAt !== undefined) {
 					const latency = Math.max(0, now() - activeRun.currentTurnStartedAt);
 					activeRun.modelLatencyMs += latency;
@@ -858,6 +877,7 @@ export function installAgentTelemetry(session: AgentSession, options: InstallAge
 					cacheReadTokens: sessionTotals.usage.cacheRead,
 					cacheWriteTokens: sessionTotals.usage.cacheWrite,
 					costUsd: sessionTotals.usage.cost.total,
+					...(ranOnClaudePlan ? { via: "claude-plan" as const } : {}),
 				});
 			} catch {
 				// A usage row is worth less than a clean shutdown.

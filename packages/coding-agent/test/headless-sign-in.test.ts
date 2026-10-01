@@ -12,7 +12,7 @@ import { type OAuthLoginCallbacks, registerOAuthProvider, unregisterOAuthProvide
 import type { Component, OverlayHandle, TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANTHROPIC_SIGN_IN_RETIRED } from "../src/core/anthropic-subscription.js";
+import { ANTHROPIC_SIGN_IN_REMOVED } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import {
@@ -419,8 +419,8 @@ describe("signing in with no browser here", () => {
 		expect(login).toHaveBeenCalledTimes(1);
 	});
 
-	/* 0.6.102: the Claude Pro/Max sign-in is being retired. Asked for anyway, it is refused before any screen. */
-	it("refuses the retiring Claude sign-in before any screen, with or without a browser", async () => {
+	/* 0.6.103: Relay's Claude Pro/Max sign-in is removed. Registered and asked for anyway, it is refused before any screen. */
+	it("refuses the removed Claude sign-in before any screen, with or without a browser", async () => {
 		const login = vi.fn();
 		register({
 			id: "anthropic",
@@ -439,7 +439,7 @@ describe("signing in with no browser here", () => {
 			});
 			expect(result).toEqual({ status: "failed" });
 			expect(overlays).toHaveLength(0);
-			expect(errorMessages).toEqual([ANTHROPIC_SIGN_IN_RETIRED]);
+			expect(errorMessages).toEqual([ANTHROPIC_SIGN_IN_REMOVED]);
 		}
 		expect(login).not.toHaveBeenCalled();
 	});

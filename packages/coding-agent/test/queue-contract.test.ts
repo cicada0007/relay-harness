@@ -26,6 +26,7 @@ import { runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { contractResult, firstResultLines, firstTaskOf, type PushPorts } from "../src/core/queue/contract.js";
 import { writeSpendCeilings } from "../src/core/queue/policy.js";
+import { CLAUDE_PLAN_SESSION_LOCKED_WHAT } from "../src/core/queue/task-runner.js";
 import { FREE_PLAN, type PlanState, UNREACHABLE_LINE } from "../src/core/relay-account/plan.js";
 import { cacheRelayPlan } from "./utilities.js";
 
@@ -501,5 +502,21 @@ describe("the first result (REPO-12)", () => {
 			"First result: t0001 Fix it is back in the queue, since the run was stopped. `relay queue run` picks it up again.",
 		);
 		expect(stopped.some((line) => line.startsWith("  branch"))).toBe(false);
+
+		// A Claude plan session open in another Relay process is said as such, not as a provider's usage limit.
+		const locked = firstResultLines({
+			task: task({
+				status: "queued",
+				attempts: 0,
+				history: [{ attempt: 1, startedAt: SINCE, finishedAt: 2_000, outcome: "interrupted", turns: 0 }],
+			}),
+			since: SINCE,
+			stopReason: "provider_limit",
+			providerLimitWhat: CLAUDE_PLAN_SESSION_LOCKED_WHAT,
+			plan: pro,
+		});
+		expect(locked[0]).toBe(
+			"First result: t0001 Fix it is back in the queue, since this task's Claude plan session is open in another Relay process. `relay queue run` picks it up again.",
+		);
 	});
 });

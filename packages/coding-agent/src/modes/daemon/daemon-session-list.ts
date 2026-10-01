@@ -109,6 +109,17 @@ export function resolveAttachModelFallbackMessage(
 	return summary.model ? undefined : startupModelFallbackMessage;
 }
 
+/**
+ * The startup diagnostics a daemon create reply carries for the client to print, without the lines the client already
+ * printed itself. A reply from a daemon older than schema revision 28 carries none, so the run goes on as before.
+ */
+export function createReplyDiagnostics(
+	summary: Pick<SessionSummary, "diagnostics">,
+	alreadyReported: readonly string[] = [],
+): AgentSessionRuntimeDiagnostic[] {
+	return (summary.diagnostics ?? []).filter((diagnostic) => !alreadyReported.includes(diagnostic.message));
+}
+
 export function scheduledJobRegistrations(scheduledJobs: readonly AgentCronJob[]): {
 	activeHeartbeatSessionIds: Set<string>;
 	heartbeatSessionIds: Set<string>;

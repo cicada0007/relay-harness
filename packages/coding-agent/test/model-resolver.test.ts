@@ -262,6 +262,7 @@ describe("default model selection", () => {
 	test("findInitialModel accepts explicit provider custom model ids", async () => {
 		const registry = {
 			getAll: () => allModels,
+			getUnavailableReason: () => undefined,
 		} as unknown as Parameters<typeof findInitialModel>[0]["modelRegistry"];
 
 		const result = await findInitialModel({

@@ -4,10 +4,27 @@ import { type DeviceCodeEnded, scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import {
-	ANTHROPIC_SIGN_IN_RETIRED,
-	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	anthropicSignInRemovedMessage,
+	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../../core/anthropic-subscription.js";
+import {
+	CLAUDE_CODE_LOGOUT_QUESTION,
+	CLAUDE_PLAN_NOTICE,
+	claudePlanAdoptQuestion,
+	defaultClaudeInteractiveRunner,
+	describeRuntimeInstall,
+	signInToClaudePlan,
+	signOutOfClaudeCode,
+} from "../../core/claude-plan/auth.js";
+import {
+	CLAUDE_PLAN_LOGIN_COMMAND,
+	CLAUDE_PLAN_LOGIN_LABEL,
+	CLAUDE_PLAN_PROVIDER,
+	CLAUDE_PLAN_PROVIDER_NAME,
+} from "../../core/claude-plan/provider.js";
+import { ClaudePlanRuntimeError } from "../../core/claude-plan/runtime.js";
+import { getModelCatalogCachePath } from "../../core/model-catalog-cache.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import {
 	describeProviderCheck,
@@ -28,6 +45,7 @@ import {
 	type AuthSelectorProvider,
 	compareAuthSelectorProviders,
 	OAuthSelectorComponent,
+	placeListedAfter,
 } from "./components/oauth-selector.js";
 import { theme } from "./theme/theme.js";
 
@@ -36,7 +54,7 @@ export type AuthenticationResult =
 			status: "success";
 			providerId: string;
 			providerName: string;
-			authType: "oauth" | "api_key";
+			authType: "oauth" | "api_key" | "external";
 			/** "service" credentials (e.g. web search) don't affect model selection. */
 			kind?: "provider" | "service";
 			/** The test request made right after connecting (PROV-03), when the host runs one and it ran. */
@@ -56,15 +74,13 @@ export const API_KEY_BILLING_NOTE = "Note: this bills your platform account, not
 /** Where the API-key path is, in words that hold on every screen that names it. */
 const API_KEY_PATH = "/login, then an API key";
 
-export { ANTHROPIC_SUBSCRIPTION_AUTH_WARNING };
-
 /**
  * Where "use an API key instead" goes after a subscription sign-in fails its test: the platform that sells keys for
  * the same models. A provider missing here (Copilot) has no key of its own, so the list of key providers opens.
  */
 const API_KEY_INSTEAD: Readonly<Record<string, string>> = {
-	anthropic: "anthropic",
 	"openai-codex": "openai",
+	[CLAUDE_PLAN_PROVIDER]: "anthropic",
 };
 
 /**
@@ -78,7 +94,6 @@ const DEVICE_CODE_REQUESTS: Readonly<Record<string, string>> = {
 
 /** The name a browser-only subscription goes by where the screen says it has no device code. */
 const SUBSCRIPTION_NAMES: Readonly<Record<string, string>> = {
-	anthropic: "Claude",
 	"openai-codex": "ChatGPT",
 };
 
@@ -103,27 +118,21 @@ interface ConnectionTest {
 	next: "continue" | "replace_key" | "another_provider" | "api_key";
 }
 
-function isAnthropicSubscriptionAuthKey(apiKey: string | undefined): boolean {
-	return typeof apiKey === "string" && apiKey.startsWith("sk-ant-oat");
-}
-
-export async function getAnthropicSubscriptionAuthWarning(
+/**
+ * The removal notice when the Anthropic key in use is a Claude subscription token (`sk-ant-oat…`), which Relay no
+ * longer signs in with and Anthropic answers with a 401 as an API key. Undefined for any other model or key.
+ */
+export async function getAnthropicSubscriptionTokenWarning(
 	modelRegistry: ModelRegistry,
 	model: { provider: string } | undefined,
 ): Promise<string | undefined> {
 	if (!model || model.provider !== "anthropic") {
 		return undefined;
 	}
-
-	const storedCredential = modelRegistry.authStorage.get("anthropic");
-	if (storedCredential?.type === "oauth") {
-		return ANTHROPIC_SUBSCRIPTION_AUTH_WARNING;
-	}
-
 	try {
 		const apiKey = await modelRegistry.getApiKeyForProvider(model.provider);
-		if (isAnthropicSubscriptionAuthKey(apiKey)) {
-			return ANTHROPIC_SUBSCRIPTION_AUTH_WARNING;
+		if (isAnthropicSubscriptionToken(apiKey)) {
+			return anthropicSignInRemovedMessage();
 		}
 	} catch {
 		// Ignore auth lookup failures for warning-only checks.
@@ -174,6 +183,24 @@ export interface ProviderAuthFlowsHost {
 	 * Only the interactive host passes it, and a test passes a stand-in: nothing here touches a clipboard of its own.
 	 */
 	copyDeviceCode?(code: string): Promise<ClipboardTarget | undefined>;
+	/** What the Claude plan sign-in needs from a host with a terminal (used while the route is on). */
+	readonly claudePlan?: ClaudePlanAuthHost;
+}
+
+/** The Claude plan sign-in's needs: where Relay keeps its files, two settings, and the terminal itself. */
+export interface ClaudePlanAuthHost {
+	readonly agentDir: string;
+	/** The `claude.executable` setting. */
+	executableOverride(): string | undefined;
+	/** The `npmCommand` setting, for the runtime install. */
+	npmCommand(): readonly string[] | undefined;
+	/** Runs `run` with the TUI stopped and the terminal handed over, then restores the TUI. */
+	runInTerminal<T>(run: () => Promise<T>): Promise<T>;
+	/** Defaults to process.env. */
+	readonly env?: NodeJS.ProcessEnv;
+	/** Test seams. */
+	readonly signIn?: typeof signInToClaudePlan;
+	readonly signOut?: typeof signOutOfClaudeCode;
 }
 
 export interface ProviderLoginOptions {
@@ -260,8 +287,11 @@ export class ProviderAuthFlows {
 	loginProvider(providerOption: AuthSelectorProvider): Promise<AuthenticationResult> {
 		const kind = providerOption.category === "service" ? "service" : "provider";
 		if (providerOption.authType === "oauth" && RETIRED_SIGN_INS.has(providerOption.id)) {
-			this.host.showError(ANTHROPIC_SIGN_IN_RETIRED);
+			this.host.showError(anthropicSignInRemovedMessage());
 			return Promise.resolve({ status: "failed" });
+		}
+		if (providerOption.authType === "external" && providerOption.id === CLAUDE_PLAN_PROVIDER) {
+			return this.signInToClaudePlan();
 		}
 		if (providerOption.authType === "oauth") {
 			return this.showLoginDialog(providerOption.id, providerOption.name, kind);
@@ -298,6 +328,11 @@ export class ProviderAuthFlows {
 						this.host.modelRegistry.authStorage.logout(providerOption.id);
 						this.host.modelRegistry.refresh();
 						await this.host.onAuthChanged?.();
+						if (providerOption.authType === "external" && providerOption.id === CLAUDE_PLAN_PROVIDER) {
+							await this.afterClaudePlanLogout();
+							resolve(providerOption.id);
+							return;
+						}
 						const message =
 							providerOption.authType === "oauth"
 								? `Logged out of ${providerOption.name}`
@@ -324,7 +359,7 @@ export class ProviderAuthFlows {
 		const authStorage = this.host.modelRegistry.authStorage;
 		const oauthProviders = authStorage.getOAuthProviders();
 		const oauthProviderIds = new Set(oauthProviders.map((provider) => provider.id));
-		// A retired sign-in is not offered; its API key still is (isApiKeyLoginProvider), and a stored sign-in still works.
+		// The removed Claude sign-in is never offered, even if an extension registers one; its API key still is.
 		const options: AuthSelectorProvider[] = oauthProviders
 			.filter((provider) => !RETIRED_SIGN_INS.has(provider.id))
 			.map((provider) => ({
@@ -338,6 +373,17 @@ export class ProviderAuthFlows {
 
 		const modelProviders = new Set(this.host.modelRegistry.getAll().map((model) => model.provider));
 		for (const providerId of modelProviders) {
+			if (providerId === CLAUDE_PLAN_PROVIDER) {
+				// The registry lists claude-plan models only while the route is on (the default: not RELAY_CLAUDE_PLAN=0, not switched off).
+				options.push({
+					id: CLAUDE_PLAN_PROVIDER,
+					name: CLAUDE_PLAN_LOGIN_LABEL,
+					authType: "external",
+					signIn: "browser",
+					listedAfter: { id: "anthropic", authType: "api_key" },
+				});
+				continue;
+			}
 			if (!isApiKeyLoginProvider(providerId, oauthProviderIds)) {
 				continue;
 			}
@@ -356,8 +402,13 @@ export class ProviderAuthFlows {
 			category: "service",
 		});
 
-		const filteredOptions = authType ? options.filter((option) => option.authType === authType) : options;
-		return filteredOptions.sort(compareAuthSelectorProviders);
+		// A sign-in another program owns is a subscription too.
+		const filteredOptions = authType
+			? options.filter((option) =>
+					authType === "oauth" ? option.authType !== "api_key" : option.authType === authType,
+				)
+			: options;
+		return placeListedAfter(filteredOptions.sort(compareAuthSelectorProviders));
 	}
 
 	private getLogoutProviderOptions(): AuthSelectorProvider[] {
@@ -391,17 +442,20 @@ export class ProviderAuthFlows {
 	private async completeProviderAuthentication(
 		providerId: string,
 		providerName: string,
-		authType: "oauth" | "api_key",
+		authType: "oauth" | "api_key" | "external",
 		options: { statusSuffix?: string; kind?: "provider" | "service"; check?: ProviderCheck } = {},
 	): Promise<AuthenticationResult> {
 		const { statusSuffix, kind = "provider", check } = options;
 		this.host.modelRegistry.refresh();
 
-		const actionLabel = authType === "oauth" ? `Signed in to ${providerName}` : `Saved API key for ${providerName}`;
+		const actionLabel =
+			authType === "oauth"
+				? `Signed in to ${providerName}. Credentials saved to ${getAuthPath()}`
+				: authType === "external"
+					? `Connected ${providerName} through your Claude Code sign-in. Claude Code keeps the login; ${getAuthPath()} only notes it`
+					: `Saved API key for ${providerName}. Credentials saved to ${getAuthPath()}`;
 		await this.host.onAuthChanged?.();
-		this.host.showStatus(
-			`${actionLabel}. Credentials saved to ${getAuthPath()}${statusSuffix ? `. ${statusSuffix}` : ""}`,
-		);
+		this.host.showStatus(`${actionLabel}${statusSuffix ? `. ${statusSuffix}` : ""}`);
 		this.host.onLoginCompleted?.();
 		return {
 			status: "success",
@@ -420,7 +474,7 @@ export class ProviderAuthFlows {
 	private async finishConnection(
 		providerId: string,
 		providerName: string,
-		authType: "oauth" | "api_key",
+		authType: "oauth" | "api_key" | "external",
 		kind: "provider" | "service",
 		test: ConnectionTest | undefined,
 	): Promise<AuthenticationResult> {
@@ -462,13 +516,13 @@ export class ProviderAuthFlows {
 		dialog: LoginDialogComponent,
 		providerId: string,
 		providerName: string,
-		authType: "oauth" | "api_key",
+		authType: "oauth" | "api_key" | "external",
 	): Promise<ConnectionTest | undefined> {
 		const checkProvider = this.host.checkProvider;
 		if (!checkProvider) return undefined;
 		// The registry must see the credential just saved before it can resolve it for the request.
 		this.host.modelRegistry.refresh();
-		const credential = authType === "oauth" ? "sign-in" : "key";
+		const credential = authType === "api_key" ? "key" : "sign-in";
 		for (;;) {
 			const clock = dialog.showConnectionTest(providerName, PROVIDER_CHECK_TIMEOUT_MS);
 			let check: ProviderCheck | undefined;
@@ -505,7 +559,7 @@ export class ProviderAuthFlows {
 					: []),
 				theme.fg("muted", kept),
 			];
-			// A Claude key lives where the Claude sign-in does, so pasting one replaces the sign-in.
+			// A provider whose key lives where its sign-in does: pasting a key replaces the sign-in.
 			const keyReplaces = API_KEY_INSTEAD[providerId] === providerId;
 			const choices: SelectItem[] = [
 				{ value: "retry", label: "Try again", description: "send the test request once more" },
@@ -623,6 +677,10 @@ export class ProviderAuthFlows {
 			let apiKey = await askForKey();
 			if (!apiKey) {
 				throw new Error("API key cannot be empty.");
+			}
+			// A Claude subscription token is not an Anthropic API key: refuse it with the fix, before it is saved.
+			if (providerId === "anthropic" && isAnthropicSubscriptionToken(apiKey)) {
+				throw new Error(anthropicSignInRemovedMessage());
 			}
 
 			for (;;) {
@@ -840,7 +898,7 @@ export class ProviderAuthFlows {
 	}
 
 	/**
-	 * Where no browser can be used, a sign-in that needs one (Claude, ChatGPT) says it has no device code, and offers what
+	 * Where no browser can be used, a sign-in that needs one (ChatGPT) says it has no device code, and offers what
 	 * works without a browser first: an API key. Its link still works from another device, pasting back where the browser
 	 * ends up, so that stays a choice. Resolves "api_key", "link", "another_provider" or, on Esc, "close".
 	 */
@@ -869,6 +927,138 @@ export class ProviderAuthFlows {
 			"close",
 			"close",
 		);
+	}
+
+	/**
+	 * The Claude plan sign-in (on unless RELAY_CLAUDE_PLAN=0): the notice, the runtime download with consent, then Claude Code's own
+	 * `claude auth status`. An existing claude.ai login is used once the person says so; with none, the TUI is suspended
+	 * and Anthropic's `claude auth login` runs in the terminal. The check after it makes no model call.
+	 */
+	/**
+	 * The same sign-in after the person already said yes to continuing on the Claude plan (the first start after Relay's
+	 * old Claude sign-in was removed): no second notice, and an existing claude.ai login in Claude Code is used, since
+	 * the question named it when it could. The runtime download still asks first.
+	 */
+	connectClaudePlanConfirmed(): Promise<AuthenticationResult> {
+		return this.signInToClaudePlan({ confirmed: true });
+	}
+
+	private async signInToClaudePlan(options: { confirmed?: boolean } = {}): Promise<AuthenticationResult> {
+		const claudePlan = this.host.claudePlan;
+		const name = CLAUDE_PLAN_PROVIDER_NAME;
+		if (!claudePlan) {
+			this.host.showError(`Signing in to the ${name} needs a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`);
+			return { status: "failed" };
+		}
+		const dialog = new LoginDialogComponent(this.host.ui, CLAUDE_PLAN_PROVIDER, () => {}, name, `${name} sign-in`);
+		const handle = showFullPaneOverlay(this.host.ui, dialog, 88);
+		const closeDialog = () => {
+			handle.hide();
+			this.host.ui.requestRender();
+		};
+		const choose = async (lines: string[], yes: SelectItem, no: SelectItem): Promise<boolean> =>
+			(await dialog.showConnectionTestFailed(lines, [yes, no], no.value, "cancel")) === yes.value;
+		try {
+			const go =
+				options.confirmed === true ||
+				(await choose(
+					[theme.bold(theme.fg("text", CLAUDE_PLAN_LOGIN_LABEL)), theme.fg("text", CLAUDE_PLAN_NOTICE)],
+					{ value: "continue", label: "Continue", description: "sign in through Claude Code" },
+					{ value: "cancel", label: "Cancel", description: "nothing changes" },
+				));
+			if (!go) {
+				closeDialog();
+				return { status: "cancelled" };
+			}
+			const result = await (claudePlan.signIn ?? signInToClaudePlan)({
+				authStorage: this.host.modelRegistry.authStorage,
+				agentDir: claudePlan.agentDir,
+				catalogPath: getModelCatalogCachePath(claudePlan.agentDir),
+				...(claudePlan.env ? { env: claudePlan.env } : {}),
+				executableOverride: claudePlan.executableOverride(),
+				npmCommand: claudePlan.npmCommand(),
+				signal: dialog.signal,
+				consent: (request) =>
+					choose(
+						describeRuntimeInstall(request).map((line) => theme.fg("text", line)),
+						{ value: "install", label: "Download and continue", description: "installs it for this user" },
+						{ value: "cancel", label: "Cancel", description: "nothing is downloaded" },
+					),
+				confirmExistingLogin: async (status) =>
+					options.confirmed === true ||
+					choose(
+						[theme.fg("text", claudePlanAdoptQuestion(status))],
+						{ value: "use", label: "Use it", description: "Relay notes it; Claude Code keeps the login" },
+						{ value: "cancel", label: "Cancel", description: "nothing changes" },
+					),
+				runLogin: (binary, args, options) => {
+					// Anthropic's own sign-in gets the whole terminal; the dialog comes back after it.
+					handle.setHidden(true);
+					return claudePlan
+						.runInTerminal(() => defaultClaudeInteractiveRunner(binary, args, options))
+						.finally(() => {
+							handle.setHidden(false);
+							handle.focus();
+							this.host.ui.requestRender();
+						});
+				},
+				progress: (message) => dialog.showProgress(message),
+			});
+			if (result.kind === "declined") {
+				closeDialog();
+				this.host.showStatus(result.message);
+				return { status: "cancelled" };
+			}
+			const test = await this.testConnection(dialog, CLAUDE_PLAN_PROVIDER, name, "external");
+			closeDialog();
+			return await this.finishConnection(CLAUDE_PLAN_PROVIDER, name, "external", "provider", test);
+		} catch (error: unknown) {
+			closeDialog();
+			if (error instanceof ClaudePlanRuntimeError && error.code === "consent_refused") {
+				this.host.showStatus(`Not connected: the Claude Agent SDK was not downloaded.`);
+				return { status: "cancelled" };
+			}
+			const errorMsg = scrubSecrets(error instanceof Error ? error.message : String(error));
+			if (errorMsg === "Login cancelled" || dialog.signal.aborted) return { status: "cancelled" };
+			this.host.showError(`Could not connect the ${name}: ${errorMsg}`);
+			return { status: "failed" };
+		}
+	}
+
+	/** After /logout removed the marker: Claude Code stays signed in unless the person asks to sign it out too. */
+	private async afterClaudePlanLogout(): Promise<void> {
+		const name = CLAUDE_PLAN_PROVIDER_NAME;
+		this.host.showStatus(
+			`Relay no longer uses your Claude Code sign-in for the ${name}. Claude Code stays signed in.`,
+		);
+		const claudePlan = this.host.claudePlan;
+		if (!claudePlan) return;
+		const keep = "Keep Claude Code signed in";
+		const signOut = "Sign Claude Code out too";
+		const answer = await new Promise<string | undefined>((resolve) => {
+			let handle: OverlayHandle | undefined;
+			const done = (value: string | undefined) => {
+				handle?.hide();
+				this.host.ui.requestRender();
+				resolve(value);
+			};
+			const selector = new ExtensionSelectorComponent(
+				CLAUDE_CODE_LOGOUT_QUESTION,
+				[keep, signOut],
+				(option) => done(option),
+				() => done(undefined),
+				{ getRows: () => this.host.ui.terminal.rows },
+			);
+			handle = showFullPaneOverlay(this.host.ui, selector, 76);
+		});
+		if (answer !== signOut) return;
+		const result = await (claudePlan.signOut ?? signOutOfClaudeCode)({
+			agentDir: claudePlan.agentDir,
+			...(claudePlan.env ? { env: claudePlan.env } : {}),
+			executableOverride: claudePlan.executableOverride(),
+		});
+		if (result.ok) this.host.showStatus(result.message);
+		else this.host.showError(result.message);
 	}
 
 	/** What an expired or declined code was, what it asked for, and the provider's own words. */

@@ -2,9 +2,13 @@ import { setKeybindings, type TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeybindingsManager } from "../src/core/keybindings.js";
+import { describeUnavailableModel } from "../src/core/model-registry.js";
 import { ModelSelectorComponent } from "../src/modes/interactive/components/model-selector.js";
-import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { initTheme, theme } from "../src/modes/interactive/theme/theme.js";
 import { createHarness, type Harness } from "./suite/harness.js";
+
+/** A reason a model cannot run, as the Claude-plan route will give for a model above its Claude Code version. */
+const GATE_REASON = "needs a newer Claude Code (test gate)";
 
 function createFakeTui(): TUI {
 	return {
@@ -100,6 +104,48 @@ describe("ModelSelectorComponent", () => {
 		selector.updateAvailableModels([connectionModel]);
 
 		expect(refresh).not.toHaveBeenCalled();
+	});
+
+	it("lists a model the credential cannot run dimmed, with the reason, and refuses to select it", async () => {
+		const harness = await createHarness({
+			models: [
+				{ id: "alpha", name: "Alpha", reasoning: true },
+				{ id: "beta", name: "Beta", reasoning: true },
+			],
+		});
+		harnesses.push(harness);
+
+		const alpha = harness.getModel("alpha")!;
+		const beta = { ...harness.getModel("beta")!, unavailableReason: GATE_REASON };
+		const selected: string[] = [];
+		const selector = new ModelSelectorComponent(
+			createFakeTui(),
+			alpha,
+			harness.session.modelRegistry,
+			[],
+			(model) => selected.push(model.id),
+			() => {},
+			undefined,
+			{ availableModels: [beta, alpha], configuredProviders: new Set([alpha.provider]) },
+		);
+		const text = () => stripAnsi(selector.render(200).join("\n")).replace(/\s+/g, " ");
+
+		// Runnable models first; the unavailable one after them, its id in the theme's dim colour.
+		expect(text()).toMatch(/alpha.*current.*beta.*unavailable/);
+		expect(selector.render(200).join("\n")).toContain(theme.fg("dim", "beta"));
+
+		selector.handleInput("\x1b[B");
+		expect(text()).toContain(`Beta · unavailable: ${GATE_REASON}`);
+
+		selector.handleInput("\r");
+		expect(selected).toEqual([]);
+		expect(text()).toContain(describeUnavailableModel(beta, GATE_REASON));
+
+		// Moving on clears the refusal, and a runnable model is still chosen as before.
+		selector.handleInput("\x1b[B");
+		expect(text()).not.toContain(describeUnavailableModel(beta, GATE_REASON));
+		selector.handleInput("\r");
+		expect(selected).toEqual(["alpha"]);
 	});
 
 	it("updates injected models without clearing the current search", async () => {

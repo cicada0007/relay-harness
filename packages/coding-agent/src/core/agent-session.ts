@@ -72,6 +72,7 @@ import {
 	ORCHESTRATION_HEARTBEAT_SKILL_NAME,
 } from "./agent-observe.js";
 import { flushAgentTraceUpload } from "./agent-traces.js";
+import { anthropicSignInRemovedMessage } from "./anthropic-subscription.js";
 import {
 	addLoginGuidanceToAuthError,
 	formatAuthenticationFailedMessage,
@@ -95,11 +96,24 @@ import {
 } from "./autonomous.js";
 import { type BashResult, executeBashWithOperations } from "./bash-executor.js";
 import {
+	CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE,
+	onClaudePlanConversationEvent,
+} from "./claude-plan/conversation-events.js";
+import { claudePlanOverheadUsage, SDK_OVERHEAD_USAGE_ENTRY } from "./claude-plan/overhead.js";
+import { closeClaudePlanConversation } from "./claude-plan/registry.js";
+import {
+	claudePlanExtensionHookWarning,
+	claudePlanUnattendedRefusal,
+	isClaudePlanModel,
+} from "./claude-plan/unattended.js";
+import {
 	COMPACT_SKILL_NAME,
 	type CompactionResult,
+	type CompactionSettings,
 	calculateContextTokens,
 	collectEntriesForBranchSummary,
 	compact,
+	compactionSettingsForModel,
 	estimateContextTokens,
 	generateBranchSummary,
 	prepareCompaction,
@@ -187,7 +201,7 @@ import {
 	RLM_CHILD_FAILURE_CUSTOM_TYPE,
 	RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE,
 } from "./messages.js";
-import type { ModelRegistry } from "./model-registry.js";
+import { describeUnavailableModel, type ModelRegistry } from "./model-registry.js";
 import {
 	chooseTeamModel,
 	ModelHealth,
@@ -1102,6 +1116,7 @@ export class AgentSession {
 	}>;
 
 	private _unsubscribeAgent?: () => void;
+	private _unsubscribeClaudePlanEvents?: () => void;
 	private _eventListeners: AgentSessionEventListener[] = [];
 	private _lastSessionActionSnapshot: SessionActionSnapshot = {
 		queuedCount: 0,
@@ -1375,6 +1390,12 @@ export class AgentSession {
 		}
 
 		this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
+		// Each Claude Code transcript the Claude plan route starts, resumes or reseeds for this session is recorded.
+		this._unsubscribeClaudePlanEvents = onClaudePlanConversationEvent((event) => {
+			if (this._disposed || event.relaySessionId !== this.sessionId) return;
+			const { relaySessionId: _relaySessionId, ...data } = event;
+			this.sessionManager.appendCustomEntry(CLAUDE_PLAN_CONVERSATION_CUSTOM_TYPE, data);
+		});
 		this._installAgentToolHooks();
 		this._installAgentTurnHook();
 		this._installAgentContinuationHook();
@@ -1484,7 +1505,7 @@ export class AgentSession {
 		const result = await this._modelRegistry.getApiKeyAndHeaders(model);
 		if (!result.ok) {
 			if (result.error.startsWith("No API key found")) {
-				throw new Error(formatNoApiKeyFoundMessage(model.provider));
+				throw new Error(this._missingAuthMessage(model));
 			}
 			throw new Error(result.error);
 		}
@@ -1496,7 +1517,20 @@ export class AgentSession {
 		if (isOAuth) {
 			throw new Error(formatAuthenticationFailedMessage(model.provider));
 		}
-		throw new Error(formatNoApiKeyFoundMessage(model.provider));
+		throw new Error(this._missingAuthMessage(model));
+	}
+
+	/**
+	 * No credential for the model: the registry's reason when it has one (the removed Claude sign-in), the one-line fix
+	 * when no model could be chosen on a machine whose Claude credential was that sign-in, else /login help.
+	 */
+	private _missingAuthMessage(model: Model<any>): string {
+		const reason = this._modelRegistry.getUnavailableReason(model);
+		if (reason) return describeUnavailableModel(model, reason);
+		if (model.provider === "unknown" && this._modelRegistry.needsRemovedAnthropicSignIn()) {
+			return anthropicSignInRemovedMessage();
+		}
+		return formatNoApiKeyFoundMessage(model.provider);
 	}
 
 	/**
@@ -2077,6 +2111,10 @@ export class AgentSession {
 			return false;
 		}
 		if (command.kind === "on") {
+			const refusal = claudePlanUnattendedRefusal([this.model], this.settingsManager);
+			if (refusal) {
+				throw new Error(refusal);
+			}
 			setAutonomousEnabled(this._autonomousState, true, { cwd: this._cwd });
 		} else if (command.kind === "off") {
 			setAutonomousEnabled(this._autonomousState, false);
@@ -2112,7 +2150,7 @@ export class AgentSession {
 			if (isOAuth) {
 				throw new Error(formatAuthenticationFailedMessage(this.model.provider));
 			}
-			throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
+			throw new Error(this._missingAuthMessage(this.model));
 		}
 	}
 
@@ -2321,6 +2359,12 @@ export class AgentSession {
 	}
 
 	private async _shouldStopAfterTurn(context: ShouldStopAfterTurnContext): Promise<boolean> {
+		// On the Claude plan the next turn hands Claude Code its tool results at once, and it then makes a request against
+		// the person's plan. Let this turn's events reach the session's listeners first, so one that stops the session at
+		// this boundary (the queue: a pause, BLOCKED.md, the turn budget) stops it before that request leaves.
+		if (isClaudePlanModel(this.model)) {
+			await this._agentEventQueue;
+		}
 		if (this._stopGoalContinuationForTerminalMessage(context.message)) {
 			return true;
 		}
@@ -2845,8 +2889,13 @@ export class AgentSession {
 		}
 	}
 
+	/** The compaction settings for a model (the current one by default), with the Claude plan route's extra reserve. */
+	private _compactionSettings(model: Model<any> | undefined = this.model): CompactionSettings {
+		return compactionSettingsForModel(this.settingsManager.getCompactionSettings(), model);
+	}
+
 	private async _thresholdCompactionNeeded(context: ShouldStopAfterTurnContext): Promise<boolean> {
-		const settings = this.settingsManager.getCompactionSettings();
+		const settings = this._compactionSettings();
 		if (!settings.enabled) return false;
 
 		const contextWindow = this.model?.contextWindow ?? 0;
@@ -3107,10 +3156,7 @@ export class AgentSession {
 						reason: "no active turn; compaction can only be requested while a turn is running",
 					};
 				}
-				const preparation = prepareCompaction(
-					this.sessionManager.getBranch(),
-					this.settingsManager.getCompactionSettings(),
-				);
+				const preparation = prepareCompaction(this.sessionManager.getBranch(), this._compactionSettings());
 				if (!preparation) {
 					const lastEntry = this.sessionManager.getBranch().at(-1);
 					return {
@@ -3736,6 +3782,15 @@ export class AgentSession {
 				this._lastAssistantMessage = event.message;
 
 				const assistantMsg = event.message as AssistantMessage;
+				// What Claude Code used beyond this reply (Claude plan route), kept beside it; budgets never count it.
+				const overhead = claudePlanOverheadUsage(assistantMsg);
+				if (overhead) {
+					this.sessionManager.appendCustomEntry(SDK_OVERHEAD_USAGE_ENTRY, {
+						provider: assistantMsg.provider,
+						model: assistantMsg.model,
+						usage: overhead,
+					});
+				}
 				if (assistantMsg.stopReason !== "error") {
 					addAutonomousUsage(this._autonomousState, assistantMsg.usage);
 				}
@@ -4254,6 +4309,9 @@ export class AgentSession {
 			this._disconnectFromAgent();
 			this._eventListeners = [];
 			cleanupSessionResources(this.sessionId);
+			this._unsubscribeClaudePlanEvents?.();
+			this._unsubscribeClaudePlanEvents = undefined;
+			void closeClaudePlanConversation(this.sessionId).catch(() => undefined);
 		} finally {
 			void this._startDisposeCallbacks();
 		}
@@ -7182,6 +7240,10 @@ export class AgentSession {
 			previousModel,
 			source,
 		});
+		const hookWarning = claudePlanExtensionHookWarning(nextModel, this._extensionRunner);
+		if (hookWarning && this._extensionRunner.hasUI()) {
+			this._extensionRunner.getUIContext().notify(hookWarning, "warning");
+		}
 	}
 
 	private _queueModelSelectEmit(
@@ -7302,7 +7364,7 @@ export class AgentSession {
 		if (!refusal) return false;
 		const refusedName = modelName(current);
 		const health = this._teamModelHealth();
-		health.markRefused(refusedName, refusal.reason, refusal.until);
+		health.hold(refusedName, refusal);
 		this._refusedTeamModels.add(refusedName);
 		const next = await chooseTeamModel(role, {
 			registry: this._modelRegistry,
@@ -7347,7 +7409,7 @@ export class AgentSession {
 			const reason = this._modelRegistry.getUnavailableReason(model);
 			throw new Error(
 				reason
-					? `${model.provider}/${model.id} ${reason}.`
+					? describeUnavailableModel(model, reason)
 					: `Model "${model.provider}/${model.id}" is not available with the credentials configured for it.`,
 			);
 		}
@@ -7771,7 +7833,7 @@ export class AgentSession {
 	}): Promise<CompactionResult> {
 		const { model, apiKey, headers, customInstructions, signal } = options;
 		const pathEntries = this.sessionManager.getBranch();
-		const settings = this.settingsManager.getCompactionSettings();
+		const settings = this._compactionSettings();
 
 		const preparation = prepareCompaction(pathEntries, settings);
 		if (!preparation) {
@@ -8756,7 +8818,7 @@ export class AgentSession {
 			if (skipAbortedCheck) return false;
 		}
 
-		const settings = this.settingsManager.getCompactionSettings();
+		const settings = this._compactionSettings();
 		const contextWindow = this.model?.contextWindow ?? 0;
 
 		// Skip overflow check if the message came from a different model.
@@ -11278,7 +11340,11 @@ export class AgentSession {
 	}
 
 	private _isStructuredPermanentProviderRetryExhausted(message: AssistantMessage): boolean {
-		return this._retryAttempt > 0 && this._isStructuredPermanentProviderFailure(message);
+		if (!this._isStructuredPermanentProviderFailure(message)) return false;
+		// On the Claude plan, Claude Code has already retried what is worth retrying, and asking again after the API refused
+		// the request (a 400 such as a classifier's, an auth failure, a refusal) is one more request against the person's
+		// plan for the same refusal.
+		return this._retryAttempt > 0 || isClaudePlanModel(message);
 	}
 
 	private _getProviderStreamFailureAuthStatus(message: AssistantMessage): number | undefined {
@@ -12143,11 +12209,15 @@ export class AgentSession {
 			if (message.role === "assistant") {
 				const assistantMsg = message as AssistantMessage;
 				toolCalls += assistantMsg.content.filter((c) => c.type === "toolCall").length;
-				totalInput += assistantMsg.usage.input;
-				totalOutput += assistantMsg.usage.output;
-				totalCacheRead += assistantMsg.usage.cacheRead;
-				totalCacheWrite += assistantMsg.usage.cacheWrite;
-				totalCost += assistantMsg.usage.cost.total;
+				// On the Claude plan route, Claude Code's own use beside the reply is spend too (not a budget's).
+				for (const usage of [assistantMsg.usage, claudePlanOverheadUsage(assistantMsg)]) {
+					if (!usage) continue;
+					totalInput += usage.input;
+					totalOutput += usage.output;
+					totalCacheRead += usage.cacheRead;
+					totalCacheWrite += usage.cacheWrite;
+					totalCost += usage.cost.total;
+				}
 			}
 		}
 

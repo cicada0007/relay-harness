@@ -69,6 +69,10 @@ import {
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
+import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "../core/claude-plan/migrate.js";
+import { isClaudePlanEnabled } from "../core/claude-plan/runtime.js";
+import { configureClaudePlanStream } from "../core/claude-plan/stream.js";
+import { claudePlanUnattendedRefusal, isClaudePlanModel } from "../core/claude-plan/unattended.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1486,6 +1490,16 @@ async function runForeground(
 			return 0;
 		}
 		const services = await sessionServices();
+		// Signed in to the Claude plan after the removed Claude sign-in: saved anthropic/<id> choices move to the route.
+		const movedToClaudePlan = remapAfterClaudePlanSwitch({
+			settings: services.settingsManager,
+			authStorage: services.modelRegistry.authStorage,
+			agentDir: getAgentDir(),
+		});
+		if (movedToClaudePlan) {
+			await services.settingsManager.flush();
+			console.log(describeClaudePlanSwitchRemap(movedToClaudePlan));
+		}
 		const routing = await loadRouting({
 			settings: services.settingsManager,
 			registry: services.modelRegistry,
@@ -1495,6 +1509,25 @@ async function runForeground(
 			router: plan.plan.limits.router,
 		});
 		model = routing.defaultModel;
+		// The Claude plan route (on unless RELAY_CLAUDE_PLAN=0) counts against the person's plan: a queue on it needs their opt-in,
+		// runs its calls with their claude.executable, and works its plan tasks one at a time.
+		const planRefusal = claudePlanUnattendedRefusal(
+			[routing.defaultModel, ...Object.values(routing.policy.tiers)],
+			services.settingsManager,
+		);
+		if (planRefusal) {
+			failure = planRefusal;
+			console.error(planRefusal);
+			return 1;
+		}
+		if (isClaudePlanEnabled()) {
+			configureClaudePlanStream({
+				agentDir: getAgentDir(),
+				executableOverride: services.settingsManager.getClaudeExecutable(),
+				npmCommand: services.settingsManager.getNpmCommand(),
+			});
+		}
+		const defaultModel = routing.defaultModel;
 		// D-46: the Decider's share of the spend cap, and no limit without a cap.
 		const deciderBudgetUsd =
 			spendCapUsd === undefined ? undefined : Math.round(spendCapUsd * routing.policy.deciderShare * 1e6) / 1e6;
@@ -1648,6 +1681,7 @@ async function runForeground(
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
+			runsAlone: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
 			...(publisher ? { publisher } : {}),
 			// D-56: the ceilings are read again before each task, so a change made during the run holds at once.
 			beforeClaim: async () => {
@@ -1670,7 +1704,7 @@ async function runForeground(
 			await sandboxImage.done;
 		}
 		await events.append({ type: "run.finished", ...summary });
-		const why = `${describeStopReason(summary.stopReason)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
+		const why = `${describeStopReason(summary.stopReason, summary.providerLimit)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
 		log(
 			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
@@ -1682,6 +1716,7 @@ async function runForeground(
 					task,
 					since: startedAt,
 					stopReason: summary.stopReason,
+					...(summary.providerLimit?.what ? { providerLimitWhat: summary.providerLimit.what } : {}),
 					...(summary.ceiling ? { ceiling: summary.ceiling } : {}),
 					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 					plan,

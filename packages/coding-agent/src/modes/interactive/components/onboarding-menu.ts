@@ -59,6 +59,26 @@ export const ONBOARDING_CONNECT_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
 	{ id: "skip", label: SKIP_ROW.label, detail: SKIP_ROW.detail },
 ];
 
+/** The first-run row for people who pay for Claude Pro/Max: their plan, through Anthropic's own Claude Code. */
+export const ONBOARDING_CLAUDE_PLAN_ROW = {
+	label: "Use your Claude Pro/Max plan",
+	detail: "signs in through Claude Code",
+} as const;
+
+/**
+ * With the Claude plan route on (the default; RELAY_CLAUDE_PLAN=0 or the catalogue's switch turns it off), its row
+ * follows the API-key row: Anthropic's own API key stays the first way to Claude models, and the plan route is the next.
+ */
+export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray<AuthSelectorAction> {
+	if (!withClaudePlan) return ONBOARDING_CONNECT_ACTIONS;
+	const [apiKey, ...rest] = ONBOARDING_CONNECT_ACTIONS;
+	return [
+		...(apiKey ? [apiKey] : []),
+		{ id: "claude-plan", label: ONBOARDING_CLAUDE_PLAN_ROW.label, detail: ONBOARDING_CLAUDE_PLAN_ROW.detail },
+		...rest,
+	];
+}
+
 /** The full list already has a key row per provider; it keeps only the way out. */
 const ONBOARDING_ALL_PROVIDER_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
 	{ id: "skip", label: SKIP_ROW.label, detail: SKIP_ROW.detail },
@@ -151,6 +171,8 @@ export interface OnboardingMenuOptions {
 	onApiKey: () => void;
 	/** The Skip row: first run put off, as Esc does. */
 	onSkip: () => void;
+	/** The Claude plan row, after the API-key row; set only while that route is on. */
+	onClaudePlan?: () => void;
 	/** Set where no browser can be used: the sign-in lists put device codes first and say why (PROV-06). */
 	noBrowserSubtitle?: string;
 	onSelectModel: (model: Model<Api>) => void;
@@ -213,6 +235,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 		const onSelectAction = (action: AuthSelectorAction) => {
 			if (action.id === "api-key") options.onApiKey();
 			else if (action.id === "skip") options.onSkip();
+			else if (action.id === "claude-plan") options.onClaudePlan?.();
 		};
 
 		const connect = new OAuthSelectorComponent(
@@ -230,7 +253,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				title: firstRunWelcome(VERSION),
 				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""} ${tabKey} for every provider.`,
 				searchPlaceholder: "Search providers",
-				actions: ONBOARDING_CONNECT_ACTIONS,
+				actions: onboardingConnectActions(options.onClaudePlan !== undefined),
 				onSelectAction,
 				preferDeviceCode: options.noBrowserSubtitle !== undefined,
 			},

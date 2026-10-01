@@ -25,7 +25,8 @@ export type AuthSelectorCategory = "provider" | "service";
 export type AuthSelectorProvider = {
 	id: string;
 	name: string;
-	authType: "oauth" | "api_key";
+	/** "external": a sign-in another program owns, such as the Claude plan's Claude Code login. */
+	authType: "oauth" | "api_key" | "external";
 	/** Which tab the entry belongs to. Defaults to "provider" when omitted. */
 	category?: AuthSelectorCategory;
 	/**
@@ -33,7 +34,23 @@ export type AuthSelectorProvider = {
 	 * only; read only when the list prefers device codes.
 	 */
 	signIn?: "device-code" | "browser";
+	/** Listed right after this entry whenever both are in the list, whatever else sorts them. */
+	listedAfter?: { id: string; authType: AuthSelectorProvider["authType"] };
 };
+
+/** Moves each entry that names a `listedAfter` to just after that entry, when it is in the list. */
+export function placeListedAfter(providers: AuthSelectorProvider[]): AuthSelectorProvider[] {
+	const placed = [...providers];
+	for (const entry of providers) {
+		const anchor = entry.listedAfter;
+		if (!anchor) continue;
+		const from = placed.indexOf(entry);
+		placed.splice(from, 1);
+		const at = placed.findIndex((other) => other.id === anchor.id && other.authType === anchor.authType);
+		placed.splice(at < 0 ? from : at + 1, 0, entry);
+	}
+	return placed;
+}
 
 /**
  * A row after the providers that is not a provider: a way on (first run's API-key row) or a way out (its Skip row).
@@ -85,9 +102,12 @@ interface ProviderDisplayRow {
 	action?: AuthSelectorAction;
 }
 
+/** Subscriptions first, then sign-ins another program owns, then API keys. */
+const AUTH_TYPE_ORDER: Record<AuthSelectorProvider["authType"], number> = { oauth: 0, external: 1, api_key: 2 };
+
 export function compareAuthSelectorProviders(a: AuthSelectorProvider, b: AuthSelectorProvider): number {
 	if (a.authType !== b.authType) {
-		return a.authType === "oauth" ? -1 : 1;
+		return AUTH_TYPE_ORDER[a.authType] - AUTH_TYPE_ORDER[b.authType];
 	}
 	return a.name.localeCompare(b.name);
 }
@@ -295,7 +315,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		}
 		return [...byId.values()].map((entries) => ({
 			// The shortest variant is the provider's plain name; longer ones carry an
-			// auth-type qualifier (e.g. "Anthropic (Claude Pro/Max)").
+			// auth-type qualifier (e.g. "ChatGPT Plus/Pro (Codex Subscription)").
 			name: entries.reduce(
 				(best, entry) => (entry.name.length < best.length ? entry.name : best),
 				entries[0]?.name ?? "",
@@ -321,6 +341,10 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 	}
 
 	private sortProviders(providers: AuthSelectorProvider[]): AuthSelectorProvider[] {
+		return placeListedAfter(this.sortedByRank(providers));
+	}
+
+	private sortedByRank(providers: AuthSelectorProvider[]): AuthSelectorProvider[] {
 		return [...providers].sort((a, b) => {
 			const rankDelta = this.getProviderSortRank(a) - this.getProviderSortRank(b);
 			if (rankDelta !== 0) {

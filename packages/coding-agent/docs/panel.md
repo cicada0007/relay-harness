@@ -60,12 +60,12 @@ The page opens with Relay's version and "Relay never bills for models; this uses
 5. add the first task;
 6. start a run.
 
-- **Signing in** offers the subscriptions first: ChatGPT and GitHub Copilot. The Claude Pro/Max sign-in is being retired and is not offered; use an Anthropic API key ([providers.md](providers.md#claude-promax-retiring)).
+- **Signing in** offers the subscriptions first: ChatGPT and GitHub Copilot. Relay's Claude Pro/Max sign-in has been removed; use an Anthropic API key, Amazon Bedrock or OpenRouter ([providers.md](providers.md#claude)).
   - **API key — bills your platform account** comes after them and is never offered first. It opens a masked field for an Anthropic, OpenAI or Google Gemini key. The key is saved where `/login` saves keys and tested like a sign-in. It never comes back to the page, and the audit log records only the provider. Other providers' keys are one `/login` away in the terminal.
   - **Skip** leaves the step unticked and moves on to the steps that need no model.
   - A sign-in that does not finish shows the provider's error and **Use an API key instead** in the same place.
 - **After a sign-in or a key** the page tests it with one short request and shows the time, for example "Testing… ok (claude-haiku-4-5 responded in 1.2 s)". **Skip the test** stops waiting for it. If the test fails or gets no answer in 20 seconds, the page quotes the provider's error with any key or token removed, keeps the sign-in or key, and offers **Test again** or **Keep it and continue**. See [providers.md](providers.md#testing-a-connection).
-- **A Claude sign-in already stored** shows as connected, with the retirement notice: it keeps working for current models, Fable 5.1, Opus 5.5 and Sonnet 5.5 need an Anthropic API key, Bedrock or OpenRouter, and its use draws from extra usage, billed per token.
+- **A Claude sign-in stored by an older Relay** is deleted on the first start of 0.6.103; Anthropic then shows as not connected until you add an API key ([providers.md](providers.md#claude)).
 - **Adding a repository** works out how to install, test, lint and build it, as `relay queue run` does on first use, on a setup screen:
   - the repository, its base branch, and whether its working tree is clean;
   - one line saying what it found (the runtime, package manager, test runner and CI workflows);

@@ -7,8 +7,8 @@
  * then shows up while the person is still on the sign-in screen, not in their first run.
  *
  * WHICH MODEL. The light model the team gives small tasks (`fast` in model-team.ts) when this provider has one this
- * machine can run, else the provider's default model, else its first. A Claude sign-in pays per token for a
- * third-party harness (D-54), so the cheapest sensible model is asked, with a few words and at most 16 tokens back.
+ * machine can run, else the provider's default model, else its first. A subscription may bill a third-party harness
+ * per token (D-54), so the cheapest sensible model is asked, with a few words and at most 16 tokens back.
  * A model `model-health.json` holds as refused is skipped, so "try again" after a refusal asks another model.
  *
  * WHAT IS KEPT. `provider-checks.json` beside `model-health.json`, the latest test per provider: the model, the
@@ -34,6 +34,9 @@ import {
 	type SimpleStreamOptions,
 } from "@relay/ai";
 import { scrubSecrets } from "@relay/ai/oauth";
+import { type ClaudePlanConnectionCheckOptions, checkClaudePlanConnection } from "./claude-plan/auth.js";
+import { CLAUDE_PLAN_PROVIDER } from "./claude-plan/provider.js";
+import { getModelCatalogCachePath } from "./model-catalog-cache.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { defaultModelPerProvider } from "./model-resolver.js";
 import { ModelHealth, modelName, modelRefusal, TEAM_CANDIDATES } from "./model-team.js";
@@ -86,6 +89,10 @@ export interface ProviderCheckOptions extends ProviderCheckRunOptions {
 	timeoutMs?: number;
 	complete?: ProviderCheckCompletion;
 	now?: () => number;
+	/** The `claude.executable` setting, for the Claude plan route's check. */
+	claudeExecutable?: string;
+	/** The Claude plan route's check, which makes no model call; tests pass a stand-in. */
+	checkClaudePlan?: (options: ClaudePlanConnectionCheckOptions) => Promise<ProviderCheck | undefined>;
 }
 
 /**
@@ -141,6 +148,19 @@ export async function checkProviderConnection(options: ProviderCheckOptions): Pr
 	const now = options.now ?? Date.now;
 	const complete = options.complete ?? completeSimple;
 	const timeoutMs = options.timeoutMs ?? PROVIDER_CHECK_TIMEOUT_MS;
+	if (provider === CLAUDE_PLAN_PROVIDER) {
+		// The Claude plan route is checked through Claude Code's own start-up answer, never with a model call.
+		const check = await (options.checkClaudePlan ?? checkClaudePlanConnection)({
+			...(options.agentDir
+				? { agentDir: options.agentDir, catalogPath: getModelCatalogCachePath(options.agentDir) }
+				: {}),
+			...(options.claudeExecutable ? { executableOverride: options.claudeExecutable } : {}),
+			...(options.signal ? { signal: options.signal } : {}),
+			timeoutMs,
+			now,
+		});
+		return check ? record(options.agentDir, check) : undefined;
+	}
 	const health = options.agentDir ? ModelHealth.create(options.agentDir) : ModelHealth.inMemory();
 	if (options.signal?.aborted) return undefined;
 
@@ -243,7 +263,7 @@ export async function checkProviderConnection(options: ProviderCheckOptions): Pr
 				return record(options.agentDir, { ...base, outcome: "ok", latencyMs: result.latencyMs });
 			}
 			const refusal = modelRefusal(response);
-			if (refusal) health.markRefused(modelName(result.model), scrubSecrets(refusal.reason, sent), refusal.until);
+			if (refusal) health.hold(modelName(result.model), { ...refusal, reason: scrubSecrets(refusal.reason, sent) });
 			return record(options.agentDir, {
 				...base,
 				outcome: "failed",

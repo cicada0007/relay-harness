@@ -340,6 +340,24 @@ function customRecords(
 ): PanelSessionRecord[] {
 	const customType = text(entry.customType);
 	if (customType === "relay.refinement") return [{ ...base, type: "session.context", what: "refine" }];
+	if (customType === "sdk_overhead_usage" && isObject(entry.data)) {
+		// Claude Code's own model use beside a reply on the Claude plan route; not a turn of its own.
+		const usage = isObject(entry.data.usage) ? entry.data.usage : {};
+		const tokens = tokensOf(usage);
+		const cost = isObject(usage.cost) ? number(usage.cost.total) : undefined;
+		const model = joinModel(text(entry.data.provider), text(entry.data.model));
+		return [
+			{
+				...base,
+				type: "session.model",
+				what: "overhead",
+				...(model ? { model } : {}),
+				...(tokens ? { tokens } : {}),
+				...(cost === undefined ? {} : { costUsd: cost }),
+				...attemptOf(reading),
+			},
+		];
+	}
 	if (customType !== "relay.queue" || !isObject(entry.data) || !text(entry.data.type)) {
 		return [{ ...base, type: "session.other", what: "custom", ...optional("customType", customType) }];
 	}

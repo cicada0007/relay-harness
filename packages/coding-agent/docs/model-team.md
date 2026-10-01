@@ -14,6 +14,7 @@ Choosing a model for each piece of work is part of Pro ([Plans](plans.md)). With
 
 - **A tier you set** uses that model.
 - **An unset tier** uses the first model on its list that one of your sign-ins can run. A model the list names but your account cannot run is skipped. For example, a ChatGPT sign-in runs only some Codex models.
+- **On a [Claude plan](providers.md#claude-plan)** with no Anthropic API key, the Claude models on these lists run on your plan through Claude Code.
 - **When nothing on the list can run,** the session uses your default model, and a queue tier uses the default model as before.
 - **Thinking on Fable, Opus 5.5 and Sonnet 5.5** can't be turned off. A thinking level of `off` becomes `low`. Relay's own steps that run without thinking (the Decider, `/refine`, compaction, summaries) run Opus 5.5 and Sonnet 5.5 at `low`, and Fable at the provider's default effort.
 
@@ -56,7 +57,7 @@ When that happens, Relay:
 3. runs the turn again;
 4. prints "*model* was refused … Continuing on *model*".
 
-Some refusals are known ahead and the team never tries those models: Fable 5.1, Opus 5.5 and Sonnet 5.5 on a Claude Pro/Max sign-in ([providers.md](providers.md#claude-promax-retiring)).
+Some refusals are known ahead and the team never tries those models: a model the credential in use cannot run is unavailable, with the reason, and the team takes the next one.
 
 - **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too. A refusal met by the test after `/login` is kept there as well ([providers.md](providers.md#testing-a-connection)).
 - **Not refusals:** a rate limit, an overloaded provider or a malformed request. Those are retried as before.

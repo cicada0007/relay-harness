@@ -12,12 +12,9 @@ import { hasBedrockCredentials } from "./bedrock-utils.js";
 import { hasCloudflareWorkersAICredentials } from "./cloudflare-utils.js";
 import { resolveApiKey } from "./oauth.js";
 
-const oauthTokens = await Promise.all([
-	resolveApiKey("anthropic"),
-	resolveApiKey("github-copilot"),
-	resolveApiKey("openai-codex"),
-]);
-const [anthropicOAuthToken, githubCopilotToken, openaiCodexToken] = oauthTokens;
+const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("openai-codex")]);
+const [githubCopilotToken, openaiCodexToken] = oauthTokens;
+const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
 
 async function testTokensOnAbort<TApi extends Api>(llm: Model<TApi>, options: StreamOptionsWithExtras = {}) {
 	const context: Context = {
@@ -240,14 +237,14 @@ describe("Token Statistics on Abort", () => {
 		});
 	});
 
-	describe("Anthropic OAuth Provider", () => {
+	describe("Anthropic API Key Provider", () => {
 		const llm = getModel("anthropic", "claude-sonnet-4-6");
 
-		it.skipIf(!anthropicOAuthToken)(
+		it.skipIf(!anthropicApiKey)(
 			"should include token stats when aborted mid-stream",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				await testTokensOnAbort(llm, { apiKey: anthropicOAuthToken });
+				await testTokensOnAbort(llm, { apiKey: anthropicApiKey });
 			},
 		);
 	});

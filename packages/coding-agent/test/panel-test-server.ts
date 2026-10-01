@@ -13,6 +13,7 @@ import { createPanelAccess } from "../src/panel/access.js";
 import { FleetReader } from "../src/panel/fleet.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
 import { PanelState } from "../src/panel/state.js";
+import { cpuSpan, threadCpuMs } from "./thread-cpu.js";
 
 export interface TestPanel {
 	panel: PanelServer;
@@ -54,24 +55,34 @@ export interface Reply {
 	text: string;
 	/** From sending the request to the last byte of the answer. */
 	ms: number;
+	/**
+	 * The CPU time this thread spent over that same span: the panel answering and the client reading the answer, both
+	 * in this process, without the time the thread waited for a core while other processes had them. The wall time on
+	 * a Node too old to tell them apart (before 22.19).
+	 */
+	cpuMs: number;
 }
 
 export function get(port: number, cookie: string, path: string): Promise<Reply> {
 	return new Promise((resolve, reject) => {
 		const start = performance.now();
+		const cpuStart = threadCpuMs();
 		const request = httpRequest(
 			{ host: "127.0.0.1", port, method: "GET", path, headers: { host: `127.0.0.1:${port}`, cookie } },
 			(response) => {
 				const chunks: Buffer[] = [];
 				response.on("data", (chunk: Buffer) => chunks.push(chunk));
-				response.on("end", () =>
+				response.on("end", () => {
+					const ms = performance.now() - start;
+					const cpuEnd = threadCpuMs();
 					resolve({
 						status: response.statusCode ?? 0,
 						headers: response.headers,
 						text: Buffer.concat(chunks).toString("utf8"),
-						ms: performance.now() - start,
-					}),
-				);
+						ms,
+						cpuMs: cpuSpan(cpuStart, cpuEnd, ms),
+					});
+				});
 			},
 		);
 		request.on("error", reject);

@@ -178,7 +178,7 @@ export async function loadRouting(options: {
 			if (!auto.includes("decider")) {
 				return undefined;
 			}
-			health.markRefused(name, refusal.reason, refusal.until);
+			health.hold(name, refusal);
 			refusedDeciders.add(name);
 			if (policy.tiers.decider !== name) {
 				// Another call already moved the Decider off this model.
@@ -345,7 +345,7 @@ export class QueueRouter implements TaskRouter {
 }
 
 /**
- * Says why a model cannot run: the registry's own reason (a model a Claude Pro/Max sign-in cannot run), or the account's
+ * Says why a model cannot run: the registry's own reason (getUnavailableReason), or the account's
  * own catalog listing other models of its provider and not this one: a ChatGPT account, for one, runs only some Codex
  * models. A provider with no runnable model at all is not judged, since its catalog may simply have failed to load.
  */

@@ -75,8 +75,18 @@ import {
 	uploadAgentTraceFile,
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
-import { takeAnthropicSignInRetiringNotice } from "../../core/anthropic-subscription.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import { CLAUDE_PLAN_NOTICE } from "../../core/claude-plan/auth.js";
+import {
+	anthropicSignInRemovedNotice,
+	claudePlanSwitchQuestion,
+	describeClaudePlanSwitchRemap,
+	offerClaudePlanRemapAfterSignInRemoval,
+	readExistingClaudePlanLogin,
+	takeAnthropicSignInRemovedMoment,
+} from "../../core/claude-plan/migrate.js";
+import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
+import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -113,7 +123,8 @@ import {
 	SESSION_SLASH_COMMAND_CUSTOM_TYPE,
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
-import type { ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
+import { getModelCatalogCachePath, type ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
+import { catalogUnavailableReason, describeUnavailableModel } from "../../core/model-registry.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
@@ -162,6 +173,7 @@ import { ensureTool, ensureToolWithStatus, formatMissingRipgrepMessage } from ".
 import { checkForNewPiVersion } from "../../utils/version-check.js";
 import type {
 	AgentConnection,
+	AgentConnectionCatalogModel,
 	AgentConnectionExtensionUiRequest,
 	AgentConnectionExtensionUiResponse,
 	AgentConnectionHeartbeat,
@@ -194,7 +206,7 @@ import {
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
 import {
 	type AuthenticationResult,
-	getAnthropicSubscriptionAuthWarning,
+	getAnthropicSubscriptionTokenWarning,
 	noBrowserLead,
 	noBrowserSubtitle,
 	ProviderAuthFlows,
@@ -1045,7 +1057,11 @@ export class InteractiveMode {
 	private escapeRepeatAction: "tree" | "clear" | undefined;
 	private escapeRepeatExpiresAt = 0;
 	private escapeRepeatTimer: ReturnType<typeof setTimeout> | undefined = undefined;
-	private anthropicSubscriptionWarningShown = false;
+	private anthropicSubscriptionTokenWarningShown = false;
+	/** The Claude plan remap offer under way, so a /login during the start-up offer does not ask twice. */
+	private claudePlanRemapOffer: Promise<void> | undefined;
+	/** The start-up switch to the Claude plan is signing in; its own yes covers the remap, so /login's offer waits. */
+	private claudePlanSwitchInProgress = false;
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
@@ -1113,7 +1129,8 @@ export class InteractiveMode {
 
 	private skillCommands = new Map<string, string>();
 	private connectionCommands: AgentConnectionSlashCommand[] = [];
-	private connectionModelCatalog: AgentConnectionModel[] = [];
+	/** Every model the connection lists, the ones the credential in use cannot run included (with their reason). */
+	private connectionModelCatalog: AgentConnectionCatalogModel[] = [];
 	private connectionConfiguredProviders = new Set<string>();
 	private connectionModelsFetchedAt = 0;
 	private connectionModelsRefreshVersion = 0;
@@ -1281,6 +1298,8 @@ export class InteractiveMode {
 				return usage && typeof usage.percent === "number" && usage.tokens !== null ? usage.percent : undefined;
 			},
 			costUsd: () => this.sessionCostUsd,
+			// The Claude plan route bills the person's plan; its dollars are what the same tokens would cost on the API.
+			costEstimateLabel: () => (isClaudePlanModel(this.getCurrentModel()) ? CLAUDE_PLAN_COST_LABEL : undefined),
 		});
 		// Repaint the branch in place rather than waiting for the next keystroke.
 		this.footerDataProvider.onBranchChange(() => this.ui.requestRender());
@@ -1851,11 +1870,12 @@ export class InteractiveMode {
 			}
 		};
 
+		// Before first run: a machine whose Claude sign-in was just removed is asked to continue on the Claude plan.
+		await this.continueOnClaudePlanAfterSignInRemoval();
 		await this.runStartupOnboarding();
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
-		this.showAnthropicSignInRetiringNotice();
-		void this.maybeWarnAboutAnthropicSubscriptionAuth();
+		void this.maybeWarnAboutAnthropicSubscriptionToken();
 		void deliverStartupPrompts().then(
 			() => settleStartupPrompts("admitted"),
 			() => settleStartupPrompts("admitted"),
@@ -2001,6 +2021,8 @@ export class InteractiveMode {
 			.getLoginProviderOptions()
 			.filter((option) => (option.category ?? "provider") === "provider");
 		const connectOptions = getConnectProviderOptions(allProviderOptions);
+		// Present only while the Claude plan route is on; first run lists it after the API-key row.
+		const claudePlanOption = allProviderOptions.find((option) => option.id === CLAUDE_PLAN_PROVIDER);
 
 		return new Promise((resolve) => {
 			let handle: OverlayHandle | undefined;
@@ -2086,7 +2108,7 @@ export class InteractiveMode {
 				};
 			};
 			const summarise = async (): Promise<OnboardingReadySummary> => {
-				readyWarning = await getAnthropicSubscriptionAuthWarning(this.modelRegistry, this.getCurrentModel());
+				readyWarning = await getAnthropicSubscriptionTokenWarning(this.modelRegistry, this.getCurrentModel());
 				// Resumed on the last screen, the cap was answered by an earlier start: the file says what it was.
 				if (capLine === undefined) {
 					const policy = await readOrgPolicy().catch(() => undefined);
@@ -2251,6 +2273,7 @@ export class InteractiveMode {
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
 				onSkip: () => finish("not_now"),
+				...(claudePlanOption ? { onClaudePlan: () => connect(claudePlanOption) } : {}),
 				...(noBrowser ? { noBrowserSubtitle: noBrowserLead(noBrowser) } : {}),
 				onSelectModel: (model) => {
 					void (async () => {
@@ -8473,6 +8496,12 @@ export class InteractiveMode {
 		}
 
 		const model = await this.findExactModelMatch(searchTerm);
+		const listedReason = model ? catalogUnavailableReason(model) : undefined;
+		if (model && listedReason) {
+			// Listed so a person sees it, but the credential in use cannot run it: say why and stay on the current model.
+			this.showError(describeUnavailableModel(model, listedReason));
+			return;
+		}
 		if (model) {
 			try {
 				const authFlows = this.createAuthFlows();
@@ -8485,11 +8514,11 @@ export class InteractiveMode {
 			return;
 		}
 
-		// A model the Anthropic credential in use cannot run is not listed; asked for by name, say why.
+		// An older daemon leaves out a model the credential in use cannot run; asked for by name, say why.
 		const unavailable = findExactModelReferenceMatch(searchTerm, this.modelRegistry.getAll());
 		const reason = unavailable ? this.modelRegistry.getUnavailableReason(unavailable) : undefined;
 		if (unavailable && reason) {
-			this.showError(`${unavailable.provider}/${unavailable.id} ${reason}.`);
+			this.showError(describeUnavailableModel(unavailable, reason));
 			return;
 		}
 
@@ -8543,7 +8572,7 @@ export class InteractiveMode {
 		this.showStatus(`Switching model: ${model.id}`);
 		await this.applySelectedModel(model);
 		this.showStatus(`Model: ${model.id}`);
-		void this.maybeWarnAboutAnthropicSubscriptionAuth(model);
+		void this.maybeWarnAboutAnthropicSubscriptionToken(model);
 	}
 
 	private async ensureModelProviderConfigured(
@@ -8581,8 +8610,11 @@ export class InteractiveMode {
 		this.connectionConfiguredProviders = new Set(catalog.configuredProviders);
 	}
 
+	/** What can run now: a configured provider, and not a model the credential in use cannot run. */
 	private getAvailableConnectionModels(): AgentConnectionModel[] {
-		return this.connectionModelCatalog.filter((model) => this.connectionConfiguredProviders.has(model.provider));
+		return this.connectionModelCatalog.filter(
+			(model) => this.connectionConfiguredProviders.has(model.provider) && !catalogUnavailableReason(model),
+		);
 	}
 
 	private async getConnectionAvailableModels(): Promise<AgentConnectionModel[]> {
@@ -8611,13 +8643,13 @@ export class InteractiveMode {
 		}
 	}
 
-	private async getConnectionModelCatalog(): Promise<AgentConnectionModel[]> {
+	private async getConnectionModelCatalog(): Promise<AgentConnectionCatalogModel[]> {
 		await this.getConnectionAvailableModels();
 		return [...this.connectionModelCatalog];
 	}
 
-	private getCachedModelCandidates(): AgentConnectionModel[] {
-		const modelsById = new Map<string, AgentConnectionModel>();
+	private getCachedModelCandidates(): AgentConnectionCatalogModel[] {
+		const modelsById = new Map<string, AgentConnectionCatalogModel>();
 		for (const scoped of this.getScopedModelState()) {
 			modelsById.set(`${scoped.model.provider}/${scoped.model.id}`, scoped.model);
 		}
@@ -8629,7 +8661,7 @@ export class InteractiveMode {
 
 	private getModelSelectorRefreshPromise(
 		options: { force?: boolean } = {},
-	): Promise<AgentConnectionModel[]> | undefined {
+	): Promise<AgentConnectionCatalogModel[]> | undefined {
 		const refreshCatalog = () => this.getConnectionAvailableModels().then(() => this.getCachedModelCandidates());
 		if (this.connectionModelsRefreshInFlight) {
 			return refreshCatalog();
@@ -8703,28 +8735,118 @@ export class InteractiveMode {
 		this.footerDataProvider.setAvailableProviderCount(uniqueProviders.size);
 	}
 
-	/** Once per machine, to a machine that still has the retiring Claude Pro/Max sign-in stored. */
-	private showAnthropicSignInRetiringNotice(): void {
-		const notice = takeAnthropicSignInRetiringNotice(this.modelRegistry.authStorage.get("anthropic"));
-		if (notice) {
+	/**
+	 * Once, on the first interactive start after the migration deleted the stored Claude Pro/Max sign-in
+	 * (claude-plan/migrate.ts): while the Claude plan route is on, one question offers to continue on it, naming Claude
+	 * Code's claude.ai login when there is one. Yes runs the Claude plan sign-in (the runtime download still asks first)
+	 * and moves saved anthropic/<id> choices and this session's model to claude-plan/<id> without a second question,
+	 * said in one line. No, a failed sign-in or the route off shows the notice with `relay login claude`. On every
+	 * other start, the ask-once remap offer for a machine that signed in to the route another way.
+	 */
+	private async continueOnClaudePlanAfterSignInRemoval(): Promise<void> {
+		if (!takeAnthropicSignInRemovedMoment()) {
+			void this.maybeOfferClaudePlanRemap();
+			return;
+		}
+		const notice = anthropicSignInRemovedNotice();
+		if (!isClaudePlanActive({ catalogPath: getModelCatalogCachePath() })) {
+			this.showWarning(notice);
+			return;
+		}
+		try {
+			const existing = await readExistingClaudePlanLogin({
+				executableOverride: this.settingsManager.getClaudeExecutable(),
+			});
+			if (!(await this.showExtensionConfirm(claudePlanSwitchQuestion(existing), CLAUDE_PLAN_NOTICE))) {
+				this.showWarning(notice);
+				return;
+			}
+			this.claudePlanSwitchInProgress = true;
+			let connected: boolean;
+			try {
+				connected = (await this.createAuthFlows().connectClaudePlanConfirmed()).status === "success";
+			} finally {
+				this.claudePlanSwitchInProgress = false;
+			}
+			if (!connected) {
+				this.showWarning(notice);
+				return;
+			}
+			const moved = await this.moveToClaudePlanAfterSwitch();
+			if (moved.length > 0) {
+				this.showStatus(describeClaudePlanSwitchRemap(moved));
+			}
+		} catch {
 			this.showWarning(notice);
 		}
 	}
 
-	private async maybeWarnAboutAnthropicSubscriptionAuth(
+	/** After the start-up switch's yes: saved choices and this session's Anthropic model move to the Claude plan. */
+	private async moveToClaudePlanAfterSwitch(): Promise<string[]> {
+		const outcome = await offerClaudePlanRemapAfterSignInRemoval({
+			interactive: true,
+			settings: this.settingsManager,
+			authStorage: this.modelRegistry.authStorage,
+			executableOverride: this.settingsManager.getClaudeExecutable(),
+			// The person said yes to continuing on the Claude plan; that covers moving their choices.
+			ask: async () => true,
+		}).catch(() => undefined);
+		const changes = outcome?.kind === "remapped" ? [...outcome.changes] : [];
+		const current = this.getCurrentModel();
+		const target =
+			current?.provider === "anthropic" ? this.modelRegistry.find(CLAUDE_PLAN_PROVIDER, current.id) : undefined;
+		if (current && target) {
+			try {
+				await this.applySelectedModel(target);
+				changes.push(`this session: anthropic/${current.id} -> ${CLAUDE_PLAN_PROVIDER}/${current.id}`);
+			} catch {
+				// The session keeps its model; /model switches it.
+			}
+		}
+		return changes;
+	}
+
+	/**
+	 * Once per machine, with a yes: moves saved anthropic/<id> choices onto the Claude plan route after the removed
+	 * Claude sign-in, while the route is on and the person is signed in to it (claude-plan/migrate.ts). Asked at start
+	 * and again after a /login, so signing in to the plan offers it at once.
+	 */
+	private maybeOfferClaudePlanRemap(): Promise<void> {
+		this.claudePlanRemapOffer ??= this.offerClaudePlanRemap().finally(() => {
+			this.claudePlanRemapOffer = undefined;
+		});
+		return this.claudePlanRemapOffer;
+	}
+
+	private async offerClaudePlanRemap(): Promise<void> {
+		try {
+			const outcome = await offerClaudePlanRemapAfterSignInRemoval({
+				interactive: true,
+				settings: this.settingsManager,
+				authStorage: this.modelRegistry.authStorage,
+				executableOverride: this.settingsManager.getClaudeExecutable(),
+				ask: (question, changes) => this.showExtensionConfirm(question, changes.join("\n")),
+			});
+			if (outcome?.kind === "remapped") {
+				this.showStatus(`Saved model choices now use the Claude plan route: ${outcome.changes.join("; ")}`);
+			}
+		} catch {
+			// The offer is a convenience; saved choices stay as they are.
+		}
+	}
+
+	/** Once per run: the Anthropic key in use is a Claude subscription token, which Anthropic refuses as an API key. */
+	private async maybeWarnAboutAnthropicSubscriptionToken(
 		model: Model<any> | undefined = this.getCurrentModel(),
 	): Promise<void> {
-		if (this.settingsManager.getWarnings().anthropicExtraUsage === false) {
+		if (this.anthropicSubscriptionTokenWarningShown) {
 			return;
 		}
-		if (this.anthropicSubscriptionWarningShown) {
-			return;
-		}
-		const warning = await getAnthropicSubscriptionAuthWarning(this.modelRegistry, model);
+		const warning = await getAnthropicSubscriptionTokenWarning(this.modelRegistry, model);
 		if (!warning) {
 			return;
 		}
-		this.anthropicSubscriptionWarningShown = true;
+		this.anthropicSubscriptionTokenWarningShown = true;
 		this.showWarning(warning);
 	}
 
@@ -9056,7 +9178,8 @@ export class InteractiveMode {
 	private async showModelsSelector(): Promise<void> {
 		let allModels: AgentConnectionModel[];
 		try {
-			allModels = await this.getConnectionModelCatalog();
+			// The cycling list: a model the credential in use cannot run is never cycled to, so it is not offered here.
+			allModels = (await this.getConnectionModelCatalog()).filter((model) => !catalogUnavailableReason(model));
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 			return;
@@ -9413,7 +9536,10 @@ export class InteractiveMode {
 				this.updateEditorBorderColor();
 			},
 			onLoginCompleted: () => {
-				void this.maybeWarnAboutAnthropicSubscriptionAuth();
+				void this.maybeWarnAboutAnthropicSubscriptionToken();
+				// Signing in to the Claude plan is when a machine that used the removed sign-in can move its saved picks;
+				// the start-up switch moves them itself, its yes covering it.
+				if (!this.claudePlanSwitchInProgress) void this.maybeOfferClaudePlanRemap();
 			},
 			// A person is at the sign-in screen, so a connection is tested there (PROV-03). Print mode and the daemon
 			// never create these flows.
@@ -9422,9 +9548,32 @@ export class InteractiveMode {
 					registry: this.modelRegistry,
 					provider: providerId,
 					agentDir: getAgentDir(),
+					claudeExecutable: this.settingsManager.getClaudeExecutable(),
 					...options,
 				}),
+			// Only reachable while the Claude plan route is on (the default): its /login row exists only then.
+			claudePlan: {
+				agentDir: getAgentDir(),
+				executableOverride: () => this.settingsManager.getClaudeExecutable(),
+				npmCommand: () => this.settingsManager.getNpmCommand(),
+				runInTerminal: (run) => this.runWithTerminalHandedOver(run),
+			},
 		});
+	}
+
+	/** Stops the TUI so a child program owns the terminal (Claude Code's own sign-in), then restores it. */
+	private async runWithTerminalHandedOver<T>(run: () => Promise<T>): Promise<T> {
+		await this.ui.terminal.drainInput(1000).catch(() => undefined);
+		this.ui.stop();
+		try {
+			return await run();
+		} finally {
+			this.ui.start();
+			if (this.fullscreenEnabled) {
+				this.applyFullscreen(true);
+			}
+			this.ui.requestRender(true);
+		}
 	}
 
 	private async handleMcpCommand(args: string | undefined): Promise<void> {
@@ -10360,6 +10509,9 @@ export class InteractiveMode {
 			const tree = await this.agentConnection.getContextTree();
 			const width = Math.max(60, Math.min(this.ui.terminal.columns - 2, 120));
 			info = formatContextTree(tree, width);
+			if (isClaudePlanModel(this.getCurrentModel())) {
+				info += `\n${theme.fg("dim", `Claude plan dollar figures are an ${CLAUDE_PLAN_COST_LABEL}: you pay through your Claude plan.`)}`;
+			}
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 			return;

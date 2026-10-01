@@ -13,12 +13,17 @@ import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
 import { scrubSecrets } from "@relay/ai/oauth";
 import { VERSION } from "../config.js";
 import {
-	ANTHROPIC_SIGN_IN_RETIRED,
-	ANTHROPIC_SIGN_IN_RETIRING_NOTICE,
-	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
+	anthropicSignInRemovedMessage,
+	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
+import { CLAUDE_PLAN_NOTICE } from "../core/claude-plan/auth.js";
+import {
+	CLAUDE_PLAN_LOGIN_COMMAND,
+	CLAUDE_PLAN_PROVIDER,
+	CLAUDE_PLAN_PROVIDER_NAME,
+} from "../core/claude-plan/provider.js";
 import type { ModelRegistry } from "../core/model-registry.js";
 import { describeProviderCheck, type ProviderCheck, type ProviderCheckRunOptions } from "../core/provider-check.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../core/provider-display-names.js";
@@ -60,10 +65,8 @@ export interface SetupServices {
 	env?: NodeJS.ProcessEnv;
 }
 
-/** What to know about a provider while it is connected through a subscription sign-in. */
-const SUBSCRIPTION_NOTICES: Record<string, string> = {
-	anthropic: `${ANTHROPIC_SIGN_IN_RETIRING_NOTICE} ${ANTHROPIC_SUBSCRIPTION_AUTH_WARNING}`,
-};
+/** What to know about a provider while it is connected through a subscription sign-in. None today. */
+const SUBSCRIPTION_NOTICES: Record<string, string> = {};
 
 export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 	const providers = listProviders(services);
@@ -147,7 +150,11 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 		providers,
 		apiKeyProviders: listKeyProviders(services),
 		...(defaultModel ? { defaultModel: `${defaultModel.provider}/${defaultModel.id}` } : {}),
-		recommendedModels: getRecommendedModels(connected, services.modelRegistry.getAll()).map(toPanelModel),
+		// Never recommends a model the credential in use cannot run.
+		recommendedModels: getRecommendedModels(
+			connected,
+			services.modelRegistry.getAll().filter((model) => !services.modelRegistry.getUnavailableReason(model)),
+		).map(toPanelModel),
 		relay,
 	};
 }
@@ -162,7 +169,11 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 	const ids = [...new Set([...recommended, ...oauth, ...authStorage.list(), ...configured])].filter(
 		(id) => recommended.includes(id) || withModels.has(id),
 	);
+	// The registry lists claude-plan models only while that route is on (the default: not RELAY_CLAUDE_PLAN=0, not switched off).
+	const claudePlan = withModels.has(CLAUDE_PLAN_PROVIDER);
+	if (claudePlan && !ids.includes(CLAUDE_PLAN_PROVIDER)) ids.push(CLAUDE_PLAN_PROVIDER);
 	return ids.map((id) => {
+		if (id === CLAUDE_PLAN_PROVIDER) return claudePlanProvider(authStorage);
 		const status = authStorage.getAuthStatus(id);
 		const stored = authStorage.get(id);
 		const via: PanelProvider["via"] = !status.configured
@@ -186,6 +197,25 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 			...(via === "subscription" && SUBSCRIPTION_NOTICES[id] ? { notice: SUBSCRIPTION_NOTICES[id] } : {}),
 		};
 	});
+}
+
+/**
+ * The Claude plan route as the panel shows it: connected or not, and the terminal command that signs in, since the
+ * panel cannot run Claude Code's browser sign-in.
+ */
+function claudePlanProvider(authStorage: AuthStorage): PanelProvider {
+	const connected = authStorage.get(CLAUDE_PLAN_PROVIDER)?.type === "external";
+	return {
+		id: CLAUDE_PLAN_PROVIDER,
+		name: CLAUDE_PLAN_PROVIDER_NAME,
+		connected,
+		...(connected ? { via: "subscription" as const } : {}),
+		recommended: false,
+		notice: connected
+			? `Connected through your Claude Code sign-in. ${CLAUDE_PLAN_NOTICE}`
+			: `Not signed in. The panel cannot run Claude Code's browser sign-in: run ${CLAUDE_PLAN_LOGIN_COMMAND} in a terminal. ${CLAUDE_PLAN_NOTICE}`,
+		signInCommand: CLAUDE_PLAN_LOGIN_COMMAND,
+	};
 }
 
 /** The API-key row's platforms that this build has models for, in PLAN F1's order. */
@@ -334,7 +364,12 @@ export class ProviderSignIns {
 
 	start(providerId: string): ProviderSignInView {
 		if (RETIRED_SIGN_INS.has(providerId)) {
-			throw new Error(ANTHROPIC_SIGN_IN_RETIRED);
+			throw new Error(anthropicSignInRemovedMessage());
+		}
+		if (providerId === CLAUDE_PLAN_PROVIDER) {
+			throw new Error(
+				`The ${CLAUDE_PLAN_PROVIDER_NAME} signs in through Claude Code in a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`,
+			);
 		}
 		const provider = this.authStorage.getOAuthProviders().find((candidate) => candidate.id === providerId);
 		if (!provider) {
@@ -483,6 +518,10 @@ export class ProviderSignIns {
 		}
 		if (/\s/.test(value) || value.length > MAX_KEY_LENGTH) {
 			throw new Error("That does not look like one API key. Paste the key alone, with nothing around it.");
+		}
+		// A Claude subscription token is not an Anthropic API key: refuse it with the fix, before it is saved.
+		if (providerId === "anthropic" && isAnthropicSubscriptionToken(value)) {
+			throw new Error(anthropicSignInRemovedMessage());
 		}
 		for (const session of this.sessions.values()) {
 			if (session.view.provider === providerId && !session.finished) {

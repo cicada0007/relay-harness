@@ -141,6 +141,30 @@ describe("the run report (D-44)", () => {
 		expect(text).toContain("Run `relay queue run` again after 2026-10-16 10:12 UTC");
 	});
 
+	it("says a Claude plan session open in another Relay process stopped the run, not a usage limit", () => {
+		const data = report({
+			stopReason: "provider_limit",
+			providerLimit: {
+				message: "Claude plan: this session is open in another Relay process",
+				what: "this task's Claude plan session is open in another Relay process",
+				nextStep: "Close that Relay session, or let it finish, then run `relay queue run` again",
+			},
+			waiting: [{ id: "t0002", title: "Later work", status: "queued" }],
+		});
+		const { text } = renderReport(data, "r");
+		const items = needsYou(data).map((item) => item.text);
+
+		expect(items).toContain(
+			"The run stopped because this task's Claude plan session is open in another Relay process, with 1 task still waiting: t0002 Later work. Close that Relay session, or let it finish, then run `relay queue run` again. Relay said: Claude plan: this session is open in another Relay process",
+		);
+		expect(summarize(data)).toContain(
+			"The run ended because this task's Claude plan session is open in another Relay process",
+		);
+		expect(items.join(" ")).not.toContain("usage limit");
+		expect(summarize(data)).not.toContain("usage limit");
+		expect(text).not.toContain("usage limit");
+	});
+
 	it("asks a test gate without per-test results for its JUnit output, and not lint or build", () => {
 		const task = reportTask({
 			attempts: [

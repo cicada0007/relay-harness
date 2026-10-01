@@ -51,15 +51,31 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionServices,
 } from "./core/agent-session-services.js";
-import { formatNoModelsAvailableMessage } from "./core/auth-guidance.js";
+import { anthropicSignInRemovedMessage, anthropicSignInWasRemoved } from "./core/anthropic-subscription.js";
+import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./core/auth-guidance.js";
 import { AuthStorage } from "./core/auth-storage.js";
+import { claudePlanInstallConsent } from "./core/claude-plan/auth.js";
+import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "./core/claude-plan/migrate.js";
+import { isClaudePlanEnabled } from "./core/claude-plan/runtime.js";
+import {
+	configureClaudePlanSession,
+	configureClaudePlanStream,
+	forgetClaudePlanSession,
+} from "./core/claude-plan/stream.js";
+import { claudePlanExtensionHookWarning } from "./core/claude-plan/unattended.js";
 import { exportFromFile } from "./core/export-html/index.js";
 import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
 import type { ModelRegistry } from "./core/model-registry.js";
-import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
+import {
+	findInitialModel,
+	RequestedModelError,
+	resolveModelScope,
+	resolveRequestedModel,
+	type ScopedModel,
+} from "./core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import {
@@ -101,6 +117,7 @@ import {
 	ClientPromptStashStore,
 	createInteractiveModeLocalSessionHost,
 	createInteractiveModeUiServicesFromServices,
+	createReplyDiagnostics,
 	DaemonAgentConnection,
 	DaemonCapabilityUnavailableError,
 	DaemonClient,
@@ -535,6 +552,8 @@ function buildSessionOptions(
 	options: CreateAgentSessionOptions;
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/** Why the model the person named cannot run; the session must not start on another one. */
+	modelError?: string;
 } {
 	const options: CreateAgentSessionOptions = {};
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
@@ -543,27 +562,25 @@ function buildSessionOptions(
 	// Model from CLI
 	// - supports --provider <name> --model <pattern>
 	// - supports --model <provider>/<pattern>
+	let modelError: string | undefined;
 	if (config.model) {
-		const resolved = resolveCliModel({
+		const resolved = resolveRequestedModel({
 			cliProvider: config.provider,
 			cliModel: config.model,
 			modelRegistry,
+			apiKey: config.apiKey,
+			// Print, JSON and RPC runs have no way to sign in, so a named model without credentials is refused at startup.
+			requireCredentials:
+				config.executionMode === "print" || config.executionMode === "json" || config.executionMode === "rpc",
 		});
 		if (resolved.warning) {
 			diagnostics.push({ type: "warning", message: resolved.warning });
 		}
 		if (resolved.error) {
+			modelError = resolved.error;
 			diagnostics.push({ type: "error", message: resolved.error });
 		}
-		// A key passed with --api-key is the run's credential, so only without one can the stored credential refuse it.
-		const unavailable =
-			resolved.model && !config.apiKey ? modelRegistry.getUnavailableReason(resolved.model) : undefined;
-		if (resolved.model && unavailable) {
-			diagnostics.push({
-				type: "error",
-				message: `${resolved.model.provider}/${resolved.model.id} ${unavailable}.`,
-			});
-		} else if (resolved.model) {
+		if (resolved.model) {
 			options.model = resolved.model;
 			// Allow "--model <pattern>:<thinking>" as a shorthand.
 			// Explicit --thinking still takes precedence (applied later).
@@ -627,7 +644,7 @@ function buildSessionOptions(
 		options.autonomous = mergeAutonomousConfig(undefined, config.autonomous);
 	}
 
-	return { options, cliThinkingFromModel, diagnostics };
+	return { options, cliThinkingFromModel, diagnostics, modelError };
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
@@ -717,6 +734,7 @@ interface PreparedRuntimeServices {
 	sessionOptions: CreateAgentSessionOptions;
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	modelError?: string;
 }
 
 export function daemonServerDefaultSessionConfig(config: AgentSessionRuntimeConfig): AgentSessionRuntimeConfig {
@@ -807,6 +825,7 @@ async function prepareRuntimeServices(options: {
 		options: sessionOptions,
 		cliThinkingFromModel,
 		diagnostics: sessionOptionDiagnostics,
+		modelError,
 	} = buildSessionOptions(
 		config,
 		scopedModels,
@@ -834,6 +853,7 @@ async function prepareRuntimeServices(options: {
 		sessionOptions,
 		cliThinkingFromModel,
 		diagnostics,
+		modelError,
 	};
 }
 
@@ -892,6 +912,16 @@ async function resolvePreparedStartupModel(options: {
 	}
 
 	return { model, modelFallbackMessage };
+}
+
+/**
+ * Why a run without a terminal (`-p`, rpc, acp) has no model. On a machine that used Relay's removed Claude sign-in
+ * and has no other Anthropic credential, the one-line fix; otherwise the general help.
+ */
+function formatNoModelForRun(authStorage: Pick<AuthStorage, "hasAuth"> = AuthStorage.create()): string {
+	return anthropicSignInWasRemoved() && !authStorage.hasAuth("anthropic")
+		? anthropicSignInRemovedMessage()
+		: formatNoModelsAvailableMessage();
 }
 
 async function promptForMissingSessionCwd(
@@ -1241,6 +1271,19 @@ export async function main(args: string[], options?: MainOptions) {
 	const agentDir = getAgentDir();
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	reportDiagnostics(collectSettingsDiagnostics(startupSettingsManager, "startup session lookup"));
+	if (appMode !== "interactive") {
+		// A machine that used the removed Claude sign-in and has since signed in to the Claude plan keeps working on it:
+		// its saved anthropic/<id> choices move to the route (an interactive start asks instead).
+		const moved = remapAfterClaudePlanSwitch({
+			settings: startupSettingsManager,
+			authStorage: AuthStorage.create(join(agentDir, "auth.json")),
+			agentDir,
+		});
+		if (moved) {
+			await startupSettingsManager.flush();
+			console.error(chalk.dim(describeClaudePlanSwitchRemap(moved)));
+		}
+	}
 	const startupBenchmark = isTruthyEnvFlag(process.env.RELAY_STARTUP_BENCHMARK ?? process.env.PI_STARTUP_BENCHMARK);
 	if (startupBenchmark && appMode !== "interactive") {
 		console.error(chalk.red("Error: PI_STARTUP_BENCHMARK only supports interactive mode"));
@@ -1385,6 +1428,11 @@ export async function main(args: string[], options?: MainOptions) {
 			sessionOptionsOverride: runtimeSessionOptions,
 		});
 		const { services, sessionOptions, diagnostics } = prepared;
+		// Diagnostics do not stop every caller (a daemon's create reply drops them), so a named model that cannot run
+		// stops the session here, before anything can fall back to another provider's model.
+		if (prepared.modelError && !runtimeSessionOptions?.model) {
+			throw new RequestedModelError(prepared.modelError);
+		}
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);
 
 		const created = await createAgentSessionFromServices({
@@ -1421,6 +1469,32 @@ export async function main(args: string[], options?: MainOptions) {
 			// Only seed initial goal for top-level sessions (rlmDepth 0).
 			initialGoal: (runtimeSessionOptions?.rlmDepth ?? 0) === 0 ? config.initialGoal : undefined,
 		});
+		if (isClaudePlanEnabled()) {
+			// The claude-plan provider's settings (stream.ts), per session: a daemon worker hosts interactive and headless
+			// sessions in one process. Only a person at a terminal is asked before the SDK runtime is downloaded; any other
+			// run fails with not_installed and the one-line fix.
+			const runner = created.session.extensionRunner;
+			const sessionId = created.session.sessionId;
+			const streamConfig = {
+				agentDir: services.agentDir,
+				executableOverride: services.settingsManager.getClaudeExecutable(),
+				npmCommand: services.settingsManager.getNpmCommand(),
+			};
+			configureClaudePlanStream(streamConfig);
+			configureClaudePlanSession(sessionId, {
+				...streamConfig,
+				...(config.executionMode === "interactive"
+					? {
+							consent: claudePlanInstallConsent(
+								async (title, message) => runner.hasUI() && runner.getUIContext().confirm(title, message),
+							),
+						}
+					: {}),
+			});
+			created.session.registerDisposeCallback(() => forgetClaudePlanSession(sessionId));
+			const hookWarning = claudePlanExtensionHookWarning(created.session.model, runner);
+			if (hookWarning) diagnostics.push({ type: "warning", message: hookWarning });
+		}
 		const cliThinkingOverride = config.thinking !== undefined || prepared.cliThinkingFromModel;
 		if (created.session.model && cliThinkingOverride) {
 			created.session.setThinkingLevel(created.session.thinkingLevel);
@@ -1698,16 +1772,17 @@ export async function main(args: string[], options?: MainOptions) {
 			}
 			throw error;
 		}
-		const diagnostics = (summary.diagnostics ?? []).filter(
-			(diagnostic) => diagnostic.message !== untrustedProjectNotice,
-		);
+		// The daemon's create reply carries what the session reported as it started; print it and stop on an error
+		// exactly as an in-process run does, before any prompt reaches a provider.
+		const diagnostics = createReplyDiagnostics(summary, untrustedProjectNotice ? [untrustedProjectNotice] : []);
 		reportDiagnostics(diagnostics);
 		if (diagnostics.some((diagnostic) => diagnostic.type === "error")) {
 			await connection.dispose();
 			process.exit(1);
 		}
 		if (!summary.model) {
-			console.error(chalk.red(summary.modelFallbackMessage ?? formatNoModelsAvailableMessage()));
+			const fallback = summary.modelFallbackMessage;
+			console.error(chalk.red(fallback && !isNoModelsAvailableMessage(fallback) ? fallback : formatNoModelForRun()));
 			await connection.dispose();
 			process.exit(1);
 		}
@@ -1742,7 +1817,7 @@ export async function main(args: string[], options?: MainOptions) {
 			sessionConfig: defaultSessionConfig,
 		});
 	} catch (error) {
-		if (error instanceof SessionAlreadyActiveError) {
+		if (error instanceof SessionAlreadyActiveError || error instanceof RequestedModelError) {
 			console.error(chalk.red(`Error: ${error.message}`));
 			process.exit(1);
 		}
@@ -1788,7 +1863,7 @@ export async function main(args: string[], options?: MainOptions) {
 	time("createAgentSession");
 
 	if (appMode !== "interactive" && appMode !== "daemon" && !session.model) {
-		console.error(chalk.red(formatNoModelsAvailableMessage()));
+		console.error(chalk.red(formatNoModelForRun(services.authStorage)));
 		process.exit(1);
 	}
 

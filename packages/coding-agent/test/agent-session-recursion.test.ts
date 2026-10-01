@@ -38,6 +38,7 @@ import { createSyntheticSourceInfo } from "../src/core/source-info.js";
 import type { BashOperations } from "../src/core/tools/bash.js";
 import { type ActiveSessionState, resolveActiveSessionState } from "../src/modes/daemon/active-session-state.js";
 import { AgentDaemon } from "../src/modes/daemon/daemon-mode.js";
+import { resolveKernelPython } from "./kernel-python.js";
 import { cacheRelayPlan, createTestExtensionsResult, createTestResourceLoader } from "./utilities.js";
 
 const model = getModel("anthropic", "claude-sonnet-4-5")!;
@@ -4273,9 +4274,17 @@ describe("AgentSession rlm recursion", () => {
 		await waitFor(() => rootRun.status === "done");
 	});
 
-	it("handles rlm calls from asyncio tasks after the scheduling cell is idle", async () => {
+	it("handles rlm calls from asyncio tasks after the scheduling cell is idle", async (context) => {
+		// A kernel that is already set up, passed in, as the other real-kernel suites do. Without `python` the manager
+		// runs ensureKernelPython, which sets up the shared kernel venv on first use (well over this test's 30 s on a
+		// fresh home) and otherwise rewrites the venv's Python skills to this test's empty set under a lock shared with
+		// every other file starting a session. Under a full parallel run, a wait on that lock or the first-use setup
+		// times this test out. `npm run test:ci` sets the venv up before vitest starts.
+		const python = resolveKernelPython("import rlm, rlm.repl");
+		if (!python) return context.skip("no kernel Python is set up; run `tsx src/core/kernel/bootstrap-cli.ts` first");
 		const prompts: string[] = [];
 		const manager = new ReplKernelManager({
+			python,
 			cwd: tempDir,
 			hostHandlers: {
 				"rlm.run": createRlmRunHostHandler(async ({ prompt }) => {

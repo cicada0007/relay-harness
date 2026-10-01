@@ -283,6 +283,25 @@ describe("AgentSession retry and event characterization", () => {
 		});
 	}
 
+	for (const kind of ["auth", "invalid_request", "refusal"] as const) {
+		it(`never retries a structured permanent ${kind} failure on the Claude plan route`, async () => {
+			const harness = await createHarness({
+				provider: "claude-plan",
+				settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } },
+			});
+			harnesses.push(harness);
+			harness.setResponses([structuredProviderFailure(kind), fauxAssistantMessage("unused")]);
+
+			await harness.session.prompt("test");
+
+			expect(harness.faux.state.callCount).toBe(1);
+			expect(harness.eventsOfType("auto_retry_start")).toEqual([]);
+			const last = harness.session.messages.at(-1) as AssistantMessage;
+			expect(last).toMatchObject({ role: "assistant", provider: "claude-plan", stopReason: "error" });
+			expect(last.errorMessage).toBe(`provider ${kind} failure`);
+		});
+	}
+
 	it("keeps retry state active when overflow compaction will retry", async () => {
 		const harness = await createHarness({ settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } } });
 		harnesses.push(harness);

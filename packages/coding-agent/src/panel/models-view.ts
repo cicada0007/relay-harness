@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_DECIDER_SHARE, DEFAULT_SUITABILITY, type SuitabilityRow, type Task } from "@relay/supervisor";
+import { catalogUnavailableReason } from "../core/model-registry.js";
 import { describeCandidates, ModelHealth } from "../core/model-team.js";
 import { loadRouting } from "../core/queue/router.js";
 import type { PanelModelsView } from "./api-types.js";
@@ -63,20 +64,26 @@ export async function readModels(
 		deciderShare,
 		suitability: suitability.map((row) => ({ row: row.id, tier: row.tier, when: describeConditions(row) })),
 		priceWarnings,
-		models: services.modelRegistry
-			.getAll()
-			.filter((model) => available.has(`${model.provider}/${model.id}`))
-			.map((model) => ({
-				provider: model.provider,
-				id: model.id,
-				name: model.name,
-				reasoning: model.reasoning,
-				contextWindow: model.contextWindow,
-				costPerMillion: { input: model.cost.input, output: model.cost.output },
-				cacheRead: model.cost.cacheRead,
-				cacheWrite: model.cost.cacheWrite,
-				available: true,
-			}))
+		// What runs here, and what this machine's credential cannot run, listed with why so it is not taken for missing.
+		models: [
+			...services.modelRegistry.getAll().filter((model) => available.has(`${model.provider}/${model.id}`)),
+			...services.modelRegistry.getUnavailableModels(),
+		]
+			.map((model) => {
+				const unavailableReason = catalogUnavailableReason(model);
+				return {
+					provider: model.provider,
+					id: model.id,
+					name: model.name,
+					reasoning: model.reasoning,
+					contextWindow: model.contextWindow,
+					costPerMillion: { input: model.cost.input, output: model.cost.output },
+					cacheRead: model.cost.cacheRead,
+					cacheWrite: model.cost.cacheWrite,
+					available: unavailableReason === undefined,
+					...(unavailableReason ? { unavailableReason } : {}),
+				};
+			})
 			.sort((left, right) => `${left.provider}/${left.id}`.localeCompare(`${right.provider}/${right.id}`)),
 		scoreboard: scoreboard(tasks),
 	};

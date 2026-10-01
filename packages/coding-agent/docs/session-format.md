@@ -264,6 +264,8 @@ Extension state persistence. Does NOT participate in LLM context.
 
 Use `customType` to identify your extension's entries on reload.
 
+Relay writes one of its own on the [Claude plan](providers.md#claude-plan) route: `customType: "sdk_overhead_usage"` follows a reply and records what Claude Code used beyond Relay's requests (`data: {provider, model, usage}`, `usage` priced at API list price). It counts as spend, never toward a goal's or an autonomous run's budget.
+
 ### ChildUsageAttributionEntry
 
 Records RLM child usage folded into a parent assistant message. This entry is daemon bookkeeping and does not enter model context.
