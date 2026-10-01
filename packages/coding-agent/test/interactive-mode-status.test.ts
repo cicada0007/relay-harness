@@ -13,8 +13,10 @@ import {
 	type TUI,
 	visibleWidth,
 } from "@relay/tui";
+import stripAnsi from "strip-ansi";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.js";
+import { ANTHROPIC_SIGN_IN_MODEL_REASON } from "../src/core/anthropic-subscription.js";
 import { formatNoModelsAvailableMessage } from "../src/core/auth-guidance.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { AgentCronJob } from "../src/core/cron-jobs.js";
@@ -2678,6 +2680,38 @@ describe("InteractiveMode model selection persistence", () => {
 
 		expect(getSelector().render(120).join("\n")).toContain("Beta");
 
+		getSelector().handleInput("\x1b");
+		await expect(result).resolves.toBeUndefined();
+	});
+
+	test("lists a model the credential cannot run but never switches to it or counts it as available", async () => {
+		const runnable = createModel("anthropic", "claude-opus-5");
+		const gated = {
+			...createModel("anthropic", "claude-opus-5-5"),
+			unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON,
+		};
+		const { fakeThis, getSelector } = createSelectorOverlayHarness({
+			connectionModels: [runnable],
+			catalogModels: [runnable, gated],
+			connectionModelsFetchedAt: Date.now(),
+			currentModel: runnable,
+		});
+		const harness = fakeThis as unknown as ModelSelectorOverlayHarness & {
+			handleModelCommand(searchTerm?: string): Promise<void>;
+		};
+
+		expect(fakeThis.getAvailableConnectionModels().map((model) => model.id)).toEqual(["claude-opus-5"]);
+		expect(fakeThis.getCachedModelCandidates().map((model) => model.id)).toContain("claude-opus-5-5");
+
+		await harness.handleModelCommand("claude-opus-5-5");
+		expect(fakeThis.showError).toHaveBeenCalledWith(`anthropic/claude-opus-5-5 ${ANTHROPIC_SIGN_IN_MODEL_REASON}.`);
+		expect(fakeThis.agentConnection.setModel).not.toHaveBeenCalled();
+
+		const result = fakeThis.showConfigurationMenu("models", "opus");
+		await flushAsyncWork();
+		const output = stripAnsi(getSelector().render(160).join("\n"));
+		expect(output).toContain("claude-opus-5-5");
+		expect(output).toContain("unavailable");
 		getSelector().handleInput("\x1b");
 		await expect(result).resolves.toBeUndefined();
 	});

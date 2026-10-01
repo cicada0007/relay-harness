@@ -187,7 +187,7 @@ import {
 	RLM_CHILD_FAILURE_CUSTOM_TYPE,
 	RLM_CHILD_TERMINAL_NOTICE_CUSTOM_TYPE,
 } from "./messages.js";
-import type { ModelRegistry } from "./model-registry.js";
+import { describeUnavailableModel, type ModelRegistry } from "./model-registry.js";
 import {
 	chooseTeamModel,
 	ModelHealth,
@@ -7347,7 +7347,7 @@ export class AgentSession {
 			const reason = this._modelRegistry.getUnavailableReason(model);
 			throw new Error(
 				reason
-					? `${model.provider}/${model.id} ${reason}.`
+					? describeUnavailableModel(model, reason)
 					: `Model "${model.provider}/${model.id}" is not available with the credentials configured for it.`,
 			);
 		}

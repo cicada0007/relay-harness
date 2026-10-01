@@ -7,7 +7,8 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listModels } from "../src/cli/list-models.js";
 import {
 	ANTHROPIC_SIGN_IN_MODEL_REASON,
 	ANTHROPIC_SIGN_IN_RETIRING_NOTICE,
@@ -15,11 +16,13 @@ import {
 	takeAnthropicSignInRetiringNotice,
 } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
-import { ModelRegistry } from "../src/core/model-registry.js";
+import { catalogUnavailableReason, describeUnavailableModel, ModelRegistry } from "../src/core/model-registry.js";
 import { findInitialModel } from "../src/core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "../src/core/model-team.js";
 import { resolveDefaultModel } from "../src/core/queue/models.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
+import { getRecommendedModels } from "../src/modes/interactive/onboarding-steps.js";
+import { readModels, setTiers } from "../src/panel/models-view.js";
 
 const SIGN_IN = {
 	type: "oauth" as const,
@@ -83,7 +86,6 @@ describe("models a Claude Pro/Max sign-in cannot run", () => {
 		for (const id of GATED) expect(available).not.toContain(id);
 		expect(available).toEqual(expect.arrayContaining(["claude-fable-5", "claude-opus-5", "claude-haiku-4-5"]));
 		expect(anthropicIds(await registry.getExecutableModels())).not.toContain("claude-opus-5-5");
-		expect(anthropicIds((await registry.refreshModelCatalog()).models)).not.toContain("claude-opus-5-5");
 		expect(await registry.canUseModel(opus55!)).toBe(false);
 		expect(registry.hasConfiguredAuth(opus55!)).toBe(true);
 	});
@@ -99,8 +101,92 @@ describe("models a Claude Pro/Max sign-in cannot run", () => {
 			const available = anthropicIds(registry.getAvailable());
 			expect(available).toEqual(expect.arrayContaining(["claude-opus-5-5", "claude-fable-5-1"]));
 			expect(await registry.canUseModel(registry.find("anthropic", "claude-opus-5-5")!)).toBe(true);
-			expect(anthropicIds((await registry.refreshModelCatalog()).models)).toContain("claude-opus-5-5");
+			const catalog = await registry.refreshModelCatalog();
+			expect(anthropicIds(catalog.models)).toContain("claude-opus-5-5");
+			expect(catalog.models.filter((model) => catalogUnavailableReason(model))).toEqual([]);
+			expect(registry.getUnavailableModels()).toEqual([]);
 		}
+	});
+
+	it("stay listed in the catalog with the reason, and out of what is picked automatically", async () => {
+		const registry = signedIn();
+		const catalog = await registry.refreshModelCatalog();
+		for (const id of GATED) {
+			const entry = catalog.models.find((model) => model.provider === "anthropic" && model.id === id);
+			expect(entry?.unavailableReason).toBe(ANTHROPIC_SIGN_IN_MODEL_REASON);
+		}
+		// Everything else is listed as it was, without a reason, and the registry's own models are not touched.
+		const others = catalog.models.filter((model) => !GATED.includes(model.id) || model.provider !== "anthropic");
+		expect(others.every((model) => model.unavailableReason === undefined)).toBe(true);
+		expect(catalog.models).toHaveLength(registry.getAll().length);
+		expect(registry.find("anthropic", "claude-opus-5-5")).not.toHaveProperty("unavailableReason");
+		expect(catalog.configuredProviders).toContain("anthropic");
+
+		expect(anthropicIds(registry.getUnavailableModels()).sort()).toEqual([...GATED].sort());
+		for (const id of GATED) expect(anthropicIds(registry.getAvailable())).not.toContain(id);
+		expect(
+			describeUnavailableModel({ provider: "anthropic", id: "claude-opus-5-5" }, ANTHROPIC_SIGN_IN_MODEL_REASON),
+		).toBe(`anthropic/claude-opus-5-5 ${ANTHROPIC_SIGN_IN_MODEL_REASON}.`);
+	});
+
+	it("are named under the model list with the reason, and not with an API key", async () => {
+		const printed = (registry: ModelRegistry) => {
+			const lines: string[] = [];
+			const log = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+				lines.push(args.join(" "));
+			});
+			return listModels(registry, "anthropic opus").then(
+				() => {
+					log.mockRestore();
+					return lines.join("\n");
+				},
+				(error: unknown) => {
+					log.mockRestore();
+					throw error;
+				},
+			);
+		};
+		const output = await printed(signedIn());
+		expect(output).toContain("claude-opus-5 ");
+		expect(output).toContain(`Unavailable:\n  anthropic/claude-opus-5-5 ${ANTHROPIC_SIGN_IN_MODEL_REASON}.`);
+		const keyed = await printed(withKey());
+		expect(keyed).not.toContain("Unavailable");
+		expect(keyed).toContain("claude-opus-5-5");
+	});
+
+	it("are not recommended when choosing a first model", async () => {
+		const registry = signedIn();
+		const catalog = await registry.refreshModelCatalog();
+		const recommended = anthropicIds(getRecommendedModels(new Set(["anthropic"]), catalog.models));
+		expect(recommended.length).toBeGreaterThan(0);
+		for (const id of GATED) expect(recommended).not.toContain(id);
+	});
+
+	it("are listed on the panel's Models page as unavailable, with the reason, and never offered as a tier", async () => {
+		const services = {
+			authStorage: AuthStorage.inMemory({ anthropic: SIGN_IN }),
+			settingsManager: SettingsManager.inMemory(),
+		};
+		const registry = ModelRegistry.inMemory(services.authStorage);
+		const view = await readModels({ ...services, modelRegistry: registry }, []);
+		for (const id of GATED) {
+			expect(view.models.find((model) => model.id === id)).toMatchObject({
+				provider: "anthropic",
+				available: false,
+				unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON,
+			});
+		}
+		expect(view.models.find((model) => model.id === "claude-opus-5")).toMatchObject({ available: true });
+		expect(view.models.find((model) => model.id === "claude-opus-5")).not.toHaveProperty("unavailableReason");
+		for (const tier of Object.values(view.tiers)) expect(GATED.map((id) => `anthropic/${id}`)).not.toContain(tier);
+		await expect(
+			setTiers({ ...services, modelRegistry: registry }, { strong: "anthropic/claude-opus-5-5" }),
+		).rejects.toThrow("is not a model this machine can use");
+
+		const keyed = ModelRegistry.inMemory(AuthStorage.inMemory({ anthropic: { type: "api_key", key: "test-key" } }));
+		const keyedView = await readModels({ ...services, modelRegistry: keyed }, []);
+		expect(keyedView.models.find((model) => model.id === "claude-opus-5-5")).toMatchObject({ available: true });
+		expect(keyedView.models.some((model) => model.unavailableReason)).toBe(false);
 	});
 
 	it("follow the credential in use from the environment: a subscription token, not an API key", () => {
