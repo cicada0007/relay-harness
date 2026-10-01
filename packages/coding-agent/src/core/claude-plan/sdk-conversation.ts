@@ -27,6 +27,7 @@
  * Abort: interrupt(), drain frames up to 10 s for the turn's `result`, else close. Parked handlers are never resolved to
  * end a turn; after an interrupt the CLI has already given up on them (S5), so the broker discards them.
  */
+import { randomUUID } from "node:crypto";
 import {
 	type AssistantMessage,
 	type AssistantMessageEventStream,
@@ -51,7 +52,18 @@ import {
 	classifyRateLimitEvent,
 	claudePlanErrorToStreamFailure,
 } from "./errors.js";
-import type { ClaudeRuntime, ConversationPort } from "./port.js";
+import {
+	CLAUDE_PLAN_STATE_KIND,
+	type ClaudePlanProviderState,
+	type LiveConversationView,
+	lineageStep,
+	type ReseedReason,
+	type SentPrompt,
+	systemPromptHash,
+	toolsHash,
+	userMessagesFingerprint,
+} from "./lineage.js";
+import type { ClaudeRuntime, ConversationPort, McpCallToolResult } from "./port.js";
 import {
 	type ClaudeProcessHandle,
 	type ClaudeProcessSpawner,
@@ -66,6 +78,7 @@ import type {
 	SdkRawStreamEvent,
 	SdkResultMessage,
 	SdkThinkingConfig,
+	SdkToolResultBlock,
 	SdkUserContentBlock,
 	SdkUserMessage,
 } from "./sdk-types.js";
@@ -93,6 +106,15 @@ export interface SdkConversationOptions {
 	runtime: ClaudeRuntime;
 	/** Relay's session id (each rlm child has its own). */
 	sessionId: string;
+	/**
+	 * Claude Code's session id: the transcript this conversation writes (persisted under the workspace's project dir).
+	 * A new random id when omitted. With `resume`, the transcript to resume.
+	 */
+	sdkSessionId?: string;
+	/** Resume `sdkSessionId` at this transcript entry (resumeSessionAt), optionally dropping one turn (resumeDropsTurn). */
+	resume?: { leafUuid: string; dropsTurn?: string };
+	/** The Claude Code version, for providerState until system/init reports it. */
+	cliVersion?: string;
 	model: string;
 	systemPrompt: string;
 	/** The fixed workspace folder Claude Code runs in. */
@@ -120,6 +142,11 @@ export interface ClaudePlanTurnInput {
 	toolResults: readonly ToolResultMessage[];
 	/** User messages to deliver (a new prompt or a steer). */
 	userMessages: readonly UserMessage[];
+	/**
+	 * On a resumed transcript whose leaf is a tool_use: the calls it waits on. Their results (Relay's, or an error when
+	 * Relay has none) go first in the prompt as tool_result blocks; the CLI then synthesizes nothing.
+	 */
+	openToolCalls?: ReadonlyArray<{ id: string; name: string }>;
 }
 
 export interface ClaudePlanTurnRequest {
@@ -129,7 +156,25 @@ export interface ClaudePlanTurnRequest {
 	stream: AssistantMessageEventStream;
 	signal?: AbortSignal;
 	effort?: SdkEffortLevel;
+	/**
+	 * lineageHashOf(context.messages) for the context this turn answers. When set, the turn's AssistantMessage gets
+	 * providerState (lineage.ts) so a later call can find its place in the transcript.
+	 */
+	lineagePrefixHash?: string;
 }
+
+/** A resumed conversation the CLI refused before making any request; the caller reseeds. Nothing reached the stream. */
+export interface ClaudePlanResumeFailure {
+	resumeFailed: Extract<ReseedReason, "rewind-rejected" | "resume-failed">;
+	message: string;
+}
+
+export function isResumeFailure(value: AssistantMessage | ClaudePlanResumeFailure): value is ClaudePlanResumeFailure {
+	return "resumeFailed" in value;
+}
+
+/** The CLI's refusal of a resumeDropsTurn fork (spike-verified wording; zero requests are made). */
+export const RESUME_DROPS_TURN_REJECTED = "Resume rejected by --resume-drops-turn:";
 
 /** What the conversation remembers about the AssistantMessage it last produced. */
 export interface ClaudePlanTurnRecord {
@@ -237,6 +282,14 @@ function apiErrorFrame(message: SdkAssistantMessage | undefined): SdkAssistantMe
 	return message.error || fields.api_error || fields.is_api_error_message ? message : undefined;
 }
 
+/** A resumed conversation's first `result` when the CLI refused the resume itself (no request was made). */
+function resumeRefusal(result: SdkResultMessage): ClaudePlanResumeFailure | undefined {
+	if (result.subtype !== "error_during_execution") return undefined;
+	const text = [...(result.errors ?? []), ...(result.result ? [result.result] : [])].join("; ");
+	if (text.includes(RESUME_DROPS_TURN_REJECTED)) return { resumeFailed: "rewind-rejected", message: text };
+	return { resumeFailed: "resume-failed", message: text || "Claude Code refused to resume the transcript." };
+}
+
 function newAssistantMessage(model: Model<any>): AssistantMessage {
 	return {
 		role: "assistant",
@@ -279,6 +332,37 @@ export function userContentBlocks(messages: readonly UserMessage[]): SdkUserCont
 	return blocks;
 }
 
+/** An MCP tool result as a Messages API tool_result block. */
+function toolResultBlock(toolUseId: string, result: McpCallToolResult): SdkToolResultBlock {
+	return {
+		type: "tool_result",
+		tool_use_id: toolUseId,
+		content: result.content.map((block) =>
+			block.type === "image"
+				? { type: "image", source: { type: "base64", media_type: block.mimeType, data: block.data } }
+				: { type: "text", text: block.text ?? "" },
+		),
+		...(result.isError ? { is_error: true } : {}),
+	};
+}
+
+/** Relay's results for `calls`, in order; a call Relay produced no result for gets an error. */
+function resultsFor(
+	calls: ReadonlyArray<{ id: string; name: string }>,
+	toolResults: readonly ToolResultMessage[],
+): Array<{ toolCallId: string; result: McpCallToolResult }> {
+	const byId = new Map(toolResults.map((result) => [result.toolCallId, result]));
+	return calls.map((call) => {
+		const relayResult = byId.get(call.id);
+		return {
+			toolCallId: call.id,
+			result: relayResult
+				? toolResultToMcp(relayResult)
+				: errorResult(`Relay did not run tool call ${call.id} (${call.name}).`),
+		};
+	});
+}
+
 function hasImages(messages: readonly UserMessage[]): boolean {
 	return messages.some(
 		(message) => typeof message.content !== "string" && message.content.some((block) => block.type === "image"),
@@ -314,6 +398,21 @@ export class SdkConversation {
 	/** Diagnostics: how many times the CLI's own requests were folded into one Relay turn. */
 	private _foldedRequests = 0;
 	private _claudeSessionId: string | undefined;
+	private readonly sdkSessionId: string;
+	private cliVersion: string;
+	/** The newest transcript entry seen: an assistant or user frame's uuid, or the client uuid of a prompt sent. */
+	private entryLeaf: string | undefined;
+	/** The leaf stamped onto the last AssistantMessage, and what happened to the transcript since. */
+	private stampedLeaf: string | undefined;
+	private moved = false;
+	private promptsSince: SentPrompt[] = [];
+	private deliveredToolCallIds: string[] = [];
+	/** A resumed conversation the CLI has not yet accepted (no request or assistant frame seen). */
+	private resumePending: boolean;
+	private readonly startedStreams = new WeakSet<AssistantMessageEventStream>();
+	private prefixHash: string | undefined;
+	readonly systemPromptHash: string;
+	readonly toolsHash: string;
 
 	/** Relay's system prompt and tool set this conversation was started with ("did they change" checks). */
 	readonly systemPrompt: string;
@@ -326,6 +425,16 @@ export class SdkConversation {
 		this.tools = options.tools;
 		this.currentModel = options.model;
 		this.currentEffort = options.effort;
+		this.sdkSessionId = options.sdkSessionId ?? randomUUID();
+		this.cliVersion = options.cliVersion ?? "unknown";
+		this.resumePending = options.resume !== undefined;
+		this.systemPromptHash = systemPromptHash(options.systemPrompt);
+		this.toolsHash = toolsHash(options.tools);
+		if (options.resume) {
+			// The transcript is at the fork point until something new reaches it.
+			this.entryLeaf = options.resume.leafUuid;
+			this.stampedLeaf = options.resume.leafUuid;
+		}
 		this.hostedToolNames = new Set(options.tools.map((tool) => tool.name));
 		const spawnProcess =
 			options.spawnClaudeCodeProcess ?? ((spawnOptions) => spawnClaudeProcessGroup(spawnOptions, options.stderr));
@@ -342,8 +451,15 @@ export class SdkConversation {
 				: {}),
 			tools: buildRelayToolServer(options.tools, this.broker, { timeoutMs: options.toolTimeoutMs }),
 			allowedTools: relayToolPermissionRules(options.tools),
-			// TODO(S9): persist the transcript (persistSession: true, fixed sessionId) once lineage can resume it.
-			persistSession: false,
+			// The transcript persists under the fixed workspace's project dir, so lineage can resume it (lineage.ts).
+			persistSession: true,
+			...(options.resume
+				? {
+						resume: this.sdkSessionId,
+						resumeSessionAt: options.resume.leafUuid,
+						...(options.resume.dropsTurn ? { resumeDropsTurn: options.resume.dropsTurn } : {}),
+					}
+				: { sessionId: this.sdkSessionId }),
 			hooks: {
 				PostToolBatch: [
 					{
@@ -392,6 +508,90 @@ export class SdkConversation {
 		return this._claudeSessionId;
 	}
 
+	/** The transcript this conversation writes (lineage's sdkSessionId). */
+	get transcriptId(): string {
+		return this.sdkSessionId;
+	}
+
+	/** What planSync needs to know about this conversation. */
+	view(): LiveConversationView {
+		return {
+			sdkSessionId: this.sdkSessionId,
+			leafUuid: this.stampedLeaf,
+			moved: this.moved,
+			promptsSince: [...this.promptsSince],
+			deliveredToolCallIds: [...this.deliveredToolCallIds],
+			parked: this._state === "parked",
+			systemPromptHash: this.systemPromptHash,
+			toolsHash: this.toolsHash,
+		};
+	}
+
+	/** Records transcript entries and the CLI version as frames are consumed. */
+	private observe(frame: SdkMessage): void {
+		if (frame.type === "system" && frame.subtype === "init") {
+			const version = (frame as { claude_code_version?: unknown }).claude_code_version;
+			if (typeof version === "string" && version) this.cliVersion = version;
+			return;
+		}
+		if (frame.type !== "assistant" && frame.type !== "user") return;
+		const entry = frame as { uuid?: unknown; parent_tool_use_id?: unknown; isReplay?: unknown };
+		if (entry.parent_tool_use_id || entry.isReplay || typeof entry.uuid !== "string") return;
+		this.entryLeaf = entry.uuid;
+		this.moved = true;
+		if (frame.type === "assistant") this.resumePending = false;
+	}
+
+	/** The next frame, observed. */
+	private async nextFrame(
+		options: { signal?: AbortSignal; timeoutMs?: number } = {},
+	): Promise<{ value: SdkMessage } | "ended" | "abort" | "timeout" | "poke"> {
+		const next = await this.frames.next(options);
+		if (typeof next === "object") this.observe(next.value);
+		return next;
+	}
+
+	private ensureStarted(stream: AssistantMessageEventStream, output: AssistantMessage): void {
+		if (this.startedStreams.has(stream)) return;
+		this.startedStreams.add(stream);
+		stream.push({ type: "start", partial: output });
+	}
+
+	/** Stamps providerState on a turn's message: its transcript, the entry it ended on, and its lineage. */
+	private stamp(output: AssistantMessage, prefixHash: string | undefined): void {
+		if (prefixHash === undefined || !this.entryLeaf) return;
+		const state: ClaudePlanProviderState = {
+			kind: CLAUDE_PLAN_STATE_KIND,
+			sdkSessionId: this.sdkSessionId,
+			leafUuid: this.entryLeaf,
+			cliVersion: this.cliVersion,
+			lineageHash: "",
+			systemPromptHash: this.systemPromptHash,
+			toolsHash: this.toolsHash,
+		};
+		output.providerState = state;
+		state.lineageHash = lineageStep(prefixHash, output);
+		this.stampedLeaf = this.entryLeaf;
+		this.moved = false;
+		this.promptsSince = [];
+		this.deliveredToolCallIds = [];
+	}
+
+	/** Sends a prompt with a client uuid (the transcript entry resumeDropsTurn names) and records it. */
+	private sendPrompt(message: SdkUserMessage, relayMessages: readonly UserMessage[]): void {
+		const uuid = randomUUID();
+		this.port.send({ ...message, uuid });
+		this.entryLeaf = uuid;
+		this.moved = true;
+		if (relayMessages.length > 0) {
+			this.promptsSince.push({
+				uuid,
+				fingerprint: userMessagesFingerprint(relayMessages),
+				count: relayMessages.length,
+			});
+		}
+	}
+
 	onStateChange(listener: (state: SdkConversationState) => void): () => void {
 		this.stateListeners.add(listener);
 		return () => this.stateListeners.delete(listener);
@@ -423,7 +623,7 @@ export class SdkConversation {
 	 * Runs one Relay turn. Owns the stream's lifecycle: pushes start, the content events, then done or error, and ends
 	 * the stream. Never throws for model, CLI or abort failures; those become an error/aborted AssistantMessage.
 	 */
-	async runTurn(request: ClaudePlanTurnRequest): Promise<AssistantMessage> {
+	async runTurn(request: ClaudePlanTurnRequest): Promise<AssistantMessage | ClaudePlanResumeFailure> {
 		const { model, stream, signal } = request;
 		const output = newAssistantMessage(model);
 		if (this.turnActive) {
@@ -439,14 +639,16 @@ export class SdkConversation {
 			});
 		}
 		this.turnActive = true;
+		this.prefixHash = request.lineagePrefixHash;
 		const wasParked = this._state === "parked";
 		this.setState("streaming");
-		stream.push({ type: "start", partial: output });
+		// A resumed conversation starts the stream only once the CLI accepted the resume, so a refusal can be reseeded.
+		if (!this.resumePending) this.ensureStarted(stream, output);
 		try {
 			if (signal?.aborted) {
 				// Nothing was sent: parked handlers stay parked for the next turn to resolve.
 				this.setState(wasParked ? "parked" : "idle");
-				return this.finishAborted(output, stream);
+				return this.finishAborted(output, stream, false);
 			}
 			if (request.model.id !== this.currentModel) {
 				await this.port.setModel(request.model.id);
@@ -480,27 +682,33 @@ export class SdkConversation {
 		const user = input.userMessages.length > 0 ? this.userMessage(input.userMessages) : undefined;
 		const expected = this._lastTurn?.parked ? this._lastTurn.toolCalls : [];
 		if (!wasParked || expected.length === 0) {
+			const open = input.openToolCalls ?? [];
+			if (open.length > 0) {
+				// A resumed transcript waiting on tool results: Relay's results as tool_result blocks, then the user text.
+				const blocks: SdkUserContentBlock[] = resultsFor(open, input.toolResults).map(({ toolCallId, result }) =>
+					toolResultBlock(toolCallId, result),
+				);
+				blocks.push(...userContentBlocks(input.userMessages));
+				this.sendPrompt(
+					{ type: "user", message: { role: "user", content: blocks }, parent_tool_use_id: null },
+					input.userMessages,
+				);
+				return "ok";
+			}
 			if (!user) {
 				return {
 					kind: "invalid_request",
 					message: "Nothing to send: no new user message and no tool call waiting.",
 				};
 			}
-			this.port.send(user);
+			this.sendPrompt(user, input.userMessages);
 			return "ok";
 		}
 
 		// Every call the CLI is waiting on gets a result: Relay's, or an error if Relay produced none for it.
-		const byId = new Map(input.toolResults.map((result) => [result.toolCallId, result]));
-		const results = expected.map((call) => {
-			const relayResult = byId.get(call.id);
-			return {
-				toolCallId: call.id,
-				result: relayResult
-					? toolResultToMcp(relayResult)
-					: errorResult(`Relay did not run tool call ${call.id} (${call.name}).`),
-			};
-		});
+		const results = resultsFor(expected, input.toolResults);
+		this.moved = true;
+		this.deliveredToolCallIds.push(...input.toolResults.map((result) => result.toolCallId));
 
 		if (!user) {
 			this.broker.deliver(results);
@@ -508,7 +716,7 @@ export class SdkConversation {
 		}
 		const delivery = this.options.steerDelivery ?? "user-turn";
 		if (delivery === "mid-turn-system" && !hasImages(input.userMessages)) {
-			this.port.send({ ...user, priority: "next" });
+			this.sendPrompt({ ...user, priority: "next" }, input.userMessages);
 			this.broker.deliver(results);
 			return "ok";
 		}
@@ -516,7 +724,7 @@ export class SdkConversation {
 		this.stopAfterBatch = true;
 		this.broker.deliver(results);
 		for (;;) {
-			const next = await this.frames.next({ signal });
+			const next = await this.nextFrame({ signal });
 			if (next === "abort") {
 				this.stopAfterBatch = false;
 				return "abort";
@@ -532,11 +740,11 @@ export class SdkConversation {
 				// mid-turn steer instead so it is not lost, and pump that request as this turn.
 				this.stopAfterBatch = false;
 				this.frames.unshift(frame);
-				this.port.send({ ...user, priority: "next" });
+				this.sendPrompt({ ...user, priority: "next" }, input.userMessages);
 				return "ok";
 			}
 		}
-		this.port.send(user);
+		this.sendPrompt(user, input.userMessages);
 		return "ok";
 	}
 
@@ -554,7 +762,7 @@ export class SdkConversation {
 		stream: AssistantMessageEventStream,
 		model: Model<any>,
 		signal: AbortSignal | undefined,
-	): Promise<AssistantMessage> {
+	): Promise<AssistantMessage | ClaudePlanResumeFailure> {
 		let requests = 0;
 		let accumulated = ZERO_USAGE();
 		let mapper: { events: AsyncQueue<SdkRawStreamEvent>; done: Promise<void>; firstBlock: number } | undefined;
@@ -597,7 +805,7 @@ export class SdkConversation {
 				if (parkedCallStopped()) {
 					return this.finishParked(output, stream, requests);
 				}
-				const next = await this.frames.next({ signal });
+				const next = await this.nextFrame({ signal });
 				if (next === "poke") continue;
 				if (next === "abort") {
 					await finishRequest().catch(() => undefined);
@@ -606,6 +814,12 @@ export class SdkConversation {
 				if (next === "ended" || next === "timeout") {
 					await finishRequest().catch(() => undefined);
 					void this.close("Claude Code exited");
+					if (this.resumePending && requests === 0) {
+						return {
+							resumeFailed: "resume-failed",
+							message: this.exitError ?? "Claude Code exited before accepting the resumed transcript.",
+						};
+					}
 					return this.fail(output, stream, model, {
 						kind: "unknown",
 						message: this.exitError
@@ -622,6 +836,8 @@ export class SdkConversation {
 						if (event.type === "message_start") {
 							await finishRequest();
 							requests++;
+							this.resumePending = false;
+							this.ensureStarted(stream, output);
 							const events = new AsyncQueue<SdkRawStreamEvent>();
 							const firstBlock = output.content.length;
 							const done = mapAnthropicStreamEvents(events as AsyncIterable<never>, output, stream, model).catch(
@@ -652,12 +868,19 @@ export class SdkConversation {
 						await finishRequest();
 						if (mapperError) throw mapperError;
 						const result = frame as SdkResultMessage;
+						const refused = this.resumePending && requests === 0 ? resumeRefusal(result) : undefined;
+						this.resumePending = false;
+						if (refused) {
+							this.setState("idle");
+							this._lastTurn = undefined;
+							return refused;
+						}
 						const error = classifyClaudePlanResult(result, apiErrorFrame(lastAssistant), rateLimit);
 						this.setState("idle");
 						this._lastTurn = undefined;
 						if (error?.kind === "aborted") {
 							this.broker.discard("The turn was interrupted.");
-							return this.finishAborted(output, stream);
+							return this.finishAborted(output, stream, true);
 						}
 						if (error) return this.fail(output, stream, model, error, requests);
 						if (output.stopReason === "error") {
@@ -722,17 +945,20 @@ export class SdkConversation {
 	}
 
 	private finishParked(output: AssistantMessage, stream: AssistantMessageEventStream, requests: number) {
+		this.ensureStarted(stream, output);
 		this.foldCliInternals(output, requests);
 		if (!output.content.some((block) => block.type === "toolCall")) output.stopReason = "stop";
 		else output.stopReason = "toolUse";
 		this.setState("parked");
 		this.record(output, true);
+		this.stamp(output, this.prefixHash);
 		stream.push({ type: "done", reason: output.stopReason, message: output });
 		stream.end();
 		return output;
 	}
 
 	private finishCompleted(output: AssistantMessage, stream: AssistantMessageEventStream, requests: number) {
+		this.ensureStarted(stream, output);
 		this.foldCliInternals(output, requests);
 		// The turn ended at `result`: nothing is parked, so there is nothing for Relay to run.
 		if (output.stopReason === "toolUse" && !output.content.some((block) => block.type === "toolCall")) {
@@ -740,17 +966,25 @@ export class SdkConversation {
 		}
 		if (output.stopReason === "aborted") output.stopReason = "stop";
 		this.record(output, false);
+		this.stamp(output, this.prefixHash);
 		const reason = output.stopReason as "stop" | "length" | "toolUse";
 		stream.push({ type: "done", reason, message: output });
 		stream.end();
 		return output;
 	}
 
-	private finishAborted(output: AssistantMessage, stream: AssistantMessageEventStream): AssistantMessage {
+	/** `reachedCli`: the turn reached the CLI and drained, so the transcript holds it and the message is an anchor. */
+	private finishAborted(
+		output: AssistantMessage,
+		stream: AssistantMessageEventStream,
+		reachedCli: boolean,
+	): AssistantMessage {
+		this.ensureStarted(stream, output);
 		clearAnthropicStreamScratch(output);
 		output.stopReason = "aborted";
 		output.errorMessage = "Request was aborted";
 		this.record(output, false);
+		if (reachedCli && this._state !== "closed") this.stamp(output, this.prefixHash);
 		stream.push({ type: "error", reason: "aborted", error: output });
 		stream.end();
 		return output;
@@ -763,7 +997,8 @@ export class SdkConversation {
 		error: ClaudePlanError,
 		requests = 0,
 	): AssistantMessage {
-		if (error.kind === "aborted") return this.finishAborted(output, stream);
+		if (error.kind === "aborted") return this.finishAborted(output, stream, false);
+		this.ensureStarted(stream, output);
 		clearAnthropicStreamScratch(output);
 		if (requests > 0) this.foldCliInternals(output, requests);
 		const failure = claudePlanErrorToStreamFailure(error);
@@ -787,7 +1022,7 @@ export class SdkConversation {
 		const drained = await this.interruptAndDrain();
 		if (!drained) await this.close("Claude Code did not stop after an interrupt");
 		else this.setState("idle");
-		return this.finishAborted(output, stream);
+		return this.finishAborted(output, stream, drained);
 	}
 
 	/** Interrupts the running turn and waits for its `result`. Returns false when it did not arrive in time. */
@@ -803,7 +1038,7 @@ export class SdkConversation {
 		for (;;) {
 			const remaining = deadline - Date.now();
 			if (remaining <= 0) return false;
-			const next = await this.frames.next({ timeoutMs: remaining });
+			const next = await this.nextFrame({ timeoutMs: remaining });
 			if (next === "timeout") return false;
 			if (next === "poke") continue;
 			if (next === "ended" || next === "abort") return next === "ended";

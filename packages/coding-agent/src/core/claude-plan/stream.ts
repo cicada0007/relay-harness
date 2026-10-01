@@ -128,7 +128,7 @@ export function createDefaultClaudePlanStreamDeps(config: ClaudePlanStreamConfig
 				...params,
 				options: { ...params.options, pathToClaudeCodeExecutable: executable.path },
 			});
-		return { runtime: createClaudeRuntime({ query }), executable };
+		return { runtime: createClaudeRuntime({ query }), executable, sdkVersion: runtime.sdkVersion };
 	};
 
 	return {

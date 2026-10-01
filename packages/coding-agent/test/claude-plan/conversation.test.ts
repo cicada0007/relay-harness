@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -11,11 +14,7 @@ import {
 	type UserMessage,
 } from "@relay/ai";
 import { describe, expect, it } from "vitest";
-import {
-	type ClaudePlanLiveDeps,
-	planLiveTurn,
-	streamClaudePlanLive,
-} from "../../src/core/claude-plan/conversation.js";
+import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "../../src/core/claude-plan/conversation.js";
 import {
 	killProcessTree,
 	spawnClaudeProcessGroup,
@@ -37,6 +36,7 @@ import { FakeClaudeRuntime, type FakeConversationPort, type FakeStep } from "./f
 import { buildResult, buildSdkTurn, type ScriptedReply } from "./fakes/frames.js";
 
 const SESSION = "relay-session-1";
+const LOCK_DIR = mkdtempSync(join(tmpdir(), "cp-locks-"));
 const SYSTEM = "You are Relay's agent. Use ipython.";
 
 const MODEL: Model<any> = {
@@ -184,6 +184,9 @@ function harness(conversations: FakeStep[][], deps: Partial<ClaudePlanLiveDeps> 
 		workspaceDir: () => "/tmp/rl-q/claude-plan-workspace",
 		buildEnv: () => ({ CLAUDE_AGENT_SDK_MCP_NO_PREFIX: "1" }),
 		registry,
+		lockDir: LOCK_DIR,
+		hasTranscript: () => true,
+		onConversationEvent: () => undefined,
 		...deps,
 	};
 	return {
@@ -244,7 +247,7 @@ describe("claude-plan live conversation (turn pump)", () => {
 		expect(port.options.tools?.tools.map((tool) => tool.name)).toEqual(["ipython"]);
 		expect(port.options.tools?.timeoutMs).toBeGreaterThanOrEqual(60 * 60 * 1000);
 		expect(port.options.allowedTools).toEqual(["mcp__relay__ipython"]);
-		expect(port.options.persistSession).toBe(false);
+		expect(port.options.persistSession).toBe(true);
 		expect(port.options.cwd).toBe("/tmp/rl-q/claude-plan-workspace");
 		expect(port.sent).toHaveLength(1);
 		expect(port.sent[0].message.content).toEqual([{ type: "text", text: "What is 1 + 1?" }]);
@@ -699,55 +702,6 @@ describe("claude-plan live conversation (turn pump)", () => {
 		expect(message.stopReason).toBe("error");
 		expect(message.errorMessage).toContain("session id");
 		expect(h.runtime.conversations).toHaveLength(0);
-	});
-});
-
-describe("claude-plan context sync (S8 scope)", () => {
-	const assistant = (overrides: Partial<AssistantMessage> = {}): AssistantMessage => ({
-		role: "assistant",
-		content: [{ type: "toolCall", id: "toolu_1", name: "ipython", arguments: { code: "x" } }],
-		api: "claude-agent-sdk",
-		provider: "claude-plan",
-		model: MODEL.id,
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-		stopReason: "toolUse",
-		timestamp: 42,
-		responseId: "msg_1",
-		...overrides,
-	});
-	const record = { timestamp: 42, responseId: "msg_1", stopReason: "toolUse" as const, parked: true, toolCalls: [] };
-
-	it("starts a fresh conversation from user messages only", () => {
-		expect(planLiveTurn(context(user("a"), user("b")), undefined)).toMatchObject({ kind: "start" });
-	});
-
-	it("extends when the context continues the conversation's last turn", () => {
-		const plan = planLiveTurn(context(user("a"), assistant(), toolResult("toolu_1", "ok"), user("steer")), record);
-		expect(plan.kind).toBe("extend");
-		if (plan.kind !== "extend") return;
-		expect(plan.toolResults.map((m) => m.toolCallId)).toEqual(["toolu_1"]);
-		expect(plan.userMessages).toHaveLength(1);
-	});
-
-	it("replays history as text with 'already ran' framing when it cannot extend (TODO(S9): lossless resume)", () => {
-		const plan = planLiveTurn(
-			context(user("a"), assistant({ timestamp: 1 }), toolResult("toolu_1", "ok"), user("next")),
-			record,
-		);
-		expect(plan.kind).toBe("reseed");
-		if (plan.kind !== "reseed") return;
-		const replay = plan.userMessages[0].content as string;
-		expect(replay).toContain("already ran");
-		expect(replay).toContain('Assistant called ipython with {"code":"x"}');
-		expect(replay).toContain("Tool result (ipython): ok");
-		expect(plan.userMessages[1]).toMatchObject({ content: "next" });
 	});
 });
 
