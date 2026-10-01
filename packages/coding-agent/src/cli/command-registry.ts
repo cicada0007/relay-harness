@@ -521,6 +521,15 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		options: ["--force  Skip confirmation and kill unresponsive processes", "--json   Print JSON"],
 	},
 	{
+		path: ["trust"],
+		usage: "trust [dir] [--revoke]",
+		summary: "Let a folder's own extensions, packages and command settings run",
+		description:
+			"A repository can name code in its .relay/agent: extensions, packages, and the npmCommand, shellPath and shellCommandPrefix settings. None of it runs until the folder is trusted. An interactive start asks; relay -p, the daemon and relay queue do not ask and leave it out. Trust is kept for the folder and that exact code: when any of it changes, it is asked about again. Trusting a repository also covers its git worktrees, such as relay queue's, while their code is the same.",
+		options: ["--revoke  Forget the trust for this folder"],
+		examples: ["trust", "trust ~/src/api", "trust --revoke"],
+	},
+	{
 		path: ["mcp"],
 		usage: "mcp <add|list|get|remove>",
 		summary: "Manage user MCP servers",

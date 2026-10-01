@@ -6,6 +6,7 @@ import { CONFIG_DIR_NAME } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ExtensionRunner } from "../src/core/extensions/runner.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { inspectProjectCode, trustProjectCode } from "../src/core/project-trust.js";
 import { DefaultResourceLoader } from "../src/core/resource-loader.js";
 import { SessionManager } from "../src/core/session-manager.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
@@ -27,6 +28,13 @@ describe("DefaultResourceLoader", () => {
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(cwd, { recursive: true });
 	});
+
+	/** A project's own extensions load only once its folder is trusted (project-trust.ts). */
+	const trustProject = () => {
+		const code = inspectProjectCode(cwd, {});
+		if (!code) throw new Error("expected project code to trust");
+		trustProjectCode(agentDir, code, "folder");
+	};
 
 	afterEach(() => {
 		if (previousSerperApiKey === undefined) {
@@ -182,6 +190,7 @@ Project skill`,
 			mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
 			symlinkSync(sharedExtDir, join(agentDir, "extensions"), "dir");
 			symlinkSync(sharedExtDir, join(cwd, CONFIG_DIR_NAME, "extensions"), "dir");
+			trustProject();
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();
@@ -228,6 +237,7 @@ Project skill`,
 	});
 }`,
 			);
+			trustProject();
 
 			const loader = new DefaultResourceLoader({ cwd, agentDir });
 			await loader.reload();

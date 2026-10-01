@@ -13,6 +13,7 @@ import { createEventBus, type EventBus } from "./event-bus.js";
 import { createExtensionRuntime, loadExtensionFromFactory, loadExtensions } from "./extensions/loader.js";
 import type { Extension, ExtensionFactory, ExtensionRuntime, LoadExtensionsResult } from "./extensions/types.js";
 import { DefaultPackageManager, type PathMetadata } from "./package-manager.js";
+import type { ProjectCode } from "./project-trust.js";
 import type { PromptTemplate } from "./prompt-templates.js";
 import { loadPromptTemplates } from "./prompt-templates.js";
 import { SettingsManager } from "./settings-manager.js";
@@ -194,6 +195,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 
 	private extensionsResult: LoadExtensionsResult;
 	private loadedExtensionPaths: string[] = [];
+	private untrustedProjectCode: ProjectCode | undefined;
 	private skills: Skill[];
 	private skillDiagnostics: ResourceDiagnostic[];
 	private prompts: PromptTemplate[];
@@ -269,6 +271,11 @@ export class DefaultResourceLoader implements ResourceLoader {
 		return this.loadedExtensionPaths;
 	}
 
+	/** The project's own code the last reload left out because the folder is not trusted. */
+	getUntrustedProjectCode(): ProjectCode | undefined {
+		return this.untrustedProjectCode;
+	}
+
 	getSkills(): { skills: Skill[]; diagnostics: ResourceDiagnostic[] } {
 		return { skills: this.skills, diagnostics: this.skillDiagnostics };
 	}
@@ -336,6 +343,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 	async reload(): Promise<void> {
 		await this.settingsManager.reload();
 		const resolvedPaths = await this.packageManager.resolve();
+		const projectTrust = this.settingsManager.getProjectCodeTrust();
+		this.untrustedProjectCode = projectTrust.trusted ? undefined : projectTrust.code;
 		const cliExtensionPaths = await this.packageManager.resolveExtensionSources(this.additionalExtensionPaths, {
 			temporary: true,
 		});

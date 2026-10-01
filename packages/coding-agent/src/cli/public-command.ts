@@ -29,6 +29,7 @@ import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { runRemoteCommand } from "./remote-command.js";
 import { runTestCommand } from "./test-command.js";
+import { runTrustCommand } from "./trust-command.js";
 
 export interface PublicCommandResult {
 	handled: boolean;
@@ -152,6 +153,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runPackage(args.slice(1));
 		case "mcp":
 			return runMcp(args.slice(1));
+		case "trust":
+			return finish(await runTrustCommand(args.slice(1)));
 		case "update": {
 			const rest = args.slice(1);
 			const hasLegacySelfTarget = rest.some((arg) => arg === "--self" || isSelfUpdateSource(arg));
