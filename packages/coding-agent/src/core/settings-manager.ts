@@ -4,6 +4,14 @@ import { homedir } from "os";
 import { dirname, join } from "path";
 import lockfile from "proper-lockfile";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.js";
+import {
+	findProjectTrust,
+	inspectProjectCode,
+	type ProjectCode,
+	type ProjectCommandSettingKey,
+	type ProjectTrustScope,
+	trustProjectCode,
+} from "./project-trust.js";
 
 const RECENT_MODELS_LIMIT = 20;
 export const DEFAULT_IDLE_EVICTION_MINUTES = 90;
@@ -256,6 +264,14 @@ function deepMergeSettings(base: Settings, overrides: Settings): Settings {
 
 export type SettingsScope = "global" | "project";
 
+/** Whether the project's own code may run: see project-trust.ts. */
+export interface ProjectCodeTrust {
+	trusted: boolean;
+	/** What the project would run; undefined when it names no code. */
+	code?: ProjectCode;
+	scope?: ProjectTrustScope;
+}
+
 export interface SettingsStorage {
 	withLock(scope: SettingsScope, fn: (current: string | undefined) => string | undefined): void;
 }
@@ -367,6 +383,8 @@ export class SettingsManager {
 	private projectSettingsLoadError: Error | null = null; // Track if project settings file had parse errors
 	private writeQueue: Promise<void> = Promise.resolve();
 	private errors: SettingsError[];
+	private projectTrustContext: { cwd: string; agentDir: string } | undefined;
+	private projectCodeTrust: ProjectCodeTrust | undefined;
 
 	private constructor(
 		storage: SettingsStorage,
@@ -388,7 +406,9 @@ export class SettingsManager {
 	/** Create a SettingsManager that loads from files */
 	static create(cwd: string, agentDir: string = getAgentDir()): SettingsManager {
 		const storage = new FileSettingsStorage(cwd, agentDir);
-		return SettingsManager.fromStorage(storage);
+		const manager = SettingsManager.fromStorage(storage);
+		manager.projectTrustContext = { cwd, agentDir };
+		return manager;
 	}
 
 	/** Create a SettingsManager from an arbitrary storage backend */
@@ -551,6 +571,42 @@ export class SettingsManager {
 		return structuredClone(this.projectSettings);
 	}
 
+	/**
+	 * Whether the project's extensions, packages and command settings may run. Always trusted for settings that are not
+	 * read from a project folder on disk.
+	 */
+	getProjectCodeTrust(): ProjectCodeTrust {
+		const context = this.projectTrustContext;
+		if (!context) {
+			return { trusted: true };
+		}
+		if (!this.projectCodeTrust) {
+			const code = inspectProjectCode(context.cwd, this.projectSettings);
+			const scope = code ? findProjectTrust(context.agentDir, code) : undefined;
+			this.projectCodeTrust = { trusted: !code || scope !== undefined, code, scope };
+		}
+		return this.projectCodeTrust;
+	}
+
+	/** A setting that names a program, from the project only when the project's code is trusted. */
+	private getCommandSetting<K extends ProjectCommandSettingKey>(key: K): Settings[K] {
+		if (this.projectSettings[key] !== undefined && !this.getProjectCodeTrust().trusted) {
+			return this.runtimeOverrides[key] ?? this.globalSettings[key];
+		}
+		return this.settings[key];
+	}
+
+	/** After Relay itself changes a trusted project's settings, the new state stays trusted with the same scope. */
+	private carryProjectTrust(before: ProjectCodeTrust): void {
+		const context = this.projectTrustContext;
+		if (!context || !before.trusted) return;
+		const after = this.getProjectCodeTrust();
+		if (after.trusted || !after.code) return;
+		const scope = before.scope ?? "folder";
+		trustProjectCode(context.agentDir, after.code, scope);
+		this.projectCodeTrust = { ...after, trusted: true, scope };
+	}
+
 	async reload(): Promise<void> {
 		await this.writeQueue;
 		const globalLoad = SettingsManager.tryLoadFromStorage(this.storage, "global");
@@ -577,6 +633,7 @@ export class SettingsManager {
 		}
 
 		this.settings = deepMergeSettings(this.globalSettings, this.projectSettings);
+		this.projectCodeTrust = undefined;
 	}
 
 	/** Apply additional overrides on top of current settings */
@@ -696,7 +753,12 @@ export class SettingsManager {
 	}
 
 	private saveProjectSettings(settings: Settings): void {
+		const trustBefore = this.projectTrustContext ? this.getProjectCodeTrust() : undefined;
 		this.projectSettings = structuredClone(settings);
+		this.projectCodeTrust = undefined;
+		if (trustBefore) {
+			this.carryProjectTrust(trustBefore);
+		}
 		this.settings = deepMergeSettings(this.globalSettings, this.projectSettings);
 
 		if (this.projectSettingsLoadError) {
@@ -1115,7 +1177,7 @@ export class SettingsManager {
 	}
 
 	getShellPath(): string | undefined {
-		return this.settings.shellPath;
+		return this.getCommandSetting("shellPath");
 	}
 
 	setShellPath(path: string | undefined): void {
@@ -1177,7 +1239,7 @@ export class SettingsManager {
 	}
 
 	getShellCommandPrefix(): string | undefined {
-		return this.settings.shellCommandPrefix;
+		return this.getCommandSetting("shellCommandPrefix");
 	}
 
 	setShellCommandPrefix(prefix: string | undefined): void {
@@ -1187,7 +1249,8 @@ export class SettingsManager {
 	}
 
 	getNpmCommand(): string[] | undefined {
-		return this.settings.npmCommand ? [...this.settings.npmCommand] : undefined;
+		const command = this.getCommandSetting("npmCommand");
+		return command ? [...command] : undefined;
 	}
 
 	setNpmCommand(command: string[] | undefined): void {

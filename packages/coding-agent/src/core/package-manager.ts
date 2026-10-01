@@ -584,7 +584,7 @@ function resolveExtensionEntries(dir: string): string[] | null {
 	return null;
 }
 
-function collectAutoExtensionEntries(dir: string): string[] {
+export function collectAutoExtensionEntries(dir: string): string[] {
 	const entries: string[] = [];
 	if (!existsSync(dir)) return entries;
 	const rootEntries = resolveExtensionEntries(dir);
@@ -875,9 +875,11 @@ export class DefaultPackageManager implements PackageManager {
 		const accumulator = this.createAccumulator();
 		const globalSettings = this.settingsManager.getGlobalSettings();
 		const projectSettings = this.settingsManager.getProjectSettings();
+		// An untrusted project's packages and extensions are left out: installing or loading them runs its code.
+		const projectCodeTrusted = this.settingsManager.getProjectCodeTrust().trusted;
 		// Project resources win collisions with global resources.
 		const allPackages: Array<{ pkg: PackageSource; scope: SourceScope }> = [];
-		for (const pkg of projectSettings.packages ?? []) {
+		for (const pkg of projectCodeTrusted ? (projectSettings.packages ?? []) : []) {
 			allPackages.push({ pkg, scope: "project" });
 		}
 		for (const pkg of globalSettings.packages ?? []) {
@@ -893,7 +895,10 @@ export class DefaultPackageManager implements PackageManager {
 		for (const resourceType of RESOURCE_TYPES) {
 			const target = this.getTargetMap(accumulator, resourceType);
 			const globalEntries = (globalSettings[resourceType] ?? []) as string[];
-			const projectEntries = (projectSettings[resourceType] ?? []) as string[];
+			const projectEntries =
+				resourceType === "extensions" && !projectCodeTrusted
+					? []
+					: ((projectSettings[resourceType] ?? []) as string[]);
 			this.resolveLocalEntries(
 				projectEntries,
 				resourceType,
@@ -918,7 +923,14 @@ export class DefaultPackageManager implements PackageManager {
 			);
 		}
 
-		this.addAutoDiscoveredResources(accumulator, globalSettings, projectSettings, globalBaseDir, projectBaseDir);
+		this.addAutoDiscoveredResources(
+			accumulator,
+			globalSettings,
+			projectSettings,
+			globalBaseDir,
+			projectBaseDir,
+			projectCodeTrusted,
+		);
 
 		return this.toResolvedPaths(accumulator);
 	}
@@ -1027,7 +1039,10 @@ export class DefaultPackageManager implements PackageManager {
 			matched = true;
 			updateSources.push({ source: sourceStr, scope: "user" });
 		}
-		for (const pkg of projectSettings.packages ?? []) {
+		const projectPackages = this.settingsManager.getProjectCodeTrust().trusted
+			? (projectSettings.packages ?? [])
+			: [];
+		for (const pkg of projectPackages) {
 			const sourceStr = typeof pkg === "string" ? pkg : pkg.source;
 			if (identity && this.getPackageIdentity(sourceStr, "project") !== identity) continue;
 			matched = true;
@@ -1152,7 +1167,7 @@ export class DefaultPackageManager implements PackageManager {
 		const globalSettings = this.settingsManager.getGlobalSettings();
 		const projectSettings = this.settingsManager.getProjectSettings();
 		const allPackages: Array<{ pkg: PackageSource; scope: SourceScope }> = [];
-		for (const pkg of projectSettings.packages ?? []) {
+		for (const pkg of this.settingsManager.getProjectCodeTrust().trusted ? (projectSettings.packages ?? []) : []) {
 			allPackages.push({ pkg, scope: "project" });
 		}
 		for (const pkg of globalSettings.packages ?? []) {
@@ -2128,6 +2143,7 @@ export class DefaultPackageManager implements PackageManager {
 		projectSettings: ReturnType<SettingsManager["getProjectSettings"]>,
 		globalBaseDir: string,
 		projectBaseDir: string,
+		projectCodeTrusted: boolean,
 	): void {
 		const userMetadata: PathMetadata = {
 			source: "auto",
@@ -2186,13 +2202,15 @@ export class DefaultPackageManager implements PackageManager {
 			}
 		};
 
-		addResources(
-			"extensions",
-			collectAutoExtensionEntries(projectDirs.extensions),
-			projectMetadata,
-			projectOverrides.extensions,
-			projectBaseDir,
-		);
+		if (projectCodeTrusted) {
+			addResources(
+				"extensions",
+				collectAutoExtensionEntries(projectDirs.extensions),
+				projectMetadata,
+				projectOverrides.extensions,
+				projectBaseDir,
+			);
+		}
 		addResources(
 			"skills",
 			[
