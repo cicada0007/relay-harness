@@ -8,6 +8,13 @@ export * from "./model-catalog.js";
 export * from "./models.js";
 export type { BedrockOptions, BedrockThinkingDisplay } from "./providers/amazon-bedrock.js";
 export type { AnthropicEffort, AnthropicOptions, AnthropicThinkingDisplay } from "./providers/anthropic.js";
+export {
+	type AnthropicStreamEvent,
+	type AnthropicStreamEventsOptions,
+	clearAnthropicStreamScratch,
+	mapAnthropicStopReason,
+	mapAnthropicStreamEvents,
+} from "./providers/anthropic-stream-events.js";
 export type { AzureOpenAIResponsesOptions } from "./providers/azure-openai-responses.js";
 export * from "./providers/faux.js";
 export type { GoogleOptions } from "./providers/google.js";

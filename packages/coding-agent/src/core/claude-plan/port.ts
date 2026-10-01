@@ -202,6 +202,8 @@ export interface ClaudeRunOptions {
 	stderr?: (data: string) => void;
 	/** Write the CLI's debug log to this file (diagnostics only). */
 	debugFile?: string;
+	/** The Claude Code binary to run (resolveClaudeCodeExecutable); the SDK's bundled one when unset. */
+	pathToClaudeCodeExecutable?: string;
 	/** Test seam: replaces the real child process (see test/claude-plan/fakes/fake-cli.ts). */
 	spawnClaudeCodeProcess?: (options: SdkSpawnOptions) => SdkSpawnedProcess;
 }
@@ -312,6 +314,7 @@ function baseOptions(options: ClaudeRunOptions): SdkQueryOptions {
 		...(options.effort ? { effort: options.effort } : {}),
 		...(options.stderr ? { stderr: options.stderr } : {}),
 		...(options.debugFile ? { debugFile: options.debugFile } : {}),
+		...(options.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: options.pathToClaudeCodeExecutable } : {}),
 		...(options.spawnClaudeCodeProcess ? { spawnClaudeCodeProcess: options.spawnClaudeCodeProcess } : {}),
 	};
 }
