@@ -37,8 +37,20 @@ export function isAlwaysOnThinkingClaude(candidate: string): boolean {
 	const version = claudeVersion(candidate);
 	if (!version) return false;
 	if (version.family === "fable" || version.family === "mythos") return version.major >= 5;
-	if (version.family === "opus" || version.family === "sonnet") {
-		return version.major > 5 || (version.major === 5 && version.minor >= 5);
-	}
-	return false;
+	return isOpusOrSonnetSince55(version);
+}
+
+function isOpusOrSonnetSince55(version: { family: string; major: number; minor: number }): boolean {
+	if (version.family !== "opus" && version.family !== "sonnet") return false;
+	return version.major > 5 || (version.major === 5 && version.minor >= 5);
+}
+
+/**
+ * Asked to run with thinking off, these run at their lowest effort: Opus and Sonnet 5.5 and later, whose predecessors
+ * took `thinking: {type: "disabled"}`. Fable and Mythos never took it, and keep leaving `thinking` out of the request
+ * (the API's default effort), exactly as before 5.5 arrived.
+ */
+export function isLowestEffortWhenOffClaude(candidate: string): boolean {
+	const version = claudeVersion(candidate);
+	return version !== undefined && isOpusOrSonnetSince55(version);
 }

@@ -44,7 +44,7 @@ import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { recordStreamFailure, streamFailureFromStopReason } from "../utils/stream-failure.js";
-import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "./claude-thinking.js";
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude, isLowestEffortWhenOffClaude } from "./claude-thinking.js";
 import { adjustMaxTokensForThinking, buildBaseOptions, clampReasoning } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
 
@@ -317,13 +317,16 @@ export const streamSimpleBedrock: StreamFunction<"bedrock-converse-stream", Simp
 ): AssistantMessageEventStream => {
 	const base = buildBaseOptions(model, options, undefined);
 	if (!options?.reasoning || options.reasoning === "off") {
-		// A Claude that thinks every turn would run at the default effort (high) without a level: use its lowest.
-		const alwaysThinks =
-			model.reasoning && isAnthropicClaudeModel(model) && supportsAlwaysOnAdaptiveThinking(model.id, model.name);
-		const lowest = alwaysThinks ? clampThinkingLevel(model, "off") : "off";
+		// Opus and Sonnet 5.5+ cannot turn thinking off, and without a level run at the default effort (high): use
+		// their lowest. Fable keeps sending no thinking fields, as before.
+		const lowestWhenOff =
+			model.reasoning &&
+			isAnthropicClaudeModel(model) &&
+			getModelMatchCandidates(model.id, model.name).some(isLowestEffortWhenOffClaude);
+		const lowest = lowestWhenOff ? clampThinkingLevel(model, "off") : "off";
 		return streamBedrock(model, context, {
 			...base,
-			reasoning: alwaysThinks ? (lowest === "off" ? "low" : lowest) : undefined,
+			reasoning: lowestWhenOff ? (lowest === "off" ? "low" : lowest) : undefined,
 		} satisfies BedrockOptions);
 	}
 

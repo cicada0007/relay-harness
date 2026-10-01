@@ -15,7 +15,7 @@ Choosing a model for each piece of work is part of Pro ([Plans](plans.md)). With
 - **A tier you set** uses that model.
 - **An unset tier** uses the first model on its list that one of your sign-ins can run. A model the list names but your account cannot run is skipped. For example, a ChatGPT sign-in runs only some Codex models.
 - **When nothing on the list can run,** the session uses your default model, and a queue tier uses the default model as before.
-- **Thinking on Fable, Opus 5.5 and Sonnet 5.5** can't be turned off. Where a tier or a Relay step asks for thinking off, these models think at their lowest level, `low`.
+- **Thinking on Fable, Opus 5.5 and Sonnet 5.5** can't be turned off. A thinking level of `off` becomes `low`. Relay's own steps that run without thinking (the Decider, `/refine`, compaction, summaries) run Opus 5.5 and Sonnet 5.5 at `low`, and Fable at the provider's default effort.
 
 ## The session you talk to
 

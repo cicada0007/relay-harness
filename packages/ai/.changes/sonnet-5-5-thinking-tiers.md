@@ -1,4 +1,3 @@
 - Added Claude Sonnet 5.5 to the bundled model catalogue (Claude API and Bedrock global), at $2 / $10 per million input / output tokens.
-- Fixed Claude Opus 5.5 and Sonnet 5.5 failing with a 400 when thinking was off: these models cannot turn thinking off, so "off" now runs at their lowest effort (low), as Fable already did.
-- Fixed requests that run Fable, Opus 5.5 or Sonnet 5.5 with thinking off (compaction, summaries, side questions, the queue's Decider) thinking at the API's default effort instead of the lowest.
+- Fixed Claude Opus 5.5 and Sonnet 5.5 failing with a 400 when thinking was off (side questions, compaction, summaries, the queue's Decider, /refine): these models cannot turn thinking off, so those requests now run at their lowest effort (low). Fable's requests are unchanged.
 - Fixed thinking blocks with a signature but no text being dropped from replayed turns.

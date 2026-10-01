@@ -167,19 +167,47 @@ describe("Anthropic thinking disable payload", () => {
 		expect(payload.output_config).toEqual({ effort: "max" });
 	});
 
-	it("runs Claude Fable 5 at its lowest effort when reasoning is off (explicit disabled is a 400)", async () => {
+	it("omits the thinking param for Claude Fable 5 when reasoning is off (explicit disabled is a 400)", async () => {
 		const payload = await capturePayload(getModel("anthropic", "claude-fable-5"));
 
-		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
-		expect(payload.output_config).toEqual({ effort: "low" });
+		expect(payload.thinking).toBeUndefined();
+		expect(payload.output_config).toBeUndefined();
 	});
 
 	it("drops temperature for Claude Fable 5 (sampling params are rejected)", async () => {
 		const payload = await capturePayload(getModel("anthropic", "claude-fable-5"), { temperature: 0.5 });
 
 		expect(payload.temperature).toBeUndefined();
-		expect(payload.thinking?.type).not.toBe("disabled");
+		expect(payload.thinking).toBeUndefined();
 	});
+
+	// Fable never took `disabled`, so its no-reasoning calls (the Decider, /refine, compaction, summaries) keep the exact
+	// request v0.6.101 sent: no thinking and no effort, i.e. the API's default effort. Captured from v0.6.101.
+	it.each(["claude-fable-5", "claude-fable-5-1"] as const)(
+		"sends %s with thinking off exactly what v0.6.101 sent",
+		async (id) => {
+			const v0_6_101 = `{"model":"${id}","messages":[{"role":"user","content":[{"type":"text","text":"Hello","cache_control":{"type":"ephemeral"}}]}],"max_tokens":2048,"stream":true,"system":[{"type":"text","text":"Summarize.","cache_control":{"type":"ephemeral"}}]}`;
+			for (const reasoning of [undefined, "off"] as const) {
+				let captured: unknown;
+				const s = streamSimple(
+					{ ...getModel("anthropic", id), baseUrl: "http://127.0.0.1:9" },
+					{ systemPrompt: "Summarize.", messages: [{ role: "user", content: "Hello", timestamp: 1 }] },
+					{
+						maxTokens: 2048,
+						...(reasoning ? { reasoning } : {}),
+						apiKey: "fake-key",
+						onPayload: (payload) => {
+							captured = payload;
+							return payload;
+						},
+					},
+				);
+				await s.result();
+
+				expect(JSON.stringify(captured)).toBe(v0_6_101);
+			}
+		},
+	);
 
 	it("still sends thinking.type=disabled for Claude Opus 5 and Sonnet 5, which accept it", async () => {
 		for (const id of ["claude-opus-5", "claude-sonnet-5"] as const) {

@@ -141,9 +141,10 @@ describe("Bedrock Claude that thinks every turn, with thinking off", () => {
 	async function captureSimplePayload(
 		model: Model<"bedrock-converse-stream">,
 		options?: SimpleStreamOptions,
+		context: Context = makeContext(),
 	): Promise<BedrockThinkingPayload> {
 		let capturedPayload: BedrockThinkingPayload | undefined;
-		const s = streamSimpleBedrock(model, makeContext(), {
+		const s = streamSimpleBedrock(model, context, {
 			...options,
 			signal: AbortSignal.abort(),
 			onPayload: (payload) => {
@@ -158,19 +159,33 @@ describe("Bedrock Claude that thinks every turn, with thinking off", () => {
 		return capturedPayload;
 	}
 
-	it.each([
-		"global.anthropic.claude-sonnet-5-5",
-		"global.anthropic.claude-opus-5-5",
-		"global.anthropic.claude-fable-5",
-	] as const)("runs %s at its lowest effort rather than the default", async (id) => {
-		for (const reasoning of [undefined, "off"] as const) {
-			const payload = await captureSimplePayload(getModel("amazon-bedrock", id), {
-				maxTokens: 2048,
-				...(reasoning ? { reasoning } : {}),
-			});
+	it.each(["global.anthropic.claude-sonnet-5-5", "global.anthropic.claude-opus-5-5"] as const)(
+		"runs %s at its lowest effort rather than the default",
+		async (id) => {
+			for (const reasoning of [undefined, "off"] as const) {
+				const payload = await captureSimplePayload(getModel("amazon-bedrock", id), {
+					maxTokens: 2048,
+					...(reasoning ? { reasoning } : {}),
+				});
 
-			expect(payload.additionalModelRequestFields?.thinking).toEqual({ type: "adaptive", display: "summarized" });
-			expect(payload.additionalModelRequestFields?.output_config).toEqual({ effort: "low" });
+				expect(payload.additionalModelRequestFields?.thinking).toEqual({ type: "adaptive", display: "summarized" });
+				expect(payload.additionalModelRequestFields?.output_config).toEqual({ effort: "low" });
+			}
+		},
+	);
+
+	it("sends Claude Fable 5 exactly what v0.6.101 sent: no thinking fields", async () => {
+		for (const reasoning of [undefined, "off"] as const) {
+			const payload = await captureSimplePayload(
+				getModel("amazon-bedrock", "global.anthropic.claude-fable-5"),
+				{ maxTokens: 2048, ...(reasoning ? { reasoning } : {}) },
+				{ systemPrompt: "Summarize.", messages: [{ role: "user", content: "Hello", timestamp: 1 }] },
+			);
+
+			// Captured from v0.6.101.
+			expect(JSON.stringify(payload)).toBe(
+				'{"modelId":"global.anthropic.claude-fable-5","messages":[{"role":"user","content":[{"text":"Hello"}]}],"system":[{"text":"Summarize."}],"inferenceConfig":{"maxTokens":2048}}',
+			);
 		}
 	});
 

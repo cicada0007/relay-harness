@@ -6,7 +6,11 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "../src/providers/claude-thinking.js";
+import {
+	isAdaptiveThinkingClaude,
+	isAlwaysOnThinkingClaude,
+	isLowestEffortWhenOffClaude,
+} from "../src/providers/claude-thinking.js";
 
 describe("adaptive thinking, by version", () => {
 	it.each([
@@ -83,6 +87,33 @@ describe("thinking every turn", () => {
 			"claude-haiku-4-5",
 		]) {
 			expect(isAlwaysOnThinkingClaude(id)).toBe(false);
+		}
+	});
+});
+
+describe("thinking off runs at the lowest effort", () => {
+	it("on Opus and Sonnet 5.5 and later, which used to take disabled", () => {
+		for (const id of [
+			"claude-opus-5-5",
+			"claude-sonnet-5-5",
+			"claude-sonnet-5-6",
+			"claude-opus-6",
+			"global.anthropic.claude-sonnet-5-5",
+		]) {
+			expect(isLowestEffortWhenOffClaude(id)).toBe(true);
+		}
+	});
+
+	it("not on Fable or Mythos, which keep their request, nor on models that take disabled", () => {
+		for (const id of [
+			"claude-fable-5",
+			"claude-fable-5-1",
+			"claude-mythos-5",
+			"claude-mythos-preview",
+			"claude-opus-5",
+			"claude-sonnet-5",
+		]) {
+			expect(isLowestEffortWhenOffClaude(id)).toBe(false);
 		}
 	});
 });

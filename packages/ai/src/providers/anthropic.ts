@@ -42,7 +42,7 @@ import {
 	truncateRawPayload,
 } from "../utils/stream-failure.js";
 
-import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "./claude-thinking.js";
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude, isLowestEffortWhenOffClaude } from "./claude-thinking.js";
 import { resolveCloudflareBaseUrl } from "./cloudflare.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { adjustMaxTokensForThinking, buildBaseOptions } from "./simple-options.js";
@@ -796,10 +796,10 @@ export const streamSimpleAnthropic: StreamFunction<"anthropic-messages", SimpleS
 
 	const base = buildBaseOptions(model, options, apiKey);
 	if (!options?.reasoning || options.reasoning === "off") {
-		if (model.reasoning && isAlwaysOnAdaptiveThinkingModel(model.id)) {
-			// Thinking cannot be turned off here, and leaving `thinking` out runs at the API's default effort (high),
-			// which spends a caller's small output budget (a summary, a Decider answer) on thinking. Run at the
-			// model's lowest level instead.
+		if (model.reasoning && isLowestEffortWhenOffClaude(model.id)) {
+			// Opus and Sonnet 5.5+ answer `disabled` with a 400, and leaving `thinking` out runs at the API's default
+			// effort (high), which spends a caller's small output budget (a summary, a Decider answer) on thinking.
+			// Run at the model's lowest level instead. Fable keeps leaving `thinking` out (buildParams).
 			return streamAnthropic(model, context, {
 				...base,
 				thinkingEnabled: true,
