@@ -41,5 +41,9 @@ export async function resolveDefaultModel(
 			`No model with credentials${spec ? ` for ${spec}` : ""}. Start ${APP_NAME} and connect one with /login.`,
 		);
 	}
+	const unavailable = registry.getUnavailableReason(model);
+	if (unavailable) {
+		throw new Error(`${model.provider}/${model.id} ${unavailable}.`);
+	}
 	return model;
 }

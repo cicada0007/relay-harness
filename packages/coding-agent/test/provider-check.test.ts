@@ -444,10 +444,10 @@ describe("the panel's sign-in, then its test", () => {
 	beforeEach(async () => {
 		root = realpathSync(mkdtempSync(join(tmpdir(), "relay-panel-check-")));
 		const agentDir = join(root, "agent");
-		// A Claude sign-in that finishes at once, standing in for the browser.
+		// A ChatGPT sign-in that finishes at once, standing in for the browser.
 		registerOAuthProvider({
-			id: "anthropic",
-			name: "Anthropic (test)",
+			id: "openai-codex",
+			name: "ChatGPT (test)",
 			login: async () => ({ access: ACCESS_TOKEN, refresh: "test-refresh", expires: Date.now() + 3_600_000 }),
 			refreshToken: async (credentials) => credentials,
 			getApiKey: (credentials) => credentials.access,
@@ -485,19 +485,19 @@ describe("the panel's sign-in, then its test", () => {
 
 	afterEach(async () => {
 		await panel.close();
-		unregisterOAuthProvider("anthropic");
+		unregisterOAuthProvider("openai-codex");
 		rmSync(root, { recursive: true, force: true });
 	});
 
 	it("tests the sign-in before calling it done, and says how long the model took", async () => {
-		const started = await api<ProviderSignInView>("POST", "providers/anthropic/sign-in");
+		const started = await api<ProviderSignInView>("POST", "providers/openai-codex/sign-in");
 		const done = await settle(started.id);
 
 		expect(done.phase).toBe("done");
-		expect(done.check).toMatchObject({ model: "claude-haiku-4-5", outcome: "ok" });
-		expect(done.check?.summary).toMatch(/^Testing… ok \(claude-haiku-4-5 responded in \d+\.\d s\)$/);
+		expect(done.check).toMatchObject({ model: "gpt-5.6-luna", outcome: "ok" });
+		expect(done.check?.summary).toMatch(/^Testing… ok \(gpt-5\.6-luna responded in \d+\.\d s\)$/);
 		expect(JSON.stringify(done)).not.toContain(ACCESS_TOKEN);
-		expect(readProviderChecks(join(root, "agent")).anthropic?.outcome).toBe("ok");
+		expect(readProviderChecks(join(root, "agent"))["openai-codex"]?.outcome).toBe("ok");
 	});
 
 	it("keeps a sign-in whose test fails, quotes the provider without the token, and tests it again on request", async () => {
@@ -508,34 +508,34 @@ describe("the panel's sign-in, then its test", () => {
 				errorMessage: `Provider authentication failed (authentication_error, 401): bad token ${ACCESS_TOKEN}`,
 			}),
 		);
-		const started = await api<ProviderSignInView>("POST", "providers/anthropic/sign-in");
+		const started = await api<ProviderSignInView>("POST", "providers/openai-codex/sign-in");
 		const failed = await settle(started.id);
 
 		expect(failed.phase).toBe("done");
-		expect(failed.check).toMatchObject({ model: "claude-haiku-4-5", outcome: "failed" });
+		expect(failed.check).toMatchObject({ model: "gpt-5.6-luna", outcome: "failed" });
 		expect(failed.check?.summary).toContain("Provider authentication failed (authentication_error, 401)");
 		expect(JSON.stringify(failed)).not.toContain(ACCESS_TOKEN);
 		expect(readFileSync(join(root, "agent", PROVIDER_CHECKS_FILE), "utf8")).not.toContain(ACCESS_TOKEN);
 		// The failure removed nothing: the sign-in is still saved.
-		expect(authStorage.get("anthropic")).toMatchObject({ type: "oauth", access: ACCESS_TOKEN });
+		expect(authStorage.get("openai-codex")).toMatchObject({ type: "oauth", access: ACCESS_TOKEN });
 
 		const retesting = await api<ProviderSignInView>("POST", `sign-ins/${started.id}/retest`);
 		expect(retesting.phase).toBe("testing");
 		expect(retesting.check).toBeUndefined();
 		const passed = await settle(started.id);
-		expect(passed.check).toMatchObject({ outcome: "ok", model: "claude-haiku-4-5" });
+		expect(passed.check).toMatchObject({ outcome: "ok", model: "gpt-5.6-luna" });
 	});
 
 	it("counts the seconds while the test runs, and stops waiting when the page skips it", async () => {
 		replies.push(() => new Promise<AssistantMessage>(() => {}));
-		const started = await api<ProviderSignInView>("POST", "providers/anthropic/sign-in");
+		const started = await api<ProviderSignInView>("POST", "providers/openai-codex/sign-in");
 		let view = await api<ProviderSignInView>("GET", `sign-ins/${started.id}`);
-		for (let tries = 0; tries < 100 && !view.progress?.startsWith("Testing claude"); tries++) {
+		for (let tries = 0; tries < 100 && !view.progress?.startsWith("Testing gpt"); tries++) {
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			view = await api<ProviderSignInView>("GET", `sign-ins/${started.id}`);
 		}
 		expect(view.phase).toBe("testing");
-		expect(view.progress).toMatch(/^Testing claude-haiku-4-5… \d+ s$/);
+		expect(view.progress).toMatch(/^Testing gpt-5\.6-luna… \d+ s$/);
 
 		await api<{ ok: boolean }>("DELETE", `sign-ins/${started.id}`);
 		const skipped = await settle(started.id);
@@ -543,7 +543,7 @@ describe("the panel's sign-in, then its test", () => {
 		expect(skipped.phase).toBe("done");
 		expect(skipped.check).toBeUndefined();
 		expect(existsSync(join(root, "agent", PROVIDER_CHECKS_FILE))).toBe(false);
-		expect(authStorage.get("anthropic")).toMatchObject({ type: "oauth", access: ACCESS_TOKEN });
+		expect(authStorage.get("openai-codex")).toMatchObject({ type: "oauth", access: ACCESS_TOKEN });
 	});
 
 	/* PROV-07 item 1 and PROV-08: Get started welcomes with the version, says Relay never bills for models, words the
@@ -567,7 +567,6 @@ describe("the panel's sign-in, then its test", () => {
 		]);
 		// The row is the page's to place last; the providers the page lists first are still the subscriptions.
 		expect(setup.providers.filter((provider) => provider.recommended).map((provider) => provider.id)).toEqual([
-			"anthropic",
 			"openai-codex",
 			"github-copilot",
 		]);
@@ -636,9 +635,9 @@ describe("the panel's sign-in, then its test", () => {
 
 	it("saves a sign-in untested when the panel is given no test to run", async () => {
 		const signIns = new ProviderSignIns(authStorage, () => {});
-		const view = signIns.start("anthropic");
+		const view = signIns.start("openai-codex");
 		await vi.waitFor(() => expect(signIns.current(view.id)?.phase).toBe("done"));
 		expect(signIns.current(view.id)?.check).toBeUndefined();
-		expect(authStorage.get("anthropic")).toMatchObject({ type: "oauth" });
+		expect(authStorage.get("openai-codex")).toMatchObject({ type: "oauth" });
 	});
 });

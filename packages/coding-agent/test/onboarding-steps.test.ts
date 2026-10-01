@@ -6,6 +6,7 @@ import { ONBOARDING_CONNECT_ACTIONS } from "../src/modes/interactive/components/
 import {
 	API_KEY_ROW,
 	describeSpendCap,
+	FIRST_RUN_API_KEY_PROVIDERS,
 	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
@@ -78,7 +79,14 @@ describe("getConnectProviderOptions", () => {
 	});
 
 	it("offers the subscriptions a new user is most likely to already have", () => {
-		expect(getConnectProviderOptions(all).map((o) => o.id)).toEqual(["anthropic", "openai-codex", "github-copilot"]);
+		expect(getConnectProviderOptions(all).map((o) => o.id)).toEqual(["openai-codex", "github-copilot"]);
+	});
+
+	// 0.6.102: the Claude Pro/Max sign-in is being retired and takes no new sign-ins. Anthropic stays on the key row.
+	it("does not offer the retiring Claude Pro/Max sign-in, even when the caller lists it", () => {
+		const offered = getConnectProviderOptions(all).map((o) => `${o.id}:${o.authType}`);
+		expect(offered).not.toContain("anthropic:oauth");
+		expect(FIRST_RUN_API_KEY_PROVIDERS).toContain("anthropic");
 	});
 
 	it("omits providers whose real setup happens outside this dialog", () => {

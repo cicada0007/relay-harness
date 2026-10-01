@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runInitCommand } from "../src/cli/init-command.js";
 import { runQueueCommand } from "../src/cli/queue-command.js";
 import { APP_NAME, ENV_AGENT_DIR } from "../src/config.js";
+import { ANTHROPIC_SIGN_IN_RETIRED } from "../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { RemoteAgentControl } from "../src/core/fleet/remote.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
@@ -65,7 +66,7 @@ import { FleetReader } from "../src/panel/fleet.js";
 import { computeIndicators } from "../src/panel/indicators.js";
 import { renderReport } from "../src/panel/markdown.js";
 import { createPanelServer, type PanelServer } from "../src/panel/server.js";
-import { listProviders, RelaySignIn } from "../src/panel/setup.js";
+import { listProviders, ProviderSignIns, RelaySignIn } from "../src/panel/setup.js";
 import { computeSpend, PanelState, withRunTotal } from "../src/panel/state.js";
 import { cacheRelayPlan } from "./utilities.js";
 
@@ -307,26 +308,38 @@ describe("panel spend", () => {
 });
 
 describe("panel setup", () => {
-	it("lists model providers only, and says what an Anthropic subscription costs before and after signing in", () => {
+	it("lists model providers only, no longer offers the Claude sign-in, and tells a machine that still has it", () => {
 		const signedOut = AuthStorage.inMemory({
 			linear: { type: "oauth", access: "a", refresh: "r", expires: Date.now() + 60_000 },
 		});
 		const providers = listProviders({ authStorage: signedOut, modelRegistry: ModelRegistry.inMemory(signedOut) });
 		expect(providers.map((provider) => provider.id)).not.toContain("linear");
-		const anthropic = providers.find((provider) => provider.id === "anthropic");
-		expect(anthropic).toMatchObject({ connected: false, recommended: true });
-		expect(anthropic?.notice).toContain("billed per token");
-		expect(anthropic?.notice).not.toContain("is active");
+		// The page offers a sign-in on every recommended row; the retiring Claude sign-in is not one of them.
+		expect(providers.filter((provider) => provider.recommended).map((provider) => provider.id)).toEqual([
+			"openai-codex",
+			"github-copilot",
+		]);
+		expect(providers.find((provider) => provider.id === "anthropic")?.notice).toBeUndefined();
+
+		const withKey = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "test-anthropic-key" } });
+		const keyed = listProviders({ authStorage: withKey, modelRegistry: ModelRegistry.inMemory(withKey) });
+		expect(keyed.find((provider) => provider.id === "anthropic")).toMatchObject({ connected: true, via: "key" });
+		expect(keyed.find((provider) => provider.id === "anthropic")?.notice).toBeUndefined();
 
 		const signedIn = AuthStorage.inMemory({
 			anthropic: { type: "oauth", access: "a", refresh: "r", expires: Date.now() + 60_000 },
 		});
 		const connected = listProviders({ authStorage: signedIn, modelRegistry: ModelRegistry.inMemory(signedIn) });
-		expect(connected.find((provider) => provider.id === "anthropic")).toMatchObject({
-			connected: true,
-			via: "subscription",
-		});
-		expect(connected.find((provider) => provider.id === "anthropic")?.notice).toContain("is active");
+		const anthropic = connected.find((provider) => provider.id === "anthropic");
+		expect(anthropic).toMatchObject({ connected: true, via: "subscription", recommended: false });
+		expect(anthropic?.notice).toContain("Claude Pro/Max sign-in is being retired");
+		expect(anthropic?.notice).toContain("Opus 5.5 and Sonnet 5.5 need an Anthropic API key, Bedrock or OpenRouter");
+		expect(anthropic?.notice).toContain("is active");
+	});
+
+	it("refuses to start the retiring Claude sign-in", () => {
+		const signIns = new ProviderSignIns(AuthStorage.inMemory(), () => {});
+		expect(() => signIns.start("anthropic")).toThrow(ANTHROPIC_SIGN_IN_RETIRED);
 	});
 });
 

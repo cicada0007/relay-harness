@@ -187,11 +187,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	if (!model && hasExistingSession && existingSession.model) {
 		const restoredModel = modelRegistry.find(existingSession.model.provider, existingSession.model.modelId);
-		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel)) {
+		const unavailable = restoredModel ? modelRegistry.getUnavailableReason(restoredModel) : undefined;
+		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel) && !unavailable) {
 			model = restoredModel;
 		}
 		if (!model) {
-			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}`;
+			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}${unavailable ? `: it ${unavailable}` : ""}`;
 		}
 	}
 
@@ -235,6 +236,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			modelFallbackMessage = formatNoModelsAvailableMessage();
 		} else if (modelFallbackMessage) {
 			modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
+		} else {
+			modelFallbackMessage = result.fallbackMessage;
 		}
 	}
 

@@ -524,13 +524,20 @@ export async function findInitialModel(options: {
 		};
 	}
 	const availableModels = await getAvailableModels();
+	let fallbackMessage: string | undefined;
 	if (defaultProvider && defaultModelId) {
+		const unavailable = modelRegistry.getUnavailableReason({ provider: defaultProvider, id: defaultModelId });
 		// Rebuild from the provider template when the saved id is missing from this
-		// build's snapshot (catalog churn), so it survives updates.
-		const found =
-			availableModels.find(
-				(candidate) => candidate.provider === defaultProvider && candidate.id === defaultModelId,
-			) ?? buildFallbackModel(defaultProvider, defaultModelId, availableModels);
+		// build's snapshot (catalog churn), so it survives updates. Never for a model
+		// the credential in use cannot run.
+		const found = unavailable
+			? undefined
+			: (availableModels.find(
+					(candidate) => candidate.provider === defaultProvider && candidate.id === defaultModelId,
+				) ?? buildFallbackModel(defaultProvider, defaultModelId, availableModels));
+		if (unavailable) {
+			fallbackMessage = `The default model ${defaultProvider}/${defaultModelId} ${unavailable}.`;
+		}
 		if (found) {
 			model = found;
 			if (defaultThinkingLevel) {
@@ -540,13 +547,14 @@ export async function findInitialModel(options: {
 		}
 	}
 	if (availableModels.length > 0) {
-		const defaultModel = findPreferredDefaultModel(availableModels);
-		if (defaultModel) {
-			return { model: defaultModel, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
-		}
-		return { model: availableModels[0], thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+		const defaultModel = findPreferredDefaultModel(availableModels) ?? availableModels[0];
+		return {
+			model: defaultModel,
+			thinkingLevel: DEFAULT_THINKING_LEVEL,
+			fallbackMessage: fallbackMessage && `${fallbackMessage} Using ${defaultModel.provider}/${defaultModel.id}.`,
+		};
 	}
-	return { model: undefined, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage: undefined };
+	return { model: undefined, thinkingLevel: DEFAULT_THINKING_LEVEL, fallbackMessage };
 }
 
 /**
@@ -575,7 +583,7 @@ export async function restoreModelFromSession(
 		? "model no longer exists"
 		: !modelRegistry.hasConfiguredAuth(registeredModel)
 			? "no auth configured"
-			: "model is not available";
+			: (modelRegistry.getUnavailableReason(registeredModel) ?? "model is not available");
 	log.warn("could not restore model", { provider: savedProvider, model: savedModelId, reason });
 
 	if (shouldPrintMessages) {

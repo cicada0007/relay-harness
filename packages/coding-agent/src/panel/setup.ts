@@ -13,8 +13,10 @@ import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
 import { scrubSecrets } from "@relay/ai/oauth";
 import { VERSION } from "../config.js";
 import {
+	ANTHROPIC_SIGN_IN_RETIRED,
+	ANTHROPIC_SIGN_IN_RETIRING_NOTICE,
 	ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
-	ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE,
+	RETIRED_SIGN_INS,
 } from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
 import type { ModelRegistry } from "../core/model-registry.js";
@@ -58,12 +60,9 @@ export interface SetupServices {
 	env?: NodeJS.ProcessEnv;
 }
 
-/** What to know about a provider's sign-in, before it and after it. */
-const NOTICES: Record<string, { before: string; after: string }> = {
-	anthropic: {
-		before: ANTHROPIC_SUBSCRIPTION_SIGN_IN_NOTICE,
-		after: ANTHROPIC_SUBSCRIPTION_AUTH_WARNING,
-	},
+/** What to know about a provider while it is connected through a subscription sign-in. */
+const SUBSCRIPTION_NOTICES: Record<string, string> = {
+	anthropic: `${ANTHROPIC_SIGN_IN_RETIRING_NOTICE} ${ANTHROPIC_SUBSCRIPTION_AUTH_WARNING}`,
 };
 
 export async function readSetup(services: SetupServices): Promise<PanelSetup> {
@@ -184,7 +183,7 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 			connected: status.configured,
 			...(via ? { via } : {}),
 			recommended: recommended.includes(id),
-			...(NOTICES[id] ? { notice: status.configured ? NOTICES[id].after : NOTICES[id].before } : {}),
+			...(via === "subscription" && SUBSCRIPTION_NOTICES[id] ? { notice: SUBSCRIPTION_NOTICES[id] } : {}),
 		};
 	});
 }
@@ -334,6 +333,9 @@ export class ProviderSignIns {
 	) {}
 
 	start(providerId: string): ProviderSignInView {
+		if (RETIRED_SIGN_INS.has(providerId)) {
+			throw new Error(ANTHROPIC_SIGN_IN_RETIRED);
+		}
 		const provider = this.authStorage.getOAuthProviders().find((candidate) => candidate.id === providerId);
 		if (!provider) {
 			throw new Error(`${providerId} has no subscription sign-in.`);
