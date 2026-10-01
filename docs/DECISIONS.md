@@ -1184,6 +1184,8 @@ Decided 17 Sep 2026. The founder handed over `PACKAGING_PLAN.md` (Free, Pro, Tea
 - **Offline:** when the server cannot be reached, the last answer holds for 72 hours. After that the agent runs as Free until it can ask again.
 - **Signed out:** a signed-out machine is Free.
 - **Sessions:** a session reads the cache and never waits on the network. The CLI refreshes it in the background.
+  - **0.6.102: sessions ask too (audit w4-5).** Nothing refreshed the cache around a session — only queue commands, `relay plan` and `relay upgrade` asked — so a machine that never ran one of those ran every session as Free. A session now asks in the background when it starts and before each turn whenever the copy is missing, past its hour, or past a trial or period end it names; it re-reads the copy before each turn, so an answer applies from the next turn and never mid-run. A new session that started on the default model only because the copy said Free moves to the decider's model before its first turn, unless somebody chose a model. Wired at the composition root (`refreshPlan`, like `onSessionUsage`), so a session built without it asks nothing. At most one question a minute per process; none signed out or with `--offline`.
+  - **`relay upgrade` opens a two-hour window.** The page opens before anybody pays, so the answer it got stood for an hour. For two hours, until the plan changes, an answer older than a minute is stale (`plan-recheck.json`).
 
 **Where each limit is enforced.**
 - **Queue repositories.** `queue add` and `queue plan` refuse on Free while another repository's queue has queued or running tasks. Parked and verified tasks do not count.

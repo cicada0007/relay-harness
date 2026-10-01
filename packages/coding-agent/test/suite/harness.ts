@@ -80,6 +80,8 @@ export interface HarnessOptions {
 	serializedRefine?: boolean;
 	initialGoal?: { objective: string; tokenBudget?: number };
 	fixedModel?: boolean;
+	agentDir?: string;
+	refreshPlan?: (onChange: () => void) => void;
 }
 
 export interface Harness {
@@ -205,6 +207,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		serializedRefine: options.serializedRefine,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
+		agentDir: options.agentDir,
+		refreshPlan: options.refreshPlan,
 	});
 
 	const events: AgentSessionEvent[] = [];

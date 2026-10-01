@@ -47,15 +47,17 @@ The panel's Settings page has the same Upgrade, and signs the machine in first t
 
 A machine that is signed in to Relay asks `relayevals.com` which plan your account is on. A machine that is not signed in runs as Free, and asks nothing.
 
-- **Once an hour.** The answer is kept in `~/.relay/agent/plan.json` and reused.
-- **Three days offline.** When the server cannot be reached, the last answer holds for 72 hours. After that the machine runs as Free until it can ask again — it never stops working. A queue refusal then says Relay could not be reached, rather than offering a plan your account may already have; `relay plan --refresh` asks again.
-- **Nothing waits on it.** A session reads the file, never the network. A queue run that cannot ask in five seconds proceeds on what it has.
+- **Once an hour.** The answer is kept in `~/.relay/agent/plan.json` and reused for an hour. It is asked for sooner when a trial or paid period it names has ended since.
+- **When it is asked.** By `relay plan`, `relay upgrade` and the queue commands, and by every session — interactive, `relay -p` and the daemon's — when it starts and before each turn, whenever the copy is missing or past its hour. A session asks in the background and never waits: its first turn may run on the copy it had, and the answer applies from the next turn. A new session that started on your default model only because the copy said Free moves to the planning model before its first turn, unless you chose a model.
+- **After `relay upgrade`.** The page opens before anything is paid, so for the next two hours the machine asks again whenever its answer is more than a minute old, until the plan changes. Come back from the checkout and the next turn, queue command or `relay plan` picks the new plan up. `relay plan --refresh` asks at once.
+- **Three days offline.** When the server cannot be reached, the last answer holds for 72 hours. After that the machine runs as Free until it can ask again — it never stops working. A queue refusal then says Relay could not be reached, rather than offering a plan your account may already have; `relay plan --refresh` asks again. A session that cannot reach Relay asks at most once a minute.
+- **Nothing waits on it.** A session reads the file and asks in the background, with a five-second limit. A queue run that cannot ask in five seconds proceeds on what it has. With `--offline` (or `RELAY_OFFLINE=1`) a session asks nothing.
 - **What is sent:** your sign-in, and nothing else. No code, no prompt, no path, no repository, no branch.
 - **Signing out** — `relay logout`, `/account logout` or the panel's Sign out — asks relayevals.com to revoke this machine's token, then deletes the account and this file whatever the answer. If the server cannot be reached, the machine is still signed out, and you are told the token was not revoked: signing in again on the machine replaces it.
 
 ```bash
 relay plan --json       # the answer, and how old this machine's copy is
-relay plan --refresh    # ask now
+relay plan --refresh    # ask now, rather than using the copy from the last hour
 ```
 
 On a team's plan, `relay plan` also prints the seats the team pays for.

@@ -62,6 +62,7 @@ import type { ModelRegistry } from "./core/model-registry.js";
 import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
+import { refreshPlanIfStale } from "./core/relay-account/plan.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
@@ -1329,6 +1330,12 @@ export async function main(args: string[], options?: MainOptions) {
 					settingsManager: services.settingsManager,
 					usage,
 				});
+			},
+			/* The same root, the same rule: a signed-in machine whose plan copy is
+			   missing or stale asks for it in the background when the session
+			   starts and before each turn, and nothing waits on the answer. */
+			refreshPlan: (onChange) => {
+				refreshPlanIfStale({ agentDir: services.agentDir, onChange });
 			},
 			...resolvedSessionOptions,
 			// Main agents boot their kernel in the background at session creation;
