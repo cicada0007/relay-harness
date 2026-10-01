@@ -1,0 +1,2 @@
+- Fixed paid plans not reaching sessions: interactive, `relay -p` and daemon sessions now ask for the plan in the background when their copy is missing or stale, without delaying a turn, and apply the answer from the next turn (a new session moves to the planning model before its first turn).
+- Fixed a plan bought with `relay upgrade` taking up to an hour to apply: for two hours after `relay upgrade` the machine asks again whenever its answer is more than a minute old, and an answer is also asked again once a trial or paid period it names has ended.

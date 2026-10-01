@@ -197,27 +197,32 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	// A new top-level session plans on the decider tier's model unless a model was chosen for it (D-60).
 	let teamRole: TeamRole | undefined;
+	let plannerAwaitsPlan = false;
 	if (
 		!model &&
 		!hasExistingSession &&
 		!options.fixedModel &&
 		(options.scopedModels?.length ?? 0) === 0 &&
 		(options.rlmDepth ?? sessionManager.getHeader()?.rlmDepth ?? 0) === 0 &&
-		settingsManager.getAutoPlanner() &&
+		settingsManager.getAutoPlanner()
+	) {
 		/* Choosing a model for the work is the router, and the router is part of
 		   Pro (D-63). Read from the cache, never the network: a session starting
-		   may not wait on an HTTP request, and a machine that has never asked
-		   starts on its default model, which is what Free is. */
-		cachedPlan(agentDir).plan.limits.router
-	) {
-		const planner = await chooseTeamModel("decider", {
-			registry: modelRegistry,
-			settings: settingsManager,
-			health: ModelHealth.create(agentDir),
-		}).catch(() => undefined);
-		if (planner) {
-			model = planner.model;
-			teamRole = "decider";
+		   may not wait on an HTTP request. A machine whose copy does not include
+		   the router starts on its default model, and the session moves to the
+		   planner before its first turn if the background refresh finds it does. */
+		if (cachedPlan(agentDir).plan.limits.router) {
+			const planner = await chooseTeamModel("decider", {
+				registry: modelRegistry,
+				settings: settingsManager,
+				health: ModelHealth.create(agentDir),
+			}).catch(() => undefined);
+			if (planner) {
+				model = planner.model;
+				teamRole = "decider";
+			}
+		} else {
+			plannerAwaitsPlan = true;
 		}
 	}
 
@@ -410,6 +415,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		teamRole,
+		refreshPlan: options.refreshPlan,
+		plannerAwaitsPlan,
 	});
 	const extensionsResult = resourceLoader.getExtensions();
 
