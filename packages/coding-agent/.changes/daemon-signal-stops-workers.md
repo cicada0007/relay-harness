@@ -1,1 +1,0 @@
-- Fixed stopping the background daemon with a signal leaving its workers running, which then started a new daemon.

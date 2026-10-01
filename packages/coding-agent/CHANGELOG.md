@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.104] - 2026-10-02
+
+- Changed Claude Pro/Max sign-in to one step: choose "Claude Pro/Max — sign in with your Claude account" (first in first-run setup, in /login, or `relay login claude`) and Relay gets Claude ready the first time (one line, about 95 MB), uses the Claude account this computer is already signed in with or opens the browser sign-in, and says "Signed in with your Claude Max plan. Using Claude Sonnet 5.5." There is no download question and no question about using your existing Claude sign-in. A missing or unusable model becomes Claude Sonnet 5.5, and saved Anthropic model choices that have no API key move to your Claude plan.
+- Fixed Claude Pro/Max sign-in saying Claude Code is not signed in when it is: Relay now reads Claude's real sign-in answer, and the check after signing in uses the same Claude, settings and folder as chat, so it never fails while chat would work.
+- Changed runs without a screen (`relay -p`, the daemon, queues) to get Claude ready on their own when a Claude Pro/Max model needs it, with one line on stderr. `RELAY_CLAUDE_PLAN=0` and the remote switch still stop any download.
+- Changed skill warnings to say what to add (a `description:` line in the frontmatter) and to show once per file version instead of at every start.
+- Fixed stopping the background daemon with a signal leaving its workers running, which then started a new daemon.
+
 ## [0.6.103] - 2026-10-01
 
 - Removed Relay's old Claude Pro/Max sign-in, which presented Relay to Anthropic as Claude Code. It is replaced by the Claude plan route below, which signs in through Anthropic's official Claude Code; an Anthropic API key (`/login`), Amazon Bedrock or OpenRouter also work. On the first start, Relay deletes a stored Claude sign-in from `auth.json` (an Anthropic API key there is kept), lifts the holds the old sign-in left on Fable 5.1, Opus 5.5 and Sonnet 5.5, and the first interactive start asks once: "Relay's old Claude sign-in was replaced. Continue with your Claude plan through Claude Code?" (or, when Claude Code is already signed in with claude.ai, "Claude Code is signed in as your Max plan — use it?"). Yes signs in through Claude Code right there (Relay still asks before downloading the SDK runtime) and moves your saved `anthropic/<id>` default model, tier pins and the session's model to the Claude plan without a second question, in one line. No shows: "Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude plan through Claude Code: /login, then Claude plan (or `relay login claude`). An Anthropic API key, Bedrock or OpenRouter also work." `relay update` and the installer print one line on a machine that still has the old sign-in stored.
