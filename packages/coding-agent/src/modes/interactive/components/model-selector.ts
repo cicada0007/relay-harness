@@ -9,7 +9,11 @@ import {
 	Text,
 	type TUI,
 } from "@relay/tui";
-import type { ModelRegistry } from "../../../core/model-registry.js";
+import {
+	catalogUnavailableReason,
+	describeUnavailableModel,
+	type ModelRegistry,
+} from "../../../core/model-registry.js";
 import { theme } from "../theme/theme.js";
 import { keyHint } from "./keybinding-hints.js";
 import {
@@ -155,6 +159,8 @@ export class ModelSelectorComponent extends Container implements Focusable {
 	private configuredProviders?: ReadonlySet<string>;
 	private recentRank: Map<string, number>;
 	private errorMessage?: string;
+	/** Said after Enter on a model the credential in use cannot run; cleared when the selection or search moves. */
+	private refusalMessage?: string;
 	private tui: TUI;
 	private scopedModels: ReadonlyArray<ScopedModelItem>;
 	private scope: ModelScope = "all";
@@ -289,8 +295,11 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		// Load available models (built-in models still work even if models.json failed)
 		let availableModels: ReadonlyArray<Model<any>>;
 		try {
+			// Without a connection's catalog: what runs, then what this machine's credential cannot run, listed with why.
 			availableModels =
-				this.availableModels !== undefined ? this.availableModels : this.modelRegistry.getAvailable();
+				this.availableModels !== undefined
+					? this.availableModels
+					: [...this.modelRegistry.getAvailable(), ...this.modelRegistry.getUnavailableModels()];
 			models = availableModels.map((model: Model<any>) => ({
 				provider: model.provider,
 				id: model.id,
@@ -346,10 +355,16 @@ export class ModelSelectorComponent extends Container implements Focusable {
 		return this.configuredProviders?.has(item.provider) || this.modelRegistry.hasConfiguredAuth(item.model);
 	}
 
+	/** Signed-in models that run first, then the ones the credential in use cannot run, then those needing a sign-in. */
+	private availabilityRank(item: ModelItem): number {
+		if (catalogUnavailableReason(item.model)) return 1;
+		return this.isProviderConfigured(item) ? 0 : 2;
+	}
+
 	private sortModels(models: ModelItem[]): ModelItem[] {
 		const sorted = [...models];
 		sorted.sort((a, b) => {
-			const configuredDiff = Number(this.isProviderConfigured(b)) - Number(this.isProviderConfigured(a));
+			const configuredDiff = this.availabilityRank(a) - this.availabilityRank(b);
 			if (configuredDiff !== 0) return configuredDiff;
 			const aIsCurrent = modelsAreEqual(this.currentModel, a.model);
 			const bIsCurrent = modelsAreEqual(this.currentModel, b.model);
@@ -400,7 +415,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 				(a, b) =>
 					a.quality - b.quality ||
 					a.score - b.score ||
-					Number(this.isProviderConfigured(b.item)) - Number(this.isProviderConfigured(a.item)) ||
+					this.availabilityRank(a.item) - this.availabilityRank(b.item) ||
 					Number(modelsAreEqual(this.currentModel, b.item.model)) -
 						Number(modelsAreEqual(this.currentModel, a.item.model)) ||
 					this.recentRankOf(a.item) - this.recentRankOf(b.item) ||
@@ -443,11 +458,14 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			const isSelected = i === this.selectedIndex;
 			const isCurrent = modelsAreEqual(this.currentModel, item.model);
 			const isConfigured = this.isProviderConfigured(item);
-			const meta = isConfigured
-				? isCurrent
-					? theme.fg("success", "current")
-					: undefined
-				: theme.fg("warning", isCurrent ? "current · sign in" : "sign in");
+			const unavailable = catalogUnavailableReason(item.model) !== undefined;
+			const meta = unavailable
+				? theme.fg("dim", isCurrent ? "current · unavailable" : "unavailable")
+				: isConfigured
+					? isCurrent
+						? theme.fg("success", "current")
+						: undefined
+					: theme.fg("warning", isCurrent ? "current · sign in" : "sign in");
 
 			this.listContainer.addChild(
 				new MenuRow({
@@ -455,6 +473,7 @@ export class ModelSelectorComponent extends Container implements Focusable {
 					secondary: item.provider,
 					meta,
 					selected: isSelected,
+					dimmed: unavailable,
 				}),
 			);
 		}
@@ -476,15 +495,26 @@ export class ModelSelectorComponent extends Container implements Focusable {
 			this.listContainer.addChild(new Text(theme.fg("muted", "No matching models"), 0, 0));
 		} else {
 			const selected = this.filteredModels[this.selectedIndex];
-			if (selected && this.shouldShowSelectedDetails()) {
+			if (selected && this.refusalMessage) {
 				this.listContainer.addChild(new Spacer(1));
-				this.listContainer.addChild(new Text(theme.fg("muted", selected.model.name), 0, 0));
+				this.listContainer.addChild(new Text(theme.fg("warning", this.refusalMessage), 0, 0));
+			} else if (selected && this.shouldShowSelectedDetails()) {
+				const reason = catalogUnavailableReason(selected.model);
+				this.listContainer.addChild(new Spacer(1));
+				this.listContainer.addChild(
+					new Text(
+						theme.fg("muted", selected.model.name) + (reason ? theme.fg("dim", ` · unavailable: ${reason}`) : ""),
+						0,
+						0,
+					),
+				);
 			}
 		}
 	}
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
+		if (!kb.matches(keyData, "tui.select.confirm")) this.refusalMessage = undefined;
 		if (kb.matches(keyData, "app.model.toggleScope")) {
 			if (this.scopedModelItems.length > 0) {
 				const nextScope: ModelScope = this.scope === "all" ? "scoped" : "all";
@@ -531,6 +561,14 @@ export class ModelSelectorComponent extends Container implements Focusable {
 	private handleConfirm(): void {
 		const selectedModel = this.filteredModels[this.selectedIndex];
 		if (selectedModel) {
+			// Listed but not runnable on the credential in use: say why and stay on the current model.
+			const reason = catalogUnavailableReason(selectedModel.model);
+			if (reason) {
+				this.refusalMessage = describeUnavailableModel(selectedModel.model, reason);
+				this.updateList();
+				this.tui.requestRender();
+				return;
+			}
 			this.handleSelect(selectedModel.model);
 			return;
 		}

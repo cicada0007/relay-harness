@@ -51,8 +51,13 @@ import type { SessionSummary } from "../daemon/daemon-session-list.js";
  */
 export type AgentConnectionQueueMode = "all" | "one-at-a-time";
 export type AgentConnectionModel = Model<Api>;
+/**
+ * A catalog model. `unavailableReason` (optional on the wire since schema revision 27) marks a model the credential in
+ * use cannot run: listed and shown with the reason, never chosen. An older daemon leaves such models out instead.
+ */
+export type AgentConnectionCatalogModel = AgentConnectionModel & { unavailableReason?: string };
 export interface AgentConnectionModelCatalog {
-	models: AgentConnectionModel[];
+	models: AgentConnectionCatalogModel[];
 	configuredProviders: string[];
 }
 export type AgentConnectionSavedSessionScope = "current" | "all";

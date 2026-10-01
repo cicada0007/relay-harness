@@ -147,7 +147,11 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 		providers,
 		apiKeyProviders: listKeyProviders(services),
 		...(defaultModel ? { defaultModel: `${defaultModel.provider}/${defaultModel.id}` } : {}),
-		recommendedModels: getRecommendedModels(connected, services.modelRegistry.getAll()).map(toPanelModel),
+		// Never recommends a model the credential in use cannot run.
+		recommendedModels: getRecommendedModels(
+			connected,
+			services.modelRegistry.getAll().filter((model) => !services.modelRegistry.getUnavailableReason(model)),
+		).map(toPanelModel),
 		relay,
 	};
 }
