@@ -109,6 +109,8 @@ import {
 import {
 	acquireDaemonSocketPathLease,
 	cleanupDaemonSocketPath,
+	clearDaemonSupervisorRestartIntent,
+	clearDaemonSupervisorStopIntent,
 	type DaemonSocketIdentity,
 	type DaemonSocketPathLease,
 	defaultDaemonSocketDir,
@@ -117,6 +119,8 @@ import {
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
 	restrictDaemonSocketPath,
+	writeDaemonSupervisorRestartIntent,
+	writeDaemonSupervisorStopIntent,
 } from "./daemon-socket.js";
 import {
 	acquireDaemonSupervisorOwnership,
@@ -797,6 +801,11 @@ export class DaemonSupervisor {
 			this.rosterWatchdogTimer.unref();
 			await this.ownership.updatePhase("owner");
 			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`);
+			// A predecessor's restart, if this is one, is complete (its workers are adopted), and an earlier stop is over.
+			await this.runCleanupStep("supervisor restart intent", () =>
+				clearDaemonSupervisorRestartIntent(this.socketPath),
+			);
+			await this.runCleanupStep("supervisor stop intent", () => clearDaemonSupervisorStopIntent(this.socketPath));
 			this.markReady();
 		} catch (error) {
 			const startupError = error instanceof Error ? error : new Error(String(error));
@@ -1962,10 +1971,10 @@ export class DaemonSupervisor {
 				return success(command.id, command.type, summary ? this.publicSummary(worker, summary) : undefined);
 			}
 			case "restart":
-				setImmediate(() => void this.shutdown(0, false, true, false, "update"));
+				setImmediate(() => void this.shutdown(0, "detach", true, false, "update"));
 				return success(command.id, command.type);
 			case "shutdown":
-				setImmediate(() => void this.shutdown(0, true, false, command.force === true, "shutdown"));
+				setImmediate(() => void this.shutdown(0, "archive", false, command.force === true, "shutdown"));
 				return success(command.id, "shutdown");
 			case "prepare_update_restart": {
 				const manifest = await this.prepareUpdateRestart();
@@ -6316,7 +6325,16 @@ export class DaemonSupervisor {
 			signals.push("SIGHUP");
 		}
 		for (const signal of signals) {
-			const handler = () => void this.shutdown(signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143, false);
+			const handler = () => {
+				this.log(`Received ${signal}; stopping the daemon and its ${this.workers.size} worker(s)`);
+				void this.shutdown(
+					signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143,
+					"preserve",
+					false,
+					false,
+					"shutdown",
+				);
+			};
 			process.on(signal, handler);
 			this.signalCleanupHandlers.push(() => process.off(signal, handler));
 		}
@@ -6417,6 +6435,38 @@ export class DaemonSupervisor {
 		await this.runCleanupStep("daemon ownership", async () => ownership?.release());
 	}
 
+	/**
+	 * Stop every worker without archiving its session: ask it to shut down, and kill its process group when it does not
+	 * stop in time. A worker that appears while earlier ones are stopping is stopped too. Client-owned workers lose their
+	 * descriptor, since only their client could resume them.
+	 */
+	private async stopWorkersPreservingSessions(): Promise<void> {
+		const attempted = new Set<ResidentWorker>();
+		for (let pass = 0; pass < 3; pass++) {
+			const pending = [...this.workers.values()].filter((worker) => !attempted.has(worker));
+			if (pending.length === 0) {
+				return;
+			}
+			await Promise.all(
+				pending.map(async (worker) => {
+					attempted.add(worker);
+					const removeDescriptor = worker.descriptor.ownerClientId !== undefined;
+					try {
+						await this.stopWorker(worker, removeDescriptor);
+						return;
+					} catch (error) {
+						this.log(`Worker ${worker.descriptor.workerId} did not stop gracefully: ${String(error)}`);
+					}
+					try {
+						await this.stopWorker(worker, removeDescriptor, true);
+					} catch (error) {
+						this.log(`Worker ${worker.descriptor.workerId} did not stop after a forced stop: ${String(error)}`);
+					}
+				}),
+			);
+		}
+	}
+
 	private async runCleanupStep(label: string, action: () => void | Promise<void>): Promise<void> {
 		try {
 			await action();
@@ -6434,9 +6484,17 @@ export class DaemonSupervisor {
 		}
 	}
 
+	/**
+	 * Stop the supervisor. `workers` says what happens to the resident workers:
+	 * A stop (`archive` or `preserve`) first writes the stop marker, so workers never mistake it for a crash.
+	 * - `archive` (`relay shutdown`): stop each one, archive its session and cancel its heartbeats;
+	 * - `preserve` (SIGTERM, SIGINT, SIGHUP): stop each one, gracefully and then by killing its process group, without
+	 *   archiving its session or cancelling its heartbeats, so the session opens again later;
+	 * - `detach` (`relay daemon restart`, with `relaunch`): leave them running for the successor, which adopts them.
+	 */
 	private async shutdown(
 		exitCode: number,
-		stopWorkers: boolean,
+		workers: "archive" | "preserve" | "detach",
 		relaunch = false,
 		forceWorkers = false,
 		closingReason?: DaemonClosingReason,
@@ -6445,6 +6503,10 @@ export class DaemonSupervisor {
 			process.exit(exitCode);
 		}
 		this.shuttingDown = true;
+		if (workers !== "detach") {
+			// Before anything else: if this process dies mid-stop, its workers must still read it as a stop, not a crash.
+			await this.runCleanupStep("supervisor stop intent", () => writeDaemonSupervisorStopIntent(this.socketPath));
+		}
 		this.clearIdleEvictionTimer();
 		this.clearRosterWatchdogTimer();
 		await this.idleEvictionSweep?.catch(() => undefined);
@@ -6456,7 +6518,19 @@ export class DaemonSupervisor {
 		for (const cleanup of this.signalCleanupHandlers) {
 			cleanup();
 		}
-		if (stopWorkers) {
+		if (workers === "preserve") {
+			// Stop accepting connections and drop the attached clients first, so nothing can start a worker
+			// while the existing ones are being stopped.
+			this.server?.close();
+			for (const client of this.clients) {
+				client.detachInput();
+				client.socket.end();
+			}
+			await this.stopWorkersPreservingSessions();
+			if (!this.hasPersistedWorkerDescriptors()) {
+				rmSync(this.supervisorConfigPath, { force: true });
+			}
+		} else if (workers === "archive") {
 			await Promise.all(
 				[...this.workers.values()].map(async (worker) => {
 					try {
@@ -6475,6 +6549,13 @@ export class DaemonSupervisor {
 				rmSync(this.supervisorConfigPath, { force: true });
 			}
 		} else {
+			if (relaunch) {
+				// Tell the workers a successor is coming before they lose this supervisor, so they wait for it to adopt
+				// them instead of starting a replacement of their own.
+				await this.runCleanupStep("supervisor restart intent", () =>
+					writeDaemonSupervisorRestartIntent(this.socketPath),
+				);
+			}
 			for (const worker of this.workers.values()) {
 				worker.intentionalStop = true;
 				worker.client?.close();

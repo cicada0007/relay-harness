@@ -39,7 +39,7 @@ interface SupervisorInternals {
 	log: ReturnType<typeof vi.fn>;
 	scheduleIdleEvictionSweep(): void;
 	runIdleEvictionSweep(now?: number): Promise<void>;
-	shutdown(exitCode: number, stopWorkers: boolean): Promise<never>;
+	shutdown(exitCode: number, workers: "archive" | "preserve" | "detach"): Promise<never>;
 	handleCommand(client: object, command: object): Promise<unknown>;
 }
 
@@ -261,7 +261,7 @@ describe("daemon supervisor whole-tree eviction", () => {
 			await vi.advanceTimersByTimeAsync(5 * 60_000);
 			expect(idle.client?.request).toHaveBeenCalledOnce();
 
-			const shutdown = supervisor.shutdown(42, false).then(
+			const shutdown = supervisor.shutdown(42, "detach").then(
 				() => undefined,
 				(error: unknown) => error,
 			);

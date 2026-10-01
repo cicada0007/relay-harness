@@ -1,10 +1,13 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 
-export { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
+import { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
+
+export { normalizeSocketPath };
 
 const DAEMON_SOCKET_MODE = 0o600;
 const DAEMON_SOCKET_DIR_MODE = 0o700;
@@ -12,6 +15,8 @@ const DAEMON_SOCKET_RELEASE_GRACE_MS = 1000;
 const DAEMON_SOCKET_RELEASE_POLL_MS = 25;
 const DAEMON_SOCKET_LOCK_STALE_MS = 5000;
 const DAEMON_SOCKET_LOCK_UPDATE_MS = 1000;
+/** How long a supervisor's restart or stop marker stays fresh (see {@link daemonSupervisorIntentPath}). */
+export const DAEMON_SUPERVISOR_INTENT_TTL_MS = 60_000;
 
 export class DaemonSocketPathLease {
 	private released = false;
@@ -266,4 +271,75 @@ function canConnectToUnixSocket(socketPath: string): Promise<boolean> {
 
 function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type DaemonSupervisorIntent = "restart" | "stop";
+
+/**
+ * Short-lived markers a supervisor leaves next to its socket so its workers can tell a planned exit from a crash. The
+ * file sits next to the socket, where every worker already knows to look.
+ * - `restart` (`relay daemon restart`): a successor is coming; workers wait for it to adopt them.
+ * - `stop` (a stop signal or `relay shutdown`): the daemon is being stopped on purpose; workers exit and never start a
+ *   replacement, even if the supervisor dies before it reaches them.
+ * A supervisor that vanishes with neither marker fresh has crashed, and a worker starts a replacement.
+ */
+export function daemonSupervisorIntentPath(socketPath: string, intent: DaemonSupervisorIntent): string {
+	const normalized = normalizeSocketPath(socketPath);
+	const key = createHash("sha256").update(normalized).digest("hex").slice(0, 12);
+	return join(dirname(normalized), `.supervisor-${intent}-${key}.json`);
+}
+
+function writeDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent): void {
+	if (process.platform === "win32") {
+		return;
+	}
+	const record = { pid: process.pid, expiresAt: Date.now() + DAEMON_SUPERVISOR_INTENT_TTL_MS };
+	writeFileSync(daemonSupervisorIntentPath(socketPath, intent), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+}
+
+function hasFreshDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent, now: number): boolean {
+	if (process.platform === "win32") {
+		return false;
+	}
+	try {
+		const record = JSON.parse(readFileSync(daemonSupervisorIntentPath(socketPath, intent), "utf8")) as unknown;
+		if (!record || typeof record !== "object") {
+			return false;
+		}
+		const expiresAt = (record as { expiresAt?: unknown }).expiresAt;
+		return typeof expiresAt === "number" && expiresAt > now && expiresAt <= now + DAEMON_SUPERVISOR_INTENT_TTL_MS;
+	} catch {
+		return false;
+	}
+}
+
+function clearDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent): void {
+	if (process.platform === "win32") {
+		return;
+	}
+	rmSync(daemonSupervisorIntentPath(socketPath, intent), { force: true });
+}
+
+export function writeDaemonSupervisorRestartIntent(socketPath: string): void {
+	writeDaemonSupervisorIntent(socketPath, "restart");
+}
+
+export function hasFreshDaemonSupervisorRestartIntent(socketPath: string, now = Date.now()): boolean {
+	return hasFreshDaemonSupervisorIntent(socketPath, "restart", now);
+}
+
+export function clearDaemonSupervisorRestartIntent(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "restart");
+}
+
+export function writeDaemonSupervisorStopIntent(socketPath: string): void {
+	writeDaemonSupervisorIntent(socketPath, "stop");
+}
+
+export function hasFreshDaemonSupervisorStopIntent(socketPath: string, now = Date.now()): boolean {
+	return hasFreshDaemonSupervisorIntent(socketPath, "stop", now);
+}
+
+export function clearDaemonSupervisorStopIntent(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "stop");
 }
