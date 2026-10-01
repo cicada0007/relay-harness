@@ -232,7 +232,7 @@ describe("createClaudeRuntime", () => {
 		const options = calls[0].options!;
 		expect(options).toMatchObject({
 			model: "claude-opus-5-5",
-			systemPrompt: "You are Relay.",
+			systemPrompt: { type: "custom", prompt: "You are Relay.", snapshot: false },
 			cwd: "/agent/claude-plan/workspace",
 			env: { CLAUDE_AGENT_SDK_MCP_NO_PREFIX: "1" },
 			tools: [],

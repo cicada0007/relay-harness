@@ -340,6 +340,9 @@ export function createClaudeRuntime(sdk: Pick<ClaudeAgentSdkModule, "query">): C
 				prompt: input,
 				options: {
 					...baseOptions(options),
+					// Not recorded in the transcript: CLI 2.1.286 otherwise sends the first launch's prompt on every resume
+					// and ignores a new one, so a refine or date-rollover restart could not change it (S9 probe).
+					systemPrompt: { type: "custom", prompt: options.systemPrompt, snapshot: false },
 					mcpServers,
 					allowedTools,
 					permissionMode: "dontAsk",
