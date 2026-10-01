@@ -27,7 +27,8 @@ export interface ParkedToolCall {
 	readonly toolUseId: string | undefined;
 }
 
-interface ParkedEntry extends ParkedToolCall {
+interface ParkedEntry extends Omit<ParkedToolCall, "toolUseId"> {
+	toolUseId: string | undefined;
 	resolve(result: McpCallToolResult): void;
 }
 
@@ -89,6 +90,12 @@ export class ToolBroker {
 	expect(calls: readonly ExpectedToolCall[]): void {
 		this.expected = [...calls];
 		this.discardedReason = undefined;
+		// A handler that parked without an id (the CLI stopped sending _meta) is bound by order plus input now.
+		for (const entry of this.parked) {
+			if (entry.toolUseId !== undefined) continue;
+			entry.toolUseId = this.matchExpected(entry.name, entry.input);
+			if (entry.toolUseId) this.expected = this.expected.filter((call) => call.id !== entry.toolUseId);
+		}
 	}
 
 	/** The MCP handler body for a Relay tool. */

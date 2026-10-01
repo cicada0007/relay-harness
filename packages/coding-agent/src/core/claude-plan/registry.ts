@@ -37,7 +37,6 @@ const ACTIVE_STATES: ReadonlySet<SdkConversationState> = new Set(["starting", "s
 
 export class ClaudePlanConversationRegistry {
 	private readonly conversations = new Map<string, SdkConversation>();
-	private exitHookInstalled = false;
 	limits: ClaudePlanRegistryLimits;
 
 	constructor(limits: Partial<ClaudePlanRegistryLimits> = {}) {
@@ -83,7 +82,7 @@ export class ClaudePlanConversationRegistry {
 				this.conversations.delete(sessionId);
 			}
 		});
-		this.installExitHook();
+		installExitHook(this);
 		return conversation;
 	}
 
@@ -123,12 +122,19 @@ export class ClaudePlanConversationRegistry {
 		for (const conversation of this.conversations.values()) conversation.killNow();
 		this.conversations.clear();
 	}
+}
 
-	private installExitHook(): void {
-		if (this.exitHookInstalled) return;
-		this.exitHookInstalled = true;
-		process.once("exit", () => this.killAllNow());
-	}
+const registriesWithProcesses = new Set<ClaudePlanConversationRegistry>();
+let exitHookInstalled = false;
+
+/** One process "exit" listener kills every registry's process trees. */
+function installExitHook(registry: ClaudePlanConversationRegistry): void {
+	registriesWithProcesses.add(registry);
+	if (exitHookInstalled) return;
+	exitHookInstalled = true;
+	process.once("exit", () => {
+		for (const each of registriesWithProcesses) each.killAllNow();
+	});
 }
 
 let defaultRegistry: ClaudePlanConversationRegistry | undefined;
