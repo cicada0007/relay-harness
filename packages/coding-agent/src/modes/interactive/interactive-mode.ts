@@ -114,6 +114,7 @@ import {
 	SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 } from "../../core/messages.js";
 import type { ModelCatalogUpdater } from "../../core/model-catalog-cache.js";
+import { catalogUnavailableReason, describeUnavailableModel } from "../../core/model-registry.js";
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
@@ -162,6 +163,7 @@ import { ensureTool, ensureToolWithStatus, formatMissingRipgrepMessage } from ".
 import { checkForNewPiVersion } from "../../utils/version-check.js";
 import type {
 	AgentConnection,
+	AgentConnectionCatalogModel,
 	AgentConnectionExtensionUiRequest,
 	AgentConnectionExtensionUiResponse,
 	AgentConnectionHeartbeat,
@@ -1113,7 +1115,8 @@ export class InteractiveMode {
 
 	private skillCommands = new Map<string, string>();
 	private connectionCommands: AgentConnectionSlashCommand[] = [];
-	private connectionModelCatalog: AgentConnectionModel[] = [];
+	/** Every model the connection lists, the ones the credential in use cannot run included (with their reason). */
+	private connectionModelCatalog: AgentConnectionCatalogModel[] = [];
 	private connectionConfiguredProviders = new Set<string>();
 	private connectionModelsFetchedAt = 0;
 	private connectionModelsRefreshVersion = 0;
@@ -8473,6 +8476,12 @@ export class InteractiveMode {
 		}
 
 		const model = await this.findExactModelMatch(searchTerm);
+		const listedReason = model ? catalogUnavailableReason(model) : undefined;
+		if (model && listedReason) {
+			// Listed so a person sees it, but the credential in use cannot run it: say why and stay on the current model.
+			this.showError(describeUnavailableModel(model, listedReason));
+			return;
+		}
 		if (model) {
 			try {
 				const authFlows = this.createAuthFlows();
@@ -8485,11 +8494,11 @@ export class InteractiveMode {
 			return;
 		}
 
-		// A model the Anthropic credential in use cannot run is not listed; asked for by name, say why.
+		// An older daemon leaves out a model the Anthropic credential in use cannot run; asked for by name, say why.
 		const unavailable = findExactModelReferenceMatch(searchTerm, this.modelRegistry.getAll());
 		const reason = unavailable ? this.modelRegistry.getUnavailableReason(unavailable) : undefined;
 		if (unavailable && reason) {
-			this.showError(`${unavailable.provider}/${unavailable.id} ${reason}.`);
+			this.showError(describeUnavailableModel(unavailable, reason));
 			return;
 		}
 
@@ -8581,8 +8590,11 @@ export class InteractiveMode {
 		this.connectionConfiguredProviders = new Set(catalog.configuredProviders);
 	}
 
+	/** What can run now: a configured provider, and not a model the credential in use cannot run. */
 	private getAvailableConnectionModels(): AgentConnectionModel[] {
-		return this.connectionModelCatalog.filter((model) => this.connectionConfiguredProviders.has(model.provider));
+		return this.connectionModelCatalog.filter(
+			(model) => this.connectionConfiguredProviders.has(model.provider) && !catalogUnavailableReason(model),
+		);
 	}
 
 	private async getConnectionAvailableModels(): Promise<AgentConnectionModel[]> {
@@ -8611,13 +8623,13 @@ export class InteractiveMode {
 		}
 	}
 
-	private async getConnectionModelCatalog(): Promise<AgentConnectionModel[]> {
+	private async getConnectionModelCatalog(): Promise<AgentConnectionCatalogModel[]> {
 		await this.getConnectionAvailableModels();
 		return [...this.connectionModelCatalog];
 	}
 
-	private getCachedModelCandidates(): AgentConnectionModel[] {
-		const modelsById = new Map<string, AgentConnectionModel>();
+	private getCachedModelCandidates(): AgentConnectionCatalogModel[] {
+		const modelsById = new Map<string, AgentConnectionCatalogModel>();
 		for (const scoped of this.getScopedModelState()) {
 			modelsById.set(`${scoped.model.provider}/${scoped.model.id}`, scoped.model);
 		}
@@ -8629,7 +8641,7 @@ export class InteractiveMode {
 
 	private getModelSelectorRefreshPromise(
 		options: { force?: boolean } = {},
-	): Promise<AgentConnectionModel[]> | undefined {
+	): Promise<AgentConnectionCatalogModel[]> | undefined {
 		const refreshCatalog = () => this.getConnectionAvailableModels().then(() => this.getCachedModelCandidates());
 		if (this.connectionModelsRefreshInFlight) {
 			return refreshCatalog();
@@ -9056,7 +9068,8 @@ export class InteractiveMode {
 	private async showModelsSelector(): Promise<void> {
 		let allModels: AgentConnectionModel[];
 		try {
-			allModels = await this.getConnectionModelCatalog();
+			// The cycling list: a model the credential in use cannot run is never cycled to, so it is not offered here.
+			allModels = (await this.getConnectionModelCatalog()).filter((model) => !catalogUnavailableReason(model));
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 			return;

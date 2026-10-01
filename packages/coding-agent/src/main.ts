@@ -58,7 +58,7 @@ import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
-import type { ModelRegistry } from "./core/model-registry.js";
+import { describeUnavailableModel, type ModelRegistry } from "./core/model-registry.js";
 import { findInitialModel, resolveCliModel, resolveModelScope, type ScopedModel } from "./core/model-resolver.js";
 import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
@@ -561,7 +561,7 @@ function buildSessionOptions(
 		if (resolved.model && unavailable) {
 			diagnostics.push({
 				type: "error",
-				message: `${resolved.model.provider}/${resolved.model.id} ${unavailable}.`,
+				message: describeUnavailableModel(resolved.model, unavailable),
 			});
 		} else if (resolved.model) {
 			options.model = resolved.model;

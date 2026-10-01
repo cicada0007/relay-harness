@@ -9,6 +9,7 @@ import {
 } from "../src/modes/agent-connection/daemon-agent-connection.js";
 import type {
 	AgentConnectionEvent,
+	AgentConnectionModelCatalog,
 	AgentConnectionRlmChildAgentSnapshot,
 	AgentConnectionSavedSessionInfo,
 	AgentConnectionState,
@@ -61,6 +62,7 @@ class FakeDaemonClient {
 	promptResponseError: string | undefined;
 	cancelPromptAdmissionStatus: "cancelled" | "owned" | "unknown" = "owned";
 	serverCapabilities = new Set<string>();
+	modelCatalogData: AgentConnectionModelCatalog | undefined;
 	updateRestartSessions: Array<Record<string, unknown>> = [];
 	hello: DaemonHello | undefined = {
 		type: "daemon_hello",
@@ -202,7 +204,7 @@ class FakeDaemonClient {
 					type: "response",
 					command: command.type,
 					success: true,
-					data: {
+					data: this.modelCatalogData ?? {
 						models: [getModel("openai", "gpt-5.1")],
 						configuredProviders: ["openai"],
 					},
@@ -3312,6 +3314,36 @@ describe("DaemonAgentConnection", () => {
 			type: "get_model_catalog",
 			activeSessionId: "active-1",
 		});
+	});
+
+	it("keeps a catalog model's unavailable reason from a daemon that sends it, and copes with one that does not", async () => {
+		const reason =
+			"needs an Anthropic API key, Bedrock or OpenRouter (Claude plan sign-in returns in a later release)";
+		const runnable = getModel("anthropic", "claude-opus-4-5");
+		const gated = { ...getModel("anthropic", "claude-opus-4-6"), unavailableReason: reason };
+
+		// Schema revision 27 daemon: the model is listed, a full model plus the reason an older client ignores.
+		const current = new FakeDaemonClient();
+		current.serverCapabilities.add("model_catalog");
+		current.modelCatalogData = { models: [runnable, gated], configuredProviders: ["anthropic"] };
+		const connection = new DaemonAgentConnection(asDaemonClient(current), "active-1");
+		await connection.attach();
+		const catalog = await connection.getModelCatalog();
+		expect(catalog.models.map((model) => [model.id, model.unavailableReason])).toEqual([
+			[runnable.id, undefined],
+			[gated.id, reason],
+		]);
+		expect(catalog.models[1]).toMatchObject({ provider: "anthropic", api: runnable.api, name: gated.name });
+
+		// An older daemon leaves the model out and sends no reason: the catalog is simply shorter.
+		const older = new FakeDaemonClient();
+		older.serverCapabilities.add("model_catalog");
+		older.modelCatalogData = { models: [runnable], configuredProviders: ["anthropic"] };
+		const olderConnection = new DaemonAgentConnection(asDaemonClient(older), "active-1");
+		await olderConnection.attach();
+		const olderCatalog = await olderConnection.getModelCatalog();
+		expect(olderCatalog.models.map((model) => model.id)).toEqual([runnable.id]);
+		expect(olderCatalog.models[0]?.unavailableReason).toBeUndefined();
 	});
 
 	it("falls back to configured models when the daemon lacks model catalog support", async () => {

@@ -8,6 +8,7 @@ export type {
 	AgentConnectionArtifactType,
 	AgentConnectionBeforeSessionInvalidateListener,
 	AgentConnectionBranchSummaryEntry,
+	AgentConnectionCatalogModel,
 	AgentConnectionChildUsageAttributionEntry,
 	AgentConnectionCompactionEntry,
 	AgentConnectionCustomEntry,

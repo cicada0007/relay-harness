@@ -268,9 +268,28 @@ export type ResolvedRequestAuth =
 			error: string;
 	  };
 
+/**
+ * A model as a catalog lists it for a person. `unavailableReason` is set when this machine has credentials for the
+ * model's provider but the credential in use still cannot run it (getUnavailableReason): the model is listed, shown as
+ * unavailable with the reason, and never picked. Optional on the daemon wire: an older client ignores it, and an
+ * older daemon leaves such models out of the catalog altogether.
+ */
+export type ModelCatalogEntry = Model<Api> & { unavailableReason?: string };
+
 export interface ModelCatalogSnapshot {
-	models: Model<Api>[];
+	models: ModelCatalogEntry[];
 	configuredProviders: string[];
+}
+
+/** Why a catalog entry cannot be chosen, or undefined when it can. Takes any model, so lists of plain models pass. */
+export function catalogUnavailableReason(model: object): string | undefined {
+	const reason = (model as { unavailableReason?: unknown }).unavailableReason;
+	return typeof reason === "string" && reason.length > 0 ? reason : undefined;
+}
+
+/** What is said when a model that cannot run is asked for: `--model`, `/model`, the Models tab and the session. */
+export function describeUnavailableModel(model: Pick<Model<Api>, "provider" | "id">, reason: string): string {
+	return `${model.provider}/${model.id} ${reason}.`;
 }
 
 /** Result of loading custom models from models.json */
@@ -786,12 +805,28 @@ export class ModelRegistry {
 		return this.getAvailable();
 	}
 
+	/**
+	 * Models this machine has credentials for that the credential in use still cannot run, each with its
+	 * `unavailableReason`. Listed for a person, never picked: getAvailable() leaves them out.
+	 */
+	getUnavailableModels(): ModelCatalogEntry[] {
+		if (!this.usesClaudeSignIn()) return [];
+		return this.models
+			.filter((model) => this.refusedOnClaudeSignIn(model) && this.hasConfiguredAuth(model))
+			.map((model) => ({ ...model, unavailableReason: ANTHROPIC_SIGN_IN_MODEL_REASON }));
+	}
+
 	async refreshModelCatalog(): Promise<ModelCatalogSnapshot> {
 		const availableModels = await this.refreshAvailableModels();
-		const onClaudeSignIn = this.usesClaudeSignIn();
+		const unavailable = new Map(
+			this.getUnavailableModels().map((entry) => [`${entry.provider}/${entry.id}`, entry] as const),
+		);
 		return {
-			// A model unavailable on the credential in use is left out, so a client that lists by provider skips it too.
-			models: onClaudeSignIn ? this.models.filter((model) => !this.refusedOnClaudeSignIn(model)) : this.models,
+			// A model the credential in use cannot run stays listed, carrying why, so a person sees it is not missing.
+			models:
+				unavailable.size === 0
+					? this.models
+					: this.models.map((model) => unavailable.get(`${model.provider}/${model.id}`) ?? model),
 			configuredProviders: [...new Set(availableModels.map((model) => model.provider))],
 		};
 	}

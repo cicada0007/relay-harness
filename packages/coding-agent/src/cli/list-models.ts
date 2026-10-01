@@ -2,7 +2,7 @@ import type { Api, Model } from "@relay/ai";
 import { fuzzyFilter } from "@relay/tui";
 import chalk from "chalk";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.js";
-import type { ModelRegistry } from "../core/model-registry.js";
+import { describeUnavailableModel, type ModelRegistry } from "../core/model-registry.js";
 
 function formatTokenCount(count: number): string {
 	if (count >= 1_000_000) {
@@ -23,21 +23,36 @@ export async function listModels(modelRegistry: ModelRegistry, searchPattern?: s
 	}
 
 	const models = await modelRegistry.refreshAvailableModels();
+	// Models this machine has a credential for that the credential cannot run: named after the table, with why.
+	const unavailableModels = modelRegistry.getUnavailableModels();
 
-	if (models.length === 0) {
+	if (models.length === 0 && unavailableModels.length === 0) {
 		console.log(formatNoModelsAvailableMessage());
 		return;
 	}
 
-	let filteredModels: Model<Api>[] = models;
-	if (searchPattern) {
-		filteredModels = fuzzyFilter(models, searchPattern, (m) => `${m.provider} ${m.id}`);
-	}
+	const matching = <T extends Model<Api>>(list: T[]): T[] =>
+		searchPattern ? fuzzyFilter(list, searchPattern, (m) => `${m.provider} ${m.id}`) : list;
+	const filteredModels: Model<Api>[] = matching(models);
+	const filteredUnavailable = matching(unavailableModels);
 
-	if (filteredModels.length === 0) {
+	if (filteredModels.length === 0 && filteredUnavailable.length === 0) {
 		console.log(`No models matching "${searchPattern}"`);
 		return;
 	}
+	printModelTable(filteredModels);
+	if (filteredUnavailable.length > 0) {
+		if (filteredModels.length > 0) console.log("");
+		console.log("Unavailable:");
+		const byName = (model: Model<Api>) => `${model.provider}/${model.id}`;
+		for (const model of [...filteredUnavailable].sort((a, b) => byName(a).localeCompare(byName(b)))) {
+			console.log(`  ${describeUnavailableModel(model, model.unavailableReason ?? "")}`);
+		}
+	}
+}
+
+function printModelTable(filteredModels: Model<Api>[]): void {
+	if (filteredModels.length === 0) return;
 
 	filteredModels.sort((a, b) => {
 		const providerCmp = a.provider.localeCompare(b.provider);
