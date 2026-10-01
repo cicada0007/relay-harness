@@ -71,8 +71,11 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 24 adds the capability-gated agent-roster subscription and push.
 // Revision 25 adds capability-gated direct worker peer transport discovery.
 // Revision 26 names scheduled prompts: cron_add takes a label, and cron_edit sets or clears one (PRO-01).
-export const DAEMON_SCHEMA_REVISION = 26;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-26-0166c11b3c68";
+// Revision 27 fills the optional `diagnostics` of a supervisor's create reply with what the root session reported as it
+// started. Backward-compatible, no capability: an older daemon's reply lacks it (the client then has nothing to print),
+// and an older client reads it as an unknown or already-optional field, so `create` keeps its legacy compatibility.
+export const DAEMON_SCHEMA_REVISION = 27;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-27-0166c11b3c68";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
