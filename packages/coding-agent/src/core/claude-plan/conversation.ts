@@ -237,7 +237,7 @@ async function runLiveTurn(
 	if (live) await registry.close(sessionId);
 
 	let runtime: ClaudePlanLoadedRuntime | undefined;
-	const start = async (spec: StartSpec): Promise<SdkConversation | undefined> => {
+	const start = async (spec: StartSpec): Promise<{ conversation: SdkConversation; spec: StartSpec } | undefined> => {
 		try {
 			registry.assertCanStream();
 			runtime ??= await deps.loadRuntime(signal);
@@ -296,7 +296,7 @@ async function runLiveTurn(
 				...(loaded.sdkVersion ? { sdkVersion: loaded.sdkVersion } : {}),
 				timestamp: Date.now(),
 			});
-			return conversation;
+			return { conversation, spec };
 		} catch (error) {
 			// The ceiling fails at once (a tool-visible error for an rlm parent), never waits; a missing runtime or a
 			// bad binary is a ClaudePlanRuntimeError with its own message; a transcript another process holds is refused.
@@ -307,9 +307,9 @@ async function runLiveTurn(
 
 	let spec = startSpecFor(plan);
 	for (let attempt = 0; attempt < 2; attempt++) {
-		const conversation = await start(spec);
-		if (!conversation) return;
-		const result = await runOn(conversation, spec.input);
+		const started = await start(spec);
+		if (!started) return;
+		const result = await runOn(started.conversation, started.spec.input);
 		if (!isResumeFailure(result)) return;
 		// The CLI refused the resume before any request (a rejected rewind, a transcript it cannot load): nothing reached
 		// the stream, so seed a new transcript instead. Never retry the same fork: the refusal is deterministic.

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +16,8 @@ import {
 } from "@relay/ai";
 import { describe, expect, it } from "vitest";
 import { type ClaudePlanLiveDeps, streamClaudePlanLive } from "../../src/core/claude-plan/conversation.js";
+import type { ClaudePlanConversationEvent } from "../../src/core/claude-plan/conversation-events.js";
+import { lineageHashOf, lineageStep, readClaudePlanState } from "../../src/core/claude-plan/lineage.js";
 import {
 	killProcessTree,
 	spawnClaudeProcessGroup,
@@ -32,9 +35,11 @@ import type {
 	SdkRateLimitEvent,
 	SdkResultMessage,
 } from "../../src/core/claude-plan/sdk-types.js";
+import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX } from "../../src/core/messages.js";
 import { FakeClaudeRuntime, type FakeConversationPort, type FakeStep } from "./fakes/fake-port.js";
 import { buildResult, buildSdkTurn, type ScriptedReply } from "./fakes/frames.js";
 
+const require = createRequire(import.meta.url);
 const SESSION = "relay-session-1";
 const LOCK_DIR = mkdtempSync(join(tmpdir(), "cp-locks-"));
 const SYSTEM = "You are Relay's agent. Use ipython.";
@@ -702,6 +707,282 @@ describe("claude-plan live conversation (turn pump)", () => {
 		expect(message.stopReason).toBe("error");
 		expect(message.errorMessage).toContain("session id");
 		expect(h.runtime.conversations).toHaveLength(0);
+	});
+});
+
+describe("claude-plan lineage outcomes (S9)", () => {
+	function withEvents(conversations: FakeStep[][], deps: Partial<ClaudePlanLiveDeps> = {}) {
+		const events: ClaudePlanConversationEvent[] = [];
+		const h = harness(conversations, { onConversationEvent: (event) => events.push(event), ...deps });
+		return { h, events };
+	}
+	const sentText = (port: FakeConversationPort, index: number) => JSON.stringify(port.sent[index].message.content);
+	const leafOf = (message: AssistantMessage) => readClaudePlanState(message)?.leafUuid;
+
+	it("stamps providerState on each turn: the transcript, the entry it ended on, and the lineage", async () => {
+		const { h, events } = withEvents([
+			[
+				{ awaitUser: true },
+				...toolRequest({ content: [toolUse("toolu_1", "1 + 1")] }),
+				{ postToolBatch: { onContinue: [finalRequest(text("It is 2."), 2)] } },
+				{ awaitUser: true },
+			],
+		]);
+		const ctx = context(user("What is 1 + 1?"));
+		const first = await h.turn(ctx);
+		const port = h.port();
+		const state = readClaudePlanState(first);
+		expect(state).toMatchObject({ kind: "claude-plan", sdkSessionId: port.options.sessionId });
+		expect(state?.lineageHash).toBe(lineageStep(lineageHashOf(ctx.messages), first));
+		expect(port.options.persistSession).toBe(true);
+		expect(port.options.resume).toBeUndefined();
+		expect(events).toMatchObject([{ action: "start", relaySessionId: SESSION, sdkSessionId: state?.sdkSessionId }]);
+
+		ctx.messages.push(first, toolResult("toolu_1", "2"));
+		const second = await h.turn(ctx);
+		expect(readClaudePlanState(second)?.sdkSessionId).toBe(state?.sdkSessionId);
+		expect(leafOf(second)).not.toBe(state?.leafUuid);
+		// Persisted with the message and restored with it.
+		expect(readClaudePlanState(JSON.parse(JSON.stringify(second)))).toEqual(readClaudePlanState(second));
+		await h.registry.closeAll();
+	});
+
+	it("resumes the transcript at the leaf after the conversation closed, with Relay's results as tool_result blocks", async () => {
+		const { h, events } = withEvents([
+			[{ awaitUser: true }, ...toolRequest({ content: [toolUse("toolu_1", "hang()")] })],
+			[{ awaitUser: true }, finalRequest(text("Resumed."))],
+		]);
+		const ctx = context(user("Run it."));
+		const first = await h.turn(ctx);
+		await h.registry.close(SESSION); // an LRU close, a crash, or a Relay restart
+		ctx.messages.push(first, toolResult("toolu_1", "done", { isError: true }), user("and summarize"));
+		const second = await h.turn(ctx);
+		expect(second.content).toEqual([{ type: "text", text: "Resumed." }]);
+		const resumed = h.port(1);
+		expect(resumed.options).toMatchObject({
+			resume: readClaudePlanState(first)?.sdkSessionId,
+			resumeSessionAt: leafOf(first),
+			persistSession: true,
+		});
+		expect(resumed.options.sessionId).toBeUndefined();
+		expect(resumed.options.resumeDropsTurn).toBeUndefined();
+		expect(resumed.sent[0].message.content).toEqual([
+			{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "text", text: "done" }], is_error: true },
+			{ type: "text", text: "and summarize" },
+		]);
+		expect(events.map((event) => [event.action, event.reason])).toEqual([
+			["start", "new conversation"],
+			["resume", "extend"],
+		]);
+		expect(events[1]).toMatchObject({ resumeAt: leafOf(first) });
+		await h.registry.closeAll();
+	});
+
+	it("re-issues after the retry drop: resume at the previous leaf, dropping the failed prompt", async () => {
+		const { h, events } = withEvents([
+			[
+				{ awaitUser: true },
+				finalRequest(text("one")),
+				{ awaitUser: true },
+				{ emit: apiErrorFrames("rate_limit", "API Error: Request rejected (429) · rate limited", 429) },
+				{ awaitUser: true },
+			],
+			[{ awaitUser: true }, finalRequest(text("two"))],
+		]);
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		ctx.messages.push(one, user("second"));
+		const failed = await h.turn(ctx);
+		expect(failed.stopReason).toBe("error");
+		expect(failed.providerState).toBeUndefined();
+		// agent-session's retry drops the error reply and asks again with the same context.
+		const retried = await h.turn(ctx);
+		expect(retried.content).toEqual([{ type: "text", text: "two" }]);
+		expect(h.port(1).options).toMatchObject({
+			resumeSessionAt: leafOf(one),
+			resumeDropsTurn: h.port(0).sent[1].uuid,
+		});
+		expect(sentText(h.port(1), 0)).toContain("second");
+		expect(events.at(-1)).toMatchObject({ action: "resume", reason: "reissue", dropsTurn: h.port(0).sent[1].uuid });
+		await h.registry.closeAll();
+	});
+
+	it("continues the live conversation when the failed reply is kept and a new prompt follows", async () => {
+		const { h } = withEvents([
+			[
+				{ awaitUser: true },
+				finalRequest(text("one")),
+				{ awaitUser: true },
+				{ emit: apiErrorFrames("rate_limit", "API Error: Request rejected (429) · rate limited", 429) },
+				{ awaitUser: true },
+				finalRequest(text("three")),
+			],
+		]);
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		ctx.messages.push(one, user("second"));
+		const failed = await h.turn(ctx);
+		ctx.messages.push(failed, user("third"));
+		const three = await h.turn(ctx);
+		expect(three.content).toEqual([{ type: "text", text: "three" }]);
+		expect(h.runtime.conversations).toHaveLength(1);
+		expect(sentText(h.port(), 2)).toContain("third");
+		expect(sentText(h.port(), 2)).not.toContain("second");
+		await h.registry.closeAll();
+	});
+
+	it("rewinds a cancelled turn with resumeDropsTurn, and reseeds on the same stream when the CLI rejects it", async () => {
+		const { h, events } = withEvents([
+			[
+				{ awaitUser: true },
+				finalRequest(text("one")),
+				{ awaitUser: true },
+				finalRequest(text("cancelled work")),
+				{ awaitUser: true },
+			],
+			[
+				{ awaitUser: true },
+				{
+					emit: [
+						resultFrame({
+							subtype: "error_during_execution",
+							is_error: true,
+							errors: ["Resume rejected by --resume-drops-turn: a queued message is in the dropped range"],
+						}),
+					],
+				},
+				{ awaitUser: true },
+			],
+			[{ awaitUser: true }, finalRequest(text("fresh start"))],
+		]);
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		const cancelledCtx = context(...ctx.messages, one, user("cancel me"));
+		await h.turn(cancelledCtx);
+		// The cancelled turn's messages are filtered out of Relay's context; a new prompt follows.
+		ctx.messages.push(one, user("do this instead"));
+		const starts: string[] = [];
+		const result = await h.turn(ctx, { onEvent: (event) => starts.push(event.type) });
+		expect(h.port(1).options).toMatchObject({
+			resumeSessionAt: leafOf(one),
+			resumeDropsTurn: h.port(0).sent[1].uuid,
+		});
+		expect(result.content).toEqual([{ type: "text", text: "fresh start" }]);
+		expect(starts.filter((type) => type === "start")).toHaveLength(1);
+		const reseeded = h.port(2);
+		expect(reseeded.options.resume).toBeUndefined();
+		expect(reseeded.options.sessionId).not.toBe(h.port(0).options.sessionId);
+		expect(sentText(reseeded, 0)).toContain(
+			"Relay restarted this conversation (rewind rejected). Tool calls below already ran; do not repeat them.",
+		);
+		expect(sentText(reseeded, 0)).toContain("do this instead");
+		expect(readClaudePlanState(result)?.sdkSessionId).toBe(reseeded.options.sessionId);
+		expect(events.map((event) => [event.action, event.reason.split(":")[0]])).toEqual([
+			["start", "new conversation"],
+			["resume", "rewind"],
+			["reseed", "rewind-rejected"],
+		]);
+		await h.registry.closeAll();
+	});
+
+	it("restarts with the new system prompt at the same leaf (refine, the date rollover)", async () => {
+		const { h, events } = withEvents([
+			[{ awaitUser: true }, finalRequest(text("one")), { awaitUser: true }],
+			[{ awaitUser: true }, finalRequest(text("two"))],
+		]);
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		const next: Context = {
+			...ctx,
+			systemPrompt: `${SYSTEM}\nCurrent date: 2026-10-02`,
+			messages: [...ctx.messages, one, user("second")],
+		};
+		await h.turn(next);
+		expect(h.port(0).closed).toBe(true);
+		expect(h.port(1).options).toMatchObject({
+			systemPrompt: next.systemPrompt,
+			resume: h.port(0).options.sessionId,
+			resumeSessionAt: leafOf(one),
+		});
+		expect(events.at(-1)).toMatchObject({ action: "resume", reason: "restart: system-prompt" });
+		await h.registry.closeAll();
+	});
+
+	it("reseeds a new transcript after compaction", async () => {
+		const { h, events } = withEvents([
+			[{ awaitUser: true }, finalRequest(text("one")), { awaitUser: true }],
+			[{ awaitUser: true }, finalRequest(text("after compaction"))],
+		]);
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		const summary = user(`${COMPACTION_SUMMARY_PREFIX}They said first.${COMPACTION_SUMMARY_SUFFIX}`);
+		await h.turn(context(summary, one, user("second")));
+		const reseeded = h.port(1);
+		expect(reseeded.options.resume).toBeUndefined();
+		expect(sentText(reseeded, 0)).toContain("Relay restarted this conversation (compaction).");
+		expect(events.at(-1)).toMatchObject({
+			action: "reseed",
+			previousSdkSessionId: h.port(0).options.sessionId,
+			sdkSessionId: reseeded.options.sessionId,
+		});
+		await h.registry.closeAll();
+	});
+
+	it("refuses a transcript another Relay process holds", async () => {
+		const lockDir = mkdtempSync(join(tmpdir(), "cp-lock2-"));
+		const { h } = withEvents([[{ awaitUser: true }, finalRequest(text("one")), { awaitUser: true }]], { lockDir });
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		const sdkSessionId = readClaudePlanState(one)!.sdkSessionId;
+		await h.registry.close(SESSION);
+		ctx.messages.push(one, user("second"));
+
+		// Another Relay process holds the transcript's lock.
+		const lockfilePath = require.resolve("proper-lockfile");
+		const holder = spawn(
+			process.execPath,
+			[
+				"-e",
+				`require(${JSON.stringify(lockfilePath)}).lock(${JSON.stringify(join(lockDir, sdkSessionId))}, {lockfilePath: ${JSON.stringify(join(lockDir, `${sdkSessionId}.lock`))}, realpath: false, stale: 10000, update: 5000}).then(() => { console.log("locked"); setInterval(() => {}, 1000); });`,
+			],
+			{ stdio: ["ignore", "pipe", "inherit"] },
+		);
+		await new Promise<void>((resolve) => holder.stdout!.once("data", () => resolve()));
+		try {
+			const refused = await h.turn(ctx);
+			expect(refused.stopReason).toBe("error");
+			expect(refused.errorMessage).toContain("open in another Relay process");
+			expect(refused.diagnostics?.find((d) => d.type === "provider_stream_failure")?.details).toMatchObject({
+				providerErrorType: "claude_plan_session_locked",
+			});
+			expect(h.runtime.conversations).toHaveLength(1);
+		} finally {
+			holder.kill("SIGKILL");
+			await new Promise((resolve) => holder.once("exit", resolve));
+		}
+		await h.registry.closeAll();
+	}, 30_000);
+
+	it("gives a forked Relay session its own transcript while another session here holds the original", async () => {
+		const { h } = withEvents([
+			[
+				{ awaitUser: true },
+				finalRequest(text("one")),
+				{ awaitUser: true },
+				finalRequest(text("two")),
+				{ awaitUser: true },
+			],
+			[{ awaitUser: true }, finalRequest(text("forked"))],
+		]);
+		const ctx = context(user("first"));
+		const one = await h.turn(ctx);
+		ctx.messages.push(one, user("second"));
+		await h.turn(ctx); // SESSION's live conversation keeps the transcript (and its lock)
+		const forked = await h.turn(context(user("first"), one, user("in the fork")), { sessionId: "forked-session" });
+		expect(forked.content).toEqual([{ type: "text", text: "forked" }]);
+		expect(h.port(1).options.resume).toBeUndefined();
+		expect(sentText(h.port(1), 0)).toContain("(the transcript is open in another Relay session)");
+		await h.registry.closeAll();
 	});
 });
 
