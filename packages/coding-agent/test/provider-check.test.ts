@@ -633,6 +633,13 @@ describe("the panel's sign-in, then its test", () => {
 		expect(authStorage.get("github-copilot")).toBeUndefined();
 	});
 
+	it("refuses to start the retiring Claude sign-in, and saves nothing", async () => {
+		const reply = await request("POST", "providers/anthropic/sign-in");
+		expect(reply.status).toBe(400);
+		expect(reply.text).toContain("Claude Pro/Max sign-in is being retired");
+		expect(authStorage.get("anthropic")).toBeUndefined();
+	});
+
 	it("saves a sign-in untested when the panel is given no test to run", async () => {
 		const signIns = new ProviderSignIns(authStorage, () => {});
 		const view = signIns.start("openai-codex");

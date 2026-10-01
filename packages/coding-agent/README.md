@@ -70,7 +70,6 @@ The Python kernel runtime is set up automatically on first invocation. Set `RELA
 For each built-in provider, Relay maintains a list of tool-capable models, updated with every release. Authenticate via subscription (`/login`) or API key, then select any model from that provider via `/model` (or Ctrl+L).
 
 **Subscriptions:**
-- Anthropic Claude Pro/Max
 - OpenAI ChatGPT Plus/Pro (Codex)
 - GitHub Copilot
 

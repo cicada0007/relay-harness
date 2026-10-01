@@ -45,7 +45,7 @@ schema = await rlm("Design the segment rules model", name="schema", tier="decide
 ## When a provider refuses a model
 
 Sometimes a provider refuses a model the team chose. For example:
-- a Claude sign-in whose client version the provider no longer accepts for Fable 5.1;
+- a model the provider does not serve to the sign-in in use;
 - a plan that does not include the model;
 - a usage limit that lasts longer than the retry wait.
 
@@ -54,6 +54,8 @@ When that happens, Relay:
 2. switches the agent to the next model on its tier's list;
 3. runs the turn again;
 4. prints "*model* was refused … Continuing on *model*".
+
+Some refusals are known ahead and the team never tries those models: Fable 5.1, Opus 5.5 and Sonnet 5.5 on a Claude Pro/Max sign-in ([providers.md](providers.md#claude-promax-retiring)).
 
 - **Where refusals are kept:** `~/.relay/agent/model-health.json`, so other sessions and new children skip the model too. A refusal met by the test after `/login` is kept there as well ([providers.md](providers.md#testing-a-connection)).
 - **Not refusals:** a rate limit, an overloaded provider or a malformed request. Those are retried as before.

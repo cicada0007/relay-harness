@@ -19,21 +19,28 @@ Relay supports subscription-based providers via OAuth and API key providers via 
 Use `/login` in interactive mode, then select a provider:
 
 - ChatGPT Plus/Pro (Codex)
-- Claude Pro/Max
 - GitHub Copilot
+
+The Claude Pro/Max sign-in is being retired: `/login`, first run and `relay panel` no longer offer it. See [Claude Pro/Max (retiring)](#claude-promax-retiring).
 
 Use `/logout` to clear credentials. Tokens are stored in `~/.relay/agent/auth.json` and auto-refresh when expired.
 
-The ChatGPT and Claude sign-ins wait for your browser on a local port bound to `127.0.0.1`. `RELAY_OAUTH_CALLBACK_HOST` can move it to another loopback address (`::1` or `localhost`); any other value, such as `0.0.0.0`, stops the sign-in before it starts, so the sign-in code can only reach this machine. The same applies to MCP server sign-ins.
+The ChatGPT sign-in waits for your browser on a local port bound to `127.0.0.1`. `RELAY_OAUTH_CALLBACK_HOST` can move it to another loopback address (`::1` or `localhost`); any other value, such as `0.0.0.0`, stops the sign-in before it starts, so the sign-in code can only reach this machine. The same applies to MCP server sign-ins.
 
 ### OpenAI Codex
 
 - Requires ChatGPT Plus or Pro subscription
 - Officially endorsed by OpenAI: [Codex for OSS](https://developers.openai.com/community/codex-for-oss)
 
-### Claude Pro/Max
+### Claude Pro/Max (retiring)
 
-Anthropic subscription auth is active for Claude Pro/Max accounts. Third-party harness usage draws from [extra usage](https://claude.ai/settings/usage) and is billed per token, not against Claude plan limits.
+Relay's Claude Pro/Max sign-in is being retired. It takes no new sign-ins; a Claude plan sign-in returns in a later release.
+
+- **A sign-in you already have keeps working** for current models, such as Fable 5, Opus 5, Sonnet 5 and Haiku 4.5. Its use draws from [extra usage](https://claude.ai/settings/usage) and is billed per token, not against Claude plan limits.
+- **Fable 5.1, Opus 5.5 and Sonnet 5.5 are unavailable on it.** Anthropic serves them to a Claude sign-in only from a newer client than this sign-in reports. They need an Anthropic API key, Bedrock or OpenRouter. `/model` does not list them while the sign-in is the Anthropic credential in use; asked for by name (`/model`, `--model`, `models.tiers`, the default model), Relay says why instead of sending the request. The model team skips them and takes the next model on its list.
+- **The same applies to `ANTHROPIC_OAUTH_TOKEN`**, a Claude subscription token, when no Anthropic credential is stored.
+- **Relay tells you once.** The first start of `relay` on a machine that still has the sign-in shows the retirement notice; it records that it did in `~/.relay/agent/anthropic-sign-in-retiring-notice.json`.
+- **To move to a key,** run `/login`, choose Anthropic's API key and paste one; the key replaces the sign-in. `/logout` removes the sign-in.
 
 ### GitHub Copilot
 
@@ -47,7 +54,7 @@ Anthropic subscription auth is active for Claude Pro/Max accounts. Third-party h
 Over SSH, in CI, or on a Linux machine with no display (`DISPLAY` and `WAYLAND_DISPLAY` unset), Relay does not open a browser: over SSH it would open on the far machine's screen, and elsewhere there is none. `/login --device` does the same on any machine.
 
 - **The list puts device codes first.** `/login` and first run list the sign-ins that use a code entered on any device (GitHub Copilot) first, then API keys, then the sign-ins that need a browser, and each row says which it is. Every row is still there.
-- **Claude and ChatGPT have no device code.** Choosing either says so, and offers an API key first, which works without a browser and bills your platform account. Their sign-in still works from a link: open it on another device, then paste back the address the browser ends on. The Claude sign-in itself is unchanged.
+- **ChatGPT has no device code.** Choosing it says so, and offers an API key first, which works without a browser and bills your platform account. Its sign-in still works from a link: open it on another device, then paste back the address the browser ends on.
 - **Nothing opens here.** The link is shown to open on any device.
 - **Codes go on the clipboard** only when a person is at the terminal: never in a script, a pipe or CI.
 
@@ -251,7 +258,7 @@ When you sign in or save a key with `/login` (or during first-run setup, or on t
 Testing… ok (claude-haiku-4-5 responded in 1.2 s)
 ```
 
-- **Which model:** the provider's light model when it has one (Claude Haiku 4.5, GPT-5.6 Luna), otherwise the provider's default model. The request asks for one word and at most 16 tokens back. With a Claude subscription it draws from extra usage like any other request.
+- **Which model:** the provider's light model when it has one (Claude Haiku 4.5, GPT-5.6 Luna), otherwise the provider's default model. The request asks for one word and at most 16 tokens back. With a Claude sign-in it draws from extra usage like any other request.
 - **When it fails,** the dialog stays open and quotes the provider's error with anything that looks like a key or token replaced by `[redacted]`. You can try again, paste a different key or use an API key instead, choose another provider, or keep it and continue. Nothing is removed: the status line says the credential is still saved, and `/logout` removes it.
 - **When the provider does not answer** within 20 seconds, the test ends as "no answer", not as a failure.
 - **Esc** skips the test, as does **Skip the test** in the panel. The credential is saved either way.
