@@ -19,11 +19,7 @@ import {
 } from "../core/anthropic-subscription.js";
 import type { AuthStorage } from "../core/auth-storage.js";
 import { CLAUDE_PLAN_NOTICE } from "../core/claude-plan/auth.js";
-import {
-	CLAUDE_PLAN_LOGIN_COMMAND,
-	CLAUDE_PLAN_PROVIDER,
-	CLAUDE_PLAN_PROVIDER_NAME,
-} from "../core/claude-plan/provider.js";
+import { CLAUDE_PLAN_LOGIN_COMMAND, CLAUDE_PLAN_PROVIDER } from "../core/claude-plan/provider.js";
 import type { ModelRegistry } from "../core/model-registry.js";
 import { describeProviderCheck, type ProviderCheck, type ProviderCheckRunOptions } from "../core/provider-check.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../core/provider-display-names.js";
@@ -199,21 +195,24 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 	});
 }
 
+/** The panel's name for the route, as /login and first run name it. */
+const CLAUDE_PLAN_PANEL_NAME = "Claude Pro/Max";
+
 /**
- * The Claude plan route as the panel shows it: connected or not, and the terminal command that signs in, since the
- * panel cannot run Claude Code's browser sign-in.
+ * The Claude plan route as the panel shows it: signed in or not, and the terminal command that signs in, since the
+ * panel cannot open Claude's browser sign-in itself.
  */
 function claudePlanProvider(authStorage: AuthStorage): PanelProvider {
 	const connected = authStorage.get(CLAUDE_PLAN_PROVIDER)?.type === "external";
 	return {
 		id: CLAUDE_PLAN_PROVIDER,
-		name: CLAUDE_PLAN_PROVIDER_NAME,
+		name: CLAUDE_PLAN_PANEL_NAME,
 		connected,
 		...(connected ? { via: "subscription" as const } : {}),
 		recommended: false,
 		notice: connected
-			? `Connected through your Claude Code sign-in. ${CLAUDE_PLAN_NOTICE}`
-			: `Not signed in. The panel cannot run Claude Code's browser sign-in: run ${CLAUDE_PLAN_LOGIN_COMMAND} in a terminal. ${CLAUDE_PLAN_NOTICE}`,
+			? `Signed in with your Claude account. ${CLAUDE_PLAN_NOTICE}`
+			: `Not signed in. Run ${CLAUDE_PLAN_LOGIN_COMMAND} in a terminal to sign in with your Claude account. ${CLAUDE_PLAN_NOTICE}`,
 		signInCommand: CLAUDE_PLAN_LOGIN_COMMAND,
 	};
 }
@@ -367,9 +366,7 @@ export class ProviderSignIns {
 			throw new Error(anthropicSignInRemovedMessage());
 		}
 		if (providerId === CLAUDE_PLAN_PROVIDER) {
-			throw new Error(
-				`The ${CLAUDE_PLAN_PROVIDER_NAME} signs in through Claude Code in a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`,
-			);
+			throw new Error(`Claude Pro/Max signs in from a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`);
 		}
 		const provider = this.authStorage.getOAuthProviders().find((candidate) => candidate.id === providerId);
 		if (!provider) {

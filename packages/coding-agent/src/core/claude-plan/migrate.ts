@@ -6,16 +6,16 @@
  * - holds in model-health.json on anthropic/* models that came from Anthropic refusing the sign-in's old Claude Code
  *   version are lifted, so an API key runs those models at once;
  * - the notice is recorded for the next interactive start to show once;
- * - the first interactive start after it offers to continue on the Claude plan route that replaces it, in one question
- *   (claudePlanSwitchQuestion); a yes signs in through Claude Code and moves saved anthropic/<id> choices onto the
- *   route without a second question. A no shows the notice with `relay login claude`;
- * - once the person signs in to the route some other way, an interactive start (or the /login itself) offers once,
- *   with their yes, to move saved anthropic/<id> choices onto it, and a run without a terminal (or `relay login
- *   claude`) moves them, since signing in to the route on such a machine is the switch (remapAfterClaudePlanSwitch).
+ * - the first interactive start after it asks one Y/n question, Yes by default (claudePlanSwitchQuestion): Yes runs the
+ *   one-step Claude Pro/Max sign-in and moves saved anthropic/<id> choices onto the route (adoptClaudePlanModels). A no
+ *   shows the notice with `relay login claude`;
+ * - once the person signs in to the route some other way, any start moves saved anthropic/<id> choices onto it with one
+ *   line and no question, since signing in to the route on such a machine is the switch (remapAfterClaudePlanSwitch).
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Api, Model } from "@relay/ai";
 import { APP_NAME, getAgentDir } from "../../config.js";
 import {
 	ANTHROPIC_SIGN_IN_REMOVED_FILE,
@@ -24,22 +24,21 @@ import {
 } from "../anthropic-subscription.js";
 import { type AuthStorage, FileAuthStorageBackend } from "../auth-storage.js";
 import { getModelCatalogCachePath } from "../model-catalog-cache.js";
+import type { ModelRegistry } from "../model-registry.js";
 import { ModelHealth } from "../model-team.js";
 import {
 	type ClaudeAuthStatus,
-	claudePlanCredentialProblem,
 	describeSubscription,
 	findClaudePlanExecutable,
 	hasClaudePlanMarker,
+	isClaudeAccountLogin,
 	readClaudeAuthStatus,
 } from "./auth.js";
-import { CLAUDE_PLAN_LOGIN_COMMAND, CLAUDE_PLAN_PROVIDER_NAME, isClaudePlanActive } from "./provider.js";
+import { CLAUDE_PLAN_LOGIN_COMMAND, isClaudePlanActive } from "./provider.js";
 import {
 	applyClaudePlanRemap,
-	type ClaudePlanRemapOutcome,
 	describeClaudePlanRemap,
-	type OfferClaudePlanRemapOptions,
-	offerClaudePlanRemap,
+	pickClaudePlanModel,
 	planClaudePlanRemap,
 	type RemapSettings,
 } from "./remap.js";
@@ -152,20 +151,19 @@ export function takeAnthropicSignInRemovedMoment(agentDir: string = getAgentDir(
 	return true;
 }
 
-/** The first interactive start's question when Claude Code's login on this machine is not known. */
-export const CLAUDE_PLAN_SWITCH_QUESTION =
-	"Relay's old Claude sign-in was replaced. Continue with your Claude plan through Claude Code?";
+/** The first interactive start's question when Claude's login on this computer is not known. Yes is the default. */
+export const CLAUDE_PLAN_SWITCH_QUESTION = "Relay's Claude sign-in changed. Sign in with your Claude Pro/Max plan now?";
 
 /**
- * The question, one keypress: when Claude Code is already signed in to claude.ai here (readExistingClaudePlanLogin), it
- * says with which plan.
+ * The question, one keypress with Yes first: when Claude is already signed in here with a Claude account
+ * (readExistingClaudePlanLogin), it says with which plan.
  */
 export function claudePlanSwitchQuestion(existing?: Pick<ClaudeAuthStatus, "subscriptionType">): string {
 	if (!existing) return CLAUDE_PLAN_SWITCH_QUESTION;
 	const plan = describeSubscription(existing.subscriptionType);
 	return plan
-		? `Relay's old Claude sign-in was replaced. Claude Code is signed in as your ${plan} plan — use it?`
-		: "Relay's old Claude sign-in was replaced. Claude Code is signed in with your Claude account — use it?";
+		? `Relay's Claude sign-in changed. Use your Claude ${plan} plan?`
+		: "Relay's Claude sign-in changed. Use your Claude account?";
 }
 
 export interface ExistingClaudePlanLoginOptions {
@@ -193,7 +191,7 @@ export async function readExistingClaudePlanLogin(
 		});
 		if (!found) return undefined;
 		const status = await readClaudeAuthStatus(found.executable.path, { agentDir, env });
-		return status.loggedIn && !claudePlanCredentialProblem(status) ? status : undefined;
+		return isClaudeAccountLogin(status) ? status : undefined;
 	} catch {
 		return undefined;
 	}
@@ -270,11 +268,11 @@ export function claudePlanUpdateReminder(
 
 /** The one line said when saved choices moved to the Claude plan route. */
 export function describeClaudePlanSwitchRemap(changes: readonly string[]): string {
-	return `Saved model choices now use the ${CLAUDE_PLAN_PROVIDER_NAME} route: ${changes.join("; ")}`;
+	return `Saved model choices now use your Claude plan: ${changes.join("; ")}`;
 }
 
 /** The once-only notice while the Claude plan route is on: the replacement first, then the other ways to Claude. */
-export const ANTHROPIC_SIGN_IN_REPLACED_NOTICE = `Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude plan through Claude Code: /login, then ${CLAUDE_PLAN_PROVIDER_NAME} (or \`${CLAUDE_PLAN_LOGIN_COMMAND}\`). An Anthropic API key, Bedrock or OpenRouter also work.`;
+export const ANTHROPIC_SIGN_IN_REPLACED_NOTICE = `Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude account: /login, then Claude Pro/Max (or \`${CLAUDE_PLAN_LOGIN_COMMAND}\`). An Anthropic API key, Bedrock or OpenRouter also work.`;
 
 /**
  * The removal notice: the Claude plan route that replaces the sign-in, while it is on; with the route off
@@ -292,64 +290,62 @@ export function anthropicSignInRemovedNotice(
 /** Written under the agent folder once the remap question was asked, so it is asked once. */
 export const CLAUDE_PLAN_REMAP_ASKED_FILE = "claude-plan-remap-asked.json";
 
-export interface RemovedSignInRemapOptions {
-	/** A person is at this terminal. Non-interactive runs never remap. */
-	interactive: boolean;
+export interface ClaudePlanAdoption {
+	/** The model the default now names, set because the saved one was missing or could not run. */
+	defaultModel?: Model<Api>;
+	/** Saved anthropic/<id> picks moved to claude-plan/<id> (describeClaudePlanRemap lines). */
+	moved: string[];
+}
+
+export interface AdoptClaudePlanOptions {
 	settings: RemapSettings;
-	/** For Relay's Claude plan marker (signed in to the route with /login). */
-	authStorage: AuthStorage;
-	ask: OfferClaudePlanRemapOptions["ask"];
+	/** Refreshed after the sign-in, so the claude-plan models read as runnable. */
+	registry: Pick<ModelRegistry, "getAvailable" | "authStorage">;
 	agentDir?: string;
-	env?: NodeJS.ProcessEnv;
-	/** The downloaded catalogue, for the route's remote switch. Defaults to getModelCatalogCachePath(agentDir). */
-	catalogPath?: string;
-	/** The `claude.executable` setting. */
-	executableOverride?: string;
-	/** Test seam: whether Claude Code is signed in to claude.ai. Defaults to `claude auth status` on the route's binary. */
-	claudeCodeSignedIn?: () => Promise<boolean>;
 }
 
 /**
- * After the removed sign-in: offers, once and only with the person's yes, to move saved anthropic/<id> choices to the
- * Claude plan route (remap.ts). Only on a machine that used the removed sign-in, at a terminal, while the route is on,
- * and when the person is signed in to it (Relay's marker and a claude.ai login in Claude Code). Undefined when it
- * was asked before.
+ * Right after a Claude Pro/Max sign-in, with no question: saved anthropic/<id> picks (the default and the tier pins)
+ * move to claude-plan/<id> when Anthropic has no credential here to run them, and a default that is missing or cannot
+ * run becomes Claude Sonnet 5.5 (or the best runnable claude-plan model). An Anthropic API key keeps its picks. The
+ * caller flushes the settings, moves the open session and says it in one line. Never throws.
  */
-export async function offerClaudePlanRemapAfterSignInRemoval(
-	options: RemovedSignInRemapOptions,
-): Promise<ClaudePlanRemapOutcome | undefined> {
-	const agentDir = options.agentDir ?? getAgentDir();
-	const env = options.env ?? process.env;
-	const askedFile = join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE);
-	if (existsSync(askedFile)) return undefined;
-	const catalogPath = options.catalogPath ?? getModelCatalogCachePath(agentDir);
-	const signedInToClaudeCode =
-		options.claudeCodeSignedIn ??
-		(async () => {
-			const found = await findClaudePlanExecutable({
-				agentDir,
-				env,
-				...(options.executableOverride !== undefined ? { executableOverride: options.executableOverride } : {}),
-			});
-			if (!found) return false;
-			const status = await readClaudeAuthStatus(found.executable.path, { agentDir, env });
-			return status.loggedIn && !claudePlanCredentialProblem(status);
-		});
-	const outcome = await offerClaudePlanRemap({
-		usedRemovedSignIn: anthropicSignInWasRemoved(agentDir, env),
-		interactive: options.interactive,
-		routeActive: isClaudePlanActive({ env, catalogPath }),
-		claudeCodeSignedIn: async () => hasClaudePlanMarker(options.authStorage) && (await signedInToClaudeCode()),
-		settings: options.settings,
-		ask: options.ask,
-	});
-	if (outcome.kind === "remapped" || outcome.kind === "declined") {
-		try {
-			mkdirSync(agentDir, { recursive: true });
-			writeRecordFile(askedFile, { askedAt: new Date().toISOString(), outcome: outcome.kind });
-		} catch {
-			// Without the record the question may be asked again; the answer still stands.
+export function adoptClaudePlanModels(options: AdoptClaudePlanOptions): ClaudePlanAdoption {
+	const adoption: ClaudePlanAdoption = { moved: [] };
+	try {
+		const { settings, registry } = options;
+		if (!registry.authStorage.hasAuth("anthropic")) {
+			const plan = planClaudePlanRemap(settings);
+			const changes = describeClaudePlanRemap(plan);
+			if (changes.length > 0) {
+				applyClaudePlanRemap(settings, plan);
+				adoption.moved = changes;
+				try {
+					const agentDir = options.agentDir ?? getAgentDir();
+					mkdirSync(agentDir, { recursive: true });
+					writeRecordFile(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE), {
+						askedAt: new Date().toISOString(),
+						outcome: "remapped",
+						by: "sign-in",
+					});
+				} catch {
+					// The picks moved; a later start finds nothing left to move.
+				}
+			}
 		}
+		const available = registry.getAvailable();
+		const provider = settings.getDefaultProvider();
+		const id = settings.getDefaultModel();
+		const runnable = available.some((model) => model.provider === provider && model.id === id);
+		if (!runnable) {
+			const pick = pickClaudePlanModel(available);
+			if (pick) {
+				settings.setDefaultModelAndProvider(pick.provider, pick.id);
+				adoption.defaultModel = pick;
+			}
+		}
+	} catch {
+		// Saved choices stay as they are; /model changes them.
 	}
-	return outcome;
+	return adoption;
 }

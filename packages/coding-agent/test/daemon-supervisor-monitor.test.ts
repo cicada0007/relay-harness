@@ -19,6 +19,13 @@ import {
 	success,
 } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
+import {
+	DAEMON_SUPERVISOR_INTENT_TTL_MS,
+	daemonSupervisorIntentPath,
+	hasFreshDaemonSupervisorStopIntent,
+	writeDaemonSupervisorRestartIntent,
+	writeDaemonSupervisorStopIntent,
+} from "../src/modes/daemon/daemon-socket.js";
 import { DaemonSupervisor } from "../src/modes/daemon/daemon-supervisor.js";
 import {
 	DAEMON_WORKER_STARTUP_GATE_COMMIT,
@@ -146,6 +153,8 @@ interface SupervisorMonitorHarness {
 	supervisorMonitorTimer?: ReturnType<typeof setTimeout>;
 	canConnectToSupervisor: (socketPath: string) => Promise<boolean>;
 	launchReplacementSupervisor: (socketPath: string) => Promise<void>;
+	shutdown: (exitCode: number) => Promise<never>;
+	log: (message: string) => void;
 	scheduleSupervisorAvailabilityCheck: (socketPath: string, delayMs: number) => void;
 }
 
@@ -294,7 +303,21 @@ function createHarness(canConnect: () => Promise<boolean>): SupervisorMonitorHar
 		shuttingDown: false,
 		canConnectToSupervisor: vi.fn(canConnect),
 		launchReplacementSupervisor: vi.fn(async () => undefined),
+		shutdown: vi.fn(async () => undefined),
+		log: vi.fn(),
 	}) as SupervisorMonitorHarness;
+}
+
+function orphanSocketDir(): string {
+	const directory = mkdtempSync(join(tmpdir(), "prime-supervisor-orphan-test-"));
+	supervisorRegistryDirs.add(directory);
+	return directory;
+}
+
+function checkAvailability(daemon: SupervisorMonitorHarness, socketPath: string): Promise<void> {
+	return (
+		daemon as unknown as { checkSupervisorAvailability(socketPath: string): Promise<void> }
+	).checkSupervisorAvailability(socketPath);
 }
 
 describe("daemon worker supervisor monitoring", () => {
@@ -998,7 +1021,12 @@ describe("daemon worker supervisor monitoring", () => {
 		type ShutdownHarness = {
 			socketLease?: { release(): Promise<void> };
 			ownership?: { release(): Promise<void> };
-			shutdown(exitCode: number, stopWorkers: boolean, relaunch?: boolean, forceWorkers?: boolean): Promise<never>;
+			shutdown(
+				exitCode: number,
+				workers: "archive" | "preserve" | "detach",
+				relaunch?: boolean,
+				forceWorkers?: boolean,
+			): Promise<never>;
 		};
 		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
 			shuttingDown: false,
@@ -1014,7 +1042,7 @@ describe("daemon worker supervisor monitoring", () => {
 		}) as ShutdownHarness;
 
 		try {
-			await expect(supervisor.shutdown(42, false)).rejects.toThrow("exit 42");
+			await expect(supervisor.shutdown(42, "detach")).rejects.toThrow("exit 42");
 			expect(cleanupSocket).toHaveBeenCalledOnce();
 			expect(leaseRelease).toHaveBeenCalledOnce();
 			expect(ownershipRelease).toHaveBeenCalledOnce();
@@ -1072,11 +1100,16 @@ describe("daemon worker supervisor monitoring", () => {
 			snapshotCacheRoot: join(root, "cache"),
 			log,
 		}) as {
-			shutdown(exitCode: number, stopWorkers: boolean, relaunch?: boolean, forceWorkers?: boolean): Promise<never>;
+			shutdown(
+				exitCode: number,
+				workers: "archive" | "preserve" | "detach",
+				relaunch?: boolean,
+				forceWorkers?: boolean,
+			): Promise<never>;
 		};
 
 		try {
-			const shutdown = supervisor.shutdown(0, true, false, true).then(
+			const shutdown = supervisor.shutdown(0, "archive", false, true).then(
 				() => undefined,
 				(error: unknown) => error,
 			);
@@ -1094,6 +1127,154 @@ describe("daemon worker supervisor monitoring", () => {
 			existsSpy.mockRestore();
 			aliveSpy.mockRestore();
 		}
+	});
+
+	describe("the stop marker at the end of a deliberate stop", () => {
+		type StopMarkerHarness = {
+			shutdown(
+				exitCode: number,
+				workers: "archive" | "preserve" | "detach",
+				relaunch?: boolean,
+				forceWorkers?: boolean,
+			): Promise<never>;
+		};
+		type FakeWorker = { descriptor: { workerId: string; ownerClientId?: string } };
+
+		function fakeWorker(workerId: string): FakeWorker {
+			return { descriptor: { workerId } };
+		}
+
+		/**
+		 * A supervisor stopped through `shutdown`, with `stopWorker` replaced: `stops` decides whether each worker stops
+		 * (and leaves the roster, as the real stop does) or fails. Every stop attempt records whether the marker was
+		 * fresh at that moment.
+		 */
+		function stopMarkerHarness(options: {
+			workers: FakeWorker[];
+			stops: (worker: FakeWorker) => boolean;
+			opening?: number;
+		}) {
+			const socketPath = join(orphanSocketDir(), "supervisor.sock");
+			const workers = new Map(options.workers.map((worker) => [worker.descriptor.workerId, worker]));
+			const markerFreshDuringStop: boolean[] = [];
+			const log = vi.fn();
+			const stopWorker = vi.fn(async (worker: FakeWorker) => {
+				markerFreshDuringStop.push(hasFreshDaemonSupervisorStopIntent(socketPath));
+				if (!options.stops(worker)) {
+					throw new Error(`Session worker ${worker.descriptor.workerId} did not stop after SIGKILL`);
+				}
+				workers.delete(worker.descriptor.workerId);
+			});
+			const openingWorkers = new Map<string, Promise<unknown>>();
+			for (let index = 0; index < (options.opening ?? 0); index++) {
+				openingWorkers.set(`opening-${index}`, new Promise(() => {}));
+			}
+			const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+				shuttingDown: false,
+				signalCleanupHandlers: [],
+				socketPath,
+				workers,
+				openingWorkers,
+				clients: new Set(),
+				stopWorker,
+				hasPersistedWorkerDescriptors: vi.fn(() => true),
+				catalog: { stop: vi.fn(async () => undefined) },
+				cleanupSocket: vi.fn(),
+				snapshotCacheRoot: join(socketPath, "..", "cache"),
+				log,
+			}) as StopMarkerHarness;
+			return { supervisor, socketPath, workers, markerFreshDuringStop, stopWorker, log };
+		}
+
+		async function runShutdown(
+			supervisor: StopMarkerHarness,
+			workers: "archive" | "preserve" | "detach",
+		): Promise<void> {
+			const exit = vi.spyOn(process, "exit").mockImplementation(((code?: string | number | null) => {
+				throw new Error(`exit ${code}`);
+			}) as typeof process.exit);
+			try {
+				await expect(supervisor.shutdown(0, workers)).rejects.toThrow("exit 0");
+				expect(exit).toHaveBeenCalledWith(0);
+			} finally {
+				exit.mockRestore();
+			}
+		}
+
+		it("removes the marker after a signal stop once every worker is confirmed stopped", async () => {
+			const { supervisor, socketPath, workers, markerFreshDuringStop, stopWorker } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a"), fakeWorker("worker-b")],
+				stops: () => true,
+			});
+
+			await runShutdown(supervisor, "preserve");
+
+			expect(stopWorker).toHaveBeenCalledTimes(2);
+			expect(markerFreshDuringStop).toEqual([true, true]);
+			expect(workers.size).toBe(0);
+			expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
+		});
+
+		it("removes the marker after `relay shutdown` once every worker is confirmed stopped", async () => {
+			const { supervisor, socketPath, markerFreshDuringStop } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a")],
+				stops: () => true,
+			});
+
+			await runShutdown(supervisor, "archive");
+
+			expect(markerFreshDuringStop).toEqual([true]);
+			expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
+		});
+
+		it("removes the marker after a stop with no workers", async () => {
+			const { supervisor, socketPath, stopWorker } = stopMarkerHarness({ workers: [], stops: () => true });
+
+			await runShutdown(supervisor, "preserve");
+
+			expect(stopWorker).not.toHaveBeenCalled();
+			expect(existsSync(daemonSupervisorIntentPath(socketPath, "stop"))).toBe(false);
+		});
+
+		it("keeps the marker when a worker could not be confirmed stopped", async () => {
+			const { supervisor, socketPath, workers, stopWorker, log } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a"), fakeWorker("worker-stuck")],
+				stops: (worker) => worker.descriptor.workerId !== "worker-stuck",
+			});
+
+			await runShutdown(supervisor, "preserve");
+
+			// The stuck worker was asked twice (graceful, then forced) and is still registered.
+			expect(stopWorker.mock.calls.filter(([worker]) => worker.descriptor.workerId === "worker-stuck")).toHaveLength(
+				2,
+			);
+			expect([...workers.keys()]).toEqual(["worker-stuck"]);
+			expect(hasFreshDaemonSupervisorStopIntent(socketPath)).toBe(true);
+			expect(log).toHaveBeenCalledWith(expect.stringContaining("Keeping the stop marker: 1 worker(s)"));
+		});
+
+		it("keeps the marker when a worker is still starting at the end of the stop", async () => {
+			const { supervisor, socketPath, log } = stopMarkerHarness({ workers: [], stops: () => true, opening: 1 });
+
+			await runShutdown(supervisor, "preserve");
+
+			expect(hasFreshDaemonSupervisorStopIntent(socketPath)).toBe(true);
+			expect(log).toHaveBeenCalledWith(expect.stringContaining("1 still starting"));
+		});
+
+		it("leaves the stop marker alone on a planned restart", async () => {
+			const { supervisor, socketPath, stopWorker } = stopMarkerHarness({
+				workers: [fakeWorker("worker-a")],
+				stops: () => true,
+			});
+			writeDaemonSupervisorStopIntent(socketPath);
+
+			await runShutdown(supervisor, "detach");
+
+			expect(stopWorker).not.toHaveBeenCalled();
+			// A restart neither writes nor removes the stop marker; the successor clears both markers once it is ready.
+			expect(hasFreshDaemonSupervisorStopIntent(socketPath)).toBe(true);
+		});
 	});
 
 	it("does not poll a healthy supervisor after the startup check", async () => {
@@ -1115,6 +1296,64 @@ describe("daemon worker supervisor monitoring", () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(daemon.canConnectToSupervisor).toHaveBeenCalledOnce();
 		expect(daemon.supervisorMonitorTimer).toBeUndefined();
+	});
+
+	it("starts a replacement supervisor when the supervisor vanished without a stop or restart marker", async () => {
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		const daemon = createHarness(async () => false);
+
+		await checkAvailability(daemon, socketPath);
+
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledOnce();
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledWith(socketPath);
+		expect(daemon.shutdown).not.toHaveBeenCalled();
+	});
+
+	it("stops instead of starting a supervisor when the supervisor left a fresh stop marker", async () => {
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		writeDaemonSupervisorStopIntent(socketPath);
+		const daemon = createHarness(async () => false);
+
+		await checkAvailability(daemon, socketPath);
+
+		expect(daemon.shutdown).toHaveBeenCalledOnce();
+		expect(daemon.shutdown).toHaveBeenCalledWith(0);
+		expect(daemon.launchReplacementSupervisor).not.toHaveBeenCalled();
+		expect(daemon.log).toHaveBeenCalledWith(expect.stringContaining("was stopped; stopping this worker"));
+	});
+
+	it("waits for the successor while a restart marker is fresh, and recovers once it has expired", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		writeDaemonSupervisorRestartIntent(socketPath);
+		const daemon = createHarness(async () => false);
+
+		for (const now of [1_000_000, 1_030_000, 1_059_000]) {
+			vi.setSystemTime(now);
+			await checkAvailability(daemon, socketPath);
+		}
+		expect(daemon.launchReplacementSupervisor).not.toHaveBeenCalled();
+		expect(daemon.shutdown).not.toHaveBeenCalled();
+
+		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_INTENT_TTL_MS);
+		await checkAvailability(daemon, socketPath);
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledOnce();
+		expect(daemon.shutdown).not.toHaveBeenCalled();
+	});
+
+	it("treats an expired stop marker as a crash", async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(1_000_000);
+		const socketPath = join(orphanSocketDir(), "supervisor.sock");
+		writeDaemonSupervisorStopIntent(socketPath);
+		const daemon = createHarness(async () => false);
+
+		vi.setSystemTime(1_000_000 + DAEMON_SUPERVISOR_INTENT_TTL_MS);
+		await checkAvailability(daemon, socketPath);
+
+		expect(daemon.launchReplacementSupervisor).toHaveBeenCalledOnce();
+		expect(daemon.shutdown).not.toHaveBeenCalled();
 	});
 
 	it("skips socket probes while an authenticated supervisor connection is active", async () => {

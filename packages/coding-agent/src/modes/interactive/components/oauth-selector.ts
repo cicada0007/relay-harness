@@ -53,8 +53,9 @@ export function placeListedAfter(providers: AuthSelectorProvider[]): AuthSelecto
 }
 
 /**
- * A row after the providers that is not a provider: a way on (first run's API-key row) or a way out (its Skip row).
- * Actions keep the order given and always follow every provider, whatever the providers' sign-in state sorts them to.
+ * A row that is not a provider: a way on (first run's API-key row) or a way out (its Skip row). Actions keep the order
+ * given and follow every provider, whatever the providers' sign-in state sorts them to; one marked `first` leads the
+ * list instead (first run's Claude Pro/Max row).
  */
 export interface AuthSelectorAction {
 	id: string;
@@ -62,6 +63,8 @@ export interface AuthSelectorAction {
 	detail: string;
 	/** Never the row selected when the list opens or its search is cleared (D-64: the API-key row). */
 	neverPreselected?: boolean;
+	/** Listed before every provider rather than after them. */
+	first?: boolean;
 }
 
 export interface OAuthSelectorOptions extends MenuViewportProvider {
@@ -276,7 +279,12 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.filteredProviders = query
 			? fuzzyFilter(inCategory, query, (provider) => `${provider.name} ${provider.id} ${provider.authType}`)
 			: inCategory;
-		this.displayRows = [...this.buildDisplayRows(this.filteredProviders), ...this.actionRows(query)];
+		const actions = this.actionRows(query);
+		this.displayRows = [
+			...actions.filter((row) => row.action?.first),
+			...this.buildDisplayRows(this.filteredProviders),
+			...actions.filter((row) => !row.action?.first),
+		];
 		this.pendingChoice = undefined;
 		this.selectedIndex = queryChanged
 			? query === ""
@@ -287,7 +295,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		this.updateList();
 	}
 
-	/** The actions, after the providers and never sorted among them; a search keeps only those it matches. */
+	/** The actions, never sorted among the providers; a search keeps only those it matches. */
 	private actionRows(query: string): ProviderDisplayRow[] {
 		if (this.activeCategory !== "provider") return [];
 		const actions = query

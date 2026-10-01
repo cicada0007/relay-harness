@@ -73,7 +73,7 @@ For each built-in provider, Relay maintains a list of tool-capable models, updat
 - OpenAI ChatGPT Plus/Pro (Codex)
 - GitHub Copilot
 
-**Claude:** use your Claude Pro/Max plan with `/login`, then Claude plan (or `relay login claude`). It signs in through Anthropic's official Claude Code with your own login and counts against your plan's limits; `RELAY_CLAUDE_PLAN=0` turns it off. Relay's old Claude Pro/Max sign-in has been replaced by it. An Anthropic API key, Amazon Bedrock or OpenRouter also work. See [docs/providers.md](docs/providers.md#claude-plan).
+**Claude:** use your Claude Pro/Max plan with `/login`, then Claude Pro/Max — sign in with your Claude account (or `relay login claude`). One step, no questions: it uses the Claude account this computer is signed in with, through Anthropic's official Claude Code, and counts against your plan's limits; `RELAY_CLAUDE_PLAN=0` turns it off. Relay's old Claude Pro/Max sign-in has been replaced by it. An Anthropic API key, Amazon Bedrock or OpenRouter also work. See [docs/providers.md](docs/providers.md#claude-plan).
 
 **API keys:**
 - Anthropic

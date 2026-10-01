@@ -33,10 +33,16 @@ Normal interactive sessions use resident workers:
 - The supervisor starts one detached process group per active root tree.
 - Closing the TUI detaches the client; it does not stop the worker.
 - Worker descriptors, authentication tokens, active-session IDs, session paths, and recovery journals are written with owner-only permissions under the agent directory.
-- Workers monitor the public supervisor socket. If it disappears, one worker acquires an atomic launch lease and starts a replacement supervisor.
-- A replacement supervisor adopts live workers and their active-session IDs.
+- Workers monitor the public supervisor socket and tell three cases apart by the short-lived markers (60 seconds) a supervisor writes next to its socket:
+  - **a stop** (stop marker): the worker stops too, with its tracked detached children, and never starts a supervisor, even if the supervisor died before the stop reached it;
+  - **a planned restart** (restart marker, written by `relay daemon restart`): the worker waits for the successor to adopt it;
+  - **a crash** (neither marker, e.g. a crash, an out-of-memory kill or SIGKILL): one worker acquires an atomic launch lease and starts a replacement supervisor.
+- A replacement supervisor adopts live workers and their active-session IDs, and clears both markers once it is ready.
 - A worker crash affects one root tree. Recovery retries after 250 ms, 1 second, and 5 seconds; three failures mark that root failed.
-- `relay shutdown` stops the supervisor and all workers; `--force` also terminates unresponsive worker process groups and tracked children.
+- `relay shutdown` stops the supervisor and all workers, archives their sessions and cancels their heartbeats; `--force` also terminates unresponsive worker process groups and tracked children.
+- SIGTERM, SIGINT or SIGHUP to the supervisor stops the whole daemon: it writes the stop marker, stops accepting connections, asks each worker to shut down, kills the process group of any worker that has not stopped within a few seconds, removes its socket and exits. Once every worker is confirmed stopped it also removes the stop marker; if any worker could not be confirmed stopped, the marker stays so that worker stops when it finds the supervisor gone. Sessions are not archived and heartbeats are kept, so each session opens again later.
+- A deliberate stop (a signal or `relay shutdown`) also records when it began, next to the socket. A supervisor that was launched before that moment and was still waiting for the socket lock (two clients started the daemon at the same moment) stands down when it gets the lock instead of serving with no workers. A supervisor launched after the stop began, such as one started by running Relay again, serves as usual; once ready it removes the record. A crash records nothing, so a waiting supervisor still takes over after one.
+- To stop the daemon, use `relay shutdown`, `relay daemon shutdown` or one of those signals. SIGKILL cannot be told from a crash, so its workers start a replacement supervisor.
 
 There is no fixed session, worker, client, or workload cap in this layer.
 

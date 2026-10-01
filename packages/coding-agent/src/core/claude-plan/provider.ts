@@ -22,8 +22,8 @@ import { streamClaudePlan } from "./stream.js";
 export const CLAUDE_PLAN_PROVIDER = "claude-plan";
 export const CLAUDE_PLAN_API = "claude-agent-sdk";
 export const CLAUDE_PLAN_PROVIDER_NAME = "Claude plan";
-/** The /login and first-run row. */
-export const CLAUDE_PLAN_LOGIN_LABEL = "Claude plan (signs in through Claude Code)";
+/** The /login and first-run row, named for what the person has. */
+export const CLAUDE_PLAN_LOGIN_LABEL = "Claude Pro/Max — sign in with your Claude account";
 /** The terminal command that signs in, for screens that cannot run Claude Code's browser sign-in (the panel). */
 export const CLAUDE_PLAN_LOGIN_COMMAND = `${APP_NAME} login claude`;
 
@@ -40,7 +40,7 @@ export interface ClaudePlanSwitchOptions {
 export type ClaudePlanSwitch = { active: true } | { active: false; reason: "flag" | "remote"; message: string };
 
 export const CLAUDE_PLAN_REMOTE_OFF_MESSAGE =
-	"The Claude plan route is switched off for now (Relay's model catalogue says claudePlan.enabled is false). Your Claude Code login is untouched; an Anthropic API key works meanwhile.";
+	"Claude Pro/Max is switched off in Relay for now (Relay's model catalogue says claudePlan.enabled is false). Your Claude login is untouched; an Anthropic API key works meanwhile.";
 
 /** Whether the route is on, and if not, why. The remote switch is read only when the route is not opted out locally. */
 export function claudePlanSwitch(options: ClaudePlanSwitchOptions = {}): ClaudePlanSwitch {

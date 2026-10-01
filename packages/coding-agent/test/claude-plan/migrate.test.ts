@@ -7,23 +7,24 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Api, Model } from "@relay/ai";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	ANTHROPIC_SIGN_IN_REMOVED_FILE,
 	ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN,
 } from "../../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../../src/core/auth-storage.js";
-import { CLAUDE_PLAN_CREDENTIAL } from "../../src/core/claude-plan/auth.js";
 import {
 	ANTHROPIC_SIGN_IN_REPLACED_NOTICE,
+	adoptClaudePlanModels,
 	anthropicSignInRemovedNotice,
 	CLAUDE_PLAN_REMAP_ASKED_FILE,
+	describeClaudePlanSwitchRemap,
 	migrateRemovedAnthropicSignIn,
-	offerClaudePlanRemapAfterSignInRemoval,
 	takeAnthropicSignInRemovedNotice,
 } from "../../src/core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER } from "../../src/core/claude-plan/provider.js";
-import { CLAUDE_PLAN_REMAP_QUESTION } from "../../src/core/claude-plan/remap.js";
+import { claudePlanModelLabel, pickClaudePlanModel } from "../../src/core/claude-plan/remap.js";
 import { CLAUDE_PLAN_FLAG_ENV } from "../../src/core/claude-plan/runtime.js";
 import { ModelHealth } from "../../src/core/model-team.js";
 import { SettingsManager } from "../../src/core/settings-manager.js";
@@ -143,7 +144,7 @@ describe("the removal notice and the Claude plan route", () => {
 		try {
 			const noCatalog = join(scratch, "missing.json");
 			expect(anthropicSignInRemovedNotice({}, noCatalog)).toBe(
-				"Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude plan through Claude Code: /login, then Claude plan (or `relay login claude`). An Anthropic API key, Bedrock or OpenRouter also work.",
+				"Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude account: /login, then Claude Pro/Max (or `relay login claude`). An Anthropic API key, Bedrock or OpenRouter also work.",
 			);
 			expect(anthropicSignInRemovedNotice(ON, noCatalog)).toBe(ANTHROPIC_SIGN_IN_REPLACED_NOTICE);
 			expect(ANTHROPIC_SIGN_IN_REPLACED_NOTICE).not.toContain("\n");
@@ -176,108 +177,98 @@ describe("the removal notice and the Claude plan route", () => {
 		}
 	});
 
-	describe("offering to move saved Anthropic choices onto the route", () => {
+	describe("after a Claude Pro/Max sign-in: the model switch, with no question", () => {
 		let agentDir: string;
 
 		beforeEach(() => {
-			agentDir = mkdtempSync(join(tmpdir(), "relay-remap-"));
-			// The machine used the removed sign-in: the migration deleted it.
-			writeFileSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE), '{"removedAt":"x","noticeShown":true}\n');
+			agentDir = mkdtempSync(join(tmpdir(), "relay-adopt-"));
 		});
 
 		afterEach(() => {
 			rmSync(agentDir, { recursive: true, force: true });
 		});
 
-		const settings = () =>
-			SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" });
-		const signedIn = () => AuthStorage.inMemory({ [CLAUDE_PLAN_PROVIDER]: { ...CLAUDE_PLAN_CREDENTIAL } });
+		const model = (provider: string, id: string, name = id): Model<Api> => ({ provider, id, name }) as Model<Api>;
+		const PLAN = [
+			model(CLAUDE_PLAN_PROVIDER, "claude-opus-5-5", "Claude Opus 5.5 (Claude plan)"),
+			model(CLAUDE_PLAN_PROVIDER, "claude-sonnet-5-5", "Claude Sonnet 5.5 (Claude plan)"),
+			model(CLAUDE_PLAN_PROVIDER, "claude-fable-5-1", "Claude Fable 5.1 (Claude plan)"),
+		];
+		const registry = (available: Model<Api>[], authStorage = AuthStorage.inMemory()) => ({
+			getAvailable: () => available,
+			authStorage,
+		});
 
-		it("asks once, at a terminal, while the route is on (the default) and the person is signed in to it", async () => {
-			const ask = vi.fn(async () => true);
-			const saved = settings();
-			const options = {
-				interactive: true,
-				settings: saved,
-				authStorage: signedIn(),
-				ask,
-				agentDir,
-				env: {},
-				claudeCodeSignedIn: async () => true,
-			};
-
-			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toEqual({
-				kind: "remapped",
-				changes: ["default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5"],
+		it("moves saved anthropic/<id> picks Anthropic cannot run here, and keeps a default that now runs", () => {
+			const settings = SettingsManager.inMemory({
+				defaultProvider: "anthropic",
+				defaultModel: "claude-opus-5-5",
+				models: { tiers: { decider: "anthropic/claude-opus-5-5", fast: "openai/gpt-5.4-mini" } },
 			});
-			expect(ask).toHaveBeenCalledWith(CLAUDE_PLAN_REMAP_QUESTION, expect.any(Array));
-			expect(saved.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
+			const adoption = adoptClaudePlanModels({ settings, registry: registry(PLAN), agentDir });
+			expect(adoption).toEqual({
+				moved: [
+					"default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
+					"decider tier: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
+				],
+			});
+			expect(settings.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
+			expect(settings.getDefaultModel()).toBe("claude-opus-5-5");
+			expect(settings.getModelsSettings().tiers).toEqual({
+				decider: "claude-plan/claude-opus-5-5",
+				fast: "openai/gpt-5.4-mini",
+			});
+			// Recorded, so a later start does not move or ask again.
 			expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(true);
-
-			await expect(offerClaudePlanRemapAfterSignInRemoval({ ...options, settings: settings() })).resolves.toBe(
-				undefined,
+			expect(describeClaudePlanSwitchRemap(adoption.moved)).toBe(
+				"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; decider tier: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
 			);
-			expect(ask).toHaveBeenCalledTimes(1);
 		});
 
-		it("does not ask again after a no", async () => {
-			const options = {
-				interactive: true,
-				settings: settings(),
-				authStorage: signedIn(),
-				ask: async () => false,
+		it("keeps an Anthropic API key's picks where they are", () => {
+			const settings = SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" });
+			const withKey = AuthStorage.inMemory({ anthropic: { type: "api_key", key: "test-anthropic-key" } });
+			const adoption = adoptClaudePlanModels({
+				settings,
+				registry: registry([...PLAN, model("anthropic", "claude-opus-5-5")], withKey),
 				agentDir,
-				env: ON,
-				claudeCodeSignedIn: async () => true,
-			};
-			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toEqual({ kind: "declined" });
-			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toBe(undefined);
-		});
-
-		it("never asks off a terminal, with the route opted out, or without the route's sign-in, and asks later when they change", async () => {
-			const ask = vi.fn(async () => false);
-			const claudeCodeSignedIn = vi.fn(async () => true);
-			const base = { settings: settings(), ask, agentDir, claudeCodeSignedIn };
-
-			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: false, authStorage: signedIn(), env: ON }),
-			).resolves.toEqual({ kind: "skipped", reason: "not_interactive" });
-			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: OFF }),
-			).resolves.toEqual({ kind: "skipped", reason: "route_off" });
-			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({
-					...base,
-					interactive: true,
-					authStorage: AuthStorage.inMemory(),
-					env: ON,
-				}),
-			).resolves.toEqual({ kind: "skipped", reason: "not_signed_in" });
-			expect(claudeCodeSignedIn).not.toHaveBeenCalled();
-			expect(ask).not.toHaveBeenCalled();
+			});
+			expect(adoption).toEqual({ moved: [] });
+			expect(settings.getDefaultProvider()).toBe("anthropic");
 			expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(false);
-
-			// Once signed in to the plan, with the route on by default, the question is asked.
-			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: {} }),
-			).resolves.toEqual({ kind: "declined" });
 		});
 
-		it("never asks a machine that did not use the removed sign-in", async () => {
-			rmSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE));
-			const ask = vi.fn(async () => true);
-			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({
-					interactive: true,
-					settings: settings(),
-					authStorage: signedIn(),
-					ask,
+		it("switches a missing or unrunnable default to Claude Sonnet 5.5, and leaves one that runs", () => {
+			const fresh = SettingsManager.inMemory();
+			const first = adoptClaudePlanModels({ settings: fresh, registry: registry(PLAN), agentDir });
+			expect(first.defaultModel?.id).toBe("claude-sonnet-5-5");
+			expect(claudePlanModelLabel(first.defaultModel!)).toBe("Claude Sonnet 5.5");
+			expect(`${fresh.getDefaultProvider()}/${fresh.getDefaultModel()}`).toBe("claude-plan/claude-sonnet-5-5");
+
+			const stale = SettingsManager.inMemory({ defaultProvider: "openai", defaultModel: "gpt-5.4" });
+			expect(adoptClaudePlanModels({ settings: stale, registry: registry(PLAN), agentDir }).defaultModel?.id).toBe(
+				"claude-sonnet-5-5",
+			);
+
+			const working = SettingsManager.inMemory({ defaultProvider: "openai", defaultModel: "gpt-5.4" });
+			expect(
+				adoptClaudePlanModels({
+					settings: working,
+					registry: registry([...PLAN, model("openai", "gpt-5.4")]),
 					agentDir,
-					env: ON,
-					claudeCodeSignedIn: async () => true,
 				}),
-			).resolves.toEqual({ kind: "skipped", reason: "not_used" });
-			expect(ask).not.toHaveBeenCalled();
+			).toEqual({ moved: [] });
+			expect(working.getDefaultProvider()).toBe("openai");
+		});
+
+		it("falls back to the best runnable claude-plan model when Sonnet 5.5 cannot run", () => {
+			const noSonnet = PLAN.filter((candidate) => candidate.id !== "claude-sonnet-5-5");
+			expect(pickClaudePlanModel(noSonnet)?.id).toBe("claude-opus-5-5");
+			expect(pickClaudePlanModel([model(CLAUDE_PLAN_PROVIDER, "claude-haiku-4-5")])?.id).toBe("claude-haiku-4-5");
+			expect(pickClaudePlanModel([model("anthropic", "claude-sonnet-5-5")])).toBeUndefined();
+			const settings = SettingsManager.inMemory();
+			expect(adoptClaudePlanModels({ settings, registry: registry([]), agentDir })).toEqual({ moved: [] });
+			expect(settings.getDefaultProvider()).toBeUndefined();
 		});
 	});
 });

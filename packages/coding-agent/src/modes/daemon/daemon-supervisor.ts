@@ -109,14 +109,20 @@ import {
 import {
 	acquireDaemonSocketPathLease,
 	cleanupDaemonSocketPath,
+	clearDaemonSupervisorRestartIntent,
+	clearDaemonSupervisorStopIntent,
+	clearDaemonSupervisorStoppedRecord,
 	type DaemonSocketIdentity,
 	type DaemonSocketPathLease,
 	defaultDaemonSocketDir,
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
+	hasDeliberateDaemonStopSince,
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
 	restrictDaemonSocketPath,
+	writeDaemonSupervisorRestartIntent,
+	writeDaemonSupervisorStopIntent,
 } from "./daemon-socket.js";
 import {
 	acquireDaemonSupervisorOwnership,
@@ -373,6 +379,11 @@ interface DaemonSupervisorOptions {
 	socketPath?: string;
 	defaultSessionConfig: AgentSessionRuntimeConfig;
 	descriptorDir?: string;
+	/**
+	 * When this supervisor was launched (ms since the epoch). A deliberate stop that began after this time makes a
+	 * supervisor still waiting for the socket stand down. Defaults to construction time.
+	 */
+	launchedAt?: number;
 }
 
 interface PersistedSupervisorConfig {
@@ -425,6 +436,16 @@ class SupervisorRecoveryCancelledError extends Error {
 class SnapshotLoadInvalidatedError extends Error {}
 
 class WorkerStopTimeoutError extends Error {}
+
+/** Startup ended without serving because the daemon was stopped on purpose after this supervisor was launched. */
+export class DaemonSupervisorStoodDownError extends Error {
+	constructor(socketPath: string) {
+		super(
+			`Not starting: the Relay daemon on ${socketPath} was stopped on purpose after this supervisor was launched`,
+		);
+		this.name = "DaemonSupervisorStoodDownError";
+	}
+}
 
 function isSupervisorGenerationStale(error: unknown): boolean {
 	return (
@@ -642,8 +663,19 @@ function normalizeCapabilities(
 
 export async function runDaemonSupervisorMode(options: DaemonSupervisorOptions): Promise<never> {
 	const socketPath = normalizeSocketPath(options.socketPath ?? defaultDaemonSocketPath());
-	const supervisor = new DaemonSupervisor(socketPath, options);
-	await supervisor.start();
+	// The process start, not module load: it is the closest to when the client launched this supervisor.
+	const supervisor = new DaemonSupervisor(socketPath, {
+		...options,
+		launchedAt: options.launchedAt ?? performance.timeOrigin,
+	});
+	try {
+		await supervisor.start();
+	} catch (error) {
+		if (error instanceof DaemonSupervisorStoodDownError) {
+			process.exit(0);
+		}
+		throw error;
+	}
 	return new Promise(() => {});
 }
 
@@ -694,6 +726,7 @@ export class DaemonSupervisor {
 	private idleEvictionTimer?: ReturnType<typeof setTimeout>;
 	private idleEvictionSweep?: Promise<void>;
 	private idleEvictionFence?: Promise<void>;
+	private readonly launchedAt: number;
 
 	constructor(
 		private readonly socketPath: string,
@@ -704,6 +737,7 @@ export class DaemonSupervisor {
 			this.rejectReady = rejectReady;
 		});
 		void this.ready.catch(() => undefined);
+		this.launchedAt = options.launchedAt ?? Date.now();
 		const agentDir = options.defaultSessionConfig.agentDir;
 		if (!agentDir) {
 			throw new Error("Daemon supervisor config is missing agentDir");
@@ -726,6 +760,12 @@ export class DaemonSupervisor {
 				throw new Error("Daemon supervisor config is missing agentDir");
 			}
 			this.socketLease = await acquireDaemonSocketPathLease(this.socketPath);
+			// A supervisor launched before a deliberate stop may have waited for the socket lock all through it (a second
+			// client started the daemon at the same moment). The daemon was stopped on purpose: stand down rather than
+			// serve with no workers. After a crash there is no stop marker, so it takes over as before.
+			if (hasDeliberateDaemonStopSince(this.socketPath, this.launchedAt)) {
+				throw new DaemonSupervisorStoodDownError(this.socketPath);
+			}
 			await waitForDaemonStartupFence(this.socketPath);
 			this.ownership = await acquireDaemonSupervisorOwnership({
 				socketPath: this.socketPath,
@@ -797,10 +837,20 @@ export class DaemonSupervisor {
 			this.rosterWatchdogTimer.unref();
 			await this.ownership.updatePhase("owner");
 			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`);
+			// A predecessor's restart, if this is one, is complete (its workers are adopted), and an earlier stop is over.
+			await this.runCleanupStep("supervisor restart intent", () =>
+				clearDaemonSupervisorRestartIntent(this.socketPath),
+			);
+			await this.runCleanupStep("supervisor stop intent", () => clearDaemonSupervisorStopIntent(this.socketPath));
+			await this.runCleanupStep("supervisor stop record", () => clearDaemonSupervisorStoppedRecord(this.socketPath));
 			this.markReady();
 		} catch (error) {
 			const startupError = error instanceof Error ? error : new Error(String(error));
-			this.log(`Daemon supervisor startup failed: ${startupError.stack ?? startupError.message}`);
+			this.log(
+				startupError instanceof DaemonSupervisorStoodDownError
+					? startupError.message
+					: `Daemon supervisor startup failed: ${startupError.stack ?? startupError.message}`,
+			);
 			await this.cleanupSupervisorResources();
 			this.rejectReady(startupError);
 			throw startupError;
@@ -1962,10 +2012,10 @@ export class DaemonSupervisor {
 				return success(command.id, command.type, summary ? this.publicSummary(worker, summary) : undefined);
 			}
 			case "restart":
-				setImmediate(() => void this.shutdown(0, false, true, false, "update"));
+				setImmediate(() => void this.shutdown(0, "detach", true, false, "update"));
 				return success(command.id, command.type);
 			case "shutdown":
-				setImmediate(() => void this.shutdown(0, true, false, command.force === true, "shutdown"));
+				setImmediate(() => void this.shutdown(0, "archive", false, command.force === true, "shutdown"));
 				return success(command.id, "shutdown");
 			case "prepare_update_restart": {
 				const manifest = await this.prepareUpdateRestart();
@@ -6316,7 +6366,16 @@ export class DaemonSupervisor {
 			signals.push("SIGHUP");
 		}
 		for (const signal of signals) {
-			const handler = () => void this.shutdown(signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143, false);
+			const handler = () => {
+				this.log(`Received ${signal}; stopping the daemon and its ${this.workers.size} worker(s)`);
+				void this.shutdown(
+					signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143,
+					"preserve",
+					false,
+					false,
+					"shutdown",
+				);
+			};
 			process.on(signal, handler);
 			this.signalCleanupHandlers.push(() => process.off(signal, handler));
 		}
@@ -6417,6 +6476,55 @@ export class DaemonSupervisor {
 		await this.runCleanupStep("daemon ownership", async () => ownership?.release());
 	}
 
+	/**
+	 * Stop every worker without archiving its session: ask it to shut down, and kill its process group when it does not
+	 * stop in time. A worker that appears while earlier ones are stopping is stopped too. Client-owned workers lose their
+	 * descriptor, since only their client could resume them.
+	 */
+	private async stopWorkersPreservingSessions(): Promise<void> {
+		const attempted = new Set<ResidentWorker>();
+		for (let pass = 0; pass < 3; pass++) {
+			const pending = [...this.workers.values()].filter((worker) => !attempted.has(worker));
+			if (pending.length === 0) {
+				return;
+			}
+			await Promise.all(
+				pending.map(async (worker) => {
+					attempted.add(worker);
+					const removeDescriptor = worker.descriptor.ownerClientId !== undefined;
+					try {
+						await this.stopWorker(worker, removeDescriptor);
+						return;
+					} catch (error) {
+						this.log(`Worker ${worker.descriptor.workerId} did not stop gracefully: ${String(error)}`);
+					}
+					try {
+						await this.stopWorker(worker, removeDescriptor, true);
+					} catch (error) {
+						this.log(`Worker ${worker.descriptor.workerId} did not stop after a forced stop: ${String(error)}`);
+					}
+				}),
+			);
+		}
+	}
+
+	/**
+	 * Remove the stop marker at the end of a deliberate stop, but only when every worker this supervisor knew of has
+	 * been confirmed stopped and none is still being started. A worker that did not stop (or one still opening) keeps
+	 * the marker, so when it finds this supervisor gone it stops too instead of starting a replacement.
+	 */
+	private clearStopIntentIfWorkersStopped(): void {
+		const running = this.workers.size;
+		const opening = this.openingWorkers.size;
+		if (running === 0 && opening === 0) {
+			clearDaemonSupervisorStopIntent(this.socketPath);
+			return;
+		}
+		this.log(
+			`Keeping the stop marker: ${running} worker(s) not confirmed stopped, ${opening} still starting; they stop when they find the supervisor gone`,
+		);
+	}
+
 	private async runCleanupStep(label: string, action: () => void | Promise<void>): Promise<void> {
 		try {
 			await action();
@@ -6434,9 +6542,18 @@ export class DaemonSupervisor {
 		}
 	}
 
+	/**
+	 * Stop the supervisor. `workers` says what happens to the resident workers:
+	 * A stop (`archive` or `preserve`) first writes the stop marker, so workers never mistake it for a crash, and removes
+	 * it at the end once every worker is confirmed stopped (a worker that could not be keeps it).
+	 * - `archive` (`relay shutdown`): stop each one, archive its session and cancel its heartbeats;
+	 * - `preserve` (SIGTERM, SIGINT, SIGHUP): stop each one, gracefully and then by killing its process group, without
+	 *   archiving its session or cancelling its heartbeats, so the session opens again later;
+	 * - `detach` (`relay daemon restart`, with `relaunch`): leave them running for the successor, which adopts them.
+	 */
 	private async shutdown(
 		exitCode: number,
-		stopWorkers: boolean,
+		workers: "archive" | "preserve" | "detach",
 		relaunch = false,
 		forceWorkers = false,
 		closingReason?: DaemonClosingReason,
@@ -6445,6 +6562,10 @@ export class DaemonSupervisor {
 			process.exit(exitCode);
 		}
 		this.shuttingDown = true;
+		if (workers !== "detach") {
+			// Before anything else: if this process dies mid-stop, its workers must still read it as a stop, not a crash.
+			await this.runCleanupStep("supervisor stop intent", () => writeDaemonSupervisorStopIntent(this.socketPath));
+		}
 		this.clearIdleEvictionTimer();
 		this.clearRosterWatchdogTimer();
 		await this.idleEvictionSweep?.catch(() => undefined);
@@ -6456,7 +6577,19 @@ export class DaemonSupervisor {
 		for (const cleanup of this.signalCleanupHandlers) {
 			cleanup();
 		}
-		if (stopWorkers) {
+		if (workers === "preserve") {
+			// Stop accepting connections and drop the attached clients first, so nothing can start a worker
+			// while the existing ones are being stopped.
+			this.server?.close();
+			for (const client of this.clients) {
+				client.detachInput();
+				client.socket.end();
+			}
+			await this.stopWorkersPreservingSessions();
+			if (!this.hasPersistedWorkerDescriptors()) {
+				rmSync(this.supervisorConfigPath, { force: true });
+			}
+		} else if (workers === "archive") {
 			await Promise.all(
 				[...this.workers.values()].map(async (worker) => {
 					try {
@@ -6475,6 +6608,13 @@ export class DaemonSupervisor {
 				rmSync(this.supervisorConfigPath, { force: true });
 			}
 		} else {
+			if (relaunch) {
+				// Tell the workers a successor is coming before they lose this supervisor, so they wait for it to adopt
+				// them instead of starting a replacement of their own.
+				await this.runCleanupStep("supervisor restart intent", () =>
+					writeDaemonSupervisorRestartIntent(this.socketPath),
+				);
+			}
 			for (const worker of this.workers.values()) {
 				worker.intentionalStop = true;
 				worker.client?.close();
@@ -6487,6 +6627,11 @@ export class DaemonSupervisor {
 			client.socket.end();
 		}
 		await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()) ?? resolveClose());
+		if (workers !== "detach") {
+			// The stop is done. The marker is only for workers that could still be running; once every worker is
+			// confirmed stopped, remove it so a deliberate stop leaves nothing behind.
+			await this.runCleanupStep("supervisor stop intent", () => this.clearStopIntentIfWorkersStopped());
+		}
 		await this.runCleanupStep("daemon socket", () => this.cleanupSocket());
 		await this.runCleanupStep("supervisor cache", () => {
 			rmSync(this.snapshotCacheRoot, { recursive: true, force: true });

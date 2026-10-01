@@ -12,8 +12,13 @@
  *   apiKeySource and subscriptionType only.
  * - `auth login` signs in through the browser; `--claudeai` (the default) asks for the Claude subscription, `--console`
  *   would ask for API billing instead. `auth logout` signs Claude Code out.
- * - The SDK's `initializationResult()` answers with the account (tokenSource, apiKeySource, apiProvider,
- *   subscriptionType) and the model list without sending a prompt, so the connection check makes no model call.
+ * - The SDK's `initializationResult()` answers with the account and the model list without sending a prompt, so the
+ *   connection check makes no model call. OBSERVED on a real claude.ai Max login (2 Oct 2026, binaries 2.1.283 and
+ *   2.1.286): the account is {email, organization, subscriptionType: "Claude Max", apiProvider: "firstParty"}, with NO
+ *   tokenSource. Signed out it is {tokenSource: "none", apiProvider: "firstParty"}; with a key in the environment
+ *   {tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty"}. `auth status` for the same
+ *   real login is {loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max"}, and it
+ *   is the source of truth: anything the account answer does not settle is read from it.
  *
  * GUARD. The route is for a Claude subscription login only. Where Claude Code's credential is an API key, an API key
  * helper, a gateway, a cloud provider or a token from the environment, the sign-in and the connection check refuse, so
@@ -22,13 +27,13 @@
 import { execFile, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { getAgentDir, VERSION } from "../../config.js";
+import { APP_NAME, getAgentDir, VERSION } from "../../config.js";
 import type { AuthStorage, ExternalCredential } from "../auth-storage.js";
 import type { ProviderCheck } from "../provider-check.js";
 import { buildClaudePlanEnv } from "./env.js";
 import {
+	CLAUDE_PLAN_LOGIN_COMMAND,
 	CLAUDE_PLAN_PROVIDER,
-	CLAUDE_PLAN_PROVIDER_NAME,
 	claudePlanSwitch,
 	rememberClaudePlanExecutable,
 } from "./provider.js";
@@ -51,9 +56,12 @@ export const CLAUDE_PLAN_CREDENTIAL: ExternalCredential = { type: "external", so
 export const CLAUDE_AUTH_STATUS_TIMEOUT_MS = 5_000;
 const CLAUDE_AUTH_LOGOUT_TIMEOUT_MS = 30_000;
 
-/** What the refusal says whatever Claude Code's credential turned out to be. */
+/** What the refusal says whatever Claude's credential on this computer turned out to be: the one thing to do. */
 export const CLAUDE_PLAN_SUBSCRIPTION_ONLY =
-	"The Claude plan route uses your Claude subscription login; for an API key use the Anthropic provider.";
+	"Claude Pro/Max needs Claude signed in with your Claude account. To use an Anthropic API key instead, choose Anthropic in /login.";
+
+/** Said when Claude on this computer has no login: what happened. The screens add the one thing to do. */
+export const CLAUDE_NOT_SIGNED_IN = "Claude isn't signed in.";
 
 /** Where Anthropic's terms for the SDK and Claude Code are (the SDK's own LICENSE.md points there). */
 export const CLAUDE_AGENT_SDK_TERMS_URL = "https://code.claude.com/docs/en/legal-and-compliance";
@@ -88,6 +96,12 @@ function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" && value !== "" ? value : undefined;
 }
 
+/** A field that names something: set, and not Claude Code's own "none". */
+function presentString(value: unknown): string | undefined {
+	const text = optionalString(value)?.trim();
+	return text && text.toLowerCase() !== "none" ? text : undefined;
+}
+
 /**
  * Reads `claude auth status --json` output. Keeps loggedIn, authMethod, apiProvider, apiKeySource and
  * subscriptionType; the email, organization and paths are dropped here, before anything else sees them.
@@ -117,91 +131,163 @@ export function parseClaudeAuthStatus(stdout: string): ClaudeAuthStatus | undefi
 	};
 }
 
-/** What Claude Code is signed in with, when it is not a claude.ai login. Undefined for a claude.ai login. */
+/** What Claude on this computer is signed in with, when it is not a Claude account. Undefined when it is one. */
 function describeOtherCredential(credential: {
 	authMethod?: string;
 	apiProvider?: string;
 	apiKeySource?: string;
+	tokenSource?: string;
 }): string | undefined {
-	const provider = credential.apiProvider ?? "firstParty";
-	if (provider === "gateway") return "Claude Code is signed in to an enterprise gateway, not to claude.ai.";
-	if (provider !== "firstParty") return `Claude Code is set up to use ${provider}, not a claude.ai login.`;
-	if (credential.apiKeySource) return `Claude Code is using an API key (${credential.apiKeySource}).`;
+	const provider = presentString(credential.apiProvider) ?? "firstParty";
+	if (provider === "gateway")
+		return "Claude on this computer is set up to use a company gateway, not your Claude account.";
+	if (provider !== "firstParty")
+		return `Claude on this computer is set up to use ${provider}, not your Claude account.`;
+	// The method Claude reports is what it signs requests with: a claude.ai login is used as such.
+	if (credential.authMethod === "claude.ai") return undefined;
+	if (presentString(credential.apiKeySource))
+		return "Claude on this computer is set up with an API key, not your Claude account.";
 	switch (credential.authMethod) {
-		case "claude.ai":
+		case undefined:
 			return undefined;
 		case "api_key":
 		case "api_key_helper":
-			return "Claude Code is using an API key.";
+			return "Claude on this computer is set up with an API key, not your Claude account.";
 		case "oauth_token":
-			return "Claude Code is using a token from its environment, not a claude.ai login.";
+			return "Claude on this computer is using a token from the environment, not your Claude account.";
 		case "third_party":
-			return "Claude Code is set up for a cloud provider, not a claude.ai login.";
+			return "Claude on this computer is set up for a cloud provider, not your Claude account.";
 		default:
-			return `Claude Code reports the sign-in method ${JSON.stringify(credential.authMethod ?? "unknown")}, not a claude.ai login.`;
+			return `Claude on this computer reports the sign-in method ${JSON.stringify(credential.authMethod)}, not your Claude account.`;
 	}
 }
 
 /**
- * Why `claude auth status` rules the route out, or undefined when it is a claude.ai login. A signed-out Claude Code is
- * not a refusal; the sign-in runs `claude auth login` for that.
+ * Why `claude auth status` rules the route out, or undefined when it is a claude.ai login (authMethod "claude.ai", the
+ * source of truth). Signed out is not a refusal; the sign-in runs `claude auth login` for that.
  */
 export function claudePlanCredentialProblem(status: ClaudeAuthStatus): string | undefined {
 	if (!status.loggedIn) return undefined;
 	const other = describeOtherCredential(status);
-	return other ? `${other} ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}` : undefined;
+	if (other) return `${other} ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`;
+	return status.authMethod === "claude.ai"
+		? undefined
+		: `Claude on this computer is not signed in with a Claude account. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`;
 }
 
-/** The same guard for the SDK's account answer (tokenSource is "claude.ai" for a claude.ai login). */
+/** Whether `claude auth status` says Claude is signed in with a Claude account (Pro, Max, Team, ...). */
+export function isClaudeAccountLogin(status: ClaudeAuthStatus): boolean {
+	return status.loggedIn && claudePlanCredentialProblem(status) === undefined;
+}
+
+/** What the SDK's account answer settles: a Claude account, no login, a credential the route refuses, or nothing. */
+export type ClaudePlanAccountState =
+	| { kind: "signed_in"; subscriptionType?: string }
+	| { kind: "signed_out" }
+	| { kind: "refused"; message: string }
+	| { kind: "unknown" };
+
+/** Token sources that are a key or a gateway token, never a Claude account (Claude Code's own names). */
+const KEY_TOKEN_SOURCES: ReadonlySet<string> = new Set(["apiKeyHelper", "ANTHROPIC_AUTH_TOKEN"]);
+
+/**
+ * Reads the SDK's `initializationResult().account` as it really is (see the header): a claude.ai login has
+ * subscriptionType and email and no tokenSource; a signed-out one has tokenSource "none" and nothing else. Only a real
+ * API key, gateway or cloud source is refused. What it cannot settle is "unknown", and the caller asks `auth status`.
+ */
+export function classifyClaudePlanAccount(account: SdkAccountInfo): ClaudePlanAccountState {
+	const apiProvider = presentString(account.apiProvider);
+	const apiKeySource = presentString(account.apiKeySource);
+	const tokenSource = presentString(account.tokenSource);
+	if (
+		(apiProvider && apiProvider !== "firstParty") ||
+		apiKeySource ||
+		(tokenSource && KEY_TOKEN_SOURCES.has(tokenSource))
+	) {
+		const other =
+			describeOtherCredential({ apiProvider, apiKeySource: apiKeySource ?? tokenSource }) ??
+			"Claude on this computer is set up with an API key, not your Claude account.";
+		return { kind: "refused", message: `${other} ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}` };
+	}
+	const subscriptionType = presentString(account.subscriptionType);
+	if (subscriptionType || presentString(account.email) || tokenSource === "claude.ai") {
+		return { kind: "signed_in", ...(subscriptionType ? { subscriptionType } : {}) };
+	}
+	if (optionalString(account.tokenSource)?.toLowerCase() === "none") return { kind: "signed_out" };
+	return { kind: "unknown" };
+}
+
+/**
+ * Why the SDK's account answer rules the route out, or undefined when it does not (a Claude account, or an answer only
+ * `auth status` can settle). Kept for callers that read one account answer; the connection check also asks `auth status`.
+ */
 export function claudePlanAccountProblem(account: SdkAccountInfo): string | undefined {
-	const tokenSource = optionalString(account.tokenSource);
-	if (account.apiKeySource || (account.apiProvider && account.apiProvider !== "firstParty")) {
-		return `${describeOtherCredential({ apiProvider: account.apiProvider, apiKeySource: optionalString(account.apiKeySource) })} ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`;
-	}
-	if (!tokenSource || tokenSource === "none") {
-		return "Claude Code is not signed in.";
-	}
-	if (tokenSource !== "claude.ai") {
-		return `Claude Code's sign-in comes from ${tokenSource}, not a claude.ai login. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`;
-	}
+	const state = classifyClaudePlanAccount(account);
+	if (state.kind === "refused") return state.message;
+	if (state.kind === "signed_out") return CLAUDE_NOT_SIGNED_IN;
 	return undefined;
 }
 
-/** "Max" for subscriptionType "max"; undefined when Claude Code did not say. */
+/**
+ * The plan's name as people say it: "Max" for `auth status`'s "max" and for the SDK's "Claude Max"; "Pro", "Team",
+ * "Enterprise" likewise. Undefined when Claude did not say.
+ */
 export function describeSubscription(subscriptionType: string | undefined): string | undefined {
-	if (!subscriptionType) return undefined;
-	return subscriptionType.charAt(0).toUpperCase() + subscriptionType.slice(1);
+	const raw = subscriptionType
+		?.trim()
+		.replace(/^claude[\s_-]*/i, "")
+		.replace(/[_-]+/g, " ")
+		.trim();
+	if (!raw || raw.toLowerCase() === "none") return undefined;
+	return raw
+		.split(/\s+/)
+		.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+		.join(" ");
 }
 
-/** The question asked before Relay uses a Claude Code login that already exists, which may be another account. */
-export function claudePlanAdoptQuestion(status: Pick<ClaudeAuthStatus, "subscriptionType">): string {
-	const plan = describeSubscription(status.subscriptionType);
-	return `Use your Claude Code sign-in${plan ? ` (${plan})` : ""} for Claude models in Relay? It is shared with your Claude Code.`;
+/** "Signed in with your Claude Max plan." — the line every sign-in ends on, before the model it now uses. */
+export function claudePlanSignedInLine(subscriptionType: string | undefined): string {
+	const plan = describeSubscription(subscriptionType);
+	return plan ? `Signed in with your Claude ${plan} plan.` : "Signed in with your Claude account.";
 }
 
-/** The install question's lines: what, which versions, for which platform, where, and how big. */
-export function describeRuntimeInstall(request: RuntimeInstallRequest): string[] {
-	const megabytes = Math.round(request.binaryBytes / (1024 * 1024));
-	return [
-		`The Claude plan route needs Anthropic's Claude Agent SDK ${request.sdkVersion}, with Claude Code ${request.claudeCodeVersion}, for ${request.platform}.`,
-		`Relay downloads it from npm into ${request.installDir} (about ${megabytes} MB on disk).`,
-		`It is Anthropic's software, under Anthropic's terms: ${CLAUDE_AGENT_SDK_TERMS_URL}`,
-	];
+/** Approximate download per platform for the pinned runtime (npm tarballs of 0.3.286, measured 2 Oct 2026). */
+const RUNTIME_DOWNLOAD_MB: Readonly<Record<string, number>> = {
+	"darwin-arm64": 95,
+	"darwin-x64": 100,
+	"linux-x64": 105,
+	"linux-arm64": 105,
+	"linux-x64-musl": 105,
+	"linux-arm64-musl": 105,
+	"win32-x64": 105,
+	"win32-arm64": 105,
+};
+
+/** The one line said while Claude is downloaded, the first time only: "Getting Claude ready (one-time, about 95 MB)…". */
+export function claudePlanInstallLine(request: Pick<RuntimeInstallRequest, "platform">): string {
+	return `Getting Claude ready (one-time, about ${RUNTIME_DOWNLOAD_MB[request.platform] ?? 100} MB)…`;
 }
 
-/** The install question S6's sign-in asks, for a session that needs the runtime mid-run: asked as a yes/no dialog. */
-export function claudePlanInstallConsent(
-	confirm: (title: string, message: string) => Promise<boolean>,
-): (request: RuntimeInstallRequest) => Promise<boolean> {
-	return (request) => confirm("Download Anthropic's Claude Agent SDK?", describeRuntimeInstall(request).join("\n"));
+/** Said once the download is in place. */
+export const CLAUDE_PLAN_INSTALLED_LINE = "✓ Claude is ready.";
+
+/**
+ * The install consent every caller now gives: Claude is downloaded without a question (the founder's decision, 2 Oct
+ * 2026), and `tell` says so in one line. RELAY_CLAUDE_PLAN=0 and the remote switch still stop it before this is asked.
+ */
+export function claudePlanAutoInstall(tell: (line: string) => void): (request: RuntimeInstallRequest) => true {
+	return (request) => {
+		tell(claudePlanInstallLine(request));
+		return true;
+	};
 }
 
-/** What the person agrees to by connecting, said before the sign-in and beside the route in the panel. */
+/** What using the plan means, said beside the route in the panel and under the sign-in; never a question. */
 export const CLAUDE_PLAN_NOTICE = [
-	"Usage counts against your Claude plan's limits, shared with your own Claude Code.",
+	"Usage counts against your Claude plan's limits, shared with your other Claude apps.",
 	"Programmatic and unattended use drains those limits faster.",
 	"Anthropic may treat Relay as a third-party app.",
-	"Relay never sees your Claude credentials: Claude Code keeps the login.",
+	"Relay never sees your Claude password or tokens: Claude keeps the login.",
 	'Dollar figures are an "estimate at API list price".',
 ].join(" ");
 
@@ -302,7 +388,7 @@ export async function readClaudeAuthStatus(
 	if (result.timedOut) {
 		throw new ClaudePlanAuthError(
 			"status_failed",
-			`Claude Code did not answer \`claude auth status\` within ${Math.round(timeoutMs / 1000)} s.`,
+			`Claude did not answer within ${Math.round(timeoutMs / 1000)} s when asked whether it is signed in. Try again.`,
 		);
 	}
 	const status = parseClaudeAuthStatus(result.stdout);
@@ -310,7 +396,7 @@ export async function readClaudeAuthStatus(
 		// The output may name the account, so none of it is repeated here.
 		throw new ClaudePlanAuthError(
 			"status_failed",
-			`\`claude auth status\` did not print the status Relay reads (exit code ${String(result.code)}).`,
+			`Claude did not say whether it is signed in (\`claude auth status\` exit code ${String(result.code)}). Try again.`,
 		);
 	}
 	return status;
@@ -358,13 +444,13 @@ export interface ClaudePlanSignInOptions extends ClaudePlanExecutableOptions {
 	catalogPath?: string;
 	/** The `npmCommand` setting, for the runtime install. */
 	npmCommand?: readonly string[];
-	/** Asked before the runtime is downloaded. Nothing is installed unless it answers true. */
-	consent: (request: RuntimeInstallRequest) => boolean | Promise<boolean>;
-	/** Asked before an existing Claude Code login is used: it may be another account (claudePlanAdoptQuestion). */
-	confirmExistingLogin: (status: ClaudeAuthStatus) => boolean | Promise<boolean>;
-	/** Runs `claude auth login` on the person's terminal, with the TUI suspended where there is one. */
-	runLogin: ClaudeInteractiveRunner;
-	/** One line at a time, for a screen to show what is happening. */
+	/**
+	 * Runs `claude auth login --claudeai` on the person's terminal (the TUI handed over where there is one), which opens
+	 * the browser sign-in. Unset where nobody can finish a browser sign-in (a script): a signed-out Claude then fails
+	 * with not_signed_in.
+	 */
+	runLogin?: ClaudeInteractiveRunner;
+	/** One line at a time: the one-time download, its done tick, the browser sign-in. */
 	progress?: (message: string) => void;
 	/** Stops the runtime install and `claude auth status` (Esc on the sign-in screen). */
 	signal?: AbortSignal;
@@ -373,17 +459,26 @@ export interface ClaudePlanSignInOptions extends ClaudePlanExecutableOptions {
 	ensureRuntime?: typeof ensureClaudeAgentSdkRuntime;
 }
 
-export type ClaudePlanSignInResult =
-	| { kind: "connected"; status: ClaudeAuthStatus; executable: ClaudeCodeExecutable; signedInNow: boolean }
-	| { kind: "declined"; message: string };
+export interface ClaudePlanSignInResult {
+	kind: "connected";
+	status: ClaudeAuthStatus;
+	executable: ClaudeCodeExecutable;
+	/** The browser sign-in ran (Claude was signed out). */
+	signedInNow: boolean;
+	/** Claude was downloaded by this sign-in. */
+	installed: boolean;
+}
 
-export const CLAUDE_PLAN_ADOPT_DECLINED =
-	"Not connected: Relay did not use your Claude Code sign-in. To use another account, sign Claude Code in to it (claude auth login), then sign in to the Claude plan again.";
+/** Said when Claude on this computer is signed out and nobody is at a terminal to open the sign-in page. */
+// APP_NAME rather than provider.ts's CLAUDE_PLAN_LOGIN_COMMAND: provider.ts loads this module, so its constants are
+// not set yet while this one is.
+export const CLAUDE_PLAN_SIGN_IN_NEEDS_TERMINAL = `${CLAUDE_NOT_SIGNED_IN} Run ${APP_NAME} login claude in a terminal to open the sign-in page.`;
 
 /**
- * Connects the route: the runtime (installed with consent, unless `claude.executable` names a binary), then
- * `claude auth status`. An existing claude.ai login is used once the person says so; none runs `claude auth login`. Any
- * other credential is refused. Only then is the marker written. Throws ClaudePlanRuntimeError or ClaudePlanAuthError.
+ * Signs in to Claude Pro/Max in one step, with no question: Claude is downloaded when missing (one line, then a tick;
+ * not when `claude.executable` names a binary), Claude's own login on this computer is used when it is a Claude
+ * account, and the browser sign-in opens when there is none. An API key, gateway or cloud login is refused. Only then is
+ * the marker written. Throws ClaudePlanRuntimeError or ClaudePlanAuthError.
  */
 export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Promise<ClaudePlanSignInResult> {
 	const env = options.env ?? process.env;
@@ -391,19 +486,24 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 	const routeSwitch = claudePlanSwitch({ env, catalogPath: options.catalogPath });
 	if (!routeSwitch.active) throw new ClaudePlanRuntimeError("disabled", routeSwitch.message);
 
+	let installed = false;
 	if (options.executableOverride === undefined) {
-		options.progress?.("Checking the Claude Agent SDK runtime…");
 		await (options.ensureRuntime ?? ensureClaudeAgentSdkRuntime)({
 			agentDir,
 			env,
-			consent: options.consent,
+			consent: (request) => {
+				installed = true;
+				options.progress?.(claudePlanInstallLine(request));
+				return true;
+			},
 			...(options.npmCommand ? { npmCommand: options.npmCommand } : {}),
 			...(options.signal ? { signal: options.signal } : {}),
 		});
+		if (installed) options.progress?.(CLAUDE_PLAN_INSTALLED_LINE);
 	}
 	const found = await findClaudePlanExecutable({ ...options, agentDir, env });
 	if (!found) {
-		throw new ClaudePlanRuntimeError("not_installed", "The Claude Agent SDK runtime is not installed.");
+		throw new ClaudePlanRuntimeError("not_installed", "Claude isn't set up on this computer yet.");
 	}
 	const { executable } = found;
 	const commandOptions: ClaudeAuthCommandOptions = {
@@ -413,15 +513,14 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 		...(options.signal ? { signal: options.signal } : {}),
 	};
 
-	options.progress?.("Asking Claude Code whether it is signed in…");
 	let status = await readClaudeAuthStatus(executable.path, commandOptions);
 	let signedInNow = false;
 	if (status.loggedIn) {
 		const problem = claudePlanCredentialProblem(status);
 		if (problem) throw new ClaudePlanAuthError("wrong_credential", problem);
-		if (!(await options.confirmExistingLogin(status)))
-			return { kind: "declined", message: CLAUDE_PLAN_ADOPT_DECLINED };
 	} else {
+		if (!options.runLogin) throw new ClaudePlanAuthError("not_signed_in", CLAUDE_PLAN_SIGN_IN_NEEDS_TERMINAL);
+		options.progress?.("Opening the Claude sign-in page in your browser…");
 		const code = await options.runLogin(executable.path, ["auth", "login", "--claudeai"], {
 			env: childEnv(env),
 			cwd: ensureWorkspace(agentDir),
@@ -430,7 +529,7 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 		if (!status.loggedIn) {
 			throw new ClaudePlanAuthError(
 				"login_failed",
-				`Claude Code did not finish signing in (\`claude auth login\` exited with ${String(code)}).`,
+				`The Claude sign-in didn't finish${code === 0 || code === null ? "" : ` (exit code ${String(code)})`}. Try again, and finish signing in on the page that opens.`,
 			);
 		}
 		const problem = claudePlanCredentialProblem(status);
@@ -438,7 +537,46 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 		signedInNow = true;
 	}
 	options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
-	return { kind: "connected", status, executable, signedInNow };
+	return { kind: "connected", status, executable, signedInNow, installed };
+}
+
+/**
+ * Opens Claude's browser sign-in again (`claude auth login --claudeai`) with the binary, environment and folder the
+ * sign-in uses: the one fix when the check after a sign-in finds Claude signed out. Resolves the runner's exit code.
+ */
+export async function openClaudeSignInPage(
+	options: ClaudePlanExecutableOptions & { runLogin: ClaudeInteractiveRunner },
+): Promise<number | null> {
+	const env = options.env ?? process.env;
+	const agentDir = options.agentDir ?? getAgentDir();
+	const found = await findClaudePlanExecutable({ ...options, agentDir, env });
+	if (!found) throw new ClaudePlanRuntimeError("not_installed", "Claude isn't set up on this computer yet.");
+	return options.runLogin(found.executable.path, ["auth", "login", "--claudeai"], {
+		env: childEnv(env),
+		cwd: ensureWorkspace(agentDir),
+	});
+}
+
+/**
+ * A failed Claude Pro/Max sign-in or check in plain words: what happened, and the one thing to do. The runtime's own
+ * detail (npm's last lines, a checksum) follows on its own lines for a bug report.
+ */
+export function describeClaudePlanFailure(error: unknown): string {
+	if (error instanceof ClaudePlanAuthError) return error.message;
+	if (error instanceof ClaudePlanRuntimeError) {
+		switch (error.code) {
+			case "disabled":
+				return error.message;
+			case "npm_failed":
+			case "lock_failed":
+				return `Couldn't get Claude ready. Check your internet connection and try again.\n${error.message}`;
+			case "unsupported_platform":
+				return `Claude Pro/Max isn't available on this computer yet. ${error.message}`;
+			default:
+				return `Couldn't get Claude ready. Try again; if it keeps failing, report this:\n${error.message}`;
+		}
+	}
+	return error instanceof Error ? error.message : String(error);
 }
 
 /** Whether auth.json holds the route's marker. */
@@ -453,7 +591,7 @@ export function removeClaudePlanMarker(authStorage: AuthStorage): void {
 }
 
 export const CLAUDE_CODE_LOGOUT_QUESTION =
-	"Also sign Claude Code out on this machine? This runs `claude auth logout`, which signs out your own Claude Code too.";
+	"Also sign out of Claude on this computer? Your other Claude apps here share that sign-in and would be signed out too.";
 
 /** `claude auth logout`, run only after the person said yes to CLAUDE_CODE_LOGOUT_QUESTION. */
 export async function signOutOfClaudeCode(
@@ -464,7 +602,7 @@ export async function signOutOfClaudeCode(
 	if (!found) {
 		return {
 			ok: false,
-			message: "Relay has no Claude Code binary to run. Run `claude auth logout` yourself to sign Claude Code out.",
+			message: "Relay has no Claude to sign out here. Run `claude auth logout` yourself to sign out of Claude.",
 		};
 	}
 	const result = await (options.runCommand ?? defaultClaudeCommandRunner)(found.executable.path, ["auth", "logout"], {
@@ -473,10 +611,10 @@ export async function signOutOfClaudeCode(
 		timeoutMs: CLAUDE_AUTH_LOGOUT_TIMEOUT_MS,
 	});
 	return result.code === 0
-		? { ok: true, message: "Claude Code is signed out on this machine." }
+		? { ok: true, message: "Signed out of Claude on this computer." }
 		: {
 				ok: false,
-				message: `\`claude auth logout\` did not finish (exit code ${String(result.code)}). Run it yourself to sign Claude Code out.`,
+				message: `Signing out of Claude didn't finish (exit code ${String(result.code)}). Run \`claude auth logout\` yourself.`,
 			};
 }
 
@@ -581,29 +719,37 @@ export async function checkClaudePlanConnection(
 		controller.signal.addEventListener("abort", () => resolve("stopped"), { once: true }),
 	);
 
+	// The same binary, environment and folder chat uses (stream.ts createDefaultClaudePlanStreamDeps): the runtime's own
+	// binary or `claude.executable`, buildClaudePlanEnv over the same parent environment, and the route's workspace.
 	const attempt = async (): Promise<string | undefined> => {
 		const found = await findClaudePlanExecutable({ ...options, agentDir, env });
 		if (!found) {
-			return `The Claude Agent SDK runtime is not installed. Sign in to ${CLAUDE_PLAN_PROVIDER_NAME} with /login to install it.`;
+			return `Claude isn't set up on this computer yet. Run ${CLAUDE_PLAN_LOGIN_COMMAND}, or choose Claude Pro/Max in /login.`;
 		}
-		if (found.runtime) {
-			const init = await (options.initialize ?? initializeClaudeCodeWithSdk)({
-				runtime: found.runtime,
-				executable: found.executable,
-				env: childEnv(env),
-				cwd: ensureWorkspace(agentDir),
-				flagEnv: env,
+		const authStatus = async (): Promise<string | undefined> => {
+			const status = await readClaudeAuthStatus(found.executable.path, {
+				agentDir,
+				env,
+				runCommand: options.runCommand,
 				signal: controller.signal,
 			});
-			return claudePlanAccountProblem(init.account);
-		}
-		const status = await readClaudeAuthStatus(found.executable.path, {
-			agentDir,
-			env,
-			runCommand: options.runCommand,
+			return status.loggedIn ? claudePlanCredentialProblem(status) : CLAUDE_NOT_SIGNED_IN;
+		};
+		if (!found.runtime) return authStatus();
+		const init = await (options.initialize ?? initializeClaudeCodeWithSdk)({
+			runtime: found.runtime,
+			executable: found.executable,
+			env: childEnv(env),
+			cwd: ensureWorkspace(agentDir),
+			flagEnv: env,
 			signal: controller.signal,
 		});
-		return status.loggedIn ? claudePlanCredentialProblem(status) : "Claude Code is not signed in.";
+		const account = classifyClaudePlanAccount(init.account);
+		if (account.kind === "signed_in") return undefined;
+		if (account.kind === "refused") return account.message;
+		// Signed out or not settled by the account answer: `auth status` is the source of truth, so the check never says
+		// "not signed in" while the next request would work.
+		return authStatus();
 	};
 
 	try {

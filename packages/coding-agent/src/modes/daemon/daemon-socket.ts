@@ -1,10 +1,13 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 
-export { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
+import { normalizeSocketPath } from "../../utils/daemon-socket-path.js";
+
+export { normalizeSocketPath };
 
 const DAEMON_SOCKET_MODE = 0o600;
 const DAEMON_SOCKET_DIR_MODE = 0o700;
@@ -12,6 +15,8 @@ const DAEMON_SOCKET_RELEASE_GRACE_MS = 1000;
 const DAEMON_SOCKET_RELEASE_POLL_MS = 25;
 const DAEMON_SOCKET_LOCK_STALE_MS = 5000;
 const DAEMON_SOCKET_LOCK_UPDATE_MS = 1000;
+/** How long a supervisor's restart or stop marker stays fresh (see {@link daemonSupervisorIntentPath}). */
+export const DAEMON_SUPERVISOR_INTENT_TTL_MS = 60_000;
 
 export class DaemonSocketPathLease {
 	private released = false;
@@ -266,4 +271,108 @@ function canConnectToUnixSocket(socketPath: string): Promise<boolean> {
 
 function delay(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type DaemonSupervisorIntent = "restart" | "stop" | "stopped";
+
+/**
+ * Short-lived markers a supervisor leaves next to its socket so its workers can tell a planned exit from a crash. The
+ * file sits next to the socket, where every worker already knows to look.
+ * - `restart` (`relay daemon restart`): a successor is coming; workers wait for it to adopt them.
+ * - `stop` (a stop signal or `relay shutdown`): the daemon is being stopped on purpose; workers exit and never start a
+ *   replacement, even if the supervisor dies before it reaches them.
+ * - `stopped`: when the latest deliberate stop began. Written together with `stop`, but kept after a clean stop (the
+ *   next supervisor that becomes ready removes it), so a supervisor that was already waiting for the socket when the
+ *   stop began stands down instead of serving (see {@link hasDeliberateDaemonStopSince}).
+ * A supervisor that vanishes with neither `restart` nor `stop` fresh has crashed, and a worker starts a replacement.
+ */
+export function daemonSupervisorIntentPath(socketPath: string, intent: DaemonSupervisorIntent): string {
+	const normalized = normalizeSocketPath(socketPath);
+	const key = createHash("sha256").update(normalized).digest("hex").slice(0, 12);
+	return join(dirname(normalized), `.supervisor-${intent}-${key}.json`);
+}
+
+function writeDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent): void {
+	if (process.platform === "win32") {
+		return;
+	}
+	const record = { pid: process.pid, expiresAt: Date.now() + DAEMON_SUPERVISOR_INTENT_TTL_MS };
+	writeFileSync(daemonSupervisorIntentPath(socketPath, intent), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+}
+
+/** When a fresh marker was written (its expiry minus the TTL), or undefined when there is none or it has expired. */
+function freshDaemonSupervisorIntentWrittenAt(
+	socketPath: string,
+	intent: DaemonSupervisorIntent,
+	now: number,
+): number | undefined {
+	if (process.platform === "win32") {
+		return undefined;
+	}
+	try {
+		const record = JSON.parse(readFileSync(daemonSupervisorIntentPath(socketPath, intent), "utf8")) as unknown;
+		if (!record || typeof record !== "object") {
+			return undefined;
+		}
+		const expiresAt = (record as { expiresAt?: unknown }).expiresAt;
+		return typeof expiresAt === "number" && expiresAt > now && expiresAt <= now + DAEMON_SUPERVISOR_INTENT_TTL_MS
+			? expiresAt - DAEMON_SUPERVISOR_INTENT_TTL_MS
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function hasFreshDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent, now: number): boolean {
+	return freshDaemonSupervisorIntentWrittenAt(socketPath, intent, now) !== undefined;
+}
+
+function clearDaemonSupervisorIntent(socketPath: string, intent: DaemonSupervisorIntent): void {
+	if (process.platform === "win32") {
+		return;
+	}
+	rmSync(daemonSupervisorIntentPath(socketPath, intent), { force: true });
+}
+
+export function writeDaemonSupervisorRestartIntent(socketPath: string): void {
+	writeDaemonSupervisorIntent(socketPath, "restart");
+}
+
+export function hasFreshDaemonSupervisorRestartIntent(socketPath: string, now = Date.now()): boolean {
+	return hasFreshDaemonSupervisorIntent(socketPath, "restart", now);
+}
+
+export function clearDaemonSupervisorRestartIntent(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "restart");
+}
+
+/** Marks a deliberate stop: the stop marker for the workers, and the record of when the stop began. */
+export function writeDaemonSupervisorStopIntent(socketPath: string): void {
+	writeDaemonSupervisorIntent(socketPath, "stopped");
+	writeDaemonSupervisorIntent(socketPath, "stop");
+}
+
+export function hasFreshDaemonSupervisorStopIntent(socketPath: string, now = Date.now()): boolean {
+	return hasFreshDaemonSupervisorIntent(socketPath, "stop", now);
+}
+
+export function clearDaemonSupervisorStopIntent(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "stop");
+}
+
+/**
+ * Whether a deliberate stop of the daemon on this socket began after `since` (a supervisor's launch time). A
+ * supervisor that was launched before the stop and then waited for the socket lock must not take over: the daemon was
+ * stopped on purpose. One launched after the stop began (a client starting Relay again) serves. A crash writes neither
+ * marker, so a waiting supervisor still takes over after one.
+ */
+export function hasDeliberateDaemonStopSince(socketPath: string, since: number, now = Date.now()): boolean {
+	return (["stop", "stopped"] as const).some((intent) => {
+		const writtenAt = freshDaemonSupervisorIntentWrittenAt(socketPath, intent, now);
+		return writtenAt !== undefined && writtenAt > since;
+	});
+}
+
+export function clearDaemonSupervisorStoppedRecord(socketPath: string): void {
+	clearDaemonSupervisorIntent(socketPath, "stopped");
 }

@@ -247,7 +247,9 @@ describe("classifyClaudePlanResult: the spike's observed failures", () => {
 		const failure = claudePlanErrorToStreamFailure(err!);
 		expect(failure.info).toMatchObject({ kind: "auth", status: 401 });
 		expect(failure.message).toContain("Not logged in · Please run /login");
-		expect(failure.message).toContain("claude auth login");
+		expect(failure.message).toContain(
+			"Choose Claude Pro/Max in /login, or run `relay login claude`, to open the sign-in page.",
+		);
 	});
 
 	it("version too old: by the CLI's typed api_error, and by the wording", () => {

@@ -188,6 +188,8 @@ import {
 	type DaemonSocketIdentity,
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
+	hasFreshDaemonSupervisorRestartIntent,
+	hasFreshDaemonSupervisorStopIntent,
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
 	restrictDaemonSocketPath,
@@ -763,6 +765,12 @@ export class AgentDaemon {
 		}, delayMs);
 	}
 
+	/**
+	 * Tell a deliberate stop, a planned restart and a crash apart when the supervisor stops answering. A fresh stop
+	 * marker means the daemon is being stopped on purpose, so this worker stops too and never starts a supervisor. A
+	 * fresh restart marker means a successor is coming to adopt it, so it waits. Neither means the supervisor crashed,
+	 * so the worker starts a replacement that adopts the running workers.
+	 */
 	private async checkSupervisorAvailability(supervisorSocketPath: string): Promise<void> {
 		if (this.shuttingDown || this.hasAuthenticatedSupervisorConnection()) {
 			return;
@@ -772,6 +780,16 @@ export class AgentDaemon {
 			return;
 		}
 		if (await this.canConnectToSupervisor(supervisorSocketPath)) {
+			return;
+		}
+		if (hasFreshDaemonSupervisorStopIntent(supervisorSocketPath)) {
+			this.log(`supervisor on ${supervisorSocketPath} was stopped; stopping this worker`);
+			killTrackedDetachedChildren();
+			await this.shutdown(0);
+			return;
+		}
+		if (hasFreshDaemonSupervisorRestartIntent(supervisorSocketPath)) {
+			this.scheduleSupervisorAvailabilityCheck(supervisorSocketPath, 1000);
 			return;
 		}
 		await this.launchReplacementSupervisor(supervisorSocketPath);
@@ -928,6 +946,13 @@ export class AgentDaemon {
 				return;
 			}
 			if (await isDaemonShutdownAdmissionActive()) {
+				return;
+			}
+			// A stop or restart that began while the lease was taken still wins over a crash recovery.
+			if (
+				hasFreshDaemonSupervisorStopIntent(supervisorSocketPath) ||
+				hasFreshDaemonSupervisorRestartIntent(supervisorSocketPath)
+			) {
 				return;
 			}
 			const launch = createCliSubprocessLaunchSpec(["--mode", "daemon", "--daemon-socket", supervisorSocketPath]);

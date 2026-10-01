@@ -30,6 +30,7 @@ import {
 	claudePlanOverheadUsage,
 	SDK_OVERHEAD_USAGE_ENTRY,
 } from "../../src/core/claude-plan/overhead.js";
+import { ClaudePlanRuntimeError, type EnsureClaudeAgentSdkRuntimeOptions } from "../../src/core/claude-plan/runtime.js";
 import type { SdkMessage, SdkRateLimitEvent, SdkResultMessage } from "../../src/core/claude-plan/sdk-types.js";
 import {
 	configureClaudePlanSession,
@@ -85,19 +86,37 @@ describe("per-session stream settings", () => {
 		rmSync(agentDir, { recursive: true, force: true });
 	});
 
-	it("keeps two sessions of one process apart: only the interactive one is ever asked to install", async () => {
-		const asked: string[] = [];
+	it("keeps two sessions of one process apart: each says the one-time download where its person sees it", async () => {
+		const said: string[] = [];
+		const ensureRuntime = vi.fn(async (options: EnsureClaudeAgentSdkRuntimeOptions) => {
+			await options.consent({
+				sdkVersion: "0",
+				claudeCodeVersion: "0",
+				platform: "darwin-arm64",
+				installDir: agentDir,
+				binaryBytes: 1,
+			});
+			throw new ClaudePlanRuntimeError("npm_failed", "offline");
+		});
 		configureClaudePlanSession("interactive", {
 			agentDir,
 			env,
-			consent: async () => {
-				asked.push("interactive");
-				return false;
-			},
+			ensureRuntime,
+			onInstall: (event) => said.push(`interactive ${event.phase}: ${event.line}`),
 		});
 		// Configured last, as a daemon worker would configure a headless session after an interactive one.
-		configureClaudePlanSession("headless", { agentDir, env });
-		configureClaudePlanStream({ agentDir, env });
+		configureClaudePlanSession("headless", {
+			agentDir,
+			env,
+			ensureRuntime,
+			onInstall: (event) => said.push(`headless ${event.phase}`),
+		});
+		configureClaudePlanStream({
+			agentDir,
+			env,
+			ensureRuntime,
+			onInstall: (event) => said.push(`default ${event.phase}`),
+		});
 
 		const [headless, interactive, unknown] = await Promise.all([
 			streamClaudePlan(MODEL, ASK, { sessionId: "headless" }).result(),
@@ -105,35 +124,21 @@ describe("per-session stream settings", () => {
 			streamClaudePlan(MODEL, ASK, { sessionId: "never-configured" }).result(),
 		]);
 		const side = await streamClaudePlan(MODEL, ASK, { sessionId: "interactive#side" }).result();
-		expect(headless.errorMessage).toMatch(/not installed/);
-		expect(interactive.errorMessage).toMatch(/declined/);
-		// A side question runs under its parent's settings.
-		expect(side.errorMessage).toMatch(/declined/);
-		// A session nothing configured gets the process default, which never asks.
-		expect(unknown.errorMessage).toMatch(/not installed/);
-		expect(asked).toEqual(["interactive", "interactive"]);
+		for (const result of [headless, interactive, unknown, side]) {
+			expect(result.errorMessage).toMatch(/Couldn't get Claude ready/);
+		}
+		// Nobody was asked; each session's own listener heard its download, a side question its parent's.
+		expect(said.sort()).toEqual([
+			"default start",
+			"headless start",
+			"interactive start: Getting Claude ready (one-time, about 95 MB)…",
+			"interactive start: Getting Claude ready (one-time, about 95 MB)…",
+		]);
 
 		// Disposed: the session's settings are gone and its calls fall back to the default.
 		forgetClaudePlanSession("interactive");
-		const after = await streamClaudePlan(MODEL, ASK, { sessionId: "interactive" }).result();
-		expect(after.errorMessage).toMatch(/not installed/);
-		expect(asked).toHaveLength(2);
-	});
-
-	it("never gives the process default a consent callback, even when handed one", async () => {
-		let asked = 0;
-		const config = {
-			agentDir,
-			env,
-			consent: () => {
-				asked++;
-				return false;
-			},
-		};
-		configureClaudePlanStream(config);
-		const result = await streamClaudePlan(MODEL, ASK, { sessionId: "anyone" }).result();
-		expect(result.errorMessage).toMatch(/not installed/);
-		expect(asked).toBe(0);
+		await streamClaudePlan(MODEL, ASK, { sessionId: "interactive" }).result();
+		expect(said.filter((line) => line === "default start")).toHaveLength(2);
 	});
 });
 
