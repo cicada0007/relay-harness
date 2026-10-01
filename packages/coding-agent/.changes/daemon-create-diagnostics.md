@@ -1,0 +1,1 @@
+- Fixed `relay -p`, `--mode json` and `--mode rpc` silently continuing without an extension that failed to load when the session ran in the background daemon: they now print the same "Failed to load extension …" line as a run without the daemon and exit 1 before any request. Startup warnings, such as a custom model id, are printed too, and the run goes on.

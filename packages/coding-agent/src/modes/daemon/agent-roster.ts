@@ -41,6 +41,7 @@ export function classifySessionRosterStatus(
 	});
 }
 
+/** Diagnostics are not roster state; a session's startup diagnostics reach its creator on the create reply instead. */
 export type RosterSessionSummary = Omit<SessionSummary, "streamingMessage" | "sessionActions" | "diagnostics">;
 
 export interface WorkerRosterEntry {

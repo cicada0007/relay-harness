@@ -266,6 +266,14 @@ describe("daemon protocol helpers", () => {
 		expect(DAEMON_SCHEMA_REVISION).toBeGreaterThanOrEqual(16);
 	});
 
+	it("keeps create ungated while its reply gains the root's startup diagnostics", () => {
+		// Revision 28 fills the create reply's optional `diagnostics`. Older daemons omit it and older clients ignore
+		// it, so create stays legacy: gating it would stop new clients from creating sessions on older daemons.
+		expect(DAEMON_SCHEMA_REVISION).toBeGreaterThanOrEqual(28);
+		expect(DAEMON_COMMAND_COMPATIBILITY.create).toEqual({ minProtocol: 7 });
+		expect(DAEMON_OUTBOUND_COMPATIBILITY.response).toEqual({ minProtocol: 7 });
+	});
+
 	it("keeps refine failure events backward-compatible on the existing session event channel", () => {
 		const event: DaemonOutbound = {
 			type: "session_event",

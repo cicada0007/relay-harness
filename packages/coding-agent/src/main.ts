@@ -108,6 +108,7 @@ import {
 	ClientPromptStashStore,
 	createInteractiveModeLocalSessionHost,
 	createInteractiveModeUiServicesFromServices,
+	createReplyDiagnostics,
 	DaemonAgentConnection,
 	DaemonCapabilityUnavailableError,
 	DaemonClient,
@@ -1723,9 +1724,9 @@ export async function main(args: string[], options?: MainOptions) {
 			}
 			throw error;
 		}
-		const diagnostics = (summary.diagnostics ?? []).filter(
-			(diagnostic) => diagnostic.message !== untrustedProjectNotice,
-		);
+		// The daemon's create reply carries what the session reported as it started; print it and stop on an error
+		// exactly as an in-process run does, before any prompt reaches a provider.
+		const diagnostics = createReplyDiagnostics(summary, untrustedProjectNotice ? [untrustedProjectNotice] : []);
 		reportDiagnostics(diagnostics);
 		if (diagnostics.some((diagnostic) => diagnostic.type === "error")) {
 			await connection.dispose();

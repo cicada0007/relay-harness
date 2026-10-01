@@ -343,6 +343,12 @@ interface ResidentWorker {
 	rosterEpoch?: number;
 	rosterApplyChain?: Promise<void>;
 	rosterRepairPull?: Promise<void>;
+	/**
+	 * What the root session reported as it started in this incarnation (an extension that failed to load, a model
+	 * warning). Roster entries omit diagnostics, so the create reply carries these to the client, which prints them and
+	 * stops on an error exactly as an in-process run does. Kept in memory only: a supervisor restart forgets them.
+	 */
+	startupDiagnostics?: NonNullable<SessionSummary["diagnostics"]>;
 }
 
 interface SnapshotDuplicateValidation {
@@ -1724,7 +1730,7 @@ export class DaemonSupervisor {
 				if (!root) {
 					throw new Error("Session worker started without a root session");
 				}
-				return success(command.id, "create", this.publicSummary(worker, sessionSummaryFromRosterEntry(root)));
+				return success(command.id, "create", this.createReplySummary(worker, sessionSummaryFromRosterEntry(root)));
 			}
 			case "attach": {
 				const attached = await this.attachClient(client, command);
@@ -2912,6 +2918,8 @@ export class DaemonSupervisor {
 				throw new Error("Session worker did not preserve its assigned active session id");
 			}
 			this.writeRosterEntry(workerRosterEntryFromSummary(summary), worker);
+			// The roster entry drops diagnostics; keep this incarnation's for the create reply.
+			worker.startupDiagnostics = summary.diagnostics?.length ? [...summary.diagnostics] : undefined;
 			worker.descriptor.rootSessionId = summary.sessionId;
 			worker.descriptor.sessionFile = summary.sessionFile;
 			await this.subscribeWorker(worker, rootActiveSessionId);
@@ -4498,6 +4506,14 @@ export class DaemonSupervisor {
 			(summary.directAttachedClients ?? 0) +
 			[...this.clients].filter((client) => client.attachedActiveSessionIds.has(activeSessionId)).length
 		);
+	}
+
+	/** The root summary a create returns: the roster's view plus the diagnostics the root reported as it started. */
+	private createReplySummary(worker: ResidentWorker, rootSummary: SessionSummary): SessionSummary {
+		const summary = this.publicSummary(worker, rootSummary);
+		return worker.startupDiagnostics && worker.startupDiagnostics.length > 0
+			? { ...summary, diagnostics: [...worker.startupDiagnostics] }
+			: summary;
 	}
 
 	private publicSummary(worker: ResidentWorker, summary: SessionSummary): SessionSummary {
