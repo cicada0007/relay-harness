@@ -708,6 +708,7 @@ experiments.interrupt_while_parked = async () => {
 	const mark2 = pump.seen.length;
 	port.send(user("What happened?"));
 	const nextResult = await pump.waitFor(isResult, 30000, mark2);
+	const handlerSettledBeforeRelease = log[0]?.resolvedAt !== undefined;
 	release.resolve();
 	await sleep(1500);
 	const framesAfterLateRelease = pump.seen.slice(mark2).map((t) => summarize(t.message));
@@ -718,7 +719,7 @@ experiments.interrupt_while_parked = async () => {
 		interruptReturnedMs,
 		resultAfterInterrupt: resultAfterInterrupt?.message,
 		framesAfterInterrupt,
-		handlerResolvedBeforeLateRelease: log[0]?.resolvedAt !== undefined,
+		handlerSettledBeforeRelease,
 		nextResult: nextResult?.message,
 		framesAfterLateRelease,
 		requestCount: reqs.length,
