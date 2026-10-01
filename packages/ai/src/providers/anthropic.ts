@@ -42,7 +42,7 @@ import {
 	truncateRawPayload,
 } from "../utils/stream-failure.js";
 
-import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "./claude-thinking.js";
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude, isLowestEffortWhenOffClaude } from "./claude-thinking.js";
 import { resolveCloudflareBaseUrl } from "./cloudflare.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { adjustMaxTokensForThinking, buildBaseOptions } from "./simple-options.js";
@@ -737,7 +737,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages", AnthropicOpti
 };
 
 /**
- * Fable/Mythos models think every turn and reject an explicit
+ * Fable/Mythos 5+ and Opus/Sonnet 5.5+ think every turn and reject an explicit
  * `thinking: {type: "disabled"}` (and any sampling params) with a 400.
  */
 function isAlwaysOnAdaptiveThinkingModel(modelId: string): boolean {
@@ -796,6 +796,16 @@ export const streamSimpleAnthropic: StreamFunction<"anthropic-messages", SimpleS
 
 	const base = buildBaseOptions(model, options, apiKey);
 	if (!options?.reasoning || options.reasoning === "off") {
+		if (model.reasoning && isLowestEffortWhenOffClaude(model.id)) {
+			// Opus and Sonnet 5.5+ answer `disabled` with a 400, and leaving `thinking` out runs at the API's default
+			// effort (high), which spends a caller's small output budget (a summary, a Decider answer) on thinking.
+			// Run at the model's lowest level instead. Fable keeps leaving `thinking` out (buildParams).
+			return streamAnthropic(model, context, {
+				...base,
+				thinkingEnabled: true,
+				effort: mapThinkingLevelToEffort(model, "off"),
+			} satisfies AnthropicOptions);
+		}
 		return streamAnthropic(model, context, { ...base, thinkingEnabled: false } satisfies AnthropicOptions);
 	}
 
@@ -1112,11 +1122,17 @@ function convertMessages(
 						});
 						continue;
 					}
-					if (block.thinking.trim().length === 0) continue;
+					const signature = block.thinkingSignature?.trim() ? block.thinkingSignature : undefined;
+					if (block.thinking.trim().length === 0) {
+						// A signed block with no text (thinking display "omitted", or a progress update) is replayed as
+						// it came: the newest models reject a turn whose thinking blocks were dropped.
+						if (signature) blocks.push({ type: "thinking", thinking: "", signature });
+						continue;
+					}
 					// If thinking signature is missing/empty (e.g., from aborted stream),
 					// convert to plain text block without <thinking> tags to avoid API rejection
 					// and prevent Claude from mimicking the tags in responses
-					if (!block.thinkingSignature || block.thinkingSignature.trim().length === 0) {
+					if (!signature) {
 						blocks.push({
 							type: "text",
 							text: sanitizeSurrogates(block.thinking),
@@ -1125,7 +1141,7 @@ function convertMessages(
 						blocks.push({
 							type: "thinking",
 							thinking: sanitizeSurrogates(block.thinking),
-							signature: block.thinkingSignature,
+							signature,
 						});
 					}
 				} else if (block.type === "toolCall") {

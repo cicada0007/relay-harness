@@ -480,10 +480,8 @@ describe("spend by role, from a real run's events (PRO-04, D-54)", () => {
 			candidates: ["anthropic/claude-sonnet-5"],
 		});
 		expect(router?.tiers.decider).toMatchObject({ source: "chosen", model: "anthropic/claude-fable-5-1" });
-		// Catalogue ids only: the team's list less the models the catalogue does not list.
-		expect(router?.tiers.decider.candidates).toEqual(
-			TEAM_CANDIDATES.decider.filter((name) => !name.endsWith("gpt-5.6-astra")),
-		);
+		// Catalogue ids only: every model on the team's list is in the catalogue.
+		expect(router?.tiers.decider.candidates).toEqual([...TEAM_CANDIDATES.decider]);
 		// The comparison's price date is the price sheet's, sent once (PRO-05's pricing.asOf).
 		expect(router?.frontier).toEqual({ model: "anthropic/claude-fable-5-1" });
 		expect(snapshot.pricing?.asOf).toBe(MODEL_PRICES_AS_OF);

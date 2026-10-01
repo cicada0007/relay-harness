@@ -181,6 +181,82 @@ describe("Anthropic thinking disable payload", () => {
 		expect(payload.thinking).toBeUndefined();
 	});
 
+	// Fable never took `disabled`, so its no-reasoning calls (the Decider, /refine, compaction, summaries) keep the exact
+	// request v0.6.101 sent: no thinking and no effort, i.e. the API's default effort. Captured from v0.6.101.
+	it.each(["claude-fable-5", "claude-fable-5-1"] as const)(
+		"sends %s with thinking off exactly what v0.6.101 sent",
+		async (id) => {
+			const v0_6_101 = `{"model":"${id}","messages":[{"role":"user","content":[{"type":"text","text":"Hello","cache_control":{"type":"ephemeral"}}]}],"max_tokens":2048,"stream":true,"system":[{"type":"text","text":"Summarize.","cache_control":{"type":"ephemeral"}}]}`;
+			for (const reasoning of [undefined, "off"] as const) {
+				let captured: unknown;
+				const s = streamSimple(
+					{ ...getModel("anthropic", id), baseUrl: "http://127.0.0.1:9" },
+					{ systemPrompt: "Summarize.", messages: [{ role: "user", content: "Hello", timestamp: 1 }] },
+					{
+						maxTokens: 2048,
+						...(reasoning ? { reasoning } : {}),
+						apiKey: "fake-key",
+						onPayload: (payload) => {
+							captured = payload;
+							return payload;
+						},
+					},
+				);
+				await s.result();
+
+				expect(JSON.stringify(captured)).toBe(v0_6_101);
+			}
+		},
+	);
+
+	it("still sends thinking.type=disabled for Claude Opus 5 and Sonnet 5, which accept it", async () => {
+		for (const id of ["claude-opus-5", "claude-sonnet-5"] as const) {
+			const payload = await capturePayload(getModel("anthropic", id), { reasoning: "off" });
+
+			expect(payload.thinking).toEqual({ type: "disabled" });
+			expect(payload.output_config).toBeUndefined();
+		}
+	});
+
+	// Opus and Sonnet 5.5 answer `thinking: {type: "disabled"}` with a 400. Every caller that runs a model with thinking
+	// off must reach them at their lowest level instead: a side question (thinkingLevel "off"), compaction and the
+	// branch summary (completeSimple without reasoning), the queue's Decider, /refine and unstick.
+	describe.each(["claude-opus-5-5", "claude-sonnet-5-5"] as const)("%s with thinking off", (id) => {
+		it.each([
+			["no reasoning (completeSimple: compaction, Decider, refine, tree summary, unstick)", undefined],
+			["reasoning off (side question)", "off"],
+		] as const)("never sends thinking disabled: %s", async (_label, reasoning) => {
+			const payload = await capturePayload(getModel("anthropic", id), {
+				maxTokens: 2048,
+				...(reasoning ? { reasoning } : {}),
+			});
+
+			expect(payload.thinking?.type).not.toBe("disabled");
+			expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
+			expect(payload.output_config).toEqual({ effort: "low" });
+		});
+
+		it("drops temperature (sampling params are rejected)", async () => {
+			const payload = await capturePayload(getModel("anthropic", id), { temperature: 0 });
+
+			expect(payload.temperature).toBeUndefined();
+		});
+
+		it("keeps a chosen effort", async () => {
+			const payload = await capturePayload(getModel("anthropic", id), { reasoning: "xhigh" });
+
+			expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
+			expect(payload.output_config).toEqual({ effort: "xhigh" });
+		});
+	});
+
+	it("never sends thinking disabled to a later Opus or Sonnet the catalogue brings between releases", async () => {
+		const payload = await capturePayload({ ...getModel("anthropic", "claude-sonnet-5-5"), id: "claude-sonnet-5-6" });
+
+		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
+		expect(payload.output_config).toEqual({ effort: "low" });
+	});
+
 	it("uses adaptive thinking with effort=xhigh for Claude Fable 5", async () => {
 		const payload = await capturePayload(getModel("anthropic", "claude-fable-5"), { reasoning: "xhigh" });
 

@@ -4,7 +4,7 @@
 import type { Model } from "./types.js";
 
 /** The day these prices were read from upstream's model catalogue (UTC). The panel shows it beside spend. */
-export const MODEL_PRICES_AS_OF = "2026-09-25";
+export const MODEL_PRICES_AS_OF = "2026-10-01";
 export const MODELS = {
 	"amazon-bedrock": {
 		"amazon.nova-2-lite-v1:0": {
@@ -1098,6 +1098,24 @@ export const MODELS = {
 			contextWindow: 1000000,
 			maxTokens: 128000,
 		} satisfies Model<"bedrock-converse-stream">,
+		"global.anthropic.claude-sonnet-5-5": {
+			id: "global.anthropic.claude-sonnet-5-5",
+			name: "Claude Sonnet 5.5 (Global)",
+			api: "bedrock-converse-stream",
+			provider: "amazon-bedrock",
+			baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
+			reasoning: true,
+			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			input: ["text", "image"],
+			cost: {
+				input: 2,
+				output: 10,
+				cacheRead: 0.2,
+				cacheWrite: 2.5,
+			},
+			contextWindow: 1000000,
+			maxTokens: 128000,
+		} satisfies Model<"bedrock-converse-stream">,
 		"global.openai.gpt-5.6-luna": {
 			id: "global.openai.gpt-5.6-luna",
 			name: "GPT-5.6 Luna (Global)",
@@ -1495,7 +1513,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 204800,
+			contextWindow: 196608,
 			maxTokens: 131072,
 		} satisfies Model<"bedrock-converse-stream">,
 		"minimax.minimax-m2.5": {
@@ -1529,7 +1547,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 256000,
+			contextWindow: 262144,
 			maxTokens: 8192,
 		} satisfies Model<"bedrock-converse-stream">,
 		"mistral.magistral-small-2509": {
@@ -1614,7 +1632,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 256000,
+			contextWindow: 262144,
 			maxTokens: 8192,
 		} satisfies Model<"bedrock-converse-stream">,
 		"mistral.pixtral-large-2502-v1:0": {
@@ -1682,7 +1700,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 262143,
+			contextWindow: 262144,
 			maxTokens: 16000,
 		} satisfies Model<"bedrock-converse-stream">,
 		"moonshotai.kimi-k2.5": {
@@ -1699,7 +1717,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 262143,
+			contextWindow: 262144,
 			maxTokens: 16384,
 		} satisfies Model<"bedrock-converse-stream">,
 		"nvidia.nemotron-nano-12b-v2": {
@@ -1716,7 +1734,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 128000,
+			contextWindow: 131072,
 			maxTokens: 8192,
 		} satisfies Model<"bedrock-converse-stream">,
 		"nvidia.nemotron-nano-3-30b": {
@@ -1785,7 +1803,7 @@ export const MODELS = {
 				cacheRead: 0.275,
 				cacheWrite: 0,
 			},
-			contextWindow: 272000,
+			contextWindow: 1000000,
 			maxTokens: 128000,
 		} satisfies Model<"bedrock-converse-stream">,
 		"openai.gpt-5.5": {
@@ -1803,7 +1821,7 @@ export const MODELS = {
 				cacheRead: 0.55,
 				cacheWrite: 0,
 			},
-			contextWindow: 272000,
+			contextWindow: 1000000,
 			maxTokens: 128000,
 		} satisfies Model<"bedrock-converse-stream">,
 		"openai.gpt-5.6-luna": {
@@ -1892,8 +1910,8 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 128000,
-			maxTokens: 16384,
+			contextWindow: 131072,
+			maxTokens: 131072,
 		} satisfies Model<"bedrock-converse-stream">,
 		"openai.gpt-oss-120b-1:0": {
 			id: "openai.gpt-oss-120b-1:0",
@@ -1910,8 +1928,8 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 128000,
-			maxTokens: 16384,
+			contextWindow: 131072,
+			maxTokens: 128000,
 		} satisfies Model<"bedrock-converse-stream">,
 		"openai.gpt-oss-20b": {
 			id: "openai.gpt-oss-20b",
@@ -1928,8 +1946,8 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 128000,
-			maxTokens: 16384,
+			contextWindow: 131072,
+			maxTokens: 131072,
 		} satisfies Model<"bedrock-converse-stream">,
 		"openai.gpt-oss-20b-1:0": {
 			id: "openai.gpt-oss-20b-1:0",
@@ -1946,8 +1964,8 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 128000,
-			maxTokens: 16384,
+			contextWindow: 131072,
+			maxTokens: 128000,
 		} satisfies Model<"bedrock-converse-stream">,
 		"openai.gpt-oss-safeguard-120b": {
 			id: "openai.gpt-oss-safeguard-120b",
@@ -2728,7 +2746,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 204800,
+			contextWindow: 202752,
 			maxTokens: 131072,
 		} satisfies Model<"bedrock-converse-stream">,
 		"zai.glm-4.7-flash": {
@@ -2745,7 +2763,7 @@ export const MODELS = {
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
-			contextWindow: 200000,
+			contextWindow: 202752,
 			maxTokens: 131072,
 		} satisfies Model<"bedrock-converse-stream">,
 		"zai.glm-5": {
@@ -3033,6 +3051,24 @@ export const MODELS = {
 			contextWindow: 1000000,
 			maxTokens: 128000,
 		} satisfies Model<"anthropic-messages">,
+		"claude-sonnet-5-5": {
+			id: "claude-sonnet-5-5",
+			name: "Claude Sonnet 5.5",
+			api: "anthropic-messages",
+			provider: "anthropic",
+			baseUrl: "https://api.anthropic.com",
+			reasoning: true,
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			input: ["text", "image"],
+			cost: {
+				input: 2,
+				output: 10,
+				cacheRead: 0.2,
+				cacheWrite: 2.5,
+			},
+			contextWindow: 1000000,
+			maxTokens: 128000,
+		} satisfies Model<"anthropic-messages">,
 	},
 	"azure-openai-responses": {
 		"gpt-4": {
@@ -3293,7 +3329,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 400000,
-			maxTokens: 272000,
+			maxTokens: 128000,
 		} satisfies Model<"azure-openai-responses">,
 		"gpt-5.1": {
 			id: "gpt-5.1",
@@ -4617,6 +4653,7 @@ export const MODELS = {
 			baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
 			compat: {"sendSessionAffinityHeaders":true},
 			reasoning: true,
+			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.2,
@@ -4758,7 +4795,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1000000,
-			maxTokens: 384000,
+			maxTokens: 393216,
 		} satisfies Model<"openai-completions">,
 		"deepseek-v4-pro": {
 			id: "deepseek-v4-pro",
@@ -4777,7 +4814,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1000000,
-			maxTokens: 384000,
+			maxTokens: 393216,
 		} satisfies Model<"openai-completions">,
 	},
 	"fireworks": {
@@ -6119,7 +6156,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 65536,
+			maxTokens: 65535,
 		} satisfies Model<"google-vertex">,
 		"gemini-2.5-flash-lite-preview-09-2025": {
 			id: "gemini-2.5-flash-lite-preview-09-2025",
@@ -8532,7 +8569,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 131072,
+			maxTokens: 1048576,
 		} satisfies Model<"openai-completions">,
 	},
 	"moonshotai-cn": {
@@ -8715,7 +8752,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 131072,
+			maxTokens: 1048576,
 		} satisfies Model<"openai-completions">,
 	},
 	"openai": {
@@ -11532,7 +11569,7 @@ export const MODELS = {
 				cacheRead: 0.19999999999999998,
 				cacheWrite: 0,
 			},
-			contextWindow: 1048576,
+			contextWindow: 131072,
 			maxTokens: 32768,
 		} satisfies Model<"openai-completions">,
 		"aion-labs/aion-3.0": {
@@ -11551,7 +11588,7 @@ export const MODELS = {
 				cacheRead: 0.75,
 				cacheWrite: 0,
 			},
-			contextWindow: 1048576,
+			contextWindow: 131072,
 			maxTokens: 32768,
 		} satisfies Model<"openai-completions">,
 		"aion-labs/aion-3.0-mini": {
@@ -11570,7 +11607,7 @@ export const MODELS = {
 				cacheRead: 0.18,
 				cacheWrite: 0,
 			},
-			contextWindow: 1048576,
+			contextWindow: 131072,
 			maxTokens: 32768,
 		} satisfies Model<"openai-completions">,
 		"amazon/nova-2-lite-v1": {
@@ -12162,13 +12199,13 @@ export const MODELS = {
 			reasoning: false,
 			input: ["text"],
 			cost: {
-				input: 0.32,
-				output: 0.8899999999999999,
+				input: 0.2574,
+				output: 1.0287,
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 163840,
-			maxTokens: 16384,
+			maxTokens: 16000,
 		} satisfies Model<"openai-completions">,
 		"deepseek/deepseek-chat-v3-0324": {
 			id: "deepseek/deepseek-chat-v3-0324",
@@ -12179,9 +12216,9 @@ export const MODELS = {
 			reasoning: false,
 			input: ["text"],
 			cost: {
-				input: 0.25,
-				output: 1,
-				cacheRead: 0,
+				input: 0.29,
+				output: 1.1400000000000001,
+				cacheRead: 0.11,
 				cacheWrite: 0,
 			},
 			contextWindow: 163840,
@@ -12257,11 +12294,11 @@ export const MODELS = {
 			cost: {
 				input: 0.27,
 				output: 1,
-				cacheRead: 0.135,
+				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 163840,
-			maxTokens: 32768,
+			maxTokens: 147456,
 		} satisfies Model<"openai-completions">,
 		"deepseek/deepseek-v3.2": {
 			id: "deepseek/deepseek-v3.2",
@@ -12274,9 +12311,9 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 0.26899999999999996,
-				output: 0.39999999999999997,
-				cacheRead: 0.13449999999999998,
+				input: 0.28,
+				output: 0.42,
+				cacheRead: 0.028,
 				cacheWrite: 0,
 			},
 			contextWindow: 163840,
@@ -12293,13 +12330,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 0.27,
-				output: 0.41,
-				cacheRead: 0,
+				input: 0.13440000000000002,
+				output: 0.2016,
+				cacheRead: 0.06720000000000001,
 				cacheWrite: 0,
 			},
 			contextWindow: 163840,
-			maxTokens: 65536,
+			maxTokens: 147456,
 		} satisfies Model<"openai-completions">,
 		"deepseek/deepseek-v4-flash": {
 			id: "deepseek/deepseek-v4-flash",
@@ -12312,13 +12349,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max","max":null},
 			input: ["text"],
 			cost: {
-				input: 0.049,
-				output: 0.098,
-				cacheRead: 0.0098,
+				input: 0.060759999999999995,
+				output: 0.12151999999999999,
+				cacheRead: 0.012152,
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 384000,
+			maxTokens: 131072,
 		} satisfies Model<"openai-completions">,
 		"deepseek/deepseek-v4-flash-0731": {
 			id: "deepseek/deepseek-v4-flash-0731",
@@ -12331,8 +12368,8 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max","max":null},
 			input: ["text"],
 			cost: {
-				input: 0.04,
-				output: 0.64,
+				input: 0.020999999999999998,
+				output: 0.32,
 				cacheRead: 0.016,
 				cacheWrite: 0,
 			},
@@ -12350,13 +12387,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max","max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 0.22,
-				output: 0.66,
-				cacheRead: 0.007,
+				input: 0.44,
+				output: 1.32,
+				cacheRead: 0.014,
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 943718,
+			maxTokens: 943717,
 		} satisfies Model<"openai-completions">,
 		"deepseek/deepseek-v4-pro": {
 			id: "deepseek/deepseek-v4-pro",
@@ -12369,9 +12406,9 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max","max":null},
 			input: ["text"],
 			cost: {
-				input: 0.892272,
-				output: 1.784544,
-				cacheRead: 0.07435599999999999,
+				input: 0.7829999999999999,
+				output: 1.5659999999999998,
+				cacheRead: 0.06525,
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
@@ -12388,13 +12425,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max","max":null},
 			input: ["text"],
 			cost: {
-				input: 1.32,
-				output: 3.9600000000000004,
-				cacheRead: 0.044,
+				input: 0.3981,
+				output: 4.199999999999999,
+				cacheRead: 0.3185,
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 384000,
+			maxTokens: 943718,
 		} satisfies Model<"openai-completions">,
 		"deepseek/deepseek-v4.1-flash": {
 			id: "deepseek/deepseek-v4.1-flash",
@@ -12413,7 +12450,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 384000,
+			maxTokens: 943718,
 		} satisfies Model<"openai-completions">,
 		"dots-studio/dots-3-note-preview:free": {
 			id: "dots-studio/dots-3-note-preview:free",
@@ -13281,13 +13318,13 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 0.255,
-				output: 1.02,
+				input: 0.3,
+				output: 1.2,
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 204800,
-			maxTokens: 131072,
+			maxTokens: 176947,
 		} satisfies Model<"openai-completions">,
 		"minimax/minimax-m2.1": {
 			id: "minimax/minimax-m2.1",
@@ -13777,9 +13814,9 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 0.95,
-				output: 4,
-				cacheRead: 0.16,
+				input: 0.65,
+				output: 3.41,
+				cacheRead: 0.15,
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
@@ -13796,7 +13833,7 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 0.7062,
+				input: 0.6562,
 				output: 3.3000000000000003,
 				cacheRead: 0.18,
 				cacheWrite: 0,
@@ -14017,13 +14054,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 0.07,
+				input: 0.08,
 				output: 0.19999999999999998,
 				cacheRead: 0.04,
 				cacheWrite: 0,
 			},
-			contextWindow: 262144,
-			maxTokens: 235929,
+			contextWindow: 1000000,
+			maxTokens: 32768,
 		} satisfies Model<"openai-completions">,
 		"nvidia/nemotron-3.5-lightning:free": {
 			id: "nvidia/nemotron-3.5-lightning:free",
@@ -14705,10 +14742,10 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
-				input: 2,
-				output: 10,
-				cacheRead: 0.19999999999999998,
-				cacheWrite: 2.5,
+				input: 4,
+				output: 20,
+				cacheRead: 0.39999999999999997,
+				cacheWrite: 5,
 			},
 			contextWindow: 1050000,
 			maxTokens: 128000,
@@ -15391,13 +15428,13 @@ export const MODELS = {
 			reasoning: false,
 			input: ["text"],
 			cost: {
-				input: 0.04815,
-				output: 0.19305,
+				input: 0.09999999999999999,
+				output: 0.3,
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
-			maxTokens: 32000,
+			maxTokens: 235929,
 		} satisfies Model<"openai-completions">,
 		"qwen/qwen3-30b-a3b-thinking-2507": {
 			id: "qwen/qwen3-30b-a3b-thinking-2507",
@@ -15586,13 +15623,13 @@ export const MODELS = {
 			reasoning: false,
 			input: ["text"],
 			cost: {
-				input: 0.09,
+				input: 0.09999999999999999,
 				output: 1.1,
-				cacheRead: 0,
+				cacheRead: 0.07,
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
-			maxTokens: 16384,
+			maxTokens: 235929,
 		} satisfies Model<"openai-completions">,
 		"qwen/qwen3-next-80b-a3b-thinking": {
 			id: "qwen/qwen3-next-80b-a3b-thinking",
@@ -15658,13 +15695,13 @@ export const MODELS = {
 			reasoning: false,
 			input: ["text", "image"],
 			cost: {
-				input: 0.13,
-				output: 0.52,
+				input: 0.15,
+				output: 0.6,
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
-			maxTokens: 32768,
+			maxTokens: 16384,
 		} satisfies Model<"openai-completions">,
 		"qwen/qwen3-vl-30b-a3b-thinking": {
 			id: "qwen/qwen3-vl-30b-a3b-thinking",
@@ -15755,7 +15792,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
-			maxTokens: 65536,
+			maxTokens: 235929,
 		} satisfies Model<"openai-completions">,
 		"qwen/qwen3.5-27b": {
 			id: "qwen/qwen3.5-27b",
@@ -15787,13 +15824,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 0.3125,
-				output: 1.25,
-				cacheRead: 0.15625,
+				input: 0.1625,
+				output: 1.3,
+				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
-			maxTokens: 16384,
+			maxTokens: 65536,
 		} satisfies Model<"openai-completions">,
 		"qwen/qwen3.5-397b-a17b": {
 			id: "qwen/qwen3.5-397b-a17b",
@@ -15902,12 +15939,12 @@ export const MODELS = {
 			input: ["text", "image"],
 			cost: {
 				input: 0.32,
-				output: 2.7,
-				cacheRead: 0.15,
+				output: 3.1999999999999997,
+				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 262144,
-			maxTokens: 262140,
+			maxTokens: 81920,
 		} satisfies Model<"openai-completions">,
 		"qwen/qwen3.6-35b-a3b": {
 			id: "qwen/qwen3.6-35b-a3b",
@@ -16325,7 +16362,7 @@ export const MODELS = {
 				cacheRead: 0.16999999999999998,
 				cacheWrite: 0,
 			},
-			contextWindow: 1048576,
+			contextWindow: 524288,
 			maxTokens: 471859,
 		} satisfies Model<"openai-completions">,
 		"thinkingmachines/inkling-small": {
@@ -16343,7 +16380,7 @@ export const MODELS = {
 				cacheRead: 0.09999999999999999,
 				cacheWrite: 0,
 			},
-			contextWindow: 1048576,
+			contextWindow: 524288,
 			maxTokens: 262144,
 		} satisfies Model<"openai-completions">,
 		"thinkingmachines/inkling-small:free": {
@@ -16503,9 +16540,9 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 1.5999999999999999,
-				output: 4.8,
-				cacheRead: 0.39999999999999997,
+				input: 2,
+				output: 6,
+				cacheRead: 0.5,
 				cacheWrite: 0,
 			},
 			contextWindow: 500000,
@@ -16674,9 +16711,9 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 0.39999999999999997,
-				output: 1.75,
-				cacheRead: 0.08,
+				input: 0.6,
+				output: 2.2,
+				cacheRead: 0.11,
 				cacheWrite: 0,
 			},
 			contextWindow: 204800,
@@ -16750,13 +16787,13 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 0.966,
-				output: 3.036,
-				cacheRead: 0.1794,
+				input: 0.9646,
+				output: 3.0316,
+				cacheRead: 0.17914,
 				cacheWrite: 0,
 			},
 			contextWindow: 204800,
-			maxTokens: 128000,
+			maxTokens: 131072,
 		} satisfies Model<"openai-completions">,
 		"z-ai/glm-5.2": {
 			id: "z-ai/glm-5.2",
@@ -16804,13 +16841,13 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text"],
 			cost: {
-				input: 0.6537999999999999,
-				output: 2.0547999999999997,
-				cacheRead: 0.12142000000000001,
+				input: 1.4,
+				output: 4.4,
+				cacheRead: 0.26,
 				cacheWrite: 0,
 			},
 			contextWindow: 1310720,
-			maxTokens: 131072,
+			maxTokens: 943717,
 		} satisfies Model<"openai-completions">,
 		"z-ai/glm-5.3-flash": {
 			id: "z-ai/glm-5.3-flash",
@@ -16824,11 +16861,11 @@ export const MODELS = {
 			cost: {
 				input: 0.15,
 				output: 0.5,
-				cacheRead: 0.049999999999999996,
+				cacheRead: 0.03,
 				cacheWrite: 0,
 			},
 			contextWindow: 1310720,
-			maxTokens: 943718,
+			maxTokens: 943717,
 		} satisfies Model<"openai-completions">,
 		"z-ai/glm-5v-turbo": {
 			id: "z-ai/glm-5v-turbo",
@@ -16911,7 +16948,7 @@ export const MODELS = {
 			provider: "openrouter",
 			baseUrl: "https://openrouter.ai/api/v1",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 2,
@@ -16933,9 +16970,9 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"max","max":null},
 			input: ["text"],
 			cost: {
-				input: 0.03,
-				output: 0.7999999999999999,
-				cacheRead: 0.008,
+				input: 0.020999999999999998,
+				output: 0.32,
+				cacheRead: 0.016,
 				cacheWrite: 0,
 			},
 			contextWindow: 1310720,
@@ -16987,9 +17024,9 @@ export const MODELS = {
 			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text", "image"],
 			cost: {
-				input: 1.4989,
-				output: 10.758,
-				cacheRead: 0.3,
+				input: 0.875,
+				output: 11.2,
+				cacheRead: 0.29,
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
@@ -17041,9 +17078,9 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 1.5999999999999999,
-				output: 4.8,
-				cacheRead: 0.39999999999999997,
+				input: 2,
+				output: 6,
+				cacheRead: 0.5,
 				cacheWrite: 0,
 			},
 			contextWindow: 500000,
@@ -17059,13 +17096,13 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text", "image"],
 			cost: {
-				input: 0.075,
-				output: 0.25,
-				cacheRead: 0.015,
+				input: 0.045,
+				output: 0.14,
+				cacheRead: 0.01,
 				cacheWrite: 0,
 			},
 			contextWindow: 1310720,
-			maxTokens: 943718,
+			maxTokens: 128000,
 		} satisfies Model<"openai-completions">,
 		"~z-ai/glm-latest": {
 			id: "~z-ai/glm-latest",
@@ -17077,13 +17114,13 @@ export const MODELS = {
 			thinkingLevelMap: {"off":null,"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text"],
 			cost: {
-				input: 0.6537999999999999,
-				output: 2.0547999999999997,
-				cacheRead: 0.12142000000000001,
+				input: 0.1785,
+				output: 2.8049999999999997,
+				cacheRead: 0.146625,
 				cacheWrite: 0,
 			},
 			contextWindow: 1310720,
-			maxTokens: 131072,
+			maxTokens: 943718,
 		} satisfies Model<"openai-completions">,
 	},
 	"vercel-ai-gateway": {
@@ -17111,6 +17148,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.22,
@@ -17400,6 +17438,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 0.1,
@@ -17417,10 +17456,11 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 0.4,
-				output: 2.5,
+				output: 2.4,
 				cacheRead: 0.04,
 				cacheWrite: 0.5,
 			},
@@ -17442,7 +17482,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 256000,
-			maxTokens: 256000,
+			maxTokens: 65536,
 		} satisfies Model<"anthropic-messages">,
 		"alibaba/qwen3.6-plus": {
 			id: "alibaba/qwen3.6-plus",
@@ -17451,6 +17491,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 0.5,
@@ -17468,6 +17509,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 0.03,
@@ -17485,6 +17527,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text"],
 			cost: {
 				input: 2.5,
@@ -17502,6 +17545,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 0.4,
@@ -17555,6 +17599,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":null,"xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.15,
@@ -17634,7 +17679,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1000000,
-			maxTokens: 1000000,
+			maxTokens: 65535,
 		} satisfies Model<"anthropic-messages">,
 		"amazon/nova-lite": {
 			id: "amazon/nova-lite",
@@ -17772,7 +17817,7 @@ export const MODELS = {
 				cacheWrite: 18.75,
 			},
 			contextWindow: 200000,
-			maxTokens: 8192,
+			maxTokens: 32000,
 		} satisfies Model<"anthropic-messages">,
 		"anthropic/claude-opus-4.5": {
 			id: "anthropic/claude-opus-4.5",
@@ -17781,6 +17826,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -17798,7 +17844,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -17816,7 +17862,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -17834,7 +17880,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -17852,7 +17898,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 10,
@@ -17870,7 +17916,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -17888,7 +17934,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 10,
@@ -17950,7 +17996,7 @@ export const MODELS = {
 				cacheWrite: 3.75,
 			},
 			contextWindow: 1000000,
-			maxTokens: 8192,
+			maxTokens: 64000,
 		} satisfies Model<"anthropic-messages">,
 		"anthropic/claude-sonnet-4.5": {
 			id: "anthropic/claude-sonnet-4.5",
@@ -17976,7 +18022,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 3,
@@ -17994,7 +18040,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 2,
@@ -18012,10 +18058,11 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.25,
-				output: 0.8999999999999999,
+				output: 0.9,
 				cacheRead: 0,
 				cacheWrite: 0,
 			},
@@ -18055,7 +18102,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 256000,
-			maxTokens: 64000,
+			maxTokens: 32768,
 		} satisfies Model<"anthropic-messages">,
 		"cohere/command-a": {
 			id: "cohere/command-a",
@@ -18098,6 +18145,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.25,
@@ -18115,6 +18163,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.27,
@@ -18123,7 +18172,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 131072,
-			maxTokens: 65536,
+			maxTokens: 32768,
 		} satisfies Model<"anthropic-messages">,
 		"deepseek/deepseek-v3.2": {
 			id: "deepseek/deepseek-v3.2",
@@ -18149,6 +18198,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.62,
@@ -18166,7 +18216,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.13,
@@ -18184,6 +18234,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.076,
@@ -18201,12 +18252,12 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 0.22,
-				output: 0.66,
-				cacheRead: 0.007,
+				input: 0.2156,
+				output: 0.6468,
+				cacheRead: 0.0068,
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
@@ -18219,7 +18270,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text"],
 			cost: {
 				input: 0.66,
@@ -18237,7 +18288,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text"],
 			cost: {
 				input: 0.66,
@@ -18289,6 +18340,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.1,
@@ -18297,7 +18349,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1048576,
-			maxTokens: 65536,
+			maxTokens: 65535,
 		} satisfies Model<"anthropic-messages">,
 		"google/gemini-2.5-pro": {
 			id: "google/gemini-2.5-pro",
@@ -18323,7 +18375,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.5,
@@ -18341,7 +18393,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.25,
@@ -18359,7 +18411,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 2,
@@ -18377,7 +18429,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.5,
@@ -18395,7 +18447,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.3,
@@ -18413,7 +18465,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.75,
@@ -18431,7 +18483,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.75,
@@ -18440,7 +18492,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1000000,
-			maxTokens: 65536,
+			maxTokens: 65535,
 		} satisfies Model<"anthropic-messages">,
 		"google/gemini-3.8-flash": {
 			id: "google/gemini-3.8-flash",
@@ -18449,6 +18501,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.75,
@@ -18457,7 +18510,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 1000000,
-			maxTokens: 65536,
+			maxTokens: 65535,
 		} satisfies Model<"anthropic-messages">,
 		"google/gemma-4-26b-a4b-it": {
 			id: "google/gemma-4-26b-a4b-it",
@@ -18509,7 +18562,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 128000,
-			maxTokens: 128000,
+			maxTokens: 50000,
 		} satisfies Model<"anthropic-messages">,
 		"inception/mercury-2.5": {
 			id: "inception/mercury-2.5",
@@ -18571,9 +18624,9 @@ export const MODELS = {
 			reasoning: true,
 			input: ["text"],
 			cost: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
+				input: 0.06,
+				output: 0.18,
+				cacheRead: 0.012,
 				cacheWrite: 0,
 			},
 			contextWindow: 256000,
@@ -18603,6 +18656,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0,
@@ -18620,6 +18674,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0,
@@ -18808,7 +18863,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.35,
@@ -18844,6 +18899,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -18879,7 +18935,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -18923,7 +18979,7 @@ export const MODELS = {
 				cacheWrite: 0.375,
 			},
 			contextWindow: 205000,
-			maxTokens: 205000,
+			maxTokens: 196608,
 		} satisfies Model<"anthropic-messages">,
 		"minimax/minimax-m2.1": {
 			id: "minimax/minimax-m2.1",
@@ -19307,6 +19363,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.47,
@@ -19358,11 +19415,12 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.95,
 				output: 4,
-				cacheRead: 0.16,
+				cacheRead: 0.19,
 				cacheWrite: 0,
 			},
 			contextWindow: 256000,
@@ -19375,6 +19433,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.9,
@@ -19392,7 +19451,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":null,"xhigh":null,"max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 3,
@@ -19410,7 +19469,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 4.5,
@@ -19445,6 +19504,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.15,
@@ -19462,6 +19522,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":null,"medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 0.6,
@@ -19860,7 +19921,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -19878,7 +19939,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -19896,7 +19957,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.25,
@@ -19914,7 +19975,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -19932,6 +19993,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 2.5,
@@ -19949,7 +20011,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.75,
@@ -19967,7 +20029,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.75,
@@ -19985,7 +20047,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 3.5,
@@ -20021,7 +20083,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.75,
@@ -20039,7 +20101,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 3.5,
@@ -20057,7 +20119,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 2.5,
@@ -20075,7 +20137,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -20093,7 +20155,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.75,
@@ -20111,7 +20173,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.5,
@@ -20129,7 +20191,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.2,
@@ -20147,7 +20209,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 30,
@@ -20165,7 +20227,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -20183,7 +20245,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 12.5,
@@ -20327,7 +20389,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 10,
@@ -20345,7 +20407,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
 				input: 20,
@@ -20368,7 +20430,7 @@ export const MODELS = {
 			cost: {
 				input: 0.1,
 				output: 0.5,
-				cacheRead: 0,
+				cacheRead: 0.1,
 				cacheWrite: 0,
 			},
 			contextWindow: 131072,
@@ -20595,6 +20657,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 5,
@@ -20612,6 +20675,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.95,
@@ -20646,6 +20710,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 0.2,
@@ -20663,6 +20728,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -20680,6 +20746,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -20731,6 +20798,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -20748,6 +20816,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1.25,
@@ -20801,7 +20870,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 2,
@@ -20819,12 +20888,12 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
+			thinkingLevelMap: {"minimal":null,"low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":null},
 			input: ["text", "image"],
 			cost: {
-				input: 1.2,
-				output: 3.6,
-				cacheRead: 0.3,
+				input: 2,
+				output: 6,
+				cacheRead: 0.5,
 				cacheWrite: 0,
 			},
 			contextWindow: 500000,
@@ -20837,6 +20906,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text", "image"],
 			cost: {
 				input: 1,
@@ -20947,7 +21017,7 @@ export const MODELS = {
 			thinkingLevelMap: {"off":"none","minimal":"minimal","low":"low","medium":"medium","high":"high","xhigh":"xhigh","max":"max"},
 			input: ["text", "image"],
 			cost: {
-				input: 0.5,
+				input: 0.45,
 				output: 1.2,
 				cacheRead: 0.1,
 				cacheWrite: 0,
@@ -21085,7 +21155,7 @@ export const MODELS = {
 			cost: {
 				input: 0.6,
 				output: 2.2,
-				cacheRead: 0.12,
+				cacheRead: 0,
 				cacheWrite: 0,
 			},
 			contextWindow: 200000,
@@ -21157,7 +21227,7 @@ export const MODELS = {
 				cacheWrite: 0,
 			},
 			contextWindow: 202800,
-			maxTokens: 131100,
+			maxTokens: 131072,
 		} satisfies Model<"anthropic-messages">,
 		"zai/glm-5.1": {
 			id: "zai/glm-5.1",
@@ -21183,7 +21253,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":null,"medium":null,"high":"high","xhigh":null,"max":"max"},
 			input: ["text"],
 			cost: {
 				input: 0.8,
@@ -21201,12 +21271,12 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":null,"medium":null,"high":"high","xhigh":"xhigh","max":null},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
-				input: 2.1,
-				output: 6.6,
-				cacheRead: 0.21,
+				input: 2.8,
+				output: 8.8,
+				cacheRead: 0.56,
 				cacheWrite: 0,
 			},
 			contextWindow: 1000000,
@@ -21237,7 +21307,7 @@ export const MODELS = {
 			provider: "vercel-ai-gateway",
 			baseUrl: "https://ai-gateway.vercel.sh",
 			reasoning: true,
-			thinkingLevelMap: {"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null,"max":"max"},
+			thinkingLevelMap: {"off":"none","minimal":null,"low":"low","medium":"medium","high":"high","xhigh":null,"max":null},
 			input: ["text"],
 			cost: {
 				input: 2.1,

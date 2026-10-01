@@ -44,7 +44,7 @@ import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { recordStreamFailure, streamFailureFromStopReason } from "../utils/stream-failure.js";
-import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "./claude-thinking.js";
+import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude, isLowestEffortWhenOffClaude } from "./claude-thinking.js";
 import { adjustMaxTokensForThinking, buildBaseOptions, clampReasoning } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
 
@@ -317,7 +317,17 @@ export const streamSimpleBedrock: StreamFunction<"bedrock-converse-stream", Simp
 ): AssistantMessageEventStream => {
 	const base = buildBaseOptions(model, options, undefined);
 	if (!options?.reasoning || options.reasoning === "off") {
-		return streamBedrock(model, context, { ...base, reasoning: undefined } satisfies BedrockOptions);
+		// Opus and Sonnet 5.5+ cannot turn thinking off, and without a level run at the default effort (high): use
+		// their lowest. Fable keeps sending no thinking fields, as before.
+		const lowestWhenOff =
+			model.reasoning &&
+			isAnthropicClaudeModel(model) &&
+			getModelMatchCandidates(model.id, model.name).some(isLowestEffortWhenOffClaude);
+		const lowest = lowestWhenOff ? clampThinkingLevel(model, "off") : "off";
+		return streamBedrock(model, context, {
+			...base,
+			reasoning: lowestWhenOff ? (lowest === "off" ? "low" : lowest) : undefined,
+		} satisfies BedrockOptions);
 	}
 
 	if (isAnthropicClaudeModel(model)) {
@@ -496,7 +506,7 @@ function supportsAdaptiveThinking(modelId: string, modelName?: string): boolean 
 }
 
 /**
- * Fable/Mythos models think every turn and reject sampling params with a 400.
+ * Fable/Mythos 5+ and Opus/Sonnet 5.5+ think every turn and reject sampling params with a 400.
  */
 function supportsAlwaysOnAdaptiveThinking(modelId: string, modelName?: string): boolean {
 	const candidates = getModelMatchCandidates(modelId, modelName);

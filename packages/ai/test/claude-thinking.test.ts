@@ -1,11 +1,16 @@
 /**
  * How a Claude model thinks is read from its version, so a Claude that arrives in the downloaded catalogue between
  * releases gets the request its generation accepts: never a thinking budget for 4.6 and later (the newest reject one
- * with a 400), and never sampling parameters for Fable or Mythos.
+ * with a 400), and never sampling parameters or `thinking: {type: "disabled"}` for Fable, Mythos, or Opus and Sonnet 5.5
+ * and later.
  */
 
 import { describe, expect, it } from "vitest";
-import { isAdaptiveThinkingClaude, isAlwaysOnThinkingClaude } from "../src/providers/claude-thinking.js";
+import {
+	isAdaptiveThinkingClaude,
+	isAlwaysOnThinkingClaude,
+	isLowestEffortWhenOffClaude,
+} from "../src/providers/claude-thinking.js";
 
 describe("adaptive thinking, by version", () => {
 	it.each([
@@ -55,9 +60,60 @@ describe("thinking every turn", () => {
 		}
 	});
 
-	it("is not Opus or Sonnet, which can turn thinking off", () => {
-		for (const id of ["claude-opus-5-5", "claude-sonnet-5", "claude-opus-6"]) {
+	it("is Opus and Sonnet 5.5 and later, which reject thinking disabled", () => {
+		for (const id of [
+			"claude-opus-5-5",
+			"claude-sonnet-5-5",
+			"claude-opus-5-6",
+			"claude-sonnet-5-6",
+			"claude-opus-6",
+			"claude-sonnet-6",
+			"global.anthropic.claude-sonnet-5-5",
+			"anthropic.claude-opus-5-5-20260901-v1:0",
+			"anthropic/claude-opus-5.5",
+		]) {
+			expect(isAlwaysOnThinkingClaude(id)).toBe(true);
+		}
+	});
+
+	it("is not Opus or Sonnet before 5.5, which can turn thinking off", () => {
+		for (const id of [
+			"claude-opus-5",
+			"claude-sonnet-5",
+			"claude-opus-4-8",
+			"claude-sonnet-4-6",
+			// A date suffix is not a minor version.
+			"claude-opus-5-20260601",
+			"claude-haiku-4-5",
+		]) {
 			expect(isAlwaysOnThinkingClaude(id)).toBe(false);
+		}
+	});
+});
+
+describe("thinking off runs at the lowest effort", () => {
+	it("on Opus and Sonnet 5.5 and later, which used to take disabled", () => {
+		for (const id of [
+			"claude-opus-5-5",
+			"claude-sonnet-5-5",
+			"claude-sonnet-5-6",
+			"claude-opus-6",
+			"global.anthropic.claude-sonnet-5-5",
+		]) {
+			expect(isLowestEffortWhenOffClaude(id)).toBe(true);
+		}
+	});
+
+	it("not on Fable or Mythos, which keep their request, nor on models that take disabled", () => {
+		for (const id of [
+			"claude-fable-5",
+			"claude-fable-5-1",
+			"claude-mythos-5",
+			"claude-mythos-preview",
+			"claude-opus-5",
+			"claude-sonnet-5",
+		]) {
+			expect(isLowestEffortWhenOffClaude(id)).toBe(false);
 		}
 	});
 });

@@ -18,7 +18,7 @@ type EffortCommandContext = {
 	patchConnectionState: (patch: Record<string, unknown>) => void;
 	updateEditorBorderColor: () => void;
 	getAvailableThinkingLevels: () => ThinkingLevel[];
-	applyThinkingLevel: (level: ThinkingLevel) => void;
+	applyThinkingLevel: (level: ThinkingLevel, status?: string) => void;
 	showThinkingSelector: (levels?: ThinkingLevel[]) => void;
 	showSelector: (create: (done: () => void) => { component: Component; focus: Component }) => void;
 	ui: { requestRender: () => void };
@@ -29,7 +29,7 @@ type InteractiveModePrototype = {
 	getThinkingLevelCompletions(this: EffortCommandContext, prefix: string): AutocompleteItem[] | null;
 	handleEffortCommand(this: EffortCommandContext, arg: string): void;
 	showThinkingSelector(this: EffortCommandContext, levels?: ThinkingLevel[]): void;
-	applyThinkingLevel(this: EffortCommandContext, level: ThinkingLevel): void;
+	applyThinkingLevel(this: EffortCommandContext, level: ThinkingLevel, status?: string): void;
 };
 
 const interactiveModePrototype = InteractiveMode.prototype as unknown as InteractiveModePrototype;
@@ -113,7 +113,7 @@ function makeContext(overrides: Partial<EffortCommandContext> = {}): EffortComma
 		patchConnectionState: vi.fn(),
 		updateEditorBorderColor: vi.fn(),
 		getAvailableThinkingLevels: () => interactiveModePrototype.getAvailableThinkingLevels.call(context),
-		applyThinkingLevel: (level) => interactiveModePrototype.applyThinkingLevel.call(context, level),
+		applyThinkingLevel: (level, status) => interactiveModePrototype.applyThinkingLevel.call(context, level, status),
 		showThinkingSelector: (levels) => interactiveModePrototype.showThinkingSelector.call(context, levels),
 		showSelector: vi.fn(),
 		ui: { requestRender: vi.fn() },
@@ -166,6 +166,23 @@ describe("InteractiveMode /effort", () => {
 			expect(context.patchConnectionState).toHaveBeenCalledWith({ thinkingLevel: "high" });
 			expect(context.footer.invalidate).toHaveBeenCalledWith();
 			expect(context.updateEditorBorderColor).toHaveBeenCalledWith();
+			expect(context.showError).not.toHaveBeenCalled();
+		});
+
+		it("uses the lowest level, and says so, when off is asked of a model that always thinks", async () => {
+			const setThinkingLevel = vi.fn(async () => {});
+			const context = makeContext({
+				agentConnection: { setThinkingLevel },
+				connectionState: { thinkingLevel: "medium", availableThinkingLevels: ["low", "medium", "high", "xhigh"] },
+			});
+
+			interactiveModePrototype.handleEffortCommand.call(context, "off");
+			await vi.waitFor(() =>
+				expect(context.showStatus).toHaveBeenCalledWith("Thinking can't be turned off on this model; using low."),
+			);
+
+			expect(setThinkingLevel).toHaveBeenCalledWith("low");
+			expect(context.patchConnectionState).toHaveBeenCalledWith({ thinkingLevel: "low" });
 			expect(context.showError).not.toHaveBeenCalled();
 		});
 
