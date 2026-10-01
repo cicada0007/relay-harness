@@ -11,12 +11,19 @@ import { fileURLToPath } from "node:url";
 import { CONFIG_DIR_NAME, getPackageDir } from "../../config.js";
 import type { PythonSkillRuntimeInfo } from "../skills.js";
 
-const BOOTSTRAP_SCHEMA = 9;
+const BOOTSTRAP_SCHEMA = 10;
 const PYTHON_VERSION = "3.11";
-const RUNTIME_REQUIREMENT = "relay-runtime";
+const RUNTIME_PROJECT_NAME = "relay-runtime";
+// Hash-pinned third-party packages for the kernel venv, exported from the bundled
+// runtime's uv.lock (runtime dependencies, dill, and the default packages below).
+const RUNTIME_LOCK_FILE = "requirements.lock.txt";
+const RELAY_REINSTALL_COMMAND = "curl -fsSL https://relayevals.com/install.sh | bash";
 // Serializes the kernel's user namespace so it can be revived across session
 // resume. Internal-only; intentionally not surfaced to the model as an import.
+// Installed from RUNTIME_LOCK_FILE.
 const STATE_SNAPSHOT_REQUIREMENT = "dill";
+// Pinned in relay-runtime's `kernel` dependency group and installed from RUNTIME_LOCK_FILE;
+// `uvArg` is the project name the bootstrap marker records.
 const DEFAULT_RLM_EXTRA_PACKAGES = [
 	{ uvArg: "requests", importName: "requests", promptLabel: "requests" },
 	{ uvArg: "httpx", importName: "httpx", promptLabel: "httpx" },
@@ -71,6 +78,11 @@ interface BootstrapPythonSkill {
 	packagePath: string;
 	pyprojectPath: string;
 	pyprojectHash: string;
+}
+
+interface RuntimeSource {
+	dir: string;
+	lockFile: string;
 }
 
 interface BootstrapVersion {
@@ -665,31 +677,39 @@ function runtimeCandidateDirs(): string[] {
 	];
 }
 
-async function resolveRuntimeSourceDir(): Promise<string | null> {
-	for (const candidate of runtimeCandidateDirs()) {
-		if (await exists(path.join(candidate, "pyproject.toml"))) {
-			return candidate;
+function bundledRuntimeError(problem: string): Error {
+	return new Error(
+		`${problem} Relay installs its Python runtime only from the copy bundled with Relay, never from a package index. ` +
+			`Reinstall Relay: ${RELAY_REINSTALL_COMMAND}`,
+	);
+}
+
+export async function resolveRuntimeSource(): Promise<RuntimeSource> {
+	const candidates = runtimeCandidateDirs();
+	for (const dir of candidates) {
+		if (!(await exists(path.join(dir, "pyproject.toml")))) continue;
+		const lockFile = path.join(dir, RUNTIME_LOCK_FILE);
+		if (!(await exists(lockFile))) {
+			throw bundledRuntimeError(
+				`Relay's bundled Python runtime at ${dir} is incomplete: ${RUNTIME_LOCK_FILE} is missing.`,
+			);
 		}
+		return { dir, lockFile };
 	}
-	return null;
+	throw bundledRuntimeError(`Relay's bundled Python runtime is missing (looked in ${candidates.join(", ")}).`);
 }
 
-// Identity of the runtime to be installed. For a local source checkout this is a
-// content hash of every rlm/*.py file plus pyproject.toml, so any runtime code or
-// dependency change invalidates an existing venv automatically. Falls back to the
-// bare package name when the runtime resolves to a registry install (no local source).
+// Identity of the runtime to be installed: a content hash of every rlm/*.py file,
+// pyproject.toml and the hash-pinned lock, so any runtime code or dependency change
+// invalidates an existing venv automatically.
 export async function resolveRuntimeIdentity(): Promise<string> {
-	const sourceDir = await resolveRuntimeSourceDir();
-	if (!sourceDir) return RUNTIME_REQUIREMENT;
-	return hashRuntimeSource(sourceDir);
+	return hashRuntimeSource(await resolveRuntimeSource());
 }
 
-// Throws if the local source can't be read. A failure here must surface rather than
-// fall back to RUNTIME_REQUIREMENT: that constant is the registry-install identity, and
-// recording it for a local checkout would permanently mask later source changes.
-async function hashRuntimeSource(sourceDir: string): Promise<string> {
+async function hashRuntimeSource(runtime: RuntimeSource): Promise<string> {
+	const sourceDir = runtime.dir;
 	const rlmDir = path.join(sourceDir, "src", "rlm");
-	const files: string[] = [path.join(sourceDir, "pyproject.toml")];
+	const files: string[] = [path.join(sourceDir, "pyproject.toml"), runtime.lockFile];
 	async function collect(dir: string): Promise<void> {
 		const entries = await readdir(dir, { withFileTypes: true });
 		for (const entry of entries) {
@@ -701,48 +721,55 @@ async function hashRuntimeSource(sourceDir: string): Promise<string> {
 			}
 		}
 	}
-	await collect(rlmDir);
-	files.sort();
-	const hash = createHash("sha256");
-	for (const file of files) {
-		hash.update(path.relative(sourceDir, file));
-		hash.update("\0");
-		hash.update(await readFile(file));
-		hash.update("\0");
+	try {
+		await collect(rlmDir);
+		files.sort();
+		const hash = createHash("sha256");
+		for (const file of files) {
+			hash.update(path.relative(sourceDir, file));
+			hash.update("\0");
+			hash.update(await readFile(file));
+			hash.update("\0");
+		}
+		return `sha256:${hash.digest("hex")}`;
+	} catch (error) {
+		throw bundledRuntimeError(
+			`Relay's bundled Python runtime at ${sourceDir} is incomplete or unreadable: ${errorMessage(error)}.`,
+		);
 	}
-	return `sha256:${hash.digest("hex")}`;
 }
 
 async function bootstrapVenv(
 	venv: string,
+	runtime: RuntimeSource,
+	runtimeIdentity: string,
 	pythonSkills: readonly BootstrapPythonSkill[],
 	options: EnsureKernelPythonOptions,
 ): Promise<void> {
 	await mkdir(path.dirname(venv), { recursive: true });
 	const uv = await ensureUv(options);
 	const python = path.join(venv, "bin", "python");
-	const sourceDir = await resolveRuntimeSourceDir();
-	const runtimeRequirement = sourceDir ?? RUNTIME_REQUIREMENT;
-	const runtimeIdentity = await resolveRuntimeIdentity();
 
 	await run(uv, ["python", "install", PYTHON_VERSION]);
 	await run(uv, ["venv", venv, "--python", PYTHON_VERSION, "--seed"]);
-	await run(uv, [
-		"pip",
-		"install",
-		"--python",
-		python,
-		runtimeRequirement,
-		STATE_SNAPSHOT_REQUIREMENT,
-		...DEFAULT_RLM_EXTRA_UV_ARGS,
-	]);
-	await syncPythonSkills(uv, venv, python, runtimeIdentity, pythonSkills, options);
+	// Third-party packages come only from the hash-pinned lock. The runtime itself
+	// comes only from the bundled source, with --no-deps so nothing is resolved by name.
+	await run(uv, ["pip", "install", "--python", python, "--require-hashes", "-r", runtime.lockFile]);
+	try {
+		await run(uv, ["pip", "install", "--python", python, "--no-deps", runtime.dir]);
+	} catch (error) {
+		throw bundledRuntimeError(
+			`Relay's bundled Python runtime at ${runtime.dir} failed to install: ${errorMessage(error)}.`,
+		);
+	}
+	await syncPythonSkills(uv, venv, python, runtime, runtimeIdentity, pythonSkills, options);
 }
 
 async function syncPythonSkills(
 	uv: string,
 	venv: string,
 	python: string,
+	runtime: RuntimeSource,
 	runtimeIdentity: string,
 	pythonSkills: readonly BootstrapPythonSkill[],
 	options: EnsureKernelPythonOptions,
@@ -793,6 +820,13 @@ async function syncPythonSkills(
 				);
 			})
 			.flatMap(formatPythonSkillInstallArgs);
+		// A skill that depends on relay-runtime by name gets the bundled source as a
+		// direct requirement, so uv never looks the name up on an index.
+		const runtimeArgs = [skill, ...localDependencies].some((pkg) =>
+			readPythonSkillDependencyNames(pkg).has(RUNTIME_PROJECT_NAME),
+		)
+			? [runtime.dir]
+			: [];
 
 		try {
 			await run(uv, [
@@ -802,6 +836,7 @@ async function syncPythonSkills(
 				python,
 				...formatPythonSkillInstallArgs(skill),
 				...localDependencyArgs,
+				...runtimeArgs,
 			]);
 			installedPythonSkills.push(
 				skill,
@@ -838,7 +873,7 @@ async function kernelReady(
 function formatBootstrapFailure(error: unknown): Error {
 	return new Error(
 		`Failed to set up the Python kernel runtime. ${errorMessage(error)}\n` +
-			"First-time setup needs internet to install uv, Python, relay-runtime, and default Python packages; once set up, relay runs offline. " +
+			"First-time setup needs internet to install uv, Python, and the kernel's hash-pinned Python packages; once set up, relay runs offline. " +
 			"Set RELAY_KERNEL_PYTHON to a Python with a current relay-runtime and default Python packages installed to skip auto-bootstrap.",
 	);
 }
@@ -877,14 +912,15 @@ async function ensureKernelPythonUncached(
 
 	const venv = await resolveWritableKernelVenvDir();
 	const python = path.join(venv, "bin", "python");
-	const runtimeIdentity = await resolveRuntimeIdentity();
+	const runtime = await resolveRuntimeSource();
+	const runtimeIdentity = await hashRuntimeSource(runtime);
 	if (await kernelReady(python, venv, runtimeIdentity, pythonSkills)) return python;
 
 	const releaseLock = await acquireBootstrapLock(venv);
 	try {
 		if (await kernelReady(python, venv, runtimeIdentity, pythonSkills)) return python;
 		if (await kernelBaseReady(python, venv, runtimeIdentity)) {
-			await syncPythonSkills(await ensureUv(options), venv, python, runtimeIdentity, pythonSkills, options);
+			await syncPythonSkills(await ensureUv(options), venv, python, runtime, runtimeIdentity, pythonSkills, options);
 			return python;
 		}
 
@@ -895,7 +931,7 @@ async function ensureKernelPythonUncached(
 			await rm(venv, { recursive: true, force: true });
 		}
 
-		await bootstrapVenv(venv, pythonSkills, options);
+		await bootstrapVenv(venv, runtime, runtimeIdentity, pythonSkills, options);
 	} catch (error) {
 		throw formatBootstrapFailure(error);
 	} finally {
