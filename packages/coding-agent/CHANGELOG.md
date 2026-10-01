@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.103] - 2026-10-01
+
+- Removed Relay's Claude Pro/Max sign-in, which presented Relay to Anthropic as Claude Code. Claude needs an Anthropic API key (`/login`), Amazon Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is in preview behind `RELAY_CLAUDE_PLAN=1`. On the first start, Relay deletes a stored Claude sign-in from `auth.json` (an Anthropic API key there is kept), lifts the holds the old sign-in left on Fable 5.1, Opus 5.5 and Sonnet 5.5, and says once: "Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter."
+- Changed a Claude subscription token pasted or set as an Anthropic API key to be refused with that message instead of failing with a 401.
+- Changed `relay -p`, the daemon and queue runs that would have used the removed sign-in (or `ANTHROPIC_OAUTH_TOKEN`, no longer read) to stop at once with the one-line fix instead of "No API key found".
+- Changed the `custom-provider-anthropic` example extension to use an API key only.
+- Fixed `relay -p`, `--mode json` and `--mode rpc` running the prompt on another configured provider's model when the model named with `--model` could not be used: they now stop before any request, exit 1 and print one line naming the model and why (not found, no credentials, or refused by the Claude sign-in). Daemon-created sessions and `relay queue` tasks pinned to a model refuse the same way.
+- Fixed `relay -p`, `--mode json` and `--mode rpc` silently continuing without an extension that failed to load when the session ran in the background daemon: they now print the same "Failed to load extension …" line as a run without the daemon and exit 1 before any request. Startup warnings, such as a custom model id, are printed too, and the run goes on.
+- Added a Claude plan route in preview, off unless `RELAY_CLAUDE_PLAN=1` is set: Claude models run through your own Claude Code login by way of Anthropic's official Claude Agent SDK, so Fable 5.1, Opus 5.5 and Sonnet 5.5 work on a Claude plan without Relay holding your Claude credentials or presenting itself as Claude Code. Sign in with `/login`, then "Claude plan", or `relay login claude`; Relay asks before downloading the SDK runtime. Unattended use (autonomous mode, `/unattended`, `relay queue`) needs `claude.allowUnattended`, queue tasks on the plan run one at a time, a plan limit requeues the task without spending an attempt, and dollar figures are shown as an estimate at API list price. See docs/providers.md, "Claude plan (preview)".
+- Changed models that cannot run on the credential in use to stay listed, greyed out with the reason, in `/model`, `relay panel` and `relay model list`, instead of disappearing. Choosing one says why and keeps the current model; the model team and the queue never pick them.
+- Changed tool-result images on the Claude plan to be deleted with their session: deleting a Relay session also deletes Claude Code's transcript and saved images for it, unless a fork of the session still uses them.
+
 ## [0.6.102] - 2026-10-01
 
 - Fixed paid plans not reaching sessions: interactive, `relay -p` and daemon sessions now ask for the plan in the background when their copy is missing or stale, without delaying a turn, and apply the answer from the next turn (a new session moves to the planning model before its first turn).
