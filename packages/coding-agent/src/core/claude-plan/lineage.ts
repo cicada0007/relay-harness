@@ -239,9 +239,11 @@ export interface PlanSyncOptions {
 }
 
 function isSkippableAssistant(message: AssistantMessage): boolean {
-	// A failed reply (the CLI keeps API errors out of later requests too) or an empty aborted one.
+	// A failed reply (the CLI keeps API errors out of later requests too), an empty aborted one, or an aborted Claude
+	// plan reply that never reached the transcript as an anchor (the CLI did not stop and was closed).
 	if (message.stopReason === "error") return true;
-	return message.stopReason === "aborted" && message.content.length === 0;
+	if (message.stopReason !== "aborted") return false;
+	return message.content.length === 0 || (message.api === "claude-agent-sdk" && !readClaudePlanState(message));
 }
 
 function hasCompactionSummary(messages: readonly Message[]): boolean {

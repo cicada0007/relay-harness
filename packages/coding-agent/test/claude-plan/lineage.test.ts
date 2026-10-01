@@ -267,6 +267,21 @@ const rows: Row[] = [
 			expect(plan).toMatchObject({ kind: "extend", via: "live", userMessages: [{ content: "Try again please." }] }),
 	},
 	{
+		site: "an abort the CLI did not drain (the process was closed): the partial reply is not an anchor",
+		build: () => {
+			const h = history();
+			const partial = reply([{ type: "text", text: "Half an ans" }], { stopReason: "aborted" });
+			return { context: ctx([h.u1, h.a1, h.r1, h.a2, user("q"), partial, user("try again")]) };
+		},
+		expect: (plan) =>
+			expect(plan).toMatchObject({
+				kind: "extend",
+				via: "resume",
+				resume: { leafUuid: "leaf-2" },
+				userMessages: [{ content: "q" }, { content: "try again" }],
+			}),
+	},
+	{
 		site: "agent-session cancelled turn (agent_end filters captureRunMessages), then a new prompt",
 		build: () => {
 			const h = history();
