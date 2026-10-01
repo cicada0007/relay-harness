@@ -1,8 +1,8 @@
 /**
  * 0.6.103: Relay's Claude Pro/Max sign-in is removed (anthropic-subscription.ts, claude-plan/migrate.ts).
  *
- * - A machine that used it, with no other Anthropic credential, is told the one-line fix wherever an Anthropic model is
- *   asked for: `--model`, the default model, a queue run, a session's request. `ANTHROPIC_OAUTH_TOKEN` counts as having
+ * - A machine that used it, with no other Anthropic credential, is told the one-line fix (the Claude plan route that
+ *   replaces it first, while that route is on) wherever an Anthropic model is asked for: `--model`, the default model, a queue run, a session's request. `ANTHROPIC_OAUTH_TOKEN` counts as having
  *   used it, and is no longer read.
  * - A Claude subscription token given as an API key is refused with the same fix instead of reaching Anthropic.
  * - What stays from 0.6.102 is the generic way a model with credentials can still be unavailable: listed with the
@@ -20,6 +20,10 @@ import {
 	ANTHROPIC_SIGN_IN_REMOVED,
 	ANTHROPIC_SIGN_IN_REMOVED_FILE,
 	ANTHROPIC_SIGN_IN_REMOVED_REASON,
+	ANTHROPIC_SIGN_IN_REMOVED_REASON_WITHOUT_PLAN,
+	ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN,
+	anthropicSignInRemovedMessage,
+	anthropicSignInRemovedReason,
 	anthropicSignInWasRemoved,
 	isAnthropicSubscriptionToken,
 } from "../src/core/anthropic-subscription.js";
@@ -54,7 +58,7 @@ function anthropicIds(models: ReadonlyArray<{ provider: string; id: string }>): 
 	return models.filter((model) => model.provider === "anthropic").map((model) => model.id);
 }
 
-const ENV_NAMES = ["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY", ENV_AGENT_DIR];
+const ENV_NAMES = ["ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "RELAY_CLAUDE_PLAN", ENV_AGENT_DIR];
 
 describe("on a machine that used the removed Claude sign-in", () => {
 	const saved: Record<string, string | undefined> = {};
@@ -81,11 +85,43 @@ describe("on a machine that used the removed Claude sign-in", () => {
 		writeFileSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE), '{"removedAt":"x","noticeShown":true}\n');
 	}
 
-	it("says what to use instead of the sign-in, in one line", () => {
+	it("says what to use instead of the sign-in, in one line: `relay login claude` first", () => {
 		expect(ANTHROPIC_SIGN_IN_REMOVED).toBe(
-			"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter.",
+			"Relay's old Claude Pro/Max sign-in has been replaced: run `relay login claude` to use your Claude plan through Claude Code. An Anthropic API key (/login), Bedrock or OpenRouter also work.",
 		);
 		expect(ANTHROPIC_SIGN_IN_REMOVED).not.toContain("\n");
+		expect(anthropicSignInRemovedMessage({ env: {} })).toBe(ANTHROPIC_SIGN_IN_REMOVED);
+		expect(anthropicSignInRemovedReason({ env: {} })).toBe(ANTHROPIC_SIGN_IN_REMOVED_REASON);
+	});
+
+	it("leaves the Claude plan out of the fix when the route is opted out (RELAY_CLAUDE_PLAN=0) or switched off", () => {
+		const off = { RELAY_CLAUDE_PLAN: "0" };
+		expect(anthropicSignInRemovedMessage({ env: off })).toBe(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN);
+		expect(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN).toBe(
+			"Relay's Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login), Bedrock or OpenRouter.",
+		);
+		expect(anthropicSignInRemovedReason({ env: off })).toBe(ANTHROPIC_SIGN_IN_REMOVED_REASON_WITHOUT_PLAN);
+		const catalogPath = join(agentDir, "catalog.json");
+		writeFileSync(
+			catalogPath,
+			JSON.stringify({
+				version: 1,
+				url: "https://example.invalid/models/catalog.v1.json",
+				checkedAt: Date.now(),
+				payload: { schemaVersion: 1, models: [], claudePlan: { enabled: false } },
+			}),
+		);
+		expect(anthropicSignInRemovedMessage({ env: {}, catalogPath })).toBe(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN);
+
+		// The registry says the same for an Anthropic model on a machine that used the removed sign-in.
+		markRemoved();
+		process.env.RELAY_CLAUDE_PLAN = "0";
+		expect(
+			ModelRegistry.inMemory(AuthStorage.inMemory()).getUnavailableReason({
+				provider: "anthropic",
+				id: "claude-opus-5",
+			}),
+		).toBe(ANTHROPIC_SIGN_IN_REMOVED_REASON_WITHOUT_PLAN);
 	});
 
 	it("gives an Anthropic model with no credential the fix, not 'no API key'", () => {
@@ -101,7 +137,7 @@ describe("on a machine that used the removed Claude sign-in", () => {
 		expect(
 			describeUnavailableModel({ provider: "anthropic", id: "claude-opus-5" }, ANTHROPIC_SIGN_IN_REMOVED_REASON),
 		).toBe(
-			"anthropic/claude-opus-5 needs an Anthropic API key (/login), Bedrock or OpenRouter: Relay's Claude Pro/Max sign-in has been removed.",
+			"anthropic/claude-opus-5 has no credential since Relay's old Claude Pro/Max sign-in was replaced: run `relay login claude` to use it on your Claude plan, or add an Anthropic API key (/login), Bedrock or OpenRouter.",
 		);
 		// Other providers, and an Anthropic model with a key, are not the removed sign-in's to refuse.
 		expect(registry.getUnavailableReason({ provider: "openrouter", id: "anthropic/claude-opus-5" })).toBeUndefined();

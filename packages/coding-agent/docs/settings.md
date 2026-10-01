@@ -103,7 +103,7 @@ relay --offline
 
 Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account** with `relay login` or `/account login`, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured: the two are unrelated channels, so turning analytics off does not turn this off.
 
-What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, the cost in whole micro-dollars, and, for a `relay queue` task, the whole sandbox minutes its checks used. Every field is a number apart from an opaque session id and, for a session on the [Claude plan](providers.md#claude-plan-preview) route, `via: "claude-plan"`, which says its cost is an estimate at API list price. There is no field a prompt, a path, a branch, a repository name, a model or an email could travel in. The server's schema refuses anything else rather than trusting the client.
+What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, the cost in whole micro-dollars, and, for a `relay queue` task, the whole sandbox minutes its checks used. Every field is a number apart from an opaque session id and, for a session on the [Claude plan](providers.md#claude-plan) route, `via: "claude-plan"`, which says its cost is an estimate at API list price. There is no field a prompt, a path, a branch, a repository name, a model or an email could travel in. The server's schema refuses anything else rather than trusting the client.
 
 It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped. Signing in changes nothing else about how Relay runs.
 
@@ -240,9 +240,9 @@ An attended session stops retrying after `retry.maxRetries`. A session nobody is
 
 Normally the package manager's global modules location is queried using `root -g`. As a special case, if the first element of `npmCommand` is `"bun"`, the modules location will instead be queried with `pm bin -g`.
 
-### Claude plan (preview)
+### Claude plan
 
-Read only with `RELAY_CLAUDE_PLAN=1` set (see [providers.md](providers.md#claude-plan-preview)), and only from `~/.relay/agent/settings.json`: a project's settings cannot name a program to run or opt you in to unattended use.
+For the [Claude plan](providers.md#claude-plan) route, which is on unless `RELAY_CLAUDE_PLAN=0` is set. Read only from `~/.relay/agent/settings.json`: a project's settings cannot name a program to run or opt you in to unattended use.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|

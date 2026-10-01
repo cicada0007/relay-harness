@@ -43,7 +43,7 @@ Prefer a browser? `relay panel` opens a local page that walks through signing in
 The first time Relay starts on a machine with no model it can use, it opens a short setup. It starts with Relay's version and one promise: "Relay never bills for models; this uses your own account."
 
 1. **Model provider.** The list offers subscription sign-ins first: ChatGPT and GitHub Copilot. After them come **API key — bills your platform account**, then **Skip**. The list never opens with the API-key row selected. Tab shows every provider.
-   - Claude: use an Anthropic API key, Amazon Bedrock or OpenRouter. Relay's Claude Pro/Max sign-in has been removed; a Claude plan route through Anthropic's official Agent SDK is coming ([providers.md](providers.md#claude)).
+   - Claude: if you pay for Claude Pro or Max, choose **Use your Claude Pro/Max plan — signs in through Claude Code**, right after the API-key row (or run `relay login claude`). It runs through Anthropic's official Claude Code with your own login and counts against your plan's limits. An Anthropic API key, Amazon Bedrock or OpenRouter also work ([providers.md](providers.md#claude-plan)).
    - If a sign-in fails, the dialog stays open with the provider's error. It offers **Use an API key instead** there, beside trying again or choosing another provider.
 2. **Model.** A short list, picked for what you signed in to.
 3. **Spend cap.** One line: `Spend cap: $25 per task, $100 per day on your provider account.`

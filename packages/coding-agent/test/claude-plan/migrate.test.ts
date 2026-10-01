@@ -4,14 +4,18 @@
  * notice is shown once.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANTHROPIC_SIGN_IN_REMOVED, ANTHROPIC_SIGN_IN_REMOVED_FILE } from "../../src/core/anthropic-subscription.js";
+import {
+	ANTHROPIC_SIGN_IN_REMOVED_FILE,
+	ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN,
+} from "../../src/core/anthropic-subscription.js";
 import { AuthStorage } from "../../src/core/auth-storage.js";
 import { CLAUDE_PLAN_CREDENTIAL } from "../../src/core/claude-plan/auth.js";
 import {
+	ANTHROPIC_SIGN_IN_REPLACED_NOTICE,
 	anthropicSignInRemovedNotice,
 	CLAUDE_PLAN_REMAP_ASKED_FILE,
 	migrateRemovedAnthropicSignIn,
@@ -95,7 +99,7 @@ describe("removing the stored Claude sign-in", () => {
 		expect(takeAnthropicSignInRemovedNotice(agentDir)).toBeUndefined();
 
 		migrateRemovedAnthropicSignIn(agentDir);
-		expect(takeAnthropicSignInRemovedNotice(agentDir, {})).toBe(ANTHROPIC_SIGN_IN_REMOVED);
+		expect(takeAnthropicSignInRemovedNotice(agentDir, {})).toBe(ANTHROPIC_SIGN_IN_REPLACED_NOTICE);
 		expect(takeAnthropicSignInRemovedNotice(agentDir)).toBeUndefined();
 		// The record stays, so later runs that would have used the sign-in still get the fix.
 		expect(existsSync(join(agentDir, ANTHROPIC_SIGN_IN_REMOVED_FILE))).toBe(true);
@@ -132,14 +136,44 @@ describe("removing the stored Claude sign-in", () => {
 
 describe("the removal notice and the Claude plan route", () => {
 	const ON = { [CLAUDE_PLAN_FLAG_ENV]: "1" };
+	const OFF = { [CLAUDE_PLAN_FLAG_ENV]: "0" };
 
-	it("names the Claude plan route only while it is on", () => {
-		expect(anthropicSignInRemovedNotice({})).toBe(ANTHROPIC_SIGN_IN_REMOVED);
-		expect(anthropicSignInRemovedNotice({})).not.toMatch(/Claude plan/);
-		expect(anthropicSignInRemovedNotice(ON)).toBe(
-			`${ANTHROPIC_SIGN_IN_REMOVED} Or use your Claude plan through Claude Code: /login, then Claude plan.`,
-		);
-		expect(anthropicSignInRemovedNotice(ON)).not.toContain("\n");
+	it("leads with the Claude plan route that replaces the sign-in, by default", () => {
+		const scratch = mkdtempSync(join(tmpdir(), "relay-notice-"));
+		try {
+			const noCatalog = join(scratch, "missing.json");
+			expect(anthropicSignInRemovedNotice({}, noCatalog)).toBe(
+				"Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude plan through Claude Code: /login, then Claude plan (or `relay login claude`). An Anthropic API key, Bedrock or OpenRouter also work.",
+			);
+			expect(anthropicSignInRemovedNotice(ON, noCatalog)).toBe(ANTHROPIC_SIGN_IN_REPLACED_NOTICE);
+			expect(ANTHROPIC_SIGN_IN_REPLACED_NOTICE).not.toContain("\n");
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves the Claude plan out when the route is opted out (RELAY_CLAUDE_PLAN=0) or switched off remotely", () => {
+		const scratch = mkdtempSync(join(tmpdir(), "relay-notice-"));
+		try {
+			expect(anthropicSignInRemovedNotice(OFF, join(scratch, "missing.json"))).toBe(
+				ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN,
+			);
+			const catalogPath = join(scratch, "catalog", "models.json");
+			mkdirSync(join(scratch, "catalog"), { recursive: true });
+			writeFileSync(
+				catalogPath,
+				JSON.stringify({
+					version: 1,
+					url: "https://example.invalid/models/catalog.v1.json",
+					checkedAt: Date.now(),
+					payload: { schemaVersion: 1, models: [], claudePlan: { enabled: false } },
+				}),
+			);
+			expect(anthropicSignInRemovedNotice({}, catalogPath)).toBe(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN);
+			expect(ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN).not.toMatch(/Claude plan/);
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
 	});
 
 	describe("offering to move saved Anthropic choices onto the route", () => {
@@ -159,7 +193,7 @@ describe("the removal notice and the Claude plan route", () => {
 			SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" });
 		const signedIn = () => AuthStorage.inMemory({ [CLAUDE_PLAN_PROVIDER]: { ...CLAUDE_PLAN_CREDENTIAL } });
 
-		it("asks once, at a terminal, while the route is on and the person is signed in to it", async () => {
+		it("asks once, at a terminal, while the route is on (the default) and the person is signed in to it", async () => {
 			const ask = vi.fn(async () => true);
 			const saved = settings();
 			const options = {
@@ -168,7 +202,7 @@ describe("the removal notice and the Claude plan route", () => {
 				authStorage: signedIn(),
 				ask,
 				agentDir,
-				env: ON,
+				env: {},
 				claudeCodeSignedIn: async () => true,
 			};
 
@@ -200,7 +234,7 @@ describe("the removal notice and the Claude plan route", () => {
 			await expect(offerClaudePlanRemapAfterSignInRemoval(options)).resolves.toBe(undefined);
 		});
 
-		it("never asks off a terminal, with the route off, or without the route's sign-in, and asks later when they change", async () => {
+		it("never asks off a terminal, with the route opted out, or without the route's sign-in, and asks later when they change", async () => {
 			const ask = vi.fn(async () => false);
 			const claudeCodeSignedIn = vi.fn(async () => true);
 			const base = { settings: settings(), ask, agentDir, claudeCodeSignedIn };
@@ -209,7 +243,7 @@ describe("the removal notice and the Claude plan route", () => {
 				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: false, authStorage: signedIn(), env: ON }),
 			).resolves.toEqual({ kind: "skipped", reason: "not_interactive" });
 			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: {} }),
+				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: OFF }),
 			).resolves.toEqual({ kind: "skipped", reason: "route_off" });
 			await expect(
 				offerClaudePlanRemapAfterSignInRemoval({
@@ -223,8 +257,9 @@ describe("the removal notice and the Claude plan route", () => {
 			expect(ask).not.toHaveBeenCalled();
 			expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(false);
 
+			// Once signed in to the plan, with the route on by default, the question is asked.
 			await expect(
-				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: ON }),
+				offerClaudePlanRemapAfterSignInRemoval({ ...base, interactive: true, authStorage: signedIn(), env: {} }),
 			).resolves.toEqual({ kind: "declined" });
 		});
 

@@ -53,10 +53,12 @@ import { CANNED_AUTH_STATUS, writeStubClaude } from "./stub-claude.js";
 
 const ON = { RELAY_CLAUDE_PLAN: "1" };
 
-/** The parent environment a test hands the sign-in: the flag, a PATH, and credentials that must never reach Claude Code. */
+/**
+ * The parent environment a test hands the sign-in: no RELAY_CLAUDE_PLAN (the route is on by default), a PATH, and
+ * credentials that must never reach Claude Code.
+ */
 function parentEnv(home: string): NodeJS.ProcessEnv {
 	return {
-		...ON,
 		HOME: home,
 		PATH: process.env.PATH,
 		ANTHROPIC_API_KEY: "fake-anthropic-key",
@@ -219,10 +221,12 @@ describe("signInToClaudePlan", () => {
 		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
 	});
 
-	it("is off unless RELAY_CLAUDE_PLAN is 1", async () => {
+	it("is off with the opt-out RELAY_CLAUDE_PLAN=0 (or false, off), and runs nothing", async () => {
 		const stub = writeStubClaude(dir, { state: "max" });
-		const { result } = signIn(stub.path, { env: { ...parentEnv(dir), RELAY_CLAUDE_PLAN: "true" } });
-		await expect(result).rejects.toMatchObject({ code: "disabled" });
+		for (const value of ["0", "false", "off"]) {
+			const { result } = signIn(stub.path, { env: { ...parentEnv(dir), RELAY_CLAUDE_PLAN: value } });
+			await expect(result).rejects.toMatchObject({ code: "disabled" });
+		}
 		expect(stub.calls()).toEqual([]);
 	});
 
@@ -352,8 +356,20 @@ describe("the claude-plan provider in the model registry", () => {
 		}
 	});
 
-	it("with the flag unset lists nothing, registers nothing, and ignores a stored marker", () => {
-		vi.stubEnv("RELAY_CLAUDE_PLAN", "");
+	it("with RELAY_CLAUDE_PLAN unset lists the claude-plan models: the route is on by default", () => {
+		vi.stubEnv("RELAY_CLAUDE_PLAN", undefined);
+		const models = registry().getAll();
+		expect(models.some((model) => model.provider === CLAUDE_PLAN_PROVIDER)).toBe(true);
+		expect(
+			registry()
+				.getAvailable()
+				.some((model) => model.provider === CLAUDE_PLAN_PROVIDER),
+		).toBe(true);
+		expect(getApiProvider(CLAUDE_PLAN_API)).toBeDefined();
+	});
+
+	it("with the opt-out RELAY_CLAUDE_PLAN=0 lists nothing, registers nothing, and ignores a stored marker", () => {
+		vi.stubEnv("RELAY_CLAUDE_PLAN", "0");
 		const withMarker = registry();
 		expect(withMarker.getAll().some((model) => model.provider === CLAUDE_PLAN_PROVIDER)).toBe(false);
 		expect(withMarker.getAvailable().some((model) => model.provider === CLAUDE_PLAN_PROVIDER)).toBe(false);
@@ -399,8 +415,16 @@ describe("the kill switch", () => {
 			reason: "remote",
 			message: CLAUDE_PLAN_REMOTE_OFF_MESSAGE,
 		});
+		// The default (no RELAY_CLAUDE_PLAN) is switched off remotely the same way.
+		expect(claudePlanSwitch({ env: {}, catalogPath: off })).toMatchObject({ active: false, reason: "remote" });
 		const on = writeCatalog({ enabled: true });
-		expect(claudePlanSwitch({ env: {}, catalogPath: on })).toMatchObject({ active: false, reason: "flag" });
+		// The catalogue never turns on what the local opt-out turned off.
+		expect(claudePlanSwitch({ env: { RELAY_CLAUDE_PLAN: "0" }, catalogPath: on })).toMatchObject({
+			active: false,
+			reason: "flag",
+		});
+		expect(claudePlanSwitch({ env: {}, catalogPath: on })).toEqual({ active: true });
+		expect(claudePlanSwitch({ env: {}, catalogPath: writeCatalog(undefined) })).toEqual({ active: true });
 		expect(claudePlanSwitch({ env: ON, catalogPath: on })).toEqual({ active: true });
 	});
 
@@ -520,7 +544,7 @@ describe("the connection check, with no model call", () => {
 		});
 		stub.setState("loggedOut");
 		await expect(run()).resolves.toMatchObject({ outcome: "failed", error: "Claude Code is not signed in." });
-		await expect(run({ PATH: process.env.PATH })).resolves.toMatchObject({
+		await expect(run({ PATH: process.env.PATH, RELAY_CLAUDE_PLAN: "0" })).resolves.toMatchObject({
 			outcome: "failed",
 			error: expect.stringContaining("RELAY_CLAUDE_PLAN"),
 		});

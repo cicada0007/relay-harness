@@ -210,8 +210,8 @@ describe("the model team", () => {
 			health = ModelHealth.inMemory(),
 		) => (await chooseTeamModel(role, { registry, settings: SettingsManager.inMemory(), health, now: NOW }))?.model;
 
-		it("runs an anthropic candidate through the Claude plan when no Anthropic credential can", async () => {
-			vi.stubEnv("RELAY_CLAUDE_PLAN", "1");
+		it("runs an anthropic candidate through the Claude plan when no Anthropic credential can, by default", async () => {
+			vi.stubEnv("RELAY_CLAUDE_PLAN", undefined);
 			const plan = planRegistry(false);
 			expect(await pick(plan, "decider")).toMatchObject({ provider: "claude-plan", id: "claude-fable-5-1" });
 			expect(await pick(plan, "strong")).toMatchObject({ provider: "claude-plan", id: "claude-sonnet-5-5" });
@@ -232,8 +232,8 @@ describe("the model team", () => {
 			});
 		});
 
-		it("with the flag off never aliases", async () => {
-			vi.stubEnv("RELAY_CLAUDE_PLAN", "");
+		it("with the opt-out RELAY_CLAUDE_PLAN=0 never aliases", async () => {
+			vi.stubEnv("RELAY_CLAUDE_PLAN", "0");
 			expect(await pick(planRegistry(false), "strong")).toBeUndefined();
 			expect(await pick(planRegistry(true), "strong")).toMatchObject({ provider: "anthropic" });
 		});

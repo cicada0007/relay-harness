@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { ANTHROPIC_SIGN_IN_REMOVED, ANTHROPIC_SIGN_IN_REMOVED_FILE } from "../src/core/anthropic-subscription.js";
+import { ANTHROPIC_SIGN_IN_REPLACED_NOTICE } from "../src/core/claude-plan/migrate.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 
 // Built so this file does not carry a token-shaped literal.
@@ -70,7 +71,8 @@ describe("InteractiveMode.showAnthropicSignInRemovedNotice", () => {
 		show(first);
 		show(first);
 		expect(first.showWarning).toHaveBeenCalledTimes(1);
-		expect(first.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REMOVED);
+		// The Claude plan route is on by default, so the notice leads with it.
+		expect(first.showWarning).toHaveBeenCalledWith(ANTHROPIC_SIGN_IN_REPLACED_NOTICE);
 
 		const nextStart: any = { showWarning: vi.fn() };
 		show(nextStart);

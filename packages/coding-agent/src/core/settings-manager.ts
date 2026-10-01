@@ -82,7 +82,7 @@ export interface BundledSkillsSettings {
 	websearch?: boolean; // default: true
 }
 
-/** The Claude plan route (RELAY_CLAUDE_PLAN=1 only). */
+/** The Claude plan route (on unless RELAY_CLAUDE_PLAN=0). */
 export interface ClaudePlanSettings {
 	/**
 	 * An absolute path to a Claude Code binary to run instead of the one Relay's Claude Agent SDK runtime ships. Read from
@@ -199,7 +199,7 @@ export interface Settings {
 	setupProposals?: boolean; // Ask the model for setup commands a repository's files do not name, and one fix for a failing one (REPO-05); default: true
 	shellCommandPrefix?: string; // Prefix prepended to every bash command (e.g., "shopt -s expand_aliases" for alias support)
 	npmCommand?: string[]; // Command used for npm package lookup/install operations, argv-style (e.g., ["mise", "exec", "node@20", "--", "npm"])
-	claude?: ClaudePlanSettings; // The Claude plan route's settings (RELAY_CLAUDE_PLAN=1 only)
+	claude?: ClaudePlanSettings; // The Claude plan route's settings
 	mcpServers?: Record<string, McpServerConfig>; // User-declared MCP servers (name → config); built-ins are in the ai/mcp catalog
 	packages?: PackageSource[]; // Array of npm/git package sources (string or object with filtering)
 	extensions?: string[]; // Array of local extension file paths or directories

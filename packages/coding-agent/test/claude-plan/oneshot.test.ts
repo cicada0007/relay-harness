@@ -610,12 +610,13 @@ describe("callers reach the one-shot path with no tools", () => {
 });
 
 describe("createDefaultClaudePlanStreamDeps", () => {
-	it("fails in the stream while the route is off, and installs nothing without consent", async () => {
+	it("fails in the stream while the route is opted out, and installs nothing without consent", async () => {
 		const agentDir = mkdtempSync(join(tmpdir(), "cp-deps-"));
 		try {
-			const off = createDefaultClaudePlanStreamDeps({ agentDir, env: {} });
+			const off = createDefaultClaudePlanStreamDeps({ agentDir, env: { RELAY_CLAUDE_PLAN: "0" } });
 			await expect(off.loadRuntime()).rejects.toMatchObject({ code: "disabled" });
-			const on = createDefaultClaudePlanStreamDeps({ agentDir, env: { RELAY_CLAUDE_PLAN: "1" } });
+			// On by default: no RELAY_CLAUDE_PLAN at all.
+			const on = createDefaultClaudePlanStreamDeps({ agentDir, env: {} });
 			await expect(on.loadRuntime()).rejects.toMatchObject({ code: "not_installed" });
 			expect(existsSync(join(agentDir, "runtimes"))).toBe(false);
 			const result = await createClaudePlanStreamFn(on)(MODEL, { messages: [user("q")] }).result();

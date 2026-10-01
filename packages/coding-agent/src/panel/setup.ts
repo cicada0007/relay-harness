@@ -13,7 +13,7 @@ import type { OAuthProviderId, OAuthSelectPrompt } from "@relay/ai";
 import { scrubSecrets } from "@relay/ai/oauth";
 import { VERSION } from "../config.js";
 import {
-	ANTHROPIC_SIGN_IN_REMOVED,
+	anthropicSignInRemovedMessage,
 	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../core/anthropic-subscription.js";
@@ -169,7 +169,7 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 	const ids = [...new Set([...recommended, ...oauth, ...authStorage.list(), ...configured])].filter(
 		(id) => recommended.includes(id) || withModels.has(id),
 	);
-	// The registry lists claude-plan models only while that route is on (RELAY_CLAUDE_PLAN=1, not switched off).
+	// The registry lists claude-plan models only while that route is on (the default: not RELAY_CLAUDE_PLAN=0, not switched off).
 	const claudePlan = withModels.has(CLAUDE_PLAN_PROVIDER);
 	if (claudePlan && !ids.includes(CLAUDE_PLAN_PROVIDER)) ids.push(CLAUDE_PLAN_PROVIDER);
 	return ids.map((id) => {
@@ -364,7 +364,7 @@ export class ProviderSignIns {
 
 	start(providerId: string): ProviderSignInView {
 		if (RETIRED_SIGN_INS.has(providerId)) {
-			throw new Error(ANTHROPIC_SIGN_IN_REMOVED);
+			throw new Error(anthropicSignInRemovedMessage());
 		}
 		if (providerId === CLAUDE_PLAN_PROVIDER) {
 			throw new Error(
@@ -521,7 +521,7 @@ export class ProviderSignIns {
 		}
 		// A Claude subscription token is not an Anthropic API key: refuse it with the fix, before it is saved.
 		if (providerId === "anthropic" && isAnthropicSubscriptionToken(value)) {
-			throw new Error(ANTHROPIC_SIGN_IN_REMOVED);
+			throw new Error(anthropicSignInRemovedMessage());
 		}
 		for (const session of this.sessions.values()) {
 			if (session.view.provider === providerId && !session.finished) {

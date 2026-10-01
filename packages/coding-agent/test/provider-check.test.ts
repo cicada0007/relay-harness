@@ -626,7 +626,7 @@ describe("the panel's sign-in, then its test", () => {
 			[
 				"providers/anthropic/key",
 				["sk", "ant", "oat01", "test"].join("-"),
-				"Claude Pro/Max sign-in has been removed. Use an Anthropic API key (/login)",
+				"Claude Pro/Max sign-in has been replaced: run `relay login claude`",
 			],
 		] as const) {
 			const reply = await request("POST", path, { key });
@@ -642,7 +642,7 @@ describe("the panel's sign-in, then its test", () => {
 	it("refuses to start the removed Claude sign-in, and saves nothing", async () => {
 		const reply = await request("POST", "providers/anthropic/sign-in");
 		expect(reply.status).toBe(400);
-		expect(reply.text).toContain("Claude Pro/Max sign-in has been removed");
+		expect(reply.text).toContain("Claude Pro/Max sign-in has been replaced: run `relay login claude`");
 		expect(authStorage.get("anthropic")).toBeUndefined();
 	});
 

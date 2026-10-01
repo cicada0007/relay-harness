@@ -4,7 +4,7 @@ import { type DeviceCodeEnded, scrubSecrets } from "@relay/ai/oauth";
 import type { OverlayHandle, SelectItem, TUI } from "@relay/tui";
 import { getAuthPath, getDocsPath } from "../../config.js";
 import {
-	ANTHROPIC_SIGN_IN_REMOVED,
+	anthropicSignInRemovedMessage,
 	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../../core/anthropic-subscription.js";
@@ -132,7 +132,7 @@ export async function getAnthropicSubscriptionTokenWarning(
 	try {
 		const apiKey = await modelRegistry.getApiKeyForProvider(model.provider);
 		if (isAnthropicSubscriptionToken(apiKey)) {
-			return ANTHROPIC_SIGN_IN_REMOVED;
+			return anthropicSignInRemovedMessage();
 		}
 	} catch {
 		// Ignore auth lookup failures for warning-only checks.
@@ -183,7 +183,7 @@ export interface ProviderAuthFlowsHost {
 	 * Only the interactive host passes it, and a test passes a stand-in: nothing here touches a clipboard of its own.
 	 */
 	copyDeviceCode?(code: string): Promise<ClipboardTarget | undefined>;
-	/** What the Claude plan sign-in needs from a host with a terminal (RELAY_CLAUDE_PLAN=1 only). */
+	/** What the Claude plan sign-in needs from a host with a terminal (used while the route is on). */
 	readonly claudePlan?: ClaudePlanAuthHost;
 }
 
@@ -287,7 +287,7 @@ export class ProviderAuthFlows {
 	loginProvider(providerOption: AuthSelectorProvider): Promise<AuthenticationResult> {
 		const kind = providerOption.category === "service" ? "service" : "provider";
 		if (providerOption.authType === "oauth" && RETIRED_SIGN_INS.has(providerOption.id)) {
-			this.host.showError(ANTHROPIC_SIGN_IN_REMOVED);
+			this.host.showError(anthropicSignInRemovedMessage());
 			return Promise.resolve({ status: "failed" });
 		}
 		if (providerOption.authType === "external" && providerOption.id === CLAUDE_PLAN_PROVIDER) {
@@ -374,7 +374,7 @@ export class ProviderAuthFlows {
 		const modelProviders = new Set(this.host.modelRegistry.getAll().map((model) => model.provider));
 		for (const providerId of modelProviders) {
 			if (providerId === CLAUDE_PLAN_PROVIDER) {
-				// The registry lists claude-plan models only while the route is on (RELAY_CLAUDE_PLAN=1, not switched off).
+				// The registry lists claude-plan models only while the route is on (the default: not RELAY_CLAUDE_PLAN=0, not switched off).
 				options.push({
 					id: CLAUDE_PLAN_PROVIDER,
 					name: CLAUDE_PLAN_LOGIN_LABEL,
@@ -680,7 +680,7 @@ export class ProviderAuthFlows {
 			}
 			// A Claude subscription token is not an Anthropic API key: refuse it with the fix, before it is saved.
 			if (providerId === "anthropic" && isAnthropicSubscriptionToken(apiKey)) {
-				throw new Error(ANTHROPIC_SIGN_IN_REMOVED);
+				throw new Error(anthropicSignInRemovedMessage());
 			}
 
 			for (;;) {
@@ -930,7 +930,7 @@ export class ProviderAuthFlows {
 	}
 
 	/**
-	 * The Claude plan sign-in (RELAY_CLAUDE_PLAN=1): the notice, the runtime download with consent, then Claude Code's own
+	 * The Claude plan sign-in (on unless RELAY_CLAUDE_PLAN=0): the notice, the runtime download with consent, then Claude Code's own
 	 * `claude auth status`. An existing claude.ai login is used once the person says so; with none, the TUI is suspended
 	 * and Anthropic's `claude auth login` runs in the terminal. The check after it makes no model call.
 	 */

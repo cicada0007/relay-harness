@@ -1,5 +1,6 @@
 /**
- * `relay login claude`: the Claude plan sign-in from the shell (RELAY_CLAUDE_PLAN=1 only). The same steps as the /login
+ * `relay login claude`: the Claude plan sign-in from the shell (on unless RELAY_CLAUDE_PLAN=0 or the catalogue's switch
+ * turned the route off, which it then says). The same steps as the /login
  * row: the runtime download with consent, Claude Code's own `claude auth status`, the question before an existing
  * Claude Code login is used, Anthropic's `claude auth login` in this terminal when there is none, and a connection
  * check that makes no model call. Relay stores only a marker; Claude Code keeps the login.

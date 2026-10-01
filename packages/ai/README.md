@@ -1092,7 +1092,7 @@ Several providers require OAuth authentication instead of static API keys:
 - **OpenAI Codex** (ChatGPT Plus/Pro subscription, access to GPT-5.x Codex models)
 - **GitHub Copilot** (Copilot subscription)
 
-Claude has no OAuth sign-in here: use an Anthropic API key, Amazon Bedrock or OpenRouter. The `anthropic` provider refuses a Claude subscription token (`sk-ant-oat…`) passed as an API key, before any request. A Claude plan route through Anthropic's official Agent SDK is coming.
+Claude has no OAuth sign-in here: use an Anthropic API key, Amazon Bedrock or OpenRouter. The `anthropic` provider refuses a Claude subscription token (`sk-ant-oat…`) passed as an API key, before any request. Relay's coding agent (`@relay/coding-agent`) runs Claude plans through Anthropic's official Claude Agent SDK instead (its `claude-plan` provider); this package does not.
 
 For paid Cloud Code Assist subscriptions, set `GOOGLE_CLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT_ID` to your project ID.
 

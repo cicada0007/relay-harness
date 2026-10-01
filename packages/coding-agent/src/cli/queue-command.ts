@@ -1498,7 +1498,7 @@ async function runForeground(
 			router: plan.plan.limits.router,
 		});
 		model = routing.defaultModel;
-		// The Claude plan route (RELAY_CLAUDE_PLAN=1) counts against the person's plan: a queue on it needs their opt-in,
+		// The Claude plan route (on unless RELAY_CLAUDE_PLAN=0) counts against the person's plan: a queue on it needs their opt-in,
 		// runs its calls with their claude.executable, and works its plan tasks one at a time.
 		const planRefusal = claudePlanUnattendedRefusal(
 			[routing.defaultModel, ...Object.values(routing.policy.tiers)],

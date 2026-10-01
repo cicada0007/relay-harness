@@ -6,15 +6,16 @@
  * - holds in model-health.json on anthropic/* models that came from Anthropic refusing the sign-in's old Claude Code
  *   version are lifted, so an API key runs those models at once;
  * - the notice is recorded for the next interactive start to show once;
- * - while the Claude plan route is on, an interactive start offers once to move saved anthropic/<id> choices onto it.
+ * - once the person signs in to the Claude plan route that replaces it, an interactive start (or the sign-in itself)
+ *   offers once, with their yes, to move saved anthropic/<id> choices onto it.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "../../config.js";
 import {
-	ANTHROPIC_SIGN_IN_REMOVED,
 	ANTHROPIC_SIGN_IN_REMOVED_FILE,
+	ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN,
 	anthropicSignInWasRemoved,
 } from "../anthropic-subscription.js";
 import { type AuthStorage, FileAuthStorageBackend } from "../auth-storage.js";
@@ -26,14 +27,13 @@ import {
 	hasClaudePlanMarker,
 	readClaudeAuthStatus,
 } from "./auth.js";
-import { CLAUDE_PLAN_PROVIDER_NAME, isClaudePlanActive } from "./provider.js";
+import { CLAUDE_PLAN_LOGIN_COMMAND, CLAUDE_PLAN_PROVIDER_NAME, isClaudePlanActive } from "./provider.js";
 import {
 	type ClaudePlanRemapOutcome,
 	type OfferClaudePlanRemapOptions,
 	offerClaudePlanRemap,
 	type RemapSettings,
 } from "./remap.js";
-import { isClaudePlanEnabled } from "./runtime.js";
 
 export interface AnthropicSignInMigration {
 	/** The stored sign-in was deleted by this run. */
@@ -130,14 +130,23 @@ export function takeAnthropicSignInRemovedNotice(
 	} catch {
 		// A record that could not be written means the notice may show again; it still shows now.
 	}
-	return anthropicSignInRemovedNotice(env);
+	return anthropicSignInRemovedNotice(env, getModelCatalogCachePath(agentDir));
 }
 
-/** The removal notice: the one-line fix, plus the Claude plan route only while it is on (RELAY_CLAUDE_PLAN=1). */
-export function anthropicSignInRemovedNotice(env: NodeJS.ProcessEnv = process.env): string {
-	return isClaudePlanEnabled(env)
-		? `${ANTHROPIC_SIGN_IN_REMOVED} Or use your Claude plan through Claude Code: /login, then ${CLAUDE_PLAN_PROVIDER_NAME}.`
-		: ANTHROPIC_SIGN_IN_REMOVED;
+/** The once-only notice while the Claude plan route is on: the replacement first, then the other ways to Claude. */
+export const ANTHROPIC_SIGN_IN_REPLACED_NOTICE = `Relay's old Claude Pro/Max sign-in has been replaced. Sign in again with your Claude plan through Claude Code: /login, then ${CLAUDE_PLAN_PROVIDER_NAME} (or \`${CLAUDE_PLAN_LOGIN_COMMAND}\`). An Anthropic API key, Bedrock or OpenRouter also work.`;
+
+/**
+ * The removal notice: the Claude plan route that replaces the sign-in, while it is on; with the route off
+ * (RELAY_CLAUDE_PLAN=0, or switched off by the downloaded catalogue) the one-line fix without it.
+ */
+export function anthropicSignInRemovedNotice(
+	env: NodeJS.ProcessEnv = process.env,
+	catalogPath: string = getModelCatalogCachePath(),
+): string {
+	return isClaudePlanActive({ env, catalogPath })
+		? ANTHROPIC_SIGN_IN_REPLACED_NOTICE
+		: ANTHROPIC_SIGN_IN_REMOVED_WITHOUT_PLAN;
 }
 
 /** Written under the agent folder once the remap question was asked, so it is asked once. */
@@ -189,7 +198,7 @@ export async function offerClaudePlanRemapAfterSignInRemoval(
 	const outcome = await offerClaudePlanRemap({
 		usedRemovedSignIn: anthropicSignInWasRemoved(agentDir, env),
 		interactive: options.interactive,
-		routeActive: isClaudePlanEnabled(env) && isClaudePlanActive({ env, catalogPath }),
+		routeActive: isClaudePlanActive({ env, catalogPath }),
 		claudeCodeSignedIn: async () => hasClaudePlanMarker(options.authStorage) && (await signedInToClaudeCode()),
 		settings: options.settings,
 		ask: options.ask,

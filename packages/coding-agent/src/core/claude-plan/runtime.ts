@@ -1,7 +1,8 @@
 /**
  * The Claude-plan runtime: Anthropic's Claude Agent SDK and its native Claude Code binary, installed per user with
  * consent into <agentDir>/runtimes/claude-agent-sdk/<version>/ and loaded at runtime. Relay never ships the SDK: it is
- * not a dependency, not bundled, and only reachable when RELAY_CLAUDE_PLAN=1.
+ * not a dependency, not bundled, and not reachable when the route is turned off (RELAY_CLAUDE_PLAN=0 locally, or the
+ * downloaded catalogue's claudePlan.enabled false).
  *
  * Install: `npm ci` against the lockfile Relay ships (runtime-lock.generated.ts), so npm checks every package's sha512
  * before unpacking, into a temporary directory that is verified and then renamed into place. A failed or partial
@@ -47,12 +48,23 @@ const log = getLogger("coding-agent.claude-plan");
 
 export const CLAUDE_AGENT_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 
-/** The kill switch. Nothing of the Claude-plan route is reachable from product code unless this is exactly "1". */
+/**
+ * The local opt-out. The Claude-plan route is on by default; `RELAY_CLAUDE_PLAN=0` (or `false`, `off`) turns it off on
+ * this machine, and nothing of it is then reachable from product code. The downloaded catalogue's `claudePlan.enabled`
+ * is the remote kill switch on top of this (provider.ts): it can turn the route off, never on.
+ */
 export const CLAUDE_PLAN_FLAG_ENV = "RELAY_CLAUDE_PLAN";
 
+const CLAUDE_PLAN_OPT_OUT_VALUES: ReadonlySet<string> = new Set(["0", "false", "off"]);
+
+/** Whether the route is on locally: true unless RELAY_CLAUDE_PLAN is 0, false or off (any case, spaces ignored). */
 export function isClaudePlanEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env[CLAUDE_PLAN_FLAG_ENV] === "1";
+	const value = env[CLAUDE_PLAN_FLAG_ENV]?.trim().toLowerCase();
+	return value === undefined || !CLAUDE_PLAN_OPT_OUT_VALUES.has(value);
 }
+
+/** Said when the local opt-out turned the route off. */
+export const CLAUDE_PLAN_OPTED_OUT_MESSAGE = `The Claude plan route is turned off on this machine (${CLAUDE_PLAN_FLAG_ENV}=0). Unset ${CLAUDE_PLAN_FLAG_ENV} to use it.`;
 
 export type ClaudePlanRuntimeErrorCode =
 	| "disabled"
@@ -79,7 +91,7 @@ export class ClaudePlanRuntimeError extends Error {
 
 function assertEnabled(env: NodeJS.ProcessEnv | undefined): void {
 	if (!isClaudePlanEnabled(env)) {
-		throw new ClaudePlanRuntimeError("disabled", `The Claude plan route is off (${CLAUDE_PLAN_FLAG_ENV} is not 1).`);
+		throw new ClaudePlanRuntimeError("disabled", CLAUDE_PLAN_OPTED_OUT_MESSAGE);
 	}
 }
 

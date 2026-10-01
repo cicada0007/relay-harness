@@ -51,7 +51,7 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionServices,
 } from "./core/agent-session-services.js";
-import { ANTHROPIC_SIGN_IN_REMOVED, anthropicSignInWasRemoved } from "./core/anthropic-subscription.js";
+import { anthropicSignInRemovedMessage, anthropicSignInWasRemoved } from "./core/anthropic-subscription.js";
 import { formatNoModelsAvailableMessage, isNoModelsAvailableMessage } from "./core/auth-guidance.js";
 import { AuthStorage } from "./core/auth-storage.js";
 import { claudePlanInstallConsent } from "./core/claude-plan/auth.js";
@@ -919,7 +919,7 @@ async function resolvePreparedStartupModel(options: {
  */
 function formatNoModelForRun(authStorage: Pick<AuthStorage, "hasAuth"> = AuthStorage.create()): string {
 	return anthropicSignInWasRemoved() && !authStorage.hasAuth("anthropic")
-		? ANTHROPIC_SIGN_IN_REMOVED
+		? anthropicSignInRemovedMessage()
 		: formatNoModelsAvailableMessage();
 }
 

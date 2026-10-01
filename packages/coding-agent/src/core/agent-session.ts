@@ -72,7 +72,7 @@ import {
 	ORCHESTRATION_HEARTBEAT_SKILL_NAME,
 } from "./agent-observe.js";
 import { flushAgentTraceUpload } from "./agent-traces.js";
-import { ANTHROPIC_SIGN_IN_REMOVED } from "./anthropic-subscription.js";
+import { anthropicSignInRemovedMessage } from "./anthropic-subscription.js";
 import {
 	addLoginGuidanceToAuthError,
 	formatAuthenticationFailedMessage,
@@ -1528,7 +1528,7 @@ export class AgentSession {
 		const reason = this._modelRegistry.getUnavailableReason(model);
 		if (reason) return describeUnavailableModel(model, reason);
 		if (model.provider === "unknown" && this._modelRegistry.needsRemovedAnthropicSignIn()) {
-			return ANTHROPIC_SIGN_IN_REMOVED;
+			return anthropicSignInRemovedMessage();
 		}
 		return formatNoApiKeyFoundMessage(model.provider);
 	}

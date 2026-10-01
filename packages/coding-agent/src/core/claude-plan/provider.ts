@@ -1,8 +1,8 @@
 /**
  * The `claude-plan` provider: Anthropic's models run through the person's own Claude Code login, by way of the Claude
  * Agent SDK (api `claude-agent-sdk`). Its models are the anthropic catalogue entries under the same ids. Nothing here is
- * reachable unless the route is on: RELAY_CLAUDE_PLAN=1 locally, and not switched off by the downloaded catalogue's
- * `claudePlan.enabled` (which can only turn it off).
+ * reachable unless the route is on: on by default, unless RELAY_CLAUDE_PLAN=0 turns it off locally or the downloaded
+ * catalogue's `claudePlan.enabled` switches it off (which can only turn it off).
  *
  * packages/ai never imports the SDK: the api is registered here, lazily, through registerApiProvider, whenever the model
  * registry loads with the route on.
@@ -13,7 +13,7 @@ import { readModelCatalogClaudePlanEnabled } from "../model-catalog-cache.js";
 import { compareClaudeCodeVersions, minClaudeCodeVersionFor } from "./models.js";
 import {
 	CLAUDE_AGENT_SDK_BUNDLED_CLAUDE_CODE_VERSION,
-	CLAUDE_PLAN_FLAG_ENV,
+	CLAUDE_PLAN_OPTED_OUT_MESSAGE,
 	type ClaudeCodeExecutable,
 	isClaudePlanEnabled,
 } from "./runtime.js";
@@ -31,7 +31,7 @@ export const CLAUDE_PLAN_LOGIN_COMMAND = `${APP_NAME} login claude`;
 export type ClaudePlanModel = Model<Api> & { minClaudeCodeVersion?: string };
 
 export interface ClaudePlanSwitchOptions {
-	/** Read for RELAY_CLAUDE_PLAN. Defaults to process.env. */
+	/** Read for RELAY_CLAUDE_PLAN (the local opt-out). Defaults to process.env. */
 	env?: NodeJS.ProcessEnv;
 	/** The downloaded catalogue (`getModelCatalogCachePath()`), for the remote switch. Unset reads no remote switch. */
 	catalogPath?: string;
@@ -42,13 +42,13 @@ export type ClaudePlanSwitch = { active: true } | { active: false; reason: "flag
 export const CLAUDE_PLAN_REMOTE_OFF_MESSAGE =
 	"The Claude plan route is switched off for now (Relay's model catalogue says claudePlan.enabled is false). Your Claude Code login is untouched; an Anthropic API key works meanwhile.";
 
-/** Whether the route is on, and if not, why. The remote switch is read only when the local flag is on. */
+/** Whether the route is on, and if not, why. The remote switch is read only when the route is not opted out locally. */
 export function claudePlanSwitch(options: ClaudePlanSwitchOptions = {}): ClaudePlanSwitch {
 	if (!isClaudePlanEnabled(options.env)) {
 		return {
 			active: false,
 			reason: "flag",
-			message: `The Claude plan route is off (${CLAUDE_PLAN_FLAG_ENV} is not 1).`,
+			message: CLAUDE_PLAN_OPTED_OUT_MESSAGE,
 		};
 	}
 	if (readModelCatalogClaudePlanEnabled(options.catalogPath) === false) {

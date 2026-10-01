@@ -73,7 +73,7 @@ For each built-in provider, Relay maintains a list of tool-capable models, updat
 - OpenAI ChatGPT Plus/Pro (Codex)
 - GitHub Copilot
 
-**Claude:** Relay's Claude Pro/Max sign-in has been removed. Claude needs an Anthropic API key, Amazon Bedrock or OpenRouter. A Claude plan route through Anthropic's official Agent SDK is coming. See [docs/providers.md](docs/providers.md#claude).
+**Claude:** use your Claude Pro/Max plan with `/login`, then Claude plan (or `relay login claude`). It signs in through Anthropic's official Claude Code with your own login and counts against your plan's limits; `RELAY_CLAUDE_PLAN=0` turns it off. Relay's old Claude Pro/Max sign-in has been replaced by it. An Anthropic API key, Amazon Bedrock or OpenRouter also work. See [docs/providers.md](docs/providers.md#claude-plan).
 
 **API keys:**
 - Anthropic

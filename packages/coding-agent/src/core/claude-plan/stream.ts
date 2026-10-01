@@ -99,7 +99,7 @@ export function createClaudePlanStreamFn(
 
 export interface ClaudePlanStreamConfig {
 	agentDir?: string;
-	/** The kill switch (RELAY_CLAUDE_PLAN) and the parent environment for the child's allowlist. Defaults to process.env. */
+	/** The local opt-out (RELAY_CLAUDE_PLAN=0) and the parent environment for the child's allowlist. Defaults to process.env. */
 	env?: NodeJS.ProcessEnv;
 	/** The `claude.executable` setting. */
 	executableOverride?: string;

@@ -1,7 +1,8 @@
 /**
- * Where the Claude plan route shows itself (RELAY_CLAUDE_PLAN=1 only): the /login row and its sign-in, /logout,
- * first run, the panel, `relay login claude` and the remap of saved Anthropic choices. With the flag unset each of
- * these must look exactly as before; those tests compare against the same screen with the flag on, less the route.
+ * Where the Claude plan route shows itself, by default (RELAY_CLAUDE_PLAN unset): the /login row and its sign-in,
+ * /logout, first run, the panel, `relay login claude` and the remap of saved Anthropic choices. With the opt-out
+ * RELAY_CLAUDE_PLAN=0 each of these must look exactly as without the route; those tests compare against the same
+ * screen with the route on, less the route.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,6 +43,7 @@ import {
 	OAuthSelectorComponent,
 } from "../../src/modes/interactive/components/oauth-selector.js";
 import {
+	ONBOARDING_CLAUDE_PLAN_ROW,
 	ONBOARDING_CONNECT_ACTIONS,
 	OnboardingMenuComponent,
 	onboardingConnectActions,
@@ -95,8 +97,9 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
+/** On is the default (RELAY_CLAUDE_PLAN unset); off is the opt-out, RELAY_CLAUDE_PLAN=0. */
 function flag(on: boolean): void {
-	vi.stubEnv("RELAY_CLAUDE_PLAN", on ? "1" : "");
+	vi.stubEnv("RELAY_CLAUDE_PLAN", on ? undefined : "0");
 }
 
 function hostFor(authStorage: AuthStorage, extra: Partial<ProviderAuthFlowsHost> = {}) {
@@ -117,7 +120,7 @@ function hostFor(authStorage: AuthStorage, extra: Partial<ProviderAuthFlowsHost>
 const rowKey = (option: AuthSelectorProvider) => `${option.id}:${option.authType}:${option.name}`;
 
 describe("/login", () => {
-	it("with the flag unset lists exactly what it lists with the flag on, less the Claude plan row", () => {
+	it("with RELAY_CLAUDE_PLAN=0 lists exactly what it lists by default, less the Claude plan row", () => {
 		flag(false);
 		const off = new ProviderAuthFlows(hostFor(AuthStorage.inMemory()).host).getLoginProviderOptions();
 		expect(off.some((option) => option.id === CLAUDE_PLAN_PROVIDER)).toBe(false);
@@ -299,10 +302,15 @@ describe("/logout", () => {
 });
 
 describe("first run", () => {
-	it("keeps its rows with the flag unset, and lists the Claude plan after the API-key row with it on", () => {
+	it("keeps its rows with the route off, and lists the Claude plan after the API-key row with it on", () => {
 		expect(onboardingConnectActions(false)).toBe(ONBOARDING_CONNECT_ACTIONS);
 		expect(onboardingConnectActions(true).map((action) => action.id)).toEqual(["api-key", "claude-plan", "skip"]);
-		expect(onboardingConnectActions(true)[1]?.label).toBe(CLAUDE_PLAN_LOGIN_LABEL);
+		// A clear choice for people who pay for Claude Pro/Max.
+		expect(onboardingConnectActions(true)[1]).toMatchObject({
+			label: "Use your Claude Pro/Max plan",
+			detail: "signs in through Claude Code",
+		});
+		expect(onboardingConnectActions(true)[1]?.label).toBe(ONBOARDING_CLAUDE_PLAN_ROW.label);
 	});
 
 	function menu(onClaudePlan?: () => void): OnboardingMenuComponent {
@@ -340,15 +348,19 @@ describe("first run", () => {
 		text
 			.split("\n")
 			.map((line) => line.trim())
-			.filter((line) => /^(›\s*)?(ChatGPT|API key|Claude plan|Skip)\b/.test(line.replace(/^[>›▶]\s*/, "")))
+			.filter((line) =>
+				/^(›\s*)?(ChatGPT|API key|Claude plan|Use your Claude Pro\/Max plan|Skip)\b/.test(
+					line.replace(/^[>›▶]\s*/, ""),
+				),
+			)
 			.map((line) => line.replace(/^[>›▶]\s*/, "").split(/\s{2,}/)[0]);
 
-	it("shows the same connect screen with the flag unset as before, and the Claude plan row only when given", () => {
+	it("shows the same connect screen with the route off as before, and the Claude plan row only when given", () => {
 		const before = rows(screen(menu()));
 		expect(before).toEqual(["ChatGPT", "API key", "Skip"]);
 		const onClaudePlan = vi.fn();
 		const withPlan = menu(onClaudePlan);
-		expect(rows(screen(withPlan))).toEqual(["ChatGPT", "API key", CLAUDE_PLAN_LOGIN_LABEL, "Skip"]);
+		expect(rows(screen(withPlan))).toEqual(["ChatGPT", "API key", ONBOARDING_CLAUDE_PLAN_ROW.label, "Skip"]);
 		withPlan.handleInput(DOWN);
 		withPlan.handleInput(DOWN);
 		withPlan.handleInput(ENTER);
@@ -357,7 +369,7 @@ describe("first run", () => {
 });
 
 describe("the panel", () => {
-	it("lists nothing new with the flag unset", () => {
+	it("lists nothing new with RELAY_CLAUDE_PLAN=0", () => {
 		const authStorage = AuthStorage.inMemory({ [CLAUDE_PLAN_PROVIDER]: CLAUDE_PLAN_CREDENTIAL });
 		flag(false);
 		const off = listProviders({ authStorage, modelRegistry: ModelRegistry.inMemory(authStorage) });
@@ -397,7 +409,7 @@ describe("the panel", () => {
 		);
 	});
 
-	it("reads the same setup with the flag unset, and adds only the Claude plan entry with it on", async () => {
+	it("reads the same setup with RELAY_CLAUDE_PLAN=0, and adds only the Claude plan entry by default", async () => {
 		const authStorage = AuthStorage.inMemory();
 		const services = (modelRegistry: ModelRegistry) => ({
 			authStorage,
@@ -418,15 +430,25 @@ describe("the panel", () => {
 });
 
 describe("relay login claude", () => {
-	it("is unchanged with the flag unset: `login` takes no argument", async () => {
-		await expect(runLoginCommand(["claude"], { env: {} })).rejects.toThrow(`Usage: ${APP_NAME} login`);
+	it("says the route is turned off with RELAY_CLAUDE_PLAN=0, and how to turn it back on", async () => {
+		const errors: string[] = [];
+		await expect(
+			runLoginCommand(["claude"], {
+				env: { RELAY_CLAUDE_PLAN: "0" },
+				interactive: true,
+				error: (line) => errors.push(line),
+			}),
+		).resolves.toBe(1);
+		expect(errors).toEqual([
+			"The Claude plan route is turned off on this machine (RELAY_CLAUDE_PLAN=0). Unset RELAY_CLAUDE_PLAN to use it.",
+		]);
+		// Any other argument is still refused.
+		await expect(runLoginCommand(["anthropic"], { env: {} })).rejects.toThrow(`Usage: ${APP_NAME} login`);
 	});
 
-	it("runs the Claude plan sign-in with the flag on", async () => {
+	it("runs the Claude plan sign-in by default, with RELAY_CLAUDE_PLAN unset", async () => {
 		const claudePlanLogin = vi.fn(async () => 0);
-		await expect(
-			runLoginCommand(["claude"], { env: { RELAY_CLAUDE_PLAN: "1" }, interactive: false, claudePlanLogin }),
-		).resolves.toBe(0);
+		await expect(runLoginCommand(["claude"], { env: {}, interactive: false, claudePlanLogin })).resolves.toBe(0);
 		expect(claudePlanLogin).toHaveBeenCalledWith(expect.objectContaining({ interactive: false }));
 	});
 

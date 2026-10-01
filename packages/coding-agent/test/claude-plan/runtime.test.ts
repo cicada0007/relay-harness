@@ -179,21 +179,27 @@ it("the fake binary's pinned checksum is its real sha256", () => {
 });
 
 describe("kill switch", () => {
-	it("is on only for exactly 1", () => {
-		expect(isClaudePlanEnabled({ RELAY_CLAUDE_PLAN: "1" })).toBe(true);
-		for (const value of [undefined, "", "0", "true", "yes", " 1"]) {
+	it("is on by default, and off only for RELAY_CLAUDE_PLAN=0, false or off", () => {
+		expect(isClaudePlanEnabled({})).toBe(true);
+		for (const value of [undefined, "", "1", "true", "yes", " 1"]) {
+			expect(isClaudePlanEnabled({ RELAY_CLAUDE_PLAN: value })).toBe(true);
+		}
+		for (const value of ["0", "false", "off", "OFF", " False ", " 0"]) {
 			expect(isClaudePlanEnabled({ RELAY_CLAUDE_PLAN: value })).toBe(false);
 		}
 	});
 
-	it("blocks install, lookup, resolve and load when off", async () => {
+	it("blocks install, lookup, resolve and load when opted out with RELAY_CLAUDE_PLAN=0", async () => {
 		const consent = vi.fn(() => true);
 		const { runner, calls } = fakeNpm();
-		expect((await rejection(ensure(runner, { env: {}, consent }))).code).toBe("disabled");
-		expect((await rejection(getInstalledClaudeAgentSdkRuntime({ agentDir, env: {} }))).code).toBe("disabled");
-		expect((await rejection(resolveClaudeCodeExecutable(undefined, { env: {} }))).code).toBe("disabled");
+		const off = { RELAY_CLAUDE_PLAN: "0" };
+		const refused = await rejection(ensure(runner, { env: off, consent }));
+		expect(refused.code).toBe("disabled");
+		expect(refused.message).toContain("RELAY_CLAUDE_PLAN=0");
+		expect((await rejection(getInstalledClaudeAgentSdkRuntime({ agentDir, env: off }))).code).toBe("disabled");
+		expect((await rejection(resolveClaudeCodeExecutable(undefined, { env: off }))).code).toBe("disabled");
 		const runtime = { sdkEntryPath: join(agentDir, "sdk.mjs") } as ClaudeAgentSdkRuntime;
-		expect(() => loadClaudeAgentSdk(runtime, { env: {} })).toThrow(ClaudePlanRuntimeError);
+		expect(() => loadClaudeAgentSdk(runtime, { env: off })).toThrow(ClaudePlanRuntimeError);
 		expect(consent).not.toHaveBeenCalled();
 		expect(calls.args).toHaveLength(0);
 		expect(existsSync(join(agentDir, "runtimes"))).toBe(false);

@@ -1053,6 +1053,8 @@ export class InteractiveMode {
 	private escapeRepeatExpiresAt = 0;
 	private escapeRepeatTimer: ReturnType<typeof setTimeout> | undefined = undefined;
 	private anthropicSubscriptionTokenWarningShown = false;
+	/** The Claude plan remap offer under way, so a /login during the start-up offer does not ask twice. */
+	private claudePlanRemapOffer: Promise<void> | undefined;
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
@@ -8736,9 +8738,17 @@ export class InteractiveMode {
 
 	/**
 	 * Once per machine, with a yes: moves saved anthropic/<id> choices onto the Claude plan route after the removed
-	 * Claude sign-in, while the route is on and the person is signed in to it (claude-plan/migrate.ts).
+	 * Claude sign-in, while the route is on and the person is signed in to it (claude-plan/migrate.ts). Asked at start
+	 * and again after a /login, so signing in to the plan offers it at once.
 	 */
-	private async maybeOfferClaudePlanRemap(): Promise<void> {
+	private maybeOfferClaudePlanRemap(): Promise<void> {
+		this.claudePlanRemapOffer ??= this.offerClaudePlanRemap().finally(() => {
+			this.claudePlanRemapOffer = undefined;
+		});
+		return this.claudePlanRemapOffer;
+	}
+
+	private async offerClaudePlanRemap(): Promise<void> {
 		try {
 			const outcome = await offerClaudePlanRemapAfterSignInRemoval({
 				interactive: true,
@@ -9457,6 +9467,8 @@ export class InteractiveMode {
 			},
 			onLoginCompleted: () => {
 				void this.maybeWarnAboutAnthropicSubscriptionToken();
+				// Signing in to the Claude plan is when a machine that used the removed sign-in can move its saved picks.
+				void this.maybeOfferClaudePlanRemap();
 			},
 			// A person is at the sign-in screen, so a connection is tested there (PROV-03). Print mode and the daemon
 			// never create these flows.
@@ -9468,7 +9480,7 @@ export class InteractiveMode {
 					claudeExecutable: this.settingsManager.getClaudeExecutable(),
 					...options,
 				}),
-			// Only reachable while the Claude plan route is on: its /login row exists only then.
+			// Only reachable while the Claude plan route is on (the default): its /login row exists only then.
 			claudePlan: {
 				agentDir: getAgentDir(),
 				executableOverride: () => this.settingsManager.getClaudeExecutable(),

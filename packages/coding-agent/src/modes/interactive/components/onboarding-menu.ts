@@ -10,7 +10,6 @@ import {
 } from "@relay/tui";
 import { VERSION } from "../../../config.js";
 import type { AuthStorage } from "../../../core/auth-storage.js";
-import { CLAUDE_PLAN_LOGIN_LABEL } from "../../../core/claude-plan/provider.js";
 import type { ModelRegistry } from "../../../core/model-registry.js";
 import {
 	API_KEY_ROW,
@@ -60,16 +59,22 @@ export const ONBOARDING_CONNECT_ACTIONS: ReadonlyArray<AuthSelectorAction> = [
 	{ id: "skip", label: SKIP_ROW.label, detail: SKIP_ROW.detail },
 ];
 
+/** The first-run row for people who pay for Claude Pro/Max: their plan, through Anthropic's own Claude Code. */
+export const ONBOARDING_CLAUDE_PLAN_ROW = {
+	label: "Use your Claude Pro/Max plan",
+	detail: "signs in through Claude Code",
+} as const;
+
 /**
- * With the Claude plan route on (RELAY_CLAUDE_PLAN=1), its row follows the API-key row: Anthropic's own API key stays
- * the first way to Claude models, and the plan route is the next.
+ * With the Claude plan route on (the default; RELAY_CLAUDE_PLAN=0 or the catalogue's switch turns it off), its row
+ * follows the API-key row: Anthropic's own API key stays the first way to Claude models, and the plan route is the next.
  */
 export function onboardingConnectActions(withClaudePlan: boolean): ReadonlyArray<AuthSelectorAction> {
 	if (!withClaudePlan) return ONBOARDING_CONNECT_ACTIONS;
 	const [apiKey, ...rest] = ONBOARDING_CONNECT_ACTIONS;
 	return [
 		...(apiKey ? [apiKey] : []),
-		{ id: "claude-plan", label: CLAUDE_PLAN_LOGIN_LABEL, detail: "your Claude subscription, through Claude Code" },
+		{ id: "claude-plan", label: ONBOARDING_CLAUDE_PLAN_ROW.label, detail: ONBOARDING_CLAUDE_PLAN_ROW.detail },
 		...rest,
 	];
 }

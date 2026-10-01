@@ -29,8 +29,8 @@ import type { Validator } from "typebox/compile";
 import type { TLocalizedValidationError } from "typebox/error";
 import { getAgentDir } from "../config.js";
 import {
-	ANTHROPIC_SIGN_IN_REMOVED,
-	ANTHROPIC_SIGN_IN_REMOVED_REASON,
+	anthropicSignInRemovedMessage,
+	anthropicSignInRemovedReason,
 	anthropicSignInWasRemoved,
 	isAnthropicSubscriptionToken,
 } from "./anthropic-subscription.js";
@@ -809,7 +809,7 @@ export class ModelRegistry {
 	 */
 	getUnavailableReason(model: Pick<Model<Api>, "provider" | "id">): string | undefined {
 		if (model.provider === "anthropic" && this.needsRemovedAnthropicSignIn()) {
-			return ANTHROPIC_SIGN_IN_REMOVED_REASON;
+			return anthropicSignInRemovedReason({ catalogPath: this.catalogPath });
 		}
 		for (const source of this.unavailableReasonSources) {
 			const reason = source(model);
@@ -1232,7 +1232,7 @@ export class ModelRegistry {
 			this.setLastProviderAuthSourceToken(model.provider, apiKey === undefined ? undefined : authSourceToken);
 			// A Claude subscription token is not an API key: Anthropic would answer 401. Say what to use instead.
 			if (model.provider === "anthropic" && isAnthropicSubscriptionToken(apiKey)) {
-				return { ok: false, error: ANTHROPIC_SIGN_IN_REMOVED };
+				return { ok: false, error: anthropicSignInRemovedMessage({ catalogPath: this.catalogPath }) };
 			}
 
 			const providerHeaders = resolveHeadersOrThrow(providerConfig?.headers, `provider "${model.provider}"`);
