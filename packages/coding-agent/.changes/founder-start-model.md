@@ -1,0 +1,4 @@
+- Fixed new sessions starting on a model you did not pick: a new session now starts on the model you last chose with /model while it can run, instead of the model team's planner choice.
+- Fixed sessions starting on a model that cannot answer here (no credential, too new for the Claude plan's Claude Code, or refused recently): Relay starts on the best model you can use, preferring the same provider (Claude Sonnet 5.5 on your Claude plan), and says in one line which model and why.
+- Fixed a saved Anthropic model with no Anthropic credential: new and restored sessions now run the same model on your Claude plan when you are signed in to it.
+- Fixed resumed and update-restarted sessions, drafts included, so each keeps its own model.

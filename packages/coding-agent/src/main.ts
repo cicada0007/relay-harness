@@ -71,13 +71,12 @@ import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
 import type { ModelRegistry } from "./core/model-registry.js";
 import {
-	findInitialModel,
 	RequestedModelError,
 	resolveModelScope,
 	resolveRequestedModel,
 	type ScopedModel,
 } from "./core/model-resolver.js";
-import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
+import { ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import {
 	formatProjectTrustPrompt,
@@ -86,7 +85,7 @@ import {
 	type ProjectCode,
 	trustProjectCode,
 } from "./core/project-trust.js";
-import { refreshPlanIfStale } from "./core/relay-account/plan.js";
+import { cachedPlan, refreshPlanIfStale } from "./core/relay-account/plan.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
@@ -98,6 +97,7 @@ import {
 import { canonicalSessionPath, SessionAlreadyActiveError } from "./core/session-lease.js";
 import { SessionManager } from "./core/session-manager.js";
 import { SettingsManager } from "./core/settings-manager.js";
+import { chooseStartupModel } from "./core/startup-model.js";
 import { isTelemetryEnabled } from "./core/telemetry.js";
 import { thinkingOffUnavailableMessage } from "./core/thinking-levels.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
@@ -870,46 +870,18 @@ async function resolvePreparedStartupModel(options: {
 	let model = prepared.sessionOptions.model;
 	let modelFallbackMessage: string | undefined;
 
-	if (!model && hasExistingSession && existingSession.model) {
-		const restoredModel = modelRegistry.find(existingSession.model.provider, existingSession.model.modelId);
-		const unavailable = restoredModel ? modelRegistry.getUnavailableReason(restoredModel) : undefined;
-		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel) && !unavailable) {
-			model = restoredModel;
-		}
-		if (!model) {
-			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}${unavailable ? `: it ${unavailable}` : ""}`;
-		}
-	}
-
-	// The session a person starts plans on the decider tier's model unless they chose one (D-60); the daemon makes the
-	// same choice when it creates the session.
-	if (!model && !hasExistingSession && prepared.scopedModels.length === 0 && settingsManager.getAutoPlanner()) {
-		model = (
-			await chooseTeamModel("decider", {
-				registry: modelRegistry,
-				settings: settingsManager,
-				health: ModelHealth.create(prepared.services.agentDir),
-			}).catch(() => undefined)
-		)?.model;
-	}
-
+	// The same choice the daemon makes when it creates or restores the session (core/startup-model.ts).
 	if (!model) {
-		const result = await findInitialModel({
-			scopedModels: prepared.scopedModels,
-			isContinuing: hasExistingSession,
-			defaultProvider: settingsManager.getDefaultProvider(),
-			defaultModelId: settingsManager.getDefaultModel(),
-			defaultThinkingLevel: settingsManager.getDefaultThinkingLevel(),
-			modelRegistry,
+		const choice = await chooseStartupModel({
+			registry: modelRegistry,
+			settings: settingsManager,
+			health: ModelHealth.create(prepared.services.agentDir),
+			sessionModel: existingSession.model,
+			plannerAllowed: !hasExistingSession && prepared.scopedModels.length === 0 && settingsManager.getAutoPlanner(),
+			routerInPlan: () => cachedPlan(prepared.services.agentDir).plan.limits.router,
 		});
-		model = result.model;
-		if (!model) {
-			modelFallbackMessage = formatNoModelsAvailableMessage();
-		} else if (modelFallbackMessage) {
-			modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
-		} else {
-			modelFallbackMessage = result.fallbackMessage;
-		}
+		model = choice.model;
+		modelFallbackMessage = model ? choice.fallbackMessage : formatNoModelsAvailableMessage();
 	}
 
 	return { model, modelFallbackMessage };
@@ -1654,8 +1626,6 @@ export async function main(args: string[], options?: MainOptions) {
 		// A fresh default chat opens a real but message-less session; the lifecycle
 		// axis treats it as a draft (hidden, discarded on detach if never used), so
 		// no DeferredAgentConnection is needed to avoid creating it up front.
-		const isFreshDefaultSession =
-			!activeDaemonSessionSummary && !getInteractiveDaemonSessionPath(parsed, sessionManager);
 		let connection: DaemonAgentConnection;
 		let summary: SessionSummary;
 		try {
@@ -1678,9 +1648,8 @@ export async function main(args: string[], options?: MainOptions) {
 			throw error;
 		}
 		const agentConnection: AgentConnection = connection;
-		const attachModelFallbackMessage = isFreshDefaultSession
-			? startupModel.modelFallbackMessage
-			: resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
+		// The daemon chose the session's model, so its line about that choice is the one to show.
+		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection,

@@ -24,7 +24,7 @@ import type { LoadExtensionsResult } from "../src/core/extensions/index.js";
 import { type HostRequestHandlers, ReplKernelManager } from "../src/core/kernel/index.js";
 import { convertToLlm } from "../src/core/messages.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
-import type { TeamRole } from "../src/core/model-team.js";
+import { ModelHealth, type TeamRole } from "../src/core/model-team.js";
 import {
 	createDefaultRlmSubagentSessionName,
 	createRlmDeleteSubagentHostHandler,
@@ -1501,6 +1501,12 @@ describe("AgentSession rlm recursion", () => {
 		expect(own.model?.id).toBe("claude-fable-5-1");
 		const last = own.messages.at(-1) as AssistantMessage;
 		expect(last).toMatchObject({ stopReason: "error", errorMessage: expect.stringContaining("does not support") });
+
+		// Set aside, so the next new session does not start on a model the provider refuses...
+		expect(ModelHealth.create(tempDir).refusal("anthropic/claude-fable-5-1")).toContain("does not support");
+		// ...until the person picks it again by hand.
+		await own.setModel(getModel("anthropic", "claude-fable-5-1")!);
+		expect(ModelHealth.create(tempDir).refusal("anthropic/claude-fable-5-1")).toBeUndefined();
 	});
 
 	it("runs each child on the tier its planner chose, the worker tier by default", async () => {
@@ -3092,7 +3098,7 @@ describe("AgentSession rlm recursion", () => {
 		const root = createSession();
 
 		await expect(root.runRlmChild("nested", { temperature: 0 })).rejects.toThrow(
-			"Unsupported rlm.run kwargs: temperature",
+			"Unsupported rlm.run kwargs: temperature. rlm.run accepts the prompt plus name, tier, model, and thinking",
 		);
 	});
 

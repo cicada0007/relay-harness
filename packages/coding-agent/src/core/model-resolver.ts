@@ -150,7 +150,12 @@ interface ParsedModelResult {
 	warning: string | undefined;
 }
 
-function buildFallbackModel(provider: string, modelId: string, availableModels: Model<Api>[]): Model<Api> | undefined {
+/** A model id this build's catalogue lacks, built on its provider's template so a saved choice survives catalogue churn. */
+export function buildFallbackModel(
+	provider: string,
+	modelId: string,
+	availableModels: Model<Api>[],
+): Model<Api> | undefined {
 	const providerModels = availableModels.filter((m) => m.provider === provider);
 	if (providerModels.length === 0) return undefined;
 

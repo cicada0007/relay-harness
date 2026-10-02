@@ -12,7 +12,7 @@
 
 import { dirname, join } from "node:path";
 import { clearPlanCache } from "./plan.js";
-import { clearRelayAccount, isRelayAccountLinked, relayAccountPath } from "./store.js";
+import { clearRelayAccount, isRelayAccountLinked, loadExpiredRelaySignIn, relayAccountPath } from "./store.js";
 
 export type RelaySignOut =
 	/** There was an account, and it is gone. */
@@ -28,7 +28,11 @@ export type RelaySignOut =
  * orphaned devices on the server for one person on one laptop.
  */
 export function signOutOfRelay(accountPath: string = relayAccountPath()): RelaySignOut {
-	if (!isRelayAccountLinked(accountPath)) return { kind: "not-signed-in" };
+	if (!isRelayAccountLinked(accountPath)) {
+		// An expired sign-in is already signed out; signing out forgets that it was ever there.
+		if (loadExpiredRelaySignIn(accountPath)) clearRelayAccount(accountPath);
+		return { kind: "not-signed-in" };
+	}
 	clearRelayAccount(accountPath);
 	/* AND THE PLAN GOES WITH IT (D-63). The cached answer is about the account
 	   that just left, so keeping it would let a signed-out machine — or the next

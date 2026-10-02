@@ -362,6 +362,7 @@ describe("relay login", () => {
 		expect(run.logs).toEqual([
 			"Signed in to Relay as @octocat.",
 			`To use another account, run \`${APP_NAME} logout\`, then \`${APP_NAME} login\`.`,
+			`For a Claude Pro or Max plan, run \`${APP_NAME} login claude\`; for another model provider, use /login inside ${APP_NAME}.`,
 		]);
 		expect(run.errors).toEqual([]);
 	});
@@ -380,7 +381,7 @@ describe("relay login", () => {
 
 		expect(run.logs.slice(0, 3)).toEqual([
 			"Sign in to Relay",
-			`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login.`,
+			`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
 			"Signing in reports what each session costs to your account: counts and money, never your code.",
 		]);
 		expect(sign?.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
@@ -443,7 +444,19 @@ describe("relay login", () => {
 		expect(run.signIn).not.toHaveBeenCalled();
 	});
 
-	it("takes no arguments", async () => {
-		await expect(runLoginCommand(["octocat"], capture().options)).rejects.toThrow(`Usage: ${APP_NAME} login`);
+	it("answers a word it does not know with the three sign-ins, and signs nothing in", async () => {
+		for (const args of [["octocat"], ["claude", "max"], ["codex"]]) {
+			const run = capture({ interactive: true });
+
+			expect(await runLoginCommand(args, run.options)).toBe(1);
+
+			expect(run.signIn).not.toHaveBeenCalled();
+			expect(run.logs).toEqual([]);
+			expect(run.errors[0]).toBe(`${APP_NAME} login does not know "${args.join(" ")}". The sign-ins are:`);
+			const forms = run.errors.slice(1).join("\n");
+			expect(forms).toMatch(new RegExp(`^  ${APP_NAME} login {2,}Your Relay account`, "mu"));
+			expect(forms).toMatch(new RegExp(`^  ${APP_NAME} login claude {2,}Your Claude Pro or Max plan`, "mu"));
+			expect(forms).toMatch(new RegExp(`^  /login inside ${APP_NAME} {2,}A model provider`, "mu"));
+		}
 	});
 });

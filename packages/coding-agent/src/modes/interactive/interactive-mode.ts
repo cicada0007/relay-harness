@@ -135,8 +135,17 @@ import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/que
 import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
-import { isRelayAccountLinked, loadRelayAccount, type RelayAccount } from "../../core/relay-account/store.js";
-import { type RelayAccountStatus, USAGE_REPORT_CONTENTS } from "../../core/relay-account/summary.js";
+import {
+	isRelayAccountLinked,
+	loadRelayAccount,
+	type RelayAccount,
+	takeRelaySignInExpiryNotice,
+} from "../../core/relay-account/store.js";
+import {
+	RELAY_SIGN_IN_EXPIRED_NOTICE,
+	type RelayAccountStatus,
+	USAGE_REPORT_CONTENTS,
+} from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -1730,6 +1739,7 @@ export class InteractiveMode {
 		if (this.options.startupNotice) {
 			this.showWarning(this.options.startupNotice);
 		}
+		this.showRelaySignInExpiryOnce();
 
 		const modelsJsonError = this.modelRegistry.getError();
 		if (modelsJsonError) {
@@ -6332,6 +6342,7 @@ export class InteractiveMode {
 					this.ui.terminal.setProgress(false);
 				}
 				this.turnStartedAt = undefined;
+				this.showRelaySignInExpiryOnce();
 				// Drops the loader; background subagents are shown by the tree, not the loader.
 				this.syncWorkingLoader();
 				if (this.streamingComponent) {
@@ -9630,7 +9641,12 @@ export class InteractiveMode {
 				this.showStatus(`${server} is not connected.`);
 				return;
 			}
-			authStorage.logout(`mcp:${server}`);
+			try {
+				authStorage.logout(`mcp:${server}`);
+			} catch (error) {
+				this.showError(error instanceof Error ? error.message : String(error));
+				return;
+			}
 			await this.reloadAfterMcpChange(`Disconnected ${server}.`);
 			return;
 		}
@@ -10226,6 +10242,14 @@ export class InteractiveMode {
 		}
 
 		this.showError("Usage: /account [status|login|logout|reporting on|reporting off]");
+	}
+
+	/**
+	 * Once per expired Relay sign-in. The 401 may reach the daemon rather than this process, so this reads the
+	 * account file (core/relay-account/store.ts) instead of waiting for an event: at start and after each run.
+	 */
+	private showRelaySignInExpiryOnce(): void {
+		if (takeRelaySignInExpiryNotice()) this.showWarning(RELAY_SIGN_IN_EXPIRED_NOTICE);
 	}
 
 	private printRelayAccountStatus(status: RelayAccountStatus): void {

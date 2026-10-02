@@ -1848,6 +1848,79 @@ describe("agentLoop with AgentMessage", () => {
 
 		expect(llmCalls).toBe(1);
 	});
+
+	async function runUnknownToolCall(config: AgentLoopConfig): Promise<string[]> {
+		const toolSchema = Type.Object({ value: Type.String() });
+		const tool: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "echo",
+			label: "Echo",
+			description: "Echo tool",
+			parameters: toolSchema,
+			async execute(_toolCallId, params) {
+				return { content: [{ type: "text", text: params.value }], details: { value: params.value } };
+			},
+		};
+		const context: AgentContext = { systemPrompt: "", messages: [], tools: [tool] };
+		let callIndex = 0;
+		const stream = agentLoop([createUserMessage("search")], context, config, undefined, () => {
+			const mockStream = new MockAssistantStream();
+			queueMicrotask(() => {
+				const message =
+					callIndex === 0
+						? createAssistantMessage(
+								[{ type: "toolCall", id: "tool-1", name: "websearch", arguments: { query: "relay" } }],
+								"toolUse",
+							)
+						: createAssistantMessage([{ type: "text", text: "done" }]);
+				callIndex++;
+				mockStream.push({ type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message });
+			});
+			return mockStream;
+		});
+		const errors: string[] = [];
+		for await (const event of stream) {
+			if (event.type === "tool_execution_end" && event.isError) {
+				const block = event.result.content[0];
+				errors.push(block?.type === "text" ? block.text : "");
+			}
+		}
+		return errors;
+	}
+
+	it("names the available tools when the model calls a missing tool", async () => {
+		const errors = await runUnknownToolCall({ model: createModel(), convertToLlm: identityConverter });
+		expect(errors).toEqual(["Tool websearch not found. Available tools: echo."]);
+	});
+
+	it("uses the unknownToolMessage hint, falling back to the default when it returns nothing or throws", async () => {
+		const seen: Array<{ name: string; tools: string[] }> = [];
+		const hinted = await runUnknownToolCall({
+			model: createModel(),
+			convertToLlm: identityConverter,
+			unknownToolMessage: ({ toolCall, context }) => {
+				seen.push({ name: toolCall.name, tools: (context.tools ?? []).map((t) => t.name) });
+				return `Use echo instead of ${toolCall.name}.`;
+			},
+		});
+		expect(hinted).toEqual(["Use echo instead of websearch."]);
+		expect(seen).toEqual([{ name: "websearch", tools: ["echo"] }]);
+
+		const empty = await runUnknownToolCall({
+			model: createModel(),
+			convertToLlm: identityConverter,
+			unknownToolMessage: () => undefined,
+		});
+		expect(empty).toEqual(["Tool websearch not found. Available tools: echo."]);
+
+		const throwing = await runUnknownToolCall({
+			model: createModel(),
+			convertToLlm: identityConverter,
+			unknownToolMessage: () => {
+				throw new Error("boom");
+			},
+		});
+		expect(throwing).toEqual(["Tool websearch not found. Available tools: echo."]);
+	});
 });
 
 describe("agentLoopContinue with AgentMessage", () => {

@@ -35,9 +35,10 @@ if child is not None:
 - `await agent_observe.get_agent(target)` returns `agent`, where `agent`
   contains one agent summary. `target` is resolved like other live-session
   selectors: active id, session id/name, or unambiguous suffix.
-- `await agent_observe.recent_messages(target, limit=8, max_chars=800)`
+- `await agent_observe.recent_messages(target, limit=8, max_chars=800, role=None)`
   returns up to `limit` recent bounded message previews for the target session.
-  `limit` must be 1-50, and `max_chars` must be 80-2000.
+  `limit` must be 1-50, and `max_chars` must be 80-2000. `role="user"`,
+  `role="assistant"`, or a list of roles keeps only those messages.
 
 ## Safety
 

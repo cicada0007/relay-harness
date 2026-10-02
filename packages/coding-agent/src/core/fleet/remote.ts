@@ -23,7 +23,12 @@ import { AuthStorage } from "../auth-storage.js";
 import { getModelCatalogCachePath } from "../model-catalog-cache.js";
 import { ModelRegistry } from "../model-registry.js";
 import type { startUnattendedRun } from "../queue/control.js";
-import { loadRelayAccount, type RelayAccount, relayAccountPath } from "../relay-account/store.js";
+import {
+	loadRelayAccount,
+	markRelaySignInExpired,
+	type RelayAccount,
+	relayAccountPath,
+} from "../relay-account/store.js";
 import { refreshTeamPolicyInBackground, shouldRefetch } from "../relay-account/team-policy.js";
 import { SettingsManager } from "../settings-manager.js";
 import { applyFleetCommand, readFleetCommand } from "./actions.js";
@@ -294,6 +299,7 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 				held,
 			});
 			if (tick.kind === "revoked") {
+				markRelaySignInExpired(account.token, relayAccountPath(agentDir));
 				await writeRemoteSettings(agentDir, { ...settings, enabled: false });
 				log(REVOKED_MESSAGE);
 				return "revoked";

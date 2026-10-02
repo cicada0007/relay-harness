@@ -1,4 +1,15 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerOAuthProvider } from "@relay/ai/oauth";
@@ -455,10 +466,93 @@ describe("AuthStorage", () => {
 			writeFileSync(authJsonPath, "{invalid-json", "utf-8");
 
 			authStorage.reload();
-			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+			// Says so, rather than keeping the sign-in in memory only and losing it at the next start.
+			expect(() => authStorage.set("openai", { type: "api_key", key: "openai-key" })).toThrow(
+				/The sign-in was not saved: auth\.json could not be read/u,
+			);
 
 			const raw = readFileSync(authJsonPath, "utf-8");
 			expect(raw).toBe("{invalid-json");
+			// This session can still use it.
+			expect(authStorage.get("openai")).toEqual({ type: "api_key", key: "openai-key" });
+		});
+
+		test("saves once a file it could not read has been fixed", () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+			authStorage = AuthStorage.create(authJsonPath);
+			writeFileSync(authJsonPath, "{invalid-json", "utf-8");
+			authStorage.reload();
+			writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+
+			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+
+			const updated = JSON.parse(readFileSync(authJsonPath, "utf-8")) as Record<string, { key: string }>;
+			expect(updated.anthropic.key).toBe("anthropic-key");
+			expect(updated.openai.key).toBe("openai-key");
+			expect(authStorage.get("openai")).toEqual({ type: "api_key", key: "openai-key" });
+		});
+
+		test("reads credentials while another process holds the lock, as during an OAuth refresh", async () => {
+			writeAuthJson({ "openai-codex": { type: "api_key", key: "codex-key" } });
+			const release = await lockfile.lock(authJsonPath, { realpath: false });
+			try {
+				// Before: the read took the lock, failed after 200 ms, and a new process saw no credentials at all.
+				authStorage = AuthStorage.create(authJsonPath);
+				expect(authStorage.get("openai-codex")).toEqual({ type: "api_key", key: "codex-key" });
+				expect(authStorage.drainErrors()).toEqual([]);
+			} finally {
+				await release();
+			}
+		});
+
+		test.skipIf(process.platform === "win32")(
+			"a save waits for a lock another process holds for a while, instead of dropping the sign-in",
+			() => {
+				writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+				authStorage = AuthStorage.create(authJsonPath);
+				// proper-lockfile's lock is a directory beside the file; another process removes it after 600 ms.
+				const lockDir = `${authJsonPath}.lock`;
+				mkdirSync(lockDir);
+				const holder = spawn("/bin/sh", ["-c", `sleep 0.6; rmdir "${toShPath(lockDir)}"`], { stdio: "ignore" });
+				try {
+					authStorage.set("openai-codex", { type: "api_key", key: "codex-key" });
+				} finally {
+					holder.kill();
+				}
+
+				const updated = JSON.parse(readFileSync(authJsonPath, "utf-8")) as Record<string, { key: string }>;
+				expect(updated["openai-codex"].key).toBe("codex-key");
+				expect(updated.anthropic.key).toBe("anthropic-key");
+			},
+		);
+
+		test.skipIf(process.platform === "win32")("keeps a symlinked auth.json linked", () => {
+			const real = join(tempDir, "real-auth.json");
+			writeFileSync(real, JSON.stringify({ anthropic: { type: "api_key", key: "anthropic-key" } }));
+			symlinkSync(real, authJsonPath);
+			authStorage = AuthStorage.create(authJsonPath);
+
+			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+
+			expect(lstatSync(authJsonPath).isSymbolicLink()).toBe(true);
+			expect(JSON.parse(readFileSync(real, "utf-8"))).toMatchObject({ openai: { key: "openai-key" } });
+		});
+
+		test("writes by renaming a complete file over auth.json, owner-only, leaving no temp file", () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+			const before = statSync(authJsonPath).ino;
+			authStorage = AuthStorage.create(authJsonPath);
+
+			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+
+			const after = statSync(authJsonPath);
+			expect(after.ino).not.toBe(before);
+			if (process.platform !== "win32") expect(after.mode & 0o777).toBe(0o600);
+			expect(readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+			expect(JSON.parse(readFileSync(authJsonPath, "utf-8"))).toEqual({
+				anthropic: { type: "api_key", key: "anthropic-key" },
+				openai: { type: "api_key", key: "openai-key" },
+			});
 		});
 
 		test("removeVerified deletes from disk and memory", () => {

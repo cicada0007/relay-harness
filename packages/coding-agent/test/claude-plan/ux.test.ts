@@ -496,8 +496,11 @@ describe("relay login claude", () => {
 		expect(errors).toEqual([
 			"The Claude plan route is turned off on this machine (RELAY_CLAUDE_PLAN=0). Unset RELAY_CLAUDE_PLAN to use it.",
 		]);
-		// Any other argument is still refused.
-		await expect(runLoginCommand(["anthropic"], { env: {} })).rejects.toThrow(`Usage: ${APP_NAME} login`);
+		// Any other argument is still refused, naming `relay login claude` among the sign-ins.
+		const refused: string[] = [];
+		await expect(runLoginCommand(["anthropic"], { env: {}, error: (line) => refused.push(line) })).resolves.toBe(1);
+		expect(refused[0]).toBe(`${APP_NAME} login does not know "anthropic". The sign-ins are:`);
+		expect(refused.join("\n")).toContain(`${APP_NAME} login claude`);
 	});
 
 	it("runs the Claude plan sign-in by default, with RELAY_CLAUDE_PLAN unset", async () => {
