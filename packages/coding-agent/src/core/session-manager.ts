@@ -745,10 +745,14 @@ function sessionHeaderMatchesCwd(header: Partial<SessionHeader> | undefined, cwd
 	);
 }
 
-/** True when the session file holds at least one message entry. Empty sessions are a header and lifecycle lines. */
-export function sessionFileHasMessages(path: string): boolean {
+/**
+ * True when the session file holds a message or a name, the same activity that creates a session file. An empty session
+ * an older Relay left behind is only a header and lifecycle lines.
+ */
+export function sessionFileHasActivity(path: string): boolean {
 	try {
-		return readFileSync(path, "utf8").includes('"type":"message"');
+		const content = readFileSync(path, "utf8");
+		return content.includes('"type":"message"') || content.includes('"type":"session_info"');
 	} catch {
 		return false;
 	}
@@ -780,8 +784,8 @@ export function findMostRecentSessionForCwd(
 			.filter((entry): entry is { path: string; mtime: Date } => entry !== undefined)
 			.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
 
-		// A chat that was opened and left holds no message; continuing it would open an empty chat again.
-		return files.find((entry) => sessionFileHasMessages(entry.path))?.path ?? null;
+		// A chat that was opened and left holds nothing; continuing it would open an empty chat again.
+		return files.find((entry) => sessionFileHasActivity(entry.path))?.path ?? null;
 	} catch {
 		return null;
 	}

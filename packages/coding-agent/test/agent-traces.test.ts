@@ -305,11 +305,13 @@ describe("agent trace upload", () => {
 			fetchFn: createFetchRecorder(calls),
 		});
 
-		sessionManager.appendMessage(createUserMessage("hello"));
+		// Lifecycle entries alone never write a session file, so there is nothing to upload yet.
+		sessionManager.appendSessionState({ status: "active" });
 		await flushAgentTraceUpload(sessionManager);
 		expect(calls).toHaveLength(0);
 
-		sessionManager.appendMessage(createAssistantMessage("hi"));
+		// The first prompt writes the file.
+		sessionManager.appendMessage(createUserMessage("hello"));
 		await flushAgentTraceUpload(sessionManager);
 		expect(calls).toHaveLength(1);
 		expect(calls[0].url).toBe("https://api.example.test/api/v1/agent-traces/sessions/listener-session");

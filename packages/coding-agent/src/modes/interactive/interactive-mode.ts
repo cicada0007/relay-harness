@@ -141,7 +141,6 @@ import { isRelayAccountLinked, loadRelayAccount, type RelayAccount } from "../..
 import { type RelayAccountStatus, USAGE_REPORT_CONTENTS } from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
-import type { SessionInfo } from "../../core/session-manager.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
 import type { ThinkingDisplay } from "../../core/settings-manager.js";
 import { takeUnshownResourceWarnings } from "../../core/shown-resource-warnings.js";
@@ -1035,7 +1034,7 @@ export class InteractiveMode {
 	/** "Continue “<title>” (←)" while this new chat is empty and the folder's last session was recent. */
 	private continueHint: string | undefined;
 	/** The session the hint names, selected in the agents view that ← opens from this empty chat. */
-	private continueTarget: Pick<SessionInfo, "id"> | undefined;
+	private continueTarget: { id: string } | undefined;
 	private pendingSubmittedPromptStash: PromptStash | undefined;
 	private inputSubmissionGeneration = 0;
 	private inputSubmissionsPending = 0;
