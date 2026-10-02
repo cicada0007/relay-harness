@@ -77,6 +77,7 @@ import {
 	isClaudePlanModel,
 	taskRunsOnClaudePlan,
 } from "../core/claude-plan/unattended.js";
+import { environmentFor } from "../core/connections/environment.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1673,6 +1674,14 @@ async function runForeground(
 						log,
 					})
 				: undefined;
+		// The person's environment store for this repository (core/connections/environment.ts), read as the run starts:
+		// its checks get the values, and with any value a check runs on this machine, never in a sandbox.
+		const productEnv = environmentFor(getAgentDir(), identity.github);
+		if (Object.keys(productEnv).length > 0) {
+			log(
+				`environment for this repository: ${Object.keys(productEnv).sort().join(", ")} (from ${APP_NAME} env; values stay on this machine)`,
+			);
+		}
 		summary = await runSupervisor({
 			repo: identity.path,
 			store,
@@ -1693,6 +1702,7 @@ async function runForeground(
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
 			runsAlone: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
+			...(Object.keys(productEnv).length > 0 ? { env: productEnv } : {}),
 			...(publisher ? { publisher } : {}),
 			// D-56: the ceilings are read again before each task, so a change made during the run holds at once.
 			beforeClaim: async () => {

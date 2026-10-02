@@ -3,6 +3,7 @@ import type { AgentTool } from "@relay/agent-core";
 import { Container, Text, truncateToWidth } from "@relay/tui";
 import { spawn } from "child_process";
 import { type Static, Type } from "typebox";
+import { getAgentDir } from "../../config.js";
 import { expandCollapseHint } from "../../modes/interactive/components/keybinding-hints.js";
 import { truncateToVisualLines } from "../../modes/interactive/components/visual-truncate.js";
 import { theme } from "../../modes/interactive/theme/theme.js";
@@ -14,6 +15,7 @@ import {
 	trackDetachedChildPid,
 	untrackDetachedChildPid,
 } from "../../utils/shell.js";
+import { environmentForFolder } from "../connections/environment.js";
 import type { ToolDefinition, ToolRenderResultOptions } from "../extensions/types.js";
 import { previewBashCommand } from "./code-preview.js";
 import { BASH_TEMP_FILE_PREFIX, OutputAccumulator } from "./output-accumulator.js";
@@ -75,7 +77,7 @@ export function createLocalBashOperations(options?: { shellPath?: string }): Bas
 				const child = spawn(shell, [...args, command], {
 					cwd,
 					detached: process.platform !== "win32",
-					env: env ?? getShellEnv(),
+					env: env ?? commandEnv(cwd),
 					stdio: ["ignore", "pipe", "pipe"],
 				});
 				if (child.pid) trackDetachedChildPid(child.pid);
@@ -132,8 +134,17 @@ export interface BashSpawnContext {
 
 export type BashSpawnHook = (context: BashSpawnContext) => BashSpawnContext;
 
+/**
+ * What a command run in `cwd` starts with: this process's environment and Relay's tools on PATH, then the person's
+ * environment store for the folder's repository (`core/connections/environment.ts`), read now so a variable saved a
+ * moment ago is there.
+ */
+function commandEnv(cwd: string): NodeJS.ProcessEnv {
+	return { ...getShellEnv(), ...environmentForFolder(getAgentDir(), cwd) };
+}
+
 function resolveSpawnContext(command: string, cwd: string, spawnHook?: BashSpawnHook): BashSpawnContext {
-	const baseContext: BashSpawnContext = { command, cwd, env: { ...getShellEnv() } };
+	const baseContext: BashSpawnContext = { command, cwd, env: commandEnv(cwd) };
 	return spawnHook ? spawnHook(baseContext) : baseContext;
 }
 

@@ -25,6 +25,7 @@ import {
 } from "../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_LOGIN_COMMAND, CLAUDE_PLAN_LOGIN_LABEL, claudePlanSwitch } from "../core/claude-plan/provider.js";
 import { claudePlanModelLabel, type RemapSettings } from "../core/claude-plan/remap.js";
+import { nudgeRemoteSync } from "../core/fleet/nudge.js";
 import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { ModelRegistry } from "../core/model-registry.js";
 import { providerCheckResult } from "../core/provider-check.js";
@@ -85,6 +86,8 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 			...(options.interactive ? { runLogin: defaultClaudeInteractiveRunner } : {}),
 			progress: log,
 		});
+		// relayevals.com lists this machine's sign-ins: the sync agent sends the change now rather than on its timer.
+		nudgeRemoteSync("connections", agentDir);
 		if (result.saveFailure) {
 			// This process ends here, so a sign-in kept only in memory is no sign-in at all.
 			error(

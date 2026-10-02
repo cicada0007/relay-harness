@@ -590,6 +590,33 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Remove a user MCP server",
 	},
 	{
+		path: ["env"],
+		usage: "env <set|list|rm>",
+		summary: "Environment variables your product needs (DATABASE_URL…), for every chat and queue run",
+		description:
+			"Saved on this machine in environment.json (private to you), for all repositories or for one (--repo owner/name). Every chat and unattended queue run for the repository gets them from its next command: the Python kernel, its shell commands and the MCP servers it starts, with the repository's value over the global one and either over your shell's. They are never sent to a sandbox, and never used for Relay's own model sign-ins. relayevals.com's Connections page shows their names and can add or remove them; values never leave this machine unencrypted.",
+	},
+	{
+		path: ["env", "set"],
+		usage: "env set NAME [--repo owner/name]",
+		summary: "Save a variable; the value is asked for, hidden, or read from stdin",
+		description:
+			'The value is never an argument, so it stays out of your shell\'s history. Pipe it in from a script: printf %s "$VALUE" | relay env set NAME.',
+		options: ["--repo owner/name  Only for this GitHub repository (default: all repositories)"],
+		examples: ["env set DATABASE_URL", "env set STRIPE_SECRET_KEY --repo octo/app"],
+	},
+	{
+		path: ["env", "list"],
+		usage: "env list",
+		summary: "Show each variable's name, scope and when it was set; never its value",
+	},
+	{
+		path: ["env", "rm"],
+		usage: "env rm NAME [--repo owner/name]",
+		summary: "Remove a variable",
+		options: ["--repo owner/name  Remove it from this repository's scope (default: all repositories)"],
+	},
+	{
 		path: ["package"],
 		usage: "package <install|remove|list|update>",
 		summary: "Manage capability packages",

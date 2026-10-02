@@ -91,6 +91,7 @@ import {
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
 import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
+import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -108,6 +109,7 @@ import type {
 	ExtensionUIDialogOptions,
 	ExtensionWidgetOptions,
 } from "../../core/extensions/index.js";
+import { nudgeRemoteSync } from "../../core/fleet/nudge.js";
 import { FooterDataProvider, type ReadonlyFooterDataProvider } from "../../core/footer-data-provider.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
 import type { KernelSentAgentMessage } from "../../core/kernel/index.js";
@@ -1087,6 +1089,10 @@ export class InteractiveMode {
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
+	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
+	private connectionNotices: NoticeWatcher | undefined;
+	/** An MCP change arrived from relayevals.com during a turn: the servers reload when it ends. */
+	private connectionReloadPending = false;
 	private lastGoalAnnouncement: GoalAnnouncementSnapshot | undefined = undefined;
 	private goalTrayTimer: NodeJS.Timeout | undefined = undefined;
 
@@ -1655,6 +1661,7 @@ export class InteractiveMode {
 		if (this.isInitialized) return;
 
 		this.registerSignalHandlers();
+		this.watchConnectionNotices();
 
 		// Ensure fd and rg are available (downloads if missing, adds to PATH via getBinDir)
 		// fd powers autocomplete, and rg is available for shell commands.
@@ -6440,6 +6447,7 @@ export class InteractiveMode {
 				}
 				this.turnStartedAt = undefined;
 				this.showRelaySignInExpiryOnce();
+				void this.runPendingConnectionReload();
 				// Drops the loader; background subagents are shown by the tree, not the loader.
 				this.syncWorkingLoader();
 				if (this.streamingComponent) {
@@ -7064,6 +7072,60 @@ export class InteractiveMode {
 			HEARTBEAT_LEGACY_PROMPT_MAX_TOLERANCE_MS,
 			Math.max(HEARTBEAT_LEGACY_PROMPT_MIN_TOLERANCE_MS, intervalMs / 3),
 		);
+	}
+
+	/**
+	 * Connection changes made from relayevals.com reach this terminal as notices (Connections §4): each is shown once as
+	 * a status line, and what it changed is picked up without a restart. A provider's key or sign-in is re-read now; MCP
+	 * servers reload now, or when the running turn ends; an environment variable needs nothing here, since the kernel
+	 * reads the store again before each cell.
+	 */
+	private watchConnectionNotices(): void {
+		if (this.connectionNotices) return;
+		try {
+			this.connectionNotices = watchNotices(getAgentDir(), (notice) => {
+				void this.applyConnectionNotice(notice);
+			});
+		} catch {
+			// A terminal that cannot watch the file still works; it just is not told.
+		}
+	}
+
+	private async applyConnectionNotice(notice: ConnectionNotice): Promise<void> {
+		if (notice.kind === "mcp") {
+			this.uiServices.refreshMcpProviders?.();
+			if (this.isAgentStreaming() || this.isAgentCompacting()) {
+				this.connectionReloadPending = true;
+				this.showStatus(`${notice.text}. It takes effect when this turn ends.`);
+				return;
+			}
+			if (await this.handleReloadCommand()) {
+				this.showStatus(notice.text);
+			} else {
+				this.connectionReloadPending = true;
+				this.showStatus(`${notice.text}. It takes effect when this turn ends.`);
+			}
+			return;
+		}
+		this.showStatus(notice.text);
+		if (notice.kind === "provider") {
+			try {
+				this.modelRegistry.refresh();
+				await this.refreshConnectionModelsAfterAuthChange();
+				await this.updateAvailableProviderCount();
+				this.footer.invalidate();
+				this.updateEditorBorderColor();
+			} catch {
+				// The next model list or turn reads the sign-ins again anyway.
+			}
+		}
+	}
+
+	/** The MCP reload a notice asked for during a turn, run once the turn has ended. */
+	private async runPendingConnectionReload(): Promise<void> {
+		if (!this.connectionReloadPending || this.isAgentStreaming() || this.isAgentCompacting()) return;
+		this.connectionReloadPending = false;
+		if (!(await this.handleReloadCommand())) this.connectionReloadPending = true;
 	}
 
 	/**
@@ -9666,6 +9728,8 @@ export class InteractiveMode {
 			showError: (message) => this.showError(message),
 			getAvailableModels: () => this.getConnectionAvailableModels(),
 			onAuthChanged: async () => {
+				// relayevals.com shows this machine's sign-ins: tell the sync agent, so it does not wait for its timer.
+				nudgeRemoteSync("connections");
 				await this.refreshConnectionModelsAfterAuthChange();
 				await this.updateAvailableProviderCount();
 				this.footer.invalidate();
@@ -9726,7 +9790,10 @@ export class InteractiveMode {
 				return;
 			}
 			const result = await this.createAuthFlows().runMcpLogin(server);
-			if (result.status === "success") await this.reloadAfterMcpChange(`Connected ${server}.`);
+			if (result.status === "success") {
+				nudgeRemoteSync("connections");
+				await this.reloadAfterMcpChange(`Connected ${server}.`);
+			}
 			return;
 		}
 
@@ -9741,6 +9808,7 @@ export class InteractiveMode {
 			}
 			const removed = authStorage.logout(`mcp:${server}`);
 			if (!removed.saved) this.showError(formatAuthRemoveFailure(removed.error));
+			nudgeRemoteSync("connections");
 			await this.reloadAfterMcpChange(`Disconnected ${server}.`);
 			return;
 		}
@@ -9748,6 +9816,7 @@ export class InteractiveMode {
 		try {
 			const result = await runMcpManagementCommand(argv, this.settingsManager, this.modelRegistry.authStorage);
 			if (result.changed && result.serverChange) {
+				nudgeRemoteSync("connections");
 				const { name, transport, verb, usesOAuth } = result.serverChange;
 				const hasMcpProviderRefresh = this.uiServices.refreshMcpProviders !== undefined;
 				this.uiServices.refreshMcpProviders?.();
@@ -11217,6 +11286,8 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	stop(options: { preserveAltScreen?: boolean } = {}): void {
+		this.connectionNotices?.close();
+		this.connectionNotices = undefined;
 		this.savePromptDraftNow();
 		this.unregisterSignalHandlers();
 		this.clearCtrlCExitHint({ render: false });
