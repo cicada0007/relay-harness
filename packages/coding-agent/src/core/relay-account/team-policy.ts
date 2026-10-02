@@ -50,7 +50,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { AUTONOMY_LEVELS, type AutonomyLevel } from "@relay/supervisor";
 import { APP_NAME, getAgentDir, VERSION } from "../../config.js";
-import { loadRelayAccount, type RelayAccount, relayAccountPath } from "./store.js";
+import { loadRelayAccount, markRelaySignInExpired, type RelayAccount, relayAccountPath } from "./store.js";
 
 export const TEAM_POLICY_PATH = "/api/policy";
 
@@ -352,6 +352,7 @@ export async function teamPolicy(options: TeamPolicyOptions = {}): Promise<TeamP
 		};
 	}
 	if (answer.kind === "signed_out") {
+		markRelaySignInExpired(account.token, relayAccountPath(agentDir), new Date(now));
 		clearTeamPolicyCache(path);
 		return { policy: undefined, freshness: "signed-out" };
 	}

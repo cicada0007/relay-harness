@@ -85,6 +85,16 @@ export interface BeforeToolCallContext {
 	context: AgentContext;
 }
 
+/** Context passed to `unknownToolMessage` when the model calls a tool that is not in the context. */
+export interface UnknownToolContext {
+	/** Assistant message that requested the call. */
+	assistantMessage: AssistantMessage;
+	/** Raw tool-call block naming the missing tool. */
+	toolCall: AgentToolCall;
+	/** Agent context when this call is prepared. */
+	context: AgentContext;
+}
+
 /** Context passed to `afterToolCall`. */
 export interface AfterToolCallContext {
 	/** Assistant message that requested the call. */
@@ -263,6 +273,14 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * The hook receives the agent abort signal and is responsible for honoring it.
 	 */
 	beforeToolCall?: (context: BeforeToolCallContext, signal?: AbortSignal) => Promise<BeforeToolCallResult | undefined>;
+
+	/**
+	 * Builds the error text for a call to a tool that is not in the context.
+	 *
+	 * Return undefined to use the default message, which names the available tools.
+	 * Contract: must not throw.
+	 */
+	unknownToolMessage?: (context: UnknownToolContext) => string | undefined;
 
 	/**
 	 * Called after a tool finishes executing, before `tool_execution_end` and tool-result message events are emitted.

@@ -33,17 +33,29 @@ async def list(include_inactive: bool = False) -> dict[str, Any]:
 
 
 async def create(
-    instruction: str,
+    instruction: str | None = None,
     interval: str | None = None,
     label: str | None = None,
     delivery_mode: DeliveryMode | None = None,
+    *,
+    prompt: str | None = None,
 ) -> dict[str, Any]:
     """Create an internal recurring heartbeat for the current agent session.
 
     delivery_mode controls how the scheduled prompt is delivered when the
     session is busy: "steer" (default) interrupts the current turn, "follow_up"
-    waits for it to finish.
+    waits for it to finish. `prompt=` is accepted as another name for
+    `instruction`.
     """
+    if prompt is not None:
+        if instruction is not None:
+            raise TypeError("create() takes instruction or prompt, not both")
+        instruction = prompt
+    if instruction is None:
+        raise TypeError(
+            "create() missing required argument: 'instruction'; "
+            'call `await rlm_heartbeat.create("check the build", interval="10m")`'
+        )
     if not isinstance(instruction, str):
         raise TypeError(f"instruction must be str, got {type(instruction).__name__}")
     payload: dict[str, Any] = {"instruction": instruction}

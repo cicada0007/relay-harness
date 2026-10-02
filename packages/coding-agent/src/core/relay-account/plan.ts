@@ -33,8 +33,14 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { getAgentDir, VERSION } from "../../config.js";
-import { loadRelayAccount, type RelayAccount, relayAccountPath } from "./store.js";
+import { APP_NAME, getAgentDir, VERSION } from "../../config.js";
+import {
+	loadExpiredRelaySignIn,
+	loadRelayAccount,
+	markRelaySignInExpired,
+	type RelayAccount,
+	relayAccountPath,
+} from "./store.js";
 
 export const PLAN_PATH = "/api/plan";
 
@@ -58,6 +64,9 @@ export const PLAN_RECHECK_WINDOW_MS = 2 * 60 * 60 * 1_000;
 
 /** Inside that window: an answer older than a minute is asked again. */
 export const PLAN_RECHECK_INTERVAL_MS = 60 * 1_000;
+
+/** What `relay plan` says about a machine whose sign-in the server stopped accepting. */
+const SIGN_IN_EXPIRED_NOTE = `this machine's Relay sign-in expired; run \`${APP_NAME} login\` to sign in again`;
 
 export type RelayPlanName = "free" | "pro" | "team" | "enterprise";
 
@@ -512,9 +521,12 @@ export async function relayPlan(options: PlanOptions = {}): Promise<PlanState> {
 	const agentDir = options.agentDir ?? getAgentDir();
 	const path = planCachePath(agentDir);
 	const now = options.ports?.now?.() ?? Date.now();
-	const account = loadRelayAccount(relayAccountPath(agentDir));
+	const accountPath = relayAccountPath(agentDir);
+	const account = loadRelayAccount(accountPath);
 	if (account === undefined || !account.server) {
-		return { plan: FREE_PLAN, freshness: "signed-out" };
+		return loadExpiredRelaySignIn(accountPath) === undefined
+			? { plan: FREE_PLAN, freshness: "signed-out" }
+			: { plan: FREE_PLAN, freshness: "signed-out", note: SIGN_IN_EXPIRED_NOTE };
 	}
 
 	if (options.refresh !== true) {
@@ -537,12 +549,12 @@ export async function relayPlan(options: PlanOptions = {}): Promise<PlanState> {
 		return { plan: answer.plan, freshness: "server", checkedAt: fetchedAt };
 	}
 	if (answer.kind === "signed_out") {
+		/* RECORDED, NOT ONLY ANSWERED. Clearing the plan alone left the dead
+		   token in account.json: `/account status` kept naming the account, every
+		   turn asked again with it, and nothing said why paid features stopped. */
+		markRelaySignInExpired(account.token, accountPath, new Date(now));
 		clearPlanCache(path);
-		return {
-			plan: FREE_PLAN,
-			freshness: "signed-out",
-			note: "this machine's Relay sign-in is no longer valid; sign in again with /account login",
-		};
+		return { plan: FREE_PLAN, freshness: "signed-out", note: SIGN_IN_EXPIRED_NOTE };
 	}
 
 	/* THE THREE DAYS. A plan somebody is paying for is not taken away because a

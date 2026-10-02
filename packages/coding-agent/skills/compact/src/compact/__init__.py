@@ -22,15 +22,19 @@ async def status() -> dict[str, Any]:
     return await host_request("compact.status")
 
 
-async def run(instructions: str | None = None) -> dict[str, Any]:
+async def run(instructions: str | None = None, *, note: str | None = None) -> dict[str, Any]:
     """Schedule context compaction.
 
     Compaction never runs mid-cell: it runs when the current turn ends and
     the harness resumes you automatically afterwards. Returns
     `{"scheduled": True}`, or `{"scheduled": False, "reason": ...}` when
     there is nothing to compact. Optional `instructions` focus the summary on
-    what matters for the remaining work.
+    what matters for the remaining work; `note=` is another name for it.
     """
+    if note is not None:
+        if instructions is not None:
+            raise TypeError("run() takes instructions or note, not both")
+        instructions = note
     if instructions is not None and not isinstance(instructions, str):
         raise TypeError(f"instructions must be str or None, got {type(instructions).__name__}")
     payload: dict[str, Any] = {}

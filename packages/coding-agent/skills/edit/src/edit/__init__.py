@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 
 async def run(path: str, old_str: str, new_str: str) -> str:
@@ -43,6 +44,17 @@ async def run(path: str, old_str: str, new_str: str) -> str:
     resolved_path = str(filepath.resolve())
     _emit_diff(resolved_path, old_str, new_str, start_line)
     return f"Edited {resolved_path}"
+
+
+# Models often write `from edit import edit` or `edit.edit(...)`; it is the same call.
+edit = run
+
+
+def __getattr__(name: str) -> Any:
+    message = f"module {__name__!r} has no attribute {name!r}"
+    if not name.startswith("_"):
+        message += "; call `await edit(path=..., old_str=..., new_str=...)`"
+    raise AttributeError(message)
 
 
 # Keep in sync with DIFF_DISPLAY_MIME in src/core/kernel/index.ts.

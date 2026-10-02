@@ -12,7 +12,7 @@
  */
 
 import { relayServerOrigin } from "./constants.js";
-import { loadRelayAccount } from "./store.js";
+import { loadExpiredRelaySignIn, loadRelayAccount } from "./store.js";
 import { describeRelayAccount, type RelayAccountStatus } from "./summary.js";
 
 export interface RelayStatusRequest {
@@ -30,8 +30,11 @@ export interface RelayStatusRequest {
 }
 
 export function resolveRelayAccountStatus(request: RelayStatusRequest = {}): RelayAccountStatus {
-	return describeRelayAccount(loadRelayAccount(request.accountPath), {
+	const account = loadRelayAccount(request.accountPath);
+	const expired = account ? undefined : loadExpiredRelaySignIn(request.accountPath);
+	return describeRelayAccount(account, {
 		ambientServer: relayServerOrigin(request.env),
+		...(expired ? { expired } : {}),
 		...(request.usageReporting === undefined ? {} : { usageReporting: request.usageReporting }),
 	});
 }

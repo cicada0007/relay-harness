@@ -264,14 +264,18 @@ describe("after relay upgrade", () => {
 });
 
 describe("a session starting on a machine whose copy is missing", () => {
-	const startSession = async (agentDir: string, refreshPlan: (onChange: () => void) => void) => {
+	const startSession = async (
+		agentDir: string,
+		refreshPlan: (onChange: () => void) => void,
+		settingsManager = SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-haiku-4-5" }),
+	) => {
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey("anthropic", "test-key");
 		return createAgentSession({
 			cwd: agentDir,
 			agentDir,
 			modelRegistry: ModelRegistry.inMemory(auth),
-			settingsManager: SettingsManager.inMemory({ defaultProvider: "anthropic", defaultModel: "claude-haiku-4-5" }),
+			settingsManager,
 			sessionManager: SessionManager.inMemory(),
 			refreshPlan,
 		});
@@ -282,13 +286,18 @@ describe("a session starting on a machine whose copy is missing", () => {
 		const agentDir = scratchAgentDir();
 		const server = heldFetch();
 
-		const { session } = await startSession(agentDir, (onChange) => {
-			refreshPlanIfStale({ agentDir, ports: { fetch: server.fetch }, env: {}, onChange });
-		});
+		// No saved default: the planner chooses, once the plan includes the router.
+		const { session } = await startSession(
+			agentDir,
+			(onChange) => {
+				refreshPlanIfStale({ agentDir, ports: { fetch: server.fetch }, env: {}, onChange });
+			},
+			SettingsManager.inMemory({}),
+		);
 
-		// The session exists while the question is still open, on the default model, as Free.
+		// The session exists while the question is still open, on the provider's usual model, as Free.
 		expect(server.calls).toHaveLength(1);
-		expect(session.model?.id).toBe("claude-haiku-4-5");
+		expect(session.model?.id).toBe("claude-opus-4-7");
 		expect(session.teamRole).toBeUndefined();
 		expect(planLimits(session).router).toBe(false);
 

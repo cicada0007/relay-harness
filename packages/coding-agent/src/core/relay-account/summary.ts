@@ -16,7 +16,8 @@
  *     somebody signs in, one command away from turning it off.
  */
 
-import type { RelayAccount } from "./store.js";
+import { APP_NAME } from "../../config.js";
+import type { ExpiredRelaySignIn, RelayAccount } from "./store.js";
 
 export interface RelayAccountStatusRow {
 	label: string;
@@ -47,7 +48,15 @@ export interface RelayAccountContext {
 	 * described as the default rather than asserted either way.
 	 */
 	usageReporting?: boolean;
+	/** The sign-in relayevals.com stopped accepting, when that is why there is no account. */
+	expired?: ExpiredRelaySignIn;
 }
+
+/**
+ * The one line the session screen shows, once, when the server stops accepting this machine's sign-in.
+ * Nothing stops: the machine runs as Free, which is the whole agent.
+ */
+export const RELAY_SIGN_IN_EXPIRED_NOTICE = `Your Relay account sign-in expired. Run \`${APP_NAME} login\` to sign in again — your work is unaffected.`;
 
 /** What a session report contains, said the same way everywhere it is said. */
 export const USAGE_REPORT_CONTENTS = "counts and money only, never your code, file names or prompts";
@@ -91,6 +100,17 @@ export function describeRelayAccount(
 	account: RelayAccount | undefined,
 	context: RelayAccountContext = {},
 ): RelayAccountStatus {
+	if (!account && context.expired) {
+		const who = context.expired.githubLogin ? ` (@${context.expired.githubLogin})` : "";
+		return {
+			rows: [{ label: "Account", value: `sign-in expired${who}` }],
+			notes: [
+				"relayevals.com no longer accepts this machine's sign-in, so it runs as Free until it signs in again. Your work is unaffected.",
+				`Sign in again with \`${APP_NAME} login\` or /account login.`,
+			],
+		};
+	}
+
 	if (!account) {
 		return {
 			rows: [{ label: "Account", value: "not signed in" }],

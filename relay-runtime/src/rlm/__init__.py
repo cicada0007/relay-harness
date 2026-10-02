@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 import types
 from dataclasses import dataclass
@@ -35,6 +36,18 @@ class RLMSubagent:
     session_name: str
     session_dir: Path
     status: str
+
+    @property
+    def name(self) -> str:
+        """The child's session name, as `rlm.run(name=...)` and the spawn handle's `name` give it."""
+        return self.session_name
+
+    def __getattr__(self, attr: str) -> Any:
+        message = f"{type(self).__name__!r} object has no attribute {attr!r}"
+        if not attr.startswith("_"):
+            fields = ", ".join(field.name for field in dataclasses.fields(type(self)))
+            message += f"; its fields are {fields} (and `name`, the same as session_name)"
+        raise AttributeError(message)
 
 
 def _spawn_handle_from_payload(payload: Any) -> RLMSpawnHandle:

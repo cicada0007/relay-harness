@@ -15,7 +15,7 @@ import {
 	type OAuthProviderId,
 } from "@relay/ai";
 import { getOAuthApiKey, getOAuthProvider, getOAuthProviders } from "@relay/ai/oauth";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import lockfile from "proper-lockfile";
 import { getAgentDir } from "../config.js";
@@ -86,6 +86,19 @@ type AuthApiKeyResult = {
 export interface AuthStorageBackend {
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T;
 	withLockAsync<T>(fn: (current: string | undefined) => Promise<LockResult<T>>): Promise<T>;
+	/**
+	 * Reads the stored content without the lock, for a backend whose writes are atomic. Without it, reading takes
+	 * the lock, and fails while another process holds it.
+	 */
+	read?(): string | undefined;
+}
+
+/** How long a write waits for a lock another process holds, e.g. across an OAuth token refresh. */
+const SYNC_LOCK_WAIT_MS = 5_000;
+
+/** Sleeps the thread without spinning the CPU, for the synchronous lock's retries. */
+function sleepSync(ms: number): void {
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 export class FileAuthStorageBackend implements AuthStorageBackend {
@@ -105,12 +118,15 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		}
 	}
 
+	/*
+	 * WAITS SECONDS, NOT MILLISECONDS. An OAuth refresh holds the lock across a network request, and the
+	 * 200 ms this used to wait made a /login saved during one fail, with the error recorded where nothing
+	 * read it: the sign-in was gone at the next start.
+	 */
 	private acquireLockSyncWithRetry(path: string): () => void {
-		const maxAttempts = 10;
-		const delayMs = 20;
-		let lastError: unknown;
-
-		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		const deadline = Date.now() + SYNC_LOCK_WAIT_MS;
+		let delayMs = 20;
+		for (;;) {
 			try {
 				return lockfile.lockSync(path, { realpath: false });
 			} catch (error) {
@@ -118,18 +134,41 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 					typeof error === "object" && error !== null && "code" in error
 						? String((error as { code?: unknown }).code)
 						: undefined;
-				if (code !== "ELOCKED" || attempt === maxAttempts) {
+				if (code !== "ELOCKED" || Date.now() >= deadline) {
 					throw error;
 				}
-				lastError = error;
-				const start = Date.now();
-				while (Date.now() - start < delayMs) {
-					// Sleep synchronously to avoid changing callers to async.
-				}
+				sleepSync(Math.min(delayMs, Math.max(1, deadline - Date.now())));
+				delayMs = Math.min(delayMs * 2, 250);
 			}
 		}
+	}
 
-		throw (lastError as Error) ?? new Error("Failed to acquire auth storage lock");
+	/**
+	 * Written beside and renamed over, so a reader never sees half a file and a crash mid-write cannot leave
+	 * auth.json truncated (which read as "no credentials" and refused every later save until it was fixed).
+	 */
+	private writeAtomically(content: string): void {
+		// Through a symlink to the file it points at, so a linked auth.json stays linked.
+		const target = existsSync(this.authPath) ? realpathSync(this.authPath) : this.authPath;
+		const temp = `${target}.${process.pid}.tmp`;
+		try {
+			writeFileSync(temp, content, { encoding: "utf-8", mode: 0o600 });
+			chmodSync(temp, 0o600);
+			try {
+				renameSync(temp, target);
+			} catch (error) {
+				// Windows refuses to rename over a file another process has open; write in place there.
+				if (process.platform !== "win32") throw error;
+				writeFileSync(target, content, "utf-8");
+				chmodSync(target, 0o600);
+			}
+		} finally {
+			rmSync(temp, { force: true });
+		}
+	}
+
+	read(): string | undefined {
+		return existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
 	}
 
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T {
@@ -142,8 +181,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			const current = existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
 			const { result, next } = fn(current);
 			if (next !== undefined) {
-				writeFileSync(this.authPath, next, "utf-8");
-				chmodSync(this.authPath, 0o600);
+				this.writeAtomically(next);
 			}
 			return result;
 		} finally {
@@ -187,8 +225,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			const { result, next } = await fn(current);
 			throwIfCompromised();
 			if (next !== undefined) {
-				writeFileSync(this.authPath, next, "utf-8");
-				chmodSync(this.authPath, 0o600);
+				this.writeAtomically(next);
 			}
 			throwIfCompromised();
 			return result;
@@ -585,10 +622,15 @@ export class AuthStorage {
 	reload(): void {
 		let content: string | undefined;
 		try {
-			this.storage.withLock((current) => {
-				content = current;
-				return { result: undefined };
-			});
+			if (this.storage.read) {
+				// Writes are atomic, so a read needs no lock, and cannot fail because a refresh holds it.
+				content = this.storage.read();
+			} else {
+				this.storage.withLock((current) => {
+					content = current;
+					return { result: undefined };
+				});
+			}
 			this.data = this.parseStorageData(content);
 			this.loadError = null;
 		} catch (error) {
@@ -597,9 +639,20 @@ export class AuthStorage {
 		}
 	}
 
+	/**
+	 * Writes one provider's change, merged into what is on disk now. THROWS when it was not written: a
+	 * sign-in that only lived in memory came back signed out at the next start, with nothing said.
+	 */
 	private persistProviderChange(provider: string, credential: AuthCredential | undefined): void {
 		if (this.loadError) {
-			return;
+			// The file may have been fixed, or the failure passing, since it was last read.
+			this.reload();
+		}
+		if (this.loadError) {
+			// Never written over: a file this cannot read may still hold every other sign-in.
+			throw new Error(
+				`${credential ? "The sign-in was not saved" : "The sign-in was not removed"}: auth.json could not be read (${this.loadError.message}). Fix or delete it, then try again.`,
+			);
 		}
 
 		try {
@@ -615,6 +668,9 @@ export class AuthStorage {
 			});
 		} catch (error) {
 			this.recordError(error);
+			throw new Error(
+				`${credential ? "The sign-in was not saved" : "The sign-in was not removed"}: ${error instanceof Error ? error.message : String(error)}`,
+			);
 		}
 	}
 
@@ -630,8 +686,12 @@ export class AuthStorage {
 	 */
 	set(provider: string, credential: AuthCredential): void {
 		this.clearStaleAuthSource(provider, "stored");
-		this.data[provider] = credential;
-		this.persistProviderChange(provider, credential);
+		try {
+			this.persistProviderChange(provider, credential);
+		} finally {
+			// After the write, which may reload: this session uses the credential even when it was not saved.
+			this.data[provider] = credential;
+		}
 	}
 
 	/**
@@ -639,8 +699,11 @@ export class AuthStorage {
 	 */
 	remove(provider: string): void {
 		this.clearStaleAuthSource(provider, "stored");
-		delete this.data[provider];
-		this.persistProviderChange(provider, undefined);
+		try {
+			this.persistProviderChange(provider, undefined);
+		} finally {
+			delete this.data[provider];
+		}
 	}
 
 	/**

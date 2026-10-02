@@ -42,16 +42,24 @@ describe("a new session plans on a top model (D-60)", () => {
 			...options,
 		});
 
-	it("starts on the best top model, not the saved default, and marks it as the team's choice", async () => {
-		const { session } = await start();
+	it("with no saved default, starts on the best top model and marks it as the team's choice", async () => {
+		const { session } = await start({ settingsManager: SettingsManager.inMemory({}) });
 		expect(session.model?.id).toBe("claude-fable-5-1");
 		expect(session.teamRole).toBe("decider");
 		session.dispose();
 	});
 
+	it("starts on the saved default, the model the person last chose, not the planner's", async () => {
+		const { session, modelFallbackMessage } = await start();
+		expect(session.model?.id).toBe("claude-haiku-4-5");
+		expect(session.teamRole).toBeUndefined();
+		expect(modelFallbackMessage).toBeUndefined();
+		session.dispose();
+	});
+
 	it("skips a top model a provider refused recently", async () => {
 		ModelHealth.create(tempDir).markRefused("anthropic/claude-fable-5-1", "not supported", Date.now() + 60_000);
-		const { session } = await start();
+		const { session } = await start({ settingsManager: SettingsManager.inMemory({}) });
 		expect(session.model?.id).toBe("claude-fable-5");
 		session.dispose();
 	});
