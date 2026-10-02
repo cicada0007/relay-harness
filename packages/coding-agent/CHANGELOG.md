@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.107] - 2026-10-03
+
+- Added `relay remote on --share-chats`, which lists this machine's chats in the relayevals.com control room: each chat's title (from its name or first line), folder name, model, status, cost and times, never its messages, tool output, code, diffs or paths. `relay remote off --share-chats` stops it, and `relay remote status` shows it.
+- Added a link to each chat in `relay panel` (`http://127.0.0.1:4417/sessions/<id>`), which relayevals.com's chat list opens; a browser the panel has not signed in is told to run `relay panel` and then lands on the chat.
+- Changed the titles, reasons and labels `relay remote` sends to also blank anything that looks like a key, a token or an email address, as they already did paths.
+- Fixed titles sent to relayevals.com hiding plain file names: "Update SECURITY.md" now arrives whole, while anything with a folder in it is still blanked.
+- Added Connections from relayevals.com: with `relay remote on --control`, the dashboard can save an AI provider's API key, add or remove an MCP server (with a token or a sign-in that opens in this machine's browser, including Linear and Notion), and add or remove environment variables. Each secret is encrypted in your browser so that only this machine can read it; relayevals.com never has the plaintext.
+- Added `relay env set|list|rm`: environment variables your product needs (DATABASE_URL, STRIPE_SECRET_KEY…), for all repositories or one (`--repo owner/name`). Every chat's kernel, shell commands and MCP servers, `!command`, and unattended queue runs get them, a running chat from its next command. Sandboxes never get them, so a repository's queue checks run on this machine once it has any (a variable for all repositories counts for every one). The value is typed at a hidden prompt or piped in, never an argument; names that change how programs start (`NODE_OPTIONS`, `LD_*`, `DYLD_*`…) are refused.
+- Added real connection checks: a key saved from the dashboard is checked with the provider's model list (no tokens spent), and each http MCP server with `initialize` and `tools/list` when it changes, after its sign-in and every 15 minutes; the dashboard says "connected" only on that answer.
+- Added notices in the terminal: a change made from relayevals.com shows once in every running `relay` ("relayevals.com: OpenAI key saved and working"), and the session picks it up without a restart. A change made in the terminal (`/login`, `relay login claude`, `/mcp`, `relay mcp`, `relay env`) reaches the dashboard within about 30 seconds.
+- Changed `relay remote` to also send which AI providers, MCP servers and environment variables this machine has, by name and status only: never a key, a token, a value, an MCP server's path or query, or a stdio server's command.
+- Changed `relay mcp remove` to also remove the token a server added from relayevals.com kept in the environment store.
+
 ## [0.6.106] - 2026-10-02
 
 - Fixed new sessions starting on a model you did not pick: a new session now starts on the model you last chose with /model while it can run, instead of the model team's planner choice.
