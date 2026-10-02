@@ -7,8 +7,8 @@
 import { readdir, stat } from "node:fs/promises";
 import { cpus, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { type DaemonInfo, discoverDaemons } from "../cli/daemon-ps.js";
-import { VERSION } from "../config.js";
+import { createShutdownScope, type DaemonInfo, discoverDaemons } from "../cli/daemon-ps.js";
+import { APP_NAME, VERSION } from "../config.js";
 import { DaemonClient } from "../modes/daemon/daemon-client.js";
 import type { PanelDaemon, PanelFleet, PanelSessionRow } from "./api-types.js";
 import type { PanelState } from "./state.js";
@@ -26,6 +26,14 @@ export class FleetReader {
 		private readonly state: PanelState,
 		private readonly agentDir: string,
 		private readonly discover: () => Promise<DaemonInfo[]> = discoverDaemons,
+		/**
+		 * Whether a daemon belongs to this Relay: the scope a plain `relay shutdown` uses (this agent folder's daemon,
+		 * anything under its temp folder, daemons it tracks workers for). Discovery sees every daemon on the machine,
+		 * including another Relay setup's, such as the person's real daemon while a scratch setup runs; the panel lists
+		 * them on Fleet but never reads their sessions or restarts or stops them.
+		 */
+		private readonly ownsDaemon: (socketPath: string) => boolean = (socketPath) =>
+			createShutdownScope(false).includes(socketPath),
 	) {}
 
 	async fleet(): Promise<PanelFleet> {
@@ -117,7 +125,9 @@ export class FleetReader {
 			};
 		}
 		const sessions: PanelSessionRow[] = [];
-		for (const daemon of daemons.filter((candidate) => candidate.status === "current")) {
+		for (const daemon of daemons.filter(
+			(candidate) => candidate.status === "current" && this.ownsDaemon(candidate.socketPath),
+		)) {
 			const client = new DaemonClient(daemon.socketPath);
 			try {
 				await client.connect(DAEMON_TIMEOUT_MS);
@@ -170,6 +180,11 @@ export class FleetReader {
 	async command(socketPath: string, action: "restart" | "shutdown"): Promise<void> {
 		const known = (await this.discovered()).find((daemon) => daemon.socketPath === socketPath);
 		if (!known) throw new Error("No daemon listens on that socket.");
+		if (!this.ownsDaemon(socketPath)) {
+			throw new Error(
+				`That background service belongs to another Relay setup on this machine. Stop it from that setup, or with \`${APP_NAME} shutdown --all\`.`,
+			);
+		}
 		const client = new DaemonClient(socketPath);
 		try {
 			await client.connect(DAEMON_TIMEOUT_MS);

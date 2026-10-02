@@ -39,6 +39,7 @@ const INCLUDED: Readonly<Record<string, string>> = {
 	"remote.json": "sync settings",
 	"remote-state.json": "sync state",
 	"team-policy.json": "team policy",
+	"policies.json": "spend caps and ceilings",
 	supervisor: "queues, their runs, events and reports",
 	"rlm-ledger": "subagent ledger",
 	harness: "learning state",
@@ -77,6 +78,7 @@ const EXCLUDED: Readonly<Record<string, string>> = {
 	"remote.log": "diagnostic logs",
 	"remote-nudge": "background-service state",
 	"telemetry.json": "anonymous install id, not your data",
+	"shown-resource-warnings.json": "which warnings were already shown",
 };
 
 const NEVER_DESCEND = new Set(["node_modules", ".git"]);

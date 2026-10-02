@@ -93,6 +93,7 @@ describe("relay export", () => {
 		write(join(agentDir, "cron-jobs.json"), "[]");
 		write(join(agentDir, "model-health.json"), "{}");
 		write(join(agentDir, "plan.json"), JSON.stringify({ plan: { name: "pro" } }));
+		write(join(agentDir, "policies.json"), JSON.stringify({ taskUsd: 25, dayUsd: 100 }));
 		write(join(agentDir, "audit.jsonl"), '{"action":"queue.pause"}\n');
 		const queue = join(agentDir, "supervisor", "acme", "api");
 		write(join(queue, "queue.json"), JSON.stringify({ tasks: [{ id: "t1" }] }));
@@ -128,6 +129,7 @@ describe("relay export", () => {
 				"agent/cron-jobs.json",
 				"agent/model-health.json",
 				"agent/plan.json",
+				"agent/policies.json",
 				"agent/audit.jsonl",
 				"agent/supervisor/acme/api/queue.json",
 				"agent/supervisor/acme/api/runs/t1/events.jsonl",

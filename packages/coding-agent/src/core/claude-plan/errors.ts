@@ -196,6 +196,9 @@ export function classifyRateLimitEvent(
 	};
 }
 
+/** What a turn says when Claude on this computer is signed out: what happened and the one way back. */
+export const CLAUDE_PLAN_SIGNED_OUT_MESSAGE = `Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /login (or run \`${APP_NAME} login claude\` in a terminal).`;
+
 function streamFailureKind(err: ClaudePlanError): StreamFailureKind {
 	switch (err.kind) {
 		case "quota":
@@ -220,8 +223,6 @@ function streamFailureKind(err: ClaudePlanError): StreamFailureKind {
 
 function detailFor(err: ClaudePlanError): string | undefined {
 	switch (err.kind) {
-		case "not_logged_in":
-			return `Claude isn't signed in (${err.message}). Choose Claude Pro/Max in /login, or run \`${APP_NAME} login claude\`, to open the sign-in page.`;
 		case "version_too_old":
 			return `${err.message} Update Relay to get a newer Claude.`;
 		case "refusal":
@@ -245,13 +246,17 @@ export function claudePlanErrorToStreamFailure(err: ClaudePlanError): StreamFail
 		...(err.status !== undefined ? { status: err.status } : {}),
 		...(err.retryAt !== undefined ? { retryAt: err.retryAt } : {}),
 	};
-	// streamFailureMessage("unknown") would hide the CLI's words behind "Provider stream failed"; keep them.
+	// streamFailureMessage("unknown") would hide the CLI's words behind "Provider stream failed"; keep them. A signed-out
+	// Claude gets one plain sentence and the fix instead of "Provider authentication failed (…, 401)" and the CLI's own
+	// "Please run /login"; the 401 stays in the diagnostic, which is what the session's auth-failure check reads.
 	const message =
 		err.kind === "aborted"
 			? "Request was aborted"
-			: kind === "unknown"
-				? err.message
-				: streamFailureMessage(info, detailFor(err));
+			: err.kind === "not_logged_in"
+				? CLAUDE_PLAN_SIGNED_OUT_MESSAGE
+				: kind === "unknown"
+					? err.message
+					: streamFailureMessage(info, detailFor(err));
 	return new StreamFailureError(message, info);
 }
 
