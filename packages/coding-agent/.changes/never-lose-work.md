@@ -1,0 +1,6 @@
+- Fixed unsent prompts being lost on a crash, a closed terminal, a quit or an update restart: what you typed, with pasted text and images, comes back when the session opens again, and text from a chat that never sent anything comes back in the next new chat in that folder.
+- Fixed the first prompt of a new session being lost when Relay was killed before the reply: the session is saved as soon as the prompt is accepted.
+- Fixed `/login` silently not saving a sign-in: `auth.json` is now written atomically, a failed save says "Relay couldn't save your sign-in: <reason>. You're signed in for this session only.", and an unreadable `auth.json` is kept as `auth.json.corrupt-<time>` and reported once instead of blocking every later sign-in.
+- Fixed empty sessions piling up from chats that were opened and left or from update restarts; `--continue` now skips empty sessions.
+- Added a "Continue “<title>” (←)" line to a new chat when your last session in that folder was active in the last 12 hours.
+- Added `relay export [path]`, which saves your sessions, drafts, settings, queues, schedules and other Relay records to one owner-only .tar.gz with a manifest, leaving out every sign-in and key.

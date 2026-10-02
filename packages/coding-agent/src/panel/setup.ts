@@ -525,12 +525,9 @@ export class ProviderSignIns {
 				throw new Error(`A sign-in to ${providerId} is still running. Cancel it first, or let it finish.`);
 			}
 		}
-		try {
-			this.authStorage.set(providerId, { type: "api_key", key: value });
-		} catch (error) {
-			throw new Error(
-				`The key was not saved: ${scrubSecrets(error instanceof Error ? error.message : String(error), [value])}`,
-			);
+		const saved = this.authStorage.set(providerId, { type: "api_key", key: value });
+		if (!saved.saved) {
+			throw new Error(`The key was not saved: ${scrubSecrets(saved.error.message, [value])}`);
 		}
 		// The registry must see the key before the test can resolve it.
 		this.onConnected();

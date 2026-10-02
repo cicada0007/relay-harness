@@ -6912,7 +6912,9 @@ export class AgentSession {
 				if (signal?.aborted) throw new Error("Update restart preparation cancelled");
 				await waitForPromiseOrAbort(this._agentEventQueue, signal, "Update restart preparation cancelled");
 				if (signal?.aborted) throw new Error("Update restart preparation cancelled");
-				this.sessionManager.flushNow();
+				// A chat nobody used is not restored after the update, so writing it now would only leave an empty
+				// session behind.
+				if (this.messages.length > 0 || this.sessionManager.hasUserContent()) this.sessionManager.flushNow();
 				return;
 			} finally {
 				commitFence.release();

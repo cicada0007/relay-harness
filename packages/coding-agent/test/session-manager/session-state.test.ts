@@ -74,14 +74,30 @@ describe("SessionManager session state", () => {
 			const sessionDir = join(tempDir, "sessions");
 			const session = SessionManager.create(cwd, sessionDir);
 			session.appendSessionState({ status: "active" });
+			session.appendSessionInfo("Renamed draft");
 			const sessionFile = session.getSessionFile();
 			expect(sessionFile).toBeDefined();
-
-			SessionManager.open(sessionFile!, sessionDir).appendSessionInfo("Renamed draft");
+			expect(existsSync(sessionFile!)).toBe(true);
 
 			await expect(SessionManager.list(cwd, sessionDir)).resolves.toEqual([
-				expect.objectContaining({ id: session.getSessionId(), name: "Renamed draft" }),
+				expect.objectContaining({ id: session.getSessionId(), name: "Renamed draft", state: { status: "active" } }),
 			]);
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves no file for a session that was only marked active", async () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "session-state-unused-"));
+		try {
+			const cwd = join(tempDir, "project");
+			const sessionDir = join(tempDir, "sessions");
+			const session = SessionManager.create(cwd, sessionDir);
+			session.appendSessionState({ status: "active" });
+			session.appendSessionState({ status: "archived" });
+
+			expect(existsSync(session.getSessionFile()!)).toBe(false);
+			await expect(SessionManager.list(cwd, sessionDir)).resolves.toEqual([]);
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true });
 		}
@@ -112,29 +128,20 @@ describe("SessionManager session state", () => {
 		}
 	});
 
-	// Guards the agents-view deactivate path: opening a deleted file and appending
-	// would recreate a stub session at the old path, so the caller must skip it.
-	it("recreates a stub when archiving a deleted file, which the existsSync guard prevents", async () => {
+	// The agents-view deactivate path opens a file that may have been deleted; archiving it must not recreate a stub.
+	it("does not recreate a stub when archiving a deleted file", async () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "session-state-deleted-"));
 		try {
 			const cwd = join(tempDir, "project");
 			const sessionDir = join(tempDir, "sessions");
 			const session = SessionManager.create(cwd, sessionDir);
 			session.appendMessage(userMsg("hello"));
-			session.appendMessage(assistantMsg("hi")); // forces a flush to disk
+			session.appendMessage(assistantMsg("hi"));
 			const sessionFile = session.getSessionFile()!;
 			rmSync(sessionFile);
 			expect(existsSync(sessionFile)).toBe(false);
 
-			// Without the guard, the open+append recreates a fresh stub on disk.
 			SessionManager.open(sessionFile, sessionDir).appendSessionState({ status: "archived" });
-			expect(existsSync(sessionFile)).toBe(true);
-
-			// The guard the caller uses skips a missing file, leaving nothing behind.
-			rmSync(sessionFile);
-			if (existsSync(sessionFile)) {
-				SessionManager.open(sessionFile, sessionDir).appendSessionState({ status: "archived" });
-			}
 			expect(existsSync(sessionFile)).toBe(false);
 		} finally {
 			rmSync(tempDir, { recursive: true, force: true });
@@ -214,7 +221,7 @@ describe("SessionManager session state", () => {
 		}
 	});
 
-	it("recreates the session directory when lifecycle state is the first persisted entry", () => {
+	it("recreates the session directory when the first message is persisted", () => {
 		const tempDir = mkdtempSync(join(tmpdir(), "session-state-missing-dir-"));
 		try {
 			const cwd = join(tempDir, "project");
@@ -224,6 +231,7 @@ describe("SessionManager session state", () => {
 			expect(sessionFile).toBeDefined();
 
 			rmSync(sessionDir, { recursive: true, force: true });
+			session.appendMessage(userMsg("hello"));
 			session.appendSessionState({ status: "archived" });
 
 			expect(existsSync(sessionFile!)).toBe(true);

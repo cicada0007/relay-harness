@@ -630,6 +630,14 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Export a saved session to HTML",
 	},
 	{
+		path: ["export"],
+		usage: "export [path]",
+		summary: "Save all your Relay data on this machine to one .tar.gz, without any sign-in or key",
+		description:
+			"Writes sessions, unsent drafts, global and this folder's settings, queues with their runs, events and reports, schedules, model health, plan and panel records to one owner-only .tar.gz. Every credential stays out: auth.json, the Relay account and its device key, the Claude plan runtime and custom provider keys, as do caches, logs and programs Relay rebuilds. Key-shaped strings inside a session are blanked. manifest.json inside lists each file and each thing left out, with the reason. Without a path it writes relay-export-<time>.tar.gz here; a folder puts it there.",
+		examples: ["export", "export ~/Backups", "export ~/Backups/relay.tar.gz"],
+	},
+	{
 		path: ["config"],
 		usage: "config",
 		summary: "Configure package resources",

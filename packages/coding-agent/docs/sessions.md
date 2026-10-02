@@ -17,6 +17,16 @@ Use `/session` in interactive mode to see the current session file, session ID, 
 
 For the JSONL file format and SessionManager API, see [Session Format](session-format.md).
 
+A session file is written once its first prompt is accepted, before the reply arrives, so closing Relay or a crash while the model is still answering keeps the prompt. A chat that never gets a prompt is not saved, and `--continue` skips empty sessions an older Relay left behind.
+
+### Unsent prompts
+
+Text you have typed but not sent, with its pasted text and images, and any stashed prompts, are kept per session in `~/.relay/agent/drafts/` (owner-only files, written a moment after you stop typing). Reopening the session (`relay attach`, `--resume`, `--continue` or the agents view) puts the text back in the editor. Text typed in a new chat that never sent anything comes back in the next new chat in the same folder. A draft is removed once it is sent or cleared.
+
+### Picking up where you left off
+
+A new chat shows `Continue “<title>” (←)` under the logo when your last session in this folder was active in the last 12 hours. Press ← to open the agents view and choose it; nothing is resumed on its own.
+
 ## Session Commands
 
 | Command | Description |
@@ -49,6 +59,20 @@ In the picker you can:
 - delete with Ctrl+D, then confirm
 
 When available, Relay uses the `trash` CLI for deletion instead of permanently removing files.
+
+## Exporting All Your Data
+
+```bash
+relay export                          # relay-export-<time>.tar.gz in this folder
+relay export ~/Backups                # the same file in ~/Backups
+relay export ~/Backups/relay.tar.gz   # this exact file
+```
+
+`relay export` writes one owner-only `.tar.gz` of what Relay keeps on this machine that is yours: sessions and their artifacts, unsent drafts, global settings and this folder's `.relay/agent/settings.json`, queues with their runs, events and reports, schedules, model health, plan and panel audit records, and your prompts, skills, themes and extensions.
+
+It never contains a credential. `auth.json` (and its backups), the Relay account and this machine's device key, the Claude plan runtime, `models.json` (custom providers can hold keys) and the running panel's key stay out, as do things Relay rebuilds: caches, the Python environment, installed programs, logs and queue worktrees. Anything Relay does not recognise is left out too. Inside included files, strings shaped like API keys, tokens or private keys (for example a key pasted into a chat) are replaced with `[redacted by relay export]`.
+
+`manifest.json` at the top of the archive lists every file, every path left out with the reason, and each file where something was blanked. An exported session opens with `relay --resume <extracted file>`.
 
 ## Naming Sessions
 

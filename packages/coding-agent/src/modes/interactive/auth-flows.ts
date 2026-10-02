@@ -8,6 +8,7 @@ import {
 	isAnthropicSubscriptionToken,
 	RETIRED_SIGN_INS,
 } from "../../core/anthropic-subscription.js";
+import { formatAuthRemoveFailure, formatAuthSaveFailure } from "../../core/auth-storage.js";
 import {
 	CLAUDE_CODE_LOGOUT_QUESTION,
 	CLAUDE_NOT_SIGNED_IN,
@@ -337,11 +338,16 @@ export class ProviderAuthFlows {
 					close();
 
 					try {
-						this.host.modelRegistry.authStorage.logout(providerOption.id);
+						const removed = this.host.modelRegistry.authStorage.logout(providerOption.id);
+						// Said after the status line, which would replace it otherwise.
+						const reportRemoveFailure = () => {
+							if (!removed.saved) this.host.showError(formatAuthRemoveFailure(removed.error));
+						};
 						this.host.modelRegistry.refresh();
 						await this.host.onAuthChanged?.();
 						if (providerOption.authType === "external" && providerOption.id === CLAUDE_PLAN_PROVIDER) {
 							await this.afterClaudePlanLogout();
+							reportRemoveFailure();
 							resolve(providerOption.id);
 							return;
 						}
@@ -350,6 +356,7 @@ export class ProviderAuthFlows {
 								? `Logged out of ${providerOption.name}`
 								: `Removed stored API key for ${providerOption.name}. Environment variables and models.json config are unchanged.`;
 						this.host.showStatus(message);
+						reportRemoveFailure();
 						resolve(providerOption.id);
 					} catch (error: unknown) {
 						this.host.showError(`Logout failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -483,6 +490,12 @@ export class ProviderAuthFlows {
 	 * The connection is saved; say so, with its test, then go where the person asked when the test did not pass.
 	 * Choosing another provider or a key never removes what was saved: the status line says it is still there.
 	 */
+	/** A sign-in that works now but was not written to auth.json: said once, after the connection line. */
+	private reportSaveFailure(error: Error | undefined, secrets: string[] = []): void {
+		if (!error) return;
+		this.host.showError(formatAuthSaveFailure(new Error(scrubSecrets(error.message, secrets))));
+	}
+
 	private async finishConnection(
 		providerId: string,
 		providerName: string,
@@ -696,7 +709,8 @@ export class ProviderAuthFlows {
 			}
 
 			for (;;) {
-				this.host.modelRegistry.authStorage.set(providerId, { type: "api_key", key: apiKey });
+				const saved = this.host.modelRegistry.authStorage.set(providerId, { type: "api_key", key: apiKey });
+				const saveFailure = saved.saved ? undefined : saved.error;
 				const test =
 					kind === "provider" ? await this.testConnection(dialog, providerId, providerName, "api_key") : undefined;
 				if (test?.next === "replace_key") {
@@ -712,14 +726,18 @@ export class ProviderAuthFlows {
 					}
 					// An empty answer keeps the key already saved, and the line below says it did not pass.
 					closeDialog();
-					return await this.finishConnection(providerId, providerName, "api_key", kind, {
+					const kept = await this.finishConnection(providerId, providerName, "api_key", kind, {
 						...test,
 						note: `${test.note}. The key is still saved: /login replaces it, /logout removes it`,
 						next: "continue",
 					});
+					this.reportSaveFailure(saveFailure, [apiKey]);
+					return kept;
 				}
 				closeDialog();
-				return await this.finishConnection(providerId, providerName, "api_key", kind, test);
+				const connected = await this.finishConnection(providerId, providerName, "api_key", kind, test);
+				this.reportSaveFailure(saveFailure, [apiKey]);
+				return connected;
 			}
 		} catch (error: unknown) {
 			closeDialog();
@@ -820,7 +838,7 @@ export class ProviderAuthFlows {
 				}
 				noticeShown = true;
 			}
-			await this.host.modelRegistry.authStorage.login(providerId as OAuthProviderId, {
+			const saved = await this.host.modelRegistry.authStorage.login(providerId as OAuthProviderId, {
 				onAuth: (info: { url: string; instructions?: string }) => {
 					dialog.showAuth(info.url, info.instructions);
 					// A device code goes on the clipboard as it appears (LOGIN_BUILD §3.2), and the line under it says so.
@@ -878,7 +896,9 @@ export class ProviderAuthFlows {
 			const test =
 				kind === "provider" ? await this.testConnection(dialog, providerId, providerName, "oauth") : undefined;
 			closeDialog();
-			return await this.finishConnection(providerId, providerName, "oauth", kind, test);
+			const connected = await this.finishConnection(providerId, providerName, "oauth", kind, test);
+			this.reportSaveFailure(saved.saved ? undefined : saved.error);
+			return connected;
 		} catch (error: unknown) {
 			const errorMsg = scrubSecrets(error instanceof Error ? error.message : String(error));
 			if (errorMsg === "Login cancelled" || dialog.signal.aborted) {
@@ -1006,10 +1026,12 @@ export class ProviderAuthFlows {
 			if (check === "not_now") {
 				closeDialog();
 				// Claude is signed out after all: nothing would run, so nothing stays noted as signed in.
-				removeClaudePlanMarker(this.host.modelRegistry.authStorage);
+				const removed = removeClaudePlanMarker(this.host.modelRegistry.authStorage);
 				this.host.modelRegistry.refresh();
 				await this.host.onAuthChanged?.();
-				this.host.showError(`${CLAUDE_NOT_SIGNED_IN} /login, then Claude Pro/Max, opens the sign-in page.`);
+				this.host.showError(
+					`${CLAUDE_NOT_SIGNED_IN} /login, then Claude Pro/Max, opens the sign-in page.${removed.saved ? "" : ` ${formatAuthRemoveFailure(removed.error)}`}`,
+				);
 				return { status: "failed" };
 			}
 			closeDialog();
@@ -1019,6 +1041,7 @@ export class ProviderAuthFlows {
 			const message = `${claudePlanSignedInLine(result.status.subscriptionType)}${adopted.using ? ` Using ${adopted.using}.` : ""}`;
 			// One status entry: a second showStatus right after would replace the first line.
 			this.host.showStatus(adopted.moved ? `${message}\n${adopted.moved}` : message);
+			this.reportSaveFailure(result.saveFailure);
 			this.host.onLoginCompleted?.();
 			return {
 				status: "success",

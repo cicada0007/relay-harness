@@ -1934,6 +1934,8 @@ export class AgentDaemon {
 		if (!sessionFile) {
 			throw new Error("Cron jobs require a persisted session file");
 		}
+		// A schedule is a reason to keep a chat that has no message yet: write its file so a restart can restore it.
+		session.sessionManager.flushNow();
 		const job = this.cronStore.create({
 			activeSessionId: state.activeSessionId,
 			sessionId: session.sessionId,
@@ -1959,6 +1961,8 @@ export class AgentDaemon {
 		if (!sessionFile) {
 			throw new Error("Heartbeats require a persisted session file");
 		}
+		// A schedule is a reason to keep a chat that has no message yet: write its file so a restart can restore it.
+		session.sessionManager.flushNow();
 		const previousHeartbeat = this.cronStore.getHeartbeat(state.activeSessionId);
 		const job = this.cronStore.createHeartbeat({
 			activeSessionId: state.activeSessionId,
@@ -2008,6 +2012,8 @@ export class AgentDaemon {
 		if (!sessionFile) {
 			throw new Error("RLM heartbeats require a persisted session file");
 		}
+		// A schedule is a reason to keep a chat that has no message yet: write its file so a restart can restore it.
+		session.sessionManager.flushNow();
 		const job = this.cronStore.createRlmHeartbeat({
 			activeSessionId: state.activeSessionId,
 			sessionId: session.sessionId,

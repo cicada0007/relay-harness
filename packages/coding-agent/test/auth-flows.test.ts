@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
@@ -185,6 +185,32 @@ describe("ProviderAuthFlows", () => {
 
 		overlays[0]?.handleInput?.("\r");
 		await expect(loginResult).resolves.toMatchObject({ status: "success", kind: "service" });
+	});
+	it("says a sign-in that could not be saved works for this session only, without the key", async () => {
+		const authStorage = AuthStorage.create(authJsonPath);
+		const { host, overlays, errorMessages } = createHost(authStorage);
+		const key = "fake-serper-key-value-that-must-not-show";
+		chmodSync(tempDir, 0o500);
+		try {
+			const loginResult = new ProviderAuthFlows(host).loginProvider({
+				id: SERPER_CREDENTIAL_ID,
+				name: SERPER_CREDENTIAL_NAME,
+				authType: "api_key",
+				category: "service",
+			});
+			overlays[0]?.handleInput?.(`\x1b[200~${key}\x1b[201~`);
+			overlays[0]?.handleInput?.("\r");
+			await expect(loginResult).resolves.toMatchObject({ status: "success", kind: "service" });
+		} finally {
+			chmodSync(tempDir, 0o700);
+		}
+		expect(errorMessages).toHaveLength(1);
+		expect(errorMessages[0]).toMatch(
+			/^Relay couldn't save your sign-in: .+\. You're signed in for this session only\.$/,
+		);
+		expect(errorMessages[0]).not.toContain(key);
+		expect(authStorage.get(SERPER_CREDENTIAL_ID)).toEqual({ type: "api_key", key });
+		expect(JSON.parse(readFileSync(authJsonPath, "utf-8"))).toEqual({});
 	});
 });
 
