@@ -24,7 +24,15 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { CONTRACT_QUESTION } from "../src/cli/first-task-screen.js";
 import { runQueueCommand, supervisorHome } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
-import { contractResult, firstResultLines, firstTaskOf, type PushPorts } from "../src/core/queue/contract.js";
+import { taskRunsOnClaudePlan } from "../src/core/claude-plan/unattended.js";
+import {
+	contractResult,
+	contractRows,
+	firstResultLines,
+	firstTaskOf,
+	type PushPorts,
+	type TaskContract,
+} from "../src/core/queue/contract.js";
 import { writeSpendCeilings } from "../src/core/queue/policy.js";
 import { CLAUDE_PLAN_SESSION_LOCKED_WHAT } from "../src/core/queue/task-runner.js";
 import { FREE_PLAN, type PlanState, UNREACHABLE_LINE } from "../src/core/relay-account/plan.js";
@@ -457,6 +465,47 @@ describe("the first result (REPO-12)", () => {
 			"  spent         $0.00 on your provider account over 12 turns; no budget ran out (the turns bind first, at 80)",
 		);
 		expect(paid).toContain("  branch        relay/fix-it");
+	});
+
+	it("on the Claude plan, says spend is an estimate at API list price that counts against the plan's limits", () => {
+		const done = task({
+			history: [{ attempt: 1, startedAt: SINCE, finishedAt: 2_000, outcome: "verified", costUsd: 1.25, turns: 12 }],
+		});
+		expect(
+			firstResultLines({ task: done, since: SINCE, stopReason: "drained", plan: pro, claudePlan: true }),
+		).toContain(
+			"  spent         $1.25 (an estimate at API list price), counted against your Claude plan's usage limits over 12 turns; no budget ran out (the turns bind first, at 80)",
+		);
+
+		const contract: TaskContract = {
+			taskId: "t0001",
+			title: "Fix it",
+			gates: ["npm test"],
+			criteria: [],
+			scope: { allow: ["**"], deny: [] },
+			checkable: true,
+			budgets: { turns: 80, hours: 12, usdPerTask: 25, usdPerDay: 100 },
+			branch: "relay/fix-it",
+			result: { kind: "branch", why: "origin is not on GitHub" },
+			attached: false,
+		};
+		const budget = (shown: TaskContract) => contractRows(shown).find((row) => row.label === "Budget")?.value;
+		expect(budget({ ...contract, claudePlan: true })).toBe(
+			"80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day (an estimate at API list price), counted against your Claude plan's usage limits",
+		);
+		expect(budget(contract)).toBe(
+			"80 turns, which bind first; 12 h per attempt; $25.00 per task and $100.00 per day on your provider account",
+		);
+		expect(budget({ ...contract, budgets: { turns: 80, hours: 12 }, claudePlan: true })).toBe(
+			"80 turns, which bind first; 12 h per attempt; no spend cap; what it uses counts against your Claude plan's usage limits",
+		);
+
+		// Before the run loads its models: the task's own model, else the saved default's provider.
+		const saved = (provider: string | undefined) => ({ getDefaultProvider: () => provider });
+		expect(taskRunsOnClaudePlan(undefined, saved("claude-plan"))).toBe(true);
+		expect(taskRunsOnClaudePlan(undefined, saved("openai"))).toBe(false);
+		expect(taskRunsOnClaudePlan("openai/gpt-5.4", saved("claude-plan"))).toBe(false);
+		expect(taskRunsOnClaudePlan("claude-plan/claude-sonnet-5-5", saved(undefined))).toBe(true);
 	});
 
 	it("says a branch only and why, a parked task's reason, the spend budget that bound, and a stopped run", () => {

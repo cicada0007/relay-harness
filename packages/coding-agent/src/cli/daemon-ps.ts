@@ -349,9 +349,7 @@ export async function discoverDaemons(): Promise<DaemonInfo[]> {
 		processBySocket.set(daemon.socketPath, daemon);
 	}
 
-	const workerSockets = new Set(
-		findAllTrackedWorkers().map((worker) => normalizeSocketPath(worker.descriptor.supervisorSocketPath)),
-	);
+	const workerSockets = trackedSupervisorSockets();
 	const sockets = new Set<string>([
 		...processBySocket.keys(),
 		...scanSocketDir().filter((socketPath) => !isWorkerSocketPath(socketPath)),
@@ -360,36 +358,69 @@ export async function discoverDaemons(): Promise<DaemonInfo[]> {
 	const defaultSocket = normalizeSocketPath(defaultDaemonSocketPath());
 
 	const infos = await Promise.all(
-		[...sockets].map(async (socketPath): Promise<DaemonInfo> => {
-			const proc = processBySocket.get(socketPath);
-			const probe = await probeDaemon(socketPath);
-			const pid = proc?.pid ?? verifyHelloSupervisorPid(probe.supervisorPid, probe.supervisorProcessStartId);
-			const hasTrackedWorkers = workerSockets.has(socketPath);
-			const status: DaemonStatus = probe.reachable
-				? classifyReachable(probe)
-				: proc || hasTrackedWorkers
-					? "unreachable"
-					: "orphan-file";
-			return {
-				socketPath,
-				pid,
-				uptimeSeconds: proc?.uptimeSeconds,
-				version: probe.version,
-				protocolVersion: probe.protocolVersion,
-				schemaId: probe.schemaId,
-				buildId: probe.runtime?.buildId,
-				executablePath:
-					probe.runtime?.launcherPath ?? probe.runtime?.entrypointPath ?? probe.runtime?.executablePath,
-				...(pid !== undefined ? { pidSource: proc ? ("listener" as const) : ("hello" as const) } : {}),
-				sessionCount: probe.sessionCount,
-				status,
-				isDefault: socketPath === defaultSocket,
-				...(hasTrackedWorkers ? { hasTrackedWorkers: true } : {}),
-			};
-		}),
+		[...sockets].map((socketPath) =>
+			describeDaemonSocket(socketPath, processBySocket.get(socketPath), workerSockets, defaultSocket),
+		),
 	);
 
 	return sortDaemons(infos);
+}
+
+/**
+ * This Relay's own daemons (the scope a plain `relay shutdown` uses), found from the records it keeps instead of a
+ * machine-wide listener scan: the socket files in the default socket folder and the sockets of the workers this agent
+ * folder tracks. Probing them takes milliseconds where the scan (`lsof` on macOS) takes seconds. A daemon on a custom
+ * `--daemon-socket` outside the temp folder that tracks no workers here is not found; `discoverDaemons` finds it. Pids come
+ * from each daemon's greeting, checked against the process's start time.
+ */
+export async function discoverOwnDaemons(): Promise<DaemonInfo[]> {
+	const scope = createShutdownScope(false);
+	const workerSockets = trackedSupervisorSockets();
+	const sockets = new Set<string>(
+		[...scanSocketDir().filter((socketPath) => !isWorkerSocketPath(socketPath)), ...workerSockets].filter(
+			(socketPath) => scope.includes(socketPath),
+		),
+	);
+	const defaultSocket = normalizeSocketPath(defaultDaemonSocketPath());
+	const infos = await Promise.all(
+		[...sockets].map((socketPath) => describeDaemonSocket(socketPath, undefined, workerSockets, defaultSocket)),
+	);
+	return sortDaemons(infos);
+}
+
+function trackedSupervisorSockets(): Set<string> {
+	return new Set(findAllTrackedWorkers().map((worker) => normalizeSocketPath(worker.descriptor.supervisorSocketPath)));
+}
+
+async function describeDaemonSocket(
+	socketPath: string,
+	proc: DiscoveredDaemonProcess | undefined,
+	workerSockets: ReadonlySet<string>,
+	defaultSocket: string,
+): Promise<DaemonInfo> {
+	const probe = await probeDaemon(socketPath);
+	const pid = proc?.pid ?? verifyHelloSupervisorPid(probe.supervisorPid, probe.supervisorProcessStartId);
+	const hasTrackedWorkers = workerSockets.has(socketPath);
+	const status: DaemonStatus = probe.reachable
+		? classifyReachable(probe)
+		: proc || hasTrackedWorkers
+			? "unreachable"
+			: "orphan-file";
+	return {
+		socketPath,
+		pid,
+		uptimeSeconds: proc?.uptimeSeconds,
+		version: probe.version,
+		protocolVersion: probe.protocolVersion,
+		schemaId: probe.schemaId,
+		buildId: probe.runtime?.buildId,
+		executablePath: probe.runtime?.launcherPath ?? probe.runtime?.entrypointPath ?? probe.runtime?.executablePath,
+		...(pid !== undefined ? { pidSource: proc ? ("listener" as const) : ("hello" as const) } : {}),
+		sessionCount: probe.sessionCount,
+		status,
+		isDefault: socketPath === defaultSocket,
+		...(hasTrackedWorkers ? { hasTrackedWorkers: true } : {}),
+	};
 }
 
 export function sortDaemons(infos: DaemonInfo[]): DaemonInfo[] {

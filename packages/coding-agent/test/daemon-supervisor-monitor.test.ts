@@ -1319,7 +1319,7 @@ describe("daemon worker supervisor monitoring", () => {
 		expect(daemon.shutdown).toHaveBeenCalledOnce();
 		expect(daemon.shutdown).toHaveBeenCalledWith(0);
 		expect(daemon.launchReplacementSupervisor).not.toHaveBeenCalled();
-		expect(daemon.log).toHaveBeenCalledWith(expect.stringContaining("was stopped; stopping this worker"));
+		expect(daemon.log).toHaveBeenCalledWith(expect.stringContaining("was stopped; stopping this worker"), "info");
 	});
 
 	it("waits for the successor while a restart marker is fresh, and recovers once it has expired", async () => {

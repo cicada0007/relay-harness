@@ -89,7 +89,7 @@ import {
 	takeAnthropicSignInRemovedMoment,
 } from "../../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
-import { claudePlanModelLabel, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
+import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import {
 	type AgentCronJob,
@@ -2200,7 +2200,7 @@ export class InteractiveMode {
 						...(lastCheck && !claudePlanLine
 							? [{ label: "test", value: `${lastCheck.provider}: ${providerCheckResult(lastCheck)}` }]
 							: []),
-						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
+						{ label: "model", value: model ? modelNameWithProvider(model) : "not selected" },
 						...(capLine ? [{ label: "spend cap", value: capLine }] : []),
 						relayAccountRow(),
 						{ label: "config", value: getAgentDir() },
@@ -5014,7 +5014,7 @@ export class InteractiveMode {
 		}
 		this.latestEditorPromptStash = this.snapshotPromptStash(this.editor.getText());
 		this.schedulePromptDraftSave();
-		this.showStatus("Restored stashed prompt");
+		this.showStatus("Your unsent message is back in the editor.");
 		return true;
 	}
 

@@ -2,6 +2,7 @@ import { setKeybindings } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
+import { CLAUDE_PLAN_LOGIN_LABEL, CLAUDE_PLAN_LOGIN_SHORT_LABEL } from "../src/core/claude-plan/provider.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import { BUILT_IN_PROVIDER_DISPLAY_NAMES } from "../src/core/provider-display-names.js";
 import { isApiKeyLoginProvider } from "../src/modes/interactive/auth-flows.js";
@@ -395,6 +396,33 @@ describe("OAuthSelectorComponent", () => {
 		expect(output).toContain("op-proxy");
 		expect(output).toContain("command in models.json");
 		expect(output).not.toContain("unconfigured");
+	});
+
+	it("shows the Claude Pro/Max row's whole label when it fits, and its short label at 60 columns", () => {
+		const selector = new OAuthSelectorComponent(
+			"login",
+			AuthStorage.inMemory(),
+			[
+				{
+					id: "claude-plan",
+					name: CLAUDE_PLAN_LOGIN_LABEL,
+					shortName: CLAUDE_PLAN_LOGIN_SHORT_LABEL,
+					authType: "external",
+				},
+				{ id: "openai", name: "OpenAI", authType: "api_key" },
+			],
+			() => {},
+			() => {},
+		);
+
+		const wide = stripAnsi(selector.render(120).join("\n"));
+		expect(wide).toContain(CLAUDE_PLAN_LOGIN_LABEL);
+
+		const narrow = stripAnsi(selector.render(60).join("\n"));
+		expect(narrow).not.toContain(CLAUDE_PLAN_LOGIN_LABEL);
+		const row = narrow.split("\n").find((line) => line.includes("Claude Pro/Max"));
+		expect(row?.trim().startsWith(`${CLAUDE_PLAN_LOGIN_SHORT_LABEL}`)).toBe(true);
+		expect(row).not.toMatch(/sign in with/);
 	});
 
 	it("keeps the provider menu within a short terminal viewport", () => {

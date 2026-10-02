@@ -7,7 +7,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { cpus, hostname, platform } from "node:os";
 import { join } from "node:path";
-import { createShutdownScope, type DaemonInfo, discoverDaemons } from "../cli/daemon-ps.js";
+import { createShutdownScope, type DaemonInfo, discoverDaemons, discoverOwnDaemons } from "../cli/daemon-ps.js";
 import { APP_NAME, VERSION } from "../config.js";
 import { DaemonClient } from "../modes/daemon/daemon-client.js";
 import type { PanelDaemon, PanelFleet, PanelSessionRow } from "./api-types.js";
@@ -18,14 +18,74 @@ const DISK_CACHE_MS = 60_000;
 const DAEMON_TIMEOUT_MS = 3_000;
 const HEARTBEAT_STALE_MS = 5 * 60 * 1000;
 
+/**
+ * A list read in the background. The first read waits for it; after that a read gets the last list at once and, once
+ * it is older than `maxAgeMs`, starts one refresh for the reads after it. So a page load waits for discovery once, not
+ * every time the cache runs out. A refresh that fails drops the list, so the next read waits and reports the failure.
+ */
+class RefreshedList<T> {
+	private value: { at: number; value: T[] } | undefined;
+	private pending: Promise<T[]> | undefined;
+	private generation = 0;
+
+	constructor(
+		private readonly load: () => Promise<T[]>,
+		private readonly maxAgeMs: number,
+	) {}
+
+	read(): Promise<T[]> {
+		if (!this.value) return this.refresh();
+		if (Date.now() - this.value.at > this.maxAgeMs) {
+			this.refresh().catch(() => undefined);
+		}
+		return Promise.resolve(this.value.value);
+	}
+
+	/** The last list read, without reading. */
+	get last(): T[] | undefined {
+		return this.value?.value;
+	}
+
+	/** Forgets the list (a daemon was just restarted or stopped): the next read waits for a fresh one. */
+	invalidate(): void {
+		this.generation++;
+		this.value = undefined;
+		this.pending = undefined;
+	}
+
+	private refresh(): Promise<T[]> {
+		if (this.pending) return this.pending;
+		const generation = this.generation;
+		const pending = this.load().then(
+			(value) => {
+				if (generation === this.generation) this.value = { at: Date.now(), value };
+				return value;
+			},
+			(error: unknown) => {
+				if (generation === this.generation) this.value = undefined;
+				throw error;
+			},
+		);
+		this.pending = pending;
+		const clear = () => {
+			if (this.pending === pending) this.pending = undefined;
+		};
+		pending.then(clear, clear);
+		return pending;
+	}
+}
+
 export class FleetReader {
-	private daemons: { at: number; value: Promise<DaemonInfo[]> } | undefined;
+	/** Every daemon on the machine, for the Fleet page: found with a machine-wide scan that takes seconds on macOS. */
+	private readonly allDaemons: RefreshedList<DaemonInfo>;
+	/** This Relay's own daemons, for the Runs page: found from the records this setup keeps, in milliseconds. */
+	private readonly ownDaemons: RefreshedList<DaemonInfo>;
 	private disk: { at: number; value: Promise<PanelFleet["disk"]> } | undefined;
 
 	constructor(
 		private readonly state: PanelState,
 		private readonly agentDir: string,
-		private readonly discover: () => Promise<DaemonInfo[]> = discoverDaemons,
+		discover: () => Promise<DaemonInfo[]> = discoverDaemons,
 		/**
 		 * Whether a daemon belongs to this Relay: the scope a plain `relay shutdown` uses (this agent folder's daemon,
 		 * anything under its temp folder, daemons it tracks workers for). Discovery sees every daemon on the machine,
@@ -34,14 +94,24 @@ export class FleetReader {
 		 */
 		private readonly ownsDaemon: (socketPath: string) => boolean = (socketPath) =>
 			createShutdownScope(false).includes(socketPath),
-	) {}
+		/**
+		 * This Relay's own daemons, without the machine-wide scan. Defaults to `discoverOwnDaemons`, or, when discovery is
+		 * stood in for, to what it finds that this Relay owns.
+		 */
+		discoverOwn: () => Promise<DaemonInfo[]> = discover === discoverDaemons
+			? discoverOwnDaemons
+			: async () => (await discover()).filter((daemon) => ownsDaemon(daemon.socketPath)),
+	) {
+		this.allDaemons = new RefreshedList(discover, DISCOVERY_CACHE_MS);
+		this.ownDaemons = new RefreshedList(discoverOwn, DISCOVERY_CACHE_MS);
+	}
 
 	async fleet(): Promise<PanelFleet> {
 		const now = Date.now();
 		let daemons: PanelDaemon[] = [];
 		let daemonsNote: string | undefined;
 		try {
-			daemons = (await this.discovered()).map(toPanelDaemon);
+			daemons = (await this.allDaemons.read()).map(toPanelDaemon);
 		} catch (error) {
 			daemonsNote = `Daemons could not be listed: ${error instanceof Error ? error.message : String(error)}`;
 		}
@@ -107,17 +177,23 @@ export class FleetReader {
 	/** Daemons that answer with this version's protocol. None when they cannot be listed. */
 	async runningDaemons(): Promise<number> {
 		try {
-			return (await this.discovered()).filter((daemon) => daemon.status === "current").length;
+			return (await this.allDaemons.read()).filter((daemon) => daemon.status === "current").length;
 		} catch {
 			return 0;
 		}
 	}
 
-	/** Interactive sessions the daemons hold, for the Runs page. */
+	/**
+	 * Interactive sessions this Relay's daemons hold, for the Runs page. Its daemons are found from this setup's records,
+	 * not the machine-wide scan, so the page never waits seconds for discovery; one the Fleet page's scan already found
+	 * (a custom socket elsewhere) is asked too.
+	 */
 	async sessions(): Promise<{ sessions: PanelSessionRow[]; note?: string }> {
 		let daemons: DaemonInfo[];
 		try {
-			daemons = await this.discovered();
+			const own = await this.ownDaemons.read();
+			const known = new Set(own.map((daemon) => daemon.socketPath));
+			daemons = [...own, ...(this.allDaemons.last ?? []).filter((daemon) => !known.has(daemon.socketPath))];
 		} catch (error) {
 			return {
 				sessions: [],
@@ -178,7 +254,9 @@ export class FleetReader {
 
 	/** Sends `restart` or `shutdown` to one daemon, found by its socket. */
 	async command(socketPath: string, action: "restart" | "shutdown"): Promise<void> {
-		const known = (await this.discovered()).find((daemon) => daemon.socketPath === socketPath);
+		const known =
+			(await this.ownDaemons.read()).find((daemon) => daemon.socketPath === socketPath) ??
+			(await this.allDaemons.read()).find((daemon) => daemon.socketPath === socketPath);
 		if (!known) throw new Error("No daemon listens on that socket.");
 		if (!this.ownsDaemon(socketPath)) {
 			throw new Error(
@@ -193,20 +271,9 @@ export class FleetReader {
 			if (!response.success) throw new Error(response.error);
 		} finally {
 			client.close();
-			this.daemons = undefined;
+			this.allDaemons.invalidate();
+			this.ownDaemons.invalidate();
 		}
-	}
-
-	private discovered(): Promise<DaemonInfo[]> {
-		const now = Date.now();
-		if (!this.daemons || now - this.daemons.at > DISCOVERY_CACHE_MS) {
-			const value = this.discover();
-			value.catch(() => {
-				this.daemons = undefined;
-			});
-			this.daemons = { at: now, value };
-		}
-		return this.daemons.value;
 	}
 
 	private diskUse(): Promise<PanelFleet["disk"]> {

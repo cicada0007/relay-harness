@@ -485,7 +485,7 @@ describe("InteractiveMode prompt stash", () => {
 
 		expect(mode.promptStash).toBeUndefined();
 		expect(mode.editor.getText()).toBe("half-written draft");
-		expect(mode.showStatus).toHaveBeenCalledWith("Restored stashed prompt");
+		expect(mode.showStatus).toHaveBeenCalledWith("Your unsent message is back in the editor.");
 	});
 
 	it("does not restore an older captured stash after a newer stash is created", () => {
@@ -499,7 +499,7 @@ describe("InteractiveMode prompt stash", () => {
 		expect(restored).toBe(false);
 		expect(mode.promptStash).toBe(newerStash);
 		expect(mode.editor.getText()).toBe("");
-		expect(mode.showStatus).not.toHaveBeenCalledWith("Restored stashed prompt");
+		expect(mode.showStatus).not.toHaveBeenCalledWith("Your unsent message is back in the editor.");
 	});
 
 	it("restores both rich lifecycle-retained drafts in submission order", () => {

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type LogEntry, setLogSink } from "@relay/ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { success } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
@@ -137,8 +138,34 @@ describe("daemon supervisor whole-tree eviction", () => {
 		expect(supervisor.stopWorker).toHaveBeenCalledWith(idle, true);
 		expect(supervisor.log).toHaveBeenCalledWith(
 			expect.stringMatching(/Evicted idle worker idle .*idleMinutes=120 sessions=2/),
+			"info",
 		);
 		expect([...supervisor.workers.keys()].sort()).toEqual(["active", "attached", "cron", "heartbeat"]);
+	});
+
+	it("logs an eviction as routine (info), and a problem as a warning", async () => {
+		const now = Date.parse("2026-08-01T12:00:00.000Z");
+		const supervisor = makeSupervisor();
+		// The real log, not the stand-in: what reaches the structured log, at which level.
+		delete (supervisor as Partial<SupervisorInternals>).log;
+		const entries: LogEntry[] = [];
+		setLogSink((entry) => entries.push(entry));
+		const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		try {
+			const idle = makeWorker("idle", [makeSummary("idle-root", now)]);
+			supervisor.workers.set(idle.descriptor.workerId, idle);
+			seedSupervisorRoster(supervisor, idle);
+
+			await supervisor.runIdleEvictionSweep(now);
+			(supervisor as unknown as { log(message: string): void }).log("Could not adopt worker w-1: boom");
+
+			const levelOf = (pattern: RegExp) => entries.find((entry) => pattern.test(entry.msg))?.level;
+			expect(levelOf(/^Evicted idle worker idle /)).toBe("info");
+			expect(levelOf(/^Could not adopt worker w-1/)).toBe("warn");
+		} finally {
+			setLogSink(undefined);
+			quiet.mockRestore();
+		}
 	});
 
 	it("lets a worker that is still closing finish in the background without failing the sweep", async () => {
@@ -159,9 +186,10 @@ describe("daemon supervisor whole-tree eviction", () => {
 		expect(supervisor.stopWorker).toHaveBeenCalledTimes(2);
 		expect(supervisor.log).toHaveBeenCalledWith(
 			expect.stringMatching(/Idle worker slow .*is still closing its sessions; its stop finishes in the background/),
+			"info",
 		);
-		expect(supervisor.log).toHaveBeenCalledWith(expect.stringMatching(/Evicted idle worker quick /));
-		expect(supervisor.log).not.toHaveBeenCalledWith(expect.stringMatching(/Evicted idle worker slow /));
+		expect(supervisor.log).toHaveBeenCalledWith(expect.stringMatching(/Evicted idle worker quick /), "info");
+		expect(supervisor.log).not.toHaveBeenCalledWith(expect.stringMatching(/Evicted idle worker slow /), "info");
 	});
 
 	it("delegates capped child passivation only to live non-evictable workers", async () => {
@@ -541,7 +569,10 @@ describe("daemon supervisor empty-session eviction on detach", () => {
 			"one-message",
 			"owned",
 		]);
-		expect(supervisor.log).toHaveBeenCalledWith(expect.stringContaining("Evicted empty session worker empty"));
+		expect(supervisor.log).toHaveBeenCalledWith(
+			expect.stringContaining("Evicted empty session worker empty"),
+			"info",
+		);
 	});
 
 	it("does not stop a worker that was replaced while its summary refresh was in flight", async () => {

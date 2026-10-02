@@ -828,7 +828,7 @@ export class DaemonSupervisor {
 				isSessionOwned: (job) => ownedSessionFiles.has(resolve(job.sessionFile)),
 			});
 			if (migratedJobs > 0) {
-				this.log(`Migrated ${migratedJobs} scheduled jobs into session artifacts`);
+				this.log(`Migrated ${migratedJobs} scheduled jobs into session artifacts`, "info");
 			}
 			await this.catalog.start().catch((error) => this.log(`Could not start daemon catalog: ${String(error)}`));
 			await this.seedRosterLedger();
@@ -859,7 +859,7 @@ export class DaemonSupervisor {
 			}, ROSTER_WATCHDOG_INTERVAL_MS);
 			this.rosterWatchdogTimer.unref();
 			await this.ownership.updatePhase("owner");
-			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`);
+			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`, "info");
 			// A predecessor's restart, if this is one, is complete (its workers are adopted), and an earlier stop is over.
 			await this.runCleanupStep("supervisor restart intent", () =>
 				clearDaemonSupervisorRestartIntent(this.socketPath),
@@ -896,9 +896,10 @@ export class DaemonSupervisor {
 		});
 	}
 
-	private log(message: string): void {
+	/** Routine lifecycle lines (listening, a worker evicted or relaunched, a signal) are `info`; problems stay `warn`. */
+	private log(message: string, level: "info" | "warn" = "warn"): void {
 		console.error(message);
-		structuredLog.warn(message, { socketPath: this.socketPath });
+		structuredLog[level](message, { socketPath: this.socketPath });
 		appendRotatingLog(getDaemonLogPath(this.socketPath), `[${new Date().toISOString()}] supervisor: ${message}`);
 	}
 
@@ -1035,6 +1036,7 @@ export class DaemonSupervisor {
 						if (error instanceof WorkerStopTimeoutError) {
 							this.log(
 								`Idle worker ${worker.descriptor.workerId} root=${rootLabel} is still closing its sessions; its stop finishes in the background`,
+								"info",
 							);
 						} else {
 							this.log(`Could not evict idle worker ${worker.descriptor.workerId}: ${String(error)}`);
@@ -1043,6 +1045,7 @@ export class DaemonSupervisor {
 					}
 					this.log(
 						`Evicted idle worker ${worker.descriptor.workerId} root=${rootLabel} idleMinutes=${idleMinutes} sessions=${snapshot.sessions.length}`,
+						"info",
 					);
 				}),
 			);
@@ -1082,7 +1085,7 @@ export class DaemonSupervisor {
 		await this.refreshWorkerSummaries(worker, false, true);
 		if (!isStillEligible()) return;
 		await this.stopWorker(worker, true);
-		this.log(describeEvicted());
+		this.log(describeEvicted(), "info");
 	}
 
 	private async evictEmptySessionOnLastDetach(activeSessionId: string): Promise<void> {
@@ -2778,7 +2781,7 @@ export class DaemonSupervisor {
 				`Stopped session worker ${worker.descriptor.workerId} is still being cleaned up; retry shortly`,
 			);
 		}
-		this.log(`Reclaimed stale registration for stopped worker ${worker.descriptor.workerId}`);
+		this.log(`Reclaimed stale registration for stopped worker ${worker.descriptor.workerId}`, "info");
 		return true;
 	}
 
@@ -3171,7 +3174,10 @@ export class DaemonSupervisor {
 					}
 				}
 				await this.stopWorker(worker, true, true, worker.descriptor.archiveOnStop === true);
-				this.log(`Completed intentional stop for worker ${worker.descriptor.workerId} during supervisor adoption`);
+				this.log(
+					`Completed intentional stop for worker ${worker.descriptor.workerId} during supervisor adoption`,
+					"info",
+				);
 			} catch (error) {
 				worker.descriptor.lifecycle = "failed";
 				worker.descriptor.lastError = error instanceof Error ? error.message : String(error);
@@ -3614,6 +3620,7 @@ export class DaemonSupervisor {
 							await this.recoverUncertainWorkerOperations(worker, safeToKillWorkerProcess);
 							this.log(
 								`Relaunching worker ${worker.descriptor.workerId} in ${goalRelaunch.delayMs} ms to keep its active goal running`,
+								"info",
 							);
 							await unrefDelay(goalRelaunch.delayMs);
 							if (this.isWorkerRecoveryCancelled(worker)) {
@@ -6463,7 +6470,7 @@ export class DaemonSupervisor {
 		}
 		for (const signal of signals) {
 			const handler = () => {
-				this.log(`Received ${signal}; stopping the daemon and its ${this.workers.size} worker(s)`);
+				this.log(`Received ${signal}; stopping the daemon and its ${this.workers.size} worker(s)`, "info");
 				void this.shutdown(
 					signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143,
 					"preserve",

@@ -31,6 +31,13 @@
 - Added a `role=` filter to `agent_observe.recent_messages`, so the agent can read only a session's user or assistant messages.
 - Changed the error for a call to a tool that does not exist: calling `websearch`, `edit`, or `goal` as a tool now shows the exact `ipython` call to use instead, and any other unknown tool lists the available tools.
 - Changed the error for an unsupported `rlm.run` argument to list the arguments it accepts.
+- Fixed the `relay panel` Runs page taking about 5 seconds to load every 10 seconds: it finds this Relay's background service from its own records instead of looking through every background service on the machine (about 15 ms), and the Fleet page shows its last list at once while it refreshes.
+- Changed "Restored stashed prompt" to "Your unsent message is back in the editor."
+- Fixed first-run setup's summary naming the provider twice for a Claude plan model ("Claude Sonnet 5.5 (Claude plan) (claude-plan)"); it now says "Claude Sonnet 5.5 (Claude plan)".
+- Changed what a queue's contract and first result say about spend on the Claude plan: the dollar figures are "an estimate at API list price", counted against your Claude plan's usage limits, instead of "on your provider account".
+- Changed routine background-service log lines (started listening, a worker evicted or relaunched, a shutdown or signal) from warnings to info; real problems are still warnings.
+- Fixed the Claude Pro/Max row in /login's provider list being cut off in a narrow terminal: when the whole label does not fit (60 columns) it reads "Claude Pro/Max — sign in".
+- Fixed a Claude plan conversation sometimes being refused with "open in another Relay process" right after Relay restarted it in the same process (a new system prompt at the date change, or new tools): the restart now waits for the old lock to be released.
 
 ## [0.6.105] - 2026-10-02
 

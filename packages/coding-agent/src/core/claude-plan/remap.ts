@@ -104,3 +104,15 @@ export function claudePlanModelLabel(model: { name?: string; id: string }): stri
 	const name = model.name?.replace(new RegExp(`\\s*\\(${CLAUDE_PLAN_PROVIDER_NAME}\\)$`), "").trim();
 	return name || model.id;
 }
+
+/**
+ * A model's name with its provider, for a summary line: "GPT-5 (openai)". A name that already says its route, as the
+ * claude-plan model "Claude Sonnet 5.5 (Claude plan)" does, does not get the provider a second time.
+ */
+export function modelNameWithProvider(model: { name?: string; id: string; provider: string }): string {
+	const name = model.name?.trim() || model.id;
+	const namesRoute =
+		(model.provider === CLAUDE_PLAN_PROVIDER && name.endsWith(`(${CLAUDE_PLAN_PROVIDER_NAME})`)) ||
+		name.endsWith(`(${model.provider})`);
+	return namesRoute ? name : `${name} (${model.provider})`;
+}

@@ -20,6 +20,19 @@ export function isClaudePlanModel(model: Pick<Model<Api>, "provider"> | string |
 }
 
 /**
+ * Whether a queue task runs on the Claude plan route, said before the run loads its models (the contract): the task's
+ * own model when it names one, else the saved default model's provider.
+ */
+export function taskRunsOnClaudePlan(
+	taskModel: string | undefined,
+	settings: { getDefaultProvider(): string | undefined },
+): boolean {
+	return taskModel !== undefined
+		? isClaudePlanModel(taskModel)
+		: settings.getDefaultProvider() === CLAUDE_PLAN_PROVIDER;
+}
+
+/**
  * The one-line refusal for an unattended run (autonomous, /unattended, a queue) on a claude-plan model, or undefined
  * when it may run: another provider, or `claude.allowUnattended` is true. Interactive use never asks.
  */

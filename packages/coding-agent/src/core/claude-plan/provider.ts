@@ -24,6 +24,8 @@ export const CLAUDE_PLAN_API = "claude-agent-sdk";
 export const CLAUDE_PLAN_PROVIDER_NAME = "Claude plan";
 /** The /login and first-run row, named for what the person has. */
 export const CLAUDE_PLAN_LOGIN_LABEL = "Claude Pro/Max — sign in with your Claude account";
+/** The same row in a list too narrow for the whole label (60 columns). */
+export const CLAUDE_PLAN_LOGIN_SHORT_LABEL = "Claude Pro/Max — sign in";
 /** The terminal command that signs in, for screens that cannot run Claude Code's browser sign-in (the panel). */
 export const CLAUDE_PLAN_LOGIN_COMMAND = `${APP_NAME} login claude`;
 

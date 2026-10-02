@@ -8,6 +8,7 @@
  */
 
 import { loadBlueprintWithWarnings, verifiedBlueprint } from "@relay/supervisor";
+import { taskRunsOnClaudePlan } from "../core/claude-plan/unattended.js";
 import type { QueueScope } from "../core/fleet/actions.js";
 import {
 	contractResult,
@@ -20,6 +21,7 @@ import {
 import { setupRecordFor } from "../core/queue/control.js";
 import { effectivePolicy, readOrgPolicy, readTeamCeilings } from "../core/queue/policy.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
+import { SettingsManager } from "../core/settings-manager.js";
 import type { PanelContractView } from "./api-types.js";
 
 export async function readContract(input: {
@@ -46,7 +48,8 @@ export async function readContract(input: {
 	);
 	// The page reads the plan from the cache, as it does to say a run starts attached; the run's gate asks again.
 	const attached = !cachedPlan(scope.agentDir).plan.limits.unattended;
-	const contract = taskContract({ task, blueprint, policy, result, attached });
+	const claudePlan = taskRunsOnClaudePlan(task.route?.model, SettingsManager.create(queue.repo.path, scope.agentDir));
+	const contract = taskContract({ task, blueprint, policy, result, attached, claudePlan });
 	return {
 		contract: {
 			taskId: task.id,

@@ -25,6 +25,7 @@ import {
 import {
 	CLAUDE_PLAN_LOGIN_COMMAND,
 	CLAUDE_PLAN_LOGIN_LABEL,
+	CLAUDE_PLAN_LOGIN_SHORT_LABEL,
 	CLAUDE_PLAN_PROVIDER,
 	CLAUDE_PLAN_PROVIDER_NAME,
 } from "../../core/claude-plan/provider.js";
@@ -397,6 +398,7 @@ export class ProviderAuthFlows {
 				options.push({
 					id: CLAUDE_PLAN_PROVIDER,
 					name: CLAUDE_PLAN_LOGIN_LABEL,
+					shortName: CLAUDE_PLAN_LOGIN_SHORT_LABEL,
 					authType: "external",
 					signIn: "browser",
 					listedAfter: { id: "anthropic", authType: "api_key" },

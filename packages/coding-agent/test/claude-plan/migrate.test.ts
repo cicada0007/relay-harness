@@ -24,7 +24,7 @@ import {
 	takeAnthropicSignInRemovedNotice,
 } from "../../src/core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER } from "../../src/core/claude-plan/provider.js";
-import { claudePlanModelLabel, pickClaudePlanModel } from "../../src/core/claude-plan/remap.js";
+import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../src/core/claude-plan/remap.js";
 import { CLAUDE_PLAN_FLAG_ENV } from "../../src/core/claude-plan/runtime.js";
 import { ModelHealth } from "../../src/core/model-team.js";
 import { SettingsManager } from "../../src/core/settings-manager.js";
@@ -270,5 +270,22 @@ describe("the removal notice and the Claude plan route", () => {
 			expect(adoptClaudePlanModels({ settings, registry: registry([]), agentDir })).toEqual({ moved: [] });
 			expect(settings.getDefaultProvider()).toBeUndefined();
 		});
+	});
+});
+
+describe("a model's name with its provider (setup's summary)", () => {
+	it("names the provider once: a claude-plan model's name already says its route", () => {
+		expect(
+			modelNameWithProvider({
+				provider: CLAUDE_PLAN_PROVIDER,
+				id: "claude-sonnet-5-5",
+				name: "Claude Sonnet 5.5 (Claude plan)",
+			}),
+		).toBe("Claude Sonnet 5.5 (Claude plan)");
+		expect(modelNameWithProvider({ provider: "openai", id: "gpt-5.4", name: "GPT-5.4" })).toBe("GPT-5.4 (openai)");
+		expect(modelNameWithProvider({ provider: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" })).toBe(
+			"Claude Sonnet 5.5 (anthropic)",
+		);
+		expect(modelNameWithProvider({ provider: "openai", id: "gpt-5.4" })).toBe("gpt-5.4 (openai)");
 	});
 });
