@@ -1361,6 +1361,7 @@ describe("relay panel server", () => {
 		expect(before.remote).toEqual({
 			enabled: false,
 			control: false,
+			shareChats: false,
 			server: "https://relayevals.com",
 			signedIn: false,
 			running: false,

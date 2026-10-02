@@ -1,0 +1,3 @@
+- Added `relay remote on --share-chats`, which lists this machine's chats in the relayevals.com control room: each chat's title (from its name or first line), folder name, model, status, cost and times, never its messages, tool output, code, diffs or paths. `relay remote off --share-chats` stops it, and `relay remote status` shows it.
+- Added a link to each chat in `relay panel` (`http://127.0.0.1:4417/sessions/<id>`), which relayevals.com's chat list opens; a browser the panel has not signed in is told to run `relay panel` and then lands on the chat.
+- Changed the titles, reasons and labels `relay remote` sends to also blank anything that looks like a key, a token or an email address, as they already did paths.

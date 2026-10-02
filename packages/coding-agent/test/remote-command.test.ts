@@ -90,6 +90,7 @@ describe("relay remote", () => {
 			version: 1,
 			enabled: true,
 			control: true,
+			shareChats: false,
 			label: "build box",
 		});
 		expect(calls).toEqual([`start ${agentDir}`]);
@@ -97,6 +98,7 @@ describe("relay remote", () => {
 		expect(printed()).toContain("https://relay.test");
 		expect(printed()).toContain("Never a brief");
 		expect(printed()).toContain("Control is on");
+		expect(printed()).toContain("Chats are not shared.");
 		expect(printed()).toContain("agent   started (pid 4242)");
 
 		logSpy.mockClear();
@@ -105,6 +107,7 @@ describe("relay remote", () => {
 			version: 1,
 			enabled: true,
 			control: false,
+			shareChats: false,
 			label: "build box",
 		});
 		expect(printed()).toContain("Control is off");
@@ -132,12 +135,54 @@ describe("relay remote", () => {
 		expect(await runRemoteCommand(["status"], { agent, now: () => now })).toBe(0);
 		const status = printed();
 		expect(status).toMatch(/^sync\s+on, control on, label "laptop"$/mu);
+		expect(status).toMatch(/^chats\s+not shared$/mu);
 		expect(status).toMatch(/^account\s+octo on https:\/\/relay\.test$/mu);
 		expect(status).toMatch(/^agent\s+not running$/mu);
 		expect(status).toMatch(/^last sync\s+2026-09-17 11:58:30 UTC \(2 min ago\)$/mu);
 		expect(status).toMatch(/^last error\s+relayevals\.com answered 503\. \(30 s ago\)$/mu);
 		expect(status).toMatch(/^to send\s+1 command result$/mu);
 		expect(status).toContain("The agent starts with the next");
+	});
+
+	it("shares chats with --share-chats, keeps that choice across `on`, and stops only the chat list with `off --share-chats`", async () => {
+		signIn();
+		expect(await runRemoteCommand(["on", "--share-chats"], { agent })).toBe(0);
+		expect(await readRemoteSettings(agentDir)).toMatchObject({ enabled: true, control: false, shareChats: true });
+		expect(printed()).toContain("Chats are shared: https://relay.test lists each chat's title");
+		expect(printed()).toContain("Messages, tool output, code, diffs and paths never are.");
+		expect(printed()).toContain("remote off --share-chats");
+
+		// Running `on` again, for control or a label, neither starts nor stops the chat list.
+		expect(await runRemoteCommand(["on", "--control", "--label", "laptop"], { agent })).toBe(0);
+		expect(await readRemoteSettings(agentDir)).toMatchObject({ control: true, shareChats: true, label: "laptop" });
+		logSpy.mockClear();
+		expect(await runRemoteCommand(["status"], { agent })).toBe(0);
+		expect(printed()).toMatch(/^chats\s+shared \(titles only\)$/mu);
+
+		calls.length = 0;
+		logSpy.mockClear();
+		expect(await runRemoteCommand(["off", "--share-chats"], { agent })).toBe(0);
+		expect(await readRemoteSettings(agentDir)).toMatchObject({ enabled: true, control: true, shareChats: false });
+		// Sync stays on: the agent is not stopped.
+		expect(calls).not.toContain(`stop ${agentDir}`);
+		expect(printed()).toContain("Chats are no longer shared. Sync stays on");
+		logSpy.mockClear();
+		expect(await runRemoteCommand(["status"], { agent })).toBe(0);
+		expect(printed()).toMatch(/^sync\s+on, control on, label "laptop"$/mu);
+		expect(printed()).toMatch(/^chats\s+not shared$/mu);
+
+		logSpy.mockClear();
+		expect(await runRemoteCommand(["off", "--share-chats"], { agent })).toBe(0);
+		expect(printed()).toContain("Chats were not shared.");
+		await expect(runRemoteCommand(["off", "--share-chats", "--forget"], { agent })).rejects.toThrow(
+			"--forget forgets the whole machine",
+		);
+		expect((await readRemoteSettings(agentDir)).enabled).toBe(true);
+
+		// Turning sync off keeps the choice for when it is on again, and nothing is sent while it is off.
+		await runRemoteCommand(["on", "--share-chats"], { agent });
+		await runRemoteCommand(["off"], { agent });
+		expect(await readRemoteSettings(agentDir)).toMatchObject({ enabled: false, shareChats: true });
 	});
 
 	it("turns sync off, and with --forget asks relayevals.com to delete the machine", async () => {
@@ -207,6 +252,8 @@ describe("relay remote", () => {
 		expect(help).toMatch(/^\s+status\s+/mu);
 		expect(help).not.toMatch(/^\s+run\s+/mu);
 		expect(formatCommandHelp(["remote", "on"])).toContain("--control");
+		expect(formatCommandHelp(["remote", "on"])).toContain("--share-chats");
+		expect(formatCommandHelp(["remote", "off"])).toContain("--share-chats");
 
 		expect(await handlePublicCommand(["remote", "stauts"])).toMatchObject({ handled: true });
 		expect(process.exitCode).toBe(1);

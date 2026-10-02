@@ -189,6 +189,26 @@ export class FleetReader {
 	 * (a custom socket elsewhere) is asked too.
 	 */
 	async sessions(): Promise<{ sessions: PanelSessionRow[]; note?: string }> {
+		const { sessions, note } = await this.liveSessions();
+		return {
+			sessions: sessions.map((session) => ({
+				id: session.sessionId,
+				...(session.sessionName !== undefined ? { title: session.sessionName } : {}),
+				...(session.cwd !== undefined ? { cwd: session.cwd } : {}),
+				...(session.model ? { model: session.model } : {}),
+				state: session.isStreaming ? "working" : (session.lifecycle ?? "idle"),
+				...(session.lastActivityAt !== undefined ? { updatedAt: session.lastActivityAt } : {}),
+				...(session.daemonPid ? { daemonPid: session.daemonPid } : {}),
+			})),
+			...(note ? { note } : {}),
+		};
+	}
+
+	/**
+	 * What this Relay's daemons say about each session they hold, as their `list` answers: the Runs page's rows, and the
+	 * status of each chat `relay remote` lists (`core/fleet/sessions.ts`). Found as `sessions` finds them.
+	 */
+	async liveSessions(): Promise<{ sessions: LiveSession[]; note?: string }> {
 		let daemons: DaemonInfo[];
 		try {
 			const own = await this.ownDaemons.read();
@@ -200,7 +220,7 @@ export class FleetReader {
 				note: `Daemons could not be listed: ${error instanceof Error ? error.message : String(error)}`,
 			};
 		}
-		const sessions: PanelSessionRow[] = [];
+		const sessions: LiveSession[] = [];
 		for (const daemon of daemons.filter(
 			(candidate) => candidate.status === "current" && this.ownsDaemon(candidate.socketPath),
 		)) {
@@ -214,34 +234,8 @@ export class FleetReader {
 						? (response.data as { sessions?: unknown }).sessions
 						: undefined;
 				for (const entry of Array.isArray(listed) ? listed : []) {
-					const summary = entry as {
-						sessionId?: unknown;
-						sessionName?: unknown;
-						cwd?: unknown;
-						model?: { provider?: unknown; id?: unknown };
-						isStreaming?: unknown;
-						lifecycle?: unknown;
-						lastActivityAt?: unknown;
-					};
-					if (typeof summary.sessionId !== "string") continue;
-					const lastActivity =
-						typeof summary.lastActivityAt === "string" ? Date.parse(summary.lastActivityAt) : Number.NaN;
-					sessions.push({
-						id: summary.sessionId,
-						...(typeof summary.sessionName === "string" ? { title: summary.sessionName } : {}),
-						...(typeof summary.cwd === "string" ? { cwd: summary.cwd } : {}),
-						...(typeof summary.model?.provider === "string" && typeof summary.model.id === "string"
-							? { model: `${summary.model.provider}/${summary.model.id}` }
-							: {}),
-						state:
-							summary.isStreaming === true
-								? "working"
-								: typeof summary.lifecycle === "string"
-									? summary.lifecycle
-									: "idle",
-						...(Number.isFinite(lastActivity) ? { updatedAt: lastActivity } : {}),
-						...(daemon.pid ? { daemonPid: daemon.pid } : {}),
-					});
+					const session = liveSessionOf(entry, daemon.pid);
+					if (session) sessions.push(session);
 				}
 			} catch {
 				// A daemon that does not answer is shown on the Fleet page; its sessions are skipped here.
@@ -291,6 +285,63 @@ export class FleetReader {
 		}
 		return this.disk.value;
 	}
+}
+
+/**
+ * One session a daemon holds, from its `list` answer (`SessionSummary`, `modes/daemon/daemon-session-list.ts`). Only
+ * what the Runs page and the chat list read; a field of the wrong type is left out.
+ */
+export interface LiveSession {
+	sessionId: string;
+	sessionName?: string;
+	cwd?: string;
+	/** `provider/id`. */
+	model?: string;
+	/** A subagent's session, inside a session a person had. */
+	subagent: boolean;
+	lifecycle?: string;
+	/** Set while a worker holds the session, which `list` only answers with. */
+	activeSessionId?: string;
+	isStreaming: boolean;
+	isSessionActive: boolean;
+	isCompacting: boolean;
+	isBashRunning?: boolean;
+	hasRunningRlmChildren?: boolean;
+	/** The summarizer's verdict on an idle session, when it is current. */
+	taskState?: "needs_input" | "completed";
+	/** Real activity: the newest message's time. */
+	lastActivityAt?: number;
+	daemonPid?: number;
+}
+
+function liveSessionOf(entry: unknown, daemonPid: number | undefined): LiveSession | undefined {
+	if (!entry || typeof entry !== "object") return undefined;
+	const summary = entry as Record<string, unknown>;
+	if (typeof summary.sessionId !== "string") return undefined;
+	const model = summary.model as { provider?: unknown; id?: unknown } | undefined;
+	const lastActivity = typeof summary.lastActivityAt === "string" ? Date.parse(summary.lastActivityAt) : Number.NaN;
+	const rlmDepth = typeof summary.rlmDepth === "number" ? summary.rlmDepth : 0;
+	return {
+		sessionId: summary.sessionId,
+		...(typeof summary.sessionName === "string" ? { sessionName: summary.sessionName } : {}),
+		...(typeof summary.cwd === "string" ? { cwd: summary.cwd } : {}),
+		...(typeof model?.provider === "string" && typeof model.id === "string"
+			? { model: `${model.provider}/${model.id}` }
+			: {}),
+		subagent: summary.runtimeKind === "subagent" || rlmDepth > 0,
+		...(typeof summary.lifecycle === "string" ? { lifecycle: summary.lifecycle } : {}),
+		...(typeof summary.activeSessionId === "string" ? { activeSessionId: summary.activeSessionId } : {}),
+		isStreaming: summary.isStreaming === true,
+		isSessionActive: summary.isSessionActive === true,
+		isCompacting: summary.isCompacting === true,
+		...(summary.isBashRunning === true ? { isBashRunning: true } : {}),
+		...(summary.hasRunningRlmChildren === true ? { hasRunningRlmChildren: true } : {}),
+		...(summary.taskState === "needs_input" || summary.taskState === "completed"
+			? { taskState: summary.taskState }
+			: {}),
+		...(Number.isFinite(lastActivity) ? { lastActivityAt: lastActivity } : {}),
+		...(daemonPid ? { daemonPid } : {}),
+	};
 }
 
 function toPanelDaemon(info: DaemonInfo): PanelDaemon {

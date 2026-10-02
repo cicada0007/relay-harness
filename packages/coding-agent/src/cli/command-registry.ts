@@ -474,28 +474,32 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "remote <on|off|status>",
 		summary: "Sync this machine with relayevals.com's control room, and optionally take commands from it",
 		description:
-			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds; never a brief, a log, a diff, a file path, a command, a report or a prompt. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log. relay panel and relay queue run start the agent again when sync is on.",
+			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds; never a brief, a log, a diff, a file path, a command, a report or a prompt. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log. With --share-chats, it also lists this machine's chats: each one's title (from its name or first line), folder name, model, status, cost and times; never its messages, tool output, code, diffs or paths. relay panel and relay queue run start the agent again when sync is on.",
 	},
 	{
 		path: ["remote", "on"],
-		usage: "remote on [--control] [--label <name>]",
+		usage: "remote on [--control] [--share-chats] [--label <name>]",
 		summary: "Turn sync on and start the background agent; without --control, commands are not applied",
 		options: [
 			"--control           Apply commands sent from relayevals.com",
+			"--share-chats       Also list this machine's chats there, titles and numbers only",
 			"--label <name>      How this machine is shown there, up to 60 characters",
 		],
-		examples: ["remote on", 'remote on --control --label "build box"'],
+		examples: ["remote on", 'remote on --control --label "build box"', "remote on --share-chats"],
 	},
 	{
 		path: ["remote", "off"],
-		usage: "remote off [--forget]",
-		summary: "Turn sync off and stop the background agent",
-		options: ["--forget            Also ask relayevals.com to delete this machine's snapshot and commands"],
+		usage: "remote off [--forget | --share-chats]",
+		summary: "Turn sync off and stop the background agent, or with --share-chats stop only the chat list",
+		options: [
+			"--forget            Also ask relayevals.com to delete this machine's snapshot and commands",
+			"--share-chats       Stop listing this machine's chats; sync stays as it is",
+		],
 	},
 	{
 		path: ["remote", "status"],
 		usage: "remote status",
-		summary: "Show whether sync and control are on, the last sync and its error, and the agent",
+		summary: "Show whether sync, control and the chat list are on, the last sync and its error, and the agent",
 	},
 	{
 		path: ["test"],

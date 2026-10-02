@@ -15,8 +15,12 @@ import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
 import {
 	allowedHost,
+	CHAT_LINK,
+	clearNextChatCookie,
 	cookieValue,
 	localProof,
+	nextChat,
+	nextChatCookie,
 	ONE_TIME_LINK_MS,
 	OneTimeLinks,
 	PANEL_COOKIE,
@@ -34,7 +38,7 @@ import { FleetReader } from "./fleet.js";
 import { type GitHubHistorySource, GitHubReader } from "./github-reader.js";
 import { HttpError } from "./http.js";
 import { openLiveStream, streamRoute } from "./live.js";
-import { PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
+import { chatLockedPage, chatOpeningPage, PANEL_CSP, PANEL_CSS, panelPage, signedOutPage } from "./page.js";
 import { PanelReports } from "./reports.js";
 import { RepoJobs, type SetupAdvisorFor } from "./repos.js";
 import { VerifyJobs } from "./repos-view.js";
@@ -203,7 +207,12 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 				sendHtml(response, 403, signedOutPage());
 				return;
 			}
-			response.writeHead(303, { "set-cookie": sessionCookie(access), location: "/" });
+			// A chat's link that found this browser locked lands on that chat once it is signed in.
+			const chat = nextChat(request.headers.cookie);
+			response.writeHead(303, {
+				"set-cookie": chat ? [sessionCookie(access), clearNextChatCookie()] : sessionCookie(access),
+				location: chat ? chatRoute(chat) : "/",
+			});
 			response.end();
 			return;
 		}
@@ -217,6 +226,11 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		}
 
 		const signedIn = sameSecret(cookieValue(request.headers.cookie, PANEL_COOKIE), access.session);
+		const chat = method === "GET" ? CHAT_LINK.exec(url.pathname)?.[1] : undefined;
+		if (chat !== undefined) {
+			openChatLink(request, response, url, chat, signedIn);
+			return;
+		}
 		if (!signedIn) {
 			if (url.pathname.startsWith("/api/")) {
 				throw new HttpError(
@@ -272,6 +286,35 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			return;
 		}
 		throw new HttpError(404, "Not found.");
+	}
+
+	/**
+	 * A chat's link, `/sessions/<id>`, as relayevals.com's chat list opens it. Signed in, it is the Sessions page's
+	 * read-only view of that chat. Without the cookie it is first opened once more from this page, since a browser keeps
+	 * a `SameSite=Strict` cookie back on a link from another site; still without it, the browser is one the panel never
+	 * signed in, and is told how to open the panel, which then lands on the chat. Nothing of the chat is in either page.
+	 */
+	function openChatLink(
+		request: IncomingMessage,
+		response: ServerResponse,
+		url: URL,
+		chat: string,
+		signedIn: boolean,
+	): void {
+		if (signedIn) {
+			response.writeHead(303, {
+				location: chatRoute(chat),
+				...(nextChat(request.headers.cookie) ? { "set-cookie": clearNextChatCookie() } : {}),
+			});
+			response.end();
+			return;
+		}
+		if (url.searchParams.get("checked") !== "1") {
+			sendHtml(response, 200, chatOpeningPage(chat));
+			return;
+		}
+		response.setHeader("set-cookie", nextChatCookie(chat));
+		sendHtml(response, 401, chatLockedPage());
 	}
 
 	/**
@@ -346,6 +389,11 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			return streams.size;
 		},
 	};
+}
+
+/** Where the panel's page shows one chat, read-only (DASH-09). */
+function chatRoute(chat: string): string {
+	return `/#/sessions/${encodeURIComponent(chat)}`;
 }
 
 function setCommonHeaders(response: ServerResponse): void {

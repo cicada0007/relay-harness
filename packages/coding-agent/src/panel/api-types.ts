@@ -1688,6 +1688,8 @@ export interface PanelRemoteView {
 	enabled: boolean;
 	/** Whether commands sent from relayevals.com are applied here. */
 	control: boolean;
+	/** Whether the snapshot lists this machine's chats, titles and numbers only (`relay remote on --share-chats`). */
+	shareChats: boolean;
 	label?: string;
 	server: string;
 	signedIn: boolean;
