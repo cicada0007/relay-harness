@@ -191,7 +191,10 @@ const UPDATE_RESTART_PREPARE_DEADLINE_MS = 100_000;
 const WORKER_RETRY_DELAYS_MS = [250, 1000, 5000] as const;
 const DEFERRED_RECOVERY_RECHECK_MS = 5000;
 const STOP_FINALIZATION_RECHECK_MS = 250;
-const STOP_FINALIZATION_SIGKILL_GRACE_MS = 5000;
+// A worker asked to stop closes its sessions first; each kernel flushes its
+// namespace snapshot and shuts down (bounded at a few seconds per step), which
+// took 7-9 s in practice. Escalating earlier SIGKILLed workers mid-flush.
+const STOP_FINALIZATION_SIGKILL_GRACE_MS = 20_000;
 const STOP_FINALIZATION_RETRY_MS = 5000;
 const STALE_RECLAIM_WAIT_MS = 10_000;
 // Polling loops probe existence cheaply via kill(0); the ps-backed zombie and
@@ -435,7 +438,7 @@ class SupervisorRecoveryCancelledError extends Error {
 
 class SnapshotLoadInvalidatedError extends Error {}
 
-class WorkerStopTimeoutError extends Error {}
+export class WorkerStopTimeoutError extends Error {}
 
 /** Startup ended without serving because the daemon was stopped on purpose after this supervisor was launched. */
 export class DaemonSupervisorStoodDownError extends Error {
@@ -623,6 +626,25 @@ function descriptorKey(socketPath: string): string {
 
 function defaultWorkerDescriptorDir(agentDir: string, socketPath: string): string {
 	return join(agentDir, "daemon-workers", descriptorKey(socketPath));
+}
+
+/**
+ * Owner-only atomic JSON write. The temp name is unique per write and the
+ * parent directory is recreated when it has gone missing: a supervisor whose
+ * descriptor directory was deleted under it used to fail every later write
+ * (ENOENT on the temp file) for as long as it lived.
+ */
+function writeOwnerOnlyFileAtomically(path: string, content: string): void {
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+	const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(tempPath, content, { mode: 0o600 });
+		chmodSync(tempPath, 0o600);
+		renameSync(tempPath, path);
+	} catch (error) {
+		rmSync(tempPath, { force: true });
+		throw error;
+	}
 }
 
 export function idleEvictionSweepIntervalMs(idleEvictionMinutes: IdleEvictionMinutes): number {
@@ -1001,9 +1023,25 @@ export class DaemonSupervisor {
 						Math.min(...snapshot.sessions.map((session) => now - session.lastActivityAt)) / 60_000,
 					);
 					const root = worker.summaries.get(worker.descriptor.rootActiveSessionId);
-					await this.stopWorker(worker, true);
+					const rootLabel =
+						root?.sessionId ?? worker.descriptor.rootSessionId ?? worker.descriptor.rootActiveSessionId;
+					try {
+						await this.stopWorker(worker, true);
+					} catch (error) {
+						// The stop is already committed (tombstoned, shutdown sent); a worker still
+						// closing its sessions finishes in the background finalizer, which escalates
+						// only after a grace period. Never let one slow worker fail the whole sweep.
+						if (error instanceof WorkerStopTimeoutError) {
+							this.log(
+								`Idle worker ${worker.descriptor.workerId} root=${rootLabel} is still closing its sessions; its stop finishes in the background`,
+							);
+						} else {
+							this.log(`Could not evict idle worker ${worker.descriptor.workerId}: ${String(error)}`);
+						}
+						return;
+					}
 					this.log(
-						`Evicted idle worker ${worker.descriptor.workerId} root=${root?.sessionId ?? worker.descriptor.rootSessionId ?? worker.descriptor.rootActiveSessionId} idleMinutes=${idleMinutes} sessions=${snapshot.sessions.length}`,
+						`Evicted idle worker ${worker.descriptor.workerId} root=${rootLabel} idleMinutes=${idleMinutes} sessions=${snapshot.sessions.length}`,
 					);
 				}),
 			);
@@ -1198,10 +1236,7 @@ export class DaemonSupervisor {
 			socketPath: this.socketPath,
 			defaultSessionConfig: durableAgentSessionRuntimeConfig(this.defaultSessionConfig),
 		};
-		const tempPath = `${this.supervisorConfigPath}.${process.pid}.tmp`;
-		writeFileSync(tempPath, `${JSON.stringify(persisted, null, 2)}\n`, { mode: 0o600 });
-		chmodSync(tempPath, 0o600);
-		renameSync(tempPath, this.supervisorConfigPath);
+		writeOwnerOnlyFileAtomically(this.supervisorConfigPath, `${JSON.stringify(persisted, null, 2)}\n`);
 	}
 
 	private hasPersistedWorkerDescriptors(): boolean {
@@ -1213,10 +1248,7 @@ export class DaemonSupervisor {
 	private persistWorker(worker: ResidentWorker): void {
 		worker.descriptor.updatedAt = new Date().toISOString();
 		const persisted = durableDaemonWorkerDescriptor(worker.descriptor);
-		const tempPath = `${worker.descriptorPath}.${process.pid}.tmp`;
-		writeFileSync(tempPath, `${JSON.stringify(persisted, null, 2)}\n`, { mode: 0o600 });
-		chmodSync(tempPath, 0o600);
-		renameSync(tempPath, worker.descriptorPath);
+		writeOwnerOnlyFileAtomically(worker.descriptorPath, `${JSON.stringify(persisted, null, 2)}\n`);
 	}
 
 	private deleteWorkerDescriptor(worker: ResidentWorker): void {
@@ -2930,11 +2962,6 @@ export class DaemonSupervisor {
 			}
 			await childClosed;
 			child.unref();
-			try {
-				rmSync(`${descriptorPath}.${process.pid}.tmp`, { force: true });
-			} catch (cleanupError) {
-				this.reportCleanupFailure(`worker launch temp ${workerId}`, cleanupError);
-			}
 			if (existing && descriptorAssigned && previousDescriptor) {
 				try {
 					existing.descriptor = previousDescriptor;
@@ -5808,7 +5835,17 @@ export class DaemonSupervisor {
 	}
 
 	private async prepareUpdateRestartFenced(deadline: number): Promise<DaemonUpdateRestartManifest> {
-		const residents = [...this.workers.values()];
+		// A failed worker whose process is gone has nothing to checkpoint or stop.
+		// It must not hold every other session hostage: its descriptor stays, and
+		// opening its session after the restart reclaims and relaunches it.
+		const residents = [...this.workers.values()].filter((worker) => {
+			if (!this.isDeadFailedWorker(worker)) return true;
+			const root = worker.descriptor.rootSessionId ?? worker.descriptor.rootActiveSessionId;
+			this.log(
+				`Update restart skipped failed worker ${worker.descriptor.workerId} (root ${root}): its process is not running; its session reopens after the restart`,
+			);
+			return false;
+		});
 		const unavailable = residents.find(
 			(worker) =>
 				this.isWorkerStopping(worker) || worker.descriptor.lifecycle !== "ready" || worker.client === undefined,
@@ -5939,6 +5976,14 @@ export class DaemonSupervisor {
 			await Promise.allSettled(prepared.map((worker) => this.stopWorker(worker, false, true)));
 		}
 		return manifest;
+	}
+
+	private isDeadFailedWorker(worker: ResidentWorker): boolean {
+		if (worker.descriptor.lifecycle !== "failed" || worker.client !== undefined || this.isWorkerStopping(worker)) {
+			return false;
+		}
+		const identity = this.processIdentity(worker.descriptor.pid, worker.descriptor.processStartId);
+		return identity === "gone" || identity === "replaced";
 	}
 
 	private validateAndPersistUpdateManifest(manifest: DaemonUpdateRestartManifest): void {

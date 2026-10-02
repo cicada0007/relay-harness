@@ -98,6 +98,8 @@ Protocol version and schema revision are independent. A compatible addition can 
 
 Protocol v1 is retained only for the one-release update handoff that prepares and stops an older daemon. A busy older daemon that cannot produce a recovery manifest is left running.
 
+Interactive startup that finds a busy daemon from an older version asks once, defaulting to yes, to restart it with the current version. The restart is the coordinated update below, so busy sessions are checkpointed, restored and resumed. Stopping it without restoring is offered only if that restart fails, and an older client never replaces a newer daemon; it tells the user to update instead.
+
 JSON and RPC client modes do not expose daemon greetings, envelopes, snapshot records, lifecycle events, or connection metadata.
 
 ## Reconnect, Replay, and Snapshots
@@ -156,6 +158,8 @@ Update preparation is two-phase:
 3. Only after every prepare succeeds does it commit and stop workers.
 
 If preparation or manifest validation fails, prepared workers are released and all roots continue running.
+
+A failed worker whose process is no longer running has nothing to checkpoint, so preparation skips it (and logs that it did) instead of refusing the whole update. Its descriptor survives the restart, and opening its session reclaims the registration and launches a fresh worker.
 
 ## Benchmarks
 

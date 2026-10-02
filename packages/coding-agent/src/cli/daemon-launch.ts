@@ -150,7 +150,7 @@ async function queryActiveDaemonSessions(
 export class StaleDaemonError extends Error {
 	constructor(
 		readonly socketPath: string,
-		hello?: DaemonHello,
+		readonly hello?: DaemonHello,
 	) {
 		const daemonIdentity = hello
 			? `Daemon: v${hello.appVersion ?? "unknown"}, protocol ${hello.protocol.version}, schema ${hello.schemaId ?? "legacy"}, ` +

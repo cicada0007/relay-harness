@@ -25,7 +25,7 @@ function makeState(
 				modelRegistry: {},
 				sessionManager: {
 					appendAgentStatus: (s: unknown) => appended.push(s),
-					getLatestAgentStatus: () => opts.persisted,
+					getLatestAgentStatus: () => appended.at(-1) ?? opts.persisted,
 				},
 			},
 		},
@@ -169,5 +169,30 @@ describe("DaemonSessionSummarizer lifecycle", () => {
 
 		summarizer.seed(state);
 		expect(state.summaryState).toEqual(persisted);
+	});
+
+	test("an idle session with no summary model writes one status, not one per sweep", async () => {
+		vi.useFakeTimers();
+		const generate = vi.fn().mockResolvedValue(undefined); // no summary model configured
+		const state = makeState({ working: false });
+		const summarizer = new DaemonSessionSummarizer(() => [state], undefined, generate);
+		const appended = (state as unknown as { appendedStatuses: unknown[] }).appendedStatuses;
+
+		summarizer.start();
+		try {
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			// The sweep keeps retrying for a real recap, but the file only records a change.
+			expect(generate.mock.calls.length).toBeGreaterThan(10);
+			expect(appended).toHaveLength(1);
+			expect(appended[0]).toMatchObject({ summary: "", taskState: "needs_input", basedOnMessageCount: 2 });
+
+			// New conversation content is a real change and is recorded once.
+			(state.runtime.session.messages as unknown[]).push({ role: "assistant", content: "done" });
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(appended).toHaveLength(2);
+			expect(appended[1]).toMatchObject({ basedOnMessageCount: 3 });
+		} finally {
+			summarizer.stop();
+		}
 	});
 });

@@ -21,7 +21,8 @@ import {
 	StaleDaemonError,
 	shutdownDaemonAndWait,
 } from "./cli/daemon-launch.js";
-import { confirmDaemonSessionLoss, type DaemonSessionLossCopy, pluralizeSessions } from "./cli/daemon-stop-confirm.js";
+import { promptYesNoWithDefault } from "./cli/daemon-stop-confirm.js";
+import { launchDaemonUpdateRestartCoordinator } from "./cli/daemon-update-restart.js";
 import { processFileArguments } from "./cli/file-processor.js";
 import { buildInitialMessage } from "./cli/initial-message.js";
 import { listModels } from "./cli/list-models.js";
@@ -33,6 +34,7 @@ import {
 	SessionSelectorError,
 	SessionSelectorNotFoundError,
 } from "./cli/session-resolver.js";
+import { takeOverStaleDaemon } from "./cli/stale-daemon-takeover.js";
 import { APP_NAME, expandTildePath, getAgentDir, getSessionDirEnvOverride, VERSION } from "./config.js";
 import {
 	type AgentExecutionMode,
@@ -143,6 +145,7 @@ import { shouldRunOnboarding } from "./modes/interactive/onboarding.js";
 import { initTheme, preloadCodeHighlighter, stopThemeWatcher } from "./modes/interactive/theme/theme.js";
 import { handleConfigCommand } from "./package-manager-cli.js";
 import { isLocalPath } from "./utils/paths.js";
+import { comparePackageVersions } from "./utils/version-check.js";
 
 /**
  * Read all content from piped stdin.
@@ -399,47 +402,37 @@ async function promptConfirm(message: string): Promise<boolean> {
 	});
 }
 
-// Only busy sessions (streaming, compacting, or pending messages) lose work;
-// idle loaded sessions reload from disk on the fresh daemon.
-const STARTUP_SESSION_LOSS_COPY: DaemonSessionLossCopy = {
-	busyDetail(count) {
-		const { noun, pronoun } = pluralizeSessions(count);
-		return `A background service from a different Relay version is running with ${count} busy ${noun}. Stopping it will terminate ${pronoun}.`;
-	},
-	unlistableDetail:
-		"A background service from a different Relay version is running and its sessions could not be listed. Stopping it may terminate active sessions.",
-	question: "Stop it and continue?",
-	nonTtyHint: `Run "${APP_NAME} shutdown" to stop it, then retry.`,
-};
-
 // The promise to keep after awaiting readiness. Wrapped in an object so it
 // survives `await` (which would otherwise flatten a returned Promise to void).
 type DaemonReadyResult = { ready: Promise<void> | undefined };
 
-// A stale-version daemon couldn't be taken over automatically (busy or stuck).
-// Offer to stop it (default No) and start a fresh daemon, or exit. Returns the
-// fresh ready promise so callers stop re-handling the original rejection.
-async function takeOverStaleDaemonOrExit(socketPath: string): Promise<DaemonReadyResult> {
-	const probe = await probeRunningDaemonSessions(socketPath);
-	const confirmed = await confirmDaemonSessionLoss(probe, { force: false, copy: STARTUP_SESSION_LOSS_COPY });
-	if (!confirmed) {
-		// Non-TTY already printed the reason; at a TTY the user declined.
-		if (process.stdin.isTTY) {
-			console.error(chalk.dim("Cancelled."));
-		}
-		process.exit(1);
-	}
-	if (!(await shutdownDaemonAndWait(socketPath))) {
-		console.error(
-			chalk.red(`Could not stop the background service on ${socketPath}. Run "${APP_NAME} shutdown" and retry.`),
-		);
-		process.exit(1);
+// A stale-version daemon couldn't be taken over automatically because it is
+// busy. The default restarts it with this version and brings its sessions back
+// (see stale-daemon-takeover.ts); returns the fresh ready promise so callers
+// stop re-handling the original rejection.
+async function takeOverStaleDaemonOrExit(error: StaleDaemonError): Promise<DaemonReadyResult> {
+	const { socketPath } = error;
+	const outcome = await takeOverStaleDaemon(socketPath, error.hello?.appVersion, {
+		appName: APP_NAME,
+		clientVersion: VERSION,
+		isTTY: process.stdin.isTTY === true,
+		probe: probeRunningDaemonSessions,
+		confirm: promptYesNoWithDefault,
+		restartWithSessions: (path) =>
+			launchDaemonUpdateRestartCoordinator({ socketPath: path, agentDir: getAgentDir(), cwd: process.cwd() }),
+		stop: (path) => shutdownDaemonAndWait(path),
+		print: (line) => console.log(chalk.dim(line)),
+		printError: (line) => console.error(chalk.yellow(line)),
+		compareVersions: comparePackageVersions,
+	});
+	if (outcome.kind === "exit") {
+		process.exit(outcome.code);
 	}
 	const ready = ensureInteractiveDaemonRunning(socketPath);
 	try {
 		await ready;
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+	} catch (startError) {
+		const message = startError instanceof Error ? startError.message : String(startError);
 		console.error(chalk.red(`Could not start the background service: ${message}`));
 		process.exit(1);
 	}
@@ -458,7 +451,7 @@ async function awaitDaemonReady(daemonReady: Promise<void> | undefined): Promise
 		return { ready: daemonReady };
 	} catch (error) {
 		if (error instanceof StaleDaemonError) {
-			return takeOverStaleDaemonOrExit(error.socketPath);
+			return takeOverStaleDaemonOrExit(error);
 		}
 		throw error;
 	}
