@@ -128,7 +128,9 @@ export async function writeRemoteSettings(
 		...(label ? { label } : {}),
 		...(settings.syncOffer ? { syncOffer: settings.syncOffer } : {}),
 	};
-	await writeAtomically(remoteSettingsPath(agentDir), saved);
+	// Off is the default, so the file of a machine that never shared its chats stays as it was.
+	const { shareChats, ...withoutChats } = saved;
+	await writeAtomically(remoteSettingsPath(agentDir), shareChats ? saved : withoutChats);
 	return saved;
 }
 
