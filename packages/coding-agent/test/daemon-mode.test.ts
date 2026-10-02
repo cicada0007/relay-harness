@@ -3921,6 +3921,8 @@ describe("daemon mode helpers", () => {
 			const sessionDir = join(tempDir, "sessions");
 			const parentManager = SessionManager.create(tempDir, sessionDir);
 			parentManager.newSession();
+			// A session file exists once something happened in it; an unused chat is never written.
+			parentManager.appendMessage({ role: "user", content: "start", timestamp: 1 });
 			parentManager.appendSessionState({ status: "active" });
 			const parentSessionFile = parentManager.getSessionFile();
 			const parentArtifactDir = parentManager.getSessionArtifactDir();
@@ -4057,6 +4059,8 @@ describe("daemon mode helpers", () => {
 			const sessionDir = join(tempDir, "sessions");
 			const parentManager = SessionManager.create(tempDir, sessionDir);
 			parentManager.newSession();
+			// A session file exists once something happened in it; an unused chat is never written.
+			parentManager.appendMessage({ role: "user", content: "start", timestamp: 1 });
 			parentManager.appendSessionState({ status: "active" });
 			const parentSessionFile = parentManager.getSessionFile();
 			const parentArtifactDir = parentManager.getSessionArtifactDir();
@@ -4065,6 +4069,8 @@ describe("daemon mode helpers", () => {
 			}
 			const sessionManager = SessionManager.create(tempDir, join(parentArtifactDir, "unregistered-child"));
 			sessionManager.newSession({ parentSession: parentSessionFile });
+			// A session file exists once something happened in it; an unused chat is never written.
+			sessionManager.appendMessage({ role: "user", content: "start", timestamp: 1 });
 			sessionManager.appendSessionState({ status: "active" });
 			const sessionFile = sessionManager.getSessionFile();
 			if (!sessionFile) {
@@ -7535,6 +7541,8 @@ describe("daemon mode helpers", () => {
 		try {
 			const sessionDir = join(tempDir, "sessions");
 			const session = SessionManager.create(tempDir, sessionDir);
+			// A session file exists once something happened in it; an unused chat is never written.
+			session.appendMessage({ role: "user", content: "start", timestamp: 1 });
 			session.appendSessionState({ status: "active" });
 			session.appendAgentStatus({
 				summary: "Finished the task",
@@ -8411,6 +8419,7 @@ describe("daemon mode helpers", () => {
 					removeQueuedFollowUp: vi.fn(() => false),
 					sessionFile: join(tempDir, "session.jsonl"),
 					sessionId: "session-1",
+					sessionManager: { flushNow: vi.fn() },
 				},
 			} as never;
 			const internals = daemon as unknown as {

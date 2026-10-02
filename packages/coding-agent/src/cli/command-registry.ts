@@ -17,6 +17,21 @@ const PANEL_OPTIONS = [
 
 const PANEL_DESCRIPTION = `Starts a small server on 127.0.0.1 and opens a link that signs your browser in. The panel reads this machine's queues and run logs, and every change it makes goes through the same commands as ${APP_NAME} queue. It is its own process: closing it stops nothing, except on Free, where a run started from the panel stops with it and its task goes back in the queue. When a panel is already running on this machine, it opens that one with a new one-time link rather than starting another.`;
 
+/** The three sign-ins, said the same way in `help login`, `help login claude` and a mistyped `login`. */
+export const SIGN_IN_FORMS: readonly (readonly [command: string, what: string])[] = [
+	[`${APP_NAME} login`, "Your Relay account on relayevals.com: your plan and machines. Optional."],
+	[`${APP_NAME} login claude`, "Your Claude Pro or Max plan, to run Claude models on it."],
+	[`/login inside ${APP_NAME}`, "A model provider: an API key, or a sign-in such as OpenAI Codex."],
+];
+
+/** SIGN_IN_FORMS as aligned, indented lines. */
+export function formatSignInForms(): string[] {
+	const width = Math.max(...SIGN_IN_FORMS.map(([command]) => command.length));
+	return SIGN_IN_FORMS.map(([command, what]) => `  ${command.padEnd(width)}  ${what}`);
+}
+
+const SIGN_INS_BLOCK = ["Three sign-ins, each for its own thing:", ...formatSignInForms()].join("\n");
+
 export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["help"],
@@ -422,10 +437,16 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["login"],
-		usage: "login",
+		usage: "login [claude]",
 		summary: "Sign this machine in to your Relay account (optional)",
-		description:
-			"Opens the sign-in page on relayevals.com and prints it with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. Relay works without it, and a script or CI is told what to run instead. This is not the model sign-in: /login inside the agent connects a model provider.",
+		description: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. Relay works without it, and a script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
+		examples: ["login", "login claude"],
+	},
+	{
+		path: ["login", "claude"],
+		usage: "login claude",
+		summary: "Sign in with your Claude Pro or Max plan",
+		description: `Runs Claude models on your Claude Pro or Max plan. Uses Claude's own sign-in on this computer when there is one, and opens Claude's sign-in page otherwise. Relay stores only a note that the plan is in use; Claude keeps the sign-in. /logout inside ${APP_NAME} stops using it.\n\n${SIGN_INS_BLOCK}`,
 	},
 	{
 		path: ["logout"],
@@ -509,16 +530,25 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["doctor"],
-		usage: "doctor [--fix] [--json]",
+		usage: "doctor [--fix] [--all] [--json]",
 		summary: "Inspect and safely clean up background services",
-		options: ["--fix   Remove stale sockets and stop idle orphaned services", "--json  Print JSON"],
+		options: [
+			"--fix   Remove stale sockets and stop idle orphaned services of this Relay",
+			"--all   With --fix, also clean up after other Relay setups on this machine",
+			"--json  Print JSON",
+		],
 	},
 	{
 		path: ["shutdown"],
-		usage: "shutdown [--force] [--json]",
-		summary: "Stop every agent and background service",
-		description: "Without --force, an interactive confirmation is required. --force also kills unresponsive workers.",
-		options: ["--force  Skip confirmation and kill unresponsive processes", "--json   Print JSON"],
+		usage: "shutdown [--all] [--force] [--json]",
+		summary: "Stop this Relay's agents and background service",
+		description:
+			"Stops the background service this Relay connects to, with its agents. Services from other Relay setups on this machine (another agent folder or temp folder) keep running unless you pass --all, which lists them and asks first. Without --force, an interactive confirmation is required. --force also kills unresponsive workers.",
+		options: [
+			"--all    Also stop background services from other Relay setups on this machine",
+			"--force  Skip confirmation and kill unresponsive processes",
+			"--json   Print JSON",
+		],
 	},
 	{
 		path: ["trust"],
@@ -607,6 +637,14 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["session", "export"],
 		usage: "session export <file> [output]",
 		summary: "Export a saved session to HTML",
+	},
+	{
+		path: ["export"],
+		usage: "export [path]",
+		summary: "Save all your Relay data on this machine to one .tar.gz, without any sign-in or key",
+		description:
+			"Writes sessions, unsent drafts, global and this folder's settings, queues with their runs, events and reports, schedules, model health, plan and panel records to one owner-only .tar.gz. Every credential stays out: auth.json, the Relay account and its device key, the Claude plan runtime and custom provider keys, as do caches, logs and programs Relay rebuilds. Key-shaped strings inside a session are blanked. manifest.json inside lists each file and each thing left out, with the reason. Without a path it writes relay-export-<time>.tar.gz here; a folder puts it there.",
+		examples: ["export", "export ~/Backups", "export ~/Backups/relay.tar.gz"],
 	},
 	{
 		path: ["config"],

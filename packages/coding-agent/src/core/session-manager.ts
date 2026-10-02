@@ -278,6 +278,9 @@ function createSessionId(): string {
 	return uuidv7();
 }
 
+/** The ids createSessionId makes, as a session file is named `<id>.jsonl`. */
+const SESSION_FILE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function getSessionFilePath(sessionDir: string, sessionId: string): string {
 	return join(sessionDir, `${sessionId}.jsonl`);
 }
@@ -745,7 +748,24 @@ function sessionHeaderMatchesCwd(header: Partial<SessionHeader> | undefined, cwd
 	);
 }
 
-export function findMostRecentSessionForCwd(sessionDir: string, cwd: string): string | null {
+/**
+ * True when the session file holds a message or a name, the same activity that creates a session file. An empty session
+ * an older Relay left behind is only a header and lifecycle lines.
+ */
+export function sessionFileHasActivity(path: string): boolean {
+	try {
+		const content = readFileSync(path, "utf8");
+		return content.includes('"type":"message"') || content.includes('"type":"session_info"');
+	} catch {
+		return false;
+	}
+}
+
+export function findMostRecentSessionForCwd(
+	sessionDir: string,
+	cwd: string,
+	options: { topLevelOnly?: boolean } = {},
+): string | null {
 	try {
 		const files = readdirSync(sessionDir)
 			.filter((f) => f.endsWith(".jsonl"))
@@ -756,6 +776,9 @@ export function findMostRecentSessionForCwd(sessionDir: string, cwd: string): st
 					if (!sessionHeaderMatchesCwd(header, cwd)) {
 						return undefined;
 					}
+					if (options.topLevelOnly && (header?.rlmDepth ?? 0) > 0) {
+						return undefined;
+					}
 					return { path, mtime: statSync(path).mtime };
 				} catch {
 					return undefined;
@@ -764,7 +787,8 @@ export function findMostRecentSessionForCwd(sessionDir: string, cwd: string): st
 			.filter((entry): entry is { path: string; mtime: Date } => entry !== undefined)
 			.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
 
-		return files[0]?.path || null;
+		// A chat that was opened and left holds nothing; continuing it would open an empty chat again.
+		return files.find((entry) => sessionFileHasActivity(entry.path))?.path ?? null;
 	} catch {
 		return null;
 	}
@@ -1171,7 +1195,14 @@ export class SessionManager {
 			this.flushed = true;
 		} else {
 			const explicitPath = this.sessionFile;
-			this.newSession();
+			// A chat nobody used yet has no file (it is written with its first content). Opening its path again, as a
+			// worker relaunched after a crash does, keeps the id the file is named for: otherwise the session came back
+			// under a new id inside the same file, and its saved draft was left behind under the old one.
+			const namedId = basename(explicitPath, ".jsonl");
+			const keepId =
+				SESSION_FILE_ID_PATTERN.test(namedId) &&
+				!(this.persist && existsSync(getSessionFilePath(this.getSessionDir(), namedId)));
+			this.newSession(keepId ? { id: namedId } : undefined);
 			this.sessionFile = explicitPath; // preserve explicit path from --resume selector
 		}
 	}
@@ -1352,9 +1383,9 @@ export class SessionManager {
 
 	/**
 	 * Force-write all in-memory entries to the session file immediately.
-	 * This bypasses the no-assistant guard in {@link _persist} so that
+	 * This bypasses the no-activity guard in {@link _persist} so that
 	 * pre-model entries (session header, goal state, settings changes)
-	 * are durable on disk before the first assistant response.
+	 * are durable on disk before the first message.
 	 * No-op for in-memory (non-persisted) sessions.
 	 */
 	flushNow(): void {
@@ -1364,17 +1395,28 @@ export class SessionManager {
 		this.flushed = true;
 	}
 
+	/**
+	 * A session file is created only once the session holds something the person did: a message (their prompt is
+	 * written the moment it is accepted, not when the reply arrives) or a name. Opening a chat and leaving it, or a
+	 * daemon marking it resident, leaves nothing on disk.
+	 */
+	private _hasPersistableActivity(): boolean {
+		return this.fileEntries.some(
+			(e) =>
+				(e.type === "message" &&
+					(e.message.role === "user" || e.message.role === "assistant" || e.message.role === "bashExecution")) ||
+				e.type === "session_info",
+		);
+	}
+
 	_persist(entry: SessionEntry): void {
 		if (!this.persist || !this.sessionFile) return;
 
-		const hasAssistant = this.fileEntries.some((e) => e.type === "message" && e.message.role === "assistant");
-		const shouldPersistWithoutAssistant = entry.type === "session_state" || entry.type === "session_info";
-		if (!hasAssistant && !shouldPersistWithoutAssistant) {
-			this.flushed = false;
-			return;
-		}
-
 		if (!this.flushed || !existsSync(this.sessionFile)) {
+			if (!this._hasPersistableActivity()) {
+				this.flushed = false;
+				return;
+			}
 			this._rewriteFile();
 			this.flushed = true;
 		} else {

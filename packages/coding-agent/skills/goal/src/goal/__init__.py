@@ -22,15 +22,26 @@ async def get() -> dict[str, Any]:
     return await host_request("goal.get")
 
 
-async def create(objective: str, token_budget: int | None = None) -> dict[str, Any]:
+async def create(
+    objective: str | None = None,
+    token_budget: int | None = None,
+    *,
+    prompt: str | None = None,
+) -> dict[str, Any]:
     """Start a new active thread goal.
 
     Fails while a goal is still pending (active, paused, or budget-limited);
     a completed or errored goal is replaced. Only create a goal when the user
     or system/developer instructions explicitly ask for a persistent
     long-running goal. Set `token_budget` only when an explicit token budget is
-    requested.
+    requested. `prompt=` is accepted as another name for `objective`.
     """
+    if prompt is not None:
+        if objective is not None:
+            raise TypeError("create() takes objective or prompt, not both")
+        objective = prompt
+    if objective is None:
+        raise TypeError('create() missing required argument: \'objective\'; call `await goal.create("objective")`')
     if not isinstance(objective, str):
         raise TypeError(f"objective must be str, got {type(objective).__name__}")
     if token_budget is not None and not isinstance(token_budget, int):
@@ -50,3 +61,13 @@ async def complete() -> dict[str, Any]:
     controlled by the user and the host.
     """
     return await host_request("goal.complete")
+
+
+def __getattr__(name: str) -> Any:
+    message = f"module {__name__!r} has no attribute {name!r}"
+    if not name.startswith("_"):
+        message += (
+            '; the goal helpers are `await goal.get()`, `await goal.create("objective")`, '
+            "and `await goal.complete()`"
+        )
+    raise AttributeError(message)

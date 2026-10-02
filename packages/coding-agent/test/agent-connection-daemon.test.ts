@@ -1482,6 +1482,34 @@ describe("DaemonAgentConnection", () => {
 		else expect(request).not.toHaveProperty("recoveryConfig");
 	});
 
+	it.each([
+		{ supported: true, relaunchIfFailed: true, sends: true },
+		{ supported: false, relaunchIfFailed: true, sends: false },
+		{ supported: true, relaunchIfFailed: false, sends: false },
+	])(
+		"sends resident relaunch context only on a reconnect attach to a daemon that supports it: %o",
+		async ({ supported, relaunchIfFailed, sends }) => {
+			const fakeClient = new FakeDaemonClient();
+			fakeClient.serverCapabilities.add("owned_session_recovery_context");
+			if (supported) fakeClient.serverCapabilities.add("resident_attach_recovery");
+			const residentRecoveryConfig = { cwd: "/tmp/resident-root" };
+			const connection = new DaemonAgentConnection(asDaemonClient(fakeClient), "active-resident", {
+				residentRecoveryConfig,
+			});
+
+			await connection.attach({ relaunchIfFailed });
+
+			const request = fakeClient.requests[0];
+			if (sends) {
+				expect(request).toMatchObject({ recoveryConfig: residentRecoveryConfig });
+				expect(request).toHaveProperty("launchEnv");
+			} else {
+				expect(request).not.toHaveProperty("recoveryConfig");
+				expect((request as { launchEnv?: unknown }).launchEnv).toBeUndefined();
+			}
+		},
+	);
+
 	it("forwards queueIfBusy for prompt admission", async () => {
 		const fakeClient = new FakeDaemonClient();
 		const connection = new DaemonAgentConnection(asDaemonClient(fakeClient), "active-1");

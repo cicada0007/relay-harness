@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 	packageCommands: [] as string[][],
 	psCalls: [] as boolean[],
 	reapCalls: [] as Array<[boolean, boolean]>,
-	shutdownCalls: [] as Array<[boolean, boolean]>,
+	shutdownCalls: [] as Array<[boolean, boolean, boolean]>,
 	mcpCommands: [] as string[][],
 	logoutCommands: [] as string[][],
 	loginCommands: [] as string[][],
@@ -67,8 +67,8 @@ vi.mock("../src/cli/daemon-ps.js", () => ({
 	runReap: async (json: boolean, force: boolean) => {
 		mocks.reapCalls.push([json, force]);
 	},
-	runShutdownAll: async (json: boolean, force: boolean) => {
-		mocks.shutdownCalls.push([json, force]);
+	runShutdownAll: async (json: boolean, force: boolean, all: boolean) => {
+		mocks.shutdownCalls.push([json, force, all]);
 	},
 }));
 
@@ -207,10 +207,48 @@ describe("public command routing", () => {
 			.mocked(console.log)
 			.mock.calls.map((call) => String(call[0]))
 			.join("\n");
-		expect(help).toContain(`Usage:\n  ${APP_NAME} login`);
-		expect(help).toContain("/login inside the agent connects a model provider");
+		expect(help).toContain(`Usage:\n  ${APP_NAME} login [claude]`);
 		// Help is printed, not a sign-in started.
 		expect(mocks.loginCommands).toEqual([[]]);
+		expect(process.exitCode).toBeUndefined();
+	});
+
+	it("names all three sign-ins in relay help login and relay login --help, the Claude plan included", async () => {
+		const outputs: string[] = [];
+		for (const args of [
+			["help", "login"],
+			["login", "--help"],
+		]) {
+			vi.mocked(console.log).mockClear();
+			await expect(handlePublicCommand(args)).resolves.toMatchObject({ handled: true });
+			outputs.push(
+				vi
+					.mocked(console.log)
+					.mock.calls.map((call) => String(call[0]))
+					.join("\n"),
+			);
+		}
+		expect(outputs[0]).toBe(outputs[1]);
+		expect(outputs[0]).toBe(formatCommandHelp(["login"]));
+		const help = outputs[0]!;
+		expect(help).toContain("Three sign-ins, each for its own thing:");
+		expect(help).toMatch(new RegExp(`^  ${APP_NAME} login {2,}Your Relay account on relayevals\\.com`, "mu"));
+		expect(help).toMatch(new RegExp(`^  ${APP_NAME} login claude {2,}Your Claude Pro or Max plan`, "mu"));
+		expect(help).toMatch(new RegExp(`^  /login inside ${APP_NAME} {2,}A model provider: .*OpenAI Codex`, "mu"));
+		expect(help).toMatch(/^Commands:\n {2}claude {2}Sign in with your Claude Pro or Max plan$/mu);
+		expect(help).toContain(`  ${APP_NAME} login claude`);
+
+		// `relay login claude --help` and `relay help login claude` describe the Claude plan sign-in, and sign nothing in.
+		vi.mocked(console.log).mockClear();
+		await expect(handlePublicCommand(["login", "claude", "--help"])).resolves.toMatchObject({ handled: true });
+		const claudeHelp = vi
+			.mocked(console.log)
+			.mock.calls.map((call) => String(call[0]))
+			.join("\n");
+		expect(claudeHelp).toContain(`Usage:\n  ${APP_NAME} login claude`);
+		expect(claudeHelp).toContain("Claude Pro or Max plan");
+		expect(formatCommandHelp(["login", "claude"])).toBe(claudeHelp);
+		expect(mocks.loginCommands).toEqual([]);
 		expect(process.exitCode).toBeUndefined();
 	});
 
@@ -375,9 +413,11 @@ describe("public command routing", () => {
 	it("uses force only when explicitly requested for full shutdown", async () => {
 		await handlePublicCommand(["shutdown", "--json"]);
 		await handlePublicCommand(["shutdown", "--force"]);
+		await handlePublicCommand(["shutdown", "--all"]);
 		expect(mocks.shutdownCalls).toEqual([
-			[true, false],
-			[false, true],
+			[true, false, false],
+			[false, true, false],
+			[false, false, true],
 		]);
 	});
 
@@ -443,7 +483,10 @@ describe("public command routing", () => {
 		await handlePublicCommand(["package", "install", "--local", "--help"]);
 
 		expect(console.log).toHaveBeenNthCalledWith(1, expect.stringContaining(`${APP_NAME} list [--all] [--json]`));
-		expect(console.log).toHaveBeenNthCalledWith(2, expect.stringContaining(`${APP_NAME} doctor [--fix] [--json]`));
+		expect(console.log).toHaveBeenNthCalledWith(
+			2,
+			expect.stringContaining(`${APP_NAME} doctor [--fix] [--all] [--json]`),
+		);
 		expect(console.log).toHaveBeenNthCalledWith(3, expect.stringContaining(`${APP_NAME} package install <source>`));
 		expect(console.error).not.toHaveBeenCalled();
 	});

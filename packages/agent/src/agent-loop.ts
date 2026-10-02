@@ -857,6 +857,24 @@ function prepareToolCallArguments(tool: AgentTool<any>, toolCall: AgentToolCall)
 	};
 }
 
+function unknownToolMessage(
+	currentContext: AgentContext,
+	assistantMessage: AssistantMessage,
+	toolCall: AgentToolCall,
+	config: AgentLoopConfig,
+): string {
+	try {
+		const custom = config.unknownToolMessage?.({ assistantMessage, toolCall, context: currentContext });
+		if (custom) return custom;
+	} catch {
+		// Fall back to the default message; a hint must never break the turn.
+	}
+	const names = (currentContext.tools ?? []).map((t) => t.name);
+	return names.length > 0
+		? `Tool ${toolCall.name} not found. Available tools: ${names.join(", ")}.`
+		: `Tool ${toolCall.name} not found. No tools are available.`;
+}
+
 async function prepareToolCall(
 	currentContext: AgentContext,
 	assistantMessage: AssistantMessage,
@@ -868,7 +886,7 @@ async function prepareToolCall(
 	if (!tool) {
 		return {
 			kind: "immediate",
-			result: createErrorToolResult(`Tool ${toolCall.name} not found`),
+			result: createErrorToolResult(unknownToolMessage(currentContext, assistantMessage, toolCall, config)),
 			isError: true,
 		};
 	}

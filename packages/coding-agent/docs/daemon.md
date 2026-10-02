@@ -39,7 +39,8 @@ Normal interactive sessions use resident workers:
   - **a crash** (neither marker, e.g. a crash, an out-of-memory kill or SIGKILL): one worker acquires an atomic launch lease and starts a replacement supervisor.
 - A replacement supervisor adopts live workers and their active-session IDs, and clears both markers once it is ready.
 - A worker crash affects one root tree. Recovery retries after 250 ms, 1 second, and 5 seconds; three failures mark that root failed.
-- `relay shutdown` stops the supervisor and all workers, archives their sessions and cancels their heartbeats; `--force` also terminates unresponsive worker process groups and tracked children.
+- The supervisor never keeps a resident worker's launch environment, so a resident root whose worker process died waits for a client. A terminal that was attached to it reconnects with its own runtime context (behind the `resident_attach_recovery` capability), and the supervisor relaunches the root under the same active-session ID before attaching, within a few seconds of the crash.
+- `relay shutdown` stops the supervisor and all workers, archives their sessions and cancels their heartbeats; `--force` also terminates unresponsive worker process groups and tracked children. It only reaches the background service this Relay connects to: the default socket, its socket directory, and any daemon the agent directory tracks workers for or has logged. Daemons from another agent directory or temp directory keep running unless `--all` is passed, which lists them and asks first (`--all --force` skips the question).
 - SIGTERM, SIGINT or SIGHUP to the supervisor stops the whole daemon: it writes the stop marker, stops accepting connections, asks each worker to shut down, kills the process group of any worker that has not stopped within a few seconds, removes its socket and exits. Once every worker is confirmed stopped it also removes the stop marker; if any worker could not be confirmed stopped, the marker stays so that worker stops when it finds the supervisor gone. Sessions are not archived and heartbeats are kept, so each session opens again later.
 - A deliberate stop (a signal or `relay shutdown`) also records when it began, next to the socket. A supervisor that was launched before that moment and was still waiting for the socket lock (two clients started the daemon at the same moment) stands down when it gets the lock instead of serving with no workers. A supervisor launched after the stop began, such as one started by running Relay again, serves as usual; once ready it removes the record. A crash records nothing, so a waiting supervisor still takes over after one.
 - To stop the daemon, use `relay shutdown`, `relay daemon shutdown` or one of those signals. SIGKILL cannot be told from a crash, so its workers start a replacement supervisor.
@@ -97,6 +98,8 @@ The public local socket is JSONL-framed. The current protocol provides:
 Protocol version and schema revision are independent. A compatible addition can be capability-gated or require a schema revision; an incompatible wire change requires a protocol bump.
 
 Protocol v1 is retained only for the one-release update handoff that prepares and stops an older daemon. A busy older daemon that cannot produce a recovery manifest is left running.
+
+Interactive startup that finds a busy daemon from an older version asks once, defaulting to yes, to restart it with the current version. The restart is the coordinated update below, so busy sessions are checkpointed, restored and resumed. Stopping it without restoring is offered only if that restart fails, and an older client never replaces a newer daemon; it tells the user to update instead.
 
 JSON and RPC client modes do not expose daemon greetings, envelopes, snapshot records, lifecycle events, or connection metadata.
 
@@ -156,6 +159,8 @@ Update preparation is two-phase:
 3. Only after every prepare succeeds does it commit and stop workers.
 
 If preparation or manifest validation fails, prepared workers are released and all roots continue running.
+
+A failed worker whose process is no longer running has nothing to checkpoint, so preparation skips it (and logs that it did) instead of refusing the whole update. Its descriptor survives the restart, and opening its session reclaims the registration and launches a fresh worker.
 
 ## Benchmarks
 

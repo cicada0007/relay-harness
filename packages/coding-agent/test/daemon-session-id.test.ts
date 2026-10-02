@@ -145,6 +145,8 @@ function makeState(activeSessionId: string, sessionId: string): ActiveSessionSta
 function createSavedSession(cwd: string, sessionDir: string, sessionId: string): string {
 	const session = SessionManager.create(cwd, sessionDir);
 	session.newSession({ id: sessionId });
+	// A session file exists once something happened in it; an unused chat is never written.
+	session.appendMessage({ role: "user", content: "start", timestamp: 1 });
 	session.appendSessionState({ status: "archived" });
 	return session.getSessionFile()!;
 }

@@ -635,9 +635,13 @@ export class AgentDaemon {
 	// The daemon runs detached with no terminal, so route its diagnostics to its
 	// rotating log file and the shared structured log (and stderr too, for when
 	// it's run in the foreground).
-	private log(message: string): void {
-		console.error(message);
-		structuredLog.warn(message, { socketPath: this.socketPath });
+	/**
+	 * Routine lifecycle lines (listening, a signal, shutting down, an idle child passivated) are `info`, and stay off
+	 * stderr: the supervisor logs a worker's stderr as warnings. Problems stay `warn`, on stderr too.
+	 */
+	private log(message: string, level: "info" | "warn" = "warn"): void {
+		if (level === "warn") console.error(message);
+		structuredLog[level](message, { socketPath: this.socketPath });
 		appendRotatingLog(getDaemonLogPath(this.socketPath), `[${new Date().toISOString()}] ${message}`);
 	}
 
@@ -699,7 +703,7 @@ export class AgentDaemon {
 
 		this.registerSignalHandlers();
 		this.summarizer.start();
-		this.log(`Relay daemon listening on ${this.socketPath}`);
+		this.log(`Relay daemon listening on ${this.socketPath}`, "info");
 		// No startup restore: on-disk sessions return only via --resume or the agents view.
 		if (!this.shuttingDown) {
 			this.cronScheduler.start();
@@ -783,7 +787,7 @@ export class AgentDaemon {
 			return;
 		}
 		if (hasFreshDaemonSupervisorStopIntent(supervisorSocketPath)) {
-			this.log(`supervisor on ${supervisorSocketPath} was stopped; stopping this worker`);
+			this.log(`supervisor on ${supervisorSocketPath} was stopped; stopping this worker`, "info");
 			killTrackedDetachedChildren();
 			await this.shutdown(0);
 			return;
@@ -975,7 +979,7 @@ export class AgentDaemon {
 			const deadline = Date.now() + 10_000;
 			while (!this.shuttingDown && Date.now() < deadline) {
 				if (await this.canConnectToSupervisor(supervisorSocketPath)) {
-					this.log(`launched replacement supervisor on ${supervisorSocketPath}`);
+					this.log(`launched replacement supervisor on ${supervisorSocketPath}`, "info");
 					return;
 				}
 				await delay(50);
@@ -1934,6 +1938,8 @@ export class AgentDaemon {
 		if (!sessionFile) {
 			throw new Error("Cron jobs require a persisted session file");
 		}
+		// A schedule is a reason to keep a chat that has no message yet: write its file so a restart can restore it.
+		session.sessionManager.flushNow();
 		const job = this.cronStore.create({
 			activeSessionId: state.activeSessionId,
 			sessionId: session.sessionId,
@@ -1959,6 +1965,8 @@ export class AgentDaemon {
 		if (!sessionFile) {
 			throw new Error("Heartbeats require a persisted session file");
 		}
+		// A schedule is a reason to keep a chat that has no message yet: write its file so a restart can restore it.
+		session.sessionManager.flushNow();
 		const previousHeartbeat = this.cronStore.getHeartbeat(state.activeSessionId);
 		const job = this.cronStore.createHeartbeat({
 			activeSessionId: state.activeSessionId,
@@ -2008,6 +2016,8 @@ export class AgentDaemon {
 		if (!sessionFile) {
 			throw new Error("RLM heartbeats require a persisted session file");
 		}
+		// A schedule is a reason to keep a chat that has no message yet: write its file so a restart can restore it.
+		session.sessionManager.flushNow();
 		const job = this.cronStore.createRlmHeartbeat({
 			activeSessionId: state.activeSessionId,
 			sessionId: session.sessionId,
@@ -2780,6 +2790,7 @@ export class AgentDaemon {
 			unsubscribeChild();
 			this.log(
 				`Passivated idle child sessionId=${state.runtime.session.sessionId} name=${JSON.stringify(state.runtime.session.sessionName ?? "")} idleMinutes=${idleMinutes}`,
+				"info",
 			);
 		});
 		this.passivatingSessions.set(sessionKey, passivation);
@@ -3922,7 +3933,10 @@ export class AgentDaemon {
 				if (this.resumeGoalOnCreate) {
 					this.resumeGoalOnCreate = false;
 					if (state.runtime.session.resumeActiveGoal()) {
-						this.log(`resumed the active goal of ${state.activeSessionId} after the worker was relaunched`);
+						this.log(
+							`resumed the active goal of ${state.activeSessionId} after the worker was relaunched`,
+							"info",
+						);
 					}
 				}
 				return success(command.id, "create", summaryForActiveSession(state));
@@ -5093,6 +5107,7 @@ export class AgentDaemon {
 			case "prepare_update_restart":
 				this.log(
 					`prepare_update_restart command received over socket; ${this.sessions.size} active session(s) will be closed`,
+					"info",
 				);
 				return success(command.id, "prepare_update_restart", await this.prepareUpdateRestart());
 
@@ -5106,7 +5121,10 @@ export class AgentDaemon {
 				return success(command.id, command.type);
 
 			case "shutdown":
-				this.log(`shutdown command received over socket; ${this.sessions.size} active session(s) will be closed`);
+				this.log(
+					`shutdown command received over socket; ${this.sessions.size} active session(s) will be closed`,
+					"info",
+				);
 				setImmediate(() => {
 					void this.shutdown(0);
 				});
@@ -7343,7 +7361,7 @@ export class AgentDaemon {
 		}
 		for (const signal of signals) {
 			const handler = () => {
-				this.log(`received ${signal}; shutting down`);
+				this.log(`received ${signal}; shutting down`, "info");
 				killTrackedDetachedChildren();
 				void this.shutdown(signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143);
 			};
@@ -7378,7 +7396,7 @@ export class AgentDaemon {
 			clearInterval(this.rosterHeartbeatTimer);
 			this.rosterHeartbeatTimer = undefined;
 		}
-		this.log(`shutting down (exit ${exitCode}); closing ${this.sessions.size} active session(s)`);
+		this.log(`shutting down (exit ${exitCode}); closing ${this.sessions.size} active session(s)`, "info");
 		const closingReason = this.getShutdownClosingReason();
 		for (const client of this.clients) {
 			abortClientSnapshotStreaming(client);

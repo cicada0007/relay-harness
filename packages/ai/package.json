@@ -1,6 +1,6 @@
 {
 	"name": "@relay/ai",
-	"version": "0.6.105",
+	"version": "0.6.106",
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
 	"type": "module",
 	"main": "./dist/index.js",

@@ -25,6 +25,8 @@ async def status() -> dict[str, Any]:
 async def run(
     instructions: str | None = None,
     global_: bool = False,
+    *,
+    note: str | None = None,
 ) -> dict[str, Any]:
     """Schedule continual harness refinement.
 
@@ -32,10 +34,15 @@ async def run(
     the harness applies changes and rebuilds the system prompt, then resumes
     you automatically. Returns `{"scheduled": True}`, or
     `{"scheduled": False, "reason": ...}` when refinement cannot start.
-    Optional `instructions` focus the refinement on a specific observation.
+    Optional `instructions` (or `note=`) focus the refinement on a specific
+    observation.
     Set `global_=True` to target the global (cross-session) harness store;
     omit for local (session-scoped) refinement.
     """
+    if note is not None:
+        if instructions is not None:
+            raise TypeError("run() takes instructions or note, not both")
+        instructions = note
     if instructions is not None and not isinstance(instructions, str):
         raise TypeError(
             f"instructions must be str or None, got {type(instructions).__name__}"

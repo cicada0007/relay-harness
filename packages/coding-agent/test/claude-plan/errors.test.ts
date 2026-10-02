@@ -246,10 +246,12 @@ describe("classifyClaudePlanResult: the spike's observed failures", () => {
 		expect(err).toMatchObject({ kind: "not_logged_in", status: 401 });
 		const failure = claudePlanErrorToStreamFailure(err!);
 		expect(failure.info).toMatchObject({ kind: "auth", status: 401 });
-		expect(failure.message).toContain("Not logged in · Please run /login");
-		expect(failure.message).toContain(
-			"Choose Claude Pro/Max in /login, or run `relay login claude`, to open the sign-in page.",
+		// One plain sentence and the fix: no "Provider authentication failed (…, 401)" and not the CLI's "Please run
+		// /login", which names Claude Code's own command.
+		expect(failure.message).toBe(
+			"Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /login (or run `relay login claude` in a terminal).",
 		);
+		expect(failure.message).not.toMatch(/Provider authentication failed|401|Not logged in/);
 	});
 
 	it("version too old: by the CLI's typed api_error, and by the wording", () => {

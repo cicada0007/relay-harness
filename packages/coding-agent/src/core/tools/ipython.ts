@@ -10,6 +10,7 @@ import type { KernelBootstrapProgressHandler } from "../kernel/bootstrap.js";
 import {
 	type ExecuteResult,
 	type HostRequestHandlers,
+	KERNEL_STOPPED_MESSAGE,
 	type KernelAttachment,
 	KernelBusyAfterInterruptError,
 	type KernelClient,
@@ -263,6 +264,8 @@ export interface IpythonToolDetails {
 	sentAgentMessages?: KernelSentAgentMessage[];
 	/** True when this result came after killing and restarting a busy kernel. */
 	kernelRestarted?: boolean;
+	/** One plain line about the kernel itself, shown above the cell's output. */
+	kernelNotice?: string;
 	error?: {
 		ename: string;
 		evalue: string;
@@ -660,6 +663,8 @@ export function createIpythonToolDefinition(
 				}
 				if (kernelRestarted) {
 					text = text ? `${KERNEL_RESTART_NOTICE}\n\n${text}` : KERNEL_RESTART_NOTICE;
+				} else if (r.kernelRestartedAfterStop) {
+					text = text ? `${KERNEL_STOPPED_MESSAGE}\n${text}` : KERNEL_STOPPED_MESSAGE;
 				}
 
 				const imageBlocks = imageBlocksFromAttachments(r.attachments);
@@ -678,7 +683,8 @@ export function createIpythonToolDefinition(
 						diffs: r.diffs,
 						attachments: r.attachments,
 						sentAgentMessages: r.sentAgentMessages,
-						kernelRestarted,
+						kernelRestarted: kernelRestarted || r.kernelRestartedAfterStop === true,
+						...(r.kernelRestartedAfterStop && !kernelRestarted ? { kernelNotice: KERNEL_STOPPED_MESSAGE } : {}),
 						error: r.error,
 					},
 					isError: r.status === "error" || r.status === "aborted",

@@ -274,6 +274,15 @@ describe("daemon protocol helpers", () => {
 		expect(DAEMON_OUTBOUND_COMPATIBILITY.response).toEqual({ minProtocol: 7 });
 	});
 
+	it("gates resident relaunch-on-attach behind a supervisor capability at revision 29", () => {
+		// The attach command and its launchEnv/recoveryConfig fields are unchanged; only a supervisor that
+		// advertises resident_attach_recovery relaunches a failed resident root from them. Older daemons do not
+		// advertise it (clients then send nothing new), and older clients never send the context.
+		expect(DAEMON_SCHEMA_REVISION).toBeGreaterThanOrEqual(29);
+		expect(DAEMON_DEFAULT_SERVER_CAPABILITIES).not.toContain("resident_attach_recovery");
+		expect(DAEMON_COMMAND_COMPATIBILITY.attach).toEqual({ minProtocol: 7 });
+	});
+
 	it("keeps refine failure events backward-compatible on the existing session event channel", () => {
 		const event: DaemonOutbound = {
 			type: "session_event",

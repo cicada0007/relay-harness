@@ -14,13 +14,13 @@ import { McpManager } from "./mcp/mcp-manager.js";
 import { convertToLlm } from "./messages.js";
 import { getModelCatalogCachePath } from "./model-catalog-cache.js";
 import { ModelRegistry } from "./model-registry.js";
-import { findInitialModel } from "./model-resolver.js";
-import { chooseTeamModel, ModelHealth, type TeamRole } from "./model-team.js";
+import { ModelHealth, type TeamRole } from "./model-team.js";
 import { cachedPlan } from "./relay-account/plan.js";
 import type { ResourceLoader } from "./resource-loader.js";
 import { DefaultResourceLoader } from "./resource-loader.js";
 import { getDefaultSessionDir, SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
+import { chooseStartupModel } from "./startup-model.js";
 import { time } from "./timings.js";
 import { createBashTool, createEditTool, createIpythonTool, withFileMutationQueue } from "./tools/index.js";
 
@@ -185,66 +185,30 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	let model = options.model;
 	let modelFallbackMessage: string | undefined;
-
-	if (!model && hasExistingSession && existingSession.model) {
-		const restoredModel = modelRegistry.find(existingSession.model.provider, existingSession.model.modelId);
-		const unavailable = restoredModel ? modelRegistry.getUnavailableReason(restoredModel) : undefined;
-		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel) && !unavailable) {
-			model = restoredModel;
-		}
-		if (!model) {
-			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}${unavailable ? `: it ${unavailable}` : ""}`;
-		}
-	}
-
-	// A new top-level session plans on the decider tier's model unless a model was chosen for it (D-60).
 	let teamRole: TeamRole | undefined;
 	let plannerAwaitsPlan = false;
-	if (
-		!model &&
-		!hasExistingSession &&
-		!options.fixedModel &&
-		(options.scopedModels?.length ?? 0) === 0 &&
-		(options.rlmDepth ?? sessionManager.getHeader()?.rlmDepth ?? 0) === 0 &&
-		settingsManager.getAutoPlanner()
-	) {
-		/* Choosing a model for the work is the router, and the router is part of
-		   Pro (D-63). Read from the cache, never the network: a session starting
-		   may not wait on an HTTP request. A machine whose copy does not include
-		   the router starts on its default model, and the session moves to the
-		   planner before its first turn if the background refresh finds it does. */
-		if (cachedPlan(agentDir).plan.limits.router) {
-			const planner = await chooseTeamModel("decider", {
-				registry: modelRegistry,
-				settings: settingsManager,
-				health: ModelHealth.create(agentDir),
-			}).catch(() => undefined);
-			if (planner) {
-				model = planner.model;
-				teamRole = "decider";
-			}
-		} else {
-			plannerAwaitsPlan = true;
-		}
-	}
 
 	if (!model) {
-		const result = await findInitialModel({
-			scopedModels: [],
-			isContinuing: hasExistingSession,
-			defaultProvider: settingsManager.getDefaultProvider(),
-			defaultModelId: settingsManager.getDefaultModel(),
-			defaultThinkingLevel: settingsManager.getDefaultThinkingLevel(),
-			modelRegistry,
+		/* A session keeps the model it names, and a new one starts on the saved default, while they can run. Only with no
+		   saved default does the planner choose (D-60), and choosing a model for the work is the router, part of Pro
+		   (D-63): read from the cache, never the network, since a session starting may not wait on an HTTP request. */
+		const choice = await chooseStartupModel({
+			registry: modelRegistry,
+			settings: settingsManager,
+			health: ModelHealth.create(agentDir),
+			sessionModel: existingSession.model,
+			plannerAllowed:
+				!hasExistingSession &&
+				!options.fixedModel &&
+				(options.scopedModels?.length ?? 0) === 0 &&
+				(options.rlmDepth ?? sessionManager.getHeader()?.rlmDepth ?? 0) === 0 &&
+				settingsManager.getAutoPlanner(),
+			routerInPlan: () => cachedPlan(agentDir).plan.limits.router,
 		});
-		model = result.model;
-		if (!model) {
-			modelFallbackMessage = formatNoModelsAvailableMessage();
-		} else if (modelFallbackMessage) {
-			modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
-		} else {
-			modelFallbackMessage = result.fallbackMessage;
-		}
+		model = choice.model;
+		teamRole = choice.teamRole;
+		plannerAwaitsPlan = choice.plannerAwaitsPlan === true;
+		modelFallbackMessage = model ? choice.fallbackMessage : formatNoModelsAvailableMessage();
 	}
 
 	let thinkingLevel = options.thinkingLevel;

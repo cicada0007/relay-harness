@@ -19,6 +19,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runExportCommand } from "./export-command.js";
 import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
 import { runLoginCommand } from "./login-command.js";
@@ -155,6 +156,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runMcp(args.slice(1));
 		case "trust":
 			return finish(await runTrustCommand(args.slice(1)));
+		case "export":
+			return finish(await runExportCommand(args.slice(1)));
 		case "update": {
 			const rest = args.slice(1);
 			const hasLegacySelfTarget = rest.some((arg) => arg === "--self" || isSelfUpdateSource(arg));
@@ -447,10 +450,10 @@ async function runStatus(args: string[]): Promise<PublicCommandResult> {
 }
 
 async function runDoctor(args: string[]): Promise<PublicCommandResult> {
-	const options = parseBooleanOptions(args, new Set(["--fix", "--json"]), "doctor");
+	const options = parseBooleanOptions(args, new Set(["--all", "--fix", "--json"]), "doctor");
 	if (!options) return HANDLED;
 	if (options.has("--fix")) {
-		await runReap(options.has("--json"), false);
+		await runReap(options.has("--json"), false, options.has("--all"));
 	} else {
 		await runPs(options.has("--json"));
 	}
@@ -458,9 +461,9 @@ async function runDoctor(args: string[]): Promise<PublicCommandResult> {
 }
 
 async function runShutdown(args: string[]): Promise<PublicCommandResult> {
-	const options = parseBooleanOptions(args, new Set(["--force", "--json"]), "shutdown");
+	const options = parseBooleanOptions(args, new Set(["--all", "--force", "--json"]), "shutdown");
 	if (!options) return HANDLED;
-	await runShutdownAll(options.has("--json"), options.has("--force"));
+	await runShutdownAll(options.has("--json"), options.has("--force"), options.has("--all"));
 	return HANDLED;
 }
 

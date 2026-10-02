@@ -25,6 +25,8 @@ export type AuthSelectorCategory = "provider" | "service";
 export type AuthSelectorProvider = {
 	id: string;
 	name: string;
+	/** A shorter name for a list too narrow for `name`, shown instead of cutting it off. */
+	shortName?: string;
 	/** "external": a sign-in another program owns, such as the Claude plan's Claude Code login. */
 	authType: "oauth" | "api_key" | "external";
 	/** Which tab the entry belongs to. Defaults to "provider" when omitted. */
@@ -100,6 +102,7 @@ function deviceCodeRank(provider: AuthSelectorProvider): number {
 /** One rendered list row: a provider, with every auth-type entry it groups, or an action with none. */
 interface ProviderDisplayRow {
 	name: string;
+	shortName?: string;
 	subLabel: string;
 	entries: AuthSelectorProvider[];
 	action?: AuthSelectorAction;
@@ -308,6 +311,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 		if (!this.groupByProvider) {
 			return providers.map((provider) => ({
 				name: provider.name,
+				...(provider.shortName ? { shortName: provider.shortName } : {}),
 				subLabel: this.entryLabel(provider),
 				entries: [provider],
 			}));
@@ -321,16 +325,18 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 				byId.set(provider.id, [provider]);
 			}
 		}
-		return [...byId.values()].map((entries) => ({
+		return [...byId.values()].map((entries) => {
 			// The shortest variant is the provider's plain name; longer ones carry an
 			// auth-type qualifier (e.g. "ChatGPT Plus/Pro (Codex Subscription)").
-			name: entries.reduce(
-				(best, entry) => (entry.name.length < best.length ? entry.name : best),
-				entries[0]?.name ?? "",
-			),
-			subLabel: entries.length > 1 ? this.groupLabel(entries) : entries[0] ? this.entryLabel(entries[0]) : "api key",
-			entries,
-		}));
+			const named = entries.reduce((best, entry) => (entry.name.length < best.name.length ? entry : best));
+			return {
+				name: named.name,
+				...(named.shortName ? { shortName: named.shortName } : {}),
+				subLabel:
+					entries.length > 1 ? this.groupLabel(entries) : entries[0] ? this.entryLabel(entries[0]) : "api key",
+				entries,
+			};
+		});
 	}
 
 	/** A provider offering both: with no browser here, which of its two ways works without one. */
@@ -474,6 +480,7 @@ export class OAuthSelectorComponent extends Container implements Focusable {
 			this.listContainer.addChild(
 				new MenuRow({
 					primary: row.name,
+					...(row.shortName ? { primaryShort: row.shortName } : {}),
 					secondary: row.subLabel,
 					meta: this.formatRowStatusIndicator(row),
 					selected: i === this.selectedIndex,

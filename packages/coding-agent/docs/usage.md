@@ -212,10 +212,11 @@ relay rename <agent> <name>
 relay send <agent> <message>
 relay schedule <list|add|edit|cancel>
 relay status
-relay doctor [--fix]
-relay shutdown [--force]
+relay doctor [--fix] [--all]
+relay shutdown [--all] [--force]
 relay login
 relay logout
+relay export [path]
 
 relay package install <source> [--local]
 relay package remove <source> [--local]
@@ -264,7 +265,7 @@ Use `relay model list [search]` to list available models.
 | `--session-dir <dir>` | Custom session storage directory |
 | `--no-session` | Ephemeral mode; do not save |
 
-Use `relay session export <file> [output]` to export a session to HTML.
+Use `relay session export <file> [output]` to export a session to HTML. Use `relay export [path]` to save everything of yours Relay keeps on this machine in one archive; see [Exporting all your data](sessions.md#exporting-all-your-data).
 
 ### Tool Options
 

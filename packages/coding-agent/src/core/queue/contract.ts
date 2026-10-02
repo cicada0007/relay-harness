@@ -33,6 +33,7 @@ import {
 	type Task,
 } from "@relay/supervisor";
 import { APP_NAME } from "../../config.js";
+import { CLAUDE_PLAN_COST_LABEL } from "../claude-plan/unattended.js";
 import { type PlanState, refusalLine } from "../relay-account/plan.js";
 import { clampBudgets, type EffectivePolicy } from "./policy.js";
 import { DEFAULT_QUEUE_LIMITS } from "./task-runner.js";
@@ -66,6 +67,11 @@ export interface TaskContract {
 	result: ContractResult;
 	/** On Free, the run lives as long as the terminal or panel that runs it (D-64). */
 	attached: boolean;
+	/**
+	 * The task runs on the Claude plan route: its dollar figures are an estimate at API list price, and what it uses
+	 * counts against the person's Claude plan limits rather than a provider account.
+	 */
+	claudePlan?: boolean;
 }
 
 export interface ContractBudgets {
@@ -119,6 +125,8 @@ export function taskContract(input: {
 	result: ContractResult;
 	attached: boolean;
 	runCapUsd?: number;
+	/** The task runs on the Claude plan route. */
+	claudePlan?: boolean;
 }): TaskContract {
 	const { task, blueprint, policy } = input;
 	const fixes = commandToFix(task.fixes);
@@ -147,6 +155,7 @@ export function taskContract(input: {
 		branch: task.branch,
 		result: input.result,
 		attached: input.attached,
+		...(input.claudePlan ? { claudePlan: true } : {}),
 	};
 }
 
@@ -211,7 +220,7 @@ export function contractRows(contract: TaskContract): ContractRow[] {
 	return [
 		{ label: "Task", value: contract.goal ? `${contract.title}: ${contract.goal}` : contract.title },
 		{ label: "Done when", value: describeDoneWhen(contract) },
-		{ label: "Budget", value: describeBudgets(contract.budgets) },
+		{ label: "Budget", value: describeBudgets(contract.budgets, contract.claudePlan === true) },
 		{ label: "Branch", value: contract.branch },
 		{ label: "Result", value: describeResult(contract.result) },
 	];
@@ -260,7 +269,14 @@ function describeScope(scope: BlueprintScope): string {
 	return inside || outside || "changes anywhere in the repository";
 }
 
-function describeBudgets(budgets: ContractBudgets): string {
+/** Where model spend is counted: a provider account, or, on the Claude plan route, the plan's usage limits. */
+function spendWhere(claudePlan: boolean): string {
+	return claudePlan
+		? `(an ${CLAUDE_PLAN_COST_LABEL}), counted against your Claude plan's usage limits`
+		: "on your provider account";
+}
+
+function describeBudgets(budgets: ContractBudgets, claudePlan: boolean): string {
 	const spend = [
 		budgets.usdPerTask === undefined ? "" : `${formatUsd(budgets.usdPerTask)} per task`,
 		budgets.usdPerDay === undefined ? "" : `${formatUsd(budgets.usdPerDay)} per day`,
@@ -269,7 +285,11 @@ function describeBudgets(budgets: ContractBudgets): string {
 	return [
 		`${budgets.turns} ${budgets.turns === 1 ? "turn" : "turns"}, which bind first`,
 		`${budgets.hours} h per attempt`,
-		spend.length > 0 ? `${joinAnd(spend)} on your provider account` : "no spend cap",
+		spend.length > 0
+			? `${joinAnd(spend)} ${spendWhere(claudePlan)}`
+			: claudePlan
+				? "no spend cap; what it uses counts against your Claude plan's usage limits"
+				: "no spend cap",
 	].join("; ");
 }
 
@@ -297,6 +317,8 @@ export interface FirstResultInput {
 	plan: PlanState;
 	/** Why the contract promised a branch only, when it did. */
 	branchOnly?: string;
+	/** The task ran on the Claude plan route. */
+	claudePlan?: boolean;
 }
 
 /**
@@ -320,7 +342,7 @@ export function firstResultLines(input: FirstResultInput): string[] {
 		}
 	}
 	lines.push(
-		`  spent         ${formatUsd(costUsd)} on your provider account over ${turns} ${turns === 1 ? "turn" : "turns"}; ${describeBound(input, records)}`,
+		`  spent         ${formatUsd(costUsd)} ${spendWhere(input.claudePlan === true)} over ${turns} ${turns === 1 ? "turn" : "turns"}; ${describeBound(input, records)}`,
 	);
 	lines.push(`Queue more with: ${APP_NAME} queue add "<what to do>"`);
 	if (!input.plan.plan.limits.unattended) {

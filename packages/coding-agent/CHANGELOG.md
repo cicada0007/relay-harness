@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.6.106] - 2026-10-02
+
+- Fixed new sessions starting on a model you did not pick: a new session now starts on the model you last chose with /model while it can run, instead of the model team's planner choice.
+- Fixed sessions starting on a model that cannot answer here (no credential, too new for the Claude plan's Claude Code, or refused recently): Relay starts on the best model you can use, preferring the same provider (Claude Sonnet 5.5 on your Claude plan), and says in one line which model and why.
+- Fixed a saved Anthropic model with no Anthropic credential: new and restored sessions now run the same model on your Claude plan when you are signed in to it.
+- Fixed resumed and update-restarted sessions, drafts included, so each keeps its own model.
+- Fixed unsent prompts being lost on a crash, a closed terminal, a quit or an update restart: what you typed, with pasted text and images, comes back when the session opens again, and text from a chat that never sent anything comes back in the next new chat in that folder.
+- Fixed the first prompt of a new session being lost when Relay was killed before the reply: the session is saved as soon as the prompt is accepted.
+- Added a "Continue “<title>” (←)" line to a new chat when your last session in that folder was active in the last 12 hours.
+- Fixed empty sessions piling up from chats that were opened and left or from update restarts; `--continue` now skips empty sessions.
+- Fixed the terminal staying on "Daemon connection lost; reconnecting…" for a minute and then giving up after a session worker was killed; it now relaunches the session and reattaches within a few seconds.
+- Fixed the background session worker crashing (`write EPIPE`) when its Python kernel had already stopped; the next Python cell starts a fresh kernel, restores saved variables and shows "The Python kernel stopped; restarting it."
+- Fixed updates failing with "Cannot prepare update restart while resident worker … is failed and disconnected"; a session whose worker had already died is skipped and reopens when you open it.
+- Changed starting Relay while a busy background service from an older version is running: pressing Enter now restarts it with the new version and brings its sessions back, instead of exiting. An older Relay no longer offers to replace a newer one.
+- Changed `relay login --help` and `relay help login` to name all three sign-ins in one place: the Relay account (`relay login`), a Claude Pro or Max plan (`relay login claude`) and model providers (`/login` inside relay). `relay login <word>` for a word it does not know lists the same three instead of a bare usage line.
+- Fixed a Relay account sign-in that relayevals.com stopped accepting still showing as signed in: `/account status` now says the sign-in expired, the session shows one notice saying so, and `relay login` signs in again.
+- Changed what a prompt says when Claude on this computer is signed out to one plain sentence and the fix: "Claude isn't signed in on this computer. To sign in again, choose Claude Pro/Max in /login (or run `relay login claude` in a terminal)." instead of "Provider authentication failed (authentication_failed, 401): …" with Claude Code's own "Please run /login".
+- Fixed `/login` silently not saving a sign-in: `auth.json` is now written atomically, so a crash mid-write can no longer leave it unreadable; a failed save says "Relay couldn't save your sign-in: <reason>. You're signed in for this session only."; and an unreadable `auth.json` is kept as `auth.json.corrupt-<time>` and reported once instead of blocking every later sign-in.
+- Fixed `/login` sign-ins being lost when saved while another Relay process was refreshing a token, and a new Relay process seeing no sign-ins at all during one.
+- Fixed `/logout`, `/mcp logout` and the panel's sign-out silently leaving a sign-in on disk: when `auth.json` cannot be written they say "Relay couldn't remove the saved sign-in: <reason>.", and `relay login claude` fails with the reason instead of reporting a sign-in that was not saved.
+- Added `relay export [path]`, which saves your sessions, drafts, settings, spend caps, queues, schedules and other Relay records to one owner-only .tar.gz with a manifest, leaving out every sign-in and key.
+- Changed `relay shutdown` to stop only the background service this Relay connects to (its agent folder and temp folder); background services from other Relay setups on the machine keep running unless you pass `--all`, which lists them and asks first.
+- Changed `relay doctor --fix` (and `relay daemon ps --reap`) the same way: it cleans up only this Relay's own background services and says how many from other setups it left alone; `--all` includes them.
+- Changed `relay panel` the same way: its Runs page reads sessions only from this Relay's own background service, and Fleet restarts or stops only this Relay's; services from other Relay setups are listed there and nothing more.
+- Fixed idle sessions appending the same status entry to their session file every 25 seconds, which made session files grow and old sessions look recently active.
+- Fixed repeated "could not apply a roster frame: ENOENT" warnings after the background service's worker folder was removed.
+- Fixed idle sessions being killed mid-shutdown, and logged as "Idle eviction sweep failed", when closing them took more than two seconds.
+- Fixed the agent's common slips with Relay's Python helpers: `websearch.search(...)`, `from edit import edit`, `goal.create(prompt=...)`, `rlm_heartbeat.create(prompt=...)`, `compact.run(note=...)`, `refine.run(note=...)`, and a subagent's `.name` now work, and an unknown helper name says which call to use.
+- Added a `role=` filter to `agent_observe.recent_messages`, so the agent can read only a session's user or assistant messages.
+- Changed the error for a call to a tool that does not exist: calling `websearch`, `edit`, or `goal` as a tool now shows the exact `ipython` call to use instead, and any other unknown tool lists the available tools.
+- Changed the error for an unsupported `rlm.run` argument to list the arguments it accepts.
+- Fixed the `relay panel` Runs page taking about 5 seconds to load every 10 seconds: it finds this Relay's background service from its own records instead of looking through every background service on the machine (about 15 ms), and the Fleet page shows its last list at once while it refreshes.
+- Changed "Restored stashed prompt" to "Your unsent message is back in the editor."
+- Fixed first-run setup's summary naming the provider twice for a Claude plan model ("Claude Sonnet 5.5 (Claude plan) (claude-plan)"); it now says "Claude Sonnet 5.5 (Claude plan)".
+- Changed what a queue's contract and first result say about spend on the Claude plan: the dollar figures are "an estimate at API list price", counted against your Claude plan's usage limits, instead of "on your provider account".
+- Changed routine background-service log lines (started listening, a worker evicted or relaunched, a shutdown or signal) from warnings to info; real problems are still warnings.
+- Fixed the Claude Pro/Max row in /login's provider list being cut off in a narrow terminal: when the whole label does not fit (60 columns) it reads "Claude Pro/Max — sign in".
+- Fixed a Claude plan conversation sometimes being refused with "open in another Relay process" right after Relay restarted it in the same process (a new system prompt at the date change, or new tools): the restart now waits for the old lock to be released.
+
 ## [0.6.105] - 2026-10-02
 
 - Fixed the 0.6.104 package carrying about 200 leftover files from older builds, including an old copy of the Claude provider example; 0.6.105 is built from a clean copy and checked before it is published.

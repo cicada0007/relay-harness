@@ -72,7 +72,11 @@ import { APP_NAME, getAgentDir } from "../config.js";
 import { describeClaudePlanSwitchRemap, remapAfterClaudePlanSwitch } from "../core/claude-plan/migrate.js";
 import { isClaudePlanEnabled } from "../core/claude-plan/runtime.js";
 import { configureClaudePlanStream } from "../core/claude-plan/stream.js";
-import { claudePlanUnattendedRefusal, isClaudePlanModel } from "../core/claude-plan/unattended.js";
+import {
+	claudePlanUnattendedRefusal,
+	isClaudePlanModel,
+	taskRunsOnClaudePlan,
+} from "../core/claude-plan/unattended.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -547,6 +551,8 @@ interface ContractConfirmation {
 	policy: EffectivePolicy;
 	plan: PlanState;
 	spendCapUsd?: number;
+	/** The task runs on the Claude plan route, so its spend is an estimate counted against the plan's limits. */
+	claudePlan: boolean;
 	print: (line: string) => void;
 	ask: Ask;
 	/** Tests stand in for GitHub. */
@@ -571,6 +577,7 @@ async function confirmContract(input: ContractConfirmation): Promise<TaskContrac
 			result,
 			attached: !input.plan.plan.limits.unattended,
 			...(input.spendCapUsd === undefined ? {} : { runCapUsd: input.spendCapUsd }),
+			claudePlan: input.claudePlan,
 		});
 		input.print("");
 		for (const line of formatContract(contract)) {
@@ -1482,6 +1489,10 @@ async function runForeground(
 					policy,
 					plan,
 					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+					claudePlan: taskRunsOnClaudePlan(
+						first.route?.model,
+						SettingsManager.create(identity.path, getAgentDir()),
+					),
 					print: (line) => console.log(line),
 					ask: askAtTerminal(stop.signal),
 				})
@@ -1721,6 +1732,7 @@ async function runForeground(
 					...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 					plan,
 					...(contract.result.kind === "branch" ? { branchOnly: contract.result.why } : {}),
+					claudePlan: isClaudePlanModel(task.route?.model ?? defaultModel),
 				});
 			}
 		}

@@ -61,7 +61,7 @@ relay rename <agent> <name>   # Give an agent a stable readable name
 relay stop <agent>            # Stop one agent
 relay status                  # Inspect background services
 relay doctor [--fix]          # Diagnose or repair service state
-relay shutdown [--force]      # Stop all agents and services
+relay shutdown [--all] [--force]  # Stop this Relay's agents and services
 ```
 
 Workers persist transcripts as JSONL and store feature-specific state under the session artifact directory. A worker or supervisor restart can recover session state and schedules and rehydrate retained completed RLM children without treating a terminal client as the owner of the work.

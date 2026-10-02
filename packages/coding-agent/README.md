@@ -559,7 +559,7 @@ Use `relay model list [search]` to list available models.
 | `--session-dir <dir>` | Custom session storage directory |
 | `--no-session` | Ephemeral mode (don't save) |
 
-Use `relay session export <file> [output]` to export a saved session to HTML.
+Use `relay session export <file> [output]` to export a saved session to HTML, and `relay export [path]` to save all your Relay data on this machine (sessions, drafts, settings, queues, schedules) to one `.tar.gz` with no sign-in or key in it.
 
 ### Tool Options
 

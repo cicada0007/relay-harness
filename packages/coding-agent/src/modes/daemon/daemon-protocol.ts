@@ -76,8 +76,12 @@ export const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION = 7;
 // Revision 28 fills the optional `diagnostics` of a supervisor's create reply with what the root session reported as it
 // started. Backward-compatible, no capability: an older daemon's reply lacks it (the client then has nothing to print),
 // and an older client reads it as an unknown or already-optional field, so `create` keeps its legacy compatibility.
-export const DAEMON_SCHEMA_REVISION = 28;
-export const DAEMON_SCHEMA_ID = "protocol-7-schema-28-0166c11b3c68";
+// Revision 29 adds the resident_attach_recovery capability: an `attach` to a resident root whose worker process died may
+// carry the client's `launchEnv` (and `recoveryConfig`), and the supervisor relaunches the root before attaching.
+// Capability-gated: clients send the context only to a daemon that advertises it; an older daemon keeps answering
+// "Session worker is failed", and an older client never sends it, so the root waits for a fresh open as before.
+export const DAEMON_SCHEMA_REVISION = 29;
+export const DAEMON_SCHEMA_ID = "protocol-7-schema-29-0166c11b3c68";
 
 export type DaemonProtocolName = typeof DAEMON_PROTOCOL_NAME;
 export type DaemonProtocolVersion = number;
@@ -124,7 +128,8 @@ export type DaemonServerCapability =
 	| "session_input_pause"
 	| "owned_prompt_cancellation"
 	| "acp_mcp_servers"
-	| "direct_peer_transport";
+	| "direct_peer_transport"
+	| "resident_attach_recovery";
 
 export type DaemonReplayStatus = "complete" | "partial" | "unavailable";
 

@@ -287,7 +287,7 @@ Each task runs on one model, chosen once, just before its first attempt.
 
 **Rules:**
 - **The route is fixed.** Retries, resumed runs and later runs keep it. A task's subagents use its model and no other.
-- **Unset tiers** use the first model on their [model team](model-team.md) list that your sign-ins can run, or the default model when none can. `relay queue run --model` keeps the old meaning: every unset tier uses that model. When every tier is the same model, the run says so once and asks the Decider nothing.
+- **Unset tiers** use the first model on their [model team](model-team.md) list that your sign-ins can run, or the default model when none can. When every tier is the same model, the run says so once and asks the Decider nothing.
 - **A refused Decider.**
   - When the provider refuses the model the team chose for the Decider, the next model on the list takes over for the rest of the plan or run, and is asked the same question.
   - The run log, and the report's Decisions and steering and Timeline, say which model was refused and which took over.

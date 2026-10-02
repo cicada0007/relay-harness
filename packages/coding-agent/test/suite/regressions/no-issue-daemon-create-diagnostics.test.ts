@@ -184,7 +184,8 @@ describe("the create reply's diagnostics across daemon and client versions", () 
 
 	it("new client, old daemon: a reply without diagnostics creates the session and prints nothing", async () => {
 		const oldDaemonHello = { protocol: { ...DAEMON_PROTOCOL_INFO, version: 7 }, schemaRevision: 27 };
-		expect(DAEMON_SCHEMA_REVISION).toBe(28);
+		// Diagnostics arrived in revision 28; later revisions keep them.
+		expect(DAEMON_SCHEMA_REVISION).toBeGreaterThanOrEqual(28);
 		expect(meetsDaemonCommandCompatibility(oldDaemonHello, DAEMON_COMMAND_COMPATIBILITY.create)).toBe(true);
 		const oldReply = await supervisorCreateReply(workerCreateSummary([BROKEN]));
 		expect(oldReply).not.toHaveProperty("diagnostics");

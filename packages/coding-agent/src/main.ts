@@ -21,7 +21,8 @@ import {
 	StaleDaemonError,
 	shutdownDaemonAndWait,
 } from "./cli/daemon-launch.js";
-import { confirmDaemonSessionLoss, type DaemonSessionLossCopy, pluralizeSessions } from "./cli/daemon-stop-confirm.js";
+import { promptYesNoWithDefault } from "./cli/daemon-stop-confirm.js";
+import { launchDaemonUpdateRestartCoordinator } from "./cli/daemon-update-restart.js";
 import { processFileArguments } from "./cli/file-processor.js";
 import { buildInitialMessage } from "./cli/initial-message.js";
 import { listModels } from "./cli/list-models.js";
@@ -33,6 +34,7 @@ import {
 	SessionSelectorError,
 	SessionSelectorNotFoundError,
 } from "./cli/session-resolver.js";
+import { takeOverStaleDaemon } from "./cli/stale-daemon-takeover.js";
 import { APP_NAME, expandTildePath, getAgentDir, getSessionDirEnvOverride, VERSION } from "./config.js";
 import {
 	type AgentExecutionMode,
@@ -71,13 +73,12 @@ import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
 import type { ModelRegistry } from "./core/model-registry.js";
 import {
-	findInitialModel,
 	RequestedModelError,
 	resolveModelScope,
 	resolveRequestedModel,
 	type ScopedModel,
 } from "./core/model-resolver.js";
-import { chooseTeamModel, ModelHealth } from "./core/model-team.js";
+import { ModelHealth } from "./core/model-team.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import {
 	formatProjectTrustPrompt,
@@ -86,7 +87,7 @@ import {
 	type ProjectCode,
 	trustProjectCode,
 } from "./core/project-trust.js";
-import { refreshPlanIfStale } from "./core/relay-account/plan.js";
+import { cachedPlan, refreshPlanIfStale } from "./core/relay-account/plan.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
@@ -98,6 +99,7 @@ import {
 import { canonicalSessionPath, SessionAlreadyActiveError } from "./core/session-lease.js";
 import { SessionManager } from "./core/session-manager.js";
 import { SettingsManager } from "./core/settings-manager.js";
+import { chooseStartupModel } from "./core/startup-model.js";
 import { isTelemetryEnabled } from "./core/telemetry.js";
 import { thinkingOffUnavailableMessage } from "./core/thinking-levels.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
@@ -126,6 +128,7 @@ import {
 	InProcessAgentConnection,
 	InteractiveMode,
 	normalizeSocketPath,
+	PromptDraftFiles,
 	resolveAttachModelFallbackMessage,
 	runAcpMode,
 	runAcpModeWithConnection,
@@ -143,6 +146,7 @@ import { shouldRunOnboarding } from "./modes/interactive/onboarding.js";
 import { initTheme, preloadCodeHighlighter, stopThemeWatcher } from "./modes/interactive/theme/theme.js";
 import { handleConfigCommand } from "./package-manager-cli.js";
 import { isLocalPath } from "./utils/paths.js";
+import { comparePackageVersions } from "./utils/version-check.js";
 
 /**
  * Read all content from piped stdin.
@@ -399,47 +403,37 @@ async function promptConfirm(message: string): Promise<boolean> {
 	});
 }
 
-// Only busy sessions (streaming, compacting, or pending messages) lose work;
-// idle loaded sessions reload from disk on the fresh daemon.
-const STARTUP_SESSION_LOSS_COPY: DaemonSessionLossCopy = {
-	busyDetail(count) {
-		const { noun, pronoun } = pluralizeSessions(count);
-		return `A background service from a different Relay version is running with ${count} busy ${noun}. Stopping it will terminate ${pronoun}.`;
-	},
-	unlistableDetail:
-		"A background service from a different Relay version is running and its sessions could not be listed. Stopping it may terminate active sessions.",
-	question: "Stop it and continue?",
-	nonTtyHint: `Run "${APP_NAME} shutdown" to stop it, then retry.`,
-};
-
 // The promise to keep after awaiting readiness. Wrapped in an object so it
 // survives `await` (which would otherwise flatten a returned Promise to void).
 type DaemonReadyResult = { ready: Promise<void> | undefined };
 
-// A stale-version daemon couldn't be taken over automatically (busy or stuck).
-// Offer to stop it (default No) and start a fresh daemon, or exit. Returns the
-// fresh ready promise so callers stop re-handling the original rejection.
-async function takeOverStaleDaemonOrExit(socketPath: string): Promise<DaemonReadyResult> {
-	const probe = await probeRunningDaemonSessions(socketPath);
-	const confirmed = await confirmDaemonSessionLoss(probe, { force: false, copy: STARTUP_SESSION_LOSS_COPY });
-	if (!confirmed) {
-		// Non-TTY already printed the reason; at a TTY the user declined.
-		if (process.stdin.isTTY) {
-			console.error(chalk.dim("Cancelled."));
-		}
-		process.exit(1);
-	}
-	if (!(await shutdownDaemonAndWait(socketPath))) {
-		console.error(
-			chalk.red(`Could not stop the background service on ${socketPath}. Run "${APP_NAME} shutdown" and retry.`),
-		);
-		process.exit(1);
+// A stale-version daemon couldn't be taken over automatically because it is
+// busy. The default restarts it with this version and brings its sessions back
+// (see stale-daemon-takeover.ts); returns the fresh ready promise so callers
+// stop re-handling the original rejection.
+async function takeOverStaleDaemonOrExit(error: StaleDaemonError): Promise<DaemonReadyResult> {
+	const { socketPath } = error;
+	const outcome = await takeOverStaleDaemon(socketPath, error.hello?.appVersion, {
+		appName: APP_NAME,
+		clientVersion: VERSION,
+		isTTY: process.stdin.isTTY === true,
+		probe: probeRunningDaemonSessions,
+		confirm: promptYesNoWithDefault,
+		restartWithSessions: (path) =>
+			launchDaemonUpdateRestartCoordinator({ socketPath: path, agentDir: getAgentDir(), cwd: process.cwd() }),
+		stop: (path) => shutdownDaemonAndWait(path),
+		print: (line) => console.log(chalk.dim(line)),
+		printError: (line) => console.error(chalk.yellow(line)),
+		compareVersions: comparePackageVersions,
+	});
+	if (outcome.kind === "exit") {
+		process.exit(outcome.code);
 	}
 	const ready = ensureInteractiveDaemonRunning(socketPath);
 	try {
 		await ready;
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+	} catch (startError) {
+		const message = startError instanceof Error ? startError.message : String(startError);
 		console.error(chalk.red(`Could not start the background service: ${message}`));
 		process.exit(1);
 	}
@@ -458,7 +452,7 @@ async function awaitDaemonReady(daemonReady: Promise<void> | undefined): Promise
 		return { ready: daemonReady };
 	} catch (error) {
 		if (error instanceof StaleDaemonError) {
-			return takeOverStaleDaemonOrExit(error.socketPath);
+			return takeOverStaleDaemonOrExit(error);
 		}
 		throw error;
 	}
@@ -870,46 +864,18 @@ async function resolvePreparedStartupModel(options: {
 	let model = prepared.sessionOptions.model;
 	let modelFallbackMessage: string | undefined;
 
-	if (!model && hasExistingSession && existingSession.model) {
-		const restoredModel = modelRegistry.find(existingSession.model.provider, existingSession.model.modelId);
-		const unavailable = restoredModel ? modelRegistry.getUnavailableReason(restoredModel) : undefined;
-		if (restoredModel && modelRegistry.hasConfiguredAuth(restoredModel) && !unavailable) {
-			model = restoredModel;
-		}
-		if (!model) {
-			modelFallbackMessage = `Could not restore model ${existingSession.model.provider}/${existingSession.model.modelId}${unavailable ? `: it ${unavailable}` : ""}`;
-		}
-	}
-
-	// The session a person starts plans on the decider tier's model unless they chose one (D-60); the daemon makes the
-	// same choice when it creates the session.
-	if (!model && !hasExistingSession && prepared.scopedModels.length === 0 && settingsManager.getAutoPlanner()) {
-		model = (
-			await chooseTeamModel("decider", {
-				registry: modelRegistry,
-				settings: settingsManager,
-				health: ModelHealth.create(prepared.services.agentDir),
-			}).catch(() => undefined)
-		)?.model;
-	}
-
+	// The same choice the daemon makes when it creates or restores the session (core/startup-model.ts).
 	if (!model) {
-		const result = await findInitialModel({
-			scopedModels: prepared.scopedModels,
-			isContinuing: hasExistingSession,
-			defaultProvider: settingsManager.getDefaultProvider(),
-			defaultModelId: settingsManager.getDefaultModel(),
-			defaultThinkingLevel: settingsManager.getDefaultThinkingLevel(),
-			modelRegistry,
+		const choice = await chooseStartupModel({
+			registry: modelRegistry,
+			settings: settingsManager,
+			health: ModelHealth.create(prepared.services.agentDir),
+			sessionModel: existingSession.model,
+			plannerAllowed: !hasExistingSession && prepared.scopedModels.length === 0 && settingsManager.getAutoPlanner(),
+			routerInPlan: () => cachedPlan(prepared.services.agentDir).plan.limits.router,
 		});
-		model = result.model;
-		if (!model) {
-			modelFallbackMessage = formatNoModelsAvailableMessage();
-		} else if (modelFallbackMessage) {
-			modelFallbackMessage += `. Using ${model.provider}/${model.id}`;
-		} else {
-			modelFallbackMessage = result.fallbackMessage;
-		}
+		model = choice.model;
+		modelFallbackMessage = model ? choice.fallbackMessage : formatNoModelsAvailableMessage();
 	}
 
 	return { model, modelFallbackMessage };
@@ -1092,6 +1058,7 @@ async function createDaemonClientConnection(options: {
 				sendClientEnv: true,
 				ownedSession: options.clientOwned,
 				ownedSessionRecoveryConfig: options.clientOwned ? options.config : undefined,
+				residentRecoveryConfig: options.clientOwned ? undefined : options.config,
 				supportsExtensionUi: options.supportsExtensionUi,
 				recoverDaemon: () => ensureInteractiveDaemonRunning(options.socketPath),
 				telemetryDisabled: options.config.telemetryDisabled,
@@ -1589,12 +1556,18 @@ export async function main(args: string[], options?: MainOptions) {
 			console.log(chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Ctrl+P to cycle)")}`));
 		}
 
-		const promptStashStore = new ClientPromptStashStore();
+		const promptStashStore = new ClientPromptStashStore(
+			parsed.noSession ? undefined : new PromptDraftFiles(join(agentDir, "drafts")),
+		);
 		const daemonUiServices = createInteractiveModeUiServicesFromServices({
 			services,
 			sessionManager,
 		});
-		const launchAgentsView = async (initialSession?: SessionSummary, initialScopeKey?: AgentsViewScopeKey) => {
+		const launchAgentsView = async (
+			initialSession?: SessionSummary,
+			initialScopeKey?: AgentsViewScopeKey,
+			initialSelection?: { sessionId: string },
+		) => {
 			await runAgentsViewMode({
 				socketPath: daemonSocketPath,
 				config: defaultSessionConfig,
@@ -1625,6 +1598,7 @@ export async function main(args: string[], options?: MainOptions) {
 				startupModelId: startupModel.model?.id,
 				initialSession,
 				initialScopeKey,
+				initialSelection,
 				verbose: parsed.verbose,
 				modelCatalog,
 			});
@@ -1654,8 +1628,6 @@ export async function main(args: string[], options?: MainOptions) {
 		// A fresh default chat opens a real but message-less session; the lifecycle
 		// axis treats it as a draft (hidden, discarded on detach if never used), so
 		// no DeferredAgentConnection is needed to avoid creating it up front.
-		const isFreshDefaultSession =
-			!activeDaemonSessionSummary && !getInteractiveDaemonSessionPath(parsed, sessionManager);
 		let connection: DaemonAgentConnection;
 		let summary: SessionSummary;
 		try {
@@ -1678,9 +1650,8 @@ export async function main(args: string[], options?: MainOptions) {
 			throw error;
 		}
 		const agentConnection: AgentConnection = connection;
-		const attachModelFallbackMessage = isFreshDefaultSession
-			? startupModel.modelFallbackMessage
-			: resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
+		// The daemon chose the session's model, so its line about that choice is the one to show.
+		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection,
@@ -1726,7 +1697,7 @@ export async function main(args: string[], options?: MainOptions) {
 						activeSessionId: interactiveResult.source.activeSessionId,
 					}
 				: undefined;
-		await launchAgentsView(returnedSummary, initialScopeKey);
+		await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.select);
 		return;
 	}
 	if (useDaemonClient) {
@@ -1892,7 +1863,9 @@ export async function main(args: string[], options?: MainOptions) {
 		const interactiveMode = new InteractiveMode({
 			agentConnection: new InProcessAgentConnection(runtime),
 			localSessionHost: createInteractiveModeLocalSessionHost(runtime),
-			promptStashStore: new ClientPromptStashStore(),
+			promptStashStore: new ClientPromptStashStore(
+				parsed.noSession ? undefined : new PromptDraftFiles(join(agentDir, "drafts")),
+			),
 			promptStashSessionId: session.sessionId,
 			bindLocalSessionExtensions: true,
 			migratedProviders,

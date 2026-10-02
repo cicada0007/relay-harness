@@ -334,6 +334,8 @@ export class MenuSearchInput implements Component, Focusable, FullWidthMenuCompo
 
 interface MenuRowOptions {
 	primary: string;
+	/** A shorter primary text for a row too narrow for the whole of it, used instead of cutting `primary` off. */
+	primaryShort?: string;
 	secondary?: string;
 	meta?: string;
 	selected: boolean;
@@ -368,13 +370,17 @@ export class MenuRow implements Component, FullWidthMenuComponent {
 		const meta = this.options.meta ? theme.fg("muted", this.options.meta) : "";
 		const secondary = this.options.secondary ? theme.fg("muted", this.options.secondary) : "";
 		const primaryColor = this.options.dimmed ? "dim" : "text";
-		const primary = this.options.selected
-			? theme.bold(theme.fg(primaryColor, this.options.primary))
-			: theme.fg(primaryColor, this.options.primary);
 		const innerWidth = Math.max(1, safeWidth - ROW_PADDING_X * 2);
 		const metaWidth = visibleWidth(meta);
 		const gap = meta ? 2 : 0;
 		const primaryWidth = Math.max(1, innerWidth - metaWidth - gap);
+		const primaryLabel =
+			this.options.primaryShort !== undefined && visibleWidth(this.options.primary) > primaryWidth
+				? this.options.primaryShort
+				: this.options.primary;
+		const primary = this.options.selected
+			? theme.bold(theme.fg(primaryColor, primaryLabel))
+			: theme.fg(primaryColor, primaryLabel);
 		const primaryText = truncateToWidth(primary, primaryWidth, "", true);
 		const primaryLine = meta ? primaryText + " ".repeat(gap) + meta : primaryText;
 		const lines: string[] = [];

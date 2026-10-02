@@ -1,10 +1,31 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerOAuthProvider } from "@relay/ai/oauth";
 import lockfile from "proper-lockfile";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { AuthStorage } from "../src/core/auth-storage.js";
+import {
+	AuthStorage,
+	formatAuthCorruptionNotice,
+	formatAuthRemoveFailure,
+	formatAuthSaveFailure,
+} from "../src/core/auth-storage.js";
+
+// Built from parts so the repository's secret scan does not flag these made-up values.
+const FAKE_ANTHROPIC_PREFIX = ["sk", "ant", "api03"].join("-");
+const FAKE_OPENAI_KEY = ["sk", "proj", "secret-value-123456"].join("-");
 
 describe("AuthStorage", () => {
 	let tempDir: string;
@@ -446,7 +467,7 @@ describe("AuthStorage", () => {
 			expect(updated.google.key).toBe("google-key");
 		});
 
-		test("does not overwrite malformed auth file after load error", () => {
+		test("sets a malformed auth file aside and saves the next sign-in", () => {
 			writeAuthJson({
 				anthropic: { type: "api_key", key: "anthropic-key" },
 			});
@@ -455,10 +476,93 @@ describe("AuthStorage", () => {
 			writeFileSync(authJsonPath, "{invalid-json", "utf-8");
 
 			authStorage.reload();
+			expect(authStorage.set("openai", { type: "api_key", key: "openai-key" })).toEqual({ saved: true });
+
+			const backups = readdirSync(tempDir).filter((name) => name.startsWith("auth.json.corrupt-"));
+			expect(backups).toHaveLength(1);
+			expect(readFileSync(join(tempDir, backups[0]!), "utf-8")).toBe("{invalid-json");
+			const saved = JSON.parse(readFileSync(authJsonPath, "utf-8")) as Record<string, { key: string }>;
+			expect(saved.openai.key).toBe("openai-key");
+			// What this process had read before the damage is written back, not lost.
+			expect(saved.anthropic.key).toBe("anthropic-key");
+		});
+
+		test("saves once a file it could not read has been fixed", () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+			authStorage = AuthStorage.create(authJsonPath);
+			writeFileSync(authJsonPath, "{invalid-json", "utf-8");
+			authStorage.reload();
+			writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+
 			authStorage.set("openai", { type: "api_key", key: "openai-key" });
 
-			const raw = readFileSync(authJsonPath, "utf-8");
-			expect(raw).toBe("{invalid-json");
+			const updated = JSON.parse(readFileSync(authJsonPath, "utf-8")) as Record<string, { key: string }>;
+			expect(updated.anthropic.key).toBe("anthropic-key");
+			expect(updated.openai.key).toBe("openai-key");
+			expect(authStorage.get("openai")).toEqual({ type: "api_key", key: "openai-key" });
+		});
+
+		test("reads credentials while another process holds the lock, as during an OAuth refresh", async () => {
+			writeAuthJson({ "openai-codex": { type: "api_key", key: "codex-key" } });
+			const release = await lockfile.lock(authJsonPath, { realpath: false });
+			try {
+				// Before: the read took the lock, failed after 200 ms, and a new process saw no credentials at all.
+				authStorage = AuthStorage.create(authJsonPath);
+				expect(authStorage.get("openai-codex")).toEqual({ type: "api_key", key: "codex-key" });
+				expect(authStorage.drainErrors()).toEqual([]);
+			} finally {
+				await release();
+			}
+		});
+
+		test.skipIf(process.platform === "win32")(
+			"a save waits for a lock another process holds for a while, instead of dropping the sign-in",
+			() => {
+				writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+				authStorage = AuthStorage.create(authJsonPath);
+				// proper-lockfile's lock is a directory beside the file; another process removes it after 600 ms.
+				const lockDir = `${authJsonPath}.lock`;
+				mkdirSync(lockDir);
+				const holder = spawn("/bin/sh", ["-c", `sleep 0.6; rmdir "${toShPath(lockDir)}"`], { stdio: "ignore" });
+				try {
+					authStorage.set("openai-codex", { type: "api_key", key: "codex-key" });
+				} finally {
+					holder.kill();
+				}
+
+				const updated = JSON.parse(readFileSync(authJsonPath, "utf-8")) as Record<string, { key: string }>;
+				expect(updated["openai-codex"].key).toBe("codex-key");
+				expect(updated.anthropic.key).toBe("anthropic-key");
+			},
+		);
+
+		test.skipIf(process.platform === "win32")("keeps a symlinked auth.json linked", () => {
+			const real = join(tempDir, "real-auth.json");
+			writeFileSync(real, JSON.stringify({ anthropic: { type: "api_key", key: "anthropic-key" } }));
+			symlinkSync(real, authJsonPath);
+			authStorage = AuthStorage.create(authJsonPath);
+
+			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+
+			expect(lstatSync(authJsonPath).isSymbolicLink()).toBe(true);
+			expect(JSON.parse(readFileSync(real, "utf-8"))).toMatchObject({ openai: { key: "openai-key" } });
+		});
+
+		test("writes by renaming a complete file over auth.json, owner-only, leaving no temp file", () => {
+			writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+			const before = statSync(authJsonPath).ino;
+			authStorage = AuthStorage.create(authJsonPath);
+
+			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+
+			const after = statSync(authJsonPath);
+			expect(after.ino).not.toBe(before);
+			if (process.platform !== "win32") expect(after.mode & 0o777).toBe(0o600);
+			expect(readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+			expect(JSON.parse(readFileSync(authJsonPath, "utf-8"))).toEqual({
+				anthropic: { type: "api_key", key: "anthropic-key" },
+				openai: { type: "api_key", key: "openai-key" },
+			});
 		});
 
 		test("removeVerified deletes from disk and memory", () => {
@@ -554,6 +658,149 @@ describe("AuthStorage", () => {
 			const apiKey = await authStorage.getApiKey("anthropic");
 
 			expect(apiKey).toBe("stored-key");
+		});
+	});
+	describe("durable writes and reported failures", () => {
+		test("writes auth.json atomically with owner-only permissions and leaves no temp file", () => {
+			authStorage = AuthStorage.create(authJsonPath);
+			expect(authStorage.set("openai", { type: "api_key", key: "openai-key" })).toEqual({ saved: true });
+
+			expect(statSync(authJsonPath).mode & 0o777).toBe(0o600);
+			expect(readdirSync(tempDir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+			expect(JSON.parse(readFileSync(authJsonPath, "utf-8"))).toEqual({
+				openai: { type: "api_key", key: "openai-key" },
+			});
+		});
+
+		test("keeps a symlinked auth.json a symlink and writes its target", () => {
+			const target = join(tempDir, "real-auth.json");
+			writeFileSync(target, "{}", { mode: 0o600 });
+			symlinkSync(target, authJsonPath);
+
+			authStorage = AuthStorage.create(authJsonPath);
+			authStorage.set("openai", { type: "api_key", key: "openai-key" });
+
+			expect(lstatSync(authJsonPath).isSymbolicLink()).toBe(true);
+			expect(JSON.parse(readFileSync(target, "utf-8")).openai.key).toBe("openai-key");
+		});
+
+		test("reports a save that failed instead of dropping it, and keeps the sign-in for this session", () => {
+			authStorage = AuthStorage.create(authJsonPath);
+			chmodSync(tempDir, 0o500);
+			try {
+				const result = authStorage.set("openai", { type: "api_key", key: FAKE_OPENAI_KEY });
+				expect(result.saved).toBe(false);
+				if (result.saved) throw new Error("unreachable");
+				const message = formatAuthSaveFailure(result.error);
+				expect(message).toMatch(
+					/^Relay couldn't save your sign-in: .+\. You're signed in for this session only\.$/,
+				);
+				expect(message).not.toContain(FAKE_OPENAI_KEY);
+				expect(authStorage.get("openai")).toEqual({ type: "api_key", key: FAKE_OPENAI_KEY });
+				expect(authStorage.drainErrors().length).toBeGreaterThan(0);
+			} finally {
+				chmodSync(tempDir, 0o700);
+			}
+		});
+
+		test.skipIf(process.platform === "win32")(
+			"a change kept for this session only survives a reload of auth.json, and is saved by the next change",
+			() => {
+				writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+				authStorage = AuthStorage.create(authJsonPath);
+				chmodSync(tempDir, 0o500);
+				try {
+					expect(authStorage.set("openai", { type: "api_key", key: "openai-key" }).saved).toBe(false);
+					expect(authStorage.remove("anthropic").saved).toBe(false);
+					// The model registry reloads auth.json on every refresh; the lock-free read still succeeds here.
+					authStorage.reload();
+					expect(authStorage.get("openai")).toEqual({ type: "api_key", key: "openai-key" });
+					expect(authStorage.get("anthropic")).toBeUndefined();
+				} finally {
+					chmodSync(tempDir, 0o700);
+				}
+				expect(authStorage.set("openai", { type: "api_key", key: "openai-key-2" }).saved).toBe(true);
+				authStorage.reload();
+				expect(authStorage.get("openai")).toEqual({ type: "api_key", key: "openai-key-2" });
+				// A removal that never reached the disk stays removed for this process only.
+				expect(authStorage.get("anthropic")).toBeUndefined();
+				expect(AuthStorage.create(authJsonPath).get("anthropic")).toEqual({
+					type: "api_key",
+					key: "anthropic-key",
+				});
+			},
+		);
+
+		test.skipIf(process.platform === "win32")(
+			"a sign-out that could not be written says so, and is signed out for this session only",
+			() => {
+				writeAuthJson({ anthropic: { type: "api_key", key: "anthropic-key" } });
+				authStorage = AuthStorage.create(authJsonPath);
+				chmodSync(tempDir, 0o500);
+				let result: ReturnType<AuthStorage["logout"]>;
+				try {
+					result = authStorage.logout("anthropic");
+				} finally {
+					chmodSync(tempDir, 0o700);
+				}
+				expect(result.saved).toBe(false);
+				if (result.saved) throw new Error("unreachable");
+				expect(formatAuthRemoveFailure(result.error)).toMatch(
+					/^Relay couldn't remove the saved sign-in: .+\. It's signed out for this session only, and comes back the next time Relay starts\.$/,
+				);
+				expect(authStorage.get("anthropic")).toBeUndefined();
+				expect(JSON.parse(readFileSync(authJsonPath, "utf-8")).anthropic.key).toBe("anthropic-key");
+			},
+		);
+
+		test.skipIf(process.platform === "win32")(
+			"a damaged file the lock-free read finds is set aside under the lock",
+			() => {
+				writeFileSync(authJsonPath, "{invalid-json", "utf-8");
+				// Another process holds the lock for a moment, as during an OAuth refresh: setting the file aside waits.
+				const lockDir = `${authJsonPath}.lock`;
+				mkdirSync(lockDir);
+				const holder = spawn("/bin/sh", ["-c", `sleep 0.4; rmdir "${toShPath(lockDir)}"`], { stdio: "ignore" });
+				try {
+					authStorage = AuthStorage.create(authJsonPath);
+				} finally {
+					holder.kill();
+				}
+				expect(existsSync(lockDir)).toBe(false);
+				expect(authStorage.list()).toEqual([]);
+				expect(readdirSync(tempDir).filter((name) => name.startsWith("auth.json.corrupt-"))).toHaveLength(1);
+				expect(JSON.parse(readFileSync(authJsonPath, "utf-8"))).toEqual({});
+			},
+		);
+
+		test("a corrupt auth.json is backed up, reset and reported once across processes", () => {
+			writeFileSync(
+				authJsonPath,
+				`{"anthropic": {"type": "api_key", "key": "${FAKE_ANTHROPIC_PREFIX}-truncated`,
+				"utf-8",
+			);
+
+			authStorage = AuthStorage.create(authJsonPath);
+			expect(authStorage.list()).toEqual([]);
+			expect(JSON.parse(readFileSync(authJsonPath, "utf-8"))).toEqual({});
+			expect(statSync(authJsonPath).mode & 0o777).toBe(0o600);
+
+			const backups = readdirSync(tempDir).filter((name) => /^auth\.json\.corrupt-[0-9TZ-]+$/.test(name));
+			expect(backups).toHaveLength(1);
+			expect(statSync(join(tempDir, backups[0]!)).mode & 0o777).toBe(0o600);
+			expect(readFileSync(join(tempDir, backups[0]!), "utf-8")).toContain(`${FAKE_ANTHROPIC_PREFIX}-truncated`);
+
+			// A second process opening the now-reset file finds nothing to set aside.
+			const other = AuthStorage.create(authJsonPath);
+			expect(readdirSync(tempDir).filter((name) => name.startsWith("auth.json.corrupt-"))).toHaveLength(1);
+
+			const notice = other.takeCorruptionNotice();
+			expect(notice?.backupPath).toBe(join(tempDir, backups[0]!));
+			const message = formatAuthCorruptionNotice(notice!);
+			expect(message).toContain(backups[0]!);
+			expect(message).toContain("/login");
+			expect(message).not.toContain(FAKE_ANTHROPIC_PREFIX);
+			expect(authStorage.takeCorruptionNotice()).toBeUndefined();
 		});
 	});
 });

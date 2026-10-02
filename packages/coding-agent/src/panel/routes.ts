@@ -17,6 +17,7 @@ import {
 } from "@relay/supervisor";
 import { reposHome } from "../cli/repository-step.js";
 import { getSessionsDir } from "../config.js";
+import { formatAuthRemoveFailure } from "../core/auth-storage.js";
 import {
 	addQueueTask,
 	addSuggestedQueueTask,
@@ -1219,7 +1220,7 @@ async function brakes(
 			if (!authStorage.has(provider)) {
 				throw new HttpError(400, `${provider} has no stored sign-in or key on this machine.`);
 			}
-			authStorage.logout(provider);
+			const removed = authStorage.logout(provider);
 			services.setup.modelRegistry.refresh();
 			// Runs that need the provider cannot go on: pause the queues whose latest run used it.
 			const paused: string[] = [];
@@ -1237,6 +1238,8 @@ async function brakes(
 				}
 			}
 			await audit.append("brake.sign-out", provider, { paused });
+			// The queues are paused either way; a sign-in still on disk is said, not reported as signed out.
+			if (!removed.saved) throw new HttpError(500, formatAuthRemoveFailure(removed.error));
 			return { provider, paused };
 		}
 	}

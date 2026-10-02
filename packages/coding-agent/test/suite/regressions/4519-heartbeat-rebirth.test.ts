@@ -13,6 +13,7 @@ type AgentDaemonCronInternals = {
 	createRuntime(command: { type: "create"; sessionPath: string }): Promise<ActiveSessionState>;
 	sessions: Map<string, ActiveSessionState>;
 	runCronJob(job: AgentCronJob): Promise<"skipped" | undefined>;
+	createHeartbeatForState(state: ActiveSessionState, schedule: string, instruction: string): AgentCronJob;
 };
 
 function createDaemon(harness: Harness, createRuntime: CreateAgentSessionRuntimeFactory): AgentDaemon {
@@ -133,6 +134,7 @@ describe("ENG-4519 heartbeat rebirth", () => {
 		const harness = await createHarness({ persistSession: true });
 		harnesses.push(harness);
 		harness.sessionManager.appendSessionState({ status: "active" });
+		harness.sessionManager.flushNow();
 		let releaseRuntime: () => void = () => {};
 		const runtimeGate = new Promise<void>((resolve) => {
 			releaseRuntime = resolve;
@@ -164,6 +166,7 @@ describe("ENG-4519 heartbeat rebirth", () => {
 		const harness = await createHarness({ persistSession: true });
 		harnesses.push(harness);
 		harness.sessionManager.appendSessionState({ status: "active" });
+		harness.sessionManager.flushNow();
 		const promptHeartbeat = vi.spyOn(harness.session, "promptHeartbeat").mockResolvedValue();
 		const createRuntime = vi.fn<CreateAgentSessionRuntimeFactory>(async ({ cwd, agentDir }) =>
 			runtimeResult(harness, cwd, agentDir),
@@ -189,5 +192,23 @@ describe("ENG-4519 heartbeat rebirth", () => {
 				source: "rpc",
 			}),
 		);
+	});
+
+	it("writes a chat's session file when a heartbeat is scheduled before its first prompt", async () => {
+		const harness = await createHarness({ persistSession: true });
+		harnesses.push(harness);
+		const createRuntime = vi.fn<CreateAgentSessionRuntimeFactory>(async ({ cwd, agentDir }) =>
+			runtimeResult(harness, cwd, agentDir),
+		);
+		const daemon = createDaemon(harness, createRuntime);
+		const internals = daemon as unknown as AgentDaemonCronInternals;
+		const sessionFile = harness.session.sessionFile!;
+		const state = await internals.createRuntime({ type: "create", sessionPath: sessionFile });
+		// Opening the chat leaves nothing on disk.
+		expect(existsSync(sessionFile)).toBe(false);
+
+		internals.createHeartbeatForState(state, "every 10s", "check the build");
+		// A schedule is kept across restarts, so the session it runs in must be too.
+		expect(existsSync(sessionFile)).toBe(true);
 	});
 });

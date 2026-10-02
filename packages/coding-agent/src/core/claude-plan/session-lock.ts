@@ -12,6 +12,12 @@ import lockfile from "proper-lockfile";
 export const CLAUDE_PLAN_SESSION_LOCK_STALE_MS = 10_000;
 
 const heldHere = new Set<string>();
+/**
+ * Releases still removing their lock file. A conversation releases its lock without waiting (its "closed" listener), and
+ * the same process often locks the same transcript again at once (a restart resumes it): without waiting for the removal,
+ * that lock finds the old file and is refused as if another process held it.
+ */
+const releasing = new Map<string, Promise<void>>();
 
 export class ClaudePlanSessionLockedError extends Error {
 	readonly sdkSessionId: string;
@@ -32,6 +38,8 @@ export class ClaudePlanSessionLockedError extends Error {
 
 /** Locks `sdkSessionId` for this process. Resolves to the release function; rejects with ClaudePlanSessionLockedError. */
 export async function lockClaudePlanSession(lockDir: string, sdkSessionId: string): Promise<() => Promise<void>> {
+	if (heldHere.has(sdkSessionId)) throw new ClaudePlanSessionLockedError(sdkSessionId, true);
+	await releasing.get(sdkSessionId);
 	if (heldHere.has(sdkSessionId)) throw new ClaudePlanSessionLockedError(sdkSessionId, true);
 	mkdirSync(lockDir, { recursive: true, mode: 0o700 });
 	let release: () => Promise<void>;
@@ -57,6 +65,9 @@ export async function lockClaudePlanSession(lockDir: string, sdkSessionId: strin
 		if (released) return;
 		released = true;
 		heldHere.delete(sdkSessionId);
-		await release().catch(() => undefined);
+		const removed = release().catch(() => undefined);
+		releasing.set(sdkSessionId, removed);
+		await removed;
+		if (releasing.get(sdkSessionId) === removed) releasing.delete(sdkSessionId);
 	};
 }

@@ -55,6 +55,7 @@ import {
 	getAgentTracesLogPath,
 	getDebugLogPath,
 	getLogsDir,
+	getSessionsDir,
 	getShareViewerUrl,
 	SELF_UPDATE_INTERACTIVE_CHILD_ENV,
 	SELF_UPDATE_NOT_ATTEMPTED_EXIT_CODE,
@@ -76,6 +77,7 @@ import {
 	uploadAllAgentTraces,
 } from "../../core/agent-traces.js";
 import { isNoModelsAvailableMessage } from "../../core/auth-guidance.js";
+import { formatAuthCorruptionNotice, formatAuthRemoveFailure } from "../../core/auth-storage.js";
 import { CLAUDE_PLAN_NOTICE } from "../../core/claude-plan/auth.js";
 import {
 	adoptClaudePlanModels,
@@ -87,7 +89,7 @@ import {
 	takeAnthropicSignInRemovedMoment,
 } from "../../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
-import { claudePlanModelLabel, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
+import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import {
 	type AgentCronJob,
@@ -135,8 +137,17 @@ import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/que
 import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
-import { isRelayAccountLinked, loadRelayAccount, type RelayAccount } from "../../core/relay-account/store.js";
-import { type RelayAccountStatus, USAGE_REPORT_CONTENTS } from "../../core/relay-account/summary.js";
+import {
+	isRelayAccountLinked,
+	loadRelayAccount,
+	type RelayAccount,
+	takeRelaySignInExpiryNotice,
+} from "../../core/relay-account/store.js";
+import {
+	RELAY_SIGN_IN_EXPIRED_NOTICE,
+	type RelayAccountStatus,
+	USAGE_REPORT_CONTENTS,
+} from "../../core/relay-account/summary.js";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.js";
 import { SessionImportFileNotFoundError } from "../../core/session-import-errors.js";
 import { resolveSessionPath, SessionSelectorError, SessionSelectorNotFoundError } from "../../core/session-resolver.js";
@@ -286,6 +297,7 @@ import {
 import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
+import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
 import { FeatureHintDeck } from "./feature-hints.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
 import {
@@ -351,6 +363,7 @@ const HEARTBEAT_LEGACY_PROMPT_MIN_TOLERANCE_MS = 15_000;
 const HEARTBEAT_LEGACY_PROMPT_MAX_TOLERANCE_MS = 120_000;
 const MODEL_CATALOG_REFRESH_TTL_MS = 60_000;
 const FEATURE_HINT_DELAY_MS = 5_000;
+const PROMPT_DRAFT_SAVE_DELAY_MS = 300;
 
 export const START_HINTS = [
 	'Try "refactor @<filepath>"',
@@ -968,6 +981,8 @@ export interface InteractiveModeOptions {
 export interface InteractiveModeRunResult {
 	type: "agents_view" | "scoped_agents_view";
 	source: Pick<AgentConnectionState, "activeSessionId" | "sessionFile" | "sessionId" | "sessionName" | "cwd">;
+	/** A session for the agents view to select instead of the chat being left: the one an empty chat offered. */
+	select?: { sessionId: string };
 }
 
 export function formatAgentDepthLabel(depth: number | undefined, hasChildren: boolean): string | undefined {
@@ -1021,6 +1036,14 @@ export class InteractiveMode {
 	private onInputCallback?: (text: string | undefined) => void;
 	private submittedInputBehavior: "steer" | "followUp" = "steer";
 	private latestEditorPromptStash: PromptStash | undefined;
+	/** Pending write of the unsent prompt to disk, debounced while typing. */
+	private promptDraftTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Set once the editor text moved into the stash for the agents view, so it is not written twice. */
+	private promptDraftEditorInStash = false;
+	/** "Continue “<title>” (←)" while this new chat is empty and the folder's last session was recent. */
+	private continueHint: string | undefined;
+	/** The session the hint names, selected in the agents view that ← opens from this empty chat. */
+	private continueTarget: { id: string } | undefined;
 	private pendingSubmittedPromptStash: PromptStash | undefined;
 	private inputSubmissionGeneration = 0;
 	private inputSubmissionsPending = 0;
@@ -1331,10 +1354,69 @@ export class InteractiveMode {
 		}
 	}
 
+	/** Writes the unsent prompt to disk shortly after the last change, so a crash or a closed terminal keeps it. */
+	private schedulePromptDraftSave(): void {
+		if (!this.promptStashStore?.persistsDrafts || !this.promptStashSessionId) return;
+		if (this.promptDraftTimer) clearTimeout(this.promptDraftTimer);
+		this.promptDraftTimer = setTimeout(() => {
+			this.promptDraftTimer = undefined;
+			this.savePromptDraftNow();
+		}, PROMPT_DRAFT_SAVE_DELAY_MS);
+		this.promptDraftTimer.unref?.();
+	}
+
+	private savePromptDraftNow(): void {
+		if (this.promptDraftTimer) {
+			clearTimeout(this.promptDraftTimer);
+			this.promptDraftTimer = undefined;
+		}
+		const store = this.promptStashStore;
+		const sessionId = this.promptStashSessionId;
+		if (!store?.persistsDrafts || !sessionId) return;
+		// While a queued message is open for editing, the editor holds that message; the draft saved before stays.
+		if (this.queueSelection.isBrowsing) return;
+		const text = this.promptDraftEditorInStash ? "" : this.editor.getText();
+		store.saveDraft(sessionId, {
+			...(text.trim() ? { editor: this.snapshotPromptStash(text) } : {}),
+			state: this.promptStashState,
+			cwd: this.getCurrentCwd(),
+			...(this.connectionState?.sessionFile ? { sessionFile: this.connectionState.sessionFile } : {}),
+		});
+	}
+
+	/** Looks up, after the first frame, whether this empty chat should offer the folder's last session. */
+	private async loadContinueHint(): Promise<void> {
+		// ← reaches the session through the agents view, which only a daemon-backed chat has.
+		if (!this.options.returnToAgentsView || !this.isNewChat()) return;
+		const cwd = this.getCurrentCwd();
+		const info = await findSessionToContinue({
+			sessionDir: this.connectionState?.sessionDir ?? getSessionsDir(),
+			cwd,
+			currentSessionFile: this.connectionState?.sessionFile,
+		});
+		if (!info || !this.isNewChat()) return;
+		this.continueHint = formatContinueHint(info);
+		this.continueTarget = info;
+		this.ui.requestRender();
+	}
+
+	/** A new chat takes over what was typed, unsent, in this folder's last new chat that never sent a prompt. */
+	private adoptOrphanPromptDraft(): void {
+		const store = this.promptStashStore;
+		const sessionId = this.promptStashSessionId;
+		if (!store?.persistsDrafts || !sessionId || !this.isNewChat()) return;
+		if (this.promptStash !== undefined || this.editor.getText().trim()) return;
+		const adopted = store.adoptOrphanDraft(sessionId, this.getCurrentCwd());
+		if (!adopted) return;
+		this.promptStashState = adopted;
+		this.hydratePromptStash();
+	}
+
 	private bindPromptStashSession(sessionId: string): void {
 		if (!this.promptStashStore || this.promptStashSessionId === sessionId) {
 			return;
 		}
+		this.savePromptDraftNow();
 		this.releasePromptStashSession();
 		this.promptStashSessionId = sessionId;
 		this.promptStashState = this.promptStashStore.forSession(sessionId);
@@ -1622,8 +1704,10 @@ export class InteractiveMode {
 				verboseInstructions,
 				{
 					topPadding: true,
-					// The editor placeholder is the only "Try ..." hint; the splash never repeats it.
-					getHideStartHint: () => true,
+					// The editor placeholder is the only "Try ..." hint; the splash never repeats it. Its slot offers
+					// the folder's last session instead, while this chat is still empty.
+					getHideStartHint: () => !this.continueHint || !this.isNewChat(),
+					getStartHint: () => this.continueHint ?? "",
 				},
 			);
 			this.headerContainer.addChild(this.builtInHeader);
@@ -1694,7 +1778,9 @@ export class InteractiveMode {
 
 	async run(): Promise<InteractiveModeRunResult> {
 		await this.init();
+		this.adoptOrphanPromptDraft();
 		this.restorePromptStashOnOpen();
+		void this.loadContinueHint();
 
 		// Global, environment-scoped notices (app update, extension updates, tmux setup)
 		// belong on the agents view, not in a conversation. When the agents view already
@@ -1729,6 +1815,13 @@ export class InteractiveMode {
 
 		if (this.options.startupNotice) {
 			this.showWarning(this.options.startupNotice);
+		}
+		this.showRelaySignInExpiryOnce();
+
+		// A damaged auth.json that any Relay process set aside is said here once, by whichever start claims the notice.
+		const authCorruption = this.modelRegistry.authStorage.takeCorruptionNotice();
+		if (authCorruption) {
+			this.showWarning(formatAuthCorruptionNotice(authCorruption));
 		}
 
 		const modelsJsonError = this.modelRegistry.getError();
@@ -1892,6 +1985,10 @@ export class InteractiveMode {
 		}
 
 		const state = this.connectionState;
+		// ← from an empty new chat that offered the folder's last session lands on that session in the agents view,
+		// so Enter continues it. The empty chat itself is a draft the agents view does not list.
+		const continueTarget =
+			this.agentsViewRequest === "agents_view" && this.isNewChat() ? this.continueTarget : undefined;
 		return {
 			type: this.agentsViewRequest ?? "agents_view",
 			source: {
@@ -1901,6 +1998,7 @@ export class InteractiveMode {
 				sessionName: state?.sessionName,
 				cwd: state?.cwd ?? this.getCurrentCwd(),
 			},
+			...(continueTarget ? { select: { sessionId: continueTarget.id } } : {}),
 		};
 	}
 
@@ -2102,7 +2200,7 @@ export class InteractiveMode {
 						...(lastCheck && !claudePlanLine
 							? [{ label: "test", value: `${lastCheck.provider}: ${providerCheckResult(lastCheck)}` }]
 							: []),
-						{ label: "model", value: model ? `${model.name} (${model.provider})` : "not selected" },
+						{ label: "model", value: model ? modelNameWithProvider(model) : "not selected" },
 						...(capLine ? [{ label: "spend cap", value: capLine }] : []),
 						relayAccountRow(),
 						{ label: "config", value: getAgentDir() },
@@ -4827,6 +4925,9 @@ export class InteractiveMode {
 			if (text.length > 0 && !this.isApplyingQueueSelectionText) {
 				this.latestEditorPromptStash = this.snapshotPromptStashFrom(this.editor, text);
 			}
+			// Sent or cleared: forget the saved draft at once, so a kill right after sending cannot bring it back.
+			if (text.length === 0) this.savePromptDraftNow();
+			else this.schedulePromptDraftSave();
 			if (this.escapeRepeatAction && !this.isApplyingQueueSelectionText) {
 				this.clearEscapeRepeat();
 			}
@@ -4874,6 +4975,8 @@ export class InteractiveMode {
 		);
 		this.promptStashState.stash = { ...this.snapshotPromptStash(text), restoreOnOpen: true };
 		this.promptStashState.queuedStashes = existing.length > 0 ? existing : undefined;
+		this.promptDraftEditorInStash = true;
+		this.savePromptDraftNow();
 	}
 
 	private handlePromptStash(): void {
@@ -4890,6 +4993,7 @@ export class InteractiveMode {
 		}
 		this.promptStash = this.snapshotPromptStash(text);
 		this.editor.setText("");
+		this.schedulePromptDraftSave();
 		this.showStatus("Stashed prompt");
 	}
 
@@ -4909,7 +5013,8 @@ export class InteractiveMode {
 			this.editor.restorePasteSnapshot(stash.pasteSnapshot);
 		}
 		this.latestEditorPromptStash = this.snapshotPromptStash(this.editor.getText());
-		this.showStatus("Restored stashed prompt");
+		this.schedulePromptDraftSave();
+		this.showStatus("Your unsent message is back in the editor.");
 		return true;
 	}
 
@@ -4929,6 +5034,7 @@ export class InteractiveMode {
 		ordered.splice(insertAt === -1 ? ordered.length : insertAt, 0, stash);
 		state.stash = ordered.shift();
 		state.queuedStashes = ordered.length > 0 ? ordered : undefined;
+		if (state === this.promptStashState) this.schedulePromptDraftSave();
 	}
 
 	private retainStartupPromptDrafts(prompts: readonly InteractiveInitialPrompt[]): void {
@@ -4987,6 +5093,7 @@ export class InteractiveMode {
 		const ordered = [...retained, ...existing];
 		this.promptStashState.stash = ordered.shift();
 		this.promptStashState.queuedStashes = ordered.length > 0 ? ordered : undefined;
+		this.schedulePromptDraftSave();
 	}
 
 	private getPromptStashImages(text: string): readonly (readonly [number, ImageContent])[] {
@@ -6332,6 +6439,7 @@ export class InteractiveMode {
 					this.ui.terminal.setProgress(false);
 				}
 				this.turnStartedAt = undefined;
+				this.showRelaySignInExpiryOnce();
 				// Drops the loader; background subagents are shown by the tree, not the loader.
 				this.syncWorkingLoader();
 				if (this.streamingComponent) {
@@ -7661,6 +7769,7 @@ export class InteractiveMode {
 
 	private emergencyTerminalExit(): never {
 		this.isShuttingDown = true;
+		this.savePromptDraftNow();
 		this.unregisterSignalHandlers();
 		killTrackedDetachedChildren();
 		// The terminal is gone. Do not run normal shutdown because TUI and
@@ -9630,7 +9739,8 @@ export class InteractiveMode {
 				this.showStatus(`${server} is not connected.`);
 				return;
 			}
-			authStorage.logout(`mcp:${server}`);
+			const removed = authStorage.logout(`mcp:${server}`);
+			if (!removed.saved) this.showError(formatAuthRemoveFailure(removed.error));
 			await this.reloadAfterMcpChange(`Disconnected ${server}.`);
 			return;
 		}
@@ -10226,6 +10336,14 @@ export class InteractiveMode {
 		}
 
 		this.showError("Usage: /account [status|login|logout|reporting on|reporting off]");
+	}
+
+	/**
+	 * Once per expired Relay sign-in. The 401 may reach the daemon rather than this process, so this reads the
+	 * account file (core/relay-account/store.ts) instead of waiting for an event: at start and after each run.
+	 */
+	private showRelaySignInExpiryOnce(): void {
+		if (takeRelaySignInExpiryNotice()) this.showWarning(RELAY_SIGN_IN_EXPIRED_NOTICE);
 	}
 
 	private printRelayAccountStatus(status: RelayAccountStatus): void {
@@ -11099,6 +11217,7 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 	}
 
 	stop(options: { preserveAltScreen?: boolean } = {}): void {
+		this.savePromptDraftNow();
 		this.unregisterSignalHandlers();
 		this.clearCtrlCExitHint({ render: false });
 		this.clearEscapeRepeat();

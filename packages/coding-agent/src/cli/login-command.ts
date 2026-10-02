@@ -5,17 +5,19 @@
  * the agent as a prompt. It runs the device sign-in `relay upgrade` runs on a signed-out machine (relay-sign-in-here.ts),
  * with a welcome in front of it and the next steps after it.
  *
- * TWO SIGN-INS, NAMED APART. This one is optional and links the machine to a Relay account, so its plan and machines
- * show up at relayevals.com. The one a first run needs connects a model, and is `/login` inside relay; the welcome says
- * so, because the two are easy to take for each other.
+ * THREE SIGN-INS, NAMED APART. This one is optional and links the machine to a Relay account, so its plan and machines
+ * show up at relayevals.com. The one a first run needs connects a model: `/login` inside relay, or `relay login claude`
+ * for a Claude Pro/Max plan. Help, the welcome and a mistyped word all name the three, because they are easy to take for
+ * each other (SIGN_IN_FORMS in command-registry.ts).
  *
  * Only a person can approve a device code, so a run nobody is watching (a pipe, CI) is told what to run instead and asks
  * nothing of the network. A machine already signed in is told who it is signed in as, and how to switch.
  */
 
 import { APP_NAME } from "../config.js";
-import { loadRelayAccount } from "../core/relay-account/store.js";
+import { loadExpiredRelaySignIn, loadRelayAccount } from "../core/relay-account/store.js";
 import { type ClaudePlanLoginCommandOptions, runClaudePlanLoginCommand } from "./claude-plan-login.js";
+import { formatSignInForms } from "./command-registry.js";
 import { personAtTerminal, signInHere } from "./relay-sign-in-here.js";
 import type { TerminalSignInOutcome } from "./relay-sign-in-terminal.js";
 
@@ -43,17 +45,30 @@ export async function runLoginCommand(args: string[], options: LoginCommandOptio
 			...(options.error ? { error: options.error } : {}),
 		});
 	}
-	if (args.length > 0) {
-		throw new Error(`Usage: ${APP_NAME} login`);
-	}
 	const log = options.log ?? ((line: string) => console.log(line));
 	const error = options.error ?? ((line: string) => console.error(line));
+	if (args.length > 0) {
+		// The three sign-ins are easy to mix up; a wrong word gets all three, not a bare usage line.
+		error(`${APP_NAME} login does not know "${args.join(" ")}". The sign-ins are:`);
+		for (const line of formatSignInForms()) error(line);
+		return 1;
+	}
 
 	const account = loadRelayAccount();
 	if (account) {
 		log(`Signed in to Relay${account.githubLogin ? ` as @${account.githubLogin}` : ""}.`);
 		log(`To use another account, run \`${APP_NAME} logout\`, then \`${APP_NAME} login\`.`);
+		log(
+			`For a Claude Pro or Max plan, run \`${APP_NAME} login claude\`; for another model provider, use /login inside ${APP_NAME}.`,
+		);
 		return 0;
+	}
+
+	const expired = loadExpiredRelaySignIn();
+	if (expired) {
+		log(
+			`Your Relay sign-in${expired.githubLogin ? ` as @${expired.githubLogin}` : ""} expired: relayevals.com no longer accepts it. Signing in again replaces it.`,
+		);
 	}
 
 	if (!(options.interactive ?? personAtTerminal(env))) {
@@ -64,7 +79,7 @@ export async function runLoginCommand(args: string[], options: LoginCommandOptio
 
 	log("Sign in to Relay");
 	log(
-		`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login.`,
+		`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
 	);
 	// The privacy sentence the sign-in screen inside relay says too.
 	log("Signing in reports what each session costs to your account: counts and money, never your code.");

@@ -204,6 +204,15 @@ export function agentStatusChanged(previous: AgentStatus | undefined, next: Agen
 	return previous.summary !== next.summary || previous.taskState !== next.taskState;
 }
 
+function sameAgentStatus(previous: AgentStatus | undefined, next: AgentStatus): boolean {
+	return (
+		previous !== undefined &&
+		previous.summary === next.summary &&
+		previous.taskState === next.taskState &&
+		previous.basedOnMessageCount === next.basedOnMessageCount
+	);
+}
+
 function isSessionWorking(state: ActiveSessionState): boolean {
 	const session = state.runtime.session;
 	return session.isSessionActive;
@@ -366,8 +375,11 @@ export class DaemonSessionSummarizer {
 			};
 			const changed = previous?.summary !== status.summary || previous?.taskState !== status.taskState;
 			state.summaryState = status;
-			// Persist only settled idle statuses, never mid-stream.
-			if (!isWorking) {
+			// Persist only settled idle statuses, never mid-stream, and only when they
+			// differ from the one already on the branch. Without a summary model every
+			// sweep re-derived the same blank needs_input status and appended it again,
+			// every 25 s for as long as the session stayed loaded.
+			if (!isWorking && !sameAgentStatus(session.sessionManager.getLatestAgentStatus(), status)) {
 				try {
 					session.sessionManager.appendAgentStatus(status);
 				} catch {

@@ -16,11 +16,20 @@ import { isSessionBusy, type RunningDaemonProbe } from "./daemon-launch.js";
 
 /** Prompt for a yes/no answer at a TTY. Empty/anything-but-yes resolves false (default No). */
 export function promptYesNo(message: string): Promise<boolean> {
+	return promptYesNoWithDefault(message, false);
+}
+
+/** Prompt for a yes/no answer at a TTY; Enter picks `defaultYes`. */
+export function promptYesNoWithDefault(message: string, defaultYes: boolean): Promise<boolean> {
 	return new Promise((resolve) => {
 		const rl = createInterface({ input: process.stdin, output: process.stdout });
-		rl.question(`${message} [y/N] `, (answer) => {
+		rl.question(`${message} ${defaultYes ? "[Y/n]" : "[y/N]"} `, (answer) => {
 			rl.close();
 			const normalized = answer.trim().toLowerCase();
+			if (normalized === "") {
+				resolve(defaultYes);
+				return;
+			}
 			resolve(normalized === "y" || normalized === "yes");
 		});
 	});

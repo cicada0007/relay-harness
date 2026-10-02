@@ -28,9 +28,11 @@ import {
 	KernelBusyAfterInterruptError,
 	type KernelDiffDisplay,
 	type KernelManagerOptions,
+	KernelRequestNotDeliveredError,
 	type KernelSentAgentMessage,
 	type KernelShutdownOptions,
 	type KernelStartOptions,
+	KernelStoppedError,
 	liveKernels,
 	MAX_ATTACHMENT_DATA_CHARS,
 	MAX_LATE_SENT_AGENT_MESSAGE_HANDLERS,
@@ -133,6 +135,21 @@ function asReasonArray(value: unknown): { name: string; reason: string }[] {
 	});
 }
 
+class KernelStdinClosedError extends Error {
+	constructor() {
+		super("Kernel stdin is not connected");
+		this.name = "KernelStdinClosedError";
+	}
+}
+
+const KERNEL_GONE_WRITE_ERROR_CODES = new Set(["EPIPE", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END"]);
+
+function isKernelGoneWriteError(error: unknown): boolean {
+	if (error instanceof KernelStdinClosedError) return true;
+	const code = (error as NodeJS.ErrnoException | undefined)?.code;
+	return typeof code === "string" && KERNEL_GONE_WRITE_ERROR_CODES.has(code);
+}
+
 export class ReplKernelManager {
 	private readonly options: Pick<
 		KernelManagerOptions,
@@ -182,6 +199,8 @@ export class ReplKernelManager {
 	private pendingRestore = false;
 	private rebootstrapPromise?: Promise<boolean>;
 	private teardownInFlight = 0;
+	/** The kernel process died on its own; the next user cell reports that it ran on a fresh kernel. */
+	private kernelStoppedNotice = false;
 
 	constructor(options: KernelManagerOptions) {
 		this.options = {
@@ -332,6 +351,16 @@ export class ReplKernelManager {
 			this.kernelStderr += buf.toString();
 		});
 
+		// A write to a kernel that already died fails with EPIPE (or
+		// ERR_STREAM_DESTROYED). The write's own callback reports it to the caller;
+		// without a listener the stream's error event would also be thrown as an
+		// uncaught exception and take the whole worker down with it.
+		child.stdin?.on("error", (err) => {
+			if (this.child !== child) return;
+			this.appendKernelDiagnostic(`stdin error: ${err.message}`);
+			this.recoverFromUnexpectedStop();
+		});
+
 		child.on("error", (err) => {
 			if (this.child !== child) return;
 			this.appendKernelDiagnostic(`spawn error: ${err.message}`);
@@ -349,6 +378,7 @@ export class ReplKernelManager {
 			if (this.state !== "shutdown") {
 				this.appendKernelDiagnostic(`unexpected exit code=${code} signal=${signal}`);
 			}
+			if (this.recoverFromUnexpectedStop()) return;
 			this.state = "shutdown";
 			liveKernels.delete(this);
 			// This exit is part of an in-flight graceful shutdown(): that call owns the
@@ -548,6 +578,32 @@ export class ReplKernelManager {
 		this.state = "idle";
 	}
 
+	/**
+	 * A running kernel whose process died (or whose stdin broke) on its own:
+	 * fail the cell it was running, then settle at idle so the next call starts a
+	 * fresh kernel, restores the saved namespace and re-runs the runtime
+	 * bootstrap. Teardowns and protocol repairs own their kernel and are left
+	 * alone. Returns true when it took over the cleanup.
+	 */
+	private recoverFromUnexpectedStop(): boolean {
+		if (
+			this.state !== "running" ||
+			this.teardownInFlight > 0 ||
+			this.protocolRepairOwner !== undefined ||
+			this.flushingSnapshotForDispose
+		) {
+			return false;
+		}
+		this.kernelStoppedNotice = true;
+		this.pendingRebootstrap = true;
+		this.pendingRestore = true;
+		this.state = "shutdown";
+		liveKernels.delete(this);
+		this.cleanupResources("SIGKILL", new KernelStoppedError());
+		this.state = "idle";
+		return true;
+	}
+
 	private finishFailedProtocolRepair(owner: { superseded: boolean }, error?: unknown): void {
 		if (error) this.appendKernelDiagnostic(`protocol repair start failed: ${errorMessage(error)}`);
 		if (owner.superseded || this.protocolRepairOwner !== owner) return;
@@ -616,7 +672,7 @@ export class ReplKernelManager {
 	private writeLine(request: Record<string, unknown>): Promise<void> {
 		const stdin = this.child?.stdin;
 		if (!stdin || stdin.destroyed) {
-			return Promise.reject(new Error("Kernel stdin is not connected"));
+			return Promise.reject(new KernelStdinClosedError());
 		}
 		return new Promise<void>((resolve, reject) => {
 			stdin.write(`${JSON.stringify(request)}\n`, (error) => {
@@ -718,7 +774,18 @@ export class ReplKernelManager {
 
 	async execute(code: string, opts: ExecuteOptions = {}): Promise<ExecuteResult> {
 		await this.waitForProtocolRepair(opts.signal);
-		const result = await this.enqueueExecute(code, opts);
+		let result: InternalExecuteResult;
+		try {
+			result = await this.enqueueExecute(code, opts);
+		} catch (error) {
+			// The cell never reached the dead kernel, so it is safe to run it once on a fresh one.
+			if (!(error instanceof KernelRequestNotDeliveredError) || opts.signal?.aborted) throw error;
+			result = await this.enqueueExecute(code, opts);
+		}
+		if (this.kernelStoppedNotice && !opts.internal) {
+			this.kernelStoppedNotice = false;
+			result.kernelRestartedAfterStop = true;
+		}
 		// Refresh the on-disk snapshot after real work so a later resume (or a
 		// crash before graceful shutdown) revives the most recent namespace.
 		if (result.status === "ok") {
@@ -878,9 +945,9 @@ export class ReplKernelManager {
 			if (!opts.internal) {
 				this.lastCellCode = code;
 			}
+			const sendPromise = this.writeLine({ ...requestFields, id: requestId });
+			sendPromise.catch(() => undefined);
 			try {
-				const sendPromise = this.writeLine({ ...requestFields, id: requestId });
-				sendPromise.catch(() => undefined);
 				await Promise.race([sendPromise, result.promise.then(() => undefined)]);
 				if (this.activeExecution === execution && execution.status !== "aborted") {
 					await sendPromise;
@@ -888,6 +955,16 @@ export class ReplKernelManager {
 			} catch (error) {
 				if (this.activeExecution === execution) {
 					this.activeExecution = undefined;
+				}
+				// The write failed because the kernel process is gone: the request never
+				// reached it. Settle the kernel at idle so the caller can retry on a fresh one.
+				const sendError = await sendPromise.then(
+					() => undefined,
+					(writeError: unknown) => writeError,
+				);
+				if (isKernelGoneWriteError(sendError)) {
+					this.recoverFromUnexpectedStop();
+					if (this.state !== "shutdown") throw new KernelRequestNotDeliveredError();
 				}
 				throw error instanceof Error ? error : new Error(String(error));
 			}
@@ -1142,7 +1219,10 @@ export class ReplKernelManager {
 		await this.writeLine({ type: "interrupt", id: requestId });
 	}
 
-	private cleanupResources(killSignal: NodeJS.Signals = "SIGTERM"): void {
+	private cleanupResources(
+		killSignal: NodeJS.Signals = "SIGTERM",
+		activeExecutionError: Error = new Error("Kernel has been shut down"),
+	): void {
 		this.startGeneration++; // any teardown invalidates in-flight starts
 		this.clearSnapshotTimer();
 		this.lateSentAgentMessageHandlers.clear();
@@ -1150,7 +1230,7 @@ export class ReplKernelManager {
 		// Stale pre-teardown background output must not surface after a restart.
 		this.pendingBackgroundOutput = "";
 		this.pendingBackgroundOutputTruncated = false;
-		this.rejectActiveExecution(new Error("Kernel has been shut down"));
+		this.rejectActiveExecution(activeExecutionError);
 		const child = this.child;
 		this.child = undefined;
 		this.readyDeferred = undefined;

@@ -715,9 +715,12 @@ async function runStart(parsed: ParsedDaemonClientCommand): Promise<void> {
 async function runPsCommand(parsed: ParsedDaemonClientCommand): Promise<void> {
 	let reap = false;
 	let force = false;
+	let all = false;
 	for (const arg of parsed.positionals) {
 		if (arg === "--reap" || arg === "reap") {
 			reap = true;
+		} else if (arg === "--all") {
+			all = true;
 		} else if (arg === "--force" || arg === "-f") {
 			force = true;
 		} else {
@@ -725,7 +728,7 @@ async function runPsCommand(parsed: ParsedDaemonClientCommand): Promise<void> {
 		}
 	}
 	if (reap) {
-		await runReap(parsed.json, force);
+		await runReap(parsed.json, force, all);
 		return;
 	}
 	await runPs(parsed.json);

@@ -298,6 +298,7 @@ import { type BashOperations, createLocalBashOperations } from "./tools/bash.js"
 import { createAllToolDefinitions } from "./tools/index.js";
 import { IpythonKernelProvisioner } from "./tools/ipython.js";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.js";
+import { formatUnknownToolMessage } from "./unknown-tool-hint.js";
 import { addAssistantUsage, emptyUsage } from "./usage.js";
 import { SERPER_CREDENTIAL_ID, SERPER_ENV_VAR, WEBSEARCH_SKILL_NAME } from "./websearch-credential.js";
 
@@ -1566,6 +1567,13 @@ export class AgentSession {
 				throw new Error(`Extension failed, blocking execution: ${String(err)}`);
 			}
 		};
+
+		this.agent.unknownToolMessage = ({ toolCall, context }) =>
+			formatUnknownToolMessage(
+				toolCall.name,
+				(context.tools ?? []).map((tool) => tool.name),
+				getPythonSkillRuntimeInfo(this._modelVisibleSkills()).map((skill) => skill.importName),
+			);
 
 		this.agent.afterToolCall = async ({ toolCall, args, result, isError }) => {
 			const runner = this._extensionRunner;
@@ -6904,7 +6912,9 @@ export class AgentSession {
 				if (signal?.aborted) throw new Error("Update restart preparation cancelled");
 				await waitForPromiseOrAbort(this._agentEventQueue, signal, "Update restart preparation cancelled");
 				if (signal?.aborted) throw new Error("Update restart preparation cancelled");
-				this.sessionManager.flushNow();
+				// A chat nobody used is not restored after the update, so writing it now would only leave an empty
+				// session behind.
+				if (this.messages.length > 0 || this.sessionManager.hasUserContent()) this.sessionManager.flushNow();
 				return;
 			} finally {
 				commitFence.release();
@@ -7353,18 +7363,20 @@ export class AgentSession {
 	}
 
 	/**
-	 * When the provider refused the model the team chose, sets it aside, moves this session to the role's next candidate
-	 * and runs the turn again (D-60). A person's own choice is never replaced: their error is theirs to see.
+	 * When the provider refused the model, sets it aside so no new session starts on it. When the team chose the model,
+	 * also moves this session to the role's next candidate and runs the turn again (D-60). A person's own choice is never
+	 * replaced in the session: their error is theirs to see.
 	 */
 	private async _fallBackFromRefusedTeamModel(message: AssistantMessage): Promise<boolean> {
 		const role = this._teamRole;
 		const current = this.model;
-		if (!role || !current || this._fixedModel) return false;
+		if (!current) return false;
 		const refusal = modelRefusal(message);
 		if (!refusal) return false;
 		const refusedName = modelName(current);
 		const health = this._teamModelHealth();
 		health.hold(refusedName, refusal);
+		if (!role || this._fixedModel) return false;
 		this._refusedTeamModels.add(refusedName);
 		const next = await chooseTeamModel(role, {
 			registry: this._modelRegistry,
@@ -7420,6 +7432,9 @@ export class AgentSession {
 		this.agent.state.model = model;
 		this.sessionManager.appendModelChange(model.provider, model.id);
 		this.settingsManager.setDefaultModelAndProvider(model.provider, model.id);
+		// Chosen again by hand: try it again, and set it aside again only if the provider still refuses it.
+		const chosen = modelName(model);
+		this._teamModelHealth().release((name) => name === chosen);
 
 		this.setThinkingLevel(thinkingLevel);
 		this._clampServiceTierForModel(serviceTier);
@@ -10850,7 +10865,9 @@ export class AgentSession {
 		const { name: rawName, model: rawModel, thinking: rawThinking, tier: rawTier, ...unsupported } = kwargs;
 		const unsupportedKwargs = Object.keys(unsupported);
 		if (unsupportedKwargs.length > 0) {
-			throw new Error(`Unsupported rlm.run kwargs: ${unsupportedKwargs.sort().join(", ")}`);
+			throw new Error(
+				`Unsupported rlm.run kwargs: ${unsupportedKwargs.sort().join(", ")}. rlm.run accepts the prompt plus name, tier, model, and thinking; put any notes in the prompt.`,
+			);
 		}
 		const requestedSessionName = normalizeRequestedRlmSubagentSessionName(rawName);
 		const requestedModel = normalizeRequestedRlmSubagentModel(rawModel);

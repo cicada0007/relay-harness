@@ -57,6 +57,11 @@ afterEach(() => {
 	}
 });
 
+/** Leaves a full rewrite pending, as a torn append does, so the next flushNow replaces the live file. */
+function markRewritePending(mgr: SessionManager): void {
+	(mgr as unknown as { flushed: boolean }).flushed = false;
+}
+
 function createTempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-flush-test-"));
 	tempDirs.push(dir);
@@ -102,7 +107,7 @@ describe("SessionManager.flushNow", () => {
 		const before = readFileSync(file);
 		const tempPrefix = `.${basename(file)}.`;
 
-		mgr.appendMessage({ role: "user", content: "pending", timestamp: Date.now() });
+		markRewritePending(mgr);
 		fsMocks.writeFileSync.mockImplementationOnce((path, data, options) => {
 			fsMocks.actualWriteFileSync!(path, Buffer.from(String(data)).subarray(0, 12), options);
 			throw new Error("disk full");
@@ -128,7 +133,7 @@ describe("SessionManager.flushNow", () => {
 		fsMocks.chmodSync.mockClear();
 		fsMocks.renameSync.mockClear();
 
-		mgr.appendMessage({ role: "user", content: "pending", timestamp: Date.now() });
+		markRewritePending(mgr);
 		mgr.flushNow();
 
 		const tempPath = fsMocks.chownSync.mock.calls[0]?.[0];
@@ -164,7 +169,7 @@ describe("SessionManager.flushNow", () => {
 		});
 		fsMocks.renameSync.mockClear();
 
-		mgr.appendMessage({ role: "user", content: "pending", timestamp: Date.now() });
+		markRewritePending(mgr);
 
 		expect(() => mgr.flushNow()).toThrow(permissionError);
 		expect(fsMocks.renameSync).not.toHaveBeenCalled();

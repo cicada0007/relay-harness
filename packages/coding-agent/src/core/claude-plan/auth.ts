@@ -28,7 +28,7 @@ import { execFile, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { APP_NAME, getAgentDir, VERSION } from "../../config.js";
-import type { AuthStorage, ExternalCredential } from "../auth-storage.js";
+import type { AuthSaveResult, AuthStorage, ExternalCredential } from "../auth-storage.js";
 import type { ProviderCheck } from "../provider-check.js";
 import { buildClaudePlanEnv } from "./env.js";
 import {
@@ -467,6 +467,8 @@ export interface ClaudePlanSignInResult {
 	signedInNow: boolean;
 	/** Claude was downloaded by this sign-in. */
 	installed: boolean;
+	/** The marker works for this process but could not be written to auth.json; the caller says so. */
+	saveFailure?: Error;
 }
 
 /** Said when Claude on this computer is signed out and nobody is at a terminal to open the sign-in page. */
@@ -536,8 +538,15 @@ export async function signInToClaudePlan(options: ClaudePlanSignInOptions): Prom
 		if (problem) throw new ClaudePlanAuthError("wrong_credential", problem);
 		signedInNow = true;
 	}
-	options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
-	return { kind: "connected", status, executable, signedInNow, installed };
+	const saved = options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+	return {
+		kind: "connected",
+		status,
+		executable,
+		signedInNow,
+		installed,
+		...(saved.saved ? {} : { saveFailure: saved.error }),
+	};
 }
 
 /**
@@ -586,8 +595,8 @@ export function hasClaudePlanMarker(authStorage: Pick<AuthStorage, "get">): bool
 }
 
 /** Stops Relay using the Claude Code login. Claude Code itself stays signed in. */
-export function removeClaudePlanMarker(authStorage: AuthStorage): void {
-	authStorage.remove(CLAUDE_PLAN_PROVIDER);
+export function removeClaudePlanMarker(authStorage: AuthStorage): AuthSaveResult {
+	return authStorage.remove(CLAUDE_PLAN_PROVIDER);
 }
 
 export const CLAUDE_CODE_LOGOUT_QUESTION =

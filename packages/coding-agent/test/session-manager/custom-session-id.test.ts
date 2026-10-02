@@ -144,3 +144,24 @@ describe("SessionManager.newSession with custom id", () => {
 		expect(forked.buildSessionContext().messages).toHaveLength(1);
 	});
 });
+
+describe("SessionManager.open on a session file that was never written", () => {
+	it("keeps the id the file is named for, as a relaunched worker reopening an unused chat does", () => {
+		const dir = mkdtempSync(join(tmpdir(), "session-open-missing-"));
+		const first = SessionManager.create(dir, dir);
+		const id = first.getSessionId();
+		const path = first.getSessionFile()!;
+
+		const reopened = SessionManager.open(path, dir);
+		expect(reopened.getSessionId()).toBe(id);
+		expect(reopened.getSessionFile()).toBe(path);
+		reopened.appendMessage({ role: "user", content: "hello", timestamp: 1 });
+		expect((loadEntriesFromFile(path)[0] as { id?: string }).id).toBe(id);
+	});
+
+	it("makes a new id for a path not named after one", () => {
+		const dir = mkdtempSync(join(tmpdir(), "session-open-missing-"));
+		const reopened = SessionManager.open(join(dir, "notes.jsonl"), dir);
+		expect(reopened.getSessionId()).toMatch(UUID_V7_RE);
+	});
+});

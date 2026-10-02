@@ -85,6 +85,13 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 			...(options.interactive ? { runLogin: defaultClaudeInteractiveRunner } : {}),
 			progress: log,
 		});
+		if (result.saveFailure) {
+			// This process ends here, so a sign-in kept only in memory is no sign-in at all.
+			error(
+				`Relay couldn't save your sign-in: ${result.saveFailure.message}. Fix that, then run ${CLAUDE_PLAN_LOGIN_COMMAND} again.`,
+			);
+			return 1;
+		}
 		const check = await (options.checkConnection ?? checkClaudePlanConnection)({
 			agentDir,
 			env,
