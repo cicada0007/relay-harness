@@ -33,7 +33,7 @@ import { contentText, readSessionRecords, SESSION_LARGE_RECORD_BYTES, sniffRecor
 import { mapLimited } from "../../panel/state.js";
 import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
 import { getSessionArtifactPathForFile } from "../session-manager.js";
-import { chatStatus, type FleetChatStatus } from "./chat-status.js";
+import { type ChatWaitEvidence, chatStatus, type FleetChatStatus } from "./chat-status.js";
 import type { SnapshotExtension } from "./extensions.js";
 import { type FleetSnapshot, redactedText, sanitizeLine } from "./snapshot.js";
 
@@ -102,6 +102,11 @@ export interface ChatRecord {
 	createdAt?: number;
 	startedAt?: number;
 	lastActiveAt?: number;
+	/**
+	 * What the last message shows the agent waiting on: a question it ended its reply with, or an error that stopped the
+	 * turn. Any later message (a prompt, a tool's result) clears it. Never the text itself.
+	 */
+	waiting?: ChatWaitEvidence;
 }
 
 interface Held {
@@ -276,6 +281,7 @@ function addEntry(record: ChatRecord, entry: Record<string, unknown>): void {
 				if (text(message.model)) record.model = joinModel(text(message.provider), text(message.model));
 				record.costUsd += replyCost(message);
 			}
+			if (ACTIVITY_ROLES.has(role)) record.waiting = role === "assistant" ? waitingOn(message) : undefined;
 			if (ACTIVITY_ROLES.has(role)) active(record, timeOf(entry.timestamp));
 			return;
 		}
@@ -283,6 +289,23 @@ function addEntry(record: ChatRecord, entry: Record<string, unknown>): void {
 			// A status, a label, a thinking level, the queue's records: bookkeeping, and never activity.
 			return;
 	}
+}
+
+/**
+ * What a reply that ends a turn leaves its person: an error that stopped it, or a question as its last words. A reply
+ * that calls a tool has not ended its turn, and one stopped by the person (aborted) waits on nothing.
+ */
+function waitingOn(message: Record<string, unknown>): ChatWaitEvidence | undefined {
+	const stop = text(message.stopReason);
+	if (stop === "error") return "error";
+	if (stop !== "stop" && stop !== "length") return undefined;
+	const blocks = Array.isArray(message.content) ? message.content : [];
+	const last = [...blocks]
+		.reverse()
+		.find((block) => isObject(block) && block.type === "text" && text(block.text).trim().length > 0);
+	const words = isObject(last) ? text(last.text).trim() : "";
+	// The last sentence is a question: it ends with "?", maybe inside closing quotes, brackets or markdown emphasis.
+	return /\?[\s"'`)\]*_]*$/u.test(words) ? "question" : undefined;
 }
 
 /** The messages that are activity: a prompt, a reply, a tool's result, a command a person ran. */
@@ -300,7 +323,11 @@ function addLarge(record: ChatRecord, line: Buffer): void {
 			if (preview) record.firstLine = preview;
 		}
 	}
-	if (sniffed.role && ACTIVITY_ROLES.has(sniffed.role)) active(record, sniffed.at);
+	if (sniffed.role && ACTIVITY_ROLES.has(sniffed.role)) {
+		active(record, sniffed.at);
+		// Too big to read for what it waits on: no evidence, so no "needs you".
+		record.waiting = undefined;
+	}
 }
 
 function active(record: ChatRecord, at: number | undefined): void {
@@ -412,7 +439,7 @@ export async function readFleetSessions(input: FleetSessionsInput): Promise<Flee
 				title: chatTitle(record),
 				folder: chatFolder(record),
 				model: chatModel(held?.model ?? record.model),
-				status: chatStatus(held),
+				status: chatStatus(held, record.waiting),
 				costUsd: money(record.costUsd),
 				turns: record.turns,
 				startedAt: new Date(Math.min(startedAt, lastActiveAt)).toISOString(),

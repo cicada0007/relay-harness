@@ -132,8 +132,20 @@ describe("sanitizeLine", () => {
 				200,
 			),
 		).toBe("npm test failed: FAIL … > expiry see … and … (attempt 2 of 2)");
-		expect(sanitizeLine("broke in package.json:12, and `config.yaml`.", 200)).toBe("broke in …, and `…`.");
-		expect(sanitizeLine("C:\\work\\a and ~/secrets and .npmrc", 200)).toBe("… and … and …");
+		// A bare file name says which file, not where anything is on this machine: it is kept.
+		expect(sanitizeLine("Update SECURITY.md", 200)).toBe("Update SECURITY.md");
+		expect(sanitizeLine("broke in package.json:12, and `config.yaml`.", 200)).toBe(
+			"broke in package.json:12, and `config.yaml`.",
+		);
+		expect(sanitizeLine("fix .npmrc and .env loading", 200)).toBe("fix .npmrc and .env loading");
+		// Anything with a separator, a drive's path or a home folder is still a path.
+		expect(sanitizeLine("C:\\work\\a and D:/data and ~/secrets and ~ and ~dana/x and docs/SECURITY.md", 200)).toBe(
+			"… and … and … and … and … and …",
+		);
+		// Keys, emails and long runs go whatever their shape.
+		expect(sanitizeLine(`mail ann@corp.io token=abc123 ${"k".repeat(40)} SECURITY.md`, 200)).toBe(
+			"mail … token=… … SECURITY.md",
+		);
 		expect(sanitizeLine("Turn it on from relayevals.com, v0.6.92, $2.50, gpt-5.6.", 200)).toBe(
 			"Turn it on from relayevals.com, v0.6.92, $2.50, gpt-5.6.",
 		);

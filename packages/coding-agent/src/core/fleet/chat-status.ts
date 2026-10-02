@@ -15,10 +15,22 @@ export type ChatLiveSummary = Pick<
 > & { taskState?: SessionSummary["taskState"] };
 
 /**
+ * What the chat's own file shows the agent stopped at, the evidence "needs you" rests on: a question it asked its
+ * person as the last thing it said, or an error that stopped its turn. Read from the session file (`sessions.ts`).
+ * Relay has no approval waits today; one would be evidence here too.
+ */
+export type ChatWaitEvidence = "question" | "error";
+
+/**
  * A chat's status from what its daemon says, or `closed` when no worker holds it. The one formula the snapshot and the
  * daemons' wake-ups both use, so a sync is woken exactly when the status it sends would change.
+ *
+ * "NEEDS YOU" ONLY ON EVIDENCE. An idle chat is `needs_you` only when `waiting` says what it waits on; otherwise it is
+ * `idle`. The summarizer's verdict is not evidence: it falls back to "needs input" whenever it cannot tell (no model to
+ * ask, an answer it cannot read, a chat with nothing in it), so trusting it listed an empty chat as needing its person.
+ * The daemons' wake-ups pass no evidence; they wake a sync when a turn starts or ends, and that sync reads the file.
  */
-export function chatStatus(summary: ChatLiveSummary | undefined): FleetChatStatus {
+export function chatStatus(summary: ChatLiveSummary | undefined, waiting?: ChatWaitEvidence): FleetChatStatus {
 	if (!summary || summary.activeSessionId === undefined) return "closed";
 	if (
 		summary.isStreaming ||
@@ -29,8 +41,7 @@ export function chatStatus(summary: ChatLiveSummary | undefined): FleetChatStatu
 	) {
 		return "working";
 	}
-	// The summarizer's verdict on an idle chat: a question, an approval or an error the agent stopped at.
-	return summary.taskState === "needs_input" ? "needs_you" : "idle";
+	return waiting === "question" || waiting === "error" ? "needs_you" : "idle";
 }
 
 /** A row of a daemon's roster, as far as the chat list goes. */

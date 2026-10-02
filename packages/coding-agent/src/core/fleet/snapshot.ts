@@ -498,8 +498,9 @@ async function fleetConnections(
 
 /**
  * One line of text with path-like tokens, credentials and email addresses replaced by "…", cut to `max` characters. A
- * token is path-like when it holds a slash or a backslash, starts with `~` or a dot followed by a name, or ends in a
- * file extension (`src/a.ts`, `/srv/x`, `./x`, `package.json:12`). A credential is anything `relay export` blanks,
+ * token is path-like when it holds a slash or a backslash, or starts with `~` (`src/a.ts`, `/srv/x`, `./x`,
+ * `C:\work`, `~/notes`). A bare file name is not a path and is kept: "Update SECURITY.md" stays as written, since
+ * it says which file and not where anything is on this machine. A credential is anything `relay export` blanks,
  * a JSON Web Token, a value after `password=`, `token=`, `api_key:` and the like, or any unbroken run of 32 token
  * characters; no word of a title is that long, and every key is.
  */
@@ -517,22 +518,9 @@ export function sanitizeLine(text: string, max: number, keep: readonly string[] 
 	return cap(line, max);
 }
 
-const FILE_EXTENSIONS = new Set(
-	[
-		"ts tsx mts cts js jsx mjs cjs json jsonl md mdx txt log yaml yml toml ini cfg conf env lock",
-		"py rb go rs java kt kts scala swift m mm c h cc cpp cxx hpp cs fs php pl lua r dart ex exs erl clj",
-		"sh bash zsh fish ps1 bat cmd sql css scss sass less html htm xml svg vue svelte astro",
-		"gradle pem key crt csv tsv pdf png jpg jpeg gif webp zip tar gz tgz patch diff db sqlite",
-	]
-		.join(" ")
-		.split(" "),
-);
-
+/** A path: anything with a separator (a drive letter's path has one too), or a home-folder path. */
 function isPathLike(token: string): boolean {
-	if (token.includes("/") || token.includes("\\")) return true;
-	if (/^~|^\.[A-Za-z0-9_]/u.test(token)) return true;
-	const match = /\.([A-Za-z][A-Za-z0-9]{0,9})(?::\d+){0,2}$/u.exec(token);
-	return match !== null && match.index > 0 && FILE_EXTENSIONS.has((match[1] ?? "").toLowerCase());
+	return token.includes("/") || token.includes("\\") || token.startsWith("~");
 }
 
 /** Credential shapes and email addresses, as a line of text can hold them. */
