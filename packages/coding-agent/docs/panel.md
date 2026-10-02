@@ -219,7 +219,7 @@ A draining run shows **draining: the running attempt finishes**, and Message sta
 
 `POST /api/queues/<owner>/<name>/runs/<id>/pause`, `resume`, `message` (`{text, taskId?}`) and `stop` are the header's routes, and `POST /api/queues/<owner>/<name>/pause` is the queue's drain. Each needs the panel's session like every other route.
 
-There is no pause now from relayevals.com: its Drain (`/control/fleet`) and Pause all (`/control/brakes`) drain, and the running attempt finishes, as their copy says. A remote pause now is a later option: it needs a new command on relayevals.com.
+There is no pause now from relayevals.com: its Drain and Pause all, on the Queue page (`/control/queue`), drain, and the running attempt finishes, as their copy says. A remote pause now is a later option: it needs a new command on relayevals.com.
 
 ### Runs on Free
 
@@ -280,7 +280,7 @@ Tokens come from the same attempt records, each counted on the day it ended, for
 
 `GET /api/usage?from=2026-09-01&to=2026-09-18&group=model` answers the same; `group` is `day`, `repo` or `model`. The range and each row carry `tokens`: `buckets` (absent when no attempt there recorded any), `counted` and `unknown`.
 
-With [remote sync](remote.md) on, relayevals.com/control/usage shows this page's last 30 days by model, with the price sheet, and its Runs page shows each run's turns, budgets that bound and tokens: the figures this machine sends, never worked out again.
+With [remote sync](remote.md) on, relayevals.com/control/usage shows this page's last 30 days by model, with the price sheet, and its Agents page, under Done (`/control/agents?show=done`), shows each run's turns, budgets that bound and tokens: the figures this machine sends, never worked out again.
 
 ### Fleet
 
@@ -377,7 +377,7 @@ Every change made from the panel, newest first, with before and after where ther
 ### Settings
 
 - The Relay account, with sign-out, which asks relayevals.com to revoke the machine's token as `relay logout` does.
-- The plan this machine is on, as `relay plan` says it, and where it changes. On Free, **Upgrade** opens the page `relay upgrade` opens, in a new tab; on a paid plan, **Your plan** opens the plan page `relay downgrade` opens. The panel names no price and takes no payment ([Plans](plans.md)). On a machine not signed in to Relay, Upgrade signs it in first, on the page: the code, a button that opens the sign-in page and one that copies the code, and the wait. Once it is signed in, the Upgrade link takes its place. A machine that has not yet heard from Relay which plan its account is on says so under the link.
+- The plan this machine is on, as `relay plan` says it, and where it changes. On Free, **Upgrade** opens the page `relay upgrade` opens, in a new tab; on a paid plan, **Your plan** opens relayevals.com's Billing page (`/control/billing`), which `relay downgrade` opens too. The panel names no price and takes no payment ([Plans](plans.md)). On a machine not signed in to Relay, Upgrade signs it in first, on the page: the code, a button that opens the sign-in page and one that copies the code, and the wait. Once it is signed in, the Upgrade link takes its place. A machine that has not yet heard from Relay which plan its account is on says so under the link.
 - The relayevals.com control room (relayevals.com/control): whether this machine syncs with it and takes its commands, the last sync and its error, and switches for both. See [Remote sync](remote.md).
 - Retention, and what is older than it in each repository, with Prune now.
 - Integrations: GitHub, sandboxed checks, environment keys.

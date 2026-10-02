@@ -41,10 +41,10 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its ceilings and the ones in force;
   - how many pull requests are open, and this month's spend.
 - **Each task** (every waiting, running and parked task, and those finished in the last 30 days, up to 300 per repository):
-  - its id, the first line of its title (with anything that looks like a path replaced by "…"), its status and priority;
+  - its id, the first line of its title (with anything that looks like a path replaced by "…": anything holding a `/` or a `\`, or starting with `~`; a bare file name such as `SECURITY.md` is kept), its status and priority;
   - its attempts, budgets, spend and turns, and the tier and model it runs on;
   - its pull request link, and the task it builds on or was split from;
-  - how its last attempt ended, and why it was parked, as one line with anything that looks like a file path replaced by "…";
+  - how its last attempt ended, and why it was parked, as one line with anything that looks like a path replaced by "…";
   - the latest turn and spend of a running attempt.
 - **Each run** (the last 50 per repository): its id, state, start and finish times, why it stopped, how many tasks it verified, parked and cancelled, its spend, the models it used, and how many tasks it touched. Also, from its attempt records, the numbers the panel's Runs table shows beside its spend:
   - the turns its attempts used;
@@ -56,11 +56,16 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - **Ceilings:** the organization's turns and spend per task, spend per day and month, autonomy level, and retention.
 - **The Overview's four indicators**, with their counter-indicators, as the panel shows them. The task horizon goes without its number for now: relayevals.com cannot show it yet, so the site sees its counter and whether it is measured.
 - **Models:** the default model, the tiers, which providers are connected and how (a subscription, a key or the environment; never the key), and how each model has done.
+- **Connections** (see [Connections](#connections-keys-mcp-servers-and-environment-variables)): names and statuses only.
+  - each AI provider: its id and name, whether it is connected and how (a subscription sign-in, a saved key or an environment variable, and that variable's NAME), whether a key can be saved for it from relayevals.com and whether its sign-in can be opened on this machine, and its latest real check (worked or not, when, and the provider's words with anything that looks like a key replaced by "…");
+  - each MCP server: its name, http or stdio, its ORIGIN (scheme, host and port, never the path or query, where tokens hide), whether it signs in, uses a token or neither, its status from a real check, its number of tools, and when it was checked. A stdio server's command and arguments are never sent;
+  - each environment variable: its name, its scope (all repositories, or one `owner/name`) and when it was set;
+  - while control is on, the public half of this machine's connections key, signed by the key this machine signed in with.
 - **The router:** whether this machine's plan includes it; for each tier, whether you set it, Relay chose it or it is the default model, the model it uses and its list best first; and spend by role, the Decider's and the workers', for the last 30 days and the last 50 runs (by run id), with what the same tokens would cost at the frontier model's list prices (dated by the price sheet). Model names here are only ids from Relay's own model catalogue: a model you define in `models.json` is sent as "set" without its name. No token counts are sent, only dollars.
 - **Learning:** whether it is on, and how many entries, snapshots and recent refinements there are.
 - **Experiments:** each study's id, task count, dates, and each arm's runs, resolved rate and interval, and spend.
 - **Command results:** for each command applied or refused since the last snapshot, its id, the result, and a one-line message in Relay's words.
-- **Sandboxes:** for each repository, the key of the sandbox template a check of its base branch would use now (a SHA-256 of its lockfiles, `initialize` and runtime, worked out from this machine's git, never by asking a sandbox), or why there is none (no blueprint, no base branch here, a blueprint that does not read); and, over the last 30 days, how many checks ran in a Relay sandbox, how many ran on this machine instead, and how many of those because the minutes ran out. relayevals.com's Sandboxes page uses them to mark a stored template stale. Why a check ran on this machine is not sent.
+- **Sandboxes:** for each repository, the key of the sandbox template a check of its base branch would use now (a SHA-256 of its lockfiles, `initialize` and runtime, worked out from this machine's git, never by asking a sandbox), or why there is none (no blueprint, no base branch here, a blueprint that does not read); and, over the last 30 days, how many checks ran in a Relay sandbox, how many ran on this machine instead, and how many of those because the minutes ran out. relayevals.com's Usage page (`/control/usage`) uses them to mark a stored template stale. Why a check ran on this machine is not sent.
 - **Schedules:** every `relay schedule` entry and `/heartbeat` the daemons hold (the agent's own heartbeats for its subagents are left out), and each repository that ran unattended in the last 30 days, up to 50 in all:
   - its id (a repository's is its `owner/name`), its kind (once, cron, repeating, heartbeat or unattended queue run) and status;
   - when it fires next and fired last, how many times it has, and when a live unattended run stops starting tasks;
@@ -72,7 +77,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its title: the name you gave it, or else the first line of its first prompt, with anything that looks like a path, a key or an email address replaced by "…", at most 120 characters;
   - its folder: the GitHub `owner/name` of the repository it worked in, or else the folder's own name (`~` for your home folder), never its path;
   - the model it uses now, as `provider/id`;
-  - its status: **working** (a turn is running), **needs you** (the agent stopped for a question, an approval or an error), **idle** (ready for your next message) or **closed** (no daemon holds it);
+  - its status: **working** (a turn is running), **needs you** (only on evidence: its last reply asks you a question, or an error stopped its turn), **idle** (ready for your next message, including a chat with nothing to go on) or **closed** (no daemon holds it);
   - its spend so far and how many prompts you sent;
   - when it started and when it was last active (its newest message), and whether it is archived;
   - and, once for the list, how many subagent sessions those chats ran.
@@ -88,7 +93,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - a prompt, a message sent to a task, or anything a session wrote, apart from a chat's title with `--share-chats`: never a chat's messages, its other lines, tool output, code or diffs;
 - a scheduled prompt, its schedule as written, the session it prompts, its folder or its last error;
 - what a learning entry says;
-- a key, token or password.
+- a key, token or password, an environment variable's value, an MCP server's URL path or query, or a stdio server's command.
 
 The snapshot is limited to 512 KB. When a machine has more than fits, the oldest finished tasks go first, then the oldest runs; the counts stay whole.
 
@@ -105,8 +110,12 @@ relayevals.com refuses a whole snapshot that carries a field it does not know, s
   - `remote.pid`: the agent's process id;
   - `remote.log`: its output.
   - `remote-nudge`: an empty file whose time says something changed, so a sync does not wait for the timer.
+  - `notices.jsonl`: one line per connection change it applied, which every running `relay` shows once;
+  - `mcp-checks.json`: each MCP server's latest real check (a hash of the credential, never the credential);
+  - `connections.json`: Linear or Notion added from the site and waiting for a sign-in, and when the connections block last changed;
+  - `relay-account/connections-key.pem`: the private half of the connections key (mode 0600).
 - `relay remote status` shows whether sync and control are on, whether chats are shared (`chats    shared (titles only)` or `not shared`), the account, whether the agent is running, when the last sync was, the last error, and how many command results are waiting to be sent.
-- **It also syncs when something happens**, not only every 30 seconds: when a session ends, when `/refine` writes, when a schedule is added, named or cancelled, and, while chats are shared, when a chat starts, stops or changes status, or sharing is turned on or off. Those happen in other processes, so each touches `remote-nudge` in the agent folder and the agent notices. A machine with no sync agent running writes nothing at all.
+- **It also syncs when something happens**, not only every 30 seconds: when a session ends, when `/refine` writes, when a schedule is added, named or cancelled, when a connection changes in a terminal (`/login`, `relay login claude`, `/mcp add|login|logout|remove`, `relay mcp add|remove`, `relay env set|rm`), and, while chats are shared, when a chat starts, stops or changes status, or sharing is turned on or off. Those happen in other processes, so each touches `remote-nudge` in the agent folder and the agent notices. A machine with no sync agent running writes nothing at all.
   - **A burst is one sync.** The file says "something changed", never how often, so ten events while the agent is waiting wake it once.
   - **And never faster than every 20 seconds.** relayevals.com takes 20 syncs per 5 minutes from a machine; the floor holds this agent to 15, whatever happens on the machine. An event under the floor is not lost: the next sync carries it, because a snapshot is the whole machine and not a list of changes.
   - **While the site is down, the timer is the only clock.** Events do not shorten a backoff, so an outage and a busy machine together cannot become a tight retry loop.
@@ -144,6 +153,50 @@ Every command, applied or refused, is one line in the panel's audit log (`~/.rel
 The Audit page of `relay panel` shows these lines with the rest. relayevals.com keeps its own record of who sent what.
 
 Each result is kept on disk until a snapshot carries it, so a crash between applying a command and reporting it loses nothing.
+
+## Connections: keys, MCP servers and environment variables
+
+The Connections page at relayevals.com/control shows this machine's AI providers, MCP servers and environment variables, and, with control on, changes them. A change made there shows in every `relay` running on this machine within about a minute, and a change made in a terminal shows there within about 30 seconds.
+
+### How a secret gets here
+
+A key, an MCP server's token or address, or an environment variable's value is typed in your browser and **sealed there to this machine**:
+- This machine has its own key for this, an X25519 key pair made the first time it is needed. The private half stays in `relay-account/connections-key.pem` (mode 0600) and never leaves this machine.
+- The public half goes in the snapshot, signed with the key this machine registered when it signed in to Relay. relayevals.com checks that signature against the key it registered, and your browser checks it again before sealing, so someone holding only a stolen sign-in token cannot swap in a key of their own.
+- Your browser encrypts the secret to that public key (X25519, HKDF-SHA256, AES-256-GCM), bound to what it is for: the provider, the variable and its scope, or the MCP server. A secret sealed for one cannot be opened as another.
+- relayevals.com stores and relays the sealed secret only. It never has the plaintext, and it clears the sealed copy once the machine has answered or the command expired.
+- This machine opens it, saves it where it belongs (the provider's key in Relay's sign-in store, the rest in [`environment.json`](environment.md)), and never writes it to a log, the audit log, a command result or a notice. If it does not open, the command is refused: "That secret was encrypted for a different key on this Mac. Reload the page and send it again."
+
+**What this does not protect against.** It keeps your secrets off relayevals.com's servers and out of its database. It is not a defence against a relayevals.com that has been taken over completely and serves your browser altered JavaScript, which could read what you type before it is sealed. If that is in your threat model, type secrets on the machine instead: `/login`, `relay env set`, `relay mcp add`.
+
+### The commands
+
+All are refused while control is off; none depends on the plan.
+
+| Command | What this machine does | What it answers |
+|---|---|---|
+| Add or replace an AI provider's key (Anthropic, OpenAI, Google) | opens it, saves it as `/login` would, and asks the provider for its model list with it (no tokens spent) | "OpenAI key saved and working." or "Saved, but OpenAI refused it: …" |
+| Disconnect a provider | removes the saved key, never a sign-in | "OpenAI key removed." |
+| Sign in to a provider on this machine | opens the provider's sign-in page in this machine's browser; only for a sign-in that needs nothing else (ChatGPT's). Claude Pro/Max signs in through Claude's own program in a terminal (`relay login claude`), and a device-code sign-in needs its code read off the screen, so neither is offered. | "Opened … sign-in in the browser on studio. Finish it there." |
+| Add an MCP server (https, or http to this machine) | its address arrives encrypted like a key, since an address can carry a secret in its path or query; the page shows and sends only its origin, and an address whose origin is not that one is refused ("That address does not match what the page showed. Reload the page and send it again."). Then it saves it; a token goes to `environment.json` as `RELAY_MCP_<NAME>_TOKEN` and the server reads it through `bearerTokenEnvVar`; a server that signs in opens its sign-in here | "Added docs. It answers with 12 tools." |
+| Connect Linear or Notion | opens the built-in integration's sign-in here; Relay knows their addresses, so none is sent | "Added Linear. Opened Linear sign-in in the browser on studio. Finish it there." |
+| Sign in to an MCP server | runs its OAuth sign-in (the browser comes back to this machine on localhost); it waits up to 10 minutes and never holds up syncing | "Opened … sign-in in the browser on studio. Finish it there." |
+| Remove an MCP server | removes it, its sign-in and its saved token. A stdio server was added in a terminal and is removed there. | "Removed docs." |
+| Add, replace or remove an environment variable | saves or removes it in `environment.json` | "DATABASE_URL saved for octo/app." |
+
+Each one is a line in the audit log as `remote.<action>`, with the provider, server or variable's name as its target and nothing else.
+
+### Real checks, never a guessed status
+
+- A provider is "connected" when this machine holds a sign-in, a key or an environment variable for it, or `models.json` gives it a key ("other"). Its check is the latest real one: the model-list request after a key arrives from the site, or the test `/login` and the panel run.
+- A key that fails its check is kept, so you can see it and replace it, but it changes nothing about which model runs: its provider's models are set aside for the model team and for a new chat's model until a check of that provider passes or the key is removed. Pinned tiers and the default model are never changed by a key.
+- An http MCP server is asked `initialize` and `tools/list` with the credential a chat would send: when it is added or changed, after its sign-in, and at most every 15 minutes after that, in the background. Its status is "connected" (with its tools) only on that answer; "needs sign-in" when it has no sign-in or refused it; "failed" with the reason otherwise; "unchecked" until a check has run. A stdio server is never started to check it, so it stays "unchecked".
+
+### Telling the terminal
+
+An ack or a notice names this machine as the page does: the label you gave it (`relay remote on --label`), else the name its Relay sign-in registered.
+
+Every change applied from the site, and every sign-in it started that finishes, is one line in `notices.jsonl`. Every running `relay` shows each line once ("relayevals.com: OpenAI key saved and working") and picks the change up without a restart: a provider's sign-ins are read again, MCP servers reload (after the running turn, if one is running), and environment variables reach the next command on their own.
 
 ## Reading your machines from a program
 

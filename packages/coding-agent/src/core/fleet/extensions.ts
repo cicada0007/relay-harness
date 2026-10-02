@@ -27,6 +27,7 @@
  * value to the one every site takes rather than deleting the key (`team-autonomy.ts`).
  */
 
+import { CONNECTIONS_EXTENSION } from "../connections/snapshot.js";
 import { ROUTER_EXTENSION } from "./router.js";
 import { SANDBOX_EXTENSION } from "./sandbox.js";
 import { SCHEDULES_EXTENSION } from "./schedules.js";
@@ -51,6 +52,7 @@ export const SNAPSHOT_EXTENSIONS: readonly SnapshotExtension[] = [
 	ROUTER_EXTENSION,
 	TEAM_AUTONOMY_EXTENSION,
 	SESSIONS_EXTENSION,
+	CONNECTIONS_EXTENSION,
 ];
 
 /** How long extensions a site refused stay out before they are offered again. */

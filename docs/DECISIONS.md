@@ -932,9 +932,10 @@ This reverses two earlier rules: D-53's "run detail stays on the machine that ra
   - repository names, and each task's title (its first line, with anything that looks like a path replaced by "…");
   - statuses, priorities, attempts, budgets, turns and spend;
   - a one-line parked reason, with anything that looks like a path replaced by "…";
+  - *Amended 3 Oct 2026 (Connections end-to-end):* "looks like a path" means it holds a `/` or a `\`, or starts with `~`. A bare file name is not a path and is kept ("Update SECURITY.md" was sent as "Update …"): it names a file, not where anything is on the machine. Keys, emails and long runs are still blanked whatever their shape.
   - run outcomes, models and pull request links;
   - ceilings, autonomy, the four indicators, benchmark rates, learning counts, and the machine's version and platform.
-- **What is never sent:** briefs, prompts, run logs, check output, diffs, file names or paths, blueprint commands, secrets, reports, and what refine learned. Pages say where that text is: `relay panel` on the machine.
+- **What is never sent:** briefs, prompts, run logs, check output, diffs, file paths, blueprint commands, secrets, reports, and what refine learned. Pages say where that text is: `relay panel` on the machine.
 - **Commands** (`relay remote on --control`, off unless turned on).
   - The site stores a command for a machine it may see, checked against that machine's latest snapshot. The machine collects it on its next sync and applies it through the same functions as `relay panel` (now shared in `core/fleet/actions.ts`), refusing what the engine refuses.
   - The machine refuses commands older than 10 minutes, writes each one to its own audit log, and reports `applied` or `refused` on the next sync. The site shows every command and its outcome under Audit.
@@ -1409,3 +1410,41 @@ Decided 2 Oct 2026, after the founder sent SIGTERM to the background daemon in a
 **Consequence.** SIGKILL by a person cannot be told from a crash, so it does not stop the daemon. The documented ways to stop it are `relay shutdown`, `relay daemon shutdown` and SIGTERM, SIGINT or SIGHUP.
 
 Amended the same day, after verifying 0.6.104: two clients that start the daemon in the same second launch two supervisors; one serves and the other waits up to about 15 s for the socket lock. If the serving one was stopped on purpose in that time, the waiting one took the lock and kept serving with no workers. A deliberate stop now also writes a "stopped" record (when the stop began, 60 s) that a clean stop keeps, unlike the stop marker. A supervisor that gets the lock checks it: a stop (record or stop marker) that began after this supervisor's process started means it was launched for the daemon that was just stopped, so it stands down and exits 0. One launched after the stop began (Relay run again) serves and removes the record once ready. A crash writes neither, so a waiting supervisor still takes over and adopts the workers. Comparing launch time with the stop's start keeps one rule for both "was waiting" and "started later" without the stopping supervisor having to know who is waiting.
+
+## 2026-10-03
+
+### D-68 Connections: secrets typed on relayevals.com are sealed to the machine, and the machine says what is connected
+
+Decided 3 Oct 2026, from the founder's choices for the cut-down /control (Connections contract, harness half).
+
+**Context.** The founder wants AI provider keys, MCP servers and his product's environment variables managed from the dashboard as well as the terminal, a change on either side shown on the other, and to be told it is connected. Relay had no environment store, no MCP status anyone read, and no way for the sync agent to tell a running terminal anything.
+
+**Decision.**
+- **Secrets are sealed in the browser to the machine.** An X25519 "connections key" per machine (`relay-account/connections-key.pem`, 0600), its public half in the snapshot signed by the producer key; X25519 + HKDF-SHA256 + AES-256-GCM, bound to action and target. relayevals.com relays ciphertext only. A shared test vector is pinned in both repositories. The docs say plainly that this does not defend against a fully compromised relayevals.com serving altered JavaScript.
+- **A `connections` snapshot extension** carries names and statuses only: providers (how connected, the env var NAME, can a key be set, can a sign-in be opened, the latest real check), MCP servers (origin only, never path or query; stdio never checked and never its command), environment variable names and scopes, and the signed key only while control is on.
+- **Eight new fleet actions** (`connection.key.set|remove`, `connection.signin`, `mcp.add|signin|remove`, `env.set|remove`), refused while control is off, args checked again on the machine, audited by name only.
+- **A new environment store**, `<agentDir>/environment.json` (0600, atomic, locked), repo scope over global over inherited. The kernel is told where it is and reads it again before each cell and each shell command (`rlm/environment.py`), so a running chat needs no restart; `!command` reads it per command; a queue run passes it to its checks, which then run on the machine and never in a sandbox. Never used for Relay's own provider sign-in. `relay env set|list|rm`; a value is never an argument.
+- **Status comes from real checks.** A key from the site is checked with the provider's own model list (no tokens); an http MCP server with `initialize` + `tools/list`, on change, after sign-in, then at most every 15 minutes, in the background.
+- **The terminal is told** through `<agentDir>/notices.jsonl`; every running TUI shows each notice once and picks the change up (auth re-read; MCP reload, after the turn if one is running). Terminal-side changes nudge a sync.
+
+**Where code reality changed the contract.**
+- The provider check is a new model-list request (`connections/provider-key-check.ts`), not `provider-check.ts`, which sends a small completion and so spends tokens. Its result goes in the same `provider-checks.json`.
+- `environment.json` also holds `updatedAt` (same shape, ISO times) beside `global` and `repos`, for "when each was set".
+- A stdio MCP server gets a store variable only when its `--env CHILD=SOURCE` names it, as it gets the shell's today; it never receives every secret by default.
+- `connection.signin` is offered only where the provider's own sign-in needs nothing but this machine's browser (ChatGPT's localhost callback). Claude Pro/Max signs in through Claude's own program in a terminal, and device-code sign-ins need a code read off the screen, so `canSignIn` is false for them.
+- MCP OAuth needs an https address, so `mcp.add` with `auth: "oauth"` refuses plain http, loopback included.
+- Ack messages keep a repository's `owner/name` (it would otherwise read as a path and be blanked): the machine marks it, and only that exact shape is kept.
+- An MCP server whose name is not `[a-z0-9][a-z0-9_-]*` (≤ 32) is left out of the block and stays terminal-only.
+
+**Amended the same day (lead review of #161).**
+- A provider's 401 or 403 body is never used: OpenAI's quotes part of the key back ("sk-…abc*****wxyz"), which scrubbing the whole key misses. Those say only "the key was not accepted (401)"; any other failure keeps the provider's words through the snapshot's redaction.
+- Names that change how programs start are refused for `relay env set` and `env.set` alike: `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PYTHONHOME`, `PERL5OPT`, `RUBYOPT`, and `DYLD_*`, `LD_*`, `RELAY_*`. The kernel never applies them either. `RELAY_MCP_<NAME>_TOKEN` is written by Relay only, and may be removed.
+- A queue run says plainly when its checks run on the machine because of the person's variables; a global variable does this for every repository, and the docs say so.
+
+**Amended again, 3 Oct 2026 (the two-repo end-to-end run).**
+- **`mcp.add` sends the address encrypted (contract change).** A custom server's args are `{ name, auth, origin, sealedUrl, sealed? }`: `origin` is `URL.origin`, for display; `sealedUrl` seals the whole address with action `mcp.add` and target `<name>:url`; `sealed` (a bearer token) keeps target `<name>`. A plain `url` is refused; Linear and Notion send no address. The machine refuses an opened address whose origin is not `origin`. Composio- or Zapier-style addresses carry a secret in the path, and relayevals.com's command rows held them in full.
+- **The seal refusal says "encrypted"**, since the page shows acks as they are: "That secret was encrypted for a different key on this Mac. Reload the page and send it again."
+- **A key that failed its check changes no model.** Its provider's models are set aside in `model-health.json` (which the model team and a new chat's model both read) until a check of that provider passes or the key is removed; a saved key had made the Decider `openai/gpt-6-astra` though OpenAI had refused it.
+- **A `models.json` provider with a key is connected** ("other") in both the `models` and the `connections` provider lists; the lists read the registry's status, not only the sign-in store's.
+- **Acks name the machine as the page does**: the snapshot's label, else the sign-in's hostname as registered (`machineLabel`, ".local" kept).
+- **A chat "needs you" only on evidence** (the chat list, D-57's `--share-chats` amendment): its last message is a reply ending in a question, or an error stopped its turn. The summarizer's "needs input" is its fallback when it cannot tell, and listed an empty chat as needing its person.

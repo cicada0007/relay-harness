@@ -2,8 +2,10 @@ import { existsSync } from "node:fs";
 import type { AgentTool } from "@relay/agent-core";
 import type { ImageContent, TextContent } from "@relay/ai";
 import { type Static, Type } from "typebox";
+import { getAgentDir } from "../../config.js";
 import { IMAGE_MIME_TYPES } from "../../utils/mime.js";
 import { resolveKernelBashShell } from "../../utils/shell.js";
+import { kernelEnvironmentPointer } from "../connections/environment.js";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.js";
 import { withKernelBootPermit } from "../kernel/boot-gate.js";
 import type { KernelBootstrapProgressHandler } from "../kernel/bootstrap.js";
@@ -461,8 +463,10 @@ export class IpythonKernelProvisioner {
 			const m = new ReplKernelManager({
 				python: this.options?.python,
 				cwd: this.cwd,
-				// bash() reads these to pick its shell and command prefix.
+				// bash() reads these to pick its shell and command prefix. The kernel reads the person's environment store
+				// itself, before each cell and each command, for this folder's repository (`rlm/environment.py`).
 				env: {
+					...kernelEnvironmentPointer(getAgentDir(), this.cwd),
 					...this.options?.env,
 					...(shellPath ? { RELAY_BASH_SHELL: shellPath } : {}),
 					...(commandPrefix ? { RELAY_BASH_COMMAND_PREFIX: commandPrefix } : {}),

@@ -161,7 +161,10 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 	// Model providers only: an MCP integration signed in through the same store is not a way to run a model.
 	const withModels = new Set(services.modelRegistry.getAll().map((model) => model.provider as string));
 	const oauth = authStorage.getOAuthProviders().map((provider) => provider.id as string);
-	const configured = [...withModels].filter((id) => authStorage.getAuthStatus(id).configured);
+	// The registry's status, not only the sign-in store's: a provider set up in models.json (its own models, with a key
+	// or a key command there) is connected too, and a machine whose only model is one is not "nothing connected".
+	const statusOf = (id: string) => services.modelRegistry.getProviderAuthStatus(id);
+	const configured = [...withModels].filter((id) => statusOf(id).configured);
 	const ids = [...new Set([...recommended, ...oauth, ...authStorage.list(), ...configured])].filter(
 		(id) => recommended.includes(id) || withModels.has(id),
 	);
@@ -170,7 +173,7 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 	if (claudePlan && !ids.includes(CLAUDE_PLAN_PROVIDER)) ids.push(CLAUDE_PLAN_PROVIDER);
 	return ids.map((id) => {
 		if (id === CLAUDE_PLAN_PROVIDER) return claudePlanProvider(authStorage);
-		const status = authStorage.getAuthStatus(id);
+		const status = statusOf(id);
 		const stored = authStorage.get(id);
 		const via: PanelProvider["via"] = !status.configured
 			? undefined
@@ -186,7 +189,7 @@ export function listProviders(services: Pick<SetupServices, "authStorage" | "mod
 			name:
 				BUILT_IN_PROVIDER_DISPLAY_NAMES[id] ??
 				authStorage.getOAuthProviders().find((provider) => provider.id === id)?.name ??
-				id,
+				services.modelRegistry.getProviderDisplayName(id),
 			connected: status.configured,
 			...(via ? { via } : {}),
 			recommended: recommended.includes(id),

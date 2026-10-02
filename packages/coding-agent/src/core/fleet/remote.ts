@@ -20,6 +20,8 @@ import { AuditLog, panelAuditFile } from "../../panel/audit.js";
 import { GitHubReader } from "../../panel/github-reader.js";
 import { PanelState } from "../../panel/state.js";
 import { AuthStorage } from "../auth-storage.js";
+import { machineName } from "../connections/actions.js";
+import { ConnectionsRuntime, type ConnectionsRuntimeDeps } from "../connections/runtime.js";
 import { getModelCatalogCachePath } from "../model-catalog-cache.js";
 import { ModelRegistry } from "../model-registry.js";
 import type { startUnattendedRun } from "../queue/control.js";
@@ -253,6 +255,11 @@ export interface RemoteLoopOptions {
 	 * leaves the loop on its timer alone, which is what a machine whose file system has neither watch nor stat wants.
 	 */
 	nudges?: RemoteNudges | false;
+	/**
+	 * For tests: how connection checks reach a provider or an MCP server, and how a sign-in opens its page. Real checks
+	 * use the network as a session would.
+	 */
+	connections?: Pick<ConnectionsRuntimeDeps, "fetch" | "env" | "signIn">;
 }
 
 export type RemoteLoopEnd = "aborted" | "disabled" | "signed-out" | "revoked";
@@ -271,6 +278,14 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 	const services = options.services ?? defaultServices(agentDir, home);
 	const audit = new AuditLog(panelAuditFile(agentDir));
 	const nudges = options.nudges === false ? undefined : (options.nudges ?? watchRemoteNudges(agentDir));
+	// One per agent: a sign-in opened by one sync is still open, and still finishes, after the next.
+	const connections = new ConnectionsRuntime({
+		agentDir,
+		authStorage: services.authStorage,
+		modelRegistry: services.modelRegistry,
+		settingsManager: services.settingsManager,
+		...(options.connections ?? {}),
+	});
 	let failures = 0;
 	let lastError: string | undefined;
 	let held: HeldExtensions | undefined;
@@ -303,6 +318,7 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 				audit,
 				options,
 				held,
+				connections,
 			});
 			if (tick.kind === "revoked") {
 				markRelaySignInExpired(account.token, relayAccountPath(agentDir));
@@ -346,6 +362,7 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 		return "aborted";
 	} finally {
 		nudges?.close();
+		connections.dispose();
 	}
 }
 
@@ -418,20 +435,26 @@ async function syncOnce(input: {
 	options: RemoteLoopOptions;
 	/** Extensions the site refused within the hour, still left out. */
 	held: HeldExtensions | undefined;
+	connections: ConnectionsRuntime;
 }): Promise<TickResult> {
 	const { agentDir, settings, account, services, now } = input;
 	const attemptAt = now();
 	const state = await readRemoteState(agentDir);
+	// The acks this sync carries, as they will be sent. The snapshot is handed the kept ones as they were written,
+	// since cleaning a message twice would lose the words the first cleaning was told to keep (`FleetAck.keep`).
 	const acks = fleetAcks(state.acks);
 	let snapshot: FleetSnapshot;
 	try {
 		await services.settingsManager.reload();
 		services.modelRegistry.refresh();
+		input.connections.refresh();
+		// MCP servers due a check are asked in the background; one that changes what the site shows wakes the next sync.
+		void input.connections.checkDueServers(() => nudgeRemoteSync("connections", agentDir));
 		snapshot = await buildFleetSnapshot({
 			agentDir,
 			home: input.home,
 			services,
-			acks,
+			acks: state.acks.filter((ack) => acks.some((sent) => sent.id === ack.id)),
 			machine: { ...(settings.label ? { label: settings.label } : {}), controlEnabled: settings.control },
 			shareChats: settings.shareChats,
 			now: attemptAt,
@@ -534,9 +557,29 @@ async function syncOnce(input: {
 			// daemon list is the snapshot's own cache, so a command does not scan this machine's processes again.
 			schedules: input.options.schedules ?? daemonScheduleControl(services.discoverDaemons ?? discoverDaemons),
 			models: services,
+			connections: {
+				agentDir,
+				authStorage: services.authStorage,
+				modelRegistry: services.modelRegistry,
+				settingsManager: services.settingsManager,
+				signIns: input.connections.signIns,
+				machine: machineName(settings.label),
+				nudge: () => nudgeRemoteSync("connections", agentDir),
+				...(input.options.connections?.fetch ? { fetch: input.options.connections.fetch } : {}),
+				...(input.options.connections?.env ? { env: input.options.connections.env } : {}),
+			},
 			...(input.options.startRun ? { startRun: input.options.startRun } : {}),
 		});
-		pending = [...pending, { id: command.id, status: result.status, message: result.message, at: now() }];
+		pending = [
+			...pending,
+			{
+				id: command.id,
+				status: result.status,
+				message: result.message,
+				at: now(),
+				...(result.keep && result.keep.length > 0 ? { keep: result.keep } : {}),
+			},
+		];
 		// Kept after each command: one applied and not recorded would be reported as expired, though it happened.
 		await saveState(pending);
 	}

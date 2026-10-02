@@ -90,6 +90,14 @@ are environment-variable references. Project `.relay/agent/settings.json` MCP
 entries are ignored for execution, so a repository cannot start a local process
 or shadow a user server.
 
+The variables an MCP server reads (`--bearer-token-env-var`, and the SOURCE of
+`--env CHILD=SOURCE`) can be saved with [`relay env set`](environment.md) instead
+of your shell profile. A server added from the Connections page at
+relayevals.com/control keeps its token there as `RELAY_MCP_<NAME>_TOKEN`, and
+removing the server, from there or with `relay mcp remove`, removes that token
+too. relayevals.com sees each server's name, origin and status, never its path,
+query, command or token ([Remote sync](remote.md#connections-keys-mcp-servers-and-environment-variables)).
+
 Built-in integration names (`linear`, `notion`, ...) are reserved: `mcp add`
 rejects them, and a hand-edited `mcpServers` entry with such a name disables the
 built-in skill instead of reconfiguring it. Earlier releases documented a

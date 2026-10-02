@@ -32,6 +32,10 @@
           "path": "providers.md"
         },
         {
+          "title": "Environment Variables",
+          "path": "environment.md"
+        },
+        {
           "title": "Settings",
           "path": "settings.md"
         },

@@ -40,6 +40,13 @@ import {
 import { type ModelsServices, setTiers } from "../../panel/models-view.js";
 import { repoPolicyFrom, saveOrgPolicy } from "../../panel/policies-view.js";
 import type { PanelState } from "../../panel/state.js";
+import {
+	applyConnectionCommand,
+	type ConnectionCommandDeps,
+	checkConnectionArgs,
+	connectionAuditTarget,
+	isConnectionAction,
+} from "../connections/actions.js";
 import { MAX_SCHEDULE_LABEL_LENGTH } from "../cron-jobs.js";
 import { type AttachedRuns, startUnattendedRun, stopQueueRun, type UnattendedStart } from "../queue/control.js";
 import { checkQueuePlan, PlanRefusal, type QueueDoor, type QueueWork } from "../queue/plan-gate.js";
@@ -466,11 +473,18 @@ export interface FleetCommandDeps {
 	 * relayevals.com is the tier set in `relay panel`. Absent has the same meaning as above.
 	 */
 	models?: ModelsServices;
+	/**
+	 * What the connection commands reach (`core/connections/actions.ts`): sign-ins, settings, the environment store and
+	 * the background sign-ins. Absent on a caller that does not offer them, and then each is refused by name.
+	 */
+	connections?: ConnectionCommandDeps;
 }
 
 export interface FleetCommandResult {
 	status: "applied" | "refused";
 	message: string;
+	/** Words of the message to keep as they are when it is cleaned for the ack (`FleetAck.keep`). */
+	keep?: string[];
 }
 
 /**
@@ -508,7 +522,13 @@ export async function applyFleetCommand(command: FleetCommand, deps: FleetComman
 		result = { status: "refused", message: error instanceof Error ? error.message : String(error) };
 	}
 	const known = isFleetAction(command.action);
-	const target = known ? [command.queueKey, command.taskId].filter(Boolean).join(" ") : "";
+	// A connection command's target is a name (a provider, a server, a variable and its scope), never its arguments:
+	// those may hold a sealed secret or an address.
+	const target = !known
+		? ""
+		: isConnectionAction(command.action)
+			? (connectionAuditTarget(command) ?? "")
+			: [command.queueKey, command.taskId].filter(Boolean).join(" ");
 	try {
 		await deps.audit.append(`remote.${known ? command.action : "unknown"}`, target || undefined, {
 			command: command.id,
@@ -541,6 +561,12 @@ async function decide(command: FleetCommand, deps: FleetCommandDeps): Promise<Fl
 	}
 	const problem = checkArgs(command);
 	if (problem) return refusal(problem);
+	if (isConnectionAction(command.action)) {
+		if (!deps.connections) {
+			return refusal(`This ${APP_NAME} cannot change connections from relayevals.com. Update it on this machine.`);
+		}
+		return applyConnectionCommand(command, deps.connections);
+	}
 	const { args, createdBy } = command;
 	const by = createdBy.replace(/[^A-Za-z0-9-]/gu, "") || "someone";
 	switch (command.action) {
@@ -762,6 +788,7 @@ async function setRouterTiers(args: ActionArgs, deps: FleetCommandDeps): Promise
 /** The contract's limits on what a command may carry, checked again here: the server is not the only line. */
 function checkArgs(command: FleetCommand): string | undefined {
 	const { action, args } = command;
+	if (isConnectionAction(action)) return checkConnectionArgs(command);
 	const needsQueue = QUEUE_ACTIONS.has(action) || action.startsWith("task.");
 	if (needsQueue && (typeof command.queueKey !== "string" || command.queueKey.length > 120)) {
 		return "The command names no queue.";

@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
+import { nudgeRemoteSync } from "../core/fleet/nudge.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
@@ -19,6 +20,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runEnvCommand } from "./env-command.js";
 import { runExportCommand } from "./export-command.js";
 import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
@@ -154,6 +156,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runPackage(args.slice(1));
 		case "mcp":
 			return runMcp(args.slice(1));
+		case "env":
+			return finish(await runEnvCommand(args.slice(1)));
 		case "trust":
 			return finish(await runTrustCommand(args.slice(1)));
 		case "export":
@@ -470,6 +474,8 @@ async function runShutdown(args: string[]): Promise<PublicCommandResult> {
 async function runMcp(args: string[]): Promise<PublicCommandResult> {
 	const settingsManager = SettingsManager.create(process.cwd());
 	const result = await runMcpManagementCommand(args, settingsManager, AuthStorage.create());
+	// relayevals.com lists this machine's MCP servers: the sync agent sends the change now rather than on its timer.
+	if (result.changed) nudgeRemoteSync("connections");
 	console.log(result.message);
 	return HANDLED;
 }

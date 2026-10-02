@@ -13,6 +13,7 @@ from contextlib import AsyncExitStack
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
+from . import environment as _environment
 from . import host_request
 from .mcp_base import _parse_result, _read_auth, _resolve_config_value
 
@@ -527,6 +528,7 @@ def _bound_auth(provider: str, config: dict[str, Any]) -> dict[str, Any] | None:
 
 
 async def _auth_identity(server: str, config: dict[str, Any]) -> str:
+    _environment.refresh()
     env_name = config.get("bearerTokenEnvVar")
     token = os.environ.get(env_name, "").strip() if isinstance(env_name, str) else ""
     if config.get("oauth") is True and not token:
@@ -554,6 +556,7 @@ async def _headers(server: str, config: dict[str, Any]) -> dict[str, str]:
     headers = dict(raw)
     if config.get("credentialSource") == "acp":
         return headers
+    _environment.refresh()
     env_name = config.get("bearerTokenEnvVar")
     token = os.environ.get(env_name, "").strip() if isinstance(env_name, str) else ""
     if config.get("oauth") is True and not token:
@@ -567,6 +570,8 @@ async def _headers(server: str, config: dict[str, Any]) -> dict[str, str]:
 
 
 def _stdio_env(config: dict[str, Any]) -> dict[str, str]:
+    # Relay's environment store, as it is now: a server's CHILD=SOURCE reference may name a variable saved there.
+    _environment.refresh()
     env = {key: value for key in _SAFE_ENV if (value := os.environ.get(key)) is not None}
     raw = config.get("env", {})
     if not isinstance(raw, dict):

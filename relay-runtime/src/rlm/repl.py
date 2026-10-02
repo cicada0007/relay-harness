@@ -29,6 +29,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from . import environment as _environment
 from .bash import _kill_live_handles
 
 PROTOCOL_VERSION = 3
@@ -540,6 +541,8 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     # The cell task (created below) copies this context, so writes made from
     # the cell and from asyncio tasks it spawns carry this cell's id.
     token = _current_cell.set(cell_id)
+    # Relay's environment store, read again before each cell: a variable saved since the last one is here now.
+    _environment.refresh()
     try:
         codes, has_trailing = _compile_cell(req["code"], filename)
         assert _loop is not None

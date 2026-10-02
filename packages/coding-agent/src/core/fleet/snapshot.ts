@@ -26,6 +26,7 @@ import { daemonScheduledJobs, readSchedules, type ScheduledJobsReader } from "..
 import { readPanelPreferences } from "../../panel/settings-view.js";
 import type { SetupServices } from "../../panel/setup.js";
 import { computeSpend, PanelState } from "../../panel/state.js";
+import { type FleetConnections, readFleetConnections } from "../connections/snapshot.js";
 import { effectivePolicy, type OrgPolicy, readOrgPolicy, readTeamCeilings } from "../queue/policy.js";
 import { type FleetRouter, fleetRouter } from "./router.js";
 import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
@@ -80,6 +81,11 @@ export interface FleetAck {
 	status: "applied" | "refused";
 	message?: string;
 	at: number;
+	/**
+	 * Words of the message that look like paths but are not, kept as they are when it is cleaned: the `owner/name` of a
+	 * repository an environment variable was saved for. Kept on this machine only; never sent.
+	 */
+	keep?: string[];
 }
 
 export interface FleetSnapshot {
@@ -151,6 +157,11 @@ export interface FleetSnapshot {
 	router?: FleetRouter;
 	/** This machine's chats, titles and numbers only, when its person shares them (`sessions.ts`). An extension too. */
 	sessions?: FleetSessions;
+	/**
+	 * Its AI providers, MCP servers and environment variables, as names and statuses only (`connections/snapshot.ts`).
+	 * Sent whenever sync is on; the signed connections key only while control is on. An extension too.
+	 */
+	connections?: FleetConnections;
 }
 
 export interface FleetIndicator {
@@ -296,6 +307,16 @@ export const FLEET_ACTIONS = [
 	"schedule.edit",
 	"schedule.cancel",
 	"models.tiers",
+	// Connections (founder decision of 3 Oct 2026): keys, MCP servers and environment variables, changed from
+	// relayevals.com. A secret arrives sealed to this machine (`connections/seal.ts`).
+	"connection.key.set",
+	"connection.key.remove",
+	"connection.signin",
+	"mcp.add",
+	"mcp.signin",
+	"mcp.remove",
+	"env.set",
+	"env.remove",
 ] as const;
 
 export type FleetAction = (typeof FLEET_ACTIONS)[number];
@@ -404,6 +425,8 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		const sessions = await fleetSessions(fleet, services, agentDir, now);
 		if (sessions) snapshot.sessions = sessions;
 	}
+	const connections = await fleetConnections(services, agentDir, input.machine.controlEnabled, now);
+	if (connections) snapshot.connections = connections;
 	return fitSnapshot(fitScheduleFires(snapshot, MAX_SNAPSHOT_BYTES), MAX_SNAPSHOT_BYTES);
 }
 
@@ -451,13 +474,37 @@ async function fleetSessions(
 }
 
 /**
+ * The machine's connections (`connections/snapshot.ts`). A read that fails leaves the block out of this sync rather than
+ * failing it, so a site is never told "nothing is connected" because a file could not be read.
+ */
+async function fleetConnections(
+	services: FleetSnapshotServices,
+	agentDir: string,
+	controlEnabled: boolean,
+	now: number,
+): Promise<FleetConnections | undefined> {
+	try {
+		return await readFleetConnections({
+			agentDir,
+			services,
+			controlEnabled,
+			...(services.env ? { env: services.env } : {}),
+			now,
+		});
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * One line of text with path-like tokens, credentials and email addresses replaced by "…", cut to `max` characters. A
- * token is path-like when it holds a slash or a backslash, starts with `~` or a dot followed by a name, or ends in a
- * file extension (`src/a.ts`, `/srv/x`, `./x`, `package.json:12`). A credential is anything `relay export` blanks,
+ * token is path-like when it holds a slash or a backslash, or starts with `~` (`src/a.ts`, `/srv/x`, `./x`,
+ * `C:\work`, `~/notes`). A bare file name is not a path and is kept: "Update SECURITY.md" stays as written, since
+ * it says which file and not where anything is on this machine. A credential is anything `relay export` blanks,
  * a JSON Web Token, a value after `password=`, `token=`, `api_key:` and the like, or any unbroken run of 32 token
  * characters; no word of a title is that long, and every key is.
  */
-export function sanitizeLine(text: string, max: number): string {
+export function sanitizeLine(text: string, max: number, keep: readonly string[] = []): string {
 	const line = redactCredentials(oneLine(text))
 		.split(" ")
 		.map((token) => {
@@ -465,28 +512,15 @@ export function sanitizeLine(text: string, max: number): string {
 			const rest = token.slice(lead.length);
 			const trail = /[)"'`\]}>,;:.!?]*$/u.exec(rest)?.[0] ?? "";
 			const core = rest.slice(0, rest.length - trail.length);
-			return core && isPathLike(core) ? `${lead}…${trail}` : token;
+			return core && isPathLike(core) && !keep.includes(core) ? `${lead}…${trail}` : token;
 		})
 		.join(" ");
 	return cap(line, max);
 }
 
-const FILE_EXTENSIONS = new Set(
-	[
-		"ts tsx mts cts js jsx mjs cjs json jsonl md mdx txt log yaml yml toml ini cfg conf env lock",
-		"py rb go rs java kt kts scala swift m mm c h cc cpp cxx hpp cs fs php pl lua r dart ex exs erl clj",
-		"sh bash zsh fish ps1 bat cmd sql css scss sass less html htm xml svg vue svelte astro",
-		"gradle pem key crt csv tsv pdf png jpg jpeg gif webp zip tar gz tgz patch diff db sqlite",
-	]
-		.join(" ")
-		.split(" "),
-);
-
+/** A path: anything with a separator (a drive letter's path has one too), or a home-folder path. */
 function isPathLike(token: string): boolean {
-	if (token.includes("/") || token.includes("\\")) return true;
-	if (/^~|^\.[A-Za-z0-9_]/u.test(token)) return true;
-	const match = /\.([A-Za-z][A-Za-z0-9]{0,9})(?::\d+){0,2}$/u.exec(token);
-	return match !== null && match.index > 0 && FILE_EXTENSIONS.has((match[1] ?? "").toLowerCase());
+	return token.includes("/") || token.includes("\\") || token.startsWith("~");
 }
 
 /** Credential shapes and email addresses, as a line of text can hold them. */
@@ -907,7 +941,9 @@ export function fleetAcks(acks: readonly FleetAck[]): FleetAck[] {
 		.sort((left, right) => left.at - right.at)
 		.slice(-FLEET_LIMITS.acks)
 		.map((ack) => {
-			const message = ack.message === undefined ? "" : sanitizeLine(ack.message, 300);
+			// Only a repository's owner/name is ever kept: the shape the command's own scope was checked against.
+			const keep = (ack.keep ?? []).filter((word) => QUEUE_KEY.test(word) && word.length <= 120);
+			const message = ack.message === undefined ? "" : sanitizeLine(ack.message, 300, keep);
 			return { id: ack.id, status: ack.status, ...(message ? { message } : {}), at: ack.at };
 		});
 }

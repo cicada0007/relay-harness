@@ -116,7 +116,10 @@ class Chat {
 		return this.entry("message", at, { message: { role: "user", content: text, timestamp: at } });
 	}
 
-	reply(at: number, options: { text?: string; cost?: number; model?: string; command?: string } = {}): this {
+	reply(
+		at: number,
+		options: { text?: string; cost?: number; model?: string; command?: string; stop?: string } = {},
+	): this {
 		return this.entry("message", at, {
 			message: {
 				role: "assistant",
@@ -137,7 +140,7 @@ class Chat {
 					totalTokens: 15,
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: options.cost ?? 0.1 },
 				},
-				stopReason: options.command ? "toolUse" : "stop",
+				stopReason: options.stop ?? (options.command ? "toolUse" : "stop"),
 				timestamp: at,
 			},
 		});
@@ -361,15 +364,28 @@ describe("the chat list in the snapshot", () => {
 		for (let index = 1; index <= 5; index++) {
 			new Chat(uuid(index), { at: NOW - HOUR }).user(`Chat ${index}`, NOW - HOUR + index).write(sessions);
 		}
+		// It asked its person something, and nothing came after.
+		new Chat(uuid(6), { at: NOW - HOUR })
+			.user("Chat 6", NOW - HOUR + 6)
+			.reply(NOW - HOUR + 7, { text: "Which database should the migration target, **Postgres or MySQL?**" })
+			.write(sessions);
+		// An error stopped its turn.
+		new Chat(uuid(7), { at: NOW - HOUR })
+			.user("Chat 7", NOW - HOUR + 8)
+			.reply(NOW - HOUR + 9, { text: "Calling the provider", stop: "error" })
+			.write(sessions);
 		const listed = await readFleetSessions({
 			folder: sessions,
 			live: [
 				live(uuid(1), { isStreaming: true, model: "q/live-model", lastActivityAt: NOW - MINUTE }),
+				// The summarizer's "needs input" is its fallback when it cannot tell, and is not evidence by itself.
 				live(uuid(2), { taskState: "needs_input" }),
 				live(uuid(3), { taskState: "completed" }),
 				// A subagent's row never stands for a chat.
 				live(uuid(4), { subagent: true, isStreaming: true }),
 				live(uuid(5), { hasRunningRlmChildren: true }),
+				live(uuid(6), { taskState: "completed" }),
+				live(uuid(7)),
 			],
 			files: new ChatFiles(),
 			now: NOW,
@@ -377,15 +393,56 @@ describe("the chat list in the snapshot", () => {
 		const status = Object.fromEntries(listed.items.map((item) => [item.id, item.status]));
 		expect(status).toEqual({
 			[uuid(1)]: "working",
-			[uuid(2)]: "needs_you",
+			[uuid(2)]: "idle",
 			[uuid(3)]: "idle",
 			[uuid(4)]: "closed",
 			[uuid(5)]: "working",
+			[uuid(6)]: "needs_you",
+			[uuid(7)]: "needs_you",
 		});
 		const working = listed.items.find((item) => item.id === uuid(1));
 		// The daemon's model is the chat's current one, and its last message may be newer than the file's.
 		expect(working).toMatchObject({ model: "q/live-model", lastActiveAt: iso(NOW - MINUTE) });
 		expect(listed.items[0]?.id).toBe(uuid(1));
+		expect(JSON.stringify(listed)).not.toContain("Postgres");
+	});
+
+	it("lists a chat with no turn yet as idle, not as needing its person", async () => {
+		const { sessions } = scratchAgent();
+		// An untitled chat whose only message is the agent's: no turn, no question asked, nothing failed.
+		new Chat(uuid(1), { at: NOW - HOUR }).reply(NOW - HOUR + 1, { text: "Ready." }).write(sessions);
+		const listed = await readFleetSessions({
+			folder: sessions,
+			live: [live(uuid(1), { taskState: "needs_input" })],
+			files: new ChatFiles(),
+			now: NOW,
+		});
+		expect(listed.items).toEqual([expect.objectContaining({ title: "Untitled chat", turns: 0, status: "idle" })]);
+	});
+
+	it("drops the evidence once something comes after it, and never counts a reply that calls a tool or was stopped", async () => {
+		const { sessions } = scratchAgent();
+		new Chat(uuid(1), { at: NOW - HOUR })
+			.user("one", NOW - HOUR + 1)
+			.reply(NOW - HOUR + 2, { text: "Shall I go on?" })
+			.user("yes", NOW - HOUR + 3)
+			.reply(NOW - HOUR + 4, { text: "Done." })
+			.write(sessions);
+		new Chat(uuid(2), { at: NOW - HOUR })
+			.user("two", NOW - HOUR + 1)
+			.reply(NOW - HOUR + 2, { text: "Run the tests?", command: "npm test" })
+			.write(sessions);
+		new Chat(uuid(3), { at: NOW - HOUR })
+			.user("three", NOW - HOUR + 1)
+			.reply(NOW - HOUR + 2, { text: "Should I keep going?", stop: "aborted" })
+			.write(sessions);
+		const listed = await readFleetSessions({
+			folder: sessions,
+			live: [live(uuid(1)), live(uuid(2)), live(uuid(3))],
+			files: new ChatFiles(),
+			now: NOW,
+		});
+		expect(listed.items.map((item) => item.status)).toEqual(["idle", "idle", "idle"]);
 	});
 
 	it("clamps a title to 120 characters of its first line, and names an untitled chat", () => {
@@ -487,14 +544,20 @@ describe("waking a sync when a chat changes", () => {
 		const statuses = chatStatuses([
 			summary("a", { isStreaming: true }),
 			summary("b", { taskState: "needs_input" }),
+			summary("b2", { taskState: "completed" }),
 			summary("c"),
 			summary("d", { activeSessionId: undefined }),
 			summary("e", { lifecycle: "draft" }),
 			summary("f", { runtimeKind: "subagent" }),
 			summary("g", { rlmDepth: 2 }),
 		]);
-		expect(Object.fromEntries(statuses)).toEqual({ a: "working", b: "needs_you", c: "idle", d: "closed" });
+		// The daemons' roster carries no evidence, so an idle chat is idle there; the snapshot reads the file for it.
+		expect(Object.fromEntries(statuses)).toEqual({ a: "working", b: "idle", b2: "idle", c: "idle", d: "closed" });
 		expect(chatStatus(undefined)).toBe("closed");
+		expect(chatStatus(summary("q"), "question")).toBe("needs_you");
+		expect(chatStatus(summary("e"), "error")).toBe("needs_you");
+		expect(chatStatus(summary("w", { isStreaming: true }), "question")).toBe("working");
+		expect(chatStatus(summary("x", { activeSessionId: undefined }), "error")).toBe("closed");
 
 		expect(sameChatStatuses(statuses, new Map(statuses))).toBe(true);
 		expect(sameChatStatuses(statuses, new Map([...statuses, ["h", "idle"]]))).toBe(false);
