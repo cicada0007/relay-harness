@@ -14,18 +14,36 @@
  *   node scripts/publish-release-local.mjs --publish  # the same, then upload and create the release
  *
  * Options: --version x.y.z (must equal package.json), --beta-run <number>.<attempt>
- * (only when no workflow run exists for HEAD).
+ * (only when no workflow run exists for HEAD), --allow-unmerged-for-dry-run
+ * (rehearse a HEAD that is not origin/main yet; refused with --publish).
  *
- * Run it from a clean checkout of origin/main. It refuses otherwise.
+ * Run it from a checkout of origin/main with no changes to tracked files. It
+ * refuses otherwise. Like the workflow, it builds from a fresh copy: a
+ * temporary `git worktree` of HEAD, removed at the end. Build output already in
+ * the checkout (dist/ folders from older builds) never reaches a tarball — that
+ * is how 0.6.104 shipped about 200 leftover files. Before anything is uploaded,
+ * every file of every tarball is checked against HEAD
+ * (scripts/lib/package-guard.mjs).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import {
+	ALLOW_UNMERGED_FLAG,
 	betaReleaseNotes,
 	betaVersion,
 	CLOUDFLARE_ACCOUNT_ID,
@@ -37,6 +55,7 @@ import {
 	keyPrefixFromBaseUrl,
 	manifestShape,
 	objectMetadata,
+	parseReleaseArgs,
 	parseSha256Sums,
 	productionReleaseArgs,
 	publicUrl,
@@ -49,29 +68,9 @@ import {
 	withRetries,
 	wranglerPutArgs,
 } from "./lib/local-release.mjs";
+import { checkTarballs } from "./lib/package-guard.mjs";
 
 const WORKFLOW_FILE = "build-binaries.yml";
-
-function parseArgs(argv) {
-	const parsed = { publish: false, version: undefined, betaRun: undefined };
-	for (let i = 0; i < argv.length; i += 1) {
-		const arg = argv[i];
-		if (arg === "--publish") parsed.publish = true;
-		else if (arg === "--version") parsed.version = String(argv[++i] ?? "").replace(/^v/u, "");
-		else if (arg === "--beta-run") {
-			const match = /^(\d+)\.(\d+)$/u.exec(String(argv[++i] ?? ""));
-			if (!match) throw new Error("--beta-run takes <run_number>.<run_attempt>, e.g. 164.2");
-			parsed.betaRun = { number: Number(match[1]), attempt: Number(match[2]), source: "--beta-run" };
-		} else if (arg === "--help" || arg === "-h") {
-			console.log(
-				"Usage: node scripts/publish-release-local.mjs [--publish] [--version x.y.z] [--beta-run <number>.<attempt>]\n" +
-					"Without --publish: build, check, pack and print what would be uploaded. Uploads nothing.",
-			);
-			process.exit(0);
-		} else throw new Error(`unknown argument: ${arg}`);
-	}
-	return parsed;
-}
 
 /* Whatever fails, print its reason and not the child's command line. */
 for (const event of ["uncaughtException", "unhandledRejection"]) {
@@ -81,7 +80,15 @@ for (const event of ["uncaughtException", "unhandledRejection"]) {
 	});
 }
 
-const args = parseArgs(process.argv.slice(2));
+const args = parseReleaseArgs(process.argv.slice(2));
+if (args.help) {
+	console.log(
+		"Usage: node scripts/publish-release-local.mjs [--publish] [--version x.y.z] [--beta-run <number>.<attempt>] " +
+			`[${ALLOW_UNMERGED_FLAG}]\n` +
+			"Without --publish: build, check, pack and print what would be uploaded. Uploads nothing.",
+	);
+	process.exit(0);
+}
 const originalEnv = { ...process.env };
 
 /** Capture a command's stdout. Throws with the command's own reason, never its command line. */
@@ -201,7 +208,9 @@ if (betaRun === undefined && ghAuth.ok) {
 const facts = {
 	nodeMajor: Number(process.versions.node.split(".")[0]),
 	pathNodeMajor: Number(succeeds("node", ["-p", "process.versions.node"]).out.split(".")[0]),
-	dirty: git("status", "--porcelain"),
+	/* Only tracked files: the build runs in a fresh worktree of HEAD, so untracked
+	   and ignored files here (old dist/ output included) cannot reach it. */
+	dirty: git("status", "--porcelain", "--untracked-files=no"),
 	head,
 	originMain,
 	packageVersion,
@@ -212,11 +221,15 @@ const facts = {
 	ghOk: ghAuth.ok,
 	uvOk: succeeds("uv", ["--version"]).ok,
 	betaRun,
+	allowUnmerged: args.allowUnmerged,
 };
 
 const beta = betaRun ? betaVersion(version, betaRun.number, betaRun.attempt, head) : undefined;
 line(`repository        ${repo} at ${root}`);
 line(`HEAD              ${head} (origin/${DEFAULT_BRANCH} ${originMain})`);
+if (args.allowUnmerged && head !== originMain) {
+	line(`                  not origin/${DEFAULT_BRANCH}: allowed for this dry run only (${ALLOW_UNMERGED_FLAG})`);
+}
 line(`production        ${tag}  (live stable: ${liveStable ?? "unknown"})`);
 line(`beta              ${beta ? `v${beta}  (run ${betaRun.number}.${betaRun.attempt} from ${betaRun.source})` : "unknown"}`);
 line(`tag ${tag}       ${facts.tagCommit ? `exists at ${facts.tagCommit}` : "does not exist yet"}`);
@@ -234,18 +247,53 @@ if (reasons.length > 0) {
 // ---------------------------------------------------------------------------
 // 2. Build job: npm ci, npm run build, uv, npm run check:release, pack.
 //
-// In the environment a fresh CI runner has: no credentials, CI=true, and a
-// HOME of its own. The suite must not see this machine's HOME — the AI
-// package's live tests refresh and save ~/.relay/agent/auth.json — and a short
-// TMPDIR keeps socket paths under the platform limit the way /tmp does on Linux.
-// Package caches stay shared so a release does not re-download the world.
+// In a fresh worktree of HEAD, as on a CI runner's fresh checkout: `npm run
+// build` adds to dist/ and never empties it, so building in this checkout would
+// pack whatever older builds left there. And in the environment a fresh CI
+// runner has: no credentials, CI=true, and a HOME of its own. The suite must
+// not see this machine's HOME — the AI package's live tests refresh and save
+// ~/.relay/agent/auth.json — and a short TMPDIR keeps socket paths under the
+// platform limit the way /tmp does on Linux. Package caches stay shared so a
+// release does not re-download the world.
 // ---------------------------------------------------------------------------
 
 const scratch = mkdtempSync("/tmp/relay-release-");
 const buildHome = path.join(scratch, "home");
 const buildTmp = path.join(scratch, "tmp");
+const src = path.join(scratch, "src");
 mkdirSync(buildHome, { recursive: true });
 mkdirSync(buildTmp, { recursive: true });
+
+/* Whatever happens next — success, a failed step, a refusal, Ctrl-C — the
+   worktree and the scratch folder go. */
+let cleanedUp = false;
+function cleanUp() {
+	if (cleanedUp) return;
+	cleanedUp = true;
+	try {
+		execFileSync("git", ["worktree", "remove", "--force", src], { cwd: root, stdio: "ignore" });
+	} catch {
+		/* Not created, or already gone; prune below forgets it either way. */
+	}
+	rmSync(scratch, { recursive: true, force: true });
+	try {
+		execFileSync("git", ["worktree", "prune"], { cwd: root, stdio: "ignore" });
+	} catch {}
+}
+process.on("exit", cleanUp);
+for (const [signal, code] of [
+	["SIGINT", 130],
+	["SIGTERM", 143],
+]) {
+	process.on(signal, () => process.exit(code));
+}
+
+section("fresh worktree");
+line(`$ git worktree add --detach ${src} ${head}`);
+git("worktree", "add", "--quiet", "--detach", src, head);
+const srcHead = capture("git", ["rev-parse", "HEAD"], { cwd: src });
+if (srcHead !== head) throw new Error(`the build worktree is at ${srcHead}, not ${head}`);
+line(`building ${head} in ${src}; this checkout's own files are not used`);
 
 function buildEnv(extra = {}) {
 	const env = {};
@@ -257,6 +305,8 @@ function buildEnv(extra = {}) {
 	env.HOME = buildHome;
 	env.TMPDIR = buildTmp;
 	env.CI = "true";
+	/* npm ci's prepare script would otherwise point this repository's shared git config at the worktree's hooks. */
+	env.HUSKY = "0";
 	env.npm_config_cache = originalEnv.npm_config_cache ?? path.join(realHome, ".npm");
 	const uvCache = path.join(realHome, ".cache", "uv");
 	if (existsSync(uvCache)) env.UV_CACHE_DIR = originalEnv.UV_CACHE_DIR ?? uvCache;
@@ -268,15 +318,13 @@ function buildEnv(extra = {}) {
 function step(title, cmd, cmdArgs, extraEnv = {}) {
 	section(title);
 	line(`$ ${[cmd, ...cmdArgs].join(" ")}`);
-	const result = spawnSync(cmd, cmdArgs, { cwd: root, stdio: "inherit", env: buildEnv(extraEnv) });
+	const result = spawnSync(cmd, cmdArgs, { cwd: src, stdio: "inherit", env: buildEnv(extraEnv) });
 	if (result.status !== 0) {
-		rmSync(scratch, { recursive: true, force: true });
 		console.error(`\n${title} failed (exit ${result.status ?? result.signal}). Nothing was uploaded.`);
 		process.exit(1);
 	}
 }
 
-const releaseDir = path.join(root, "packages", "coding-agent", "release");
 const productionOut = "packages/coding-agent/release/production";
 const betaOut = "packages/coding-agent/release/beta";
 
@@ -307,27 +355,32 @@ step(
 	["run", "release:pack", "--", "--channel", "beta", "--version", beta, "--base-url", RELEASE_BASE_URL, "--out-dir", betaOut],
 	{ RELAY_DOWNLOAD_BASE_URL: RELEASE_BASE_URL },
 );
-rmSync(scratch, { recursive: true, force: true });
 
 /* `npm run check` runs biome with --write. If it changed anything, the
-   artifacts were built from something that is not origin/main. */
-const dirtyAfter = git("status", "--porcelain");
+   artifacts were built from something that is not HEAD. */
+const dirtyAfter = capture("git", ["status", "--porcelain"], { cwd: src });
 if (dirtyAfter !== "") {
-	console.error(`\nREFUSING: the build changed tracked files, so the artifacts are not origin/main:\n${dirtyAfter}`);
+	console.error(`\nREFUSING: the build changed files in the worktree, so the artifacts are not HEAD:\n${dirtyAfter}`);
 	process.exit(1);
 }
 
 // ---------------------------------------------------------------------------
-// 3. Publish job inputs: installers, release notes, the upload plan.
+// 3. Publish job inputs: the artifacts (copied out of the worktree, which is
+//    then removed), the package-content guard, installers, release notes, the
+//    upload plan.
 // ---------------------------------------------------------------------------
 
-const productionDir = path.join(root, productionOut, "artifacts");
-const betaDir = path.join(root, betaOut, "artifacts");
-const local = path.join(releaseDir, "local-publish");
+const local = path.join(root, "packages", "coding-agent", "release", "local-publish");
 rmSync(local, { recursive: true, force: true });
 mkdirSync(local, { recursive: true });
+const productionDir = path.join(local, "production");
+const betaDir = path.join(local, "beta");
+cpSync(path.join(src, productionOut, "artifacts"), productionDir, { recursive: true });
+cpSync(path.join(src, betaOut, "artifacts"), betaDir, { recursive: true });
+const installerSource = readFileSync(path.join(src, "install.sh"), "utf8");
+const changelog = readFileSync(path.join(src, "packages", "coding-agent", "CHANGELOG.md"), "utf8");
+cleanUp();
 
-const installerSource = readFileSync(path.join(root, "install.sh"), "utf8");
 const installers = {
 	stable: path.join(local, "relay-install.sh"),
 	beta: path.join(local, "relay-install-beta.sh"),
@@ -336,10 +389,7 @@ writeFileSync(installers.stable, renderInstaller(installerSource, RELEASE_BASE_U
 writeFileSync(installers.beta, renderInstaller(installerSource, RELEASE_BASE_URL, "beta"));
 
 const notesFile = path.join(local, "release-notes.md");
-writeFileSync(
-	notesFile,
-	extractReleaseNotes(readFileSync(path.join(root, "packages", "coding-agent", "CHANGELOG.md"), "utf8"), version),
-);
+writeFileSync(notesFile, extractReleaseNotes(changelog, version));
 const betaNotesFile = path.join(local, "beta-release-notes.md");
 writeFileSync(betaNotesFile, betaReleaseNotes(head));
 
@@ -348,6 +398,26 @@ const filesIn = (dir) =>
 	readdirSync(dir)
 		.sort()
 		.map((name) => path.join(dir, name));
+
+/* Every file in every tarball comes from HEAD, and none presents Relay as Claude Code. */
+section("package contents");
+const guard = checkTarballs([...filesIn(productionDir), ...filesIn(betaDir)].filter((f) => f.endsWith(".tgz")), {
+	ref: head,
+	cwd: root,
+});
+for (const result of guard) {
+	const name = path.basename(result.tarball);
+	if (result.problems.length === 0) {
+		line(`ok    ${name}  ${result.files} files, every one from ${head.slice(0, 9)}`);
+		continue;
+	}
+	console.error(`FAIL  ${name}  ${result.files} files, ${result.problems.length} problems:`);
+	for (const problem of result.problems) console.error(`        ${problem}`);
+}
+if (guard.some((result) => result.problems.length > 0)) {
+	console.error("\nREFUSING: a tarball contains files that are not from HEAD. Nothing was uploaded.");
+	process.exit(1);
+}
 
 /* The workflow's own guards before it uploads anything. */
 const productionManifest = JSON.parse(readFileSync(path.join(productionDir, "latest.json"), "utf8"));
@@ -534,6 +604,8 @@ if (!args.publish) {
 // 6. Upload. Immutable files first, each verified from the public address;
 //    then the pointers; then stable, last.
 // ---------------------------------------------------------------------------
+
+if (args.allowUnmerged) throw new Error(`${ALLOW_UNMERGED_FLAG} never publishes`);
 
 const RETRY = { attempts: 3, pause: (n) => sleep(2000 * n) };
 

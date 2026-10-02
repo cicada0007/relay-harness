@@ -223,19 +223,22 @@ The script handles: version bump, folding `.changes/` fragments into the release
 
 Merging a version bump to `main` normally publishes through `.github/workflows/build-binaries.yml`. When Actions cannot run (the account's spending limit blocks every job), publish the merged release from a Mac with `scripts/publish-release-local.mjs`. It runs the workflow's production path step for step (npm ci, build, `npm run check:release`, the stable and beta packs, every R2 object with the workflow's Content-Type and Cache-Control, the GitHub release, the beta tag and release), uploading with your `wrangler login` and `gh` login instead of repository secrets.
 
-Prerequisites: Node 22 first on `PATH`, `uv`, `wrangler login` (account `84e47b16ab0c4d834474dfcadf74e6a3`), and `gh` logged in with push access. From a clean checkout of `origin/main`:
+Prerequisites: Node 22 first on `PATH`, `uv`, `wrangler login` (account `84e47b16ab0c4d834474dfcadf74e6a3`), and `gh` logged in with push access. From a checkout of `origin/main` with no changes to tracked files (old build output in `dist/` does not matter):
 
 ```bash
-git fetch origin && git checkout --detach origin/main && git status --short   # must print nothing
+git fetch origin && git checkout --detach origin/main && git status --short --untracked-files=no   # must print nothing
 export PATH="$HOME/.nvm/versions/node/v22.23.1/bin:$PATH"
 
 node scripts/publish-release-local.mjs             # dry run: builds, checks, packs, prints the plan, uploads nothing
 node scripts/publish-release-local.mjs --publish   # the same, then uploads and creates the GitHub release
 ```
 
-- It refuses unless the tree is clean, `HEAD` is `origin/main`, the root `package.json` version is newer than the live `https://relayevals.com/harness/stable`, the version's tag (if any) points at `HEAD`, and `wrangler` and `gh` work.
+- It builds, checks and packs in a fresh temporary `git worktree` of `HEAD` (removed at the end, also on failure), never in your checkout: `npm run build` only adds to `dist/`, so building in a long-lived checkout packs whatever older builds left there. That is how 0.6.104 shipped about 200 leftover files, including an old copy of the Claude provider example and the deleted Claude sign-in module.
+- Before anything is uploaded, every file of every tarball is checked against `HEAD` (`scripts/lib/package-guard.mjs`): compiled `dist/` files need their `src/` file, copied files must equal theirs, `dist/bundle/` may only hold chunks reachable from its entry, and no file may contain the strings `test/no-impersonation.test.ts` forbids. Any failure lists the files and stops the run. To check tarballs by hand, e.g. a published release: `node scripts/check-release-packages.mjs --ref v0.6.104 <dir-or-tgz>...`.
+- It refuses unless tracked files are unchanged, `HEAD` is `origin/main`, the root `package.json` version is newer than the live `https://relayevals.com/harness/stable`, the version's tag (if any) points at `HEAD`, and `wrangler` and `gh` work.
 - Both modes compare the planned objects with the release the workflow last published (object names modulo version, `latest.json` and `beta.json` shape, served content types, installer rendering, GitHub release assets); `--publish` stops on any difference.
 - Upload order: the release's tarballs and `SHA256SUMS` (each fetched back from relayevals.com and its sha256 checked), then `latest.json`, `beta.json`, `beta`, `install.sh`, `install-beta.sh`, and `stable` last.
+- `--allow-unmerged-for-dry-run` rehearses a `HEAD` that is not `origin/main` yet (a release branch before merge; pass `--beta-run` too). It is refused together with `--publish`.
 - The beta version uses the run number and attempt of the workflow run GitHub created for `HEAD` (it exists even when its jobs never started). If there is none, pass `--beta-run <number>.<attempt>`.
 - Builds and tests run with a throwaway `HOME`, a short `TMPDIR`, `CI=true` and no credentials in the environment, as on a CI runner.
 

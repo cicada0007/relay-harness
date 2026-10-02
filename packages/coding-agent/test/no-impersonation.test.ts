@@ -9,19 +9,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { IMPERSONATION_NEEDLES } from "../../../scripts/lib/package-guard.mjs";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 const THIS_FILE = "packages/coding-agent/test/no-impersonation.test.ts";
 
-// Assembled from parts so this file never carries the strings it looks for.
-const FORBIDDEN: ReadonlyArray<{ needle: string; what: string }> = [
-	{ needle: ["claude", "cli/"].join("-"), what: "Claude Code's user agent" },
-	{ needle: ["claude", "code", "20250219"].join("-"), what: "Claude Code's beta header" },
-	{ needle: ["oauth", "2025", "04", "20"].join("-"), what: "Claude Code's OAuth beta header" },
-	{ needle: ["You are", "Claude Code"].join(" "), what: "Claude Code's system prompt" },
-	{ needle: ["OWQxYzI1", "MGEt"].join(""), what: "Claude Code's OAuth client id (base64)" },
-	{ needle: ["9d1c250a", "e61b", "44d9", "88ed", "5944d1962f5e"].join("-"), what: "Claude Code's OAuth client id" },
-];
+// Shared with the release guard (scripts/lib/package-guard.mjs), which searches every packaged file for the same
+// strings. Assembled from parts there, so neither file carries the strings it looks for.
+const FORBIDDEN = IMPERSONATION_NEEDLES;
 
 const SEARCHED = /^(?:packages\/[^/]+\/src\/|(?:packages\/[^/]+\/)*examples\/|(?:packages\/[^/]+\/)?scripts\/)/;
 const SKIPPED = /(?:^|\/)CHANGELOG[^/]*$|(?:^|\/)docs\//;

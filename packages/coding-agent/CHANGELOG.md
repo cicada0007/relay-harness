@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.105] - 2026-10-02
+
+- Fixed the 0.6.104 package carrying about 200 leftover files from older builds, including an old copy of the Claude provider example; 0.6.105 is built from a clean copy and checked before it is published.
+
 ## [0.6.104] - 2026-10-02
 
 - Changed Claude Pro/Max sign-in to one step: choose "Claude Pro/Max — sign in with your Claude account" (first in first-run setup, in /login, or `relay login claude`) and Relay gets Claude ready the first time (one line, about 95 MB), uses the Claude account this computer is already signed in with or opens the browser sign-in, and says "Signed in with your Claude Max plan. Using Claude Sonnet 5.5." There is no download question and no question about using your existing Claude sign-in. A missing or unusable model becomes Claude Sonnet 5.5, and saved Anthropic model choices that have no API key move to your Claude plan.

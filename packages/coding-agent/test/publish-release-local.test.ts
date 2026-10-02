@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import {
+	ALLOW_UNMERGED_FLAG,
 	betaReleaseNotes,
 	betaVersion,
 	compareRelease,
@@ -22,6 +23,7 @@ import {
 	keyPrefixFromBaseUrl,
 	manifestShape,
 	objectMetadata,
+	parseReleaseArgs,
 	parseSha256Sums,
 	productionReleaseArgs,
 	publicUrl,
@@ -302,6 +304,56 @@ describe("refusals", () => {
 
 	it("allows a retry when the tag already points at HEAD", () => {
 		expect(refusalReasons(facts({ tagCommit: facts().head }))).toEqual([]);
+	});
+
+	it("lets a dry run rehearse an unmerged HEAD, and nothing else", () => {
+		const unmerged = { originMain: "0".repeat(40), allowUnmerged: true };
+		expect(refusalReasons(facts(unmerged))).toEqual([]);
+		expect(refusalReasons(facts({ ...unmerged, dirty: " M install.sh" }))).toHaveLength(1);
+	});
+});
+
+describe("command line", () => {
+	it("is a dry run by default", () => {
+		expect(parseReleaseArgs([])).toMatchObject({ publish: false, allowUnmerged: false });
+		expect(parseReleaseArgs(["--publish", "--version", "v0.6.105"])).toMatchObject({
+			publish: true,
+			version: "0.6.105",
+		});
+		expect(parseReleaseArgs(["--beta-run", "164.2"]).betaRun).toEqual({
+			number: 164,
+			attempt: 2,
+			source: "--beta-run",
+		});
+	});
+
+	it("never publishes an unmerged HEAD", () => {
+		expect(parseReleaseArgs([ALLOW_UNMERGED_FLAG]).allowUnmerged).toBe(true);
+		expect(() => parseReleaseArgs([ALLOW_UNMERGED_FLAG, "--publish"])).toThrow(/dry runs only/u);
+		expect(() => parseReleaseArgs(["--publish", ALLOW_UNMERGED_FLAG])).toThrow(/dry runs only/u);
+	});
+
+	it("refuses what it does not know", () => {
+		expect(() => parseReleaseArgs(["--force"])).toThrow(/unknown argument/u);
+		expect(() => parseReleaseArgs(["--beta-run", "164"])).toThrow(/run_number/u);
+	});
+});
+
+describe("clean build", () => {
+	const script = readFileSync(join(repoRoot, "scripts/publish-release-local.mjs"), "utf8");
+
+	it("builds, checks and packs in a fresh worktree of HEAD, never in the checkout", () => {
+		expect(script).toContain('git("worktree", "add", "--quiet", "--detach", src, head);');
+		expect(script).toMatch(/spawnSync\(cmd, cmdArgs, \{ cwd: src,/u);
+		expect(script).toContain('process.on("exit", cleanUp);');
+		expect(script).toContain('"worktree", "remove", "--force", src');
+	});
+
+	it("checks every tarball against HEAD before the first upload", () => {
+		const guard = script.indexOf("checkTarballs(");
+		expect(guard).toBeGreaterThan(-1);
+		expect(guard).toBeLessThan(script.indexOf('section("upload")'));
+		expect(guard).toBeLessThan(script.indexOf("section(`upload plan"));
 	});
 });
 

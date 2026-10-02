@@ -37,6 +37,16 @@ export interface ReleaseFacts {
 	ghOk: boolean;
 	uvOk: boolean;
 	betaRun?: { number: number; attempt: number; source: string };
+	/** Dry run only: build a HEAD that is not origin/main yet. */
+	allowUnmerged?: boolean;
+}
+
+export interface ReleaseArgs {
+	publish: boolean;
+	version?: string;
+	betaRun?: { number: number; attempt: number; source: string };
+	allowUnmerged: boolean;
+	help: boolean;
 }
 
 export interface ReleaseListing {
@@ -70,6 +80,8 @@ export function manifestShape(manifest: Record<string, unknown>): {
 	tarballPath: string;
 	packages: string[];
 };
+export const ALLOW_UNMERGED_FLAG: string;
+export function parseReleaseArgs(argv: string[]): ReleaseArgs;
 export function refusalReasons(facts: ReleaseFacts): string[];
 export function productionReleaseArgs(input: {
 	repo: string;
