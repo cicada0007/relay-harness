@@ -33,7 +33,7 @@ import { refreshTeamPolicyInBackground, shouldRefetch } from "../relay-account/t
 import { SettingsManager } from "../settings-manager.js";
 import { applyFleetCommand, readFleetCommand } from "./actions.js";
 import { EXTENSION_RETRY_MS, refusedExtensions, refusedFields, withoutExtensions } from "./extensions.js";
-import { type RemoteNudges, watchRemoteNudges } from "./nudge.js";
+import { nudgeRemoteSync, type RemoteNudges, watchRemoteNudges } from "./nudge.js";
 import {
 	isProcessAlive,
 	type RemoteSettings,
@@ -165,13 +165,15 @@ export async function ensureRemoteAgent(
 export interface RemoteChange {
 	enabled?: boolean;
 	control?: boolean;
+	/** Whether the snapshot lists this machine's chats. Absent keeps the choice there is. */
+	shareChats?: boolean;
 	/** A new label; an empty one clears it. Absent keeps the one there is. */
 	label?: string;
 }
 
 /**
- * Turns sync or control on or off, as `relay remote on|off` and the panel's Settings page do, and starts or stops the
- * agent to match. Turning sync on needs the Relay account.
+ * Turns sync, control or the chat list on or off, as `relay remote on|off` and the panel's Settings page do, and starts
+ * or stops the agent to match. Turning sync on needs the Relay account.
  */
 export async function changeRemote(input: {
 	agentDir: string;
@@ -188,8 +190,12 @@ export async function changeRemote(input: {
 	const after = await writeRemoteSettings(agentDir, {
 		enabled,
 		control: change.control ?? before.control,
+		shareChats: change.shareChats ?? before.shareChats,
 		...(label ? { label } : {}),
 	});
+	// The list goes, or stops going, with the next sync rather than the next timer: a person who just turned it off
+	// should not wait half a minute for the site to drop it.
+	if (after.shareChats !== before.shareChats) nudgeRemoteSync("share-chats", agentDir);
 	if (after.enabled) {
 		// Signed out since sync was turned on: the choice is kept, and the agent starts once the machine signs in again.
 		if (!signedIn) return { before, after };
@@ -427,6 +433,7 @@ async function syncOnce(input: {
 			services,
 			acks,
 			machine: { ...(settings.label ? { label: settings.label } : {}), controlEnabled: settings.control },
+			shareChats: settings.shareChats,
 			now: attemptAt,
 		});
 	} catch (error) {

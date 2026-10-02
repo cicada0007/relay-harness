@@ -86,6 +86,7 @@ import {
 	resolveHeartbeatStreamingBehavior,
 	shouldDeferHeartbeatCronJob,
 } from "../../core/cron-jobs.js";
+import { chatStatuses, type FleetChatStatus, sameChatStatuses } from "../../core/fleet/chat-status.js";
 import { nudgeRemoteSync } from "../../core/fleet/nudge.js";
 import {
 	getModelCatalogCachePath,
@@ -592,6 +593,8 @@ export class AgentDaemon {
 		snapshotPending: false,
 	};
 	private rosterFlushScheduled = false;
+	/** Each chat's status as the last roster flush saw it, to wake a sync when one changes. */
+	private lastChatStatuses = new Map<string, FleetChatStatus>();
 	private rosterHeartbeatTimer?: ReturnType<typeof setInterval>;
 	private rlmSpawnLedgerInstance?: RlmSpawnLedger;
 	/** In-flight admission spawn appends, awaited (and consumed) by createRlmSubagentRuntime. */
@@ -6988,6 +6991,7 @@ export class AgentDaemon {
 				);
 			}
 		}
+		this.wakeSyncOnChatChange(entries.values());
 		const changed: WorkerRosterEntry[] = [];
 		const nextJson = new Map<string, string>();
 		for (const entry of entries.values()) {
@@ -7023,6 +7027,19 @@ export class AgentDaemon {
 		});
 		if (delivered) reporter.removedAgentIds.clear();
 		else reporter.snapshotPending = true;
+	}
+
+	/**
+	 * A CHAT STARTED, STOPPED OR CHANGED STATUS, SO SYNC SOONER (founder decision of 2 Oct 2026, amending D-57). The
+	 * chat list `relay remote --share-chats` sends shows each chat's status, worked out by the formula it is sent with
+	 * (`chatStatus`), so this wakes a sync exactly when that list would change. `nudgeRemoteSync` drops it unless this
+	 * machine shares its chats, and the sync loop's 20-second floor (PRO-06) holds a busy chat to the site's budget.
+	 */
+	private wakeSyncOnChatChange(entries: Iterable<WorkerRosterEntry>): void {
+		const statuses = chatStatuses([...entries].flatMap((entry) => (entry.queuedChild ? [] : [entry.summary])));
+		const previous = this.lastChatStatuses;
+		this.lastChatStatuses = statuses;
+		if (!sameChatStatuses(statuses, previous)) nudgeRemoteSync("chat-status", this.agentDir);
 	}
 
 	private hasAuthenticatedSupervisorClient(): boolean {

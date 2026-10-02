@@ -41,13 +41,19 @@ interface WorkerReporterFixture {
 	};
 	sentDeltas: RosterDelta[];
 	connection: { connected: boolean };
+	agentDir: string;
 }
 
 function makeWorkerReporter(connected = true): WorkerReporterFixture {
 	const sentDeltas: RosterDelta[] = [];
 	const connection = { connected };
+	const agentDir = mkdtempSync(join(tmpdir(), "roster-agent-"));
+	tempDirs.push(agentDir);
 	const daemon = Object.assign(Object.create(AgentDaemon.prototype), {
 		options: { worker: { authenticationToken: "token" } },
+		// No sync agent runs in this folder, so a chat's status changing wakes nothing (core/fleet/nudge.ts).
+		agentDir,
+		lastChatStatuses: new Map(),
 		sessions: new Map<string, ActiveSessionState>(),
 		cronStore: { list: () => [], cancelJobsForSession: () => [] },
 		summarizer: { forget: () => {} },
@@ -68,7 +74,7 @@ function makeWorkerReporter(connected = true): WorkerReporterFixture {
 		},
 		log: vi.fn(),
 	}) as WorkerReporterFixture["daemon"];
-	return { daemon, sentDeltas, connection };
+	return { daemon, sentDeltas, connection, agentDir };
 }
 
 function makeState(options: {
@@ -138,6 +144,52 @@ function childUpdate(state: ActiveSessionState, child: Record<string, unknown>) 
 }
 
 describe("worker roster reporter", () => {
+	it("wakes the sync agent when a chat starts, changes status or closes, and only while chats are shared", () => {
+		const { daemon, agentDir } = makeWorkerReporter();
+		const nudge = join(agentDir, "remote-nudge");
+		const woke = () => {
+			const was = existsSync(nudge);
+			rmSync(nudge, { force: true });
+			return was;
+		};
+		writeFileSync(join(agentDir, "remote.pid"), `${process.pid}\n`);
+		writeFileSync(join(agentDir, "remote.json"), JSON.stringify({ version: 1, enabled: true, shareChats: true }));
+		const message = { role: "user", content: "hi", timestamp: 1 } as AgentMessage;
+		const chat = makeState({ activeSessionId: "chat-active", sessionId: "chat-1", messages: [message] });
+		// A draft is no chat yet, and a subagent is part of one.
+		daemon.sessions.set("draft-active", makeState({ activeSessionId: "draft-active" }));
+		daemon.sessions.set(
+			"child-active",
+			makeState({ activeSessionId: "child-active", kind: "subagent", rlmChildId: "child-1", messages: [message] }),
+		);
+		daemon.flushRoster();
+		expect(woke()).toBe(false);
+
+		daemon.sessions.set(chat.activeSessionId, chat);
+		daemon.flushRoster();
+		expect(woke()).toBe(true);
+		daemon.flushRoster();
+		expect(woke()).toBe(false);
+
+		const session = chat.runtime.session as unknown as { isStreaming: boolean; isSessionActive: boolean };
+		session.isStreaming = true;
+		session.isSessionActive = true;
+		daemon.flushRoster();
+		expect(woke()).toBe(true);
+
+		// Not shared: the same change wakes nothing.
+		writeFileSync(join(agentDir, "remote.json"), JSON.stringify({ version: 1, enabled: true, shareChats: false }));
+		session.isStreaming = false;
+		session.isSessionActive = false;
+		daemon.flushRoster();
+		expect(woke()).toBe(false);
+
+		writeFileSync(join(agentDir, "remote.json"), JSON.stringify({ version: 1, enabled: true, shareChats: true }));
+		daemon.sessions.delete(chat.activeSessionId);
+		daemon.flushRoster();
+		expect(woke()).toBe(true);
+	});
+
 	it("carries an admitted run from queued through bind, late updates, supersede, and terminal-unbound removal", () => {
 		const { daemon, sentDeltas } = makeWorkerReporter();
 		const parent = makeState({ activeSessionId: "parent-active" });

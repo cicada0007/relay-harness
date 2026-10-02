@@ -24,10 +24,13 @@
 import { existsSync, type FSWatcher, mkdirSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "../../config.js";
-import { remotePidPath } from "./remote-files.js";
+import { remotePidPath, sharesChatsNow } from "./remote-files.js";
 
-/** What happened. Kept for the log line and for tests; it is never sent anywhere. */
-export type RemoteSyncEvent = "session-end" | "refine" | "schedule";
+/**
+ * What happened. Kept for the log line and for tests; it is never sent anywhere. `chat-status` is a chat starting,
+ * stopping or changing status, which only the chat list shows; `share-chats` is that list turned on or off.
+ */
+export type RemoteSyncEvent = "session-end" | "refine" | "schedule" | "chat-status" | "share-chats";
 
 /** How often the file is checked when the file system has no watch to give (a network home, a container). */
 const POLL_MS = 2_000;
@@ -42,11 +45,14 @@ export function remoteNudgePath(agentDir: string = getAgentDir()): string {
  * NEVER THROWS, and never waits on anything: it is called from the end of a session and from a refine write, and
  * neither may fail or slow down because sync is on.
  */
-export function nudgeRemoteSync(_event: RemoteSyncEvent, agentDir: string = getAgentDir()): void {
+export function nudgeRemoteSync(event: RemoteSyncEvent, agentDir: string = getAgentDir()): void {
 	try {
 		// No agent running, nobody to tell. This is also what keeps a machine that never turned sync on from
 		// accumulating a file it does not use.
 		if (!existsSync(remotePidPath(agentDir))) return;
+		// A chat's status is only in the snapshot when this machine shares its chats; otherwise waking a sync for it
+		// would spend the site's budget on a snapshot that did not change.
+		if (event === "chat-status" && !sharesChatsNow(agentDir)) return;
 		const file = remoteNudgePath(agentDir);
 		if (existsSync(file)) {
 			const now = new Date();

@@ -58,6 +58,59 @@ export function signedOutPage(): string {
 `;
 }
 
+/**
+ * The first answer to a chat's link without the panel's cookie (`/sessions/<id>`). A browser holds that cookie back on a
+ * link followed from another site (it is `SameSite=Strict`), so this page opens the link again from here, where the
+ * browser sends it if it has it. `id` is a chat's id, already checked against `CHAT_LINK`.
+ */
+export function chatOpeningPage(id: string): string {
+	const again = `/sessions/${id}?checked=1`;
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="refresh" content="0;url=${again}">
+<title>Relay panel</title>
+<link rel="stylesheet" href="/assets/panel.css">
+</head>
+<body>
+<main class="gate">
+<p class="wordmark">relay</p>
+<h1>Opening the chat…</h1>
+<p><a href="${again}">Open it</a> if nothing happens.</p>
+</main>
+</body>
+</html>
+`;
+}
+
+/** A chat's link in a browser the panel never signed in: what to run, and that the chat opens once it is. */
+export function chatLockedPage(platform: NodeJS.Platform = process.platform): string {
+	const machine = platform === "darwin" ? "this Mac" : "this computer";
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Relay panel</title>
+<link rel="stylesheet" href="/assets/panel.css">
+</head>
+<body>
+<main class="gate">
+<p class="wordmark">relay</p>
+<h1>Open Relay's panel first</h1>
+<p>Relay's panel is locked to the browser you opened it from. Run <code>${APP_NAME} panel</code> on ${machine}, then click the link again.</p>
+<div class="term"><span class="dim">$</span> ${APP_NAME} panel</div>
+<p class="muted">When the panel opens in this browser, it goes straight to this chat. The chat stays on ${machine}: relayevals.com only lists its title.</p>
+</main>
+</body>
+</html>
+`;
+}
+
 function escapeAttribute(text: string): string {
 	return text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 }

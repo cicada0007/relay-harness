@@ -2,13 +2,15 @@
 
 `relay remote` connects this machine to your control room at [relayevals.com/control](https://relayevals.com/control). There you can see your machines, their queues and what they spend, and, if you allow it, send them commands.
 
-It is off until you turn it on, and it is off for each machine separately. Control (applying commands sent from the website) is a second, separate switch, also off until you turn it on.
+It is off until you turn it on, and it is off for each machine separately. Control (applying commands sent from the website) is a second, separate switch, also off until you turn it on. Listing your chats there is a third, also off until you turn it on.
 
 ```bash
 relay remote on                     # send this machine's snapshot
 relay remote on --control           # also apply commands sent from relayevals.com
+relay remote on --share-chats       # also list this machine's chats there, titles only
 relay remote on --label "build box" # the name the machine is shown under
 relay remote status
+relay remote off --share-chats      # stop listing chats; sync stays on
 relay remote off                    # stop sending
 relay remote off --forget           # stop, and ask relayevals.com to delete what it has
 ```
@@ -24,7 +26,7 @@ Remote sync uses the Relay account this machine is signed in to. `relay remote o
 
 `/login` inside `relay` is a different thing: it connects a model.
 
-Each signed-in person sees the machines they signed in. A team owner also sees the machines of the team's members, but only a machine's own account can send it commands.
+Each signed-in person sees the machines they signed in. A team owner also sees the machines of the team's members, but only a machine's own account can send it commands. A machine's chat list is seen by its own account only: a team owner does not see members' chats.
 
 Relay's founders see every machine's numbers at relayevals.com/admin: its version, whether it syncs, its task counts, spend, and why tasks were parked, grouped by kind. They never see a task's title there. The one reason shown in full is a Relay or provider error, since fixing those is Relay's job.
 
@@ -65,6 +67,15 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its last 20 fires: when, what came of each (ran, skipped, failed, interrupted, running), how long it took, and the session or queue run it started;
   - the label you typed with `relay schedule add --label` or `relay schedule edit --label`, and only that: a heartbeat's label, which the agent can write, is never sent;
   - whether every daemon answered, none was running, or one did not answer, so a list that may be incomplete says so.
+- **Chats**, only with `relay remote on --share-chats`: with `--share-chats`, each chat's title (from its name or first line), folder name, model, status, cost and times are sent; messages, tool output, code, diffs and paths never are. In more detail, for each of your own chats (not a subagent's) active in the last 14 days, newest first, up to 100:
+  - its id, the one `relay panel` opens it by;
+  - its title: the name you gave it, or else the first line of its first prompt, with anything that looks like a path, a key or an email address replaced by "…", at most 120 characters;
+  - its folder: the GitHub `owner/name` of the repository it worked in, or else the folder's own name (`~` for your home folder), never its path;
+  - the model it uses now, as `provider/id`;
+  - its status: **working** (a turn is running), **needs you** (the agent stopped for a question, an approval or an error), **idle** (ready for your next message) or **closed** (no daemon holds it);
+  - its spend so far and how many prompts you sent;
+  - when it started and when it was last active (its newest message), and whether it is archived;
+  - and, once for the list, how many subagent sessions those chats ran.
 
 ## What is never sent
 
@@ -74,7 +85,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
 - a file path or folder path;
 - a blueprint command or a failing command;
 - a run report;
-- a prompt, a message sent to a task, or anything a session wrote;
+- a prompt, a message sent to a task, or anything a session wrote, apart from a chat's title with `--share-chats`: never a chat's messages, its other lines, tool output, code or diffs;
 - a scheduled prompt, its schedule as written, the session it prompts, its folder or its last error;
 - what a learning entry says;
 - a key, token or password.
@@ -94,8 +105,8 @@ relayevals.com refuses a whole snapshot that carries a field it does not know, s
   - `remote.pid`: the agent's process id;
   - `remote.log`: its output.
   - `remote-nudge`: an empty file whose time says something changed, so a sync does not wait for the timer.
-- `relay remote status` shows whether sync and control are on, the account, whether the agent is running, when the last sync was, the last error, and how many command results are waiting to be sent.
-- **It also syncs when something happens**, not only every 30 seconds: when a session ends, when `/refine` writes, and when a schedule is added, named or cancelled. Those happen in other processes, so each touches `remote-nudge` in the agent folder and the agent notices. A machine with no sync agent running writes nothing at all.
+- `relay remote status` shows whether sync and control are on, whether chats are shared (`chats    shared (titles only)` or `not shared`), the account, whether the agent is running, when the last sync was, the last error, and how many command results are waiting to be sent.
+- **It also syncs when something happens**, not only every 30 seconds: when a session ends, when `/refine` writes, when a schedule is added, named or cancelled, and, while chats are shared, when a chat starts, stops or changes status, or sharing is turned on or off. Those happen in other processes, so each touches `remote-nudge` in the agent folder and the agent notices. A machine with no sync agent running writes nothing at all.
   - **A burst is one sync.** The file says "something changed", never how often, so ten events while the agent is waiting wake it once.
   - **And never faster than every 20 seconds.** relayevals.com takes 20 syncs per 5 minutes from a machine; the floor holds this agent to 15, whatever happens on the machine. An event under the floor is not lost: the next sync carries it, because a snapshot is the whole machine and not a list of changes.
   - **While the site is down, the timer is the only clock.** Events do not shorten a backoff, so an outage and a busy machine together cannot become a tight retry loop.
@@ -171,8 +182,17 @@ Sync is off until you turn it on, and Relay asks about it at most once in a mach
 
 The answer is kept in `~/.relay/agent/remote.json`, beside your other choices.
 
+## Opening a chat from relayevals.com
+
+A chat on relayevals.com's list has **Open in Relay panel (on the Mac running it)**. It opens `http://127.0.0.1:4417/sessions/<id>`, the chat's read-only page in [`relay panel`](panel.md) on the machine that ran it, so the chat is read from that machine and never from relayevals.com.
+
+- With the panel running and this browser signed in to it, the chat opens.
+- In a browser the panel never signed in, the panel says: "Relay's panel is locked to the browser you opened it from. Run `relay panel` on this Mac, then click the link again." Run it: when its link opens in that browser, it goes straight to the chat.
+- With no panel running, the browser cannot reach `127.0.0.1:4417`. Run `relay panel` on that machine, then click again.
+
 ## Turning it off
 
 - `relay remote off` stops the agent, and nothing more is sent. What relayevals.com already has stays there.
 - `relay remote off --forget` also asks relayevals.com to delete this machine's snapshot and commands, and clears the local state file. You can also remove a machine on the Settings page of relayevals.com/control.
 - Turning control off (`relay remote on` without `--control`, or the Settings page) keeps sync on and refuses every command from then on.
+- `relay remote off --share-chats` stops listing chats and keeps sync on. The next snapshot goes without them, at once rather than at the next timer. Running `relay remote on` again, with or without `--control` or `--label`, keeps the chat list as you left it.

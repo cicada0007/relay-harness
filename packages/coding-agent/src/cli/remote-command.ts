@@ -1,8 +1,9 @@
 /**
  * `relay remote` (D-57): opt-in sync between this machine and relayevals.com's control room. `on` starts a background
  * agent that sends titles and numbers every half minute; with `--control` it also applies the commands sent from there,
- * through the same checks as `relay panel`. `off` stops it, and `--forget` asks relayevals.com to delete what it holds.
- * `run` is the agent itself, and is left out of help.
+ * through the same checks as `relay panel`, and with `--share-chats` it lists this machine's chats there, titles and
+ * numbers only. `off` stops it, `off --share-chats` stops only the chat list, and `--forget` asks relayevals.com to
+ * delete what it holds. `run` is the agent itself, and is left out of help.
  */
 
 import { parseArgs } from "node:util";
@@ -33,6 +34,9 @@ export interface RemoteCommandOptions {
 
 const SENT =
 	"task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators. Never a brief, a log, a diff, a file path, a command, a report or a prompt.";
+/** What `--share-chats` adds, in the words of the privacy copy (docs/remote.md). */
+const CHATS_SENT =
+	"each chat's title (from its name or first line), folder name, model, status, cost and times. Messages, tool output, code, diffs and paths never are.";
 
 /** Runs `relay remote <on|off|status|run>`. Returns the process exit code. */
 export async function runRemoteCommand(args: string[], options: RemoteCommandOptions = {}): Promise<number> {
@@ -45,7 +49,7 @@ export async function runRemoteCommand(args: string[], options: RemoteCommandOpt
 				args: rest,
 				strict: true,
 				allowPositionals: false,
-				options: { control: { type: "boolean" }, label: { type: "string" } },
+				options: { control: { type: "boolean" }, "share-chats": { type: "boolean" }, label: { type: "string" } },
 			});
 			const { after, started } = await changeRemote({
 				agentDir,
@@ -53,6 +57,8 @@ export async function runRemoteCommand(args: string[], options: RemoteCommandOpt
 				change: {
 					enabled: true,
 					control: values.control === true,
+					// Absent keeps the choice: running `on` again for a label never starts or stops the chat list.
+					...(values["share-chats"] ? { shareChats: true } : {}),
 					...(values.label === undefined ? {} : { label: values.label }),
 				},
 			});
@@ -64,6 +70,11 @@ export async function runRemoteCommand(args: string[], options: RemoteCommandOpt
 				after.control
 					? `Control is on: commands sent from ${status.server} are applied here through the same checks as ${APP_NAME} panel, and each is written to ${panelAuditFile(agentDir)}.`
 					: `Control is off: ${status.server} shows this machine and nothing it sends is applied. Turn control on with ${APP_NAME} remote on --control.`,
+			);
+			console.log(
+				after.shareChats
+					? `Chats are shared: ${status.server} lists ${CHATS_SENT} Stop with ${APP_NAME} remote off --share-chats.`
+					: `Chats are not shared. List them on ${status.server}, titles only, with ${APP_NAME} remote on --share-chats.`,
 			);
 			if (started?.alreadyRunning) console.log(`  agent   already running (pid ${started.alreadyRunning})`);
 			else if (started?.pid) console.log(`  agent   started (pid ${started.pid})`);
@@ -77,8 +88,24 @@ export async function runRemoteCommand(args: string[], options: RemoteCommandOpt
 				args: rest,
 				strict: true,
 				allowPositionals: false,
-				options: { forget: { type: "boolean" } },
+				options: { forget: { type: "boolean" }, "share-chats": { type: "boolean" } },
 			});
+			if (values["share-chats"]) {
+				if (values.forget) {
+					throw new Error(
+						`--forget forgets the whole machine on relayevals.com. Run ${APP_NAME} remote off --share-chats to stop listing chats, or ${APP_NAME} remote off --forget on its own.`,
+					);
+				}
+				const { before, after } = await changeRemote({ agentDir, agent, change: { shareChats: false } });
+				console.log(
+					!before.shareChats
+						? "Chats were not shared."
+						: after.enabled
+							? "Chats are no longer shared. Sync stays on; the next snapshot goes without them, and relayevals.com drops the list it had."
+							: "Chats are no longer shared.",
+				);
+				return 0;
+			}
 			const { before, stopped } = await changeRemote({ agentDir, agent, change: { enabled: false } });
 			console.log(
 				before.enabled
@@ -121,6 +148,7 @@ export async function runRemoteCommand(args: string[], options: RemoteCommandOpt
 					? `on, control ${status.control ? "on" : "off"}${status.label ? `, label "${status.label}"` : ""}`
 					: "off",
 			);
+			row("chats", status.shareChats ? "shared (titles only)" : "not shared");
 			row(
 				"account",
 				account

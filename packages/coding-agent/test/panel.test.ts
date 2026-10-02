@@ -1361,6 +1361,7 @@ describe("relay panel server", () => {
 		expect(before.remote).toEqual({
 			enabled: false,
 			control: false,
+			shareChats: false,
 			server: "https://relayevals.com",
 			signedIn: false,
 			running: false,
@@ -1388,6 +1389,7 @@ describe("relay panel server", () => {
 			version: 1,
 			enabled: false,
 			control: false,
+			shareChats: false,
 		});
 
 		const audit = await api<{ entries: Array<{ action: string; detail?: Record<string, unknown> }> }>("GET", "audit");

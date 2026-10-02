@@ -64,6 +64,33 @@ export function sessionCookie(access: PanelAccess): string {
 	return `${PANEL_COOKIE}=${encodeURIComponent(access.session)}; Path=/; HttpOnly; SameSite=Strict`;
 }
 
+/**
+ * A chat's own link, `/sessions/<id>`, which relayevals.com's chat list opens ("Open in Relay panel"). The id is a
+ * session file's name, as the Sessions page opens it.
+ */
+export const CHAT_LINK = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/?$/u;
+
+/**
+ * The chat a locked browser asked for, kept until the panel's link signs it in, so it lands on that chat. It says
+ * where to go, never who may: only the panel's own link signs a browser in.
+ */
+export const PANEL_NEXT_COOKIE = "relay_panel_next";
+const NEXT_COOKIE_SECONDS = 10 * 60;
+
+export function nextChatCookie(id: string): string {
+	return `${PANEL_NEXT_COOKIE}=${encodeURIComponent(id)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${NEXT_COOKIE_SECONDS}`;
+}
+
+export function clearNextChatCookie(): string {
+	return `${PANEL_NEXT_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`;
+}
+
+/** The chat a `relay_panel_next` cookie names, when it names one in the shape of a chat's link. */
+export function nextChat(header: string | undefined): string | undefined {
+	const id = cookieValue(header, PANEL_NEXT_COOKIE);
+	return id !== undefined && CHAT_LINK.test(`/sessions/${id}`) ? id : undefined;
+}
+
 /** The loopback names this server answers to. */
 export function allowedHost(host: string | undefined, port: number): boolean {
 	return host === `127.0.0.1:${port}` || host === `localhost:${port}` || host === `[::1]:${port}`;

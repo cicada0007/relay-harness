@@ -10,7 +10,8 @@
 
 import type { Task } from "@relay/supervisor";
 import { type DaemonInfo, discoverDaemons } from "../../cli/daemon-ps.js";
-import { VERSION } from "../../config.js";
+import { SECRET_PATTERNS } from "../../cli/export-command.js";
+import { getSessionsDir, VERSION } from "../../config.js";
 import type { IndicatorTile, PanelRunRow, PanelSpend, PanelTask } from "../../panel/api-types.js";
 import { readExperiments } from "../../panel/experiments.js";
 import { FleetReader } from "../../panel/fleet.js";
@@ -27,6 +28,7 @@ import { effectivePolicy, type OrgPolicy, readOrgPolicy, readTeamCeilings } from
 import { type FleetRouter, fleetRouter } from "./router.js";
 import { type FleetSandbox, fleetSandbox, sandboxOfKeptQueues } from "./sandbox.js";
 import { type FleetSchedules, fitScheduleFires, toFleetSchedules } from "./schedules.js";
+import { ChatFiles, type FleetSessions, readFleetSessions } from "./sessions.js";
 import { type FleetPricing, type FleetRunUsage, type FleetUsage, fleetRunUsage, fleetUsageBlocks } from "./usage.js";
 
 export const FLEET_SNAPSHOT_SCHEMA = "relay.fleet.snapshot/1";
@@ -145,6 +147,8 @@ export interface FleetSnapshot {
 	schedules?: FleetSchedules;
 	/** The router's tiers and spend by role (PRO-04). Optional: see `SNAPSHOT_EXTENSIONS`. */
 	router?: FleetRouter;
+	/** This machine's chats, titles and numbers only, when its person shares them (`sessions.ts`). An extension too. */
+	sessions?: FleetSessions;
 }
 
 export interface FleetIndicator {
@@ -312,6 +316,8 @@ export interface FleetSnapshotServices extends Omit<SetupServices, "state"> {
 	discoverDaemons?: () => Promise<DaemonInfo[]>;
 	/** Reads the machine's scheduled jobs; the agent daemons by default (PRO-01). */
 	scheduledJobs?: ScheduledJobsReader;
+	/** Kept across syncs, so a chat's session file is read on from where the last sync stopped (`sessions.ts`). */
+	chatFiles?: ChatFiles;
 }
 
 export interface FleetSnapshotInput {
@@ -323,6 +329,8 @@ export interface FleetSnapshotInput {
 	acks: readonly FleetAck[];
 	/** What the person chose in `remote.json`. */
 	machine: { label?: string; controlEnabled: boolean };
+	/** Whether to list this machine's chats (`relay remote on --share-chats`). Off unless the person turned it on. */
+	shareChats?: boolean;
 	now?: number;
 }
 
@@ -390,6 +398,10 @@ export async function buildFleetSnapshot(input: FleetSnapshotInput): Promise<Fle
 		snapshot.queues.map((queue) => queue.key),
 		now,
 	);
+	if (input.shareChats) {
+		const sessions = await fleetSessions(fleet, services, agentDir, now);
+		if (sessions) snapshot.sessions = sessions;
+	}
 	return fitSnapshot(fitScheduleFires(snapshot, MAX_SNAPSHOT_BYTES), MAX_SNAPSHOT_BYTES);
 }
 
@@ -410,13 +422,41 @@ async function fleetSchedules(
 	}
 }
 
+/** One `ChatFiles` per process when a caller keeps none: the remote agent's sync after sync. */
+let sharedChatFiles: ChatFiles | undefined;
+
 /**
- * One line of text with path-like tokens replaced by "…", cut to `max` characters. A token is path-like when it holds a
- * slash or a backslash, starts with `~` or a dot followed by a name, or ends in a file extension (`src/a.ts`,
- * `/Users/x`, `./x`, `package.json:12`).
+ * The machine's chats (`sessions.ts`). A read that fails leaves the block out of this sync rather than failing it; the
+ * next sync tries again.
+ */
+async function fleetSessions(
+	fleet: FleetReader,
+	services: FleetSnapshotServices,
+	agentDir: string,
+	now: number,
+): Promise<FleetSessions | undefined> {
+	try {
+		sharedChatFiles ??= new ChatFiles();
+		return await readFleetSessions({
+			folder: getSessionsDir(agentDir),
+			live: (await fleet.liveSessions()).sessions,
+			files: services.chatFiles ?? sharedChatFiles,
+			now,
+		});
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * One line of text with path-like tokens, credentials and email addresses replaced by "…", cut to `max` characters. A
+ * token is path-like when it holds a slash or a backslash, starts with `~` or a dot followed by a name, or ends in a
+ * file extension (`src/a.ts`, `/Users/x`, `./x`, `package.json:12`). A credential is anything `relay export` blanks,
+ * a JSON Web Token, a value after `password=` or `token:` and the like, or any unbroken run of 32 token characters;
+ * no word of a title is that long, and every key is.
  */
 export function sanitizeLine(text: string, max: number): string {
-	const line = oneLine(text)
+	const line = redactCredentials(oneLine(text))
 		.split(" ")
 		.map((token) => {
 			const lead = /^[("'`[{<]*/u.exec(token)?.[0] ?? "";
@@ -445,6 +485,31 @@ function isPathLike(token: string): boolean {
 	if (/^~|^\.[A-Za-z0-9_]/u.test(token)) return true;
 	const match = /\.([A-Za-z][A-Za-z0-9]{0,9})(?::\d+){0,2}$/u.exec(token);
 	return match !== null && match.index > 0 && FILE_EXTENSIONS.has((match[1] ?? "").toLowerCase());
+}
+
+/** Credential shapes and email addresses, as a line of text can hold them. */
+const LINE_SECRETS: readonly RegExp[] = [
+	...SECRET_PATTERNS,
+	/eyJ[\w-]*\.[\w-]*\.[\w-]*/g,
+	/\b((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*=\s*|(?:password|passwd|secret|api[_-]?key)\s*:\s*)[^\s,;]+/gi,
+	/[A-Za-z0-9_-]{32,}/g,
+	/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g,
+];
+
+/** One line with credentials and email addresses replaced by "…", cut to `max`: for a name, which is not a path. */
+export function redactedText(text: string, max: number): string {
+	return cap(redactCredentials(oneLine(text)), max);
+}
+
+/** `text` with each credential and email address replaced by "…"; a `key=` before a value is kept. */
+function redactCredentials(text: string): string {
+	let result = text;
+	for (const pattern of LINE_SECRETS) {
+		result = result.replace(pattern, (match: string, prefix?: unknown) =>
+			typeof prefix === "string" && match.startsWith(prefix) ? `${prefix}…` : "…",
+		);
+	}
+	return result;
 }
 
 /** Control characters out, whitespace runs to one space. */

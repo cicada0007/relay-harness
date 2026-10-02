@@ -1,7 +1,7 @@
 /**
  * The files `relay remote` keeps in the agent folder (D-57):
  * - `remote.json`, the person's choices: whether this machine syncs with relayevals.com, whether it takes commands from
- *   there, and the label it shows under;
+ *   there, whether it lists its chats there, and the label it shows under;
  * - `remote-state.json`, the background agent's own record: the last sync, the last error, and the results of commands
  *   applied here that have not reached relayevals.com yet, so a crash between applying a command and sending its result
  *   loses nothing;
@@ -11,6 +11,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { PanelRemoteView } from "../../panel/api-types.js";
@@ -27,6 +28,11 @@ export interface RemoteSettings {
 	enabled: boolean;
 	/** Whether commands sent from relayevals.com are applied here. Off unless a person turns it on. */
 	control: boolean;
+	/**
+	 * Whether the snapshot lists this machine's chats, titles and numbers only (`relay remote on --share-chats`, founder
+	 * decision of 2 Oct 2026 amending D-57). Off unless a person turns it on.
+	 */
+	shareChats: boolean;
 	label?: string;
 	/**
 	 * THE ONE OFFER OF SYNC (PRO-08, D-64). `relay upgrade` and the start of a
@@ -73,9 +79,25 @@ export async function readRemoteSettings(agentDir: string): Promise<RemoteSettin
 		version: 1,
 		enabled: record?.enabled === true,
 		control: record?.control === true,
+		shareChats: record?.shareChats === true,
 		...(label ? { label } : {}),
 		...syncOfferField(record?.syncOffer),
 	};
+}
+
+/**
+ * Whether sync is on and lists this machine's chats, read at once. For the daemons, which wake a sync when a chat
+ * starts, stops or changes status only when that would change what is sent. Any doubt reads as no.
+ */
+export function sharesChatsNow(agentDir: string): boolean {
+	try {
+		const value: unknown = JSON.parse(readFileSync(remoteSettingsPath(agentDir), "utf8"));
+		if (!value || typeof value !== "object") return false;
+		const record = value as Record<string, unknown>;
+		return record.enabled === true && record.shareChats === true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -92,7 +114,7 @@ function syncOfferField(value: unknown): Pick<RemoteSettings, "syncOffer"> {
 
 export async function writeRemoteSettings(
 	agentDir: string,
-	settings: Omit<RemoteSettings, "version">,
+	settings: Omit<RemoteSettings, "version" | "shareChats"> & { shareChats?: boolean },
 ): Promise<RemoteSettings> {
 	const label = settings.label?.trim();
 	if (label !== undefined && (label.length > MAX_LABEL_CHARS || /[\r\n]/u.test(label))) {
@@ -102,6 +124,7 @@ export async function writeRemoteSettings(
 		version: 1,
 		enabled: settings.enabled,
 		control: settings.control,
+		shareChats: settings.shareChats === true,
 		...(label ? { label } : {}),
 		...(settings.syncOffer ? { syncOffer: settings.syncOffer } : {}),
 	};
@@ -158,6 +181,7 @@ export async function readRemoteStatus(
 	return {
 		enabled: settings.enabled,
 		control: settings.control,
+		shareChats: settings.shareChats,
 		...(settings.label ? { label: settings.label } : {}),
 		server: account?.server || relayServerOrigin(options.env),
 		signedIn: account !== undefined,

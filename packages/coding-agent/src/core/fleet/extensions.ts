@@ -30,6 +30,7 @@
 import { ROUTER_EXTENSION } from "./router.js";
 import { SANDBOX_EXTENSION } from "./sandbox.js";
 import { SCHEDULES_EXTENSION } from "./schedules.js";
+import { SESSIONS_EXTENSION } from "./sessions.js";
 import type { FleetSnapshot } from "./snapshot.js";
 import { TEAM_AUTONOMY_EXTENSION } from "./team-autonomy.js";
 import { USAGE_EXTENSION } from "./usage.js";
@@ -49,6 +50,7 @@ export const SNAPSHOT_EXTENSIONS: readonly SnapshotExtension[] = [
 	SCHEDULES_EXTENSION,
 	ROUTER_EXTENSION,
 	TEAM_AUTONOMY_EXTENSION,
+	SESSIONS_EXTENSION,
 ];
 
 /** How long extensions a site refused stay out before they are offered again. */
