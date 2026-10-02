@@ -1,4 +1,6 @@
 import { getCatalogEntry } from "@relay/ai/mcp";
+import { getAgentDir } from "../../config.js";
+import { mcpTokenEnvName, removeEnvironmentValue } from "../connections/environment.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 
 export type McpManagementAction = "add" | "list" | "get" | "remove";
@@ -27,6 +29,8 @@ export async function runMcpManagementCommand(
 	args: readonly string[],
 	settingsManager: SettingsManager,
 	authStorage?: McpCredentialStore,
+	/** Where the environment store is: a token saved for the server from relayevals.com goes with it. */
+	agentDir: string = getAgentDir(),
 ): Promise<McpManagementResult> {
 	const action = args[0];
 	if (action === "list") {
@@ -49,6 +53,7 @@ export async function runMcpManagementCommand(
 		}
 		await flushGlobalSettings(settingsManager);
 		dropServerCredentials(name, authStorage);
+		dropSavedToken(name, config, agentDir);
 		return {
 			action,
 			message: `Removed MCP server "${name}".`,
@@ -227,6 +232,19 @@ function dropServerCredentials(name: string, authStorage: McpCredentialStore | u
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		throw new Error(`Could not remove stored credentials for "${name}": ${message}`);
+	}
+}
+
+/**
+ * The bearer token relayevals.com saved for this server (`RELAY_MCP_<NAME>_TOKEN` in the environment store) goes when
+ * the server does, wherever it is removed from. A variable the person named themselves is theirs and stays.
+ */
+function dropSavedToken(name: string, config: McpServerConfig, agentDir: string): void {
+	if (config.type !== "http" || config.bearerTokenEnvVar !== mcpTokenEnvName(name)) return;
+	try {
+		removeEnvironmentValue(agentDir, { scope: "global", name: config.bearerTokenEnvVar });
+	} catch {
+		// The server is removed; a token left in the store is listed by `relay env list` and can be removed there.
 	}
 }
 

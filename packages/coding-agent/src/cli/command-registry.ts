@@ -474,7 +474,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "remote <on|off|status>",
 		summary: "Sync this machine with relayevals.com's control room, and optionally take commands from it",
 		description:
-			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds; never a brief, a log, a diff, a file path, a command, a report or a prompt. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log. With --share-chats, it also lists this machine's chats: each one's title (from its name or first line), folder name, model, status, cost and times; never its messages, tool output, code, diffs or paths. relay panel and relay queue run start the agent again when sync is on.",
+			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds, and which AI providers, MCP servers and environment variables this machine has, by name and status; never a brief, a log, a diff, a file path, a command, a report, a prompt, a key or a value. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log; a key, token or variable typed there arrives encrypted so only this machine can read it. With --share-chats, it also lists this machine's chats: each one's title (from its name or first line), folder name, model, status, cost and times; never its messages, tool output, code, diffs or paths. relay panel and relay queue run start the agent again when sync is on.",
 	},
 	{
 		path: ["remote", "on"],

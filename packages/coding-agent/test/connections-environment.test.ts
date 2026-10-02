@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runEnvCommand } from "../src/cli/env-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
+import { AuthStorage } from "../src/core/auth-storage.js";
 import {
 	environmentFor,
 	environmentForFolder,
@@ -24,6 +25,8 @@ import {
 	repoOfFolder,
 	setEnvironmentValue,
 } from "../src/core/connections/environment.js";
+import { runMcpManagementCommand } from "../src/core/mcp/mcp-command.js";
+import { SettingsManager } from "../src/core/settings-manager.js";
 import { createLocalBashOperations } from "../src/core/tools/bash.js";
 
 let root: string;
@@ -228,5 +231,22 @@ describe("relay env", () => {
 		const unknown = io();
 		expect(await runEnvCommand(["show"], unknown.options)).toBe(1);
 		expect(unknown.err.join("\n")).toContain("Unknown env command: show");
+	});
+});
+
+describe("relay mcp remove", () => {
+	it("removes the token a server added from relayevals.com kept in the store, and leaves a variable you named", async () => {
+		const settings = SettingsManager.inMemory({
+			mcpServers: {
+				docs: { type: "http", url: "https://docs.test/mcp", bearerTokenEnvVar: "RELAY_MCP_DOCS_TOKEN" },
+				mine: { type: "http", url: "https://mine.test/mcp", bearerTokenEnvVar: "MY_TOKEN" },
+			},
+		});
+		setEnvironmentValue(agentDir, { scope: "global", name: "RELAY_MCP_DOCS_TOKEN", value: "t1" });
+		setEnvironmentValue(agentDir, { scope: "global", name: "MY_TOKEN", value: "t2" });
+		const auth = AuthStorage.inMemory();
+		await runMcpManagementCommand(["remove", "docs"], settings, auth, agentDir);
+		await runMcpManagementCommand(["remove", "mine"], settings, auth, agentDir);
+		expect(readEnvironmentStore(agentDir).global).toEqual({ MY_TOKEN: "t2" });
 	});
 });

@@ -33,7 +33,7 @@ export interface RemoteCommandOptions {
 }
 
 const SENT =
-	"task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators. Never a brief, a log, a diff, a file path, a command, a report or a prompt.";
+	"task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators, and which AI providers, MCP servers and environment variables it has, by name and status. Never a brief, a log, a diff, a file path, a command, a report, a prompt, a key or a value.";
 /** What `--share-chats` adds, in the words of the privacy copy (docs/remote.md). */
 const CHATS_SENT =
 	"each chat's title (from its name or first line), folder name, model, status, cost and times. Messages, tool output, code, diffs and paths never are.";

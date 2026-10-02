@@ -1093,6 +1093,8 @@ export class InteractiveMode {
 	private connectionNotices: NoticeWatcher | undefined;
 	/** An MCP change arrived from relayevals.com during a turn: the servers reload when it ends. */
 	private connectionReloadPending = false;
+	private pendingConnectionNotices: ConnectionNotice[] = [];
+	private connectionNoticesFlushing = false;
 	private lastGoalAnnouncement: GoalAnnouncementSnapshot | undefined = undefined;
 	private goalTrayTimer: NodeJS.Timeout | undefined = undefined;
 
@@ -7084,40 +7086,52 @@ export class InteractiveMode {
 		if (this.connectionNotices) return;
 		try {
 			this.connectionNotices = watchNotices(getAgentDir(), (notice) => {
-				void this.applyConnectionNotice(notice);
+				this.pendingConnectionNotices.push(notice);
+				if (this.connectionNoticesFlushing) return;
+				this.connectionNoticesFlushing = true;
+				void Promise.resolve().then(() => this.flushConnectionNotices());
 			});
 		} catch {
 			// A terminal that cannot watch the file still works; it just is not told.
 		}
 	}
 
-	private async applyConnectionNotice(notice: ConnectionNotice): Promise<void> {
-		if (notice.kind === "mcp") {
-			this.uiServices.refreshMcpProviders?.();
-			if (this.isAgentStreaming() || this.isAgentCompacting()) {
-				this.connectionReloadPending = true;
-				this.showStatus(`${notice.text}. It takes effect when this turn ends.`);
-				return;
+	/**
+	 * Shows the notices that arrived together as one status line each, after picking up what they changed: a reload
+	 * clears the chat's status lines, so it runs first, and one change never hides another's line.
+	 */
+	private async flushConnectionNotices(): Promise<void> {
+		try {
+			while (this.pendingConnectionNotices.length > 0) {
+				const batch = this.pendingConnectionNotices.splice(0);
+				const lines = batch.map((notice) => notice.text);
+				if (batch.some((notice) => notice.kind === "provider")) {
+					try {
+						this.modelRegistry.refresh();
+						await this.refreshConnectionModelsAfterAuthChange();
+						await this.updateAvailableProviderCount();
+						this.footer.invalidate();
+						this.updateEditorBorderColor();
+					} catch {
+						// The next model list or turn reads the sign-ins again anyway.
+					}
+				}
+				if (batch.some((notice) => notice.kind === "mcp")) {
+					// The sync agent wrote settings.json; this terminal's own copy (what /mcp reads) is read again first.
+					await this.settingsManager.reload().catch(() => undefined);
+					this.uiServices.refreshMcpProviders?.();
+					const busy = this.isAgentStreaming() || this.isAgentCompacting();
+					if (busy || !(await this.handleReloadCommand())) {
+						this.connectionReloadPending = true;
+						lines.push("The MCP change takes effect when this turn ends.");
+					}
+				}
+				// A line of its own, never folded into the status line before it.
+				this.lastStatusText = undefined;
+				this.showStatus(lines.join("\n"));
 			}
-			if (await this.handleReloadCommand()) {
-				this.showStatus(notice.text);
-			} else {
-				this.connectionReloadPending = true;
-				this.showStatus(`${notice.text}. It takes effect when this turn ends.`);
-			}
-			return;
-		}
-		this.showStatus(notice.text);
-		if (notice.kind === "provider") {
-			try {
-				this.modelRegistry.refresh();
-				await this.refreshConnectionModelsAfterAuthChange();
-				await this.updateAvailableProviderCount();
-				this.footer.invalidate();
-				this.updateEditorBorderColor();
-			} catch {
-				// The next model list or turn reads the sign-ins again anyway.
-			}
+		} finally {
+			this.connectionNoticesFlushing = false;
 		}
 	}
 

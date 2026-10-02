@@ -36,6 +36,7 @@ Public releases are currently installed from versioned release artifacts. The in
 - [Plans](plans.md) - what is free forever, what Pro and Team add, and how `relay plan` knows.
 - [Remote sync](remote.md) - `relay remote`: show this machine in your control room at relayevals.com/control, and optionally take commands from it.
 - [Providers](providers.md) - subscription and API-key setup for built-in providers.
+- [Environment variables](environment.md) - `relay env`: the variables your product needs (DATABASE_URL…), for every chat and queue run, never sent to a sandbox.
 - [Settings](settings.md) - global and project settings.
 - [Keybindings](keybindings.md) - default shortcuts and custom keybindings.
 - [Sessions](sessions.md) - session management, branching, and tree navigation.
