@@ -186,6 +186,12 @@ export interface DaemonAgentConnectionOptions {
 	ownedSession?: boolean;
 	/** Fresh runtime context used only if the owned worker must be relaunched. */
 	ownedSessionRecoveryConfig?: AgentSessionRuntimeConfig;
+	/**
+	 * Fresh runtime context for relaunching a resident root whose worker died,
+	 * sent on reconnect to a daemon with resident_attach_recovery. Set only by
+	 * the primary interactive connection; watchers never relaunch a session.
+	 */
+	residentRecoveryConfig?: AgentSessionRuntimeConfig;
 	/** Require the target worker to have been created with telemetry disabled. */
 	telemetryDisabled?: true;
 }
@@ -373,8 +379,15 @@ export class DaemonAgentConnection implements AgentConnection {
 		}
 	}
 
-	async attach(options?: { recoverable?: boolean }): Promise<void> {
+	async attach(options?: { recoverable?: boolean; relaunchIfFailed?: boolean }): Promise<void> {
 		const supportsExtensionUi = this.options.supportsExtensionUi !== false;
+		const residentRecoveryConfig =
+			options?.relaunchIfFailed === true &&
+			!this.options.ownedSession &&
+			this.options.residentRecoveryConfig &&
+			this.client.supportsServerCapability("resident_attach_recovery")
+				? this.options.residentRecoveryConfig
+				: undefined;
 		const result = await this.requestData<SessionSummary | DaemonAttachResult>(
 			{
 				type: "attach",
@@ -390,12 +403,13 @@ export class DaemonAgentConnection implements AgentConnection {
 					...(this.options.ownedSession ? (["client_owned_sessions"] as const) : []),
 				],
 				env: this.options.sendClientEnv ? collectDaemonClientEnv() : undefined,
-				launchEnv: this.options.ownedSession ? collectDaemonLaunchEnv() : undefined,
+				launchEnv: this.options.ownedSession || residentRecoveryConfig ? collectDaemonLaunchEnv() : undefined,
 				...(this.options.ownedSession &&
 				this.options.ownedSessionRecoveryConfig &&
 				this.client.supportsServerCapability("owned_session_recovery_context")
 					? { recoveryConfig: this.options.ownedSessionRecoveryConfig }
 					: {}),
+				...(residentRecoveryConfig ? { recoveryConfig: residentRecoveryConfig } : {}),
 				telemetryDisabled: this.options.telemetryDisabled,
 				resumeCursor:
 					this.lastEventCursor === undefined
@@ -1624,7 +1638,8 @@ export class DaemonAgentConnection implements AgentConnection {
 						continue;
 					}
 					// This loop owns the retry: a socket close must reject these instead of parking them behind a hello it can never produce.
-					await this.attach({ recoverable: false });
+					// A resident root whose worker died waits for a client's fresh runtime context; supply it here.
+					await this.attach({ recoverable: false, relaunchIfFailed: true });
 					if (!this.disposed) {
 						const snapshot = await this.getInitialSnapshot({ recoverable: false });
 						void this.emit({ type: "session_resynced", snapshot });

@@ -2740,6 +2740,9 @@ describe("daemon worker supervisor monitoring", () => {
 			supervisor.scheduleWorkerStopFinalization(worker);
 			const finalization = worker.stopFinalization;
 
+			// A worker still inside its own session close is not killed early.
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(killSpy).not.toHaveBeenCalledWith(worker.descriptor.pid, "SIGKILL");
 			await vi.advanceTimersByTimeAsync(10_000);
 			await finalization;
 
@@ -3118,7 +3121,7 @@ describe("daemon worker supervisor monitoring", () => {
 			supervisor.scheduleWorkerStopFinalization(worker);
 			const finalization = worker.stopFinalization;
 
-			await vi.advanceTimersByTimeAsync(8000);
+			await vi.advanceTimersByTimeAsync(23_000);
 			expect(killSpy).not.toHaveBeenCalled();
 
 			// ...but once identity is observable again, escalation still fires.
@@ -4479,6 +4482,153 @@ describe("daemon worker supervisor monitoring", () => {
 			await Reflect.apply(Reflect.get(supervisor, "cleanupSupervisorResources"), supervisor, []);
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+
+	it("skips a failed worker whose process is gone and restarts the rest", async () => {
+		const client = {
+			requestWorker: vi.fn(async ({ type }: { type: string }) =>
+				type === "worker_prepare_update"
+					? {
+							success: true,
+							data: {
+								formatVersion: DAEMON_UPDATE_RESTART_FORMAT_VERSION,
+								createdAt: "now",
+								sessions: [],
+								discardedActiveSessionIds: ["root"],
+							},
+						}
+					: { success: true },
+			),
+		};
+		const ready = {
+			descriptor: { workerId: "ready-1", lifecycle: "ready", rootActiveSessionId: "root" },
+			client,
+		};
+		const failed = {
+			descriptor: {
+				workerId: "failed-1",
+				lifecycle: "failed",
+				rootActiveSessionId: "failed-root",
+				rootSessionId: "failed-session",
+				pid: 2_147_483_000,
+				processStartId: "proc:gone",
+			},
+			client: undefined,
+			intentionalStop: false,
+		};
+		const log = vi.fn();
+		const stopWorker = vi.fn(async () => undefined);
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map<string, object>([
+				["ready-1", ready],
+				["failed-1", failed],
+			]),
+			validateAndPersistUpdateManifest: vi.fn(),
+			stopWorker,
+			log,
+		}) as { prepareUpdateRestartFenced(): Promise<{ discardedActiveSessionIds?: string[] }> };
+
+		await expect(supervisor.prepareUpdateRestartFenced()).resolves.toMatchObject({
+			discardedActiveSessionIds: ["root"],
+		});
+		expect(stopWorker).toHaveBeenCalledWith(ready, false);
+		expect(stopWorker).not.toHaveBeenCalledWith(failed, expect.anything());
+		expect(log).toHaveBeenCalledWith(
+			expect.stringMatching(/Update restart skipped failed worker failed-1 \(root failed-session\)/),
+		);
+	});
+
+	it("relaunches a failed resident root from a reconnecting client's fresh context", async () => {
+		const failed = {
+			descriptor: {
+				workerId: "resident-dead",
+				lifecycle: "failed",
+				rootActiveSessionId: "root-1",
+				pid: 2_147_483_001,
+				processStartId: "proc:gone",
+				createCommand: { type: "create", sessionPath: "/tmp/root.jsonl" },
+				consecutiveFailures: 3,
+			},
+			client: undefined,
+			intentionalStop: false,
+		} as {
+			descriptor: Record<string, unknown>;
+			client: undefined;
+			intentionalStop: boolean;
+			launchEnv?: Record<string, string>;
+			transientCreateCommand?: Record<string, unknown>;
+		};
+		const recoverWorker = vi.fn(async (worker: typeof failed) => {
+			expect(worker.transientCreateCommand).toMatchObject({
+				type: "create",
+				sessionPath: "/tmp/root.jsonl",
+				config: { cwd: "/tmp/project" },
+				launchEnv: { PATH: "/usr/bin" },
+				lifecycle: "resident",
+			});
+			worker.descriptor.lifecycle = "ready";
+		});
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map([["resident-dead", failed]]),
+			persistWorker: vi.fn(),
+			recoverWorker,
+			log: vi.fn(),
+		}) as { relaunchFailedResidentForAttach(command: object): Promise<void> };
+
+		await supervisor.relaunchFailedResidentForAttach({
+			type: "attach",
+			activeSessionId: "root-1",
+			launchEnv: { PATH: "/usr/bin" },
+			recoveryConfig: { cwd: "/tmp/project" },
+		});
+
+		expect(recoverWorker).toHaveBeenCalledWith(failed);
+		expect(failed.descriptor.consecutiveFailures).toBe(0);
+	});
+
+	it("never relaunches a failed resident root whose process may still be alive", async () => {
+		const failed = {
+			descriptor: {
+				workerId: "resident-live",
+				lifecycle: "failed",
+				rootActiveSessionId: "root-2",
+				pid: process.pid,
+				createCommand: { type: "create" },
+			},
+			client: undefined,
+			intentionalStop: false,
+		};
+		const recoverWorker = vi.fn();
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map([["resident-live", failed]]),
+			recoverWorker,
+		}) as { relaunchFailedResidentForAttach(command: object): Promise<void> };
+
+		await supervisor.relaunchFailedResidentForAttach({
+			type: "attach",
+			activeSessionId: "root-2",
+			launchEnv: { PATH: "/usr/bin" },
+		});
+
+		expect(recoverWorker).not.toHaveBeenCalled();
+	});
+
+	it("still refuses update prepare when a failed worker's process may be alive", async () => {
+		const failed = {
+			descriptor: {
+				workerId: "failed-live",
+				lifecycle: "failed",
+				rootActiveSessionId: "root",
+				pid: process.pid,
+			},
+			client: undefined,
+			intentionalStop: false,
+		};
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map([["failed-live", failed]]),
+		}) as { prepareUpdateRestartFenced(): Promise<unknown> };
+
+		await expect(supervisor.prepareUpdateRestartFenced()).rejects.toThrow(/failed-live.*failed.*disconnected/);
 	});
 
 	it("rejects update prepare when a resident worker is recovering or disconnected", async () => {

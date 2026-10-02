@@ -536,10 +536,15 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["shutdown"],
-		usage: "shutdown [--force] [--json]",
-		summary: "Stop every agent and background service",
-		description: "Without --force, an interactive confirmation is required. --force also kills unresponsive workers.",
-		options: ["--force  Skip confirmation and kill unresponsive processes", "--json   Print JSON"],
+		usage: "shutdown [--all] [--force] [--json]",
+		summary: "Stop this Relay's agents and background service",
+		description:
+			"Stops the background service this Relay connects to, with its agents. Services from other Relay setups on this machine (another agent folder or temp folder) keep running unless you pass --all, which lists them and asks first. Without --force, an interactive confirmation is required. --force also kills unresponsive workers.",
+		options: [
+			"--all    Also stop background services from other Relay setups on this machine",
+			"--force  Skip confirmation and kill unresponsive processes",
+			"--json   Print JSON",
+		],
 	},
 	{
 		path: ["trust"],

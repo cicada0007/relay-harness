@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import chalk from "chalk";
-import { APP_NAME, getAgentDir, VERSION } from "../config.js";
+import { APP_NAME, getAgentDir, getDaemonLogPath, VERSION } from "../config.js";
 import {
 	isOrphanProcessIdentityCurrent,
 	killOrphanProcess,
@@ -499,6 +500,61 @@ const SHUTDOWN_ALL_ACTION_ORDER: Record<ReapAction["kind"], number> = {
 
 export type ShutdownConfirmationPlan = "none" | "prompt" | "json-error" | "tty-error";
 
+/**
+ * Which background services `shutdown` may stop. Discovery sees every Relay
+ * daemon on the machine (a unix-socket scan), but a plain shutdown is about this
+ * Relay: the socket it would connect to, anything under its temp directory
+ * (its socket directory, worker sockets, the runtime's own pipes), and any
+ * daemon its agent directory tracks workers for or has logged. Everything else
+ * (another agent directory, another TMPDIR, the user's real daemon while a test
+ * runs against a scratch setup) needs `--all`.
+ */
+export interface ShutdownScope {
+	all: boolean;
+	includes(socketPath: string): boolean;
+}
+
+export function createShutdownScope(all: boolean): ShutdownScope {
+	const tracked = new Set<string>();
+	for (const worker of findAllTrackedWorkers()) {
+		tracked.add(normalizeSocketPath(worker.descriptor.supervisorSocketPath));
+		tracked.add(normalizeSocketPath(worker.descriptor.socketPath));
+	}
+	const defaultSocket = normalizeSocketPath(defaultDaemonSocketPath());
+	const tempRoots = new Set([resolve(tmpdir())]);
+	try {
+		tempRoots.add(realpathSync(tmpdir()));
+	} catch {
+		// The lexical temp path is enough when it cannot be resolved.
+	}
+	const underTempRoot = (path: string) =>
+		process.platform !== "win32" && [...tempRoots].some((root) => path.startsWith(`${root}${sep}`));
+	return {
+		all,
+		includes(socketPath: string): boolean {
+			if (all) return true;
+			const normalized = normalizeSocketPath(socketPath);
+			return (
+				normalized === defaultSocket ||
+				underTempRoot(normalized) ||
+				tracked.has(normalized) ||
+				existsSync(getDaemonLogPath(normalized))
+			);
+		},
+	};
+}
+
+function describeDaemonForConfirmation(daemon: DaemonInfo): string {
+	const details = [
+		daemon.pid !== undefined ? `pid ${daemon.pid}` : undefined,
+		daemon.version ? `v${daemon.version}` : undefined,
+		daemon.sessionCount !== undefined
+			? `${daemon.sessionCount} session${daemon.sessionCount === 1 ? "" : "s"}`
+			: undefined,
+	].filter((detail): detail is string => detail !== undefined);
+	return `  ${daemon.socketPath}${details.length > 0 ? `  (${details.join(", ")})` : ""}`;
+}
+
 export function planShutdownConfirmation(
 	daemonCount: number,
 	json: boolean,
@@ -510,8 +566,13 @@ export function planShutdownConfirmation(
 	return stdinIsTTY ? "prompt" : "tty-error";
 }
 
-export async function runShutdownAll(json: boolean, force: boolean): Promise<void> {
-	const daemons = await discoverDaemons();
+export async function runShutdownAll(json: boolean, force: boolean, all = false): Promise<void> {
+	const scope = createShutdownScope(all);
+	const discovered = await discoverDaemons();
+	const daemons = discovered.filter((daemon) => scope.includes(daemon.socketPath));
+	const otherDaemons = discovered.filter(
+		(daemon) => !scope.includes(daemon.socketPath) && daemon.status !== "orphan-file",
+	);
 	switch (planShutdownConfirmation(daemons.length, json, force, process.stdin.isTTY)) {
 		case "json-error":
 			process.exitCode = 1;
@@ -531,11 +592,19 @@ export async function runShutdownAll(json: boolean, force: boolean): Promise<voi
 			return;
 		case "tty-error":
 			throw new Error(
-				`Shutdown requires confirmation in an interactive terminal. Use "${APP_NAME} shutdown --force".`,
+				`Shutdown requires confirmation in an interactive terminal. Use "${APP_NAME} shutdown${all ? " --all" : ""} --force".`,
 			);
 		case "prompt": {
+			if (all) {
+				console.log(`This stops every Relay background service on this machine:`);
+				for (const daemon of daemons) {
+					console.log(describeDaemonForConfirmation(daemon));
+				}
+			}
 			const confirmed = await promptYesNo(
-				"Stop every agent and background service? Active work will be interrupted.",
+				all
+					? `Stop all ${daemons.length} of them? Active work in them will be interrupted.`
+					: "Stop this Relay's agents and background service? Active work will be interrupted.",
 			);
 			if (!confirmed) {
 				console.log(chalk.dim("Shutdown cancelled."));
@@ -548,15 +617,24 @@ export async function runShutdownAll(json: boolean, force: boolean): Promise<voi
 	}
 	const admission = await acquireDaemonShutdownAdmission();
 	try {
-		await runShutdownAllConverging(json, force, () => admission.assertOrRenew());
+		await runShutdownAllConverging(json, force, scope, () => admission.assertOrRenew());
 	} finally {
 		await admission.release();
+	}
+	if (!json && otherDaemons.length > 0) {
+		const count = otherDaemons.length;
+		console.log(
+			chalk.dim(
+				`Left ${count} background service${count === 1 ? "" : "s"} from other Relay setups running. Use "${APP_NAME} shutdown --all" to stop ${count === 1 ? "it" : "them"} too.`,
+			),
+		);
 	}
 }
 
 async function runShutdownAllConverging(
 	json: boolean,
 	force: boolean,
+	scope: ShutdownScope,
 	assertAdmission: () => Promise<void>,
 ): Promise<void> {
 	const stopped: Array<{ socketPath: string; action: string }> = [];
@@ -565,9 +643,11 @@ async function runShutdownAllConverging(
 	const reportedFailures = new Set<string>();
 
 	if (force) {
-		await stopHiddenSupervisors(stopped, failed, handledPids, reportedFailures, assertAdmission);
+		await stopHiddenSupervisors(stopped, failed, handledPids, reportedFailures, scope, assertAdmission);
 	}
-	const daemons = (await discoverDaemons()).filter((daemon) => !isWorkerSocketPath(daemon.socketPath));
+	const daemons = (await discoverDaemons()).filter(
+		(daemon) => !isWorkerSocketPath(daemon.socketPath) && scope.includes(daemon.socketPath),
+	);
 
 	const actions = [...planShutdownAll(daemons, force)].sort(
 		(left, right) => SHUTDOWN_ALL_ACTION_ORDER[left.kind] - SHUTDOWN_ALL_ACTION_ORDER[right.kind],
@@ -650,7 +730,7 @@ async function runShutdownAllConverging(
 	}
 
 	if (force) {
-		await terminateVerifiedResiduals(stopped, failed, handledPids, reportedFailures, assertAdmission);
+		await terminateVerifiedResiduals(stopped, failed, handledPids, reportedFailures, scope, assertAdmission);
 	}
 
 	if (json) {
@@ -680,10 +760,13 @@ async function stopHiddenSupervisors(
 	failed: Array<{ socketPath: string; reason: string }>,
 	handledPids: Set<number>,
 	reportedFailures: Set<string>,
+	scope: ShutdownScope,
 	assertAdmission: () => Promise<void>,
 ): Promise<void> {
 	while (true) {
-		const listeners = scanListeningDaemons().filter((listener) => !isWorkerSocketPath(listener.socketPath));
+		const listeners = scanListeningDaemons().filter(
+			(listener) => !isWorkerSocketPath(listener.socketPath) && scope.includes(listener.socketPath),
+		);
 		const bySocket = new Map<string, DiscoveredDaemonProcess[]>();
 		for (const listener of listeners) {
 			const group = bySocket.get(listener.socketPath) ?? [];
@@ -720,6 +803,7 @@ async function stopHiddenSupervisors(
 		const afterHidden = scanListeningDaemons().filter(
 			(listener) =>
 				!isWorkerSocketPath(listener.socketPath) &&
+				scope.includes(listener.socketPath) &&
 				hidden.some((candidate) => candidate.pid === listener.pid && candidate.socketPath === listener.socketPath),
 		);
 		if (afterHidden.length === 0 || daemonListenerSignature(afterHidden) === before) {
@@ -733,6 +817,7 @@ async function terminateVerifiedResiduals(
 	failed: Array<{ socketPath: string; reason: string }>,
 	handledPids: Set<number>,
 	reportedFailures: Set<string>,
+	scope: ShutdownScope,
 	assertAdmission: () => Promise<void>,
 ): Promise<void> {
 	let previousSignature: string | undefined;
@@ -740,7 +825,7 @@ async function terminateVerifiedResiduals(
 	const deadline = Date.now() + SHUTDOWN_CONVERGENCE_TIMEOUT_MS;
 	while (true) {
 		await assertAdmission();
-		const listeners = scanListeningDaemons();
+		const listeners = scanListeningDaemons().filter((listener) => scope.includes(listener.socketPath));
 		const now = Date.now();
 		if (listeners.length === 0) {
 			previousSignature = undefined;

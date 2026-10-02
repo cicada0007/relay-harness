@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 	packageCommands: [] as string[][],
 	psCalls: [] as boolean[],
 	reapCalls: [] as Array<[boolean, boolean]>,
-	shutdownCalls: [] as Array<[boolean, boolean]>,
+	shutdownCalls: [] as Array<[boolean, boolean, boolean]>,
 	mcpCommands: [] as string[][],
 	logoutCommands: [] as string[][],
 	loginCommands: [] as string[][],
@@ -67,8 +67,8 @@ vi.mock("../src/cli/daemon-ps.js", () => ({
 	runReap: async (json: boolean, force: boolean) => {
 		mocks.reapCalls.push([json, force]);
 	},
-	runShutdownAll: async (json: boolean, force: boolean) => {
-		mocks.shutdownCalls.push([json, force]);
+	runShutdownAll: async (json: boolean, force: boolean, all: boolean) => {
+		mocks.shutdownCalls.push([json, force, all]);
 	},
 }));
 
@@ -413,9 +413,11 @@ describe("public command routing", () => {
 	it("uses force only when explicitly requested for full shutdown", async () => {
 		await handlePublicCommand(["shutdown", "--json"]);
 		await handlePublicCommand(["shutdown", "--force"]);
+		await handlePublicCommand(["shutdown", "--all"]);
 		expect(mocks.shutdownCalls).toEqual([
-			[true, false],
-			[false, true],
+			[true, false, false],
+			[false, true, false],
+			[false, false, true],
 		]);
 	});
 

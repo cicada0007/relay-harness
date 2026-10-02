@@ -21,6 +21,25 @@ export class KernelBusyAfterInterruptError extends Error {
 	}
 }
 
+/** Shown in the session when a kernel process died and the next cell runs on a fresh one. */
+export const KERNEL_STOPPED_MESSAGE = "The Python kernel stopped; restarting it.";
+
+/** The kernel died while a cell was running; the next call starts a fresh kernel. */
+export class KernelStoppedError extends Error {
+	constructor() {
+		super("The Python kernel stopped while this cell was running. It restarts on the next call.");
+		this.name = "KernelStoppedError";
+	}
+}
+
+/** A request never reached the kernel because its process was gone; safe to send again to a fresh kernel. */
+export class KernelRequestNotDeliveredError extends Error {
+	constructor() {
+		super(KERNEL_STOPPED_MESSAGE);
+		this.name = "KernelRequestNotDeliveredError";
+	}
+}
+
 /**
  * Handles one typed request from Python code running in the kernel.
  * The returned record is delivered verbatim to the Python caller.
@@ -139,6 +158,8 @@ export interface ExecuteResult {
 	status: "ok" | "error" | "aborted";
 	error?: { ename: string; evalue: string; traceback: string[] };
 	durationMs: number;
+	/** The kernel process had died and this cell ran on a freshly started one. */
+	kernelRestartedAfterStop?: boolean;
 }
 
 /** Parse a {@link DIFF_DISPLAY_MIME} payload, tolerating malformed input. */

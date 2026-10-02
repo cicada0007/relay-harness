@@ -66,6 +66,8 @@ interface IpythonDetails {
 	diffs?: DiffDisplay[];
 	sentAgentMessages?: SentAgentMessageDisplay[];
 	error?: IpythonErrorDetails;
+	/** One plain line about the kernel itself, e.g. that it stopped and was restarted. */
+	kernelNotice?: string;
 }
 
 interface IpythonErrorDetails {
@@ -150,6 +152,7 @@ function readDetails(details: unknown): IpythonDetails {
 		diffs: readDiffDisplays(record.diffs),
 		sentAgentMessages: readSentAgentMessages(record.sentAgentMessages),
 		error,
+		kernelNotice: typeof record.kernelNotice === "string" ? record.kernelNotice : undefined,
 	};
 }
 
@@ -359,6 +362,9 @@ export class IPythonCellComponent implements Component {
 		// or indentation; expanding only attaches code and output below it.
 		// Cached by state version so unrelated repaints don't re-render (flicker).
 		const lines = [truncateToWidth(` ${this.collapsedLine(details)}`, safeWidth, "")];
+		if (details.kernelNotice) {
+			this.addWrapped(lines, OUTPUT_INDENT, theme.fg("warning", details.kernelNotice), safeWidth);
+		}
 
 		const hasCode = this.state.expanded ? this.renderCode(lines, safeWidth) : false;
 		if ((details.diffs?.length ?? 0) > 0) {

@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { success } from "../src/modes/daemon/daemon-protocol.js";
 import type { SessionSummary } from "../src/modes/daemon/daemon-session-list.js";
-import { DaemonSupervisor, idleEvictionSweepIntervalMs } from "../src/modes/daemon/daemon-supervisor.js";
+import {
+	DaemonSupervisor,
+	idleEvictionSweepIntervalMs,
+	WorkerStopTimeoutError,
+} from "../src/modes/daemon/daemon-supervisor.js";
 import { seedSupervisorRoster } from "./fixtures/roster-seed.js";
 
 interface WorkerFixture {
@@ -135,6 +139,29 @@ describe("daemon supervisor whole-tree eviction", () => {
 			expect.stringMatching(/Evicted idle worker idle .*idleMinutes=120 sessions=2/),
 		);
 		expect([...supervisor.workers.keys()].sort()).toEqual(["active", "attached", "cron", "heartbeat"]);
+	});
+
+	it("lets a worker that is still closing finish in the background without failing the sweep", async () => {
+		const now = Date.parse("2026-08-01T12:00:00.000Z");
+		const supervisor = makeSupervisor();
+		const slow = makeWorker("slow", [makeSummary("slow-root", now)]);
+		const quick = makeWorker("quick", [makeSummary("quick-root", now)]);
+		supervisor.workers.set("slow", slow);
+		supervisor.workers.set("quick", quick);
+		seedSupervisorRoster(supervisor, slow, quick);
+		supervisor.stopWorker = vi.fn(async (worker: WorkerFixture) => {
+			if (worker === slow) throw new WorkerStopTimeoutError("Session worker slow did not stop");
+			supervisor.workers.delete(worker.descriptor.workerId);
+		});
+
+		await expect(supervisor.runIdleEvictionSweep(now)).resolves.toBeUndefined();
+
+		expect(supervisor.stopWorker).toHaveBeenCalledTimes(2);
+		expect(supervisor.log).toHaveBeenCalledWith(
+			expect.stringMatching(/Idle worker slow .*is still closing its sessions; its stop finishes in the background/),
+		);
+		expect(supervisor.log).toHaveBeenCalledWith(expect.stringMatching(/Evicted idle worker quick /));
+		expect(supervisor.log).not.toHaveBeenCalledWith(expect.stringMatching(/Evicted idle worker slow /));
 	});
 
 	it("delegates capped child passivation only to live non-evictable workers", async () => {
