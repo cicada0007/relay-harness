@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.util
 import pickle
 import sys
 import tempfile
@@ -37,6 +38,21 @@ def _wrap_like_kernel(module: types.ModuleType) -> types.ModuleType:
 
 
 class WebsearchHintsTest(unittest.TestCase):
+    # websearch imports httpx at load; the kernel venv has it, this test venv (project + dev group) does not. These
+    # tests never make a request, so an empty stand-in is enough, and it is removed again afterwards.
+    _httpx_stub: types.ModuleType | None = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        if importlib.util.find_spec("httpx") is None:
+            cls._httpx_stub = types.ModuleType("httpx")
+            sys.modules["httpx"] = cls._httpx_stub
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._httpx_stub is not None and sys.modules.get("httpx") is cls._httpx_stub:
+            del sys.modules["httpx"]
+
     def test_search_is_run(self) -> None:
         websearch = _load("websearch", "websearch")
         self.assertIs(websearch.search, websearch.run)

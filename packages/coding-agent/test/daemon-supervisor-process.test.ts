@@ -502,6 +502,15 @@ describe("daemon supervisor resident workers", () => {
 		workerPids.add(summary.workerPid);
 
 		expect(summary).toMatchObject({ runtimeKind: "top-level", rlmDepth: 0 });
+		// An unused chat is never written (#156); a name is content, so the header reaches the disk.
+		if (!summary.activeSessionId) throw new Error("Worker did not expose its active session");
+		const named = await client.request({
+			type: "set_session_name",
+			activeSessionId: summary.activeSessionId,
+			name: "depth check",
+		});
+		if (!named.success) throw new Error(named.error);
+		await waitForCondition(() => existsSync(summary.sessionFile!), "Named session was not written");
 		expect(await readSessionInfo(summary.sessionFile)).toMatchObject({ rlmDepth: 0, parentSessionPath: undefined });
 
 		await client.request({ type: "shutdown" });
