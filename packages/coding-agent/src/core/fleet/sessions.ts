@@ -504,8 +504,9 @@ function clip(value: string, max: number): string {
 	return `${cut}…`;
 }
 
+/** Dollars, to the millionth: a sum of replies' costs carries float noise no page shows. */
 function money(value: number): number {
-	return Number.isFinite(value) ? Math.max(0, value) : 0;
+	return Number.isFinite(value) ? Math.max(0, Math.round(value * 1e6) / 1e6) : 0;
 }
 
 function timeOf(value: unknown): number | undefined {

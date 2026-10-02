@@ -4,8 +4,10 @@
  * to the wire format's limits here, because the server refuses a body that breaks one rather than trimming it.
  *
  * Never sent: a task's brief, a run's log lines, a diff, a file path, a blueprint command, report text, a prompt, or what
- * a learning entry says. A parked or pause reason is sent as one line, with anything that looks like a path replaced by
- * "…". Where a list is longer than the format allows, the newest items are kept.
+ * a learning entry says. A parked or pause reason is sent as one line, with anything that looks like a path, a key or an
+ * email replaced by "…". Where a list is longer than the format allows, the newest items are kept. With the person's
+ * `--share-chats`, the chat list goes too (`sessions.ts`): each chat's title, at most its first prompt's first line, and
+ * numbers.
  */
 
 import type { Task } from "@relay/supervisor";
@@ -451,9 +453,9 @@ async function fleetSessions(
 /**
  * One line of text with path-like tokens, credentials and email addresses replaced by "…", cut to `max` characters. A
  * token is path-like when it holds a slash or a backslash, starts with `~` or a dot followed by a name, or ends in a
- * file extension (`src/a.ts`, `/Users/x`, `./x`, `package.json:12`). A credential is anything `relay export` blanks,
- * a JSON Web Token, a value after `password=` or `token:` and the like, or any unbroken run of 32 token characters;
- * no word of a title is that long, and every key is.
+ * file extension (`src/a.ts`, `/srv/x`, `./x`, `package.json:12`). A credential is anything `relay export` blanks,
+ * a JSON Web Token, a value after `password=`, `token=`, `api_key:` and the like, or any unbroken run of 32 token
+ * characters; no word of a title is that long, and every key is.
  */
 export function sanitizeLine(text: string, max: number): string {
 	const line = redactCredentials(oneLine(text))
