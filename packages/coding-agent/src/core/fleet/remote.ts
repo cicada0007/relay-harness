@@ -440,6 +440,8 @@ async function syncOnce(input: {
 	const { agentDir, settings, account, services, now } = input;
 	const attemptAt = now();
 	const state = await readRemoteState(agentDir);
+	// The acks this sync carries, as they will be sent. The snapshot is handed the kept ones as they were written,
+	// since cleaning a message twice would lose the words the first cleaning was told to keep (`FleetAck.keep`).
 	const acks = fleetAcks(state.acks);
 	let snapshot: FleetSnapshot;
 	try {
@@ -452,7 +454,7 @@ async function syncOnce(input: {
 			agentDir,
 			home: input.home,
 			services,
-			acks,
+			acks: state.acks.filter((ack) => acks.some((sent) => sent.id === ack.id)),
 			machine: { ...(settings.label ? { label: settings.label } : {}), controlEnabled: settings.control },
 			shareChats: settings.shareChats,
 			now: attemptAt,

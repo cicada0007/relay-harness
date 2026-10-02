@@ -55,7 +55,8 @@ export function noBrowserHere(env: NodeJS.ProcessEnv = process.env): string | un
 
 interface Running {
 	abort: AbortController;
-	done: Promise<SignInEnd>;
+	/** Settles once the sign-in has ended and what follows it (the check, the notice) is done. */
+	finished: Promise<void>;
 }
 
 /** One sign-in per provider at a time, for the life of the sync agent. */
@@ -70,7 +71,7 @@ export class BackgroundSignIns {
 
 	/** Resolves when every sign-in running now has ended; for tests and for a clean stop. */
 	async settled(): Promise<void> {
-		await Promise.all([...this.running.values()].map((entry) => entry.done));
+		await Promise.all([...this.running.values()].map((entry) => entry.finished));
 	}
 
 	cancelAll(): void {
@@ -127,17 +128,17 @@ export class BackgroundSignIns {
 		);
 		// A login that never resolves (a callback that never comes) is let go once the time is up.
 		login.catch(() => undefined);
-		const entry: Running = { abort, done };
-		this.running.set(providerId, entry);
-		void done.then(async (end) => {
+		const finished = done.then(async (end) => {
 			clearTimeout(timer);
-			this.running.delete(providerId);
 			try {
 				await onEnd(end);
 			} catch {
 				// What happens after a sign-in never undoes it.
+			} finally {
+				this.running.delete(providerId);
 			}
 		});
+		this.running.set(providerId, { abort, finished });
 		const outcome = await Promise.race([
 			pageOpen.then(() => "open" as const),
 			done.then((end) => end),
