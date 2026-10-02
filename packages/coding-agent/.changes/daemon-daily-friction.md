@@ -5,3 +5,4 @@
 - Fixed repeated "could not apply a roster frame: ENOENT" warnings after the background service's worker folder was removed.
 - Fixed idle sessions being killed mid-shutdown, and logged as "Idle eviction sweep failed", when closing them took more than two seconds.
 - Changed `relay shutdown` to stop only the background service this Relay connects to (its agent folder and temp folder); background services from other Relay setups on the machine keep running unless you pass `--all`, which lists them and asks first.
+- Fixed the terminal staying on "Daemon connection lost; reconnecting…" for a minute and then giving up after a session worker was killed; it now relaunches the session and reattaches within a few seconds.

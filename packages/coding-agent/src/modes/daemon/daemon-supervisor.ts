@@ -178,6 +178,7 @@ const SUPERVISOR_SERVER_CAPABILITIES: readonly DaemonServerCapability[] = [
 	...DAEMON_DEFAULT_SERVER_CAPABILITIES,
 	"agent_roster",
 	"direct_peer_transport",
+	"resident_attach_recovery",
 ];
 const PEER_TRANSPORT_GRANT_TTL_MS = 10_000;
 const WORKER_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -3603,7 +3604,8 @@ export class DaemonSupervisor {
 							`Cannot safely replace live session worker ${worker.descriptor.workerId} without a verified process identity`,
 						);
 					}
-					const recoveryCommand = worker.descriptor.ownerClientId ? worker.transientCreateCommand : undefined;
+					// Resident workers only carry a recovery command while a reconnecting client supplied one.
+					const recoveryCommand = worker.transientCreateCommand;
 					const safeToKillWorkerProcess =
 						processAlive && processIdentityMatches && worker.descriptor.processStartId !== undefined;
 					if (!recoveryCommand || !worker.launchEnv) {
@@ -4773,6 +4775,8 @@ export class DaemonSupervisor {
 				this.persistWorker(ownedWorker);
 				await this.recoverWorker(ownedWorker);
 			}
+		} else if (command.launchEnv) {
+			await this.relaunchFailedResidentForAttach(command);
 		}
 		const match = await this.findWorkerForClient(client, command.activeSessionId);
 		this.assertTelemetryAttachAllowed(match.worker, command.telemetryDisabled);
@@ -5976,6 +5980,53 @@ export class DaemonSupervisor {
 			await Promise.allSettled(prepared.map((worker) => this.stopWorker(worker, false, true)));
 		}
 		return manifest;
+	}
+
+	/**
+	 * A resident root whose worker process died is parked as failed until a
+	 * client brings a fresh runtime context (the supervisor never keeps a resident
+	 * worker's launch environment). A reconnecting client that advertises it via
+	 * the resident_attach_recovery capability supplies that context on attach, so
+	 * the root relaunches right away instead of the client retrying until it
+	 * gives up.
+	 */
+	private async relaunchFailedResidentForAttach(command: Extract<DaemonCommand, { type: "attach" }>): Promise<void> {
+		const worker = [...this.workers.values()].find(
+			(candidate) =>
+				candidate.descriptor.ownerClientId === undefined &&
+				(candidate.descriptor.rootActiveSessionId === command.activeSessionId ||
+					candidate.descriptor.rootSessionId === command.activeSessionId),
+		);
+		if (!worker || worker.recovery || !this.isDeadFailedWorker(worker)) return;
+		this.assertTelemetryAttachAllowed(worker, command.telemetryDisabled);
+		worker.launchEnv = command.launchEnv;
+		worker.transientCreateCommand = {
+			...worker.descriptor.createCommand,
+			...(command.recoveryConfig
+				? {
+						config: {
+							...command.recoveryConfig,
+							...(worker.descriptor.telemetryDisabled === true ? { telemetryDisabled: true } : {}),
+						},
+					}
+				: {}),
+			env: command.env,
+			launchEnv: command.launchEnv,
+			lifecycle: "resident",
+		};
+		worker.descriptor.lifecycle = "recovering";
+		worker.descriptor.consecutiveFailures = 0;
+		this.persistWorker(worker);
+		this.log(`Relaunching failed worker ${worker.descriptor.workerId} for a reconnecting client`);
+		try {
+			await this.recoverWorker(worker);
+		} finally {
+			// recoverWorker moves the lifecycle on; read it fresh rather than as narrowed above.
+			if ((worker.descriptor.lifecycle as DaemonWorkerLifecycle) !== "ready") {
+				worker.launchEnv = undefined;
+				worker.transientCreateCommand = undefined;
+			}
+		}
 	}
 
 	private isDeadFailedWorker(worker: ResidentWorker): boolean {

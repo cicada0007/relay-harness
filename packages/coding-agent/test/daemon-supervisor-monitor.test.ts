@@ -4538,6 +4538,81 @@ describe("daemon worker supervisor monitoring", () => {
 		);
 	});
 
+	it("relaunches a failed resident root from a reconnecting client's fresh context", async () => {
+		const failed = {
+			descriptor: {
+				workerId: "resident-dead",
+				lifecycle: "failed",
+				rootActiveSessionId: "root-1",
+				pid: 2_147_483_001,
+				processStartId: "proc:gone",
+				createCommand: { type: "create", sessionPath: "/tmp/root.jsonl" },
+				consecutiveFailures: 3,
+			},
+			client: undefined,
+			intentionalStop: false,
+		} as {
+			descriptor: Record<string, unknown>;
+			client: undefined;
+			intentionalStop: boolean;
+			launchEnv?: Record<string, string>;
+			transientCreateCommand?: Record<string, unknown>;
+		};
+		const recoverWorker = vi.fn(async (worker: typeof failed) => {
+			expect(worker.transientCreateCommand).toMatchObject({
+				type: "create",
+				sessionPath: "/tmp/root.jsonl",
+				config: { cwd: "/tmp/project" },
+				launchEnv: { PATH: "/usr/bin" },
+				lifecycle: "resident",
+			});
+			worker.descriptor.lifecycle = "ready";
+		});
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map([["resident-dead", failed]]),
+			persistWorker: vi.fn(),
+			recoverWorker,
+			log: vi.fn(),
+		}) as { relaunchFailedResidentForAttach(command: object): Promise<void> };
+
+		await supervisor.relaunchFailedResidentForAttach({
+			type: "attach",
+			activeSessionId: "root-1",
+			launchEnv: { PATH: "/usr/bin" },
+			recoveryConfig: { cwd: "/tmp/project" },
+		});
+
+		expect(recoverWorker).toHaveBeenCalledWith(failed);
+		expect(failed.descriptor.consecutiveFailures).toBe(0);
+	});
+
+	it("never relaunches a failed resident root whose process may still be alive", async () => {
+		const failed = {
+			descriptor: {
+				workerId: "resident-live",
+				lifecycle: "failed",
+				rootActiveSessionId: "root-2",
+				pid: process.pid,
+				createCommand: { type: "create" },
+			},
+			client: undefined,
+			intentionalStop: false,
+		};
+		const recoverWorker = vi.fn();
+		const supervisor = Object.assign(Object.create(DaemonSupervisor.prototype), {
+			workers: new Map([["resident-live", failed]]),
+			recoverWorker,
+		}) as { relaunchFailedResidentForAttach(command: object): Promise<void> };
+
+		await supervisor.relaunchFailedResidentForAttach({
+			type: "attach",
+			activeSessionId: "root-2",
+			launchEnv: { PATH: "/usr/bin" },
+		});
+
+		expect(recoverWorker).not.toHaveBeenCalled();
+	});
+
 	it("still refuses update prepare when a failed worker's process may be alive", async () => {
 		const failed = {
 			descriptor: {
