@@ -225,7 +225,8 @@ function isAck(value: unknown): value is FleetAck {
 		typeof ack.id === "string" &&
 		(ack.status === "applied" || ack.status === "refused") &&
 		typeof ack.at === "number" &&
-		(ack.message === undefined || typeof ack.message === "string")
+		(ack.message === undefined || typeof ack.message === "string") &&
+		(ack.keep === undefined || (Array.isArray(ack.keep) && ack.keep.every((word) => typeof word === "string")))
 	);
 }
 

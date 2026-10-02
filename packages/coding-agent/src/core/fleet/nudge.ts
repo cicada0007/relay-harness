@@ -28,9 +28,10 @@ import { remotePidPath, sharesChatsNow } from "./remote-files.js";
 
 /**
  * What happened. Kept for the log line and for tests; it is never sent anywhere. `chat-status` is a chat starting,
- * stopping or changing status, which only the chat list shows; `share-chats` is that list turned on or off.
+ * stopping or changing status, which only the chat list shows; `share-chats` is that list turned on or off;
+ * `connections` is a sign-in, a key, an MCP server or an environment variable changed (`core/connections/`).
  */
-export type RemoteSyncEvent = "session-end" | "refine" | "schedule" | "chat-status" | "share-chats";
+export type RemoteSyncEvent = "session-end" | "refine" | "schedule" | "chat-status" | "share-chats" | "connections";
 
 /** How often the file is checked when the file system has no watch to give (a network home, a container). */
 const POLL_MS = 2_000;

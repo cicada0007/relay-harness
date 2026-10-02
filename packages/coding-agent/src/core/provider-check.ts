@@ -313,9 +313,30 @@ function readCheck(provider: string, value: unknown): ProviderCheck | undefined 
 
 function record(agentDir: string | undefined, check: ProviderCheck): ProviderCheck {
 	if (!agentDir) return check;
+	writeChecks(agentDir, { ...readProviderChecks(agentDir), [check.provider]: check });
+	return check;
+}
+
+/**
+ * Keeps a check made elsewhere as the provider's latest: the model-list check after a key arrives from relayevals.com
+ * (`core/connections/provider-key-check.ts`). Returns the check.
+ */
+export function recordProviderCheck(agentDir: string | undefined, check: ProviderCheck): ProviderCheck {
+	return record(agentDir, check);
+}
+
+/** Forgets a provider's latest check, as when its key is removed: that check was of a key that is gone. */
+export function forgetProviderCheck(agentDir: string, provider: string): void {
+	const checks = readProviderChecks(agentDir);
+	if (!(provider in checks)) return;
+	delete checks[provider];
+	writeChecks(agentDir, checks);
+}
+
+function writeChecks(agentDir: string, providers: Record<string, ProviderCheck>): void {
 	try {
 		const file = join(agentDir, PROVIDER_CHECKS_FILE);
-		const body: ChecksFile = { version: 1, providers: { ...readProviderChecks(agentDir), [check.provider]: check } };
+		const body: ChecksFile = { version: 1, providers };
 		mkdirSync(agentDir, { recursive: true });
 		const temp = `${file}.${process.pid}.tmp`;
 		writeFileSync(temp, `${JSON.stringify(body, null, "\t")}\n`, { mode: 0o600 });
@@ -323,7 +344,6 @@ function record(agentDir: string | undefined, check: ProviderCheck): ProviderChe
 	} catch {
 		// A test that could not be saved is still shown on the screen that ran it.
 	}
-	return check;
 }
 
 /** "1.2 s": a test's time as the screens show it. */
