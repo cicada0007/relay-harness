@@ -6,19 +6,21 @@
  * try to refresh tokens simultaneously.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
 	findEnvKeys,
 	getEnvApiKey,
+	getLogger,
 	type OAuthCredentials,
 	type OAuthLoginCallbacks,
 	type OAuthProviderId,
 } from "@relay/ai";
 import { getOAuthApiKey, getOAuthProvider, getOAuthProviders } from "@relay/ai/oauth";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
+import { basename, dirname, join } from "path";
 import lockfile from "proper-lockfile";
 import { getAgentDir } from "../config.js";
+import { writeFileAtomicSync } from "../utils/atomic-write.js";
 import { resolveConfigValue, resolveConfigValueUncached } from "./resolve-config-value.js";
 
 export type ApiKeyCredential = {
@@ -86,6 +88,39 @@ type AuthApiKeyResult = {
 export interface AuthStorageBackend {
 	withLock<T>(fn: (current: string | undefined) => LockResult<T>): T;
 	withLockAsync<T>(fn: (current: string | undefined) => Promise<LockResult<T>>): Promise<T>;
+	/**
+	 * Keeps an unreadable credential file's bytes beside it and records a notice for the next interactive start.
+	 * Called under the lock. Returns the copy's path. Backends without a file throw instead of resetting.
+	 */
+	quarantineCorrupt?(content: string, reason: string): string;
+	/** The pending notice about a credential file that was set aside, claimed once across processes. */
+	takeCorruptionNotice?(): AuthCorruptionNotice | undefined;
+}
+
+export interface AuthCorruptionNotice {
+	authPath: string;
+	backupPath: string;
+	reason: string;
+}
+
+export type AuthSaveResult = { saved: true } | { saved: false; error: Error };
+
+const log = getLogger("coding-agent.auth-storage");
+
+/** What /login says when a sign-in worked but could not be written to disk. */
+export function formatAuthSaveFailure(error: Error): string {
+	return `Relay couldn't save your sign-in: ${error.message}. You're signed in for this session only.`;
+}
+
+/** What an interactive start says, once, after a damaged auth.json was set aside. */
+export function formatAuthCorruptionNotice(notice: AuthCorruptionNotice): string {
+	return `Relay couldn't read its sign-in file ${notice.authPath} (${notice.reason}). It kept a copy as ${basename(notice.backupPath)} and started the file again, so sign in again with /login.`;
+}
+
+function errorCode(error: unknown): string | undefined {
+	return typeof error === "object" && error !== null && "code" in error
+		? String((error as { code?: unknown }).code)
+		: undefined;
 }
 
 export class FileAuthStorageBackend implements AuthStorageBackend {
@@ -99,9 +134,52 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	}
 
 	private ensureFileExists(): void {
-		if (!existsSync(this.authPath)) {
-			writeFileSync(this.authPath, "{}", "utf-8");
-			chmodSync(this.authPath, 0o600);
+		if (existsSync(this.authPath)) return;
+		// Exclusive create: another process may write its sign-in between the check and here, and must not lose it.
+		let fd: number | undefined;
+		try {
+			fd = openSync(this.authPath, "wx", 0o600);
+			writeFileSync(fd, "{}", "utf-8");
+		} catch (error) {
+			if (errorCode(error) !== "EEXIST") throw error;
+		} finally {
+			if (fd !== undefined) closeSync(fd);
+		}
+	}
+
+	private get corruptionNoticePath(): string {
+		return `${this.authPath}.notice.json`;
+	}
+
+	quarantineCorrupt(content: string, reason: string): string {
+		const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+		const backupPath = `${this.authPath}.corrupt-${stamp}`;
+		writeFileAtomicSync(backupPath, content);
+		const notice: AuthCorruptionNotice = { authPath: this.authPath, backupPath, reason };
+		try {
+			writeFileAtomicSync(this.corruptionNoticePath, JSON.stringify(notice));
+		} catch {
+			// The copy is safe; without the notice the next start just does not mention it.
+		}
+		return backupPath;
+	}
+
+	takeCorruptionNotice(): AuthCorruptionNotice | undefined {
+		// Renaming claims the notice, so two starts at the same moment do not both show it.
+		const claimed = `${this.corruptionNoticePath}.${process.pid}.${randomBytes(4).toString("hex")}`;
+		try {
+			renameSync(this.corruptionNoticePath, claimed);
+		} catch {
+			return undefined;
+		}
+		try {
+			const parsed = JSON.parse(readFileSync(claimed, "utf-8")) as Partial<AuthCorruptionNotice>;
+			if (typeof parsed.backupPath !== "string" || typeof parsed.reason !== "string") return undefined;
+			return { authPath: this.authPath, backupPath: parsed.backupPath, reason: parsed.reason };
+		} catch {
+			return undefined;
+		} finally {
+			rmSync(claimed, { force: true });
 		}
 	}
 
@@ -142,8 +220,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			const current = existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
 			const { result, next } = fn(current);
 			if (next !== undefined) {
-				writeFileSync(this.authPath, next, "utf-8");
-				chmodSync(this.authPath, 0o600);
+				writeFileAtomicSync(this.authPath, next);
 			}
 			return result;
 		} finally {
@@ -187,8 +264,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			const { result, next } = await fn(current);
 			throwIfCompromised();
 			if (next !== undefined) {
-				writeFileSync(this.authPath, next, "utf-8");
-				chmodSync(this.authPath, 0o600);
+				writeFileAtomicSync(this.authPath, next);
 			}
 			throwIfCompromised();
 			return result;
@@ -232,7 +308,6 @@ export class AuthStorage {
 	private runtimeOverrides: Map<string, string> = new Map();
 	private staleAuthSources: Map<string, AuthSourceToken[]> = new Map();
 	private fallbackResolver?: (provider: string) => string | undefined;
-	private loadError: Error | null = null;
 	private errors: Error[] = [];
 
 	private constructor(private storage: AuthStorageBackend) {
@@ -576,36 +651,60 @@ export class AuthStorage {
 		if (!content) {
 			return {};
 		}
-		return JSON.parse(content) as AuthStorageData;
+		const parsed: unknown = JSON.parse(content);
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+			throw new SyntaxError("it does not hold a JSON object");
+		}
+		return parsed as AuthStorageData;
+	}
+
+	/**
+	 * Parses the file read under the lock. A file that is not valid JSON is kept beside it as auth.json.corrupt-<time>
+	 * and treated as empty, so the next write starts it again instead of every sign-in failing to save; `quarantined`
+	 * says so. A backend with no file to set aside throws as before.
+	 */
+	private parseOrQuarantine(current: string | undefined): { data: AuthStorageData; quarantined: boolean } {
+		try {
+			return { data: this.parseStorageData(current), quarantined: false };
+		} catch (error) {
+			if (current === undefined || !this.storage.quarantineCorrupt) throw error;
+			const reason =
+				error instanceof SyntaxError && error.message === "it does not hold a JSON object"
+					? error.message
+					: "it is not valid JSON";
+			const backupPath = this.storage.quarantineCorrupt(current, reason);
+			const quarantineError = new Error(`auth.json could not be read (${reason}); a copy was kept at ${backupPath}`);
+			this.recordError(quarantineError);
+			log.error("auth.json could not be read and was set aside", { backupPath, reason });
+			return { data: {}, quarantined: true };
+		}
 	}
 
 	/**
 	 * Reload credentials from storage.
 	 */
 	reload(): void {
-		let content: string | undefined;
 		try {
-			this.storage.withLock((current) => {
-				content = current;
-				return { result: undefined };
+			this.data = this.storage.withLock((current) => {
+				const { data, quarantined } = this.parseOrQuarantine(current);
+				// Start the file again from what this process last read, which is empty in a fresh one.
+				return quarantined
+					? { result: { ...this.data }, next: JSON.stringify(this.data, null, 2) }
+					: { result: data };
 			});
-			this.data = this.parseStorageData(content);
-			this.loadError = null;
 		} catch (error) {
-			this.loadError = error as Error;
 			this.recordError(error);
+			log.error("auth.json could not be loaded", { error: (error as Error).message });
 		}
 	}
 
-	private persistProviderChange(provider: string, credential: AuthCredential | undefined): void {
-		if (this.loadError) {
-			return;
-		}
-
+	private persistProviderChange(provider: string, credential: AuthCredential | undefined): AuthSaveResult {
 		try {
+			// Merged under the lock with what is on disk now, so another process's sign-ins are kept.
 			this.storage.withLock((current) => {
-				const currentData = this.parseStorageData(current);
-				const merged: AuthStorageData = { ...currentData };
+				const { data, quarantined } = this.parseOrQuarantine(current);
+				// After setting a damaged file aside, what this process last read is the best copy left to keep.
+				const merged: AuthStorageData = { ...(quarantined ? this.data : data) };
 				if (credential) {
 					merged[provider] = credential;
 				} else {
@@ -613,9 +712,20 @@ export class AuthStorage {
 				}
 				return { result: undefined, next: JSON.stringify(merged, null, 2) };
 			});
+			return { saved: true };
 		} catch (error) {
-			this.recordError(error);
+			const normalized = error instanceof Error ? error : new Error(String(error));
+			this.recordError(normalized);
+			log.error("auth.json could not be saved", { provider, error: normalized.message });
+			return { saved: false, error: normalized };
 		}
+	}
+
+	/**
+	 * The notice about a damaged auth.json that some Relay process set aside, for an interactive start to show once.
+	 */
+	takeCorruptionNotice(): AuthCorruptionNotice | undefined {
+		return this.storage.takeCorruptionNotice?.();
 	}
 
 	/**
@@ -628,19 +738,19 @@ export class AuthStorage {
 	/**
 	 * Set credential for a provider.
 	 */
-	set(provider: string, credential: AuthCredential): void {
+	set(provider: string, credential: AuthCredential): AuthSaveResult {
 		this.clearStaleAuthSource(provider, "stored");
 		this.data[provider] = credential;
-		this.persistProviderChange(provider, credential);
+		return this.persistProviderChange(provider, credential);
 	}
 
 	/**
 	 * Remove credential for a provider.
 	 */
-	remove(provider: string): void {
+	remove(provider: string): AuthSaveResult {
 		this.clearStaleAuthSource(provider, "stored");
 		delete this.data[provider];
-		this.persistProviderChange(provider, undefined);
+		return this.persistProviderChange(provider, undefined);
 	}
 
 	/**
@@ -707,14 +817,14 @@ export class AuthStorage {
 	/**
 	 * Login to an OAuth provider.
 	 */
-	async login(providerId: OAuthProviderId, callbacks: OAuthLoginCallbacks): Promise<void> {
+	async login(providerId: OAuthProviderId, callbacks: OAuthLoginCallbacks): Promise<AuthSaveResult> {
 		const provider = getOAuthProvider(providerId);
 		if (!provider) {
 			throw new Error(`Unknown OAuth provider: ${providerId}`);
 		}
 
 		const credentials = await provider.login(callbacks);
-		this.set(providerId, { type: "oauth", ...credentials });
+		return this.set(providerId, { type: "oauth", ...credentials });
 	}
 
 	/**
@@ -737,13 +847,12 @@ export class AuthStorage {
 		}
 
 		const result = await this.storage.withLockAsync(async (current) => {
-			const currentData = this.parseStorageData(current);
+			const { data: currentData, quarantined } = this.parseOrQuarantine(current);
 			this.data = currentData;
-			this.loadError = null;
 
 			const cred = currentData[providerId];
 			if (cred?.type !== "oauth") {
-				return { result: null };
+				return quarantined ? { result: null, next: "{}" } : { result: null };
 			}
 
 			if (Date.now() < cred.expires) {
@@ -767,7 +876,6 @@ export class AuthStorage {
 				[providerId]: { type: "oauth", ...refreshed.newCredentials },
 			};
 			this.data = merged;
-			this.loadError = null;
 			return { result: refreshed, next: JSON.stringify(merged, null, 2) };
 		});
 

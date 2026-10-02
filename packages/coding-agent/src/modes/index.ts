@@ -114,6 +114,8 @@ export {
 } from "./interactive/interactive-mode-services.js";
 export {
 	ClientPromptStashStore,
+	PromptDraftFiles,
+	type PromptDraftSnapshot,
 	type PromptStash,
 	type PromptStashState,
 } from "./interactive/prompt-stash-state.js";

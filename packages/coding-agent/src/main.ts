@@ -126,6 +126,7 @@ import {
 	InProcessAgentConnection,
 	InteractiveMode,
 	normalizeSocketPath,
+	PromptDraftFiles,
 	resolveAttachModelFallbackMessage,
 	runAcpMode,
 	runAcpModeWithConnection,
@@ -1589,12 +1590,18 @@ export async function main(args: string[], options?: MainOptions) {
 			console.log(chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Ctrl+P to cycle)")}`));
 		}
 
-		const promptStashStore = new ClientPromptStashStore();
+		const promptStashStore = new ClientPromptStashStore(
+			parsed.noSession ? undefined : new PromptDraftFiles(join(agentDir, "drafts")),
+		);
 		const daemonUiServices = createInteractiveModeUiServicesFromServices({
 			services,
 			sessionManager,
 		});
-		const launchAgentsView = async (initialSession?: SessionSummary, initialScopeKey?: AgentsViewScopeKey) => {
+		const launchAgentsView = async (
+			initialSession?: SessionSummary,
+			initialScopeKey?: AgentsViewScopeKey,
+			initialSelection?: { sessionId: string },
+		) => {
 			await runAgentsViewMode({
 				socketPath: daemonSocketPath,
 				config: defaultSessionConfig,
@@ -1625,6 +1632,7 @@ export async function main(args: string[], options?: MainOptions) {
 				startupModelId: startupModel.model?.id,
 				initialSession,
 				initialScopeKey,
+				initialSelection,
 				verbose: parsed.verbose,
 				modelCatalog,
 			});
@@ -1726,7 +1734,7 @@ export async function main(args: string[], options?: MainOptions) {
 						activeSessionId: interactiveResult.source.activeSessionId,
 					}
 				: undefined;
-		await launchAgentsView(returnedSummary, initialScopeKey);
+		await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.select);
 		return;
 	}
 	if (useDaemonClient) {
@@ -1892,7 +1900,9 @@ export async function main(args: string[], options?: MainOptions) {
 		const interactiveMode = new InteractiveMode({
 			agentConnection: new InProcessAgentConnection(runtime),
 			localSessionHost: createInteractiveModeLocalSessionHost(runtime),
-			promptStashStore: new ClientPromptStashStore(),
+			promptStashStore: new ClientPromptStashStore(
+				parsed.noSession ? undefined : new PromptDraftFiles(join(agentDir, "drafts")),
+			),
 			promptStashSessionId: session.sessionId,
 			bindLocalSessionExtensions: true,
 			migratedProviders,

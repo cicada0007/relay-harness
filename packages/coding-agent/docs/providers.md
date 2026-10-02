@@ -25,6 +25,8 @@ Claude has no subscription sign-in in Relay: use an Anthropic API key, Amazon Be
 
 Use `/logout` to clear credentials. Tokens are stored in `~/.relay/agent/auth.json` and auto-refresh when expired.
 
+`auth.json` is owner-only and replaced in one step on every save, so a crash mid-write cannot leave it half-written. When a sign-in works but cannot be saved (a full disk, a read-only folder), `/login` says so: "Relay couldn't save your sign-in: <reason>. You're signed in for this session only." If `auth.json` ever cannot be read, Relay keeps its bytes as `auth.json.corrupt-<time>` beside it, starts the file again and says so once at the next start; sign in again with `/login`.
+
 The ChatGPT sign-in waits for your browser on a local port bound to `127.0.0.1`. `RELAY_OAUTH_CALLBACK_HOST` can move it to another loopback address (`::1` or `localhost`); any other value, such as `0.0.0.0`, stops the sign-in before it starts, so the sign-in code can only reach this machine. The same applies to MCP server sign-ins.
 
 ### OpenAI Codex

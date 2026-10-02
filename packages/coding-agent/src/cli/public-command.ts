@@ -19,6 +19,7 @@ import {
 import { handleDaemonCommand } from "./daemon-command.js";
 import { runPs, runReap, runShutdownAll } from "./daemon-ps.js";
 import { DAEMON_UPDATE_RESTART_COORDINATOR_FLAG } from "./daemon-update-restart.js";
+import { runExportCommand } from "./export-command.js";
 import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
 import { runLoginCommand } from "./login-command.js";
@@ -155,6 +156,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runMcp(args.slice(1));
 		case "trust":
 			return finish(await runTrustCommand(args.slice(1)));
+		case "export":
+			return finish(await runExportCommand(args.slice(1)));
 		case "update": {
 			const rest = args.slice(1);
 			const hasLegacySelfTarget = rest.some((arg) => arg === "--self" || isSelfUpdateSource(arg));

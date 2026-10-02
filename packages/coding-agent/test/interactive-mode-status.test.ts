@@ -611,6 +611,7 @@ type SubmitHandlerHarness = {
 	pendingSubmittedPromptStash?: unknown;
 	snapshotPromptStash: (text: string) => unknown;
 	retainSubmittedDraft: (stash: unknown, submissionGeneration: number) => void;
+	schedulePromptDraftSave: () => void;
 	inputSubmissionGeneration: number;
 	inputSubmissionsPending: number;
 	pendingPromptStashReleases: { sessionId: string; state: unknown }[];
@@ -660,6 +661,7 @@ function createSubmitHandlerHarness(overrides: Partial<SubmitHandlerHarness> = {
 				retainStartupPromptDrafts(prompts: readonly { text: string; images?: readonly unknown[] }[]): void;
 			}
 		).retainStartupPromptDrafts,
+		schedulePromptDraftSave: vi.fn(),
 		nextImageMarkerId: 1,
 		submittedInputBehavior: "steer",
 		inputSubmissionGeneration: 0,

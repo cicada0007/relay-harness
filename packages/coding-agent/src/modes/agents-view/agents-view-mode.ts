@@ -127,6 +127,8 @@ export interface AgentsViewModeOptions {
 	reconnectTimeoutMs?: number;
 	promptStashStore?: ClientPromptStashStore;
 	initialSession?: SessionSummary;
+	/** The row to select first when it is not `initialSession`: the session an empty chat offered to continue. */
+	initialSelection?: AgentsViewSelectionKey;
 	/** When set, the first view is rooted at this session's direct children. */
 	initialScopeKey?: AgentsViewScopeKey;
 	/** The downloaded model catalogue, handed to each chat so its /model list can ask for a newer one. */
@@ -276,7 +278,7 @@ export function createInitialAgentsViewScopeFrames(
 }
 
 export function createInitialAgentsViewPersistentState(
-	options: Pick<AgentsViewModeOptions, "initialScopeKey" | "initialSession">,
+	options: Pick<AgentsViewModeOptions, "initialScopeKey" | "initialSession" | "initialSelection">,
 ): AgentsViewPersistentState {
 	const initialSession = options.initialSession;
 	return {
@@ -286,6 +288,9 @@ export function createInitialAgentsViewPersistentState(
 					selectedSessionKey: getAgentsViewSelectionKey(initialSession),
 					backSession: initialSession,
 				}
+			: {}),
+		...(options.initialSelection
+			? { selectedRowIdentity: undefined, selectedSessionKey: options.initialSelection }
 			: {}),
 		...(options.initialScopeKey
 			? {
@@ -505,7 +510,10 @@ async function runAgentsViewLoop(
 					id: source.activeSessionId ?? opened.summary.id,
 				};
 				// Preserve an unattachable child's selection while its parent chat was open.
-				if (selection.sessionId === result.summary.sessionId) {
+				if (interactiveResult.select) {
+					persistentState.selectedRowIdentity = undefined;
+					persistentState.selectedSessionKey = interactiveResult.select;
+				} else if (selection.sessionId === result.summary.sessionId) {
 					persistentState.selectedRowIdentity = getSummaryIdentity(returnedSession);
 					persistentState.selectedSessionKey = getAgentsViewSelectionKey(returnedSession);
 				}
