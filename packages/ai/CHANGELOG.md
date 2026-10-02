@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.105] - 2026-10-02
+
+- Fixed the 0.6.104 package still containing the removed Claude sign-in module (unused).
+
 ## [0.6.103] - 2026-10-01
 
 - Removed the Anthropic Claude Pro/Max OAuth sign-in (`loginAnthropic`, `refreshAnthropicToken`, `anthropicOAuthProvider` and `relay-ai login anthropic`) and everything that made Anthropic requests look like Claude Code: its user agent, beta headers, system prompt and tool-name mapping. The `anthropic` provider takes API keys only. Relay's coding agent replaces the sign-in with its Claude plan route, through Anthropic's official Claude Agent SDK.
