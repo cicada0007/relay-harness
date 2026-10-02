@@ -4,7 +4,7 @@
  * RELAY_CLAUDE_PLAN=0 each of these must look exactly as without the route; those tests compare against the same
  * screen with the route on, less the route.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetApiProviders } from "@relay/ai";
@@ -14,7 +14,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { runClaudePlanLoginCommand } from "../../src/cli/claude-plan-login.js";
 import { runLoginCommand } from "../../src/cli/login-command.js";
 import { APP_NAME } from "../../src/config.js";
-import { AuthStorage } from "../../src/core/auth-storage.js";
+import { AuthStorage, formatAuthSaveFailure } from "../../src/core/auth-storage.js";
 import {
 	CLAUDE_CODE_LOGOUT_QUESTION,
 	CLAUDE_NOT_SIGNED_IN,
@@ -316,6 +316,20 @@ describe("/login", () => {
 		expect(errorMessages).toEqual(["The Claude sign-in didn't finish. Try again."]);
 		expect(checkProvider).not.toHaveBeenCalled();
 	});
+
+	it("says a Claude sign-in that could not be saved works for this session only", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const saveFailure = new Error("EACCES: permission denied, open 'auth.json'");
+		const signIn = vi.fn<typeof signInToClaudePlan>(async (options) => {
+			options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+			return connected("max", { saveFailure });
+		});
+		const { host, statusMessages, errorMessages } = claudeHost(authStorage, signIn, [ok]);
+		await expect(new ProviderAuthFlows(host).connectClaudePlan()).resolves.toMatchObject({ status: "success" });
+		expect(statusMessages.at(-1)).toBe("Signed in with your Claude Max plan. Using Claude Sonnet 5.5.");
+		expect(errorMessages).toEqual([formatAuthSaveFailure(saveFailure)]);
+	});
 });
 
 describe("/logout", () => {
@@ -350,6 +364,42 @@ describe("/logout", () => {
 		expect(statusMessages.at(-1)).toBe(
 			"Relay no longer uses your Claude account. You stay signed in to Claude on this computer.",
 		);
+	});
+
+	it.skipIf(process.platform === "win32")("says when the sign-out could not be written", async () => {
+		flag(true);
+		const authDir = mkdtempSync(join(dir, "auth-"));
+		const authPath = join(authDir, "auth.json");
+		const authStorage = AuthStorage.create(authPath);
+		expect(authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL })).toEqual({ saved: true });
+		const { host, overlays, statusMessages, errorMessages } = hostFor(authStorage, {
+			claudePlan: {
+				agentDir: dir,
+				executableOverride: () => undefined,
+				npmCommand: () => undefined,
+				runInTerminal: (run) => run(),
+				signOut: vi.fn(async () => ({ ok: true, message: "" })),
+			},
+		});
+		chmodSync(authDir, 0o500);
+		try {
+			const result = new ProviderAuthFlows(host).runLogout();
+			overlays[0]?.handleInput?.(ENTER);
+			await vi.waitFor(() => expect(overlays).toHaveLength(2));
+			overlays[1]?.handleInput?.(ENTER);
+			await expect(result).resolves.toBe(CLAUDE_PLAN_PROVIDER);
+		} finally {
+			chmodSync(authDir, 0o700);
+		}
+		expect(statusMessages.at(-1)).toBe(
+			"Relay no longer uses your Claude account. You stay signed in to Claude on this computer.",
+		);
+		expect(errorMessages).toHaveLength(1);
+		expect(errorMessages[0]).toMatch(
+			/^Relay couldn't remove the saved sign-in: .+\. It's signed out for this session only, and comes back the next time Relay starts\.$/,
+		);
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
+		expect(JSON.parse(readFileSync(authPath, "utf-8"))).toHaveProperty(CLAUDE_PLAN_PROVIDER);
 	});
 
 	it("runs `claude auth logout` only after the person chose it", async () => {
@@ -579,6 +629,28 @@ describe("relay login claude", () => {
 		});
 		expect(code).toBe(1);
 		expect(errors).toEqual(["Claude isn't signed in. Run relay login claude again to open the sign-in page."]);
+	});
+
+	it("fails, saying why, when the sign-in could not be saved", async () => {
+		const errors: string[] = [];
+		const checkConnection = vi.fn(async () => ok);
+		const code = await runClaudePlanLoginCommand({
+			interactive: true,
+			env: {},
+			agentDir: dir,
+			authStorage: AuthStorage.inMemory(),
+			settings: { getClaudeExecutable: () => undefined, getNpmCommand: () => undefined },
+			log: () => {},
+			error: (line) => errors.push(line),
+			signIn: async () =>
+				connected("max", { saveFailure: new Error("EACCES: permission denied, open 'auth.json'") }),
+			checkConnection,
+		});
+		expect(code).toBe(1);
+		expect(errors).toEqual([
+			`Relay couldn't save your sign-in: EACCES: permission denied, open 'auth.json'. Fix that, then run ${CLAUDE_PLAN_LOGIN_COMMAND} again.`,
+		]);
+		expect(checkConnection).not.toHaveBeenCalled();
 	});
 });
 

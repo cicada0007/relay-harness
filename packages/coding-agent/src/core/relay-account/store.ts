@@ -12,9 +12,10 @@
  * which account they are signed in to.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "../../config.js";
+import { writeFileAtomicSync } from "../../utils/atomic-write.js";
 
 export interface RelayAccount {
 	server: string;
@@ -97,19 +98,15 @@ export function saveRelayAccount(account: RelayAccount, path: string = relayAcco
 	writeAccountFile(account, path);
 }
 
-/** Written beside and renamed over, so a reader never sees half a file and a crash never leaves one. */
+/**
+ * Written beside, flushed and renamed over (utils/atomic-write.ts, as auth.json is), so a reader never sees half a
+ * file and a crash or power loss never leaves one.
+ */
 function writeAccountFile(content: object, path: string): void {
 	const dir = dirname(path);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	chmodSync(dir, 0o700);
-	const temp = `${path}.${process.pid}.tmp`;
-	try {
-		writeFileSync(temp, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
-		chmodSync(temp, 0o600);
-		renameSync(temp, path);
-	} finally {
-		rmSync(temp, { force: true });
-	}
+	writeFileAtomicSync(path, `${JSON.stringify(content, null, 2)}\n`);
 }
 
 /** The sign-in the server stopped accepting, when that is what account.json holds. */

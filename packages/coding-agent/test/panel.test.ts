@@ -1215,6 +1215,27 @@ describe("relay panel server", () => {
 		});
 	});
 
+	it("says a sign-out brake that could not be written to auth.json, instead of reporting it done", async () => {
+		const has = vi.spyOn(AuthStorage.prototype, "has").mockReturnValue(true);
+		const logout = vi
+			.spyOn(AuthStorage.prototype, "logout")
+			.mockReturnValue({ saved: false, error: new Error("EACCES: permission denied") });
+		try {
+			const signOut = await send(port, "POST", "/api/brakes/sign-out", {
+				headers: writes(),
+				body: { provider: "anthropic" },
+			});
+			expect(logout).toHaveBeenCalledWith("anthropic");
+			expect(signOut.status).toBe(500);
+			expect(signOut.text).toContain(
+				"Relay couldn't remove the saved sign-in: EACCES: permission denied. It's signed out for this session only",
+			);
+		} finally {
+			has.mockRestore();
+			logout.mockRestore();
+		}
+	});
+
 	it("holds a Free machine to one repository's queue, and answers the plan's refusal as 402 (D-63)", async () => {
 		const other = await QueueStore.init(join(home, "acme", "other"), {
 			repo: { owner: "acme", name: "other", path: join(root, "other"), github: "acme/other" },
