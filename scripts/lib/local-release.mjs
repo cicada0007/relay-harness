@@ -245,6 +245,33 @@ export function manifestShape(manifest) {
 	};
 }
 
+export const ALLOW_UNMERGED_FLAG = "--allow-unmerged-for-dry-run";
+
+/**
+ * The command line. `--allow-unmerged-for-dry-run` lets a dry run build a HEAD
+ * that is not origin/main yet (a release branch, to rehearse it before merging);
+ * it is refused together with --publish, so nothing unmerged is ever published.
+ */
+export function parseReleaseArgs(argv) {
+	const parsed = { publish: false, version: undefined, betaRun: undefined, allowUnmerged: false, help: false };
+	for (let i = 0; i < argv.length; i += 1) {
+		const arg = argv[i];
+		if (arg === "--publish") parsed.publish = true;
+		else if (arg === ALLOW_UNMERGED_FLAG) parsed.allowUnmerged = true;
+		else if (arg === "--version") parsed.version = String(argv[++i] ?? "").replace(/^v/u, "");
+		else if (arg === "--beta-run") {
+			const match = /^(\d+)\.(\d+)$/u.exec(String(argv[++i] ?? ""));
+			if (!match) throw new Error("--beta-run takes <run_number>.<run_attempt>, e.g. 164.2");
+			parsed.betaRun = { number: Number(match[1]), attempt: Number(match[2]), source: "--beta-run" };
+		} else if (arg === "--help" || arg === "-h") parsed.help = true;
+		else throw new Error(`unknown argument: ${arg}`);
+	}
+	if (parsed.publish && parsed.allowUnmerged) {
+		throw new Error(`${ALLOW_UNMERGED_FLAG} is for dry runs only; --publish publishes origin/${DEFAULT_BRANCH} and nothing else`);
+	}
+	return parsed;
+}
+
 /**
  * Every reason not to run, from facts the caller gathered. An empty list means
  * go. Applied to the dry run too: a dry run that would be refused for real is a
@@ -261,7 +288,7 @@ export function refusalReasons(facts) {
 		);
 	}
 	if (facts.dirty !== "") reasons.push(`the working tree is not clean:\n${facts.dirty}`);
-	if (facts.head !== facts.originMain) {
+	if (facts.head !== facts.originMain && !facts.allowUnmerged) {
 		reasons.push(`HEAD (${facts.head}) is not origin/${DEFAULT_BRANCH} (${facts.originMain}). Check out origin/main.`);
 	}
 	if (facts.requestedVersion !== undefined && facts.requestedVersion !== version) {
