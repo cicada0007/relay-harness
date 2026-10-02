@@ -278,6 +278,9 @@ function createSessionId(): string {
 	return uuidv7();
 }
 
+/** The ids createSessionId makes, as a session file is named `<id>.jsonl`. */
+const SESSION_FILE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function getSessionFilePath(sessionDir: string, sessionId: string): string {
 	return join(sessionDir, `${sessionId}.jsonl`);
 }
@@ -1192,7 +1195,14 @@ export class SessionManager {
 			this.flushed = true;
 		} else {
 			const explicitPath = this.sessionFile;
-			this.newSession();
+			// A chat nobody used yet has no file (it is written with its first content). Opening its path again, as a
+			// worker relaunched after a crash does, keeps the id the file is named for: otherwise the session came back
+			// under a new id inside the same file, and its saved draft was left behind under the old one.
+			const namedId = basename(explicitPath, ".jsonl");
+			const keepId =
+				SESSION_FILE_ID_PATTERN.test(namedId) &&
+				!(this.persist && existsSync(getSessionFilePath(this.getSessionDir(), namedId)));
+			this.newSession(keepId ? { id: namedId } : undefined);
 			this.sessionFile = explicitPath; // preserve explicit path from --resume selector
 		}
 	}
