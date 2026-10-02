@@ -176,7 +176,10 @@ function useFixedOwnerHello(): void {
 	};
 }
 
-vi.mock("child_process", () => ({
+// Partial: what this test drives is spawn and spawnSync; the rest stays real, because modules this one loads (the
+// environment store, through @relay/supervisor) take execFile at import.
+vi.mock("child_process", async (importOriginal) => ({
+	...(await importOriginal<typeof import("child_process")>()),
 	spawn: vi.fn((command: string, args: string[]) => {
 		mockState.calls.push(`spawn:${command} ${args.join(" ")}`);
 		const exitCode = mockState.spawnExitCodes.shift() ?? 0;

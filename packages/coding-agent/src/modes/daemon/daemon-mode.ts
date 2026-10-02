@@ -7036,10 +7036,17 @@ export class AgentDaemon {
 	 * machine shares its chats, and the sync loop's 20-second floor (PRO-06) holds a busy chat to the site's budget.
 	 */
 	private wakeSyncOnChatChange(entries: Iterable<WorkerRosterEntry>): void {
-		const statuses = chatStatuses([...entries].flatMap((entry) => (entry.queuedChild ? [] : [entry.summary])));
-		const previous = this.lastChatStatuses;
-		this.lastChatStatuses = statuses;
-		if (!sameChatStatuses(statuses, previous)) nudgeRemoteSync("chat-status", this.agentDir);
+		// Best effort, like the nudge itself: a roster delta is published whether or not this could tell a sync.
+		try {
+			const statuses = chatStatuses(
+				[...entries].flatMap((entry) => (entry.queuedChild || !entry.summary ? [] : [entry.summary])),
+			);
+			const previous = this.lastChatStatuses ?? new Map<string, FleetChatStatus>();
+			this.lastChatStatuses = statuses;
+			if (!sameChatStatuses(statuses, previous)) nudgeRemoteSync("chat-status", this.agentDir);
+		} catch {
+			// Nothing to undo: the next flush reads the statuses again.
+		}
 	}
 
 	private hasAuthenticatedSupervisorClient(): boolean {
