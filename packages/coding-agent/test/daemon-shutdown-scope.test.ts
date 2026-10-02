@@ -182,3 +182,69 @@ describe("relay shutdown across two Relay setups", () => {
 		180_000,
 	);
 });
+
+describe("relay doctor --fix across two Relay setups", () => {
+	it.skipIf(process.platform === "win32")(
+		"never stops another setup's idle daemon, and says it was left alone",
+		async () => {
+			const registryDir = tempDir("rs-registry-");
+			const first = makeSetup("c", registryDir);
+			const second = makeSetup("d", registryDir);
+			const firstDaemon = startDaemon(first);
+			const secondDaemon = startDaemon(second);
+			await waitFor(() => helloFrom(first.socketPath), 60_000, "the first daemon");
+			await waitFor(() => helloFrom(second.socketPath), 60_000, "the second daemon");
+
+			// As above: discovery sees only these two daemons, never a real one.
+			const binDir = tempDir("rs-bin-");
+			const systemLsof = spawnSync("which", ["lsof"], { encoding: "utf8" }).stdout.trim();
+			writeFileSync(
+				join(binDir, "lsof"),
+				`#!/bin/sh\nexec "${systemLsof}" -nP -F pn -U -a -p "${firstDaemon.pid},${secondDaemon.pid}"\n`,
+				{ mode: 0o700 },
+			);
+			writeFileSync(join(binDir, "ss"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+
+			const fixed = await runCli(first, ["doctor", "--fix", "--json"], binDir);
+			expect(fixed.code).toBe(0);
+			const result = JSON.parse(fixed.stdout) as {
+				reaped: Array<{ socketPath: string }>;
+				skipped: Array<{ socketPath: string; reason: string }>;
+			};
+			// Its own daemon is its default service, which --fix keeps. The other setup's idle daemon is not its
+			// default either, so before the scope it was stopped as an "idle orphaned service".
+			expect(result.reaped).toEqual([]);
+			expect(result.skipped).toContainEqual({ socketPath: first.socketPath, reason: "default background service" });
+			// Everything it looked at is this setup's own (its socket folder, its runtime's pipes).
+			for (const entry of [...result.reaped, ...result.skipped]) {
+				expect(entry.socketPath.startsWith(`${first.socketTmp}/`)).toBe(true);
+			}
+			expect(await helloFrom(first.socketPath)).toBe(true);
+			expect(await helloFrom(second.socketPath)).toBe(true);
+			expect(secondDaemon.exitCode).toBeNull();
+
+			const text = await runCli(first, ["doctor", "--fix"], binDir);
+			expect(text.stdout).toContain("Left 1 background service from other Relay setups alone. Add --all");
+
+			// --all looks at the other setup's sockets too (which of them it may stop depends on what it finds).
+			const everywhere = await runCli(first, ["doctor", "--fix", "--all", "--json"], binDir);
+			expect(everywhere.code).toBe(0);
+			const reachedAll = JSON.parse(everywhere.stdout) as {
+				reaped: Array<{ socketPath: string }>;
+				skipped: Array<{ socketPath: string }>;
+			};
+			expect(
+				[...reachedAll.reaped, ...reachedAll.skipped].some((entry) =>
+					entry.socketPath.startsWith(`${second.socketTmp}/`),
+				),
+			).toBe(true);
+
+			for (const setup of [first, second]) {
+				const shutdown = await runCli(setup, ["shutdown", "--force", "--json"], binDir);
+				expect(shutdown.code).toBe(0);
+				await waitFor(async () => !(await helloFrom(setup.socketPath)), 20_000, "the daemon to stop");
+			}
+		},
+		180_000,
+	);
+});

@@ -483,7 +483,10 @@ describe("public command routing", () => {
 		await handlePublicCommand(["package", "install", "--local", "--help"]);
 
 		expect(console.log).toHaveBeenNthCalledWith(1, expect.stringContaining(`${APP_NAME} list [--all] [--json]`));
-		expect(console.log).toHaveBeenNthCalledWith(2, expect.stringContaining(`${APP_NAME} doctor [--fix] [--json]`));
+		expect(console.log).toHaveBeenNthCalledWith(
+			2,
+			expect.stringContaining(`${APP_NAME} doctor [--fix] [--all] [--json]`),
+		);
 		expect(console.log).toHaveBeenNthCalledWith(3, expect.stringContaining(`${APP_NAME} package install <source>`));
 		expect(console.error).not.toHaveBeenCalled();
 	});

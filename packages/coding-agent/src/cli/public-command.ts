@@ -450,10 +450,10 @@ async function runStatus(args: string[]): Promise<PublicCommandResult> {
 }
 
 async function runDoctor(args: string[]): Promise<PublicCommandResult> {
-	const options = parseBooleanOptions(args, new Set(["--fix", "--json"]), "doctor");
+	const options = parseBooleanOptions(args, new Set(["--all", "--fix", "--json"]), "doctor");
 	if (!options) return HANDLED;
 	if (options.has("--fix")) {
-		await runReap(options.has("--json"), false);
+		await runReap(options.has("--json"), false, options.has("--all"));
 	} else {
 		await runPs(options.has("--json"));
 	}

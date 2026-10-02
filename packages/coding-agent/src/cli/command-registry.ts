@@ -530,9 +530,13 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["doctor"],
-		usage: "doctor [--fix] [--json]",
+		usage: "doctor [--fix] [--all] [--json]",
 		summary: "Inspect and safely clean up background services",
-		options: ["--fix   Remove stale sockets and stop idle orphaned services", "--json  Print JSON"],
+		options: [
+			"--fix   Remove stale sockets and stop idle orphaned services of this Relay",
+			"--all   With --fix, also clean up after other Relay setups on this machine",
+			"--json  Print JSON",
+		],
 	},
 	{
 		path: ["shutdown"],

@@ -212,7 +212,7 @@ relay rename <agent> <name>
 relay send <agent> <message>
 relay schedule <list|add|edit|cancel>
 relay status
-relay doctor [--fix]
+relay doctor [--fix] [--all]
 relay shutdown [--all] [--force]
 relay login
 relay logout

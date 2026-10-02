@@ -1176,8 +1176,15 @@ async function stopTrackedProcess(
 	return !isProcessAlive(pid);
 }
 
-export async function runReap(json: boolean, force: boolean): Promise<void> {
-	const daemons = await discoverDaemons();
+/**
+ * Stops idle and unreachable background services and removes stale socket files: only this Relay's own unless `all`
+ * (createShutdownScope), like `shutdown`, so a doctor run in one setup never touches another's daemon.
+ */
+export async function runReap(json: boolean, force: boolean, all = false): Promise<void> {
+	const scope = createShutdownScope(all);
+	const discovered = await discoverDaemons();
+	const daemons = discovered.filter((daemon) => scope.includes(daemon.socketPath));
+	const others = discovered.length - daemons.length;
 	const reaped: Array<{ socketPath: string; action: string }> = [];
 	const skipped: Array<{ socketPath: string; reason: string }> = [];
 
@@ -1227,13 +1234,19 @@ export async function runReap(json: boolean, force: boolean): Promise<void> {
 	}
 	if (reaped.length === 0 && skipped.length === 0) {
 		console.log("No background services found.");
-		return;
 	}
 	for (const entry of reaped) {
 		console.log(chalk.green(`reaped ${entry.socketPath}: ${entry.action}`));
 	}
 	for (const entry of skipped) {
 		console.log(chalk.dim(`kept   ${entry.socketPath}: ${entry.reason}`));
+	}
+	if (others > 0) {
+		console.log(
+			chalk.dim(
+				`Left ${others} background service${others === 1 ? "" : "s"} from other Relay setups alone. Add --all to check ${others === 1 ? "it" : "them"} too.`,
+			),
+		);
 	}
 }
 
