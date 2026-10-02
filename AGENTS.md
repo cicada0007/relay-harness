@@ -219,6 +219,26 @@ Create provider file exporting:
 
 The script handles: version bump, folding `.changes/` fragments into the release section, commit, tag, and publish.
 
+### Publishing without GitHub Actions
+
+Merging a version bump to `main` normally publishes through `.github/workflows/build-binaries.yml`. When Actions cannot run (the account's spending limit blocks every job), publish the merged release from a Mac with `scripts/publish-release-local.mjs`. It runs the workflow's production path step for step (npm ci, build, `npm run check:release`, the stable and beta packs, every R2 object with the workflow's Content-Type and Cache-Control, the GitHub release, the beta tag and release), uploading with your `wrangler login` and `gh` login instead of repository secrets.
+
+Prerequisites: Node 22 first on `PATH`, `uv`, `wrangler login` (account `84e47b16ab0c4d834474dfcadf74e6a3`), and `gh` logged in with push access. From a clean checkout of `origin/main`:
+
+```bash
+git fetch origin && git checkout --detach origin/main && git status --short   # must print nothing
+export PATH="$HOME/.nvm/versions/node/v22.23.1/bin:$PATH"
+
+node scripts/publish-release-local.mjs             # dry run: builds, checks, packs, prints the plan, uploads nothing
+node scripts/publish-release-local.mjs --publish   # the same, then uploads and creates the GitHub release
+```
+
+- It refuses unless the tree is clean, `HEAD` is `origin/main`, the root `package.json` version is newer than the live `https://relayevals.com/harness/stable`, the version's tag (if any) points at `HEAD`, and `wrangler` and `gh` work.
+- Both modes compare the planned objects with the release the workflow last published (object names modulo version, `latest.json` and `beta.json` shape, served content types, installer rendering, GitHub release assets); `--publish` stops on any difference.
+- Upload order: the release's tarballs and `SHA256SUMS` (each fetched back from relayevals.com and its sha256 checked), then `latest.json`, `beta.json`, `beta`, `install.sh`, `install-beta.sh`, and `stable` last.
+- The beta version uses the run number and attempt of the workflow run GitHub created for `HEAD` (it exists even when its jobs never started). If there is none, pass `--beta-run <number>.<attempt>`.
+- Builds and tests run with a throwaway `HOME`, a short `TMPDIR`, `CI=true` and no credentials in the environment, as on a CI runner.
+
 ## **CRITICAL** Git Rules for Parallel Agents **CRITICAL**
 
 Multiple agents may work on different files in the same worktree simultaneously. You MUST follow these rules:
