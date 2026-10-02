@@ -71,7 +71,7 @@ relay plan                     # The plan this machine is on, and what it allows
 relay logout                   # Sign this machine out of Relay and revoke its token
 relay doctor [--fix]           # Inspect or repair background services
 relay update [--force]         # Update Relay
-relay shutdown [--force]       # Stop every agent, worker, and background service
+relay shutdown [--all] [--force]  # Stop this Relay's agents and background service
 ```
 
 The agent is free, and no plan changes what it does in a session. Working several repositories' queues at once, keeping a queue run going after the terminal closes, choosing a model for each task, and running a task's checks in Relay's sandboxes are part of a paid plan — see [Plans](packages/coding-agent/docs/plans.md).

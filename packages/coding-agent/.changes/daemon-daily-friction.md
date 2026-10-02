@@ -4,3 +4,4 @@
 - Fixed idle sessions appending the same status entry to their session file every 25 seconds, which made session files grow and old sessions look recently active.
 - Fixed repeated "could not apply a roster frame: ENOENT" warnings after the background service's worker folder was removed.
 - Fixed idle sessions being killed mid-shutdown, and logged as "Idle eviction sweep failed", when closing them took more than two seconds.
+- Changed `relay shutdown` to stop only the background service this Relay connects to (its agent folder and temp folder); background services from other Relay setups on the machine keep running unless you pass `--all`, which lists them and asks first.

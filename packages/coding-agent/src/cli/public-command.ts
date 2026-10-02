@@ -458,9 +458,9 @@ async function runDoctor(args: string[]): Promise<PublicCommandResult> {
 }
 
 async function runShutdown(args: string[]): Promise<PublicCommandResult> {
-	const options = parseBooleanOptions(args, new Set(["--force", "--json"]), "shutdown");
+	const options = parseBooleanOptions(args, new Set(["--all", "--force", "--json"]), "shutdown");
 	if (!options) return HANDLED;
-	await runShutdownAll(options.has("--json"), options.has("--force"));
+	await runShutdownAll(options.has("--json"), options.has("--force"), options.has("--all"));
 	return HANDLED;
 }
 
