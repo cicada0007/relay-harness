@@ -1,5 +1,0 @@
-- Changed `relay login --help` and `relay help login` to name all three sign-ins: the Relay account (`relay login`), a Claude Pro or Max plan (`relay login claude`) and model providers (`/login` inside relay).
-- Changed `relay login <word>` for a word it does not know to list the three sign-ins instead of a bare usage line.
-- Fixed a Relay account sign-in that relayevals.com stopped accepting still showing as signed in: `/account status` now says the sign-in expired, the session shows one notice saying so, and `relay login` signs in again.
-- Fixed `/login` sign-ins being lost when saved while another Relay process was refreshing a token, and a new Relay process seeing no sign-ins at all during one.
-- Fixed `auth.json` being written in place, so a crash mid-write could leave it unreadable and every later sign-in unsaved; a sign-in that cannot be saved now says so.

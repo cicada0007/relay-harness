@@ -1,9 +1,0 @@
-- Fixed the background session worker crashing (`write EPIPE`) when its Python kernel had already stopped; the next Python cell starts a fresh kernel, restores saved variables and shows "The Python kernel stopped; restarting it."
-- Fixed updates failing with "Cannot prepare update restart while resident worker … is failed and disconnected"; a session whose worker had already died is skipped and reopens when you open it.
-- Changed starting Relay while a busy background service from an older version is running: pressing Enter now restarts it with the new version and brings its sessions back, instead of exiting. An older Relay no longer offers to replace a newer one.
-- Fixed idle sessions appending the same status entry to their session file every 25 seconds, which made session files grow and old sessions look recently active.
-- Fixed repeated "could not apply a roster frame: ENOENT" warnings after the background service's worker folder was removed.
-- Fixed idle sessions being killed mid-shutdown, and logged as "Idle eviction sweep failed", when closing them took more than two seconds.
-- Changed `relay shutdown` to stop only the background service this Relay connects to (its agent folder and temp folder); background services from other Relay setups on the machine keep running unless you pass `--all`, which lists them and asks first.
-- Changed `relay doctor --fix` (and `relay daemon ps --reap`) the same way: it cleans up only this Relay's own background services and says how many from other setups it left alone; `--all` includes them.
-- Fixed the terminal staying on "Daemon connection lost; reconnecting…" for a minute and then giving up after a session worker was killed; it now relaunches the session and reattaches within a few seconds.

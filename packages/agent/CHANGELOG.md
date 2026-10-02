@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.106] - 2026-10-02
+
+- Changed the error for a call to a tool that does not exist to list the available tools, and added an `unknownToolMessage` hook so hosts can replace it with a better hint.
+
 ## [0.6.89] - 2026-09-14
 
 - Added `streamIdleTimeoutMs`, which stops a model response whose stream goes silent and ends it as a retryable error.

@@ -1,4 +1,0 @@
-- Fixed the agent's common slips with Relay's Python helpers: `websearch.search(...)`, `from edit import edit`, `goal.create(prompt=...)`, `rlm_heartbeat.create(prompt=...)`, `compact.run(note=...)`, `refine.run(note=...)`, and a subagent's `.name` now work, and an unknown helper name says which call to use.
-- Added a `role=` filter to `agent_observe.recent_messages`, so the agent can read only a session's user or assistant messages.
-- Changed the error for a call to a tool that does not exist: calling `websearch`, `edit`, or `goal` as a tool now shows the exact `ipython` call to use instead, and any other unknown tool lists the available tools.
-- Changed the error for an unsupported `rlm.run` argument to list the arguments it accepts.

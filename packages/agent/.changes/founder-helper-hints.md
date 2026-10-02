@@ -1,1 +1,0 @@
-- Changed the error for a call to a tool that does not exist to list the available tools, and added an `unknownToolMessage` hook so hosts can replace it with a better hint.
