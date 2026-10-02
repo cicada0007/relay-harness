@@ -1,7 +1,7 @@
 /**
  * THE ROUTER, AS THE SNAPSHOT SENDS IT (PRO-04, DASHBOARD §5 Router).
  *
- * What `relay remote` adds so relayevals.com/control/models shows what `relay panel`'s Models page shows: whether the
+ * What `relay remote` adds so relayevals.com/control/connections (Model choice) shows what `relay panel`'s Models page shows: whether the
  * plan includes the router; each tier's model, whether the person set it, Relay chose it or it is the default model,
  * and its list best first; and spend split between the Decider and the workers for the last 30 days and the newest
  * runs, with the same tokens priced at the frontier model's list prices. Every number is read through the panel's own

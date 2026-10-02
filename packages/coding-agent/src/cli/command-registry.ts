@@ -431,7 +431,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["downgrade"],
 		usage: "downgrade",
-		summary: "Open your plan page, where invoices and cancelling are",
+		summary: "Open your Billing page on relayevals.com, where invoices and cancelling are",
 		description:
 			"Cancelling keeps the plan until the period already paid for ends, and the agent keeps working afterwards on Free.",
 	},

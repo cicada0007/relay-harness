@@ -66,7 +66,7 @@ Some refusals are known ahead and the team never tries those models: a model the
 
 ## Where to see it
 
-The Models page of [`relay panel`](panel.md) shows each tier's model, whether you set it or the team chose it, and each tier's list, best first, with the model in use marked. So does relayevals.com/control/models for each machine that turned on [remote sync](remote.md).
+The Models page of [`relay panel`](panel.md) shows each tier's model, whether you set it or the team chose it, and each tier's list, best first, with the model in use marked. So does Model choice on relayevals.com/control/connections for each machine that turned on [remote sync](remote.md).
 
 ## Spend by role
 

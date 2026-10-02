@@ -165,7 +165,7 @@ describe("the panel's Upgrade link", () => {
 			label: "Free — this machine is not signed in to Relay",
 			unknown: false,
 			upgradeUrl: "https://relayevals.com/upgrade?plan=pro&interval=month",
-			planUrl: "https://relayevals.com/control/plan",
+			planUrl: "https://relayevals.com/control/billing",
 		});
 	});
 
@@ -226,7 +226,7 @@ describe("the panel's Upgrade link", () => {
 			plan: "pro",
 			label: "Pro, paid through 2026-10-19",
 			unknown: false,
-			planUrl: `${SERVER}/control/plan`,
+			planUrl: `${SERVER}/control/billing`,
 		});
 		const page = await openPanel({
 			port,
@@ -236,7 +236,7 @@ describe("the panel's Upgrade link", () => {
 		});
 		try {
 			expect(links(page.view, "Upgrade")).toEqual([]);
-			expect(links(page.view, "Your plan")[0]?.getAttribute("href")).toBe(`${SERVER}/control/plan`);
+			expect(links(page.view, "Your plan")[0]?.getAttribute("href")).toBe(`${SERVER}/control/billing`);
 			expect(page.view.textContent).toContain("Pro, paid through 2026-10-19");
 		} finally {
 			page.close();

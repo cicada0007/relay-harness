@@ -17,7 +17,7 @@ Prices, seats and what a team adds on the web are on [relayevals.com/pricing](ht
 ```bash
 relay plan          # the plan this machine is on, and what it allows
 relay upgrade       # sign this machine in if it is not, then open the page that starts Pro or a team
-relay downgrade     # open your plan page: invoices, and cancelling
+relay downgrade     # open your Billing page: invoices, and cancelling
 ```
 
 ## Upgrading a machine that is not signed in
@@ -107,7 +107,7 @@ Every account gets Pro for 14 days, once, with no card. It starts the first time
 
 ## Every page, on every plan
 
-relayevals.com/control has the same pages whatever plan you are on. A page whose feature is part of Pro — Sandboxes, the Router on Models, unattended runs on Schedules, a second repository on Queue — says so in one card at the top, and shows everything your machines reported underneath it all the same. A template a past trial built, tiers a machine still reports and the unattended runs it made before a plan lapsed stay: they are yours. A number a machine never sent reads as "—" with the reason, never as 0.
+relayevals.com/control has the same pages whatever plan you are on. A page whose feature is part of Pro — sandbox minutes on Usage, the router on Connections, unattended runs on Schedules, a second repository on Queue — says so in one card at the top, and shows everything your machines reported underneath it all the same. A template a past trial built, tiers a machine still reports and the unattended runs it made before a plan lapsed stay: they are yours. A number a machine never sent reads as "—" with the reason, never as 0.
 
 ## What a plan never changes
 

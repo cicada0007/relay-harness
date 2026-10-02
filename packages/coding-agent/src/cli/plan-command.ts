@@ -308,7 +308,7 @@ export async function runUpgradeCommand(args: string[], options: UpgradeCommandO
 	return 0;
 }
 
-/** Runs `relay downgrade`: the plan page, where the billing portal cancels. */
+/** Runs `relay downgrade`: relayevals.com's Billing page, where the billing portal cancels. */
 export async function runDowngradeCommand(args: string[]): Promise<number> {
 	if (args.length > 0) {
 		throw new Error(`Usage: ${APP_NAME} downgrade`);

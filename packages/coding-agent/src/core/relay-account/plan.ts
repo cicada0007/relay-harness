@@ -702,9 +702,9 @@ export function upgradePageUrl(
 	return what === "pack" ? `${origin}/upgrade?plan=pack` : `${origin}/upgrade?plan=${what}&interval=${interval}`;
 }
 
-/** The plan page: the plan, its invoices and cancelling, where `relay downgrade` goes. */
+/** The Billing page: the plan, its invoices and cancelling, where `relay downgrade` goes (it was /control/plan). */
 export function planPageUrl(origin: string): string {
-	return `${origin}/control/plan`;
+	return `${origin}/control/billing`;
 }
 
 /* ── what a refusal says ──────────────────────────────────────────────────── */
