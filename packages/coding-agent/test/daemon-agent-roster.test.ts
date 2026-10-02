@@ -111,6 +111,7 @@ function makeState(options: {
 					getSessionDir: () => "/tmp/sessions",
 					hasUserContent: () => false,
 					appendSessionState: () => {},
+					flushNow: () => {},
 				},
 				messages: options.messages ?? [],
 				getRlmChildSnapshots: () => [],

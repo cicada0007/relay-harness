@@ -8419,6 +8419,7 @@ describe("daemon mode helpers", () => {
 					removeQueuedFollowUp: vi.fn(() => false),
 					sessionFile: join(tempDir, "session.jsonl"),
 					sessionId: "session-1",
+					sessionManager: { flushNow: vi.fn() },
 				},
 			} as never;
 			const internals = daemon as unknown as {
