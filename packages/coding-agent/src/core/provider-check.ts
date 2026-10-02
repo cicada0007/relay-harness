@@ -314,7 +314,40 @@ function readCheck(provider: string, value: unknown): ProviderCheck | undefined 
 function record(agentDir: string | undefined, check: ProviderCheck): ProviderCheck {
 	if (!agentDir) return check;
 	writeChecks(agentDir, { ...readProviderChecks(agentDir), [check.provider]: check });
+	// A check that worked is the evidence a held key lacked: its models may be chosen again.
+	if (check.outcome === "ok") releaseUncheckedKey(agentDir, check.provider);
 	return check;
+}
+
+/** Why a provider's models are set aside while the key saved for it has not passed its check. */
+export const UNCHECKED_KEY_HOLD = "The key saved for this provider did not pass its check.";
+/** Long enough to mean "until a check passes": a passing check, or removing the key, lifts it at once. */
+const UNCHECKED_KEY_HOLD_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * A KEY THAT FAILED ITS CHECK NEVER CHANGES WHICH MODEL RUNS. Saving a key makes its provider's models "available", and
+ * the model team and the startup choice then pick from them: a key the provider just refused would become the
+ * Decider's, or a new session's, model. So every model of the provider is set aside in `model-health.json`, which both
+ * read, until a check of that provider passes (`record` lifts it) or the key is removed. Pinned tiers and the saved
+ * default are never written either way.
+ */
+export function holdUncheckedKey(agentDir: string, registry: ModelRegistry, provider: string, now = Date.now()): void {
+	const health = ModelHealth.create(agentDir);
+	for (const model of registry.getAll()) {
+		if (model.provider === provider)
+			health.markRefused(modelName(model), UNCHECKED_KEY_HOLD, now + UNCHECKED_KEY_HOLD_MS, now);
+	}
+}
+
+/** Lifts `holdUncheckedKey` for a provider. */
+export function releaseUncheckedKey(agentDir: string, provider: string): void {
+	try {
+		ModelHealth.create(agentDir).release(
+			(name, reason) => reason === UNCHECKED_KEY_HOLD && name.startsWith(`${provider}/`),
+		);
+	} catch {
+		// A hold that could not be lifted expires on its own.
+	}
 }
 
 /**

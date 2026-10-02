@@ -55,6 +55,17 @@ export interface McpTarget {
 	bindToUrl: boolean;
 }
 
+/** The part of an address after its origin, when there is more than "/". */
+function pathAndQuery(url: string): string {
+	try {
+		const parsed = new URL(url);
+		const rest = `${parsed.pathname}${parsed.search}`;
+		return rest.length > 1 ? rest : "";
+	} catch {
+		return "";
+	}
+}
+
 export function mcpChecksPath(agentDir: string): string {
 	return join(agentDir, MCP_CHECKS_FILE);
 }
@@ -356,7 +367,13 @@ export async function checkMcpServer(target: McpTarget, deps: McpCheckDeps): Pro
 		};
 	} else {
 		const signal = AbortSignal.timeout(deps.timeoutMs ?? PROBE_TIMEOUT_MS);
-		const secrets = [credential.token ?? "", ...Object.values(target.headers ?? {})].filter(Boolean);
+		// The address too: its path or query can hold a secret, and a message never repeats it.
+		const secrets = [
+			credential.token ?? "",
+			...Object.values(target.headers ?? {}),
+			target.url,
+			pathAndQuery(target.url),
+		].filter(Boolean);
 		try {
 			const tools = await probe(target, credential.token, deps.fetch ?? globalThis.fetch.bind(globalThis), signal);
 			check = { status: "connected", at: new Date(now()).toISOString(), tools, fingerprint };

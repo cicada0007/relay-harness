@@ -45,7 +45,7 @@ export const MAX_SEALED_BYTES = 12 * 1024;
 
 /** Said when a sealed secret does not open: sealed to a key this machine no longer holds, or changed on the way. */
 export const SEAL_REFUSAL =
-	"That secret was sealed for a different key on this Mac. Reload the page and send it again.";
+	"That secret was encrypted for a different key on this Mac. Reload the page and send it again.";
 
 const PUBLIC_KEY_BYTES = 32;
 const NONCE_BYTES = 12;

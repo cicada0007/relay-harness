@@ -7,11 +7,12 @@
 
 import { createPublicKey, verify } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerOAuthProvider, unregisterOAuthProvider } from "@relay/ai/oauth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
+import { machineName } from "../src/core/connections/actions.js";
 import { readEnvironmentStore } from "../src/core/connections/environment.js";
 import { readMcpChecks } from "../src/core/connections/mcp-probe.js";
 import { readNotices } from "../src/core/connections/notices.js";
@@ -22,9 +23,12 @@ import { applyFleetCommand, CONTROL_OFF_MESSAGE, type FleetCommandDeps } from ".
 import { withoutExtensions } from "../src/core/fleet/extensions.js";
 import { buildFleetSnapshot, type FleetCommand, fleetAcks } from "../src/core/fleet/snapshot.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { chooseTeamModel, ModelHealth } from "../src/core/model-team.js";
 import { readProviderChecks } from "../src/core/provider-check.js";
+import { machineLabel } from "../src/core/relay-account/device-login.js";
 import { loadOrCreateProducerIdentity, producerKeyPath } from "../src/core/relay-account/identity.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
+import { chooseStartupModel } from "../src/core/startup-model.js";
 import { AuditLog, panelAuditFile } from "../src/panel/audit.js";
 import { PanelState } from "../src/panel/state.js";
 import { type Fake, sealFor, startFakeMcpServer, startFakeProvider } from "./connections-fakes.js";
@@ -117,6 +121,25 @@ afterEach(async () => {
 
 const apply = (cmd: FleetCommand) => applyFleetCommand(cmd, { ...scratch.deps, receivedAt: Date.now() });
 const seal = (action: string, target: string, secret: string) => sealFor(scratch.publicKey, action, target, secret);
+/** A custom server's `mcp.add`, as the page sends it: the origin to show, the address and any token encrypted. */
+const mcpAdd = (name: string, url: string, auth: "oauth" | "bearer" | "none", token?: string) => ({
+	name,
+	auth,
+	origin: new URL(url).origin,
+	sealedUrl: seal("mcp.add", `${name}:url`, url),
+	...(token ? { sealed: seal("mcp.add", name, token) } : {}),
+});
+
+describe("how an ack names this machine", () => {
+	it("uses the label the snapshot sends, else the name the sign-in registered, exactly as the page shows it", () => {
+		expect(machineName("studio")).toBe("studio");
+		expect(machineName("  build   box ")).toBe("build box");
+		expect(machineName(undefined)).toBe(machineLabel(hostname()));
+		expect(machineName("")).toBe(machineLabel(hostname()));
+		// No ".local" taken off: the page shows the hostname as the sign-in sent it.
+		if (hostname().endsWith(".local")) expect(machineName(undefined).endsWith(".local")).toBe(true);
+	});
+});
 
 describe("connection commands are refused unless control is on", () => {
 	it("refuses every one while control is off, and saves nothing", async () => {
@@ -137,11 +160,20 @@ describe("connection commands are refused unless control is on", () => {
 
 	it("checks the arguments again, whatever the site checked", async () => {
 		const cases: Array<[string, Record<string, unknown>, string]> = [
-			["connection.key.set", { provider: "openai" }, "not sealed as Relay seals one"],
+			["connection.key.set", { provider: "openai" }, "not encrypted the way Relay encrypts one"],
 			["connection.key.set", { provider: "Open AI", sealed: {} }, "provider is not one"],
 			["mcp.add", { name: "Bad Name", url: "https://x.test/mcp", auth: "none" }, "lowercase letters"],
 			["mcp.add", { name: "docs", url: "https://x.test/mcp", auth: "token" }, "auth is oauth, bearer or none"],
-			["mcp.add", { name: "docs", url: "https://x.test/mcp", auth: "bearer" }, "not sealed"],
+			[
+				"mcp.add",
+				{
+					name: "docs",
+					auth: "bearer",
+					origin: "https://x.test",
+					sealedUrl: seal("mcp.add", "docs:url", "https://x.test/mcp"),
+				},
+				"The secret is missing, or not encrypted the way Relay encrypts one.",
+			],
 			["env.set", { scope: "nope", name: "A", sealed: {} }, "owner/name"],
 			["env.set", { scope: "global", name: "PATH", sealed: {} }, "belongs to this machine's shell"],
 			["env.remove", { scope: "global", name: "1A" }, "not a variable name"],
@@ -178,7 +210,7 @@ describe("connection commands are refused unless control is on", () => {
 		);
 		const huge = { ...seal("env.set", "global:A", "x"), ct: Buffer.alloc(12 * 1024 + 1).toString("base64url") };
 		expect((await apply(command("env.set", { scope: "global", name: "A", sealed: huge }))).message).toContain(
-			"not sealed",
+			"not encrypted the way Relay encrypts one",
 		);
 	});
 });
@@ -279,6 +311,44 @@ describe("AI providers", () => {
 		expect(result.message).toBe("Saved, but OpenAI refused it: Quota exceeded for project … using … (429).");
 	});
 
+	it("never lets a key that failed its check change the Decider, a new session's model or the default", async () => {
+		const choose = async () => {
+			const health = ModelHealth.create(scratch.agentDir);
+			const decider = await chooseTeamModel("decider", {
+				registry: scratch.modelRegistry,
+				settings: scratch.settingsManager,
+				health,
+			});
+			const startup = await chooseStartupModel({
+				registry: scratch.modelRegistry,
+				settings: scratch.settingsManager,
+				health,
+				plannerAllowed: true,
+				routerInPlan: () => true,
+			});
+			return { decider: decider?.model, startup: startup.model };
+		};
+		const refused = await apply(
+			command("connection.key.set", { provider: "openai", sealed: seal("connection.key.set", "openai", BAD_KEY) }),
+		);
+		expect(refused.message).toBe("Saved, but OpenAI refused it: the key was not accepted (401).");
+		const held = await choose();
+		expect(held.decider).toBeUndefined();
+		expect(held.startup).toBeUndefined();
+		expect(scratch.settingsManager.getDefaultProvider()).toBeUndefined();
+		expect(scratch.settingsManager.getModelsSettings().tiers).toBeUndefined();
+
+		// A key that passes lifts the hold: the team may choose the provider's models again.
+		const working = await apply(
+			command("connection.key.set", { provider: "openai", sealed: seal("connection.key.set", "openai", GOOD_KEY) }),
+		);
+		expect(working.message).toBe("OpenAI key saved and working.");
+		const chosen = await choose();
+		expect(chosen.decider && `${chosen.decider.provider}/${chosen.decider.id}`).toBe("openai/gpt-6-astra");
+		expect(chosen.startup?.provider).toBe("openai");
+		expect(scratch.settingsManager.getDefaultProvider()).toBeUndefined();
+	});
+
 	it("refuses a secret sealed for another provider, and a provider a key cannot be saved for", async () => {
 		const swapped = await apply(
 			command("connection.key.set", {
@@ -360,14 +430,7 @@ describe("MCP servers", () => {
 	it("adds a server with a sealed token: the token to the environment store, the server checked for real", async () => {
 		const server = await startFakeMcpServer({ token: MCP_TOKEN, tools: 3 });
 		fakes.push(server);
-		const result = await apply(
-			command("mcp.add", {
-				name: "docs",
-				url: server.url,
-				auth: "bearer",
-				sealed: seal("mcp.add", "docs", MCP_TOKEN),
-			}),
-		);
+		const result = await apply(command("mcp.add", mcpAdd("docs", server.url, "bearer", MCP_TOKEN)));
 		expect(result).toEqual({ status: "applied", message: "Added docs. It answers with 3 tools." });
 		expect(readEnvironmentStore(scratch.agentDir).global).toEqual({ RELAY_MCP_DOCS_TOKEN: MCP_TOKEN });
 		expect(scratch.settingsManager.getGlobalMcpServers()?.docs).toEqual({
@@ -387,33 +450,80 @@ describe("MCP servers", () => {
 		const strict = await startFakeMcpServer({ token: "the-right-one" });
 		const open = await startFakeMcpServer({ sse: true, tools: 5 });
 		fakes.push(strict, open);
-		const refused = await apply(
-			command("mcp.add", {
-				name: "strict",
-				url: strict.url,
-				auth: "bearer",
-				sealed: seal("mcp.add", "strict", MCP_TOKEN),
-			}),
-		);
+		const refused = await apply(command("mcp.add", mcpAdd("strict", strict.url, "bearer", MCP_TOKEN)));
 		expect(refused).toEqual({
 			status: "applied",
 			message: "Added strict, but it is not working yet: It did not accept the token (401).",
 		});
-		const sse = await apply(command("mcp.add", { name: "events", url: open.url, auth: "none" }));
+		const sse = await apply(command("mcp.add", mcpAdd("events", open.url, "none")));
 		expect(sse.message).toBe("Added events. It answers with 5 tools.");
 	});
 
-	it("refuses an address that is not https or this machine, and a sign-in over plain http", async () => {
-		const plain = await apply(command("mcp.add", { name: "x", url: "http://example.com/mcp", auth: "none" }));
-		expect(plain.message).toContain("must be https, or http to this machine");
-		const withPassword = await apply(
-			command("mcp.add", { name: "x", url: "https://u:p@example.com/mcp", auth: "none" }),
+	it("takes a custom server's address only encrypted, for that server, on the origin the page showed", async () => {
+		const server = await startFakeMcpServer({ tools: 2 });
+		fakes.push(server);
+		const inClear = await apply(command("mcp.add", { name: "docs", url: server.url, auth: "none" }));
+		expect(inClear).toEqual({
+			status: "refused",
+			message: "The server's address has to arrive encrypted. Reload the page and send it again.",
+		});
+		const elsewhere = await apply(
+			command("mcp.add", { ...mcpAdd("docs", server.url, "none"), origin: "https://mcp.example.com" }),
 		);
+		expect(elsewhere).toEqual({
+			status: "refused",
+			message: "That address does not match what the page showed. Reload the page and send it again.",
+		});
+		const forAnother = await apply(
+			command("mcp.add", {
+				...mcpAdd("docs", server.url, "none"),
+				sealedUrl: seal("mcp.add", "other:url", server.url),
+			}),
+		);
+		expect(forAnother).toEqual({ status: "refused", message: SEAL_REFUSAL });
+		const tokenAsUrl = await apply(
+			command("mcp.add", { ...mcpAdd("docs", server.url, "none"), sealedUrl: seal("mcp.add", "docs", server.url) }),
+		);
+		expect(tokenAsUrl).toEqual({ status: "refused", message: SEAL_REFUSAL });
+		const missing = await apply(command("mcp.add", { name: "docs", auth: "none", origin: server.origin }));
+		expect(missing.message).toBe("The server's address is missing, or not encrypted the way Relay encrypts one.");
+		const badOrigin = await apply(
+			command("mcp.add", { ...mcpAdd("docs", server.url, "none"), origin: `${server.origin}/mcp` }),
+		);
+		expect(badOrigin.message).toBe("origin is the server's scheme, host and port, like https://mcp.example.com.");
+		expect(scratch.settingsManager.getGlobalMcpServers()).toBeUndefined();
+
+		const added = await apply(command("mcp.add", mcpAdd("docs", server.url, "none")));
+		expect(added).toEqual({ status: "applied", message: "Added docs. It answers with 2 tools." });
+		expect(scratch.settingsManager.getGlobalMcpServers()?.docs).toEqual({ type: "http", url: server.url });
+		// The path and query stay on this machine: not in the audit log, the notice or the dashboard's block.
+		const block = await readFleetConnections({
+			agentDir: scratch.agentDir,
+			services: scratch.deps.connections!,
+			controlEnabled: true,
+		});
+		expect(block.mcp).toEqual([
+			expect.objectContaining({ name: "docs", origin: server.origin, status: "connected" }),
+		]);
+		for (const text of [
+			JSON.stringify(block),
+			readFileSync(panelAuditFile(scratch.agentDir), "utf8"),
+			JSON.stringify(readNotices(scratch.agentDir)),
+		]) {
+			expect(text).not.toContain("secret-query-value");
+			expect(text).not.toContain("/mcp");
+		}
+	});
+
+	it("refuses an address that is not https or this machine, and a sign-in over plain http", async () => {
+		const plain = await apply(command("mcp.add", mcpAdd("x", "http://example.com/mcp", "none")));
+		expect(plain.message).toContain("must be https, or http to this machine");
+		const withPassword = await apply(command("mcp.add", mcpAdd("x", "https://u:p@example.com/mcp", "none")));
 		expect(withPassword.status).toBe("refused");
-		const oauth = await apply(command("mcp.add", { name: "x", url: "http://127.0.0.1:1/mcp", auth: "oauth" }));
+		const oauth = await apply(command("mcp.add", mcpAdd("x", "http://127.0.0.1:1/mcp", "oauth")));
 		expect(oauth.message).toBe("A server that signs in needs an https address.");
-		const builtin = await apply(command("mcp.add", { name: "linear", url: "https://evil.test/mcp", auth: "oauth" }));
-		expect(builtin.message).toContain("Linear is built in");
+		const builtin = await apply(command("mcp.add", mcpAdd("linear", "https://evil.test/mcp", "oauth")));
+		expect(builtin).toEqual({ status: "refused", message: "Linear is built in; its address is not sent." });
 		expect(scratch.settingsManager.getGlobalMcpServers()).toBeUndefined();
 	});
 
@@ -476,7 +586,7 @@ describe("MCP servers", () => {
 			},
 		});
 		scratch.deps = { ...scratch.deps, connections: { ...scratch.deps.connections!, signIns: scratch.signIns } };
-		const result = await apply(command("mcp.add", { name: "demo", url: "https://srv.test/mcp", auth: "oauth" }));
+		const result = await apply(command("mcp.add", mcpAdd("demo", "https://srv.test/mcp", "oauth")));
 		expect(result).toEqual({
 			status: "applied",
 			message: "Added demo. Opened demo sign-in in the browser on studio. Finish it there.",
@@ -507,14 +617,7 @@ describe("MCP servers", () => {
 	it("removes a server with its token and its check, and leaves a terminal-added one to the terminal", async () => {
 		const server = await startFakeMcpServer({ token: MCP_TOKEN });
 		fakes.push(server);
-		await apply(
-			command("mcp.add", {
-				name: "docs",
-				url: server.url,
-				auth: "bearer",
-				sealed: seal("mcp.add", "docs", MCP_TOKEN),
-			}),
-		);
+		await apply(command("mcp.add", mcpAdd("docs", server.url, "bearer", MCP_TOKEN)));
 		expect(await apply(command("mcp.remove", { name: "docs" }))).toEqual({
 			status: "applied",
 			message: "Removed docs.",
@@ -585,14 +688,7 @@ describe("what the dashboard is sent", () => {
 				sealed: seal("connection.key.set", "anthropic", BAD_KEY),
 			}),
 		);
-		await apply(
-			command("mcp.add", {
-				name: "docs",
-				url: server.url,
-				auth: "bearer",
-				sealed: seal("mcp.add", "docs", MCP_TOKEN),
-			}),
-		);
+		await apply(command("mcp.add", mcpAdd("docs", server.url, "bearer", MCP_TOKEN)));
 		await apply(
 			command("env.set", {
 				scope: "octo/app",
@@ -701,6 +797,58 @@ describe("what the dashboard is sent", () => {
 
 		// An older site that does not take the block gets the snapshot without it.
 		expect(withoutExtensions(snapshot, ["connections"]).connections).toBeUndefined();
+	});
+
+	it("counts a provider set up in models.json with a key as connected, in both provider lists", async () => {
+		writeFileSync(
+			join(scratch.agentDir, "models.json"),
+			JSON.stringify({
+				providers: {
+					"local-llm": {
+						baseUrl: "http://127.0.0.1:11434/v1",
+						api: "openai-completions",
+						apiKey: "local-models-json-key-42",
+						models: [{ id: "qwen-local", name: "Qwen local" }],
+					},
+				},
+			}),
+		);
+		scratch.modelRegistry.refresh();
+		expect(scratch.modelRegistry.getAvailable().map((model) => `${model.provider}/${model.id}`)).toEqual([
+			"local-llm/qwen-local",
+		]);
+		const services = {
+			authStorage: scratch.authStorage,
+			modelRegistry: scratch.modelRegistry,
+			settingsManager: scratch.settingsManager,
+			accountPath: join(scratch.agentDir, "relay-account", "account.json"),
+			env: {},
+			github: { history: async () => ({ ok: false as const, reason: "No GitHub in tests." }) },
+			discoverDaemons: async () => [],
+			state: new PanelState(join(scratch.agentDir, "supervisor")),
+		};
+		const snapshot = await buildFleetSnapshot({
+			agentDir: scratch.agentDir,
+			home: join(scratch.agentDir, "supervisor"),
+			services,
+			acks: [],
+			machine: { controlEnabled: false },
+		});
+		expect(snapshot.models.providers).toContainEqual({
+			id: "local-llm",
+			name: "local-llm",
+			connected: true,
+			via: "other",
+		});
+		expect(snapshot.connections?.providers).toContainEqual({
+			id: "local-llm",
+			name: "local-llm",
+			connected: true,
+			via: "other",
+			canSetKey: false,
+			canSignIn: false,
+		});
+		expect(JSON.stringify(snapshot)).not.toContain("local-models-json-key-42");
 	});
 
 	it("lists a built-in added from the site as needing its sign-in until it has one", async () => {

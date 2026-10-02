@@ -98,6 +98,13 @@ describe("the connections seal", () => {
 		expect(openSealed(key, sealed as SealedSecret, VECTOR.action, VECTOR.target)).toBe(VECTOR.plaintext);
 	});
 
+	it("refuses in words the web shows as they are, without the word sealed", () => {
+		expect(SEAL_REFUSAL).toBe(
+			"That secret was encrypted for a different key on this Mac. Reload the page and send it again.",
+		);
+		expect(SEAL_REFUSAL).not.toMatch(/seal/iu);
+	});
+
 	it("refuses the vector for another action or target, or changed by one bit", () => {
 		const key = vectorKey();
 		const sealed = VECTOR.sealed as SealedSecret;

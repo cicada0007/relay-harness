@@ -26,7 +26,8 @@ import type { AuthStorage } from "../auth-storage.js";
 import { CLAUDE_PLAN_LOGIN_COMMAND, CLAUDE_PLAN_PROVIDER } from "../claude-plan/provider.js";
 import type { FleetCommand } from "../fleet/snapshot.js";
 import type { ModelRegistry } from "../model-registry.js";
-import { forgetProviderCheck } from "../provider-check.js";
+import { forgetProviderCheck, holdUncheckedKey, releaseUncheckedKey } from "../provider-check.js";
+import { machineLabel } from "../relay-account/device-login.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 import {
 	ENV_NAME,
@@ -90,6 +91,22 @@ const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 const MAX_KEY_LENGTH = 1024;
 const MAX_TOKEN_LENGTH = 8 * 1024;
 const MAX_URL = 2048;
+const MAX_ORIGIN = 300;
+/** Said to a page that sent an MCP server's address unencrypted: an older page, or one that went wrong. */
+export const MCP_URL_IN_CLEAR = "The server's address has to arrive encrypted. Reload the page and send it again.";
+/** Said when the address opened is not on the origin the page showed the person. */
+export const MCP_ORIGIN_MISMATCH =
+	"That address does not match what the page showed. Reload the page and send it again.";
+
+/** `scheme://host[:port]` of an address, as `URL.origin` writes it, or undefined when it is not one. */
+function originOf(value: string): string | undefined {
+	try {
+		const url = new URL(value);
+		return url.protocol === "http:" || url.protocol === "https:" ? url.origin : undefined;
+	} catch {
+		return undefined;
+	}
+}
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 const applied = (message: string, keep?: string[]): ConnectionResult => ({
@@ -103,10 +120,20 @@ const refused = (message: string, keep?: string[]): ConnectionResult => ({
 	...(keep ? { keep } : {}),
 });
 
-/** This machine as an ack names it: "studio". */
+/**
+ * This machine as an ack or a notice names it: exactly the name relayevals.com shows for it. That is the label the
+ * snapshot sends (`relay remote on --label`), else the name the device sign-in registered, which the page shows its
+ * owner: the hostname, cleaned the same way (`machineLabel`), ".local" and all.
+ */
 export function machineName(label?: string): string {
-	if (label?.trim()) return label.trim();
-	return hostname().replace(/\.local$/u, "") || "this machine";
+	// Cleaned as the snapshot cleans it (one line, whitespace runs as one space), so the two never differ.
+	const named = label?.replace(/\s+/gu, " ").trim();
+	if (named) return named;
+	try {
+		return machineLabel(hostname()) ?? "this machine";
+	} catch {
+		return "this machine";
+	}
 }
 
 /** The audit log's target for a connection command: names only, never a value, a URL or a sealed blob. */
@@ -141,7 +168,7 @@ export function connectionAuditTarget(command: FleetCommand): string | undefined
 export function checkConnectionArgs(command: FleetCommand): string | undefined {
 	const { args } = command;
 	const sealed = () =>
-		readSealedSecret(args.sealed) ? undefined : "The secret is missing or not sealed as Relay seals one.";
+		readSealedSecret(args.sealed) ? undefined : "The secret is missing, or not encrypted the way Relay encrypts one.";
 	const provider = () =>
 		typeof args.provider === "string" && PROVIDER_ID.test(args.provider)
 			? undefined
@@ -168,8 +195,26 @@ export function checkConnectionArgs(command: FleetCommand): string | undefined {
 			if (args.auth !== "oauth" && args.auth !== "bearer" && args.auth !== "none") {
 				return "auth is oauth, bearer or none.";
 			}
-			if (args.url !== undefined && (typeof args.url !== "string" || args.url.length > MAX_URL)) {
-				return `url is an address of at most ${MAX_URL} characters.`;
+			// An MCP address can carry a secret in its path (Composio, Zapier), so it arrives encrypted, never as text.
+			if (args.url !== undefined) return MCP_URL_IN_CLEAR;
+			const catalog = getCatalogEntry(String(args.name));
+			if (catalog) {
+				// Linear and Notion: Relay knows their address, and none is sent.
+				if (args.sealedUrl !== undefined) return `${catalog.label} is built in; its address is not sent.`;
+				if (args.origin !== undefined && args.origin !== originOf(catalog.url)) {
+					return `${catalog.label} is built in; its address is not sent.`;
+				}
+			} else {
+				if (
+					typeof args.origin !== "string" ||
+					args.origin.length > MAX_ORIGIN ||
+					originOf(args.origin) !== args.origin
+				) {
+					return "origin is the server's scheme, host and port, like https://mcp.example.com.";
+				}
+				if (!readSealedSecret(args.sealedUrl)) {
+					return "The server's address is missing, or not encrypted the way Relay encrypts one.";
+				}
 			}
 			if (args.auth === "bearer") return sealed();
 			return args.sealed === undefined ? undefined : "Only a server signed in with a token takes a secret.";
@@ -186,9 +231,9 @@ export function checkConnectionArgs(command: FleetCommand): string | undefined {
 	}
 }
 
-/** Opens a command's sealed secret for its own action and target, or throws the plain refusal. */
-function openCommandSecret(agentDir: string, command: FleetCommand, target: string): string {
-	const sealed = readSealedSecret(command.args.sealed);
+/** Opens a command's sealed secret (`sealed`, or another field) for its own action and target, or throws the refusal. */
+function openCommandSecret(agentDir: string, command: FleetCommand, target: string, field = "sealed"): string {
+	const sealed = readSealedSecret(command.args[field]);
 	const key = loadConnectionsKey(agentDir);
 	if (!sealed || !key) throw new SealError();
 	return openSealed(key, sealed, command.action, target);
@@ -265,6 +310,8 @@ async function setProviderKey(command: FleetCommand, deps: ConnectionCommandDeps
 		agentDir: deps.agentDir,
 		...(deps.fetch ? { fetch: deps.fetch } : {}),
 	});
+	// A key with no evidence it works must not become the model anything runs on (`holdUncheckedKey`).
+	if (check.outcome !== "ok") holdUncheckedKey(deps.agentDir, deps.modelRegistry, provider);
 	const reason = (check.error ?? "").replace(/\.$/u, "");
 	const message =
 		check.outcome === "ok"
@@ -290,6 +337,7 @@ function removeProviderKey(command: FleetCommand, deps: ConnectionCommandDeps, m
 	const removed = deps.authStorage.remove(provider);
 	if (!removed.saved) return refused(`The key could not be removed: ${removed.error.message}`);
 	forgetProviderCheck(deps.agentDir, provider);
+	releaseUncheckedKey(deps.agentDir, provider);
 	deps.modelRegistry.refresh();
 	const status = deps.authStorage.getAuthStatus(provider);
 	const message =
@@ -385,8 +433,7 @@ async function addMcpServer(
 	}
 	const catalog = getCatalogEntry(name);
 	if (catalog && !existing) {
-		const url = typeof command.args.url === "string" ? command.args.url : undefined;
-		if (auth !== "oauth" || (url !== undefined && url !== catalog.url)) {
+		if (auth !== "oauth") {
 			return refused(`${catalog.label} is built in to ${APP_NAME}; connect it with its own Connect button.`);
 		}
 		markBuiltinAdded(deps.agentDir, name);
@@ -403,8 +450,11 @@ async function addMcpServer(
 	if (catalog && existing) {
 		return refused(`${name} is set up in the terminal on ${machine}; change it there.`);
 	}
-	if (typeof command.args.url !== "string") return refused("Give the server's address.");
-	const url = serverUrl(command.args.url);
+	// Opened for this server's name only, and checked against the origin the page showed before anything is saved.
+	const opened = openCommandSecret(deps.agentDir, command, `${name}:url`, "sealedUrl").trim();
+	if (opened.length > MAX_URL) return refused(`The address is longer than ${MAX_URL} characters.`);
+	if (originOf(opened) !== command.args.origin) return refused(MCP_ORIGIN_MISMATCH);
+	const url = serverUrl(opened);
 	if (!url) {
 		return refused("The address must be https, or http to this machine (localhost), with no password in it.");
 	}

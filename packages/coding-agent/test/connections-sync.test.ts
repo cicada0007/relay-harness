@@ -207,8 +207,9 @@ describe("connections through the sync loop", () => {
 						action: "mcp.add",
 						args: {
 							name: "docs",
-							url: mcp.url,
 							auth: "bearer",
+							origin: mcp.origin,
+							sealedUrl: sealFor(key, "mcp.add", "docs:url", mcp.url),
 							sealed: sealFor(key, "mcp.add", "docs", "mcp-token-from-the-web"),
 						},
 					},
@@ -276,7 +277,7 @@ describe("connections through the sync loop", () => {
 			[
 				"fc_00000000000000000000000c",
 				"refused",
-				"That secret was sealed for a different key on this Mac. Reload the page and send it again.",
+				"That secret was encrypted for a different key on this Mac. Reload the page and send it again.",
 			],
 		]);
 		expect(second?.connections?.env.map((entry) => [entry.name, entry.scope])).toEqual([

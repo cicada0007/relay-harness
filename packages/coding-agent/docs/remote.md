@@ -41,10 +41,10 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its ceilings and the ones in force;
   - how many pull requests are open, and this month's spend.
 - **Each task** (every waiting, running and parked task, and those finished in the last 30 days, up to 300 per repository):
-  - its id, the first line of its title (with anything that looks like a path replaced by "…"), its status and priority;
+  - its id, the first line of its title (with anything that looks like a path replaced by "…": anything holding a `/` or a `\`, or starting with `~`; a bare file name such as `SECURITY.md` is kept), its status and priority;
   - its attempts, budgets, spend and turns, and the tier and model it runs on;
   - its pull request link, and the task it builds on or was split from;
-  - how its last attempt ended, and why it was parked, as one line with anything that looks like a file path replaced by "…";
+  - how its last attempt ended, and why it was parked, as one line with anything that looks like a path replaced by "…";
   - the latest turn and spend of a running attempt.
 - **Each run** (the last 50 per repository): its id, state, start and finish times, why it stopped, how many tasks it verified, parked and cancelled, its spend, the models it used, and how many tasks it touched. Also, from its attempt records, the numbers the panel's Runs table shows beside its spend:
   - the turns its attempts used;
@@ -77,7 +77,7 @@ While sync is on, a background agent sends a snapshot about every 30 seconds. It
   - its title: the name you gave it, or else the first line of its first prompt, with anything that looks like a path, a key or an email address replaced by "…", at most 120 characters;
   - its folder: the GitHub `owner/name` of the repository it worked in, or else the folder's own name (`~` for your home folder), never its path;
   - the model it uses now, as `provider/id`;
-  - its status: **working** (a turn is running), **needs you** (the agent stopped for a question, an approval or an error), **idle** (ready for your next message) or **closed** (no daemon holds it);
+  - its status: **working** (a turn is running), **needs you** (only on evidence: its last reply asks you a question, or an error stopped its turn), **idle** (ready for your next message, including a chat with nothing to go on) or **closed** (no daemon holds it);
   - its spend so far and how many prompts you sent;
   - when it started and when it was last active (its newest message), and whether it is archived;
   - and, once for the list, how many subagent sessions those chats ran.
@@ -160,12 +160,12 @@ The Connections page at relayevals.com/control shows this machine's AI providers
 
 ### How a secret gets here
 
-A key, an MCP token or an environment variable's value is typed in your browser and **sealed there to this machine**:
+A key, an MCP server's token or address, or an environment variable's value is typed in your browser and **sealed there to this machine**:
 - This machine has its own key for this, an X25519 key pair made the first time it is needed. The private half stays in `relay-account/connections-key.pem` (mode 0600) and never leaves this machine.
 - The public half goes in the snapshot, signed with the key this machine registered when it signed in to Relay. relayevals.com checks that signature against the key it registered, and your browser checks it again before sealing, so someone holding only a stolen sign-in token cannot swap in a key of their own.
 - Your browser encrypts the secret to that public key (X25519, HKDF-SHA256, AES-256-GCM), bound to what it is for: the provider, the variable and its scope, or the MCP server. A secret sealed for one cannot be opened as another.
 - relayevals.com stores and relays the sealed secret only. It never has the plaintext, and it clears the sealed copy once the machine has answered or the command expired.
-- This machine opens it, saves it where it belongs (the provider's key in Relay's sign-in store, the rest in [`environment.json`](environment.md)), and never writes it to a log, the audit log, a command result or a notice. If it does not open, the command is refused: "That secret was sealed for a different key on this Mac. Reload the page and send it again."
+- This machine opens it, saves it where it belongs (the provider's key in Relay's sign-in store, the rest in [`environment.json`](environment.md)), and never writes it to a log, the audit log, a command result or a notice. If it does not open, the command is refused: "That secret was encrypted for a different key on this Mac. Reload the page and send it again."
 
 **What this does not protect against.** It keeps your secrets off relayevals.com's servers and out of its database. It is not a defence against a relayevals.com that has been taken over completely and serves your browser altered JavaScript, which could read what you type before it is sealed. If that is in your threat model, type secrets on the machine instead: `/login`, `relay env set`, `relay mcp add`.
 
@@ -178,8 +178,8 @@ All are refused while control is off; none depends on the plan.
 | Add or replace an AI provider's key (Anthropic, OpenAI, Google) | opens it, saves it as `/login` would, and asks the provider for its model list with it (no tokens spent) | "OpenAI key saved and working." or "Saved, but OpenAI refused it: …" |
 | Disconnect a provider | removes the saved key, never a sign-in | "OpenAI key removed." |
 | Sign in to a provider on this machine | opens the provider's sign-in page in this machine's browser; only for a sign-in that needs nothing else (ChatGPT's). Claude Pro/Max signs in through Claude's own program in a terminal (`relay login claude`), and a device-code sign-in needs its code read off the screen, so neither is offered. | "Opened … sign-in in the browser on studio. Finish it there." |
-| Add an MCP server (https, or http to this machine) | saves it; a token goes to `environment.json` as `RELAY_MCP_<NAME>_TOKEN` and the server reads it through `bearerTokenEnvVar`; a server that signs in opens its sign-in here | "Added docs. It answers with 12 tools." |
-| Connect Linear or Notion | opens the built-in integration's sign-in here | "Added Linear. Opened Linear sign-in in the browser on studio. Finish it there." |
+| Add an MCP server (https, or http to this machine) | its address arrives encrypted like a key, since an address can carry a secret in its path or query; the page shows and sends only its origin, and an address whose origin is not that one is refused ("That address does not match what the page showed. Reload the page and send it again."). Then it saves it; a token goes to `environment.json` as `RELAY_MCP_<NAME>_TOKEN` and the server reads it through `bearerTokenEnvVar`; a server that signs in opens its sign-in here | "Added docs. It answers with 12 tools." |
+| Connect Linear or Notion | opens the built-in integration's sign-in here; Relay knows their addresses, so none is sent | "Added Linear. Opened Linear sign-in in the browser on studio. Finish it there." |
 | Sign in to an MCP server | runs its OAuth sign-in (the browser comes back to this machine on localhost); it waits up to 10 minutes and never holds up syncing | "Opened … sign-in in the browser on studio. Finish it there." |
 | Remove an MCP server | removes it, its sign-in and its saved token. A stdio server was added in a terminal and is removed there. | "Removed docs." |
 | Add, replace or remove an environment variable | saves or removes it in `environment.json` | "DATABASE_URL saved for octo/app." |
@@ -188,10 +188,13 @@ Each one is a line in the audit log as `remote.<action>`, with the provider, ser
 
 ### Real checks, never a guessed status
 
-- A provider is "connected" when this machine holds a sign-in, a key or an environment variable for it. Its check is the latest real one: the model-list request after a key arrives from the site, or the test `/login` and the panel run.
+- A provider is "connected" when this machine holds a sign-in, a key or an environment variable for it, or `models.json` gives it a key ("other"). Its check is the latest real one: the model-list request after a key arrives from the site, or the test `/login` and the panel run.
+- A key that fails its check is kept, so you can see it and replace it, but it changes nothing about which model runs: its provider's models are set aside for the model team and for a new chat's model until a check of that provider passes or the key is removed. Pinned tiers and the default model are never changed by a key.
 - An http MCP server is asked `initialize` and `tools/list` with the credential a chat would send: when it is added or changed, after its sign-in, and at most every 15 minutes after that, in the background. Its status is "connected" (with its tools) only on that answer; "needs sign-in" when it has no sign-in or refused it; "failed" with the reason otherwise; "unchecked" until a check has run. A stdio server is never started to check it, so it stays "unchecked".
 
 ### Telling the terminal
+
+An ack or a notice names this machine as the page does: the label you gave it (`relay remote on --label`), else the name its Relay sign-in registered.
 
 Every change applied from the site, and every sign-in it started that finishes, is one line in `notices.jsonl`. Every running `relay` shows each line once ("relayevals.com: OpenAI key saved and working") and picks the change up without a restart: a provider's sign-ins are read again, MCP servers reload (after the running turn, if one is running), and environment variables reach the next command on their own.
 

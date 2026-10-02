@@ -932,9 +932,10 @@ This reverses two earlier rules: D-53's "run detail stays on the machine that ra
   - repository names, and each task's title (its first line, with anything that looks like a path replaced by "…");
   - statuses, priorities, attempts, budgets, turns and spend;
   - a one-line parked reason, with anything that looks like a path replaced by "…";
+  - *Amended 3 Oct 2026 (Connections end-to-end):* "looks like a path" means it holds a `/` or a `\`, or starts with `~`. A bare file name is not a path and is kept ("Update SECURITY.md" was sent as "Update …"): it names a file, not where anything is on the machine. Keys, emails and long runs are still blanked whatever their shape.
   - run outcomes, models and pull request links;
   - ceilings, autonomy, the four indicators, benchmark rates, learning counts, and the machine's version and platform.
-- **What is never sent:** briefs, prompts, run logs, check output, diffs, file names or paths, blueprint commands, secrets, reports, and what refine learned. Pages say where that text is: `relay panel` on the machine.
+- **What is never sent:** briefs, prompts, run logs, check output, diffs, file paths, blueprint commands, secrets, reports, and what refine learned. Pages say where that text is: `relay panel` on the machine.
 - **Commands** (`relay remote on --control`, off unless turned on).
   - The site stores a command for a machine it may see, checked against that machine's latest snapshot. The machine collects it on its next sync and applies it through the same functions as `relay panel` (now shared in `core/fleet/actions.ts`), refusing what the engine refuses.
   - The machine refuses commands older than 10 minutes, writes each one to its own audit log, and reports `applied` or `refused` on the next sync. The site shows every command and its outcome under Audit.
@@ -1439,3 +1440,11 @@ Decided 3 Oct 2026, from the founder's choices for the cut-down /control (Connec
 - A provider's 401 or 403 body is never used: OpenAI's quotes part of the key back ("sk-…abc*****wxyz"), which scrubbing the whole key misses. Those say only "the key was not accepted (401)"; any other failure keeps the provider's words through the snapshot's redaction.
 - Names that change how programs start are refused for `relay env set` and `env.set` alike: `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PYTHONHOME`, `PERL5OPT`, `RUBYOPT`, and `DYLD_*`, `LD_*`, `RELAY_*`. The kernel never applies them either. `RELAY_MCP_<NAME>_TOKEN` is written by Relay only, and may be removed.
 - A queue run says plainly when its checks run on the machine because of the person's variables; a global variable does this for every repository, and the docs say so.
+
+**Amended again, 3 Oct 2026 (the two-repo end-to-end run).**
+- **`mcp.add` sends the address encrypted (contract change).** A custom server's args are `{ name, auth, origin, sealedUrl, sealed? }`: `origin` is `URL.origin`, for display; `sealedUrl` seals the whole address with action `mcp.add` and target `<name>:url`; `sealed` (a bearer token) keeps target `<name>`. A plain `url` is refused; Linear and Notion send no address. The machine refuses an opened address whose origin is not `origin`. Composio- or Zapier-style addresses carry a secret in the path, and relayevals.com's command rows held them in full.
+- **The seal refusal says "encrypted"**, since the page shows acks as they are: "That secret was encrypted for a different key on this Mac. Reload the page and send it again."
+- **A key that failed its check changes no model.** Its provider's models are set aside in `model-health.json` (which the model team and a new chat's model both read) until a check of that provider passes or the key is removed; a saved key had made the Decider `openai/gpt-6-astra` though OpenAI had refused it.
+- **A `models.json` provider with a key is connected** ("other") in both the `models` and the `connections` provider lists; the lists read the registry's status, not only the sign-in store's.
+- **Acks name the machine as the page does**: the snapshot's label, else the sign-in's hostname as registered (`machineLabel`, ".local" kept).
+- **A chat "needs you" only on evidence** (the chat list, D-57's `--share-chats` amendment): its last message is a reply ending in a question, or an error stopped its turn. The summarizer's "needs input" is its fallback when it cannot tell, and listed an empty chat as needing its person.
