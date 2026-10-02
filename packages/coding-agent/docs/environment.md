@@ -29,13 +29,19 @@ You can also add, replace and remove them on the Connections page at [relayevals
 
 ## Who never gets them
 
-- **A sandbox.** When a repository has variables, its queue checks run on this machine instead of in a Relay sandbox, and the run's log says why with the names only: values are never sent to a sandbox.
+- **A sandbox.** Sandboxes never get your variables. So when a repository has any, its queue checks run on this machine, not in a Relay sandbox, and the run's log says so, with the names only.
+  - **A variable for all repositories counts for every repository.** With one global variable saved, every repository's checks run on this machine. To keep sandbox checks for the others, save the variable for the one repository that needs it (`--repo owner/name`).
 - **Relay's own sign-ins.** The keys Relay uses to call model providers live in its sign-in store (`/login`, or the Connections page's AI providers), not here. A variable here named `OPENAI_API_KEY` reaches your product's code, not Relay.
 - **relayevals.com.** The dashboard shows each variable's name, scope and when it was set, never its value. A value typed there is encrypted in your browser so that only this machine can read it.
 
 ## Names it refuses
 
-Names are letters, digits and underscores, not starting with a digit, at most 64 characters. Relay refuses names this machine's shell and Relay itself depend on, and says why: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `PWD`, `OLDPWD`, `TMPDIR`, `SHLVL`, `IFS`, and `RELAY_…` or `PI_…` settings. The one `RELAY_` name it keeps is `RELAY_MCP_<SERVER>_TOKEN`, where a bearer token added on relayevals.com for an MCP server is kept.
+Names are letters, digits and underscores, not starting with a digit, at most 64 characters. Relay refuses, from `relay env set` and from relayevals.com alike, and says why:
+- names this machine's shell depends on: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `PWD`, `OLDPWD`, `TMPDIR`, `SHLVL`, `IFS` ("PATH belongs to this machine's shell; Relay does not replace it.");
+- names that change how programs start rather than what your product reads, since a value saved for one would run inside every command Relay starts: `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PYTHONHOME`, `PERL5OPT`, `RUBYOPT`, and any name starting `DYLD_` or `LD_` ("NODE_OPTIONS changes how programs start; Relay does not set it for you.");
+- Relay's own settings, any name starting `RELAY_` or `PI_`. Relay itself keeps one such name here, `RELAY_MCP_<SERVER>_TOKEN`, for a bearer token added on relayevals.com for an MCP server; you can remove it, but not set it.
+
+A file edited by hand that holds one of these names is read without it.
 
 A value is at most 32 KB and cannot hold a NUL character. The store holds at most 200 variables.
 

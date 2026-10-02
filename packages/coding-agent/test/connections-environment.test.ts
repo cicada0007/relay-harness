@@ -95,7 +95,9 @@ describe("the environment store", () => {
 	it("refuses names the shell or Relay depends on, and bad names, scopes and values, in plain words", () => {
 		expect(envNameProblem("PATH")).toContain("belongs to this machine's shell");
 		expect(envNameProblem("RELAY_CODING_AGENT_DIR")).toContain("one of Relay's own settings");
-		expect(envNameProblem(mcpTokenEnvName("docs-server"))).toBeUndefined();
+		// The MCP token is Relay's to write, never a person's.
+		expect(envNameProblem(mcpTokenEnvName("docs-server"), { mcpToken: true })).toBeUndefined();
+		expect(envNameProblem(mcpTokenEnvName("docs-server"))).toContain("one of Relay's own settings");
 		expect(mcpTokenEnvName("docs-server")).toBe("RELAY_MCP_DOCS_SERVER_TOKEN");
 		expect(envNameProblem("1BAD")).toContain("not a variable name");
 		expect(envNameProblem("A".repeat(65))).toContain("at most 64");
@@ -130,7 +132,12 @@ describe("what a session's commands start with", () => {
 		process.env[ENV_AGENT_DIR] = agentDir;
 		const repo = gitRepo("app", "https://github.com/octo/app.git");
 		setEnvironmentValue(agentDir, { scope: "global", name: "TEST_GLOBAL_VALUE", value: "g1" });
-		setEnvironmentValue(agentDir, { scope: "octo/app", name: "RELAY_MCP_X_TOKEN", value: "repo-only" });
+		setEnvironmentValue(agentDir, {
+			scope: "octo/app",
+			name: "RELAY_MCP_X_TOKEN",
+			value: "repo-only",
+			mcpToken: true,
+		});
 		const run = async (cwd: string) => {
 			let out = "";
 			await createLocalBashOperations().exec('printf "%s|%s" "$TEST_GLOBAL_VALUE" "$RELAY_MCP_X_TOKEN"', cwd, {
@@ -242,11 +249,74 @@ describe("relay mcp remove", () => {
 				mine: { type: "http", url: "https://mine.test/mcp", bearerTokenEnvVar: "MY_TOKEN" },
 			},
 		});
-		setEnvironmentValue(agentDir, { scope: "global", name: "RELAY_MCP_DOCS_TOKEN", value: "t1" });
+		setEnvironmentValue(agentDir, { scope: "global", name: "RELAY_MCP_DOCS_TOKEN", value: "t1", mcpToken: true });
 		setEnvironmentValue(agentDir, { scope: "global", name: "MY_TOKEN", value: "t2" });
 		const auth = AuthStorage.inMemory();
 		await runMcpManagementCommand(["remove", "docs"], settings, auth, agentDir);
 		await runMcpManagementCommand(["remove", "mine"], settings, auth, agentDir);
 		expect(readEnvironmentStore(agentDir).global).toEqual({ MY_TOKEN: "t2" });
+	});
+});
+
+describe("names that change how programs start", () => {
+	const startup = [
+		"NODE_OPTIONS",
+		"BASH_ENV",
+		"ENV",
+		"ZDOTDIR",
+		"PROMPT_COMMAND",
+		"PYTHONSTARTUP",
+		"PYTHONHOME",
+		"PERL5OPT",
+		"RUBYOPT",
+		"DYLD_INSERT_LIBRARIES",
+		"DYLD_LIBRARY_PATH",
+		"LD_PRELOAD",
+		"LD_LIBRARY_PATH",
+	];
+
+	it("are refused by the store, in plain words, and so is every RELAY_ name a person tries", () => {
+		for (const name of startup) {
+			expect(envNameProblem(name), name).toBe(`${name} changes how programs start; Relay does not set it for you.`);
+			expect(() => setEnvironmentValue(agentDir, { scope: "global", name, value: "x" }), name).toThrow(
+				"changes how programs start",
+			);
+		}
+		for (const name of ["RELAY_SERVER", "RELAY_MCP_DOCS_TOKEN", "PI_OFFLINE"]) {
+			expect(envNameProblem(name), name).toContain("one of Relay's own settings");
+		}
+		// Names that only look alike are a product's own.
+		for (const name of ["ENVIRONMENT", "NODE_ENV", "LDAP_URL", "PYTHONPATH_EXTRA", "MY_LD_PRELOAD"]) {
+			expect(envNameProblem(name), name).toBeUndefined();
+		}
+		expect(listEnvironment(agentDir)).toEqual([]);
+	});
+
+	it("are refused by relay env set before the value is even asked for", async () => {
+		for (const name of ["NODE_OPTIONS", "LD_PRELOAD", "RELAY_MCP_DOCS_TOKEN"]) {
+			const err: string[] = [];
+			let asked = false;
+			const code = await runEnvCommand(["set", name], {
+				agentDir,
+				log: () => undefined,
+				error: (line) => err.push(line),
+				readValue: async () => {
+					asked = true;
+					return "x";
+				},
+			});
+			expect(code, name).toBe(1);
+			expect(asked, name).toBe(false);
+			expect(err.join("\n"), name).toMatch(/changes how programs start|one of Relay's own settings/u);
+		}
+		expect(listEnvironment(agentDir)).toEqual([]);
+	});
+
+	it("are never read from a store file that holds them", () => {
+		execFileSync("sh", [
+			"-c",
+			`printf '%s' '{"global":{"NODE_OPTIONS":"--require x","LD_PRELOAD":"x","RELAY_MCP_DOCS_TOKEN":"t","OK":"1"}}' > '${environmentPath(agentDir)}'`,
+		]);
+		expect(environmentFor(agentDir, undefined)).toEqual({ RELAY_MCP_DOCS_TOKEN: "t", OK: "1" });
 	});
 });

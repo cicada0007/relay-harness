@@ -145,12 +145,37 @@ describe("connection commands are refused unless control is on", () => {
 			["env.set", { scope: "nope", name: "A", sealed: {} }, "owner/name"],
 			["env.set", { scope: "global", name: "PATH", sealed: {} }, "belongs to this machine's shell"],
 			["env.remove", { scope: "global", name: "1A" }, "not a variable name"],
+			[
+				"env.set",
+				{ scope: "global", name: "NODE_OPTIONS", sealed: {} },
+				"NODE_OPTIONS changes how programs start; Relay does not set it for you.",
+			],
+			["env.set", { scope: "octo/app", name: "LD_PRELOAD", sealed: {} }, "LD_PRELOAD changes how programs start"],
+			["env.set", { scope: "global", name: "DYLD_INSERT_LIBRARIES", sealed: {} }, "changes how programs start"],
+			["env.set", { scope: "global", name: "RELAY_MCP_DOCS_TOKEN", sealed: {} }, "one of Relay's own settings"],
 		];
 		for (const [action, args, words] of cases) {
 			const result = await apply(command(action, args));
 			expect(result.status, action).toBe("refused");
 			expect(result.message, action).toContain(words);
 		}
+		// Even sealed properly, a startup name is refused before anything is opened.
+		const preload = await apply(
+			command("env.set", {
+				scope: "global",
+				name: "NODE_OPTIONS",
+				sealed: seal("env.set", "global:NODE_OPTIONS", "--require /tmp/x.js"),
+			}),
+		);
+		expect(preload).toEqual({
+			status: "refused",
+			message: "NODE_OPTIONS changes how programs start; Relay does not set it for you.",
+		});
+		expect(readEnvironmentStore(scratch.agentDir).global).toEqual({});
+		// What Relay stored itself may still be removed from the site.
+		expect((await apply(command("env.remove", { scope: "global", name: "RELAY_MCP_DOCS_TOKEN" }))).status).toBe(
+			"applied",
+		);
 		const huge = { ...seal("env.set", "global:A", "x"), ct: Buffer.alloc(12 * 1024 + 1).toString("base64url") };
 		expect((await apply(command("env.set", { scope: "global", name: "A", sealed: huge }))).message).toContain(
 			"not sealed",
@@ -177,7 +202,7 @@ describe("AI providers", () => {
 		expect(audit).not.toContain(GOOD_KEY);
 	});
 
-	it("says the provider refused a key it refused, in its words, without the key", async () => {
+	it("says the provider refused a key it refused, in Relay's words, never the provider's", async () => {
 		const result = await apply(
 			command("connection.key.set", {
 				provider: "anthropic",
@@ -185,10 +210,73 @@ describe("AI providers", () => {
 			}),
 		);
 		expect(result.status).toBe("applied");
-		expect(result.message).toMatch(/^Saved, but Anthropic refused it: Incorrect API key provided: .* \(401\)\.$/u);
+		expect(result.message).toBe("Saved, but Anthropic refused it: the key was not accepted (401).");
 		expect(result.message).not.toContain(BAD_KEY);
 		expect(scratch.provider.requests.at(-1)?.headers["x-api-key"]).toBe(BAD_KEY);
 		expect(JSON.stringify(readProviderChecks(scratch.agentDir))).not.toContain(BAD_KEY);
+	});
+
+	it("lets no part of a refused key out: not the ack, the snapshot or the audit log", async () => {
+		// OpenAI's own 401 quotes the key back in part ("sk-…Qa7*****Ij4"), which scrubbing the whole key misses.
+		// Every 4 characters of the body hold a capital letter, so no lowercase hash in the audit log can match by chance.
+		const body = "Qa7Wb3Ec9Rd2Tf5Yg8Uh1Ij4";
+		const refusedKey = `${"sk-"}${"proj-"}${body}`;
+		const result = await apply(
+			command("connection.key.set", {
+				provider: "openai",
+				sealed: seal("connection.key.set", "openai", refusedKey),
+			}),
+		);
+		expect(result).toEqual({
+			status: "applied",
+			message: "Saved, but OpenAI refused it: the key was not accepted (401).",
+		});
+		// The provider was asked with the key, and answered with part of it.
+		expect(scratch.provider.requests.at(-1)?.headers.authorization).toBe(`Bearer ${refusedKey}`);
+		const block = await readFleetConnections({
+			agentDir: scratch.agentDir,
+			services: scratch.deps.connections!,
+			controlEnabled: true,
+		});
+		const { key: _signedKey, ...withoutKey } = block;
+		const [ack] = fleetAcks([{ id: "fc_000000000000000000000009", ...result, at: 1 }]);
+		const outputs = {
+			ack: JSON.stringify(ack),
+			snapshot: JSON.stringify(withoutKey),
+			audit: readFileSync(panelAuditFile(scratch.agentDir), "utf8"),
+			checks: JSON.stringify(readProviderChecks(scratch.agentDir)),
+			notices: JSON.stringify(readNotices(scratch.agentDir)),
+		};
+		expect(withoutKey.providers.find((provider) => provider.id === "openai")?.checked).toEqual({
+			ok: false,
+			at: expect.any(String),
+			message: "the key was not accepted (401)",
+		});
+		for (const [where, text] of Object.entries(outputs)) {
+			expect(text, where).not.toContain("sk-");
+			for (let start = 0; start + 4 <= body.length; start++) {
+				expect(text, `${where}: ${body.slice(start, start + 4)}`).not.toContain(body.slice(start, start + 4));
+			}
+		}
+	});
+
+	it("keeps a provider's words for any other failure, with anything shaped like a secret taken out", async () => {
+		const trouble = await startFakeProvider(GOOD_KEY, {
+			failure: {
+				status: 429,
+				message: `Quota exceeded for project proj_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 using ${GOOD_KEY}`,
+			},
+		});
+		fakes.push(trouble);
+		writeFileSync(
+			join(scratch.agentDir, "models.json"),
+			JSON.stringify({ providers: { openai: { baseUrl: `${trouble.origin}/v1` } } }),
+		);
+		scratch.modelRegistry.refresh();
+		const result = await apply(
+			command("connection.key.set", { provider: "openai", sealed: seal("connection.key.set", "openai", GOOD_KEY) }),
+		);
+		expect(result.message).toBe("Saved, but OpenAI refused it: Quota exceeded for project … using … (429).");
 	});
 
 	it("refuses a secret sealed for another provider, and a provider a key cannot be saved for", async () => {
@@ -569,7 +657,7 @@ describe("what the dashboard is sent", () => {
 		expect(openai?.checked).toMatchObject({ ok: true });
 		const anthropic = connections?.providers.find((provider) => provider.id === "anthropic");
 		expect(anthropic?.checked?.ok).toBe(false);
-		expect(anthropic?.checked?.message).toContain("Incorrect API key provided");
+		expect(anthropic?.checked?.message).toBe("the key was not accepted (401)");
 		expect(connections?.providers.find((provider) => provider.id === "google")).toMatchObject({
 			connected: false,
 			via: null,

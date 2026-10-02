@@ -1434,3 +1434,8 @@ Decided 3 Oct 2026, from the founder's choices for the cut-down /control (Connec
 - MCP OAuth needs an https address, so `mcp.add` with `auth: "oauth"` refuses plain http, loopback included.
 - Ack messages keep a repository's `owner/name` (it would otherwise read as a path and be blanked): the machine marks it, and only that exact shape is kept.
 - An MCP server whose name is not `[a-z0-9][a-z0-9_-]*` (≤ 32) is left out of the block and stays terminal-only.
+
+**Amended the same day (lead review of #161).**
+- A provider's 401 or 403 body is never used: OpenAI's quotes part of the key back ("sk-…abc*****wxyz"), which scrubbing the whole key misses. Those say only "the key was not accepted (401)"; any other failure keeps the provider's words through the snapshot's redaction.
+- Names that change how programs start are refused for `relay env set` and `env.set` alike: `NODE_OPTIONS`, `BASH_ENV`, `ENV`, `ZDOTDIR`, `PROMPT_COMMAND`, `PYTHONSTARTUP`, `PYTHONHOME`, `PERL5OPT`, `RUBYOPT`, and `DYLD_*`, `LD_*`, `RELAY_*`. The kernel never applies them either. `RELAY_MCP_<NAME>_TOKEN` is written by Relay only, and may be removed.
+- A queue run says plainly when its checks run on the machine because of the person's variables; a global variable does this for every repository, and the docs say so.

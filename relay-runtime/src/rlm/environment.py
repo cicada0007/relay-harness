@@ -24,6 +24,12 @@ import threading
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _MCP_TOKEN = re.compile(r"^RELAY_MCP_[A-Z0-9_]+_TOKEN$")
 _RESERVED = frozenset({"PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "OLDPWD", "TMPDIR", "SHLVL", "IFS"})
+# Names that change how a program starts (preloads, startup files, interpreter options), never applied whatever the
+# file says: a value saved from relayevals.com would otherwise run inside every command this kernel starts.
+_STARTUP = frozenset(
+    {"NODE_OPTIONS", "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND", "PYTHONSTARTUP", "PYTHONHOME", "PERL5OPT", "RUBYOPT"}
+)
+_STARTUP_PREFIXES = ("DYLD_", "LD_")
 _MAX_VALUE = 32 * 1024
 
 _lock = threading.Lock()
@@ -35,6 +41,8 @@ _read_once = False
 
 def _allowed(name: object) -> bool:
     if not isinstance(name, str) or len(name) > 64 or not _NAME.match(name) or name in _RESERVED:
+        return False
+    if name in _STARTUP or name.startswith(_STARTUP_PREFIXES):
         return False
     if (name.startswith("RELAY_") or name.startswith("PI_")) and not _MCP_TOKEN.match(name):
         return False

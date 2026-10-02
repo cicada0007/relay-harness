@@ -1674,12 +1674,13 @@ async function runForeground(
 						log,
 					})
 				: undefined;
-		// The person's environment store for this repository (core/connections/environment.ts), read as the run starts:
-		// its checks get the values, and with any value a check runs on this machine, never in a sandbox.
+		// The person's environment store for this repository (core/connections/environment.ts), read as the run starts.
+		// Its checks get the values, and a sandbox never does, so with any value (a global one counts for every
+		// repository) its checks run on this machine. Said once per run, with the names only.
 		const productEnv = environmentFor(getAgentDir(), identity.github);
 		if (Object.keys(productEnv).length > 0) {
 			log(
-				`environment for this repository: ${Object.keys(productEnv).sort().join(", ")} (from ${APP_NAME} env; values stay on this machine)`,
+				`your environment variables (${Object.keys(productEnv).sort().join(", ")}, from ${APP_NAME} env) apply to this repository, so its checks run on this machine, not in a sandbox: sandboxes never get your variables`,
 			);
 		}
 		summary = await runSupervisor({

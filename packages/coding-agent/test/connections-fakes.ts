@@ -104,8 +104,15 @@ export async function startFakeMcpServer(
 	return { ...fake, requests };
 }
 
-/** A provider's model list, answered only for `key`: OpenAI's Bearer header, Anthropic's x-api-key, Google's. */
-export async function startFakeProvider(key: string): Promise<Fake> {
+/**
+ * A provider's model list, answered only for `key`: OpenAI's Bearer header, Anthropic's x-api-key, Google's. A wrong
+ * key is refused 401 the way OpenAI refuses one, quoting part of it back ("sk-…abc*****wxyz"). `failure` answers
+ * every request with that status and message instead, as a provider in trouble would.
+ */
+export async function startFakeProvider(
+	key: string,
+	options: { failure?: { status: number; message: string } } = {},
+): Promise<Fake> {
 	const requests: Fake["requests"] = [];
 	const server = createServer(async (request, response) => {
 		requests.push({
@@ -122,10 +129,21 @@ export async function startFakeProvider(key: string): Promise<Fake> {
 			response.writeHead(404).end();
 			return;
 		}
-		if (given !== key) {
+		if (options.failure) {
 			response
-				.writeHead(401, { "content-type": "application/json" })
-				.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${given}` } }));
+				.writeHead(options.failure.status, { "content-type": "application/json" })
+				.end(JSON.stringify({ error: { message: options.failure.message } }));
+			return;
+		}
+		if (given !== key) {
+			const shown = `${(given ?? "").slice(0, 11)}*****${(given ?? "").slice(-4)}`;
+			response.writeHead(401, { "content-type": "application/json" }).end(
+				JSON.stringify({
+					error: {
+						message: `Incorrect API key provided: ${shown}. You can find your API key at https://platform.openai.com/account/api-keys.`,
+					},
+				}),
+			);
 			return;
 		}
 		response.writeHead(200, { "content-type": "application/json" }).end('{"data":[{"id":"gpt-test"}]}');

@@ -48,7 +48,27 @@ export const MAX_ENV_ENTRIES = 200;
  * the product, so they are refused with the reason.
  */
 const RESERVED_NAMES = new Set(["PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD", "OLDPWD", "TMPDIR", "SHLVL", "IFS"]);
-/** The name an MCP server's bearer token is kept under (`mcpTokenEnvName`), the one RELAY_ name the store takes. */
+/**
+ * Names that change how a program STARTS rather than what the product reads: a value saved here, from a terminal or
+ * from relayevals.com, would run inside every command Relay starts (a preload, a startup file, interpreter options).
+ * Refused whoever asks; the web form refuses the same names before sending.
+ */
+const STARTUP_NAMES = new Set([
+	"NODE_OPTIONS",
+	"BASH_ENV",
+	"ENV",
+	"ZDOTDIR",
+	"PROMPT_COMMAND",
+	"PYTHONSTARTUP",
+	"PYTHONHOME",
+	"PERL5OPT",
+	"RUBYOPT",
+]);
+const STARTUP_PREFIXES = ["DYLD_", "LD_"];
+/**
+ * The name an MCP server's bearer token is kept under (`mcpTokenEnvName`). Relay writes it when a server is added from
+ * relayevals.com; a person never sets a RELAY_ name, this one included.
+ */
 const MCP_TOKEN_NAME = /^RELAY_MCP_[A-Z0-9_]+_TOKEN$/u;
 
 export type EnvScope = "global" | string;
@@ -70,15 +90,22 @@ export function environmentPath(agentDir: string): string {
 	return join(agentDir, ENVIRONMENT_FILE);
 }
 
-/** Why `name` cannot be stored, in plain words, or undefined when it can. */
-export function envNameProblem(name: string): string | undefined {
+/**
+ * Why `name` cannot be stored, in plain words, or undefined when it can. `mcpToken` lets through the one RELAY_ name
+ * Relay itself keeps here (an MCP server's token); `relay env set` and `env.set` never pass it.
+ */
+export function envNameProblem(name: string, options: { mcpToken?: boolean } = {}): string | undefined {
 	if (!name) return "Give the variable a name.";
 	if (name.length > MAX_ENV_NAME) return `A variable's name is at most ${MAX_ENV_NAME} characters.`;
 	if (!ENV_NAME.test(name)) {
 		return `${name} is not a variable name: use letters, digits and underscores, not starting with a digit.`;
 	}
 	if (RESERVED_NAMES.has(name)) return `${name} belongs to this machine's shell; Relay does not replace it.`;
-	if ((name.startsWith("RELAY_") || name.startsWith("PI_")) && !MCP_TOKEN_NAME.test(name)) {
+	if (STARTUP_NAMES.has(name) || STARTUP_PREFIXES.some((prefix) => name.startsWith(prefix))) {
+		return `${name} changes how programs start; Relay does not set it for you.`;
+	}
+	if (name.startsWith("RELAY_") || name.startsWith("PI_")) {
+		if (options.mcpToken && MCP_TOKEN_NAME.test(name)) return undefined;
 		return `${name} is one of Relay's own settings, not your product's; set it in your shell instead.`;
 	}
 	return undefined;
@@ -123,7 +150,8 @@ function stringMap(value: unknown, keep: (name: string, value: string) => boolea
 	return result;
 }
 
-const validName = (name: string) => envNameProblem(name) === undefined;
+/** What a stored name may be: what a person may set, and the MCP token Relay keeps. */
+const validName = (name: string) => envNameProblem(name, { mcpToken: true }) === undefined;
 
 /** The store as it is on disk; a missing or damaged file reads as empty, and a bad entry is left out. */
 export function readEnvironmentStore(agentDir: string): EnvironmentStore {
@@ -201,9 +229,19 @@ function countEntries(store: EnvironmentStore): number {
  */
 export function setEnvironmentValue(
 	agentDir: string,
-	input: { scope: EnvScope; name: string; value: string; now?: number },
+	input: {
+		scope: EnvScope;
+		name: string;
+		value: string;
+		now?: number;
+		/** Relay saving an MCP server's token as `RELAY_MCP_<NAME>_TOKEN`; never a person's own variable. */
+		mcpToken?: boolean;
+	},
 ): { replaced: boolean } {
-	const problem = envScopeProblem(input.scope) ?? envNameProblem(input.name) ?? envValueProblem(input.value);
+	const problem =
+		envScopeProblem(input.scope) ??
+		envNameProblem(input.name, { mcpToken: input.mcpToken === true }) ??
+		envValueProblem(input.value);
 	if (problem) throw new Error(problem);
 	const at = new Date(input.now ?? Date.now()).toISOString();
 	return changeStore(agentDir, (store) => {

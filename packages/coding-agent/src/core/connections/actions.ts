@@ -29,9 +29,11 @@ import type { ModelRegistry } from "../model-registry.js";
 import { forgetProviderCheck } from "../provider-check.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 import {
+	ENV_NAME,
 	envNameProblem,
 	envScopeProblem,
 	envValueProblem,
+	MAX_ENV_NAME,
 	mcpTokenEnvName,
 	removeEnvironmentValue,
 	setEnvironmentValue,
@@ -124,7 +126,10 @@ export function connectionAuditTarget(command: FleetCommand): string | undefined
 		case "env.set":
 		case "env.remove": {
 			const scope = typeof args.scope === "string" && !envScopeProblem(args.scope) ? args.scope : undefined;
-			const name = typeof args.name === "string" && !envNameProblem(args.name) ? args.name : undefined;
+			const name =
+				typeof args.name === "string" && args.name.length <= MAX_ENV_NAME && ENV_NAME.test(args.name)
+					? args.name
+					: undefined;
 			return scope && name ? `${scope} ${name}` : undefined;
 		}
 		default:
@@ -145,10 +150,11 @@ export function checkConnectionArgs(command: FleetCommand): string | undefined {
 		typeof args.name === "string" && args.name.length <= MAX_MCP_NAME && MCP_NAME.test(args.name)
 			? undefined
 			: `An MCP server's name is up to ${MAX_MCP_NAME} lowercase letters, digits, - and _, starting with a letter or digit.`;
-	const envTarget = () => {
+	const envTarget = (removing: boolean) => {
 		if (typeof args.scope !== "string") return "Say which repository the variable is for, or global.";
 		if (typeof args.name !== "string") return "Give the variable a name.";
-		return envScopeProblem(args.scope) ?? envNameProblem(args.name);
+		// Anything stored may be removed, the MCP token Relay keeps included; only what a person may set can be set.
+		return envScopeProblem(args.scope) ?? envNameProblem(args.name, { mcpToken: removing });
 	};
 	switch (command.action as ConnectionAction) {
 		case "connection.key.set":
@@ -172,9 +178,9 @@ export function checkConnectionArgs(command: FleetCommand): string | undefined {
 		case "mcp.remove":
 			return server();
 		case "env.set":
-			return envTarget() ?? sealed();
+			return envTarget(false) ?? sealed();
 		case "env.remove":
-			return envTarget();
+			return envTarget(true);
 		default:
 			return undefined;
 	}
@@ -422,7 +428,7 @@ async function addMcpServer(
 		);
 	}
 	if (token !== undefined) {
-		setEnvironmentValue(deps.agentDir, { scope: "global", name: tokenVar, value: token });
+		setEnvironmentValue(deps.agentDir, { scope: "global", name: tokenVar, value: token, mcpToken: true });
 	} else if (existing?.type === "http" && existing.bearerTokenEnvVar === tokenVar) {
 		removeEnvironmentValue(deps.agentDir, { scope: "global", name: tokenVar });
 	}

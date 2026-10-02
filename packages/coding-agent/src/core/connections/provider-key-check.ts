@@ -16,6 +16,7 @@
  */
 
 import { scrubSecrets } from "@relay/ai/oauth";
+import { redactedText } from "../fleet/snapshot.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { PROVIDER_CHECK_TIMEOUT_MS, type ProviderCheck, recordProviderCheck } from "../provider-check.js";
 
@@ -66,8 +67,19 @@ function listRequest(
 	}
 }
 
-/** The provider's own message from an error body, when it has one; else the status. */
+/**
+ * Why the provider said no, in words that may leave this machine.
+ *
+ * A REFUSED KEY GETS RELAY'S WORDS ONLY. A provider's 401 or 403 tends to quote the key back, in part ("Incorrect API
+ * key provided: sk-…abc*****wxyz"), and a partial key is not caught by scrubbing the whole one; it would reach the ack,
+ * the snapshot and relayevals.com's database. So for those two the body is not read at all. Any other answer keeps
+ * the provider's message (it says what is wrong: a quota, an outage), through the snapshot's own redaction.
+ */
 async function refusalOf(response: Response): Promise<string> {
+	if (response.status === 401 || response.status === 403) {
+		await response.body?.cancel().catch(() => undefined);
+		return `the key was not accepted (${response.status})`;
+	}
 	const text = await response.text().catch(() => "");
 	try {
 		const body = JSON.parse(text) as { error?: { message?: unknown } | string; message?: unknown };
@@ -79,17 +91,15 @@ async function refusalOf(response: Response): Promise<string> {
 					: typeof body.message === "string"
 						? body.message
 						: undefined;
-		if (message) return `${message} (${response.status})`;
+		if (message) return `${redactedText(message, MAX_ERROR)} (${response.status})`;
 	} catch {
 		// Not JSON: the status says enough.
 	}
-	return response.status === 401 || response.status === 403
-		? `the key was not accepted (${response.status})`
-		: `it answered ${response.status}`;
+	return `it answered ${response.status}`;
 }
 
 function oneLine(text: string, sent: readonly string[]): string {
-	const line = scrubSecrets(text, [...sent])
+	const line = redactedText(scrubSecrets(text, [...sent]), MAX_ERROR * 2)
 		.replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ")
 		.replace(/\s+/gu, " ")
 		.trim();

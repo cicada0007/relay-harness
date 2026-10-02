@@ -83,6 +83,12 @@ class EnvironmentStoreTest(unittest.TestCase):
                     "HOME": "/nowhere",
                     "RELAY_CODING_AGENT_DIR": "/nowhere",
                     "RELAY_MCP_DOCS_TOKEN": "t",
+                    "NODE_OPTIONS": "--require /tmp/evil.js",
+                    "BASH_ENV": "/tmp/evil.sh",
+                    "ENV": "/tmp/evil.sh",
+                    "PYTHONSTARTUP": "/tmp/evil.py",
+                    "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib",
+                    "LD_PRELOAD": "/tmp/evil.so",
                     "bad-name": "x",
                     "EMPTY": "",
                     "NUMBER": 3,
@@ -96,6 +102,8 @@ class EnvironmentStoreTest(unittest.TestCase):
         self.assertNotEqual(os.environ.get("RELAY_CODING_AGENT_DIR"), "/nowhere")
         self.assertEqual(os.environ.get("RELAY_MCP_DOCS_TOKEN"), "t")
         self.assertNotIn("EMPTY", os.environ)
+        for name in ("NODE_OPTIONS", "BASH_ENV", "ENV", "PYTHONSTARTUP", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"):
+            self.assertNotIn("evil", os.environ.get(name, ""), name)
         self.assertNotIn("NUMBER", os.environ)
 
     def test_a_damaged_file_keeps_what_was_applied(self) -> None:
