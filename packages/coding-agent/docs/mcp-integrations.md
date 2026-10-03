@@ -79,6 +79,8 @@ agent) or the TUI. Both surfaces update only `~/.relay/agent/settings.json`:
 relay mcp add --url https://mcp.deepwiki.com/mcp   # named "deepwiki" from its address
 relay mcp add remote --url https://mcp.example.com/mcp --bearer-token-env-var EXAMPLE_TOKEN
 relay mcp add local --cwd /absolute/path --env TOKEN=EXAMPLE_TOKEN -- node server.js --stdio
+relay mcp login higgsfield                         # sign in (opens the browser, waits)
+relay mcp logout higgsfield                        # remove the sign-in, keep the server
 relay mcp list
 relay mcp get remote
 relay mcp remove remote
