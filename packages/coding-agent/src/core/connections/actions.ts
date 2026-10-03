@@ -39,7 +39,7 @@ import {
 	removeEnvironmentValue,
 	setEnvironmentValue,
 } from "./environment.js";
-import { checkMcpServer, forgetMcpCheck, type McpCheck, mcpTargetOf } from "./mcp-probe.js";
+import { checkMcpServer, detectMcpAuth, forgetMcpCheck, type McpCheck, mcpTargetOf } from "./mcp-probe.js";
 import { appendNotice, type NoticeKind } from "./notices.js";
 import { checkProviderKey } from "./provider-key-check.js";
 import { loadConnectionsKey, openSealed, readSealedSecret, SEAL_REFUSAL, SealError } from "./seal.js";
@@ -192,8 +192,8 @@ export function checkConnectionArgs(command: FleetCommand): string | undefined {
 		case "mcp.add": {
 			const problem = server();
 			if (problem) return problem;
-			if (args.auth !== "oauth" && args.auth !== "bearer" && args.auth !== "none") {
-				return "auth is oauth, bearer or none.";
+			if (args.auth !== "auto" && args.auth !== "oauth" && args.auth !== "bearer" && args.auth !== "none") {
+				return "auth is auto, oauth, bearer or none.";
 			}
 			// An MCP address can carry a secret in its path (Composio, Zapier), so it arrives encrypted, never as text.
 			if (args.url !== undefined) return MCP_URL_IN_CLEAR;
@@ -217,6 +217,8 @@ export function checkConnectionArgs(command: FleetCommand): string | undefined {
 				}
 			}
 			if (args.auth === "bearer") return sealed();
+			// "auto" with a token is a bearer server; without one, the machine works out what the server needs.
+			if (args.auth === "auto") return args.sealed === undefined ? undefined : sealed();
 			return args.sealed === undefined ? undefined : "Only a server signed in with a token takes a secret.";
 		}
 		case "mcp.signin":
@@ -425,7 +427,10 @@ async function addMcpServer(
 	machine: string,
 ): Promise<ConnectionResult> {
 	const name = String(command.args.name);
-	const auth = command.args.auth as "oauth" | "bearer" | "none";
+	const asked = command.args.auth as "auto" | "oauth" | "bearer" | "none";
+	// A token sent with "auto" says how the server signs in: it is a bearer server.
+	let auth: "auto" | "oauth" | "bearer" | "none" =
+		asked === "auto" && command.args.sealed !== undefined ? "bearer" : asked;
 	const servers = deps.settingsManager.getGlobalMcpServers() ?? {};
 	const existing = servers[name];
 	if (existing?.type === "stdio") {
@@ -457,6 +462,25 @@ async function addMcpServer(
 	const url = serverUrl(opened);
 	if (!url) {
 		return refused("The address must be https, or http to this machine (localhost), with no password in it.");
+	}
+	if (auth === "auto") {
+		// Worked out before anything is saved, so a server that cannot be added leaves nothing behind.
+		const host = new URL(url).host;
+		const found = await detectMcpAuth(url, deps.fetch ? { fetch: deps.fetch } : {});
+		switch (found.kind) {
+			case "none":
+				auth = "none";
+				break;
+			case "oauth":
+				auth = "oauth";
+				break;
+			case "token":
+				return refused(`${name} asks for a token. Add it again with its token.`);
+			case "unreachable":
+				return refused(`Could not reach ${host}: ${found.reason}. Check the address.`);
+			case "not_mcp":
+				return refused(`${host} did not answer as an MCP server: ${found.reason}. Check the address.`);
+		}
 	}
 	if (auth === "oauth" && !url.startsWith("https:")) return refused("A server that signs in needs an https address.");
 	let token: string | undefined;

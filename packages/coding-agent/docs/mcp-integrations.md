@@ -83,8 +83,14 @@ relay mcp get remote
 relay mcp remove remote
 ```
 
-Use the same forms after `/mcp` in the TUI. Add `--oauth` for the existing OAuth
-login flow and then use `/mcp login <name>`; use `--force` to replace a complete
+Use the same forms after `/mcp` in the TUI. With only `--url`, Relay asks the
+server `initialize` without a credential before saving it: a server that answers
+is added as it is ("It answers with 4 tools."); one that answers 401 or 403 and
+publishes OAuth metadata with client registration is added for the sign-in, and
+then `/mcp login <name>` connects it; one that wants a token, cannot be reached or
+is not an MCP server is not added, and the error says why without repeating the
+address's path or query. `--oauth`, `--bearer-token-env-var` or `--no-auth` says
+how it signs in instead, and nothing is asked. Use `--force` to replace a complete
 existing entry. Static secret values are not accepted: bearer and stdio secrets
 are environment-variable references. Project `.relay/agent/settings.json` MCP
 entries are ignored for execution, so a repository cannot start a local process

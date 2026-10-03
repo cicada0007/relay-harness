@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getCatalogEntry } from "@relay/ai/mcp";
+import { getCatalogEntry, mcpOAuthAvailable } from "@relay/ai/mcp";
 import { scrubSecrets } from "@relay/ai/oauth";
 import { VERSION } from "../../config.js";
 import { writeFileAtomicSync } from "../../utils/atomic-write.js";
@@ -407,4 +407,89 @@ export async function mcpCheckDue(
 	const now = (deps.now ?? Date.now)();
 	const due = !kept || kept.fingerprint !== fingerprint || now - Date.parse(kept.at) >= MCP_RECHECK_MS;
 	return { due, fingerprint };
+}
+
+// ---------------------------------------------------------------------------
+// Working out how a server signs in (auth "auto")
+// ---------------------------------------------------------------------------
+
+/** What a server new to this machine needs, as `initialize` without credentials and its OAuth metadata say. */
+export type McpAuthDetection =
+	| { kind: "none"; tools: number }
+	| { kind: "oauth" }
+	| { kind: "token" }
+	| { kind: "unreachable"; reason: string }
+	| { kind: "not_mcp"; reason: string };
+
+export interface McpAuthDetectionDeps {
+	fetch?: typeof globalThis.fetch;
+	/** Whether the server's OAuth sign-in can run (`mcpOAuthAvailable`); tests stand in for it. */
+	oauthAvailable?: (url: string) => Promise<boolean>;
+	timeoutMs?: number;
+}
+
+/**
+ * HOW A SERVER SIGNS IN, WORKED OUT RATHER THAN ASKED. The person gives a name and an address; this asks the server
+ * `initialize` and `tools/list` with no credential at all:
+ * - it answers: it needs nothing (`none`), and the tools are counted;
+ * - it says 401 or 403: when its OAuth metadata is found and it lets a client register itself, the sign-in Relay already
+ *   runs will work (`oauth`); otherwise it wants a token the person has to supply (`token`);
+ * - it cannot be reached, or answers as something other than MCP: said in plain words, without the address's path or
+ *   query, where a secret may be.
+ * Nothing is saved or sent here beyond those requests.
+ */
+export async function detectMcpAuth(url: string, deps: McpAuthDetectionDeps = {}): Promise<McpAuthDetection> {
+	const timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS;
+	const signal = AbortSignal.timeout(timeoutMs);
+	const hidden = [url, pathAndQuery(url)].filter(Boolean);
+	const target: McpTarget = { name: "new", url, auth: "none", bindToUrl: true };
+	try {
+		const tools = await probe(target, undefined, deps.fetch ?? globalThis.fetch.bind(globalThis), signal);
+		return { kind: "none", tools };
+	} catch (error) {
+		if (error instanceof ProbeRefusal) {
+			if (error.status === "needs_signin") {
+				const available = await (deps.oauthAvailable ?? mcpOAuthAvailable)(url).catch(() => false);
+				return { kind: available ? "oauth" : "token" };
+			}
+			return { kind: "not_mcp", reason: plainReason(error.message, hidden) };
+		}
+		if (signal.aborted)
+			return { kind: "unreachable", reason: `it did not answer within ${Math.round(timeoutMs / 1000)} s` };
+		const cause = (error as { cause?: { message?: string; code?: string } }).cause;
+		const said =
+			networkWords(cause?.code) ?? cause?.message ?? (error instanceof Error ? error.message : String(error));
+		return { kind: "unreachable", reason: plainReason(said, hidden) };
+	}
+}
+
+/** A network error's code in words a person reads, or undefined for one without a plain meaning. */
+function networkWords(code: string | undefined): string | undefined {
+	switch (code) {
+		case "ECONNREFUSED":
+			return "nothing is listening there";
+		case "ENOTFOUND":
+		case "EAI_AGAIN":
+			return "no such host";
+		case "ECONNRESET":
+		case "UND_ERR_SOCKET":
+			return "the connection was dropped";
+		case "ETIMEDOUT":
+		case "UND_ERR_CONNECT_TIMEOUT":
+			return "it did not answer";
+		case "CERT_HAS_EXPIRED":
+		case "DEPTH_ZERO_SELF_SIGNED_CERT":
+		case "SELF_SIGNED_CERT_IN_CHAIN":
+		case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
+		case "ERR_TLS_CERT_ALTNAME_INVALID":
+			return "its certificate is not one this machine trusts";
+		default:
+			return undefined;
+	}
+}
+
+/** A reason as the middle of a sentence: one line, no address, no closing full stop, starting in lower case. */
+function plainReason(text: string, hidden: readonly string[]): string {
+	const line = oneLine(text, hidden).replace(/\.$/u, "");
+	return line ? `${line.charAt(0).toLowerCase()}${line.slice(1)}` : "it gave no reason";
 }

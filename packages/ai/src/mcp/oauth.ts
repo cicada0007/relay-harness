@@ -220,6 +220,22 @@ async function discover(url: string): Promise<Discovery> {
 	return { metadata: await discoverAuthorizationServer(issuer, false) };
 }
 
+/**
+ * Whether `url` offers the sign-in this module runs: its OAuth metadata is found by the same discovery `login` uses
+ * (protected-resource metadata, then the authorization server's), and it lets a client register itself. Resolves
+ * false rather than throwing; sends no credential and registers nothing.
+ */
+export async function mcpOAuthAvailable(url: string): Promise<boolean> {
+	try {
+		const discovery = await discover(url);
+		return (
+			typeof discovery.metadata.registration_endpoint === "string" && discovery.metadata.registration_endpoint !== ""
+		);
+	} catch {
+		return false;
+	}
+}
+
 async function registerClient(registrationEndpoint: string, label: string): Promise<string> {
 	validatedHttpsUrl(registrationEndpoint, "Registration endpoint");
 	const body = {

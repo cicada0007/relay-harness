@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIG_DIR_NAME } from "../src/config.js";
+import type { McpAuthDetection } from "../src/core/connections/mcp-probe.js";
 import { formatMcpServer, parseMcpAddArgs, runMcpManagementCommand } from "../src/core/mcp/mcp-command.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
@@ -50,6 +51,73 @@ describe("MCP management commands", () => {
 		});
 	});
 
+	it("asks an http server added with no auth flag what it needs, and saves nothing it cannot use", async () => {
+		const manager = SettingsManager.inMemory({});
+		const add = (name: string, found: McpAuthDetection, ...flags: string[]) =>
+			runMcpManagementCommand(
+				["add", name, "--url", "https://mcp.example.com/v1/sse?api_key=in-the-path-secret", ...flags],
+				manager,
+				undefined,
+				join(testDir, "agent"),
+				{ detect: async () => found },
+			);
+		expect(parseMcpAddArgs(["x", "--url", "https://x.test/mcp"]).detect).toBe(true);
+		expect(parseMcpAddArgs(["x", "--url", "https://x.test/mcp", "--no-auth"]).detect).toBeUndefined();
+		expect(parseMcpAddArgs(["x", "--url", "https://x.test/mcp", "--oauth"]).detect).toBeUndefined();
+		expect(() => parseMcpAddArgs(["x", "--url", "https://x.test/mcp", "--oauth", "--no-auth"])).toThrow("Use one of");
+
+		const open = await add("open", { kind: "none", tools: 4 });
+		expect(open.message).toBe('Added MCP server "open". It answers with 4 tools.');
+		expect(manager.getGlobalMcpServers()?.open).toEqual({
+			type: "http",
+			url: "https://mcp.example.com/v1/sse?api_key=in-the-path-secret",
+		});
+		const signsIn = await add("signs-in", { kind: "oauth" });
+		expect(signsIn.message).toBe(
+			'Added MCP server "signs-in". It signs in: run /mcp login signs-in in relay to connect.',
+		);
+		expect(signsIn.serverChange?.usesOAuth).toBe(true);
+		expect(manager.getGlobalMcpServers()?.["signs-in"]).toMatchObject({ oauth: true });
+		const failures: Array<[string, McpAuthDetection, string]> = [
+			[
+				"tok",
+				{ kind: "token" },
+				"tok asks for a token. Save it with relay env set NAME, then add the server again with --bearer-token-env-var NAME.",
+			],
+			[
+				"gone",
+				{ kind: "unreachable", reason: "nothing is listening there" },
+				"Could not reach mcp.example.com: nothing is listening there. Check the address.",
+			],
+			[
+				"web",
+				{ kind: "not_mcp", reason: "it answered 404" },
+				"mcp.example.com did not answer as an MCP server: it answered 404. Check the address.",
+			],
+		];
+		for (const [name, found, words] of failures) {
+			const failed = add(name, found);
+			await expect(failed).rejects.toThrow(words);
+			await failed.catch((error: Error) => expect(error.message).not.toContain("api_key"));
+			expect(manager.getGlobalMcpServers()?.[name]).toBeUndefined();
+		}
+		// An explicit flag is never second-guessed: nothing is asked.
+		const asked: string[] = [];
+		await runMcpManagementCommand(
+			["add", "flagged", "--url", "https://x.test/mcp", "--no-auth"],
+			manager,
+			undefined,
+			join(testDir, "agent"),
+			{
+				detect: async (url) => {
+					asked.push(url);
+					return { kind: "none", tools: 0 };
+				},
+			},
+		);
+		expect(asked).toEqual([]);
+	});
+
 	it("validates transport, URL, names, auth, and stdio environment syntax", () => {
 		for (const args of [
 			["linear", "--url", "https://example.com/mcp"],
@@ -78,7 +146,7 @@ describe("MCP management commands", () => {
 		const manager = SettingsManager.inMemory({});
 		await runMcpManagementCommand(["add", "remote", "--url", "https://one.example/mcp", "--oauth"], manager);
 		await expect(
-			runMcpManagementCommand(["add", "remote", "--url", "https://two.example/mcp"], manager),
+			runMcpManagementCommand(["add", "remote", "--url", "https://two.example/mcp", "--no-auth"], manager),
 		).rejects.toThrow("already exists");
 		await runMcpManagementCommand(
 			["add", "remote", "--url", "https://two.example/mcp", "--bearer-token-env-var", "TOKEN", "--force"],
@@ -111,7 +179,7 @@ describe("MCP management commands", () => {
 		await runMcpManagementCommand(["remove", "remote"], manager, authStorage);
 		expect(dropped).toEqual(["mcp:remote", "mcp:remote", "mcp:remote"]);
 		// Without an auth store the same flows still succeed.
-		await runMcpManagementCommand(["add", "remote", "--url", "https://three.example/mcp"], manager);
+		await runMcpManagementCommand(["add", "remote", "--url", "https://three.example/mcp", "--no-auth"], manager);
 		await runMcpManagementCommand(["remove", "remote"], manager);
 	});
 
@@ -123,7 +191,11 @@ describe("MCP management commands", () => {
 			},
 		};
 		await expect(
-			runMcpManagementCommand(["add", "remote", "--url", "https://two.example/mcp"], manager, authStorage),
+			runMcpManagementCommand(
+				["add", "remote", "--url", "https://two.example/mcp", "--no-auth"],
+				manager,
+				authStorage,
+			),
 		).rejects.toThrow('Could not remove stored credentials for "remote"');
 		expect(manager.getGlobalMcpServers()?.remote).toBeUndefined();
 	});
@@ -154,7 +226,7 @@ describe("MCP management commands", () => {
 		const manager = SettingsManager.create(projectDir, agentDir);
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ theme: "light", quietStartup: true }));
 
-		await runMcpManagementCommand(["add", "remote", "--url", "https://example.com/mcp"], manager);
+		await runMcpManagementCommand(["add", "remote", "--url", "https://example.com/mcp", "--no-auth"], manager);
 
 		const globalSettings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
 		expect(globalSettings).toMatchObject({
