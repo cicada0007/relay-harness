@@ -13,7 +13,8 @@ import {
 	supportsFastMode,
 	type ToolCall,
 } from "@relay/ai";
-import { BUILTIN_MCP_CATALOG } from "@relay/ai/mcp";
+import { BUILTIN_MCP_CATALOG, createMcpOAuthProvider } from "@relay/ai/mcp";
+import { registerOAuthProvider } from "@relay/ai/oauth";
 import type {
 	AutocompleteItem,
 	AutocompleteProvider,
@@ -91,6 +92,7 @@ import {
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
 import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
+import { checkMcpServer } from "../../core/connections/mcp-probe.js";
 import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
 import {
 	type AgentCronJob,
@@ -9834,6 +9836,11 @@ export class InteractiveMode {
 				const { name, transport, verb, usesOAuth } = result.serverChange;
 				const hasMcpProviderRefresh = this.uiServices.refreshMcpProviders !== undefined;
 				this.uiServices.refreshMcpProviders?.();
+				if (result.signInNext) {
+					// One step: added with no auth flag, the server turned out to sign in, so the sign-in runs now.
+					await this.signInAfterMcpAdd(result.signInNext, verb === "replaced" ? "Replaced" : "Added");
+					return;
+				}
 				const successMessage =
 					verb === "removed"
 						? `Removed MCP server "${name}" (${transport}). It is no longer available through mcp.`
@@ -9854,6 +9861,33 @@ export class InteractiveMode {
 		} catch (error) {
 			this.showError(error instanceof Error ? error.message : String(error));
 		}
+	}
+
+	/**
+	 * The `/mcp login` flow for a server `/mcp add` just saved, then a real check of it: "Connected <name>. It answers
+	 * with N tools." A sign-in that does not finish leaves the server saved, and says how to sign in later.
+	 */
+	private async signInAfterMcpAdd(next: { name: string; url: string }, verb: "Added" | "Replaced"): Promise<void> {
+		const { name, url } = next;
+		// Registered here as well, so the sign-in finds it whatever this host's provider refresh does.
+		registerOAuthProvider(createMcpOAuthProvider({ server: name, label: name, url }));
+		this.showStatus(`${verb} MCP server "${name}". It signs in: opening its sign-in…`);
+		const login = await this.createAuthFlows().runMcpLogin(name, name);
+		if (login.status !== "success") {
+			this.showWarning(`MCP server "${name}" is saved, but not signed in. Run /mcp login ${name} to connect.`);
+			return;
+		}
+		nudgeRemoteSync("connections");
+		const check = await checkMcpServer(
+			{ name, url, auth: "oauth", bindToUrl: true },
+			{ agentDir: getAgentDir(), authStorage: this.modelRegistry.authStorage },
+		);
+		const tools = check.tools ?? 0;
+		const message =
+			check.status === "connected"
+				? `Connected ${name}. It answers with ${tools} ${tools === 1 ? "tool" : "tools"}.`
+				: `Signed in to ${name}, but it is not working yet: ${check.message ?? "it did not answer"}`;
+		await this.reloadAfterMcpChange(message);
 	}
 
 	private async reloadAfterMcpChange(message: string, successMessage = message): Promise<void> {
