@@ -1,6 +1,6 @@
 /**
- * The ack sync: a sync whose reply carried commands is followed at once by one that carries their results, once per
- * minute; a second batch inside that minute waits for the 20-second floor; a sync with no commands keeps the site's
+ * The ack sync: a sync whose reply carried commands is followed at once by one that carries their results, at most
+ * once per 100 seconds; a second batch inside that window waits for the 20-second floor; a sync with no commands keeps the site's
  * interval, which is honoured down to the floor and never below it. A fake relayevals.com on loopback and a fake clock.
  */
 
@@ -125,7 +125,7 @@ describe("the ack sync", () => {
 		expect(events).toEqual(["post 0 acks", "post 2 acks", "sleep 30000", "post 0 acks", "sleep 30000"]);
 	});
 
-	it("gives a second batch inside the minute its ack sync at the floor, not at once", async () => {
+	it("gives a second batch inside the 100 s window its ack sync at the floor, not at once", async () => {
 		const events = await run(
 			[
 				{ commands: [learningPause()], nextSyncSeconds: 30 },
@@ -137,7 +137,12 @@ describe("the ack sync", () => {
 		expect(events).toEqual(["post 0 acks", "post 1 acks", `sleep ${MIN_SYNC_GAP_MS}`, "post 1 acks", "sleep 30000"]);
 	});
 
-	it("skips the floor again once the minute has passed", async () => {
+	it("skips the floor at most once per 100 s: 3 skips and 15 floor syncs, 18 of the 20 per 5 minutes", async () => {
+		expect(ACK_SKIP_WINDOW_MS).toBe(100_000);
+		expect(300_000 / MIN_SYNC_GAP_MS + 300_000 / ACK_SKIP_WINDOW_MS).toBe(18);
+	});
+
+	it("skips the floor again once the window has passed", async () => {
 		const events = await run(
 			[
 				{ commands: [learningPause()], nextSyncSeconds: 30 },

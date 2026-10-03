@@ -73,14 +73,14 @@ export const MIN_SYNC_GAP_MS = 20_000;
  * THE ACK SYNC. A command from relayevals.com is applied within a second of the sync that brought it, but its result
  * only travels with the next snapshot; on the regular timer that left the person watching the page for 40 seconds or
  * more. So a sync whose reply carried commands is followed AT ONCE by one that carries their results, skipping the
- * floor, once per `ACK_SKIP_WINDOW_MS`. A second batch inside that window gets its ack sync at the floor instead.
+ * floor, once per `ACK_SKIP_WINDOW_MS` (100 s). A second batch inside that window gets its ack sync at the floor instead.
  *
- * THE BUDGET STILL HOLDS. relayevals.com takes 20 syncs per 5 minutes per machine. The floor alone allows at most 15
- * (one per 20 s); one skip per 60 s adds at most 5 (300 / 60), so 20, which is the budget and not more. An extension
- * retry (PRO-05) is a second request at most once an hour; if it ever lands in a 5 minutes already at 20, the site
- * answers 429 and the loop backs off as for any 429.
+ * THE BUDGET STILL HOLDS, WITH ROOM. relayevals.com takes 20 syncs per 5 minutes per machine. The floor alone allows
+ * at most 15 (one per 20 s); one skip per 100 s adds at most 3 (300 / 100), so 18 at worst, which leaves 2 for the
+ * extension retry (PRO-05, a second request at most once an hour) and for clock jitter. Not 60 s: that would be
+ * 15 + 5 = 20, the budget exactly, and one retry in a busy 5 minutes would be refused.
  */
-export const ACK_SKIP_WINDOW_MS = 60_000;
+export const ACK_SKIP_WINDOW_MS = 100_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_COMMANDS = 50;
 const MAX_LOG_BYTES = 1024 * 1024;
