@@ -16,6 +16,8 @@ export interface McpManagementResult {
 		verb: "added" | "replaced" | "removed";
 		usesOAuth: boolean;
 	};
+	/** Asked with no auth flag, the server turned out to sign in: a terminal with a person at it signs in now. */
+	signInNext?: { name: string; url: string };
 }
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -99,6 +101,7 @@ export async function runMcpManagementCommand(
 			action,
 			message: `${replaced ? "Replaced" : "Added"} MCP server "${name}".${found}`,
 			changed: true,
+			...(detect && usesOAuth && config.type === "http" ? { signInNext: { name, url: config.url } } : {}),
 			serverChange: {
 				name,
 				transport: config.type,

@@ -1,7 +1,6 @@
 import chalk from "chalk";
 import { APP_NAME, SELF_UPDATE_INTERACTIVE_CHILD_ENV } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
-import { nudgeRemoteSync } from "../core/fleet/nudge.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
@@ -26,10 +25,12 @@ import { runInitCommand } from "./init-command.js";
 import { runLearningCommand } from "./learning-command.js";
 import { runLoginCommand } from "./login-command.js";
 import { runLogoutCommand } from "./logout-command.js";
+import { runMcpCli } from "./mcp-add-sign-in.js";
 import { runPanelCommand } from "./panel-command.js";
 import { runDowngradeCommand, runPlanCommand, runUpgradeCommand } from "./plan-command.js";
 import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
+import { personAtTerminal } from "./relay-sign-in-here.js";
 import { runRemoteCommand } from "./remote-command.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
@@ -473,11 +474,14 @@ async function runShutdown(args: string[]): Promise<PublicCommandResult> {
 
 async function runMcp(args: string[]): Promise<PublicCommandResult> {
 	const settingsManager = SettingsManager.create(process.cwd());
-	const result = await runMcpManagementCommand(args, settingsManager, AuthStorage.create());
-	// relayevals.com lists this machine's MCP servers: the sync agent sends the change now rather than on its timer.
-	if (result.changed) nudgeRemoteSync("connections");
-	console.log(result.message);
-	return HANDLED;
+	const authStorage = AuthStorage.create();
+	return finish(
+		await runMcpCli(args, {
+			manage: (argv) => runMcpManagementCommand(argv, settingsManager, authStorage),
+			authStorage,
+			interactive: personAtTerminal(),
+		}),
+	);
 }
 
 async function runPackage(args: string[]): Promise<PublicCommandResult> {

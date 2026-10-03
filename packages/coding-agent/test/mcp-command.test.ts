@@ -77,6 +77,12 @@ describe("MCP management commands", () => {
 			'Added MCP server "signs-in". It signs in: run /mcp login signs-in in relay to connect.',
 		);
 		expect(signsIn.serverChange?.usesOAuth).toBe(true);
+		// A terminal with a person at it signs in right after; the reply above is for a script.
+		expect(signsIn.signInNext).toEqual({
+			name: "signs-in",
+			url: "https://mcp.example.com/v1/sse?api_key=in-the-path-secret",
+		});
+		expect(open.signInNext).toBeUndefined();
 		expect(manager.getGlobalMcpServers()?.["signs-in"]).toMatchObject({ oauth: true });
 		const failures: Array<[string, McpAuthDetection, string]> = [
 			[

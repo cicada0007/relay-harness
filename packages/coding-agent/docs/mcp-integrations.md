@@ -86,8 +86,11 @@ relay mcp remove remote
 Use the same forms after `/mcp` in the TUI. With only `--url`, Relay asks the
 server `initialize` without a credential before saving it: a server that answers
 is added as it is ("It answers with 4 tools."); one that answers 401 or 403 and
-publishes OAuth metadata with client registration is added for the sign-in, and
-then `/mcp login <name>` connects it; one that wants a token, cannot be reached or
+publishes OAuth metadata with client registration is added and signed in to at
+once: `relay mcp add` opens the sign-in in your browser, waits for it (10 minutes
+at most; Ctrl-C stops waiting and leaves the server saved), and says "Connected
+<name>. It answers with N tools." From a script, CI or `/mcp add` in the TUI it
+says to run `/mcp login <name>` instead; one that wants a token, cannot be reached or
 is not an MCP server is not added, and the error says why without repeating the
 address's path or query. `--oauth`, `--bearer-token-env-var` or `--no-auth` says
 how it signs in instead, and nothing is asked. Use `--force` to replace a complete
