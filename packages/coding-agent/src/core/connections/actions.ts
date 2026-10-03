@@ -602,7 +602,8 @@ async function signInMcpServer(
 					: `${label} signed in, but it is not working yet: ${describeCheck(check)}`
 				: `${label} signed in.`;
 		} else {
-			message = `${label} sign-in did not finish: ${end.reason}`;
+			// A refusal the server gave is already a sentence ("Higgsfield refused the sign-in: …").
+			message = /[.!?]$/u.test(end.reason) ? end.reason : `${label} sign-in did not finish: ${end.reason}`;
 		}
 		notice(deps.agentDir, "mcp", message);
 		deps.nudge?.();

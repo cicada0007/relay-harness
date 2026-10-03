@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMcpOAuthProvider, mcpOAuthAvailable } from "../src/mcp/oauth.js";
+import { createMcpOAuthProvider, describeOAuthRefusal, mcpOAuthAvailable } from "../src/mcp/oauth.js";
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -423,6 +423,155 @@ describe.sequential("MCP OAuth provider", () => {
 		} finally {
 			if (blockerBound) await new Promise<void>((resolve) => blocker.close(() => resolve()));
 		}
+	});
+
+	describe("scope selection (MCP authorization): the MCP server's own word first", () => {
+		const HF = "https://mcp.hf.test/mcp";
+		const HF_PRM = "https://mcp.hf.test/.well-known/oauth-protected-resource/mcp";
+		const CLERK = "https://clerk.hf.test";
+		const CLERK_META = {
+			issuer: CLERK,
+			authorization_endpoint: `${CLERK}/oauth/authorize`,
+			token_endpoint: `${CLERK}/oauth/token`,
+			registration_endpoint: `${CLERK}/oauth/register`,
+			// An authorization server shared by many services lists far more than one client may ask for.
+			scopes_supported: [
+				"openid",
+				"profile",
+				"email",
+				"public_metadata",
+				"private_metadata",
+				"offline_access",
+				"user:org:read",
+			],
+		};
+		const SERVER_SCOPES = ["openid", "email", "offline_access"];
+
+		/** A Clerk-style server: it refuses, at registration and at the token, any scope outside its PRM list. */
+		function clerkStyle(options: { challengeScope?: boolean; prmScopes?: boolean }) {
+			const registered: Array<string | undefined> = [];
+			const outside = (scope: string | undefined) =>
+				(scope ?? "")
+					.split(" ")
+					.filter(Boolean)
+					.some((part) => !SERVER_SCOPES.includes(part));
+			const fetchMock = vi.fn(async (input: unknown, init?: RequestInit): Promise<Response> => {
+				const url = urlOf(input);
+				if (url === HF) {
+					const scope = options.challengeScope ? `, scope="${SERVER_SCOPES.join(" ")}"` : "";
+					return new Response("", {
+						status: 401,
+						headers: { "WWW-Authenticate": `Bearer resource_metadata="${HF_PRM}"${scope}` },
+					});
+				}
+				if (url === HF_PRM) {
+					return jsonResponse({
+						resource: HF,
+						authorization_servers: [CLERK],
+						...(options.prmScopes ? { scopes_supported: SERVER_SCOPES } : {}),
+					});
+				}
+				if (url === `${CLERK}/.well-known/oauth-authorization-server`) return jsonResponse(CLERK_META);
+				if (url === CLERK_META.registration_endpoint) {
+					const body = JSON.parse(String(init?.body)) as { scope?: string };
+					registered.push(body.scope);
+					if (outside(body.scope)) return jsonResponse({ error: "invalid_client_metadata" }, 400);
+					return jsonResponse({ client_id: "clerk-client" });
+				}
+				if (url === CLERK_META.token_endpoint)
+					return jsonResponse({ access_token: "a", refresh_token: "r", expires_in: 60 });
+				throw new Error(`unexpected fetch: ${url}`);
+			});
+			return { fetchMock, registered, outside };
+		}
+
+		it("asks for the scope the server's 401 challenge names, and registers with it", async () => {
+			const server = clerkStyle({ challengeScope: true, prmScopes: true });
+			vi.stubGlobal("fetch", server.fetchMock);
+			const { authUrl } = await loginWithManualCode(createMcpOAuthProvider({ server: "higgsfield", url: HF }));
+			const scope = new URL(authUrl).searchParams.get("scope");
+			expect(scope).toBe("openid email offline_access");
+			expect(server.outside(scope ?? undefined)).toBe(false);
+			expect(server.registered).toEqual(["openid email offline_access"]);
+		});
+
+		it("falls back to the server's protected-resource metadata when the challenge names none", async () => {
+			const server = clerkStyle({ challengeScope: false, prmScopes: true });
+			vi.stubGlobal("fetch", server.fetchMock);
+			const { authUrl } = await loginWithManualCode(createMcpOAuthProvider({ server: "higgsfield", url: HF }));
+			expect(new URL(authUrl).searchParams.get("scope")).toBe("openid email offline_access");
+			expect(server.registered).toEqual(["openid email offline_access"]);
+		});
+
+		it("uses a configured scope over everything", async () => {
+			const server = clerkStyle({ challengeScope: true, prmScopes: true });
+			vi.stubGlobal("fetch", server.fetchMock);
+			const { authUrl } = await loginWithManualCode(
+				createMcpOAuthProvider({ server: "higgsfield", url: HF, scopes: "openid" }),
+			);
+			expect(new URL(authUrl).searchParams.get("scope")).toBe("openid");
+			expect(server.registered).toEqual(["openid"]);
+		});
+
+		it("keeps Linear and Notion-style servers as before: the authorization server's list, and no scope registered", async () => {
+			const registered: unknown[] = [];
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (input: unknown, init?: RequestInit): Promise<Response> => {
+					const missing = absentPrm(input);
+					if (missing) return missing;
+					const url = urlOf(input);
+					if (url === "https://srv.test/.well-known/oauth-authorization-server") return jsonResponse(ORIGIN_META);
+					if (url === ORIGIN_META.registration_endpoint) {
+						registered.push((JSON.parse(String(init?.body)) as { scope?: unknown }).scope);
+						return jsonResponse({ client_id: "c" });
+					}
+					if (url === ORIGIN_META.token_endpoint) return jsonResponse({ access_token: "a", expires_in: 60 });
+					throw new Error(`unexpected fetch: ${url}`);
+				}),
+			);
+			const { authUrl } = await loginWithManualCode(createMcpOAuthProvider({ server: "linear", url: ORIGIN_URL }));
+			expect(new URL(authUrl).searchParams.get("scope")).toBe("read write");
+			expect(registered).toEqual([undefined]);
+		});
+
+		it("says plainly, in the browser and to the caller, when the server refuses the sign-in", async () => {
+			const realFetch = globalThis.fetch;
+			const server = clerkStyle({ challengeScope: true, prmScopes: true });
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (input: unknown, init?: RequestInit) =>
+					urlOf(input).startsWith("http://localhost")
+						? realFetch(input as string, init)
+						: server.fetchMock(input, init),
+				),
+			);
+			let page = "";
+			const login = createMcpOAuthProvider({ server: "higgsfield", label: "higgsfield", url: HF }).login({
+				onAuth: (info) => {
+					const params = new URL(info.url).searchParams;
+					void realFetch(
+						`${params.get("redirect_uri")}?error=invalid_scope&error_description=The+requested+scope+is+invalid&state=${params.get("state")}`,
+					)
+						.then((response) => response.text())
+						.then((text) => {
+							page = text;
+						});
+				},
+				onPrompt: async () => "",
+				// What the background sign-in passes: a paste that never comes. A refusal must not wait for it.
+				onManualCodeInput: () => new Promise<string>(() => undefined),
+			});
+			await expect(login).rejects.toThrow(
+				"Higgsfield refused the sign-in: it does not allow the access Relay asked for (invalid_scope).",
+			);
+			await vi.waitFor(() =>
+				expect(page).toContain(
+					"Higgsfield refused the sign-in: it does not allow the access Relay asked for (invalid_scope).",
+				),
+			);
+			expect(describeOAuthRefusal("x", "<script>")).toBe("X refused the sign-in (unknown_error).");
+		});
 	});
 
 	it("says whether a server's sign-in can run, by the same discovery, sending no credential", async () => {

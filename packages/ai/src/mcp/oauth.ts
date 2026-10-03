@@ -27,12 +27,19 @@ interface AuthServerMetadata {
 interface ProtectedResourceMetadata {
 	resource: string;
 	authorization_servers: string[];
+	scopes_supported?: string[];
 }
 
 interface Discovery {
 	metadata: AuthServerMetadata;
 	resource?: string;
 	issuer?: string;
+	/**
+	 * The scope the MCP server itself asks for (the MCP authorization spec's selection): its 401 challenge's `scope`,
+	 * else its protected-resource metadata's `scopes_supported`. Undefined when it names none, and then the
+	 * authorization server's own list is the last resort.
+	 */
+	scope?: string;
 }
 
 export interface McpOAuthConfig {
@@ -171,7 +178,27 @@ function resourceMetadata(value: unknown, resource: string): ProtectedResourceMe
 			throw new Error("Protected-resource metadata has an invalid authorization server");
 		validatedHttpsUrl(issuer, "Authorization server issuer");
 	}
-	return metadata as ProtectedResourceMetadata;
+	const scopes = Array.isArray(metadata.scopes_supported)
+		? metadata.scopes_supported.filter(
+				(scope): scope is string => typeof scope === "string" && SCOPE_TOKEN.test(scope),
+			)
+		: undefined;
+	return {
+		resource: metadata.resource,
+		authorization_servers: metadata.authorization_servers,
+		...(scopes && scopes.length > 0 ? { scopes_supported: scopes } : {}),
+	};
+}
+
+/** One scope token, as RFC 6749 §3.3 allows it: printable ASCII but space, quote and backslash. */
+const SCOPE_TOKEN = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
+
+/** The `scope` of a `WWW-Authenticate` challenge (RFC 6750 §3), when it is a list of well-formed scope tokens. */
+function headerScope(value: string | null): string | undefined {
+	const match = value?.match(/(?:^|[,\s])scope\s*=\s*"((?:[^"\\]|\\.)*)"/i);
+	if (!match) return undefined;
+	const scopes = match[1].replace(/\\(.)/g, "$1").split(/\s+/).filter(Boolean);
+	return scopes.length > 0 && scopes.every((scope) => SCOPE_TOKEN.test(scope)) ? scopes.join(" ") : undefined;
 }
 
 function resourceMetadataUrl(resource: URL): string {
@@ -185,13 +212,18 @@ function headerResourceMetadata(value: string | null): string | undefined {
 	return match[1].replace(/\\(.)/g, "$1");
 }
 
-async function tryProtectedResourceMetadata(url: string): Promise<ProtectedResourceMetadata | undefined> {
+async function tryProtectedResourceMetadata(
+	url: string,
+): Promise<{ metadata?: ProtectedResourceMetadata; challengeScope?: string }> {
 	const resource = validatedHttpsUrl(url, "MCP endpoint");
 	let headerUrl: string | undefined;
+	let challengeScope: string | undefined;
 	try {
 		// This probe deliberately has no Authorization header. It must not leak an existing token.
 		const response = await fetchResponse(resource.toString());
-		headerUrl = headerResourceMetadata(response.headers.get("www-authenticate"));
+		const challenge = response.headers.get("www-authenticate");
+		headerUrl = headerResourceMetadata(challenge);
+		challengeScope = headerScope(challenge);
 		await response.body?.cancel();
 	} catch {
 		// The server need not support a GET probe; use the RFC well-known locations below.
@@ -201,23 +233,30 @@ async function tryProtectedResourceMetadata(url: string): Promise<ProtectedResou
 		? validatedHttpsUrl(headerUrl, "resource_metadata").toString()
 		: resourceMetadataUrl(resource);
 	const response = await fetchResponse(candidate);
-	if (response.status === 404 && !headerUrl) return undefined;
-	return resourceMetadata(await jsonMetadata(response, candidate), canonicalResource(resource));
+	if (response.status === 404 && !headerUrl) return challengeScope ? { challengeScope } : {};
+	return {
+		metadata: resourceMetadata(await jsonMetadata(response, candidate), canonicalResource(resource)),
+		...(challengeScope ? { challengeScope } : {}),
+	};
 }
 
 /** Discover RFC 9728 protected-resource metadata before the origin-level authorization server fallback. */
 async function discover(url: string): Promise<Discovery> {
-	const protectedResource = await tryProtectedResourceMetadata(url);
+	const { metadata: protectedResource, challengeScope } = await tryProtectedResourceMetadata(url);
+	// The MCP server's own word on the scope comes first: its challenge, then its metadata (MCP authorization,
+	// "scope selection"). An authorization server shared by many services lists far more than one client may ask.
+	const scope = challengeScope ?? protectedResource?.scopes_supported?.join(" ");
 	if (protectedResource) {
 		const issuer = protectedResource.authorization_servers[0];
 		return {
 			metadata: await discoverAuthorizationServer(issuer, true),
 			resource: protectedResource.resource,
 			issuer,
+			...(scope ? { scope } : {}),
 		};
 	}
 	const issuer = validatedHttpsUrl(url, "MCP endpoint").origin;
-	return { metadata: await discoverAuthorizationServer(issuer, false) };
+	return { metadata: await discoverAuthorizationServer(issuer, false), ...(scope ? { scope } : {}) };
 }
 
 /**
@@ -236,7 +275,7 @@ export async function mcpOAuthAvailable(url: string): Promise<boolean> {
 	}
 }
 
-async function registerClient(registrationEndpoint: string, label: string): Promise<string> {
+async function registerClient(registrationEndpoint: string, label: string, scope?: string): Promise<string> {
 	validatedHttpsUrl(registrationEndpoint, "Registration endpoint");
 	const body = {
 		client_name: label,
@@ -244,6 +283,8 @@ async function registerClient(registrationEndpoint: string, label: string): Prom
 		grant_types: ["authorization_code", "refresh_token"],
 		response_types: ["code"],
 		token_endpoint_auth_method: "none",
+		// The scope the client will ask for, which servers like Clerk check against at registration.
+		...(scope ? { scope } : {}),
 	};
 	const data = (await fetchJson(registrationEndpoint, {
 		method: "POST",
@@ -258,6 +299,29 @@ async function registerClient(registrationEndpoint: string, label: string): Prom
 
 type CallbackResult = { code: string; state: string } | null;
 
+/** What an authorization server's `error` means, as the end of "<label> refused the sign-in: …". */
+const OAUTH_REFUSALS: Readonly<Record<string, string>> = {
+	invalid_scope: "it does not allow the access Relay asked for",
+	access_denied: "the sign-in was declined",
+	unauthorized_client: "it does not let Relay sign in this way",
+	invalid_request: "it did not accept the sign-in request",
+	unsupported_response_type: "it does not support the sign-in Relay uses",
+	server_error: "it had an error of its own",
+	temporarily_unavailable: "it is busy; try again in a moment",
+};
+
+/**
+ * A refused sign-in in plain words, for the browser's page and the line in the terminal: "Higgsfield refused the
+ * sign-in: it does not allow the access Relay asked for (invalid_scope)." The error code is kept only when it is one
+ * (lower-case letters and underscores); anything else the address carried is not repeated.
+ */
+export function describeOAuthRefusal(label: string, error: string): string {
+	const code = /^[a-z_]{1,64}$/.test(error) ? error : "unknown_error";
+	const name = label ? `${label.charAt(0).toUpperCase()}${label.slice(1)}` : "The server";
+	const why = OAUTH_REFUSALS[code];
+	return why ? `${name} refused the sign-in: ${why} (${code}).` : `${name} refused the sign-in (${code}).`;
+}
+
 async function startCallbackServer(
 	label: string,
 	callbackHost: string,
@@ -266,9 +330,12 @@ async function startCallbackServer(
 	redirectUri: string;
 	cancel: () => void;
 	waitForCode: () => Promise<CallbackResult>;
+	/** The refusal the browser came back with (`?error=`), in plain words, once it has. */
+	refusal: () => string | undefined;
 }> {
 	const { createServer } = await import("node:http");
 	let settle: ((value: CallbackResult) => void) | undefined;
+	let refused: string | undefined;
 	const waitPromise = new Promise<CallbackResult>((resolve) => {
 		let settled = false;
 		settle = (value) => {
@@ -291,7 +358,8 @@ async function startCallbackServer(
 		const state = url.searchParams.get("state");
 		res.writeHead(error || !code ? 400 : 200, { "Content-Type": "text/html; charset=utf-8" });
 		if (error) {
-			res.end(oauthErrorHtml(`${label} authentication failed.`, `Error: ${error}`));
+			refused = describeOAuthRefusal(label, error);
+			res.end(oauthErrorHtml(refused));
 			settle?.(null);
 			return;
 		}
@@ -326,6 +394,7 @@ async function startCallbackServer(
 					redirectUri: redirectUriFor(port),
 					cancel: () => settle?.(null),
 					waitForCode: () => waitPromise,
+					refusal: () => refused,
 				};
 			}
 			lastError = `port ${port} in use`;
@@ -444,14 +513,22 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 				);
 			}
 			callbacks.onProgress?.("Registering OAuth client…");
-			clientId = await registerClient(meta.registration_endpoint, `Relay (${label})`);
+			// Registered with the scope only when it is the server's own (or configured): an authorization server's
+			// whole list is no better a registration than none, and Linear and Notion register as they always have.
+			clientId = await registerClient(
+				meta.registration_endpoint,
+				`Relay (${label})`,
+				config.scopes ?? discovery.scope,
+			);
 		}
 
 		const { verifier, challenge } = await generatePKCE();
 		// `state` must be independent of the PKCE verifier — the verifier is the
 		// secret used at token exchange, while `state` is echoed on the redirect URL.
 		const state = randomState();
-		const scope = config.scopes ?? meta.scopes_supported?.join(" ");
+		// MCP authorization's scope selection: configured, else what the MCP server asks for (its challenge, then its
+		// protected-resource metadata), and only as a last resort everything the authorization server lists.
+		const scope = config.scopes ?? discovery.scope ?? meta.scopes_supported?.join(" ");
 		const cb = await startCallbackServer(label, callbackHost);
 		try {
 			const authParams = new URLSearchParams({
@@ -505,10 +582,15 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): OAuthProviderInt
 						return null;
 					});
 				const fromCallback = await cb.waitForCode();
+				// The browser came back refused: that is the answer, not a reason to wait for a pasted code.
+				const refusal = cb.refusal();
+				if (!fromCallback && refusal) throw new Error(refusal);
 				result = fromCallback ?? (await manual);
 				if (!result && manualError) throw manualError;
 			} else {
 				result = await cb.waitForCode();
+				const refusal = cb.refusal();
+				if (!result && refusal) throw new Error(refusal);
 				if (!result) {
 					const input = await callbacks.onPrompt({
 						message: "Paste the authorization code or full redirect URL:",

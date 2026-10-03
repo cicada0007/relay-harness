@@ -156,6 +156,36 @@ describe("relay mcp add, for a server that signs in", () => {
 		expect(lines.join("\n")).not.toContain("path-secret-1");
 	});
 
+	it("says the server's refusal as it is, in one plain line", async () => {
+		const authStorage = AuthStorage.create(join(root, "auth.json"));
+		const lines: string[] = [];
+		const signIns = new BackgroundSignIns({
+			authStorage,
+			noBrowser: () => undefined,
+			// The browser comes back refused, as Higgsfield's did for a scope it does not allow.
+			openUrl: (url) => {
+				const params = new URL(url).searchParams;
+				void realFetch(`${params.get("redirect_uri")}?error=invalid_scope&state=${params.get("state")}`).catch(
+					() => undefined,
+				);
+			},
+		});
+		const code = await signInAddedMcpServer({
+			name: "higgsfield",
+			url: RESOURCE,
+			authStorage,
+			agentDir: root,
+			signIns,
+			onInterrupt: () => () => undefined,
+			log: (line) => lines.push(line),
+			error: (line) => lines.push(`error: ${line}`),
+		});
+		expect(code).toBe(1);
+		expect(lines.at(-1)).toBe(
+			"error: Higgsfield refused the sign-in: it does not allow the access Relay asked for (invalid_scope). higgsfield is saved and needs a sign-in: run /mcp login higgsfield in relay.",
+		);
+	});
+
 	it("stops cleanly on Ctrl-C and leaves the server saved for a later sign-in", async () => {
 		const authStorage = AuthStorage.create(join(root, "auth.json"));
 		const lines: string[] = [];
