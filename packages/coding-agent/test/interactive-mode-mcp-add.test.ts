@@ -107,7 +107,7 @@ describe("/mcp add with no auth flag, for a server that signs in", () => {
 		const open = harness("success");
 		await open.handleMcpCommand("add open --url https://mcp.example.com/mcp");
 		expect(open.login).not.toHaveBeenCalled();
-		expect(open.events.at(-1)).toBe('status: Added MCP server "open" (http). Available next turn through mcp.');
+		expect(open.events.at(-1)).toBe("status: Connected open. It answers with 2 tools.");
 		network.detected = { kind: "oauth" };
 		const flagged = harness("success");
 		await flagged.handleMcpCommand("add remote --url https://mcp.example.com/mcp --oauth");

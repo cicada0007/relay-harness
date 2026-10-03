@@ -9844,9 +9844,11 @@ export class InteractiveMode {
 				const successMessage =
 					verb === "removed"
 						? `Removed MCP server "${name}" (${transport}). It is no longer available through mcp.`
-						: usesOAuth
-							? `${verb === "replaced" ? "Replaced" : "Added"} MCP server "${name}" (${transport}). ${hasMcpProviderRefresh ? "Run" : "Restart Relay, then run"} /mcp login ${name} to connect.`
-							: `${verb === "replaced" ? "Replaced" : "Added"} MCP server "${name}" (${transport}). Available next turn through mcp.`;
+						: result.answers !== undefined
+							? `Connected ${name}. It answers with ${result.answers} ${result.answers === 1 ? "tool" : "tools"}.`
+							: usesOAuth
+								? `${verb === "replaced" ? "Replaced" : "Added"} MCP server "${name}" (${transport}). ${hasMcpProviderRefresh ? "Run" : "Restart Relay, then run"} /mcp login ${name} to connect.`
+								: `${verb === "replaced" ? "Replaced" : "Added"} MCP server "${name}" (${transport}). Available next turn through mcp.`;
 				await this.reloadAfterMcpChange(usesOAuth ? successMessage : result.message, successMessage);
 			} else if (result.action === "list") {
 				const builtins = BUILTIN_MCP_CATALOG.map(
