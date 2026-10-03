@@ -5,6 +5,7 @@ import { CONFIG_DIR_NAME } from "../src/config.js";
 import type { McpAuthDetection } from "../src/core/connections/mcp-probe.js";
 import {
 	formatMcpServer,
+	MCP_USAGE,
 	mcpNameFromUrl,
 	parseMcpAddArgs,
 	runMcpManagementCommand,
@@ -79,7 +80,7 @@ describe("MCP management commands", () => {
 		});
 		const signsIn = await add("signs-in", { kind: "oauth" });
 		expect(signsIn.message).toBe(
-			'Added MCP server "signs-in". It signs in: run /mcp login signs-in in relay to connect.',
+			'Added MCP server "signs-in". It signs in: run relay mcp login signs-in to connect.',
 		);
 		expect(signsIn.serverChange?.usesOAuth).toBe(true);
 		// A terminal with a person at it signs in right after; the reply above is for a script.
@@ -127,6 +128,21 @@ describe("MCP management commands", () => {
 			},
 		);
 		expect(asked).toEqual([]);
+	});
+
+	it("lists every subcommand with an example when the command is not one", async () => {
+		const manager = SettingsManager.inMemory({});
+		await expect(runMcpManagementCommand(["frobnicate"], manager)).rejects.toThrow(MCP_USAGE);
+		for (const line of [
+			"relay mcp add --url https://mcp.deepwiki.com/mcp",
+			"relay mcp login higgsfield",
+			"relay mcp logout higgsfield",
+			"relay mcp list",
+			"relay mcp get deepwiki",
+			"relay mcp remove deepwiki",
+		]) {
+			expect(MCP_USAGE).toContain(line);
+		}
 	});
 
 	it("makes a name from the address when none is given", () => {
@@ -191,7 +207,7 @@ describe("MCP management commands", () => {
 			"Name the server: relay mcp add <name> -- <command> [args...]",
 		);
 		await expect(run("--url", "https://mcp.linear.app/mcp")).rejects.toThrow(
-			"Linear is built in to relay: connect it with /mcp login linear inside relay. To add this address as another server, name it: relay mcp add my-linear --url https://mcp.linear.app/…",
+			"Linear is built in to relay: connect it with relay mcp login linear. To add this address as another server, name it: relay mcp add my-linear --url https://mcp.linear.app/…",
 		);
 		for (const attempt of [run("Deep Wiki", "--url", "https://mcp.deepwiki.com/sse?key=sekrit")]) {
 			await attempt.catch((error: Error) => expect(error.message).not.toContain("sekrit"));

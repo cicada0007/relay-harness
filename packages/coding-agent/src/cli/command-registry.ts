@@ -565,7 +565,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["mcp"],
-		usage: "mcp <add|list|get|remove>",
+		usage: "mcp <add|login|logout|list|get|remove>",
 		summary: "Manage user MCP servers",
 	},
 	{
@@ -574,6 +574,19 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Add an HTTP or stdio MCP server",
 		description:
 			"The name is optional: without one, it is made from the address (mcp.deepwiki.com → deepwiki). An older SSE address (…/sse) is swapped for the server's current one (…/mcp) when it answers there. With only --url, the server is asked what it needs before it is saved: one that answers is added as it is, one that offers a sign-in is added and signed in to here (the page opens in your browser; from a script, /mcp login does it later), and one that wants a token, or does not answer, is not added, with the reason. --bearer-token-env-var, --oauth or --no-auth says it instead. For stdio, use: mcp add <name> [--cwd <dir>] [--env CHILD=SOURCE] -- <command> [args...]",
+	},
+	{
+		path: ["mcp", "login"],
+		usage: "mcp login <name>",
+		summary: "Sign in to an MCP server: opens its sign-in in your browser and waits",
+		description:
+			"The same sign-in relay mcp add runs for a server that signs in: it waits up to 10 minutes, Ctrl-C stops waiting and keeps the server, and it ends with the server's tools once it is connected. Run it at a terminal; a script is told to.",
+		examples: ["mcp login higgsfield", "mcp login linear"],
+	},
+	{
+		path: ["mcp", "logout"],
+		usage: "mcp logout <name>",
+		summary: "Remove an MCP server's sign-in, keeping the server",
 	},
 	{
 		path: ["mcp", "list"],

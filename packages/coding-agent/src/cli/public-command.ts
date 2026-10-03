@@ -478,6 +478,7 @@ async function runMcp(args: string[]): Promise<PublicCommandResult> {
 	return finish(
 		await runMcpCli(args, {
 			manage: (argv) => runMcpManagementCommand(argv, settingsManager, authStorage),
+			servers: () => settingsManager.getGlobalMcpServers(),
 			authStorage,
 			interactive: personAtTerminal(),
 		}),

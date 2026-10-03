@@ -580,7 +580,9 @@ async function signInMcpServer(
 	if (!config && !catalog) return refused(`There is no MCP server called ${name} on ${machine}.`);
 	if (config?.type === "stdio") return refused(`${name} runs on ${machine} itself and has no sign-in.`);
 	if (config && catalog)
-		return refused(`${name} is set up in the terminal on ${machine}; sign in there with /mcp login ${name}.`);
+		return refused(
+			`${name} is set up in the terminal on ${machine}; sign in there with ${APP_NAME} mcp login ${name}.`,
+		);
 	if (config?.type === "http" && config.oauth !== true) {
 		return refused(`${name} ${config.bearerTokenEnvVar ? "uses a token" : "needs no sign-in"}, not a sign-in.`);
 	}
@@ -589,7 +591,7 @@ async function signInMcpServer(
 	}
 	const noBrowser = noBrowserHere(deps.env);
 	if (noBrowser) {
-		return refused(`${prefix}${noBrowser} Sign in to ${label} on ${machine} with /mcp login ${name} in ${APP_NAME}.`);
+		return refused(`${prefix}${noBrowser} Sign in to ${label} on ${machine} with ${APP_NAME} mcp login ${name}.`);
 	}
 	const started = await deps.signIns.start(`mcp:${name}`, async (end: SignInEnd) => {
 		let message: string;

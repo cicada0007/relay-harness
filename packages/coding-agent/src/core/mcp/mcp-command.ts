@@ -12,6 +12,17 @@ import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 
 export type McpManagementAction = "add" | "list" | "get" | "remove";
 
+/** Every `relay mcp` subcommand, one example each; the same forms work after /mcp inside relay. */
+export const MCP_USAGE = [
+	`Usage: ${APP_NAME} mcp <command> (the same after /mcp inside ${APP_NAME}):`,
+	`  ${APP_NAME} mcp add --url https://mcp.deepwiki.com/mcp   add a server; a name is optional`,
+	`  ${APP_NAME} mcp login higgsfield                         sign in to a server`,
+	`  ${APP_NAME} mcp logout higgsfield                        sign out, keeping the server`,
+	`  ${APP_NAME} mcp list                                     list the servers`,
+	`  ${APP_NAME} mcp get deepwiki                             show one server`,
+	`  ${APP_NAME} mcp remove deepwiki                          remove a server`,
+].join("\n");
+
 export interface McpManagementResult {
 	action: McpManagementAction;
 	message: string;
@@ -113,7 +124,7 @@ export async function runMcpManagementCommand(
 			answers !== undefined
 				? ` It answers with ${answers} ${answers === 1 ? "tool" : "tools"}.`
 				: detect && usesOAuth
-					? ` It signs in: run /mcp login ${name} in ${APP_NAME} to connect.`
+					? ` It signs in: run ${APP_NAME} mcp login ${name} to connect.`
 					: "";
 		return {
 			action,
@@ -130,7 +141,7 @@ export async function runMcpManagementCommand(
 			},
 		};
 	}
-	throw new Error("Usage: mcp <add|list|get|remove>.");
+	throw new Error(MCP_USAGE);
 }
 
 /**
@@ -322,7 +333,7 @@ function addName(given: string | undefined, url: string | undefined): string {
 		}
 		if (getCatalogEntry(given)) {
 			throw new Error(
-				`MCP server name "${given}" is reserved for a built-in integration. Connect that one with /mcp login ${given} inside ${APP_NAME}, or give this server another name.`,
+				`MCP server name "${given}" is reserved for a built-in integration. Connect that one with ${APP_NAME} mcp login ${given}, or give this server another name.`,
 			);
 		}
 		return given;
@@ -331,7 +342,7 @@ function addName(given: string | undefined, url: string | undefined): string {
 	const catalog = getCatalogEntry(derived);
 	if (catalog) {
 		throw new Error(
-			`${catalog.label} is built in to ${APP_NAME}: connect it with /mcp login ${derived} inside ${APP_NAME}. To add this address as another server, name it: ${APP_NAME} mcp add my-${derived} --url ${shownUrl(url ?? "")}`,
+			`${catalog.label} is built in to ${APP_NAME}: connect it with ${APP_NAME} mcp login ${derived}. To add this address as another server, name it: ${APP_NAME} mcp add my-${derived} --url ${shownUrl(url ?? "")}`,
 		);
 	}
 	return derived;
