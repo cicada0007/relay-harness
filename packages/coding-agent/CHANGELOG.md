@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.110] - 2026-10-03
+
+- Added `relay mcp login <name>`, the sign-in `relay mcp add` runs, for a server already added (Linear and Notion too): it opens in your browser, waits up to 10 minutes (Ctrl-C stops waiting and keeps the server), and ends "Connected <name>. It answers with N tools."; a script is told what to run instead. Added `relay mcp logout <name>`, which removes the sign-in and keeps the server.
+- Changed `relay mcp` with a command it does not know to list every subcommand with an example, and the replies that said to run `/mcp login <name>` in relay to say `relay mcp login <name>`.
+
 ## [0.6.109] - 2026-10-03
 
 - Changed `relay mcp add --url <url>` and `/mcp add --url <url>` to need no name: it is made from the address (`mcp.deepwiki.com` → `deepwiki`) and said first ("Adding it as deepwiki."). A taken name, a missing address or a name Relay cannot use is refused with the exact command to type instead.
