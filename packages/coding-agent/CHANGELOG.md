@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.108] - 2026-10-03
+
+- Changed adding an MCP server from relayevals.com or `relay mcp add --url` to work out by itself whether it needs a sign-in: only a name and the server's address are needed. A server that answers is added and checked; one that offers OAuth is added and its sign-in opens in this machine's browser, from relayevals.com or right in `relay mcp add` and `/mcp add` inside relay, which wait for it and say "Connected <name>. It answers with N tools." (a script is told to run `/mcp login` instead); one that wants a token, cannot be reached or is not an MCP server is not added, and the answer says why without repeating the address's path or query. `--oauth`, `--bearer-token-env-var` and the new `--no-auth` still say it outright.
+- Changed relayevals.com's answers to arrive within a few seconds of the Mac applying a change: a sync that brought commands is followed at once by one that carries their results, instead of waiting for the next regular sync (about 40 seconds). At most once every 100 seconds, so a busy machine stays at 18 of relayevals.com's 20 syncs per 5 minutes; a second batch within that time is answered at the 20-second floor. The site's sync interval is honoured down to that floor and never below it.
+- Changed `/mcp add` in the terminal to end with "Connected <name>. It answers with N tools." for a server that needs no sign-in, as `relay mcp add` and relayevals.com say.
+
 ## [0.6.107] - 2026-10-03
 
 - Added `relay remote on --share-chats`, which lists this machine's chats in the relayevals.com control room: each chat's title (from its name or first line), folder name, model, status, cost and times, never its messages, tool output, code, diffs or paths. `relay remote off --share-chats` stops it, and `relay remote status` shows it.
