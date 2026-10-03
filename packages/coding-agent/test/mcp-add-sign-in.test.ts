@@ -85,6 +85,29 @@ describe("relay mcp add, for a server that signs in", () => {
 		expect(signIn).not.toHaveBeenCalled();
 	});
 
+	it("says the name it made and the address it used before anything else", async () => {
+		const lines: string[] = [];
+		await runMcpCli(["add", "--url", "https://mcp.deepwiki.com/sse"], {
+			manage: async () => ({
+				action: "add",
+				message: 'Added MCP server "deepwiki". It answers with 2 tools.',
+				changed: true,
+				notes: [
+					"Adding it as deepwiki.",
+					"Using https://mcp.deepwiki.com/mcp: …/sse is the older kind of MCP address, which Relay does not use.",
+				],
+			}),
+			authStorage: AuthStorage.inMemory(),
+			interactive: true,
+			log: (line) => lines.push(line),
+		});
+		expect(lines).toEqual([
+			"Adding it as deepwiki.",
+			"Using https://mcp.deepwiki.com/mcp: …/sse is the older kind of MCP address, which Relay does not use.",
+			'Added MCP server "deepwiki". It answers with 2 tools.',
+		]);
+	});
+
 	it("signs in right there when a person is at the terminal", async () => {
 		const lines: string[] = [];
 		const signIn = vi.fn(async () => 0);

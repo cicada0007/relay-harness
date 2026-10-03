@@ -9836,9 +9836,10 @@ export class InteractiveMode {
 				const { name, transport, verb, usesOAuth } = result.serverChange;
 				const hasMcpProviderRefresh = this.uiServices.refreshMcpProviders !== undefined;
 				this.uiServices.refreshMcpProviders?.();
+				const notes = result.notes && result.notes.length > 0 ? `${result.notes.join("\n")}\n` : "";
 				if (result.signInNext) {
 					// One step: added with no auth flag, the server turned out to sign in, so the sign-in runs now.
-					await this.signInAfterMcpAdd(result.signInNext, verb === "replaced" ? "Replaced" : "Added");
+					await this.signInAfterMcpAdd(result.signInNext, verb === "replaced" ? "Replaced" : "Added", notes);
 					return;
 				}
 				const successMessage =
@@ -9849,7 +9850,10 @@ export class InteractiveMode {
 							: usesOAuth
 								? `${verb === "replaced" ? "Replaced" : "Added"} MCP server "${name}" (${transport}). ${hasMcpProviderRefresh ? "Run" : "Restart Relay, then run"} /mcp login ${name} to connect.`
 								: `${verb === "replaced" ? "Replaced" : "Added"} MCP server "${name}" (${transport}). Available next turn through mcp.`;
-				await this.reloadAfterMcpChange(usesOAuth ? successMessage : result.message, successMessage);
+				await this.reloadAfterMcpChange(
+					`${notes}${usesOAuth ? successMessage : result.message}`,
+					`${notes}${successMessage}`,
+				);
 			} else if (result.action === "list") {
 				const builtins = BUILTIN_MCP_CATALOG.map(
 					(entry) => `${entry.label} (${entry.server}): ${isAuthed(entry.server) ? "connected" : "not connected"}`,
@@ -9869,11 +9873,15 @@ export class InteractiveMode {
 	 * The `/mcp login` flow for a server `/mcp add` just saved, then a real check of it: "Connected <name>. It answers
 	 * with N tools." A sign-in that does not finish leaves the server saved, and says how to sign in later.
 	 */
-	private async signInAfterMcpAdd(next: { name: string; url: string }, verb: "Added" | "Replaced"): Promise<void> {
+	private async signInAfterMcpAdd(
+		next: { name: string; url: string },
+		verb: "Added" | "Replaced",
+		notes = "",
+	): Promise<void> {
 		const { name, url } = next;
 		// Registered here as well, so the sign-in finds it whatever this host's provider refresh does.
 		registerOAuthProvider(createMcpOAuthProvider({ server: name, label: name, url }));
-		this.showStatus(`${verb} MCP server "${name}". It signs in: opening its sign-in…`);
+		this.showStatus(`${notes}${verb} MCP server "${name}". It signs in: opening its sign-in…`);
 		const login = await this.createAuthFlows().runMcpLogin(name, name);
 		if (login.status !== "success") {
 			this.showWarning(`MCP server "${name}" is saved, but not signed in. Run /mcp login ${name} to connect.`);

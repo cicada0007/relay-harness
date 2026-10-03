@@ -109,6 +109,8 @@ export async function runMcpCli(args: string[], deps: McpCliDeps): Promise<numbe
 	const result = await deps.manage(args);
 	// relayevals.com lists this machine's MCP servers: the sync agent sends the change now rather than on its timer.
 	if (result.changed) nudgeRemoteSync("connections");
+	// First what was worked out for the person: the name made from the address, the current address used.
+	for (const note of result.notes ?? []) log(note);
 	const next = result.signInNext;
 	if (!next || !deps.interactive) {
 		log(result.message);

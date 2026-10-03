@@ -893,7 +893,7 @@ describe("what the dashboard is sent", () => {
 
 describe("adding a server with nothing but its name and address (auth: auto)", () => {
 	/** Everything a server's address could leak through after a refusal or an add: never its path or query. */
-	const leakCheck = async (secret: string) => {
+	const leakCheck = async (secret: string, shownAddress?: string) => {
 		const block = await readFleetConnections({
 			agentDir: scratch.agentDir,
 			services: scratch.deps.connections!,
@@ -905,7 +905,9 @@ describe("adding a server with nothing but its name and address (auth: auto)", (
 			JSON.stringify(readNotices(scratch.agentDir)),
 		]) {
 			expect(text).not.toContain(secret);
-			expect(text).not.toContain("/mcp");
+			// The one path ever said is a current address's own "/mcp", when an older SSE one was swapped for it.
+			expect(shownAddress ? text.replaceAll(shownAddress, "") : text).not.toContain("/mcp");
+			expect(text).not.toContain("/sse?");
 		}
 	};
 
@@ -1050,6 +1052,50 @@ describe("adding a server with nothing but its name and address (auth: auto)", (
 		expect(scratch.authStorage.get("mcp:demo")).toMatchObject({ type: "oauth", endpoint: resource });
 		expect(readMcpChecks(scratch.agentDir).demo).toMatchObject({ status: "connected", tools: 2 });
 		expect(readNotices(scratch.agentDir).at(-1)?.text).toBe("relayevals.com: demo signed in and working (2 tools)");
+		await leakCheck("abc-secret-123");
+	});
+
+	it("adds an older SSE address at the server's current one, and says so with the origin only", async () => {
+		const server = await startFakeMcpServer({ tools: 3, path: "/sse?key=abc-secret-123" });
+		fakes.push(server);
+		const result = await apply(command("mcp.add", mcpAdd("docs", server.url, "auto")));
+		const shown = `${server.origin}/mcp`;
+		expect(result).toEqual({
+			status: "applied",
+			message: `Using ${shown}: …/sse is the older kind of MCP address, which Relay does not use. Added docs. It answers with 3 tools.`,
+			keep: [shown, "…/sse"],
+		});
+		expect(scratch.settingsManager.getGlobalMcpServers()?.docs).toEqual({
+			type: "http",
+			url: `${server.origin}/mcp?key=abc-secret-123`,
+		});
+		// The ack as relayevals.com gets it: the address and "…/sse" kept, nothing else of the path or the query.
+		const [ack] = fleetAcks([{ id: "fc_00000000000000000000000d", ...result, at: 1 }]);
+		expect(ack?.message).toBe(result.message);
+		await leakCheck("abc-secret-123", shown);
+	});
+
+	it("refuses an address that only offers the older SSE kind, and saves nothing", async () => {
+		const sseOnly = createServer((request, response) => {
+			request.resume();
+			response.writeHead(405).end();
+		});
+		await new Promise<void>((resolve) => sseOnly.listen(0, "127.0.0.1", () => resolve()));
+		fakes.push({
+			url: "",
+			origin: "",
+			requests: [],
+			close: () => new Promise((resolve) => sseOnly.close(() => resolve())),
+		});
+		const port = (sseOnly.address() as AddressInfo).port;
+		const result = await apply(
+			command("mcp.add", mcpAdd("old", `http://127.0.0.1:${port}/sse?key=abc-secret-123`, "auto")),
+		);
+		expect(result).toEqual({
+			status: "refused",
+			message: `127.0.0.1:${port} only offers the older SSE kind of MCP address, which Relay does not support yet.`,
+		});
+		expect(scratch.settingsManager.getGlobalMcpServers()).toBeUndefined();
 		await leakCheck("abc-secret-123");
 	});
 

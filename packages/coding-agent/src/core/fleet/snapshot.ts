@@ -62,6 +62,8 @@ const QUEUE_KEY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const TASK_ID = /^t\d{4,}$/;
 const RUN_ID = /^[A-Za-z0-9-]+$/;
 const COMMAND_ID = /^fc_[0-9a-f]{24}$/;
+/** An MCP server's current address as a reply shows it (`shownMcpAddress`): origin, then `/mcp` or `/…/mcp`. */
+const SHOWN_MCP_ADDRESS = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/(?:…\/)?mcp$/u;
 const PULL_REQUEST = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/;
 
 export type FleetAutonomy = "observe" | "propose" | "deliver" | "merge";
@@ -941,8 +943,12 @@ export function fleetAcks(acks: readonly FleetAck[]): FleetAck[] {
 		.sort((left, right) => left.at - right.at)
 		.slice(-FLEET_LIMITS.acks)
 		.map((ack) => {
-			// Only a repository's owner/name is ever kept: the shape the command's own scope was checked against.
-			const keep = (ack.keep ?? []).filter((word) => QUEUE_KEY.test(word) && word.length <= 120);
+			// Only what is safe whatever the machine says: a repository's owner/name, the shape the command's own scope
+			// was checked against, and an MCP server's current address as the ack names it (its origin and /mcp, never
+			// another path or a query), with the older address's "…/sse".
+			const keep = (ack.keep ?? []).filter(
+				(word) => word.length <= 120 && (QUEUE_KEY.test(word) || SHOWN_MCP_ADDRESS.test(word) || word === "…/sse"),
+			);
 			const message = ack.message === undefined ? "" : sanitizeLine(ack.message, 300, keep);
 			return { id: ack.id, status: ack.status, ...(message ? { message } : {}), at: ack.at };
 		});
