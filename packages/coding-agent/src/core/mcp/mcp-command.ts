@@ -1,6 +1,7 @@
 import { getCatalogEntry } from "@relay/ai/mcp";
-import { getAgentDir } from "../../config.js";
+import { APP_NAME, getAgentDir } from "../../config.js";
 import { mcpTokenEnvName, removeEnvironmentValue } from "../connections/environment.js";
+import { detectMcpAuth, type McpAuthDetection } from "../connections/mcp-probe.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 
 export type McpManagementAction = "add" | "list" | "get" | "remove";
@@ -15,6 +16,10 @@ export interface McpManagementResult {
 		verb: "added" | "replaced" | "removed";
 		usesOAuth: boolean;
 	};
+	/** Asked with no auth flag, the server turned out to sign in: a terminal with a person at it signs in now. */
+	signInNext?: { name: string; url: string };
+	/** Asked with no auth flag, the server answered without a credential, with this many tools. */
+	answers?: number;
 }
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -31,6 +36,8 @@ export async function runMcpManagementCommand(
 	authStorage?: McpCredentialStore,
 	/** Where the environment store is: a token saved for the server from relayevals.com goes with it. */
 	agentDir: string = getAgentDir(),
+	/** How an http server added with no auth flag is asked what it needs; tests stand in for the network. */
+	options: { detect?: (url: string) => Promise<McpAuthDetection> } = {},
 ): Promise<McpManagementResult> {
 	const action = args[0];
 	if (action === "list") {
@@ -67,35 +74,80 @@ export async function runMcpManagementCommand(
 		};
 	}
 	if (action === "add") {
-		const { name, config, force } = parseMcpAddArgs(args.slice(1));
+		const { name, config: parsed, force, detect } = parseMcpAddArgs(args.slice(1));
 		const replaced = settingsManager.getGlobalMcpServers()?.[name] !== undefined;
 		if (replaced && !force) {
 			throw new Error(`MCP server "${name}" already exists. Use --force to replace it.`);
+		}
+		// No auth flag: the server is asked what it needs, before anything is saved (`detectMcpAuth`).
+		let config = parsed;
+		let answers: number | undefined;
+		if (detect && parsed.type === "http") {
+			const found = await (options.detect ?? ((url: string) => detectMcpAuth(url)))(parsed.url);
+			config = detectedConfig(name, parsed, found);
+			if (found.kind === "none") answers = found.tools;
 		}
 		// Any add may repoint a name an authored skill resolves by (e.g. slack); a stored token must never replay there.
 		// Verified drop first: every partial failure lands on re-login, never on old-token-with-new-URL.
 		dropServerCredentials(name, authStorage);
 		settingsManager.setGlobalMcpServer(name, config, force);
 		await flushGlobalSettings(settingsManager);
+		const usesOAuth = config.type === "http" && config.oauth === true;
+		const found =
+			answers !== undefined
+				? ` It answers with ${answers} ${answers === 1 ? "tool" : "tools"}.`
+				: detect && usesOAuth
+					? ` It signs in: run /mcp login ${name} in ${APP_NAME} to connect.`
+					: "";
 		return {
 			action,
-			message: `${replaced ? "Replaced" : "Added"} MCP server "${name}".`,
+			message: `${replaced ? "Replaced" : "Added"} MCP server "${name}".${found}`,
 			changed: true,
+			...(detect && usesOAuth && config.type === "http" ? { signInNext: { name, url: config.url } } : {}),
+			...(answers === undefined ? {} : { answers }),
 			serverChange: {
 				name,
 				transport: config.type,
 				verb: replaced ? "replaced" : "added",
-				usesOAuth: config.type === "http" && config.oauth === true,
+				usesOAuth,
 			},
 		};
 	}
 	throw new Error("Usage: mcp <add|list|get|remove>.");
 }
 
+/**
+ * What an http server added with no auth flag turned out to need, as the config to save; throws, in plain words and
+ * without the address's path or query, when it cannot be added that way.
+ */
+function detectedConfig(
+	name: string,
+	config: McpServerConfig & { type: "http" },
+	found: McpAuthDetection,
+): McpServerConfig {
+	const host = new URL(config.url).host;
+	switch (found.kind) {
+		case "none":
+			return config;
+		case "oauth":
+			return { ...config, oauth: true };
+		case "token":
+			throw new Error(
+				`${name} asks for a token. Save it with ${APP_NAME} env set NAME, then add the server again with --bearer-token-env-var NAME.`,
+			);
+		case "unreachable":
+			throw new Error(`Could not reach ${host}: ${found.reason}. Check the address.`);
+		case "not_mcp":
+			throw new Error(`${host} did not answer as an MCP server: ${found.reason}. Check the address.`);
+	}
+}
+
 export function parseMcpAddArgs(args: readonly string[]): {
 	name: string;
 	config: McpServerConfig;
 	force: boolean;
+	/** An http server with no auth flag: what it needs is asked of it before it is saved. */
+	detect?: true;
 } {
 	const name = validateName(args[0] ?? "");
 	if (getCatalogEntry(name)) {
@@ -107,6 +159,7 @@ export function parseMcpAddArgs(args: readonly string[]): {
 	let url: string | undefined;
 	let bearerTokenEnvVar: string | undefined;
 	let oauth = false;
+	let noAuth = false;
 	let force = false;
 	let cwd: string | undefined;
 	const env: Record<string, { env: string }> = Object.create(null);
@@ -116,8 +169,9 @@ export function parseMcpAddArgs(args: readonly string[]): {
 		const option = optionArgs[index]!;
 		if (option !== "--env" && seenOptions.has(option)) throw new Error(`Duplicate MCP add option: ${option}`);
 		seenOptions.add(option);
-		if (option === "--oauth" || option === "--force") {
+		if (option === "--oauth" || option === "--force" || option === "--no-auth") {
 			if (option === "--oauth") oauth = true;
+			else if (option === "--no-auth") noAuth = true;
 			else force = true;
 			continue;
 		}
@@ -142,7 +196,7 @@ export function parseMcpAddArgs(args: readonly string[]): {
 	}
 
 	if (separator !== -1) {
-		if (url || bearerTokenEnvVar || oauth) throw new Error("Stdio MCP servers cannot use HTTP options.");
+		if (url || bearerTokenEnvVar || oauth || noAuth) throw new Error("Stdio MCP servers cannot use HTTP options.");
 		if (commandArgs.length === 0 || !commandArgs[0]?.trim()) {
 			throw new Error("A command is required after --.");
 		}
@@ -162,10 +216,13 @@ export function parseMcpAddArgs(args: readonly string[]): {
 
 	if (cwd || Object.keys(env).length > 0) throw new Error("--cwd and --env require a stdio command after --.");
 	if (!url) throw new Error("Use --url <url> for HTTP or -- <command> [args...] for stdio.");
-	if (bearerTokenEnvVar && oauth) throw new Error("--oauth and --bearer-token-env-var cannot be combined.");
+	if ([Boolean(bearerTokenEnvVar), oauth, noAuth].filter(Boolean).length > 1) {
+		throw new Error("Use one of --oauth, --bearer-token-env-var and --no-auth, or none to have the server asked.");
+	}
 	return {
 		name,
 		force,
+		...(oauth || bearerTokenEnvVar || noAuth ? {} : { detect: true as const }),
 		config: {
 			type: "http",
 			url: validateHttpUrl(url),

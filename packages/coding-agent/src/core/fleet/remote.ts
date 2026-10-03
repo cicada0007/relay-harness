@@ -68,6 +68,19 @@ const MAX_SYNC_SECONDS = 3600;
  * request PRO-05's extension retry can make.
  */
 export const MIN_SYNC_GAP_MS = 20_000;
+
+/**
+ * THE ACK SYNC. A command from relayevals.com is applied within a second of the sync that brought it, but its result
+ * only travels with the next snapshot; on the regular timer that left the person watching the page for 40 seconds or
+ * more. So a sync whose reply carried commands is followed AT ONCE by one that carries their results, skipping the
+ * floor, once per `ACK_SKIP_WINDOW_MS` (100 s). A second batch inside that window gets its ack sync at the floor instead.
+ *
+ * THE BUDGET STILL HOLDS, WITH ROOM. relayevals.com takes 20 syncs per 5 minutes per machine. The floor alone allows
+ * at most 15 (one per 20 s); one skip per 100 s adds at most 3 (300 / 100), so 18 at worst, which leaves 2 for the
+ * extension retry (PRO-05, a second request at most once an hour) and for clock jitter. Not 60 s: that would be
+ * 15 + 5 = 20, the budget exactly, and one retry in a busy 5 minutes would be refused.
+ */
+export const ACK_SKIP_WINDOW_MS = 100_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_COMMANDS = 50;
 const MAX_LOG_BYTES = 1024 * 1024;
@@ -291,6 +304,8 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 	let held: HeldExtensions | undefined;
 	/** When the last attempt started, which is what the floor between syncs is measured from. */
 	let lastAttemptAt = 0;
+	/** When an ack sync last skipped the floor (`ACK_SKIP_WINDOW_MS`). */
+	let lastAckSkipAt = Number.NEGATIVE_INFINITY;
 	try {
 		while (!options.signal.aborted) {
 			const settings = await readRemoteSettings(agentDir);
@@ -339,7 +354,19 @@ export async function runRemoteLoop(options: RemoteLoopOptions): Promise<RemoteL
 				}
 				if (tick.applied > 0)
 					log(`applied or refused ${tick.applied} ${tick.applied === 1 ? "command" : "commands"}`);
-				waitSeconds = tick.nextSyncSeconds;
+				// The site's interval, down to the floor and never below it, whatever it asks.
+				waitSeconds = Math.max(tick.nextSyncSeconds, MIN_SYNC_GAP_MS / 1000);
+				if (tick.applied > 0) {
+					// Results to send: the ack sync (`ACK_SKIP_WINDOW_MS`). At once, the first time in the window.
+					const at = now();
+					if (at - lastAckSkipAt >= ACK_SKIP_WINDOW_MS) {
+						lastAckSkipAt = at;
+						continue;
+					}
+					// Again inside the window: at the floor, not on the timer.
+					await sleep(Math.max(0, MIN_SYNC_GAP_MS - (at - lastAttemptAt)), options.signal);
+					continue;
+				}
 			} else {
 				failures++;
 				if (tick.message !== lastError) log(`sync failed: ${tick.message}`);

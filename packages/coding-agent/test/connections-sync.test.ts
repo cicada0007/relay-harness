@@ -268,7 +268,8 @@ describe("connections through the sync loop", () => {
 			},
 		});
 		expect(end).toBe("aborted");
-		expect(fleet.posted).toHaveLength(2);
+		// The reply's commands were acked at once (the ack sync), then the loop waited the site's interval twice.
+		expect(fleet.posted).toHaveLength(3);
 		const [first, second] = fleet.posted.map((post) => post.body as FleetSnapshot);
 		expect(first?.connections?.key?.publicKey).toBe(loadOrCreateConnectionsKey(agentDir).publicKey);
 		expect(second?.acks.map((ack) => [ack.id, ack.status, ack.message])).toEqual([

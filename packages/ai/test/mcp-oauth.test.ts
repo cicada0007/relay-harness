@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMcpOAuthProvider } from "../src/mcp/oauth.js";
+import { createMcpOAuthProvider, mcpOAuthAvailable } from "../src/mcp/oauth.js";
 
 function jsonResponse(body: unknown, status = 200, headers?: Record<string, string>): Response {
 	return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
@@ -423,6 +423,34 @@ describe.sequential("MCP OAuth provider", () => {
 		} finally {
 			if (blockerBound) await new Promise<void>((resolve) => blocker.close(() => resolve()));
 		}
+	});
+
+	it("says whether a server's sign-in can run, by the same discovery, sending no credential", async () => {
+		const seen: Array<{ url: string; authorization: unknown }> = [];
+		const withMetadata = (registration: boolean) =>
+			vi.fn(async (input: unknown, init?: RequestInit): Promise<Response> => {
+				const url = urlOf(input);
+				seen.push({ url, authorization: (init?.headers as Record<string, string> | undefined)?.authorization });
+				const missing = absentPrm(input);
+				if (missing) return missing;
+				if (url === "https://srv.test/.well-known/oauth-authorization-server") {
+					return jsonResponse(registration ? ORIGIN_META : { ...ORIGIN_META, registration_endpoint: undefined });
+				}
+				return new Response("", { status: 404 });
+			});
+		vi.stubGlobal("fetch", withMetadata(true));
+		expect(await mcpOAuthAvailable(ORIGIN_URL)).toBe(true);
+		vi.stubGlobal("fetch", withMetadata(false));
+		expect(await mcpOAuthAvailable(ORIGIN_URL)).toBe(false);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response("", { status: 404 })),
+		);
+		expect(await mcpOAuthAvailable(ORIGIN_URL)).toBe(false);
+		// Plain http never signs in this way, so it is never asked.
+		expect(await mcpOAuthAvailable("http://127.0.0.1:9/mcp")).toBe(false);
+		expect(seen.every((request) => request.authorization === undefined)).toBe(true);
+		expect(seen.some((request) => request.url === ORIGIN_META.registration_endpoint)).toBe(false);
 	});
 
 	it("fails clearly when dynamic client registration is unavailable", async () => {

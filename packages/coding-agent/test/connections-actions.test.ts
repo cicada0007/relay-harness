@@ -7,6 +7,8 @@
 
 import { createPublicKey, verify } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerOAuthProvider, unregisterOAuthProvider } from "@relay/ai/oauth";
@@ -122,7 +124,7 @@ afterEach(async () => {
 const apply = (cmd: FleetCommand) => applyFleetCommand(cmd, { ...scratch.deps, receivedAt: Date.now() });
 const seal = (action: string, target: string, secret: string) => sealFor(scratch.publicKey, action, target, secret);
 /** A custom server's `mcp.add`, as the page sends it: the origin to show, the address and any token encrypted. */
-const mcpAdd = (name: string, url: string, auth: "oauth" | "bearer" | "none", token?: string) => ({
+const mcpAdd = (name: string, url: string, auth: "auto" | "oauth" | "bearer" | "none", token?: string) => ({
 	name,
 	auth,
 	origin: new URL(url).origin,
@@ -163,7 +165,7 @@ describe("connection commands are refused unless control is on", () => {
 			["connection.key.set", { provider: "openai" }, "not encrypted the way Relay encrypts one"],
 			["connection.key.set", { provider: "Open AI", sealed: {} }, "provider is not one"],
 			["mcp.add", { name: "Bad Name", url: "https://x.test/mcp", auth: "none" }, "lowercase letters"],
-			["mcp.add", { name: "docs", url: "https://x.test/mcp", auth: "token" }, "auth is oauth, bearer or none"],
+			["mcp.add", { name: "docs", url: "https://x.test/mcp", auth: "token" }, "auth is auto, oauth, bearer or none"],
 			[
 				"mcp.add",
 				{
@@ -886,5 +888,176 @@ describe("what the dashboard is sent", () => {
 			controlEnabled: false,
 		});
 		expect(after.mcp).toEqual([]);
+	});
+});
+
+describe("adding a server with nothing but its name and address (auth: auto)", () => {
+	/** Everything a server's address could leak through after a refusal or an add: never its path or query. */
+	const leakCheck = async (secret: string) => {
+		const block = await readFleetConnections({
+			agentDir: scratch.agentDir,
+			services: scratch.deps.connections!,
+			controlEnabled: true,
+		});
+		for (const text of [
+			JSON.stringify(block),
+			readFileSync(panelAuditFile(scratch.agentDir), "utf8"),
+			JSON.stringify(readNotices(scratch.agentDir)),
+		]) {
+			expect(text).not.toContain(secret);
+			expect(text).not.toContain("/mcp");
+		}
+	};
+
+	it("saves a server that answers without credentials, and says how many tools it has", async () => {
+		const server = await startFakeMcpServer({ tools: 3 });
+		fakes.push(server);
+		const result = await apply(command("mcp.add", mcpAdd("open", server.url, "auto")));
+		expect(result).toEqual({ status: "applied", message: "Added open. It answers with 3 tools." });
+		expect(scratch.settingsManager.getGlobalMcpServers()?.open).toEqual({ type: "http", url: server.url });
+		expect(readMcpChecks(scratch.agentDir).open).toMatchObject({ status: "connected", tools: 3 });
+		await leakCheck("secret-query-value");
+	});
+
+	it("treats a token sent with auto as a bearer server", async () => {
+		const server = await startFakeMcpServer({ token: MCP_TOKEN, tools: 2 });
+		fakes.push(server);
+		const result = await apply(command("mcp.add", mcpAdd("tokened", server.url, "auto", MCP_TOKEN)));
+		expect(result).toEqual({ status: "applied", message: "Added tokened. It answers with 2 tools." });
+		expect(scratch.settingsManager.getGlobalMcpServers()?.tokened).toMatchObject({
+			bearerTokenEnvVar: "RELAY_MCP_TOKENED_TOKEN",
+		});
+		expect(readEnvironmentStore(scratch.agentDir).global).toEqual({ RELAY_MCP_TOKENED_TOKEN: MCP_TOKEN });
+	});
+
+	it("refuses a server that wants a token it was not given, and saves nothing", async () => {
+		const strict = await startFakeMcpServer({ token: "the-only-token" });
+		fakes.push(strict);
+		const result = await apply(command("mcp.add", mcpAdd("strict", strict.url, "auto")));
+		expect(result).toEqual({ status: "refused", message: "strict asks for a token. Add it again with its token." });
+		expect(scratch.settingsManager.getGlobalMcpServers()).toBeUndefined();
+		expect(readEnvironmentStore(scratch.agentDir).global).toEqual({});
+		await leakCheck("secret-query-value");
+	});
+
+	it("says in plain words when nothing is there, or what is there is not an MCP server", async () => {
+		const closed = createServer();
+		await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", () => resolve()));
+		const port = (closed.address() as AddressInfo).port;
+		await new Promise<void>((resolve) => closed.close(() => resolve()));
+		const gone = await apply(
+			command("mcp.add", mcpAdd("gone", `http://127.0.0.1:${port}/mcp?key=abc-secret-123`, "auto")),
+		);
+		expect(gone).toEqual({
+			status: "refused",
+			message: `Could not reach 127.0.0.1:${port}: nothing is listening there. Check the address.`,
+		});
+		const web = createServer((_request, response) => response.writeHead(404).end("not here"));
+		await new Promise<void>((resolve) => web.listen(0, "127.0.0.1", () => resolve()));
+		fakes.push({
+			url: "",
+			origin: "",
+			requests: [],
+			close: () => new Promise((resolve) => web.close(() => resolve())),
+		});
+		const webPort = (web.address() as AddressInfo).port;
+		const notMcp = await apply(
+			command("mcp.add", mcpAdd("web", `http://127.0.0.1:${webPort}/mcp?key=abc-secret-123`, "auto")),
+		);
+		expect(notMcp).toEqual({
+			status: "refused",
+			message: `127.0.0.1:${webPort} did not answer as an MCP server: it answered 404. Check the address.`,
+		});
+		expect(scratch.settingsManager.getGlobalMcpServers()).toBeUndefined();
+		await leakCheck("abc-secret-123");
+	});
+
+	it("starts the sign-in for a server whose OAuth metadata and client registration are there", async () => {
+		const realFetch = globalThis.fetch;
+		const json = (body: unknown, status = 200) =>
+			new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+		const meta = {
+			issuer: "https://srv.test/tenant",
+			authorization_endpoint: "https://srv.test/authorize",
+			token_endpoint: "https://srv.test/token",
+			registration_endpoint: "https://srv.test/register",
+			scopes_supported: ["read"],
+		};
+		const resource = "https://srv.test/mcp/u/abc-secret-123";
+		// One stand-in for both: srv.test needs https, which no loopback server here has a certificate for. With
+		// \`withoutRegistration\`, the metadata has no registration endpoint, so the sign-in could not run.
+		const stub = (withoutRegistration: boolean) =>
+			vi.fn(async (input: unknown, init?: RequestInit): Promise<Response> => {
+				const url =
+					typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
+				if (url.startsWith("http://localhost") || url.startsWith("http://127.0.0.1")) return realFetch(url, init);
+				if (url === resource && (init?.method ?? "GET") === "GET") return new Response("", { status: 401 });
+				if (url.startsWith("https://srv.test/.well-known/oauth-protected-resource"))
+					return new Response("", { status: 404 });
+				if (url === "https://srv.test/.well-known/oauth-authorization-server") {
+					return json(withoutRegistration ? { ...meta, registration_endpoint: undefined } : meta);
+				}
+				if (url === meta.registration_endpoint) return json({ client_id: "relay-client" });
+				if (url === meta.token_endpoint) {
+					return json({
+						access_token: "oauth-access-secret",
+						refresh_token: "oauth-refresh-secret",
+						expires_in: 3600,
+					});
+				}
+				if (url === resource && init?.method === "POST") {
+					const message = JSON.parse(String(init.body)) as { id?: number; method: string };
+					if ((init.headers as Record<string, string>).authorization !== "Bearer oauth-access-secret") {
+						return new Response("", { status: 401 });
+					}
+					if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
+					if (message.method === "initialize") {
+						return json({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18" } });
+					}
+					return json({ jsonrpc: "2.0", id: message.id, result: { tools: [{ name: "a" }, { name: "b" }] } });
+				}
+				if ((init?.method ?? "GET") === "DELETE") return new Response(null, { status: 200 });
+				return new Response("", { status: 404 });
+			});
+		vi.stubGlobal("fetch", stub(true));
+		const noRegistration = await apply(command("mcp.add", mcpAdd("demo", resource, "auto")));
+		expect(noRegistration).toEqual({
+			status: "refused",
+			message: "demo asks for a token. Add it again with its token.",
+		});
+		expect(scratch.settingsManager.getGlobalMcpServers()).toBeUndefined();
+
+		vi.stubGlobal("fetch", stub(false));
+		scratch.signIns = new BackgroundSignIns({
+			authStorage: scratch.authStorage,
+			noBrowser: () => undefined,
+			openUrl: (url) => {
+				const params = new URL(url).searchParams;
+				void realFetch(`${params.get("redirect_uri")}?code=the-code&state=${params.get("state")}`).catch(
+					() => undefined,
+				);
+			},
+		});
+		scratch.deps = { ...scratch.deps, connections: { ...scratch.deps.connections!, signIns: scratch.signIns } };
+		const result = await apply(command("mcp.add", mcpAdd("demo", resource, "auto")));
+		expect(result).toEqual({
+			status: "applied",
+			message: "Added demo. Opened demo sign-in in the browser on studio. Finish it there.",
+		});
+		expect(scratch.settingsManager.getGlobalMcpServers()?.demo).toEqual({ type: "http", url: resource, oauth: true });
+		await scratch.signIns.settled();
+		scratch.authStorage.reload();
+		expect(scratch.authStorage.get("mcp:demo")).toMatchObject({ type: "oauth", endpoint: resource });
+		expect(readMcpChecks(scratch.agentDir).demo).toMatchObject({ status: "connected", tools: 2 });
+		expect(readNotices(scratch.agentDir).at(-1)?.text).toBe("relayevals.com: demo signed in and working (2 tools)");
+		await leakCheck("abc-secret-123");
+	});
+
+	it("leaves Linear and Notion to their own Connect button", async () => {
+		const result = await apply(command("mcp.add", { name: "linear", auth: "auto" }));
+		expect(result).toEqual({
+			status: "refused",
+			message: "Linear is built in to relay; connect it with its own Connect button.",
+		});
 	});
 });

@@ -570,9 +570,10 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["mcp", "add"],
-		usage: "mcp add <name> --url <url> [--bearer-token-env-var <env>|--oauth] [--force]",
+		usage: "mcp add <name> --url <url> [--bearer-token-env-var <env>|--oauth|--no-auth] [--force]",
 		summary: "Add an HTTP or stdio MCP server",
-		description: "For stdio, use: mcp add <name> [--cwd <dir>] [--env CHILD=SOURCE] -- <command> [args...]",
+		description:
+			"With only --url, the server is asked what it needs before it is saved: one that answers is added as it is, one that offers a sign-in is added and signed in to here (the page opens in your browser; from a script, /mcp login does it later), and one that wants a token, or does not answer, is not added, with the reason. --bearer-token-env-var, --oauth or --no-auth says it instead. For stdio, use: mcp add <name> [--cwd <dir>] [--env CHILD=SOURCE] -- <command> [args...]",
 	},
 	{
 		path: ["mcp", "list"],

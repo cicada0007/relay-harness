@@ -883,7 +883,9 @@ describe("the remote sync loop", () => {
 			},
 		});
 		expect(end).toBe("aborted");
-		expect(waits).toEqual([45_000, 30_000]);
+		// The reply carried commands, so their results went at once, with no wait (the ack sync); then the site's 30 s.
+		expect(waits).toEqual([30_000, 30_000]);
+		expect(snapshots()).toHaveLength(3);
 		const [first, second] = snapshots();
 		expect(first).toMatchObject({ method: "POST", url: "/api/fleet/sync", authorization: "Bearer tok-1" });
 		const body = first?.body as FleetSnapshot;
