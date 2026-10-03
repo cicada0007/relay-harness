@@ -415,11 +415,13 @@ export async function mcpCheckDue(
 
 /** What a server new to this machine needs, as `initialize` without credentials and its OAuth metadata say. */
 export type McpAuthDetection =
-	| { kind: "none"; tools: number }
-	| { kind: "oauth" }
-	| { kind: "token" }
+	| { kind: "none"; tools: number; usedUrl?: string }
+	| { kind: "oauth"; usedUrl?: string }
+	| { kind: "token"; usedUrl?: string }
 	| { kind: "unreachable"; reason: string }
-	| { kind: "not_mcp"; reason: string };
+	| { kind: "not_mcp"; reason: string }
+	/** The address is the older SSE kind, and the server offers no current one beside it. */
+	| { kind: "sse_only"; host: string };
 
 export interface McpAuthDetectionDeps {
 	fetch?: typeof globalThis.fetch;
@@ -439,6 +441,52 @@ export interface McpAuthDetectionDeps {
  * Nothing is saved or sent here beyond those requests.
  */
 export async function detectMcpAuth(url: string, deps: McpAuthDetectionDeps = {}): Promise<McpAuthDetection> {
+	// AN OLDER SSE ADDRESS (`…/sse`) IS NOT ONE RELAY USES: the same server's current address (`…/mcp`) is asked
+	// instead, and used when it answers as MCP (`usedUrl`, which a reply names by its origin only).
+	const current = currentMcpAddresses(url);
+	if (current.length === 0) return detectAt(url, deps);
+	for (const candidate of current) {
+		const found = await detectAt(candidate, deps);
+		if (found.kind === "none" || found.kind === "oauth" || found.kind === "token")
+			return { ...found, usedUrl: candidate };
+	}
+	return { kind: "sse_only", host: new URL(url).host };
+}
+
+/**
+ * The current addresses to try for an older SSE address: its path with the final `/sse` as `/mcp`, then the origin's
+ * `/mcp`, each with the address's query (which may carry its key). None for an address that is not an SSE one.
+ */
+export function currentMcpAddresses(url: string): string[] {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return [];
+	}
+	if (!/\/sse\/?$/iu.test(parsed.pathname)) return [];
+	const replaced = `${parsed.origin}${parsed.pathname.replace(/\/sse\/?$/iu, "/mcp")}${parsed.search}`;
+	const root = `${parsed.origin}/mcp${parsed.search}`;
+	return replaced === root ? [root] : [replaced, root];
+}
+
+/** A current address as a person is shown it: its origin, and `/mcp`; any other path and the query left out. */
+export function shownMcpAddress(url: string): string {
+	const parsed = new URL(url);
+	return `${parsed.origin}${parsed.pathname === "/mcp" ? "/mcp" : "/…/mcp"}`;
+}
+
+/** What is said when an older SSE address was swapped for the current one. */
+export function sseAddressNote(usedUrl: string): string {
+	return `Using ${shownMcpAddress(usedUrl)}: …/sse is the older kind of MCP address, which Relay does not use.`;
+}
+
+/** What is said when only the older SSE kind is offered. */
+export function sseOnlyRefusal(host: string): string {
+	return `${host} only offers the older SSE kind of MCP address, which Relay does not support yet.`;
+}
+
+async function detectAt(url: string, deps: McpAuthDetectionDeps): Promise<McpAuthDetection> {
 	const timeoutMs = deps.timeoutMs ?? PROBE_TIMEOUT_MS;
 	const signal = AbortSignal.timeout(timeoutMs);
 	const hidden = [url, pathAndQuery(url)].filter(Boolean);

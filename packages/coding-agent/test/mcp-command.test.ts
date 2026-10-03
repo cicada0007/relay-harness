@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIG_DIR_NAME } from "../src/config.js";
 import type { McpAuthDetection } from "../src/core/connections/mcp-probe.js";
-import { formatMcpServer, parseMcpAddArgs, runMcpManagementCommand } from "../src/core/mcp/mcp-command.js";
+import {
+	formatMcpServer,
+	mcpNameFromUrl,
+	parseMcpAddArgs,
+	runMcpManagementCommand,
+} from "../src/core/mcp/mcp-command.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 
 describe("MCP management commands", () => {
@@ -122,6 +127,108 @@ describe("MCP management commands", () => {
 			},
 		);
 		expect(asked).toEqual([]);
+	});
+
+	it("makes a name from the address when none is given", () => {
+		expect(mcpNameFromUrl("https://mcp.deepwiki.com/sse")).toBe("deepwiki");
+		expect(mcpNameFromUrl("https://mcp.higgsfield.ai/mcp")).toBe("higgsfield");
+		expect(mcpNameFromUrl("https://mcp.composio.dev/v3/abc/mcp?key=1")).toBe("composio");
+		expect(mcpNameFromUrl("https://www.example.co.uk/mcp")).toBe("example");
+		expect(mcpNameFromUrl("https://api.foo-bar.io/mcp")).toBe("foo-bar");
+		expect(mcpNameFromUrl("https://MCP.Deep_Wiki.com/mcp")).toBe("deep_wiki");
+		expect(mcpNameFromUrl("http://localhost:3000/mcp")).toBe("localhost");
+		expect(mcpNameFromUrl(`https://${"a".repeat(40)}.dev/mcp`)).toBe("a".repeat(32));
+	});
+
+	it("adds by address alone, says the name first, and refuses a name already taken with the command to type", async () => {
+		const manager = SettingsManager.inMemory({});
+		const agentDir = join(testDir, "agent");
+		const answers = { detect: async (): Promise<McpAuthDetection> => ({ kind: "none", tools: 3 }) };
+		const first = await runMcpManagementCommand(
+			["add", "--url", "https://mcp.deepwiki.com/mcp"],
+			manager,
+			undefined,
+			agentDir,
+			answers,
+		);
+		expect(first.notes).toEqual(["Adding it as deepwiki."]);
+		expect(first.message).toBe('Added MCP server "deepwiki". It answers with 3 tools.');
+		expect(manager.getGlobalMcpServers()?.deepwiki).toEqual({ type: "http", url: "https://mcp.deepwiki.com/mcp" });
+		await expect(
+			runMcpManagementCommand(
+				["add", "--url", "https://mcp.deepwiki.com/mcp?key=sekrit"],
+				manager,
+				undefined,
+				agentDir,
+				answers,
+			),
+		).rejects.toThrow(
+			'A server named "deepwiki" is already added. To add this one too, give it a name: relay mcp add deepwiki-2 --url https://mcp.deepwiki.com/… (or add --force to replace "deepwiki").',
+		);
+		// A name given still works, and is said nowhere first.
+		const named = await runMcpManagementCommand(
+			["add", "wiki", "--url", "https://mcp.deepwiki.com/mcp"],
+			manager,
+			undefined,
+			agentDir,
+			answers,
+		);
+		expect(named.notes).toBeUndefined();
+		expect(manager.getGlobalMcpServers()?.wiki).toBeDefined();
+	});
+
+	it("says exactly what to type when the name or the address is missing or wrong", async () => {
+		const manager = SettingsManager.inMemory({});
+		const run = (...args: string[]) =>
+			runMcpManagementCommand(["add", ...args], manager, undefined, join(testDir, "agent"));
+		await expect(run("Deep Wiki", "--url", "https://mcp.deepwiki.com/sse?key=sekrit")).rejects.toThrow(
+			'"Deep Wiki" cannot be an MCP server\'s name: use up to 64 letters, digits, - and _, starting with a letter or digit. For example: relay mcp add deepwiki --url https://mcp.deepwiki.com/…',
+		);
+		await expect(run()).rejects.toThrow(
+			"Give the server's address: relay mcp add --url https://mcp.example.com/mcp (a name is optional).",
+		);
+		await expect(run("--", "node", "server.js")).rejects.toThrow(
+			"Name the server: relay mcp add <name> -- <command> [args...]",
+		);
+		await expect(run("--url", "https://mcp.linear.app/mcp")).rejects.toThrow(
+			"Linear is built in to relay: connect it with /mcp login linear inside relay. To add this address as another server, name it: relay mcp add my-linear --url https://mcp.linear.app/…",
+		);
+		for (const attempt of [run("Deep Wiki", "--url", "https://mcp.deepwiki.com/sse?key=sekrit")]) {
+			await attempt.catch((error: Error) => expect(error.message).not.toContain("sekrit"));
+		}
+		expect(manager.getGlobalMcpServers()).toBeUndefined();
+	});
+
+	it("uses the current address for an older SSE one, and says so", async () => {
+		const manager = SettingsManager.inMemory({});
+		const agentDir = join(testDir, "agent");
+		const asked: string[] = [];
+		const result = await runMcpManagementCommand(
+			["add", "--url", "https://mcp.deepwiki.com/sse"],
+			manager,
+			undefined,
+			agentDir,
+			{
+				detect: async (url) => {
+					asked.push(url);
+					return { kind: "none", tools: 2, usedUrl: "https://mcp.deepwiki.com/mcp" };
+				},
+			},
+		);
+		expect(asked).toEqual(["https://mcp.deepwiki.com/sse"]);
+		expect(result.notes).toEqual([
+			"Adding it as deepwiki.",
+			"Using https://mcp.deepwiki.com/mcp: …/sse is the older kind of MCP address, which Relay does not use.",
+		]);
+		expect(manager.getGlobalMcpServers()?.deepwiki).toEqual({ type: "http", url: "https://mcp.deepwiki.com/mcp" });
+		await expect(
+			runMcpManagementCommand(["add", "old", "--url", "https://old.example.com/sse"], manager, undefined, agentDir, {
+				detect: async () => ({ kind: "sse_only", host: "old.example.com" }),
+			}),
+		).rejects.toThrow(
+			"old.example.com only offers the older SSE kind of MCP address, which Relay does not support yet.",
+		);
+		expect(manager.getGlobalMcpServers()?.old).toBeUndefined();
 	});
 
 	it("validates transport, URL, names, auth, and stdio environment syntax", () => {

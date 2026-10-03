@@ -76,12 +76,22 @@ Manage generic servers from either the shell (which exits without starting an
 agent) or the TUI. Both surfaces update only `~/.relay/agent/settings.json`:
 
 ```bash
+relay mcp add --url https://mcp.deepwiki.com/mcp   # named "deepwiki" from its address
 relay mcp add remote --url https://mcp.example.com/mcp --bearer-token-env-var EXAMPLE_TOKEN
 relay mcp add local --cwd /absolute/path --env TOKEN=EXAMPLE_TOKEN -- node server.js --stdio
 relay mcp list
 relay mcp get remote
 relay mcp remove remote
 ```
+
+The name is optional for an address: without one, Relay makes it from the host
+(a leading `mcp.`, `www.` or `api.` dropped, then the first part: `mcp.deepwiki.com`
+→ `deepwiki`) and says "Adding it as deepwiki." first; when that name is taken it
+says so and shows the command with another name. An older SSE address (ending in
+`/sse`) is not one Relay uses: the same server's current address (`…/mcp`) is
+asked instead and used when it answers ("Using https://mcp.deepwiki.com/mcp: …/sse
+is the older kind of MCP address, which Relay does not use."); a server that offers
+only the older kind is not added.
 
 Use the same forms after `/mcp` in the TUI. With only `--url`, Relay asks the
 server `initialize` without a credential before saving it: a server that answers

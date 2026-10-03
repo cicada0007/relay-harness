@@ -72,7 +72,9 @@ export async function signInAddedMcpServer(options: McpSignInHereOptions): Promi
 		return 130;
 	}
 	if (!end?.ok) {
-		error(`The sign-in did not finish: ${end?.ok === false ? end.reason : "no answer"}. ${later}`);
+		const reason = end?.ok === false ? end.reason : "no answer";
+		// A refusal the server gave is already a sentence ("Higgsfield refused the sign-in: …"); anything else is said so.
+		error(`${/[.!?]$/u.test(reason) ? reason : `The sign-in did not finish: ${reason}.`} ${later}`);
 		return 1;
 	}
 	nudgeRemoteSync("connections");
@@ -109,6 +111,8 @@ export async function runMcpCli(args: string[], deps: McpCliDeps): Promise<numbe
 	const result = await deps.manage(args);
 	// relayevals.com lists this machine's MCP servers: the sync agent sends the change now rather than on its timer.
 	if (result.changed) nudgeRemoteSync("connections");
+	// First what was worked out for the person: the name made from the address, the current address used.
+	for (const note of result.notes ?? []) log(note);
 	const next = result.signInNext;
 	if (!next || !deps.interactive) {
 		log(result.message);

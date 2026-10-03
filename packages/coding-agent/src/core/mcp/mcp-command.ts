@@ -1,7 +1,13 @@
 import { getCatalogEntry } from "@relay/ai/mcp";
 import { APP_NAME, getAgentDir } from "../../config.js";
 import { mcpTokenEnvName, removeEnvironmentValue } from "../connections/environment.js";
-import { detectMcpAuth, type McpAuthDetection } from "../connections/mcp-probe.js";
+import {
+	detectMcpAuth,
+	type McpAuthDetection,
+	shownMcpAddress,
+	sseAddressNote,
+	sseOnlyRefusal,
+} from "../connections/mcp-probe.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 
 export type McpManagementAction = "add" | "list" | "get" | "remove";
@@ -20,6 +26,8 @@ export interface McpManagementResult {
 	signInNext?: { name: string; url: string };
 	/** Asked with no auth flag, the server answered without a credential, with this many tools. */
 	answers?: number;
+	/** Said before the message: the name made from the address, the current address used for an older SSE one. */
+	notes?: string[];
 }
 
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -74,11 +82,17 @@ export async function runMcpManagementCommand(
 		};
 	}
 	if (action === "add") {
-		const { name, config: parsed, force, detect } = parseMcpAddArgs(args.slice(1));
+		const { name, config: parsed, force, detect, derivedName } = parseMcpAddArgs(args.slice(1));
 		const replaced = settingsManager.getGlobalMcpServers()?.[name] !== undefined;
 		if (replaced && !force) {
+			if (derivedName && parsed.type === "http") {
+				throw new Error(
+					`A server named "${name}" is already added. To add this one too, give it a name: ${APP_NAME} mcp add ${name}-2 --url ${shownUrl(parsed.url)} (or add --force to replace "${name}").`,
+				);
+			}
 			throw new Error(`MCP server "${name}" already exists. Use --force to replace it.`);
 		}
+		const notes: string[] = derivedName ? [`Adding it as ${name}.`] : [];
 		// No auth flag: the server is asked what it needs, before anything is saved (`detectMcpAuth`).
 		let config = parsed;
 		let answers: number | undefined;
@@ -86,6 +100,8 @@ export async function runMcpManagementCommand(
 			const found = await (options.detect ?? ((url: string) => detectMcpAuth(url)))(parsed.url);
 			config = detectedConfig(name, parsed, found);
 			if (found.kind === "none") answers = found.tools;
+			if ((found.kind === "none" || found.kind === "oauth") && found.usedUrl)
+				notes.push(sseAddressNote(found.usedUrl));
 		}
 		// Any add may repoint a name an authored skill resolves by (e.g. slack); a stored token must never replay there.
 		// Verified drop first: every partial failure lands on re-login, never on old-token-with-new-URL.
@@ -102,6 +118,7 @@ export async function runMcpManagementCommand(
 		return {
 			action,
 			message: `${replaced ? "Replaced" : "Added"} MCP server "${name}".${found}`,
+			...(notes.length > 0 ? { notes } : {}),
 			changed: true,
 			...(detect && usesOAuth && config.type === "http" ? { signInNext: { name, url: config.url } } : {}),
 			...(answers === undefined ? {} : { answers }),
@@ -128,17 +145,50 @@ function detectedConfig(
 	const host = new URL(config.url).host;
 	switch (found.kind) {
 		case "none":
-			return config;
+			return { ...config, ...(found.usedUrl ? { url: found.usedUrl } : {}) };
 		case "oauth":
-			return { ...config, oauth: true };
+			return { ...config, ...(found.usedUrl ? { url: found.usedUrl } : {}), oauth: true };
+		case "sse_only":
+			throw new Error(sseOnlyRefusal(found.host));
 		case "token":
 			throw new Error(
-				`${name} asks for a token. Save it with ${APP_NAME} env set NAME, then add the server again with --bearer-token-env-var NAME.`,
+				`${name} asks for a token. Save it with ${APP_NAME} env set NAME, then add the server again with --bearer-token-env-var NAME${found.usedUrl ? `, at its current address (${shownMcpAddress(found.usedUrl)}, not …/sse)` : ""}.`,
 			);
 		case "unreachable":
 			throw new Error(`Could not reach ${host}: ${found.reason}. Check the address.`);
 		case "not_mcp":
 			throw new Error(`${host} did not answer as an MCP server: ${found.reason}. Check the address.`);
+	}
+}
+
+/**
+ * A server's name from its address, for `relay mcp add --url <url>` with no name: the host's first label once a leading
+ * `mcp.`, `www.` or `api.` is dropped (mcp.deepwiki.com → deepwiki, mcp.composio.dev → composio), lower case, with
+ * anything a name cannot hold made a hyphen, at most 32 characters (what relayevals.com lists). "server" when nothing
+ * is left.
+ */
+export function mcpNameFromUrl(url: string): string {
+	let host: string;
+	try {
+		host = new URL(url).hostname.toLowerCase();
+	} catch {
+		return "server";
+	}
+	const label = (host.replace(/^(?:mcp|www|api)\./u, "").split(".")[0] ?? "")
+		.replace(/[^a-z0-9_-]+/gu, "-")
+		.replace(/^[^a-z0-9]+/u, "")
+		.slice(0, 32)
+		.replace(/[-_]+$/u, "");
+	return label || "server";
+}
+
+/** An address as an example command shows it: its origin, then "/…" for any path, never the path or query itself. */
+export function shownUrl(url: string): string {
+	try {
+		const parsed = new URL(url);
+		return `${parsed.origin}${parsed.pathname === "/" && !parsed.search ? "" : "/…"}`;
+	} catch {
+		return "https://…";
 	}
 }
 
@@ -148,14 +198,15 @@ export function parseMcpAddArgs(args: readonly string[]): {
 	force: boolean;
 	/** An http server with no auth flag: what it needs is asked of it before it is saved. */
 	detect?: true;
+	/** No name was given: it was made from the address (`mcpNameFromUrl`). */
+	derivedName?: true;
 } {
-	const name = validateName(args[0] ?? "");
-	if (getCatalogEntry(name)) {
-		throw new Error(`MCP server name "${name}" is reserved for a built-in integration.`);
-	}
-	const separator = args.indexOf("--");
-	const optionArgs = args.slice(1, separator === -1 ? undefined : separator);
-	const commandArgs = separator === -1 ? [] : args.slice(separator + 1);
+	// The name is optional for an http server: `relay mcp add --url <url>`.
+	const given = args[0] !== undefined && !args[0].startsWith("-") ? args[0] : undefined;
+	const rest = given === undefined ? args : args.slice(1);
+	const separator = rest.indexOf("--");
+	const optionArgs = rest.slice(0, separator === -1 ? undefined : separator);
+	const commandArgs = separator === -1 ? [] : rest.slice(separator + 1);
 	let url: string | undefined;
 	let bearerTokenEnvVar: string | undefined;
 	let oauth = false;
@@ -197,6 +248,8 @@ export function parseMcpAddArgs(args: readonly string[]): {
 
 	if (separator !== -1) {
 		if (url || bearerTokenEnvVar || oauth || noAuth) throw new Error("Stdio MCP servers cannot use HTTP options.");
+		if (given === undefined) throw new Error(`Name the server: ${APP_NAME} mcp add <name> -- <command> [args...]`);
+		const name = addName(given, undefined);
 		if (commandArgs.length === 0 || !commandArgs[0]?.trim()) {
 			throw new Error("A command is required after --.");
 		}
@@ -215,7 +268,13 @@ export function parseMcpAddArgs(args: readonly string[]): {
 	}
 
 	if (cwd || Object.keys(env).length > 0) throw new Error("--cwd and --env require a stdio command after --.");
-	if (!url) throw new Error("Use --url <url> for HTTP or -- <command> [args...] for stdio.");
+	if (!url) {
+		throw new Error(
+			`Give the server's address: ${APP_NAME} mcp add --url https://mcp.example.com/mcp (a name is optional). For a command on this machine: ${APP_NAME} mcp add <name> -- <command> [args...]`,
+		);
+	}
+	const checkedUrl = validateHttpUrl(url);
+	const name = addName(given, checkedUrl);
 	if ([Boolean(bearerTokenEnvVar), oauth, noAuth].filter(Boolean).length > 1) {
 		throw new Error("Use one of --oauth, --bearer-token-env-var and --no-auth, or none to have the server asked.");
 	}
@@ -223,9 +282,10 @@ export function parseMcpAddArgs(args: readonly string[]): {
 		name,
 		force,
 		...(oauth || bearerTokenEnvVar || noAuth ? {} : { detect: true as const }),
+		...(given === undefined ? { derivedName: true as const } : {}),
 		config: {
 			type: "http",
-			url: validateHttpUrl(url),
+			url: checkedUrl,
 			...(bearerTokenEnvVar ? { bearerTokenEnvVar } : {}),
 			...(oauth ? { oauth: true } : {}),
 		},
@@ -244,6 +304,37 @@ export function formatMcpServer(name: string, config: McpServerConfig): string {
 
 function formatMcpServerSummary(name: string, config: McpServerConfig): string {
 	return formatMcpServer(name, config);
+}
+
+/**
+ * The name `relay mcp add` saves under: the one given, checked, else one made from the address. A wrong name is refused
+ * with the exact command to type instead.
+ */
+function addName(given: string | undefined, url: string | undefined): string {
+	const example = url
+		? `${APP_NAME} mcp add ${mcpNameFromUrl(url)} --url ${shownUrl(url)}`
+		: `${APP_NAME} mcp add docs --url https://…`;
+	if (given !== undefined) {
+		if (!NAME_PATTERN.test(given)) {
+			throw new Error(
+				`"${given}" cannot be an MCP server's name: use up to 64 letters, digits, - and _, starting with a letter or digit. For example: ${example}`,
+			);
+		}
+		if (getCatalogEntry(given)) {
+			throw new Error(
+				`MCP server name "${given}" is reserved for a built-in integration. Connect that one with /mcp login ${given} inside ${APP_NAME}, or give this server another name.`,
+			);
+		}
+		return given;
+	}
+	const derived = mcpNameFromUrl(url ?? "");
+	const catalog = getCatalogEntry(derived);
+	if (catalog) {
+		throw new Error(
+			`${catalog.label} is built in to ${APP_NAME}: connect it with /mcp login ${derived} inside ${APP_NAME}. To add this address as another server, name it: ${APP_NAME} mcp add my-${derived} --url ${shownUrl(url ?? "")}`,
+		);
+	}
+	return derived;
 }
 
 function validateName(name: string): string {

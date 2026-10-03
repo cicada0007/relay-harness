@@ -15,10 +15,13 @@ import { AuthStorage } from "../src/core/auth-storage.js";
 import { readEnvironmentStore } from "../src/core/connections/environment.js";
 import {
 	checkMcpServer,
+	currentMcpAddresses,
+	detectMcpAuth,
 	MCP_RECHECK_MS,
 	type McpTarget,
 	mcpCheckDue,
 	readMcpChecks,
+	shownMcpAddress,
 } from "../src/core/connections/mcp-probe.js";
 import { appendNotice, type ConnectionNotice, readNotices, watchNotices } from "../src/core/connections/notices.js";
 import { loadOrCreateConnectionsKey } from "../src/core/connections/seal.js";
@@ -73,6 +76,41 @@ describe("notices for the terminal", () => {
 		const notices = readNotices(agentDir);
 		expect(notices.length).toBeLessThanOrEqual(200);
 		expect(notices.at(-1)?.text).toBe("n204");
+	});
+});
+
+describe("an older SSE address", () => {
+	it("knows the current address to try, keeping the query and never showing it", () => {
+		expect(currentMcpAddresses("https://mcp.deepwiki.com/sse")).toEqual(["https://mcp.deepwiki.com/mcp"]);
+		expect(currentMcpAddresses("https://x.dev/v3/abc/sse?key=1")).toEqual([
+			"https://x.dev/v3/abc/mcp?key=1",
+			"https://x.dev/mcp?key=1",
+		]);
+		expect(currentMcpAddresses("https://mcp.deepwiki.com/mcp")).toEqual([]);
+		expect(shownMcpAddress("https://mcp.deepwiki.com/mcp")).toBe("https://mcp.deepwiki.com/mcp");
+		expect(shownMcpAddress("https://x.dev/v3/abc/mcp?key=1")).toBe("https://x.dev/…/mcp");
+	});
+
+	it("uses the server's current address when it answers there, and never asks the SSE one", async () => {
+		const server = await startFakeMcpServer({ tools: 3, path: "/sse?key=abc-secret" });
+		servers.push(server);
+		const found = await detectMcpAuth(server.url);
+		expect(found).toEqual({ kind: "none", tools: 3, usedUrl: `${server.origin}/mcp?key=abc-secret` });
+		expect(server.requests.every((request) => request.path.startsWith("/mcp"))).toBe(true);
+	});
+
+	it("says the server only offers the older kind when the current address does not answer", async () => {
+		const sseOnly = createServer((request, response) => {
+			request.resume();
+			response.writeHead(request.method === "POST" ? 405 : 200, { "content-type": "text/event-stream" }).end();
+		});
+		await new Promise<void>((resolve) => sseOnly.listen(0, "127.0.0.1", () => resolve()));
+		servers.push({ close: () => new Promise<void>((resolve) => sseOnly.close(() => resolve())) });
+		const port = (sseOnly.address() as AddressInfo).port;
+		expect(await detectMcpAuth(`http://127.0.0.1:${port}/sse`)).toEqual({
+			kind: "sse_only",
+			host: `127.0.0.1:${port}`,
+		});
 	});
 });
 

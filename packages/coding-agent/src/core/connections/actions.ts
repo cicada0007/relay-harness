@@ -39,7 +39,16 @@ import {
 	removeEnvironmentValue,
 	setEnvironmentValue,
 } from "./environment.js";
-import { checkMcpServer, detectMcpAuth, forgetMcpCheck, type McpCheck, mcpTargetOf } from "./mcp-probe.js";
+import {
+	checkMcpServer,
+	detectMcpAuth,
+	forgetMcpCheck,
+	type McpCheck,
+	mcpTargetOf,
+	shownMcpAddress,
+	sseAddressNote,
+	sseOnlyRefusal,
+} from "./mcp-probe.js";
 import { appendNotice, type NoticeKind } from "./notices.js";
 import { checkProviderKey } from "./provider-key-check.js";
 import { loadConnectionsKey, openSealed, readSealedSecret, SEAL_REFUSAL, SealError } from "./seal.js";
@@ -459,14 +468,22 @@ async function addMcpServer(
 	const opened = openCommandSecret(deps.agentDir, command, `${name}:url`, "sealedUrl").trim();
 	if (opened.length > MAX_URL) return refused(`The address is longer than ${MAX_URL} characters.`);
 	if (originOf(opened) !== command.args.origin) return refused(MCP_ORIGIN_MISMATCH);
-	const url = serverUrl(opened);
+	let url = serverUrl(opened);
 	if (!url) {
 		return refused("The address must be https, or http to this machine (localhost), with no password in it.");
 	}
+	let sseNote = "";
+	let keep: string[] | undefined;
 	if (auth === "auto") {
 		// Worked out before anything is saved, so a server that cannot be added leaves nothing behind.
 		const host = new URL(url).host;
 		const found = await detectMcpAuth(url, deps.fetch ? { fetch: deps.fetch } : {});
+		if ((found.kind === "none" || found.kind === "oauth") && found.usedUrl) {
+			// An older SSE address: the server's current one answered, and is the one saved.
+			url = found.usedUrl;
+			sseNote = `${sseAddressNote(found.usedUrl)} `;
+			keep = [shownMcpAddress(found.usedUrl), "…/sse"];
+		}
 		switch (found.kind) {
 			case "none":
 				auth = "none";
@@ -474,8 +491,15 @@ async function addMcpServer(
 			case "oauth":
 				auth = "oauth";
 				break;
+			case "sse_only":
+				return refused(sseOnlyRefusal(found.host));
 			case "token":
-				return refused(`${name} asks for a token. Add it again with its token.`);
+				return found.usedUrl
+					? refused(
+							`${name} asks for a token. Add it again with its token, at ${shownMcpAddress(found.usedUrl)}.`,
+							[shownMcpAddress(found.usedUrl)],
+						)
+					: refused(`${name} asks for a token. Add it again with its token.`);
 			case "unreachable":
 				return refused(`Could not reach ${host}: ${found.reason}. Check the address.`);
 			case "not_mcp":
@@ -518,17 +542,20 @@ async function addMcpServer(
 	const verb = existing ? "Replaced" : "Added";
 	if (auth === "oauth") {
 		registerOAuthProvider(createMcpOAuthProvider({ server: name, label: name, url }));
-		return signInMcpServer(name, deps, machine, `${verb} ${name}. `);
+		const signIn = await signInMcpServer(name, deps, machine, `${sseNote}${verb} ${name}. `);
+		return keep ? { ...signIn, keep } : signIn;
 	}
 	const target = mcpTargetOf(name, config);
 	const check = target ? await checkMcpServer(target, checkDeps(deps)) : undefined;
-	const message = check
-		? check.status === "connected"
-			? `${verb} ${name}. ${describeCheck(check)}`
-			: `${verb} ${name}, but it is not working yet: ${describeCheck(check)}`
-		: `${verb} ${name}.`;
+	const message = `${sseNote}${
+		check
+			? check.status === "connected"
+				? `${verb} ${name}. ${describeCheck(check)}`
+				: `${verb} ${name}, but it is not working yet: ${describeCheck(check)}`
+			: `${verb} ${name}.`
+	}`;
 	notice(deps.agentDir, "mcp", message);
-	return applied(message);
+	return applied(message, keep);
 }
 
 function checkDeps(deps: ConnectionCommandDeps) {
@@ -575,7 +602,8 @@ async function signInMcpServer(
 					: `${label} signed in, but it is not working yet: ${describeCheck(check)}`
 				: `${label} signed in.`;
 		} else {
-			message = `${label} sign-in did not finish: ${end.reason}`;
+			// A refusal the server gave is already a sentence ("Higgsfield refused the sign-in: …").
+			message = /[.!?]$/u.test(end.reason) ? end.reason : `${label} sign-in did not finish: ${end.reason}`;
 		}
 		notice(deps.agentDir, "mcp", message);
 		deps.nudge?.();
