@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.109] - 2026-10-03
+
+- Changed `relay mcp add --url <url>` and `/mcp add --url <url>` to need no name: it is made from the address (`mcp.deepwiki.com` → `deepwiki`) and said first ("Adding it as deepwiki."). A taken name, a missing address or a name Relay cannot use is refused with the exact command to type instead.
+- Changed adding an older SSE MCP address (ending in `/sse`), from the terminal or from relayevals.com, to use the same server's current address (`…/mcp`) when it answers there, and say so: "Using https://mcp.deepwiki.com/mcp: …/sse is the older kind of MCP address, which Relay does not use." A server that offers only the older kind is not added: "<host> only offers the older SSE kind of MCP address, which Relay does not support yet."
+- Fixed signing in to an MCP server whose sign-in is run by a shared service (Higgsfield's Clerk): Relay asked for every access that service lists, and was refused (`invalid_scope`). It now asks for what the MCP server itself names (its 401 challenge, then its protected-resource metadata), registers with that, and uses the service's whole list only when the server names none, as for Linear and Notion. A refused sign-in now says so in plain words in the browser and the terminal: "Higgsfield refused the sign-in: it does not allow the access Relay asked for (invalid_scope)."
+
 ## [0.6.108] - 2026-10-03
 
 - Changed adding an MCP server from relayevals.com or `relay mcp add --url` to work out by itself whether it needs a sign-in: only a name and the server's address are needed. A server that answers is added and checked; one that offers OAuth is added and its sign-in opens in this machine's browser, from relayevals.com or right in `relay mcp add` and `/mcp add` inside relay, which wait for it and say "Connected <name>. It answers with N tools." (a script is told to run `/mcp login` instead); one that wants a token, cannot be reached or is not an MCP server is not added, and the answer says why without repeating the address's path or query. `--oauth`, `--bearer-token-env-var` and the new `--no-auth` still say it outright.
