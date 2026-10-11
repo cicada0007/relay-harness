@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.112] - 2026-10-12
+
+- Added the GitHub Actions check runner: the report names the run (`on GitHub Actions (relay-checks.yml, run #123)`), its failed jobs and steps, and its address, and `check.runner` carries the run's URL.
+
 ## [0.6.111] - 2026-10-11
 
 - Added the ssh and command check runners and the blueprint's `runner` field: the report names where checks ran (`on devbox (ssh)`, `by your command (...)`) and logs a `check.runner` event, and a runner's fallback to this machine is recorded with its reason.
