@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.111] - 2026-10-11
+
+- Added checks on your own runners for Team and Enterprise: `runner: {ssh: <host>}` or `runner: {command: <command>}` in `.relay/blueprint.yaml` runs each queue task's checks on your own host over ssh, or through your own command (such as `modal run ci/relay_checks.py`), instead of in a Relay sandbox, with no sandbox minutes; off Team, or when the runner cannot be used, the checks run on this machine and the report says why.
+- Added `limits.runners` to `relay plan --json`, read from relayevals.com's plan answer; an older answer or `plan.json` reads as no runners.
+
 ## [0.6.110] - 2026-10-03
 
 - Added `relay mcp login <name>`, the sign-in `relay mcp add` runs, for a server already added (Linear and Notion too): it opens in your browser, waits up to 10 minutes (Ctrl-C stops waiting and keeps the server), and ends "Connected <name>. It answers with N tools."; a script is told what to run instead. Added `relay mcp logout <name>`, which removes the sign-in and keeps the server.
