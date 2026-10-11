@@ -221,6 +221,24 @@ describe("the snapshot's sandbox block", () => {
 				reason: "SECRET-QUOTA sandbox minutes are used up",
 				quotaExhausted: true,
 			},
+			// D-69: a check that fell back from the team's own runner, and one that ran on it, are no sandbox's.
+			{
+				ts: at(1),
+				type: "check.fallback",
+				taskId: "t0001",
+				attempt: 5,
+				reason: "devbox could not be reached: ssh: connect to host devbox port 22: Connection refused",
+				runner: "ssh",
+			},
+			{
+				ts: at(1),
+				type: "check.runner",
+				taskId: "t0001",
+				attempt: 6,
+				kind: "ssh",
+				target: "devbox",
+				durationMs: 1200,
+			},
 		]);
 
 		const snapshot = await snapshotOf(scratch, now);
@@ -236,7 +254,16 @@ describe("the snapshot's sandbox block", () => {
 		for (const text of strings(block)) expect(text).toMatch(new RegExp(`${HEX64.source}|${QUEUE_KEY.source}`, "u"));
 		expect(block?.queues.map((queue) => queue.key)).toEqual(snapshot.queues.map((queue) => queue.key));
 		const body = JSON.stringify(block);
-		for (const leak of [scratch.root, scratch.repo, "SECRET", "npm ci", "package-lock", "node 22", "sbx-"]) {
+		for (const leak of [
+			scratch.root,
+			scratch.repo,
+			"SECRET",
+			"npm ci",
+			"package-lock",
+			"node 22",
+			"sbx-",
+			"devbox",
+		]) {
 			expect(body).not.toContain(leak);
 		}
 		expect(fetchSpy).not.toHaveBeenCalled();

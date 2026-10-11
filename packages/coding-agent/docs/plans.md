@@ -2,7 +2,7 @@
 
 Relay is free. The agent, its sessions, the daemon, goals and autonomous runs, subagents, memory, skills, MCP, recovery, reports and your own completion gate cost nothing and always will.
 
-Four things are part of a paid plan, and all four are about doing more at once rather than doing it differently:
+Five things are part of a paid plan, and all five are about doing more at once, or doing it on your own machines, rather than doing it differently:
 
 | | Free | Pro | Team | Enterprise |
 |---|---|---|---|---|
@@ -11,6 +11,7 @@ Four things are part of a paid plan, and all four are about doing more at once r
 | `relay queue run --unattended` | – | yes | yes | yes |
 | A model chosen for each task | – | yes | yes | yes |
 | Checks in Relay sandboxes | – | 300 min/month | 600 min/seat, pooled | 1,500 min/seat, pooled |
+| Checks on your own runners | – | – | yes | yes |
 
 Prices, seats and what a team adds on the web are on [relayevals.com/pricing](https://relayevals.com/pricing).
 
@@ -84,6 +85,8 @@ The panel is held to the same line. On Free, a run started from [the panel](pane
 - naming a model yourself — `--model`, `/model`, `rlm(model="provider/id")` — works on every plan.
 
 **Checks in Relay sandboxes.** With a plan, each queue task's test, lint and build run in a fresh sandbox ([the queue's checks](queue.md)). On Free they run on your machine, which is also what happens on any plan when a sandbox cannot be had. Either way the run report says where each check ran.
+
+**Checks on your own runners.** On Team and Enterprise, the blueprint's `runner` runs each queue task's checks on your own host over ssh, or through a command of yours, instead of in a sandbox ([Checks on your own runners](queue.md#checks-on-your-own-runners)). On Free and Pro the checks run where they would without it, and each says why. Only an answer from relayevals.com that includes runners turns them on: an older server's answer, or a `plan.json` an older version wrote, never does. `relay plan --json` shows it as `limits.runners`.
 
 ## Sandbox minutes
 

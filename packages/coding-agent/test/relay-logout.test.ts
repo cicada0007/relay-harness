@@ -108,7 +108,7 @@ describe("signing out", () => {
 					seats: null,
 					trialEndsAt: null,
 					renewsAt: null,
-					limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true },
+					limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true, runners: false },
 					sandbox: null,
 				},
 			},

@@ -109,6 +109,7 @@ function planJson(state: PlanState): Record<string, unknown> {
 			unattended: plan.limits.unattended,
 			router: plan.limits.router,
 			sandbox_checks: plan.limits.sandboxChecks,
+			runners: plan.limits.runners,
 		},
 		sandbox: plan.sandbox,
 		answer: state.freshness,

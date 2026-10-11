@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { BLUEPRINT_PATH } from "../blueprint.js";
 import { LOCAL_CHECKS } from "../checks.js";
+import { isRunnerWhere } from "../runners.js";
 import type { GateResult } from "../types.js";
 import {
 	cell,
@@ -872,15 +873,33 @@ function failureArtifacts(task: ReportTask, check: ReportTask["checks"][number])
 	return [`junit ${check.digest.slice(0, 12)}`, ...(browser.length > 0 ? [browser.join(", ")] : [])].join("; ");
 }
 
-/** Where verified tasks' last checks ran, in a sentence's words (D-50). */
+/**
+ * Where verified tasks' last checks ran, in a sentence's words (D-50): a clean checkout, a fresh sandbox, or the
+ * person's own runner by name (D-69), each place once.
+ */
 function cleanPlace(tasks: readonly ReportTask[]): string {
-	const sandboxed = tasks.filter((task) =>
-		(task.attempts.at(-1)?.gates ?? []).some((gate) => gate.where !== undefined && gate.where !== LOCAL_CHECKS),
-	).length;
-	if (sandboxed === 0) {
-		return "a clean checkout";
+	const places = new Set<string>();
+	for (const task of tasks) {
+		const gates = task.attempts.at(-1)?.gates ?? [];
+		const where = gates.find((gate) => gate.where !== undefined && gate.where !== LOCAL_CHECKS)?.where;
+		places.add(where === undefined ? "a clean checkout" : checkPlace(where));
 	}
-	return sandboxed === tasks.length ? "a fresh sandbox" : "a clean checkout or a fresh sandbox";
+	const ordered = [...places].sort((left, right) => placeRank(left) - placeRank(right));
+	if (ordered.length <= 1) {
+		return ordered[0] ?? "a clean checkout";
+	}
+	return `${ordered.slice(0, -1).join(", ")} or ${ordered.at(-1)}`;
+}
+
+/** A check's `where` in a sentence's words. */
+function checkPlace(where: string): string {
+	if (where === LOCAL_CHECKS) return "a clean checkout";
+	if (!isRunnerWhere(where)) return "a fresh sandbox";
+	return where.startsWith("on ") ? `a clean copy ${where}` : `a clean checkout run ${where}`;
+}
+
+function placeRank(place: string): number {
+	return place === "a clean checkout" ? 0 : place === "a fresh sandbox" ? 1 : 2;
 }
 
 /**
@@ -899,7 +918,9 @@ function wheresOf(data: ReportData): string[] {
 			wheres.add(check.where ?? LOCAL_CHECKS);
 		}
 		for (const where of wheres) {
-			const key = data.tasks.length > 1 && where !== LOCAL_CHECKS ? "Relay sandboxes" : where;
+			// A runner keeps its name (D-69): each task's sandbox has its own, a runner the same one for every task.
+			const key =
+				data.tasks.length > 1 && where !== LOCAL_CHECKS && !isRunnerWhere(where) ? "Relay sandboxes" : where;
 			counts.set(key, (counts.get(key) ?? 0) + 1);
 		}
 	}

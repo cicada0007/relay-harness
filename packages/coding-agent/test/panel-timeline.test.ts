@@ -150,6 +150,7 @@ const SAMPLES: Record<string, PanelEvent> = {
 		...onTask,
 	}),
 	"control.applied": at("control.applied", { commandId: "c-1", action: "budget", turns: 90, usd: 5, ...onTask }),
+	"check.runner": at("check.runner", { kind: "ssh", target: "devbox", durationMs: 74_000, ...onTask }),
 	"check.fallback": at("check.fallback", {
 		attempt: 2,
 		reason: "no sandbox minutes left today",

@@ -287,6 +287,87 @@ describe("a field this version does not know (D-64)", () => {
 	});
 });
 
+describe("the runner field (D-69)", () => {
+	it("reads an ssh runner, its workdir and timeout, and a command runner", () => {
+		const ssh = parseBlueprintWithWarnings(
+			"test: npm test\nrunner:\n  ssh: devbox\n  workdir: ~/relay-checks\n  timeout: 30m\n",
+		);
+		const command = parseBlueprintWithWarnings("test: npm test\nrunner:\n  command: modal run ci/relay_checks.py\n");
+
+		expect(ssh.blueprint.runner).toEqual({
+			kind: "ssh",
+			host: "devbox",
+			workdir: "~/relay-checks",
+			timeoutMs: 1_800_000,
+		});
+		expect(ssh.warnings).toEqual([]);
+		expect(command.blueprint.runner).toEqual({ kind: "command", command: "modal run ci/relay_checks.py" });
+		expect(command.warnings).toEqual([]);
+		expect(parseBlueprint("runner: {ssh: dev@10.0.0.4, timeout: 90s}\n").runner).toEqual({
+			kind: "ssh",
+			host: "dev@10.0.0.4",
+			timeoutMs: 90_000,
+		});
+		expect(parseBlueprint("test: npm test\n").runner).toBeUndefined();
+	});
+
+	it("keeps github_actions as a reserved name, read but never run by this version", () => {
+		for (const text of ["runner:\n  github_actions:\n", "runner: {github_actions: {workflow: ci.yml}}\n"]) {
+			const parsed = parseBlueprintWithWarnings(text);
+			expect(parsed.blueprint.runner, text).toEqual({ kind: "github_actions" });
+			expect(parsed.warnings, text).toEqual([]);
+		}
+	});
+
+	it("NEVER STOPS A RUN: a block it cannot use is passed over with one warning, and the rest of the file loads", () => {
+		const cases: [string, string][] = [
+			["runner: devbox", '"runner" must be a mapping with one of "ssh", "command" or "github_actions"'],
+			["runner: {}", '"runner" needs one of "ssh", "command" or "github_actions"'],
+			["runner: {ssh: devbox, command: make check}", '"runner" names "ssh" and "command", and takes exactly one'],
+			["runner: {ssh: -oProxyCommand=evil}", '"runner.ssh" must be one host as ssh takes it'],
+			["runner: {ssh: two hosts}", '"runner.ssh" must be one host as ssh takes it'],
+			["runner: {ssh: [devbox]}", '"runner.ssh" must be one host as ssh takes it'],
+			["runner: {command: ''}", '"runner.command" must be the command that runs the checks'],
+		];
+		for (const [block, warning] of cases) {
+			const parsed = parseBlueprintWithWarnings(`test: npm test\n${block}\n`, "blueprint.yaml");
+			expect(parsed.blueprint.test, block).toEqual(["npm test"]);
+			expect(parsed.blueprint.runner, block).toBeUndefined();
+			expect(parsed.warnings, block).toHaveLength(1);
+			expect(parsed.warnings[0], block).toContain(`blueprint.yaml: ${warning}`);
+			expect(parsed.warnings[0], block).toMatch(/, so the checks run as if there were no runner\.$/u);
+		}
+	});
+
+	it("names its unknown keys with the file's other passed-over fields, and a value it can do without", () => {
+		const parsed = parseBlueprintWithWarnings(
+			"test: npm test\nrunner:\n  command: make check\n  shell: bash\n  workdir: /srv\n  timeout: soon\n",
+			"blueprint.yaml",
+		);
+
+		expect(parsed.blueprint.runner).toEqual({ kind: "command", command: "make check" });
+		expect(parsed.warnings).toEqual([
+			'blueprint.yaml: ignored the unknown field "runner.shell". A newer relay may have written it; if not, check its spelling.',
+			'blueprint.yaml: "runner.timeout" must be a duration such as 90s, 30m or 2h, and the usual check timeout applies; "runner.workdir" is for "ssh" only, and is ignored.',
+		]);
+		// A misspelt runner is passed over, not refused: the checks still run, on this machine.
+		const misspelt = parseBlueprintWithWarnings("test: npm test\nrunner:\n  shh: devbox\n", "blueprint.yaml");
+		expect(misspelt.blueprint.runner).toBeUndefined();
+		expect(misspelt.warnings).toHaveLength(2);
+	});
+
+	it("is read from the main checkout's file, as every other field is", async () => {
+		const dir = scratch("blueprint-runner-");
+		try {
+			mkdirSync(join(dir, ".relay"), { recursive: true });
+			writeFileSync(join(dir, ".relay", "blueprint.yaml"), "test: npm test\nrunner:\n  ssh: devbox\n");
+			expect((await loadBlueprint(dir))?.runner).toEqual({ kind: "ssh", host: "devbox" });
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("the gates", () => {
 	it("run test, then lint, then build", () => {
 		const blueprint = parseBlueprint("build: make build\nlint: [make lint, make typecheck]\ntest: make test\n");

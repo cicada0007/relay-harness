@@ -17,6 +17,7 @@ import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from 
 import { classifyChange } from "./classify.js";
 import {
 	endSentence,
+	formatDuration,
 	formatUsd,
 	OUTCOME_LABELS,
 	plural,
@@ -832,6 +833,11 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} checks ran in sandbox ${text(event.sandboxId) ?? "?"} for ${number(event.minutes) ?? 0} min`;
 		case "check.fallback":
 			return `${task} checks ran local, not sandboxed: ${text(event.reason) ?? "no reason recorded"}`;
+		case "check.runner": {
+			const target = text(event.target) ?? "?";
+			const where = text(event.kind) === "ssh" ? `on ${target} over ssh` : `by your command (${target})`;
+			return `${task} checks ran ${where} in ${formatDuration(number(event.durationMs) ?? 0)}`;
+		}
 		case "check.tests": {
 			const tests = number(event.tests) ?? 0;
 			const failed = number(event.failed) ?? 0;

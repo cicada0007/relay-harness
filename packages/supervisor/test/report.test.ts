@@ -657,6 +657,49 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		});
 	});
 
+	it("names the team's own runner where checks ran on it, never as a sandbox (D-69)", () => {
+		const on = (where: string, id: string, title: string) => {
+			const base = reportTask({ id, title });
+			return reportTask({
+				id,
+				title,
+				attempts: base.attempts.map((attempt) => ({
+					...attempt,
+					gates: [{ command: "npm run test", exitCode: 0, timedOut: false, durationMs: 1200, where }],
+				})),
+				checks: base.checks.map((check) => ({ ...check, where })),
+			});
+		};
+		const ssh = renderReport(
+			report({ tasks: [on("on devbox (ssh)", "t0001", "One"), on("on devbox (ssh)", "t0002", "Two")] }),
+			"r",
+		).text;
+		expect(ssh).toContain("Sandbox minutes: 0. Where checks ran: on devbox (ssh) for 2 tasks.");
+		expect(ssh).toContain("Verified in a clean copy on devbox (ssh): t0001 One, t0002 Two");
+		expect(ssh).not.toContain("Relay sandboxes");
+		expect(ssh).not.toContain("fresh sandbox");
+
+		const command = "by your command (modal run ci/relay_checks.py)";
+		const one = renderReport(report({ tasks: [on(command, "t0001", "One")] }), "r").text;
+		expect(one).toContain(
+			"Verified in a clean checkout run by your command (modal run ci/relay_checks.py): t0001 One",
+		);
+		expect(one).toContain("Where checks ran: by your command (modal run ci/relay_checks.py).");
+
+		const mixed = renderReport(
+			report({
+				tasks: [on("sandbox sbx-1", "t0001", "One"), on(command, "t0002", "Two"), reportTask({ id: "t0003" })],
+			}),
+			"r",
+		).text;
+		expect(mixed).toContain(
+			"Verified in a clean checkout, a fresh sandbox or a clean checkout run by your command (modal run ci/relay_checks.py):",
+		);
+		expect(mixed).toContain(
+			"Where checks ran: Relay sandboxes for 1 task; by your command (modal run ci/relay_checks.py) for 1 task; local, not sandboxed for 1 task.",
+		);
+	});
+
 	it("says a paused queue needs resuming", () => {
 		const data = report({ stopReason: "paused", waiting: [{ id: "t0002", title: "Later work", status: "queued" }] });
 
