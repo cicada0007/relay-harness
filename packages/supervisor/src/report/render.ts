@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { BLUEPRINT_PATH } from "../blueprint.js";
 import { LOCAL_CHECKS } from "../checks.js";
-import { isRunnerWhere } from "../runners.js";
+import { isRunnerWhere, runnerFamily } from "../runners.js";
 import type { GateResult } from "../types.js";
 import {
 	cell,
@@ -882,7 +882,8 @@ function cleanPlace(tasks: readonly ReportTask[]): string {
 	for (const task of tasks) {
 		const gates = task.attempts.at(-1)?.gates ?? [];
 		const where = gates.find((gate) => gate.where !== undefined && gate.where !== LOCAL_CHECKS)?.where;
-		places.add(where === undefined ? "a clean checkout" : checkPlace(where));
+		// Several tasks name a workflow once, not each task's run (D-70).
+		places.add(where === undefined ? "a clean checkout" : checkPlace(tasks.length > 1 ? runnerFamily(where) : where));
 	}
 	const ordered = [...places].sort((left, right) => placeRank(left) - placeRank(right));
 	if (ordered.length <= 1) {
@@ -895,6 +896,7 @@ function cleanPlace(tasks: readonly ReportTask[]): string {
 function checkPlace(where: string): string {
 	if (where === LOCAL_CHECKS) return "a clean checkout";
 	if (!isRunnerWhere(where)) return "a fresh sandbox";
+	if (where.startsWith("on GitHub Actions (")) return `a run ${where}`;
 	return where.startsWith("on ") ? `a clean copy ${where}` : `a clean checkout run ${where}`;
 }
 
@@ -918,9 +920,14 @@ function wheresOf(data: ReportData): string[] {
 			wheres.add(check.where ?? LOCAL_CHECKS);
 		}
 		for (const where of wheres) {
-			// A runner keeps its name (D-69): each task's sandbox has its own, a runner the same one for every task.
+			// A runner keeps its name (D-69): each task's sandbox has its own, a runner the same one for every task, and a
+			// workflow is named without each task's run (D-70).
 			const key =
-				data.tasks.length > 1 && where !== LOCAL_CHECKS && !isRunnerWhere(where) ? "Relay sandboxes" : where;
+				data.tasks.length <= 1 || where === LOCAL_CHECKS
+					? where
+					: isRunnerWhere(where)
+						? runnerFamily(where)
+						: "Relay sandboxes";
 			counts.set(key, (counts.get(key) ?? 0) + 1);
 		}
 	}

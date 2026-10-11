@@ -1,6 +1,12 @@
 // TEAM-15: the standing learning ablation's arms and how a task lands in one.
 export { assignLearningArm, LEARNING_ARMS, type LearningArm } from "./ablation.js";
 export {
+	ACTIONS_DEFAULT_TIMEOUT_MS,
+	ACTIONS_RESULTS_ARTIFACT,
+	ActionsCheckRunner,
+	type ActionsCheckRunnerOptions,
+} from "./actions-runner.js";
+export {
 	addTestGate,
 	BLUEPRINT_PATH,
 	BLUEPRINT_VERSION,
@@ -306,15 +312,16 @@ export {
 	type WorkerTier,
 } from "./route.js";
 export {
+	actionsWhere,
 	CommandCheckRunner,
 	type CommandCheckRunnerOptions,
 	commandWhere,
-	GITHUB_ACTIONS_LATER,
 	isRunnerWhere,
 	RUNNER_COMMAND_GATE,
 	RUNNER_SERVICES,
 	RUNNERS_NEED_TEAM,
 	RunnerNotUsed,
+	runnerFamily,
 	SshCheckRunner,
 	type SshCheckRunnerOptions,
 	sshWhere,

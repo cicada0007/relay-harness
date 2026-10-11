@@ -394,7 +394,13 @@ runner:
   command: modal run ci/relay_checks.py
 ```
 
-- **Exactly one** of `ssh`, `command` or `github_actions`. `github_actions` is reserved for a later version. A block that cannot be used as written, or an unknown key in it, is named in one warning in the queue log and never stops the run: the checks run as if there were no runner.
+```yaml
+runner:
+  github_actions: relay-checks.yml   # a workflow file in .github/workflows/ on the default branch
+  timeout: 45m                       # optional; 60m without it
+```
+
+- **Exactly one** of `ssh`, `command` or `github_actions`. A block that cannot be used as written, or an unknown key in it, is named in one warning in the queue log and never stops the run: the checks run as if there were no runner.
 - **Read from the main checkout**, as the rest of the blueprint is, when the run starts. A task that changes the file changes nothing about where its checks run, and the default `scope` keeps `.relay/blueprint.yaml` out of a task's changes anyway.
 - **Instead of a sandbox.** A runner on Team is used whatever `sandboxChecks` says, and books no sandbox minutes. Without a runner, `sandboxChecks` decides as before.
 - **Pass or fail** comes from what ran on the runner, as it does in a sandbox: a stage that fails there fails the check, whatever the agent said about it.
@@ -417,14 +423,61 @@ The host gets the commit's tracked files and the commands. No environment variab
 
 Its exit code is the verdict: 0 passes and anything else fails. The report shows it as one gate, `runner command`. The checkout and the artifacts folder are removed after. Modal works this way, `command: modal run ci/relay_checks.py`, and Modal's own credentials (`~/.modal.toml` or its environment) are this machine's.
 
+**On GitHub Actions.** Your own workflow runs the checks, on GitHub's runners or your self-hosted ones. Each check:
+
+1. pushes the task's commit to its branch, `relay/<task>`, the branch its pull request comes from, with the same token and the same push a pull request uses. **The branch is pushed before its checks pass**, and only for a repository whose blueprint names this runner;
+2. starts the workflow on that branch (`workflow_dispatch`) with the input `relay_head`, the commit. A workflow that declares no such input is started without it;
+3. finds the run for exactly that commit, on that branch, started since the dispatch. A run on any other commit never counts;
+4. waits for it, asking every 5 seconds at first and every 30 at most. `success` passes; any other conclusion (failure, cancelled, timed out, action required and the rest) fails, and the failure names the run's failed jobs and steps and links the run;
+5. brings back the run's `relay-results` artifact when it uploaded one: `junit/*.xml` as JUnit results and `browser/` as browser results. A run without it is fine;
+6. on a stop, or once the `timeout` (60 minutes without one) has passed, cancels the run and fails as stopped or timed out.
+
+The token is the one pull requests use: `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. It needs push access to the repository and permission to start workflows. Relay sends it to GitHub's API and to git for github.com only, and never prints it; an artifact is downloaded from where GitHub sends it, without the token. The workflow gets its environment and secrets from GitHub, never from this machine.
+
+A workflow that runs the blueprint's gates and hands their results back:
+
+```yaml
+# .github/workflows/relay-checks.yml, on the default branch
+name: relay-checks
+on:
+  workflow_dispatch:
+    inputs:
+      relay_head:
+        description: The commit Relay is checking
+        required: false
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.relay_head || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: mkdir -p relay-results/junit relay-results/browser
+      - run: npx vitest run --reporter=junit --outputFile=relay-results/junit/test.xml
+      - run: npm run lint
+      - run: npm run build
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-results
+          path: relay-results/
+          if-no-files-found: ignore
+```
+
+The report names the run, `on GitHub Actions (relay-checks.yml, run #123)`, and the run's log has its address in the `check.runner` event.
+
 **When the runner is not used**, the check runs on this machine, as it would without a runner, and the report lists it under Needs you with the reason:
 
 - "Checks on your own runners need the Team plan." The plan is not Team or Enterprise, or the machine is not signed in;
 - "devbox could not be reached: " and ssh's first line of error, or "devbox could not take the commit's files: " and the same;
-- "github_actions arrives in a later Relay version.";
+- for GitHub Actions, each naming what to fix: there is no GitHub token; origin is not on github.com; the push of the branch was refused; the workflow was not found ("commit it to .github/workflows/ on the default branch"); "relay-checks.yml must list `workflow_dispatch` under `on:`"; or no run for the commit appeared within 3 minutes of the dispatch;
 - "services aren't supported on runners yet." when a test gate needs the blueprint's `services`.
 
-A runner that was reached and whose stage failed is a failure, not a fallback. The report says where every check ran, `on devbox (ssh)` or `by your command (modal run ci/relay_checks.py)` with the command's first 60 characters, and the run's log has a `check.runner` event for each check that ran on one.
+A runner that was reached and whose stage failed is a failure, not a fallback, and so is a workflow run that started and did not succeed. The report says where every check ran, `on devbox (ssh)`, `by your command (modal run ci/relay_checks.py)` with the command's first 60 characters, or `on GitHub Actions (relay-checks.yml, run #123)`, and the run's log has a `check.runner` event for each check that ran on one.
 
 ## Browser tests
 
@@ -553,7 +606,7 @@ junit:
 - **`runtime`:** the runtime and version the repository pins, as `node 22` or `python 3.12`. Detection fills it in; a run checks it before it prepares anything ([A missing runtime](#a-missing-runtime)), and it keys the dependency cache and the sandbox template.
 - **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
-- **`runner`:** where the checks run instead of a sandbox, on Team: a host over `ssh`, or a `command` of yours ([Checks on your own runners](#checks-on-your-own-runners)).
+- **`runner`:** where the checks run instead of a sandbox, on Team: a host over `ssh`, a `command` of yours, or a workflow on `github_actions` ([Checks on your own runners](#checks-on-your-own-runners)).
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
 - **Unknown fields:** a field this version does not know, at the top level or under `scope`, is ignored with one warning in the queue log that names it, and stays in the file, so a blueprint written by a newer relay still loads on an older one; a known field with the wrong value still stops the run, and so does a field that looks like a misspelling of a known one, such as `tests:` or `packageManager:`.
 - **No blueprint:** the first `relay queue run` without one reads the repository's own files, manifests first and CI workflows last:

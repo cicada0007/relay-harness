@@ -11,6 +11,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
+	ActionsCheckRunner,
 	AUTONOMY_LEVELS,
 	type AutonomyLevel,
 	acquireSupervisorLock,
@@ -26,7 +27,6 @@ import {
 	detectProject,
 	formatDuration,
 	formatUsd,
-	GITHUB_ACTIONS_LATER,
 	GitHubPublisher,
 	gateCommands,
 	getIssue,
@@ -1855,17 +1855,25 @@ export function sandboxChecks(input: {
 }
 
 /**
- * CHECKS ON YOUR OWN RUNNERS (D-69): the blueprint's `runner`, on Team or Enterprise, used instead of a Relay sandbox.
- * Undefined when the blueprint names no runner, so `sandboxChecks` decides as before. A runner that cannot be used this
- * run, because the plan does not include runners or the version does not know it yet, keeps every check on this machine
- * and says why in each check's `check.fallback`. The plan is asked here, where the runner is chosen, and never on the
- * verdict's path: a verdict that read a licence would be a verdict somebody could buy.
+ * CHECKS ON YOUR OWN RUNNERS (D-69, D-70): the blueprint's `runner`, on Team or Enterprise, used instead of a Relay
+ * sandbox. Undefined when the blueprint names no runner, so `sandboxChecks` decides as before. A runner that cannot be
+ * used this run, because the plan does not include runners or a workflow has no GitHub repository to run in, keeps every
+ * check on this machine and says why in each check's `check.fallback`. The plan is asked here, where the runner is
+ * chosen, and never on the verdict's path: a verdict that read a licence would be a verdict somebody could buy.
+ *
+ * `testing` is for tests only: a fake GitHub API's address and token, and shorter waits. `relay queue run` never passes
+ * it, and nothing in the blueprint reaches it.
  */
 export function runnerChecks(input: {
 	identity: RepoIdentity;
 	dir: string;
 	blueprint: Blueprint;
 	plan: PlanState;
+	testing?: {
+		githubApi?: string;
+		githubToken?: () => Promise<string | undefined>;
+		actionsTiming?: { firstPollMs?: number; maxPollMs?: number; appearMs?: number };
+	};
 }): { runner: CheckRunner; note: string; used: boolean } | undefined {
 	const { identity, blueprint, plan } = input;
 	const configured = blueprint.runner;
@@ -1874,13 +1882,7 @@ export function runnerChecks(input: {
 	}
 	const worktreesDir = join(input.dir, "worktrees");
 	const local = new LocalCheckRunner({ repo: identity.path, worktreesDir, log });
-	if (configured.kind === "github_actions") {
-		return {
-			runner: new RunnerNotUsed(local, configured.kind, GITHUB_ACTIONS_LATER),
-			note: `checks run on this machine: ${GITHUB_ACTIONS_LATER}`,
-			used: false,
-		};
-	}
+	// First, so a machine off Team never pushes a branch or asks GitHub anything.
 	if (plan.freshness === "signed-out" || !plan.plan.limits.runners) {
 		return {
 			runner: new RunnerNotUsed(local, configured.kind, RUNNERS_NEED_TEAM),
@@ -1889,6 +1891,33 @@ export function runnerChecks(input: {
 		};
 	}
 	const timeout = configured.timeoutMs === undefined ? {} : { timeoutMs: configured.timeoutMs };
+	if (configured.kind === "github_actions") {
+		const { workflow } = configured;
+		if (!identity.github) {
+			const reason = `${workflow} runs on GitHub Actions, and this repository's origin is not on github.com: point origin at the GitHub repository, or use \`ssh\` or \`command\``;
+			return {
+				runner: new RunnerNotUsed(local, configured.kind, reason),
+				note: `checks run on this machine: ${reason}`,
+				used: false,
+			};
+		}
+		const { testing } = input;
+		return {
+			runner: new ActionsCheckRunner({
+				repo: identity.path,
+				worktreesDir,
+				workflow,
+				fullName: identity.github,
+				token: testing?.githubToken ?? (async () => (await resolveGitHubToken())?.token),
+				...(testing?.githubApi ? { api: testing.githubApi } : {}),
+				...(testing?.actionsTiming ? { timing: testing.actionsTiming } : {}),
+				...timeout,
+				log,
+			}),
+			note: `checks run on GitHub Actions: each check pushes the task's commit to its branch on ${identity.github} before its checks pass, starts ${workflow} there and waits for the run on that commit; it falls back to this machine when the workflow cannot be started`,
+			used: true,
+		};
+	}
 	if (configured.kind === "ssh") {
 		return {
 			runner: new SshCheckRunner({

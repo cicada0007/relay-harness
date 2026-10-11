@@ -679,6 +679,24 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		expect(ssh).not.toContain("Relay sandboxes");
 		expect(ssh).not.toContain("fresh sandbox");
 
+		// D-70: a workflow is named once for several tasks, without each task's run.
+		const actions = renderReport(
+			report({
+				tasks: [
+					on("on GitHub Actions (relay-checks.yml, run #12)", "t0001", "One"),
+					on("on GitHub Actions (relay-checks.yml, run #13)", "t0002", "Two"),
+				],
+			}),
+			"r",
+		).text;
+		expect(actions).toContain("Where checks ran: on GitHub Actions (relay-checks.yml) for 2 tasks.");
+		expect(actions).toContain("Verified in a run on GitHub Actions (relay-checks.yml): t0001 One, t0002 Two");
+		const oneRun = renderReport(
+			report({ tasks: [on("on GitHub Actions (relay-checks.yml, run #12)", "t0001", "One")] }),
+			"r",
+		).text;
+		expect(oneRun).toContain("Verified in a run on GitHub Actions (relay-checks.yml, run #12): t0001 One");
+
 		const command = "by your command (modal run ci/relay_checks.py)";
 		const one = renderReport(report({ tasks: [on(command, "t0001", "One")] }), "r").text;
 		expect(one).toContain(

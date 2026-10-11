@@ -1348,7 +1348,10 @@ async function verifyCommit(
 	};
 }
 
-/** What held the commit a check ran on, in a word: a checkout here or by a runner's command, a sandbox, or an ssh copy. */
+/**
+ * What held the commit a check ran on, in a word: a checkout here, by a runner's command or by a GitHub Actions workflow,
+ * a sandbox, or an ssh copy.
+ */
 function heldIn(result: CheckResult): string {
 	if (result.runner) {
 		return result.runner.kind === "ssh" ? "copy" : "checkout";
@@ -1412,12 +1415,14 @@ async function recordCheck(
 	const { runner } = verification;
 	if (runner) {
 		// D-69: no `quota.tick`, since a runner of the person's books no sandbox minutes.
-		log(`${task.id} checks ran ${verification.where}`);
+		log(`${task.id} checks ran ${verification.where}${runner.url ? `: ${runner.url}` : ""}`);
 		await emit(options, log, task, {
 			type: "check.runner",
 			attempt,
 			kind: runner.kind,
 			target: runner.target,
+			// D-70: the GitHub Actions run, for the report and the panel.
+			...(runner.url ? { runUrl: runner.url } : {}),
 			durationMs: runner.durationMs,
 		});
 	}

@@ -329,15 +329,17 @@ export interface PushCredential {
  * Pushes a task branch to origin. With a credential, the helper replaces any other github.com helper for this one
  * command, so the token comes from the environment and never lands in config, the remote URL or argv (D-26).
  */
-export async function pushBranch(repo: string, branch: string, credential?: PushCredential): Promise<void> {
+export async function pushBranch(
+	repo: string,
+	branch: string,
+	credential?: PushCredential,
+	/** What to push to it: the local branch of the same name, or a commit (D-70). */
+	source = `refs/heads/${branch}`,
+): Promise<void> {
 	const config = credential
 		? ["-c", `${GITHUB_CREDENTIAL_HELPER_KEY}=`, "-c", `${GITHUB_CREDENTIAL_HELPER_KEY}=${credential.helper}`]
 		: [];
-	await git(
-		repo,
-		[...config, "push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`],
-		credential?.env,
-	);
+	await git(repo, [...config, "push", "--quiet", "origin", `${source}:refs/heads/${branch}`], credential?.env);
 }
 
 async function fetchRemoteBase(repo: string, base: string): Promise<void> {

@@ -62,21 +62,23 @@ export interface SandboxUse {
 	quota?: { taskMinutes: number; taskLimit: number; dayMinutes: number; dayLimit: number };
 }
 
-/** The kinds of runner a blueprint can name (D-69). `github_actions` is reserved: this version does not use it. */
+/** The kinds of runner a blueprint can name (D-69, D-70). */
 export type RunnerKind = "ssh" | "command" | "github_actions";
 
 /** The person's own runner a check ran on (D-69). */
 export interface RunnerUse {
-	kind: "ssh" | "command";
-	/** The ssh host as the blueprint names it, or the command's first word. */
+	kind: RunnerKind;
+	/** The ssh host as the blueprint names it, the command's first word, or the workflow file. */
 	target: string;
 	durationMs: number;
+	/** The GitHub Actions run's page (D-70). */
+	url?: string;
 }
 
 export interface CheckResult {
 	/**
-	 * Where the checks ran, as the report shows it: `local, not sandboxed`, `sandbox <id>`, `on <host> (ssh)` or
-	 * `by your command (<command>)`.
+	 * Where the checks ran, as the report shows it: `local, not sandboxed`, `sandbox <id>`, `on <host> (ssh)`,
+	 * `by your command (<command>)` or `on GitHub Actions (<workflow>, run #<n>)`.
 	 */
 	where: string;
 	/** Where the checks ran, in a sentence's words: `a clean checkout of commit abc123`. */

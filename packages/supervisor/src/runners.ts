@@ -7,6 +7,8 @@
  * - `CommandCheckRunner`: a command of the person's, run with `sh -c` in a clean checkout of the commit, that runs the
  *   checks its own way (Modal, a script, a remote job). Its exit code is the verdict.
  *
+ * actions-runner.ts adds the third, a workflow on GitHub Actions (D-70).
+ *
  * Neither is sent an environment variable from the person's environment store, a secret or a Relay credential, and
  * neither books sandbox minutes. Pass or fail comes from what ran, exactly as for the other runners: a runner that was
  * reached and whose stage failed fails the check. Only a runner that could not be used sends the check to this
@@ -44,7 +46,6 @@ const execFileAsync = promisify(execFile);
 
 /** Why a check ran on this machine instead of the runner the blueprint names (D-69). */
 export const RUNNERS_NEED_TEAM = "Checks on your own runners need the Team plan.";
-export const GITHUB_ACTIONS_LATER = "github_actions arrives in a later Relay version.";
 export const RUNNER_SERVICES = "services aren't supported on runners yet.";
 
 /** The one gate a command runner's check shows: the command's exit code is the verdict (D-69). */
@@ -81,9 +82,26 @@ export function commandWhere(command: string): string {
 	return `by your command (${shown.length > SHOWN_COMMAND_CHARS ? `${shown.slice(0, SHOWN_COMMAND_CHARS)}…` : shown})`;
 }
 
+/** How the report names checks a GitHub Actions run made: `on GitHub Actions (relay-checks.yml, run #123)` (D-70). */
+export function actionsWhere(workflow: string, runNumber?: number): string {
+	return `on GitHub Actions (${workflow}${runNumber === undefined ? "" : `, run #${runNumber}`})`;
+}
+
 /** Whether a check's `where` names one of the person's own runners rather than this machine or a sandbox. */
 export function isRunnerWhere(where: string): boolean {
-	return (where.startsWith("on ") && where.endsWith(" (ssh)")) || where.startsWith("by your command (");
+	return (
+		(where.startsWith("on ") && where.endsWith(" (ssh)")) ||
+		where.startsWith("by your command (") ||
+		where.startsWith("on GitHub Actions (")
+	);
+}
+
+/**
+ * A runner's `where` without what is particular to one check: an Actions run's number. A report on several tasks names
+ * the runner once, as the same workflow for every task.
+ */
+export function runnerFamily(where: string): string {
+	return where.startsWith("on GitHub Actions (") ? where.replace(/, run #\d+\)$/u, ")") : where;
 }
 
 /** The runner's place left unused: every check runs on this machine, with `reason` (D-69). */
@@ -100,7 +118,7 @@ export class RunnerNotUsed implements CheckRunner {
 	}
 }
 
-interface RunnerOptions {
+export interface RunnerOptions {
 	/** The main checkout, which holds every commit a check needs. */
 	repo: string;
 	/** Where clean checkouts go: the command runner's, and those of checks that fall back to this machine. */

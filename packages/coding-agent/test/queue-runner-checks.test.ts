@@ -1,15 +1,18 @@
 /**
- * How `relay queue run` chooses the team's own runner (D-69): the blueprint's `runner`, read from the main checkout,
- * used on Team instead of a sandbox, and never silently left out. A fake `ssh` on PATH stands in for the host.
+ * How `relay queue run` chooses the team's own runner (D-69, D-70): the blueprint's `runner`, read from the main
+ * checkout, used on Team instead of a sandbox, and never silently left out. A fake `ssh` on PATH stands in for the
+ * host, and a server on localhost that only counts requests for GitHub's API.
  */
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	ActionsCheckRunner,
 	type Blueprint,
-	GITHUB_ACTIONS_LATER,
 	LOCAL_CHECKS,
 	loadBlueprint,
 	QueueStore,
@@ -193,17 +196,79 @@ describe("runnerChecks", () => {
 		expect(sshCalls()).toEqual([]);
 	});
 
-	it("refuses github_actions in this version, and checks on this machine", async () => {
-		const blueprint: Blueprint = { ...BLUEPRINT, runner: { kind: "github_actions" } };
-		const chosen = runnerChecks({ identity, dir: join(root, "queue"), blueprint, plan: TEAM });
-
-		expect(chosen?.note).toBe("checks run on this machine: github_actions arrives in a later Relay version.");
-		expect(await check(chosen)).toMatchObject({
-			where: LOCAL_CHECKS,
-			fallback: GITHUB_ACTIONS_LATER,
-			fallbackFrom: "github_actions",
+	describe("a GitHub Actions workflow (D-70)", () => {
+		const blueprint: Blueprint = { ...BLUEPRINT, runner: { kind: "github_actions", workflow: "relay-checks.yml" } };
+		const closers: Array<() => Promise<void>> = [];
+		afterEach(async () => {
+			for (const close of closers.splice(0)) await close();
 		});
-		expect(sshCalls()).toEqual([]);
+
+		/** A bare origin to push to, and a server that counts every request made of "GitHub". */
+		async function onGitHub(): Promise<{ identity: RepoIdentity; origin: string; requests: string[]; api: string }> {
+			const origin = join(root, "origin.git");
+			execFileSync("git", ["init", "-q", "--bare", origin]);
+			git(repo, "remote", "add", "origin", origin);
+			const requests: string[] = [];
+			const server = createServer((request, response) => {
+				requests.push(`${request.method} ${request.url}`);
+				response.writeHead(500).end();
+			});
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+			closers.push(() => new Promise((resolve) => server.close(() => resolve())));
+			return {
+				identity: { ...identity, github: "acme/widgets" },
+				origin,
+				requests,
+				api: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+			};
+		}
+
+		it("is used on Team for a repository on github.com, instead of a sandbox", async () => {
+			const github = await onGitHub();
+			const chosen = runnerChecks({ identity: github.identity, dir: join(root, "queue"), blueprint, plan: TEAM });
+
+			expect(chosen?.used).toBe(true);
+			expect(chosen?.runner).toBeInstanceOf(ActionsCheckRunner);
+			expect(chosen?.note).toBe(
+				"checks run on GitHub Actions: each check pushes the task's commit to its branch on acme/widgets before its checks pass, starts relay-checks.yml there and waits for the run on that commit; it falls back to this machine when the workflow cannot be started",
+			);
+		});
+
+		it("NEVER PUSHES OR ASKS GITHUB ANYTHING OFF TEAM, and checks on this machine saying why", async () => {
+			const github = await onGitHub();
+			const token = vi.fn(async () => "test-token-not-real");
+			const chosen = runnerChecks({
+				identity: github.identity,
+				dir: join(root, "queue"),
+				blueprint,
+				plan: PRO,
+				testing: { githubApi: github.api, githubToken: token },
+			});
+
+			expect(await check(chosen)).toMatchObject({
+				where: LOCAL_CHECKS,
+				fallback: RUNNERS_NEED_TEAM,
+				fallbackFrom: "github_actions",
+				report: { passed: true },
+			});
+			expect(github.requests).toEqual([]);
+			expect(token).not.toHaveBeenCalled();
+			expect(git(github.origin, "for-each-ref", "--format=%(refname)")).toBe("");
+		});
+
+		it("checks on this machine when origin is not on github.com, and says what to change", async () => {
+			const chosen = runnerChecks({ identity, dir: join(root, "queue"), blueprint, plan: TEAM });
+			const reason =
+				"relay-checks.yml runs on GitHub Actions, and this repository's origin is not on github.com: point origin at the GitHub repository, or use `ssh` or `command`";
+
+			expect(chosen?.used).toBe(false);
+			expect(chosen?.note).toBe(`checks run on this machine: ${reason}`);
+			expect(await check(chosen)).toMatchObject({
+				where: LOCAL_CHECKS,
+				fallback: reason,
+				fallbackFrom: "github_actions",
+			});
+		});
 	});
 
 	it("never announces a sandbox image for a repository whose blueprint names a runner", async () => {
