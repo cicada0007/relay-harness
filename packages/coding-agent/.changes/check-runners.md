@@ -1,0 +1,2 @@
+- Added checks on your own runners for Team and Enterprise: `runner: {ssh: <host>}` or `runner: {command: <command>}` in `.relay/blueprint.yaml` runs each queue task's checks on your own host over ssh, or through your own command (such as `modal run ci/relay_checks.py`), instead of in a Relay sandbox, with no sandbox minutes; off Team, or when the runner cannot be used, the checks run on this machine and the report says why.
+- Added `limits.runners` to `relay plan --json`, read from relayevals.com's plan answer; an older answer or `plan.json` reads as no runners.

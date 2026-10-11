@@ -17,6 +17,8 @@ import {
 	type CheckRunner,
 	LOCAL_CHECKS,
 	LocalCheckRunner,
+	type RunnerKind,
+	type RunnerUse,
 	type SandboxUse,
 } from "./checks.js";
 import type { RunReview, TaskReview } from "./consult.js";
@@ -1242,7 +1244,11 @@ interface Verification {
 	/** Where the checks ran, as the report shows it. */
 	where: string;
 	sandbox?: SandboxUse;
+	/** The person's own runner the checks ran on (D-69). */
+	runner?: RunnerUse;
 	fallback?: string;
+	/** The runner the checks were meant for when they fell back to this machine (D-69). */
+	fallbackFrom?: RunnerKind;
 	quotaExhausted?: boolean;
 }
 
@@ -1303,7 +1309,9 @@ async function verifyCommit(
 		artifacts: stored.artifacts,
 		where: result.where,
 		...(result.sandbox ? { sandbox: result.sandbox } : {}),
+		...(result.runner ? { runner: result.runner } : {}),
 		...(result.fallback ? { fallback: result.fallback } : {}),
+		...(result.fallbackFrom ? { fallbackFrom: result.fallbackFrom } : {}),
 		...(result.quotaExhausted ? { quotaExhausted: true } : {}),
 	};
 	const failed = result.report.runs.at(-1);
@@ -1335,9 +1343,17 @@ async function verifyCommit(
 	}
 	return {
 		...kept,
-		failure: `${describeFailedRun(result.report, result.place)}\nThat ${result.where === LOCAL_CHECKS ? "checkout" : "sandbox"} holds only committed files; anything git ignores in the worktree is not there.`,
+		failure: `${describeFailedRun(result.report, result.place)}\nThat ${heldIn(result)} holds only committed files; anything git ignores in the worktree is not there.`,
 		...(failed ? { failingCommand: failed.command } : {}),
 	};
+}
+
+/** What held the commit a check ran on, in a word: a checkout here or by a runner's command, a sandbox, or an ssh copy. */
+function heldIn(result: CheckResult): string {
+	if (result.runner) {
+		return result.runner.kind === "ssh" ? "copy" : "checkout";
+	}
+	return result.where === LOCAL_CHECKS ? "checkout" : "sandbox";
 }
 
 /** Keeps a check's files in the run's `artifacts/` by SHA-256: JUnit files as tests (D-45), the rest as artifacts (D-51). */
@@ -1374,7 +1390,7 @@ async function storeCheckFiles(
 	return { tests, artifacts };
 }
 
-/** Logs where a check ran, the sandbox it used and what it kept (D-45, D-50, D-51). */
+/** Logs where a check ran, the sandbox or runner it used and what it kept (D-45, D-50, D-51, D-69). */
 async function recordCheck(
 	options: SupervisorOptions,
 	log: (line: string) => void,
@@ -1388,7 +1404,21 @@ async function recordCheck(
 			type: "check.fallback",
 			attempt,
 			reason: verification.fallback,
+			// D-69: a runner's fallback is no sandbox's, which the sandbox counts must not take it for.
+			...(verification.fallbackFrom ? { runner: verification.fallbackFrom } : {}),
 			...(verification.quotaExhausted ? { quotaExhausted: true } : {}),
+		});
+	}
+	const { runner } = verification;
+	if (runner) {
+		// D-69: no `quota.tick`, since a runner of the person's books no sandbox minutes.
+		log(`${task.id} checks ran ${verification.where}`);
+		await emit(options, log, task, {
+			type: "check.runner",
+			attempt,
+			kind: runner.kind,
+			target: runner.target,
+			durationMs: runner.durationMs,
 		});
 	}
 	const { sandbox } = verification;

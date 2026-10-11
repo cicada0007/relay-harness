@@ -49,7 +49,7 @@ function planState(source: RelayPlanSource): PlanState {
 			...FREE_PLAN,
 			plan: "pro",
 			source,
-			limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true },
+			limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true, runners: false },
 		},
 		freshness: "server",
 	};

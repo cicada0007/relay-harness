@@ -139,6 +139,19 @@ function shellWord(text: string): string {
 	return /^[\w./-]+$/u.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 }
 
+/**
+ * Where a repository's checks run instead of this machine or a Relay sandbox (D-69): a host reached with the person's own
+ * `ssh`, or a command of theirs that runs them its own way. `github_actions` is reserved for a later version, which
+ * this one refuses with a fallback. `timeoutMs` caps the whole check.
+ */
+export type BlueprintRunner =
+	| { kind: "ssh"; host: string; workdir?: string; timeoutMs?: number }
+	| { kind: "command"; command: string; timeoutMs?: number }
+	| { kind: "github_actions"; timeoutMs?: number };
+
+/** Where the ssh runner unpacks each check on the host, when the blueprint names no `workdir` (D-69). */
+export const DEFAULT_RUNNER_WORKDIR = "~/.relay-checks";
+
 /** How to prepare and verify one repository (D-09). */
 export interface Blueprint {
 	/** The schema version the file says it is written in, when it says (D-64). */
@@ -182,14 +195,20 @@ export interface Blueprint {
 	scope: BlueprintScope;
 	/** The JUnit output of a gate command: a file, or a folder of files, relative to the working directory (D-45). */
 	junit: Record<string, string>;
+	/**
+	 * The person's own runner for the checks (D-69). Read from the main checkout's file at the start of a run, as every
+	 * other field is, never from a task's commit.
+	 */
+	runner?: BlueprintRunner;
 }
 
 /** A blueprint as read, and what reading it passed over (D-64). */
 export interface ParsedBlueprint {
 	blueprint: Blueprint;
 	/**
-	 * At most one, for the caller to log where people will see it: a version newer than this relay reads, the fields
-	 * this version does not know by name, and a package manager it does not know.
+	 * At most two, for the caller to log where people will see it: one naming a version newer than this relay reads,
+	 * the fields this version does not know by name, and a package manager it does not know; and one about a `runner`
+	 * block it could not use as written (D-69).
 	 */
 	warnings: string[];
 }
@@ -246,6 +265,7 @@ const KNOWN_FIELDS = new Set<string>([
 	"working_directory",
 	"scope",
 	"junit",
+	"runner",
 ]);
 
 /**
@@ -259,6 +279,10 @@ const KNOWN_FIELDS = new Set<string>([
 const NEWER_FIELDS = new Set<string>(["verified"]);
 
 const SCOPE_FIELDS = new Set<string>(["allow", "deny"]);
+
+/** The fields of `runner` (D-69). Exactly one of the first three names the runner. */
+const RUNNER_KINDS = ["ssh", "command", "github_actions"] as const;
+const RUNNER_FIELDS = new Set<string>([...RUNNER_KINDS, "workdir", "timeout"]);
 
 /** The fields of a service written as a mapping (REPO-08). */
 const SERVICE_FIELDS = new Set<string>(["name", "start", "stop"]);
@@ -480,6 +504,7 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 	}
 
 	const services = readServices(record.services, problems, ignored);
+	const runner = readRunner(record.runner, ignored);
 
 	const blueprint: Blueprint = {
 		initialize: strings("initialize"),
@@ -513,6 +538,9 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 	if (workingDirectory) {
 		blueprint.workingDirectory = workingDirectory;
 	}
+	if (runner.runner) {
+		blueprint.runner = runner.runner;
+	}
 	const gates = new Set(gateCommands(blueprint));
 	for (const command of Object.keys(junit)) {
 		if (!gates.has(command)) {
@@ -527,7 +555,88 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 		...(version !== undefined && version > BLUEPRINT_VERSION ? { newerVersion: version } : {}),
 		...(unknownManager ? { unknownManager } : {}),
 	});
-	return { blueprint, warnings: warning ? [warning] : [] };
+	const runnerWarning =
+		runner.notes.length > 0
+			? `${source}: ${runner.notes.join("; ")}${runner.runner ? "" : ", so the checks run as if there were no runner"}.`
+			: undefined;
+	return { blueprint, warnings: [...(warning ? [warning] : []), ...(runnerWarning ? [runnerWarning] : [])] };
+}
+
+/**
+ * THE `runner` FIELD (D-69). Nothing about it ever stops a run: a block that cannot be used as written is passed over
+ * with one warning, and the checks run where they would without it. Its unknown keys join the file's other passed-over
+ * fields. A value that is wrong but not needed to use the runner, such as a malformed `timeout`, is named and left out.
+ */
+function readRunner(raw: unknown, ignored: string[]): { runner?: BlueprintRunner; notes: string[] } {
+	const notes: string[] = [];
+	if (raw === undefined || raw === null) {
+		return { notes };
+	}
+	if (!isRecord(raw)) {
+		return { notes: [`"runner" must be a mapping with one of "ssh", "command" or "github_actions"`] };
+	}
+	for (const key of Object.keys(raw)) {
+		if (!RUNNER_FIELDS.has(key)) {
+			ignored.push(`runner.${key}`);
+		}
+	}
+	const named = RUNNER_KINDS.filter((kind) => kind in raw);
+	const kind = named.length === 1 ? named[0] : undefined;
+	if (kind === undefined) {
+		return {
+			notes: [
+				named.length === 0
+					? `"runner" needs one of "ssh", "command" or "github_actions"`
+					: `"runner" names ${named.map((kind) => `"${kind}"`).join(" and ")}, and takes exactly one`,
+			],
+		};
+	}
+	let timeoutMs: number | undefined;
+	if (raw.timeout !== undefined && raw.timeout !== null) {
+		timeoutMs = typeof raw.timeout === "string" ? durationMs(raw.timeout) : undefined;
+		if (timeoutMs === undefined) {
+			notes.push(`"runner.timeout" must be a duration such as 90s, 30m or 2h, and the usual check timeout applies`);
+		}
+	}
+	const timeout = timeoutMs === undefined ? {} : { timeoutMs };
+	if (kind !== "ssh" && raw.workdir !== undefined) {
+		notes.push(`"runner.workdir" is for "ssh" only, and is ignored`);
+	}
+	if (kind === "github_actions") {
+		return { runner: { kind, ...timeout }, notes };
+	}
+	if (kind === "command") {
+		const command = typeof raw.command === "string" ? raw.command.trim() : "";
+		if (!command) {
+			return { notes: [...notes, `"runner.command" must be the command that runs the checks`] };
+		}
+		return { runner: { kind, command, ...timeout }, notes };
+	}
+	const host = typeof raw.ssh === "string" ? raw.ssh.trim() : "";
+	if (!host || /\s/u.test(host) || host.startsWith("-")) {
+		return {
+			notes: [...notes, `"runner.ssh" must be one host as ssh takes it: an alias from ~/.ssh/config, or user@host`],
+		};
+	}
+	let workdir: string | undefined;
+	if (raw.workdir !== undefined && raw.workdir !== null) {
+		workdir = typeof raw.workdir === "string" ? raw.workdir.trim() : "";
+		if (!workdir || /[\n\r\0]/u.test(workdir)) {
+			notes.push(`"runner.workdir" must be one folder on the host, and ${DEFAULT_RUNNER_WORKDIR} is used`);
+			workdir = undefined;
+		}
+	}
+	return { runner: { kind, host, ...(workdir ? { workdir } : {}), ...timeout }, notes };
+}
+
+/** `90s`, `30m` or `2h` in milliseconds, or undefined for anything else. */
+function durationMs(text: string): number | undefined {
+	const match = text.trim().match(/^(\d+)\s*(s|m|h)$/u);
+	const amount = Number(match?.[1]);
+	if (!match || !Number.isSafeInteger(amount) || amount <= 0) {
+		return undefined;
+	}
+	return amount * (match[2] === "h" ? 3_600_000 : match[2] === "m" ? 60_000 : 1_000);
 }
 
 /**

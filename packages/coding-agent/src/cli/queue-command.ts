@@ -16,6 +16,8 @@ import {
 	acquireSupervisorLock,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	type CheckRunner,
+	CommandCheckRunner,
 	chooseTier,
 	DependencyCache,
 	defaultBaseBranch,
@@ -24,6 +26,7 @@ import {
 	detectProject,
 	formatDuration,
 	formatUsd,
+	GITHUB_ACTIONS_LATER,
 	GitHubPublisher,
 	gateCommands,
 	getIssue,
@@ -31,6 +34,7 @@ import {
 	hasOwnGate,
 	type IssueDetails,
 	issueBrief,
+	LocalCheckRunner,
 	listOpenIssuesWithLabel,
 	loadBlueprint,
 	type ModelPolicy,
@@ -48,7 +52,9 @@ import {
 	queueDirFor,
 	type RepoIdentity,
 	type RepoPolicy,
+	RUNNERS_NEED_TEAM,
 	RunEventLog,
+	RunnerNotUsed,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	resumeQueueWork,
@@ -56,6 +62,7 @@ import {
 	runningSupervisor,
 	runSupervisor,
 	type SetupAdvisor,
+	SshCheckRunner,
 	type SupervisorSummary,
 	sendControl,
 	startSupervisorHeartbeat,
@@ -1577,14 +1584,19 @@ async function runForeground(
 				...(policy.maxUsdPerTask ? { usd: policy.maxUsdPerTask.value } : {}),
 			}),
 		});
-		const checks = sandboxChecks({
-			identity,
-			dir,
-			blueprint,
-			settingsManager: services.settingsManager,
-			plan,
-			onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
-		});
+		// D-69: a runner the blueprint names takes the sandbox's place; `sandboxChecks` decides only without one.
+		const ownRunner = runnerChecks({ identity, dir, blueprint, plan });
+		const checks: { runner?: SandboxCheckRunner; note: string } = ownRunner
+			? { note: ownRunner.note }
+			: sandboxChecks({
+					identity,
+					dir,
+					blueprint,
+					settingsManager: services.settingsManager,
+					plan,
+					onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
+				});
+		const checkRunner: CheckRunner | undefined = ownRunner?.runner ?? checks.runner;
 		const runCommands = {
 			initialize: blueprint.initialize,
 			maintenance: blueprint.maintenance,
@@ -1680,7 +1692,9 @@ async function runForeground(
 		const productEnv = environmentFor(getAgentDir(), identity.github);
 		if (Object.keys(productEnv).length > 0) {
 			log(
-				`your environment variables (${Object.keys(productEnv).sort().join(", ")}, from ${APP_NAME} env) apply to this repository, so its checks run on this machine, not in a sandbox: sandboxes never get your variables`,
+				ownRunner?.used
+					? `your environment variables (${Object.keys(productEnv).sort().join(", ")}, from ${APP_NAME} env) stay on this machine: checks on your runner get the runner's own environment`
+					: `your environment variables (${Object.keys(productEnv).sort().join(", ")}, from ${APP_NAME} env) apply to this repository, so its checks run on this machine, not in a sandbox: sandboxes never get your variables`,
 			);
 		}
 		summary = await runSupervisor({
@@ -1689,7 +1703,7 @@ async function runForeground(
 			runner,
 			router,
 			...(reviewer ? { reviewer } : {}),
-			...(checks.runner ? { checkRunner: checks.runner } : {}),
+			...(checkRunner ? { checkRunner } : {}),
 			...(dependencyCache ? { dependencyCache } : {}),
 			commands: runCommands,
 			worktreesDir: join(dir, "worktrees"),
@@ -1841,9 +1855,72 @@ export function sandboxChecks(input: {
 }
 
 /**
+ * CHECKS ON YOUR OWN RUNNERS (D-69): the blueprint's `runner`, on Team or Enterprise, used instead of a Relay sandbox.
+ * Undefined when the blueprint names no runner, so `sandboxChecks` decides as before. A runner that cannot be used this
+ * run, because the plan does not include runners or the version does not know it yet, keeps every check on this machine
+ * and says why in each check's `check.fallback`. The plan is asked here, where the runner is chosen, and never on the
+ * verdict's path: a verdict that read a licence would be a verdict somebody could buy.
+ */
+export function runnerChecks(input: {
+	identity: RepoIdentity;
+	dir: string;
+	blueprint: Blueprint;
+	plan: PlanState;
+}): { runner: CheckRunner; note: string; used: boolean } | undefined {
+	const { identity, blueprint, plan } = input;
+	const configured = blueprint.runner;
+	if (!configured) {
+		return undefined;
+	}
+	const worktreesDir = join(input.dir, "worktrees");
+	const local = new LocalCheckRunner({ repo: identity.path, worktreesDir, log });
+	if (configured.kind === "github_actions") {
+		return {
+			runner: new RunnerNotUsed(local, configured.kind, GITHUB_ACTIONS_LATER),
+			note: `checks run on this machine: ${GITHUB_ACTIONS_LATER}`,
+			used: false,
+		};
+	}
+	if (plan.freshness === "signed-out" || !plan.plan.limits.runners) {
+		return {
+			runner: new RunnerNotUsed(local, configured.kind, RUNNERS_NEED_TEAM),
+			note: `checks run on this machine: ${lowerFirst(refusalLine("running them on your own runners", plan.freshness, "team"))}`,
+			used: false,
+		};
+	}
+	const timeout = configured.timeoutMs === undefined ? {} : { timeoutMs: configured.timeoutMs };
+	if (configured.kind === "ssh") {
+		return {
+			runner: new SshCheckRunner({
+				repo: identity.path,
+				worktreesDir,
+				host: configured.host,
+				...(configured.workdir ? { workdir: configured.workdir } : {}),
+				repoFolder: `${identity.owner}-${identity.name}`,
+				...timeout,
+				log,
+			}),
+			note: `checks run on ${configured.host} over ssh, with your own ssh config and keys; each check sends the commit's tracked files and no environment variables, and falls back to this machine when ${configured.host} cannot be reached`,
+			used: true,
+		};
+	}
+	return {
+		runner: new CommandCheckRunner({
+			repo: identity.path,
+			worktreesDir,
+			command: configured.command,
+			...timeout,
+			log,
+		}),
+		note: `checks run by your command \`${configured.command}\`, in a clean checkout of each commit; its exit code is the verdict`,
+		used: true,
+	};
+}
+
+/**
  * Whether the terminal that starts an unattended run says the sandbox image is being built (LOGIN_PLAN §3 P3): until a
  * run has seen it ready, and only where checks would run in sandboxes — the setting, a Relay sign-in, the plan, and a
- * blueprint that names no secrets (D-50). The run's own log says what really happens.
+ * blueprint that names no secrets and no runner of its own (D-50, D-69). The run's own log says what really happens.
  */
 export async function sandboxImageAnnounced(
 	{ identity, dir }: { identity: RepoIdentity; dir: string },
@@ -1860,7 +1937,7 @@ export async function sandboxImageAnnounced(
 		// A blueprint that does not load is setup's to report; the run says what happens.
 		return false;
 	}
-	if (blueprint && blueprint.secrets.length > 0) {
+	if (blueprint && (blueprint.secrets.length > 0 || blueprint.runner)) {
 		return false;
 	}
 	const checks = sandboxChecks({

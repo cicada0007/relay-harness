@@ -147,6 +147,8 @@ async function checkCounts(
 		if ((run.finishedAt ?? Number.POSITIVE_INFINITY) < since) continue;
 		for (const event of await state.runEvents(key, run.id)) {
 			if (event.type !== "check.sandbox" && event.type !== "check.fallback") continue;
+			// D-69: a check that fell back from the team's own runner never wanted a sandbox.
+			if (event.type === "check.fallback" && event.runner !== undefined) continue;
 			const at = Date.parse(event.ts);
 			if (!Number.isFinite(at) || at < since) continue;
 			if (event.type === "check.sandbox") {

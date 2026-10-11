@@ -357,7 +357,7 @@ A command is offered only for a plain version such as `22` or `3.12.4`, and it r
 
 ## Sandbox checks
 
-When this machine is signed in to Relay (`relay login`, or `/account login` inside `relay`), the supervisor checks each commit in a fresh E2B sandbox instead of a checkout on this machine. Relay's E2B key stays on Relay's server; the harness is given one sandbox at a time, with that sandbox's own access token.
+When this machine is signed in to Relay (`relay login`, or `/account login` inside `relay`), the supervisor checks each commit in a fresh E2B sandbox instead of a checkout on this machine. Relay's E2B key stays on Relay's server; the harness is given one sandbox at a time, with that sandbox's own access token. A blueprint that names a `runner` uses it instead ([Checks on your own runners](#checks-on-your-own-runners)).
 
 - **Template.** A repository's first check builds its template. A sandbox gets the commit's tracked files, runs `initialize`, installs Playwright's Chromium when `package.json` names Playwright, and is saved as a snapshot. The template is named by `initialize`, the runtime and the lockfiles, so it is built again only when one of them changes.
 - **Built early, unattended.** An unattended run (`--unattended`, or the panel or relayevals.com on a paid plan) starts that build as it begins, from the base branch, and does not wait for it: "Building this repository's sandbox image in the background; checks run on this machine until it is ready." The terminal that starts the first such run says so too. Checks that come before it is ready run on this machine, each saying why; once it is ready they run in sandboxes. A run that ends while the build is still going waits for it, so the next run does not start it again. A foreground run builds the template at its first check, as before.
@@ -377,6 +377,54 @@ When this machine is signed in to Relay (`relay login`, or `/account login` insi
 The report says where every check ran, and lists each check that ran on this machine under Needs you, with the reason.
 
 **On relayevals.com.** With [remote sync](remote.md) on, relayevals.com/control/usage shows each repository's sandbox templates, marks one stale when the lockfiles, `initialize` or runtime on the base branch have moved since it was built (the next sandboxed run builds the new one), counts the checks that ran in a sandbox and those that ran on this machine instead over the last 30 days, and lists each sandbox's minutes. The machine sends only the key a check of the base branch would ask for now, worked out from its own git, and those counts; why a check ran here stays in the report.
+
+## Checks on your own runners
+
+On the Team and Enterprise plans, a repository can run its checks on the team's own machines instead of in Relay's sandboxes, by naming a runner in `.relay/blueprint.yaml`:
+
+```yaml
+runner:
+  ssh: devbox              # handed to ssh as written: an alias from ~/.ssh/config, or user@host
+  workdir: ~/relay-checks  # optional, on the host; ~/.relay-checks without it
+  timeout: 30m             # optional: caps the whole check
+```
+
+```yaml
+runner:
+  command: modal run ci/relay_checks.py
+```
+
+- **Exactly one** of `ssh`, `command` or `github_actions`. `github_actions` is reserved for a later version. A block that cannot be used as written, or an unknown key in it, is named in one warning in the queue log and never stops the run: the checks run as if there were no runner.
+- **Read from the main checkout**, as the rest of the blueprint is, when the run starts. A task that changes the file changes nothing about where its checks run, and the default `scope` keeps `.relay/blueprint.yaml` out of a task's changes anyway.
+- **Instead of a sandbox.** A runner on Team is used whatever `sandboxChecks` says, and books no sandbox minutes. Without a runner, `sandboxChecks` decides as before.
+- **Pass or fail** comes from what ran on the runner, as it does in a sandbox: a stage that fails there fails the check, whatever the agent said about it.
+
+**Over ssh.** Each check:
+
+1. asks `ssh -o BatchMode=yes -o ConnectTimeout=10 <host> true` first. Relay uses your own ssh config, agent and keys, never passes an option that weakens host-key checking, and stores no keys;
+2. sends the commit's tracked files (`git archive`) into a new folder, `<workdir>/<owner>-<name>/<task>-<attempt>-<short sha>`. Files git ignores are not sent;
+3. runs `initialize`, `maintenance` and each gate there, one `ssh` call each, from that folder (or `working_directory` under it), and stops at the first that fails;
+4. brings back the blueprint's `junit` files and `.relay/browser/results/` in one `tar`, and keeps them as any check's. Browser results are counted to the last test gate that ran;
+5. removes exactly the folder it made, and nothing above it, also after a failure, a timeout or a stop.
+
+The host gets the commit's tracked files and the commands. No environment variables, secret values, Relay credentials or `relay env` values are sent: the host supplies its own environment, so a blueprint's `secrets` must be set there, and one that is missing shows up as that stage's own failure. `ServerAliveInterval` notices a dead connection, and a stopped run or the `timeout` kills the local `ssh`; a process already running on the host may outlive a dropped connection.
+
+**A command.** Each check makes a clean checkout of the commit, as a check on this machine does, and runs the command there with `sh -c`. The command gets Relay's own environment, never `relay env` values, and:
+
+- `RELAY_HEAD`, `RELAY_BASE`, `RELAY_TASK` and `RELAY_ATTEMPT`;
+- `RELAY_ARTIFACTS`, an empty folder: `*.xml` files in `$RELAY_ARTIFACTS/junit/` are read as JUnit results, and the files under `$RELAY_ARTIFACTS/browser/` as browser results;
+- `RELAY_CHECKS`, a JSON file holding the blueprint's commands, `{"initialize": [...], "maintenance": [...], "gates": [...]}` (with `working_directory` when the blueprint sets one), so a remote script can run them stage by stage.
+
+Its exit code is the verdict: 0 passes and anything else fails. The report shows it as one gate, `runner command`. The checkout and the artifacts folder are removed after. Modal works this way, `command: modal run ci/relay_checks.py`, and Modal's own credentials (`~/.modal.toml` or its environment) are this machine's.
+
+**When the runner is not used**, the check runs on this machine, as it would without a runner, and the report lists it under Needs you with the reason:
+
+- "Checks on your own runners need the Team plan." The plan is not Team or Enterprise, or the machine is not signed in;
+- "devbox could not be reached: " and ssh's first line of error, or "devbox could not take the commit's files: " and the same;
+- "github_actions arrives in a later Relay version.";
+- "services aren't supported on runners yet." when a test gate needs the blueprint's `services`.
+
+A runner that was reached and whose stage failed is a failure, not a fallback. The report says where every check ran, `on devbox (ssh)` or `by your command (modal run ci/relay_checks.py)` with the command's first 60 characters, and the run's log has a `check.runner` event for each check that ran on one.
 
 ## Browser tests
 
@@ -505,6 +553,7 @@ junit:
 - **`runtime`:** the runtime and version the repository pins, as `node 22` or `python 3.12`. Detection fills it in; a run checks it before it prepares anything ([A missing runtime](#a-missing-runtime)), and it keys the dependency cache and the sandbox template.
 - **`secrets`:** names only. The values come from your environment, and a blueprint that names any keeps its checks on this machine.
 - **`scope`:** says which files a task may change. A changed file must match an `allow` pattern and no `deny` pattern, and deny wins. Without a `scope`, everything is allowed except the paths in the example above.
+- **`runner`:** where the checks run instead of a sandbox, on Team: a host over `ssh`, or a `command` of yours ([Checks on your own runners](#checks-on-your-own-runners)).
 - **`junit`:** maps a gate command to the JUnit file, or folder of XML files, that the command writes, relative to the working directory. After the gates run in the clean checkout, the supervisor keeps that XML with the run's events, and the report lists every test in it. `.relay/junit/` is never committed.
 - **Unknown fields:** a field this version does not know, at the top level or under `scope`, is ignored with one warning in the queue log that names it, and stays in the file, so a blueprint written by a newer relay still loads on an older one; a known field with the wrong value still stops the run, and so does a field that looks like a misspelling of a known one, such as `tests:` or `packageManager:`.
 - **No blueprint:** the first `relay queue run` without one reads the repository's own files, manifests first and CI workflows last:

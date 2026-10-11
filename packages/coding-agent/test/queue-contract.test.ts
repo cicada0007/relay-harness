@@ -387,7 +387,7 @@ describe("the first result (REPO-12)", () => {
 		plan: {
 			...FREE_PLAN,
 			plan: "pro",
-			limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true },
+			limits: { queueRepositories: null, unattended: true, router: true, sandboxChecks: true, runners: false },
 		},
 		freshness: "cache",
 	};

@@ -1,10 +1,11 @@
 /**
  * WHICH PLAN THIS MACHINE IS ON (D-63), and what that lets the agent do.
  *
- * The four plans are enforced here and in three call sites — the queue's
- * repository limit, `--unattended`, the model router and sandbox checks. Every
- * one of them asks this module and nothing else, so there is one answer per
- * machine and one place to change when the plans do.
+ * The four plans are enforced here and in the call sites that ask it — the
+ * queue's repository limit, `--unattended`, the model router, sandbox checks
+ * and checks on your own runners. Every one of them asks this module and
+ * nothing else, so there is one answer per machine and one place to change
+ * when the plans do.
  *
  * ── IT MUST NEVER COST ANYBODY A RUN ──
  *
@@ -90,6 +91,11 @@ export interface PlanLimits {
 	readonly router: boolean;
 	/** Queue checks in Relay's sandboxes. */
 	readonly sandboxChecks: boolean;
+	/**
+	 * Queue checks on the team's own runners, the blueprint's `runner` (D-69). Team and Enterprise. Only a server that
+	 * says `true` turns it on: an older server, or a `plan.json` it wrote, never does.
+	 */
+	readonly runners: boolean;
 }
 
 /** The pool's sandbox minutes this calendar month, as the service counts them. */
@@ -119,7 +125,14 @@ export interface RelayPlan {
 	readonly sandbox: PlanSandbox | null;
 }
 
-const PAID: PlanLimits = { queueRepositories: null, unattended: true, router: true, sandboxChecks: true };
+const PRO: PlanLimits = {
+	queueRepositories: null,
+	unattended: true,
+	router: true,
+	sandboxChecks: true,
+	runners: false,
+};
+const TEAM: PlanLimits = { ...PRO, runners: true };
 
 /**
  * The limits each plan carries, kept here as well as on the server.
@@ -130,10 +143,10 @@ const PAID: PlanLimits = { queueRepositories: null, unattended: true, router: tr
  * field lost in a bad deploy, refuses nothing the plan includes.
  */
 export const PLAN_LIMITS: Readonly<Record<RelayPlanName, PlanLimits>> = {
-	free: { queueRepositories: 1, unattended: false, router: false, sandboxChecks: false },
-	pro: PAID,
-	team: PAID,
-	enterprise: PAID,
+	free: { queueRepositories: 1, unattended: false, router: false, sandboxChecks: false, runners: false },
+	pro: PRO,
+	team: TEAM,
+	enterprise: TEAM,
 };
 
 /** The names a person reads, and the plan each feature is part of. */
@@ -266,6 +279,8 @@ export function parsePlan(value: unknown): RelayPlan | undefined {
 			unattended: flag(limits["unattended"], fallback.unattended),
 			router: flag(limits["router"], fallback.router),
 			sandboxChecks: flag(limits["sandbox_checks"], fallback.sandboxChecks),
+			// Unlike the others, absent is Free's answer whatever the plan: it gates where checks run (D-69).
+			runners: flag(limits["runners"], false),
 		},
 		sandbox: sandboxOf(answer["sandbox"]),
 	};
@@ -367,6 +382,7 @@ export function planToWire(plan: RelayPlan): Record<string, unknown> {
 			unattended: plan.limits.unattended,
 			router: plan.limits.router,
 			sandbox_checks: plan.limits.sandboxChecks,
+			runners: plan.limits.runners,
 		},
 		sandbox:
 			plan.sandbox === null
@@ -681,6 +697,7 @@ function planAllowsDifferently(before: RelayPlan, after: RelayPlan): boolean {
 		before.limits.router !== after.limits.router ||
 		before.limits.unattended !== after.limits.unattended ||
 		before.limits.sandboxChecks !== after.limits.sandboxChecks ||
+		before.limits.runners !== after.limits.runners ||
 		before.limits.queueRepositories !== after.limits.queueRepositories
 	);
 }

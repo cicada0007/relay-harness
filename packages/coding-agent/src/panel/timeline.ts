@@ -79,6 +79,16 @@ export function describeEvent(event: PanelEvent): string {
 			return `Checks ran in a sandbox for ${num(event.minutes) ?? 0} min`;
 		case "check.fallback":
 			return `Checks ran on this machine${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
+		case "check.runner": {
+			// D-69: the team's own runner, by its ssh host or the command's first word.
+			const target = text(event.target);
+			const where =
+				text(event.kind) === "ssh"
+					? `on ${target || "your host"} over ssh`
+					: `by your command${target ? ` (${target})` : ""}`;
+			const took = num(event.durationMs);
+			return `Checks ran ${where}${took === undefined ? "" : ` in ${duration(took)}`}`;
+		}
 		case "check.tests": {
 			const tests = num(event.tests) ?? 0;
 			const failed = num(event.failed) ?? 0;

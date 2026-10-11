@@ -66,7 +66,7 @@ const TEAM_ANSWER = {
 	team: { slug: "acme", name: "Acme" },
 	trial_ends_at: null,
 	renews_at: "2026-10-01T00:00:00.000Z",
-	limits: { queue_repositories: null, unattended: true, router: true, sandbox_checks: true },
+	limits: { queue_repositories: null, unattended: true, router: true, sandbox_checks: true, runners: true },
 	sandbox: {
 		period_start: "2026-09-01T00:00:00.000Z",
 		used_minutes: 41,
@@ -120,6 +120,36 @@ describe("reading the server's answer", () => {
 		}
 	});
 
+	it("TURNS RUNNERS ON ONLY WHEN THE SERVER SAYS SO: absent is false on every plan, and an old plan.json never unlocks them (D-69)", () => {
+		/* Runners decide where a team's checks run, so a field an older server
+		   never sent, or a plan.json an older relay wrote, reads as Free's answer
+		   whatever plan it names, unlike the other limits. */
+		const older = { queue_repositories: null, unattended: true, router: true, sandbox_checks: true };
+		expect(parsePlan(TEAM_ANSWER)?.limits.runners).toBe(true);
+		expect(parsePlan({ ...TEAM_ANSWER, limits: older })?.limits.runners).toBe(false);
+		expect(parsePlan({ ...TEAM_ANSWER, plan: "enterprise", limits: older })?.limits.runners).toBe(false);
+		for (const nonsense of ["true", 1, null, {}]) {
+			expect(parsePlan({ ...TEAM_ANSWER, limits: { ...older, runners: nonsense } })?.limits.runners).toBe(false);
+		}
+		expect(PLAN_LIMITS.team.runners).toBe(true);
+		expect(PLAN_LIMITS.enterprise.runners).toBe(true);
+		expect(PLAN_LIMITS.pro.runners).toBe(false);
+		expect(PLAN_LIMITS.free.runners).toBe(false);
+
+		const agentDir = scratchAgentDir();
+		writeFileSync(
+			planCachePath(agentDir),
+			JSON.stringify({
+				server: "https://relayevals.com",
+				producerId: `producer:${"a".repeat(64)}`,
+				fetchedAt: new Date().toISOString(),
+				plan: { ...TEAM_ANSWER, limits: older },
+			}),
+		);
+		expect(readPlanCache(planCachePath(agentDir))?.plan.plan).toBe("team");
+		expect(cachedPlan(agentDir).plan.limits.runners).toBe(false);
+	});
+
 	it("refuses an answer it does not recognise, rather than inventing limits for it", () => {
 		/* An unknown plan name is a server this build does not understand. The
 		   caller then keeps its cache, or runs as Free — both of which are
@@ -142,6 +172,8 @@ describe("reading the server's answer", () => {
 			// The one field the server DID send is obeyed, even downwards.
 			router: false,
 			sandboxChecks: true,
+			// The exception: only a server that says so turns runners on (D-69).
+			runners: false,
 		});
 	});
 
@@ -170,7 +202,7 @@ describe("the cache's shape", () => {
 			trialEndsAt: "2026-10-02T00:00:00.000Z",
 			renewsAt: "2026-11-01T00:00:00.000Z",
 			seats: 6,
-			limits: { queueRepositories: 4, unattended: false, router: true, sandboxChecks: false },
+			limits: { queueRepositories: 4, unattended: false, router: true, sandboxChecks: false, runners: true },
 			sandbox: {
 				periodStart: "2026-09-01T00:00:00.000Z",
 				usedMinutes: 7,
@@ -284,6 +316,7 @@ describe("the plan this machine is on", () => {
 			unattended: true,
 			router: false,
 			sandboxChecks: true,
+			runners: false,
 		});
 		expect(describePlan(cached)).toBe("Pro, free trial until 2026-10-02");
 		// A session reads the same file.

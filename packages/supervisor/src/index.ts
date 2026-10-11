@@ -5,11 +5,13 @@ export {
 	BLUEPRINT_PATH,
 	BLUEPRINT_VERSION,
 	type Blueprint,
+	type BlueprintRunner,
 	type BlueprintScope,
 	type BlueprintService,
 	BROWSER_JUNIT_PATH,
 	composeStartCommand,
 	DEFAULT_JUNIT_PATH,
+	DEFAULT_RUNNER_WORKDIR,
 	DEFAULT_SCOPE_ALLOW,
 	DEFAULT_SCOPE_DENY,
 	type DeferredCommand,
@@ -52,6 +54,8 @@ export {
 	LocalCheckRunner,
 	MAX_CHECK_FILE_BYTES,
 	MAX_CHECK_FILES_BYTES,
+	type RunnerKind,
+	type RunnerUse,
 	runInOrder,
 	type SandboxUse,
 } from "./checks.js";
@@ -301,6 +305,20 @@ export {
 	WORKER_TIERS,
 	type WorkerTier,
 } from "./route.js";
+export {
+	CommandCheckRunner,
+	type CommandCheckRunnerOptions,
+	commandWhere,
+	GITHUB_ACTIONS_LATER,
+	isRunnerWhere,
+	RUNNER_COMMAND_GATE,
+	RUNNER_SERVICES,
+	RUNNERS_NEED_TEAM,
+	RunnerNotUsed,
+	SshCheckRunner,
+	type SshCheckRunnerOptions,
+	sshWhere,
+} from "./runners.js";
 export {
 	checkRuntime,
 	describeMissingRuntime,

@@ -1,0 +1,1 @@
+- Added the ssh and command check runners and the blueprint's `runner` field: the report names where checks ran (`on devbox (ssh)`, `by your command (...)`) and logs a `check.runner` event, and a runner's fallback to this machine is recorded with its reason.

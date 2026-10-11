@@ -2,7 +2,8 @@
  * Where a task's checks run (Step 4c, D-50). A runner puts the commit to verify somewhere clean, runs the blueprint's
  * preparation and gates there, and hands back what the gates wrote for the report: JUnit files (D-45) and the traces,
  * screenshots, videos and console logs browser tests leave (D-51). The local runner uses a detached worktree beside the queue; the
- * harness adds a runner that uses an E2B sandbox and falls back to this one.
+ * harness adds a runner that uses an E2B sandbox and falls back to this one, and runners.ts adds the person's own runners
+ * (D-69).
  */
 
 import { readdir, readFile, rm, stat } from "node:fs/promises";
@@ -61,8 +62,22 @@ export interface SandboxUse {
 	quota?: { taskMinutes: number; taskLimit: number; dayMinutes: number; dayLimit: number };
 }
 
+/** The kinds of runner a blueprint can name (D-69). `github_actions` is reserved: this version does not use it. */
+export type RunnerKind = "ssh" | "command" | "github_actions";
+
+/** The person's own runner a check ran on (D-69). */
+export interface RunnerUse {
+	kind: "ssh" | "command";
+	/** The ssh host as the blueprint names it, or the command's first word. */
+	target: string;
+	durationMs: number;
+}
+
 export interface CheckResult {
-	/** Where the checks ran, as the report shows it: `local, not sandboxed`, or `sandbox <id>`. */
+	/**
+	 * Where the checks ran, as the report shows it: `local, not sandboxed`, `sandbox <id>`, `on <host> (ssh)` or
+	 * `by your command (<command>)`.
+	 */
 	where: string;
 	/** Where the checks ran, in a sentence's words: `a clean checkout of commit abc123`. */
 	place: string;
@@ -76,8 +91,12 @@ export interface CheckResult {
 	report: GateReport;
 	files: CheckFile[];
 	sandbox?: SandboxUse;
-	/** Why the checks ran on this machine when a sandbox was wanted. */
+	/** The person's own runner the checks ran on (D-69). It books no sandbox minutes. */
+	runner?: RunnerUse;
+	/** Why the checks ran on this machine when a sandbox or a runner was wanted. */
 	fallback?: string;
+	/** The runner the blueprint names, when the checks ran on this machine instead of on it (D-69). */
+	fallbackFrom?: RunnerKind;
 	/** The sandbox minutes are used up: the fallback happened because of the quota. */
 	quotaExhausted?: boolean;
 }
@@ -197,12 +216,14 @@ export async function runInOrder(
 /**
  * What a gate left in the working directory: the JUnit file or folder the blueprint names for it (D-45), and browser
  * results that are new since the gates before it (D-51). `seen` holds the browser results already handed back.
+ * `browserDir` is where the browser results are, relative to the working directory.
  */
 export async function collectCheckFiles(
 	workDir: string,
 	command: string,
 	junit: Readonly<Record<string, string>>,
 	seen: Set<string>,
+	browserDir: string = BROWSER_RESULTS_DIR,
 ): Promise<CheckFile[]> {
 	const files: CheckFile[] = [];
 	const declared = junit[command];
@@ -211,7 +232,7 @@ export async function collectCheckFiles(
 			files.push({ command, kind: "junit", path: relative(workDir, path), content: await readFile(path) });
 		}
 	}
-	for (const path of await listFiles(join(workDir, BROWSER_RESULTS_DIR))) {
+	for (const path of await listFiles(join(workDir, browserDir))) {
 		const kind = browserFileKind(path);
 		if (!kind || seen.has(path)) {
 			continue;
@@ -283,7 +304,8 @@ async function listFiles(dir: string): Promise<string[]> {
 		.sort();
 }
 
-async function discardWorktree(repo: string, dir: string): Promise<void> {
+/** Removes a clean checkout and its folder, whatever state it is in. */
+export async function discardWorktree(repo: string, dir: string): Promise<void> {
 	await removeWorktree(repo, dir).catch(() => undefined);
 	await rm(dir, { recursive: true, force: true });
 }
