@@ -835,8 +835,15 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} checks ran local, not sandboxed: ${text(event.reason) ?? "no reason recorded"}`;
 		case "check.runner": {
 			const target = text(event.target) ?? "?";
-			const where = text(event.kind) === "ssh" ? `on ${target} over ssh` : `by your command (${target})`;
-			return `${task} checks ran ${where} in ${formatDuration(number(event.durationMs) ?? 0)}`;
+			const kind = text(event.kind);
+			const where =
+				kind === "ssh"
+					? `on ${target} over ssh`
+					: kind === "github_actions"
+						? `on GitHub Actions (${target})`
+						: `by your command (${target})`;
+			const url = text(event.runUrl);
+			return `${task} checks ran ${where} in ${formatDuration(number(event.durationMs) ?? 0)}${url ? `: ${url}` : ""}`;
 		}
 		case "check.tests": {
 			const tests = number(event.tests) ?? 0;

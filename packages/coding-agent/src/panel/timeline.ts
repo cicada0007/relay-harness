@@ -80,12 +80,15 @@ export function describeEvent(event: PanelEvent): string {
 		case "check.fallback":
 			return `Checks ran on this machine${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "check.runner": {
-			// D-69: the team's own runner, by its ssh host or the command's first word.
+			// D-69, D-70: the team's own runner, by its ssh host, the command's first word or the workflow's file.
 			const target = text(event.target);
+			const kind = text(event.kind);
 			const where =
-				text(event.kind) === "ssh"
+				kind === "ssh"
 					? `on ${target || "your host"} over ssh`
-					: `by your command${target ? ` (${target})` : ""}`;
+					: kind === "github_actions"
+						? `on GitHub Actions${target ? ` (${target})` : ""}`
+						: `by your command${target ? ` (${target})` : ""}`;
 			const took = num(event.durationMs);
 			return `Checks ran ${where}${took === undefined ? "" : ` in ${duration(took)}`}`;
 		}

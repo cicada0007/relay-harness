@@ -1487,3 +1487,33 @@ Decided 11 Oct 2026, from the founder's choices for the Team plan's pilot (runne
 - `relay plan --json` shows `limits.runners`; `relay plan`'s text is unchanged.
 
 **Consequence.** On a team's devbox the checks see the host's environment, not this machine's: a secret the blueprint names must be set there. A remote process may outlive a dropped connection; Relay kills its local `ssh` on a stop or timeout and removes the folder, but cannot reach a process the host kept running.
+
+**Amended 11 Oct 2026 (D-70).** `github_actions` is no longer reserved: it names a workflow that runs the checks, and "github_actions arrives in a later Relay version." is gone. The plan is now checked before every other reason, so a machine off Team never pushes a branch or asks GitHub anything.
+
+### D-70 Checks on GitHub Actions
+
+Decided 11 Oct 2026, from the runners contract's second part (release 0.6.112).
+
+**Context.** D-69 reserved `github_actions`. A team whose checks already run on GitHub Actions, and that has no devbox, meets the pilot's "checks ran on the team's own runners" with the workflow it trusts.
+
+**Decision.**
+- **`runner: {github_actions: <file>, timeout?}`** names a workflow file in `.github/workflows/` on the default branch (`relay-checks.yml`, or written with its folder). The timeout defaults to 60 minutes for this runner. Everything in D-69 holds: the runner is read from the main checkout, it is Team only, it is never left out silently, it books no sandbox minutes, and pass or fail comes only from the run.
+- **Each check** pushes the commit to the task's branch (`relay/<task>`) through the pull request's push path (`pushBranch` with `ENV_CREDENTIAL_HELPER`); dispatches the workflow there with `{ref, inputs: {relay_head}}`; lists that workflow's `workflow_dispatch` runs on the branch created since the dispatch and takes the one whose `head_sha` is the commit, never another; asks every 5 s at first and every 30 s at most; passes on `success` and fails on any other conclusion, naming the failed jobs and steps from the run's jobs and linking `html_url`; brings back the `relay-results` artifact's `junit/*.xml` and `browser/`; and cancels the run, best effort, on a stop or the timeout.
+- **The branch is pushed before its checks pass**, and only for a repository whose blueprint names this runner, on Team. The docs say so where the runner is described.
+- **The token** is the pull requests' (`GH_TOKEN`, `GITHUB_TOKEN`, `gh auth token`). It goes to GitHub's API and to git's github.com credential helper, and nowhere else; it is never printed.
+- **Fallbacks to this machine**, each naming what to fix: no token; origin not on github.com; the push refused; the workflow not found (404); a workflow without `workflow_dispatch` (422: "relay-checks.yml must list `workflow_dispatch` under `on:`"); no run for the commit within 3 minutes of the dispatch. A run that started and failed is a failure.
+- **Reports and events.** `where` is `on GitHub Actions (relay-checks.yml, run #123)`; `check.runner` carries `{kind: "github_actions", target: <file>, runUrl, durationMs}`. A report on several tasks names the workflow once, without each task's run.
+
+**Where code reality changed the contract.**
+- **No force-with-lease.** The publisher pushes without force, so this runner does too, and pushes the exact commit (`<sha>:refs/heads/<branch>`) through a new optional `source` argument of `pushBranch`. A branch rewritten on GitHub refuses the push, and the check falls back saying so.
+- **Whether the workflow declares `relay_head` is learned from GitHub's answer.** Relay dispatches with the input and, on a 422 "Unexpected inputs provided", once more without it. Reading the workflow file first would be another request and another reading of YAML for the same answer.
+- **The artifact's token stays on the API.** The download is asked of `…/artifacts/<id>/zip` with the token and `redirect: "manual"`, and the storage address GitHub redirects to is fetched without it. An `archive_download_url` outside the API's address is not fetched at all.
+- **A ZIP reader of its own.** The supervisor has no ZIP dependency, and adding one needs a lockfile change, so `supervisor/src/zip.ts` reads stored and deflated entries with `node:zlib` (no ZIP64, no encryption). An entry that would land outside the folder, is over 50 MB, or passes 400 MB in all, is left out.
+- **One run per check.** Runs this runner has already counted are skipped, so a second attempt on an unchanged commit waits for its own dispatch's run. The created-since window allows 60 s of difference between this machine's clock and GitHub's.
+- **More fallbacks than the contract lists.** GitHub not answering the dispatch, and any other refusal of it (401, 403, 5xx), fall back with GitHub's own message. While waiting, a failed request is asked again until the timeout.
+- **The gate is named after the workflow file**, with exit code 0 for `success` and 1 for any other conclusion; a timeout or a stop has none.
+- **Origin is checked when the runner is chosen**, the token when each check starts. A stop before the run appears ends the check at once; that run cannot be cancelled, since its id is not known yet.
+- **The API's address can be replaced by tests only** (`ActionsCheckRunnerOptions.api` and `runnerChecks`'s `testing`), never by the blueprint or a setting.
+- **The panel's timeline** says "Checks ran on GitHub Actions (relay-checks.yml) in 1m 35s"; its bundle is rebuilt with it.
+
+**Consequence.** The team's workflow sees the commit before Relay has verified it: a workflow that deploys on `workflow_dispatch` would deploy unverified work, so the docs' example only checks. The workflow's minutes and secrets are the team's, on GitHub.

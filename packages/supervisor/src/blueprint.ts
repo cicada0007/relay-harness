@@ -141,13 +141,13 @@ function shellWord(text: string): string {
 
 /**
  * Where a repository's checks run instead of this machine or a Relay sandbox (D-69): a host reached with the person's own
- * `ssh`, or a command of theirs that runs them its own way. `github_actions` is reserved for a later version, which
- * this one refuses with a fallback. `timeoutMs` caps the whole check.
+ * `ssh`, a command of theirs that runs them its own way, or a workflow of theirs on GitHub Actions (D-70), named by its
+ * file in `.github/workflows/`. `timeoutMs` caps the whole check.
  */
 export type BlueprintRunner =
 	| { kind: "ssh"; host: string; workdir?: string; timeoutMs?: number }
 	| { kind: "command"; command: string; timeoutMs?: number }
-	| { kind: "github_actions"; timeoutMs?: number };
+	| { kind: "github_actions"; workflow: string; timeoutMs?: number };
 
 /** Where the ssh runner unpacks each check on the host, when the blueprint names no `workdir` (D-69). */
 export const DEFAULT_RUNNER_WORKDIR = "~/.relay-checks";
@@ -603,7 +603,16 @@ function readRunner(raw: unknown, ignored: string[]): { runner?: BlueprintRunner
 		notes.push(`"runner.workdir" is for "ssh" only, and is ignored`);
 	}
 	if (kind === "github_actions") {
-		return { runner: { kind, ...timeout }, notes };
+		const workflow = typeof raw.github_actions === "string" ? workflowFile(raw.github_actions) : undefined;
+		if (!workflow) {
+			return {
+				notes: [
+					...notes,
+					`"runner.github_actions" must name a workflow file in .github/workflows/, such as relay-checks.yml`,
+				],
+			};
+		}
+		return { runner: { kind, workflow, ...timeout }, notes };
 	}
 	if (kind === "command") {
 		const command = typeof raw.command === "string" ? raw.command.trim() : "";
@@ -627,6 +636,12 @@ function readRunner(raw: unknown, ignored: string[]): { runner?: BlueprintRunner
 		}
 	}
 	return { runner: { kind, host, ...(workdir ? { workdir } : {}), ...timeout }, notes };
+}
+
+/** A workflow's file name, from `relay-checks.yml` or `.github/workflows/relay-checks.yml`, or undefined. */
+function workflowFile(text: string): string | undefined {
+	const name = text.trim().replace(/^\.github\/workflows\//u, "");
+	return /^[\w.-]+\.ya?ml$/u.test(name) && !name.startsWith(".") ? name : undefined;
 }
 
 /** `90s`, `30m` or `2h` in milliseconds, or undefined for anything else. */

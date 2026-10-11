@@ -311,12 +311,18 @@ describe("the runner field (D-69)", () => {
 		expect(parseBlueprint("test: npm test\n").runner).toBeUndefined();
 	});
 
-	it("keeps github_actions as a reserved name, read but never run by this version", () => {
-		for (const text of ["runner:\n  github_actions:\n", "runner: {github_actions: {workflow: ci.yml}}\n"]) {
-			const parsed = parseBlueprintWithWarnings(text);
-			expect(parsed.blueprint.runner, text).toEqual({ kind: "github_actions" });
-			expect(parsed.warnings, text).toEqual([]);
-		}
+	it("reads a GitHub Actions runner by its workflow file, with or without the folder (D-70)", () => {
+		const parsed = parseBlueprintWithWarnings("runner:\n  github_actions: relay-checks.yml\n  timeout: 45m\n");
+		expect(parsed.blueprint.runner).toEqual({
+			kind: "github_actions",
+			workflow: "relay-checks.yml",
+			timeoutMs: 2_700_000,
+		});
+		expect(parsed.warnings).toEqual([]);
+		expect(parseBlueprint("runner: {github_actions: .github/workflows/ci.yaml}\n").runner).toEqual({
+			kind: "github_actions",
+			workflow: "ci.yaml",
+		});
 	});
 
 	it("NEVER STOPS A RUN: a block it cannot use is passed over with one warning, and the rest of the file loads", () => {
@@ -328,6 +334,10 @@ describe("the runner field (D-69)", () => {
 			["runner: {ssh: two hosts}", '"runner.ssh" must be one host as ssh takes it'],
 			["runner: {ssh: [devbox]}", '"runner.ssh" must be one host as ssh takes it'],
 			["runner: {command: ''}", '"runner.command" must be the command that runs the checks'],
+			["runner:\n  github_actions:", '"runner.github_actions" must name a workflow file in .github/workflows/'],
+			["runner: {github_actions: {workflow: ci.yml}}", '"runner.github_actions" must name a workflow file'],
+			["runner: {github_actions: ../evil.yml}", '"runner.github_actions" must name a workflow file'],
+			["runner: {github_actions: ci.sh}", '"runner.github_actions" must name a workflow file'],
 		];
 		for (const [block, warning] of cases) {
 			const parsed = parseBlueprintWithWarnings(`test: npm test\n${block}\n`, "blueprint.yaml");

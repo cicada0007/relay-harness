@@ -299,6 +299,13 @@ const VARIANTS: PanelEvent[] = [
 	}),
 	at("task.verified", { attempt: 1, pullRequest: "https://github.com/acme/app/pull/7", taskId: "t0002" }),
 	at("task.parked", { reason: "blocked: needs a key", outcome: "blocked", taskId: "t0005" }),
+	at("check.runner", {
+		kind: "github_actions",
+		target: "relay-checks.yml",
+		runUrl: "https://github.com/acme/app/actions/runs/7",
+		durationMs: 95_000,
+		...onTask,
+	}),
 	at("something.new", { detail: "a type this panel does not know" }),
 ];
 
@@ -408,6 +415,9 @@ describe("timeline renderers on every event type the engine writes", () => {
 			for (const text of detailText(eventDetails(event))) expectWords(text, `${event.type} details`);
 		}
 		expect(describeEvent(at("something.new"))).toBe("something new");
+		expect(
+			describeEvent(at("check.runner", { kind: "github_actions", target: "relay-checks.yml", durationMs: 95_000 })),
+		).toBe("Checks ran on GitHub Actions (relay-checks.yml) in 1m 35s");
 	});
 
 	it("opens gates, logs, reviews and long directions under their lines", () => {
