@@ -8,8 +8,9 @@
 
 import type { ImageContent } from "@relay/ai";
 import type { Component, Container, Focusable } from "@relay/tui";
-import { APP_NAME } from "../../config.js";
+import { isModelCatalogOffline } from "../../core/model-catalog-cache.js";
 import type { DeviceLoginReason } from "../../core/relay-account/device-login.js";
+import { cachedPlan, type PlanState, relayPlan } from "../../core/relay-account/plan.js";
 import {
 	SPEND_REMINDER_INTERVAL_MS,
 	type SpendGateState,
@@ -33,6 +34,10 @@ import type { RelaySignInDriver } from "./relay-sign-in-flow.js";
 export const SAVED_MESSAGE_PLACEHOLDER = "Your message is saved. Sign in to send it.";
 export const OFFLINE_LINE =
 	"You're offline, so keep going. We'll ask you to sign in when relayevals.com answers again.";
+/** Said after a sign-in when the account's plan is the 14-day Pro trial, which the first sign-in starts on the site. */
+export const TRIAL_LINE = "Your 14-day Pro trial is on: Relay keeps working overnight on every repo.";
+/** How long a sign-in waits to read the plan before it says nothing about it and sends the saved message. */
+export const PLAN_AFTER_SIGN_IN_MS = 3_000;
 
 /** How long the footer may show a state read from disk before reading it again. */
 const STATE_TTL_MS = 2_000;
@@ -58,6 +63,8 @@ export interface SpendGateHost {
 	send(text: string, images: ImageContent[] | undefined): Promise<void>;
 	/** One line in the chat. */
 	say(line: string, tone: "success" | "warning" | "dim"): void;
+	/** Reads the plan the way Relay does (`relay plan`): from this machine's copy, or by asking relayevals.com. */
+	readPlan?: (signal: AbortSignal) => Promise<PlanState>;
 	agentDir?: string;
 	now?: () => number;
 }
@@ -89,16 +96,25 @@ export class SpendGateController {
 		return state;
 	}
 
-	/** The footer's words, from $10 until the machine is signed in (amber). */
+	/**
+	 * The footer's words, from $10 until the machine is signed in (amber). "Sign in to keep going" only while a new prompt
+	 * would be kept back: during grace it names the day, and offline it says when it will ask.
+	 */
 	footerLabel(): string | undefined {
 		const state = this.state();
+		const dollars = wholeDollars(state.totalUsd);
 		switch (state.state) {
 			case "footer":
 			case "headsUp":
-				return `$${wholeDollars(state.totalUsd)} of $20 before sign-in`;
+				return `$${dollars} of $20 before sign-in`;
 			case "grace":
+				return state.graceUntil === undefined
+					? `$${dollars} of work`
+					: `$${dollars} of work · sign in by ${formatDay(state.graceUntil)}`;
 			case "gated":
-				return "$20 of work done · sign in to keep going";
+				return state.offline
+					? `$${dollars} of work · we'll ask when you're back online`
+					: "$20 of work done · sign in to keep going";
 			default:
 				return undefined;
 		}
@@ -284,25 +300,65 @@ export class SpendGateController {
 		this.cached = undefined;
 		this.closePanel();
 		const who = account.githubLogin ? `@${account.githubLogin}` : "this machine";
-		if (this.saved) {
-			this.host.say(`You're in, ${who}. Sending your message now.`, "success");
-		} else {
-			this.host.say(`You're in, ${who}.`, "success");
+		const saved = this.takeSaved();
+		this.host.say(saved ? `You're in, ${who}. Sending your message now.` : `You're in, ${who}.`, "success");
+		void this.trialIsOn().then((trial) => {
+			if (trial) this.host.say(TRIAL_LINE, "dim");
+			this.send(saved);
+		});
+	}
+
+	/**
+	 * Whether the account's plan is the Pro trial. The first sign-in starts it on the site, and asking for the plan is
+	 * how this machine learns of it. A plan not read within a few seconds, or not read at all, is said nothing about.
+	 */
+	private async trialIsOn(): Promise<boolean> {
+		const controller = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const read = this.host.readPlan ?? ((signal: AbortSignal) => this.readPlan(signal));
+		try {
+			const state = await Promise.race([
+				read(controller.signal),
+				new Promise<undefined>((resolve) => {
+					timer = setTimeout(() => {
+						controller.abort();
+						resolve(undefined);
+					}, PLAN_AFTER_SIGN_IN_MS);
+				}),
+			]);
+			return state?.plan.source === "trial";
+		} catch {
+			return false;
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
 		}
-		this.host.say(`Pro is free for 14 days whenever you want it: run ${APP_NAME} upgrade.`, "dim");
-		this.sendSaved();
+	}
+
+	/** As `relay plan` reads it; with `--offline`, from this machine's copy alone, since a session then asks nothing. */
+	private async readPlan(signal: AbortSignal): Promise<PlanState> {
+		const agentDir = this.host.agentDir;
+		if (isModelCatalogOffline()) return agentDir ? cachedPlan(agentDir) : cachedPlan();
+		return relayPlan({ ...(agentDir ? { agentDir } : {}), signal });
 	}
 
 	private sendSaved(): void {
+		this.send(this.takeSaved());
+	}
+
+	/** The saved message, no longer saved: the editor's own placeholder is back. */
+	private takeSaved(): SavedMessage | undefined {
 		const saved = this.saved;
 		this.saved = undefined;
 		this.host.setPlaceholder(undefined);
 		this.host.requestRender();
-		if (saved) {
-			void (saved.send ? saved.send() : this.host.send(saved.text, saved.images)).catch((error: unknown) => {
-				this.host.say(error instanceof Error ? error.message : String(error), "warning");
-			});
-		}
+		return saved;
+	}
+
+	private send(saved: SavedMessage | undefined): void {
+		if (!saved) return;
+		void (saved.send ? saved.send() : this.host.send(saved.text, saved.images)).catch((error: unknown) => {
+			this.host.say(error instanceof Error ? error.message : String(error), "warning");
+		});
 	}
 
 	private record(change: Parameters<typeof updateSpendLedger>[0]): void {

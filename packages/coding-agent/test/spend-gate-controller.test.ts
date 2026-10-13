@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Container } from "@relay/tui";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { getModelCatalogCachePath } from "../src/core/model-catalog-cache.js";
+import { FREE_PLAN, PLAN_LIMITS, type PlanState, type RelayPlan } from "../src/core/relay-account/plan.js";
 import { readSpendLedger, spendLedgerPath, updateSpendLedger } from "../src/core/relay-account/spend.js";
 import { type RelayAccount, relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
 import type { RelaySignInState } from "../src/modes/interactive/components/relay-sign-in.js";
@@ -17,9 +18,11 @@ import type { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-f
 import {
 	formatDay,
 	OFFLINE_LINE,
+	PLAN_AFTER_SIGN_IN_MS,
 	SAVED_MESSAGE_PLACEHOLDER,
 	SpendGateController,
 	type SpendGateHost,
+	TRIAL_LINE,
 } from "../src/modes/interactive/spend-gate.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 
@@ -62,7 +65,28 @@ function account(): RelayAccount {
 	};
 }
 
-function harness(dir: string, now?: () => number) {
+/** The plan relayevals.com would answer: Pro from the trial, or from a subscription. */
+function proPlan(source: RelayPlan["source"]): PlanState {
+	return {
+		plan: {
+			...FREE_PLAN,
+			plan: "pro",
+			source,
+			limits: PLAN_LIMITS.pro,
+			trialEndsAt: source === "trial" ? "2026-10-27T00:00:00.000Z" : null,
+		},
+		freshness: "server",
+	};
+}
+
+/** Never answers: the plan service is slow or gone. */
+const NO_ANSWER = (): Promise<PlanState> => new Promise<PlanState>(() => {});
+
+function harness(
+	dir: string,
+	now?: () => number,
+	readPlan: () => Promise<PlanState> = async () => proPlan("personal"),
+) {
 	const container = new Container();
 	const said: Array<[string, string]> = [];
 	const sent: string[] = [];
@@ -97,6 +121,8 @@ function harness(dir: string, now?: () => number) {
 			sent.push(text);
 		},
 		say: (line, tone) => said.push([tone, line]),
+		// Never the network: each test says what the plan service answers.
+		readPlan,
 		agentDir: dir,
 		...(now ? { now } : {}),
 	};
@@ -196,14 +222,11 @@ describe("sign in after $20 of work, in a chat", () => {
 		expect(ui.screen()).toContain("Sign in to keep going");
 		ui.press("\r");
 		ui.linked(account());
-		await Promise.resolve();
-
-		expect(ui.said).toEqual([
-			["success", "You're in, @dana. Sending your message now."],
-			["dim", "Pro is free for 14 days whenever you want it: run relay upgrade."],
-		]);
-		expect(ui.sent).toEqual(["now run it against a real bounty"]);
 		expect(ui.placeholders.at(-1)).toBeUndefined();
+		await vi.waitFor(() => expect(ui.sent).toEqual(["now run it against a real bounty"]));
+
+		// A plan from a subscription, or a trial already used: nothing is said about it.
+		expect(ui.said).toEqual([["success", "You're in, @dana. Sending your message now."]]);
 		expect(ui.screen()).toBe("");
 		expect(ui.gate.footerLabel()).toBeUndefined();
 	});
@@ -236,8 +259,7 @@ describe("sign in after $20 of work, in a chat", () => {
 		expect(ui.screen()).toContain("Sign in to keep going");
 		ui.press("\r");
 		ui.linked(account());
-		await Promise.resolve();
-		expect(asked).toEqual(["what does this regex match?"]);
+		await vi.waitFor(() => expect(asked).toEqual(["what does this regex match?"]));
 		expect(ui.sent).toEqual([]);
 	});
 
@@ -314,6 +336,66 @@ describe("sign in after $20 of work, in a chat", () => {
 		expect(ui.screen()).toContain("we'll ask you to sign in");
 		ui.press("\r");
 		expect(ui.reasons).toEqual(["grace"]);
+	});
+
+	it("says the trial is on after a sign-in that started it, before the message goes out", async () => {
+		const ui = harness(agentDir(21), undefined, async () => proPlan("trial"));
+		ui.gate.submitPrompt("go on", undefined);
+		ui.press("\r");
+		ui.linked(account());
+		await vi.waitFor(() => expect(ui.sent).toEqual(["go on"]));
+		expect(ui.said).toEqual([
+			["success", "You're in, @dana. Sending your message now."],
+			["dim", "Your 14-day Pro trial is on: Relay keeps working overnight on every repo."],
+		]);
+		expect(TRIAL_LINE).toBe("Your 14-day Pro trial is on: Relay keeps working overnight on every repo.");
+	});
+
+	it("says nothing about the plan on Free, when it cannot be read, or when it is not read in time", async () => {
+		for (const readPlan of [
+			async () => ({ plan: FREE_PLAN, freshness: "server" }) satisfies PlanState,
+			async () => ({ plan: FREE_PLAN, freshness: "offline", note: "unreachable" }) satisfies PlanState,
+			async (): Promise<PlanState> => {
+				throw new Error("no");
+			},
+		]) {
+			const ui = harness(agentDir(21), undefined, readPlan);
+			ui.gate.submitPrompt("go on", undefined);
+			ui.press("\r");
+			ui.linked(account());
+			await vi.waitFor(() => expect(ui.sent).toEqual(["go on"]));
+			expect(ui.said).toEqual([["success", "You're in, @dana. Sending your message now."]]);
+		}
+
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const ui = harness(agentDir(21), undefined, NO_ANSWER);
+			ui.gate.submitPrompt("go on", undefined);
+			ui.press("\r");
+			ui.linked(account());
+			await vi.advanceTimersByTimeAsync(PLAN_AFTER_SIGN_IN_MS - 1);
+			expect(ui.sent).toEqual([]);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(ui.sent).toEqual(["go on"]);
+			expect(ui.said).toEqual([["success", "You're in, @dana. Sending your message now."]]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("names the day in grace, and says when it will ask while offline, in the footer", () => {
+		const until = Date.parse("2026-10-18T12:00:00.000Z");
+		const grace = agentDir(32.9, { graceUntil: new Date(until).toISOString() });
+		expect(harness(grace, () => Date.parse("2026-10-13T12:00:00.000Z")).gate.footerLabel()).toBe(
+			`$32 of work · sign in by ${formatDay(until)}`,
+		);
+		const offline = agentDir(21.5);
+		mkdirSync(join(offline, "catalog"), { recursive: true });
+		writeFileSync(
+			getModelCatalogCachePath(offline),
+			JSON.stringify({ version: 1, url: "https://x.test", checkedAt: Date.now() - 60_000, fetchedAt: 0 }),
+		);
+		expect(harness(offline).gate.footerLabel()).toBe("$21 of work · we'll ask when you're back online");
 	});
 
 	it("names the day as a person reads it", () => {
