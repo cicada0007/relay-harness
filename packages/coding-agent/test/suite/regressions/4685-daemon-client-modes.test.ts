@@ -97,10 +97,12 @@ async function runCli(
 	});
 	child.stdin?.end(options.stdin ?? "");
 	const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit, reject) => {
+		// Generous on purpose: alone a run takes ~5 s, but under the whole release suite a cold tsx start of the CLI
+		// and its daemon reached 20 s and failed 2 of 4 release runs (13 Oct 2026). A real hang still fails here.
 		const timeout = setTimeout(() => {
 			child.kill("SIGKILL");
 			reject(new Error(`CLI timed out\n${stderr}`));
-		}, 20_000);
+		}, 60_000);
 		child.once("exit", (code, signal) => {
 			clearTimeout(timeout);
 			resolveExit({ code, signal: signal as NodeJS.Signals | null });
@@ -307,7 +309,7 @@ describe("ENG-4685 daemon-backed client modes", () => {
 
 		expect(result).toMatchObject({ code: 0, signal: null });
 		expect(existsSync(socketPath)).toBe(false);
-	}, 30_000);
+	}, 90_000);
 
 	it("loads headless runtime services only in the worker", async () => {
 		const root = mkdtempSync(join(tmpdir(), "relay-4685-services-"));
@@ -347,7 +349,7 @@ describe("ENG-4685 daemon-backed client modes", () => {
 
 		expect(result).toMatchObject({ code: 0, signal: null });
 		expect(readFileSync(markerPath, "utf8").trim().split("\n")).toEqual(["loaded"]);
-	}, 30_000);
+	}, 90_000);
 
 	it("drains accepted RPC commands before EOF releases the connection", async () => {
 		const result = await runRpc([{ id: "models", type: "get_available_models" }]);
@@ -405,7 +407,7 @@ describe("ENG-4685 daemon-backed client modes", () => {
 		expect(result.stdout).toContain('{"id":"prompt","type":"response","command":"prompt","success":true}');
 		expect(result.stdout).toContain("rpc eof response");
 		expect(result.stdout).toContain('"type":"agent_end"');
-	}, 30_000);
+	}, 90_000);
 
 	it("drains an unterminated final RPC command before EOF", async () => {
 		const result = await runRpc([{ id: "models", type: "get_available_models" }], {
