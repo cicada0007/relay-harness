@@ -106,7 +106,9 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 		});
 		if (check?.outcome !== "ok") {
 			const why = check?.error ?? (check ? providerCheckResult(check) : "the check did not run");
-			countBlocked(why === CLAUDE_NOT_SIGNED_IN ? "CLAUDE_SIGNIN_NOT_SIGNED_IN" : "PROVIDER_CHECK_FAILED");
+			countBlocked(why === CLAUDE_NOT_SIGNED_IN ? "CLAUDE_SIGNIN_NOT_SIGNED_IN" : "PROVIDER_CHECK_FAILED", {
+				agentDir,
+			});
 			error(
 				why === CLAUDE_NOT_SIGNED_IN
 					? `${CLAUDE_NOT_SIGNED_IN} Run ${CLAUDE_PLAN_LOGIN_COMMAND} again to open the sign-in page.`
@@ -137,7 +139,9 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 		log(claudePlanSignedInLine(result.status.subscriptionType));
 		return 0;
 	} catch (failure) {
-		countBlocked(claudeSignInBlocker(failure instanceof ClaudePlanAuthError ? failure.code : undefined));
+		countBlocked(claudeSignInBlocker(failure instanceof ClaudePlanAuthError ? failure.code : undefined), {
+			agentDir,
+		});
 		error(describeClaudePlanFailure(failure));
 		return 1;
 	}

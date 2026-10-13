@@ -85,6 +85,7 @@ import {
 	taskRunsOnClaudePlan,
 } from "../core/claude-plan/unattended.js";
 import { environmentFor } from "../core/connections/environment.js";
+import { countBlocked } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -109,7 +110,6 @@ import {
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
-import { countBlocked } from "../core/counts/sender.js";
 import { checkQueuePlan } from "../core/queue/plan-gate.js";
 import {
 	type Ceiling,

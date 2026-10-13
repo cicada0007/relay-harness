@@ -22,6 +22,9 @@ import {
 } from "../src/modes/interactive/auth-flows.js";
 import { getConnectProviderOptions } from "../src/modes/interactive/onboarding-steps.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { countInto, stopCounting } from "./counts-helper.js";
+
+afterEach(() => stopCounting());
 
 function _jsonResponse(body: unknown, status: number = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -427,6 +430,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 	});
 
 	it("keeps the saved key and says so when the person backs out of pasting a different one", async () => {
+		const counts = countInto(tempDir);
 		const { host, statusMessages, overlays } = createCheckingHost();
 		replies.push(refusedKey);
 
@@ -447,6 +451,8 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 		expect(statusMessages.at(-1)).toContain("Testing… failed (gpt-5.4, 1.2 s)");
 		expect(statusMessages.at(-1)).toContain("The key is still saved: /login replaces it, /logout removes it");
 		expect(statusMessages.at(-1)).not.toContain(KEY);
+		// D-72: the test the person was shown did not pass.
+		expect(counts()).toEqual(["relay.blocked:PROVIDER_CHECK_FAILED"]);
 	});
 
 	it("lets Esc skip a test still waiting for the provider, keeps the key and records nothing", async () => {
@@ -642,6 +648,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 	});
 
 	it("closes a failed sign-in on Esc and still names the API-key path where the error lands", async () => {
+		const counts = countInto(tempDir);
 		registerOAuthProvider({
 			id: "openai-codex",
 			name: "ChatGPT (test)",
@@ -665,6 +672,7 @@ describe("ProviderAuthFlows: the test after connecting", () => {
 			expect(errorMessages).toEqual([
 				"Could not sign in to ChatGPT: The browser sign-in was denied. An API key works instead: /login, then an API key.",
 			]);
+			expect(counts()).toEqual(["relay.blocked:CHATGPT_SIGNIN_FAILED"]);
 		} finally {
 			unregisterOAuthProvider("openai-codex");
 		}

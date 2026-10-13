@@ -1,6 +1,5 @@
 import { getCatalogEntry } from "@relay/ai/mcp";
 import { APP_NAME, getAgentDir } from "../../config.js";
-import { countBlocked } from "../counts/sender.js";
 import { mcpTokenEnvName, removeEnvironmentValue } from "../connections/environment.js";
 import {
 	detectMcpAuth,
@@ -9,6 +8,7 @@ import {
 	sseAddressNote,
 	sseOnlyRefusal,
 } from "../connections/mcp-probe.js";
+import { countBlocked } from "../counts/sender.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 
 export type McpManagementAction = "add" | "list" | "get" | "remove";

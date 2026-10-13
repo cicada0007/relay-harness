@@ -39,6 +39,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { HEARTBEAT_STALE_MS, QueueStore, type RepoIdentity, runningSupervisor } from "@relay/supervisor";
+import { countBlocked } from "../counts/sender.js";
 import {
 	type PlanFreshness,
 	type PlanLimits,
@@ -48,7 +49,6 @@ import {
 	UNREACHABLE_LINE,
 	upgradeLine,
 } from "../relay-account/plan.js";
-import { countBlocked } from "../counts/sender.js";
 import { spendGateHolds, spendGateQueueRefusal, spendGateState } from "../relay-account/spend.js";
 import { refreshTeamPolicyInBackground } from "../relay-account/team-policy.js";
 

@@ -14,8 +14,8 @@ import { registerOAuthProvider } from "@relay/ai/oauth";
 import { APP_NAME, getAgentDir } from "../config.js";
 import type { AuthStorage } from "../core/auth-storage.js";
 import { checkMcpServer, type McpTarget } from "../core/connections/mcp-probe.js";
-import { countBlocked } from "../core/counts/sender.js";
 import { BackgroundSignIns, type SignInEnd } from "../core/connections/signins.js";
+import { countBlocked } from "../core/counts/sender.js";
 import { nudgeRemoteSync } from "../core/fleet/nudge.js";
 import type { McpManagementResult } from "../core/mcp/mcp-command.js";
 import type { McpServerConfig } from "../core/settings-manager.js";
@@ -65,7 +65,7 @@ export async function signInAddedMcpServer(options: McpSignInHereOptions): Promi
 				end = finished;
 			});
 		} catch (failure) {
-			countBlocked("MCP_SIGNIN_FAILED");
+			countBlocked("MCP_SIGNIN_FAILED", options.agentDir ? { agentDir: options.agentDir } : {});
 			error(`The sign-in could not open: ${failure instanceof Error ? failure.message : String(failure)} ${later}`);
 			return 1;
 		}
@@ -79,7 +79,7 @@ export async function signInAddedMcpServer(options: McpSignInHereOptions): Promi
 		return 130;
 	}
 	if (!end?.ok) {
-		countBlocked("MCP_SIGNIN_FAILED");
+		countBlocked("MCP_SIGNIN_FAILED", options.agentDir ? { agentDir: options.agentDir } : {});
 		const reason = end?.ok === false ? end.reason : "no answer";
 		// A refusal the server gave is already a sentence ("Higgsfield refused the sign-in: …"); anything else is said so.
 		error(`${/[.!?]$/u.test(reason) ? reason : `The sign-in did not finish: ${reason}.`} ${later}`);
@@ -98,7 +98,10 @@ export async function signInAddedMcpServer(options: McpSignInHereOptions): Promi
 		log(`Connected ${name}. It answers with ${tools} ${tools === 1 ? "tool" : "tools"}.`);
 		return 0;
 	}
-	countBlocked(check.status === "needs_signin" ? "MCP_SIGNIN_FAILED" : "MCP_UNREACHABLE");
+	countBlocked(
+		check.status === "needs_signin" ? "MCP_SIGNIN_FAILED" : "MCP_UNREACHABLE",
+		options.agentDir ? { agentDir: options.agentDir } : {},
+	);
 	error(`Signed in to ${name}, but it is not working yet: ${check.message ?? "it did not answer"}`);
 	return 1;
 }

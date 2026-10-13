@@ -93,6 +93,7 @@ import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan
 import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import { checkMcpServer } from "../../core/connections/mcp-probe.js";
+import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
 import { firstRunStepCode } from "../../core/counts/codes.js";
 import {
 	countBlocked,
@@ -101,7 +102,6 @@ import {
 	flushUsageCountsBeforeExit,
 	takeCountsNotice,
 } from "../../core/counts/sender.js";
-import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -1100,6 +1100,9 @@ export class InteractiveMode {
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
+	/** The anonymous counts' notice (D-72) this start shows, and whether first run's welcome showed it. */
+	private firstRunCountsNotice: string | undefined;
+	private countsNoticeUnderWelcome = false;
 	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
 	private connectionNotices: NoticeWatcher | undefined;
 	/** An MCP change arrived from relayevals.com during a turn: the servers reload when it ends. */
@@ -2013,8 +2016,9 @@ export class InteractiveMode {
 		await this.continueOnClaudePlanAfterSignInRemoval();
 		// D-72: the anonymous counts' notice, once per install: under first run's welcome, or as a note in the chat.
 		const countsNotice = takeCountsNotice();
-		const noticeShownByFirstRun = await this.runStartupOnboarding(countsNotice);
-		if (countsNotice && !noticeShownByFirstRun) this.showCountsNotice(countsNotice);
+		this.firstRunCountsNotice = countsNotice;
+		await this.runStartupOnboarding();
+		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
 		void this.maybeWarnAboutAnthropicSubscriptionToken();
@@ -2097,17 +2101,16 @@ export class InteractiveMode {
 		}
 	}
 
-	/** First run, when this machine needs it. True when the counts notice was shown under its welcome. */
-	private async runStartupOnboarding(countsNotice?: string): Promise<boolean> {
+	private async runStartupOnboarding(): Promise<boolean> {
 		if (!this.shouldRunOnboarding()) {
 			return false;
 		}
 
 		const startedAt = Date.now();
 		let outcome: TelemetryOnboardingOutcome = "aborted";
-		let flow: (OnboardingFlowOutcome & { countsNoticeShown?: boolean }) | undefined;
+		let flow: OnboardingFlowOutcome | undefined;
 		try {
-			flow = await this.runOnboardingFlow(countsNotice);
+			flow = await this.runOnboardingFlow();
 			// Finished or put off on purpose settles first run. Left part-way (the interrupt key) keeps the step it was
 			// on, as a terminal closed mid-way does, and the next start opens there (PLAN §8).
 			if (flow.completed || flow.notNow) {
@@ -2115,7 +2118,7 @@ export class InteractiveMode {
 			}
 			await this.settingsManager.flush();
 			outcome = flow.completed && isOnboardingModelReady(this.getOnboardingState()) ? "success" : "aborted";
-			return flow.countsNoticeShown === true;
+			return true;
 		} catch (error) {
 			outcome = "error";
 			countFirstRunEnd("ERROR");
@@ -2160,7 +2163,7 @@ export class InteractiveMode {
 	 * flight, and with setHidden unreachable that invariant holds by construction
 	 * rather than by ordering.
 	 */
-	private runOnboardingFlow(countsNotice?: string): Promise<OnboardingFlowOutcome & { countsNoticeShown?: boolean }> {
+	private runOnboardingFlow(): Promise<OnboardingFlowOutcome> {
 		// Load-bearing: re-registers the built-in OAuth providers before the
 		// selector reads them.
 		this.modelRegistry.refresh();
@@ -2206,8 +2209,9 @@ export class InteractiveMode {
 				countFirstRunStep(firstRunStepCode(step));
 			};
 			countStep(initialStep);
-			// The notice goes under the welcome, which only the first step shows; otherwise the chat says it.
-			const noticeUnderWelcome = initialStep === "connect" ? countsNotice : undefined;
+			// The counts notice goes under the welcome, which only the first step shows; otherwise the chat says it.
+			const noticeUnderWelcome = initialStep === "connect" ? this.firstRunCountsNotice : undefined;
+			if (noticeUnderWelcome) this.countsNoticeUnderWelcome = true;
 
 			const hide = () => {
 				if (removed) return;
@@ -2227,13 +2231,7 @@ export class InteractiveMode {
 				} else if (end === "left") {
 					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
 				}
-				resolve({
-					completed: end === "completed",
-					notNow: end === "not_now",
-					lastStep,
-					providerConnected,
-					countsNoticeShown: noticeUnderWelcome !== undefined,
-				});
+				resolve({ completed: end === "completed", notNow: end === "not_now", lastStep, providerConnected });
 			};
 			// The extra-usage notice is only knowable asynchronously, and the ready
 			// step is only ever reached from an async handler below, so the

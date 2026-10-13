@@ -6,10 +6,10 @@ import type { AgentSessionMessageDelivery, AgentSessionMessageSafetyStatus } fro
 import type { AgentSessionEvent } from "../../core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
-import { countBlocked } from "../../core/counts/sender.js";
 import type { BashResult } from "../../core/bash-executor.js";
 import type { CompactionResult } from "../../core/compaction/index.js";
 import type { ContextTreeNode } from "../../core/context-tree.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import type {
 	AgentCronJob,
 	AgentHeartbeatDeliveryMode,

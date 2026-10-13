@@ -13,6 +13,9 @@ import { runMcpCli, signInAddedMcpServer } from "../src/cli/mcp-add-sign-in.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { BackgroundSignIns } from "../src/core/connections/signins.js";
 import type { McpManagementResult } from "../src/core/mcp/mcp-command.js";
+import { countInto, stopCounting } from "./counts-helper.js";
+
+afterEach(() => stopCounting());
 
 const RESOURCE = "https://srv.test/mcp/u/path-secret-1";
 const META = {
@@ -160,6 +163,7 @@ describe("relay mcp add, for a server that signs in", () => {
 	});
 
 	it("says the server's refusal as it is, in one plain line", async () => {
+		const counts = countInto(root);
 		const authStorage = AuthStorage.create(join(root, "auth.json"));
 		const lines: string[] = [];
 		const signIns = new BackgroundSignIns({
@@ -187,6 +191,8 @@ describe("relay mcp add, for a server that signs in", () => {
 		expect(lines.at(-1)).toBe(
 			"error: Higgsfield refused the sign-in: it does not allow the access Relay asked for (invalid_scope). higgsfield is saved and needs a sign-in: run relay mcp login higgsfield.",
 		);
+		// D-72: the app's sign-in did not finish.
+		expect(counts()).toEqual(["relay.blocked:MCP_SIGNIN_FAILED"]);
 	});
 
 	it("stops cleanly on Ctrl-C and leaves the server saved for a later sign-in", async () => {

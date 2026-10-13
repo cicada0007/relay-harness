@@ -6,7 +6,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { getLogger } from "@relay/ai";
 import { createCliSubprocessEnv, createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
-import { countBlocked } from "../../core/counts/sender.js";
 import {
 	appendRotatingLog,
 	getCronJobsPath,
@@ -29,6 +28,7 @@ import {
 	durableAgentSessionRuntimeConfig,
 	mergeAgentSessionRuntimeConfig,
 } from "../../core/agent-session-config.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import {
 	type AgentCronJob,
 	AgentCronJobStore,
