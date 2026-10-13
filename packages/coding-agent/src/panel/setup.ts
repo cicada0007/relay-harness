@@ -109,7 +109,7 @@ export async function readSetup(services: SetupServices): Promise<PanelSetup> {
 			title: "Sign in to Relay",
 			detail: relay.signedIn
 				? `Signed in${relay.githubLogin ? ` as ${relay.githubLogin}` : ""}. Checks run in fresh sandboxes, and this machine's spend shows on ${relay.server}.`
-				: "Optional. Runs each task's checks in a fresh sandbox, and shows your machines and spend on the website. Counts and money only, never code.",
+				: "Free, and asked for once this machine has done $20 of work. Runs each task's checks in a fresh sandbox, and shows your machines and spend on the website. Counts and money only, never code.",
 			done: relay.signedIn,
 			optional: true,
 		},
@@ -272,6 +272,7 @@ export class RelaySignIn {
 		this.driver?.dispose();
 		const driver = new RelaySignInDriver({
 			ports: this.ports,
+			reason: "first-run",
 			// The page shows the code and a button that opens the page; it opens nothing by itself.
 			openUrl: () => {},
 			setState: (state) => {

@@ -138,7 +138,7 @@ import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
 import { checkProviderConnection, type ProviderCheck, providerCheckResult } from "../../core/provider-check.js";
 import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
-import type { DeviceLoginPorts } from "../../core/relay-account/device-login.js";
+import type { DeviceLoginPorts, DeviceLoginReason } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
 import {
@@ -335,6 +335,7 @@ import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./pr
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
 import { RelaySignInDriver } from "./relay-sign-in-flow.js";
 import { formatResumeHint } from "./resume-hint.js";
+import { SpendGateController } from "./spend-gate.js";
 import {
 	getAvailableThemes,
 	getAvailableThemesWithPaths,
@@ -1219,6 +1220,9 @@ export class InteractiveMode {
 
 	// One-line recap of the agent's recent work, rendered just above the editor.
 	private recapContainer!: Container;
+	/** Where "sign in after $20 of work" puts its notes and panels, right above the editor (D-71). */
+	private spendGateContainer = new Container();
+	private spendGate: SpendGateController | undefined;
 	private sessionRecap: string | undefined;
 
 	private customFooter: (Component & { dispose?(): void }) | undefined = undefined;
@@ -1308,10 +1312,33 @@ export class InteractiveMode {
 		this.mainViewContainer.addChild(this.statusContainer);
 		this.editorContainer = new Container();
 		this.editorContainer.addChild(this.editor as Component);
+		this.spendGate = new SpendGateController({
+			container: this.spendGateContainer,
+			requestRender: () => this.ui.requestRender(),
+			focus: (component) => {
+				this.ui.setFocus(component);
+				this.ui.requestRender();
+			},
+			focusEditor: () => this.focusEditor(),
+			typeIntoEditor: (key) => {
+				this.focusEditor();
+				this.editor.handleInput(key);
+			},
+			setPlaceholder: (text) => {
+				this.defaultEditor.setPlaceholder(text ?? this.startHint);
+				this.ui.requestRender();
+			},
+			createDriver: (setState, onLinked, reason) => this.createRelaySignInDriver(setState, onLinked, reason),
+			browserAvailable: detectNoBrowser() === undefined,
+			send: (text, images) =>
+				this.agentConnection.prompt(text, { streamingBehavior: "steer", queueIfBusy: true, images }),
+			say: (line, tone) => this.showSpendGateLine(line, tone),
+		});
 		this.subagentSummaryLine = new SubagentSummaryLine(
 			() => this.getTrayLocationLabel(),
 			() => this.getTrayContextLabel(),
 			() => this.getTrayOverrideLabel(),
+			() => this.spendGate?.footerLabel(),
 		);
 		this.subagentSummaryLine.setOpenable(this.options.returnToAgentsView === true);
 		this.subagentSummaryLine.onOpen = () => void this.openScopedAgentsView();
@@ -1828,6 +1855,7 @@ export class InteractiveMode {
 			this.showWarning(this.options.startupNotice);
 		}
 		this.showRelaySignInExpiryOnce();
+		this.spendGate?.atStart();
 
 		// A damaged auth.json that any Relay process set aside is said here once, by whichever start claims the notice.
 		const authCorruption = this.modelRegistry.authStorage.takeCorruptionNotice();
@@ -2326,10 +2354,14 @@ export class InteractiveMode {
 				if (settled) return;
 				switch (action) {
 					case "sign-in":
-						relayDriver ??= this.createRelaySignInDriver(relayState, (account) => {
-							if (settled) return;
-							this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
-						});
+						relayDriver ??= this.createRelaySignInDriver(
+							relayState,
+							(account) => {
+								if (settled) return;
+								this.showStatus(`Signed in to Relay as ${account.githubLogin ?? account.producerId}.`);
+							},
+							"first-run",
+						);
 						void relayDriver.start();
 						return;
 					case "open-browser":
@@ -2473,6 +2505,7 @@ export class InteractiveMode {
 	private createRelaySignInDriver(
 		setState: (state: RelaySignInState) => void,
 		onLinked: (account: RelayAccount) => void,
+		reason: DeviceLoginReason = "login",
 	): RelaySignInDriver {
 		return new RelaySignInDriver({
 			ports: this.createRelaySignInPorts(),
@@ -2480,7 +2513,16 @@ export class InteractiveMode {
 			openUrl: detectNoBrowser() === undefined ? openUrl : () => {},
 			copyCode: (code) => copyDeviceCode(code),
 			onLinked,
+			reason,
 		});
+	}
+
+	/** One line from "sign in after $20 of work" in the chat (D-71); a sign-in that worked leads with a green dot. */
+	private showSpendGateLine(line: string, tone: "success" | "warning" | "dim"): void {
+		const text = tone === "success" ? `${theme.fg("success", "●")} ${theme.fg("text", line)}` : theme.fg(tone, line);
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(text, 1, 0));
+		this.ui.requestRender();
 	}
 
 	/**
@@ -5442,6 +5484,14 @@ export class InteractiveMode {
 
 				if (commandName === "btw") {
 					this.editor.setText("");
+					// D-71: a side question is a new request to the model too, and waits for the sign-in the same way.
+					if (
+						commandArgs.trim() &&
+						this.spendGate?.submitPrompt(text, undefined, () => this.handleSideQuestion(commandArgs))
+					) {
+						this.editor.addToHistory?.(text);
+						return;
+					}
 					await this.handleSideQuestion(commandArgs);
 					return;
 				}
@@ -5792,6 +5842,11 @@ export class InteractiveMode {
 						this.showWarning("Wait for the running command to finish or cancel it first.");
 						return;
 					}
+					// D-71: a follow-up side question waits for the sign-in like any new request.
+					if (this.spendGate?.submitPrompt(text, undefined, () => this.handleSideQuestion(text))) {
+						this.editor.addToHistory?.(text);
+						return;
+					}
 					if (this.activeSideQuestionId) {
 						this.editor.setText(text);
 						await this.handleSideQuestion(text);
@@ -5815,6 +5870,13 @@ export class InteractiveMode {
 					return;
 				}
 
+				// D-71: past $20 of work without a sign-in, a new prompt is saved and waits for one. The commands above (signing
+				// in, help, settings, quitting) still work.
+				if (this.spendGate?.submitPrompt(text, this.collectImagesFor(text))) {
+					this.editor.addToHistory?.(text);
+					this.editor.setText("");
+					return;
+				}
 				this.clearSideQuestion({ abort: true });
 				this.flushPendingBashComponents();
 				const images = this.collectImagesFor(text);
@@ -6451,6 +6513,8 @@ export class InteractiveMode {
 				}
 				this.turnStartedAt = undefined;
 				this.showRelaySignInExpiryOnce();
+				// D-71: the heads-up and the grace reminder wait for a reply to end, never mid-answer.
+				this.spendGate?.afterReply();
 				void this.runPendingConnectionReload();
 				// Drops the loader; background subagents are shown by the tree, not the loader.
 				this.syncWorkingLoader();
@@ -8196,7 +8260,13 @@ export class InteractiveMode {
 	}
 
 	private getPromptContextContainers(): Container[] {
-		return [this.recapContainer, this.featureHintContainer, this.queuedMessagesContainer, this.sideQuestionContainer];
+		return [
+			this.recapContainer,
+			this.featureHintContainer,
+			this.queuedMessagesContainer,
+			this.sideQuestionContainer,
+			this.spendGateContainer,
+		];
 	}
 
 	private getPromptDockComponents(): Component[] {
@@ -10425,6 +10495,8 @@ export class InteractiveMode {
 
 		if (command === "login") {
 			await this.showRelaySignIn();
+			// A message saved for the sign-in goes out now that the machine is signed in (D-71).
+			this.spendGate?.resumeIfSignedIn();
 			return;
 		}
 

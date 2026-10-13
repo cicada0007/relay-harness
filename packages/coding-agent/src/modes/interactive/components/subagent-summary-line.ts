@@ -103,6 +103,8 @@ export class SubagentSummaryLine implements Component, Focusable {
 		private readonly getLocationLabel: () => string | undefined = () => undefined,
 		private readonly getContextLabel: () => string | undefined = () => undefined,
 		private readonly getOverrideLabel: () => string | undefined = () => undefined,
+		/** Said in amber after the location: "sign in after $20 of work" (D-71). */
+		private readonly getNoticeLabel: () => string | undefined = () => undefined,
 	) {}
 
 	setSubagentCounts(counts: SubagentSummaryCounts): void {
@@ -181,17 +183,28 @@ export class SubagentSummaryLine implements Component, Focusable {
 		const overrideLabel = this.getOverrideLabel()?.trim();
 		const locationLabel = this.getLocationLabel()?.trim();
 		const contextLabel = this.getContextLabel()?.trim();
+		const notice = overrideLabel ? undefined : this.getNoticeLabel()?.trim();
 		const left = overrideLabel || locationLabel || "";
-		if (!left && !contextLabel) return [];
+		if (!left && !contextLabel && !notice) return [];
 		const safeWidth = Math.max(1, width);
 		const right = contextLabel ?? "";
 		const gap = left && right ? 2 : 0;
 		const rightWidth = Math.min(visibleWidth(right), Math.max(0, safeWidth - gap));
 		const leftWidth = Math.max(0, safeWidth - rightWidth - gap);
-		const renderedLeft = truncateToWidth(left, leftWidth, "…");
+		// The notice rides on the location's line; it gives way to the location, and the location to the edge.
+		const noticeText = notice ? `${left ? " · " : ""}${notice}` : "";
+		const room = Math.max(0, leftWidth - visibleWidth(left));
+		const shownNotice = noticeText && room > 6 ? truncateToWidth(noticeText, room, "…") : "";
+		const renderedLeft = truncateToWidth(left, Math.max(0, leftWidth - visibleWidth(shownNotice)), "…");
 		const renderedRight = truncateToWidth(right, rightWidth, "…");
-		const padding = Math.max(0, safeWidth - visibleWidth(renderedLeft) - visibleWidth(renderedRight));
-		return [theme.fg("muted", `${renderedLeft}${" ".repeat(padding)}${renderedRight}`)];
+		const padding = Math.max(
+			0,
+			safeWidth - visibleWidth(renderedLeft) - visibleWidth(shownNotice) - visibleWidth(renderedRight),
+		);
+		if (!shownNotice) return [theme.fg("muted", `${renderedLeft}${" ".repeat(padding)}${renderedRight}`)];
+		return [
+			`${theme.fg("muted", renderedLeft)}${theme.fg("warning", shownNotice)}${theme.fg("muted", `${" ".repeat(padding)}${renderedRight}`)}`,
+		];
 	}
 
 	/**

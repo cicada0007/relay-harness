@@ -39,6 +39,12 @@ export interface DeviceStart {
 	intervalSeconds: number;
 }
 
+/**
+ * Why a sign-in was started, sent with the code request so relayevals.com can count which moments bring people in
+ * (D-71). Only ever sent when the person chose to sign in.
+ */
+export type DeviceLoginReason = "spend-gate" | "heads-up" | "grace" | "first-run" | "login";
+
 export type StartOutcome =
 	| { kind: "started"; start: DeviceStart }
 	| { kind: "rejected"; detail: string }
@@ -107,6 +113,7 @@ export async function startDeviceLogin(
 	identity: ProducerIdentity,
 	ports: DeviceLoginPorts,
 	signal: AbortSignal,
+	reason?: DeviceLoginReason,
 ): Promise<StartOutcome> {
 	const origin = relayServerOrigin(ports.env ?? process.env);
 	try {
@@ -119,7 +126,7 @@ export async function startDeviceLogin(
 
 		const message = claimMessage({ origin, producerId: identity.producerId, nonce });
 		const label = labelOf(ports);
-		const startBody = (withLabel: boolean): Record<string, string> => ({
+		const startBody = (optional: { label: boolean; reason: boolean }): Record<string, string> => ({
 			producer_id: identity.producerId,
 			public_key_pem: identity.publicKeyPem,
 			nonce,
@@ -128,15 +135,23 @@ export async function startDeviceLogin(
 			// The body schema is strict and the version is bounded; a version string
 			// with an unexpected character must not be the reason a login fails.
 			...(deviceVersion() ? { relay_version: deviceVersion() } : {}),
-			...(withLabel && label !== undefined ? { machine_label: label } : {}),
+			...(optional.label && label !== undefined ? { machine_label: label } : {}),
+			...(optional.reason && reason !== undefined ? { reason } : {}),
 		});
-		let started = await postJson(ports, `${origin}/api/device/start`, startBody(true), signal);
-		/* AN OLDER SERVER REFUSES THE LABEL. Its schema is strict, so a field it
-		   does not know is a 400 — and the 400 comes before the nonce is spent,
-		   so the same request without the label is one it would have accepted.
-		   A name on a card is never the reason a sign-in fails. */
-		if (started.status === 400 && label !== undefined) {
-			started = await postJson(ports, `${origin}/api/device/start`, startBody(false), signal);
+		/* AN OLDER SERVER REFUSES WHAT IT DOES NOT KNOW. Its schema is strict, so
+		   an unknown field is a 400 — and the 400 comes before the nonce is spent,
+		   so the same request with less in it is one it would have accepted. The
+		   reason goes first (D-71), then the label: why someone signed in, and a
+		   name on a card, are never the reason a sign-in fails. */
+		const bodies = [
+			{ label: true, reason: true },
+			...(reason !== undefined ? [{ label: true, reason: false }] : []),
+			...(label !== undefined ? [{ label: false, reason: false }] : []),
+		];
+		let started = await postJson(ports, `${origin}/api/device/start`, startBody(bodies[0]!), signal);
+		for (const optional of bodies.slice(1)) {
+			if (started.status !== 400) break;
+			started = await postJson(ports, `${origin}/api/device/start`, startBody(optional), signal);
 		}
 		if (started.status === 429) return { kind: "rate-limited", retryAfterSeconds: started.retryAfter };
 		if (started.status === 401) return { kind: "rejected", detail: "the machine's claim was not accepted" };

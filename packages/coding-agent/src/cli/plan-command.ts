@@ -164,7 +164,7 @@ function freshnessLines(state: PlanState): string[] {
 	switch (state.freshness) {
 		case "signed-out":
 			return [
-				`This machine is not signed in to Relay, so it runs as ${PLAN_LABELS.free}. Sign in with /account login inside ${APP_NAME}.`,
+				`This machine is not signed in to Relay, so it runs as ${PLAN_LABELS.free}. Relay asks you to sign in once this machine has done $20 of work; /account login inside ${APP_NAME} signs in now.`,
 				...(state.note ? [state.note] : []),
 			];
 		case "grace":

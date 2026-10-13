@@ -14,6 +14,7 @@ import { relayServerOrigin } from "../../core/relay-account/constants.js";
 import {
 	awaitDeviceGrant,
 	type DeviceLoginPorts,
+	type DeviceLoginReason,
 	type PollOutcome,
 	type StartOutcome,
 	startDeviceLogin,
@@ -35,6 +36,8 @@ export interface RelaySignInDriverOptions {
 	 * one; the panel does not, since its page has a Copy button and a server should not write somebody's clipboard.
 	 */
 	copyCode?: (code: string) => Promise<ClipboardTarget | undefined>;
+	/** Why the sign-in was started, sent with the code request (D-71). `login` unless the caller says otherwise. */
+	reason?: DeviceLoginReason;
 }
 
 /**
@@ -51,13 +54,13 @@ export function describeStartFailure(
 ): string {
 	switch (outcome.kind) {
 		case "rejected":
-			return `Sign-in was refused: ${outcome.detail}. Try again, or skip — Relay works without an account.`;
+			return `Sign-in was refused: ${outcome.detail}. Try again.`;
 		case "rate-limited":
 			return outcome.retryAfterSeconds
 				? `Too many attempts. Try again in ${outcome.retryAfterSeconds}s.`
 				: "Too many attempts. Try again shortly.";
 		default:
-			return `Could not reach ${origin} (${outcome.detail}). Check your connection, or skip.`;
+			return `Could not reach ${origin} (${outcome.detail}). Check your connection and try again.`;
 	}
 }
 
@@ -106,7 +109,7 @@ export class RelaySignInDriver {
 			// The key is minted here, on an explicit keypress — a machine that never
 			// signs in never writes a private key to disk.
 			const identity = loadOrCreateProducerIdentity();
-			const started = await startDeviceLogin(identity, this.options.ports, signal);
+			const started = await startDeviceLogin(identity, this.options.ports, signal, this.options.reason ?? "login");
 			if (signal.aborted || this.disposed) return;
 			if (started.kind !== "started") {
 				this.emit({ phase: "failed", message: describeStartFailure(started, this.signInOrigin()) });

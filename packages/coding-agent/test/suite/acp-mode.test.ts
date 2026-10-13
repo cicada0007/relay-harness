@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as acp from "@agentclientprotocol/sdk";
 import { type AssistantMessage, fauxAssistantMessage } from "@relay/ai";
 import { describe, expect, it, vi } from "vitest";
+import { ENV_AGENT_DIR } from "../../src/config.js";
 import type { AgentSession } from "../../src/core/agent-session.js";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.js";
 import { RELAY_META_NAMESPACE } from "../../src/modes/acp/acp-meta.js";
@@ -233,6 +237,39 @@ describe("ACP mode end to end", () => {
 		expect(text).toContain("Hello from relay");
 
 		harness.cleanup();
+	}, 30_000);
+
+	it("refuses a new prompt from the editor with the two sign-in lines once past $20 (D-71)", async () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "relay-acp-spend-"));
+		const since = new Date(Date.now() - 86_400_000).toISOString();
+		writeFileSync(
+			join(agentDir, "spend.json"),
+			JSON.stringify({ v: 1, totalUsd: 25, countedSince: since, backfilledAt: since }),
+		);
+		vi.stubEnv(ENV_AGENT_DIR, agentDir);
+		const harness = await createHarness();
+		harness.setResponses([fauxAssistantMessage("never")]);
+		const connection = new InProcessAgentConnection(runtimeHostFor(harness.session));
+		const { client } = connectAcpClient(connection);
+		try {
+			await client.request("initialize", { protocolVersion: acp.PROTOCOL_VERSION, clientCapabilities: {} });
+			const session = await client.request("session/new", { cwd: harness.tempDir, mcpServers: [] });
+			await expect(
+				client.request("session/prompt", {
+					sessionId: session.sessionId,
+					prompt: [{ type: "text", text: "Say hello" }],
+				}),
+			).rejects.toMatchObject({
+				message: expect.stringContaining(
+					"You've done $20 of work with Relay on this machine, so it's time to sign in.\nRun relay login once at a terminal, then run this again.",
+				),
+			});
+			expect(harness.getPendingResponseCount()).toBe(1);
+		} finally {
+			vi.unstubAllEnvs();
+			harness.cleanup();
+			rmSync(agentDir, { recursive: true, force: true });
+		}
 	}, 30_000);
 
 	it("queues a follow-up prompt behind injected work instead of rejecting it", async () => {

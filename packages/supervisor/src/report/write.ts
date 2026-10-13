@@ -38,6 +38,8 @@ export interface RunReportOptions {
 	/** The error that stopped the run, when one did. */
 	error?: string;
 	readLearning?: (task: Task) => Promise<LearningEntry[]>;
+	/** Put first under Needs you (D-71). */
+	needsFirst?: readonly string[];
 }
 
 /** The morning report for one run (D-14, D-44), written however the run ended. Returns its path. */
@@ -60,6 +62,7 @@ export async function writeRunReport(options: RunReportOptions): Promise<string>
 		...(options.error ? { error: options.error } : {}),
 		...(options.readLearning ? { readLearning: options.readLearning } : {}),
 	});
+	if (options.needsFirst && options.needsFirst.length > 0) data.needsFirst = options.needsFirst;
 	const fileName = runReportFileName(options.runId, new Date(finishedAt));
 	const dir = join(options.dir, "reports");
 	await writeReportFiles(dir, fileName, renderReport(data, fileName.replace(/\.md$/u, "")));

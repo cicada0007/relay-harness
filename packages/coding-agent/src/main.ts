@@ -88,6 +88,14 @@ import {
 	trustProjectCode,
 } from "./core/project-trust.js";
 import { cachedPlan, refreshPlanIfStale } from "./core/relay-account/plan.js";
+import {
+	backfillSpendOnce,
+	personPresent,
+	SPEND_GATE_EXIT_CODE,
+	spendGateRefusalLines,
+	spendGateWarning,
+	spendRunDecision,
+} from "./core/relay-account/spend.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
 import {
@@ -1237,6 +1245,19 @@ export async function main(args: string[], options?: MainOptions) {
 	time("runMigrations");
 
 	const agentDir = getAgentDir();
+	// D-71: the one-time count of past sessions, in the background, and the gate for runs that are not a chat. A chat
+	// asks it on each new prompt; ACP asks it on each prompt from the editor.
+	if (appMode !== "daemon") {
+		void backfillSpendOnce({ agentDir }).catch(() => undefined);
+	}
+	if (appMode === "print" || appMode === "json" || appMode === "rpc") {
+		const decision = spendRunDecision(appMode === "rpc" ? false : personPresent(), { agentDir });
+		if (decision === "refuse") {
+			for (const line of spendGateRefusalLines()) console.error(line);
+			process.exit(SPEND_GATE_EXIT_CODE);
+		}
+		if (decision === "warn") console.error(spendGateWarning());
+	}
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	reportDiagnostics(collectSettingsDiagnostics(startupSettingsManager, "startup session lookup"));
 	if (appMode !== "interactive") {

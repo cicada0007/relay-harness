@@ -33,6 +33,7 @@ import {
 } from "./onboarding-ready.js";
 import { OnboardingSpendCapComponent } from "./onboarding-spend-cap.js";
 import { type RelaySignInAction, RelaySignInComponent, type RelaySignInState } from "./relay-sign-in.js";
+import { type MachineWord, machineWord } from "./spend-gate-panel.js";
 
 /**
  * The first step is named for what it connects, a model provider: with a Relay account step on the same bar, "sign
@@ -46,9 +47,10 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 	ready: "ready",
 };
 
-/** What the Relay account step is for, said once and as optional; the screen's own body keeps the privacy sentence. */
-const RELAY_STEP_SUBTITLE =
-	"Optional. Links this machine to your Relay account, so your plan and machines show up at relayevals.com.";
+/** What the Relay account step says (D-71): not needed to start, asked for after $20 of work, or now. */
+function relayStepSubtitle(machine: MachineWord): string {
+	return `You don't need one to start. Relay is free. Once you've done $20 of work on this ${machine}, we'll ask you to sign in with GitHub. Or do it now and never think about it again.`;
+}
 
 /**
  * The rows after the sign-ins on the first list: the API key (D-64), after every subscription and never pre-selected,
@@ -310,7 +312,12 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			getHeaderRows,
 			getRows: options.getRows,
 			openBrowser: options.relayOpenBrowser ?? true,
-			subtitle: RELAY_STEP_SUBTITLE,
+			title: "Your Relay account",
+			subtitle: relayStepSubtitle(machineWord()),
+			idleLines: [
+				`We see this ${machineWord()}'s name and what each session cost. Never your code or your prompts.`,
+			],
+			idleChoices: { signIn: "Sign in with GitHub now", skip: "Later" },
 			escapeOnlyHint: true,
 		});
 		const ready = new OnboardingReadyComponent(options.readySummary, options.onReadyChoice, options.onCancel, {

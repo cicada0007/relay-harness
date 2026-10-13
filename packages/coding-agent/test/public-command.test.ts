@@ -200,7 +200,9 @@ describe("public command routing", () => {
 		expect(mocks.loginCommands).toEqual([[]]);
 		expect(process.exitCode).toBeUndefined();
 
-		expect(formatTopLevelHelp()).toMatch(/\n {2}login\s+Sign this machine in to your Relay account \(optional\)/u);
+		expect(formatTopLevelHelp()).toMatch(
+			/\n {2}login\s+Sign this machine in to your Relay account \(free; asked for after \$20 of work\)/u,
+		);
 		await expect(handlePublicCommand(["help", "login"])).resolves.toMatchObject({ handled: true });
 		await expect(handlePublicCommand(["login", "--help"])).resolves.toMatchObject({ handled: true });
 		const help = vi

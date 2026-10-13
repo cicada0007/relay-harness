@@ -19,7 +19,10 @@ const PANEL_DESCRIPTION = `Starts a small server on 127.0.0.1 and opens a link t
 
 /** The three sign-ins, said the same way in `help login`, `help login claude` and a mistyped `login`. */
 export const SIGN_IN_FORMS: readonly (readonly [command: string, what: string])[] = [
-	[`${APP_NAME} login`, "Your Relay account on relayevals.com: your plan and machines. Optional."],
+	[
+		`${APP_NAME} login`,
+		"Your Relay account on relayevals.com: your plan and machines. Free; asked for after $20 of work on a machine.",
+	],
 	[`${APP_NAME} login claude`, "Your Claude Pro or Max plan, to run Claude models on it."],
 	[`/login inside ${APP_NAME}`, "A model provider: an API key, or a sign-in such as OpenAI Codex."],
 ];
@@ -409,7 +412,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "plan [--json] [--refresh]",
 		summary: "Show the plan this machine is on, what it allows and its sandbox minutes",
 		description:
-			"The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free. Nothing but the sign-in leaves the machine.",
+			"The agent asks relayevals.com which plan your Relay account is on, keeps the answer for an hour, and keeps using it for three days when it cannot ask. Sessions ask in the background when they start and before a turn, whenever the answer is older than that, and never wait for it. A machine that is not signed in runs as Free, and is asked to sign in once it has done $20 of model work. Nothing but the sign-in leaves the machine.",
 		options: [
 			"--json     Print the answer, and how old this machine's copy of it is",
 			"--refresh  Ask now rather than using the hour-old answer, e.g. right after paying",
@@ -438,8 +441,8 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["login"],
 		usage: "login [claude]",
-		summary: "Sign this machine in to your Relay account (optional)",
-		description: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. Relay works without it, and a script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
+		summary: "Sign this machine in to your Relay account (free; asked for after $20 of work)",
+		description: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine; until you sign in, nothing about you or your work is sent. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
 		examples: ["login", "login claude"],
 	},
 	{

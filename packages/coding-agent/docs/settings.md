@@ -107,6 +107,8 @@ What is sent: how long the session ran, how many prompts, runs, tool calls and m
 
 It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped. Signing in changes nothing else about how Relay runs.
 
+Signed in or not, Relay adds up the list-price cost of its model work in `~/.relay/agent/spend.json`, to know when to ask for a sign-in ([Sign in after $20 of work](plans.md#sign-in-after-20-of-work)). That total stays on the machine, and counts the same with analytics off.
+
 Signing in also sends this machine's name — its hostname, without unprintable characters and cut to 64 — so relayevals.com can list the machine by name. Only your own account is shown it, on relayevals.com/control/machines: not a teammate, not your team's owner and not Relay's staff, because a hostname so often carries a person's name.
 
 Signing out with `relay logout`, `/account logout` or the panel asks relayevals.com to revoke this machine's token first, so a copy of the account file elsewhere stops working. It waits a few seconds at most, and the machine is signed out whatever the answer; if the token could not be revoked, you are told so.

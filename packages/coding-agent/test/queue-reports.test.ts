@@ -16,6 +16,7 @@ import {
 	writeRunReport,
 } from "../src/cli/queue-command.js";
 import { ENV_AGENT_DIR } from "../src/config.js";
+import { spendLedgerPath } from "../src/core/relay-account/spend.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -157,6 +158,33 @@ describe("run reports and the status section", () => {
 		expect(report).toContain("The run stopped on an error: No model with credentials.");
 		expect(report).toContain(
 			"- [ ] Run `relay queue run` again: the run stopped, with 1 task still waiting: t0001 Fix the flaky login test.",
+		);
+	});
+
+	it("asks for a sign-in first under Needs you once a run ended past $20 without one (D-71)", async () => {
+		await runQueueCommand(["add", "Fix the flaky login test"], repo);
+		const identity = await resolveRepoIdentity(repo);
+		const dir = queueDirFor(supervisorHome(), identity);
+		const since = new Date(Date.now() - 86_400_000).toISOString();
+		writeFileSync(
+			spendLedgerPath(join(root, "agent")),
+			JSON.stringify({ v: 1, totalUsd: 23.4, countedSince: since, backfilledAt: since }),
+		);
+
+		const path = await writeRunReport({
+			dir,
+			repo,
+			repoName: "acme/lib",
+			runId: "20260916T003000Z-dddd",
+			startedAt: Date.parse("2026-09-16T00:30:00Z"),
+			store: new QueueStore(dir),
+			now: Date.parse("2026-09-16T01:00:00Z"),
+		});
+
+		const report = readFileSync(path, "utf8");
+		const needs = report.slice(report.indexOf("## Needs you"));
+		expect(needs.split("\n").find((line) => line.startsWith("- [ ]"))).toBe(
+			"- [ ] Sign in before your next run: relay login. One minute with GitHub. Your queue is waiting where you left it.",
 		);
 	});
 });

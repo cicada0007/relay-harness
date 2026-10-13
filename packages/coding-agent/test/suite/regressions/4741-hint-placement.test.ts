@@ -62,11 +62,12 @@ describe("ENG-4741 hint placement", () => {
 		vi.useRealTimers();
 	});
 
-	it("orders hints below the recap and above queued messages and side questions", () => {
+	it("orders hints below the recap and above queued messages, side questions and the sign-in panel", () => {
 		const recapContainer = new Container();
 		const featureHintContainer = new Container();
 		const queuedMessagesContainer = new Container();
 		const sideQuestionContainer = new Container();
+		const spendGateContainer = new Container();
 		const editorContainer = new Container();
 		const subagentSummaryLine = new Container();
 		const footerSlot = new Container();
@@ -75,6 +76,7 @@ describe("ENG-4741 hint placement", () => {
 			featureHintContainer,
 			queuedMessagesContainer,
 			sideQuestionContainer,
+			spendGateContainer,
 			editorContainer,
 			subagentSummaryLine,
 			footerSlot,
@@ -85,6 +87,7 @@ describe("ENG-4741 hint placement", () => {
 			featureHintContainer,
 			queuedMessagesContainer,
 			sideQuestionContainer,
+			spendGateContainer,
 		]);
 		expect(callPrivate(mode, "getPromptDockComponents")).toEqual([editorContainer, subagentSummaryLine, footerSlot]);
 	});
@@ -100,6 +103,7 @@ describe("ENG-4741 hint placement", () => {
 			const featureHintContainer = new Container();
 			const queuedMessagesContainer = new Container();
 			const sideQuestionContainer = new Container();
+			const spendGateContainer = new Container();
 			const widgetContainerBelow = new Container();
 			const promptDock = new Container();
 			const enterFullscreen = vi.fn();
@@ -111,6 +115,7 @@ describe("ENG-4741 hint placement", () => {
 				featureHintContainer,
 				queuedMessagesContainer,
 				sideQuestionContainer,
+				spendGateContainer,
 				widgetContainerBelow,
 				promptDock,
 				ui: { enterFullscreen },
@@ -128,6 +133,7 @@ describe("ENG-4741 hint placement", () => {
 					featureHintContainer,
 					queuedMessagesContainer,
 					sideQuestionContainer,
+					spendGateContainer,
 					widgetContainerBelow,
 				],
 				dock: promptDock,
