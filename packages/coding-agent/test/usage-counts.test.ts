@@ -446,6 +446,22 @@ describe("relay.hello and spend milestones", () => {
 		]);
 	});
 
+	it("the baseline is the first run's: a later start never swallows a crossing", () => {
+		const agentDir = scratch();
+		ledger(agentDir, 3);
+		counting(agentDir);
+		establishCountsBaseline(false);
+		ledger(agentDir, 7);
+		resetUsageCountsForTests();
+		counting(agentDir);
+		establishCountsBaseline(true);
+		countSpendMilestones(7);
+		expect(pendingCounts({ agentDir }).map((count) => [count.name, count.code ?? count.value])).toEqual([
+			["relay.hello", "UPGRADED"],
+			["relay.spend", 5],
+		]);
+	});
+
 	it("milestones are 1, 5, 10, 15, 20, 50 and 100", () => {
 		expect([0.99, 1, 4.99, 5, 19.999999999, 20, 99, 100, 5000].map(highestMilestone)).toEqual([
 			0, 1, 1, 5, 20, 20, 50, 100, 100,

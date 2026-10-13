@@ -601,7 +601,8 @@ export function establishCountsBaseline(firstRunSettled: boolean, options?: Coun
 				state.hello = new Date(resolved.now()).toISOString();
 				state.outbox.push(helloEntry);
 			}
-			state.milestone = Math.max(state.milestone ?? 0, baseline);
+			// Only the first run sets it: afterwards each crossing is counted as it happens.
+			state.milestone ??= baseline;
 			return state.milestone;
 		});
 		if (counted !== undefined) milestoneInProcess = Math.max(milestoneInProcess, counted);
