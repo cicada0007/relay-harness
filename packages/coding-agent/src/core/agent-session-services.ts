@@ -303,11 +303,14 @@ export async function createAgentSessionFromServices(
 		refreshPlan: options.refreshPlan,
 		spendGate: options.spendGate ?? "off",
 	});
-	if (result.session.rlmDepth === 0 && !options.telemetryDisabled) {
+	if (options.telemetryDisabled) result.session.disableUsageCounts();
+	if (result.session.rlmDepth === 0) {
+		// Session costs reach the signed-in account whether telemetry is on or off: two channels, two switches.
 		installAgentTelemetry(result.session, {
 			agentDir: options.services.agentDir,
 			settingsManager: options.services.settingsManager,
 			executionMode: options.executionMode,
+			...(options.telemetryDisabled ? { telemetryDisabled: true as const } : {}),
 			...(options.onSessionUsage ? { onSessionUsage: options.onSessionUsage } : {}),
 		});
 	}

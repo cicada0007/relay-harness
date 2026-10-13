@@ -321,6 +321,8 @@ export interface ResolveCliModelResult {
 	 * When set, model will be undefined.
 	 */
 	error: string | undefined;
+	/** The model was found, and the error is that it has no credential to run with. */
+	missingCredentials?: true;
 }
 
 /**
@@ -468,9 +470,13 @@ export function resolveCliModel(options: {
  * model, which could be another provider's: their prompt and money would go somewhere they did not choose.
  */
 export class RequestedModelError extends Error {
-	constructor(message: string) {
+	/** Which blocker the anonymous counts (D-72) call it: no such model, or no credential for it. */
+	readonly blocker: "MODEL_NOT_FOUND" | "NO_CREDENTIAL";
+
+	constructor(message: string, blocker: "MODEL_NOT_FOUND" | "NO_CREDENTIAL" = "MODEL_NOT_FOUND") {
 		super(message);
 		this.name = "RequestedModelError";
+		this.blocker = blocker;
 	}
 }
 
@@ -501,6 +507,7 @@ export function resolveRequestedModel(options: {
 			...resolved,
 			model: undefined,
 			error: `${model.provider}/${model.id} cannot run: no credentials for ${model.provider}. Start ${APP_NAME} and connect one with /login, or pass --api-key.`,
+			missingCredentials: true,
 		};
 	}
 	return resolved;
@@ -553,7 +560,7 @@ export async function findInitialModel(options: {
 		if (!resolved.model) {
 			const message = resolved.error ?? `Model "${cliModel}" not found.`;
 			log.error(message, { cliProvider, cliModel });
-			throw new RequestedModelError(message);
+			throw new RequestedModelError(message, resolved.missingCredentials ? "NO_CREDENTIAL" : "MODEL_NOT_FOUND");
 		}
 		return {
 			model: resolved.model,

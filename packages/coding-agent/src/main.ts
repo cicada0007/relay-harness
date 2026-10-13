@@ -66,12 +66,21 @@ import {
 	forgetClaudePlanSession,
 } from "./core/claude-plan/stream.js";
 import { claudePlanExtensionHookWarning } from "./core/claude-plan/unattended.js";
+import {
+	configureUsageCounts,
+	countBlocked,
+	establishCountsBaseline,
+	installCrashCount,
+	markCounted,
+	setCountsProcessRole,
+	startUsageCounts,
+} from "./core/counts/sender.js";
 import { exportFromFile } from "./core/export-html/index.js";
 import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
-import type { ModelRegistry } from "./core/model-registry.js";
+import { ModelRegistry } from "./core/model-registry.js";
 import {
 	RequestedModelError,
 	resolveModelScope,
@@ -442,6 +451,7 @@ async function takeOverStaleDaemonOrExit(error: StaleDaemonError): Promise<Daemo
 		await ready;
 	} catch (startError) {
 		const message = startError instanceof Error ? startError.message : String(startError);
+		countBlocked("DAEMON_START_FAILED");
 		console.error(chalk.red(`Could not start the background service: ${message}`));
 		process.exit(1);
 	}
@@ -462,6 +472,9 @@ async function awaitDaemonReady(daemonReady: Promise<void> | undefined): Promise
 		if (error instanceof StaleDaemonError) {
 			return takeOverStaleDaemonOrExit(error);
 		}
+		// D-72: the background service would not start. The error still ends the run as it did; counted once, here.
+		countBlocked("DAEMON_START_FAILED");
+		markCounted(error);
 		throw error;
 	}
 }
@@ -557,6 +570,8 @@ function buildSessionOptions(
 	diagnostics: AgentSessionRuntimeDiagnostic[];
 	/** Why the model the person named cannot run; the session must not start on another one. */
 	modelError?: string;
+	/** That error as the anonymous counts name it (D-72). */
+	modelErrorBlocker?: "MODEL_NOT_FOUND" | "NO_CREDENTIAL";
 } {
 	const options: CreateAgentSessionOptions = {};
 	const diagnostics: AgentSessionRuntimeDiagnostic[] = [];
@@ -566,6 +581,7 @@ function buildSessionOptions(
 	// - supports --provider <name> --model <pattern>
 	// - supports --model <provider>/<pattern>
 	let modelError: string | undefined;
+	let modelErrorBlocker: "MODEL_NOT_FOUND" | "NO_CREDENTIAL" | undefined;
 	if (config.model) {
 		const resolved = resolveRequestedModel({
 			cliProvider: config.provider,
@@ -581,6 +597,7 @@ function buildSessionOptions(
 		}
 		if (resolved.error) {
 			modelError = resolved.error;
+			modelErrorBlocker = resolved.missingCredentials ? "NO_CREDENTIAL" : "MODEL_NOT_FOUND";
 			diagnostics.push({ type: "error", message: resolved.error });
 		}
 		if (resolved.model) {
@@ -647,7 +664,7 @@ function buildSessionOptions(
 		options.autonomous = mergeAutonomousConfig(undefined, config.autonomous);
 	}
 
-	return { options, cliThinkingFromModel, diagnostics, modelError };
+	return { options, cliThinkingFromModel, diagnostics, modelError, modelErrorBlocker };
 }
 
 function resolveCliPaths(cwd: string, paths: string[] | undefined): string[] | undefined {
@@ -738,6 +755,7 @@ interface PreparedRuntimeServices {
 	cliThinkingFromModel: boolean;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
 	modelError?: string;
+	modelErrorBlocker?: "MODEL_NOT_FOUND" | "NO_CREDENTIAL";
 }
 
 export function daemonServerDefaultSessionConfig(config: AgentSessionRuntimeConfig): AgentSessionRuntimeConfig {
@@ -829,6 +847,7 @@ async function prepareRuntimeServices(options: {
 		cliThinkingFromModel,
 		diagnostics: sessionOptionDiagnostics,
 		modelError,
+		modelErrorBlocker,
 	} = buildSessionOptions(
 		config,
 		scopedModels,
@@ -857,6 +876,7 @@ async function prepareRuntimeServices(options: {
 		cliThinkingFromModel,
 		diagnostics,
 		modelError,
+		modelErrorBlocker,
 	};
 }
 
@@ -1155,6 +1175,9 @@ export async function main(args: string[], options?: MainOptions) {
 		process.env.RELAY_OFFLINE = "1";
 		process.env.RELAY_SKIP_VERSION_CHECK = "1";
 	}
+	// D-72: this process's anonymous counts. Off with telemetry; sends, in the background, what earlier runs queued.
+	installCrashCount();
+	startUsageCounts({ agentDir: getAgentDir(), ...(isDaemonWorkerProcess() ? { role: "daemon" as const } : {}) });
 
 	const publicCommand = await handlePublicCommand(args);
 	if (publicCommand.handled) {
@@ -1247,9 +1270,8 @@ export async function main(args: string[], options?: MainOptions) {
 	const agentDir = getAgentDir();
 	// D-71: the one-time count of past sessions, in the background, and the gate for runs that are not a chat. A chat
 	// asks it on each new prompt; ACP asks it on each prompt from the editor.
-	if (appMode !== "daemon") {
-		void backfillSpendOnce({ agentDir }).catch(() => undefined);
-	}
+	const backfill = appMode !== "daemon" ? backfillSpendOnce({ agentDir }).catch(() => undefined) : undefined;
+	if (appMode === "daemon") setCountsProcessRole("daemon");
 	if (appMode === "print" || appMode === "json" || appMode === "rpc") {
 		const decision = spendRunDecision(appMode === "rpc" ? false : personPresent(), { agentDir });
 		if (decision === "refuse") {
@@ -1259,6 +1281,20 @@ export async function main(args: string[], options?: MainOptions) {
 		if (decision === "warn") console.error(spendGateWarning());
 	}
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
+	// A client of the daemon reads how its person pays with a registry of its own, made only when a day is counted.
+	let payRegistry: ModelRegistry | undefined;
+	configureUsageCounts({
+		settings: startupSettingsManager,
+		payRegistry: () =>
+			(payRegistry ??= ModelRegistry.create(
+				AuthStorage.create(join(agentDir, "auth.json")),
+				join(agentDir, "models.json"),
+				getModelCatalogCachePath(agentDir),
+			)),
+	});
+	// D-72: relay.hello and the spend milestone already behind this machine, once ever, after the backfill settled.
+	const firstRunSettled = startupSettingsManager.getOnboardingShown();
+	void backfill?.then(() => establishCountsBaseline(firstRunSettled));
 	reportDiagnostics(collectSettingsDiagnostics(startupSettingsManager, "startup session lookup"));
 	if (appMode !== "interactive") {
 		// A machine that used the removed Claude sign-in and has since signed in to the Claude plan keeps working on it:
@@ -1420,7 +1456,10 @@ export async function main(args: string[], options?: MainOptions) {
 		// Diagnostics do not stop every caller (a daemon's create reply drops them), so a named model that cannot run
 		// stops the session here, before anything can fall back to another provider's model.
 		if (prepared.modelError && !runtimeSessionOptions?.model) {
-			throw new RequestedModelError(prepared.modelError);
+			// D-72: counted here, in whichever process makes the session (this one, or the daemon's worker).
+			const blocker = prepared.modelErrorBlocker ?? "MODEL_NOT_FOUND";
+			if (!config.telemetryDisabled) countBlocked(blocker, { agentDir: services.agentDir });
+			throw new RequestedModelError(prepared.modelError, blocker);
 		}
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);
 
@@ -1542,6 +1581,7 @@ export async function main(args: string[], options?: MainOptions) {
 		});
 		const { services, scopedModels } = prepared;
 		const { settingsManager } = services;
+		configureUsageCounts({ payRegistry: () => services.modelRegistry });
 
 		const startupModel = await resolvePreparedStartupModel({ prepared, sessionManager });
 
@@ -1776,6 +1816,7 @@ export async function main(args: string[], options?: MainOptions) {
 		}
 		if (!summary.model) {
 			const fallback = summary.modelFallbackMessage;
+			countBlocked("NO_MODEL");
 			console.error(chalk.red(fallback && !isNoModelsAvailableMessage(fallback) ? fallback : formatNoModelForRun()));
 			await connection.dispose();
 			process.exit(1);
@@ -1857,6 +1898,7 @@ export async function main(args: string[], options?: MainOptions) {
 	time("createAgentSession");
 
 	if (appMode !== "interactive" && appMode !== "daemon" && !session.model) {
+		countBlocked("NO_MODEL");
 		console.error(chalk.red(formatNoModelForRun(services.authStorage)));
 		process.exit(1);
 	}

@@ -72,6 +72,7 @@ import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionRuntime,
 } from "../../core/agent-session-runtime.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import {
 	type AgentCronJob,
 	AgentCronJobStore,
@@ -653,12 +654,14 @@ export class AgentDaemon {
 	private installCrashHandlers(): void {
 		process.on("uncaughtException", (error) => {
 			this.log(`uncaught exception: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+			countBlocked("DAEMON_CRASH");
 			process.exit(1);
 		});
 		process.on("unhandledRejection", (reason) => {
 			this.log(
 				`unhandled rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`,
 			);
+			countBlocked("DAEMON_CRASH");
 			process.exit(1);
 		});
 	}

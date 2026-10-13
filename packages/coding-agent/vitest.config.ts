@@ -13,7 +13,8 @@ export default defineConfig({
 		globals: true,
 		environment: "node",
 		testTimeout: 30000,
-		env: { DO_NOT_TRACK: "1" },
+		// Nothing a test runs, CLIs it spawns included, sends telemetry or anonymous counts (D-72).
+		env: { DO_NOT_TRACK: "1", RELAY_COUNTS_URL: "" },
 		tags: [
 			{
 				name: "process-stress",

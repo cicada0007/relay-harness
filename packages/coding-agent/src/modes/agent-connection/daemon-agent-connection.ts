@@ -9,6 +9,7 @@ import type { AgentAutonomousStatus } from "../../core/autonomous.js";
 import type { BashResult } from "../../core/bash-executor.js";
 import type { CompactionResult } from "../../core/compaction/index.js";
 import type { ContextTreeNode } from "../../core/context-tree.js";
+import { countBlocked, countPersonUseFromClient } from "../../core/counts/sender.js";
 import type {
 	AgentCronJob,
 	AgentHeartbeatDeliveryMode,
@@ -967,11 +968,21 @@ export class DaemonAgentConnection implements AgentConnection {
 		});
 	}
 
+	/**
+	 * D-72: a mode sent a person's prompt to the daemon, so Relay was used today. Counted here, by the client, since the
+	 * daemon cannot tell a person's prompt from its own; the session's model is asked for only when today is not counted.
+	 */
+	private countPersonUse(): void {
+		countPersonUseFromClient(async () => (await this.getState()).model);
+	}
+
 	async prompt(message: string, options?: AgentConnectionPromptOptions): Promise<void> {
+		this.countPersonUse();
 		await this.promptWithAdmissionCancellation("prompt", message, options);
 	}
 
 	async promptAndWait(message: string, options?: AgentConnectionPromptOptions): Promise<void> {
+		this.countPersonUse();
 		await this.promptWithAdmissionCancellation("prompt_and_wait", message, options);
 	}
 
@@ -1110,10 +1121,12 @@ export class DaemonAgentConnection implements AgentConnection {
 	}
 
 	async steer(message: string, images?: ImageContent[]): Promise<void> {
+		this.countPersonUse();
 		await this.requestOk({ type: "steer", activeSessionId: this.activeSessionId, message, images });
 	}
 
 	async followUp(message: string, images?: ImageContent[]): Promise<void> {
+		this.countPersonUse();
 		await this.requestOk({ type: "follow_up", activeSessionId: this.activeSessionId, message, images });
 	}
 
@@ -1674,6 +1687,7 @@ export class DaemonAgentConnection implements AgentConnection {
 				this.sessionInputPauses.clear();
 				this.sessionInputPauseGeneration++;
 				this.client.close();
+				countBlocked("DAEMON_RECONNECT_FAILED");
 				await this.emit({ type: "closed", error: `Daemon reconnection failed: ${lastError.message}` });
 			}
 		})().finally(() => {

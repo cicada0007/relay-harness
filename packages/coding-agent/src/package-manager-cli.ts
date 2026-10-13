@@ -48,6 +48,7 @@ import type { SessionActionRecoverySnapshot } from "./core/agent-session.js";
 import { SESSION_ACTION_RECOVERY_FORMAT_VERSION } from "./core/agent-session.js";
 import type { AgentSessionRuntimeMetadata } from "./core/agent-session-runtime.js";
 import { claudePlanUpdateReminder } from "./core/claude-plan/migrate.js";
+import { countBlocked } from "./core/counts/sender.js";
 import { type CustomMessage, isSessionSlashCommand } from "./core/messages.js";
 import { DefaultPackageManager } from "./core/package-manager.js";
 import { SettingsManager } from "./core/settings-manager.js";
@@ -418,6 +419,7 @@ function reportDaemonUpdateRestartStatus(status: DaemonUpdateRestartStatus): voi
 }
 
 function printSelfUpdateUnavailable(npmCommand?: string[]): void {
+	countBlocked("UPDATE_UNSUPPORTED");
 	console.error(`error: ${APP_NAME} cannot self-update this installation.`);
 	console.error(getSelfUpdateUnavailableInstruction(PACKAGE_NAME, npmCommand));
 
@@ -441,6 +443,8 @@ function describeReleaseChannelHost(): string {
 }
 
 function printSelfUpdateCheckFailure(result: Extract<SelfUpdateReleaseResult, { ok: false }>): void {
+	// D-72: a build with no release channel cannot update itself; any other reason is an update that failed.
+	countBlocked(result.reason === "no-channel" ? "UPDATE_UNSUPPORTED" : "UPDATE_FAILED");
 	const reinstall = getReinstallCommand();
 	switch (result.reason) {
 		case "no-channel":
@@ -1708,6 +1712,7 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 						try {
 							await downloadVerifiedReleaseTarball(release, tarballPath, VERSION);
 						} catch (error: unknown) {
+							countBlocked("UPDATE_FAILED");
 							console.error(
 								chalk.red(
 									`error: Could not download and verify ${APP_NAME} v${release.version}: ${formatUnknownError(error)}`,
@@ -1720,6 +1725,7 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 						try {
 							await runSelfUpdate(selfUpdateCommand);
 						} catch (error: unknown) {
+							countBlocked("UPDATE_FAILED");
 							const message = error instanceof Error ? error.message : "Unknown package command error";
 							console.error(chalk.red(`Error: ${message}`));
 							printSelfUpdateFallback();

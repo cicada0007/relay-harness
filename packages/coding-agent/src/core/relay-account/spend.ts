@@ -8,8 +8,8 @@
  *
  * `<agentDir>/spend.json` holds one running total: every priced assistant message adds the list-price
  * `usage.cost.total` the footer shows, as the message ends (AgentSession), for chats, subagents, check-ins and queue
- * attempts alike. Nothing here sends anything, so a machine that is not signed in still sends nothing, and the count is
- * the same whether telemetry is on or off.
+ * attempts alike. Nothing here sends anything, and the count is the same whether telemetry is on or off. The anonymous
+ * usage counts (D-72) carry its total rounded down to whole dollars, never more.
  *
  * ── NEVER IN THE WAY OF WORK ──
  *
@@ -168,14 +168,15 @@ export function updateSpendLedger(
 }
 
 /**
- * Adds one priced message's list-price cost. Zero and nonsense add nothing; nothing here throws. `at` is when the
- * message was made: a ledger this message creates starts counting just before it, so the backfill never reads it too.
+ * Adds one priced message's list-price cost, and returns the ledger it wrote. Zero and nonsense add nothing; nothing
+ * here throws. `at` is when the message was made: a ledger this message creates starts counting just before it, so the
+ * backfill never reads it too.
  */
-export function addSpend(usd: number, options: SpendOptions & { at?: number } = {}): void {
-	if (!Number.isFinite(usd) || usd <= 0) return;
+export function addSpend(usd: number, options: SpendOptions & { at?: number } = {}): SpendLedger | undefined {
+	if (!Number.isFinite(usd) || usd <= 0) return undefined;
 	const now = options.now ?? Date.now();
 	const startsAt = options.at !== undefined && Number.isFinite(options.at) ? Math.min(now, options.at) - 1 : now;
-	updateSpendLedger(
+	return updateSpendLedger(
 		(ledger) => {
 			ledger.totalUsd = roundCents(ledger.totalUsd + usd);
 		},

@@ -332,7 +332,17 @@ export class InProcessAgentConnection implements AgentConnection {
 		// In-process extension UI requests are handled directly by InteractiveMode.
 	}
 
+	/** D-72: a mode sent a person's prompt through this connection, so Relay was used today. Never in the way. */
+	private countPersonUse(): void {
+		try {
+			this.session.countDayOfUse();
+		} catch {
+			// A count is worth less than the prompt.
+		}
+	}
+
 	async prompt(message: string, options?: AgentConnectionPromptOptions): Promise<void> {
+		this.countPersonUse();
 		await new Promise<void>((resolve, reject) => {
 			let settled = false;
 			let accepted = false;
@@ -369,6 +379,7 @@ export class InProcessAgentConnection implements AgentConnection {
 	}
 
 	async promptAndWait(message: string, options?: AgentConnectionPromptOptions): Promise<void> {
+		this.countPersonUse();
 		await this.session.promptAndWait(message, {
 			...(options?.images ? { images: options.images } : {}),
 			...(options?.streamingBehavior ? { streamingBehavior: options.streamingBehavior, resumeIfIdle: true } : {}),
@@ -410,10 +421,12 @@ export class InProcessAgentConnection implements AgentConnection {
 	}
 
 	async steer(message: string, images?: ImageContent[]): Promise<void> {
+		this.countPersonUse();
 		await this.session.steer(message, images, { resumeIfIdle: true });
 	}
 
 	async followUp(message: string, images?: ImageContent[]): Promise<void> {
+		this.countPersonUse();
 		await this.session.followUp(message, images, { resumeIfIdle: true });
 	}
 

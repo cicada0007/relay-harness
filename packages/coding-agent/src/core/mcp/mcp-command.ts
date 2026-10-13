@@ -8,6 +8,7 @@ import {
 	sseAddressNote,
 	sseOnlyRefusal,
 } from "../connections/mcp-probe.js";
+import { countBlocked } from "../counts/sender.js";
 import type { McpServerConfig, SettingsManager } from "../settings-manager.js";
 
 export type McpManagementAction = "add" | "list" | "get" | "remove";
@@ -166,6 +167,7 @@ function detectedConfig(
 				`${name} asks for a token. Save it with ${APP_NAME} env set NAME, then add the server again with --bearer-token-env-var NAME${found.usedUrl ? `, at its current address (${shownMcpAddress(found.usedUrl)}, not …/sse)` : ""}.`,
 			);
 		case "unreachable":
+			countBlocked("MCP_UNREACHABLE");
 			throw new Error(`Could not reach ${host}: ${found.reason}. Check the address.`);
 		case "not_mcp":
 			throw new Error(`${host} did not answer as an MCP server: ${found.reason}. Check the address.`);

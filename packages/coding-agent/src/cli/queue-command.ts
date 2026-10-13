@@ -85,6 +85,7 @@ import {
 	taskRunsOnClaudePlan,
 } from "../core/claude-plan/unattended.js";
 import { environmentFor } from "../core/connections/environment.js";
+import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1542,6 +1543,9 @@ async function runForeground(
 			console.error(planRefusal);
 			return 1;
 		}
+		// D-72: a person started this run (here, from the panel or from relayevals.com): a day of use, once, at its start.
+		// The tasks' own turns are not.
+		countQueueRunStart(routing.defaultModel, services.modelRegistry);
 		if (isClaudePlanEnabled()) {
 			configureClaudePlanStream({
 				agentDir: getAgentDir(),
@@ -1712,7 +1716,11 @@ async function runForeground(
 			worktreesDir: join(dir, "worktrees"),
 			...(identity.github ? { fullName: identity.github } : {}),
 			events,
-			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
+			onTaskEvent: (task, event) => {
+				// D-72: a task the queue had to park.
+				if (event.type === "task.parked") countBlocked("TASK_PARKED");
+				runner.recordTaskEvent(task, event);
+			},
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
 			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
 			...(learningAblation ? { learningAblation: true } : {}),

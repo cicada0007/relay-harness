@@ -28,6 +28,7 @@ import {
 	durableAgentSessionRuntimeConfig,
 	mergeAgentSessionRuntimeConfig,
 } from "../../core/agent-session-config.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import {
 	type AgentCronJob,
 	AgentCronJobStore,
@@ -3668,6 +3669,8 @@ export class DaemonSupervisor {
 			this.persistWorker(worker);
 			this.markWorkerRosterEntries(worker, "failed");
 			this.log(`Worker ${worker.descriptor.workerId} failed after three recovery attempts`);
+			// D-72: a chat stopped and could not be restarted.
+			countBlocked("WORKER_DIED");
 		})().finally(() => {
 			worker.recovery = undefined;
 		});

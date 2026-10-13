@@ -13,6 +13,7 @@ import { type Component, type OverlayHandle, setKeybindings, type TUI } from "@r
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
+import { COUNTS_NOTICE } from "../src/core/counts/sender.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
 import { orgPolicyPath } from "../src/core/queue/policy.js";
@@ -28,6 +29,7 @@ import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
 import type { OnboardingStep } from "../src/modes/interactive/onboarding-steps.js";
 import { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-flow.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
+import { countInto, stopCounting } from "./counts-helper.js";
 import { createHarness, type Harness } from "./suite/harness.js";
 
 /** The part of InteractiveMode first run touches, stood in for as ENG-4658's test does. */
@@ -129,6 +131,7 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 	});
 
 	afterEach(() => {
+		stopCounting();
 		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
 		else process.env[ENV_AGENT_DIR] = previousAgentDir;
 		for (const harness of harnesses.splice(0)) harness.cleanup();
@@ -140,7 +143,11 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 	 * `signedIn` says whether a provider is already there, as it is after a sign-in that worked before a quit. `relay`
 	 * is what relayevals.com answers the Relay account step's sign-in with.
 	 */
-	async function start(signedIn: boolean, relay: { responses?: FakeResponse[]; hold?: boolean } = {}): Promise<Start> {
+	async function start(
+		signedIn: boolean,
+		relay: { responses?: FakeResponse[]; hold?: boolean } = {},
+		countsNotice?: string,
+	): Promise<Start> {
 		const harness = await createHarness();
 		harnesses.push(harness);
 		const model = harness.getModel() as AgentConnectionModel;
@@ -195,6 +202,8 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 				openUrl: (url) => pages.push(url),
 				onLinked,
 			});
+		// The anonymous counts' notice this start would show (D-72); InteractiveMode.run sets it before first run.
+		(host as unknown as { firstRunCountsNotice?: string }).firstRunCountsNotice = countsNotice;
 		const opened = host.shouldRunOnboarding();
 		return {
 			host,
@@ -499,6 +508,85 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 			await walkTo(first, "relay");
 			first.menu().handleInput("\x1b[D");
 			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("cap"));
+		});
+	});
+
+	describe("anonymous counts (D-72)", () => {
+		it("counts each step reached once, and the end", async () => {
+			const counts = countInto(agentDir);
+			const first = await start(false);
+			await walkTo(first, "ready");
+			first.menu().handleInput("\x1b[D"); // back to the Relay account step, which is not counted twice
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("relay"));
+			skipRelay(first);
+			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
+			first.menu().handleInput("\r"); // Start coding
+			await expect(first.run).resolves.toBe(true);
+			expect(counts()).toEqual([
+				"relay.first_run.step:CONNECT",
+				"relay.first_run.step:CHOOSE",
+				"relay.first_run.step:CAP",
+				"relay.first_run.step:RELAY",
+				"relay.first_run.step:READY",
+				"relay.first_run.end:COMPLETED",
+			]);
+		});
+
+		it("leaving part-way is an end and a blocker", async () => {
+			const counts = countInto(agentDir);
+			const first = await start(false);
+			await walkTo(first, "choose");
+			first.menu().handleInput("\x03");
+			await expect(first.run).resolves.toBe(true);
+			expect(counts()).toEqual([
+				"relay.first_run.step:CONNECT",
+				"relay.first_run.step:CHOOSE",
+				"relay.first_run.end:LEFT",
+				"relay.blocked:ONBOARDING_LEFT",
+			]);
+		});
+
+		it("not now is an end and a blocker", async () => {
+			const counts = countInto(agentDir);
+			const first = await start(false);
+			first.menu().handleInput("\x1b");
+			await expect(first.run).resolves.toBe(true);
+			expect(counts()).toEqual([
+				"relay.first_run.step:CONNECT",
+				"relay.first_run.end:NOT_NOW",
+				"relay.blocked:ONBOARDING_NOT_NOW",
+			]);
+		});
+
+		it("a provider that could not be connected is ONBOARDING_CONNECT_FAILED; the ChatGPT plan counts its own", async () => {
+			const counts = countInto(agentDir);
+			const first = await start(false);
+			first.loginProvider.mockResolvedValueOnce({ status: "failed" });
+			first.menu().handleInput("\r"); // ChatGPT, whose sign-in counts CHATGPT_SIGNIN_FAILED where it fails
+			await vi.waitFor(() => expect(first.loginProvider).toHaveBeenCalledTimes(1));
+			first.loginProvider.mockResolvedValueOnce({ status: "failed" });
+			first.menu().handleInput("\x1b[B");
+			first.menu().handleInput("\r"); // GitHub Copilot
+			await vi.waitFor(() => expect(first.loginProvider).toHaveBeenCalledTimes(2));
+			await vi.waitFor(() => expect(counts()).toContain("relay.blocked:ONBOARDING_CONNECT_FAILED"));
+			expect(counts()).toEqual(["relay.first_run.step:CONNECT", "relay.blocked:ONBOARDING_CONNECT_FAILED"]);
+			first.menu().handleInput("\x03");
+			await first.run;
+		});
+
+		it("shows the notice under the welcome, word for word, only on the first step", async () => {
+			const first = await start(false, {}, COUNTS_NOTICE);
+			expect(screen(first)).toContain(COUNTS_NOTICE);
+			first.menu().handleInput("\x03");
+			await first.run;
+			const resumed = await start(true, {}, COUNTS_NOTICE);
+			expect(resumed.menu().getActiveStep()).toBe("connect");
+			resumed.menu().handleInput("\x03");
+			await resumed.run;
+			const later = await start(true, {}, undefined);
+			expect(screen(later)).not.toContain(COUNTS_NOTICE);
+			later.menu().handleInput("\x03");
+			await later.run;
 		});
 	});
 });

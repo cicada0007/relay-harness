@@ -127,6 +127,14 @@ import {
 	loadContextTreeChildFromDisk,
 	loadContextTreeChildrenFromDisk,
 } from "./context-tree.js";
+import { providerBlocker } from "./counts/codes.js";
+import {
+	type CountsOptions,
+	countBlocked,
+	countDayOfUse,
+	countFirstReply,
+	countSpendMilestones,
+} from "./counts/sender.js";
 import type { AgentCronJob, AgentRlmHeartbeatController, AgentRlmHeartbeatStatusUpdate } from "./cron-jobs.js";
 import { normalizeHeartbeatDeliveryMode } from "./cron-jobs.js";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.js";
@@ -1234,6 +1242,8 @@ export class AgentSession {
 	private _rlmHeartbeatController?: AgentRlmHeartbeatController;
 	private readonly _spendGate: "auto" | "off";
 	private readonly _countSpend: boolean;
+	/** The client that made this session has telemetry off (D-72): its session counts nothing anonymous either. */
+	private _usageCountsDisabled = false;
 	private _agentMessageController?: AgentSessionMessageController;
 	private _agentObserveController?: AgentObserveController;
 	private _mcpManager?: McpManager;
@@ -2182,9 +2192,14 @@ export class AgentSession {
 
 	private async _validateCanStartAgentRun(): Promise<void> {
 		if (!this.model) {
+			if (this._countsOn()) countBlocked("NO_MODEL", this._countsOptions());
 			throw new Error(formatNoModelSelectedMessage());
 		}
 		if (!this._modelRegistry.hasConfiguredAuth(this.model)) {
+			// The "unknown" placeholder a session gets with no model at all is no model set up, not a missing key.
+			if (this._countsOn()) {
+				countBlocked(this.model.provider === "unknown" ? "NO_MODEL" : "NO_CREDENTIAL", this._countsOptions());
+			}
 			const isOAuth = this._modelRegistry.isUsingOAuth(this.model);
 			if (isOAuth) {
 				throw new Error(formatAuthenticationFailedMessage(this.model.provider));
@@ -3834,10 +3849,18 @@ export class AgentSession {
 				// session counts its own messages as they end, so a subagent's cost later added to its parent's message
 				// is never counted twice.
 				if (this._countSpend) {
-					addSpend((assistantMsg.usage?.cost?.total ?? 0) + (overhead?.cost.total ?? 0), {
+					const ledger = addSpend((assistantMsg.usage?.cost?.total ?? 0) + (overhead?.cost.total ?? 0), {
 						...(this._agentDir ? { agentDir: this._agentDir } : {}),
 						at: assistantMsg.timestamp,
 					});
+					// D-72: the anonymous counts' spend milestones, and the first answer this install ever got. A subagent's
+					// spend is in the ledger by the time its parent's next message ends, which counts it.
+					if (this._countsOn()) {
+						if (ledger) countSpendMilestones(ledger.totalUsd, this._countsOptions());
+						if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "aborted") {
+							countFirstReply(this._countsOptions());
+						}
+					}
 				}
 				if (assistantMsg.stopReason !== "error") {
 					addAutonomousUsage(this._autonomousState, assistantMsg.usage);
@@ -3917,6 +3940,8 @@ export class AgentSession {
 			this._finishActiveRetryWithFailure(msg);
 			this._resolveRetry();
 			if (!compactionWillRetry) {
+				// D-72: the provider error that ended the turn, after its retries and any compaction; never one a retry fixed.
+				this._countTurnBlocker(msg);
 				this._finishGoalForTerminalAssistantMessage(msg);
 				// In serialized mode, agent-callable refine.run is serviced
 				// at the shouldStopAfterTurn boundary, not here at agent_end.
@@ -4769,11 +4794,51 @@ export class AgentSession {
 	 */
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
 		this._checkSpendGate();
+		this._countSdkPrompt();
 		return this._prompt(text, options);
+	}
+
+	/** D-72: an SDK program's own prompt is a person using Relay. Relay's modes count theirs at the connection. */
+	private _countSdkPrompt(): void {
+		if (this._spendGate === "auto") this.countDayOfUse();
+	}
+
+	/**
+	 * D-72: a person used Relay today (a prompt they sent, through the connection a mode drives, or an SDK program's),
+	 * counted once per local day with how this session's model is paid for. Never from inside the session: a restore, a
+	 * check-in, a goal continuation or any internal turn is not a person. A session that counts no spend (a test's
+	 * in-memory one) counts nothing here either; neither does a subagent.
+	 */
+	countDayOfUse(): void {
+		if (!this._countsOn()) return;
+		countDayOfUse(this.model, this._modelRegistry, this._countsOptions());
+	}
+
+	/** This session's client turned telemetry off, so it counts nothing anonymous (the daemon's own env may not say so). */
+	disableUsageCounts(): void {
+		this._usageCountsDisabled = true;
+	}
+
+	/** Anonymous counts come from top-level sessions that count spend for this machine, with telemetry on. */
+	private _countsOn(): boolean {
+		return this._countSpend && !this._usageCountsDisabled && this.rlmDepth === 0;
+	}
+
+	private _countsOptions(): CountsOptions {
+		return this._agentDir ? { agentDir: this._agentDir } : {};
+	}
+
+	/** The turn ended on an error the person sees: which provider wall it hit, if it was the provider's. */
+	private _countTurnBlocker(message: AssistantMessage): void {
+		if (!this._countsOn() || message.stopReason !== "error") return;
+		if (this._isFauxProviderQueueExhausted(message) || this._isAgentLifecycleFailure(message)) return;
+		const code = providerBlocker(message, this.model?.contextWindow);
+		if (code) countBlocked(code, this._countsOptions());
 	}
 
 	async promptUntilAccepted(text: string, options?: PromptOptions): Promise<void> {
 		this._checkSpendGate();
+		this._countSdkPrompt();
 		return this._prompt(text, { ...options, returnAfterAccepted: true });
 	}
 

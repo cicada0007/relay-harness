@@ -94,6 +94,14 @@ import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import { checkMcpServer } from "../../core/connections/mcp-probe.js";
 import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
+import { firstRunStepCode } from "../../core/counts/codes.js";
+import {
+	countBlocked,
+	countFirstRunEnd,
+	countFirstRunStep,
+	flushUsageCountsBeforeExit,
+	takeCountsNotice,
+} from "../../core/counts/sender.js";
 import {
 	type AgentCronJob,
 	type AgentHeartbeatManagementAction,
@@ -1092,6 +1100,9 @@ export class InteractiveMode {
 
 	private lastStatusSpacer: Spacer | undefined = undefined;
 	private lastStatusText: Text | undefined = undefined;
+	/** The anonymous counts' notice (D-72) this start shows, and whether first run's welcome showed it. */
+	private firstRunCountsNotice: string | undefined;
+	private countsNoticeUnderWelcome = false;
 	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
 	private connectionNotices: NoticeWatcher | undefined;
 	/** An MCP change arrived from relayevals.com during a turn: the servers reload when it ends. */
@@ -2003,7 +2014,11 @@ export class InteractiveMode {
 
 		// Before first run: a machine whose Claude sign-in was just removed is asked to continue on the Claude plan.
 		await this.continueOnClaudePlanAfterSignInRemoval();
+		// D-72: the anonymous counts' notice, once per install: under first run's welcome, or as a note in the chat.
+		const countsNotice = takeCountsNotice();
+		this.firstRunCountsNotice = countsNotice;
 		await this.runStartupOnboarding();
+		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
 		void this.maybeWarnAboutAnthropicSubscriptionToken();
@@ -2106,6 +2121,7 @@ export class InteractiveMode {
 			return true;
 		} catch (error) {
 			outcome = "error";
+			countFirstRunEnd("ERROR");
 			// A flow that throws would throw again at every start; settling it keeps the terminal usable.
 			this.settleOnboarding();
 			throw error;
@@ -2185,6 +2201,17 @@ export class InteractiveMode {
 			let relayProblem: string | undefined;
 			let menu: OnboardingMenuComponent;
 			this.rememberOnboardingStep(initialStep);
+			// D-72: each step reached, once per run of first run.
+			const countedSteps = new Set<OnboardingStep>();
+			const countStep = (step: OnboardingStep) => {
+				if (countedSteps.has(step)) return;
+				countedSteps.add(step);
+				countFirstRunStep(firstRunStepCode(step));
+			};
+			countStep(initialStep);
+			// The counts notice goes under the welcome, which only the first step shows; otherwise the chat says it.
+			const noticeUnderWelcome = initialStep === "connect" ? this.firstRunCountsNotice : undefined;
+			if (noticeUnderWelcome) this.countsNoticeUnderWelcome = true;
 
 			const hide = () => {
 				if (removed) return;
@@ -2198,6 +2225,7 @@ export class InteractiveMode {
 				// Leaving must never leave a Relay sign-in polling behind it.
 				relayDriver?.dispose();
 				hide();
+				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
 					this.showStatus(`Setup put off. /login signs in to a model provider whenever you are ready.`);
 				} else if (end === "left") {
@@ -2271,6 +2299,7 @@ export class InteractiveMode {
 			const goTo = (step: OnboardingStep) => {
 				lastStep = step;
 				this.rememberOnboardingStep(step);
+				countStep(step);
 				menu.setActiveStep(step);
 				if (step === "cap") {
 					void proposeSpendCap().then((cap) => {
@@ -2318,9 +2347,24 @@ export class InteractiveMode {
 				handle?.focus();
 				if (!settled) this.showError(error instanceof Error ? error.message : String(error));
 			};
+			/* D-72: a model provider that could not be connected during first run. The Claude and ChatGPT plans count their
+			   own, more precise codes where the sign-in fails (auth-flows.ts), so one failure is one count. */
+			const countConnectFailed = (providerId: string | undefined) => {
+				if (providerId === CLAUDE_PLAN_PROVIDER || providerId === "openai-codex") return;
+				countBlocked("ONBOARDING_CONNECT_FAILED");
+			};
 			const connect = (provider: AuthSelectorProvider) => {
 				if (settled) return;
-				void authFlows.loginProvider(provider).then(connected).catch(failed);
+				void authFlows
+					.loginProvider(provider)
+					.then((result) => {
+						if (result.status === "failed") countConnectFailed(provider.id);
+						connected(result);
+					})
+					.catch((error: unknown) => {
+						countConnectFailed(provider.id);
+						failed(error);
+					});
 			};
 			// The API-key row: the key providers, then the masked key entry that says which bill a key lands on.
 			const connectWithKey = () => {
@@ -2332,8 +2376,14 @@ export class InteractiveMode {
 						title: "Sign in with an API key",
 						subtitle: `A key ${API_KEY_ROW.detail}, not a subscription. Choose whose key it is.`,
 					})
-					.then(connected)
-					.catch(failed);
+					.then((result) => {
+						if (result.status === "failed") countConnectFailed(undefined);
+						connected(result);
+					})
+					.catch((error: unknown) => {
+						countConnectFailed(undefined);
+						failed(error);
+					});
 			};
 			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so Skip, Esc, Cancel and a sign-in that finishes all go on
 			   to the last step. A sign-in that fails stays on its screen, which says why and offers Try again (or a new code)
@@ -2421,6 +2471,7 @@ export class InteractiveMode {
 				readySummary: summariseRows(),
 				steps,
 				initialStep,
+				...(noticeUnderWelcome ? { welcomeNotice: noticeUnderWelcome } : {}),
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
@@ -2515,6 +2566,13 @@ export class InteractiveMode {
 			onLinked,
 			reason,
 		});
+	}
+
+	/** The anonymous counts' one-time notice (D-72), as its own dim line that a later status line does not replace. */
+	private showCountsNotice(notice: string): void {
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.fg("dim", notice), 1, 0));
+		this.ui.requestRender();
 	}
 
 	/** One line from "sign in after $20 of work" in the chat (D-71); a sign-in that worked leads with a green dot. */
@@ -7844,6 +7902,8 @@ export class InteractiveMode {
 		} finally {
 			await this.options.onShutdown?.();
 		}
+		// D-72: what this terminal counted and has not sent yet, given its two seconds; the next run sends anything left.
+		await flushUsageCountsBeforeExit();
 		const resumeHint = formatResumeHint(sessionStats);
 		if (resumeHint) {
 			console.log(resumeHint);
@@ -9962,6 +10022,8 @@ export class InteractiveMode {
 			{ name, url, auth: "oauth", bindToUrl: true },
 			{ agentDir: getAgentDir(), authStorage: this.modelRegistry.authStorage },
 		);
+		if (check.status === "failed") countBlocked("MCP_UNREACHABLE");
+		else if (check.status === "needs_signin") countBlocked("MCP_SIGNIN_FAILED");
 		const tools = check.tools ?? 0;
 		const message =
 			check.status === "connected"

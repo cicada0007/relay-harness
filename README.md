@@ -48,6 +48,8 @@ curl -fsSL https://relayevals.com/install.sh | bash
 
 The installer downloads a versioned release, verifies its SHA-256 checksum, installs the `relay` command, and can prepare the Python runtime used by the agent.
 
+Relay and its installer send only anonymous counts, signed in or not: never your code or prompts. `DO_NOT_TRACK=1` sends nothing. See [Anonymous usage counts](packages/coding-agent/docs/settings.md#anonymous-usage-counts) and relayevals.com/privacy.
+
 Start Relay from the repository or directory you want it to work in:
 
 ```bash

@@ -305,6 +305,8 @@ function buildEnv(extra = {}) {
 	env.HOME = buildHome;
 	env.TMPDIR = buildTmp;
 	env.CI = "true";
+	/* The suite and the installer checks never send anonymous counts (D-72); this says so for anything else run here. */
+	env.DO_NOT_TRACK = "1";
 	/* npm ci's prepare script would otherwise point this repository's shared git config at the worktree's hooks. */
 	env.HUSKY = "0";
 	env.npm_config_cache = originalEnv.npm_config_cache ?? path.join(realHome, ".npm");
