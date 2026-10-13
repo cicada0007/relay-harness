@@ -1448,7 +1448,7 @@ export async function main(args: string[], options?: MainOptions) {
 		if (prepared.modelError && !runtimeSessionOptions?.model) {
 			// D-72: counted here, in whichever process makes the session (this one, or the daemon's worker).
 			const blocker = prepared.modelErrorBlocker ?? "MODEL_NOT_FOUND";
-			countBlocked(blocker, { agentDir: services.agentDir });
+			if (!config.telemetryDisabled) countBlocked(blocker, { agentDir: services.agentDir });
 			throw new RequestedModelError(prepared.modelError, blocker);
 		}
 		const resolvedSessionOptions = resolveRuntimeSessionOptions(sessionOptions, runtimeSessionOptions);

@@ -1242,6 +1242,8 @@ export class AgentSession {
 	private _rlmHeartbeatController?: AgentRlmHeartbeatController;
 	private readonly _spendGate: "auto" | "off";
 	private readonly _countSpend: boolean;
+	/** The client that made this session has telemetry off (D-72): its session counts nothing anonymous either. */
+	private _usageCountsDisabled = false;
 	private _agentMessageController?: AgentSessionMessageController;
 	private _agentObserveController?: AgentObserveController;
 	private _mcpManager?: McpManager;
@@ -2190,11 +2192,11 @@ export class AgentSession {
 
 	private async _validateCanStartAgentRun(): Promise<void> {
 		if (!this.model) {
-			if (this._countSpend) countBlocked("NO_MODEL", this._countsOptions());
+			if (this._countsOn()) countBlocked("NO_MODEL", this._countsOptions());
 			throw new Error(formatNoModelSelectedMessage());
 		}
 		if (!this._modelRegistry.hasConfiguredAuth(this.model)) {
-			if (this._countSpend) countBlocked("NO_CREDENTIAL", this._countsOptions());
+			if (this._countsOn()) countBlocked("NO_CREDENTIAL", this._countsOptions());
 			const isOAuth = this._modelRegistry.isUsingOAuth(this.model);
 			if (isOAuth) {
 				throw new Error(formatAuthenticationFailedMessage(this.model.provider));
@@ -3848,10 +3850,13 @@ export class AgentSession {
 						...(this._agentDir ? { agentDir: this._agentDir } : {}),
 						at: assistantMsg.timestamp,
 					});
-					// D-72: the anonymous counts' spend milestones, and the first answer this install ever got.
-					if (ledger) countSpendMilestones(ledger.totalUsd, this._countsOptions());
-					if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "aborted") {
-						countFirstReply(this._countsOptions());
+					// D-72: the anonymous counts' spend milestones, and the first answer this install ever got. A subagent's
+					// spend is in the ledger by the time its parent's next message ends, which counts it.
+					if (this._countsOn()) {
+						if (ledger) countSpendMilestones(ledger.totalUsd, this._countsOptions());
+						if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "aborted") {
+							countFirstReply(this._countsOptions());
+						}
 					}
 				}
 				if (assistantMsg.stopReason !== "error") {
@@ -4794,8 +4799,18 @@ export class AgentSession {
 	 * counts no spend (a test's in-memory one) counts nothing here either; neither does a subagent.
 	 */
 	countDayOfUse(): void {
-		if (!this._countSpend || this.rlmDepth !== 0) return;
+		if (!this._countsOn()) return;
 		countDayOfUse(this.model, this._modelRegistry, this._countsOptions());
+	}
+
+	/** This session's client turned telemetry off, so it counts nothing anonymous (the daemon's own env may not say so). */
+	disableUsageCounts(): void {
+		this._usageCountsDisabled = true;
+	}
+
+	/** Anonymous counts come from top-level sessions that count spend for this machine, with telemetry on. */
+	private _countsOn(): boolean {
+		return this._countSpend && !this._usageCountsDisabled && this.rlmDepth === 0;
 	}
 
 	private _countsOptions(): CountsOptions {
@@ -4804,7 +4819,7 @@ export class AgentSession {
 
 	/** The turn ended on an error the person sees: which provider wall it hit, if it was the provider's. */
 	private _countTurnBlocker(message: AssistantMessage): void {
-		if (!this._countSpend || message.stopReason !== "error") return;
+		if (!this._countsOn() || message.stopReason !== "error") return;
 		if (this._isFauxProviderQueueExhausted(message) || this._isAgentLifecycleFailure(message)) return;
 		const code = providerBlocker(message, this.model?.contextWindow);
 		if (code) countBlocked(code, this._countsOptions());

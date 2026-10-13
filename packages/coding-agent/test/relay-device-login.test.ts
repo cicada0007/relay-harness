@@ -414,6 +414,8 @@ describe("awaitDeviceGrant", () => {
 		expect(outcome).toEqual({
 			kind: "error",
 			detail: "this machine is already linked to another Relay account — sign in as that GitHub user",
+			// D-72: counted as SIGNIN_DENIED, not as a site out of reach.
+			cause: "already-claimed",
 		});
 	});
 

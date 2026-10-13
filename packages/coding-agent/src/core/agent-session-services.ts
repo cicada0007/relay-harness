@@ -303,6 +303,7 @@ export async function createAgentSessionFromServices(
 		refreshPlan: options.refreshPlan,
 		spendGate: options.spendGate ?? "off",
 	});
+	if (options.telemetryDisabled) result.session.disableUsageCounts();
 	if (result.session.rlmDepth === 0) {
 		// D-72: a session starting is a day Relay was used.
 		result.session.countDayOfUse();

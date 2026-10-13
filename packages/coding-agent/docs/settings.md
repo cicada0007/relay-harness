@@ -69,6 +69,26 @@ The stable `latest.json` and beta `beta.json` manifests use the same JSON shape:
 
 `relay update` installs only a tarball it has verified. It does what `install.sh` does: it downloads `releases/v<version>/SHA256SUMS` and the tarball, checks the tarball's SHA-256 against both `SHA256SUMS` and the manifest's `tarballs` entry, and runs `npm install -g` on the downloaded file. npm 12 refuses to install a remote tarball URL, but installs a local file. If the manifest cannot be read, names no tarball, or publishes no checksum for it, or if the download fails verification, `relay update` stops with an error and exits non-zero. It never falls back to installing a package by name from a registry. `RELAY_OFFLINE` and `RELAY_SKIP_VERSION_CHECK` also stop `relay update`, because it cannot check the channel. To recover, reinstall with `curl -fsSL https://relayevals.com/install.sh | bash`.
 
+### Anonymous usage counts
+
+Every machine, signed in or not, sends relayevals.com a few anonymous counts, so the places people get stuck can be found and fixed. This is all of it:
+
+| Count | When | What it carries |
+|-------|------|-----------------|
+| First run | Each first-run step reached, and how first run ended | The step, and finished, not now, left or an error |
+| First reply | A model answers on this machine for the first time | Nothing else |
+| A day of use | Once on each local day Relay is used | The `spend.json` total rounded down to whole dollars, and how the model in use is paid for: Claude plan, ChatGPT plan, API key, other, or none |
+| Spend milestone | The total crosses $1, $5, $10, $15, $20, $50 or $100 | The milestone |
+| Blocked | An error stops what you were doing, at most once a day for each | A code from Relay's own list (for example `PROVIDER_AUTH` or `NO_MODEL`) |
+| The $20 sign-in | Heads-up shown, asked to sign in, not now, a sign-in started, finished or stopped | A code |
+| First start of a release that counts | Once per install | New, or already used before |
+
+Each one also carries the Relay version, the OS family (macOS, Linux, Windows) and the sha256 of the random installation ID in `telemetry.json`; the ID itself never leaves the machine. The installer sends one count of its own when it ends: installed, or the step that failed. Nothing else is sent: never your code, prompts, the model's replies, file, folder, repository or branch names, your name, email or machine name, and nothing that joins these counts to your Relay account, even after you sign in. See relayevals.com/privacy.
+
+Counts wait in `counts.json` in the agent directory (at most 200, none older than 7 days) and are sent in small batches in the background; a run that ends first leaves them for the next. Sending never slows anything down or prints anything, and a count that cannot be sent is dropped. The first interactive start says so once.
+
+They use the same switches as telemetry below: `DO_NOT_TRACK=1`, `RELAY_TELEMETRY=0`, `telemetry.enabled: false`, or offline mode each send nothing, from Relay or its installer. `RELAY_COUNTS_URL` replaces the address they go to (empty sends nothing), for development.
+
 ### Pseudonymous usage analytics
 
 Relay can send pseudonymous, aggregate usage and performance events to a collector you configure with `RELAY_TELEMETRY_ENDPOINT`. Nothing is sent when no endpoint is configured, which is the default. These events include version and operating-system category, onboarding outcome and duration, execution mode (`interactive`, `print`, `json`, `rpc`, or `acp`), run outcomes, TTFT and latency, prompt and turn counts, token usage, tool success counts, retries, and compactions.
@@ -79,9 +99,9 @@ Telemetry can be disabled globally or for an individual project. Project setting
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `telemetry.enabled` | boolean | `true` | Send pseudonymous aggregate usage and performance events |
+| `telemetry.enabled` | boolean | `true` | Send the anonymous usage counts, and pseudonymous aggregate usage and performance events when a collector is configured |
 
-Disable analytics with any of:
+Turn both off with any of:
 
 ```json
 {
@@ -101,13 +121,13 @@ relay --offline
 
 ### Session cost reporting
 
-Separate from the analytics above, and on a different switch. When this machine is **signed in to a Relay account** with `relay login` or `/account login`, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not `RELAY_TELEMETRY_ENDPOINT` is configured: the two are unrelated channels, so turning analytics off does not turn this off.
+Separate from the counts and analytics above, and on a different switch. When this machine is **signed in to a Relay account** with `relay login` or `/account login`, the end of a session reports what that session cost to the account server. A signed-out machine reports nothing, and this happens whether or not telemetry is on: they are unrelated channels, so turning telemetry off does not turn this off.
 
 What is sent: how long the session ran, how many prompts, runs, tool calls and model calls it made, tokens in each direction, the cost in whole micro-dollars, and, for a `relay queue` task, the whole sandbox minutes its checks used. Every field is a number apart from an opaque session id and, for a session on the [Claude plan](providers.md#claude-plan) route, `via: "claude-plan"`, which says its cost is an estimate at API list price. There is no field a prompt, a path, a branch, a repository name, a model or an email could travel in. The server's schema refuses anything else rather than trusting the client.
 
 It never blocks, never retries and never delays a turn: if the report cannot be sent it is dropped. Signing in changes nothing else about how Relay runs.
 
-Signed in or not, Relay adds up the list-price cost of its model work in `~/.relay/agent/spend.json`, to know when to ask for a sign-in ([Sign in after $20 of work](plans.md#sign-in-after-20-of-work)). That total stays on the machine, and counts the same with analytics off.
+Signed in or not, Relay adds up the list-price cost of its model work in `~/.relay/agent/spend.json`, to know when to ask for a sign-in ([Sign in after $20 of work](plans.md#sign-in-after-20-of-work)). The total stays on the machine; only the [anonymous counts](#anonymous-usage-counts) carry it, rounded down to whole dollars. It counts the same with telemetry off.
 
 Signing in also sends this machine's name — its hostname, without unprintable characters and cut to 64 — so relayevals.com can list the machine by name. Only your own account is shown it, on relayevals.com/control/machines: not a teammate, not your team's owner and not Relay's staff, because a hostname so often carries a person's name.
 

@@ -665,9 +665,10 @@ relay --thinking high "Solve this complex problem"
 | `RELAY_PACKAGE_DIR` | Override package directory (useful for Nix/Guix where store paths tokenize poorly) |
 | `RELAY_OFFLINE` | Disable startup network operations, including update checks, package update checks and the model catalogue download |
 | `RELAY_SKIP_VERSION_CHECK` | Skip the Relay version update check at startup. This prevents the release manifest request |
-| `RELAY_TELEMETRY` | Override pseudonymous aggregate usage analytics with `1`/`true`/`yes` or `0`/`false`/`no` |
+| `RELAY_TELEMETRY` | Override the anonymous usage counts and pseudonymous aggregate usage analytics with `1`/`true`/`yes` or `0`/`false`/`no` |
 | `RELAY_TELEMETRY_ENDPOINT` | Override the aggregate analytics ingestion endpoint |
-| `DO_NOT_TRACK` | Disable aggregate usage analytics when set to `1`/`true`/`yes` |
+| `RELAY_COUNTS_URL` | Override where the anonymous usage counts go; empty sends nothing (see [docs/settings.md](docs/settings.md#anonymous-usage-counts)) |
+| `DO_NOT_TRACK` | Send no anonymous usage counts and no aggregate usage analytics when set to `1`/`true`/`yes` |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
 | `RELAY_MODEL_CATALOG_URL` | Read the model catalogue from another https address (see [docs/providers.md](docs/providers.md#where-models-come-from)) |
 | `RELAY_CACHE_RETENTION` | Set to `long` for extended prompt cache (Anthropic: 1h, OpenAI: 24h) |

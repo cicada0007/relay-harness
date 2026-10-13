@@ -71,6 +71,15 @@ describe("a session's anonymous counts", () => {
 		expect(counts()).toEqual([]);
 	});
 
+	it("a session whose client turned telemetry off counts nothing, whatever the daemon's own environment says", async () => {
+		const { harness, counts } = await session({ settings: { retry: { enabled: false } } });
+		harness.session.disableUsageCounts();
+		harness.setResponses([priced("one", 2), failure("401 invalid x-api-key", "auth")]);
+		await harness.session.prompt("first");
+		await harness.session.prompt("second");
+		expect(counts()).toEqual([]);
+	});
+
 	it("THE PROVIDER ERROR THAT ENDED THE TURN, after its retries", async () => {
 		const { harness, counts } = await session({
 			settings: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 } },

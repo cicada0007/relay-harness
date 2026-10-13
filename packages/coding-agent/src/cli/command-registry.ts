@@ -442,7 +442,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["login"],
 		usage: "login [claude]",
 		summary: "Sign this machine in to your Relay account (free; asked for after $20 of work)",
-		description: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine; until you sign in, nothing about you or your work is sent. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
+		description: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
 		examples: ["login", "login claude"],
 	},
 	{
