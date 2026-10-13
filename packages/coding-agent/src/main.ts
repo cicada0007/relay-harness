@@ -80,7 +80,7 @@ import type { ExtensionFactory } from "./core/extensions/types.js";
 import { KeybindingsManager } from "./core/keybindings.js";
 import { installFileLogSink, setLogContext } from "./core/logging.js";
 import { getModelCatalogCachePath, ModelCatalogUpdater, resolveModelCatalogUrl } from "./core/model-catalog-cache.js";
-import type { ModelRegistry } from "./core/model-registry.js";
+import { ModelRegistry } from "./core/model-registry.js";
 import {
 	RequestedModelError,
 	resolveModelScope,
@@ -1281,7 +1281,17 @@ export async function main(args: string[], options?: MainOptions) {
 		if (decision === "warn") console.error(spendGateWarning());
 	}
 	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
-	configureUsageCounts({ settings: startupSettingsManager });
+	// A client of the daemon reads how its person pays with a registry of its own, made only when a day is counted.
+	let payRegistry: ModelRegistry | undefined;
+	configureUsageCounts({
+		settings: startupSettingsManager,
+		payRegistry: () =>
+			(payRegistry ??= ModelRegistry.create(
+				AuthStorage.create(join(agentDir, "auth.json")),
+				join(agentDir, "models.json"),
+				getModelCatalogCachePath(agentDir),
+			)),
+	});
 	// D-72: relay.hello and the spend milestone already behind this machine, once ever, after the backfill settled.
 	const firstRunSettled = startupSettingsManager.getOnboardingShown();
 	void backfill?.then(() => establishCountsBaseline(firstRunSettled));
@@ -1571,6 +1581,7 @@ export async function main(args: string[], options?: MainOptions) {
 		});
 		const { services, scopedModels } = prepared;
 		const { settingsManager } = services;
+		configureUsageCounts({ payRegistry: () => services.modelRegistry });
 
 		const startupModel = await resolvePreparedStartupModel({ prepared, sessionManager });
 

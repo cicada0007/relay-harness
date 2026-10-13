@@ -4794,12 +4794,20 @@ export class AgentSession {
 	 */
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
 		this._checkSpendGate();
+		this._countSdkPrompt();
 		return this._prompt(text, options);
 	}
 
+	/** D-72: an SDK program's own prompt is a person using Relay. Relay's modes count theirs at the connection. */
+	private _countSdkPrompt(): void {
+		if (this._spendGate === "auto") this.countDayOfUse();
+	}
+
 	/**
-	 * D-72: Relay was used today, counted once per local day with how this session's model is paid for. A session that
-	 * counts no spend (a test's in-memory one) counts nothing here either; neither does a subagent.
+	 * D-72: a person used Relay today (a prompt they sent, through the connection a mode drives, or an SDK program's),
+	 * counted once per local day with how this session's model is paid for. Never from inside the session: a restore, a
+	 * check-in, a goal continuation or any internal turn is not a person. A session that counts no spend (a test's
+	 * in-memory one) counts nothing here either; neither does a subagent.
 	 */
 	countDayOfUse(): void {
 		if (!this._countsOn()) return;
@@ -4830,6 +4838,7 @@ export class AgentSession {
 
 	async promptUntilAccepted(text: string, options?: PromptOptions): Promise<void> {
 		this._checkSpendGate();
+		this._countSdkPrompt();
 		return this._prompt(text, { ...options, returnAfterAccepted: true });
 	}
 
@@ -5159,7 +5168,6 @@ export class AgentSession {
 	}
 
 	private async _prompt(text: string, options?: InternalPromptOptions): Promise<void> {
-		if (options?.internalPrompt !== true) this.countDayOfUse();
 		const resumeSuspendedInput = options?.resumeIfIdle !== false;
 		if (!this.isStreaming) {
 			if (resumeSuspendedInput) this._resumeSessionInputAdmission();

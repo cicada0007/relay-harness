@@ -85,7 +85,7 @@ import {
 	taskRunsOnClaudePlan,
 } from "../core/claude-plan/unattended.js";
 import { environmentFor } from "../core/connections/environment.js";
-import { countBlocked } from "../core/counts/sender.js";
+import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1543,6 +1543,9 @@ async function runForeground(
 			console.error(planRefusal);
 			return 1;
 		}
+		// D-72: a person started this run (here, from the panel or from relayevals.com): a day of use, once, at its start.
+		// The tasks' own turns are not.
+		countQueueRunStart(routing.defaultModel, services.modelRegistry);
 		if (isClaudePlanEnabled()) {
 			configureClaudePlanStream({
 				agentDir: getAgentDir(),

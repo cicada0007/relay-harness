@@ -77,17 +77,17 @@ Every machine, signed in or not, sends relayevals.com a few anonymous counts, so
 |-------|------|-----------------|
 | First run | Each first-run step reached, and how first run ended | The step, and finished, not now, left or an error |
 | First reply | A model answers on this machine for the first time | Nothing else |
-| A day of use | Once on each local day Relay is used | The `spend.json` total rounded down to whole dollars, and how the model in use is paid for: Claude plan, ChatGPT plan, API key, other, or none |
+| A day of use | Once on each local day you use Relay: a prompt you send (in the chat, `relay -p`, an editor, an RPC client or an SDK program) or a queue run you start. Opening Relay, a chat coming back, scheduled check-ins, goal continuations and a queue's own turns are not | The `spend.json` total rounded down to whole dollars, and how the model in use is paid for: Claude plan, ChatGPT plan, API key, other, or none |
 | Spend milestone | The total crosses $1, $5, $10, $15, $20, $50 or $100 | The milestone |
 | Blocked | An error stops what you were doing, at most once a day for each | A code from Relay's own list (for example `PROVIDER_AUTH` or `NO_MODEL`) |
 | The $20 sign-in | Heads-up shown, asked to sign in, not now, a sign-in started, finished or stopped | A code |
 | First start of a release that counts | Once per install | New, or already used before |
 
-Each one also carries the Relay version, the OS family (macOS, Linux, Windows) and the sha256 of the random installation ID in `telemetry.json`; the ID itself never leaves the machine. The installer sends one count of its own when it ends: installed, or the step that failed. Nothing else is sent: never your code, prompts, the model's replies, file, folder, repository or branch names, your name, email or machine name, and nothing that joins these counts to your Relay account, even after you sign in. See relayevals.com/privacy.
+Each one also carries the Relay version, the OS family (macOS, Linux, Windows) and the sha256 of the random installation ID in `telemetry.json`; the ID itself never leaves the machine. The installer sends one count of its own when it ends: installed, or the step that failed (Ctrl+C sends it in the background and exits at once). Nothing else is sent: never your code, prompts, the model's replies, file, folder, repository or branch names, your name, email or machine name, and nothing that joins these counts to your Relay account, even after you sign in. See relayevals.com/privacy.
 
 Counts wait in `counts.json` in the agent directory (at most 200, none older than 7 days) and are sent in small batches in the background; a run that ends first leaves them for the next. Sending never slows anything down or prints anything, and a count that cannot be sent is dropped. The first interactive start says so once.
 
-They use the same switches as telemetry below: `DO_NOT_TRACK=1`, `RELAY_TELEMETRY=0`, `telemetry.enabled: false`, or offline mode each send nothing, from Relay or its installer. `RELAY_COUNTS_URL` replaces the address they go to (empty sends nothing), for development.
+They use the same switches as telemetry below: `DO_NOT_TRACK=1`, `RELAY_TELEMETRY=0`, `telemetry.enabled: false`, or offline mode each send nothing, from Relay or its installer. `RELAY_COUNTS_URL` replaces the address they go to (empty sends nothing), for development. Relay's background service keeps the environment and settings it started with, so after turning counts off run `relay shutdown` once (it stops your running agents); Relay starts the service again, with the new setting, the next time you run it.
 
 ### Pseudonymous usage analytics
 

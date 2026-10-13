@@ -321,7 +321,7 @@ relay_cleanup() {
 }
 
 relay_signal_cleanup() {
-	relay_count_signalled=1
+	relay_count_signalled="$1"
 	relay_restore_terminal
 	exit "$1"
 }
@@ -332,7 +332,9 @@ relay_signal_cleanup() {
 # creates in Relay's own shape when there is none, so the installed Relay reuses it; the id never leaves the machine.
 # It carries the Relay version and the OS family, nothing else. DO_NOT_TRACK=1, RELAY_TELEMETRY=0, RELAY_OFFLINE=1 or
 # telemetry turned off in Relay's settings send nothing; RELAY_COUNTS_URL replaces the address (empty sends nothing).
-# It never changes the exit code or what is printed, except one line after a count was sent. Ctrl+C sends nothing.
+# It never changes the exit code or what is printed, except one line after a count was sent. Ctrl+C sends
+# INSTALL_CANCELLED in the background, detached, and the installer exits at once without waiting or printing; a TERM
+# sends nothing.
 
 relay_count_flag_on() {
 	case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
@@ -472,8 +474,14 @@ relay_count_platform() {
 #   $1 the installer's exit status
 relay_send_count() {
 	relay_count_status="$1"
-	[ "$relay_count_signalled" = 1 ] && return 0
-	if [ "$relay_count_status" -ne 0 ]; then
+	relay_count_detached=0
+	if [ "$relay_count_signalled" = 130 ]; then
+		relay_count_name=relay.blocked
+		relay_count_code=INSTALL_CANCELLED
+		relay_count_detached=1
+	elif [ "$relay_count_signalled" != 0 ]; then
+		return 0
+	elif [ "$relay_count_status" -ne 0 ]; then
 		relay_count_name=relay.blocked
 		relay_count_code="$relay_count_step"
 	elif [ -n "$relay_count_outcome" ]; then
@@ -496,6 +504,15 @@ relay_send_count() {
 	[ "${#relay_count_version}" -le 32 ] || relay_count_version=unknown
 	relay_count_body=$(printf '{"events":[{"producer":"%s","name":"%s","version":"%s","platform":"%s","code":"%s"}]}' \
 		"$relay_count_producer" "$relay_count_name" "$relay_count_version" "$(relay_count_platform)" "$relay_count_code")
+	if [ "$relay_count_detached" = 1 ]; then
+		# Ctrl+C: the person is leaving, so nothing waits for this and nothing more is printed.
+		(
+			trap '' HUP INT TERM
+			exec curl -fs -m 3 -o /dev/null -X POST -H 'content-type: application/json' --data "$relay_count_body" \
+				"$relay_count_target"
+		) </dev/null >/dev/null 2>&1 &
+		return 0
+	fi
 	if curl -fs -m 3 -o /dev/null -X POST -H 'content-type: application/json' --data "$relay_count_body" \
 		"$relay_count_target" >/dev/null 2>&1; then
 		printf 'Sent one anonymous count: installed, or the step that failed. DO_NOT_TRACK=1 skips it.\n'

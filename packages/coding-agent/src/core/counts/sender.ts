@@ -116,6 +116,11 @@ export interface CountsOptions {
 	env?: NodeJS.ProcessEnv;
 	now?: () => number;
 	fetch?: typeof globalThis.fetch;
+	/**
+	 * How a client whose session runs in the daemon reads how its person pays: this process's model registry, made only
+	 * when a day is about to be counted.
+	 */
+	payRegistry?: () => PayRegistry | undefined;
 }
 
 let context: CountsOptions = {};
@@ -503,10 +508,14 @@ export function installCrashCount(): void {
 	});
 }
 
-/** Relay was used today: once per local day, with the whole dollars counted so far and how it pays. */
+/**
+ * A person used Relay today (a prompt they sent, a queue run they started): once per local day, with the whole dollars
+ * counted so far and how the model in use is paid for. Nothing else is a day: not a session starting or coming back,
+ * not a check-in, a goal continuation or a queue's own turns.
+ */
 export function countDayOfUse(
 	model: { provider: string; id: string } | undefined,
-	registry: PayRegistry | undefined,
+	registry: PayRegistry | (() => PayRegistry | undefined) | undefined,
 	options?: CountsOptions,
 ): void {
 	try {
@@ -514,8 +523,9 @@ export function countDayOfUse(
 		const day = localDay(resolved.now());
 		if (dayInProcess === day) return;
 		dayInProcess = day;
-		if (!enabled(resolved)) return;
-		const pay: HowTheyPay = registry ? payCode(model, registry) : "NONE";
+		if (!enabled(resolved) || readState(resolved.agentDir).day === day) return;
+		const payRegistry = typeof registry === "function" ? registry() : registry;
+		const pay: HowTheyPay = payRegistry ? payCode(model, payRegistry) : "NONE";
 		const total = readSpendLedger(resolved.agentDir)?.totalUsd ?? 0;
 		const entry = newEntry(resolved, "relay.day", { value: total, code: pay });
 		if (!entry) return;
@@ -525,6 +535,42 @@ export function countDayOfUse(
 			state.outbox.push(entry);
 		});
 		scheduleFlush(resolved);
+	} catch {
+		// Never in the way.
+	}
+}
+
+/** A queue run a person started (here, from the panel or from relayevals.com): a day of use, paid as its default model. */
+export function countQueueRunStart(
+	defaultModel: string | undefined,
+	registry: PayRegistry | undefined,
+	options?: CountsOptions,
+): void {
+	const slash = defaultModel?.indexOf("/") ?? -1;
+	const model =
+		defaultModel !== undefined && slash > 0
+			? { provider: defaultModel.slice(0, slash), id: defaultModel.slice(slash + 1) }
+			: undefined;
+	countDayOfUse(model, registry, options);
+}
+
+/**
+ * The same, from a client whose session runs in the daemon: the session's model is asked for (`model`) only when today
+ * is not counted yet, in the background, and how the person pays is read with this process's registry.
+ */
+export function countPersonUseFromClient(
+	model: () => Promise<{ provider: string; id: string } | undefined>,
+	options?: CountsOptions,
+): void {
+	try {
+		const resolved = resolve(options);
+		const day = localDay(resolved.now());
+		if (dayInProcess === day || !enabled(resolved) || readState(resolved.agentDir).day === day) return;
+		const payRegistry = options?.payRegistry ?? context.payRegistry;
+		void model()
+			.then((current) => countDayOfUse(current, payRegistry, options))
+			// No answer about the model: the next prompt asks again rather than count a wrong way of paying.
+			.catch(() => undefined);
 	} catch {
 		// Never in the way.
 	}

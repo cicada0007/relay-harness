@@ -305,8 +305,6 @@ export async function createAgentSessionFromServices(
 	});
 	if (options.telemetryDisabled) result.session.disableUsageCounts();
 	if (result.session.rlmDepth === 0) {
-		// D-72: a session starting is a day Relay was used.
-		result.session.countDayOfUse();
 		// Session costs reach the signed-in account whether telemetry is on or off: two channels, two switches.
 		installAgentTelemetry(result.session, {
 			agentDir: options.services.agentDir,

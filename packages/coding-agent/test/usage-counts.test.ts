@@ -5,6 +5,8 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AssistantMessage } from "@relay/ai";
@@ -29,6 +31,8 @@ import {
 	countFirstReply,
 	countFirstRunEnd,
 	countGate,
+	countPersonUseFromClient,
+	countQueueRunStart,
 	countSignIn,
 	countSpendMilestones,
 	countsEndpoint,
@@ -346,6 +350,43 @@ describe("what is counted, and how often", () => {
 		]);
 	});
 
+	it("A PERSON'S PROMPT TO THE DAEMON: the model is asked for only while today is not counted, and paid as it says", async () => {
+		const agentDir = scratch();
+		counting(agentDir);
+		configureUsageCounts({ payRegistry: () => payRegistry({ source: "environment" }) });
+		const asked = vi.fn(async () => ({ provider: "anthropic", id: "claude-sonnet-5-5" }));
+		countPersonUseFromClient(asked);
+		await vi.waitFor(() => expect(names(agentDir)).toEqual(["relay.day:API_KEY"]));
+		countPersonUseFromClient(asked);
+		resetUsageCountsForTests();
+		counting(agentDir);
+		// Another process counted today already: not even the model is asked for.
+		countPersonUseFromClient(asked);
+		expect(asked).toHaveBeenCalledTimes(1);
+		expect(names(agentDir)).toEqual(["relay.day:API_KEY"]);
+	});
+
+	it("a daemon that cannot say its model counts nothing, and the next prompt asks again", async () => {
+		const agentDir = scratch();
+		counting(agentDir);
+		countPersonUseFromClient(async () => {
+			throw new Error("daemon gone");
+		});
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(names(agentDir)).toEqual([]);
+		configureUsageCounts({ payRegistry: () => payRegistry() });
+		countPersonUseFromClient(async () => ({ provider: "openai-codex", id: "gpt-5.5" }));
+		await vi.waitFor(() => expect(names(agentDir)).toEqual(["relay.day:CHATGPT_PLAN"]));
+	});
+
+	it("A QUEUE RUN A PERSON STARTED is a day, paid as its default model", () => {
+		const agentDir = scratch();
+		counting(agentDir);
+		countQueueRunStart("claude-plan/claude-sonnet-5-5", payRegistry());
+		countQueueRunStart("claude-plan/claude-sonnet-5-5", payRegistry());
+		expect(names(agentDir)).toEqual(["relay.day:CLAUDE_PLAN"]);
+	});
+
 	it("relay.first_reply once ever", () => {
 		const agentDir = scratch();
 		counting(agentDir);
@@ -656,6 +697,73 @@ describe("the installer", () => {
 		const relayId = getOrCreateTelemetryInstallationId(relayDir);
 		expect(runInstallerFunctions(`relay_count_install_id "${relayDir}"`).stdout).toBe(relayId);
 	});
+
+	it("CTRL+C SENDS INSTALL_CANCELLED DETACHED: the installer exits at once with 130 and prints nothing more", async () => {
+		const bodies: string[] = [];
+		let channelAsked: () => void = () => {};
+		const asked = new Promise<void>((done) => {
+			channelAsked = done;
+		});
+		// The release channel never answers (the person is waiting on the download); the counts address takes 2 s.
+		const server = createServer((request, response) => {
+			if (request.url === "/stable") {
+				channelAsked();
+				return;
+			}
+			let body = "";
+			request.on("data", (chunk) => {
+				body += chunk;
+			});
+			request.on("end", () => {
+				bodies.push(body);
+				setTimeout(() => response.writeHead(202).end(), 2_000);
+			});
+		});
+		await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+		const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		const home = scratch();
+		try {
+			const child = spawn("sh", [join(repoRoot, "install.sh")], {
+				env: {
+					PATH: process.env.PATH,
+					HOME: home,
+					TMPDIR: home,
+					RELAY_DOWNLOAD_BASE_URL: origin,
+					RELAY_COUNTS_URL: `${origin}/api/t`,
+				},
+				detached: true,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+			let stdout = "";
+			child.stdout.on("data", (chunk) => {
+				stdout += chunk;
+			});
+			const exited = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
+			await asked;
+			const signalledAt = Date.now();
+			// As a terminal's Ctrl+C does: the whole process group.
+			process.kill(-(child.pid as number), "SIGINT");
+			expect(await exited).toBe(130);
+			expect(Date.now() - signalledAt).toBeLessThan(1_500);
+			expect(stdout).not.toContain("Sent one anonymous count");
+			await vi.waitFor(() => expect(bodies).toHaveLength(1), { timeout: 5_000 });
+			const id = JSON.parse(readFileSync(join(home, ".relay", "agent", "telemetry.json"), "utf8")).installationId;
+			expect(JSON.parse(bodies[0] as string)).toEqual({
+				events: [
+					{
+						producer: producerOf(id),
+						name: "relay.blocked",
+						version: "unknown",
+						platform: process.platform === "darwin" ? "darwin" : "linux",
+						code: "INSTALL_CANCELLED",
+					},
+				],
+			});
+		} finally {
+			server.closeAllConnections();
+			server.close();
+		}
+	}, 30_000);
 
 	it("honours each off switch", () => {
 		const off = (env: NodeJS.ProcessEnv) =>
