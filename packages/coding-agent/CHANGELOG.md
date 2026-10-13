@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.113] - 2026-10-13
+
+- Added "sign in after $20 of work": Relay stays free, and asks for a free account once a machine has done $20 of model work through it. The count is kept on the machine in `~/.relay/agent/spend.json` at the list price the footer shows, the same with telemetry off, and past sessions are added up once in the background; a machine already past $20 gets seven days with one reminder a day. A chat shows `$<n> of $20 before sign-in` from $10, a heads-up once at $15, and at $20 keeps a new prompt and asks you to sign in with GitHub, sending it the moment you are back. Work in progress always finishes, and nobody is held up while relayevals.com is not answering.
+- Changed `relay -p`, `--mode json`, ACP and SDK sessions to stop a new run with two lines and exit code 5 when a person is at the terminal past $20 without a sign-in, and to warn once on stderr and run when nobody is; a new `relay queue run` is refused with "Your queue is waiting where you left it", and scheduled check-ins wait for the sign-in.
+- Changed the sign-in copy that called a Relay account optional: first-run's "Your Relay account" step, `relay login` and its help, `relay plan`, the sign-in screen and the panel's Get started now say it is free and asked for after $20 of work.
+- Added a `reason` to sign-in code requests, so relayevals.com can count which moment brought someone in; a site that does not know the field is asked again without it.
+
 ## [0.6.112] - 2026-10-12
 
 - Added checks on GitHub Actions for Team and Enterprise: `runner: {github_actions: relay-checks.yml}` in `.relay/blueprint.yaml` pushes each queue task's commit to its branch, starts that workflow on it, and takes the verdict from the run on exactly that commit, with its `relay-results` artifact's test results in the report; when the workflow cannot be started, the checks run on this machine and the report says what to fix.

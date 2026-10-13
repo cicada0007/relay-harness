@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.113] - 2026-10-13
+
+- Added a first Needs you item to run reports written while the machine waits for a sign-in after $20 of work: "Sign in before your next run: relay login. One minute with GitHub. Your queue is waiting where you left it."
+
 ## [0.6.112] - 2026-10-12
 
 - Added the GitHub Actions check runner: the report names the run (`on GitHub Actions (relay-checks.yml, run #123)`), its failed jobs and steps, and its address, and `check.runner` carries the run's URL.
