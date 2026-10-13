@@ -67,6 +67,14 @@ relay_screen_status=
 relay_screen_detail=
 relay_screen_question=
 relay_animation_frame=0
+# The one anonymous count sent at the end (D-72): the step the installer is on, so a failing exit names it; how it
+# ended when that was not a failure exit; whether relay was here before; and the version, once it is known.
+relay_count_step=INSTALL_NODE_MISSING
+relay_count_outcome=
+relay_count_finished=0
+relay_count_signalled=0
+relay_count_kind=NEW
+relay_count_version=unknown
 
 main() {
 	if [ "$relay_base_url" = "$relay_unconfigured_base_url" ]; then
@@ -76,6 +84,7 @@ main() {
 	fi
 
 	relay_install_traps
+	relay_count_note_prior_install
 	relay_init_screen
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Installing Relay" "" "" ""
@@ -108,9 +117,12 @@ main() {
 		fi
 	fi
 
+	relay_count_step=INSTALL_NPM_FAILED
 	choose_npm_prefix
 
+	relay_count_step=INSTALL_DOWNLOAD
 	version="$(resolve_relay_version "$@")"
+	relay_count_version="$version"
 	tarball_name="$relay_package-$version.tgz"
 	tarball_url="$relay_base_url/releases/v$version/$tarball_name"
 
@@ -122,9 +134,12 @@ main() {
 	tarball_path="$download_dir/$tarball_name"
 
 	download_relay_package "$version" "$tarball_url" "$tarball_path"
+	relay_count_step=INSTALL_NPM_FAILED
 	clear_stale_relay_alias
 	install_relay_package "$tarball_path"
+	relay_count_step=INSTALL_BROKEN
 	verify_relay_runs
+	relay_count_step=INSTALL_NOT_ON_PATH
 	rm -rf "$download_dir"
 	relay_download_dir=
 
@@ -153,7 +168,9 @@ main() {
 		fi
 		printf '\nThe %s command was installed, but it is not on your PATH yet.\n' "$relay_cmd"
 		printf 'Add the bin folder inside the path printed by "npm prefix -g" to your shell PATH.\n'
+		relay_count_outcome=INSTALL_NOT_ON_PATH
 	fi
+	relay_count_finished=1
 }
 
 # npm installs -g packages into its prefix. When root owns that prefix, which is
@@ -299,12 +316,191 @@ relay_cleanup() {
 		rm -rf "$relay_download_dir"
 	fi
 	relay_restore_terminal
+	relay_send_count "$status" || :
 	return "$status"
 }
 
 relay_signal_cleanup() {
+	relay_count_signalled=1
 	relay_restore_terminal
 	exit "$1"
+}
+
+# ── The anonymous count (D-72) ──────────────────────────────────────────────
+# One count when the installer ends: relay.installed (NEW, or REINSTALL when relay was here before), or relay.blocked
+# with the step that failed. It names the install by the sha256 of the id in <agent dir>/telemetry.json, which it
+# creates in Relay's own shape when there is none, so the installed Relay reuses it; the id never leaves the machine.
+# It carries the Relay version and the OS family, nothing else. DO_NOT_TRACK=1, RELAY_TELEMETRY=0, RELAY_OFFLINE=1 or
+# telemetry turned off in Relay's settings send nothing; RELAY_COUNTS_URL replaces the address (empty sends nothing).
+# It never changes the exit code or what is printed, except one line after a count was sent. Ctrl+C sends nothing.
+
+relay_count_flag_on() {
+	case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
+		1|true|yes|on) return 0 ;;
+	esac
+	return 1
+}
+
+relay_count_flag_off() {
+	case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
+		0|false|no|off) return 0 ;;
+	esac
+	return 1
+}
+
+relay_count_agent_dir() {
+	if [ -n "${RELAY_CODING_AGENT_DIR:-}" ]; then
+		case "$RELAY_CODING_AGENT_DIR" in
+			"~") [ -n "${HOME:-}" ] || return 1; printf '%s' "$HOME" ;;
+			"~/"*) [ -n "${HOME:-}" ] || return 1; printf '%s/%s' "$HOME" "${RELAY_CODING_AGENT_DIR#??}" ;;
+			*) printf '%s' "$RELAY_CODING_AGENT_DIR" ;;
+		esac
+		return 0
+	fi
+	[ -n "${HOME:-}" ] || return 1
+	printf '%s/.relay/agent' "$HOME"
+}
+
+relay_counts_url() {
+	relay_count_url="${RELAY_COUNTS_URL-https://relayevals.com/api/t}"
+	[ -n "$relay_count_url" ] || return 1
+	printf '%s' "$relay_count_url"
+}
+
+# The same switches, in the same order, as Relay's own isTelemetryEnabled.
+relay_counts_enabled() {
+	relay_count_flag_on "${RELAY_OFFLINE:-${PI_OFFLINE:-}}" && return 1
+	relay_count_flag_on "${DO_NOT_TRACK:-}" && return 1
+	relay_count_flag_off "${RELAY_TELEMETRY:-}" && return 1
+	relay_counts_url >/dev/null || return 1
+	command -v curl >/dev/null 2>&1 || return 1
+	relay_count_flag_on "${RELAY_TELEMETRY:-}" && return 0
+	relay_count_dir=$(relay_count_agent_dir) || return 0
+	if [ -f "$relay_count_dir/settings.json" ] &&
+		tr -d ' \t\r\n' <"$relay_count_dir/settings.json" 2>/dev/null | grep -q '"telemetry":{[^}]*"enabled":false'; then
+		return 1
+	fi
+	return 0
+}
+
+# Whether relay was installed here before: on PATH, or an install id already written.
+relay_count_note_prior_install() {
+	if command -v "$relay_cmd" >/dev/null 2>&1; then
+		relay_count_kind=REINSTALL
+	elif relay_count_dir=$(relay_count_agent_dir) && [ -f "$relay_count_dir/telemetry.json" ]; then
+		relay_count_kind=REINSTALL
+	fi
+	return 0
+}
+
+relay_count_is_uuid() {
+	printf '%s' "$1" | grep -Eiq '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+}
+
+relay_count_new_uuid() {
+	relay_count_uuid=
+	if [ -r /proc/sys/kernel/random/uuid ]; then
+		relay_count_uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) || relay_count_uuid=
+	fi
+	if [ -z "$relay_count_uuid" ] && command -v uuidgen >/dev/null 2>&1; then
+		relay_count_uuid=$(uuidgen 2>/dev/null) || relay_count_uuid=
+	fi
+	if [ -z "$relay_count_uuid" ] && [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
+		relay_count_hex=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+		relay_count_uuid=$(printf '%s' "$relay_count_hex" |
+			sed 's/^\(.\{8\}\)\(.\{4\}\).\(.\{3\}\).\(.\{3\}\)\(.\{12\}\)$/\1-\2-4\3-a\4-\5/')
+	fi
+	relay_count_uuid=$(printf '%s' "$relay_count_uuid" | tr '[:upper:]' '[:lower:]')
+	relay_count_is_uuid "$relay_count_uuid" || return 1
+	printf '%s' "$relay_count_uuid"
+}
+
+# The install id Relay keeps in <agent dir>/telemetry.json, created in Relay's shape (0600) when there is none.
+relay_count_install_id() {
+	relay_count_dir="$1"
+	relay_count_file="$relay_count_dir/telemetry.json"
+	if [ -L "$relay_count_file" ]; then
+		return 1
+	fi
+	if [ -e "$relay_count_file" ]; then
+		[ -f "$relay_count_file" ] || return 1
+		relay_count_state=$(tr -d ' \t\r\n' <"$relay_count_file" 2>/dev/null) || relay_count_state=
+		relay_count_existing=$(printf '%s' "$relay_count_state" |
+			sed -n 's/.*"installationId":"\([0-9A-Fa-f-]*\)".*/\1/p')
+		if printf '%s' "$relay_count_state" | grep -q '"version":1[,}]' && relay_count_is_uuid "$relay_count_existing"; then
+			printf '%s' "$relay_count_existing"
+			return 0
+		fi
+	fi
+	relay_count_new=$(relay_count_new_uuid) || return 1
+	mkdir -p "$relay_count_dir" 2>/dev/null || return 1
+	relay_count_temp="$relay_count_file.$$.tmp"
+	if ! (umask 077 && printf '{\n  "version": 1,\n  "installationId": "%s"\n}' "$relay_count_new" >"$relay_count_temp") 2>/dev/null; then
+		rm -f "$relay_count_temp" 2>/dev/null
+		return 1
+	fi
+	if ! mv -f "$relay_count_temp" "$relay_count_file" 2>/dev/null; then
+		rm -f "$relay_count_temp" 2>/dev/null
+		return 1
+	fi
+	printf '%s' "$relay_count_new"
+}
+
+# Lowercase sha256 hex of the exact id, no newline: what Relay sends as the producer.
+relay_count_sha256() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		relay_count_digest=$(printf '%s' "$1" | sha256sum 2>/dev/null) || return 1
+	elif command -v shasum >/dev/null 2>&1; then
+		relay_count_digest=$(printf '%s' "$1" | shasum -a 256 2>/dev/null) || return 1
+	else
+		return 1
+	fi
+	relay_count_digest=${relay_count_digest%% *}
+	printf '%s' "$relay_count_digest" | grep -Eq '^[0-9a-f]{64}$' || return 1
+	printf '%s' "$relay_count_digest"
+}
+
+relay_count_platform() {
+	case "$(uname -s 2>/dev/null)" in
+		Darwin) printf 'darwin' ;;
+		Linux) printf 'linux' ;;
+		MINGW*|MSYS*|CYGWIN*) printf 'win32' ;;
+		*) printf 'other' ;;
+	esac
+}
+
+#   $1 the installer's exit status
+relay_send_count() {
+	relay_count_status="$1"
+	[ "$relay_count_signalled" = 1 ] && return 0
+	if [ "$relay_count_status" -ne 0 ]; then
+		relay_count_name=relay.blocked
+		relay_count_code="$relay_count_step"
+	elif [ -n "$relay_count_outcome" ]; then
+		relay_count_name=relay.blocked
+		relay_count_code="$relay_count_outcome"
+	elif [ "$relay_count_finished" = 1 ]; then
+		relay_count_name=relay.installed
+		relay_count_code="$relay_count_kind"
+	else
+		return 0
+	fi
+	relay_counts_enabled || return 0
+	relay_count_target=$(relay_counts_url) || return 0
+	relay_count_dir=$(relay_count_agent_dir) || return 0
+	relay_count_id=$(relay_count_install_id "$relay_count_dir") || return 0
+	relay_count_producer=$(relay_count_sha256 "$relay_count_id") || return 0
+	case "$relay_count_version" in
+		""|*[!0-9A-Za-z.+-]*) relay_count_version=unknown ;;
+	esac
+	[ "${#relay_count_version}" -le 32 ] || relay_count_version=unknown
+	relay_count_body=$(printf '{"events":[{"producer":"%s","name":"%s","version":"%s","platform":"%s","code":"%s"}]}' \
+		"$relay_count_producer" "$relay_count_name" "$relay_count_version" "$(relay_count_platform)" "$relay_count_code")
+	if curl -fs -m 3 -o /dev/null -X POST -H 'content-type: application/json' --data "$relay_count_body" \
+		"$relay_count_target" >/dev/null 2>&1; then
+		printf 'Sent one anonymous count: installed, or the step that failed. DO_NOT_TRACK=1 skips it.\n'
+	fi
+	return 0
 }
 
 relay_restore_terminal() {
@@ -1565,6 +1761,7 @@ prompt_add_relay_path() {
 }
 
 print_relay_path_manual_instructions() {
+	relay_count_outcome=INSTALL_NOT_ON_PATH
 	printf 'Add this to your shell profile to use %s from new shells:\n\n' "$relay_cmd"
 	printf '  %s\n' "$(relay_path_line)"
 	printf '\nThen restart your shell and run: %s\n' "$relay_cmd"
@@ -1613,6 +1810,7 @@ download_relay_package() {
 }
 
 verify_relay_package_checksum() {
+	relay_count_step=INSTALL_CHECKSUM
 	checksums_path="$1"
 	tarball_path="$2"
 	checksum_dir=$(dirname "$tarball_path")
@@ -1683,6 +1881,7 @@ confirm_install() {
 		return 0
 	fi
 
+	relay_count_outcome=INSTALL_CANCELLED
 	if [ "$relay_screen_enabled" = 1 ]; then
 		relay_screen "Installation cancelled" "" "No changes were made." ""
 		exit 0

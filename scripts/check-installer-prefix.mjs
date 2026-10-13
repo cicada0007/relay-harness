@@ -6,11 +6,14 @@
 //   - a prefix this account cannot write to never reaches npm; Relay goes into
 //     ~/.relay/npm-global and the PATH line for that folder is printed;
 //   - with the user folder already on PATH, that case ends in the welcome.
+// The anonymous count (D-72) goes to a local recorder in the first case and in a
+// checksum failure, and every other run has DO_NOT_TRACK=1: nothing here ever
+// reaches relayevals.com.
 // Prompts are answered by nobody: the installer runs in its own session, so it
 // has no /dev/tty, which is how `curl ... | sh` in CI and containers runs it.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -26,6 +29,7 @@ const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
 const failures = [];
 const root = mkdtempSync(join(tmpdir(), "relay-installer-prefix-"));
 const readOnly = [];
+const COUNT_LINE = "Sent one anonymous count: installed, or the step that failed. DO_NOT_TRACK=1 skips it.";
 
 function check(condition, message) {
 	if (!condition) failures.push(message);
@@ -53,7 +57,49 @@ function makeRelease() {
 		.digest("hex");
 	writeFileSync(join(releaseDir, "SHA256SUMS"), `${digest}  ${tarballName}\n`);
 	writeFileSync(join(root, "release", "stable"), `${version}\n`);
+	// The same release with a checksum that does not match, for the count of a failed step.
+	const badDir = join(root, "bad-release", "releases", `v${version}`);
+	mkdirSync(badDir, { recursive: true });
+	writeFileSync(join(badDir, tarballName), readFileSync(join(releaseDir, tarballName)));
+	writeFileSync(join(badDir, "SHA256SUMS"), `${"0".repeat(64)}  ${tarballName}\n`);
+	writeFileSync(join(root, "bad-release", "stable"), `${version}\n`);
 	return `file://${join(root, "release")}`;
+}
+
+/** A local server, in its own process (the installer runs synchronously), that keeps every body POSTed to it. */
+function startCountRecorder() {
+	const log = join(root, "counts.jsonl");
+	const portFile = join(root, "counts.port");
+	const child = spawn(
+		process.execPath,
+		[
+			"-e",
+			`const http = require("node:http"); const fs = require("node:fs");
+const server = http.createServer((req, res) => { let body = ""; req.on("data", (c) => { body += c; }); req.on("end", () => { fs.appendFileSync(process.argv[1], body + "\\n"); res.writeHead(202); res.end(); }); });
+server.listen(0, "127.0.0.1", () => fs.writeFileSync(process.argv[2], String(server.address().port)));`,
+			log,
+			portFile,
+		],
+		{ stdio: "ignore" },
+	);
+	const deadline = Date.now() + 10_000;
+	let port = "";
+	while (!/^\d+$/.test(port)) {
+		if (Date.now() > deadline) throw new Error("the count recorder did not start");
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+		port = existsSync(portFile) ? readFileSync(portFile, "utf-8").trim() : "";
+	}
+	return {
+		url: `http://127.0.0.1:${port}/api/t`,
+		bodies: () => (existsSync(log) ? readFileSync(log, "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []),
+		stop: () => child.kill(),
+	};
+}
+
+/** What Relay sends as the producer for the id the installer left in the agent dir. */
+function producerFor(home) {
+	const state = JSON.parse(readFileSync(join(home, ".relay", "agent", "telemetry.json"), "utf-8"));
+	return createHash("sha256").update(state.installationId, "utf8").digest("hex");
 }
 
 function baseEnv(home, extraPath = []) {
@@ -64,17 +110,22 @@ function baseEnv(home, extraPath = []) {
 		TMPDIR: join(root, "tmp"),
 		npm_config_cache: join(root, "npm-cache"),
 		npm_config_update_notifier: "false",
+		DO_NOT_TRACK: "1",
 	};
 }
 
-function runInstaller(name, { prefix, prefixOnPath, extraPath = [] }) {
+function runInstaller(name, { prefix, prefixOnPath, extraPath = [], countsUrl, releaseUrl = baseUrl }) {
 	const home = join(root, name, "home");
 	const env = {
 		...baseEnv(home, [...(prefixOnPath ? [join(prefix, "bin")] : []), ...extraPath]),
 		NPM_CONFIG_PREFIX: prefix,
-		RELAY_DOWNLOAD_BASE_URL: baseUrl,
+		RELAY_DOWNLOAD_BASE_URL: releaseUrl,
 		RELAY_BOOTSTRAP_KERNEL_ON_INSTALL: "0",
 	};
+	if (countsUrl !== undefined) {
+		delete env.DO_NOT_TRACK;
+		env.RELAY_COUNTS_URL = countsUrl;
+	}
 	const result = spawnSync("sh", [installer], {
 		env,
 		encoding: "utf-8",
@@ -83,7 +134,8 @@ function runInstaller(name, { prefix, prefixOnPath, extraPath = [] }) {
 		timeout: 120_000,
 	});
 	const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-	return { home, status: result.status, output };
+	if (countsUrl === undefined) check(!output.includes(COUNT_LINE), `${name}: DO_NOT_TRACK=1 still printed the count line`);
+	return { home, status: result.status, output, stdout: result.stdout ?? "" };
 }
 
 function relayVersion(binPath) {
@@ -102,17 +154,57 @@ function assertNoRawNpmAdvice(name, output) {
 
 mkdirSync(join(root, "tmp"));
 const baseUrl = makeRelease();
+const recorder = startCountRecorder();
 
 try {
 	{
 		const name = "writable prefix on PATH";
 		const prefix = join(root, "a", "prefix");
-		const run = runInstaller("a", { prefix, prefixOnPath: true });
+		const run = runInstaller("a", { prefix, prefixOnPath: true, countsUrl: recorder.url });
 		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
 		check(run.output.includes("Welcome to Relay"), `${name}: expected the welcome\n${run.output}`);
 		check(relayVersion(join(prefix, "bin", "relay")) === version, `${name}: relay --version did not print ${version}`);
 		check(!existsSync(join(run.home, ".relay", "npm-global")), `${name}: installed into the user prefix needlessly`);
 		assertNoRawNpmAdvice(name, run.output);
+		// The one count: relay.installed, NEW, named by the hash of the id it left for Relay, and said in the last line.
+		check(run.stdout.trimEnd().endsWith(COUNT_LINE), `${name}: expected the count line last\n${run.output}`);
+		const telemetry = join(run.home, ".relay", "agent", "telemetry.json");
+		check(existsSync(telemetry) && (statSync(telemetry).mode & 0o777) === 0o600, `${name}: telemetry.json is not 0600`);
+		const bodies = recorder.bodies();
+		const expected = {
+			events: [
+				{
+					producer: existsSync(telemetry) ? producerFor(run.home) : "",
+					name: "relay.installed",
+					version,
+					platform: process.platform === "darwin" ? "darwin" : "linux",
+					code: "NEW",
+				},
+			],
+		};
+		check(
+			bodies.length === 1 && JSON.stringify(bodies[0]) === JSON.stringify(expected),
+			`${name}: expected one count ${JSON.stringify(expected)}, got ${JSON.stringify(bodies)}`,
+		);
+	}
+
+	{
+		const name = "checksum that does not match";
+		const prefix = join(root, "e", "prefix");
+		const before = recorder.bodies().length;
+		const run = runInstaller("e", {
+			prefix,
+			prefixOnPath: true,
+			countsUrl: recorder.url,
+			releaseUrl: `file://${join(root, "bad-release")}`,
+		});
+		check(run.status !== 0, `${name}: expected a failing exit\n${run.output}`);
+		check(run.stdout.trimEnd().endsWith(COUNT_LINE), `${name}: expected the count line last\n${run.output}`);
+		const sent = recorder.bodies().slice(before);
+		check(
+			sent.length === 1 && sent[0].events?.[0]?.name === "relay.blocked" && sent[0].events[0].code === "INSTALL_CHECKSUM",
+			`${name}: expected one INSTALL_CHECKSUM count, got ${JSON.stringify(sent)}`,
+		);
 	}
 
 	{
@@ -169,7 +261,10 @@ try {
 			assertNoRawNpmAdvice(name, run.output);
 		}
 	}
+	const counted = recorder.bodies().length;
+	check(counted === 2, `with DO_NOT_TRACK=1 nothing is sent, but the recorder got ${counted} counts`);
 } finally {
+	recorder.stop();
 	for (const dir of readOnly) chmodSync(dir, 0o755);
 	rmSync(root, { recursive: true, force: true });
 }
