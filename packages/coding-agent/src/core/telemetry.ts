@@ -118,11 +118,13 @@ interface InstallAgentTelemetryOptions {
 	agentDir: string;
 	settingsManager: SettingsManager;
 	executionMode?: AgentExecutionMode;
+	/** This session sends no analytics (telemetry off for its runtime). Its totals still reach `onSessionUsage`. */
+	telemetryDisabled?: true;
 	sink?: TelemetrySink;
 	now?: () => number;
 	randomId?: () => string;
 	/**
-	 * Called once, with this session's totals, when it ends.
+	 * Called once, with this session's totals, when it ends, whether telemetry is on or off.
 	 *
 	 * Separate from the telemetry sink on purpose. The sink posts to whatever
 	 * RELAY_TELEMETRY_ENDPOINT names — nothing by default, deliberately — and
@@ -264,14 +266,17 @@ function parseBooleanOverride(value: string | undefined): boolean | undefined {
 	return undefined;
 }
 
-export function isTelemetryEnabled(settingsManager: SettingsManager): boolean {
-	if (parseBooleanOverride(process.env.RELAY_OFFLINE ?? process.env.PI_OFFLINE) === true) {
+export function isTelemetryEnabled(
+	settingsManager: Pick<SettingsManager, "getTelemetryEnabled">,
+	env: NodeJS.ProcessEnv = process.env,
+): boolean {
+	if (parseBooleanOverride(env.RELAY_OFFLINE ?? env.PI_OFFLINE) === true) {
 		return false;
 	}
-	if (parseBooleanOverride(process.env.DO_NOT_TRACK) === true) {
+	if (parseBooleanOverride(env.DO_NOT_TRACK) === true) {
 		return false;
 	}
-	const override = parseBooleanOverride(process.env.RELAY_TELEMETRY);
+	const override = parseBooleanOverride(env.RELAY_TELEMETRY);
 	if (override !== undefined) {
 		return override;
 	}
@@ -668,20 +673,32 @@ function createActiveRun(now: () => number): ActiveRun {
 	};
 }
 
+/** Analytics off: the session's totals are still kept for `onSessionUsage`, and nothing is captured. */
+const SILENT_SINK: TelemetrySink = {
+	capture: () => {},
+	flush: async () => {},
+};
+
+/**
+ * Analytics for one session, and its totals for the account's session-cost report. The two are separate channels
+ * (docs/settings.md): telemetry off silences the first and leaves `onSessionUsage` working.
+ */
 export function installAgentTelemetry(session: AgentSession, options: InstallAgentTelemetryOptions): void {
-	if (!isTelemetryEnabled(options.settingsManager)) {
+	const analytics = options.telemetryDisabled !== true && isTelemetryEnabled(options.settingsManager);
+	if (!analytics && !options.onSessionUsage) {
 		return;
 	}
 
 	const now = options.now ?? Date.now;
 	const randomId = options.randomId ?? randomUUID;
-	const sink =
-		options.sink ??
-		new TelemetryClient({
-			agentDir: options.agentDir,
-			now,
-			randomId,
-		});
+	const sink = analytics
+		? (options.sink ??
+			new TelemetryClient({
+				agentDir: options.agentDir,
+				now,
+				randomId,
+			}))
+		: SILENT_SINK;
 	const sessionId = randomId();
 	const sessionTotals: SessionTotals = {
 		startedAt: now(),

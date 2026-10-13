@@ -127,6 +127,14 @@ import {
 	loadContextTreeChildFromDisk,
 	loadContextTreeChildrenFromDisk,
 } from "./context-tree.js";
+import { providerBlocker } from "./counts/codes.js";
+import {
+	type CountsOptions,
+	countBlocked,
+	countDayOfUse,
+	countFirstReply,
+	countSpendMilestones,
+} from "./counts/sender.js";
 import type { AgentCronJob, AgentRlmHeartbeatController, AgentRlmHeartbeatStatusUpdate } from "./cron-jobs.js";
 import { normalizeHeartbeatDeliveryMode } from "./cron-jobs.js";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.js";
@@ -2182,9 +2190,11 @@ export class AgentSession {
 
 	private async _validateCanStartAgentRun(): Promise<void> {
 		if (!this.model) {
+			if (this._countSpend) countBlocked("NO_MODEL", this._countsOptions());
 			throw new Error(formatNoModelSelectedMessage());
 		}
 		if (!this._modelRegistry.hasConfiguredAuth(this.model)) {
+			if (this._countSpend) countBlocked("NO_CREDENTIAL", this._countsOptions());
 			const isOAuth = this._modelRegistry.isUsingOAuth(this.model);
 			if (isOAuth) {
 				throw new Error(formatAuthenticationFailedMessage(this.model.provider));
@@ -3834,10 +3844,15 @@ export class AgentSession {
 				// session counts its own messages as they end, so a subagent's cost later added to its parent's message
 				// is never counted twice.
 				if (this._countSpend) {
-					addSpend((assistantMsg.usage?.cost?.total ?? 0) + (overhead?.cost.total ?? 0), {
+					const ledger = addSpend((assistantMsg.usage?.cost?.total ?? 0) + (overhead?.cost.total ?? 0), {
 						...(this._agentDir ? { agentDir: this._agentDir } : {}),
 						at: assistantMsg.timestamp,
 					});
+					// D-72: the anonymous counts' spend milestones, and the first answer this install ever got.
+					if (ledger) countSpendMilestones(ledger.totalUsd, this._countsOptions());
+					if (assistantMsg.stopReason !== "error" && assistantMsg.stopReason !== "aborted") {
+						countFirstReply(this._countsOptions());
+					}
 				}
 				if (assistantMsg.stopReason !== "error") {
 					addAutonomousUsage(this._autonomousState, assistantMsg.usage);
@@ -3917,6 +3932,8 @@ export class AgentSession {
 			this._finishActiveRetryWithFailure(msg);
 			this._resolveRetry();
 			if (!compactionWillRetry) {
+				// D-72: the provider error that ended the turn, after its retries and any compaction; never one a retry fixed.
+				this._countTurnBlocker(msg);
 				this._finishGoalForTerminalAssistantMessage(msg);
 				// In serialized mode, agent-callable refine.run is serviced
 				// at the shouldStopAfterTurn boundary, not here at agent_end.
@@ -4772,6 +4789,27 @@ export class AgentSession {
 		return this._prompt(text, options);
 	}
 
+	/**
+	 * D-72: Relay was used today, counted once per local day with how this session's model is paid for. A session that
+	 * counts no spend (a test's in-memory one) counts nothing here either; neither does a subagent.
+	 */
+	countDayOfUse(): void {
+		if (!this._countSpend || this.rlmDepth !== 0) return;
+		countDayOfUse(this.model, this._modelRegistry, this._countsOptions());
+	}
+
+	private _countsOptions(): CountsOptions {
+		return this._agentDir ? { agentDir: this._agentDir } : {};
+	}
+
+	/** The turn ended on an error the person sees: which provider wall it hit, if it was the provider's. */
+	private _countTurnBlocker(message: AssistantMessage): void {
+		if (!this._countSpend || message.stopReason !== "error") return;
+		if (this._isFauxProviderQueueExhausted(message) || this._isAgentLifecycleFailure(message)) return;
+		const code = providerBlocker(message, this.model?.contextWindow);
+		if (code) countBlocked(code, this._countsOptions());
+	}
+
 	async promptUntilAccepted(text: string, options?: PromptOptions): Promise<void> {
 		this._checkSpendGate();
 		return this._prompt(text, { ...options, returnAfterAccepted: true });
@@ -5103,6 +5141,7 @@ export class AgentSession {
 	}
 
 	private async _prompt(text: string, options?: InternalPromptOptions): Promise<void> {
+		if (options?.internalPrompt !== true) this.countDayOfUse();
 		const resumeSuspendedInput = options?.resumeIfIdle !== false;
 		if (!this.isStreaming) {
 			if (resumeSuspendedInput) this._resumeSessionInputAdmission();
