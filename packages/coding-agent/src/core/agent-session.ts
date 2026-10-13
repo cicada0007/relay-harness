@@ -2196,7 +2196,10 @@ export class AgentSession {
 			throw new Error(formatNoModelSelectedMessage());
 		}
 		if (!this._modelRegistry.hasConfiguredAuth(this.model)) {
-			if (this._countsOn()) countBlocked("NO_CREDENTIAL", this._countsOptions());
+			// The "unknown" placeholder a session gets with no model at all is no model set up, not a missing key.
+			if (this._countsOn()) {
+				countBlocked(this.model.provider === "unknown" ? "NO_MODEL" : "NO_CREDENTIAL", this._countsOptions());
+			}
 			const isOAuth = this._modelRegistry.isUsingOAuth(this.model);
 			if (isOAuth) {
 				throw new Error(formatAuthenticationFailedMessage(this.model.provider));

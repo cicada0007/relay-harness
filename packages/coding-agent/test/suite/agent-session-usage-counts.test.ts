@@ -126,6 +126,14 @@ describe("a session's anonymous counts", () => {
 		expect(counts()).toContain("relay.day:NONE");
 	});
 
+	it("NO_MODEL for the placeholder a session gets with no model at all, not NO_CREDENTIAL", async () => {
+		const { harness, counts } = await session({ withConfiguredAuth: false });
+		harness.session.agent.state.model = { ...harness.getModel(), provider: "unknown", id: "unknown" };
+		await expect(harness.session.prompt("hello")).rejects.toThrow("No API key found for the selected model");
+		expect(counts()).toContain("relay.blocked:NO_MODEL");
+		expect(counts()).not.toContain("relay.blocked:NO_CREDENTIAL");
+	});
+
 	it("milestones already behind the machine at upgrade are never sent", async () => {
 		const { harness, counts, agentDir } = await session();
 		const since = new Date(Date.now() - 86_400_000).toISOString();
