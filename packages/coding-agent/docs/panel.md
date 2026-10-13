@@ -60,7 +60,7 @@ The page opens with Relay's version and "Relay never bills for models; this uses
 5. add the first task;
 6. start a run.
 
-- **Signing in** offers the subscriptions first: ChatGPT and GitHub Copilot. Relay's Claude Pro/Max sign-in has been removed; use an Anthropic API key, Amazon Bedrock or OpenRouter ([providers.md](providers.md#claude)).
+- **Signing in** offers the subscriptions first: ChatGPT and GitHub Copilot, then Claude Pro/Max, your Claude plan, while that route is on (the default). The Claude plan signs in from a terminal with `relay login claude`, so its row shows that command and says its usage counts against your Claude plan's limits ([providers.md](providers.md#claude-plan)).
   - **API key — bills your platform account** comes after them and is never offered first. It opens a masked field for an Anthropic, OpenAI or Google Gemini key. The key is saved where `/login` saves keys and tested like a sign-in. It never comes back to the page, and the audit log records only the provider. Other providers' keys are one `/login` away in the terminal.
   - **Skip** leaves the step unticked and moves on to the steps that need no model.
   - A sign-in that does not finish shows the provider's error and **Use an API key instead** in the same place.
