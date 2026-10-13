@@ -8,6 +8,7 @@
 
 import type { ImageContent } from "@relay/ai";
 import type { Component, Container, Focusable } from "@relay/tui";
+import { countGate } from "../../core/counts/sender.js";
 import { isModelCatalogOffline } from "../../core/model-catalog-cache.js";
 import type { DeviceLoginReason } from "../../core/relay-account/device-login.js";
 import { cachedPlan, type PlanState, relayPlan } from "../../core/relay-account/plan.js";
@@ -142,6 +143,7 @@ export class SpendGateController {
 			this.focusPanel();
 		} else {
 			this.show({ kind: "gate" });
+			countGate("ASKED");
 		}
 		return true;
 	}
@@ -157,6 +159,7 @@ export class SpendGateController {
 				ledger.headsUpShownAt = new Date(now).toISOString();
 			});
 			this.signInReason = "heads-up";
+			countGate("HEADS_UP");
 			this.show({
 				kind: "note",
 				text: `Heads-up: you're at $${wholeDollars(state.totalUsd)} of work with Relay on this ${this.machine}. At $20 we'll ask you to sign in with GitHub. It's free and takes a minute. Want to get it out of the way now?`,
@@ -172,6 +175,7 @@ export class SpendGateController {
 				ledger.lastReminderAt = new Date(now).toISOString();
 			});
 			this.signInReason = "grace";
+			countGate("REMINDER");
 			this.show({
 				kind: "note",
 				text: `You've done $${wholeDollars(state.totalUsd)} of work with Relay on this ${this.machine}. From ${formatDay(state.graceUntil)} we'll ask you to sign in with GitHub. It's free and takes a minute. Want to do it now?`,
@@ -243,6 +247,7 @@ export class SpendGateController {
 				this.driver?.cancel();
 				return;
 			case "dismiss":
+				if (this.panel?.getState().kind === "gate") countGate("NOT_NOW");
 				this.closePanel();
 				return;
 			case "type":

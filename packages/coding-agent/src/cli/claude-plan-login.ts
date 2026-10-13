@@ -12,6 +12,7 @@ import { getAgentDir } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
 import {
 	CLAUDE_NOT_SIGNED_IN,
+	ClaudePlanAuthError,
 	checkClaudePlanConnection,
 	claudePlanSignedInLine,
 	defaultClaudeInteractiveRunner,
@@ -25,6 +26,8 @@ import {
 } from "../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_LOGIN_COMMAND, CLAUDE_PLAN_LOGIN_LABEL, claudePlanSwitch } from "../core/claude-plan/provider.js";
 import { claudePlanModelLabel, type RemapSettings } from "../core/claude-plan/remap.js";
+import { claudeSignInBlocker } from "../core/counts/codes.js";
+import { countBlocked } from "../core/counts/sender.js";
 import { nudgeRemoteSync } from "../core/fleet/nudge.js";
 import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { ModelRegistry } from "../core/model-registry.js";
@@ -103,6 +106,7 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 		});
 		if (check?.outcome !== "ok") {
 			const why = check?.error ?? (check ? providerCheckResult(check) : "the check did not run");
+			countBlocked(why === CLAUDE_NOT_SIGNED_IN ? "CLAUDE_SIGNIN_NOT_SIGNED_IN" : "PROVIDER_CHECK_FAILED");
 			error(
 				why === CLAUDE_NOT_SIGNED_IN
 					? `${CLAUDE_NOT_SIGNED_IN} Run ${CLAUDE_PLAN_LOGIN_COMMAND} again to open the sign-in page.`
@@ -133,6 +137,7 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 		log(claudePlanSignedInLine(result.status.subscriptionType));
 		return 0;
 	} catch (failure) {
+		countBlocked(claudeSignInBlocker(failure instanceof ClaudePlanAuthError ? failure.code : undefined));
 		error(describeClaudePlanFailure(failure));
 		return 1;
 	}

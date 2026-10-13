@@ -180,6 +180,8 @@ export interface OnboardingMenuOptions {
 	onClaudePlan?: () => void;
 	/** Set where no browser can be used: the sign-in lists put device codes first and say why (PROV-06). */
 	noBrowserSubtitle?: string;
+	/** A line under the welcome, on its own: the anonymous counts' one-time notice (D-72). */
+	welcomeNotice?: string;
 	onSelectModel: (model: Model<Api>) => void;
 	/** The answer typed at the spend-cap step, empty for the default shown. */
 	onSpendCap: (answer: string) => void;
@@ -256,7 +258,7 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				getHeaderRows,
 				// The welcome line, and what the rows below say: a subscription first, an API key as the last way in.
 				title: firstRunWelcome(VERSION),
-				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""} ${tabKey} for every provider.`,
+				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""} ${tabKey} for every provider.${options.welcomeNotice ? `\n\n${options.welcomeNotice}` : ""}`,
 				searchPlaceholder: "Search providers",
 				actions: onboardingConnectActions(options.onClaudePlan !== undefined),
 				onSelectAction,

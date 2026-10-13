@@ -48,6 +48,7 @@ import {
 	UNREACHABLE_LINE,
 	upgradeLine,
 } from "../relay-account/plan.js";
+import { countBlocked } from "../counts/sender.js";
 import { spendGateHolds, spendGateQueueRefusal, spendGateState } from "../relay-account/spend.js";
 import { refreshTeamPolicyInBackground } from "../relay-account/team-policy.js";
 
@@ -58,6 +59,12 @@ import { refreshTeamPolicyInBackground } from "../relay-account/team-policy.js";
  * rather than as a bad request, while the CLI prints it like any other error.
  */
 export class PlanRefusal extends Error {}
+
+/** D-72: every door into a queue asks `checkQueuePlan`, so a refusal is counted once, where it is made. */
+function refuse(message: string): never {
+	countBlocked("QUEUE_REFUSED");
+	throw new PlanRefusal(message);
+}
 
 /** Where work reaches a queue from: `relay queue`, `relay panel`, or a command sent from relayevals.com. */
 export type QueueDoor = "terminal" | "panel" | "remote";
@@ -97,7 +104,7 @@ export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
 	   one, whichever door it comes through; a run already working finishes. Adding work is never refused: the queue
 	   waits where it was left. Offline, the run goes ahead, and the rule waits until relayevals.com answers. */
 	if (work.what === "run" && spendGateHolds(spendGateState({ agentDir: work.agentDir }))) {
-		throw new PlanRefusal(spendGateQueueRefusal());
+		refuse(spendGateQueueRefusal());
 	}
 	/* AND THE TEAM'S CEILINGS, ASKED FOR AT THE SAME MOMENT (D-64, C13).
 	   LOGIN_BUILD §7.5 asks for a pull "at start and hourly", and this is the
@@ -116,11 +123,11 @@ export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
 			work.what,
 			state.freshness,
 		);
-		if (refusal !== undefined) throw new PlanRefusal(refusal);
+		if (refusal !== undefined) refuse(refusal);
 	}
 	if (work.unattended === true) {
 		const refusal = unattendedRefusal(limits, state.freshness, work.door);
-		if (refusal !== undefined) throw new PlanRefusal(refusal);
+		if (refusal !== undefined) refuse(refusal);
 	}
 	return state;
 }

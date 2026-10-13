@@ -57,7 +57,8 @@ export type PollOutcome =
 	/** The person declined the code on the sign-in page. Like "expired", a new code is one keypress away. */
 	| { kind: "denied" }
 	| { kind: "cancelled" }
-	| { kind: "error"; detail: string };
+	/** `cause` says whether the site was out of reach, refused the machine, or answered something else (D-72). */
+	| { kind: "error"; detail: string; cause?: "transport" | "already-claimed" | "server" };
 
 const REQUEST_TIMEOUT_MS = 10_000;
 /** The server caps a code at 15 minutes; never poll past that whatever it reports. */
@@ -227,7 +228,11 @@ export async function awaitDeviceGrant(
 			if (signal.aborted) return { kind: "cancelled" };
 			transportFailures += 1;
 			if (transportFailures > MAX_TRANSPORT_FAILURES) {
-				return { kind: "error", detail: error instanceof Error ? error.message : String(error) };
+				return {
+					kind: "error",
+					detail: error instanceof Error ? error.message : String(error),
+					cause: "transport",
+				};
 			}
 			continue;
 		}
@@ -260,9 +265,10 @@ export async function awaitDeviceGrant(
 			return {
 				kind: "error",
 				detail: "this machine is already linked to another Relay account — sign in as that GitHub user",
+				cause: "already-claimed",
 			};
 		}
-		if (error) return { kind: "error", detail: error };
+		if (error) return { kind: "error", detail: error, cause: "server" };
 	}
 }
 

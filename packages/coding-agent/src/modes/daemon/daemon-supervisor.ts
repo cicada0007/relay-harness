@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { getLogger } from "@relay/ai";
 import { createCliSubprocessEnv, createCliSubprocessLaunchSpec } from "../../cli/subprocess-launch.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import {
 	appendRotatingLog,
 	getCronJobsPath,
@@ -3668,6 +3669,8 @@ export class DaemonSupervisor {
 			this.persistWorker(worker);
 			this.markWorkerRosterEntries(worker, "failed");
 			this.log(`Worker ${worker.descriptor.workerId} failed after three recovery attempts`);
+			// D-72: a chat stopped and could not be restarted.
+			countBlocked("WORKER_DIED");
 		})().finally(() => {
 			worker.recovery = undefined;
 		});

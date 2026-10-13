@@ -93,6 +93,14 @@ import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan
 import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import { checkMcpServer } from "../../core/connections/mcp-probe.js";
+import { firstRunStepCode } from "../../core/counts/codes.js";
+import {
+	countBlocked,
+	countFirstRunEnd,
+	countFirstRunStep,
+	flushUsageCountsBeforeExit,
+	takeCountsNotice,
+} from "../../core/counts/sender.js";
 import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
 import {
 	type AgentCronJob,
@@ -2003,7 +2011,10 @@ export class InteractiveMode {
 
 		// Before first run: a machine whose Claude sign-in was just removed is asked to continue on the Claude plan.
 		await this.continueOnClaudePlanAfterSignInRemoval();
-		await this.runStartupOnboarding();
+		// D-72: the anonymous counts' notice, once per install: under first run's welcome, or as a note in the chat.
+		const countsNotice = takeCountsNotice();
+		const noticeShownByFirstRun = await this.runStartupOnboarding(countsNotice);
+		if (countsNotice && !noticeShownByFirstRun) this.showCountsNotice(countsNotice);
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
 		void this.maybeWarnAboutAnthropicSubscriptionToken();
@@ -2086,16 +2097,17 @@ export class InteractiveMode {
 		}
 	}
 
-	private async runStartupOnboarding(): Promise<boolean> {
+	/** First run, when this machine needs it. True when the counts notice was shown under its welcome. */
+	private async runStartupOnboarding(countsNotice?: string): Promise<boolean> {
 		if (!this.shouldRunOnboarding()) {
 			return false;
 		}
 
 		const startedAt = Date.now();
 		let outcome: TelemetryOnboardingOutcome = "aborted";
-		let flow: OnboardingFlowOutcome | undefined;
+		let flow: (OnboardingFlowOutcome & { countsNoticeShown?: boolean }) | undefined;
 		try {
-			flow = await this.runOnboardingFlow();
+			flow = await this.runOnboardingFlow(countsNotice);
 			// Finished or put off on purpose settles first run. Left part-way (the interrupt key) keeps the step it was
 			// on, as a terminal closed mid-way does, and the next start opens there (PLAN §8).
 			if (flow.completed || flow.notNow) {
@@ -2103,9 +2115,10 @@ export class InteractiveMode {
 			}
 			await this.settingsManager.flush();
 			outcome = flow.completed && isOnboardingModelReady(this.getOnboardingState()) ? "success" : "aborted";
-			return true;
+			return flow.countsNoticeShown === true;
 		} catch (error) {
 			outcome = "error";
+			countFirstRunEnd("ERROR");
 			// A flow that throws would throw again at every start; settling it keeps the terminal usable.
 			this.settleOnboarding();
 			throw error;
@@ -2147,7 +2160,7 @@ export class InteractiveMode {
 	 * flight, and with setHidden unreachable that invariant holds by construction
 	 * rather than by ordering.
 	 */
-	private runOnboardingFlow(): Promise<OnboardingFlowOutcome> {
+	private runOnboardingFlow(countsNotice?: string): Promise<OnboardingFlowOutcome & { countsNoticeShown?: boolean }> {
 		// Load-bearing: re-registers the built-in OAuth providers before the
 		// selector reads them.
 		this.modelRegistry.refresh();
@@ -2185,6 +2198,16 @@ export class InteractiveMode {
 			let relayProblem: string | undefined;
 			let menu: OnboardingMenuComponent;
 			this.rememberOnboardingStep(initialStep);
+			// D-72: each step reached, once per run of first run.
+			const countedSteps = new Set<OnboardingStep>();
+			const countStep = (step: OnboardingStep) => {
+				if (countedSteps.has(step)) return;
+				countedSteps.add(step);
+				countFirstRunStep(firstRunStepCode(step));
+			};
+			countStep(initialStep);
+			// The notice goes under the welcome, which only the first step shows; otherwise the chat says it.
+			const noticeUnderWelcome = initialStep === "connect" ? countsNotice : undefined;
 
 			const hide = () => {
 				if (removed) return;
@@ -2198,12 +2221,19 @@ export class InteractiveMode {
 				// Leaving must never leave a Relay sign-in polling behind it.
 				relayDriver?.dispose();
 				hide();
+				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
 					this.showStatus(`Setup put off. /login signs in to a model provider whenever you are ready.`);
 				} else if (end === "left") {
 					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
 				}
-				resolve({ completed: end === "completed", notNow: end === "not_now", lastStep, providerConnected });
+				resolve({
+					completed: end === "completed",
+					notNow: end === "not_now",
+					lastStep,
+					providerConnected,
+					countsNoticeShown: noticeUnderWelcome !== undefined,
+				});
 			};
 			// The extra-usage notice is only knowable asynchronously, and the ready
 			// step is only ever reached from an async handler below, so the
@@ -2271,6 +2301,7 @@ export class InteractiveMode {
 			const goTo = (step: OnboardingStep) => {
 				lastStep = step;
 				this.rememberOnboardingStep(step);
+				countStep(step);
 				menu.setActiveStep(step);
 				if (step === "cap") {
 					void proposeSpendCap().then((cap) => {
@@ -2318,9 +2349,24 @@ export class InteractiveMode {
 				handle?.focus();
 				if (!settled) this.showError(error instanceof Error ? error.message : String(error));
 			};
+			/* D-72: a model provider that could not be connected during first run. The Claude and ChatGPT plans count their
+			   own, more precise codes where the sign-in fails (auth-flows.ts), so one failure is one count. */
+			const countConnectFailed = (providerId: string | undefined) => {
+				if (providerId === CLAUDE_PLAN_PROVIDER || providerId === "openai-codex") return;
+				countBlocked("ONBOARDING_CONNECT_FAILED");
+			};
 			const connect = (provider: AuthSelectorProvider) => {
 				if (settled) return;
-				void authFlows.loginProvider(provider).then(connected).catch(failed);
+				void authFlows
+					.loginProvider(provider)
+					.then((result) => {
+						if (result.status === "failed") countConnectFailed(provider.id);
+						connected(result);
+					})
+					.catch((error: unknown) => {
+						countConnectFailed(provider.id);
+						failed(error);
+					});
 			};
 			// The API-key row: the key providers, then the masked key entry that says which bill a key lands on.
 			const connectWithKey = () => {
@@ -2332,8 +2378,14 @@ export class InteractiveMode {
 						title: "Sign in with an API key",
 						subtitle: `A key ${API_KEY_ROW.detail}, not a subscription. Choose whose key it is.`,
 					})
-					.then(connected)
-					.catch(failed);
+					.then((result) => {
+						if (result.status === "failed") countConnectFailed(undefined);
+						connected(result);
+					})
+					.catch((error: unknown) => {
+						countConnectFailed(undefined);
+						failed(error);
+					});
 			};
 			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so Skip, Esc, Cancel and a sign-in that finishes all go on
 			   to the last step. A sign-in that fails stays on its screen, which says why and offers Try again (or a new code)
@@ -2421,6 +2473,7 @@ export class InteractiveMode {
 				readySummary: summariseRows(),
 				steps,
 				initialStep,
+				...(noticeUnderWelcome ? { welcomeNotice: noticeUnderWelcome } : {}),
 				getRows: () => this.ui.terminal.rows,
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
@@ -2515,6 +2568,13 @@ export class InteractiveMode {
 			onLinked,
 			reason,
 		});
+	}
+
+	/** The anonymous counts' one-time notice (D-72), as its own dim line that a later status line does not replace. */
+	private showCountsNotice(notice: string): void {
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.fg("dim", notice), 1, 0));
+		this.ui.requestRender();
 	}
 
 	/** One line from "sign in after $20 of work" in the chat (D-71); a sign-in that worked leads with a green dot. */
@@ -7844,6 +7904,8 @@ export class InteractiveMode {
 		} finally {
 			await this.options.onShutdown?.();
 		}
+		// D-72: what this terminal counted and has not sent yet, given its two seconds; the next run sends anything left.
+		await flushUsageCountsBeforeExit();
 		const resumeHint = formatResumeHint(sessionStats);
 		if (resumeHint) {
 			console.log(resumeHint);
@@ -9962,6 +10024,8 @@ export class InteractiveMode {
 			{ name, url, auth: "oauth", bindToUrl: true },
 			{ agentDir: getAgentDir(), authStorage: this.modelRegistry.authStorage },
 		);
+		if (check.status === "failed") countBlocked("MCP_UNREACHABLE");
+		else if (check.status === "needs_signin") countBlocked("MCP_SIGNIN_FAILED");
 		const tools = check.tools ?? 0;
 		const message =
 			check.status === "connected"

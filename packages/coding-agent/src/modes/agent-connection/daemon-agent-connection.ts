@@ -6,6 +6,7 @@ import type { AgentSessionMessageDelivery, AgentSessionMessageSafetyStatus } fro
 import type { AgentSessionEvent } from "../../core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import type { BashResult } from "../../core/bash-executor.js";
 import type { CompactionResult } from "../../core/compaction/index.js";
 import type { ContextTreeNode } from "../../core/context-tree.js";
@@ -1674,6 +1675,7 @@ export class DaemonAgentConnection implements AgentConnection {
 				this.sessionInputPauses.clear();
 				this.sessionInputPauseGeneration++;
 				this.client.close();
+				countBlocked("DAEMON_RECONNECT_FAILED");
 				await this.emit({ type: "closed", error: `Daemon reconnection failed: ${lastError.message}` });
 			}
 		})().finally(() => {

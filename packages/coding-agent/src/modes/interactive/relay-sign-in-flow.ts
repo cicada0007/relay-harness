@@ -10,6 +10,8 @@
  * RelaySignInState, which is a UI vocabulary, and core must not learn one.
  */
 
+import { relaySignInBlocker, signInReasonCode } from "../../core/counts/codes.js";
+import { countBlocked, countSignIn } from "../../core/counts/sender.js";
 import { relayServerOrigin } from "../../core/relay-account/constants.js";
 import {
 	awaitDeviceGrant,
@@ -84,6 +86,8 @@ export class RelaySignInDriver {
 	/** The page the last code opened, for "Open the page again". */
 	private lastPage: string | undefined;
 	private disposed = false;
+	/** An attempt is between its start and its end, so q or Esc now is the person stopping it (D-72). */
+	private inFlight = false;
 
 	constructor(private readonly options: RelaySignInDriverOptions) {}
 
@@ -105,6 +109,9 @@ export class RelaySignInDriver {
 		const signal = abort.signal;
 		let countdown: ReturnType<typeof setInterval> | undefined;
 		this.emit({ phase: "starting" });
+		const reason = signInReasonCode(this.options.reason ?? "login");
+		countSignIn("started", reason);
+		this.inFlight = true;
 		try {
 			// The key is minted here, on an explicit keypress — a machine that never
 			// signs in never writes a private key to disk.
@@ -112,6 +119,8 @@ export class RelaySignInDriver {
 			const started = await startDeviceLogin(identity, this.options.ports, signal, this.options.reason ?? "login");
 			if (signal.aborted || this.disposed) return;
 			if (started.kind !== "started") {
+				this.inFlight = false;
+				countBlocked(relaySignInBlocker(started));
 				this.emit({ phase: "failed", message: describeStartFailure(started, this.signInOrigin()) });
 				return;
 			}
@@ -155,6 +164,8 @@ export class RelaySignInDriver {
 			const outcome = await awaitDeviceGrant(started.start, this.options.ports, signal);
 			this.clearCountdown(countdown);
 			if (signal.aborted || this.disposed) return;
+			this.inFlight = false;
+			if (outcome.kind !== "granted" && outcome.kind !== "cancelled") countBlocked(relaySignInBlocker(outcome));
 			if (outcome.kind !== "granted") {
 				this.emit(
 					outcome.kind === "cancelled"
@@ -181,11 +192,14 @@ export class RelaySignInDriver {
 				linkedAt: new Date(this.options.ports.now()).toISOString(),
 			};
 			saveRelayAccount(account);
+			countSignIn("finished", reason);
 			this.options.onLinked?.(account);
 			this.emit({ phase: "linked", account: outcome.githubLogin, producerId: outcome.producerId });
 		} catch (error) {
 			this.clearCountdown(countdown);
 			if (this.disposed || signal.aborted) return;
+			this.inFlight = false;
+			countBlocked("SIGNIN_UNREACHABLE");
 			this.emit({ phase: "failed", message: error instanceof Error ? error.message : String(error) });
 		}
 	}
@@ -196,6 +210,10 @@ export class RelaySignInDriver {
 
 	/** The user backed out of an attempt but is still on the screen. */
 	cancel(): void {
+		if (this.inFlight && !this.disposed) {
+			this.inFlight = false;
+			countSignIn("stopped", signInReasonCode(this.options.reason ?? "login"));
+		}
 		this.stopCountdown();
 		this.abort.abort();
 		this.emit({ phase: "idle" });

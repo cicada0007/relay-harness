@@ -45,12 +45,11 @@ import {
 	type SignInReasonCode,
 	SPEND_MILESTONES,
 } from "./codes.js";
+import { NODE_TOO_OLD_MARKER } from "./node-too-old.js";
 
 export const COUNTS_FILE = "counts.json";
 /** Replaces where counts go; empty sends them nowhere. The installer reads the same variable. */
 export const COUNTS_URL_ENV = "RELAY_COUNTS_URL";
-/** Written by the Node version guard in cli.ts, which cannot load this module, and counted by the next run. */
-export const NODE_TOO_OLD_MARKER = "node-too-old.json";
 
 export const COUNTS_OUTBOX_CAP = 200;
 export const COUNTS_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;

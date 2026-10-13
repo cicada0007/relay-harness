@@ -109,6 +109,7 @@ import {
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
+import { countBlocked } from "../core/counts/sender.js";
 import { checkQueuePlan } from "../core/queue/plan-gate.js";
 import {
 	type Ceiling,
@@ -1712,7 +1713,11 @@ async function runForeground(
 			worktreesDir: join(dir, "worktrees"),
 			...(identity.github ? { fullName: identity.github } : {}),
 			events,
-			onTaskEvent: (task, event) => runner.recordTaskEvent(task, event),
+			onTaskEvent: (task, event) => {
+				// D-72: a task the queue had to park.
+				if (event.type === "task.parked") countBlocked("TASK_PARKED");
+				runner.recordTaskEvent(task, event);
+			},
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
 			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
 			...(learningAblation ? { learningAblation: true } : {}),

@@ -13,6 +13,7 @@ import {
 	CLAUDE_CODE_LOGOUT_QUESTION,
 	CLAUDE_NOT_SIGNED_IN,
 	CLAUDE_PLAN_NOTICE,
+	ClaudePlanAuthError,
 	type ClaudeInteractiveRunner,
 	claudePlanSignedInLine,
 	defaultClaudeInteractiveRunner,
@@ -29,6 +30,8 @@ import {
 	CLAUDE_PLAN_PROVIDER,
 	CLAUDE_PLAN_PROVIDER_NAME,
 } from "../../core/claude-plan/provider.js";
+import { claudeSignInBlocker } from "../../core/counts/codes.js";
+import { countBlocked } from "../../core/counts/sender.js";
 import { getModelCatalogCachePath } from "../../core/model-catalog-cache.js";
 import type { ModelRegistry } from "../../core/model-registry.js";
 import {
@@ -576,6 +579,8 @@ export class ProviderAuthFlows {
 			if (check.outcome === "ok") {
 				return { check, note: providerCheckHeadline(check), next: "continue" };
 			}
+			// D-72: signed in, and the test request the person is now looking at did not pass.
+			countBlocked("PROVIDER_CHECK_FAILED");
 
 			const kept = `The ${providerName} ${credential} is still saved; nothing was removed.`;
 			const lines = [
@@ -907,6 +912,9 @@ export class ProviderAuthFlows {
 				closeDialog();
 				return { status: "cancelled" };
 			}
+			// D-72: the ChatGPT plan's sign-in, or an app's, did not finish. Other providers are counted by first run.
+			if (providerId === "openai-codex" && !signedIn) countBlocked("CHATGPT_SIGNIN_FAILED");
+			else if (providerId.startsWith("mcp:")) countBlocked("MCP_SIGNIN_FAILED");
 			// The failure screen is for a sign-in that did not finish. After it finished, the dialog may be gone already.
 			if (kind !== "provider" || signedIn) {
 				closeDialog();
@@ -985,6 +993,7 @@ export class ProviderAuthFlows {
 		const name = CLAUDE_PLAN_PROVIDER_NAME;
 		const title = "Claude Pro/Max";
 		if (!claudePlan) {
+			countBlocked("CLAUDE_SIGNIN_NO_TERMINAL");
 			this.host.showError(`Signing in with your Claude account needs a terminal: run ${CLAUDE_PLAN_LOGIN_COMMAND}.`);
 			return { status: "failed" };
 		}
@@ -1059,6 +1068,7 @@ export class ProviderAuthFlows {
 			if (dialog.signal.aborted) return { status: "cancelled" };
 			const errorMsg = scrubSecrets(describeClaudePlanFailure(error));
 			if (errorMsg === "Login cancelled") return { status: "cancelled" };
+			countBlocked(claudeSignInBlocker(error instanceof ClaudePlanAuthError ? error.code : undefined));
 			this.host.showError(errorMsg);
 			return { status: "failed" };
 		}
@@ -1081,6 +1091,7 @@ export class ProviderAuthFlows {
 			progress("Checking that Claude is ready…");
 			const check = await checkProvider(CLAUDE_PLAN_PROVIDER, { signal: dialog.signal }).catch(() => undefined);
 			if (dialog.signal.aborted || !check || check.outcome === "ok") return check;
+			countBlocked(check.error === CLAUDE_NOT_SIGNED_IN ? "CLAUDE_SIGNIN_NOT_SIGNED_IN" : "PROVIDER_CHECK_FAILED");
 			if (check.error === CLAUDE_NOT_SIGNED_IN) {
 				const choice = await dialog.showConnectionTestFailed(
 					[theme.fg("error", `${CLAUDE_NOT_SIGNED_IN} Press Enter to open the sign-in page.`)],
