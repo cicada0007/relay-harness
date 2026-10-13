@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.114] - 2026-10-14
+
+- Added anonymous usage counts: every machine, signed in or not, sends relayevals.com a few counts (the Relay version, the OS family, each day a person sends a prompt or starts a queue run, with the spend rounded down to whole dollars and how models are paid for, first-run progress, spend milestones, the $20 sign-in moments, and which errors stopped it), named by a hash of a random install id, never joined to a Relay account and never carrying code, prompts, files or repositories. They wait in `~/.relay/agent/counts.json` and are sent in the background; `DO_NOT_TRACK=1`, `RELAY_TELEMETRY=0`, `telemetry.enabled: false` or offline mode send nothing.
+- Added one count from the installer when it ends, installed or the step that failed (Ctrl+C sends it in the background and still exits at once), with one line saying so; it creates the install id Relay then reuses, and honours the same switches.
+- Added a one-time notice of the counts, under the first-run welcome or as a note in the chat.
+- Fixed session costs no longer reaching a signed-in account when telemetry was turned off: the two are separate channels, as the settings docs said.
+- Changed `relay login --help`, the settings and plans docs and the README, which said a machine that is not signed in sends nothing, to say Relay sends only anonymous counts.
+
 ## [0.6.113] - 2026-10-13
 
 - Added "sign in after $20 of work": Relay stays free, and asks for a free account once a machine has done $20 of model work through it. The count is kept on the machine in `~/.relay/agent/spend.json` at the list price the footer shows, the same with telemetry off, and past sessions are added up once in the background; a machine already past $20 gets seven days with one reminder a day. A chat shows `$<n> of $20 before sign-in` from $10, a heads-up once at $15, and at $20 keeps a new prompt and asks you to sign in with GitHub, sending it the moment you are back. Work in progress always finishes, and nobody is held up while relayevals.com is not answering.
