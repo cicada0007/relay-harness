@@ -182,6 +182,10 @@ export const RUN_ERROR_NEED = "Look into the error that stopped the run: ";
 
 export function needsYou(data: ReportData): NeedsItem[] {
 	const items: NeedsItem[] = [];
+	// What the caller says comes before anything else: the next run waits on it (D-71).
+	for (const line of data.needsFirst ?? []) {
+		items.push({ kind: "run", text: line });
+	}
 	// First, because it qualifies every "verified" below it (REPO-03).
 	for (const entry of data.notGates ?? []) {
 		items.push({ kind: "unverified", text: notGateLine(entry, data.base) });

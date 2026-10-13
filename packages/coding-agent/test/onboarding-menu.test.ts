@@ -6,6 +6,7 @@ import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
 import type { RelaySignInAction } from "../src/modes/interactive/components/relay-sign-in.js";
+import { machineWord } from "../src/modes/interactive/components/spend-gate-panel.js";
 import { type OnboardingStep, onboardingSteps } from "../src/modes/interactive/onboarding-steps.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { createHarness, type Harness } from "./suite/harness.js";
@@ -164,13 +165,17 @@ describe("OnboardingMenuComponent", () => {
 		});
 		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
 		expect(flat).toContain("▶ 04 Relay account");
-		expect(flat).toContain("Sign in to Relay");
+		// D-71: the step says the account is not needed to start, and is asked for after $20 of work.
+		const machine = machineWord();
+		expect(flat).toContain("Your Relay account");
 		expect(flat).toContain(
-			"Optional. Links this machine to your Relay account, so your plan and machines show up at relayevals.com.",
+			`You don't need one to start. Relay is free. Once you've done $20 of work on this ${machine}, we'll ask you to sign in with GitHub. Or do it now and never think about it again.`,
 		);
-		expect(flat).toContain("counts and money, never your code");
-		expect(flat).toContain("Sign in with GitHub");
-		expect(flat).toContain("Skip for now");
+		expect(flat).toContain(
+			`We see this ${machine}'s name and what each session cost. Never your code or your prompts.`,
+		);
+		expect(flat).toContain("Sign in with GitHub now");
+		expect(flat).toContain("Later");
 		// Esc skips this one step here; it is not the "not now" that ends first run, and Ctrl+C leaves first run instead.
 		expect(flat).not.toContain("not now");
 		expect(flat).toContain("Esc skip");

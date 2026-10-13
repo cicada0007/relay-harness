@@ -10,6 +10,11 @@ import type { TestRecord } from "./junit.js";
 
 export interface ReportData {
 	title: string;
+	/**
+	 * Lines the caller puts at the top of Needs you, ahead of anything the run itself asks for: the harness's "sign in
+	 * before your next run" once a run ended with the machine waiting for a sign-in (D-71).
+	 */
+	needsFirst?: readonly string[];
 	runId: string;
 	/** How the repository is named, for example `acme/lib`. */
 	repo: string;

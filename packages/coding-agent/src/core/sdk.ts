@@ -394,6 +394,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		teamRole,
 		refreshPlan: options.refreshPlan,
 		plannerAwaitsPlan,
+		spendGate: options.spendGate ?? "auto",
 	});
 	sessionRef.current = session;
 	const extensionsResult = resourceLoader.getExtensions();

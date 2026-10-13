@@ -1517,3 +1517,36 @@ Decided 11 Oct 2026, from the runners contract's second part (release 0.6.112).
 - **The panel's timeline** says "Checks ran on GitHub Actions (relay-checks.yml) in 1m 35s"; its bundle is rebuilt with it.
 
 **Consequence.** The team's workflow sees the commit before Relay has verified it: a workflow that deploys on `workflow_dispatch` would deploy unverified work, so the docs' example only checks. The workflow's minutes and secrets are the team's, on GitHub.
+
+## 2026-10-13
+
+### D-71 Sign in after $20 of work
+
+Decided 13 Oct 2026, from the sign-in contract's harness half (section A), approved by the founder with its copy.
+
+**Context.** Relay is free and stays free. A machine that is never signed in is a person we can never reach, and the founder chose to ask for a free account once a machine has done $20 of model work through Relay, counted on the machine and sent nowhere.
+
+**Decision.**
+- **The count.** `<agentDir>/spend.json` (0600, written atomically under a `proper-lockfile` lock, so every Relay process adds to one total): `{v, totalUsd, countedSince, backfilledAt, graceUntil?, headsUpShownAt?, lastReminderAt?, checkInsPausedAt?, checkInsNoticeAt?}`. Each priced assistant message adds its list-price `usage.cost.total`, and on the Claude plan route the SDK's own overhead beside it, as the message ends in `AgentSession`: the footer's number. Chats, subagents, check-ins and queue attempts count alike, with telemetry on or off.
+- **One rule.** `spendGateState()` in `core/relay-account/spend.ts`: free under $10 or signed in; `footer` from $10 (`SPEND_FOOTER_USD`); `headsUp` from $15; `grace` past $20 (`SPEND_GATE_USD`, the one threshold) while `now < graceUntil`; `gated` after. Signing in removes the gate, and signing out brings it back, since the state reads the account each time.
+- **The backfill**, once, on the first start that counts (not in the daemon): past session files only, in the background, three seconds at most, skipping caches, runtimes and worktrees. A machine it finds already past $20 gets `graceUntil = now + 7 days`, with the reminder at most once a day.
+- **The gate is asked where a person starts something**, never inside a turn: a prompt submitted in the chat; `relay -p` and `--mode json` at start; an ACP `session/prompt`; an SDK program's `prompt()`; `checkQueuePlan` for a new run. A reply, an agent's follow-up turns, automatic compaction, retries and a run already working always finish.
+- **Who is there.** A person is present when stdin or stdout is a terminal and `CI` is not set; an editor's ACP client always is. Present: two lines and exit code 5 (`SPEND_GATE_EXIT_CODE`). Not present, and RPC mode: one warning on stderr, once per process, and the run goes on.
+- **Offline** is the model catalogue's own record: its last hourly attempt at relayevals.com failed and nothing has answered since. Relay makes no request of its own to find out. Offline, nothing is held up, and the chat says so once.
+- **The chat.** The footer line rides on the location line, in amber. The heads-up and the grace reminder show after a reply ends; the gate when a new prompt is sent, which is saved and goes out by itself after the sign-in, through the same device flow as `/account login`. Signing in from another terminal or `/account login` sends it too.
+- **The device flow** sends `reason` (`spend-gate`, `heads-up`, `grace`, `first-run`, `login`) in `/api/device/start`, only when the person chose to sign in.
+
+**Where code reality changed the contract.**
+- **No double counting, by construction.** Each session counts its own messages once, as each ends; queue attempts are sessions like any other, and the queue's event logs, which repeat the same costs, are never read. The backfill reads only session files and only messages timestamped before `countedSince`; a ledger created by a message starts counting 1 ms before that message, so the backfill never reads it again.
+- **Who counts.** A session with an agent directory counts, and so does an SDK program's session (`spendGate: "auto"`); a subagent counts when its parent does. A test's in-memory session counts nothing (`countSpend`).
+- **Calls outside the session's messages are not counted**, since the footer does not show them either; a side question (`/btw`) is one. A side question is still a new request, so it waits for the sign-in like a prompt and is asked again in its pane afterwards.
+- **`--offline` (`RELAY_OFFLINE`) keeps the gate.** It is a choice not to ask, listed with telemetry off, never a sign the site is gone; only the catalogue's last real attempt decides.
+- **The SDK and services.** `createAgentSession` defaults to `spendGate: "auto"` and throws the exported `SpendGateRefusal`; Relay's own modes build sessions from services, which default to `"off"` and ask the gate where they start work.
+- **ACP** refuses with its own authentication-required code (`-32000`) and the two lines as the message; a plain error became "Internal error" in the editor.
+- **The queue.** Only a new run is refused; `relay queue add` is not, and the queue waits where it was left. The Needs you line goes first in a run report written while the gate holds, through a new `needsFirst` on the supervisor's report.
+- **Check-ins** are held back in `promptHeartbeat`, which records it, and the next chat says once that they are waiting.
+- **Copy the contract did not write.** The heads-up says the whole dollars actually reached, which is more than $15 when one reply crosses it. The grace footer uses the gated line. The panel also has a no-browser variant ("Open the page on any device, enter the code and approve it there. Then come back here.") and a failure state ("Sign in to keep going", the reason, "[Enter] Try again   [Esc] Not now"). After the sign-in: "Pro is free for 14 days whenever you want it: run relay upgrade." The sign-in screen's "Skip for now" is "Not now", and its subtitle "Free. Required after $20 of model spend on this machine." Start failures no longer say Relay works without an account. The panel's Get started sign-in sends `first-run`.
+- **The site's schema is strict.** Today's `/api/device/start` refuses an unknown field with a 400 before the nonce is spent, so a `reason` it does not know would fail the sign-in. The client asks again without `reason`, then without the label, as it already did for the label. The website's half must land for reasons to be recorded; nothing breaks before it does.
+- **Where the panels live.** The notes and the gate sit in the prompt-context area right above the editor, with the recap and side questions, and take focus; any other key hands focus back to the editor with that key typed.
+
+**Consequence.** A machine past $20 that is not signed in cannot start new model work from a terminal until it signs in, and anything already running finishes. The total stays on the machine: a machine that is not signed in still sends nothing about its person or their work. The count is list price, so a Claude or ChatGPT plan reaches $20 by the same measure as an API key.

@@ -92,6 +92,11 @@ export interface AgentSessionCreationOptions {
 	initialGoal?: { objective: string; tokenBudget?: number };
 	/** Subagents may use only the session's model (D-46). */
 	fixedModel?: boolean;
+	/**
+	 * Sign in after $20 of work (D-71) for a session an SDK program drives: `createAgentSession` defaults to `"auto"`.
+	 * Relay's own modes ask the gate where they start work, so a session built from services defaults to `"off"`.
+	 */
+	spendGate?: "auto" | "off";
 }
 
 export interface CreateAgentSessionFromServicesOptions extends AgentSessionCreationOptions {
@@ -296,6 +301,7 @@ export async function createAgentSessionFromServices(
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		refreshPlan: options.refreshPlan,
+		spendGate: options.spendGate ?? "off",
 	});
 	if (result.session.rlmDepth === 0 && !options.telemetryDisabled) {
 		installAgentTelemetry(result.session, {

@@ -234,6 +234,14 @@ import {
 	reviewAutoRefine,
 } from "./refinement/index.js";
 import { cachedPlan, type PlanLimits } from "./relay-account/plan.js";
+import {
+	addSpend,
+	checkInMayStart,
+	personPresent,
+	spendGateRefusalLines,
+	spendGateWarning,
+	spendRunDecision,
+} from "./relay-account/spend.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
 import { retriesUnattended, retryDelayMs, unattendedRetryLimit } from "./retry-schedule.js";
@@ -425,6 +433,12 @@ export class CompactionSkippedError extends Error {}
 /** Thrown when a session_before_refine extension skips the refinement round. */
 export class RefineSkippedError extends Error {}
 
+/** A new prompt refused while the machine waits for a sign-in (D-71). Its message is the two lines to show. */
+export class SpendGateRefusal extends Error {}
+
+/** The no-one-is-here warning is said once per process, however many sessions it runs. */
+let spendGateWarned = false;
+
 export interface AgentSessionConfig {
 	agent: Agent;
 	sessionManager: SessionManager;
@@ -502,6 +516,19 @@ export interface AgentSessionConfig {
 	 * the whole task (D-46). Default: false.
 	 */
 	fixedModel?: boolean;
+	/**
+	 * Sign in after $20 of work (D-71), for a session an SDK program drives: `"auto"` refuses a new prompt with
+	 * `SpendGateRefusal` while the gate holds and a person is at a terminal, and warns once on stderr when nobody is.
+	 * Relay's own modes and the queue ask the gate where they start work, so their sessions leave this `"off"`, the
+	 * default.
+	 */
+	spendGate?: "auto" | "off";
+	/**
+	 * Adds this session's priced messages to the machine's count (D-71). Default: when the session has an agent
+	 * directory of its own or an SDK program drives it; a subagent counts when its parent does. A test's in-memory
+	 * session counts nothing.
+	 */
+	countSpend?: boolean;
 	/**
 	 * The team role this session's model was chosen for (D-60): a new session planning on the decider tier, or a child
 	 * running on a worker tier. A refused model is then replaced by the role's next candidate. Unset when a person chose
@@ -1205,6 +1232,8 @@ export class AgentSession {
 	private _includeGoals: boolean;
 	private _includeCompactSkill: boolean;
 	private _rlmHeartbeatController?: AgentRlmHeartbeatController;
+	private readonly _spendGate: "auto" | "off";
+	private readonly _countSpend: boolean;
 	private _agentMessageController?: AgentSessionMessageController;
 	private _agentObserveController?: AgentObserveController;
 	private _mcpManager?: McpManager;
@@ -1327,6 +1356,8 @@ export class AgentSession {
 		this._customTools = config.customTools ?? [];
 		this._cwd = config.cwd;
 		this._agentDir = config.agentDir;
+		this._spendGate = config.spendGate ?? "off";
+		this._countSpend = config.countSpend ?? (config.agentDir !== undefined || this._spendGate === "auto");
 		this._modelRegistry = config.modelRegistry;
 		this._extensionRunnerRef = config.extensionRunnerRef;
 		this._initialActiveToolNames = config.initialActiveToolNames;
@@ -3799,6 +3830,15 @@ export class AgentSession {
 						usage: overhead,
 					});
 				}
+				// D-71: the machine's count towards sign-in, at the list price the footer shows, telemetry or not. Each
+				// session counts its own messages as they end, so a subagent's cost later added to its parent's message
+				// is never counted twice.
+				if (this._countSpend) {
+					addSpend((assistantMsg.usage?.cost?.total ?? 0) + (overhead?.cost.total ?? 0), {
+						...(this._agentDir ? { agentDir: this._agentDir } : {}),
+						at: assistantMsg.timestamp,
+					});
+				}
 				if (assistantMsg.stopReason !== "error") {
 					addAutonomousUsage(this._autonomousState, assistantMsg.usage);
 				}
@@ -4728,11 +4768,24 @@ export class AgentSession {
 	 * @throws Error if no model selected or no API key available (when not streaming)
 	 */
 	async prompt(text: string, options?: PromptOptions): Promise<void> {
+		this._checkSpendGate();
 		return this._prompt(text, options);
 	}
 
 	async promptUntilAccepted(text: string, options?: PromptOptions): Promise<void> {
+		this._checkSpendGate();
 		return this._prompt(text, { ...options, returnAfterAccepted: true });
+	}
+
+	/** D-71: a new prompt from an SDK program, while the gate holds. Never asked of a session's own follow-ups. */
+	private _checkSpendGate(): void {
+		if (this._spendGate !== "auto") return;
+		const decision = spendRunDecision(personPresent(), this._agentDir ? { agentDir: this._agentDir } : {});
+		if (decision === "refuse") throw new SpendGateRefusal(spendGateRefusalLines().join("\n"));
+		if (decision === "warn" && !spendGateWarned) {
+			spendGateWarned = true;
+			process.stderr.write(`${spendGateWarning()}\n`);
+		}
 	}
 
 	async promptAndWait(text: string, options?: PromptOptions): Promise<void> {
@@ -4830,6 +4883,8 @@ export class AgentSession {
 	}
 
 	async promptHeartbeat(job: AgentCronJob, options?: PromptOptions): Promise<void> {
+		// D-71: scheduled check-ins wait while the machine waits for a sign-in; the next chat says so once.
+		if (this._countSpend && !checkInMayStart(this._agentDir ? { agentDir: this._agentDir } : {})) return;
 		const message = createHeartbeatPromptMessage(job);
 		await this._promptInjectedMessage(job.prompt, message, {
 			...options,
@@ -9914,6 +9969,7 @@ export class AgentSession {
 			rlmParentAgent: options.parentSession.sessionName ?? options.parentSession.sessionId,
 			sessionStartEvent: { type: "session_start", reason: "startup" },
 			fixedModel: options.fixedModel,
+			countSpend: this._countSpend,
 		});
 		if (child.sessionName !== options.sessionName) {
 			try {

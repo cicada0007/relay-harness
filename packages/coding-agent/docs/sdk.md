@@ -195,6 +195,8 @@ interface PromptOptions {
 }
 ```
 
+A session from `createAgentSession()` follows [sign in after $20 of work](plans.md#sign-in-after-20-of-work): its priced messages count towards the machine's total, and on a machine past $20 that is not signed in, `prompt()` throws `SpendGateRefusal` (exported from the package; its message is two lines to show) when a person is at a terminal, and writes one warning to stderr when nobody is. `spendGate: "off"` leaves both to your program; a session given an `agentDir` still counts.
+
 `preflightResult` is called once per `prompt()` invocation:
 
 - `true` when the prompt was accepted, queued, or handled immediately

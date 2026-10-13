@@ -236,7 +236,7 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		await vi.waitFor(() => expect(menu.getActiveStep()).toBe("ready"));
 	}
 
-	/** "Skip for now", the second choice on the Relay account step. */
+	/** "Later", the second choice on the Relay account step. */
 	function skipRelay(first: Start): void {
 		first.menu().handleInput("\x1b[B");
 		first.menu().handleInput("\r");
@@ -403,8 +403,8 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 			const first = await start(false);
 			await walkTo(first, "relay");
 			const flat = screen(first);
-			expect(flat).toContain("Sign in with GitHub");
-			expect(flat).toContain("Skip for now");
+			expect(flat).toContain("Sign in with GitHub now");
+			expect(flat).toContain("Later");
 			skipRelay(first);
 			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
 			expect(screen(first)).toContain("Relay account not signed in; /account login signs in later");
@@ -445,7 +445,7 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 			await vi.waitFor(() => expect(screen(first)).toContain("Sign-in was refused"));
 			expect(first.menu().getActiveStep()).toBe("relay");
 			expect(screen(first)).toContain("Try again");
-			expect(screen(first)).toContain("Skip for now");
+			expect(screen(first)).toContain("Not now");
 			skipRelay(first);
 			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("ready"));
 			await vi.waitFor(() => expect(screen(first)).toContain("Sign-in was refused"));

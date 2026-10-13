@@ -9,6 +9,7 @@ export {
 	type AgentSessionEventListener,
 	type ModelCycleResult,
 	type PromptOptions,
+	SpendGateRefusal,
 } from "./core/agent-session.js";
 // Auth and model registry
 export {

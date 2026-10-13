@@ -129,6 +129,7 @@ import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
+import { spendGateHolds, spendGateNeedsYou, spendGateState } from "../core/relay-account/spend.js";
 import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
 import { cachedTeamPolicy } from "../core/relay-account/team-policy.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
@@ -315,6 +316,8 @@ export async function writeRunReport(input: {
 		...(input.now === undefined ? {} : { finishedAt: input.now }),
 		...(input.error ? { error: input.error } : {}),
 		readLearning: async (task) => readTaskLearning(task.sessionFile, input.startedAt),
+		// D-71: a run that ended with the machine waiting for a sign-in says so first; the next run waits for it.
+		...(spendGateHolds(spendGateState()) ? { needsFirst: [spendGateNeedsYou()] } : {}),
 	});
 }
 

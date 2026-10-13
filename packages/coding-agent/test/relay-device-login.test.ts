@@ -223,6 +223,52 @@ describe("startDeviceLogin", () => {
 		expect(calls[0]?.body).toEqual({});
 	});
 
+	it("says why the sign-in started, and asks again without it, then without the label, of a stricter server (D-71)", async () => {
+		/* Today's site refuses a field it does not know with a 400 that comes before the nonce is spent. The reason
+		   goes first, so a site that knows the label but not the reason still gets the label. */
+		for (const reason of ["spend-gate", "heads-up", "grace", "first-run", "login"] as const) {
+			const { ports, calls } = fakePorts([
+				{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+				{ status: 200, body: { device_code: "dc", user_code: "RLAY-A1B2-C3D4" } },
+			]);
+			await startDeviceLogin(
+				loadOrCreateProducerIdentity(scratchKey()),
+				ports,
+				new AbortController().signal,
+				reason,
+			);
+			expect((calls[1]?.body as Record<string, unknown>).reason).toBe(reason);
+		}
+		const { ports, calls } = fakePorts([
+			{ status: 200, body: { nonce: "nonce-value-long-enough" } },
+			{ status: 400, body: { error: "invalid_request" } },
+			{ status: 400, body: { error: "invalid_request" } },
+			{ status: 200, body: { device_code: "dc", user_code: "RLAY-A1B2-C3D4" } },
+		]);
+		const outcome = await startDeviceLogin(
+			loadOrCreateProducerIdentity(scratchKey()),
+			ports,
+			new AbortController().signal,
+			"spend-gate",
+		);
+		expect(outcome.kind).toBe("started");
+		expect(
+			calls
+				.slice(1)
+				.map((call) => [
+					(call.body as Record<string, unknown>).reason ?? null,
+					(call.body as Record<string, unknown>).machine_label ?? null,
+				]),
+		).toEqual([
+			["spend-gate", "Dana's MacBook Pro.local"],
+			[null, "Dana's MacBook Pro.local"],
+			[null, null],
+		]);
+		expect(new Set(calls.slice(1).map((call) => (call.body as Record<string, unknown>).nonce))).toEqual(
+			new Set(["nonce-value-long-enough"]),
+		);
+	});
+
 	it("asks again without the label when an older server refuses a field it does not know", async () => {
 		/* The server's schema is strict, and one from before the label answers
 		   400 — before it spends the nonce. The same request without the label is

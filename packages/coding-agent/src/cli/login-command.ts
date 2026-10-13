@@ -79,7 +79,7 @@ export async function runLoginCommand(args: string[], options: LoginCommandOptio
 
 	log("Sign in to Relay");
 	log(
-		`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
+		`Free, and asked for once this machine has done $20 of work: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
 	);
 	// The privacy sentence the sign-in screen inside relay says too.
 	log("Signing in reports what each session costs to your account: counts and money, never your code.");
@@ -87,7 +87,7 @@ export async function runLoginCommand(args: string[], options: LoginCommandOptio
 	const outcome = await (options.signIn ?? (() => signInHere(env)))();
 	if (outcome.kind !== "linked") {
 		// Why it failed is already on screen, from the sign-in itself; q stopping it needs no reason.
-		error(`Not signed in. Run \`${APP_NAME} login\` to try again; ${APP_NAME} works without it.`);
+		error(`Not signed in. Run \`${APP_NAME} login\` to try again.`);
 		return 1;
 	}
 	// "Signed in to Relay as @login." is the sign-in's own last line.

@@ -48,6 +48,7 @@ import {
 	UNREACHABLE_LINE,
 	upgradeLine,
 } from "../relay-account/plan.js";
+import { spendGateHolds, spendGateQueueRefusal, spendGateState } from "../relay-account/spend.js";
 import { refreshTeamPolicyInBackground } from "../relay-account/team-policy.js";
 
 /**
@@ -92,6 +93,12 @@ export interface QueueWork {
  * needs the same answer for the router and for sandbox checks.
  */
 export async function checkQueuePlan(work: QueueWork): Promise<PlanState> {
+	/* SIGN IN AFTER $20 OF WORK (D-71). A new run waits for a sign-in once this machine has done $20 of work without
+	   one, whichever door it comes through; a run already working finishes. Adding work is never refused: the queue
+	   waits where it was left. Offline, the run goes ahead, and the rule waits until relayevals.com answers. */
+	if (work.what === "run" && spendGateHolds(spendGateState({ agentDir: work.agentDir }))) {
+		throw new PlanRefusal(spendGateQueueRefusal());
+	}
 	/* AND THE TEAM'S CEILINGS, ASKED FOR AT THE SAME MOMENT (D-64, C13).
 	   LOGIN_BUILD §7.5 asks for a pull "at start and hourly", and this is the
 	   one function every add and every run already passes through — so it is

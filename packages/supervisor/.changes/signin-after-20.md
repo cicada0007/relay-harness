@@ -1,0 +1,1 @@
+- Added a first Needs you item to run reports written while the machine waits for a sign-in after $20 of work: "Sign in before your next run: relay login. One minute with GitHub. Your queue is waiting where you left it."

@@ -381,7 +381,7 @@ describe("relay login", () => {
 
 		expect(run.logs.slice(0, 3)).toEqual([
 			"Sign in to Relay",
-			`Optional: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
+			`Free, and asked for once this machine has done $20 of work: this links this machine to your Relay account, so your plan and machines show up at relayevals.com. To connect a model, run ${APP_NAME} and use /login, or run \`${APP_NAME} login claude\` for a Claude Pro or Max plan.`,
 			"Signing in reports what each session costs to your account: counts and money, never your code.",
 		]);
 		expect(sign?.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
@@ -405,9 +405,7 @@ describe("relay login", () => {
 
 			expect(await runLoginCommand([], run.options)).toBe(1);
 
-			expect(run.errors).toEqual([
-				`Not signed in. Run \`${APP_NAME} login\` to try again; ${APP_NAME} works without it.`,
-			]);
+			expect(run.errors).toEqual([`Not signed in. Run \`${APP_NAME} login\` to try again.`]);
 			expect(run.logs).not.toContain("Next:");
 		}
 		expect(loadRelayAccount()).toBeUndefined();

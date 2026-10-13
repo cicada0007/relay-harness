@@ -26,6 +26,8 @@ Use ACP mode when something external needs to *drive* a session interactively: p
 
 One session per connection is a deliberate limit: Relay's underlying session is fixed at process startup, so a second concurrent session would silently share its conversation, working directory, and model. A second `session/new` is refused rather than pretending to isolate. Start another process for a second session.
 
+Past $20 of work on a machine that is not signed in, `session/prompt` is refused with ACP's authentication-required error (`-32000`), whose message is the two lines `relay -p` prints ([Sign in after $20 of work](plans.md#sign-in-after-20-of-work)). A turn already running finishes.
+
 Likewise `session/prompt` refuses a concurrent turn while one is running, and the working directory cannot be changed after startup — a client-supplied `cwd` that differs from the agent's real one is reported back in `_meta` rather than silently ignored.
 
 ## MCP servers

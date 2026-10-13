@@ -8,11 +8,12 @@
  * queue is in the way and what includes the thing they wanted.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { QueueStore, queueDirFor } from "@relay/supervisor";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getModelCatalogCachePath } from "../src/core/model-catalog-cache.js";
 import {
 	busyQueues,
 	checkQueuePlan,
@@ -21,6 +22,7 @@ import {
 	unattendedRefusal,
 } from "../src/core/queue/plan-gate.js";
 import { PLAN_LIMITS } from "../src/core/relay-account/plan.js";
+import { spendGateQueueRefusal, spendLedgerPath } from "../src/core/relay-account/spend.js";
 import { cacheRelayPlan } from "./utilities.js";
 
 const dirs: string[] = [];
@@ -289,5 +291,48 @@ describe("a signed-in machine that could not reach Relay", () => {
 		await expect(
 			checkQueuePlan({ agentDir, home, repo: repo("acme", "here"), what: "run", unattended: true, door: "remote" }),
 		).rejects.toMatchObject({ message: unattendedRefusal(PLAN_LIMITS.free, "offline", "remote") });
+	});
+});
+
+describe("sign in after $20 of work (D-71)", () => {
+	function gatedAgentDir(totalUsd = 25): string {
+		const agentDir = scratchHome();
+		const since = new Date(Date.now() - 86_400_000).toISOString();
+		writeFileSync(
+			spendLedgerPath(agentDir),
+			JSON.stringify({ v: 1, totalUsd, countedSince: since, backfilledAt: since }),
+		);
+		return agentDir;
+	}
+
+	it("refuses a new run at every door, never new work, and says the queue is waiting", async () => {
+		const agentDir = gatedAgentDir();
+		const work = { agentDir, home: scratchHome(), repo: repo("acme", "here") };
+
+		for (const door of ["terminal", "panel", "remote"] as const) {
+			for (const unattended of [false, true]) {
+				const refused = checkQueuePlan({ ...work, what: "run", unattended, door });
+				await expect(refused).rejects.toBeInstanceOf(PlanRefusal);
+				await expect(refused).rejects.toMatchObject({ message: spendGateQueueRefusal() });
+			}
+		}
+		expect((await checkQueuePlan({ ...work, what: "add" })).plan.plan).toBe("free");
+	});
+
+	it("lets the run go while relayevals.com does not answer, below $20, and once signed in", async () => {
+		const offline = gatedAgentDir();
+		mkdirSync(join(offline, "catalog"), { recursive: true });
+		writeFileSync(
+			getModelCatalogCachePath(offline),
+			JSON.stringify({ version: 1, url: "https://x.test", checkedAt: Date.now() - 60_000, fetchedAt: 0 }),
+		);
+		const under = gatedAgentDir(19.99);
+		const signedIn = gatedAgentDir();
+		cacheRelayPlan(signedIn, "pro");
+		for (const agentDir of [offline, under, signedIn]) {
+			await expect(
+				checkQueuePlan({ agentDir, home: scratchHome(), repo: repo("acme", "here"), what: "run" }),
+			).resolves.toBeDefined();
+		}
 	});
 });

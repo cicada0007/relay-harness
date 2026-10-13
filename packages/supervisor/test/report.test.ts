@@ -622,6 +622,13 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		});
 	});
 
+	it("puts what the caller says first under Needs you: the sign-in a run waits on (D-71)", () => {
+		const line =
+			"Sign in before your next run: relay login. One minute with GitHub. Your queue is waiting where you left it.";
+		expect(needsYou(report({ needsFirst: [line] }))[0]).toEqual({ kind: "run", text: line });
+		expect(renderReport(report({ needsFirst: [line] }), "r").text).toContain(`## Needs you\n\n- [ ] ${line}`);
+	});
+
 	it("counts sandboxes in a run report, and says why checks fell back to this machine (D-50)", () => {
 		const base = reportTask();
 		const sandboxed = reportTask({

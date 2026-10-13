@@ -45,6 +45,12 @@ export interface RelaySignInOptions {
 	subtitle?: string;
 	/** The skip hint names Esc alone: in first run the interrupt key leaves the whole setup part-way instead. */
 	escapeOnlyHint?: boolean;
+	/** In place of "Sign in to Relay" (first run's "Your Relay account"). */
+	title?: string;
+	/** In place of the privacy line on the first screen. */
+	idleLines?: readonly string[];
+	/** The first screen's two choices, in place of "Sign in with GitHub" and "Not now". */
+	idleChoices?: { signIn: string; skip: string };
 }
 
 interface Choice {
@@ -54,12 +60,16 @@ interface Choice {
 
 const RESERVED_BASE_ROWS = 7;
 
-function choicesFor(state: RelaySignInState, openBrowser = true): Choice[] {
+function choicesFor(
+	state: RelaySignInState,
+	openBrowser = true,
+	idleChoices: { signIn: string; skip: string } = { signIn: "Sign in with GitHub", skip: "Not now" },
+): Choice[] {
 	switch (state.phase) {
 		case "idle":
 			return [
-				{ label: "Sign in with GitHub", action: "sign-in" },
-				{ label: "Skip for now", action: "skip" },
+				{ label: idleChoices.signIn, action: "sign-in" },
+				{ label: idleChoices.skip, action: "skip" },
 			];
 		case "starting":
 			return [{ label: "Cancel", action: "cancel" }];
@@ -83,7 +93,7 @@ function choicesFor(state: RelaySignInState, openBrowser = true): Choice[] {
 		case "failed":
 			return [
 				{ label: state.codeEnded ? "Get a new code" : "Try again", action: "sign-in" },
-				{ label: "Skip for now", action: "skip" },
+				{ label: "Not now", action: "skip" },
 			];
 	}
 }
@@ -98,6 +108,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private readonly viewport: MenuViewportProvider;
 	private readonly getHeaderRows: () => number;
 	private readonly openBrowser: boolean;
+	private readonly idleLines: readonly string[] | undefined;
+	private readonly idleChoices: { signIn: string; skip: string } | undefined;
 	private listLayout = getMenuListLayout({
 		preferredVisibleItems: 2,
 		reservedRows: RESERVED_BASE_ROWS,
@@ -113,12 +125,15 @@ export class RelaySignInComponent extends Container implements Focusable {
 		super();
 		this.state = initial;
 		this.openBrowser = options.openBrowser ?? true;
+		this.idleLines = options.idleLines;
+		this.idleChoices = options.idleChoices;
 		this.viewport = { getRows: options.getRows };
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => 0)) : () => 0;
 
 		this.panel = new MenuPanel({
-			title: "Sign in to Relay",
-			subtitle: options.subtitle ?? "Links this machine to your account. Relay works without it.",
+			title: options.title ?? "Sign in to Relay",
+			// D-71: free, and asked for once this machine has done $20 of work.
+			subtitle: options.subtitle ?? "Free. Required after $20 of model spend on this machine.",
 		});
 		this.addChild(this.panel);
 		if (options.header) this.panel.addChild(options.header);
@@ -161,12 +176,14 @@ export class RelaySignInComponent extends Container implements Focusable {
 		const state = this.state;
 		switch (state.phase) {
 			case "idle":
-				return [
-					theme.fg(
-						"muted",
-						"Signing in reports what each session costs to your account: counts and money, never your code.",
-					),
-				];
+				return this.idleLines
+					? this.idleLines.map((line) => theme.fg("muted", line))
+					: [
+							theme.fg(
+								"muted",
+								"Signing in reports what each session costs to your account: counts and money, never your code.",
+							),
+						];
 			case "starting":
 				return [theme.fg("muted", "Contacting the sign-in service…")];
 			case "waiting": {
@@ -215,8 +232,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private updateLayout(): void {
 		this.listLayout = getMenuListLayout({
 			getRows: this.viewport.getRows,
-			preferredVisibleItems: Math.max(1, choicesFor(this.state, this.openBrowser).length),
-			totalItems: choicesFor(this.state, this.openBrowser).length,
+			preferredVisibleItems: Math.max(1, choicesFor(this.state, this.openBrowser, this.idleChoices).length),
+			totalItems: choicesFor(this.state, this.openBrowser, this.idleChoices).length,
 			reservedRows: RESERVED_BASE_ROWS + this.bodyLines().length + this.getHeaderRows(),
 			comfortableItemRows: 1,
 			compactItemRows: 1,
@@ -225,14 +242,14 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	private updateList(): void {
 		this.listContainer.clear();
-		for (const [index, choice] of choicesFor(this.state, this.openBrowser).entries()) {
+		for (const [index, choice] of choicesFor(this.state, this.openBrowser, this.idleChoices).entries()) {
 			this.listContainer.addChild(new MenuRow({ primary: choice.label, selected: index === this.selectedIndex }));
 		}
 	}
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
-		const choices = choicesFor(this.state, this.openBrowser);
+		const choices = choicesFor(this.state, this.openBrowser, this.idleChoices);
 		// One key for a new code once the last one expired or was declined.
 		if ((keyData === "r" || keyData === "R") && this.state.phase === "failed" && this.state.codeEnded) {
 			this.onAction("sign-in");
