@@ -1,7 +1,7 @@
 {
   "name": "relay-extension-custom-provider-anthropic",
   "private": true,
-  "version": "0.6.114",
+  "version": "0.6.115",
   "type": "module",
   "scripts": {
     "clean": "echo 'nothing to clean'",
