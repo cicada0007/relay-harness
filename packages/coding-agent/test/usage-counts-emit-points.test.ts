@@ -5,11 +5,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Container, type OverlayHandle, type TUI } from "@relay/tui";
+import { type Component, Container, type OverlayHandle, setKeybindings, type TUI } from "@relay/tui";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { runClaudePlanLoginCommand } from "../src/cli/claude-plan-login.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ClaudePlanAuthError } from "../src/core/claude-plan/auth.js";
+import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
 import { checkQueuePlan, PlanRefusal } from "../src/core/queue/plan-gate.js";
 import type { DeviceLoginPorts } from "../src/core/relay-account/device-login.js";
@@ -265,12 +266,17 @@ describe("the Claude plan sign-in", () => {
 			unfocus: vi.fn(),
 			isFocused: () => true,
 		});
+		setKeybindings(new KeybindingsManager());
+		const overlays: Component[] = [];
 		const authStorage = AuthStorage.inMemory();
 		const host: ProviderAuthFlowsHost = {
 			ui: {
 				terminal: { columns: 80, rows: 24 },
 				requestRender: vi.fn(),
-				showOverlay: vi.fn(handle),
+				showOverlay: vi.fn((component: Component) => {
+					overlays.push(component);
+					return handle();
+				}),
 			} as unknown as TUI,
 			modelRegistry: {
 				authStorage,
@@ -296,7 +302,13 @@ describe("the Claude plan sign-in", () => {
 				},
 			},
 		});
-		expect(await withTerminal.connectClaudePlan()).toEqual({ status: "failed" });
+		const failed = withTerminal.connectClaudePlan();
+		// The failure is said in the sign-in dialog; Esc closes it.
+		await vi.waitFor(() =>
+			expect(overlays.at(-1)?.render(80).join("\n")).toContain("Could not sign in to Claude Pro/Max."),
+		);
+		overlays.at(-1)?.handleInput?.("\x1b");
+		expect(await failed).toEqual({ status: "failed" });
 		expect(counts()).toEqual(["relay.blocked:CLAUDE_SIGNIN_NO_TERMINAL", "relay.blocked:CLAUDE_SIGNIN_LOGIN_FAILED"]);
 	});
 });

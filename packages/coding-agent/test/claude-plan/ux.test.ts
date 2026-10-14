@@ -74,6 +74,7 @@ function fakeTui(overlays: Component[]): TUI {
 const screen = (component: Component | undefined): string => stripAnsi(component?.render(100).join("\n") ?? "");
 const ENTER = "\r";
 const DOWN = "\x1b[B";
+const ESC = "\x1b";
 
 let dir: string;
 
@@ -304,17 +305,74 @@ describe("/login", () => {
 		expect(errorMessages).toEqual(["Claude isn't signed in. /login, then Claude Pro/Max, opens the sign-in page."]);
 	});
 
-	it("says a failed sign-in in plain words, and connects nothing", async () => {
+	it("says a failed sign-in in the dialog, where it is seen, and connects nothing", async () => {
 		flag(true);
 		const authStorage = AuthStorage.inMemory();
 		const { ClaudePlanAuthError } = await import("../../src/core/claude-plan/auth.js");
 		const signIn = vi.fn<typeof signInToClaudePlan>(async () => {
 			throw new ClaudePlanAuthError("login_failed", "The Claude sign-in didn't finish. Try again.");
 		});
-		const { host, errorMessages, checkProvider } = claudeHost(authStorage, signIn, []);
-		await expect(new ProviderAuthFlows(host).connectClaudePlan()).resolves.toEqual({ status: "failed" });
+		const { host, overlays, errorMessages, checkProvider } = claudeHost(authStorage, signIn, []);
+		const result = new ProviderAuthFlows(host).connectClaudePlan();
+		// /login's menu stays open over the chat, so the dialog itself says it (14 Oct 2026: it used to go unseen).
+		await vi.waitFor(() => expect(screen(overlays[0])).toContain("Could not sign in to Claude Pro/Max."));
+		const shown = screen(overlays[0]);
+		expect(shown).toContain("The Claude sign-in didn't finish. Try again.");
+		expect(shown).toContain("Try again");
+		expect(shown).toContain("Use an API key instead");
+		expect(shown).not.toContain("Use your Claude account");
+		expect(errorMessages).toEqual([]);
+		overlays[0]?.handleInput?.(ESC);
+		await expect(result).resolves.toEqual({ status: "failed" });
 		expect(errorMessages).toEqual(["The Claude sign-in didn't finish. Try again."]);
 		expect(checkProvider).not.toHaveBeenCalled();
+		expect(authStorage.get(CLAUDE_PLAN_PROVIDER)).toBeUndefined();
+	});
+
+	it("Try again runs the sign-in again from the dialog", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const { ClaudePlanAuthError } = await import("../../src/core/claude-plan/auth.js");
+		const signIn = vi
+			.fn<typeof signInToClaudePlan>()
+			.mockRejectedValueOnce(new ClaudePlanAuthError("status_failed", "Claude didn't answer. Try again."))
+			.mockImplementationOnce(async (options) => {
+				options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+				return connected();
+			});
+		const { host, overlays } = claudeHost(authStorage, signIn, [ok]);
+		const result = new ProviderAuthFlows(host).connectClaudePlan();
+		await vi.waitFor(() => expect(screen(overlays[0])).toContain("Claude didn't answer. Try again."));
+		overlays[0]?.handleInput?.(ENTER);
+		await expect(result).resolves.toMatchObject({ status: "success", providerId: CLAUDE_PLAN_PROVIDER });
+		expect(signIn).toHaveBeenCalledTimes(2);
+	});
+
+	it("when Claude is signed in with an API key, first offers to sign it in with the Claude account", async () => {
+		flag(true);
+		const authStorage = AuthStorage.inMemory();
+		const { ClaudePlanAuthError, CLAUDE_PLAN_SUBSCRIPTION_ONLY } = await import("../../src/core/claude-plan/auth.js");
+		const refusal = `Claude on this computer is set up with an API key, not your Claude account. ${CLAUDE_PLAN_SUBSCRIPTION_ONLY}`;
+		const signIn = vi
+			.fn<typeof signInToClaudePlan>()
+			.mockRejectedValueOnce(new ClaudePlanAuthError("wrong_credential", refusal))
+			.mockImplementationOnce(async (options) => {
+				options.authStorage.set(CLAUDE_PLAN_PROVIDER, { ...CLAUDE_PLAN_CREDENTIAL });
+				return connected("max", { signedInNow: true });
+			});
+		const { host, overlays, openSignInPage } = claudeHost(authStorage, signIn, [ok]);
+		const result = new ProviderAuthFlows(host).connectClaudePlan();
+		await vi.waitFor(() => expect(screen(overlays[0])).toContain("set up with an API key"));
+		const shown = screen(overlays[0]);
+		expect(shown.indexOf("Use your Claude account")).toBeGreaterThan(-1);
+		expect(shown.indexOf("Use your Claude account")).toBeLessThan(shown.indexOf("Try again"));
+		overlays[0]?.handleInput?.(ENTER);
+		await expect(result).resolves.toMatchObject({
+			status: "success",
+			message: "Signed in with your Claude Max plan. Using Claude Sonnet 5.5.",
+		});
+		expect(openSignInPage).toHaveBeenCalledTimes(1);
+		expect(signIn).toHaveBeenCalledTimes(2);
 	});
 
 	it("says a Claude sign-in that could not be saved works for this session only", async () => {
