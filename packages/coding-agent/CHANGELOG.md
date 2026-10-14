@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.116] - 2026-10-14
+
+- Fixed the installer leaving the retired relayevals CLI in charge of `relay`: its old installer had linked `~/.local/bin/relay` to `relayevals` and put that folder first on PATH, so after installing Relay, typing `relay` still started relayevals 0.6.70, and the installer welcomed you anyway. The installer now removes that one link (the `relayevals` command stays), says so, and asks you to open a new terminal window. When somebody else's `relay` comes first on PATH, it is left alone, and the installer names both instead of a welcome.
+
 ## [0.6.115] - 2026-10-14
 
 - Fixed a Claude Pro/Max sign-in from `/login` that failed and looked like it did nothing: the menu stayed over the chat, where the reason was written. The reason is now said in the sign-in dialog, with Try again, Use an API key instead and Close, and, when Claude on the computer is signed in some other way (an API key, a gateway or a cloud provider), Use your Claude account first, which opens the Claude sign-in page and signs in again.
