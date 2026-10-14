@@ -5,7 +5,12 @@
 //     exact export line (it used to exit 1 with no message);
 //   - a prefix this account cannot write to never reaches npm; Relay goes into
 //     ~/.relay/npm-global and the PATH line for that folder is printed;
-//   - with the user folder already on PATH, that case ends in the welcome.
+//   - with the user folder already on PATH, that case ends in the welcome;
+//   - the `relay` link the retired relayevals CLI left first on PATH is removed,
+//     and the welcome says so (it used to start relayevals 0.6.70 after this
+//     install, and the installer welcomed the person anyway);
+//   - somebody else's `relay` first on PATH stays, and the installer names both
+//     instead of welcoming the person to the wrong program.
 // The anonymous count (D-72) goes to a local recorder in the first case and in a
 // checksum failure, and every other run has DO_NOT_TRACK=1: nothing here ever
 // reaches relayevals.com.
@@ -13,7 +18,18 @@
 // has no /dev/tty, which is how `curl ... | sh` in CI and containers runs it.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -146,6 +162,22 @@ function relayVersion(binPath) {
 	return result.status === 0 ? result.stdout.trim() : `exit ${result.status}: ${result.stderr}`;
 }
 
+/** The `relay` a shell with this PATH would start. */
+function firstRelayOnPath(path) {
+	const result = spawnSync("sh", ["-c", "command -v relay"], { env: { PATH: path }, encoding: "utf-8" });
+	return result.stdout.trim();
+}
+
+/** Whether a link exists, even one whose target is gone. */
+function linkExists(path) {
+	try {
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function assertNoRawNpmAdvice(name, output) {
 	check(!output.includes("npm bin -g"), `${name}: output still suggests the removed "npm bin -g"`);
 	check(!/sudo\s+(npm|sh|-)|as root/i.test(output), `${name}: output suggests sudo or running as root`);
@@ -218,6 +250,56 @@ try {
 		);
 		check(run.output.includes("not using that install yet"), `${name}: expected the PATH explanation\n${run.output}`);
 		check(relayVersion(join(prefix, "bin", "relay")) === version, `${name}: relay --version did not print ${version}`);
+		assertNoRawNpmAdvice(name, run.output);
+	}
+
+	{
+		const name = "retired relayevals alias first on PATH";
+		const prefix = join(root, "f", "prefix");
+		const home = join(root, "f", "home");
+		const localBin = join(home, ".local", "bin");
+		// The exact shape the relayevals installer left: its wrapper, and two links to it in ~/.local/bin.
+		const wrapper = join(home, ".relay", "bin", "relayevals");
+		mkdirSync(dirname(wrapper), { recursive: true });
+		mkdirSync(localBin, { recursive: true });
+		writeFileSync(wrapper, "#!/bin/sh\necho 0.6.70\n", { mode: 0o755 });
+		symlinkSync(wrapper, join(localBin, "relay"));
+		symlinkSync(wrapper, join(localBin, "relayevals"));
+		const path = [localBin, join(prefix, "bin"), nodeBin, "/usr/bin", "/bin"].join(":");
+		check(firstRelayOnPath(path) === join(localBin, "relay"), `${name}: the fake alias is not first on PATH`);
+		const run = runInstaller("f", { prefix, prefixOnPath: false, extraPath: [localBin, join(prefix, "bin")] });
+		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
+		check(!linkExists(join(localBin, "relay")), `${name}: the retired relay alias is still there`);
+		check(linkExists(join(localBin, "relayevals")) && existsSync(wrapper), `${name}: removed the relayevals command too`);
+		check(firstRelayOnPath(path) === join(prefix, "bin", "relay"), `${name}: relay does not start this install`);
+		const note = run.output.indexOf("Removed ~/.local/bin/relay. It started the retired relayevals CLI instead of this install.");
+		check(note !== -1, `${name}: expected the removal note\n${run.output}`);
+		check(run.output.includes("Open a new terminal window before you type relay."), `${name}: expected the new-window line\n${run.output}`);
+		check(run.output.includes("Welcome to Relay"), `${name}: expected the welcome\n${run.output}`);
+		check(note < run.output.indexOf("\nNext\n"), `${name}: the removal note must come before Next\n${run.output}`);
+		assertNoRawNpmAdvice(name, run.output);
+	}
+
+	{
+		const name = "another relay first on PATH";
+		const prefix = join(root, "g", "prefix");
+		const otherDir = join(root, "g", "other");
+		const otherBin = join(root, "g", "home", ".local", "bin");
+		mkdirSync(otherDir, { recursive: true });
+		mkdirSync(otherBin, { recursive: true });
+		writeFileSync(join(otherDir, "relay-other"), "#!/bin/sh\necho other\n", { mode: 0o755 });
+		symlinkSync(join(otherDir, "relay-other"), join(otherBin, "relay"));
+		const run = runInstaller("g", { prefix, prefixOnPath: false, extraPath: [otherBin, join(prefix, "bin")] });
+		const installed = join(prefix, "bin", "relay");
+		check(run.status === 0, `${name}: exit ${run.status}\n${run.output}`);
+		check(linkExists(join(otherBin, "relay")), `${name}: removed somebody else's relay`);
+		check(
+			run.output.includes(`Relay is installed at ${installed}, but typing relay starts a different program:\n  ${join(otherBin, "relay")}`),
+			`${name}: expected both paths named\n${run.output}`,
+		);
+		check(!run.output.includes("Welcome to Relay"), `${name}: welcomed the person to the wrong program\n${run.output}`);
+		check(!run.output.includes("Removed "), `${name}: claimed to remove something\n${run.output}`);
+		check(relayVersion(installed) === version, `${name}: relay --version did not print ${version}`);
 		assertNoRawNpmAdvice(name, run.output);
 	}
 

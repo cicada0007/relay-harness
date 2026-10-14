@@ -62,6 +62,7 @@ relay_download_dir=
 relay_bootstrap_kernel_on_install=0
 relay_system_npm_prefix=
 relay_user_npm_prefix=
+relay_retired_alias_removed=
 relay_screen_title=
 relay_screen_status=
 relay_screen_detail=
@@ -136,6 +137,7 @@ main() {
 	download_relay_package "$version" "$tarball_url" "$tarball_path"
 	relay_count_step=INSTALL_NPM_FAILED
 	clear_stale_relay_alias
+	clear_retired_gate_alias
 	install_relay_package "$tarball_path"
 	relay_count_step=INSTALL_BROKEN
 	verify_relay_runs
@@ -158,7 +160,11 @@ main() {
 			print_user_npm_prefix_note
 		fi
 	elif command -v "$relay_cmd" >/dev/null 2>&1; then
-		print_relay_welcome
+		if relay_other=$(relay_shadowing_command); then
+			print_relay_shadowed "$relay_other"
+		else
+			print_relay_welcome
+		fi
 	elif relay_npm_bin=$(relay_npm_bin_dir); then
 		configure_relay_path "$relay_npm_bin" "npm's global bin folder" "Relay: npm global bin folder"
 	else
@@ -170,6 +176,7 @@ main() {
 		printf 'Add the bin folder inside the path printed by "npm prefix -g" to your shell PATH.\n'
 		relay_count_outcome=INSTALL_NOT_ON_PATH
 	fi
+	print_retired_alias_note
 	relay_count_finished=1
 }
 
@@ -261,6 +268,7 @@ print_relay_welcome() {
 	else
 		printf '\nWelcome to Relay. It is installed.\n'
 	fi
+	print_retired_alias_note
 	relay_welcome_width=$((${#relay_cmd} + 6))
 	printf '\nNext\n'
 	printf '  cd your-project\n'
@@ -1970,6 +1978,72 @@ clear_stale_relay_alias() {
 	printf '  Removed the relay alias from an earlier install so npm can replace it.\n'
 }
 
+# Remove the `relay` link the retired relayevals CLI left behind.
+#
+# Its installer (0.6.26 to 0.6.70) linked ~/.local/bin/relay to its own wrapper,
+# <relay home>/bin/relayevals, and put ~/.local/bin first on PATH in the shell
+# profile. The link outlived that CLI: after installing this Relay, typing
+# `relay` still started relayevals 0.6.70, and this script welcomed the person
+# anyway, because a `relay` was on PATH and it ran.
+#
+# We put it there; we take it away. Only a symlink named relay whose target is
+# bin/relayevals, which is the exact shape that installer left. The relayevals
+# command, its folders and the PATH line stay. The note is printed at the end,
+# where screen mode cannot draw over it.
+clear_retired_gate_alias() {
+	[ "$relay_cmd" = relay ] || return 0
+	relay_gate_first=$(command -v relay 2>/dev/null) || relay_gate_first=
+	for relay_gate_link in "${HOME:+$HOME/.local/bin/relay}" "$relay_gate_first"; do
+		[ -n "$relay_gate_link" ] && [ -L "$relay_gate_link" ] || continue
+		relay_gate_target=$(readlink "$relay_gate_link" 2>/dev/null) || continue
+		case "$relay_gate_target" in
+			*/bin/relayevals) ;;
+			*) continue ;;
+		esac
+		rm -f "$relay_gate_link" 2>/dev/null || continue
+		[ -L "$relay_gate_link" ] && continue
+		relay_retired_alias_removed="$relay_gate_link"
+	done
+	hash -r 2>/dev/null || true
+}
+
+# Said once, after the screen is gone: what was removed, and why this terminal
+# may still start the old program (bash remembers where a command was found).
+print_retired_alias_note() {
+	[ -n "$relay_retired_alias_removed" ] || return 0
+	printf '\nRemoved %s. It started the retired relayevals CLI instead of this install.\n' "$(relay_display_path "$relay_retired_alias_removed")"
+	printf 'Open a new terminal window before you type %s.\n' "$relay_cmd"
+	relay_retired_alias_removed=
+}
+
+# The `relay` a new shell would start, when it is not the copy npm just
+# installed. Files are compared, not path strings, because one folder can be on
+# PATH under two names.
+relay_shadowing_command() {
+	relay_first=$(resolve_relay_with_original_path) || return 1
+	relay_installed_dir=$(relay_npm_bin_dir) || return 1
+	[ -e "$relay_installed_dir/$relay_cmd" ] || return 1
+	[ "$relay_first" -ef "$relay_installed_dir/$relay_cmd" ] && return 1
+	printf '%s' "$relay_first"
+}
+
+# Another `relay` comes first on PATH. It is somebody else's, so it stays; say
+# where each one is and what to change, instead of a welcome that would send the
+# person to the wrong program.
+print_relay_shadowed() {
+	relay_count_outcome=INSTALL_NOT_ON_PATH
+	relay_installed_at="$(relay_npm_bin_dir)/$relay_cmd"
+	if [ "$relay_screen_enabled" = 1 ]; then
+		relay_screen "Relay installed" "" "Another $relay_cmd comes first on your PATH." ""
+		relay_restore_terminal
+	fi
+	print_retired_alias_note
+	printf '\nRelay is installed at %s, but typing %s starts a different program:\n' "$relay_installed_at" "$relay_cmd"
+	printf '  %s\n' "$1"
+	printf '\nRemove that one, or put %s earlier in your PATH, then open a new terminal window.\n' "$(dirname "$relay_installed_at")"
+	printf 'Until then, %s starts this install.\n' "$relay_installed_at"
+}
+
 # THE CHECK 0.6.86 DID NOT HAVE.
 #
 # That release installed cleanly — npm exited 0, this script painted "Relay
@@ -1993,22 +2067,19 @@ verify_relay_runs() {
 	if [ -n "$relay_user_npm_prefix" ]; then
 		# The installer chose this folder, so the command must be in it.
 		relay_bin="$relay_user_npm_prefix/bin/$relay_cmd"
+	elif relay_npm_bin=$(relay_npm_bin_dir) && [ -x "$relay_npm_bin/$relay_cmd" ]; then
+		# Ask npm where it put the command and test THAT, not whichever relay
+		# comes first on PATH. A clean container often has npm's global bin
+		# outside PATH, and "not on PATH" must not mean "not checked". And a
+		# machine with another relay first ran that one here: the retired
+		# relayevals alias printed its own version and passed this check.
+		relay_bin="$relay_npm_bin/$relay_cmd"
 	else
 		# `|| relay_bin=` matters: under `set -e` a bare failing assignment
 		# ended the script here, silently, whenever relay was not on PATH.
 		relay_bin=$(command -v "$relay_cmd" 2>/dev/null) || relay_bin=
 	fi
-
-	if [ -z "$relay_bin" ]; then
-		# A clean container often has npm's global bin outside PATH, and the
-		# caller reports that separately. But "not on PATH" must not be allowed
-		# to mean "not checked": that is exactly how a broken install slipped
-		# through on the box that reported this. Ask npm where it put the
-		# command and test THAT.
-		relay_npm_bin=$(relay_npm_bin_dir) || return 0
-		[ -x "$relay_npm_bin/$relay_cmd" ] || return 0
-		relay_bin="$relay_npm_bin/$relay_cmd"
-	fi
+	[ -n "$relay_bin" ] || return 0
 
 	if smoke_output=$("$relay_bin" --version 2>&1); then
 		return 0
