@@ -1064,14 +1064,78 @@ export class ProviderAuthFlows {
 				message,
 			};
 		} catch (error: unknown) {
-			closeDialog();
-			if (dialog.signal.aborted) return { status: "cancelled" };
+			if (dialog.signal.aborted) {
+				closeDialog();
+				return { status: "cancelled" };
+			}
 			const errorMsg = scrubSecrets(describeClaudePlanFailure(error));
-			if (errorMsg === "Login cancelled") return { status: "cancelled" };
-			countBlocked(claudeSignInBlocker(error instanceof ClaudePlanAuthError ? error.code : undefined));
-			this.host.showError(errorMsg);
-			return { status: "failed" };
+			if (errorMsg === "Login cancelled") {
+				closeDialog();
+				return { status: "cancelled" };
+			}
+			const code = error instanceof ClaudePlanAuthError ? error.code : undefined;
+			countBlocked(claudeSignInBlocker(code));
+			// Said in the dialog, not in the chat: /login's menu stays open over the chat, so a line there goes unseen
+			// and the sign-in looks like it did nothing (14 Oct 2026).
+			const next = await this.claudePlanSignInFailed(dialog, errorMsg, code === "wrong_credential");
+			if (next === "claude_account") {
+				progress("Opening the Claude sign-in page in your browser…");
+				try {
+					await (claudePlan.openSignInPage ?? openClaudeSignInPage)({ ...where, runLogin });
+				} catch {
+					// The sign-in that follows says what is still wrong.
+				}
+			}
+			closeDialog();
+			switch (next) {
+				case "retry":
+				case "claude_account":
+					return this.signInToClaudePlan();
+				case "api_key":
+					return this.useApiKeyInstead(CLAUDE_PLAN_PROVIDER);
+				default:
+					this.host.showError(errorMsg);
+					return { status: "failed" };
+			}
 		}
+	}
+
+	/**
+	 * A Claude Pro/Max sign-in that did not finish, said in the sign-in dialog with what to do next. When Claude on this
+	 * computer is signed in some other way (an API key, a gateway, a cloud provider), the first choice signs Claude in
+	 * with the Claude account instead. Resolves "claude_account", "retry", "api_key" or, on Esc, "close".
+	 */
+	private claudePlanSignInFailed(
+		dialog: LoginDialogComponent,
+		errorMsg: string,
+		signedInAnotherWay: boolean,
+	): Promise<string> {
+		return dialog.showConnectionTestFailed(
+			[
+				theme.fg("error", "Could not sign in to Claude Pro/Max."),
+				theme.fg("text", errorMsg),
+				theme.fg(
+					"muted",
+					"An Anthropic API key works instead. It bills your platform account, not your Claude plan.",
+				),
+			],
+			[
+				...(signedInAnotherWay
+					? [
+							{
+								value: "claude_account",
+								label: "Use your Claude account",
+								description: "opens the Claude sign-in page; Claude here then uses your plan",
+							},
+						]
+					: []),
+				{ value: "retry", label: "Try again", description: "sign in again" },
+				{ value: "api_key", label: "Use an API key instead", description: "bills your Anthropic platform account" },
+				{ value: "close", label: "Close", description: "sign in later with /login" },
+			],
+			"close",
+			"close",
+		);
 	}
 
 	/**
