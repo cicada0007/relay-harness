@@ -77,7 +77,9 @@ function createReftableWorktree(tempDir: string): WorktreeFixture {
 	return { worktreeDir, reftableDir };
 }
 
-async function waitFor(condition: () => boolean, timeoutMs = 3000): Promise<void> {
+// Generous on purpose: fs.watch events arrive within milliseconds alone, but under the whole release suite macOS
+// delivered one after more than 3 s and failed the 0.6.115 publish (14 Oct 2026). A watcher that never fires still fails.
+async function waitFor(condition: () => boolean, timeoutMs = 10_000): Promise<void> {
 	const startedAt = Date.now();
 	while (!condition()) {
 		if (Date.now() - startedAt > timeoutMs) {
