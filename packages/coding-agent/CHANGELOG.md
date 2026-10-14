@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.115] - 2026-10-14
+
+- Fixed a Claude Pro/Max sign-in from `/login` that failed and looked like it did nothing: the menu stayed over the chat, where the reason was written. The reason is now said in the sign-in dialog, with Try again, Use an API key instead and Close, and, when Claude on the computer is signed in some other way (an API key, a gateway or a cloud provider), Use your Claude account first, which opens the Claude sign-in page and signs in again.
+
 ## [0.6.114] - 2026-10-14
 
 - Added anonymous usage counts: every machine, signed in or not, sends relayevals.com a few counts (the Relay version, the OS family, each day a person sends a prompt or starts a queue run, with the spend rounded down to whole dollars and how models are paid for, first-run progress, spend milestones, the $20 sign-in moments, and which errors stopped it), named by a hash of a random install id, never joined to a Relay account and never carrying code, prompts, files or repositories. They wait in `~/.relay/agent/counts.json` and are sent in the background; `DO_NOT_TRACK=1`, `RELAY_TELEMETRY=0`, `telemetry.enabled: false` or offline mode send nothing.
