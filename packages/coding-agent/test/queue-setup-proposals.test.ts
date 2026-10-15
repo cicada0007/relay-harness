@@ -260,6 +260,55 @@ describe("setup's model pass (REPO-05)", () => {
 		});
 	});
 
+	it("shows the model the README, with secrets taken out and cut at 12,000 characters, so a command it names is found", async () => {
+		const readme = [
+			"# Shop",
+			"",
+			"Run the tests with `make unit`.",
+			"",
+			"STRIPE_KEY=sk_test_never_shown",
+			"",
+			"z".repeat(13_000),
+		].join("\n");
+		const repo = makeRepo(
+			root,
+			{ install: "true", unit: "true", lint: "true", build: "true" },
+			{ "README.md": readme, ".env.example": "STRIPE_KEY=\n" },
+		);
+		answer(json({ commands: [{ field: "test", command: "make unit", reason: "the README runs the tests so" }] }));
+
+		const prepared = await setUp(repo, { router: false });
+
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.systemPrompt).toContain("A command the repository's README, AGENTS.md or CLAUDE.md gives");
+		const request = asked[0]?.request ?? "";
+		expect(request).toContain("The repository's README.md:\n<readme>\n# Shop\n\nRun the tests with `make unit`.");
+		expect(request).toContain("STRIPE_KEY= [redacted]");
+		expect(request).not.toContain("never_shown");
+		const shown = /<readme>\n([\s\S]*)\n<\/readme>/u.exec(request)?.[1] ?? "";
+		expect(shown).toHaveLength(12_000);
+		expect(shown.endsWith("z...")).toBe(true);
+		expect(prepared.blueprint.test).toEqual(["make unit"]);
+	});
+
+	it("shows the model the README when it asks for a fix, and a plain README file when there is no README.md", async () => {
+		const repo = makeRepo(
+			root,
+			{ install: "true", test: "@echo no tests ran; false", unit: "true", lint: "true", build: "true" },
+			{ README: "Run the tests with `make unit`.\n" },
+		);
+		answer(json({ command: "make unit", reason: "the README runs the tests so" }));
+
+		const prepared = await setUp(repo, { router: false });
+
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.systemPrompt).toBe(SETUP_FIX_SYSTEM_PROMPT);
+		expect(asked[0]?.request).toContain(
+			"The repository's README:\n<readme>\nRun the tests with `make unit`.\n</readme>",
+		);
+		expect(prepared.blueprint.test).toEqual(["make unit"]);
+	});
+
 	it("drops a proposal that names a file the checkout does not have", async () => {
 		const repo = makeRepo(root, { install: "true", test: "true", build: "true" });
 		answer(json({ commands: [{ field: "lint", command: "./scripts/lint.sh", reason: "the lint script" }] }));
