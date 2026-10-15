@@ -41,6 +41,8 @@ import {
 	writeDeciderNote,
 } from "../src/core/queue/consults.js";
 import {
+	buildRunReviewRequest,
+	buildTaskReviewRequest,
 	CONSULT_SYSTEM_PROMPT,
 	RUN_REVIEW_SYSTEM_PROMPT,
 	TASK_REVIEW_SYSTEM_PROMPT,
@@ -580,6 +582,22 @@ describe("the Decider's reviews (D-49)", () => {
 		expect(request).toContain("- src/strings.js (modified)");
 		expect(request).toContain("<diff>\\n+export function repeat() {}\\n</diff>");
 		expect(request).not.toContain("The other tasks planned");
+	});
+
+	it("shows a review a long request whole, cutting only past 200,000 characters", () => {
+		const request = Array.from(
+			{ length: 6 },
+			(_, index) => `${index + 1}. Part ${index + 1}: ${"an exact behaviour to check. ".repeat(90).trim()}`,
+		).join("\n");
+		expect(request.length).toBeGreaterThan(14_000);
+
+		expect(buildTaskReviewRequest({ task: verified, request, changes: [], diff: "" })).toContain(
+			`<request>\n${request}\n</request>`,
+		);
+		expect(buildRunReviewRequest({ requests: [request], tasks: [] })).toContain(`<request>\n${request}\n</request>`);
+		expect(buildTaskReviewRequest({ task: verified, request: "x".repeat(250_000), changes: [], diff: "" })).toContain(
+			`<request>\n${"x".repeat(199_997)}...\n</request>`,
+		);
 	});
 
 	it("tells a task's review what the other tasks planned from the request cover", async () => {

@@ -62,6 +62,8 @@ const ASSESS_MAX_TOKENS = 2_000;
 const MAX_ROUNDS = 2;
 const MAX_CONTEXT_FILE_CHARS = 12_000;
 const MAX_BRIEF_CHARS = 12_000;
+/** A request a review is shown whole, up to this: a long request's last parts are reviewed too. */
+const MAX_REQUEST_CHARS = 200_000;
 /** Tracked files a plan request lists (D-47). */
 export const MAX_PLAN_FILES = 400;
 const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md"];
@@ -381,7 +383,7 @@ export function buildTaskReviewRequest(input: TaskReviewInput): string {
 	const { task } = input;
 	const text = taskText(task);
 	return [
-		`The request:\n<request>\n${cut(input.request.trim(), MAX_BRIEF_CHARS)}\n</request>`,
+		`The request:\n<request>\n${cut(input.request.trim(), MAX_REQUEST_CHARS)}\n</request>`,
 		...(text.trim() === input.request.trim()
 			? []
 			: [`The task, ${task.id} "${task.title}":\n<task>\n${cut(text, MAX_BRIEF_CHARS)}\n</task>`]),
@@ -413,7 +415,7 @@ export async function reviewRunWithDecider(
 export function buildRunReviewRequest(input: RunReviewInput): string {
 	const sections = [
 		input.requests.length === 1
-			? `The request:\n<request>\n${cut((input.requests[0] ?? "").trim(), MAX_BRIEF_CHARS)}\n</request>`
+			? `The request:\n<request>\n${cut((input.requests[0] ?? "").trim(), MAX_REQUEST_CHARS)}\n</request>`
 			: `The requests:\n${input.requests
 					.map(
 						(request, index) =>
