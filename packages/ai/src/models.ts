@@ -58,10 +58,19 @@ export function calculateCost<TApi extends Api>(
 	usage: Usage,
 	overrides?: CostOverrides,
 ): Usage["cost"] {
-	usage.cost.input = (model.cost.input / 1000000) * usage.input;
-	usage.cost.output = (model.cost.output / 1000000) * usage.output;
-	usage.cost.cacheRead = (model.cost.cacheRead / 1000000) * usage.cacheRead;
-	usage.cost.cacheWrite = ((overrides?.cacheWrite ?? model.cost.cacheWrite) / 1000000) * usage.cacheWrite;
+	// A prompt past the long-context threshold is billed at the long-context prices for the whole request.
+	const longContext = model.cost.longContext;
+	const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
+	const price = longContext && prompt > longContext.above ? longContext : model.cost;
+	// A cache-write override comes from the base input price (Anthropic's per-TTL multipliers), so it scales with the tier.
+	let cacheWrite = overrides?.cacheWrite ?? price.cacheWrite;
+	if (overrides?.cacheWrite !== undefined && price !== model.cost) {
+		cacheWrite = model.cost.input > 0 ? overrides.cacheWrite * (price.input / model.cost.input) : price.cacheWrite;
+	}
+	usage.cost.input = (price.input / 1000000) * usage.input;
+	usage.cost.output = (price.output / 1000000) * usage.output;
+	usage.cost.cacheRead = (price.cacheRead / 1000000) * usage.cacheRead;
+	usage.cost.cacheWrite = (cacheWrite / 1000000) * usage.cacheWrite;
 	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
 	return usage.cost;
 }
