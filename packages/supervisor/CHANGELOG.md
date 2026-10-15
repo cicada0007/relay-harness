@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.118] - 2026-10-16
+
+- Fixed an attempt at a planned task not seeing the request it was planned from: the task runner is now given the plan's whole request.
+- Added a plan check that every numbered part of a request is covered by some task, naming any part left out.
+
 ## [0.6.113] - 2026-10-13
 
 - Added a first Needs you item to run reports written while the machine waits for a sign-in after $20 of work: "Sign in before your next run: relay login. One minute with GitHub. Your queue is waiting where you left it."
