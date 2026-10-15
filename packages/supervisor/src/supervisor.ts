@@ -849,8 +849,13 @@ async function taskNeedsYou(options: SupervisorOptions): Promise<Map<string, str
 
 /** The request a task came from: its plan's prompt (D-47), or its own brief. */
 async function requestOf(options: SupervisorOptions, task: Task): Promise<string> {
+	return (await plannedRequestOf(options, task)) ?? task.brief;
+}
+
+/** The prompt of the plan a task came from (D-47), or undefined for a task without one or a plan that cannot be read. */
+async function plannedRequestOf(options: SupervisorOptions, task: Task): Promise<string | undefined> {
 	const plan = task.planId ? await readPlanRecord(options.store.dir, task.planId) : undefined;
-	return plan?.prompt ?? task.brief;
+	return plan?.prompt.trim() ? plan.prompt : undefined;
 }
 
 function reviewFields(outcome: ReviewOutcome<TaskReview | RunReview>): Record<string, unknown> {
@@ -1205,12 +1210,14 @@ async function runAgent(
 		logEvent({ type: "attempt.session", sessionFile: file });
 	};
 	try {
+		const planRequest = await plannedRequestOf(options, task);
 		const result = await options.runner.run({
 			task,
 			cwd: worktree,
 			attempt,
 			gates: options.commands.gates,
 			base,
+			...(planRequest ? { planRequest } : {}),
 			...(retry ? { retry } : {}),
 			signal: runSignal,
 			onSessionFile: saveSessionFile,

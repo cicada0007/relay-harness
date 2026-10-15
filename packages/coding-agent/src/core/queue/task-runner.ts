@@ -1039,6 +1039,7 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 
 	return [
 		UNATTENDED,
+		requestText(request),
 		`<task>\n${taskText(task)}\n</task>`,
 		worktreeText(request),
 		retryText(request),
@@ -1055,6 +1056,7 @@ export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): stri
 	return [
 		UNATTENDED,
 		`An earlier session of this attempt got stuck (${note.finding.detail}) and was stopped. This is a fresh session in the same worktree, and the ${note.turns} turns it used count against this attempt's ${task.budgets.turns}.`,
+		requestText(request),
 		`<task>\n${taskText(task)}\n</task>`,
 		`Asked whether the task can still be finished, ${note.answer.by ?? "the model"} said: ${note.answer.reason}${note.answer.nextStep ? ` Suggested next step: ${note.answer.nextStep}` : ""}`,
 		`Uncommitted changes the earlier session left in the worktree:\n${note.worktreeChanges}`,
@@ -1066,6 +1068,18 @@ export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): stri
 	]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+/**
+ * The whole request a planned task came from (D-47), since its brief is the Decider's summary of one part of it and
+ * leaves out details the request states exactly. Nothing for a task added without a plan, or whose brief is the request.
+ */
+function requestText({ planRequest, task }: RunRequest): string {
+	const whole = planRequest?.trim();
+	if (!whole || whole === task.brief.trim()) {
+		return "";
+	}
+	return `This task is one part of the request below. Do only this task's part, and where the request states exact behaviour, wording, formats or examples for it, follow the request exactly.\n<request>\n${whole}\n</request>`;
 }
 
 function worktreeText({ cwd, task }: RunRequest): string {

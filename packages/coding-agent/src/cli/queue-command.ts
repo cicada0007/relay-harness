@@ -824,7 +824,7 @@ export async function addPlannedTasks(input: {
 	return { planId, ids, path };
 }
 
-/** Each planned task with the tier the table gives it (D-46), its profile and its done-criteria. */
+/** Each planned task with its tier (D-46), its profile, the request's parts it covers and its done-criteria. */
 export function formatPlan(
 	tasks: readonly PlannedTask[],
 	policy: ModelPolicy,
@@ -845,6 +845,9 @@ export function formatPlan(
 			`  ${ids.get(task.key) ?? task.key}  ${task.title}`,
 			`      ${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})${upstream ? `, after ${upstream}${chained}` : ""}`,
 			`      ${describeProfile(task.profile)}`,
+			...(task.parts?.length
+				? [`      covers ${task.parts.length === 1 ? "part" : "parts"} ${task.parts.join(", ")} of the request`]
+				: []),
 			...task.doneCriteria.map((criterion) => `      done when: ${criterion}`),
 		];
 	});

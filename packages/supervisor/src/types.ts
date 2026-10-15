@@ -294,6 +294,11 @@ export interface RunRequest {
 	gates: string[];
 	/** The branch the task's branch started from, so the runner can describe the task's changes (D-48). */
 	base?: string;
+	/**
+	 * The whole request the task was planned from, read from its plan's record (D-47). Absent for a task added without a
+	 * plan, and when the record is missing or cannot be read.
+	 */
+	planRequest?: string;
 	retry?: RetryBrief;
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */

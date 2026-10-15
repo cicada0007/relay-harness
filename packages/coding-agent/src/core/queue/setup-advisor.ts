@@ -17,8 +17,9 @@
  * ── WHAT LEAVES THE MACHINE ──
  *
  * Only the request to the person's own provider, which already sees their code during tasks. Nothing goes to Relay
- * (D-64): the prompt holds file names, the manifests and CI workflows detection read, and a failing command's last lines,
- * never a file of secrets or a line that names one of the blueprint's secrets.
+ * (D-64): the prompt holds file names, the manifests and CI workflows detection read, the README and AGENTS.md or
+ * CLAUDE.md at the root, and a failing command's last lines, never a file of secrets or a line that names one of the
+ * blueprint's secrets.
  */
 
 import type { Api, Model } from "@relay/ai";
@@ -37,7 +38,7 @@ import {
 	type DeciderCall,
 	proposeSetupCommands,
 	proposeSetupFix,
-	readPlanContext,
+	readSetupContext,
 } from "./decider.js";
 import { resolveModel } from "./models.js";
 import { loadRouting } from "./router.js";
@@ -79,7 +80,7 @@ class QueueSetupAdvisor implements SetupAdvisor {
 			`asking ${name} for the commands the repository's files do not name: ${request.fields.join(", ")}`,
 		);
 		const answer = await this.ask(() =>
-			readPlanContext(request.dir).then((context) => proposeSetupCommands(this.call(ready), request, context)),
+			readSetupContext(request.dir).then((context) => proposeSetupCommands(this.call(ready), request, context)),
 		);
 		if (!answer?.value) return [];
 		const count = answer.value.length;
@@ -102,7 +103,7 @@ class QueueSetupAdvisor implements SetupAdvisor {
 			this.options.log(`    ${line}`);
 		}
 		const answer = await this.ask(() =>
-			readPlanContext(request.dir).then((context) => proposeSetupFix(this.call(ready), request, context)),
+			readSetupContext(request.dir).then((context) => proposeSetupFix(this.call(ready), request, context)),
 		);
 		if (!answer?.value) return undefined;
 		if (!answer.value.command) {

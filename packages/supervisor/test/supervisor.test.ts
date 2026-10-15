@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunEventLog } from "../src/events.js";
 import { ensureWorktree, pushBranch } from "../src/git.js";
+import { writePlanRecord } from "../src/plans.js";
 import { writeRunReport } from "../src/report/write.js";
 import { emptySetupRecord, readSetupRecord, writeSetupRecord } from "../src/setup.js";
 import { QueueStore } from "../src/store.js";
@@ -1462,6 +1463,42 @@ describe("runSupervisor", () => {
 		await runSupervisor({ repo, store, runner, reviewer, commands: commands(["true"]), worktreesDir });
 
 		expect(Object.fromEntries(planned)).toEqual({ t0001: ["t0002"], t0002: ["t0001"], t0003: [] });
+	});
+
+	it("gives a planned task's attempt the whole request from its plan, and any other task none", async () => {
+		const request = "1. Add repeat(text, times).\n2. Add pad(text, width), padding with spaces.";
+		await writePlanRecord(store.dir, {
+			id: "plan-long",
+			createdAt: 0,
+			prompt: request,
+			decider: "faux/decider",
+			costUsd: 0,
+			calls: 1,
+			taskIds: ["t0001"],
+		});
+		mkdirSync(join(store.dir, "plans"), { recursive: true });
+		writeFileSync(join(store.dir, "plans", "plan-broken.json"), "{not json");
+		await store.addTask({ title: "Add repeat", brief: "Add repeat, part 1.", planId: "plan-long" });
+		await store.addTask({ title: "Lost plan", brief: "Add pad.", planId: "plan-missing" });
+		await store.addTask({ title: "Broken plan", brief: "Add trim.", planId: "plan-broken" });
+		await store.addTask({ title: "Unplanned", brief: "Add center." });
+		const runner = new ScriptedRunner(({ cwd, task }) => {
+			writeFileSync(join(cwd, `${task.id}.txt`), "ok\n");
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		// A plan record that is missing or cannot be read leaves the request out; it never fails the attempt.
+		expect(summary.verified).toBe(4);
+		expect(
+			runner.requests.map((sent) => [sent.task.id, "planRequest" in sent ? sent.planRequest : "absent"]),
+		).toEqual([
+			["t0001", request],
+			["t0002", "absent"],
+			["t0003", "absent"],
+			["t0004", "absent"],
+		]);
 	});
 
 	it("verifies a task and writes its report from the records when the Decider's review fails", async () => {

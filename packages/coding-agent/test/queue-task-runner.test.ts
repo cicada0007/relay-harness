@@ -35,6 +35,7 @@ import {
 	type Task,
 	type TaskRunner,
 	type TokenBuckets,
+	writePlanRecord,
 } from "@relay/supervisor";
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +46,8 @@ import { IN_FLIGHT_TOOL_RESULT } from "../src/core/in-flight-tools.js";
 import {
 	AttemptSpend,
 	buildAttemptPrompt,
+	buildHandoffPrompt,
+	type HandoffNote,
 	QUEUE_EVENT_CUSTOM_TYPE,
 	QueueTaskRunner,
 } from "../src/core/queue/task-runner.js";
@@ -303,6 +306,51 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(transcript).toContain("Attempt 2 of 2");
 		expect(transcript).toContain("marker.txt is missing");
 		expect(git(repo, "show", `${saved?.branch}:marker.txt`)).toBe("created");
+	});
+
+	it("shows a planned task's session the whole request it was planned from, once across its attempts", async () => {
+		faux.setResponses(replies(12));
+		const request = [
+			"1. Create marker.txt holding exactly `ready`.",
+			"2. Create notes.txt listing what changed.",
+		].join("\n");
+		await writePlanRecord(stateDir, {
+			id: "plan-20261015T100000Z-abcd",
+			createdAt: 0,
+			prompt: request,
+			decider: "faux/decider",
+			costUsd: 0,
+			calls: 1,
+			taskIds: ["t0001"],
+		});
+		await store.addTask({
+			title: "Create marker.txt",
+			brief: "Create marker.txt, part 1.",
+			planId: "plan-20261015T100000Z-abcd",
+			budgets: { turns: 2 },
+		});
+		const inner = createRunner();
+		const runner: TaskRunner = {
+			async run(sent) {
+				writeFileSync(join(sent.cwd, sent.attempt === 2 ? "marker.txt" : "notes.txt"), "ready\n");
+				return inner.run(sent);
+			},
+		};
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			commands: commands(["test -f marker.txt"]),
+			worktreesDir,
+		});
+
+		const [saved] = (await store.read()).tasks;
+		expect(summary, saved?.lastFailure).toMatchObject({ verified: 1, retried: 1 });
+		const transcript = readFileSync(saved?.sessionFile ?? "", "utf8");
+		expect(transcript).toContain(JSON.stringify(`<request>\n${request}\n</request>`).slice(1, -1));
+		expect(transcript).toContain("Attempt 2 of 2");
+		expect(transcript.split("This task is one part of the request below.")).toHaveLength(2);
 	});
 
 	it("stops a session at the end of the turn in which BLOCKED.md appears, and the task is parked with it", async () => {
@@ -1333,6 +1381,35 @@ describe("the attempt prompt", () => {
 		expect(prompt).toContain("<task>\nFix login\n\nThe login form rejects valid emails.\n</task>");
 		expect(prompt).toContain("Work only in /work/t0001. It is an isolated git worktree on branch relay/fix-login.");
 		expect(prompt).not.toContain("<failure>");
+	});
+
+	const planRequest = [
+		"1. The login form accepts every valid email, plus addresses.",
+		"2. A rejected email shows exactly: `Enter a valid email address.`",
+	].join("\n");
+	const handoff: HandoffNote = {
+		finding: { signal: "idle", turn: 3, detail: "3 turns in a row without a tool call" },
+		answer: { viable: true, reason: "it can", nextStep: "Run the tests." },
+		turns: 3,
+		worktreeChanges: "(none)",
+		recentTurns: [],
+	};
+
+	it("gives a planned task's first prompt and a handoff's the whole request before the task", () => {
+		const first = { ...request, attempt: 1, retry: undefined, planRequest: `${planRequest}\n` };
+		for (const prompt of [buildAttemptPrompt(first, false), buildHandoffPrompt(first, handoff)]) {
+			const block = `This task is one part of the request below. Do only this task's part, and where the request states exact behaviour, wording, formats or examples for it, follow the request exactly.\n<request>\n${planRequest}\n</request>\n\n<task>\nFix login`;
+			expect(prompt).toContain(block);
+			expect(prompt.indexOf("<request>")).toBeLessThan(prompt.indexOf("<task>"));
+		}
+	});
+
+	it("leaves the request out of a resumed prompt, of a task without a plan, and of a task whose brief is the request", () => {
+		expect(buildAttemptPrompt({ ...request, planRequest }, true)).not.toContain("<request>");
+		const unplanned = { ...request, attempt: 1, retry: undefined };
+		expect(buildAttemptPrompt(unplanned, false)).not.toContain("<request>");
+		expect(buildHandoffPrompt(unplanned, handoff)).not.toContain("<request>");
+		expect(buildAttemptPrompt({ ...unplanned, planRequest: `  ${task.brief}\n` }, false)).not.toContain("<request>");
 	});
 });
 

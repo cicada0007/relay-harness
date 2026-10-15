@@ -128,6 +128,8 @@ export interface PlannedTask extends TaskAssessment {
 	dependsOn?: string;
 	/** The files the Decider expects the task to change or add, relative to the repository root (D-62). */
 	files: string[];
+	/** The request's numbered parts the task covers, when the request has them (`requestParts`). */
+	parts?: number[];
 	/**
 	 * Set when the plan's check made the task build on an earlier one so their branches merge cleanly (D-62): the files
 	 * it shares with that line of tasks, or none when the whole plan was chained.
@@ -248,11 +250,45 @@ export function parseSuitability(value: unknown, where = "models.suitability"): 
 	return rows;
 }
 
+/** A line that opens a numbered part: `1. `, `2) `, `## 3. ` or `**4.** `, at the start of the line. */
+const PART_LINE = /^(#{1,6}[ \t]+)?(?:\*\*|__)?(\d{1,3})[.)](?=[ \t*_]|$)/u;
+const FENCE_LINE = /^[ \t]*(```|~~~)/u;
+
+/**
+ * How many top-level numbered parts a request has: lines that start `1. `, `2) ` and so on, numbered on from 1. An
+ * indented line, a line in a fenced code block, and a number out of turn (a list nested under a part) are not parts.
+ * When some of the numbered lines are Markdown headings, only those are. Fewer than two such lines make no parts: 0.
+ */
+export function requestParts(request: string): number {
+	const lines: { heading: boolean; number: number }[] = [];
+	let fence: string | undefined;
+	for (const line of request.split(/\r?\n/u)) {
+		const opens = FENCE_LINE.exec(line)?.[1];
+		if (opens) {
+			fence = fence === undefined ? opens : fence === opens ? undefined : fence;
+			continue;
+		}
+		const match = fence === undefined ? PART_LINE.exec(line) : null;
+		if (match) {
+			lines.push({ heading: match[1] !== undefined, number: Number(match[2]) });
+		}
+	}
+	const headings = lines.some((line) => line.heading);
+	let parts = 0;
+	for (const line of lines) {
+		if ((!headings || line.heading) && line.number === parts + 1) {
+			parts++;
+		}
+	}
+	return parts >= 2 ? parts : 0;
+}
+
 /**
  * Checks the Decider's plan (D-47): `{"tasks": [...]}` with 1 to 12 tasks, each depending on at most one earlier task.
- * Returns every problem, so they can be sent back to the Decider in one go.
+ * When the request has numbered parts (`requestParts`), each task names the parts it covers, and every part must be
+ * covered by some task. Returns every problem, so they can be sent back to the Decider in one go.
  */
-export function checkPlan(value: unknown): Checked<PlannedTask[]> {
+export function checkPlan(value: unknown, request: { parts?: number } = {}): Checked<PlannedTask[]> {
 	if (!isRecord(value) || !Array.isArray(value.tasks)) {
 		return { ok: false, problems: ['The answer must be one JSON object of the form {"tasks": [...]}.'] };
 	}
@@ -260,6 +296,8 @@ export function checkPlan(value: unknown): Checked<PlannedTask[]> {
 	if (value.tasks.length === 0 || value.tasks.length > MAX_PLANNED_TASKS) {
 		problems.push(`"tasks" must hold 1 to ${MAX_PLANNED_TASKS} tasks; it holds ${value.tasks.length}.`);
 	}
+	const partCount = request.parts ?? 0;
+	const covered = new Set<number>();
 	const tasks: PlannedTask[] = [];
 	const keys = new Set<string>();
 	value.tasks.forEach((raw, index) => {
@@ -304,16 +342,58 @@ export function checkPlan(value: unknown): Checked<PlannedTask[]> {
 				`${at}.brief is for a research task, so it must name the Markdown file the note goes in: a task that changes no file is not accepted.`,
 			);
 		}
+		const parts = partCount > 0 ? readParts(raw.parts) : [];
+		if (!parts) {
+			problems.push(
+				`${at}.parts must list the numbers of the request's parts the task covers, such as [1, 2]: the request has ${partCount} numbered parts.`,
+			);
+		}
+		for (const part of parts ?? []) {
+			covered.add(part);
+		}
 		keys.add(key);
-		if (assessment && files) {
-			tasks.push({ key, title, brief, ...(dependsOn ? { dependsOn } : {}), files, ...assessment });
+		if (assessment && files && parts) {
+			tasks.push({
+				key,
+				title,
+				brief,
+				...(dependsOn ? { dependsOn } : {}),
+				files,
+				...(parts.length > 0 ? { parts } : {}),
+				...assessment,
+			});
 		}
 	});
+	const missing = Array.from({ length: partCount }, (_, index) => index + 1).filter((part) => !covered.has(part));
+	if (missing.length > 0) {
+		problems.push(
+			`No task covers ${missing.length === 1 ? "part" : "parts"} ${listNumbers(missing)} of the request. Every numbered part must be in some task's "parts": add ${missing.length === 1 ? "it" : "them"} to the task that does ${missing.length === 1 ? "it" : "them"}, or add a task.`,
+		);
+	}
 	if (problems.length > 0) {
 		return { ok: false, problems };
 	}
 	chainSharedFiles(tasks);
 	return { ok: true, value: tasks };
+}
+
+/** `parts` as sorted part numbers, or undefined when it is not a list of whole numbers from 1. */
+function readParts(value: unknown): number[] | undefined {
+	if (!Array.isArray(value)) {
+		return undefined;
+	}
+	const numbers = value.map((item) => (typeof item === "string" && /^\d+$/u.test(item.trim()) ? Number(item) : item));
+	if (!numbers.every((item): item is number => Number.isInteger(item) && (item as number) >= 1)) {
+		return undefined;
+	}
+	return [...new Set(numbers)].sort((left, right) => left - right);
+}
+
+/** `3`, `2 and 5`, `1, 4 and 6`. */
+function listNumbers(numbers: readonly number[]): string {
+	return numbers.length <= 1
+		? numbers.join("")
+		: `${numbers.slice(0, -1).join(", ")} and ${numbers[numbers.length - 1]}`;
 }
 
 /** `files` as normalized paths, or undefined when it is not a list of 1 to MAX_PLANNED_FILES paths. */

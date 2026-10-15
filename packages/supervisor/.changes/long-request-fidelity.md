@@ -1,0 +1,2 @@
+- Fixed an attempt at a planned task not seeing the request it was planned from: the task runner is now given the plan's whole request.
+- Added a plan check that every numbered part of a request is covered by some task, naming any part left out.

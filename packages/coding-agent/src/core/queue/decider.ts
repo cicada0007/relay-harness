@@ -41,6 +41,7 @@ import {
 	type RunReview,
 	type RunReviewInput,
 	redactSecrets,
+	requestParts,
 	type SetupContextFile,
 	type Task,
 	type TaskAssessment,
@@ -61,9 +62,13 @@ const ASSESS_MAX_TOKENS = 2_000;
 const MAX_ROUNDS = 2;
 const MAX_CONTEXT_FILE_CHARS = 12_000;
 const MAX_BRIEF_CHARS = 12_000;
+/** A request a review is shown whole, up to this: a long request's last parts are reviewed too. */
+const MAX_REQUEST_CHARS = 200_000;
 /** Tracked files a plan request lists (D-47). */
 export const MAX_PLAN_FILES = 400;
 const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md"];
+const README_FILES = ["README.md", "README"];
+const MAX_README_CHARS = 12_000;
 
 const TASK_FIELDS = [
 	`"done_criteria": 1 to ${MAX_DONE_CRITERIA} short statements, each one checkable, that hold once the task is done`,
@@ -78,15 +83,16 @@ const TASK_FIELDS = [
 
 export const PLAN_SYSTEM_PROMPT = [
 	"You are the Decider for an unattended coding queue. You split a request into tasks. Separate coding agents work them one at a time, each in its own git worktree and branch, and each task is accepted only when the repository's own test, lint and build commands pass on it.",
-	"Split only where each task can be verified on its own; one task is often right. Every task must change at least one file, so a research task writes its findings to a Markdown file that its brief names.",
+	"Split the request where each task can be verified on its own. When the request has numbered parts, split along them: a part that can be verified alone is a task of its own, and parts that change the same files go in one task, or are chained with depends_on. Every part of the request must be in some task. Every task must change at least one file, so a research task writes its findings to a Markdown file that its brief names.",
 	"A task may build on at most one earlier task, and then starts from that task's branch. List tasks so that the one a task builds on comes first.",
 	"Tasks that do not build on one another start from the same branch and are merged one by one, so two of them must not change the same file: their branches would conflict. When two tasks would change the same file, make the later one build on the earlier one, or make them one task. The queue makes a task that shares a file with an earlier one build on it, so name every file each task will touch.",
 	`Answer with one JSON object and nothing else: {"tasks": [...]}, with 1 to ${MAX_PLANNED_TASKS} tasks. Each task has these fields:`,
 	'- "key": a short name, unique in the plan, such as "a" or "api"',
 	'- "title": one line of at most 72 characters, in the imperative',
-	'- "brief": everything the agent needs, since it sees nothing else: what to change, where, and how to check it',
+	'- "brief": what to change, where, and how to check it. The agent also sees the whole request, so say which of it is this task\'s part',
 	'- "depends_on": null, or the key of the one earlier task this task builds on',
 	'- "files": every file the task will change or add, including tests and docs, as paths from the repository root',
+	'- "parts": the numbers of the request\'s numbered parts this task covers, such as [1, 2], or [] when the request has no numbered parts',
 	...TASK_FIELDS.map((field) => `- ${field}`),
 ].join("\n");
 
@@ -141,7 +147,10 @@ export async function planRequest(
 	request: string,
 	context: PlanContext,
 ): Promise<DeciderAnswer<PlannedTask[]>> {
-	return askForJson(call, PLAN_SYSTEM_PROMPT, buildPlanRequest(request, context), PLAN_MAX_TOKENS, checkPlan);
+	const parts = requestParts(request);
+	return askForJson(call, PLAN_SYSTEM_PROMPT, buildPlanRequest(request, context), PLAN_MAX_TOKENS, (value) =>
+		checkPlan(value, { parts }),
+	);
 }
 
 export async function assessTask(call: DeciderCall, task: Task): Promise<DeciderAnswer<TaskAssessment>> {
@@ -150,6 +159,12 @@ export async function assessTask(call: DeciderCall, task: Task): Promise<Decider
 
 export function buildPlanRequest(request: string, context: PlanContext): string {
 	const sections = [`The request:\n<request>\n${request.trim()}\n</request>`];
+	const parts = requestParts(request);
+	if (parts > 0) {
+		sections.push(
+			`The request has ${parts} numbered parts, 1 to ${parts}. Give each task the parts it covers in "parts"; every part must be covered by a task.`,
+		);
+	}
 	if (context.contextFile) {
 		sections.push(
 			`The repository's ${context.contextFile.name}:\n<context>\n${cut(context.contextFile.content.trim(), MAX_CONTEXT_FILE_CHARS)}\n</context>`,
@@ -175,14 +190,7 @@ export function buildAssessRequest(task: Task): string {
 /** The repository as a plan request shows it: its blueprint, its AGENTS.md or CLAUDE.md, and its first tracked files. */
 export async function readPlanContext(repo: string): Promise<PlanContext> {
 	const blueprint = await readFile(join(repo, BLUEPRINT_PATH), "utf8").catch(() => undefined);
-	let contextFile: PlanContext["contextFile"];
-	for (const name of CONTEXT_FILES) {
-		const content = await readFile(join(repo, name), "utf8").catch(() => undefined);
-		if (content?.trim()) {
-			contextFile = { name, content };
-			break;
-		}
-	}
+	const contextFile = await readFirstFile(repo, CONTEXT_FILES);
 	const { stdout } = await execFileAsync("git", ["ls-files", "-z"], { cwd: repo, maxBuffer: 64 * 1024 * 1024 });
 	const tracked = stdout.split("\0").filter(Boolean);
 	return {
@@ -191,6 +199,32 @@ export async function readPlanContext(repo: string): Promise<PlanContext> {
 		files: tracked.slice(0, MAX_PLAN_FILES),
 		fileCount: tracked.length,
 	};
+}
+
+/** What a setup request is shown (REPO-05): what a plan request is, and the README, which often names the commands. */
+export interface SetupContext extends PlanContext {
+	/** README.md, or README, at the root of the repository. */
+	readme?: { name: string; content: string };
+}
+
+export async function readSetupContext(repo: string): Promise<SetupContext> {
+	const context = await readPlanContext(repo);
+	const readme = await readFirstFile(repo, README_FILES);
+	return { ...context, ...(readme ? { readme } : {}) };
+}
+
+/** The first of these files at the root of the repository that has any text. */
+async function readFirstFile(
+	repo: string,
+	names: readonly string[],
+): Promise<{ name: string; content: string } | undefined> {
+	for (const name of names) {
+		const content = await readFile(join(repo, name), "utf8").catch(() => undefined);
+		if (content?.trim()) {
+			return { name, content };
+		}
+	}
+	return undefined;
 }
 
 /** Small, as a routing assessment's is: a few lines of JSON, with room for a light model's brief reasoning. */
@@ -208,6 +242,7 @@ export const SETUP_PROPOSALS_SYSTEM_PROMPT = [
 	"- test: runs the project's tests.",
 	"- lint: runs its linter or type checker.",
 	"- build: builds it.",
+	"A command the repository's README, AGENTS.md or CLAUDE.md gives for a field is the one to propose, as it is written there, when the rules below allow it.",
 	"Each command runs once, in a clean checkout on the developer's own machine, after the initialize command, and is kept only if it exits 0.",
 	SETUP_RULES,
 	"Leave a field out when the files do not show how the project does it: a guess that fails only costs time.",
@@ -216,6 +251,7 @@ export const SETUP_PROPOSALS_SYSTEM_PROMPT = [
 
 export const SETUP_FIX_SYSTEM_PROMPT = [
 	"You help set up a repository so an unattended coding queue can check every change. One setup command failed when it was tried once in a clean checkout. Propose one command to use in its place, for the same field, that runs what the project means to run: the script or target it really has, say, or the flag or folder the tool needs.",
+	"When the repository's README, AGENTS.md or CLAUDE.md gives a command for the field, that is what the project means to run.",
 	"If the command ran and the code itself failed, as with failing tests, lint errors or a compile error in the code, the command is right: answer with a null command. Never skip, deselect or ignore tests or files, and never make the command check less than it did.",
 	SETUP_RULES,
 	'Answer with one JSON object and nothing else: {"command": "..." or null, "reason": "..."}, where reason is one short line.',
@@ -225,7 +261,7 @@ export const SETUP_FIX_SYSTEM_PROMPT = [
 export async function proposeSetupCommands(
 	call: DeciderCall,
 	request: ProposalRequest,
-	context: PlanContext,
+	context: SetupContext,
 ): Promise<DeciderAnswer<CommandProposal[]>> {
 	return askForJson(
 		call,
@@ -241,7 +277,7 @@ export async function proposeSetupCommands(
 export async function proposeSetupFix(
 	call: DeciderCall,
 	request: FixRequest,
-	context: PlanContext,
+	context: SetupContext,
 ): Promise<DeciderAnswer<{ command?: string; because: string }>> {
 	return askForJson(
 		call,
@@ -253,7 +289,7 @@ export async function proposeSetupFix(
 	);
 }
 
-export function buildSetupProposalRequest(request: ProposalRequest, context: PlanContext): string {
+export function buildSetupProposalRequest(request: ProposalRequest, context: SetupContext): string {
 	const found = Object.entries(request.found).flatMap(([field, commands]) =>
 		(commands ?? []).map((command) => `${field} \`${command}\``),
 	);
@@ -266,7 +302,7 @@ export function buildSetupProposalRequest(request: ProposalRequest, context: Pla
 	].join("\n\n");
 }
 
-export function buildSetupFixRequest(request: FixRequest, context: PlanContext): string {
+export function buildSetupFixRequest(request: FixRequest, context: SetupContext): string {
 	return [
 		`The ${request.field} command \`${request.command}\` failed in a clean checkout (${request.outcome}).`,
 		`The end of its output:\n<output>\n${request.output.trim() || "(no output)"}\n</output>`,
@@ -275,13 +311,14 @@ export function buildSetupFixRequest(request: FixRequest, context: PlanContext):
 }
 
 /**
- * What a setup request shows of the repository: what detection read, its AGENTS.md or CLAUDE.md, its tracked files and
- * the manifests and workflows themselves (D-64: all of it stays between this machine and the person's own model). A
- * file of secrets is neither listed nor shown, and a line that names one of the blueprint's secrets is cut after it.
+ * What a setup request shows of the repository: what detection read, its AGENTS.md or CLAUDE.md, its README, its
+ * tracked files and the manifests and workflows themselves (D-64: all of it stays between this machine and the
+ * person's own model). A file of secrets is neither listed nor shown, and a line that names one of the blueprint's
+ * secrets is cut after it.
  */
 function setupSections(
 	request: { detected: string; files: SetupContextFile[]; secrets: string[] },
-	context: PlanContext,
+	context: SetupContext,
 ): string[] {
 	const listed = context.files.filter((path) => !isSecretPath(path, request.secrets)).slice(0, MAX_SETUP_FILES);
 	return [
@@ -289,6 +326,11 @@ function setupSections(
 		...(context.contextFile
 			? [
 					`The repository's ${context.contextFile.name}:\n<context>\n${cut(redactSecrets(context.contextFile.content.trim(), request.secrets), MAX_CONTEXT_FILE_CHARS)}\n</context>`,
+				]
+			: []),
+		...(context.readme
+			? [
+					`The repository's ${context.readme.name}:\n<readme>\n${cut(redactSecrets(context.readme.content.trim(), request.secrets), MAX_README_CHARS)}\n</readme>`,
 				]
 			: []),
 		`${listed.length < context.fileCount ? `The first ${listed.length} of the ${context.fileCount} tracked files:` : "The tracked files:"}\n${listed.join("\n") || "(none)"}`,
@@ -370,7 +412,7 @@ export function buildTaskReviewRequest(input: TaskReviewInput): string {
 	const { task } = input;
 	const text = taskText(task);
 	return [
-		`The request:\n<request>\n${cut(input.request.trim(), MAX_BRIEF_CHARS)}\n</request>`,
+		`The request:\n<request>\n${cut(input.request.trim(), MAX_REQUEST_CHARS)}\n</request>`,
 		...(text.trim() === input.request.trim()
 			? []
 			: [`The task, ${task.id} "${task.title}":\n<task>\n${cut(text, MAX_BRIEF_CHARS)}\n</task>`]),
@@ -402,7 +444,7 @@ export async function reviewRunWithDecider(
 export function buildRunReviewRequest(input: RunReviewInput): string {
 	const sections = [
 		input.requests.length === 1
-			? `The request:\n<request>\n${cut((input.requests[0] ?? "").trim(), MAX_BRIEF_CHARS)}\n</request>`
+			? `The request:\n<request>\n${cut((input.requests[0] ?? "").trim(), MAX_REQUEST_CHARS)}\n</request>`
 			: `The requests:\n${input.requests
 					.map(
 						(request, index) =>

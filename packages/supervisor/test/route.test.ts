@@ -9,6 +9,7 @@ import {
 	type ModelPolicy,
 	parseSuitability,
 	policyVersion,
+	requestParts,
 	type TaskProfile,
 } from "../src/route.js";
 
@@ -266,6 +267,98 @@ describe("checkPlan (D-47)", () => {
 			ok: false,
 			problems: ['"tasks" must hold 1 to 12 tasks; it holds 13.'],
 		});
+	});
+});
+
+describe("requestParts", () => {
+	it("counts the parts numbered on from 1 at the start of a line", () => {
+		expect(requestParts("Do these:\n1. Add repeat.\n2) Add pad.\n3. Add trim.\nThanks.")).toBe(3);
+		expect(requestParts("## 1. Repeat\ntext\n## 2. Pad\ntext")).toBe(2);
+		expect(requestParts("**1.** Repeat\n**2.** Pad")).toBe(2);
+		expect(requestParts("1. Repeat\r\n2. Pad\r\n")).toBe(2);
+	});
+
+	it("leaves out lists nested under a part, numbers out of turn and numbered lines in code blocks", () => {
+		const request = [
+			"1. Add a list command.",
+			"   1. It prints one line per item.",
+			"   2. It exits 0.",
+			"   The output looks like:",
+			"```",
+			"1. buy milk",
+			"2. walk the dog",
+			"3. call home",
+			"```",
+			"2. Add a done command.",
+			"5. Not a part: out of turn.",
+			"3. Add a clear command.",
+		].join("\n");
+		expect(requestParts(request)).toBe(3);
+		// Headings are the parts when some numbered lines are headings; the plain lists under them are not.
+		expect(requestParts("## 1. List\n1. one\n2. two\n3. three\n## 2. Done\n1. one")).toBe(2);
+	});
+
+	it("finds no parts in a request without a numbered list, or with one numbered line", () => {
+		expect(requestParts("Add repeat and pad to src/strings.js.")).toBe(0);
+		expect(requestParts("1. Add repeat.")).toBe(0);
+		expect(requestParts("2. Add repeat.\n3. Add pad.")).toBe(0);
+		expect(requestParts("Version 1.5 and 2.0 are out.\n1.5 is older.")).toBe(0);
+	});
+});
+
+describe("checkPlan with the request's numbered parts", () => {
+	it("keeps the parts each task covers when every part is covered", () => {
+		const checked = checkPlan(
+			{
+				tasks: [
+					plannedTask({ parts: [2, 1, 2] }),
+					plannedTask({ key: "b", files: ["src/pad.js"], parts: ["3"] }),
+					plannedTask({ key: "c", files: ["src/docs.js"], parts: [] }),
+				],
+			},
+			{ parts: 3 },
+		);
+		expect(checked.ok).toBe(true);
+		expect(checked.ok ? checked.value.map((task) => [task.key, task.parts ?? null]) : []).toEqual([
+			["a", [1, 2]],
+			["b", [3]],
+			["c", null],
+		]);
+	});
+
+	it("names the parts no task covers, so the second round can add them", () => {
+		expect(checkPlan({ tasks: [plannedTask({ parts: [5] })] }, { parts: 6 })).toEqual({
+			ok: false,
+			problems: [
+				'No task covers parts 1, 2, 3, 4 and 6 of the request. Every numbered part must be in some task\'s "parts": add them to the task that does them, or add a task.',
+			],
+		});
+		expect(
+			checkPlan({ tasks: [plannedTask({ parts: [1] }), plannedTask({ key: "b", parts: [3] })] }, { parts: 3 }),
+		).toEqual({
+			ok: false,
+			problems: [
+				'No task covers part 2 of the request. Every numbered part must be in some task\'s "parts": add it to the task that does it, or add a task.',
+			],
+		});
+	});
+
+	it("wants every task to say which parts it covers", () => {
+		const checked = checkPlan({ tasks: [plannedTask(), plannedTask({ key: "b", parts: [1, 0] })] }, { parts: 2 });
+		expect(checked).toEqual({
+			ok: false,
+			problems: [
+				"tasks[0].parts must list the numbers of the request's parts the task covers, such as [1, 2]: the request has 2 numbered parts.",
+				"tasks[1].parts must list the numbers of the request's parts the task covers, such as [1, 2]: the request has 2 numbered parts.",
+				'No task covers parts 1 and 2 of the request. Every numbered part must be in some task\'s "parts": add them to the task that does them, or add a task.',
+			],
+		});
+	});
+
+	it("ignores parts when the request has none", () => {
+		const checked = checkPlan({ tasks: [plannedTask({ parts: "all" })] });
+		expect(checked.ok).toBe(true);
+		expect(checked.ok ? checked.value[0]?.parts : "failed").toBeUndefined();
 	});
 });
 
