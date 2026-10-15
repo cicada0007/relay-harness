@@ -484,6 +484,65 @@ describe("relay queue routing (D-46, D-47)", () => {
 		);
 	});
 
+	it("sends back a plan that leaves a numbered part of the request out, naming the part", async () => {
+		const request = [
+			"Make these changes:",
+			"1. Add repeat(text, times) to src/strings.js.",
+			"2. Add pad(text, width) to src/strings.js.",
+			"3. Add a CHANGELOG entry for both.",
+		].join("\n");
+		const helpers = {
+			key: "a",
+			title: "Add repeat and pad",
+			brief: "Parts 1 and 2: add repeat and pad to src/strings.js.",
+			files: ["src/strings.js"],
+			depends_on: null,
+			...ASSESSMENT,
+		};
+		const changelog = {
+			key: "b",
+			title: "Add a CHANGELOG entry",
+			brief: "Part 3: add the CHANGELOG entry.",
+			files: ["CHANGELOG.md"],
+			depends_on: null,
+			...ASSESSMENT,
+		};
+		const calls = script(
+			priced(JSON.stringify({ tasks: [{ ...helpers, parts: [1, 2] }] }), 0.02),
+			priced(
+				JSON.stringify({
+					tasks: [
+						{ ...helpers, parts: [1, 2] },
+						{ ...changelog, parts: [3] },
+					],
+				}),
+				0.02,
+			),
+		);
+
+		const answer = await planRequest({ model: resolveModel(registry, name("decider")), registry }, request, {
+			files: ["src/strings.js", "CHANGELOG.md"],
+			fileCount: 2,
+		});
+
+		expect(answer.error).toBeUndefined();
+		expect(answer.value?.map((planned) => [planned.key, planned.parts])).toEqual([
+			["a", [1, 2]],
+			["b", [3]],
+		]);
+		expect(JSON.stringify(calls[0]?.messages)).toContain(
+			'The request has 3 numbered parts, 1 to 3. Give each task the parts it covers in \\"parts\\"; every part must be covered by a task.',
+		);
+		expect(JSON.stringify(calls[1]?.messages)).toContain("No task covers part 3 of the request.");
+	});
+
+	it("tells the Decider to split along the request's parts and to say which parts each task covers", () => {
+		expect(PLAN_SYSTEM_PROMPT).not.toContain("one task is often right");
+		expect(PLAN_SYSTEM_PROMPT).toContain("When the request has numbered parts, split along them");
+		expect(PLAN_SYSTEM_PROMPT).toContain('- "parts": the numbers of the request\'s numbered parts this task covers');
+		expect(buildPlanRequest("Add a repeat helper.", { files: [], fileCount: 0 })).not.toContain("numbered parts");
+	});
+
 	it("asks the replacement when the provider refuses the Decider's model, and nothing new for any other failure (D-61)", async () => {
 		const refusal = "Claude Code 2.1.75 does not support this model; version 2.1.251 or newer is required.";
 		const planned = {

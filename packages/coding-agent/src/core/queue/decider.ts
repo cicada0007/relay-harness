@@ -41,6 +41,7 @@ import {
 	type RunReview,
 	type RunReviewInput,
 	redactSecrets,
+	requestParts,
 	type SetupContextFile,
 	type Task,
 	type TaskAssessment,
@@ -78,7 +79,7 @@ const TASK_FIELDS = [
 
 export const PLAN_SYSTEM_PROMPT = [
 	"You are the Decider for an unattended coding queue. You split a request into tasks. Separate coding agents work them one at a time, each in its own git worktree and branch, and each task is accepted only when the repository's own test, lint and build commands pass on it.",
-	"Split only where each task can be verified on its own; one task is often right. Every task must change at least one file, so a research task writes its findings to a Markdown file that its brief names.",
+	"Split the request where each task can be verified on its own. When the request has numbered parts, split along them: a part that can be verified alone is a task of its own, and parts that change the same files go in one task, or are chained with depends_on. Every part of the request must be in some task. Every task must change at least one file, so a research task writes its findings to a Markdown file that its brief names.",
 	"A task may build on at most one earlier task, and then starts from that task's branch. List tasks so that the one a task builds on comes first.",
 	"Tasks that do not build on one another start from the same branch and are merged one by one, so two of them must not change the same file: their branches would conflict. When two tasks would change the same file, make the later one build on the earlier one, or make them one task. The queue makes a task that shares a file with an earlier one build on it, so name every file each task will touch.",
 	`Answer with one JSON object and nothing else: {"tasks": [...]}, with 1 to ${MAX_PLANNED_TASKS} tasks. Each task has these fields:`,
@@ -87,6 +88,7 @@ export const PLAN_SYSTEM_PROMPT = [
 	'- "brief": what to change, where, and how to check it. The agent also sees the whole request, so say which of it is this task\'s part',
 	'- "depends_on": null, or the key of the one earlier task this task builds on',
 	'- "files": every file the task will change or add, including tests and docs, as paths from the repository root',
+	'- "parts": the numbers of the request\'s numbered parts this task covers, such as [1, 2], or [] when the request has no numbered parts',
 	...TASK_FIELDS.map((field) => `- ${field}`),
 ].join("\n");
 
@@ -141,7 +143,10 @@ export async function planRequest(
 	request: string,
 	context: PlanContext,
 ): Promise<DeciderAnswer<PlannedTask[]>> {
-	return askForJson(call, PLAN_SYSTEM_PROMPT, buildPlanRequest(request, context), PLAN_MAX_TOKENS, checkPlan);
+	const parts = requestParts(request);
+	return askForJson(call, PLAN_SYSTEM_PROMPT, buildPlanRequest(request, context), PLAN_MAX_TOKENS, (value) =>
+		checkPlan(value, { parts }),
+	);
 }
 
 export async function assessTask(call: DeciderCall, task: Task): Promise<DeciderAnswer<TaskAssessment>> {
@@ -150,6 +155,12 @@ export async function assessTask(call: DeciderCall, task: Task): Promise<Decider
 
 export function buildPlanRequest(request: string, context: PlanContext): string {
 	const sections = [`The request:\n<request>\n${request.trim()}\n</request>`];
+	const parts = requestParts(request);
+	if (parts > 0) {
+		sections.push(
+			`The request has ${parts} numbered parts, 1 to ${parts}. Give each task the parts it covers in "parts"; every part must be covered by a task.`,
+		);
+	}
 	if (context.contextFile) {
 		sections.push(
 			`The repository's ${context.contextFile.name}:\n<context>\n${cut(context.contextFile.content.trim(), MAX_CONTEXT_FILE_CHARS)}\n</context>`,

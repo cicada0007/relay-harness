@@ -300,6 +300,7 @@ export {
 	policyVersion,
 	ROUTE_ROWS,
 	type RouteChoice,
+	requestParts,
 	type SuitabilityCondition,
 	type SuitabilityRow,
 	type TaskAssessment,

@@ -535,6 +535,16 @@ describe("relay queue add, list and rm", () => {
 			"      fast tier, faux/fast (row research), after a (it also changes public/app.js, README.md)",
 			"      fast tier, faux/fast (row research), after b (the plan is one line, so every branch merges cleanly)",
 		]);
+		// The request's numbered parts each task covers, when the request has them.
+		const covering: PlannedTask[] = [
+			{ ...first, parts: [1, 2] },
+			{ ...second, parts: [3] },
+		];
+		expect(formatPlan(covering, policy, new Map(), undefined).filter((line) => line.includes("covers"))).toEqual([
+			"      covers parts 1, 2 of the request",
+			"      covers part 3 of the request",
+		]);
+		expect(formatPlan(covering, policy, new Map(), undefined)[3]).toBe("      covers parts 1, 2 of the request");
 	});
 
 	it("refuses to plan after a task the queue does not have, before asking the Decider", async () => {
