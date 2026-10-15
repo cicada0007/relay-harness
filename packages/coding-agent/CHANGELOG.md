@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.117] - 2026-10-15
+
+- Added Claude Haiku 5.5 (`claude-haiku-5-5`) for the Claude API: $0.10 / $0.50 per million input / output tokens, with "off" and every effort level up to max. A request whose prompt passes 100,000 tokens is priced at Haiku 5.5's higher long-context rates, as Anthropic bills it.
+- Fixed the price of a Claude Sonnet 5.5 cache hit: $0.10 per million tokens, as Anthropic bills it, where Relay showed $0.20. A newer downloaded model list no longer puts the old price back.
+- The bundled model list now includes GPT-6.1 Sol, so it is there on a fresh install before the model list downloads.
+
 ## [0.6.116] - 2026-10-14
 
 - Fixed the installer leaving the retired relayevals CLI in charge of `relay`: its old installer had linked `~/.local/bin/relay` to `relayevals` and put that folder first on PATH, so after installing Relay, typing `relay` still started relayevals 0.6.70, and the installer welcomed you anyway. The installer now removes that one link (the `relayevals` command stays), says so, and asks you to open a new terminal window. When somebody else's `relay` comes first on PATH, it is left alone, and the installer names both instead of a welcome.
