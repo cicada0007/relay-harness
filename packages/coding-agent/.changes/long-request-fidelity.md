@@ -1,4 +1,0 @@
-- Fixed queue tasks planned from a long request losing its details: each task's agent now also sees the original request, and is told to follow it exactly where it states behaviour, wording, formats or examples.
-- Fixed `relay queue plan` leaving out parts of a request made of numbered parts: each planned task now names the parts it covers, the Decider is asked again when a part is in no task, and the printed plan shows each task's parts.
-- Fixed task and run reviews cutting a long request off at 12,000 characters: they now see a request of up to 200,000 characters whole.
-- Fixed setup missing a test, lint or build command that only the README names: when setup asks your model for commands, it now shows it the README too (README.md or README, up to 12,000 characters, with secrets taken out).
