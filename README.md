@@ -1,7 +1,7 @@
 <h1 align="center">RELAY</h1>
 
 <h3 align="center">
-Relay: A Self-Improving RLM Harness
+A coding agent for long, unattended work, built on Prime Agent
 </h3>
 
 <p align="center">
@@ -15,24 +15,18 @@ Relay: A Self-Improving RLM Harness
 <!-- /attribution -->
 
 <p align="center">
-  <a href="https://arxiv.org/abs/2608.23552">
-    <img src="https://img.shields.io/badge/arXiv-2608.23552-b31b1b.svg" alt="arXiv" />
-  </a>
-</p>
-
-<p align="center">
 </p>
 
 Relay is an open-source coding and research agent for general and long-running work. It is designed around two core abstractions:
 
 - The **Recursive Language Model (RLM)** treats context as variables (*prompt-as-a-variable*) and tools like recursive subagents as function calls (*programmatic tool /sub-agent calling*) inside a persistent REPL.
-- The **[Continual Harness](https://arxiv.org/abs/2605.09998)** stores supplemental prompts, memories, skill descriptions, and reusable subagent specifications as durable state that Relay can refine through small updates backed by observed results, local to the session by default.
+- The **[Continual Harness](https://arxiv.org/abs/2605.09998)** stores supplemental prompts, memories, skill descriptions, and reusable subagent specifications as durable state that Relay can refine through small updates based on what happened in the session, local to the session by default.
 
 Relay combines a persistent Python control environment with durable harness state, so useful working context and reusable operating patterns can outlive a single chat window.
 
 - **Everything is programmatic:** a persistent Python REPL is the built-in model tool; file operations, shell commands, tool use, subagents, and context management happen through code.
 - **Subagents are built in:** `rlm(...)` spawns real child agents for parallel or background work and returns their results programmatically.
-- **The harness can improve:** `/refine` reviews the current trajectory and can apply small updates backed by observed results to supplemental harness state. It never rewrites the immutable base system prompt, and recorded snapshots support rollback.
+- **The harness can improve:** `/refine` reviews the current trajectory and can apply small updates, based on what happened in the session, to supplemental harness state. It never rewrites the immutable base system prompt, and recorded snapshots support rollback.
 - **Skills are executable:** skills are importable Python packages, and the built-in skill creator can turn recurring workflows into project or personal skills.
 - **Sessions run in the background:** daemon-backed agents keep running when the terminal disconnects and can be reattached later.
 - **Agents communicate directly:** running agents can exchange messages and orchestrate one another without routing everything through the user.
@@ -111,19 +105,19 @@ Read the [contribution guidelines](CONTRIBUTING.md) for the full process. Report
 
 Our agent and TUI is built on top of [`pi`](https://github.com/earendil-works/pi). We thank the authors of `pi` for their valuable work.
 
-The Recursive Language Model design that Relay builds on was published by Prime Intellect: <https://www.primeintellect.ai/blog/rlm>.
+Relay is built on [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) by Prime Intellect, which designed its Recursive Language Model runtime and Continual Harness: <https://www.primeintellect.ai/blog/prime-agent>, <https://www.primeintellect.ai/blog/rlm>. Benchmark results Prime Intellect published for Prime Agent are theirs, not Relay's.
 
 ## License
 
-Relay is fully open source and released under the [MIT License](LICENSE).
+Relay is released under the [MIT License](LICENSE).
 
 ## Citation
 
-If you use this codebase in your research, please cite Relay:
+Relay is built on Prime Agent. If you use this codebase in your research, please cite the Prime Agent paper:
 
 ```bibtex
 @article{karten2026prime,
-  title={Relay: A Self-Improving RLM Harness},
+  title={Prime Agent: A Self-Improving RLM Harness},
   author={Karten, Seth and Zhang, Alex L. and Thomas, Kevin and Müller, Sebastian and Bakouch, Elie and Auras, Daniel and Senghaas, Mika and Obeid, Fares and Dunas, Konstantin and Hagemann, Johannes and Jaghouar, Sami},
   journal={arXiv preprint arXiv:2608.23552},
   year={2026}
