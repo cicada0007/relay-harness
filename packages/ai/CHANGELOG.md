@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.117] - 2026-10-15
+
+- Added `cost.longContext` to `Model`: prices for a request whose prompt passes a threshold, which `calculateCost` applies to the whole request. Added `correctModelCost`, the known price corrections applied by `sync-models` and by catalogue merges. Claude Haiku 5.5 is bundled; Claude Sonnet 5.5 cache reads are $0.10 per million.
+
 ## [0.6.105] - 2026-10-02
 
 - Fixed the 0.6.104 package still containing the removed Claude sign-in module (unused).

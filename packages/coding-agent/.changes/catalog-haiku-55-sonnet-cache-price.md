@@ -1,3 +1,0 @@
-- Added Claude Haiku 5.5 (`claude-haiku-5-5`) for the Claude API: $0.10 / $0.50 per million input / output tokens, with "off" and every effort level up to max. A request whose prompt passes 100,000 tokens is priced at Haiku 5.5's higher long-context rates, as Anthropic bills it.
-- Fixed the price of a Claude Sonnet 5.5 cache hit: $0.10 per million tokens, as Anthropic bills it, where Relay showed $0.20. A newer downloaded model list no longer puts the old price back.
-- The bundled model list now includes GPT-6.1 Sol, so it is there on a fresh install before the model list downloads.
