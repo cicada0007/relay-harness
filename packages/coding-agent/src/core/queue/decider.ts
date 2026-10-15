@@ -84,7 +84,7 @@ export const PLAN_SYSTEM_PROMPT = [
 	`Answer with one JSON object and nothing else: {"tasks": [...]}, with 1 to ${MAX_PLANNED_TASKS} tasks. Each task has these fields:`,
 	'- "key": a short name, unique in the plan, such as "a" or "api"',
 	'- "title": one line of at most 72 characters, in the imperative',
-	'- "brief": everything the agent needs, since it sees nothing else: what to change, where, and how to check it',
+	'- "brief": what to change, where, and how to check it. The agent also sees the whole request, so say which of it is this task\'s part',
 	'- "depends_on": null, or the key of the one earlier task this task builds on',
 	'- "files": every file the task will change or add, including tests and docs, as paths from the repository root',
 	...TASK_FIELDS.map((field) => `- ${field}`),
