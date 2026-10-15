@@ -30,6 +30,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseModelCatalog } from "../src/model-catalog.js";
+import { correctModelCost } from "../src/model-cost-corrections.js";
 import { MODELS as CURRENT_MODELS } from "../src/models.generated.js";
 import type { Api, Model } from "../src/types.js";
 
@@ -113,6 +114,7 @@ function renderModels(models: readonly Model<Api>[]): string {
 			output += `\t\t\t\toutput: ${model.cost.output},\n`;
 			output += `\t\t\t\tcacheRead: ${model.cost.cacheRead},\n`;
 			output += `\t\t\t\tcacheWrite: ${model.cost.cacheWrite},\n`;
+			if (model.cost.longContext) output += `\t\t\t\tlongContext: ${JSON.stringify(model.cost.longContext)},\n`;
 			output += "\t\t\t},\n";
 			output += `\t\t\tcontextWindow: ${model.contextWindow},\n`;
 			output += `\t\t\tmaxTokens: ${model.maxTokens},\n`;
@@ -200,7 +202,8 @@ async function main(): Promise<void> {
 	}
 
 	const previous = existsSync(targetPath) ? readFileSync(targetPath, "utf8") : "";
-	const body = renderModels([...output.values()]);
+	// Known price corrections (src/model-cost-corrections.ts) go in here, so a sync never writes upstream's wrong price back.
+	const body = renderModels([...output.values()].map(correctModelCost));
 	const previousBody = previous.slice(previous.indexOf(MODELS_START));
 	const previousDay = previous.match(PRICES_AS_OF_LINE)?.[1];
 	const day = previousDay && previousBody === body ? previousDay : new Date().toISOString().slice(0, 10);

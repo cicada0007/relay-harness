@@ -155,6 +155,29 @@ describe("merging a download into the bundled list", () => {
 		expect(merged.models).toHaveLength(bundled.length + 1);
 		expect([...merged.fromCatalog].sort()).toEqual([`anthropic/${fable.id}`, "anthropic/claude-next-9"].sort());
 	});
+
+	it("puts known price corrections back on what a download brings", () => {
+		// Upstream lists Sonnet 5.5's cache read at $0.20 and has no long-context prices for Haiku 5.5.
+		const sonnet = bundled.find((model) => model.id === "claude-sonnet-5-5")!;
+		const haiku = bundled.find((model) => model.id === "claude-haiku-5-5")!;
+		const { longContext: _longContext, ...haikuFlatCost } = haiku.cost;
+		const download = parseProviderModelCatalog(
+			catalogue({}, [
+				entry(sonnet, { cost: { ...sonnet.cost, cacheRead: 0.2 } }),
+				entry(haiku, { cost: haikuFlatCost }),
+			]),
+			allBundled,
+		);
+		const merged = mergeModelCatalog(bundled, download);
+		expect(merged.models.find((model) => model.id === sonnet.id)?.cost.cacheRead).toBe(0.1);
+		expect(merged.models.find((model) => model.id === haiku.id)?.cost.longContext).toEqual({
+			above: 100_000,
+			input: 0.5,
+			output: 2.5,
+			cacheRead: 0.05,
+			cacheWrite: 0.625,
+		});
+	});
 });
 
 describe("resolveModelCatalogUrl", () => {

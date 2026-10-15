@@ -466,6 +466,11 @@ export interface Model<TApi extends Api> {
 		output: number; // $/million tokens
 		cacheRead: number; // $/million tokens
 		cacheWrite: number; // $/million tokens
+		/**
+		 * Prices for a request whose prompt (input, cache reads and cache writes together) is longer than `above` tokens.
+		 * Some providers bill the whole request at these instead: Claude Haiku 5.5 above 100,000 tokens.
+		 */
+		longContext?: { above: number; input: number; output: number; cacheRead: number; cacheWrite: number };
 	};
 	contextWindow: number;
 	maxTokens: number;

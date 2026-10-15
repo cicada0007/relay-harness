@@ -14,7 +14,7 @@
  * change where credentials are sent."
  */
 
-import { type Api, type Model, parseModelCatalog } from "@relay/ai";
+import { type Api, correctModelCost, type Model, parseModelCatalog } from "@relay/ai";
 
 function transportKey(model: Pick<Model<Api>, "provider" | "api" | "baseUrl">): string {
 	return JSON.stringify([model.provider, model.api, model.baseUrl]);
@@ -82,7 +82,7 @@ export function mergeModelCatalog(
 	const fromCatalog = new Set<string>();
 	const addAfter = (provider: string) => {
 		for (const model of added.get(provider) ?? []) {
-			models.push(model);
+			models.push(correctModelCost(model));
 			fromCatalog.add(modelKey(model));
 		}
 		added.delete(provider);
@@ -91,16 +91,19 @@ export function mergeModelCatalog(
 		const update = byKey.get(modelKey(model));
 		if (update) {
 			const thinkingLevelMap = update.thinkingLevelMap ?? model.thinkingLevelMap;
-			models.push({
-				...model,
-				name: update.name,
-				reasoning: update.reasoning,
-				...(thinkingLevelMap ? { thinkingLevelMap } : {}),
-				input: [...update.input],
-				cost: { ...update.cost },
-				contextWindow: update.contextWindow,
-				maxTokens: update.maxTokens,
-			});
+			// A download carries upstream's prices, so the known corrections go back on (@relay/ai model-cost-corrections).
+			models.push(
+				correctModelCost({
+					...model,
+					name: update.name,
+					reasoning: update.reasoning,
+					...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+					input: [...update.input],
+					cost: { ...update.cost },
+					contextWindow: update.contextWindow,
+					maxTokens: update.maxTokens,
+				}),
+			);
 			fromCatalog.add(modelKey(model));
 		} else {
 			models.push(model);
