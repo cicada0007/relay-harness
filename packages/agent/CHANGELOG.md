@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.119] - 2026-10-17
+
+- A reply that stops at the output limit with no tool call no longer ends the loop: the loop asks the model to continue, at most `MAX_LENGTH_STOP_CONTINUATIONS` (2) times in a row.
+
 ## [0.6.106] - 2026-10-02
 
 - Changed the error for a call to a tool that does not exist to list the available tools, and added an `unknownToolMessage` hook so hosts can replace it with a better hint.
