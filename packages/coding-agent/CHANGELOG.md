@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.121] - 2026-10-18
+
+- Every released package now includes its LICENSE file.
+- The README, docs and changelog now say who builds Relay: Relay, an independent company. Questions go to arnav@relayevals.com.
+
 ## [0.6.120] - 2026-10-18
 
 - Fixed one mistaken `BLOCKED.md` parking a task and every task after it: an agent's first report now gets the task's second attempt, told that `BLOCKED.md` is for what is outside the repository, and a planned task whose earlier task was parked now builds on the task before that one and is told what is missing.
