@@ -11,6 +11,7 @@ import {
 	BLOCKED_NOTE,
 	type ConsultAnswer,
 	type ConsultReason,
+	DECIDER_BLOCKED_NOTE_OPENING,
 	EXPECTED_CHANGED_LINES,
 	MAX_DESIGN_CONSULTS,
 	type RunRequest,
@@ -243,8 +244,8 @@ export function stopsTask(answer: ConsultAnswer): boolean {
 export async function writeDeciderNote(cwd: string, answer: ConsultAnswer, why: string): Promise<void> {
 	const note =
 		answer.direction === "split"
-			? `# Blocked\n\nThe Decider, consulted because ${why}, says this task should be split. ${answer.instructions}\n\nAdd the parts with \`relay queue plan\` or \`relay queue add\`, then remove this task.\n`
-			: `# Blocked\n\nThe Decider, consulted because ${why}, sent this task to a person. ${answer.instructions}\n`;
+			? `# Blocked\n\n${DECIDER_BLOCKED_NOTE_OPENING} ${why}, says this task should be split. ${answer.instructions}\n\nAdd the parts with \`relay queue plan\` or \`relay queue add\`, then remove this task.\n`
+			: `# Blocked\n\n${DECIDER_BLOCKED_NOTE_OPENING} ${why}, sent this task to a person. ${answer.instructions}\n`;
 	await writeFile(join(cwd, BLOCKED_NOTE), note);
 }
 

@@ -389,8 +389,12 @@ export const scenarios: Scenario[] = [
 					"# Blocked\n\nThe service cannot be reached.\n",
 				);
 			});
+			// D-74: the first report gets the second attempt, which reports it again; then the task is parked.
 			world.script({
-				turns: [call("toolu_b_1", "probe_service", {}, "Probing the service.")],
+				turns: [
+					call("toolu_b_1", "probe_service", {}, "Probing the service."),
+					call("toolu_b_2", "probe_service", {}, "Probing the service again."),
+				],
 				fallback: say("Waiting."),
 			});
 			const startedAt = Date.now();

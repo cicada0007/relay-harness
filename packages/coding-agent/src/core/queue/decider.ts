@@ -18,6 +18,7 @@ import {
 	completeSimple,
 	type Message,
 	type Model,
+	type ModelThinkingLevel,
 	parseJsonWithRepair,
 } from "@relay/ai";
 import {
@@ -111,6 +112,10 @@ export interface DeciderCall {
 	 * call with the provider's error.
 	 */
 	onRefused?: (model: Model<Api>, refusal: ModelRefusal) => Promise<Model<Api> | undefined>;
+	/** How hard the model thinks. Unset leaves it at the lowest level the model allows. */
+	reasoning?: ModelThinkingLevel;
+	/** Receives each response as it arrives, so a caller can count it toward its own spend (D-75). */
+	onResponse?: (response: AssistantMessage) => void;
 }
 
 export interface DeciderAnswer<T> {
@@ -495,7 +500,7 @@ export function readJsonObject(text: string): unknown {
 	}
 }
 
-async function askForJson<T>(
+export async function askForJson<T>(
 	call: DeciderCall,
 	systemPrompt: string,
 	request: string,
@@ -531,13 +536,20 @@ async function askForJson<T>(
 			response = await completeSimple(
 				model,
 				{ systemPrompt, messages },
-				{ maxTokens, apiKey: auth.apiKey, headers: auth.headers, ...(signal ? { signal } : {}) },
+				{
+					maxTokens,
+					apiKey: auth.apiKey,
+					headers: auth.headers,
+					...(call.reasoning ? { reasoning: call.reasoning } : {}),
+					...(signal ? { signal } : {}),
+				},
 			);
 		} catch (error) {
 			signal?.throwIfAborted();
 			return { error: `${name} failed: ${errorText(error)}`, costUsd, tokens, calls, model: name };
 		}
 		calls++;
+		call.onResponse?.(response);
 		// On the Claude plan route, what Claude Code used beyond the streamed request counts toward the queue's spend too.
 		for (const usage of [response.usage, claudePlanOverheadUsage(response)]) {
 			if (!usage) continue;

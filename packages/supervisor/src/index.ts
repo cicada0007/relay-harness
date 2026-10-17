@@ -464,6 +464,7 @@ export {
 } from "./stuck.js";
 export {
 	BLOCKED_NOTE,
+	DECIDER_BLOCKED_NOTE_OPENING,
 	type QueueCommands,
 	runSupervisor,
 	type StopReason,

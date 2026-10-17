@@ -88,6 +88,14 @@ import {
 	writeDeciderNote,
 } from "./consults.js";
 import { resolveDefaultModel, resolveModel } from "./models.js";
+import {
+	checkRequest,
+	describeTaskDiff,
+	MAX_REQUEST_CHECKS,
+	REQUEST_CHECK_DIFF_CHARS,
+	requestSendBackText,
+	type UnmetRequirement,
+} from "./request-check.js";
 import { doneCriteriaText, taskText } from "./task-text.js";
 import {
 	askViability,
@@ -118,7 +126,12 @@ const UNATTENDED =
 const RULES =
 	"Run the gates yourself before you stop. Do not weaken, skip, or delete tests or gates to make them pass.";
 const BLOCKED_RULE =
-	"If something outside the worktree blocks you, write a short BLOCKED.md at the root of the worktree explaining exactly what and why, and stop: the task is then parked with your note instead of being retried.";
+	"If something outside the repository blocks you, such as a missing credential, a service you cannot reach or a tool that is not installed, write a short BLOCKED.md at the root of the worktree explaining exactly what and why, and stop. A conflict with the repository's own code or tests is part of the task, not a blocker.";
+/** What a second attempt is told after the first reported it was blocked (D-74). */
+function blockedRetryText({ passedOver }: RunRequest): string {
+	const missing = passedOver?.length ? ", or the changes of a parked task it was planned to build on" : "";
+	return `Your BLOCKED.md was taken out of the branch, and this attempt is your second look. BLOCKED.md is only for what this task cannot be done without and you cannot change: something outside the repository, such as a missing credential, a service you cannot reach or a tool that is not installed${missing}. A conflict with the repository's own code or tests is part of the task: read the request again for the reading under which it and the existing tests both hold, since most such conflicts have one, and build that. If the task is still blocked, write BLOCKED.md again and stop: the task is then parked with your note.`;
+}
 
 export interface QueueAgentLimits {
 	/** Non-cached tokens per attempt. Far above what a turn budget uses, so turns bind first. */
@@ -158,6 +171,8 @@ export interface QueueTaskRunnerOptions {
 	controlSince?: number;
 	/** The ceilings in force when an attempt starts (D-56). Its budgets are held to them. */
 	ceilings?: () => { turns?: number; usd?: number };
+	/** Whether a claim of done is checked against the request first (D-75). On unless set to false. */
+	requestCheck?: boolean;
 	log?: (line: string) => void;
 }
 
@@ -244,6 +259,8 @@ interface AttemptRunState {
 	/** What this run spent. */
 	spend: AttemptSpend;
 	handoffs: number;
+	/** Checks of a claim of done against the request in this run of the attempt (D-75). */
+	requestChecks: number;
 	lastState: WorktreeState | undefined;
 	checkpoints: Promise<void>;
 }
@@ -326,6 +343,7 @@ export class QueueTaskRunner implements TaskRunner {
 			turns: carried?.turns ?? 0,
 			spend: new AttemptSpend(),
 			handoffs: carried?.handoffs ?? 0,
+			requestChecks: 0,
 			lastState: startState,
 			checkpoints: Promise.resolve(),
 		};
@@ -883,6 +901,22 @@ export class QueueTaskRunner implements TaskRunner {
 				if (failure) {
 					return { ...end, ...failure };
 				}
+				// D-75: a claim of done is checked against the request first, by the task's own model. What it finds
+				// sends the work back; a check that cannot run lets it go on.
+				if (
+					this.options.requestCheck !== false &&
+					state.requestChecks < MAX_REQUEST_CHECKS &&
+					!runtime.session.getAutonomousStatus().lastGateFailure
+				) {
+					state.requestChecks++;
+					const unmet = await this.checkAgainstRequest(request, runtime.session, state);
+					signal.throwIfAborted();
+					// A check that took the attempt to its spend limit sends nothing back: the work is verified as it is.
+					if (unmet.length > 0 && !(usdBudget !== undefined && spent() >= usdBudget)) {
+						await work(requestSendBackText(unmet));
+						continue;
+					}
+				}
 				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task.
 				if (
 					!consults ||
@@ -920,6 +954,67 @@ export class QueueTaskRunner implements TaskRunner {
 			await state.checkpoints;
 			await connection.dispose();
 		}
+	}
+
+	/**
+	 * Asks the task's own model which details of the request the task's changes do not meet (D-75), counting the call
+	 * toward the attempt's spend. Nothing when the task changed nothing, or when the check could not run.
+	 */
+	private async checkAgainstRequest(
+		request: RunRequest,
+		session: { model: Model<Api> | undefined; modelRegistry: ModelRegistry },
+		state: AttemptRunState,
+	): Promise<UnmetRequirement[]> {
+		const { task, cwd, signal } = request;
+		const model = session.model;
+		if (!model) {
+			return [];
+		}
+		let diff: string;
+		try {
+			diff = await describeTaskDiff(cwd, request.base, REQUEST_CHECK_DIFF_CHARS, signal);
+		} catch (error) {
+			signal.throwIfAborted();
+			this.options.log?.(`${task.id} could not read its changes for the request check: ${errorText(error)}`);
+			return [];
+		}
+		if (!diff.trim()) {
+			// Nothing to check: the supervisor finds the attempt changed nothing.
+			return [];
+		}
+		const answer = await checkRequest(
+			{
+				model,
+				registry: session.modelRegistry,
+				signal,
+				reasoning: "medium",
+				onResponse: (response) => state.spend.add(response),
+			},
+			{
+				request: request.planRequest ?? taskText(task),
+				task,
+				...(request.plannedWith ? { plannedWith: request.plannedWith } : {}),
+				diff,
+			},
+		);
+		const unmet = answer.value ?? [];
+		request.onEvent?.({
+			type: "request.check",
+			turn: state.turns,
+			model: answer.model,
+			unmet,
+			costUsd: answer.costUsd,
+			tokens: answer.tokens,
+			...(answer.error ? { note: answer.error } : {}),
+		});
+		this.options.log?.(
+			answer.error
+				? `${task.id}: the request check could not be used: ${answer.error}`
+				: unmet.length > 0
+					? `${task.id}: the request check found ${unmet.length} detail${unmet.length === 1 ? "" : "s"} the changes may not meet`
+					: `${task.id}: the request check found every stated detail met`,
+		);
+		return unmet;
 	}
 
 	/**
@@ -1041,6 +1136,7 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 		UNATTENDED,
 		requestText(request),
 		`<task>\n${taskText(task)}\n</task>`,
+		passedOverText(request),
 		worktreeText(request),
 		retryText(request),
 		acceptanceText(request.gates),
@@ -1048,6 +1144,21 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 	]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+/**
+ * Tells a planned task that the task of its plan it was to build on was parked, so its branch starts without that
+ * task's changes (D-74).
+ */
+function passedOverText({ passedOver }: RunRequest): string {
+	if (!passedOver?.length) {
+		return "";
+	}
+	const names = passedOver.map((task) => `${task.id} "${task.title}"`);
+	const one = names.length === 1;
+	const which = one ? `task ${names[0]}, which was` : `tasks ${names.join(" and ")}, which were`;
+	const its = one ? "its" : "their";
+	return `This task was planned to build on ${which} parked without being finished. ${one ? "Its" : "Their"} changes are not in your branch. Do only this task's part, on the code as it is. If this task cannot be done without ${its} changes, write BLOCKED.md saying which of them it needs, and stop.`;
 }
 
 /** The first prompt of a fresh session, for an attempt whose session was stuck (D-43). */
@@ -1058,6 +1169,7 @@ export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): stri
 		`An earlier session of this attempt got stuck (${note.finding.detail}) and was stopped. This is a fresh session in the same worktree, and the ${note.turns} turns it used count against this attempt's ${task.budgets.turns}.`,
 		requestText(request),
 		`<task>\n${taskText(task)}\n</task>`,
+		passedOverText(request),
 		`Asked whether the task can still be finished, ${note.answer.by ?? "the model"} said: ${note.answer.reason}${note.answer.nextStep ? ` Suggested next step: ${note.answer.nextStep}` : ""}`,
 		`Uncommitted changes the earlier session left in the worktree:\n${note.worktreeChanges}`,
 		`Its last turns:\n${formatRecentTurns(note.recentTurns)}`,
@@ -1092,9 +1204,21 @@ function acceptanceText(gates: readonly string[]): string {
 }
 
 /** The narrower brief of a second attempt (D-11): the failing command, what has changed, and to change only what it needs. */
-function retryText({ attempt, retry }: RunRequest): string {
+function retryText(request: RunRequest): string {
+	const { attempt, retry } = request;
 	if (!retry) {
 		return "";
+	}
+	if (retry.blockedNoteRemoved) {
+		// D-74: the first attempt said it was blocked. This one is told what BLOCKED.md is for, not to change less.
+		return [
+			`Attempt ${attempt - 1} reported it was blocked:`,
+			"<failure>",
+			retry.failure,
+			"</failure>",
+			"",
+			blockedRetryText(request),
+		].join("\n");
 	}
 	return [
 		`The supervisor did not accept attempt ${attempt - 1}:`,

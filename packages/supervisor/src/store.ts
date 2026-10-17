@@ -69,6 +69,11 @@ export interface Claim {
 	task?: Task;
 	/** Tasks parked while looking, because a task they depend on was parked or removed. */
 	parked: Task[];
+	/**
+	 * Planned tasks that build on an earlier task instead while looking, because the task of their plan they were to
+	 * build on was parked (D-74). Each one's `passedOver` names that task first.
+	 */
+	rebased: Task[];
 	/** The queue is paused, so nothing was claimed. */
 	paused?: QueuePause;
 }
@@ -185,8 +190,9 @@ export class QueueStore {
 	}
 
 	/**
-	 * Takes the next task to run: priority first, then arrival. A task waits until the task it depends on is verified,
-	 * and is parked when that task was parked or removed, so the queue never waits on work that will not come.
+	 * Takes the next task to run: priority first, then arrival. A task waits until the task it depends on is verified.
+	 * When that task was parked or removed the queue never waits on work that will not come: a planned task whose plan's
+	 * task was parked builds on the one before it (D-74), and any other is parked.
 	 *
 	 * `claimable` narrows which tasks this run may take; the others are left queued as they are. A run with no gate takes
 	 * only tasks that bring their own (REPO-12).
@@ -194,9 +200,9 @@ export class QueueStore {
 	claimNext(now = Date.now(), claimable?: (task: Task) => boolean): Promise<Claim> {
 		return this.mutate((queue) => {
 			if (queue.paused) {
-				return { parked: [], paused: { ...queue.paused } };
+				return { parked: [], rebased: [], paused: { ...queue.paused } };
 			}
-			const parked = parkOrphanedDependents(queue, now);
+			const { parked, rebased } = settleOrphanedDependents(queue, now);
 			for (const task of orderedTasks(queue.tasks)) {
 				if (task.status !== "queued") {
 					continue;
@@ -210,9 +216,9 @@ export class QueueStore {
 				task.status = "running";
 				task.startedAt = now;
 				task.updatedAt = now;
-				return { task: structuredClone(task), parked };
+				return { task: structuredClone(task), parked, rebased };
 			}
-			return { parked };
+			return { parked, rebased };
 		});
 	}
 
@@ -703,9 +709,17 @@ function checkPolicy(policy: RepoPolicy): RepoPolicy {
 	};
 }
 
-/** Parks every queued task whose upstream was parked or removed, repeating until a chain of dependents is all parked. */
-function parkOrphanedDependents(queue: QueueFile, now: number): Task[] {
+/**
+ * Settles every queued task whose upstream will not be verified, repeating until a whole chain is settled.
+ *
+ * A planned task whose upstream is a parked task of the same plan builds on that task's own upstream instead, or on the
+ * queue's base when it had none, and the parked task joins its `passedOver` (D-74). A plan chains tasks mostly so they
+ * do not change the same files on separate branches, and the task's own part can often still be done; its agent is told
+ * what is missing. Every other dependent is parked: a person chained it, or its upstream was removed or is missing.
+ */
+function settleOrphanedDependents(queue: QueueFile, now: number): { parked: Task[]; rebased: Task[] } {
 	const parked: Task[] = [];
+	const rebased = new Map<string, Task>();
 	let changed = true;
 	while (changed) {
 		changed = false;
@@ -717,17 +731,30 @@ function parkOrphanedDependents(queue: QueueFile, now: number): Task[] {
 			if (upstream && upstream.status !== "parked" && upstream.status !== "removed") {
 				continue;
 			}
+			if (upstream?.status === "parked" && task.planId !== undefined && upstream.planId === task.planId) {
+				task.passedOver = [...(task.passedOver ?? []), upstream.id];
+				if (upstream.dependsOn === undefined) {
+					delete task.dependsOn;
+				} else {
+					task.dependsOn = upstream.dependsOn;
+				}
+				task.updatedAt = now;
+				rebased.set(task.id, task);
+				changed = true;
+				continue;
+			}
 			task.status = "parked";
 			task.parkedReason = upstream
 				? `upstream ${upstream.id} ${upstream.status}`
 				: `upstream ${task.dependsOn} is missing`;
 			task.finishedAt = now;
 			task.updatedAt = now;
+			rebased.delete(task.id);
 			parked.push(structuredClone(task));
 			changed = true;
 		}
 	}
-	return parked;
+	return { parked, rebased: [...rebased.values()].map((task) => structuredClone(task)) };
 }
 
 /** Prevents two runs from working the same queue. Returns a release function. */

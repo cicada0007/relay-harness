@@ -123,6 +123,16 @@ export function describeEvent(event: PanelEvent): string {
 			return `Parked${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "task.retry":
 			return `Not verified${text(event.outcome) ? ` (${words(event.outcome)})` : ""}; one more attempt`;
+		case "task.rebased":
+			return `Builds on ${text(event.dependsOn) || "the base branch"} instead: ${text(event.passedOver) || "its upstream"} was parked`;
+		case "request.check": {
+			const unmet = Array.isArray(event.unmet) ? event.unmet.length : 0;
+			return text(event.note)
+				? "The request check could not be used"
+				: unmet > 0
+					? `Checked against the request: sent back for ${unmet} detail${unmet === 1 ? "" : "s"} it may not meet`
+					: "Checked against the request: every stated detail met";
+		}
 		case "task.requeued":
 			return `Back in the queue${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "task.interrupted":

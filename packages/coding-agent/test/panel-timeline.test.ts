@@ -226,6 +226,16 @@ const SAMPLES: Record<string, PanelEvent> = {
 	}),
 	"task.retry": at("task.retry", { attempt: 1, outcome: "gate_failed", failingCommand: "npm test", taskId: "t0001" }),
 	"task.requeued": at("task.requeued", { reason: "a previous run stopped mid-attempt", taskId: "t0001" }),
+	// D-74: the plan's task it was to build on was parked, so it builds on the one before that.
+	"task.rebased": at("task.rebased", { passedOver: "t0002", dependsOn: "t0001", taskId: "t0003" }),
+	// D-75: a claim of done checked against the request, which sent the work back.
+	"request.check": at("request.check", {
+		attempt: 1,
+		turn: 9,
+		unmet: [{ requirement: "prints `N not run`", problem: "It does not." }],
+		costUsd: 0.002,
+		taskId: "t0001",
+	}),
 	"task.interrupted": at("task.interrupted", { attempt: 2, taskId: "t0001" }),
 	// DASH-10: a pause now stopped the attempt at the end of a turn; the next run resumes its session.
 	"task.paused": at("task.paused", { attempt: 2, turns: 14, reason: "lunch", taskId: "t0001" }),
