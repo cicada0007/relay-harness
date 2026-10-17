@@ -1,6 +1,6 @@
 {
 	"name": "@relay/supervisor",
-	"version": "0.6.118",
+	"version": "0.6.119",
 	"description": "Task queue engine behind relay queue: isolated worktrees, verified gates, one retry, and pull requests",
 	"type": "module",
 	"main": "./dist/index.js",

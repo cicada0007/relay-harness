@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.119] - 2026-10-17
+
+- A planned task with more than 8 done-criteria is kept, with the extra criteria joined into the eighth (`foldDoneCriteria`), instead of failing the plan's check.
+
 ## [0.6.118] - 2026-10-16
 
 - Fixed an attempt at a planned task not seeing the request it was planned from: the task runner is now given the plan's whole request.

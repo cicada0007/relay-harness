@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.119] - 2026-10-17
+
+- Fixed a run ending on a reply cut off at the output limit: when the model ran out of room before acting, often while thinking, Relay took the reply for a finished run. It now tells the model so and lets it go on. Claude models with adaptive thinking also get their full output limit (128,000 tokens for Claude Haiku 5.5), where every request was capped at 32,000.
+- Fixed a command that never finishes holding an unattended run for hours: a Python cell is now stopped after 10 minutes with no output and nothing running for it (a sub-agent counts), or after the seconds its own `timeout` names, up to an hour. Its foreground commands stop with it, and the model is told why and how to run long work in the background.
+- Fixed `relay queue plan` refusing a whole request when the Decider gave one task more than 8 done-criteria: the extra criteria are now kept, joined into the eighth.
+
 ## [0.6.118] - 2026-10-16
 
 - Fixed queue tasks planned from a long request losing its details: each task's agent now also sees the original request, and is told to follow it exactly where it states behaviour, wording, formats or examples.
