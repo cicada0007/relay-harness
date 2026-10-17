@@ -144,12 +144,43 @@ for _relay_skill_name in ${JSON.stringify(importNames)}:
 `.trim();
 }
 
+/**
+ * How long a cell may go quiet (no output, nothing asked of the host such as a sub-agent) before it is stopped, when
+ * the call does not say. Round 1 of relay-bench: a test that waited forever on a socket held an unattended run for
+ * three hours.
+ */
+export const DEFAULT_CELL_TIMEOUT_SECONDS = 600;
+/** How often a running cell is checked against its limit. */
+const CELL_IDLE_CHECK_MS = 5000;
+/** The longest a call may ask for. */
+export const MAX_CELL_TIMEOUT_SECONDS = 3600;
+
 const ipythonSchema = Type.Object({
 	code: Type.String({
 		description:
 			"Python code to execute in the persistent Python REPL. Use the target project's own environment for project imports, tests, scripts, CLIs, and dependency checks instead of direct kernel imports.",
 	}),
+	timeout: Type.Optional(
+		Type.Number({
+			description: `Seconds the cell may go without output, while no sub-agent or other host call is running, before it is stopped. Default ${DEFAULT_CELL_TIMEOUT_SECONDS}, at most ${MAX_CELL_TIMEOUT_SECONDS}. For a command that can run longer (a full build, a long test suite, a server), start it in the background with \`h = bash('cmd')\` and check it from later cells with \`h.running\`, \`h.tail()\` and \`await h\`.`,
+		}),
+	),
 });
+
+/** The limit for one call: what it asked for, within bounds, or the default. */
+export function cellTimeoutSeconds(requested: number | undefined, fallback = DEFAULT_CELL_TIMEOUT_SECONDS): number {
+	const value = requested !== undefined && Number.isFinite(requested) && requested > 0 ? requested : fallback;
+	return Math.min(Math.max(1, Math.ceil(value)), MAX_CELL_TIMEOUT_SECONDS);
+}
+
+/** What the model reads when a cell ran out of time. */
+export function cellTimeoutNotice(seconds: number): string {
+	return [
+		"<cell_timeout>",
+		`The cell was stopped after ${seconds} seconds with no output while it was still running; what it ran in the foreground was stopped with it. If the work needs longer, start it in the background with \`h = bash('cmd')\` and check \`h.running\` and \`h.tail()\` from later cells. If it should have finished by now, find what it is waiting on, such as a test or a server that never returns, before running it again.`,
+		"</cell_timeout>",
+	].join("\n");
+}
 
 const BUSY_KERNEL_WAIT_CHOICE = "Wait and preserve state";
 const BUSY_KERNEL_KILL_CHOICE = "Kill kernel and restart";
@@ -268,6 +299,8 @@ export interface IpythonToolDetails {
 	kernelRestarted?: boolean;
 	/** One plain line about the kernel itself, shown above the cell's output. */
 	kernelNotice?: string;
+	/** Set when the cell was stopped at its time limit, in seconds. */
+	timedOutAfterSeconds?: number;
 	error?: {
 		ename: string;
 		evalue: string;
@@ -300,6 +333,8 @@ export interface IpythonToolOptions {
 	onLateSentAgentMessage?: (toolCallId: string, message: KernelSentAgentMessage) => void;
 	/** Shared provisioner owning the kernel lifecycle. When provided, the remaining options are ignored. */
 	provisioner?: IpythonKernelProvisioner;
+	/** The time limit for a call that names none. Defaults to {@link DEFAULT_CELL_TIMEOUT_SECONDS}. */
+	cellTimeoutSeconds?: number;
 }
 
 /**
@@ -316,6 +351,10 @@ export class IpythonKernelProvisioner {
 	private lastStartupMessage?: string;
 	private _lastRestore?: RestoreResult;
 	private readonly disposeController = new AbortController();
+	private hostRequestsInFlight = 0;
+	private lastHostActivityAt = 0;
+	/** Set when a cell was stopped at its time limit; such a cell, still busy, is restarted rather than waited on. */
+	stoppedCellPending = false;
 
 	constructor(
 		private readonly cwd: string,
@@ -330,6 +369,32 @@ export class IpythonKernelProvisioner {
 	/** Result of reviving a prior session's namespace on the last kernel start, if any. */
 	get lastRestore(): RestoreResult | undefined {
 		return this._lastRestore;
+	}
+
+	/** Whether Python is waiting on the host (a sub-agent, a goal call), and when a host call last started or ended. */
+	get hostActivity(): { inFlight: number; lastAt: number } {
+		return { inFlight: this.hostRequestsInFlight, lastAt: this.lastHostActivityAt };
+	}
+
+	/** The session's host handlers, each counted while it runs, so a cell waiting on one is not taken for stuck. */
+	private trackedHostHandlers(): HostRequestHandlers | undefined {
+		const handlers = this.options?.hostHandlers;
+		if (!handlers) return undefined;
+		return Object.fromEntries(
+			Object.entries(handlers).map(([type, handler]) => [
+				type,
+				async (payload: Record<string, unknown>) => {
+					this.hostRequestsInFlight++;
+					this.lastHostActivityAt = Date.now();
+					try {
+						return await handler(payload);
+					} finally {
+						this.hostRequestsInFlight--;
+						this.lastHostActivityAt = Date.now();
+					}
+				},
+			]),
+		);
 	}
 
 	/** Start the kernel in the background. Failures are swallowed here and surface on the next ensure(). */
@@ -472,7 +537,7 @@ export class IpythonKernelProvisioner {
 					...(commandPrefix ? { RELAY_BASH_COMMAND_PREFIX: commandPrefix } : {}),
 				},
 				sessionId: this.options?.sessionId,
-				hostHandlers: this.options?.hostHandlers,
+				hostHandlers: this.trackedHostHandlers(),
 				pythonSkills: this.options?.pythonSkills,
 				// Only persistent sessions (which have an artifact dir) get a revivable snapshot.
 				snapshot: snapshotDir
@@ -585,7 +650,11 @@ async function executeWithBusyKernelChoice(
 			if (!(error instanceof KernelBusyAfterInterruptError) || signal?.aborted) {
 				throw error;
 			}
-			const action = await chooseBusyKernelAction(ctx, signal);
+			// A cell stopped at its time limit that ignored the interrupt: with nobody to ask, waiting on it would fail
+			// every later call, so restart the kernel (the model is told its state is gone).
+			const action =
+				provisioner.stoppedCellPending && !ctx?.hasUI ? "kill" : await chooseBusyKernelAction(ctx, signal);
+			provisioner.stoppedCellPending = false;
 			if (action === "wait") {
 				onWorkingMessage("Waiting for Python kernel...");
 				continue;
@@ -638,14 +707,34 @@ export function createIpythonToolDefinition(
 				});
 			};
 
+			const limitSeconds = cellTimeoutSeconds(params.timeout, options?.cellTimeoutSeconds);
+			const limitMs = limitSeconds * 1000;
+			const timer = new AbortController();
+			let timedOut = false;
+			let lastOutputAt = Date.now();
+			const watch = globalThis.setInterval(
+				() => {
+					const host = provisioner.hostActivity;
+					if (host.inFlight > 0) return;
+					if (Date.now() - Math.max(lastOutputAt, host.lastAt) < limitMs) return;
+					timedOut = true;
+					globalThis.clearInterval(watch);
+					timer.abort();
+				},
+				Math.min(limitMs, CELL_IDLE_CHECK_MS),
+			);
+			watch.unref?.();
+			const cellSignal = signal ? AbortSignal.any([signal, timer.signal]) : timer.signal;
+
 			try {
 				const { result: r, kernelRestarted } = await executeWithBusyKernelChoice(
 					provisioner,
 					reportStartupProgress,
 					toolCallId,
 					params.code,
-					signal,
+					cellSignal,
 					(chunk) => {
+						lastOutputAt = Date.now();
 						onUpdate?.({
 							content: [{ type: "text", text: chunk }],
 							details: { status: "ok" },
@@ -670,6 +759,11 @@ export function createIpythonToolDefinition(
 				} else if (r.kernelRestartedAfterStop) {
 					text = text ? `${KERNEL_STOPPED_MESSAGE}\n${text}` : KERNEL_STOPPED_MESSAGE;
 				}
+				const stoppedAtLimit = timedOut && r.status !== "ok" && !signal?.aborted;
+				if (stoppedAtLimit) {
+					provisioner.stoppedCellPending = true;
+					text = text ? `${cellTimeoutNotice(limitSeconds)}\n\n${text}` : cellTimeoutNotice(limitSeconds);
+				}
 
 				const imageBlocks = imageBlocksFromAttachments(r.attachments);
 				const content: (TextContent | ImageContent)[] = [{ type: "text", text: text || "" }, ...imageBlocks];
@@ -689,11 +783,13 @@ export function createIpythonToolDefinition(
 						sentAgentMessages: r.sentAgentMessages,
 						kernelRestarted: kernelRestarted || r.kernelRestartedAfterStop === true,
 						...(r.kernelRestartedAfterStop && !kernelRestarted ? { kernelNotice: KERNEL_STOPPED_MESSAGE } : {}),
+						...(stoppedAtLimit ? { timedOutAfterSeconds: limitSeconds } : {}),
 						error: r.error,
 					},
 					isError: r.status === "error" || r.status === "aborted",
 				};
 			} finally {
+				globalThis.clearInterval(watch);
 				if (hasWorkingMessage) {
 					setToolWorkingMessage();
 				}

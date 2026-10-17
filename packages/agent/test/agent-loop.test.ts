@@ -8,7 +8,13 @@ import {
 } from "@relay/ai";
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
-import { agentLoop, agentLoopContinue, runAgentLoop } from "../src/agent-loop.js";
+import {
+	agentLoop,
+	agentLoopContinue,
+	LENGTH_STOP_CONTINUATION,
+	MAX_LENGTH_STOP_CONTINUATIONS,
+	runAgentLoop,
+} from "../src/agent-loop.js";
 import type { AgentContext, AgentEvent, AgentLoopConfig, AgentMessage, AgentTool } from "../src/types.js";
 
 class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
@@ -2035,5 +2041,56 @@ describe("agentLoopContinue with AgentMessage", () => {
 		const messages = await stream.result();
 		expect(messages.length).toBe(1);
 		expect(messages[0].role).toBe("assistant");
+	});
+});
+
+describe("agentLoop after a reply cut off at the output limit", () => {
+	function scripted(replies: AssistantMessage[]) {
+		const seen: Message[][] = [];
+		const streamFn = (_model: Model<any>, context: { messages: Message[] }) => {
+			seen.push([...context.messages]);
+			const message = replies.shift() ?? createAssistantMessage([{ type: "text", text: "done" }]);
+			const stream = new MockAssistantStream();
+			queueMicrotask(() => {
+				stream.push({ type: "done", reason: message.stopReason === "length" ? "length" : "stop", message });
+			});
+			return stream;
+		};
+		return { seen, streamFn };
+	}
+
+	const config = (): AgentLoopConfig => ({ model: createModel(), convertToLlm: identityConverter });
+	const context = (): AgentContext => ({ systemPrompt: "", messages: [], tools: [] });
+	const cutOff = () => createAssistantMessage([{ type: "thinking", thinking: "still working it out" }], "length");
+
+	it("asks the model to go on instead of ending the run", async () => {
+		const { seen, streamFn } = scripted([cutOff(), createAssistantMessage([{ type: "text", text: "finished" }])]);
+		const messages = await runAgentLoop(
+			[createUserMessage("Build it")],
+			context(),
+			config(),
+			async () => {},
+			undefined,
+			streamFn,
+		);
+
+		expect(seen).toHaveLength(2);
+		const nudge = seen[1].at(-1);
+		expect(nudge?.role).toBe("user");
+		expect(nudge?.role === "user" ? nudge.content : undefined).toBe(LENGTH_STOP_CONTINUATION);
+		const last = messages.at(-1);
+		expect(last?.role === "assistant" ? last.content : undefined).toEqual([{ type: "text", text: "finished" }]);
+	});
+
+	it(`stops after ${MAX_LENGTH_STOP_CONTINUATIONS} continuations in a row`, async () => {
+		const { seen, streamFn } = scripted([cutOff(), cutOff(), cutOff(), cutOff()]);
+		await runAgentLoop([createUserMessage("Build it")], context(), config(), async () => {}, undefined, streamFn);
+		expect(seen).toHaveLength(MAX_LENGTH_STOP_CONTINUATIONS + 1);
+	});
+
+	it("does not continue a reply that finished normally", async () => {
+		const { seen, streamFn } = scripted([createAssistantMessage([{ type: "text", text: "all done" }])]);
+		await runAgentLoop([createUserMessage("Build it")], context(), config(), async () => {}, undefined, streamFn);
+		expect(seen).toHaveLength(1);
 	});
 });

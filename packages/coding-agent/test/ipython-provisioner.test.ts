@@ -366,8 +366,9 @@ describe("IpythonKernelProvisioner", () => {
 		expect(select).toHaveBeenCalledWith(
 			expect.stringContaining("previous cell has not stopped"),
 			["Wait and preserve state", "Kill kernel and restart"],
+			// The cell's own signal: its time limit, joined with the caller's.
 			{
-				signal: undefined,
+				signal: expect.any(AbortSignal),
 			},
 		);
 		expect(setWorkingMessage).toHaveBeenCalledWith("Waiting for Python kernel...");
@@ -400,7 +401,10 @@ describe("IpythonKernelProvisioner", () => {
 		expect(text).toContain("ok");
 		expect(ensure).toHaveBeenCalledTimes(2);
 		expect(kill).toHaveBeenCalledTimes(1);
-		expect(freshManager.execute).toHaveBeenCalledWith("x = 1", expect.objectContaining({ signal: undefined }));
+		expect(freshManager.execute).toHaveBeenCalledWith(
+			"x = 1",
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		);
 		expect(setWorkingMessage).toHaveBeenCalledWith("Restarting Python kernel...");
 		expect(setWorkingMessage).toHaveBeenLastCalledWith(undefined);
 	});

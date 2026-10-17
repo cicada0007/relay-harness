@@ -6,6 +6,8 @@ import {
 	DEFAULT_DECIDER_SHARE,
 	DEFAULT_SUITABILITY,
 	describeProfile,
+	foldDoneCriteria,
+	MAX_DONE_CRITERIA,
 	type ModelPolicy,
 	parseSuitability,
 	policyVersion,
@@ -206,10 +208,22 @@ describe("checkPlan (D-47)", () => {
 			'tasks[2].key "b" is used by an earlier task.',
 			"tasks[2].title must be one line of 1 to 120 characters.",
 			"tasks[2].files must list the files the task will change or add, relative to the repository root: 1 to 50 paths.",
-			"tasks[2].done_criteria must be a list of 1 to 8 non-empty strings.",
+			"tasks[2].done_criteria must be a list of one or more non-empty strings.",
 			"tasks[3].files must list the files the task will change or add, relative to the repository root: 1 to 50 paths.",
 			"tasks[3].brief is for a research task, so it must name the Markdown file the note goes in: a task that changes no file is not accepted.",
 		]);
+	});
+
+	it("keeps a task with more criteria than it carries, folding the rest into its last criterion", () => {
+		// Round 1 of relay-bench: nine criteria for one task refused the whole plan, twice, so nothing ran.
+		const nine = Array.from({ length: 9 }, (_, i) => `criterion ${i + 1}`);
+		const checked = checkPlan({ tasks: [plannedTask({ done_criteria: nine })] });
+		expect(checked.ok).toBe(true);
+		const criteria = checked.ok ? checked.value[0]?.doneCriteria : [];
+		expect(criteria).toHaveLength(MAX_DONE_CRITERIA);
+		expect(criteria?.slice(0, MAX_DONE_CRITERIA - 1)).toEqual(nine.slice(0, MAX_DONE_CRITERIA - 1));
+		expect(criteria?.at(-1)).toBe("criterion 8; criterion 9");
+		expect(foldDoneCriteria(["one", "two"])).toEqual(["one", "two"]);
 	});
 
 	it("puts a task after the earlier tasks it shares a file with, so every branch merges cleanly (D-62)", () => {

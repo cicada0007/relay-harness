@@ -250,6 +250,7 @@ Provider credentials are resolved by the TypeScript host. The bounded model cata
 | Host connection closed | Pending `host_request` calls fail with `RuntimeError` so awaiting cells unblock. |
 | Child cancellation | Host aborts the child and removes failed/cancelled registry entries. |
 | Parent teardown | Active descendants are cancelled and their runtimes are closed. |
+| A cell goes quiet | After 600 seconds with no output and no host request in flight (or the call's own `timeout`, at most 3,600), the tool interrupts the cell: a blocking `subprocess.run` and an awaited `bash()` stop with it. The model is told, with how to run long work in the background (`h = bash("cmd")`). A stopped cell that ignores the interrupt restarts the kernel when no person can be asked. |
 
 ## Focused Validation
 

@@ -607,6 +607,9 @@ export const streamSimpleAnthropic: StreamFunction<"anthropic-messages", SimpleS
 		const effort = mapThinkingLevelToEffort(model, options.reasoning);
 		return streamAnthropic(model, context, {
 			...base,
+			// Adaptive thinking spends from the reply's own budget, so the shared 32k default let one long think fill a
+			// reply before it acted. Use the model's full limit unless the caller set one.
+			maxTokens: options.maxTokens ?? (model.maxTokens > 0 ? model.maxTokens : base.maxTokens),
 			thinkingEnabled: true,
 			effort,
 		} satisfies AnthropicOptions);
