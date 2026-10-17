@@ -134,7 +134,7 @@ The Decider (`models.tiers.decider` in settings) reads the request, `.relay/blue
 **Tasks that share a file go on one line.** Tasks that build on nothing start from the same branch, so two of them that change the same file would conflict when their branches are merged.
 - A task that shares a file with earlier tasks it does not build on is made to build on the latest of them. The printed plan says "after tN (it also changes …)".
 - When that is not enough, every task builds on the one before it.
-- A task on a line starts once the task before it is verified, and is parked when that task is parked.
+- A task on a line starts once the task before it is verified. When that task is parked, it builds on the task before that one instead, or on the base branch, and its agent is told whose changes are missing. A task that builds on a task outside its plan, such as the one `--after` names, is parked with it.
 
 The plan is printed with the tier each task would run on, then added. `--dry-run` only prints it.
 
@@ -307,7 +307,7 @@ When the tiers name more than one model, the Decider also oversees each task.
 - the session looks stuck. The Decider answers in place of the task's own model;
 - the session's own check fails twice on the same command;
 - its changes pass twice the lines its size allows: S 150, M 500, L 1500;
-- it claims done, before the supervisor verifies it.
+- it claims done, after the request check (see What happens to a task) and before the supervisor verifies it.
 
 The Decider sees the brief and its done-criteria, the last three turns, the changes so far and the failing check. It knows the queue commits the worktree when the session ends, so it does not ask the worker to commit. It tells the worker to carry on, change approach, split the task, or ask a person:
 - **Change approach:** the instructions are sent to the running session. At done, the work goes back to the session, at most twice.
@@ -325,13 +325,15 @@ The Decider sees the brief and its done-criteria, the last three turns, the chan
 2. **Worktree.** The task gets its own git worktree on `relay/<slug>`. It starts from the base branch, which is origin's default branch, or from the branch of the task it builds on.
 3. **Preparation.** `initialize` runs once in the new worktree, or the worktree takes a kept install from the [dependency cache](#the-dependency-cache) instead, and `maintenance` runs before every attempt.
 4. **Session.** The repository's own extensions, packages and command settings in `.relay/agent` load only when the repository is trusted (`relay trust`, or yes at an interactive start), and only while the worktree's copy of that code is what was trusted; a run never asks, and says once at its start when it leaves them out ([extensions.md](extensions.md#project-extensions-run-only-in-a-trusted-folder)). The agent works in one autonomous session on the task's model. The task and its done-criteria are its goal, the blueprint's test, lint and build are its gates, with the command it fixes for a task chosen to fix one, and the turn budget is its limit.
+
+   **The request check.** When the session says the task is done and its gates pass, the task's own model reads the request, the task and the task's changes, and checks each detail the request states exactly: names, messages and output lines, formats, numbers, orders, errors and examples. Each detail it finds the changes leave out or build differently goes back to the session, which fixes it or leaves it when it is already met, at most twice per attempt. The check runs on every plan, with or without a Decider, before the Decider's own check at done. Its cost counts toward the attempt's spend, and a check that cannot run is skipped.
 5. **Checks.** The supervisor commits the worktree, then checks the commit:
-   1. It must not report a blocker. When something outside the worktree stops the agent, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The task is parked at once, with the note as its reason, because another attempt would meet the same blocker.
+   1. It must not report a blocker. When something outside the repository stops the agent, such as a missing credential or a service it cannot reach, it writes `BLOCKED.md` at the root of the worktree, and its session stops at the end of that turn. The first report gets the task's second attempt: the note is taken out of the branch and goes into that attempt's brief, with what `BLOCKED.md` is for, because most reports are a conflict inside the repository that a second reading resolves. A second report, or a note the Decider wrote, parks the task with the note as its reason.
    2. It must change something. An attempt that leaves no changes is not verified.
    3. Every changed file must be inside the blueprint's scope.
    4. `initialize`, `maintenance`, test, lint and build all pass, and for a task chosen to fix a failing setup command, that command after them. The supervisor runs them itself, in a fresh sandbox (see Sandbox checks) or in a clean checkout of the commit on this machine; files git ignores are not there, so the session's own view of its work does not count.
 6. **Verified.** A task chosen to fix a failing setup command has passed that command too, and the pass is kept ([When a fix becomes a gate](#when-a-fix-becomes-a-gate)). When the Decider oversees the run, it reviews the change. The supervisor commits the task's report on the branch, pushes it, and opens one pull request whose body is the report. A task from an issue closes that issue. Nothing is merged.
-7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. Tasks that build on it are parked too, and the queue moves on.
+7. **Not verified.** The task gets one more attempt. That attempt is told what failed, which command it was, and which files the task has changed so far. After a second failure the task is parked with its reason, and its report is committed on its branch, which stays local. A task of the same plan that builds on it builds on the task before it instead; any other task that builds on it is parked too, and the queue moves on.
 
 ## The dependency cache
 

@@ -588,6 +588,73 @@ describe("collectReport (D-44)", () => {
 		]);
 	});
 
+	it("reads a task moved past a parked one, a blocked retry and a request check that sent work back (D-74, D-75)", async () => {
+		const data = await collectReport({
+			events: [
+				{ ts: at(0), run: "r1", type: "task.rebased", taskId: "t0001", passedOver: "t0000" },
+				{
+					ts: at(0),
+					run: "r1",
+					type: "attempt.started",
+					taskId: "t0001",
+					attempt: 1,
+					branch: "relay/add-a-helper",
+				},
+				{
+					ts: at(1),
+					run: "r1",
+					type: "attempt.finished",
+					taskId: "t0001",
+					attempt: 1,
+					outcome: "blocked",
+					startedAt: Date.parse(at(0)),
+					finishedAt: Date.parse(at(1)),
+				},
+				{ ts: at(1), run: "r1", type: "task.retry", taskId: "t0001", attempt: 1, outcome: "blocked" },
+				{
+					ts: at(1),
+					run: "r1",
+					type: "attempt.started",
+					taskId: "t0001",
+					attempt: 2,
+					branch: "relay/add-a-helper",
+				},
+				{
+					ts: at(2),
+					run: "r1",
+					type: "request.check",
+					taskId: "t0001",
+					attempt: 2,
+					turn: 9,
+					unmet: [{ requirement: "prints `N not run`", problem: "It does not." }],
+				},
+				{ ts: at(2), run: "r1", type: "request.check", taskId: "t0001", attempt: 2, turn: 12, unmet: [] },
+			],
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task({ status: "running" })],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(3)),
+		});
+
+		expect(data.tasks[0]?.steering.map((line) => line.text)).toEqual([
+			"built on the base branch instead of t0000, which was parked",
+			"the agent wrote BLOCKED.md; its note went to a second attempt, told what BLOCKED.md is for",
+			'checked against the request at turn 9, and sent back for 1 detail it may not meet: "prints `N not run`"',
+		]);
+		expect(data.timeline.map((line) => line.text)).toEqual([
+			"t0001 builds on the base branch instead: t0000 was parked",
+			"t0001 attempt 1 started on relay/add-a-helper",
+			"t0001 attempt 1 ended: blocked",
+			"t0001 gets another attempt",
+			"t0001 attempt 2 started on relay/add-a-helper",
+			"t0001 request check sent the work back: 1 detail may not be met",
+			"t0001 request check found every stated detail met",
+		]);
+	});
+
 	it("reads an attempt a person paused at the end of its turn, and a pause a resume called off (DASH-10)", async () => {
 		const data = await collectReport({
 			events: [

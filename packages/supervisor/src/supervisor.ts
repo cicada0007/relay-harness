@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { assignLearningArm } from "./ablation.js";
 import {
@@ -94,6 +94,12 @@ const DEFAULT_SCOPE: BlueprintScope = { allow: [...DEFAULT_SCOPE_ALLOW], deny: [
 
 /** The note an agent leaves at the root of its worktree when something outside the worktree blocks it (D-38). */
 export const BLOCKED_NOTE = "BLOCKED.md";
+
+/**
+ * How a BLOCKED.md the runner wrote with the Decider's words begins after its heading (D-48). The Decider sent the task
+ * to a person or said to split it, so the task is parked at once, never tried again (D-74).
+ */
+export const DECIDER_BLOCKED_NOTE_OPENING = "The Decider, consulted because";
 
 /** The blueprint's commands and scope, as the supervisor applies them. */
 export interface QueueCommands {
@@ -337,6 +343,17 @@ async function work(
 			log(`${parked.id} parked: ${parked.parkedReason}`);
 			await emit(options, log, parked, { type: "task.parked", reason: parked.parkedReason });
 		}
+		for (const rebased of claim.rebased) {
+			// D-74: the plan's task it was to build on was parked, so it builds on the one before that, or on the base.
+			const passedOver = rebased.passedOver?.at(-1) ?? "its upstream";
+			const builds = rebased.dependsOn ?? "the queue's base";
+			log(`${rebased.id} builds on ${builds} instead: ${passedOver} was parked`);
+			await emit(options, log, rebased, {
+				type: "task.rebased",
+				passedOver,
+				...(rebased.dependsOn ? { dependsOn: rebased.dependsOn } : {}),
+			});
+		}
 		if (!claim.task) {
 			return;
 		}
@@ -405,6 +422,8 @@ async function runAttempt(
 	let gates: GateResult[] | undefined;
 	let commit: string | undefined;
 	let changedFiles: string[] | undefined;
+	/** D-74: the agent's first report that it is blocked, which gets the task's next attempt instead of parking it. */
+	let blockedRetry = false;
 	try {
 		// TEAM-15: the arm this task's learning runs in, fixed before its first attempt and never rolled again, so a
 		// retry or an attempt a stopped run resumes counts in the arm the task started in. It is set whether or not a
@@ -533,10 +552,20 @@ async function runAttempt(
 			// cannot give is no reason to fail the attempt; its record just goes without one.
 			diff = await diffSizeBetween(options.repo, base, head).catch(() => undefined);
 			if (changedFiles.includes(BLOCKED_NOTE)) {
-				// D-38: the agent says something outside the worktree stops it, and a second attempt would meet the same wall.
+				// D-38: the agent says something outside the worktree stops it.
 				outcome = "blocked";
 				commit = head;
-				failure = describeBlocked(await readFile(join(worktree, BLOCKED_NOTE), "utf8").catch(() => ""));
+				const note = await readFile(join(worktree, BLOCKED_NOTE), "utf8").catch(() => "");
+				failure = describeBlocked(note);
+				// D-74: an agent's first report gets the next attempt, told what BLOCKED.md is for, since most reports are a
+				// conflict inside the repository that a second reading resolves. The Decider's, or a second one, parks.
+				if (
+					attempt < task.maxAttempts &&
+					!note.includes(DECIDER_BLOCKED_NOTE_OPENING) &&
+					!task.history.some((entry) => entry.outcome === "blocked")
+				) {
+					blockedRetry = await setBlockedNoteAside(worktree, task, attempt, head, log);
+				}
 			} else if (result.stuck) {
 				// D-43: the session was stuck, and its model judged the task beyond it or a fresh start did not help.
 				outcome = "stuck";
@@ -601,7 +630,7 @@ async function runAttempt(
 		}
 	}
 
-	const exhausted = attempt >= task.maxAttempts || outcome === "blocked" || outcome === "stuck";
+	const exhausted = attempt >= task.maxAttempts || (outcome === "blocked" && !blockedRetry) || outcome === "stuck";
 	const failed = record(outcome, {
 		detail: failure,
 		...(gates ? { gates } : {}),
@@ -1211,6 +1240,7 @@ async function runAgent(
 	};
 	try {
 		const planRequest = await plannedRequestOf(options, task);
+		const { passedOver, plannedWith } = await planNeighbours(options, task);
 		const result = await options.runner.run({
 			task,
 			cwd: worktree,
@@ -1218,6 +1248,8 @@ async function runAgent(
 			gates: options.commands.gates,
 			base,
 			...(planRequest ? { planRequest } : {}),
+			...(passedOver.length > 0 ? { passedOver } : {}),
+			...(plannedWith.length > 0 ? { plannedWith } : {}),
 			...(retry ? { retry } : {}),
 			signal: runSignal,
 			onSessionFile: saveSessionFile,
@@ -1465,16 +1497,66 @@ async function recordCheck(
 	}
 }
 
+/**
+ * The other tasks of a planned task's plan (D-47), and the parked ones among them it was moved past, with their titles,
+ * nearest first (D-74).
+ */
+async function planNeighbours(
+	options: SupervisorOptions,
+	task: Task,
+): Promise<{ passedOver: Array<{ id: string; title: string }>; plannedWith: Task[] }> {
+	if (task.planId === undefined) {
+		return { passedOver: [], plannedWith: [] };
+	}
+	const { tasks } = await options.store.read();
+	return {
+		passedOver: (task.passedOver ?? []).map((id) => ({
+			id,
+			title: tasks.find((other) => other.id === id)?.title ?? id,
+		})),
+		plannedWith: tasks.filter((other) => other.planId === task.planId && other.id !== task.id),
+	};
+}
+
 async function retryBrief(worktree: string, base: string, task: Task): Promise<RetryBrief | undefined> {
 	if (!task.lastFailure) {
 		return undefined;
 	}
 	const last = [...task.history].reverse().find((entry) => entry.outcome !== "interrupted");
+	// D-74: the note was taken out of the branch for this attempt. One a person sent back with the note still in it is
+	// theirs to resolve, as the retry's own words say.
+	const blockedNoteRemoved = last?.outcome === "blocked" && !existsSync(join(worktree, BLOCKED_NOTE));
 	return {
 		failure: task.lastFailure,
 		...(last?.failingCommand ? { failingCommand: last.failingCommand } : {}),
 		changedFiles: await changedFilesSince(worktree, base).catch(() => []),
+		...(blockedNoteRemoved ? { blockedNoteRemoved: true } : {}),
 	};
+}
+
+/**
+ * Takes BLOCKED.md out of the task's branch in a commit of its own, so the next attempt starts without it and only a
+ * new report blocks the task again (D-74). The note stays in `head` and in the next attempt's brief. False when git
+ * could not do it: the task is then parked with the note, as before.
+ */
+async function setBlockedNoteAside(
+	worktree: string,
+	task: Task,
+	attempt: number,
+	head: string,
+	log: (line: string) => void,
+): Promise<boolean> {
+	try {
+		await rm(join(worktree, BLOCKED_NOTE), { force: true });
+		await commitAll(
+			worktree,
+			`Set ${BLOCKED_NOTE} aside for attempt ${attempt + 1}\n\nRelay queue task ${task.id}: attempt ${attempt} reported it was blocked. Its note is in commit ${head} and in the next attempt's brief.`,
+		);
+		return true;
+	} catch (error) {
+		log(`${task.id} could not set ${BLOCKED_NOTE} aside for another attempt: ${errorMessage(error)}`);
+		return false;
+	}
 }
 
 async function emit(

@@ -221,7 +221,43 @@ describe("runSupervisor", () => {
 		expect(runner.requests[1]?.retry?.failure).toContain("The attempt changed nothing");
 	});
 
-	it("parks a task at once when the agent reports it is blocked, with its note as the reason", async () => {
+	it("gives an agent's first blocked report one more attempt, with its note in the brief and out of the branch (D-74)", async () => {
+		const { task } = await store.addTask({ title: "Needs a real service", brief: "Needs a real service" });
+		const note = [
+			"# Blocked",
+			"",
+			"The request conflicts with an existing test. It asks for",
+			"an error on empty input, and the test expects an empty list.",
+			"",
+		].join("\n");
+		const seenAtStart: boolean[] = [];
+		const runner = new ScriptedRunner(({ cwd, attempt }) => {
+			seenAtStart.push(existsSync(join(cwd, "BLOCKED.md")));
+			if (attempt === 1) {
+				writeFileSync(join(cwd, "BLOCKED.md"), note);
+			} else {
+				writeFileSync(join(cwd, "done.txt"), "ok\n");
+			}
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
+		expect(summary).toMatchObject({ verified: 1, parked: 0, retried: 1 });
+		expect(seenAtStart).toEqual([false, false]);
+		const retry = runner.requests[1]?.retry;
+		expect(retry?.blockedNoteRemoved).toBe(true);
+		expect(retry?.failure).toContain(
+			"The agent reported it is blocked: The request conflicts with an existing test. It asks for an error on empty input, and the test expects an empty list.",
+		);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked", "verified"]);
+		// The note stays in the blocked attempt's commit, and the branch no longer has it.
+		expect(git(repo, "show", `${saved?.history[0]?.commit}:BLOCKED.md`)).toContain("conflicts with an existing test");
+		expect(git(repo, "ls-tree", "--name-only", task.branch)).not.toContain("BLOCKED.md");
+	});
+
+	it("parks a task the agent reports blocked twice, with its note as the reason", async () => {
 		await store.addTask({ title: "Needs a real service", brief: "Needs a real service" });
 		const runner = new ScriptedRunner(({ cwd }) => {
 			// Hard-wrapped, as agents write it: the reason joins the lines and keeps the sentences that fit.
@@ -243,14 +279,67 @@ describe("runSupervisor", () => {
 
 		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
 
+		expect(summary).toMatchObject({ verified: 0, parked: 1, retried: 1 });
+		expect(runner.requests).toHaveLength(2);
+		const [saved] = (await store.read()).tasks;
+		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked", "blocked"]);
+		expect(saved?.parkedReason).toBe(
+			"The agent reported it is blocked: The service address can never resolve. Its domain is reserved, so nothing answers there. (attempt 2 of 2)",
+		);
+		expect(git(repo, "show", `${saved?.branch}:${saved?.reportPath}`)).toContain("Details follow.");
+	});
+
+	it("parks a task at once when the Decider's words are in BLOCKED.md (D-74)", async () => {
+		await store.addTask({ title: "Ambiguous", brief: "Ambiguous" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(
+				join(cwd, "BLOCKED.md"),
+				"# Blocked\n\nThe Decider, consulted because the worker has a design choice the task does not settle, sent this task to a person. Decide the storage format.\n",
+			);
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
+
 		expect(summary).toMatchObject({ verified: 0, parked: 1, retried: 0 });
 		expect(runner.requests).toHaveLength(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked"]);
-		expect(saved?.parkedReason).toBe(
-			"The agent reported it is blocked: The service address can never resolve. Its domain is reserved, so nothing answers there. (attempt 1 of 2)",
-		);
-		expect(git(repo, "show", `${saved?.branch}:${saved?.reportPath}`)).toContain("Details follow.");
+		expect(saved?.parkedReason).toContain("(attempt 1 of 2)");
+	});
+
+	it("runs a planned task on the branch before its plan's parked task, and tells it what it passed over (D-74)", async () => {
+		const a = (await store.addTask({ title: "Add a.txt", brief: "Add a.txt", planId: "p1" })).task;
+		const b = (await store.addTask({ title: "Add b.txt", brief: "Add b.txt", dependsOn: a.id, planId: "p1" })).task;
+		const c = (await store.addTask({ title: "Add c.txt", brief: "Add c.txt", dependsOn: b.id, planId: "p1" })).task;
+		const events = new RunEventLog(join(root, "run"), "r1");
+		const runner = new ScriptedRunner(({ cwd, task }) => {
+			// b changes nothing, so it is parked after its two attempts.
+			if (task.id !== b.id) {
+				writeFileSync(join(cwd, `${task.slug}.txt`), "ok\n");
+			}
+			return {};
+		});
+
+		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir, events });
+
+		expect(summary).toMatchObject({ verified: 2, parked: 1 });
+		const forC = runner.requests.find((request) => request.task.id === c.id);
+		expect(forC?.base).toBe(a.branch);
+		expect(forC?.passedOver).toEqual([{ id: b.id, title: "Add b.txt" }]);
+		expect(forC?.plannedWith?.map((task) => task.id)).toEqual([a.id, b.id]);
+		const saved = (await store.read()).tasks.find((task) => task.id === c.id);
+		expect(saved?.status).toBe("verified");
+		expect(saved?.dependsOn).toBe(a.id);
+		expect(saved?.passedOver).toEqual([b.id]);
+		expect(git(repo, "show", `${c.branch}:add-a-txt.txt`)).toBe("ok");
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as TaskEvent)
+			.filter((event) => event.type === "task.rebased");
+		expect(logged).toEqual([
+			{ ts: expect.any(String), run: "r1", type: "task.rebased", passedOver: b.id, dependsOn: a.id, taskId: c.id },
+		]);
 	});
 
 	it("parks a task when a third run dies during its attempt, without running it again (D-41)", async () => {

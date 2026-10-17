@@ -312,6 +312,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - the attempt prompt tells the agent both.
 - **The fixture:** its README no longer says that one issue should be parked. The agent read that sentence and cited it.
 - **Result:** the second fixture run (`20260914T205427Z-f43d`, 3m 32s, $0.67) verified issues 1–3 as pull requests 9–11. It parked issue 4 after one attempt of 50 seconds, with nothing pushed and no pull request. That run took the reason from the note's first line, and the agent had hard-wrapped the note, so the reason stopped mid-sentence. That is why the reason now joins the paragraph.
+- **Amended 18 Oct 2026 (D-74):** an agent's first `BLOCKED.md` now gets the task's second attempt, with the note taken out of the branch and put in that attempt's brief. A second report, or a note the Decider wrote, still parks the task at once.
 
 ### D-39 Idle continuations count as stuck (corrects D-17)
 
@@ -1614,3 +1615,59 @@ Decided 17 Oct 2026, from round 1 of the relay-bench benchmark (Relay 0.6.118), 
 - **Long criteria lists are folded.** More than 8 criteria keep the first 7 and join the rest into the eighth (`foldDoneCriteria`), so none of the request's details is dropped and a task's contract stays short.
 
 **Consequence.** These are fixes, not new behavior a person turns on. A run that used to end on a long think now goes on; one that used to hang now gets ten quiet minutes per cell and is told why it stopped.
+
+## 2026-10-18
+
+### D-74 A first blocked report gets a second look, and a plan's chain goes on past a parked task
+
+Decided 18 Oct 2026, from round 1 of the relay-bench benchmark (Relay 0.6.118), with the founder's go-ahead to fix the blocked chain for release 0.6.120. Amends D-38 and the chain rule of D-62.
+
+**Context.** In two Test B runs on Claude Haiku 5.5, a task's first attempt wrote `BLOCKED.md` saying the request "conflicts with an existing test":
+- py-issue-tracker r1: t0005 (part 3) was parked after 1 of its 2 attempts, and t0006 was parked behind it without running ("upstream t0005 parked").
+- py-text-adventure-e1 r2: t0003 was parked the same way, and t0004 and t0005 behind it.
+
+Claude Code built both requests without editing a test, so the conflict was a reading the agent could have resolved. The plan had chained every task to the one before it because they share files (D-62), so one report cost every task after it.
+
+**Decision.**
+- **A first report gets the second attempt.** When the agent writes `BLOCKED.md` and the task has an attempt left, the supervisor commits the note as before, then takes it out of the branch in a commit of its own ("Set BLOCKED.md aside for attempt 2"). The next attempt starts without it, so only a new report blocks the task again. Its brief is the note, and it says what `BLOCKED.md` is for: something outside the repository the task cannot be done without, such as a missing credential, a service it cannot reach or a tool that is not installed. A conflict with the repository's own code or tests is part of the task, and most such conflicts have a reading under which both hold.
+- **What still parks at once:** a second report, a note the Decider wrote (it begins "The Decider, consulted because", `DECIDER_BLOCKED_NOTE_OPENING`), and a report on a task a person sent back, whose note stays in the branch for them as D-54 says.
+- **The attempt prompt** now says `BLOCKED.md` is for what is outside the repository, and that a conflict with the repository's code or tests is not a blocker.
+- **A plan's chain goes on.** When a queued task's upstream is a parked task of the same plan, the task builds on that task's own upstream instead, or on the queue's base when it had none, and the parked task joins its `passedOver` (`settleOrphanedDependents` in `store.ts`, at claim time). The run logs "tN builds on tM instead: tK was parked" and a `task.rebased` event, which the report and the panel show. Its attempt is told which task was parked, that those changes are not in its branch, to do only its own part, and to write `BLOCKED.md` saying which changes it needs if it cannot do without them.
+- **What still parks behind a parked task:** a task whose upstream is outside its plan (a person's task, or the one `relay queue plan --after` names), and every task whose upstream was removed or is missing. A person chained those, so the queue does not guess.
+
+**Consequence.** A run with a mistaken report spends one more attempt on that task, at most, and the tasks after it still run. A dependent may now meet code its plan expected an earlier task to have changed; it is told so, and a report from it gets the same second look. A parked task retried later by a person does not move its dependents back onto it.
+
+### D-75 A claim of done is checked against the request
+
+Decided 18 Oct 2026, from round 1 of the relay-bench benchmark, for release 0.6.120.
+
+**Context.** On Free, "verified" meant the repository's gates passed. The Decider's review (D-49) needs a reviewer, which is a paid feature, and it runs after verification, so it cannot send work back. In round 1, 13 Relay runs had every task verified and still missed a requirement on a detail the request stated exactly. Examples:
+- node-build-runner left out ", N not run" from the summary without `--keep-going`;
+- node-kv-store's custom storage used a `Buffer`-only method on a `read()` the request said may return a `Uint8Array`;
+- py-vcs-lite wrote the uncompressed length where the pack format asks for the length of the compressed data.
+
+**Decision.**
+- **When it runs.** The session says the task is done, its last gates passed, and the task changed something. It runs on every plan and route, with or without a Decider, before the Decider's claimed-done consult (D-48).
+- **What the model reads.** The task's own model reads:
+  - the request (the plan's prompt, or the task's brief);
+  - the task;
+  - the other tasks of its plan, which cover the rest;
+  - the task's changes as a diff against its base, new files included. The code comes first, then docs, then tests, lock files are left out, and the diff is cut at 60,000 characters.
+- **What it answers.** One verdict per detail the task's part states exactly: met, not met, or unsure. Only "not met", with what the code does instead, goes back to the session (`request-check.ts`, `REQUEST_CHECK_SYSTEM_PROMPT`). The session fixes each detail, or leaves it when it is already met, and runs its checks again.
+- **Limits.** At most two checks per attempt (`MAX_REQUEST_CHECKS`), and at most 8 details per send-back. The check runs at medium thinking.
+- **Cost.** The call counts toward the attempt's spend. When the check takes the attempt to its spend limit, nothing is sent back.
+- **Failures never block.** A check that cannot run, or whose answer fails its check twice, is skipped, and the work goes to verification as it is.
+- **Recording.** Each check is a `request.check` event with the details it found. The report and the panel show a send-back as steering.
+
+**Measured before shipping.** The check ran offline on round-1 tasks: the request, the task, and the final diff limited to the files the task's report lists.
+- **Claude Haiku 5.5:** 30 tasks, 18 from the near-miss runs and 12 the judge passed.
+  - At medium thinking it flagged 3 of the 18, with no false alarm in the 12.
+  - At high thinking it flagged 4 of the 18, and raised one point the judge never tested in the 12 (a `Decimal` overflow on 1e30).
+  - A check cost under $0.01.
+- **Claude Sonnet 5.5:** 9 tasks.
+  - It flagged 3 of 6 near misses, with no false alarm on 3 passed tasks.
+  - Two of its findings are exactly the judge's failure: build-runner's `-k` naming the wrong failed task, and text-adventure's question logic. The third is next to it: the template-engine language doc.
+  - A check cost $0.06 to $0.09.
+- **What it cannot see.** A defect in code the task did not change, such as kv-store's, is outside the diff.
+
+**Consequence.** Every claim of done costs one more call on the task's model: on Sonnet, $0.06 to $0.09 against $0.29 for an average task in round 1's Test A. A task whose changes miss a stated detail gets a turn or more to fix it before verification. How much this moves the benchmark is for round 2 to measure.

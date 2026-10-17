@@ -143,6 +143,11 @@ export interface Task {
 	seq: number;
 	/** The task this one builds on. It starts from that task's branch once that task is verified. */
 	dependsOn?: string;
+	/**
+	 * Tasks of its plan this one was planned to build on that were parked, so it builds on the task before them, or on
+	 * the queue's base, instead (D-74). Their changes are not in its branch. Nearest first.
+	 */
+	passedOver?: string[];
 	/** Size, risk and kind, from the Decider, for the suitability table (D-46). */
 	profile?: TaskProfile;
 	/** The worker tier the Decider suggested. */
@@ -258,6 +263,8 @@ export interface RetryBrief {
 	failingCommand?: string;
 	/** Files the task has changed so far, relative to the repository root. */
 	changedFiles: string[];
+	/** The attempt before reported it was blocked, and the supervisor took its BLOCKED.md out of the branch (D-74). */
+	blockedNoteRemoved?: boolean;
 }
 
 /** Where an attempt stands at the end of one of its turns. */
@@ -299,6 +306,13 @@ export interface RunRequest {
 	 * plan, and when the record is missing or cannot be read.
 	 */
 	planRequest?: string;
+	/**
+	 * Parked tasks of its plan the task was planned to build on, nearest first (D-74). Their changes are not in its
+	 * branch. Absent when there are none.
+	 */
+	passedOver?: Array<{ id: string; title: string }>;
+	/** The other tasks planned from the same request (D-47), so a check of this one leaves their parts to them (D-75). */
+	plannedWith?: Task[];
 	retry?: RetryBrief;
 	signal: AbortSignal;
 	/** Receives the session file as soon as the run knows it, so an attempt cut short still resumes its session. */

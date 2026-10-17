@@ -129,6 +129,62 @@ describe("QueueStore", () => {
 		]);
 	});
 
+	it("has a planned task build on the task before its plan's parked one, and says which it passed over (D-74)", async () => {
+		const a = (await store.addTask({ title: "a", brief: "a", planId: "p1" })).task;
+		const b = (await store.addTask({ title: "b", brief: "b", dependsOn: a.id, planId: "p1" })).task;
+		const c = (await store.addTask({ title: "c", brief: "c", dependsOn: b.id, planId: "p1" })).task;
+		await store.update(a.id, (task) => {
+			task.status = "verified";
+		});
+		await store.update(b.id, (task) => {
+			task.status = "parked";
+		});
+
+		const claim = await store.claimNext();
+
+		expect(claim.parked).toEqual([]);
+		expect(claim.rebased.map((task) => [task.id, task.dependsOn, task.passedOver])).toEqual([[c.id, a.id, [b.id]]]);
+		expect(claim.task?.id).toBe(c.id);
+		expect(claim.task?.dependsOn).toBe(a.id);
+	});
+
+	it("starts a planned task from the base when every task before it in its plan was parked (D-74)", async () => {
+		const a = (await store.addTask({ title: "a", brief: "a", planId: "p1" })).task;
+		const b = (await store.addTask({ title: "b", brief: "b", dependsOn: a.id, planId: "p1" })).task;
+		const c = (await store.addTask({ title: "c", brief: "c", dependsOn: b.id, planId: "p1" })).task;
+		for (const id of [a.id, b.id]) {
+			await store.update(id, (task) => {
+				task.status = "parked";
+			});
+		}
+
+		const claim = await store.claimNext();
+
+		expect(claim.task?.id).toBe(c.id);
+		expect(claim.task?.dependsOn).toBeUndefined();
+		expect(claim.task?.passedOver).toEqual([b.id, a.id]);
+		expect(claim.rebased.map((task) => task.id)).toEqual([c.id]);
+	});
+
+	it("still parks a planned task whose upstream a person chained, or that was removed (D-74)", async () => {
+		const outside = (await store.addTask({ title: "a person's task", brief: "x" })).task;
+		const planned = (await store.addTask({ title: "planned", brief: "y", dependsOn: outside.id, planId: "p1" })).task;
+		const removed = (await store.addTask({ title: "removed", brief: "z", planId: "p2" })).task;
+		const orphan = (await store.addTask({ title: "orphan", brief: "w", dependsOn: removed.id, planId: "p2" })).task;
+		await store.update(outside.id, (task) => {
+			task.status = "parked";
+		});
+		await store.removeTask(removed.id);
+
+		const claim = await store.claimNext();
+
+		expect(claim.rebased).toEqual([]);
+		expect(claim.parked.map((task) => [task.id, task.parkedReason])).toEqual([
+			[planned.id, `upstream ${outside.id} parked`],
+			[orphan.id, `upstream ${removed.id} removed`],
+		]);
+	});
+
 	it("refuses to build on an unknown or removed task", async () => {
 		await expect(store.addTask({ title: "x", brief: "x", dependsOn: "t0099" })).rejects.toThrow(
 			"Unknown task: t0099",

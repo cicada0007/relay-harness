@@ -525,6 +525,34 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 			const line = describeControl(event);
 			return line ? [{ at, text: line }] : [];
 		}
+		case "request.check": {
+			// D-75: a check that found nothing, or could not be used, changed nothing the attempt did.
+			const unmet = unmetOf(event);
+			return unmet.length > 0
+				? [
+						{
+							at,
+							text: `checked against the request at turn ${number(event.turn) ?? "?"}, and sent back for ${plural(unmet.length, "detail")} it may not meet: ${unmet.map((detail) => `"${detail.length > 160 ? `${detail.slice(0, 157)}...` : detail}"`).join("; ")}`,
+						},
+					]
+				: [];
+		}
+		case "task.rebased":
+			return [
+				{
+					at,
+					text: `built on ${text(event.dependsOn) ?? "the base branch"} instead of ${text(event.passedOver) ?? "its upstream"}, which was parked`,
+				},
+			];
+		case "task.retry":
+			return text(event.outcome) === "blocked"
+				? [
+						{
+							at,
+							text: "the agent wrote BLOCKED.md; its note went to a second attempt, told what BLOCKED.md is for",
+						},
+					]
+				: [];
 		case "task.parked": {
 			const outcome = text(event.outcome);
 			if (outcome === "blocked") {
@@ -867,6 +895,16 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} parked: ${text(event.reason) ?? "no reason recorded"}`;
 		case "task.retry":
 			return `${task} gets another attempt`;
+		case "task.rebased":
+			return `${task} builds on ${text(event.dependsOn) ?? "the base branch"} instead: ${text(event.passedOver) ?? "its upstream"} was parked`;
+		case "request.check": {
+			const unmet = unmetOf(event);
+			return text(event.note)
+				? `${task} request check could not be used`
+				: unmet.length > 0
+					? `${task} request check sent the work back: ${plural(unmet.length, "detail")} may not be met`
+					: `${task} request check found every stated detail met`;
+		}
 		case "task.interrupted":
 			return `${task} interrupted, back in the queue`;
 		case "task.paused":
@@ -888,6 +926,17 @@ function describeEvent(event: LoggedEvent): string {
 		default:
 			return `${task ? `${task} ` : ""}${event.type}`;
 	}
+}
+
+/** The request's words for each detail a `request.check` event says may not be met (D-75). */
+function unmetOf(event: LoggedEvent): string[] {
+	return Array.isArray(event.unmet)
+		? event.unmet.flatMap((entry: unknown) => {
+				const requirement =
+					typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).requirement : undefined;
+				return typeof requirement === "string" && requirement.trim() ? [requirement.trim()] : [];
+			})
+		: [];
 }
 
 function timeOf(event: LoggedEvent): number {

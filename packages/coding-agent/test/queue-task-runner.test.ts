@@ -353,7 +353,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(transcript.split("This task is one part of the request below.")).toHaveLength(2);
 	});
 
-	it("stops a session at the end of the turn in which BLOCKED.md appears, and the task is parked with it", async () => {
+	it("stops a session at the end of the turn in which BLOCKED.md appears, and parks the task when its retry is blocked too", async () => {
 		faux.setResponses(replies(10));
 		await store.addTask({ title: "Cannot be done", brief: "Cannot be done", budgets: { turns: 8 } });
 		const inner = createRunner();
@@ -373,9 +373,16 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		const summary = await runSupervisor({ repo, store, runner, commands: commands(["true"]), worktreesDir });
 
 		const [saved] = (await store.read()).tasks;
-		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
-		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["blocked", 1]]);
+		// D-74: the first report gets the second attempt, which is told what BLOCKED.md is for; the second parks it.
+		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 1 });
+		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([
+			["blocked", 1],
+			["blocked", 1],
+		]);
 		expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
+		expect(readFileSync(saved?.sessionFile ?? "", "utf8")).toContain(
+			"Your BLOCKED.md was taken out of the branch, and this attempt is your second look.",
+		);
 	});
 
 	it("fails an attempt pinned to a model that cannot run before any model call, never on another model", async () => {
@@ -1410,6 +1417,69 @@ describe("the attempt prompt", () => {
 		expect(buildAttemptPrompt(unplanned, false)).not.toContain("<request>");
 		expect(buildHandoffPrompt(unplanned, handoff)).not.toContain("<request>");
 		expect(buildAttemptPrompt({ ...unplanned, planRequest: `  ${task.brief}\n` }, false)).not.toContain("<request>");
+	});
+
+	it("tells a first attempt that BLOCKED.md is for what is outside the repository", () => {
+		const prompt = buildAttemptPrompt({ ...request, attempt: 1, retry: undefined }, false);
+
+		expect(prompt).toContain("If something outside the repository blocks you, such as a missing credential");
+		expect(prompt).toContain(
+			"A conflict with the repository's own code or tests is part of the task, not a blocker.",
+		);
+	});
+
+	it("gives the attempt after a blocked one the note and what BLOCKED.md is for, not a narrower brief (D-74)", () => {
+		const blocked: RunRequest = {
+			...request,
+			retry: {
+				failure: "The agent reported it is blocked: The request conflicts with test/login.test.ts.",
+				changedFiles: [],
+				blockedNoteRemoved: true,
+			},
+		};
+
+		const prompt = buildAttemptPrompt(blocked, true);
+
+		expect(prompt).toContain(
+			"Attempt 1 reported it was blocked:\n<failure>\nThe agent reported it is blocked: The request conflicts with test/login.test.ts.\n</failure>",
+		);
+		expect(prompt).toContain("Your BLOCKED.md was taken out of the branch, and this attempt is your second look.");
+		expect(prompt).toContain(
+			"read the request again for the reading under which it and the existing tests both hold",
+		);
+		expect(prompt).not.toContain("Change only what");
+		expect(prompt).not.toContain("the changes of a parked task");
+		expect(buildAttemptPrompt({ ...blocked, passedOver: [{ id: "t0002", title: "Add b" }] }, true)).toContain(
+			"or the changes of a parked task it was planned to build on.",
+		);
+	});
+
+	it("tells a task that builds past a parked task of its plan that those changes are missing (D-74)", () => {
+		const first = {
+			...request,
+			attempt: 1,
+			retry: undefined,
+			passedOver: [{ id: "t0002", title: "Add the parser" }],
+		};
+		const text =
+			'This task was planned to build on task t0002 "Add the parser", which was parked without being finished. Its changes are not in your branch.';
+		for (const prompt of [buildAttemptPrompt(first, false), buildHandoffPrompt(first, handoff)]) {
+			expect(prompt).toContain(text);
+			expect(prompt).toContain("If this task cannot be done without its changes, write BLOCKED.md");
+		}
+		expect(
+			buildAttemptPrompt(
+				{
+					...first,
+					passedOver: [
+						{ id: "t0003", title: "Add c" },
+						{ id: "t0002", title: "Add b" },
+					],
+				},
+				false,
+			),
+		).toContain('planned to build on tasks t0003 "Add c" and t0002 "Add b", which were parked');
+		expect(buildAttemptPrompt({ ...first, passedOver: undefined }, false)).not.toContain("planned to build on");
 	});
 });
 
