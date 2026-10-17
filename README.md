@@ -1,23 +1,17 @@
 <h1 align="center">RELAY</h1>
 
 <h3 align="center">
-A coding agent for long, unattended work, built on Prime Agent
+A coding agent for long, unattended work
 </h3>
 
 <p align="center">
   <a href="packages/coding-agent/docs/index.md">Documentation</a> &bull;
 </p>
 
-<!-- attribution -->
-<p align="center">
-  <em>Relay is a fork of <a href="https://github.com/PrimeIntellect-ai/prime-agent">prime-agent</a> by Prime Intellect and Mario Zechner, MIT licensed.</em>
-</p>
-<!-- /attribution -->
-
 <p align="center">
 </p>
 
-Relay is an open-source coding and research agent for general and long-running work. It is designed around two core abstractions:
+Relay is a coding and research agent for general and long-running work. It is designed around two core abstractions:
 
 - The **Recursive Language Model (RLM)** treats context as variables (*prompt-as-a-variable*) and tools like recursive subagents as function calls (*programmatic tool /sub-agent calling*) inside a persistent REPL.
 - The **[Continual Harness](https://arxiv.org/abs/2605.09998)** stores supplemental prompts, memories, skill descriptions, and reusable subagent specifications as durable state that Relay can refine through small updates based on what happened in the session, local to the session by default.
@@ -97,31 +91,14 @@ Relay is built for long-running work, especially for evaluations in research. Th
 
 ## Contributing
 
-This repository is developed privately. Bug reports, feature requests, and questions about Relay belong here; the project Relay was forked from is a different product and cannot act on them.
+This repository is developed privately by the Relay founders. Bug reports, feature requests, and questions about Relay belong here, or by email to arnav@relayevals.com.
 
 Read the [contribution guidelines](CONTRIBUTING.md) for the full process. Report security vulnerabilities privately by following the [security policy](SECURITY.md).
 
-## Acknowledgements
+## Who builds Relay
 
-Our agent and TUI is built on top of [`pi`](https://github.com/earendil-works/pi). We thank the authors of `pi` for their valuable work.
-
-Relay is built on [Prime Agent](https://github.com/PrimeIntellect-ai/prime-agent) by Prime Intellect, which designed its Recursive Language Model runtime and Continual Harness: <https://www.primeintellect.ai/blog/prime-agent>, <https://www.primeintellect.ai/blog/rlm>. Benchmark results Prime Intellect published for Prime Agent are theirs, not Relay's.
+Relay is built and maintained by Relay, an independent company. Its source code is managed by the Relay founders: arnav@relayevals.com.
 
 ## License
 
-Relay is released under the [MIT License](LICENSE).
-
-## Citation
-
-Relay is built on Prime Agent. If you use this codebase in your research, please cite the Prime Agent paper:
-
-```bibtex
-@article{karten2026prime,
-  title={Prime Agent: A Self-Improving RLM Harness},
-  author={Karten, Seth and Zhang, Alex L. and Thomas, Kevin and Müller, Sebastian and Bakouch, Elie and Auras, Daniel and Senghaas, Mika and Obeid, Fares and Dunas, Konstantin and Hagemann, Johannes and Jaghouar, Sami},
-  journal={arXiv preprint arXiv:2608.23552},
-  year={2026}
-}
-```
-
-Available at [https://arxiv.org/abs/2608.23552](https://arxiv.org/abs/2608.23552).
+Relay is released under the [MIT License](LICENSE). The LICENSE file also carries the copyright notices of the open-source code Relay includes.

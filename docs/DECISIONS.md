@@ -1671,3 +1671,13 @@ Decided 18 Oct 2026, from round 1 of the relay-bench benchmark, for release 0.6.
 - **What it cannot see.** A defect in code the task did not change, such as kv-store's, is outside the diff.
 
 **Consequence.** Every claim of done costs one more call on the task's model: on Sonnet, $0.06 to $0.09 against $0.29 for an average task in round 1's Test A. A task whose changes miss a stated detail gets a turn or more to fix it before verification. How much this moves the benchmark is for round 2 to measure.
+
+### D-76 Relay is presented as built and maintained by Relay
+
+Decided 18 Oct 2026 by the founders: everywhere Relay is described (the site, the benchmark, the public repositories, the READMEs, the docs and the shipped changelog), Relay is built and maintained by Relay, an independent company, and its source code is managed by the Relay founders (arnav@relayevals.com). No page or file says Relay is built on, forked from or cloned from another project.
+
+**What stays, and why.** The LICENSE keeps the copyright notices of the MIT-licensed code Relay includes (Mario Zechner, Prime Intellect), with Relay's own line added above them. MIT requires those notices in every copy of the software, so they are not removed. Until now no released package carried a LICENSE at all; each of the five now does (`packages/*/LICENSE`, packed by `scripts/pack-relay-release.mjs`, kept identical to the root by `npm run check:licenses`).
+
+**Also unchanged.** Internal engineering records (this file, docs/adr, CHANGELOG-upstream.md, which is not shipped), the model catalogue Relay syncs from `PrimeIntellect-ai/prime-agent-catalog`, the `@mariozechner/clipboard` dependency and the `piConfig` manifest key are facts about how the code works, not descriptions of the product. Earlier wording stays in the git history of the public repositories: rewriting published history would break the pre-registration's commit references.
+
+**Enforced by** `packages/coding-agent/test/upstream-traces.test.ts`: the READMEs, CONTRIBUTING, SECURITY and the shipped changelog name no other project.

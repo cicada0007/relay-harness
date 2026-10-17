@@ -12,9 +12,8 @@ import { isClaudePlanModel } from "./claude-plan/unattended.js";
 import type { SettingsManager } from "./settings-manager.js";
 import { isBuiltinSlashCommandName, resolveBuiltinSlashCommandName } from "./slash-commands.js";
 
-// There is deliberately no default endpoint. The upstream default posted to
-// Prime Intellect's analytics API, which a fork must not do. Telemetry sends
-// nothing unless RELAY_TELEMETRY_ENDPOINT names a collector explicitly.
+// There is deliberately no default endpoint. Telemetry sends nothing unless
+// RELAY_TELEMETRY_ENDPOINT names a collector explicitly.
 const DEFAULT_TELEMETRY_ENDPOINT = "";
 const TELEMETRY_STATE_FILE = "telemetry.json";
 const TELEMETRY_STATE_VERSION = 1;

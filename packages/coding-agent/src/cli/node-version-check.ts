@@ -53,8 +53,8 @@ export function assertNodeVersion(io: NodeVersionGuardIO): boolean {
 	io.log(`  1. Install Node ${MIN_NODE_VERSION}+ (e.g. "nvm install 22 && nvm use 22", or from https://nodejs.org)`);
 	// Deliberately no URL: this file stays dependency-free so it cannot crash on the
 	// Node versions it exists to reject, which also means it cannot read the release
-	// channel the build was published to. It used to link Prime Intellect's releases
-	// page, i.e. it told the user to install a different product to fix this one.
+	// channel the build was published to. It used to link another product's releases
+	// page, which told the user to install a different product to fix this one.
 	io.log("  2. Re-run the installer you used, under that Node, so `relay` resolves to it.");
 	io.exit(1);
 	return false;

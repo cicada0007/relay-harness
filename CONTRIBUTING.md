@@ -2,7 +2,7 @@
 
 Thanks for your interest in contributing to Relay! We welcome bug reports, feature requests, questions, and other feedback.
 
-Relay is developed in a private repository, and this file describes that repository's process. Report Relay bugs here, not to the project Relay was forked from: it is a different product, its maintainers cannot reproduce or fix anything in Relay, and a report filed there will not reach anyone who can act on it.
+Relay is built by Relay, an independent company, in a private repository managed by the Relay founders, and this file describes that repository's process. Report Relay bugs here, or by email to arnav@relayevals.com.
 
 With the influx of agent-generated contributions, we do not review unsolicited pull requests or use Issues as the initial intake queue. While we are open to contributions by agents, you are responsible for your code and must understand how it interacts with the entire project.
 

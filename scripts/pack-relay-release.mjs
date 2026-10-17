@@ -420,7 +420,8 @@ function copyPackageContents(sourceDir, targetDir, packageJson) {
 	mkdirSync(targetDir, { recursive: true });
 	writeJson(join(targetDir, "package.json"), packageJson);
 
-	for (const entry of ["dist", "docs", "examples", "skills", "postinstall.cjs", "README.md", "CHANGELOG.md"]) {
+	// LICENSE carries the copyright notices the MIT licence requires every copy to keep.
+	for (const entry of ["dist", "docs", "examples", "skills", "postinstall.cjs", "README.md", "CHANGELOG.md", "LICENSE"]) {
 		copyIfExists(join(sourceDir, entry), join(targetDir, entry));
 	}
 }
