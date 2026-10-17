@@ -459,7 +459,7 @@ Each entry records a decision, why it was made, and what it changes. The newest 
   - its first 400 tracked files.
 - **It answers with JSON**, which is checked before anything is added.
   - **Size:** 1 to 12 tasks.
-  - **Fields per task:** a key, a title, a brief, 1 to 8 done-criteria, a size, a risk, a kind, the three flags and a suggested tier.
+  - **Fields per task:** a key, a title, a brief, 1 to 8 done-criteria, a size, a risk, a kind, the three flags and a suggested tier. More than 8 criteria are folded into the eighth, not refused (D-73).
   - **Dependencies:** at most one per task, on an earlier task, because a task starts from one upstream branch (D-12).
   - **Research tasks** name the Markdown file their note goes in, because a task that changes nothing is not verified (D-34).
   - **Failed checks:** an answer that fails is sent back once with its problems. If it fails again, nothing is added and the command says why.
@@ -1595,3 +1595,22 @@ Decided 13 Oct 2026, from the usage-counts contract's harness half (sections 1, 
 - **The notice's state** lives in `counts.json`, not in the `telemetry.noticeShown` setting, which belongs to the collector notice of `RELAY_TELEMETRY_ENDPOINT`. Under the welcome only when first run opens on its first step, the only one that shows the welcome.
 
 **Consequence.** Every machine now sends anonymous counts unless told not to, and the docs, `relay login --help` and the README say so. The site must deploy first: it refuses names it does not know, and a refused batch is dropped.
+
+## 2026-10-17
+
+### D-73 Long unattended runs: the output limit, quiet cells and long criteria lists
+
+Decided 17 Oct 2026, from round 1 of the relay-bench benchmark (Relay 0.6.118), with the founder's go-ahead to fix the three defects behind most of Relay's broken runs (release 0.6.119).
+
+**Context.** Three defects ended or froze runs that had nothing else wrong with them:
+- **A reply cut off at the output limit ended the run.** Adaptive thinking spends from the reply's own budget, and the shared default capped every request at 32,000 output tokens (Claude Code, Hermes and Prime Agent ask Haiku 5.5 for 128,000). Eight lost Terminal-Bench trials were a reply that was only thinking, stopped at the limit; the agent loop took a reply with no tool call for a finished run and exited about three minutes in.
+- **A cell that never returned held the run for hours.** An `ipython` cell had no time limit, so a test waiting forever on a socket (node-kv-store, three runs) or a long build held an unattended run until the benchmark's three-hour limit.
+- **A plan with nine criteria for one task was refused.** The check allowed at most 8, the second answer broke it too, and the request added nothing: three runs did no work.
+
+**Decision.**
+- **The output limit.** Adaptive-thinking Claude models get the model's full output limit when the caller sets none (`anthropic.ts`). Other providers and budget-thinking models keep the shared default.
+- **A cut-off reply is not an answer.** When a reply reached the output limit with no tool call, the agent loop sends one user message saying so and asking the model to take the next step, at most `MAX_LENGTH_STOP_CONTINUATIONS` (2) times in a row (`agent-loop.ts`). It covers every route, the Claude plan's 32,000 ceiling included.
+- **Quiet cells stop.** A cell is stopped after 600 seconds with no output while no host call (a sub-agent, a goal call) is in flight, or after the seconds its own `timeout` names, at most 3,600. Stopping is the cell's abort: the kernel interrupts it, which stops a blocking `subprocess.run` and the process group of an awaited `bash()`. The model reads a `<cell_timeout>` notice that says how to run long work in the background with `h = bash('cmd')`. A stopped cell that ignores the interrupt, with nobody to ask, restarts the kernel instead of failing every later call; with a person present they still choose.
+- **Long criteria lists are folded.** More than 8 criteria keep the first 7 and join the rest into the eighth (`foldDoneCriteria`), so none of the request's details is dropped and a task's contract stays short.
+
+**Consequence.** These are fixes, not new behavior a person turns on. A run that used to end on a long think now goes on; one that used to hang now gets ten quiet minutes per cell and is told why it stopped.

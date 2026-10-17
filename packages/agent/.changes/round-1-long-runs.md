@@ -1,0 +1,1 @@
+- A reply that stops at the output limit with no tool call no longer ends the loop: the loop asks the model to continue, at most `MAX_LENGTH_STOP_CONTINUATIONS` (2) times in a row.

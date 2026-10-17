@@ -139,6 +139,16 @@ export interface PlannedTask extends TaskAssessment {
 
 export const MAX_PLANNED_TASKS = 12;
 export const MAX_DONE_CRITERIA = 8;
+
+/**
+ * A task carries at most {@link MAX_DONE_CRITERIA} criteria; more are folded into its last one rather than refused.
+ * Round 1 of relay-bench: a planner answer with nine criteria for one task was refused twice, and the request ran no
+ * task at all, though nothing was wrong with it but the count.
+ */
+export function foldDoneCriteria(criteria: readonly string[]): string[] {
+	if (criteria.length <= MAX_DONE_CRITERIA) return [...criteria];
+	return [...criteria.slice(0, MAX_DONE_CRITERIA - 1), criteria.slice(MAX_DONE_CRITERIA - 1).join("; ")];
+}
 /** Files one planned task may name (D-62). */
 export const MAX_PLANNED_FILES = 50;
 const MAX_TITLE_CHARS = 120;
@@ -474,10 +484,9 @@ function readAssessment(raw: Record<string, unknown>, at: string, problems: stri
 		!Array.isArray(raw.done_criteria) ||
 		criteria.length !== raw.done_criteria.length ||
 		criteria.some((item) => !item) ||
-		criteria.length === 0 ||
-		criteria.length > MAX_DONE_CRITERIA
+		criteria.length === 0
 	) {
-		problems.push(`${at}.done_criteria must be a list of 1 to ${MAX_DONE_CRITERIA} non-empty strings.`);
+		problems.push(`${at}.done_criteria must be a list of one or more non-empty strings.`);
 	}
 	oneOf(raw.size, SIZES, `${at}.size`, problems);
 	oneOf(raw.risk, RISKS, `${at}.risk`, problems);
@@ -492,7 +501,7 @@ function readAssessment(raw: Record<string, unknown>, at: string, problems: stri
 		return undefined;
 	}
 	return {
-		doneCriteria: criteria,
+		doneCriteria: foldDoneCriteria(criteria),
 		profile: {
 			size: raw.size as TaskSize,
 			risk: raw.risk as TaskRisk,

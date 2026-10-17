@@ -290,6 +290,7 @@ export {
 	DEFAULT_SUITABILITY,
 	type DeciderSkip,
 	describeProfile,
+	foldDoneCriteria,
 	MAX_DONE_CRITERIA,
 	MAX_PLANNED_TASKS,
 	MODEL_TIERS,

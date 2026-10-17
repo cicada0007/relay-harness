@@ -1,0 +1,1 @@
+- Claude models with adaptive thinking now get the model's full output limit when the caller sets none, instead of the shared 32,000-token default.

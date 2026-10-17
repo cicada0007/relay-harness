@@ -1,0 +1,1 @@
+- A planned task with more than 8 done-criteria is kept, with the extra criteria joined into the eighth (`foldDoneCriteria`), instead of failing the plan's check.

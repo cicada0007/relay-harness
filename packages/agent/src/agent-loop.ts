@@ -375,6 +375,19 @@ function createAgentStream(): EventStream<AgentEvent, AgentMessage[]> {
 	);
 }
 
+/**
+ * How many times in a row a reply cut off at the output limit, with no tool call, is answered with
+ * {@link LENGTH_STOP_CONTINUATION} instead of ending the run.
+ */
+export const MAX_LENGTH_STOP_CONTINUATIONS = 2;
+
+/**
+ * Sent after a reply that reached the output limit with no tool call. Such a reply is not an answer: the model ran out
+ * of room mid-step, often while thinking, and ending the run there loses the task.
+ */
+export const LENGTH_STOP_CONTINUATION =
+	"Your last reply reached the output limit before it was finished. Continue from where it stopped: take the next step now, and keep any further thinking brief.";
+
 async function runLoop(
 	currentContext: AgentContext,
 	newMessages: AgentMessage[],
@@ -385,6 +398,7 @@ async function runLoop(
 ): Promise<void> {
 	let firstTurn = true;
 	let lastTurn: Parameters<NonNullable<AgentLoopConfig["getContinuationMessages"]>>[0] | undefined;
+	let lengthStopContinuations = 0;
 	let pendingMessages: AgentMessage[] = await pollMessagesUnlessAborted(config.getSteeringMessages, signal);
 
 	const shouldStopBeforeTurn = (): boolean => !firstTurn && (config.shouldStopBeforeTurn?.() ?? false);
@@ -421,6 +435,7 @@ async function runLoop(
 			}
 
 			const toolCalls = message.content.filter((c) => c.type === "toolCall");
+			if (message.stopReason !== "length" || toolCalls.length > 0) lengthStopContinuations = 0;
 
 			const toolResults: ToolResultMessage[] = [];
 			hasMoreToolCalls = false;
@@ -496,6 +511,16 @@ async function runLoop(
 		const followUpMessages = followUpMessagesResult.value;
 		if (followUpMessages.length > 0) {
 			pendingMessages = followUpMessages;
+			continue;
+		}
+
+		if (
+			lastTurn?.message.stopReason === "length" &&
+			lastTurn.toolResults.length === 0 &&
+			lengthStopContinuations < MAX_LENGTH_STOP_CONTINUATIONS
+		) {
+			lengthStopContinuations++;
+			pendingMessages = [{ role: "user", content: LENGTH_STOP_CONTINUATION, timestamp: Date.now() }];
 			continue;
 		}
 
