@@ -1,8 +1,8 @@
 import { DOWNLOAD_BASE_URL } from "../config.js";
 import { getRelayUserAgent } from "./user-agent.js";
 
-// There is no hardcoded default: the upstream one was Prime Intellect's release
-// bucket, so every startup fetched from infrastructure this fork does not own.
+// There is no hardcoded default, so no startup fetches from infrastructure Relay
+// does not own.
 // The channel comes from the artifact instead — stamped into piConfig by the
 // release packer — so an installed build checks the bucket it was published to
 // and a source checkout, published nowhere, checks nothing.

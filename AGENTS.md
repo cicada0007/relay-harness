@@ -124,8 +124,8 @@ Example fragment (`packages/coding-agent/.changes/eng-1234-effort-command.md`):
 
 ### Attribution
 
-- **Internal changes (from issues)**: `Fixed foo bar ([#123](https://github.com/PrimeIntellect-ai/prime-agent/issues/123))`
-- **External contributions**: `Added feature X ([#456](https://github.com/PrimeIntellect-ai/prime-agent/pull/456) by [@username](https://github.com/username))`
+- **Internal changes (from issues)**: `Fixed foo bar ([#123](https://github.com/cicada0007/relay-harness/issues/123))`
+- **External contributions**: `Added feature X ([#456](https://github.com/cicada0007/relay-harness/pull/456) by [@username](https://github.com/username))`
 
 ## Adding a New LLM Provider (packages/ai)
 

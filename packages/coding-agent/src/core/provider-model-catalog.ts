@@ -10,7 +10,7 @@
  * - a provider this build does not have (prime-inference, say) has no bundled transport, so its entries are dropped.
  *
  * This holds even if the mirror on relayevals.com is wrong or compromised, which is why it lives in the CLI and not
- * only in the mirror's checks. Ported from prime-agent #2507: "Catalog data can select installed transports, but cannot
+ * only in the mirror's checks. The rule: "Catalog data can select installed transports, but cannot
  * change where credentials are sent."
  */
 

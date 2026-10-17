@@ -8,8 +8,8 @@ import type { AuthStorage } from "./auth-storage.js";
 import { getSessionArtifactsRoot, type SessionHeader, type SessionManager } from "./session-manager.js";
 
 /** Providers and endpoints for trace upload. The base URL comes only from the
- * environment: the upstream default was Prime Intellect's API, and a fork must
- * not upload session traces to infrastructure it does not control. */
+ * environment: Relay never uploads session traces to infrastructure it does not
+ * control. */
 export const RELAY_TRACES_PROVIDER_ID = "relay-traces";
 
 export function resolveRelayTracesBaseUrl(baseUrl?: string): string {
@@ -794,8 +794,7 @@ async function performAgentTraceUpload(
 	}
 
 	const baseUrl = resolveRelayTracesBaseUrl(options.baseUrl);
-	// The upstream default pointed at Prime Intellect's API, which this fork does
-	// not have a replacement for. Without a base URL the request below would build
+	// There is no default endpoint. Without a base URL the request below would build
 	// a relative path and fail deep inside fetch as ERR_INVALID_URL, which reads
 	// like a bug rather than an unconfigured feature.
 	if (baseUrl === "") {

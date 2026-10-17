@@ -1262,7 +1262,7 @@ Create a new provider file (for example `amazon-bedrock.ts`) that exports:
 #### 4. Models (`scripts/sync-models.ts`)
 
 - Add the provider to `KnownProvider` (and its API to `KnownApi`) in `src/types.ts`
-- Run `npm run sync-models` to take its models from the upstream model catalogue (`PrimeIntellect-ai/prime-agent-catalog`), and review the diff: the script lists new transports, added models, and models it kept because upstream does not list them
+- Run `npm run sync-models` to take its models from the public model catalogue Relay syncs (`PrimeIntellect-ai/prime-agent-catalog`), and review the diff: the script lists new transports, added models, and models it kept because upstream does not list them
 - Provider-specific request quirks belong in `compat` and in the provider implementation, not in the sync
 
 #### 5. Tests (`test/`)

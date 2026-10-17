@@ -6,7 +6,7 @@
   RLM-native terminal coding and research harness.
 </p>
 
-Relay is developed and distributed independently; see [Upstream](#upstream) for its lineage. Public releases are versioned tarball artifacts installed by the scripts below. The workspace packages are `@relay/*` and are not a supported install path; release packaging rewrites the application package and command to `relay`.
+Relay is built and maintained by Relay, an independent company. Public releases are versioned tarball artifacts installed by the scripts below. The workspace packages are `@relay/*` and are not a supported install path; release packaging rewrites the application package and command to `relay`.
 
 ## Table of Contents
 
@@ -30,7 +30,7 @@ Relay is developed and distributed independently; see [Upstream](#upstream) for 
   - [Themes](#themes)
   - [Relay Packages](#relay-packages)
 - [Programmatic Usage](#programmatic-usage)
-- [Upstream](#upstream)
+- [Who builds Relay](#who-builds-relay)
 - [CLI Reference](#cli-reference)
 
 ## Quick Start
@@ -469,11 +469,9 @@ RPC mode uses strict LF-delimited JSONL framing. Clients must split records on `
 
 See [docs/rpc.md](docs/rpc.md) for the protocol.
 
-## Upstream
+## Who builds Relay
 
-Relay is forked from [pi-mono](https://github.com/badlogic/pi-mono) by Mario Zechner and keeps MIT attribution in the root license.
-
-The package architecture and extension model still reflect that lineage. Everything a user reads or runs is Relay's.
+Relay is built and maintained by Relay, an independent company, and its source code is managed by the Relay founders: arnav@relayevals.com. The LICENSE file in this package carries the copyright notices of the open-source code Relay includes.
 
 ## CLI Reference
 

@@ -417,5 +417,3 @@ Relay keeps the model-facing tool surface small while making the Python REPL run
 Recursive subagents are a core capability, not an optional extension. The TypeScript host owns every parent and child agent loop so recursion uses the same provider, session, tool, skill, scheduling, usage-accounting, and recovery infrastructure. The Python `rlm` package is a thin host bridge rather than a separate agent implementation.
 
 Extensions, skills, prompt templates, themes, and Relay packages remain the primary customization surfaces. They can add project-specific workflows, custom tools and UI, permission policies, provider integrations, and orchestration patterns around the built-in runtime.
-
-Relay began as a fork. It keeps the MIT attribution for that lineage in the repository LICENSE, but the upstream project's documentation describes a different product and does not apply here.

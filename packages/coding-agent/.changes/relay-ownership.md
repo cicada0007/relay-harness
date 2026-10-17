@@ -1,0 +1,2 @@
+- Every released package now includes its LICENSE file.
+- The README, docs and changelog now say who builds Relay: Relay, an independent company. Questions go to arnav@relayevals.com.

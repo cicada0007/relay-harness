@@ -4,7 +4,7 @@
 
 Do not report security vulnerabilities through public Issues, Discussions, or pull requests.
 
-Report vulnerabilities privately to the repository owner (GitHub private vulnerability reporting, or a direct message to the maintainer). Do not report Relay issues to Prime Intellect: this is an independent fork, and upstream is not responsible for its changes.
+Report vulnerabilities privately to the Relay founders at arnav@relayevals.com, or through GitHub private vulnerability reporting on this repository.
 
 Include the following when possible:
 

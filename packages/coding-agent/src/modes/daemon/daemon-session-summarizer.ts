@@ -9,10 +9,9 @@ const SWEEP_INTERVAL_MS = 25_000;
 // Collapse a tool-use loop's rapid turn_end bursts into one summarization.
 const SETTLE_DEBOUNCE_MS = 2_000;
 
-// The status summarizer needs a cheap model. Upstream hardcoded one of Prime
-// Intellect's, which this fork does not ship, so it is configuration rather
-// than a constant: unset means the feature is off, which is the honest default
-// for a fork with no inference provider of its own.
+// The status summarizer needs a cheap model. Relay has no inference provider of
+// its own, so it is configuration rather than a constant: unset means the
+// feature is off, which is the honest default.
 const SUMMARY_MODEL_PROVIDER = process.env.RELAY_SUMMARY_MODEL_PROVIDER?.trim() ?? "";
 const SUMMARY_MODEL_ID = process.env.RELAY_SUMMARY_MODEL_ID?.trim() ?? "";
 

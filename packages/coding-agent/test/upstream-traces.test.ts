@@ -1,9 +1,12 @@
 /**
  * Nothing a user reads sends them to the project this was forked from.
  *
- * Relay is a fork. The lineage is real and stays recorded where it belongs: the
- * LICENSE, the READMEs, and CHANGELOG-upstream.md. What it must not do is leak
- * into the running product — a startup warning that links another repository, a
+ * Relay is built and maintained by Relay. The copyright notices of the
+ * open-source code it includes stay where the MIT licence puts them, in the
+ * LICENSE (which every released package carries, see scripts/check-licenses.mjs),
+ * and the inherited history stays in CHANGELOG-upstream.md, which is not shipped.
+ * Nothing else names that project. What it must not do is leak into the running
+ * product — a startup warning that links another repository, a
  * refused model switch that names another company's teams, a `$schema` line in
  * a theme file the docs tell people to copy, a doc page explaining how to
  * install something else. That is not attribution. It sends a user somewhere
@@ -15,15 +18,9 @@
  * paths, not prose — a *path*, never a URL, because a relative path resolves
  * inside this repository and a URL is somewhere a user can be sent.
  *
- * The READMEs get the third exemption, and only they: attribution has to be
- * able to name what it attributes. It is scoped to the part of the file whose
- * subject *is* attribution — a section under an attribution heading, or a block
- * fenced with `<!-- attribution -->` for the notice that sits above the first
- * heading. Outside that, naming the upstream project in a feature bullet is not
- * attribution, it is advertising, and `keeps upstream names in the READMEs
- * inside the attribution sections` below is what checks. What no line may do,
- * inside the exemption or out, is route a reader upstream for help, which
- * `attribution does not route a reader upstream` checks.
+ * The READMEs, CONTRIBUTING and SECURITY have no exemption: none of them names
+ * that project at all (18 Oct 2026, the founders' decision), and
+ * `keeps upstream names out of the READMEs, CONTRIBUTING and SECURITY` checks.
  *
  * Three things this guard learned to look at the hard way, each of which had
  * already let something through:
@@ -74,19 +71,6 @@ const UPSTREAM_LINK = /github\.com\/(?:PrimeIntellect-ai|earendil-works|badlogic
 
 /** Someone else's contributor credit, as the upstream changelog formats it. */
 const FOREIGN_CREDIT = / by \[@/u;
-
-/** Words that turn a mention into a direction: go there, ask there, get it there. */
-const ROUTES_A_READER = /issue|discussion|bug|report|support|contribut|install|download|pull request|tracker/iu;
-
-/**
- * A line that names the upstream project in order to tell the reader *not* to
- * go there is the rule being kept, not broken — SECURITY.md's "Do not report
- * Relay issues to Prime Intellect" is the point of that file. The exemption is
- * a phrase match and so is fooled by a sentence that negates something else in
- * the same line; that is a cheaper failure than banning the sentence that
- * actually keeps users away from someone else's tracker.
- */
-const POINTS_AWAY = /\bdo not\b|\bdon't\b|\bnever\b|\bcannot\b|\bis not\b|\bare not\b/iu;
 
 const STRING_LITERALS = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/gsu;
 
@@ -188,50 +172,8 @@ function upstreamLines(file: string): string[] {
 		.filter(isTrace);
 }
 
-/** A heading that opens a section whose whole subject is what this is built from. */
-const ATTRIBUTION_HEADING = /^#{1,6}\s+(?:acknowledge?ments?|attribution|credits?|licen[cs]e|upstream)\b/iu;
-const HEADING = /^#{1,6}\s/u;
-const ATTRIBUTION_OPEN = /^<!--\s*attribution\s*-->$/u;
-const ATTRIBUTION_CLOSE = /^<!--\s*\/attribution\s*-->$/u;
-
-/**
- * For each line of a prose file, whether it sits in a region whose subject is
- * attribution: a section under an attribution heading, or a block fenced with
- * `<!-- attribution -->` for a notice that comes before the first heading.
- */
-function attributionRegion(lines: string[]): boolean[] {
-	const inside: boolean[] = [];
-	let sectionIsAttribution = false;
-	let fenced = false;
-	for (const line of lines) {
-		if (ATTRIBUTION_OPEN.test(line.trim())) {
-			fenced = true;
-			inside.push(true);
-			continue;
-		}
-		if (ATTRIBUTION_CLOSE.test(line.trim())) {
-			fenced = false;
-			inside.push(true);
-			continue;
-		}
-		if (HEADING.test(line)) sectionIsAttribution = ATTRIBUTION_HEADING.test(line);
-		inside.push(fenced || sectionIsAttribution);
-	}
-	return inside;
-}
-
-/** Lines that trace back to the upstream project from outside a file's attribution regions. */
-function upstreamLinesOutsideAttribution(file: string): string[] {
-	const lines = readFileSync(file, "utf8").split("\n");
-	const inside = attributionRegion(lines);
-	return lines
-		.map((line, index) => ({ located: `${relative(file)}:${index + 1}: ${line.trim()}`, index }))
-		.filter((entry) => isTrace(entry.located) && !inside[entry.index])
-		.map((entry) => entry.located);
-}
-
-/** The files allowed to name the upstream project at all, and only where they attribute it. */
-const ATTRIBUTION_FILES = [
+/** Prose files at the front of the repository and the package. None of them names the upstream project. */
+const PROSE_FILES = [
 	join(REPO_ROOT, "README.md"),
 	join(REPO_ROOT, "CONTRIBUTING.md"),
 	join(REPO_ROOT, "SECURITY.md"),
@@ -287,12 +229,12 @@ describe("user-visible text does not name the upstream project", () => {
 	});
 
 	it("keeps upstream links and other people's credits out of the changelog `/changelog` reads", () => {
-		// Relay's own notes may say what Relay did about the fork; that is history,
-		// and released sections are immutable. What must not be here is a link a
-		// user can click into someone else's tracker, or someone else's byline.
+		// It also reaches relayevals.com/changelog. No link a user can click into
+		// someone else's tracker, no one else's byline, and no name of that project.
 		const changelog = readFileSync(join(PACKAGE_ROOT, "CHANGELOG.md"), "utf8");
 		expect(UPSTREAM_LINK.test(changelog)).toBe(false);
 		expect(FOREIGN_CREDIT.test(changelog)).toBe(false);
+		expect(UPSTREAM.test(changelog)).toBe(false);
 	});
 
 	it("keeps the shipped changelog from pointing at a file the tarball does not contain", () => {
@@ -302,29 +244,8 @@ describe("user-visible text does not name the upstream project", () => {
 		expect(readFileSync(join(PACKAGE_ROOT, "CHANGELOG.md"), "utf8")).not.toContain("CHANGELOG-upstream");
 	});
 
-	it("keeps upstream names in the READMEs inside the attribution sections", () => {
-		// Attribution has to name what it attributes, so these files may say the
-		// upstream name — in the part of the file that is *doing* the attributing.
-		// A link to the upstream company from a feature bullet is not a licence
-		// obligation being met, it is a plug for someone else, and it is caught
-		// here.
-		//
-		// A line that names the upstream in order to send a reader away from it
-		// belongs wherever it is needed: SECURITY.md telling people not to file
-		// Relay bugs upstream is the rule, not an exception to it.
-		const stray = ATTRIBUTION_FILES.flatMap(upstreamLinesOutsideAttribution).filter(
-			(line) => !POINTS_AWAY.test(line),
-		);
-		expect(stray, `these lines name the upstream outside an attribution section:\n${stray.join("\n")}`).toEqual([]);
-	});
-
-	it("attribution does not route a reader upstream for help", () => {
-		// The READMEs, CONTRIBUTING and SECURITY may name the upstream project —
-		// that is what attribution is. What no line may do is name it and, in the
-		// same breath, tell someone to file, ask, or install there.
-		const routing = ATTRIBUTION_FILES.flatMap(upstreamLines).filter(
-			(line) => ROUTES_A_READER.test(line) && !POINTS_AWAY.test(line),
-		);
-		expect(routing, `these lines send a reader upstream:\n${routing.join("\n")}`).toEqual([]);
+	it("keeps upstream names out of the READMEs, CONTRIBUTING and SECURITY", () => {
+		const named = PROSE_FILES.flatMap(upstreamLines);
+		expect(named, `these lines name the upstream project:\n${named.join("\n")}`).toEqual([]);
 	});
 });
