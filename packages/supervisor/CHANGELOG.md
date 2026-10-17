@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.120] - 2026-10-18
+
+- An agent's first `BLOCKED.md` gets the task's next attempt: the note is set aside in a commit of its own and goes into the brief (`RetryBrief.blockedNoteRemoved`). A second report, or a note the Decider wrote (`DECIDER_BLOCKED_NOTE_OPENING`), parks the task as before.
+- A queued task whose upstream is a parked task of the same plan builds on that task's upstream, or on the base, instead of being parked (`Task.passedOver`, `Claim.rebased`, a `task.rebased` event). `RunRequest` now carries `passedOver` and `plannedWith`, and the report shows rebased tasks, blocked retries and `request.check` send-backs.
+
 ## [0.6.119] - 2026-10-17
 
 - A planned task with more than 8 done-criteria is kept, with the extra criteria joined into the eighth (`foldDoneCriteria`), instead of failing the plan's check.

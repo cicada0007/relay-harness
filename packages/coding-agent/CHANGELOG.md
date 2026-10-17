@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.120] - 2026-10-18
+
+- Fixed one mistaken `BLOCKED.md` parking a task and every task after it: an agent's first report now gets the task's second attempt, told that `BLOCKED.md` is for what is outside the repository, and a planned task whose earlier task was parked now builds on the task before that one and is told what is missing.
+- Added a check of each finished `relay queue` task against the request, on every plan: before verification, the task's own model checks each detail the request states exactly, such as a message's wording or an output format, and sends back the ones the changes miss, at most twice per attempt.
+
 ## [0.6.119] - 2026-10-17
 
 - Fixed a run ending on a reply cut off at the output limit: when the model ran out of room before acting, often while thinking, Relay took the reply for a finished run. It now tells the model so and lets it go on. Claude models with adaptive thinking also get their full output limit (128,000 tokens for Claude Haiku 5.5), where every request was capped at 32,000.
