@@ -145,10 +145,10 @@ export function objectMetadata(name) {
  *
  * `production` and `beta` are { version, dir, tarballs, signed } where `dir`
  * holds the packer's artifacts, `tarballs` their file names, and `signed` says
- * the release keys signed its SHA256SUMS, so SHA256SUMS.sig goes up beside it. `beta.advance` is the
- * workflow's "Advance beta release" condition (main has not moved on);
- * without it the beta release's immutable files still go up and its pointers do
- * not, exactly as there.
+ * the release keys signed its SHA256SUMS, so SHA256SUMS.sig goes up beside it.
+ * `beta.advance` is the workflow's "Advance beta release" condition (main has
+ * not moved on); without it the beta release's immutable files still go up and
+ * its pointers do not, exactly as there.
  */
 export function uploadPlan({ keyPrefix, production, beta, installers }) {
 	const entry = (stage, key, file, name) => ({ stage, name, key, file, ...objectMetadata(name) });
