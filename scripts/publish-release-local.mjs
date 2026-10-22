@@ -15,7 +15,13 @@
  *
  * Options: --version x.y.z (must equal package.json), --beta-run <number>.<attempt>
  * (only when no workflow run exists for HEAD), --allow-unmerged-for-dry-run
- * (rehearse a HEAD that is not origin/main yet; refused with --publish).
+ * (rehearse a HEAD that is not origin/main yet; refused with --publish),
+ * --sign-key <path> (repeatable: a release key that signs each SHA256SUMS).
+ *
+ * One step the workflow never had: signing (D-78). Once release keys are pinned
+ * in scripts/release-trust.json, each release's SHA256SUMS is signed with the
+ * founders' hardware keys (`ssh-keygen -Y sign`, a touch each) and
+ * SHA256SUMS.sig goes up beside it. docs/signing-releases.md is the how-to.
  *
  * Run it from a checkout of origin/main with no changes to tracked files. It
  * refuses otherwise. Like the workflow, it builds from a fresh copy: a
@@ -60,15 +66,27 @@ import {
 	productionReleaseArgs,
 	publicUrl,
 	R2_BUCKET,
+	RELEASE_ADDITIONS,
 	RELEASE_BASE_URL,
 	redact,
 	refusalReasons,
+	releaseObjectNames,
 	renderInstaller,
 	uploadPlan,
 	withRetries,
 	wranglerPutArgs,
 } from "./lib/local-release.mjs";
 import { checkTarballs } from "./lib/package-guard.mjs";
+import {
+	appendSignatures,
+	checkSignatureFile,
+	describeSigners,
+	findSshKeygen,
+	SIGNATURE_SUFFIX,
+	signWithKey,
+	TRUST_FILE,
+} from "./lib/release-signing.mjs";
+import { validateTrust } from "./lib/release-trust.mjs";
 
 const WORKFLOW_FILE = "build-binaries.yml";
 
@@ -84,7 +102,7 @@ const args = parseReleaseArgs(process.argv.slice(2));
 if (args.help) {
 	console.log(
 		"Usage: node scripts/publish-release-local.mjs [--publish] [--version x.y.z] [--beta-run <number>.<attempt>] " +
-			`[${ALLOW_UNMERGED_FLAG}]\n` +
+			`[${ALLOW_UNMERGED_FLAG}] [--sign-key <path>]...\n` +
 			"Without --publish: build, check, pack and print what would be uploaded. Uploads nothing.",
 	);
 	process.exit(0);
@@ -224,6 +242,21 @@ const facts = {
 	allowUnmerged: args.allowUnmerged,
 };
 
+/* The release keys HEAD pins (D-78). A HEAD from before them pins none. */
+let trust;
+try {
+	trust = validateTrust(JSON.parse(git("show", `${head}:${TRUST_FILE}`)));
+} catch (error) {
+	if (/does not exist|exists on disk, but not in/u.test(failureReason(error))) {
+		trust = { namespace: "", required: 0, requireSignatureByDefault: false, signers: [] };
+	} else {
+		throw new Error(`${TRUST_FILE} at ${head.slice(0, 9)}: ${failureReason(error)}`);
+	}
+}
+facts.pinnedSigners = trust.signers.length;
+facts.signKeys = args.signKeys.length;
+facts.publish = args.publish;
+
 const beta = betaRun ? betaVersion(version, betaRun.number, betaRun.attempt, head) : undefined;
 line(`repository        ${repo} at ${root}`);
 line(`HEAD              ${head} (origin/${DEFAULT_BRANCH} ${originMain})`);
@@ -236,6 +269,13 @@ line(`tag ${tag}       ${facts.tagCommit ? `exists at ${facts.tagCommit}` : "doe
 line(`node              ${process.version} (PATH: ${facts.pathNodeMajor})`);
 line(`wrangler          ${facts.wranglerOk ? `logged in, account ${CLOUDFLARE_ACCOUNT_ID}` : "NOT usable"}`);
 line(`gh                ${facts.ghOk ? `logged in with push access to ${repo}` : "NOT usable"}`);
+line(
+	`signing           ${
+		trust.signers.length === 0
+			? `none: no release key is pinned in ${TRUST_FILE}`
+			: `${describeSigners(trust)} must sign; this run signs with ${args.signKeys.length === 0 ? "no key" : args.signKeys.join(", ")}`
+	}`,
+);
 
 const reasons = refusalReasons(facts);
 if (reasons.length > 0) {
@@ -435,14 +475,79 @@ for (const required of [
 	if (!existsSync(required)) throw new Error(`the packer did not write ${required}`);
 }
 
+// ---------------------------------------------------------------------------
+// Signatures (D-78): each SHA256SUMS signed by the keys given here, then by
+// anyone else who must sign, before anything is planned or uploaded.
+// ---------------------------------------------------------------------------
+
+section("signatures");
+const signatureTargets = [
+	["production", path.join(productionDir, "SHA256SUMS")],
+	["beta", path.join(betaDir, "SHA256SUMS")],
+];
+let signaturesComplete = false;
+if (trust.signers.length === 0) {
+	line(`not signed: no release key is pinned in ${TRUST_FILE}, so installers and \`relay update\` check nothing yet`);
+} else {
+	const sshKeygen = findSshKeygen();
+	for (const [label, file] of signatureTargets) {
+		for (const keyFile of args.signKeys) {
+			line(`${label}: signing ${file} with ${keyFile}. Touch the key when it blinks.`);
+			appendSignatures(file, signWithKey({ sshKeygen, keyFile, namespace: trust.namespace, file }));
+		}
+	}
+	for (;;) {
+		const results = signatureTargets.map(([label, file]) => [label, file, checkSignatureFile(file, trust)]);
+		for (const [label, , result] of results) {
+			line(
+				result.verified
+					? `ok    ${label}: signed by ${result.principals.join(", ")}`
+					: `SHORT ${label}: ${result.reason}`,
+			);
+		}
+		signaturesComplete = results.every(([, , result]) => result.verified);
+		if (signaturesComplete) break;
+		if (!args.publish) {
+			line(`DRY RUN: ${describeSigners(trust)} must sign before --publish uploads anything.`);
+			break;
+		}
+		if (!process.stdin.isTTY) {
+			console.error(`\nREFUSING: ${describeSigners(trust)} must sign, and there is no terminal to wait at for them.`);
+			process.exit(1);
+		}
+		line("\nWaiting for the other signatures. Nothing has been uploaded. Send each file above to whoever still has");
+		line("to sign; they run, with their own key:");
+		line("  node scripts/sign-release.mjs sign SHA256SUMS --key ~/.ssh/id_ed25519_sk");
+		line("and send back the SHA256SUMS.sig it writes. Add each one here with:");
+		for (const [label, file] of signatureTargets) {
+			line(`  node scripts/sign-release.mjs add ${file} <their ${label} SHA256SUMS.sig>`);
+		}
+		line("Then press Enter to check again (Ctrl-C stops; nothing is uploaded).");
+		await new Promise((resolve) => {
+			process.stdin.resume();
+			process.stdin.once("data", () => {
+				process.stdin.pause();
+				resolve();
+			});
+		});
+	}
+}
+const isSigned = (dir) => signaturesComplete && existsSync(path.join(dir, `SHA256SUMS${SIGNATURE_SUFFIX}`));
+
 const latestMainSha = () => gh(["api", `repos/${repo}/commits/${DEFAULT_BRANCH}`, "--jq", ".sha"]);
 const betaAdvances = latestMainSha() === head;
 
 const keyPrefix = keyPrefixFromBaseUrl(RELEASE_BASE_URL);
 const plan = uploadPlan({
 	keyPrefix,
-	production: { version, dir: productionDir, tarballs: tarballsIn(productionDir) },
-	beta: { version: beta, dir: betaDir, tarballs: tarballsIn(betaDir), advance: betaAdvances },
+	production: { version, dir: productionDir, tarballs: tarballsIn(productionDir), signed: isSigned(productionDir) },
+	beta: {
+		version: beta,
+		dir: betaDir,
+		tarballs: tarballsIn(betaDir),
+		advance: betaAdvances,
+		signed: isSigned(betaDir),
+	},
 	installers,
 });
 for (const entry of plan) {
@@ -472,7 +577,10 @@ async function liveChannel(channel, manifestName) {
 	const channelTag = (await getText(`${RELEASE_BASE_URL}/${channel}`)).trim();
 	const channelVersion = channelTag.replace(/^v/u, "");
 	const sums = parseSha256Sums(await getText(`${RELEASE_BASE_URL}/releases/${channelTag}/SHA256SUMS`));
-	const names = [...sums.keys(), "SHA256SUMS"];
+	const names = [...releaseObjectNames(sums), "SHA256SUMS"];
+	if ((await get(`${RELEASE_BASE_URL}/releases/${channelTag}/SHA256SUMS.sig`, "HEAD")).status === 200) {
+		names.push("SHA256SUMS.sig");
+	}
 	const contentTypes = new Map();
 	for (const name of names) {
 		const method = name.endsWith(".tgz") ? "HEAD" : "GET";
@@ -489,9 +597,15 @@ diffs.push(
 	...compareRelease(
 		`releases/${liveProduction.tag}`,
 		liveProduction,
-		{ names: [...tarballsIn(productionDir), "SHA256SUMS"], version },
+		{ names: plan.filter((e) => e.key.includes(`/v${version}/`)).map((e) => e.name), version },
+		{ mayAdd: RELEASE_ADDITIONS },
 	),
-	...compareRelease(`releases/${liveBeta.tag}`, liveBeta, { names: [...tarballsIn(betaDir), "SHA256SUMS"], version: beta }),
+	...compareRelease(
+		`releases/${liveBeta.tag}`,
+		liveBeta,
+		{ names: plan.filter((e) => e.key.includes(`/v${beta}/`)).map((e) => e.name), version: beta },
+		{ mayAdd: RELEASE_ADDITIONS },
+	),
 );
 
 for (const [label, liveManifest, ours] of [
@@ -552,6 +666,7 @@ for (const [label, releaseTag, dir, liveVersion, ourVersion] of [
 			`${label} ${releaseTag}`,
 			{ names: assets.out.split("\n").filter(Boolean), version: liveVersion },
 			{ names: readdirSync(dir), version: ourVersion },
+			{ mayAdd: RELEASE_ADDITIONS },
 		),
 	);
 }

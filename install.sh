@@ -46,6 +46,16 @@ readonly relay_reset relay_bold relay_italic relay_hide_cursor relay_show_cursor
 readonly relay_sync_start relay_sync_end
 readonly relay_color_text relay_color_muted relay_color_dim relay_color_primary relay_color_scan relay_color_warning
 
+# Relay's release keys (D-78). A release's SHA256SUMS.sig must hold signatures over its SHA256SUMS by this many of
+# these people; verify_relay_release_signature checks them. With no key here, nothing is checked and nothing is said.
+# BEGIN RELAY RELEASE TRUST: written by scripts/sync-release-trust.mjs from scripts/release-trust.json. Do not edit here.
+relay_signature_namespace='release@relayevals.com'
+relay_signatures_required=2
+relay_require_signature_default=0
+relay_release_signers=''
+# END RELAY RELEASE TRUST
+readonly relay_signature_namespace relay_signatures_required relay_require_signature_default relay_release_signers
+
 relay_screen_enabled=0
 relay_screen_frame=0
 relay_screen_cols=80
@@ -63,6 +73,7 @@ relay_bootstrap_kernel_on_install=0
 relay_system_npm_prefix=
 relay_user_npm_prefix=
 relay_retired_alias_removed=
+relay_signature_note=
 relay_screen_title=
 relay_screen_status=
 relay_screen_detail=
@@ -177,6 +188,10 @@ main() {
 		relay_count_outcome=INSTALL_NOT_ON_PATH
 	fi
 	print_retired_alias_note
+	# The screen redraws over anything printed while it is up, so the signature's one line comes once it is down.
+	if [ "$relay_screen_enabled" = 1 ] && [ -n "$relay_signature_note" ]; then
+		printf '\n%s\n' "$relay_signature_note"
+	fi
 	relay_count_finished=1
 }
 
@@ -1824,6 +1839,14 @@ download_relay_package() {
 		"Relay v$version" \
 		curl -fsSL "$checksums_url" -o "$checksums_path"
 
+	# Only fetched once release keys are pinned (or a signature is required): until then the download is what it was.
+	signature_path="$download_dir/SHA256SUMS.sig"
+	if [ -n "$relay_release_signers" ] || relay_signature_required; then
+		if ! curl -fsSL "$checksums_url.sig" -o "$signature_path" 2>/dev/null; then
+			rm -f "$signature_path"
+		fi
+	fi
+
 	relay_run_quiet_with_animation \
 		"Downloading Relay" \
 		"Downloading Relay v$version" \
@@ -1831,6 +1854,7 @@ download_relay_package() {
 		curl -fsSL "$tarball_url" -o "$tarball_path"
 
 	verify_relay_package_checksum "$checksums_path" "$tarball_path"
+	verify_relay_release_signature "$version" "$checksums_path" "$signature_path"
 }
 
 verify_relay_package_checksum() {
@@ -1878,6 +1902,396 @@ relay_run_checksum_check() {
 			;;
 	esac
 }
+
+# Release signatures (D-78). SHA256SUMS lists every file of a release, so its signatures cover the package just
+# checked against it. RELAY_REQUIRE_SIGNATURE=1 refuses a release whose signatures do not verify, =0 never does, and
+# unset takes the default pinned above (warn-only: say so, and install what passed its SHA-256 checksum).
+relay_signature_required() {
+	case "${RELAY_REQUIRE_SIGNATURE:-}" in
+		1|true|yes|required) return 0 ;;
+		0|false|no|warn) return 1 ;;
+	esac
+	[ "$relay_require_signature_default" = 1 ]
+}
+
+relay_signature_refuse() {
+	relay_restore_terminal
+	printf '\n' >&2
+	for relay_refusal_line in "$@"; do
+		printf '%s\n' "$relay_refusal_line" >&2
+	done
+	exit 1
+}
+
+relay_signature_tell() {
+	relay_signature_note="$1"
+	if [ "$relay_screen_enabled" != 1 ]; then
+		printf '%s\n' "$relay_signature_note"
+	fi
+}
+
+#   $1 version  $2 SHA256SUMS  $3 SHA256SUMS.sig (absent when the release has none)
+verify_relay_release_signature() {
+	signature_version="$1"
+	signature_message="$2"
+	signature_file="$3"
+	if [ -z "$relay_release_signers" ]; then
+		relay_signature_required || return 0
+		relay_signature_refuse \
+			"error: this installer has no release keys to check Relay v$signature_version's signature with, and a signature is required. Nothing was installed."
+	fi
+	if [ ! -s "$signature_file" ]; then
+		if relay_signature_required; then
+			relay_signature_refuse \
+				"error: Relay v$signature_version has no release signature, and Relay requires one. Nothing was installed." \
+				"To install it with only its SHA-256 checksum, run again with RELAY_REQUIRE_SIGNATURE=0."
+		fi
+		relay_signature_tell "Warning: Relay v$signature_version has no release signature. Installing it anyway: it passed its SHA-256 checksum."
+		return 0
+	fi
+
+	signature_dir=$(dirname "$signature_message")
+	relay_write_signature_verifier "$signature_dir/relay-release-signature.mjs"
+	printf '%s\n' "$relay_release_signers" >"$signature_dir/allowed_signers"
+	if signature_result=$(node "$signature_dir/relay-release-signature.mjs" "$signature_message" "$signature_file" \
+		"$signature_dir/allowed_signers" "$relay_signature_namespace" "$relay_signatures_required" 2>/dev/null); then
+		:
+	fi
+	case "$signature_result" in
+		"verified "*)
+			relay_signature_tell "✓ Verified: signed by Relay"
+			return 0
+			;;
+		"failed "*) signature_reason="${signature_result#failed }" ;;
+		*) signature_reason="the signature could not be checked" ;;
+	esac
+	if relay_signature_required; then
+		relay_signature_refuse \
+			"error: Relay v$signature_version's release signature did not verify: $signature_reason. Nothing was installed. Please tell arnav@relayevals.com."
+	fi
+	relay_signature_tell "Warning: Relay v$signature_version's release signature did not verify: $signature_reason. Installing it anyway: it passed its SHA-256 checksum. RELAY_REQUIRE_SIGNATURE=1 refuses a download like this."
+}
+
+# BEGIN RELAY SIGNATURE VERIFIER: scripts/lib/release-signature.mjs, copied by scripts/sync-release-trust.mjs. Do not edit here.
+relay_write_signature_verifier() {
+	cat >"$1" <<'RELAY_SIGNATURE_VERIFIER'
+// Checks a release file's OpenSSH signatures (`ssh-keygen -Y sign`) against pinned release keys, in Node alone.
+//
+// install.sh carries a copy of this file, byte for byte, between its RELAY SIGNATURE VERIFIER markers and runs it
+// with the Node it installs Relay with; scripts/sync-release-trust.mjs writes that copy and `--check` fails when the
+// two differ. Relay's own `relay update` has the same rules in TypeScript (packages/coding-agent/src/utils/
+// release-signature.ts), and both are run against the same signatures in the tests. No dependency: node: built-ins only.
+//
+// The format is OpenSSH's SSHSIG (PROTOCOL.sshsig). A signature file may hold several signatures one after another,
+// one per release key that signed. Keys: ssh-ed25519, and the hardware-key types sk-ssh-ed25519@openssh.com and
+// sk-ecdsa-sha2-nistp256@openssh.com, whose signatures must say the key was touched.
+//
+// As a program: node release-signature.mjs <file> <signature file> <allowed signers file> <namespace> <required>
+// prints "verified <principal>,<principal>" and exits 0, or prints "failed <reason>" and exits 1.
+
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const MAGIC = Buffer.from("SSHSIG");
+const BEGIN = "-----BEGIN SSH SIGNATURE-----";
+const END = "-----END SSH SIGNATURE-----";
+const MAX_BUNDLE_BYTES = 64 * 1024;
+const MAX_SIGNATURES = 16;
+const USER_PRESENT = 0x01;
+const KEY_TYPES = new Set(["ssh-ed25519", "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"]);
+
+export const REASONS = {
+	unreadable: "the signature file is not a list of SSH signatures",
+	unknownKey: "it is signed by a key that is not one of Relay's release keys",
+	mismatch: "the signature does not match the file",
+	namespace: "it is signed for something other than a Relay release",
+	touch: "the hardware key that signed it was not touched",
+};
+
+class Reader {
+	constructor(bytes) {
+		this.bytes = bytes;
+		this.at = 0;
+	}
+	u8() {
+		if (this.at + 1 > this.bytes.length) throw new Error("short");
+		return this.bytes[this.at++];
+	}
+	u32() {
+		if (this.at + 4 > this.bytes.length) throw new Error("short");
+		const value = this.bytes.readUInt32BE(this.at);
+		this.at += 4;
+		return value;
+	}
+	string() {
+		const length = this.u32();
+		if (this.at + length > this.bytes.length) throw new Error("short");
+		const value = this.bytes.subarray(this.at, this.at + length);
+		this.at += length;
+		return value;
+	}
+	raw(length) {
+		if (this.at + length > this.bytes.length) throw new Error("short");
+		const value = this.bytes.subarray(this.at, this.at + length);
+		this.at += length;
+		return value;
+	}
+	done() {
+		return this.at === this.bytes.length;
+	}
+}
+
+function sshString(value) {
+	const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+	const length = Buffer.alloc(4);
+	length.writeUInt32BE(bytes.length);
+	return Buffer.concat([length, bytes]);
+}
+
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest();
+
+/** The keys of an OpenSSH allowed_signers file: principal, key type, key blob, and the namespaces it may sign for. */
+export function parseAllowedSigners(text) {
+	const signers = [];
+	for (const rawLine of String(text).split("\n")) {
+		const line = rawLine.trim();
+		if (line === "" || line.startsWith("#")) continue;
+		const tokens = line.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+		if (tokens.length < 3) continue;
+		const principal = tokens[0].split(",")[0];
+		let index = 1;
+		let namespaces;
+		let certAuthority = false;
+		if (!KEY_TYPES.has(tokens[index]) && !/^(ssh|sk|ecdsa)-/.test(tokens[index])) {
+			for (const option of tokens[index].match(/(?:[^,"]+|"[^"]*")+/g) ?? []) {
+				const [name, ...rest] = option.split("=");
+				const value = rest.join("=").replace(/^"|"$/g, "");
+				if (name.toLowerCase() === "namespaces") namespaces = value.split(",").filter(Boolean);
+				if (name.toLowerCase() === "cert-authority") certAuthority = true;
+			}
+			index += 1;
+		}
+		const keyType = tokens[index];
+		const base64 = tokens[index + 1];
+		if (certAuthority || !KEY_TYPES.has(keyType) || !base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) continue;
+		const blob = Buffer.from(base64, "base64");
+		try {
+			if (new Reader(blob).string().toString() !== keyType) continue;
+		} catch {
+			continue;
+		}
+		signers.push({ principal, keyType, blob, namespaces });
+	}
+	return signers;
+}
+
+/** The armored signatures of a signature file, in order. Throws when the file holds anything else. */
+export function splitSignatureBundle(text) {
+	const value = String(text);
+	if (Buffer.byteLength(value) > MAX_BUNDLE_BYTES) throw new Error(REASONS.unreadable);
+	const blocks = [];
+	let rest = value;
+	for (;;) {
+		rest = rest.replace(/^\s+/, "");
+		if (rest === "") break;
+		if (!rest.startsWith(BEGIN)) throw new Error(REASONS.unreadable);
+		const end = rest.indexOf(END);
+		if (end === -1) throw new Error(REASONS.unreadable);
+		blocks.push(rest.slice(0, end + END.length));
+		rest = rest.slice(end + END.length);
+	}
+	if (blocks.length === 0 || blocks.length > MAX_SIGNATURES) throw new Error(REASONS.unreadable);
+	return blocks;
+}
+
+/** One armored SSHSIG, decoded into its fields. Throws on anything that is not exactly that. */
+export function parseSshSignature(armored) {
+	const body = armored.slice(BEGIN.length, armored.length - END.length).replace(/\s+/g, "");
+	if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body)) throw new Error(REASONS.unreadable);
+	const bytes = Buffer.from(body, "base64");
+	try {
+		const reader = new Reader(bytes);
+		if (!reader.raw(MAGIC.length).equals(MAGIC) || reader.u32() !== 1) throw new Error("magic");
+		const publicKey = reader.string();
+		const namespace = reader.string().toString();
+		const reserved = reader.string();
+		const hashAlgorithm = reader.string().toString();
+		const signature = reader.string();
+		if (!reader.done()) throw new Error("trailing");
+		return { publicKey, namespace, reserved, hashAlgorithm, signature };
+	} catch {
+		throw new Error(REASONS.unreadable);
+	}
+}
+
+function ed25519Key(raw) {
+	if (raw.length !== 32) throw new Error("key");
+	return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: raw.toString("base64url") }, format: "jwk" });
+}
+
+function p256Key(point) {
+	if (point.length !== 65 || point[0] !== 4) throw new Error("key");
+	return createPublicKey({
+		key: {
+			kty: "EC",
+			crv: "P-256",
+			x: point.subarray(1, 33).toString("base64url"),
+			y: point.subarray(33).toString("base64url"),
+		},
+		format: "jwk",
+	});
+}
+
+function fixedWidth(mpint) {
+	let value = mpint;
+	while (value.length > 0 && value[0] === 0) value = value.subarray(1);
+	if (value.length > 32) throw new Error("mpint");
+	return Buffer.concat([Buffer.alloc(32 - value.length), value]);
+}
+
+/** Whether `signature` (the SSHSIG's inner signature blob) is `key`'s signature of `data`. Throws REASONS.touch. */
+function keySigned(keyBlob, signature, data) {
+	const key = new Reader(keyBlob);
+	const keyType = key.string().toString();
+	const sig = new Reader(signature);
+	if (sig.string().toString() !== keyType) return false;
+	if (keyType === "ssh-ed25519") {
+		const publicKey = ed25519Key(key.string());
+		const raw = sig.string();
+		if (!sig.done() || raw.length !== 64) return false;
+		return verify(null, data, publicKey, raw);
+	}
+	if (keyType === "sk-ssh-ed25519@openssh.com") {
+		const publicKey = ed25519Key(key.string());
+		const application = key.string();
+		const raw = sig.string();
+		const flags = sig.u8();
+		const counter = sig.raw(4);
+		if (!sig.done() || raw.length !== 64) return false;
+		const signed = Buffer.concat([sha256(application), Buffer.from([flags]), counter, sha256(data)]);
+		if (!verify(null, signed, publicKey, raw)) return false;
+		if ((flags & USER_PRESENT) === 0) throw new Error(REASONS.touch);
+		return true;
+	}
+	if (keyType === "sk-ecdsa-sha2-nistp256@openssh.com") {
+		if (key.string().toString() !== "nistp256") return false;
+		const publicKey = p256Key(key.string());
+		const application = key.string();
+		const inner = new Reader(sig.string());
+		const r = fixedWidth(inner.string());
+		const s = fixedWidth(inner.string());
+		const flags = sig.u8();
+		const counter = sig.raw(4);
+		if (!inner.done() || !sig.done()) return false;
+		const signed = Buffer.concat([sha256(application), Buffer.from([flags]), counter, sha256(data)]);
+		if (!verify("sha256", signed, { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.concat([r, s]))) {
+			return false;
+		}
+		if ((flags & USER_PRESENT) === 0) throw new Error(REASONS.touch);
+		return true;
+	}
+	return false;
+}
+
+/**
+ * One armored signature of `message`: { ok: true, principal } when a pinned key made it for `namespace`, otherwise
+ * { ok: false, reason } with one of REASONS.
+ */
+export function verifySshSignature(message, armored, signers, namespace) {
+	let parsed;
+	try {
+		parsed = parseSshSignature(armored);
+	} catch {
+		return { ok: false, reason: REASONS.unreadable };
+	}
+	const signer = signers.find((candidate) => candidate.blob.equals(parsed.publicKey));
+	if (!signer) return { ok: false, reason: REASONS.unknownKey };
+	if (parsed.namespace !== namespace || (signer.namespaces && !signer.namespaces.includes(namespace))) {
+		return { ok: false, reason: REASONS.namespace };
+	}
+	if (parsed.hashAlgorithm !== "sha256" && parsed.hashAlgorithm !== "sha512") {
+		return { ok: false, reason: REASONS.unreadable };
+	}
+	const digest = createHash(parsed.hashAlgorithm).update(message).digest();
+	const signedData = Buffer.concat([
+		MAGIC,
+		sshString(parsed.namespace),
+		sshString(parsed.reserved),
+		sshString(parsed.hashAlgorithm),
+		sshString(digest),
+	]);
+	try {
+		return keySigned(signer.blob, parsed.signature, signedData)
+			? { ok: true, principal: signer.principal }
+			: { ok: false, reason: REASONS.mismatch };
+	} catch (error) {
+		return { ok: false, reason: error instanceof Error && error.message === REASONS.touch ? REASONS.touch : REASONS.mismatch };
+	}
+}
+
+/**
+ * Every signature in a signature file, counted by person: { verified: true, principals } when at least `required`
+ * different principals signed `message`, otherwise { verified: false, principals, reason }. A signature that does not
+ * verify is set aside; it counts against the release only when the rest are too few.
+ */
+export function verifyReleaseSignatures({ message, bundle, allowedSigners, namespace, required }) {
+	const signers = typeof allowedSigners === "string" ? parseAllowedSigners(allowedSigners) : allowedSigners;
+	let blocks;
+	try {
+		blocks = splitSignatureBundle(bundle);
+	} catch {
+		return { verified: false, principals: [], reason: REASONS.unreadable };
+	}
+	const principals = [];
+	const reasons = [];
+	for (const block of blocks) {
+		const result = verifySshSignature(message, block, signers, namespace);
+		if (result.ok) {
+			if (!principals.includes(result.principal)) principals.push(result.principal);
+		} else reasons.push(result.reason);
+	}
+	if (principals.length >= required) return { verified: true, principals };
+	const order = [REASONS.mismatch, REASONS.touch, REASONS.namespace, REASONS.unknownKey, REASONS.unreadable];
+	const worst = order.find((reason) => reasons.includes(reason));
+	const reason =
+		worst ??
+		`it is signed by ${principals.length} of the ${required} people who must sign (${principals.join(", ") || "nobody"})`;
+	return { verified: false, principals, reason };
+}
+
+function isMain() {
+	try {
+		return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+}
+
+if (isMain()) {
+	const [file, signatureFile, signersFile, namespace, required] = process.argv.slice(2);
+	if (!file || !signatureFile || !signersFile || !namespace || !/^[1-9][0-9]*$/.test(required ?? "")) {
+		console.log("failed usage: <file> <signature file> <allowed signers file> <namespace> <required>");
+		process.exit(2);
+	}
+	let result;
+	try {
+		result = verifyReleaseSignatures({
+			message: readFileSync(file),
+			bundle: readFileSync(signatureFile, "utf8"),
+			allowedSigners: readFileSync(signersFile, "utf8"),
+			namespace,
+			required: Number(required),
+		});
+	} catch {
+		result = { verified: false, reason: REASONS.unreadable };
+	}
+	console.log(result.verified ? `verified ${result.principals.join(",")}` : `failed ${result.reason}`);
+	process.exit(result.verified ? 0 : 1);
+}
+RELAY_SIGNATURE_VERIFIER
+}
+# END RELAY SIGNATURE VERIFIER
 
 confirm_install() {
 	version="$1"

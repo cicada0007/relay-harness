@@ -14,6 +14,8 @@ export interface PlanRelease {
 	dir: string;
 	tarballs: string[];
 	advance?: boolean;
+	/** The release keys signed its SHA256SUMS: SHA256SUMS.sig goes up beside it (D-78). */
+	signed?: boolean;
 }
 
 export interface PlanEntry extends ObjectMetadata {
@@ -39,6 +41,10 @@ export interface ReleaseFacts {
 	betaRun?: { number: number; attempt: number; source: string };
 	/** Dry run only: build a HEAD that is not origin/main yet. */
 	allowUnmerged?: boolean;
+	/** D-78: release keys pinned in scripts/release-trust.json at HEAD, and --sign-key paths given. */
+	pinnedSigners?: number;
+	signKeys?: number;
+	publish?: boolean;
 }
 
 export interface ReleaseArgs {
@@ -46,6 +52,7 @@ export interface ReleaseArgs {
 	version?: string;
 	betaRun?: { number: number; attempt: number; source: string };
 	allowUnmerged: boolean;
+	signKeys: string[];
 	help: boolean;
 }
 
@@ -73,7 +80,14 @@ export function uploadPlan(input: {
 export function wranglerPutArgs(entry: PlanEntry, bucket?: string): string[];
 export function parseSha256Sums(text: string): Map<string, string>;
 export function versionless(name: string, version: string): string;
-export function compareRelease(label: string, live: ReleaseListing, planned: ReleaseListing): string[];
+export function releaseObjectNames(sums: Map<string, string>): string[];
+export const RELEASE_ADDITIONS: string[];
+export function compareRelease(
+	label: string,
+	live: ReleaseListing,
+	planned: ReleaseListing,
+	options?: { mayAdd?: string[] },
+): string[];
 export function manifestShape(manifest: Record<string, unknown>): {
 	keys: string[];
 	tarballKeys: string[];

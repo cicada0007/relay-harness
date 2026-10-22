@@ -146,6 +146,8 @@ describe("self-update release resolution", () => {
 				tarballFile: "relay-worker-1.2.4.tgz",
 				manifestSha256: release.sha256,
 				checksumsUrl: `${testDownloadBaseUrl}/releases/v1.2.4/SHA256SUMS`,
+				manifestFile: "latest.json",
+				manifestBytesSha256: release.manifestSha256,
 			},
 		});
 	});
