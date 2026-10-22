@@ -16,7 +16,13 @@
  * Options: --version x.y.z (must equal package.json), --beta-run <number>.<attempt>
  * (only when no workflow run exists for HEAD), --allow-unmerged-for-dry-run
  * (rehearse a HEAD that is not origin/main yet; refused with --publish),
- * --sign-key <path> (repeatable: a release key that signs each SHA256SUMS).
+ * --sign-key <path> (repeatable: a release key that signs each SHA256SUMS),
+ * --beta (publish HEAD to the beta channel only) and --skip-soak "<reason>".
+ *
+ * Releasing in two steps (D-79), off unless RELAY_RELEASE_SOAK_DAYS is set:
+ * `--beta --publish` puts HEAD on the beta channel and records it as a GitHub
+ * deployment; the stable publish of that commit is refused until it has been
+ * there that many days, unless --skip-soak says why in the release notes.
  *
  * One step the workflow never had: signing (D-78). Once release keys are pinned
  * in scripts/release-trust.json, each release's SHA256SUMS is signed with the
@@ -65,13 +71,19 @@ import {
 	parseSha256Sums,
 	productionReleaseArgs,
 	publicUrl,
+	BETA_ENVIRONMENT,
+	betaDeploymentRequest,
+	parseDeployments,
 	R2_BUCKET,
 	RELEASE_ADDITIONS,
 	RELEASE_BASE_URL,
 	redact,
 	refusalReasons,
 	releaseObjectNames,
+	releaseSoakDays,
 	renderInstaller,
+	soakDecision,
+	soakReleaseNotes,
 	uploadPlan,
 	withRetries,
 	wranglerPutArgs,
@@ -102,7 +114,7 @@ const args = parseReleaseArgs(process.argv.slice(2));
 if (args.help) {
 	console.log(
 		"Usage: node scripts/publish-release-local.mjs [--publish] [--version x.y.z] [--beta-run <number>.<attempt>] " +
-			`[${ALLOW_UNMERGED_FLAG}] [--sign-key <path>]...\n` +
+			`[${ALLOW_UNMERGED_FLAG}] [--sign-key <path>]... [--beta] [--skip-soak "<reason>"]\n` +
 			"Without --publish: build, check, pack and print what would be uploaded. Uploads nothing.",
 	);
 	process.exit(0);
@@ -257,12 +269,71 @@ facts.pinnedSigners = trust.signers.length;
 facts.signKeys = args.signKeys.length;
 facts.publish = args.publish;
 
+/* Two steps (D-79). The soak is timed by GitHub: the first beta deployment of HEAD's commit. */
+const soakDays = releaseSoakDays(originalEnv);
+let betaDeployments = [];
+if (soakDays > 0 && !args.betaOnly && ghAuth.ok) {
+	const listed = succeeds(
+		"gh",
+		[
+			"api",
+			`repos/${repo}/deployments?sha=${head}&environment=${BETA_ENVIRONMENT}&per_page=100`,
+			"--jq",
+			'.[] | [.sha, .created_at, (.payload.beta // "")] | @tsv',
+		],
+		{ env: originalEnv },
+	);
+	if (!listed.ok) throw new Error(`could not read HEAD's beta deployments from GitHub — ${listed.out}`);
+	betaDeployments = parseDeployments(listed.out);
+}
+const soak = args.betaOnly
+	? { rule: soakDays > 0, publishBeta: true }
+	: soakDecision({
+			days: soakDays,
+			deployments: betaDeployments,
+			head,
+			version,
+			now: Date.now(),
+			skipReason: args.skipSoak,
+		});
+const publishProduction = !args.betaOnly;
+const publishBeta = soak.publishBeta;
+facts.betaOnly = args.betaOnly;
+facts.soak = args.betaOnly ? undefined : soak;
+facts.skipSoakWithoutRule = args.skipSoak !== undefined && soakDays === 0;
+facts.headIsAncestor = succeeds("git", ["merge-base", "--is-ancestor", head, originMain], { cwd: root }).ok;
+
 const beta = betaRun ? betaVersion(version, betaRun.number, betaRun.attempt, head) : undefined;
+if (args.betaOnly && beta) {
+	facts.betaAlreadyLive = (await get(`${RELEASE_BASE_URL}/releases/v${beta}/SHA256SUMS`, "HEAD")).status === 200;
+}
 line(`repository        ${repo} at ${root}`);
 line(`HEAD              ${head} (origin/${DEFAULT_BRANCH} ${originMain})`);
 if (args.allowUnmerged && head !== originMain) {
 	line(`                  not origin/${DEFAULT_BRANCH}: allowed for this dry run only (${ALLOW_UNMERGED_FLAG})`);
 }
+line(
+	`publishes         ${
+		publishProduction && publishBeta
+			? "stable and beta"
+			: publishProduction
+				? "stable only: its beta is already out"
+				: "beta only (--beta): stable, latest.json and install.sh stay as they are"
+	}`,
+);
+line(
+	`soak              ${
+		soakDays === 0
+			? "off (RELAY_RELEASE_SOAK_DAYS is not set)"
+			: args.betaOnly
+				? `${soakDays} days: this beta starts the clock for ${tag}`
+				: soak.skipped !== undefined
+					? `${soakDays} days, skipped: ${soak.skipped}`
+					: soak.ok
+						? `${soakDays} days: on beta since ${new Date(soak.since).toISOString().slice(0, 10)}`
+						: `${soakDays} days: not yet`
+	}`,
+);
 line(`production        ${tag}  (live stable: ${liveStable ?? "unknown"})`);
 line(`beta              ${beta ? `v${beta}  (run ${betaRun.number}.${betaRun.attempt} from ${betaRun.source})` : "unknown"}`);
 line(`tag ${tag}       ${facts.tagCommit ? `exists at ${facts.tagCommit}` : "does not exist yet"}`);
@@ -431,7 +502,7 @@ writeFileSync(installers.stable, renderInstaller(installerSource, RELEASE_BASE_U
 writeFileSync(installers.beta, renderInstaller(installerSource, RELEASE_BASE_URL, "beta"));
 
 const notesFile = path.join(local, "release-notes.md");
-writeFileSync(notesFile, extractReleaseNotes(changelog, version));
+writeFileSync(notesFile, soakReleaseNotes(extractReleaseNotes(changelog, version), soak, soakDays));
 const betaNotesFile = path.join(local, "beta-release-notes.md");
 writeFileSync(betaNotesFile, betaReleaseNotes(head));
 
@@ -482,8 +553,8 @@ for (const required of [
 
 section("signatures");
 const signatureTargets = [
-	["production", path.join(productionDir, "SHA256SUMS")],
-	["beta", path.join(betaDir, "SHA256SUMS")],
+	...(publishProduction ? [["production", path.join(productionDir, "SHA256SUMS")]] : []),
+	...(publishBeta ? [["beta", path.join(betaDir, "SHA256SUMS")]] : []),
 ];
 let signaturesComplete = false;
 if (trust.signers.length === 0) {
@@ -540,14 +611,18 @@ const betaAdvances = latestMainSha() === head;
 const keyPrefix = keyPrefixFromBaseUrl(RELEASE_BASE_URL);
 const plan = uploadPlan({
 	keyPrefix,
-	production: { version, dir: productionDir, tarballs: tarballsIn(productionDir), signed: isSigned(productionDir) },
-	beta: {
-		version: beta,
-		dir: betaDir,
-		tarballs: tarballsIn(betaDir),
-		advance: betaAdvances,
-		signed: isSigned(betaDir),
-	},
+	production: publishProduction
+		? { version, dir: productionDir, tarballs: tarballsIn(productionDir), signed: isSigned(productionDir) }
+		: undefined,
+	beta: publishBeta
+		? {
+				version: beta,
+				dir: betaDir,
+				tarballs: tarballsIn(betaDir),
+				advance: betaAdvances,
+				signed: isSigned(betaDir),
+			}
+		: undefined,
 	installers,
 });
 for (const entry of plan) {
@@ -564,7 +639,9 @@ for (const entry of plan) {
 			`${entry.size} bytes | sha256 ${entry.sha256}`,
 	);
 }
-if (!betaAdvances) line("\nmain has moved past HEAD: the beta pointers stay where they are, as in the workflow.");
+if (publishBeta && !betaAdvances) {
+	line("\nmain has moved past HEAD: the beta pointers stay where they are, as in the workflow.");
+}
 
 // ---------------------------------------------------------------------------
 // 4. Equivalence with the release the workflow last published (read-only).
@@ -593,24 +670,30 @@ async function liveChannel(channel, manifestName) {
 const liveProduction = await liveChannel("stable", "latest.json");
 const liveBeta = await liveChannel("beta", "beta.json");
 
-diffs.push(
-	...compareRelease(
-		`releases/${liveProduction.tag}`,
-		liveProduction,
-		{ names: plan.filter((e) => e.key.includes(`/v${version}/`)).map((e) => e.name), version },
-		{ mayAdd: RELEASE_ADDITIONS },
-	),
-	...compareRelease(
-		`releases/${liveBeta.tag}`,
-		liveBeta,
-		{ names: plan.filter((e) => e.key.includes(`/v${beta}/`)).map((e) => e.name), version: beta },
-		{ mayAdd: RELEASE_ADDITIONS },
-	),
-);
+if (publishProduction) {
+	diffs.push(
+		...compareRelease(
+			`releases/${liveProduction.tag}`,
+			liveProduction,
+			{ names: plan.filter((e) => e.key.includes(`/v${version}/`)).map((e) => e.name), version },
+			{ mayAdd: RELEASE_ADDITIONS },
+		),
+	);
+}
+if (publishBeta) {
+	diffs.push(
+		...compareRelease(
+			`releases/${liveBeta.tag}`,
+			liveBeta,
+			{ names: plan.filter((e) => e.key.includes(`/v${beta}/`)).map((e) => e.name), version: beta },
+			{ mayAdd: RELEASE_ADDITIONS },
+		),
+	);
+}
 
 for (const [label, liveManifest, ours] of [
-	["latest.json", liveProduction.manifest, productionManifest],
-	["beta.json", liveBeta.manifest, betaManifest],
+	...(publishProduction ? [["latest.json", liveProduction.manifest, productionManifest]] : []),
+	...(publishBeta ? [["beta.json", liveBeta.manifest, betaManifest]] : []),
 ]) {
 	const [a, b] = [JSON.stringify(manifestShape(liveManifest)), JSON.stringify(manifestShape(ours))];
 	if (a !== b) diffs.push(`${label}: live shape ${a}, this run ${b}`);
@@ -623,38 +706,45 @@ for (const name of ["latest.json", "stable", "beta.json", "beta", "install.sh", 
 }
 
 /* The renderer, proven on the release before: rendering that tag's install.sh
-   must reproduce the live installers byte for byte. */
-let previousInstaller;
-try {
-	const previousCommit = remoteTagCommit(liveProduction.tag);
-	if (!previousCommit) throw new Error(`no tag ${liveProduction.tag}`);
-	previousInstaller = execFileSync("git", ["show", `${previousCommit}:install.sh`], {
-		cwd: root,
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "ignore"],
-		maxBuffer: 16 * 1024 * 1024,
-	});
-} catch {
-	previousInstaller = undefined;
+   must reproduce the live installers byte for byte. install-beta.sh may come
+   from the beta's own commit instead, once betas go out on their own (D-79). */
+function installerAt(commit) {
+	try {
+		return commit
+			? execFileSync("git", ["show", `${commit}:install.sh`], {
+					cwd: root,
+					encoding: "utf8",
+					stdio: ["ignore", "pipe", "ignore"],
+					maxBuffer: 16 * 1024 * 1024,
+				})
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }
+const previousInstaller = installerAt(remoteTagCommit(liveProduction.tag));
+const betaTagInstaller = installerAt(remoteTagCommit("beta"));
 if (previousInstaller !== undefined) {
-	for (const [name, channel] of [
-		["install.sh", "stable"],
-		["install-beta.sh", "beta"],
+	for (const [name, channel, sources] of [
+		["install.sh", "stable", [previousInstaller]],
+		["install-beta.sh", "beta", [previousInstaller, betaTagInstaller]],
 	]) {
 		const live = (await get(`${RELEASE_BASE_URL}/${name}`)).body;
-		if (!live.equals(Buffer.from(renderInstaller(previousInstaller, RELEASE_BASE_URL, channel)))) {
+		const reproduced = sources
+			.filter((source) => source !== undefined)
+			.some((source) => live.equals(Buffer.from(renderInstaller(source, RELEASE_BASE_URL, channel))));
+		if (!reproduced) {
 			diffs.push(`${name}: rendering ${liveProduction.tag}:install.sh does not reproduce the live file`);
 		}
 	}
-	line(`installer: rendering ${liveProduction.tag}:install.sh reproduces both live installers`);
+	line(`installer: rendering ${liveProduction.tag}:install.sh (or the beta tag's) reproduces both live installers`);
 } else {
 	diffs.push(`installer: could not read ${liveProduction.tag}:install.sh to reproduce the live installers`);
 }
 
 for (const [label, releaseTag, dir, liveVersion, ourVersion] of [
-	["GitHub release", liveProduction.tag, productionDir, liveProduction.version, version],
-	["GitHub beta release", "beta", betaDir, liveBeta.version, beta],
+	...(publishProduction ? [["GitHub release", liveProduction.tag, productionDir, liveProduction.version, version]] : []),
+	...(publishBeta ? [["GitHub beta release", "beta", betaDir, liveBeta.version, beta]] : []),
 ]) {
 	const assets = succeeds("gh", ["release", "view", releaseTag, "--repo", repo, "--json", "assets", "--jq", ".assets[].name"]);
 	if (!assets.ok) {
@@ -703,14 +793,19 @@ const productionGh = productionReleaseArgs({
 });
 
 section("GitHub");
-line(`$ gh ${productionGh.join(" ")}`);
+line(publishProduction ? `$ gh ${productionGh.join(" ")}` : `production release ${tag}: not this run (--beta)`);
 line(
-	betaAdvances
-		? `then: move tag beta to ${head}, replace the beta release's assets with ${betaDir}/*, ` +
-				`title "Beta (v${beta})", prerelease`
-		: "beta release: unchanged (main has moved on)",
+	!publishBeta
+		? `beta release: unchanged (v${soak.beta ?? "?"}, this commit's beta, is already out)`
+		: betaAdvances
+			? `then: move tag beta to ${head}, replace the beta release's assets with ${betaDir}/*, ` +
+					`title "Beta (v${beta})", prerelease`
+			: "beta release: unchanged (main has moved on)",
 );
-line(`\nrelease notes (${notesFile}):\n${readFileSync(notesFile, "utf8")}`);
+if (publishBeta && betaAdvances && (args.betaOnly || soakDays > 0)) {
+	line(`then: record ${head.slice(0, 9)} as a GitHub deployment to "${BETA_ENVIRONMENT}", which starts its soak`);
+}
+if (publishProduction) line(`\nrelease notes (${notesFile}):\n${readFileSync(notesFile, "utf8")}`);
 
 if (!args.publish) {
 	line("DRY RUN — nothing uploaded, no tag or release created. Re-run with --publish to publish.");
@@ -772,28 +867,32 @@ const stillAdvances = betaAdvances && latestMainSha() === head;
 if (stillAdvances) await upload(betaPointers);
 else if (betaPointers.length > 0) line("  main moved on during the publish: beta pointers left in place");
 
-const stableNow = (await getText(`${RELEASE_BASE_URL}/stable`)).trim();
-if (stableNow !== liveStable) {
-	console.error(`\nREFUSING to move stable: it changed from ${liveStable} to ${stableNow} during this run.`);
-	process.exit(1);
+if (publishProduction) {
+	const stableNow = (await getText(`${RELEASE_BASE_URL}/stable`)).trim();
+	if (stableNow !== liveStable) {
+		console.error(`\nREFUSING to move stable: it changed from ${liveStable} to ${stableNow} during this run.`);
+		process.exit(1);
+	}
+	await upload(plan.filter((entry) => entry.stage === "channel"));
 }
-await upload(plan.filter((entry) => entry.stage === "channel"));
 
 // ---------------------------------------------------------------------------
 // 7. GitHub releases, as the workflow creates them.
 // ---------------------------------------------------------------------------
 
 section("GitHub release");
-try {
-	gh(productionGh);
-	line(`  ok  ${tag}`);
-} catch (error) {
-	console.error(`FAILED: GitHub release ${tag} — ${failureReason(error)}. R2 is published; re-run only this:`);
-	console.error(`  gh ${productionGh.join(" ")}`);
-	process.exitCode = 1;
+if (publishProduction) {
+	try {
+		gh(productionGh);
+		line(`  ok  ${tag}`);
+	} catch (error) {
+		console.error(`FAILED: GitHub release ${tag} — ${failureReason(error)}. R2 is published; re-run only this:`);
+		console.error(`  gh ${productionGh.join(" ")}`);
+		process.exitCode = 1;
+	}
 }
 
-if (stillAdvances) {
+if (publishBeta && stillAdvances) {
 	try {
 		const tagExists = succeeds("gh", ["api", `repos/${repo}/git/ref/tags/beta`]).ok;
 		if (tagExists) {
@@ -818,6 +917,23 @@ if (stillAdvances) {
 		console.error(`FAILED: GitHub beta release — ${failureReason(error)}. R2 is published.`);
 		process.exitCode = 1;
 	}
+
+	/* D-79: the beta is on the channel now, so its soak starts now, on GitHub's clock. */
+	if (args.betaOnly || soakDays > 0) {
+		const request = path.join(local, "beta-deployment.json");
+		writeFileSync(request, JSON.stringify(betaDeploymentRequest({ head, version, beta })));
+		try {
+			const id = gh(["api", "--method", "POST", `repos/${repo}/deployments`, "--input", request, "--jq", ".id"]);
+			gh(["api", "--method", "POST", `repos/${repo}/deployments/${id}/statuses`, "-f", "state=success"]);
+			line(`  ok  deployment ${id}: ${head.slice(0, 9)} on "${BETA_ENVIRONMENT}" from now`);
+		} catch (error) {
+			console.error(
+				`FAILED: recording the beta deployment — ${failureReason(error)}. The beta is published, but its soak has ` +
+					`not started; re-run only this:\n  gh api --method POST repos/${repo}/deployments --input ${request}`,
+			);
+			process.exitCode = 1;
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -825,6 +941,16 @@ if (stillAdvances) {
 // ---------------------------------------------------------------------------
 
 section("live now");
+if (!publishProduction) {
+	const finalBeta = (await getText(`${RELEASE_BASE_URL}/beta`)).trim();
+	line(`beta              ${finalBeta}${finalBeta === `v${beta}` ? "" : `  (EXPECTED v${beta})`}`);
+	line(`stable            ${(await getText(`${RELEASE_BASE_URL}/stable`)).trim()}  (unchanged)`);
+	if (soakDays > 0) {
+		line(`${tag} can go to stable ${soakDays} days from now: node scripts/publish-release-local.mjs --publish`);
+	}
+	if (finalBeta !== `v${beta}` && stillAdvances) process.exitCode = 1;
+	process.exit();
+}
 const finalStable = (await getText(`${RELEASE_BASE_URL}/stable`)).trim();
 const finalLatest = JSON.parse(await getText(`${RELEASE_BASE_URL}/latest.json`));
 const tarballUrl = `${installBaseUrl(RELEASE_BASE_URL)}/${finalLatest.tarball}`;

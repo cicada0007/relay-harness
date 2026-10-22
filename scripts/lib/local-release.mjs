@@ -146,9 +146,14 @@ export function objectMetadata(name) {
  * `production` and `beta` are { version, dir, tarballs, signed } where `dir`
  * holds the packer's artifacts, `tarballs` their file names, and `signed` says
  * the release keys signed its SHA256SUMS, so SHA256SUMS.sig goes up beside it.
- * `beta.advance` is the workflow's "Advance beta release" condition (main has
- * not moved on); without it the beta release's immutable files still go up and
- * its pointers do not, exactly as there.
+ * `beta.advance` is the workflow's "Advance beta release" condition (main has not moved on);
+ * without it the beta release's immutable files still go up and its pointers do
+ * not, exactly as there.
+ *
+ * Releasing in two steps (D-79), either half can be left out: `--beta` passes no
+ * `production` (latest.json, install.sh and stable stay where they are), and a
+ * promotion whose beta is already out passes no `beta` (so install-beta.sh,
+ * which belongs to the newest beta, is not rolled back either).
  */
 export function uploadPlan({ keyPrefix, production, beta, installers }) {
 	const entry = (stage, key, file, name) => ({ stage, name, key, file, ...objectMetadata(name) });
@@ -176,16 +181,17 @@ export function uploadPlan({ keyPrefix, production, beta, installers }) {
 			: []),
 	];
 
-	const plan = [...immutable(production)];
+	const plan = [];
+	if (production) plan.push(...immutable(production));
 	if (beta) plan.push(...immutable(beta));
-	plan.push(entry("pointer", `${keyPrefix}latest.json`, `${production.dir}/latest.json`, "latest.json"));
+	if (production) plan.push(entry("pointer", `${keyPrefix}latest.json`, `${production.dir}/latest.json`, "latest.json"));
 	if (beta?.advance) {
 		plan.push(entry("pointer", `${keyPrefix}beta.json`, `${beta.dir}/beta.json`, "beta.json"));
 		plan.push(entry("pointer", `${keyPrefix}beta`, `${beta.dir}/beta`, "beta"));
 	}
-	plan.push(entry("pointer", `${keyPrefix}install.sh`, installers.stable, "install.sh"));
-	plan.push(entry("pointer", `${keyPrefix}install-beta.sh`, installers.beta, "install-beta.sh"));
-	plan.push(entry("channel", `${keyPrefix}stable`, `${production.dir}/stable`, "stable"));
+	if (production) plan.push(entry("pointer", `${keyPrefix}install.sh`, installers.stable, "install.sh"));
+	if (beta) plan.push(entry("pointer", `${keyPrefix}install-beta.sh`, installers.beta, "install-beta.sh"));
+	if (production) plan.push(entry("channel", `${keyPrefix}stable`, `${production.dir}/stable`, "stable"));
 	return plan;
 }
 
@@ -288,6 +294,8 @@ export function parseReleaseArgs(argv) {
 		betaRun: undefined,
 		allowUnmerged: false,
 		signKeys: [],
+		betaOnly: false,
+		skipSoak: undefined,
 		help: false,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
@@ -303,8 +311,18 @@ export function parseReleaseArgs(argv) {
 			const keyFile = String(argv[++i] ?? "");
 			if (keyFile === "" || keyFile.startsWith("--")) throw new Error("--sign-key takes the path of your key, e.g. ~/.ssh/id_ed25519_sk");
 			parsed.signKeys.push(keyFile);
+		} else if (arg === "--beta") parsed.betaOnly = true;
+		else if (arg === "--skip-soak") {
+			const reason = String(argv[++i] ?? "").trim();
+			if (reason === "" || reason.startsWith("--")) {
+				throw new Error('--skip-soak takes the reason, in words, e.g. --skip-soak "fixes the 0.6.130 crash on start"');
+			}
+			parsed.skipSoak = reason;
 		} else if (arg === "--help" || arg === "-h") parsed.help = true;
 		else throw new Error(`unknown argument: ${arg}`);
+	}
+	if (parsed.betaOnly && parsed.skipSoak !== undefined) {
+		throw new Error("--skip-soak is for a stable release; --beta publishes to the beta channel only");
 	}
 	if (parsed.publish && parsed.allowUnmerged) {
 		throw new Error(`${ALLOW_UNMERGED_FLAG} is for dry runs only; --publish publishes origin/${DEFAULT_BRANCH} and nothing else`);
@@ -328,8 +346,17 @@ export function refusalReasons(facts) {
 		);
 	}
 	if (facts.dirty !== "") reasons.push(`the working tree is not clean:\n${facts.dirty}`);
-	if (facts.head !== facts.originMain && !facts.allowUnmerged) {
+	/* D-79: promoting a beta that has soaked builds that beta's own commit, which main may have moved past. */
+	const promotesSoakedBeta = facts.soak?.ok === true && facts.soak.beta !== undefined && facts.soak.skipped === undefined;
+	if (facts.head !== facts.originMain && !facts.allowUnmerged && !(promotesSoakedBeta && facts.headIsAncestor)) {
 		reasons.push(`HEAD (${facts.head}) is not origin/${DEFAULT_BRANCH} (${facts.originMain}). Check out origin/main.`);
+	}
+	if (facts.soak?.ok === false) reasons.push(facts.soak.reason);
+	if (facts.skipSoakWithoutRule) {
+		reasons.push("--skip-soak was given, but no soak rule is on (RELAY_RELEASE_SOAK_DAYS is not set): there is nothing to skip.");
+	}
+	if (facts.betaOnly && facts.betaAlreadyLive) {
+		reasons.push("this beta is already published: a beta goes out once. Merge a change, or wait for the next run number.");
 	}
 	if (facts.requestedVersion !== undefined && facts.requestedVersion !== version) {
 		reasons.push(`--version ${facts.requestedVersion} does not match the root package.json version ${version}`);
@@ -434,4 +461,116 @@ export function withRetries(attempt, { attempts = 3, pause = () => {}, onRetry =
 		}
 	}
 	throw failure;
+}
+
+/**
+ * THE SWITCH for releasing in two steps (D-79): the days a version must spend on
+ * the beta channel before it may go to stable. 0, the default, is no rule at
+ * all, and the release flow is the one it always was. RELAY_RELEASE_SOAK_DAYS
+ * overrides it; the founders flip it by setting this to 7.
+ */
+export const RELEASE_SOAK_DAYS_DEFAULT = 0;
+
+export function releaseSoakDays(env = process.env) {
+	const raw = String(env.RELAY_RELEASE_SOAK_DAYS ?? "").trim();
+	if (raw === "") return RELEASE_SOAK_DAYS_DEFAULT;
+	if (!/^[0-9]+$/u.test(raw)) throw new Error(`RELAY_RELEASE_SOAK_DAYS is a whole number of days, not "${raw}"`);
+	return Number(raw);
+}
+
+/** The GitHub deployment environment that records when a commit went to the beta channel. */
+export const BETA_ENVIRONMENT = "beta";
+
+/**
+ * The deployment a beta publish records (POST /repos/{repo}/deployments). GitHub
+ * stamps its created_at, so the soak is timed by GitHub's clock, not this
+ * laptop's. `required_contexts: []` because no status check runs any more.
+ */
+export function betaDeploymentRequest({ head, version, beta }) {
+	return {
+		ref: head,
+		environment: BETA_ENVIRONMENT,
+		auto_merge: false,
+		required_contexts: [],
+		production_environment: false,
+		transient_environment: false,
+		description: `Relay v${beta} on the beta channel`,
+		payload: { version, beta },
+	};
+}
+
+/** Rows of `gh api .../deployments --jq '.[] | [.sha, .created_at, (.payload.beta // "")] | @tsv'`. */
+export function parseDeployments(text) {
+	return String(text)
+		.split("\n")
+		.filter(Boolean)
+		.map((row) => {
+			const [sha, createdAt, beta] = row.split("\t");
+			return { sha, createdAt, beta: beta || undefined };
+		})
+		.filter((row) => /^[0-9a-f]{40}$/u.test(row.sha ?? "") && !Number.isNaN(Date.parse(row.createdAt ?? "")));
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const dayOf = (ms) =>
+	new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/**
+ * Whether HEAD may go to stable (D-79). `deployments` are the beta deployments
+ * GitHub has for HEAD. The first one starts the clock: HEAD's commit, not just
+ * its version, has to have been on beta `days` days. A skip goes ahead and is
+ * written into the release notes. `publishBeta` says whether this publish still
+ * has to put HEAD's beta out itself (it has none yet).
+ *
+ * { rule: false } when the switch is off.
+ */
+export function soakDecision({ days, deployments, head, version, now, skipReason }) {
+	if (!days) return { rule: false, publishBeta: true };
+	const first = deployments
+		.filter((deployment) => deployment.sha === head)
+		.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
+	const since = first ? Date.parse(first.createdAt) : undefined;
+	if (skipReason !== undefined) {
+		return {
+			rule: true,
+			ok: true,
+			skipped: skipReason,
+			...(first ? { beta: first.beta, since } : {}),
+			publishBeta: first === undefined,
+		};
+	}
+	const skip = 'or pass --skip-soak "<reason>" to release it now and say why in its notes';
+	if (since === undefined) {
+		return {
+			rule: true,
+			ok: false,
+			publishBeta: true,
+			reason:
+				`v${version} (${head.slice(0, 7)}) has not been on the beta channel. Publish it there first ` +
+				`(node scripts/publish-release-local.mjs --beta --publish); it can go to stable ${days} days later, ${skip}.`,
+		};
+	}
+	const ready = since + days * DAY_MS;
+	if (now < ready) {
+		const age = Math.floor((now - since) / DAY_MS);
+		return {
+			rule: true,
+			ok: false,
+			publishBeta: false,
+			reason:
+				`v${version}'s beta${first.beta ? ` (v${first.beta})` : ""} went out on ${dayOf(since)}, ` +
+				`${age} day${age === 1 ? "" : "s"} ago. It can go to stable on ${dayOf(ready)} (after ${days} days), ${skip}.`,
+		};
+	}
+	return { rule: true, ok: true, beta: first.beta, since, publishBeta: false };
+}
+
+/** The production release notes with the soak's line: why it skipped the beta, or how long it was there. */
+export function soakReleaseNotes(notes, decision, days) {
+	if (!decision.rule) return notes;
+	if (decision.skipped !== undefined) {
+		return `Released to stable without its ${days}-day beta: ${decision.skipped}\n\n${notes}`;
+	}
+	const as = decision.beta ? ` as v${decision.beta}` : "";
+	return `${notes}\nOn the beta channel${as} from ${dayOf(decision.since)}.\n`;
 }

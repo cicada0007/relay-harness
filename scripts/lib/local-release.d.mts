@@ -18,6 +18,22 @@ export interface PlanRelease {
 	signed?: boolean;
 }
 
+export interface SoakDecision {
+	rule: boolean;
+	ok?: boolean;
+	reason?: string;
+	skipped?: string;
+	beta?: string;
+	since?: number;
+	publishBeta: boolean;
+}
+
+export interface BetaDeployment {
+	sha: string;
+	createdAt: string;
+	beta?: string;
+}
+
 export interface PlanEntry extends ObjectMetadata {
 	stage: "immutable" | "pointer" | "channel";
 	name: string;
@@ -45,6 +61,12 @@ export interface ReleaseFacts {
 	pinnedSigners?: number;
 	signKeys?: number;
 	publish?: boolean;
+	/** D-79: the soak's verdict, whether HEAD is in origin/main's history, and --beta's own refusal. */
+	soak?: SoakDecision;
+	headIsAncestor?: boolean;
+	betaOnly?: boolean;
+	betaAlreadyLive?: boolean;
+	skipSoakWithoutRule?: boolean;
 }
 
 export interface ReleaseArgs {
@@ -53,6 +75,8 @@ export interface ReleaseArgs {
 	betaRun?: { number: number; attempt: number; source: string };
 	allowUnmerged: boolean;
 	signKeys: string[];
+	betaOnly: boolean;
+	skipSoak?: string;
 	help: boolean;
 }
 
@@ -73,7 +97,7 @@ export function compareSemver(a: string, b: string): number;
 export function objectMetadata(name: string): ObjectMetadata;
 export function uploadPlan(input: {
 	keyPrefix: string;
-	production: PlanRelease;
+	production?: PlanRelease;
 	beta?: PlanRelease;
 	installers: { stable: string; beta: string };
 }): PlanEntry[];
@@ -112,3 +136,17 @@ export function withRetries<T>(
 	attempt: (n: number) => T,
 	options?: { attempts?: number; pause?: (n: number) => void; onRetry?: (n: number, error: unknown) => void },
 ): T;
+export const RELEASE_SOAK_DAYS_DEFAULT: number;
+export function releaseSoakDays(env?: Record<string, string | undefined>): number;
+export const BETA_ENVIRONMENT: string;
+export function betaDeploymentRequest(input: { head: string; version: string; beta: string }): Record<string, unknown>;
+export function parseDeployments(text: string): BetaDeployment[];
+export function soakDecision(input: {
+	days: number;
+	deployments: BetaDeployment[];
+	head: string;
+	version: string;
+	now: number;
+	skipReason?: string;
+}): SoakDecision;
+export function soakReleaseNotes(notes: string, decision: SoakDecision, days: number): string;

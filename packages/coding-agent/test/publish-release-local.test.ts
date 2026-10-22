@@ -15,6 +15,8 @@ import { parse } from "yaml";
 
 import {
 	ALLOW_UNMERGED_FLAG,
+	BETA_ENVIRONMENT,
+	betaDeploymentRequest,
 	betaReleaseNotes,
 	betaVersion,
 	compareRelease,
@@ -24,17 +26,22 @@ import {
 	keyPrefixFromBaseUrl,
 	manifestShape,
 	objectMetadata,
+	parseDeployments,
 	parseReleaseArgs,
 	parseSha256Sums,
 	productionReleaseArgs,
 	publicUrl,
 	RELEASE_ADDITIONS,
 	RELEASE_BASE_URL,
+	RELEASE_SOAK_DAYS_DEFAULT,
 	type ReleaseFacts,
 	redact,
 	refusalReasons,
 	releaseObjectNames,
+	releaseSoakDays,
 	renderInstaller,
+	soakDecision,
+	soakReleaseNotes,
 	uploadPlan,
 	withRetries,
 	wranglerPutArgs,
@@ -667,5 +674,167 @@ describe("release signatures (D-78)", () => {
 		expect(addSignature("", signature)).toBe(signature);
 		expect(addSignature(signature, signature)).toBe(signature);
 		expect(addSignature(signature, key.sign(Buffer.from("y"))).match(/BEGIN SSH SIGNATURE/gu)).toHaveLength(2);
+	});
+});
+
+describe("releasing in two steps (D-79)", () => {
+	const head = "f6280ad0232f88d14444af40b89a11a9e26586a2";
+	const day = 24 * 60 * 60 * 1000;
+	const now = Date.parse("2026-11-02T12:00:00Z");
+	const deployment = (daysAgo: number, sha = head, beta = "0.6.130-beta.170.1.f6280ad") => ({
+		sha,
+		createdAt: new Date(now - daysAgo * day).toISOString(),
+		beta,
+	});
+	const decide = (deployments: ReturnType<typeof deployment>[], skipReason?: string, days = 7) =>
+		soakDecision({ days, deployments, head, version: "0.6.130", now, skipReason });
+
+	it("is off unless RELAY_RELEASE_SOAK_DAYS is set, and then changes nothing", () => {
+		expect(RELEASE_SOAK_DAYS_DEFAULT).toBe(0);
+		expect(releaseSoakDays({})).toBe(0);
+		expect(releaseSoakDays({ RELAY_RELEASE_SOAK_DAYS: " " })).toBe(0);
+		expect(releaseSoakDays({ RELAY_RELEASE_SOAK_DAYS: "7" })).toBe(7);
+		expect(() => releaseSoakDays({ RELAY_RELEASE_SOAK_DAYS: "a week" })).toThrow(/whole number of days/u);
+		const off = soakDecision({ days: 0, deployments: [], head, version: "0.6.130", now });
+		expect(off).toEqual({ rule: false, publishBeta: true });
+		expect(soakReleaseNotes("- Fixed a thing.\n", off, 0)).toBe("- Fixed a thing.\n");
+		expect(refusalReasons(facts({ soak: off }))).toEqual([]);
+	});
+
+	it("refuses a version that has not been on beta, and says how to put it there", () => {
+		const decision = decide([deployment(30, "1".repeat(40))]);
+		expect(decision).toMatchObject({ rule: true, ok: false, publishBeta: true });
+		expect(decision.reason).toMatch(/v0\.6\.130 \(f6280ad\) has not been on the beta channel/u);
+		expect(decision.reason).toContain("--beta --publish");
+		expect(decision.reason).toContain('--skip-soak "<reason>"');
+	});
+
+	it("refuses a beta younger than the rule, naming the day it can go", () => {
+		const decision = decide([deployment(3)]);
+		expect(decision).toMatchObject({ ok: false, publishBeta: false });
+		expect(decision.reason).toContain(
+			"went out on 30 Oct 2026, 3 days ago. It can go to stable on 6 Nov 2026 (after 7 days)",
+		);
+		expect(refusalReasons(facts({ soak: decision }))).toEqual([decision.reason]);
+	});
+
+	it("lets the commit go once its first beta has been out long enough", () => {
+		const decision = decide([deployment(2), deployment(8), deployment(7.5)]);
+		expect(decision).toMatchObject({ rule: true, ok: true, publishBeta: false, beta: "0.6.130-beta.170.1.f6280ad" });
+		expect(decision.since).toBe(now - 8 * day);
+		expect(decide([deployment(7)])).toMatchObject({ ok: true });
+	});
+
+	it("skips the rule only with a reason, and writes the reason into the release notes", () => {
+		const skipped = decide([], "fixes the crash on start in 0.6.129");
+		expect(skipped).toMatchObject({ ok: true, skipped: "fixes the crash on start in 0.6.129", publishBeta: true });
+		expect(soakReleaseNotes("- Fixed the crash.\n", skipped, 7)).toBe(
+			"Released to stable without its 7-day beta: fixes the crash on start in 0.6.129\n\n- Fixed the crash.\n",
+		);
+		expect(decide([deployment(1)], "urgent")).toMatchObject({ ok: true, publishBeta: false });
+		const soaked = decide([deployment(9)]);
+		expect(soakReleaseNotes("- Added a thing.\n", soaked, 7)).toBe(
+			"- Added a thing.\n\nOn the beta channel as v0.6.130-beta.170.1.f6280ad from 24 Oct 2026.\n",
+		);
+	});
+
+	it("takes the reason in words, and only for a stable release", () => {
+		expect(parseReleaseArgs(["--skip-soak", "hotfix for 0.6.129"]).skipSoak).toBe("hotfix for 0.6.129");
+		expect(() => parseReleaseArgs(["--skip-soak"])).toThrow(/takes the reason/u);
+		expect(() => parseReleaseArgs(["--skip-soak", "  "])).toThrow(/takes the reason/u);
+		expect(() => parseReleaseArgs(["--skip-soak", "--publish"])).toThrow(/takes the reason/u);
+		expect(parseReleaseArgs(["--beta", "--publish"])).toMatchObject({ betaOnly: true, publish: true });
+		expect(() => parseReleaseArgs(["--beta", "--skip-soak", "x"])).toThrow(/beta channel only/u);
+		expect(refusalReasons(facts({ skipSoakWithoutRule: true }))).toEqual([expect.stringMatching(/nothing to skip/u)]);
+	});
+
+	it("promotes a soaked beta's own commit after main has moved on, and nothing else that is not main", () => {
+		const behind = { originMain: "0".repeat(40), headIsAncestor: true };
+		expect(refusalReasons(facts({ ...behind, soak: decide([deployment(9)]) }))).toEqual([]);
+		expect(refusalReasons(facts({ ...behind, headIsAncestor: false, soak: decide([deployment(9)]) }))).toEqual([
+			expect.stringMatching(/is not origin\/main/u),
+		]);
+		expect(refusalReasons(facts({ ...behind, soak: decide([deployment(9)], "hotfix") }))).toEqual([
+			expect.stringMatching(/is not origin\/main/u),
+		]);
+		expect(refusalReasons(facts({ ...behind, soak: { rule: false, publishBeta: true } }))).toEqual([
+			expect.stringMatching(/is not origin\/main/u),
+		]);
+	});
+
+	it("publishes a beta once", () => {
+		expect(refusalReasons(facts({ betaOnly: true, betaAlreadyLive: true }))).toEqual([
+			expect.stringMatching(/already published/u),
+		]);
+		expect(refusalReasons(facts({ betaOnly: true, betaAlreadyLive: false }))).toEqual([]);
+	});
+
+	const tarballs = (v: string) => ["relay-ai", "relay-worker"].map((n) => `${n}-${v}.tgz`);
+	const installers = { stable: "/i/stable.sh", beta: "/i/beta.sh" };
+
+	it("--beta leaves stable, latest.json and install.sh alone", () => {
+		const plan = uploadPlan({
+			keyPrefix: "harness/",
+			beta: {
+				version: "0.6.130-beta.170.1.f6280ad",
+				dir: "/b",
+				tarballs: tarballs("0.6.130-beta.170.1.f6280ad"),
+				advance: true,
+			},
+			installers,
+		});
+		expect(plan.map((e) => e.key)).toEqual([
+			"harness/releases/v0.6.130-beta.170.1.f6280ad/relay-ai-0.6.130-beta.170.1.f6280ad.tgz",
+			"harness/releases/v0.6.130-beta.170.1.f6280ad/relay-worker-0.6.130-beta.170.1.f6280ad.tgz",
+			"harness/releases/v0.6.130-beta.170.1.f6280ad/SHA256SUMS",
+			"harness/beta.json",
+			"harness/beta",
+			"harness/install-beta.sh",
+		]);
+	});
+
+	it("promoting a beta that is already out uploads stable's half only", () => {
+		const plan = uploadPlan({
+			keyPrefix: "harness/",
+			production: { version: "0.6.130", dir: "/p", tarballs: tarballs("0.6.130") },
+			installers,
+		});
+		expect(plan.map((e) => e.name)).toEqual([
+			"relay-ai-0.6.130.tgz",
+			"relay-worker-0.6.130.tgz",
+			"SHA256SUMS",
+			"latest.json",
+			"install.sh",
+			"stable",
+		]);
+	});
+
+	it("records the beta as a GitHub deployment, which GitHub timestamps", () => {
+		expect(betaDeploymentRequest({ head, version: "0.6.130", beta: "0.6.130-beta.170.1.f6280ad" })).toEqual({
+			ref: head,
+			environment: BETA_ENVIRONMENT,
+			auto_merge: false,
+			required_contexts: [],
+			production_environment: false,
+			transient_environment: false,
+			description: "Relay v0.6.130-beta.170.1.f6280ad on the beta channel",
+			payload: { version: "0.6.130", beta: "0.6.130-beta.170.1.f6280ad" },
+		});
+		expect(BETA_ENVIRONMENT).toBe("beta");
+		expect(
+			parseDeployments(
+				`${head}\t2026-10-24T12:00:00Z\t0.6.130-beta.170.1.f6280ad\n${head}\t2026-10-25T12:00:00Z\t\nnot a row\n`,
+			),
+		).toEqual([
+			{ sha: head, createdAt: "2026-10-24T12:00:00Z", beta: "0.6.130-beta.170.1.f6280ad" },
+			{ sha: head, createdAt: "2026-10-25T12:00:00Z", beta: undefined },
+		]);
+	});
+
+	it("reads the switch in the script, and records deployments only for --beta or with the rule on", () => {
+		const script = readFileSync(join(repoRoot, "scripts/publish-release-local.mjs"), "utf8");
+		expect(script).toContain("const soakDays = releaseSoakDays(originalEnv);");
+		expect(script).toContain("if (args.betaOnly || soakDays > 0) {");
+		expect(script).toContain("soakReleaseNotes(extractReleaseNotes(changelog, version), soak, soakDays)");
 	});
 });

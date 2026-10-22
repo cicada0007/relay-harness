@@ -1729,3 +1729,22 @@ Decided 23 Oct 2026, step 1.4 of the build plan. Built switched off: nothing cha
 - The installer itself is not signed; the keys it carries are as trustworthy as its HTTPS download. Installed copies check updates against the keys they already have.
 - A signature does not stop someone who controls the bucket from serving an older signed release (the `stable` pointer is not signed). The switch-off list (step 1.6) is the answer to a bad version.
 - `relay-harness/relay-public`'s copy of `install.sh` has to be refreshed when an installer with these changes is published.
+
+### D-79 A release reaches stable after seven days on beta
+
+Decided 23 Oct 2026, step 1.5 of the build plan. Built switched off: the release flow is unchanged until the founders set the number of days.
+
+**Context.** `publish-release-local.mjs` puts every release on both channels at once: `v<version>` on stable and `v<version>-beta.<run>.<attempt>.<sha>` on beta, from the same commit, in the same run. The beta channel never ran ahead of stable, so nobody used a version before everybody got it.
+
+**Decision.**
+- **THE SWITCH: `RELAY_RELEASE_SOAK_DAYS`** (or `RELEASE_SOAK_DAYS_DEFAULT` in `scripts/lib/local-release.mjs`, which is 0). Unset or 0, there is no rule and the script does exactly what it did. Set to 7, a version goes to stable only after its commit has been on the beta channel for 7 days.
+- **Step one, `--beta --publish`.** Publishes `HEAD`'s beta and nothing of stable's: its tarballs and `SHA256SUMS`, `beta.json`, `beta`, `install-beta.sh` and the GitHub beta release. A beta is published once; a second `--beta` for the same run number is refused, because it would overwrite immutable files.
+- **The clock is GitHub's.** When the beta pointers have moved, the script creates a GitHub deployment of the commit to the `beta` environment (`required_contexts: []`, since no status check runs any more), and marks it successful. Its `created_at` is set by GitHub, not by the laptop. The record is visible in the repository's Environments, and nothing new is uploaded to relayevals.com.
+- **Step two, the stable publish.** It reads the commit's beta deployments and is refused until the first one is the set number of days old, saying on which day it may go. It is the commit that has to have soaked, not just the version number, so a merge to main after the beta starts a new beta.
+  - Because main may have moved on, the publish may build an older commit than `origin/main`: only that soaked beta's own commit, and only if it is in `origin/main`'s history.
+  - It then publishes stable's half only. The beta is already out, and its `install-beta.sh` belongs to the newest beta, so neither is published again.
+- **`--skip-soak "<reason>"`** releases now anyway. A reason in words is required, and the release notes start with "Released to stable without its 7-day beta: <reason>". A soaked release's notes end with the day it went to beta. `--skip-soak` without the rule on is refused, as there is nothing to skip.
+- **The installer check** accepts a live `install-beta.sh` rendered from the beta tag's commit as well as the stable tag's, since betas now go out on their own.
+- **The gate goes between the steps.** Before promoting, run relay-bench's `runner/gate.mjs` with the stable version as champion and the beta as candidate; AGENTS.md has the commands. The script does not run it: the gate spends money.
+
+**Not done.** No release has gone through the two steps: the GitHub deployment calls were not made, and the script was not run end to end.
