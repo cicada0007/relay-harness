@@ -77,6 +77,11 @@ export interface ReleaseArgs {
 	signKeys: string[];
 	betaOnly: boolean;
 	skipSoak?: string;
+	/** D-80: one change to the switch-off list, and nothing built or released. */
+	withdraw?: string;
+	reason?: string;
+	updateTo?: string;
+	restore?: string;
 	help: boolean;
 }
 
@@ -118,6 +123,13 @@ export function manifestShape(manifest: Record<string, unknown>): {
 	tarballPath: string;
 	packages: string[];
 };
+export const MANIFEST_ADDITIONS: string[];
+export function compareManifestShape(
+	label: string,
+	liveManifest: Record<string, unknown>,
+	ours: Record<string, unknown>,
+	options?: { mayAdd?: string[] },
+): string | undefined;
 export const ALLOW_UNMERGED_FLAG: string;
 export function parseReleaseArgs(argv: string[]): ReleaseArgs;
 export function refusalReasons(facts: ReleaseFacts): string[];

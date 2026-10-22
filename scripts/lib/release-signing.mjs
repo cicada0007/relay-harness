@@ -75,16 +75,21 @@ export function appendSignatures(file, armored) {
 }
 
 /** What `<file>.sig` proves about `file` under `trust`: verified, and by whom, or why not. */
-export function checkSignatureFile(file, trust) {
+export function checkSignatureFile(file, trust, namespace = trust.namespace) {
 	const target = `${file}${SIGNATURE_SUFFIX}`;
 	if (!existsSync(target)) return { verified: false, principals: [], reason: "it has no signature yet" };
 	return verifyReleaseSignatures({
 		message: readFileSync(file),
 		bundle: readFileSync(target, "utf8"),
 		allowedSigners: allowedSignersLines(trust).join("\n"),
-		namespace: trust.namespace,
+		namespace,
 		required: trust.required,
 	});
+}
+
+/** What a file is signed for: the switch-off list for its own purpose (D-80), anything else as a release. */
+export function namespaceFor(file, trust) {
+	return path.basename(file) === "withdrawn.json" ? trust.withdrawnNamespace : trust.namespace;
 }
 
 /** The people whose keys are pinned, and the number of them who must sign. */

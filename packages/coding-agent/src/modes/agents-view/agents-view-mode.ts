@@ -63,6 +63,8 @@ import {
 	formatPackageUpdateNotice,
 	formatTmuxWarningNotice,
 	formatUpdateAvailableNotice,
+	formatWithdrawnListWarning,
+	formatWithdrawnNotice,
 	gatherStartupNotices,
 	type StartupNotices,
 } from "../shared/startup-notices.js";
@@ -1065,6 +1067,12 @@ export class AgentsViewMode implements Component, Focusable {
 			return [];
 		}
 		const formatted: string[] = [];
+		if (notices.withdrawn?.entry) {
+			formatted.push(formatWithdrawnNotice(VERSION, notices.withdrawn.entry));
+		}
+		if (notices.withdrawn?.warning) {
+			formatted.push(formatWithdrawnListWarning(notices.withdrawn.warning));
+		}
 		if (notices.newVersion) {
 			formatted.push(formatUpdateAvailableNotice(notices.newVersion));
 		}

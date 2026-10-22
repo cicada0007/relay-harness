@@ -1,14 +1,18 @@
 /**
  * Relay's release keys (D-78), from scripts/release-trust.json into the two places that check signatures: install.sh
  * (a block of shell variables, and a byte-for-byte copy of scripts/lib/release-signature.mjs) and the package
- * (packages/coding-agent/src/utils/release-trust.generated.ts). scripts/sync-release-trust.mjs writes them, and
- * `--check` (part of `npm run check`) fails when any of them has drifted. No I/O here.
+ * (packages/coding-agent/src/utils/release-trust.generated.ts). And Relay's highest limits (D-80), from
+ * scripts/release-ceilings.json into packages/coding-agent/src/core/queue/release-ceilings.generated.ts.
+ * scripts/sync-release-trust.mjs writes them, and `--check` (part of `npm run check`) fails when any of them has
+ * drifted. No I/O here.
  */
 
 export const TRUST_FILE = "scripts/release-trust.json";
 export const VERIFIER_FILE = "scripts/lib/release-signature.mjs";
 export const INSTALLER_FILE = "install.sh";
 export const TRUST_MODULE_FILE = "packages/coding-agent/src/utils/release-trust.generated.ts";
+export const CEILINGS_FILE = "scripts/release-ceilings.json";
+export const CEILINGS_MODULE_FILE = "packages/coding-agent/src/core/queue/release-ceilings.generated.ts";
 
 export const TRUST_BEGIN = "# BEGIN RELAY RELEASE TRUST";
 export const TRUST_END = "# END RELAY RELEASE TRUST";
@@ -28,6 +32,16 @@ export function validateTrust(trust, { allowSoftwareKeys = false } = {}) {
 	if (typeof trust.namespace !== "string" || !/^[a-z0-9.-]+@[a-z0-9.-]+$/.test(trust.namespace)) {
 		throw new Error("namespace must look like release@relayevals.com");
 	}
+	/* The switch-off list (D-80) is signed by the same keys for another purpose, so a release signature can never be
+	   passed off as a list, or the other way round. */
+	if (
+		typeof trust.withdrawnNamespace !== "string" ||
+		!/^[a-z0-9.-]+@[a-z0-9.-]+$/.test(trust.withdrawnNamespace) ||
+		trust.withdrawnNamespace === trust.namespace
+	) {
+		throw new Error("withdrawnNamespace must look like withdrawn@relayevals.com, and differ from namespace");
+	}
+	if (typeof trust.checkWithdrawnByDefault !== "boolean") throw new Error("checkWithdrawnByDefault must be true or false");
 	if (!Number.isInteger(trust.required) || trust.required < 1) throw new Error("required must be a whole number, 1 or more");
 	if (typeof trust.requireSignatureByDefault !== "boolean") throw new Error("requireSignatureByDefault must be true or false");
 	if (!Array.isArray(trust.signers)) throw new Error("signers must be a list");
@@ -64,6 +78,9 @@ export function validateTrust(trust, { allowSoftwareKeys = false } = {}) {
 	if (trust.requireSignatureByDefault && trust.signers.length === 0) {
 		throw new Error("requireSignatureByDefault is true, but no key is pinned: every install would be refused");
 	}
+	if (trust.checkWithdrawnByDefault && trust.signers.length === 0) {
+		throw new Error("checkWithdrawnByDefault is true, but no key is pinned: no switch-off list could ever be trusted");
+	}
 	return trust;
 }
 
@@ -71,7 +88,7 @@ export function validateTrust(trust, { allowSoftwareKeys = false } = {}) {
 export function allowedSignersLines(trust) {
 	return trust.signers.map((signer) => {
 		const [type, base64] = signer.key.trim().split(/\s+/);
-		return `${signer.principal} namespaces="${trust.namespace}" ${type} ${base64}`;
+		return `${signer.principal} namespaces="${trust.namespace},${trust.withdrawnNamespace}" ${type} ${base64}`;
 	});
 }
 
@@ -127,9 +144,62 @@ export function trustModule(trust) {
 		"",
 		"export const RELEASE_TRUST: ReleaseTrust = {",
 		`\tnamespace: ${JSON.stringify(trust.namespace)},`,
+		`\twithdrawnNamespace: ${JSON.stringify(trust.withdrawnNamespace)},`,
 		`\trequired: ${trust.required},`,
 		`\trequireSignatureByDefault: ${trust.requireSignatureByDefault},`,
+		`\tcheckWithdrawnByDefault: ${trust.checkWithdrawnByDefault},`,
 		`\tallowedSigners: ${signers},`,
+		"};",
+		"",
+	].join("\n");
+}
+
+const CEILING_FIELDS = ["maxUsdPerTask", "maxMinutesPerTask", "maxSubagentDepth"];
+
+/**
+ * Throws, naming the field, when the ceilings cannot be used (D-80). A ceiling is a positive number, or null for none;
+ * the time ceiling is always set, since it replaced the queue's fixed 12 hours. `egress` is reserved for phase 3 and
+ * must stay null until something enforces it.
+ */
+export function validateCeilings(ceilings) {
+	if (!ceilings || typeof ceilings !== "object") throw new Error("the ceilings file does not hold an object");
+	for (const field of CEILING_FIELDS) {
+		const value = ceilings[field];
+		if (value === null && field !== "maxMinutesPerTask") continue;
+		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+			throw new Error(`${field} must be a positive number${field === "maxMinutesPerTask" ? "" : ", or null for none"}`);
+		}
+		if (field !== "maxUsdPerTask" && !Number.isInteger(value)) throw new Error(`${field} must be a whole number`);
+	}
+	if (ceilings.egress !== null) throw new Error("egress is reserved for phase 3 and must be null");
+	const known = new Set([...CEILING_FIELDS, "egress", "$comment"]);
+	for (const key of Object.keys(ceilings)) {
+		if (!known.has(key)) throw new Error(`${key} is not a ceiling Relay knows`);
+	}
+	return ceilings;
+}
+
+/** The ceilings as the release manifest carries them: the four fields, in order, nothing else. */
+export function manifestCeilings(ceilings) {
+	return {
+		maxUsdPerTask: ceilings.maxUsdPerTask,
+		maxMinutesPerTask: ceilings.maxMinutesPerTask,
+		maxSubagentDepth: ceilings.maxSubagentDepth,
+		egress: ceilings.egress,
+	};
+}
+
+export function ceilingsModule(ceilings) {
+	return [
+		`// Written by scripts/sync-release-trust.mjs from ${CEILINGS_FILE}. Do not edit here (D-80).`,
+		"",
+		'import type { ReleaseCeilings } from "./release-ceilings.js";',
+		"",
+		"export const RELEASE_CEILINGS: ReleaseCeilings = {",
+		`\tmaxUsdPerTask: ${JSON.stringify(ceilings.maxUsdPerTask)},`,
+		`\tmaxMinutesPerTask: ${JSON.stringify(ceilings.maxMinutesPerTask)},`,
+		`\tmaxSubagentDepth: ${JSON.stringify(ceilings.maxSubagentDepth)},`,
+		"\tegress: null,",
 		"};",
 		"",
 	].join("\n");

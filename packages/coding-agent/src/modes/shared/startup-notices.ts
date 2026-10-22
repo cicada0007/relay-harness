@@ -11,6 +11,12 @@ import { spawn } from "node:child_process";
 import { DefaultPackageManager } from "../../core/package-manager.js";
 import type { SettingsManager } from "../../core/settings-manager.js";
 import { checkForNewPiVersion } from "../../utils/version-check.js";
+import {
+	checkWithdrawnVersion,
+	type WithdrawnCheck,
+	type WithdrawnEntry,
+	withdrawnNoticeText,
+} from "../../utils/withdrawn-versions.js";
 import { theme } from "../interactive/theme/theme.js";
 
 export interface StartupNotices {
@@ -20,6 +26,8 @@ export interface StartupNotices {
 	packageUpdates: string[];
 	/** tmux keyboard setup warning, if the current tmux config is suboptimal. */
 	tmuxWarning?: string;
+	/** This version is on the switch-off list (D-80), or the list could not be trusted. Off unless switched on. */
+	withdrawn?: WithdrawnCheck;
 }
 
 export interface StartupNoticeCheckOptions {
@@ -31,12 +39,18 @@ export interface StartupNoticeCheckOptions {
 
 /** Run every startup check in parallel and collect the results. */
 export async function gatherStartupNotices(options: StartupNoticeCheckOptions): Promise<StartupNotices> {
-	const [newVersion, packageUpdates, tmuxWarning] = await Promise.all([
+	const [newVersion, packageUpdates, tmuxWarning, withdrawn] = await Promise.all([
 		checkForNewPiVersion(options.version),
 		checkForPackageUpdates(options),
 		checkTmuxKeyboardSetup(),
+		checkWithdrawnVersion(options.version).catch((): WithdrawnCheck => ({})),
 	]);
-	return { newVersion, packageUpdates, tmuxWarning };
+	return {
+		newVersion,
+		packageUpdates,
+		tmuxWarning,
+		...(withdrawn.entry || withdrawn.warning ? { withdrawn } : {}),
+	};
 }
 
 export async function checkForPackageUpdates(options: {
@@ -113,6 +127,16 @@ export function formatUpdateAvailableNotice(newVersion: string): string {
 		`${theme.bold(theme.fg("accent", "Update available:"))} ` +
 		`${theme.fg("muted", `v${newVersion}. Run `)}${theme.fg("accent", "/update")}`
 	);
+}
+
+/** A withdrawn version's one sentence and the update it offers (D-80). */
+export function formatWithdrawnNotice(version: string, entry: WithdrawnEntry): string {
+	return theme.bold(theme.fg("warning", withdrawnNoticeText(version, entry, "/update")));
+}
+
+/** The switch-off list was there and could not be trusted, so it was ignored (D-80). */
+export function formatWithdrawnListWarning(warning: string): string {
+	return theme.fg("warning", warning);
 }
 
 export function formatPackageUpdateNotice(packages: string[]): string {

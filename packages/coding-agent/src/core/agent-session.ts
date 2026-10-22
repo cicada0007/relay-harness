@@ -220,6 +220,7 @@ import {
 } from "./model-team.js";
 import { throwIfPromptAdmissionCancelled } from "./prompt-admission.js";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.js";
+import { clampSubagentDepth } from "./queue/release-ceilings.js";
 import {
 	type AutoRefineReason,
 	type AutoRefineReview,
@@ -1739,7 +1740,16 @@ export class AgentSession {
 		return undefined;
 	}
 
+	/** The depth from the first source that sets one, held to the release's sub-agent depth ceiling (D-80). */
 	private _resolveRlmMaxDepth(): {
+		maxDepth: number;
+		source: RlmMaxDepthSource;
+	} {
+		const resolved = this._resolveUncappedRlmMaxDepth();
+		return { ...resolved, maxDepth: clampSubagentDepth(resolved.maxDepth) };
+	}
+
+	private _resolveUncappedRlmMaxDepth(): {
 		maxDepth: number;
 		source: RlmMaxDepthSource;
 	} {
@@ -12001,6 +12011,11 @@ export class AgentSession {
 	async setRlmMaxDepth(maxDepth: number, options: { global?: boolean } = {}): Promise<SetRlmMaxDepthResult> {
 		if (!isNonNegativeInteger(maxDepth)) {
 			throw new Error("RLM max depth must be a non-negative integer.");
+		}
+		if (clampSubagentDepth(maxDepth) < maxDepth) {
+			throw new Error(
+				`RLM max depth ${maxDepth} is above ${clampSubagentDepth(maxDepth)}, the highest this version of Relay allows.`,
+			);
 		}
 
 		this.sessionManager.appendCustomEntryWithRollback(RLM_MAX_DEPTH_STATE_CUSTOM_TYPE, { maxDepth });

@@ -1,0 +1,7 @@
+{
+	"$comment": "Relay's highest limits (D-80), compiled into each signed release. null is no ceiling. Edit, then run node scripts/sync-release-trust.mjs.",
+	"maxUsdPerTask": null,
+	"maxMinutesPerTask": 720,
+	"maxSubagentDepth": null,
+	"egress": null
+}

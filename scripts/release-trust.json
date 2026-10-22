@@ -1,7 +1,9 @@
 {
 	"$comment": "Relay's release keys (D-78). Edit, then run node scripts/sync-release-trust.mjs. How: docs/signing-releases.md",
 	"namespace": "release@relayevals.com",
+	"withdrawnNamespace": "withdrawn@relayevals.com",
 	"required": 2,
 	"requireSignatureByDefault": false,
+	"checkWithdrawnByDefault": false,
 	"signers": []
 }

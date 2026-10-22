@@ -39,8 +39,12 @@ export interface AllowedSigner {
 
 export interface ReleaseTrust {
 	namespace: string;
+	/** What the switch-off list is signed for (D-80), so a release signature never passes for a list. */
+	withdrawnNamespace: string;
 	required: number;
 	requireSignatureByDefault: boolean;
+	/** Whether Relay checks the switch-off list when RELAY_WITHDRAWN_CHECK does not say (D-80). */
+	checkWithdrawnByDefault: boolean;
 	allowedSigners: readonly string[];
 }
 
@@ -343,6 +347,7 @@ export function checkReleaseSignature(
 	message: Buffer,
 	bundle: string | undefined,
 	trust: ReleaseTrust = RELEASE_TRUST,
+	namespace: string = trust.namespace,
 ): ReleaseSignatureCheck {
 	if (trust.allowedSigners.length === 0) return { status: "dormant" };
 	if (bundle === undefined) return { status: "missing" };
@@ -350,7 +355,7 @@ export function checkReleaseSignature(
 		message,
 		bundle,
 		allowedSigners: trust.allowedSigners.join("\n"),
-		namespace: trust.namespace,
+		namespace,
 		required: trust.required,
 	});
 	return result.verified

@@ -150,8 +150,9 @@ try {
 	const tarball = packTarball("relay", version);
 	const swapped = packTarball("swapped", "not relay");
 	const signers = [arnav, cofounder].map(({ principal, key }) => ({ principal, key }));
-	const warnOnly = installerWith("warn", { namespace, required: 2, requireSignatureByDefault: false, signers });
-	const flipped = installerWith("required", { namespace, required: 2, requireSignatureByDefault: true, signers });
+	const base = { namespace, withdrawnNamespace: "withdrawn@relayevals.com", checkWithdrawnByDefault: false, signers };
+	const warnOnly = installerWith("warn", { ...base, required: 2, requireSignatureByDefault: false });
+	const flipped = installerWith("required", { ...base, required: 2, requireSignatureByDefault: true });
 
 	const releases = {
 		signed: makeRelease("signed", tarball, [arnav, cofounder]),

@@ -1592,6 +1592,8 @@ async function runForeground(
 			ceilings: () => ({
 				...(policy.maxTurnsPerTask ? { turns: policy.maxTurnsPerTask.value } : {}),
 				...(policy.maxUsdPerTask ? { usd: policy.maxUsdPerTask.value } : {}),
+				// D-80: the release's wall clock per attempt, which no layer below raises.
+				...(policy.maxMinutesPerTask ? { minutes: policy.maxMinutesPerTask.value } : {}),
 			}),
 		});
 		// D-69: a runner the blueprint names takes the sandbox's place; `sandboxChecks` decides only without one.
@@ -2240,7 +2242,8 @@ function describeCeilings(policy: EffectivePolicy): string {
 	return parts.length > 0 ? `ceilings: ${parts.join(", ")}` : "no ceilings";
 }
 
-function describeLayer(from: EffectivePolicy["autonomy"]["from"]): string {
+function describeLayer(from: EffectivePolicy["autonomy"]["from"] | "release"): string {
+	if (from === "release") return "Relay release";
 	return from === "team" ? "team" : from === "org" ? "organization" : from === "repo" ? "repository" : "default";
 }
 
