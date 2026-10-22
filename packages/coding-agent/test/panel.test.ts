@@ -1883,6 +1883,7 @@ describe("panel measurements", () => {
 					history: async () => ({
 						ok: true,
 						readAt: now,
+						closed: [],
 						merged: [
 							{
 								number: 7,

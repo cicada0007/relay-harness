@@ -7,6 +7,7 @@ import { newRunId, RunEventLog } from "../src/events.js";
 import {
 	createPullRequest,
 	getIssue,
+	listClosedPullRequests,
 	listMergedPullRequests,
 	listOpenIssuesWithLabel,
 	listRevertCommits,
@@ -229,6 +230,59 @@ describe("GitHub client", () => {
 			direction: "desc",
 			per_page: "100",
 		});
+	});
+
+	it("lists pull requests closed without a merge beside the merged ones, from the same listing (D-77)", async () => {
+		const since = Date.parse("2026-09-10T00:00:00Z");
+		handler = (_request, _body, response) => {
+			json(response, 200, [
+				{
+					number: 4,
+					html_url: "https://github.com/acme/app/pull/4",
+					title: "PR 4",
+					updated_at: "2026-09-12T00:00:00Z",
+					closed_at: "2026-09-12T00:00:00Z",
+					merged_at: "2026-09-12T00:00:00Z",
+					merge_commit_sha: "m4",
+					head: { ref: "relay/pr-4", sha: "h4" },
+				},
+				{
+					number: 5,
+					html_url: "https://github.com/acme/app/pull/5",
+					title: "PR 5",
+					updated_at: "2026-09-11T00:00:00Z",
+					closed_at: "2026-09-11T00:00:00Z",
+					merged_at: null,
+					merge_commit_sha: null,
+					head: { ref: "relay/pr-5", sha: "h5" },
+				},
+				// Closed before the window, commented on inside it.
+				{
+					number: 6,
+					html_url: "https://github.com/acme/app/pull/6",
+					title: "PR 6",
+					updated_at: "2026-09-11T00:00:00Z",
+					closed_at: "2026-09-01T00:00:00Z",
+					merged_at: null,
+					merge_commit_sha: null,
+					head: { ref: "relay/pr-6", sha: "h6" },
+				},
+			]);
+		};
+
+		const { merged, closed } = await listClosedPullRequests("tok", "acme/app", since, api);
+
+		expect(merged.map((pull) => pull.number)).toEqual([4]);
+		expect(closed).toEqual([
+			{
+				number: 5,
+				url: "https://github.com/acme/app/pull/5",
+				title: "PR 5",
+				headRef: "relay/pr-5",
+				closedAt: Date.parse("2026-09-11T00:00:00Z"),
+			},
+		]);
+		expect(seen).toHaveLength(1);
 	});
 
 	it("finds commits on the default branch that revert other commits", async () => {

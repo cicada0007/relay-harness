@@ -1,11 +1,13 @@
 /**
  * What GitHub says about the pull requests the queue opened: which were merged, and which of those were reverted
- * (D-56). Read with the token the publisher uses, cached for ten minutes per repository, and never required: without a
- * token or a network, the indicators that need it say so instead of showing a number.
+ * (D-56), and which were closed without a merge (D-77). Read with the token the publisher uses, cached for ten minutes
+ * per repository, and never required: without a token or a network, the indicators that need it say so instead of
+ * showing a number.
  */
 
 import {
-	listMergedPullRequests,
+	type ClosedPullRequest,
+	listClosedPullRequests,
 	listRevertCommits,
 	type MergedPullRequest,
 	type RevertCommit,
@@ -15,7 +17,14 @@ import {
 const CACHE_MS = 10 * 60 * 1000;
 
 export type GitHubHistory =
-	| { ok: true; merged: MergedPullRequest[]; reverts: RevertCommit[]; readAt: number }
+	| {
+			ok: true;
+			merged: MergedPullRequest[];
+			/** Closed without a merge. */
+			closed: ClosedPullRequest[];
+			reverts: RevertCommit[];
+			readAt: number;
+	  }
 	| { ok: false; reason: string };
 
 export interface GitHubHistorySource {
@@ -46,11 +55,11 @@ export class GitHubReader implements GitHubHistorySource {
 			};
 		}
 		try {
-			const [merged, reverts] = await Promise.all([
-				listMergedPullRequests(token.token, fullName, sinceMs),
+			const [{ merged, closed }, reverts] = await Promise.all([
+				listClosedPullRequests(token.token, fullName, sinceMs),
 				listRevertCommits(token.token, fullName, sinceMs),
 			]);
-			return { ok: true, merged, reverts, readAt: this.now() };
+			return { ok: true, merged, closed, reverts, readAt: this.now() };
 		} catch (error) {
 			// A failed read is retried on the next request rather than cached.
 			this.cache.delete(fullName);

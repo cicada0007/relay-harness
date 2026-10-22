@@ -10,6 +10,7 @@
 import {
 	describeNothingToSuggest,
 	type FirstTaskSuggestions,
+	type QueueFile,
 	readSetupRecord,
 	type SuggestFirstTasksOptions,
 	suggestFirstTasks,
@@ -21,6 +22,12 @@ import type { PanelSuggestions } from "./api-types.js";
 const CACHE_MS = 10 * 60 * 1000;
 
 export type SuggestFirstTasks = (options: SuggestFirstTasksOptions) => Promise<FirstTaskSuggestions>;
+
+/**
+ * What the suggestions are read for: a queue, or a repository Relay has no queue for yet, whose folder has no setup
+ * record and whose tasks are none (Relay's self record, D-77).
+ */
+export type SuggestionScope = Pick<QueueScope, "key" | "dir"> & { file: Pick<QueueFile, "repo" | "tasks"> };
 
 interface Cached {
 	at: number;
@@ -39,8 +46,8 @@ export class TaskSuggestions {
 	) {}
 
 	/** The suggestions for the queue's repository, as the page shows them. */
-	async view(scope: QueueScope): Promise<PanelSuggestions> {
-		const found = await this.read(scope);
+	async view(scope: SuggestionScope): Promise<PanelSuggestions> {
+		const found = await (await this.read(scope)).value;
 		const name = scope.file.repo.github ?? scope.key;
 		return {
 			name,
@@ -58,15 +65,21 @@ export class TaskSuggestions {
 	}
 
 	/** The suggestion the page showed under `id`, or undefined when it is no longer offered. */
-	async find(scope: QueueScope, id: string): Promise<TaskSuggestion | undefined> {
-		return (await this.read(scope)).suggestions.find((suggestion) => suggestion.id === id);
+	async find(scope: SuggestionScope, id: string): Promise<TaskSuggestion | undefined> {
+		return (await (await this.read(scope)).value).suggestions.find((suggestion) => suggestion.id === id);
 	}
 
-	private async read(scope: QueueScope): Promise<FirstTaskSuggestions> {
+	/** The suggestions as read, and when the read began: Relay's self record says both (D-77). */
+	async latest(scope: SuggestionScope): Promise<{ found: FirstTaskSuggestions; at: number }> {
+		const cached = await this.read(scope);
+		return { found: await cached.value, at: cached.at };
+	}
+
+	private async read(scope: SuggestionScope): Promise<Cached> {
 		const stamp = await stampOf(scope);
 		const cached = this.cache.get(scope.key);
 		if (cached && cached.stamp === stamp && this.now() - cached.at < CACHE_MS) {
-			return cached.value;
+			return cached;
 		}
 		const { repo } = scope.file;
 		const value = this.suggest({
@@ -75,17 +88,18 @@ export class TaskSuggestions {
 			...(repo.github ? { github: repo.github } : {}),
 			existing: scope.file.tasks,
 		});
-		this.cache.set(scope.key, { at: this.now(), stamp, value });
+		const entry: Cached = { at: this.now(), stamp, value };
+		this.cache.set(scope.key, entry);
 		// A failed read is tried again on the next request rather than kept.
 		value.catch(() => {
 			if (this.cache.get(scope.key)?.value === value) this.cache.delete(scope.key);
 		});
-		return value;
+		return entry;
 	}
 }
 
 /** Changes whenever setup has run again or a task was added, removed or finished. */
-async function stampOf(scope: QueueScope): Promise<string> {
+async function stampOf(scope: SuggestionScope): Promise<string> {
 	const setup = await readSetupRecord(scope.dir);
 	const tasks = scope.file.tasks.map((task) => `${task.id}:${task.status}`).join(",");
 	return `${setup?.updatedAt ?? "no setup"}|${tasks}`;

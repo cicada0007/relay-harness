@@ -37,6 +37,8 @@ export type NeedsKind = "unverified" | "open_pr" | "needs_input" | "failing_test
 export interface NeedsItem {
 	kind: NeedsKind;
 	text: string;
+	/** The task the item is about, for an item about one task: Relay's self record names it (D-77). */
+	taskId?: string;
 }
 
 export interface RenderedReport {
@@ -191,6 +193,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 		items.push({ kind: "unverified", text: notGateLine(entry, data.base) });
 	}
 	for (const task of data.tasks) {
+		const first = items.length;
 		const label = `${task.id} ${task.title}`;
 		if (task.state === "verified") {
 			if (task.pullRequest) {
@@ -288,6 +291,7 @@ export function needsYou(data: ReportData): NeedsItem[] {
 				items.push({ kind: "budget", text: `${label} ran out of time in attempt ${attempt.attempt}` });
 			}
 		}
+		for (const item of items.slice(first)) item.taskId = task.id;
 	}
 
 	for (const item of data.review?.needsYou ?? []) {

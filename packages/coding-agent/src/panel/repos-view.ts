@@ -264,9 +264,10 @@ export async function pruneWorktrees(repoPath: string): Promise<void> {
 /**
  * The latest gate results a run recorded for this repository, with how long each command took: the last
  * `attempt.finished` with gates, in the newest run that has one. Setup's and Verify now's timings are on the page too;
- * these are what the queue's own verification took most recently.
+ * these are what the queue's own verification took most recently. Relay's self record reads its last check here too
+ * (D-77).
  */
-async function latestGates(state: PanelState, key: string): Promise<PanelGateTimings | undefined> {
+export async function latestGates(state: PanelState, key: string): Promise<PanelGateTimings | undefined> {
 	for (const run of await state.runs(key)) {
 		const events = await state.runEvents(key, run.id);
 		for (let index = events.length - 1; index >= 0; index--) {

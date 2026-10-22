@@ -4,7 +4,7 @@
  */
 
 import { mkdir, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import {
 	clonePathFor,
 	pauseQueueNow,
@@ -49,6 +49,7 @@ import type { PushPorts } from "../core/queue/contract.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
+import { buildSelfRecord, type SelfMemory } from "../core/self/self-record.js";
 import type {
 	ControlCommandView,
 	PanelArtifactView,
@@ -143,6 +144,8 @@ export interface RouteServices {
 	remoteAgent: RemoteAgentControl;
 	/** The F4 screen's first tasks (REPO-11). */
 	suggestions: TaskSuggestions;
+	/** What GitHub last said for Relay's self records, so one built while it is unreachable says when (D-77). */
+	self: SelfMemory;
 	/** The Report page's reports and the notes against their "Needs you" (DASH-08). */
 	reports: PanelReports;
 	/** The task sessions a page has opened, read on from where the last read stopped (DASH-11). */
@@ -180,6 +183,22 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			break;
 		case "board":
 			if (method === "GET") return board(state);
+			break;
+		case "self":
+			// D-77: Relay's self record for the repository at `path`, read-only. It has no command; Home renders it.
+			if (rest.length === 0 && method === "GET") {
+				const path = text(url.searchParams.get("path"), "path");
+				if (!isAbsolute(path)) throw new HttpError(400, "Give the repository as an absolute path.");
+				return refusedAsync(() =>
+					buildSelfRecord(path, {
+						state,
+						agentDir: services.agentDir,
+						github: services.github,
+						suggestions: services.suggestions,
+						memory: services.self,
+					}),
+				);
+			}
 			break;
 		case "setup":
 			if (rest.length === 0 && method === "GET") return readSetup(setup);

@@ -279,11 +279,22 @@ export interface MergedPullRequest {
 	mergedAt: number;
 }
 
+/** A pull request closed without being merged. */
+export interface ClosedPullRequest {
+	number: number;
+	url: string;
+	title: string;
+	/** The branch the pull request was opened from. */
+	headRef: string;
+	closedAt: number;
+}
+
 interface PullResponse {
 	number: number;
 	html_url: string;
 	title: string;
 	updated_at: string;
+	closed_at?: string | null;
 	merged_at: string | null;
 	merge_commit_sha: string | null;
 	head: { ref: string; sha: string };
@@ -299,7 +310,22 @@ export async function listMergedPullRequests(
 	sinceMs: number,
 	api?: string,
 ): Promise<MergedPullRequest[]> {
+	return (await listClosedPullRequests(token, fullName, sinceMs, api)).merged;
+}
+
+/**
+ * Pull requests merged, and those closed without a merge, at or after `sinceMs`, from one listing of the closed ones,
+ * most recently updated first. A pull request is last updated at or after it closed, so the listing stops at the first
+ * one last updated before `sinceMs`.
+ */
+export async function listClosedPullRequests(
+	token: string,
+	fullName: string,
+	sinceMs: number,
+	api?: string,
+): Promise<{ merged: MergedPullRequest[]; closed: ClosedPullRequest[] }> {
 	const merged: MergedPullRequest[] = [];
+	const closed: ClosedPullRequest[] = [];
 	for (let page = 1; page <= MAX_HISTORY_PAGES; page++) {
 		const data = await request<PullResponse[]>(
 			token,
@@ -312,7 +338,20 @@ export async function listMergedPullRequests(
 				older = true;
 				break;
 			}
-			const mergedAt = pull.merged_at === null ? Number.NaN : Date.parse(pull.merged_at);
+			if (pull.merged_at === null) {
+				const closedAt = pull.closed_at ? Date.parse(pull.closed_at) : Number.NaN;
+				if (closedAt >= sinceMs) {
+					closed.push({
+						number: pull.number,
+						url: pull.html_url,
+						title: pull.title,
+						headRef: pull.head.ref,
+						closedAt,
+					});
+				}
+				continue;
+			}
+			const mergedAt = Date.parse(pull.merged_at);
 			if (!(mergedAt >= sinceMs)) {
 				continue;
 			}
@@ -330,7 +369,7 @@ export async function listMergedPullRequests(
 			break;
 		}
 	}
-	return merged;
+	return { merged, closed };
 }
 
 export interface RevertCommit {

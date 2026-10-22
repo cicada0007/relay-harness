@@ -1681,3 +1681,27 @@ Decided 18 Oct 2026 by the founders: everywhere Relay is described (the site, th
 **Also unchanged.** Internal engineering records (this file, docs/adr, CHANGELOG-upstream.md, which is not shipped), the model catalogue Relay syncs from `PrimeIntellect-ai/prime-agent-catalog`, the `@mariozechner/clipboard` dependency and the `piConfig` manifest key are facts about how the code works, not descriptions of the product. Earlier wording stays in the git history of the public repositories: rewriting published history would break the pre-registration's commit references.
 
 **Enforced by** `packages/coding-agent/test/upstream-traces.test.ts`: the READMEs, CONTRIBUTING, SECURITY and the shipped changelog name no other project.
+
+## 2026-10-23
+
+### D-77 Relay's self record
+
+Decided 23 Oct 2026, step 2.5 of the build runbook, the data layer only, at the founder's direction: Home will show nothing Relay cannot point to.
+
+**Context.** What Relay knows about a project is spread over a dozen files and two services: the blueprint, setup's record, the queue file, the run logs, the reports and the notes against them, the first-task suggestions, refine's saved entries, and GitHub. Each panel page reads its own slice. Home needs all of it at once, in one shape, and the founder's rule for it is that every line says where it came from.
+
+**Decision.**
+- **One record per project.** `buildSelfRecord(path)` (`packages/coding-agent/src/core/self/self-record.ts`) builds it for a repository path. The project is the repository's identity as Relay's queue knows it (D-05), so a worktree or a folder inside the checkout gets its repository's record. It holds:
+  - `project` and `branch`, from git and the queue file;
+  - `lookingAt`: what the blueprint says the project runs on, its test command and its build step or that it has none, what setup found that did not pass or was put off, and the newest check: the gates a run last recorded, the last Verify now, or setup's own run, whichever is latest;
+  - `doing`: each task a run is working, with the last thing its run recorded it doing and its turn, and whether the run is still alive;
+  - `needsYou`: the open items of the newest run report's "Needs you", each with its task, its kind and what to do, and the key that ticks it done on the Report page;
+  - `lately`: the last 30 UTC days, the Overview's month: spend from the run logs and plans, and Relay's own pull requests merged, closed without a merge, and reverted within 14 days, by the revert rate's rule (D-56);
+  - `worthDoing`: the first-task suggestions the F4 screen offers (REPO-11), each with the line that says where it came from;
+  - `knows`: the lessons refine saved on this machine, each with its kind, scope, what wrote it and when. They hold for every project here, not this one alone.
+- **It reads through the existing readers**, so it says what the pages say: `PanelState` for the queue and run logs, `needs-you.ts` for the report's items, `repos-view.ts` for the last gates, `computeSpend` for spend, `github-reader.ts` and the indicators' revert rule for pull requests, `suggestions.ts` for the suggestions, `learning-store.ts` for lessons. A few were opened for it: `latestNeedsYou`, `latestGates` and `revertOf` are exported; the report's "Needs you" items name their task (`taskId`); the GitHub listing also returns the pull requests closed without a merge; the suggestions take a repository that has no queue yet, and say when they were read; the needs-you reader keeps one gathered list per queue, so the Overview and a self record never let go of each other's.
+- **No value without a source.** Every value names where it was read (`source`) and the moment it holds for (`at`): when a file was read, for what it says now; when setup or a check ran, for a result; when a run recorded an event; when GitHub answered. A source that could not be read leaves its part empty, and `unread` names it with why and the parts it leaves short. Nothing is guessed in its place: a repository with no queue has no spend and no pull request counts at all, not zeros.
+- **The network never holds the record up.** GitHub and the suggestions (which ask GitHub for issues) get 3 seconds (`SELF_NETWORK_TIMEOUT_MS`); past that the record is built without them and says so, and the read goes on, so the next record has it. When GitHub cannot be read, the pull request counts are those it last gave in this panel, marked `stale: true` with when they were read and why; when it never has, there are no counts, only `stale` and why. A part that fails for any other reason fails alone, named in `unread`.
+- **No command of its own.** The founder wants `relay` to be the only command a person types. The record is served read-only by the local panel at `GET /api/self?path=<absolute repository path>`, behind the panel's sign-in like every other route, so the panel, the tests and the later Home screen read the same thing. A path git does not place in a repository is refused with 400. There is no TUI change.
+
+**Consequence.** Home can be built on one call, and every line it shows can say where it came from. Only reads happen: building a record writes no file and creates no queue. Lessons are machine-wide until refine keeps them per project. Ticking a "Needs you" item from Home will go through the Report page's existing route, with the key the record gives.
