@@ -1,0 +1,1 @@
+- Added `listClosedPullRequests`, which returns the pull requests closed without a merge beside the merged ones from one listing (`listMergedPullRequests` is built on it), and a `taskId` on each "Needs you" item that is about one task, for Relay's self record (D-77).

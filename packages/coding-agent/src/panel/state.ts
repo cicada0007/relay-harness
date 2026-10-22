@@ -370,7 +370,10 @@ export class PanelState {
 		return dir && RUN_ID.test(runId) ? readRunNotes(join(dir, "runs", runId)) : [];
 	}
 
-	/** The keys of the "Needs you" items the Overview last gathered for a run; none when it showed another run. */
+	/**
+	 * The keys of the "Needs you" items last gathered for a run of a queue, by the Overview or by Relay's self record
+	 * (D-77); none when the queue's last gathering was of another run.
+	 */
 	overviewNeedsKeys(key: string, runId: string): string[] {
 		return this.needs.keptKeys(key, runId);
 	}
@@ -742,8 +745,11 @@ export class PanelState {
 		};
 	}
 
-	/** "Needs you" from the newest report: of the runs that have one, the one that ended last. */
-	private async latestNeedsYou(queues: readonly PanelQueue[]): Promise<PanelNeedsYou | undefined> {
+	/**
+	 * "Needs you" from the newest report of the queues given: of the runs that have one, the one that ended last. The
+	 * Overview asks for every queue, Relay's self record for its project's (D-77).
+	 */
+	async latestNeedsYou(queues: readonly PanelQueue[]): Promise<PanelNeedsYou | undefined> {
 		let newest: { queue: PanelQueue; entry: RunEntry } | undefined;
 		const endOf = (run: PanelRunSummary) => run.finishedAt ?? run.startedAt;
 		for (const queue of queues) {

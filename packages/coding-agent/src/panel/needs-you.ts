@@ -49,7 +49,11 @@ export interface NeedsYouSource {
 export type GatheredNeeds = Omit<PanelNeedsYou, "open">;
 
 export class NeedsYouReader {
-	private kept: { stamp: string; totals: RunTotals; view: GatheredNeeds } | undefined;
+	/**
+	 * The items last gathered, per queue: the Overview gathers the newest report's, and Relay's self record its own
+	 * project's (D-77), so neither lets go of what the other showed.
+	 */
+	private readonly kept = new Map<string, { stamp: string; totals: RunTotals; view: GatheredNeeds }>();
 
 	/**
 	 * The keys of the items last gathered for a run, as the Overview showed them. Gathering reads the repository and the
@@ -57,8 +61,8 @@ export class NeedsYouReader {
 	 * such an item is still one it showed, and is taken (DASH-08).
 	 */
 	keptKeys(queueKey: string, runId: string): string[] {
-		const view = this.kept?.view;
-		return view && view.queueKey === queueKey && view.runId === runId ? view.items.map((item) => item.key) : [];
+		const view = this.kept.get(queueKey)?.view;
+		return view && view.runId === runId ? view.items.map((item) => item.key) : [];
 	}
 
 	async read(source: NeedsYouSource): Promise<GatheredNeeds> {
@@ -71,7 +75,8 @@ export class NeedsYouReader {
 			await mtime(setupRecordPath(dir)),
 			await mtime(join(file.repo.path, BLUEPRINT_PATH)),
 		].join("|");
-		if (this.kept?.stamp === stamp && this.kept.totals === log.totals) return this.kept.view;
+		const kept = this.kept.get(source.queueKey);
+		if (kept?.stamp === stamp && kept.totals === log.totals) return kept.view;
 		const error = runError(await readFile(reportFile, "utf8").catch(() => ""));
 		// The same options the run's own report was written with (writeRunReport), less the learning, which no item reads.
 		const data = await collectReport({
@@ -102,9 +107,10 @@ export class NeedsYouReader {
 				kind: item.kind,
 				text: item.text,
 				html: renderInline(item.text),
+				...(item.taskId ? { taskId: item.taskId } : {}),
 			})),
 		};
-		this.kept = { stamp, totals: log.totals, view };
+		this.kept.set(source.queueKey, { stamp, totals: log.totals, view });
 		return view;
 	}
 }

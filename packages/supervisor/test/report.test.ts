@@ -266,6 +266,13 @@ describe("the run report (D-44)", () => {
 				task.id,
 			).toBe(true);
 		}
+		// D-77: an item about one task names it, so Relay's self record can say which task needs the person.
+		for (const item of items) {
+			if (item.taskId) expect(item.text).toContain(item.taskId);
+		}
+		expect(new Set(items.flatMap((item) => (item.taskId ? [item.taskId] : [])))).toEqual(
+			new Set(data.tasks.map((task) => task.id)),
+		);
 		const { text } = renderReport(data, "r");
 		expect(text).toContain(
 			"- [ ] Review and merge [#9](https://github.com/acme/lib/pull/9) for t0001 Add a capitalize helper: its checks passed in a clean checkout.",
@@ -586,8 +593,8 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 			"| 1 | t0001 Add a capitalize helper | openai-codex/gpt-5.6-sol | done, checks green, 1 consult | 7 | $0.14 |",
 		);
 		expect(needsYou(data)).toEqual([
-			{ kind: "open_pr", text: expect.stringContaining("Review and merge [#9]") },
-			{ kind: "review", text: "t0001 Add a capitalize helper: Confirm the name." },
+			{ kind: "open_pr", text: expect.stringContaining("Review and merge [#9]"), taskId: "t0001" },
+			{ kind: "review", text: "t0001 Add a capitalize helper: Confirm the name.", taskId: "t0001" },
 			{ kind: "review", text: "Plan the docs task." },
 		]);
 		expect(text).toContain("| faux/decider | Decider, consults | – | $0.01 |");
@@ -615,6 +622,7 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		expect(items).toContainEqual({
 			kind: "review",
 			text: "t0001 Add a capitalize helper is high risk, and the Decider did not check it when it claimed done. Review it closely before merging",
+			taskId: "t0001",
 		});
 		expect(items).toContainEqual({
 			kind: "budget",
@@ -661,6 +669,7 @@ describe("the run report with the Decider's consults and reviews (D-48, D-49)", 
 		expect(needsYou(data)).toContainEqual({
 			kind: "run",
 			text: "The checks of t0002 Fix the rounding ran local, not sandboxed: the sandbox service is not set up yet",
+			taskId: "t0002",
 		});
 	});
 

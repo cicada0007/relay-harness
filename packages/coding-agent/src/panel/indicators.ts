@@ -14,7 +14,7 @@
  *   finished tasks it says so and what it still needs, and shows no number at all.
  */
 
-import type { Task } from "@relay/supervisor";
+import type { MergedPullRequest, RevertCommit, Task } from "@relay/supervisor";
 import type {
 	IndicatorTile,
 	PanelEvent,
@@ -400,14 +400,7 @@ async function unattendedTile(
 				const tip = await resolveRef(queue.path, task.branch);
 				unattended = tip !== undefined && tip === pull.headSha;
 			}
-			const reverted =
-				unattended &&
-				history.reverts.some(
-					(revert) =>
-						(revert.reverts.includes(pull.mergeSha) || revert.reverts.includes(pull.headSha)) &&
-						revert.date >= pull.mergedAt &&
-						revert.date - pull.mergedAt <= REVERT_WINDOW_MS,
-				);
+			const reverted = unattended && revertOf(pull, history.reverts) !== undefined;
 			merges.push({ mergedAt: pull.mergedAt, unattended, reverted });
 		}
 	}
@@ -454,6 +447,19 @@ async function unattendedTile(
 			note: "Relay's merged pull requests reverted within 14 days, over all merges.",
 		},
 	};
+}
+
+/**
+ * The commit that reverted a merged pull request within 14 days of its merge, as the revert rate counts one: it names
+ * the merge commit or the pull request's head. Relay's self record counts reverts by the same rule (D-77).
+ */
+export function revertOf(pull: MergedPullRequest, reverts: readonly RevertCommit[]): RevertCommit | undefined {
+	return reverts.find(
+		(revert) =>
+			(revert.reverts.includes(pull.mergeSha) || revert.reverts.includes(pull.headSha)) &&
+			revert.date >= pull.mergedAt &&
+			revert.date - pull.mergedAt <= REVERT_WINDOW_MS,
+	);
 }
 
 function formatUsd(value: number): string {

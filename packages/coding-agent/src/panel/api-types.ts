@@ -199,7 +199,8 @@ export interface PanelNeedsYou {
 	reportId: string;
 	/** When the run ended; absent for a run that stopped without a last word. */
 	finishedAt?: number;
-	items: Array<PanelNeedsItem & { kind: string }>;
+	/** Each with its kind, and the task it is about when it is about one (D-77). */
+	items: Array<PanelNeedsItem & { kind: string; taskId?: string }>;
 	/** How many items are not done: the count the Overview shows. */
 	open: number;
 }
@@ -1754,4 +1755,137 @@ export interface PanelSchedules {
 	listed: PanelScheduleListing;
 	jobs: PanelScheduledJob[];
 	unattended: PanelUnattendedRuns[];
+}
+
+/**
+ * Relay's self (D-77): one record per project of everything Relay knows about it right now, as `GET /api/self?path=`
+ * answers it. Every value names where it was read (`source`) and the moment it holds for (`at`, epoch milliseconds):
+ * when a file was read, for what the file says now; when setup or a check ran, for a result; when a run recorded an
+ * event; when GitHub answered, for what GitHub says. A source that could not be read leaves its part empty and is named
+ * in `unread` with why. Nothing is guessed to fill a part.
+ */
+export interface SelfRecord {
+	project: SelfProject;
+	/** The branch the checkout at the path given is on; absent when git could not say, and `unread` says why. */
+	branch?: SelfBranch;
+	relayVersion: string;
+	builtAt: number;
+	/** What Relay sees in the repository: its blueprint, what setup found, and the last check. */
+	lookingAt: SelfLine[];
+	/** The tasks a run is working, or was working when it stopped. */
+	doing: SelfDoing[];
+	/** The open items of the newest run report's "Needs you". */
+	needsYou: SelfNeed[];
+	lately: SelfLately;
+	/** The first tasks Relay would suggest, as the F4 screen offers them. */
+	worthDoing: SelfSuggestion[];
+	knows: SelfKnows;
+	/** Every source that could not be read for this record, and why. */
+	unread: SelfUnread[];
+}
+
+/** Where a value was read, and the moment it holds for. */
+export interface SelfSourced {
+	source: string;
+	at: number;
+}
+
+export interface SelfProject extends SelfSourced {
+	/** `owner/name` on GitHub, else the folder's name. */
+	name: string;
+	/** The repository's main checkout. */
+	path: string;
+	github?: string;
+	/** Relay's queue for it on this machine, once there is one: its key, and the branch its tasks start from. */
+	queue?: SelfSourced & { key: string; baseBranch: string };
+}
+
+export interface SelfBranch extends SelfSourced {
+	/** As git names it: `HEAD` when the checkout is detached. */
+	name: string;
+}
+
+/** One thing Relay sees, in a sentence. */
+export interface SelfLine extends SelfSourced {
+	text: string;
+}
+
+export interface SelfDoing extends SelfSourced {
+	task: { id: string; title: string };
+	/** What its run last recorded it doing, in a few words; absent until the run records something for it. */
+	step?: string;
+	/** The turn its attempt is on, while a run works it. */
+	turn?: number;
+	/** False when the run working it stopped: the task carries on when the queue runs again. */
+	working: boolean;
+}
+
+export interface SelfNeed extends SelfSourced {
+	/** The task the item is about, when it is about one. */
+	task?: { id: string; title?: string };
+	/** The kind of thing it needs, as the report sorts it: `open_pr`, `needs_input`, `failing_test`, `review`, … */
+	needs: string;
+	/** What to do, as the report says it, in Markdown. */
+	action: string;
+	/** Its key and its report, to tick it done (`POST /api/reports/<reportId>/needs-you/<key>/done`). */
+	key: string;
+	reportId: string;
+}
+
+export interface SelfLately {
+	/** The window: the last `days` UTC days, from `since`, as the Overview's month counts them. */
+	days: number;
+	since: number;
+	/** Model spend on the project in the window, from its run logs and plans; absent without a queue. */
+	spend?: SelfSourced & { usd: number };
+	/** Relay's pull requests for the project in the window; absent without a queue. */
+	pullRequests?: SelfPullRequests;
+}
+
+export interface SelfPullRequests {
+	merged?: number;
+	/** Closed without a merge. */
+	closed?: number;
+	/** Merged, then reverted within 14 days, by the revert rate's rule. */
+	reverted?: number;
+	source: string;
+	/** When the counts were read; for stale counts, the last time they were. Absent when they never have been. */
+	at?: number;
+	/** The source did not answer this time: any counts are those read at `at`. */
+	stale?: boolean;
+	why?: string;
+}
+
+export interface SelfSuggestion extends SelfSourced {
+	/** The id `POST /api/queues/<key>/suggestions` takes. */
+	id: string;
+	kind: string;
+	title: string;
+	/** Where it came from, in one line, as the F4 screen says it. */
+	source: string;
+	files: string[];
+}
+
+export interface SelfKnows extends SelfSourced {
+	/** What refine has saved on this machine. Lessons hold for every project here, not this one alone. */
+	lessons: SelfLesson[];
+}
+
+export interface SelfLesson {
+	title: string;
+	kind: string;
+	scope?: string;
+	/** What wrote it, as its entry says. */
+	source?: string;
+	savedAt?: number;
+}
+
+export type SelfPart = "project" | "branch" | "lookingAt" | "doing" | "needsYou" | "lately" | "worthDoing" | "knows";
+
+export interface SelfUnread {
+	/** What could not be read. */
+	source: string;
+	why: string;
+	/** The parts of the record it leaves empty or short. */
+	parts: SelfPart[];
 }

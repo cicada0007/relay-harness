@@ -193,6 +193,7 @@ export {
 	workingTreeChanges,
 } from "./git.js";
 export {
+	type ClosedPullRequest,
 	canPushTo,
 	createPullRequest,
 	GitHubError,
@@ -202,6 +203,7 @@ export {
 	issueBrief,
 	type LinkedPullRequest,
 	linkedPullRequest,
+	listClosedPullRequests,
 	listMergedPullRequests,
 	listOpenIssuesWithLabel,
 	listRecentIssuesWithLabel,

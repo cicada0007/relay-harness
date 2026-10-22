@@ -3,11 +3,19 @@
 import type { PanelEvent } from "./api-types.js";
 
 export function lastActionOf(events: readonly PanelEvent[], taskId: string): string | undefined {
+	return lastAction(events, taskId)?.words;
+}
+
+/** The same, with the record it was read from: Relay's self record says when it happened (D-77). */
+export function lastAction(
+	events: readonly PanelEvent[],
+	taskId: string,
+): { words: string; event: PanelEvent } | undefined {
 	for (let index = events.length - 1; index >= 0; index--) {
 		const event = events[index];
 		if (!event || event.taskId !== taskId) continue;
 		const words = describeBriefly(event);
-		if (words) return words;
+		if (words) return { words, event };
 	}
 	return undefined;
 }

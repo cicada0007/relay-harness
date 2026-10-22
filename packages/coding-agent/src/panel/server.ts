@@ -13,6 +13,7 @@ import type { PushPorts } from "../core/queue/contract.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
 import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
+import { SelfMemory } from "../core/self/self-record.js";
 import {
 	allowedHost,
 	CHAT_LINK,
@@ -165,6 +166,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
 		remoteAgent: options.remoteAgent ?? remoteAgent,
 		suggestions: options.suggestions ?? new TaskSuggestions(),
+		self: new SelfMemory(),
 		reports: new PanelReports(state),
 		sessions: new SessionLogTail(),
 		subagents: new SessionSummaries(),
