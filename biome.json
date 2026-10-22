@@ -39,6 +39,7 @@
 			"!**/test-sessions.ts",
 			"!**/models.generated.ts",
 			"!**/client-bundle.generated.ts",
+			"!**/release-trust.generated.ts",
 			"!packages/mom/data/**/*",
 			"!!**/node_modules",
 			"!.worktrees",

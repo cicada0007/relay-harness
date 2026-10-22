@@ -564,10 +564,6 @@ function main() {
 	}
 
 	tarballs.sort((left, right) => left.file.localeCompare(right.file));
-	writeFileSync(
-		join(artifactsDir, "SHA256SUMS"),
-		tarballs.map((tarball) => `${tarball.sha256}  ${tarball.file}`).join("\n") + "\n",
-	);
 	writeFileSync(join(artifactsDir, args.channel), `v${releaseVersion}\n`);
 	const manifestName = args.channel === "stable" ? "latest.json" : "beta.json";
 	writeJson(join(artifactsDir, manifestName), {
@@ -580,6 +576,16 @@ function main() {
 			sha256: tarball.sha256,
 		})),
 	});
+	/* SHA256SUMS lists the channel manifest too, after the tarballs, so the
+	   release's signatures (SHA256SUMS.sig, D-78) cover it: `relay update`
+	   checks the latest.json or beta.json it read against this line. */
+	writeFileSync(
+		join(artifactsDir, "SHA256SUMS"),
+		[
+			...tarballs.map((tarball) => `${tarball.sha256}  ${tarball.file}`),
+			`${sha256File(join(artifactsDir, manifestName))}  ${manifestName}`,
+		].join("\n") + "\n",
+	);
 
 	for (const tarball of tarballs) {
 		console.log(`Created ${join(artifactsDir, tarball.file)}`);

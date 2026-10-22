@@ -113,6 +113,9 @@ export function objectMetadata(name) {
 	if (name.endsWith(".tgz")) return { contentType: "application/gzip", cacheControl: IMMUTABLE };
 	switch (name) {
 		case "SHA256SUMS":
+		/* The release keys' signatures over SHA256SUMS (D-78). Not in the workflow: a CI runner cannot touch a
+		   hardware key, so only this script signs. */
+		case "SHA256SUMS.sig":
 			return { contentType: "text/plain", cacheControl: IMMUTABLE };
 		case "latest.json":
 		case "beta.json":
@@ -140,11 +143,12 @@ export function objectMetadata(name) {
  *   3. channel    — stable, LAST: the moment it changes, every installer and
  *                   every `relay update` starts fetching this release.
  *
- * `production` and `beta` are { version, dir, tarballs } where `dir` holds the
- * packer's artifacts and `tarballs` their file names. `beta.advance` is the
- * workflow's "Advance beta release" condition (main has not moved on);
- * without it the beta release's immutable files still go up and its pointers do
- * not, exactly as there.
+ * `production` and `beta` are { version, dir, tarballs, signed } where `dir`
+ * holds the packer's artifacts, `tarballs` their file names, and `signed` says
+ * the release keys signed its SHA256SUMS, so SHA256SUMS.sig goes up beside it.
+ * `beta.advance` is the workflow's "Advance beta release" condition (main has
+ * not moved on); without it the beta release's immutable files still go up and
+ * its pointers do not, exactly as there.
  */
 export function uploadPlan({ keyPrefix, production, beta, installers }) {
 	const entry = (stage, key, file, name) => ({ stage, name, key, file, ...objectMetadata(name) });
@@ -160,6 +164,16 @@ export function uploadPlan({ keyPrefix, production, beta, installers }) {
 			`${release.dir}/SHA256SUMS`,
 			"SHA256SUMS",
 		),
+		...(release.signed
+			? [
+					entry(
+						"immutable",
+						`${keyPrefix}releases/v${release.version}/SHA256SUMS.sig`,
+						`${release.dir}/SHA256SUMS.sig`,
+						"SHA256SUMS.sig",
+					),
+				]
+			: []),
 	];
 
 	const plan = [...immutable(production)];
@@ -208,12 +222,25 @@ export function versionless(name, version) {
 }
 
 /**
+ * The objects SHA256SUMS names that live under releases/v<version>/: the
+ * tarballs. Since D-78 it also lists the channel manifest, which is published at
+ * the root (latest.json, beta.json), not beside it.
+ */
+export function releaseObjectNames(sums) {
+	return [...sums.keys()].filter((name) => name.endsWith(".tgz"));
+}
+
+/** What a release may carry that the release before it did not: its signatures, the first time it is signed. */
+export const RELEASE_ADDITIONS = ["SHA256SUMS.sig"];
+
+/**
  * Same names (modulo version) and the same content types as a release that the
  * workflow published. `live` and `planned` are { names: string[], contentTypes:
  * Map(name -> type) | undefined, version }. Returns human-readable differences;
- * an empty list means equivalent.
+ * an empty list means equivalent. A name in `mayAdd` that only `planned` has is
+ * not a difference; one that only `live` has still is.
  */
-export function compareRelease(label, live, planned) {
+export function compareRelease(label, live, planned, { mayAdd = [] } = {}) {
 	const diffs = [];
 	const liveNames = new Set(live.names.map((n) => versionless(n, live.version)));
 	const plannedNames = new Set(planned.names.map((n) => versionless(n, planned.version)));
@@ -221,7 +248,9 @@ export function compareRelease(label, live, planned) {
 		if (!plannedNames.has(name)) diffs.push(`${label}: live has ${name}, this run would not upload it`);
 	}
 	for (const name of plannedNames) {
-		if (!liveNames.has(name)) diffs.push(`${label}: this run would upload ${name}, live has no such object`);
+		if (!liveNames.has(name) && !mayAdd.includes(name)) {
+			diffs.push(`${label}: this run would upload ${name}, live has no such object`);
+		}
 	}
 	if (live.contentTypes) {
 		for (const [name, type] of live.contentTypes) {
@@ -253,7 +282,14 @@ export const ALLOW_UNMERGED_FLAG = "--allow-unmerged-for-dry-run";
  * it is refused together with --publish, so nothing unmerged is ever published.
  */
 export function parseReleaseArgs(argv) {
-	const parsed = { publish: false, version: undefined, betaRun: undefined, allowUnmerged: false, help: false };
+	const parsed = {
+		publish: false,
+		version: undefined,
+		betaRun: undefined,
+		allowUnmerged: false,
+		signKeys: [],
+		help: false,
+	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--publish") parsed.publish = true;
@@ -263,6 +299,10 @@ export function parseReleaseArgs(argv) {
 			const match = /^(\d+)\.(\d+)$/u.exec(String(argv[++i] ?? ""));
 			if (!match) throw new Error("--beta-run takes <run_number>.<run_attempt>, e.g. 164.2");
 			parsed.betaRun = { number: Number(match[1]), attempt: Number(match[2]), source: "--beta-run" };
+		} else if (arg === "--sign-key") {
+			const keyFile = String(argv[++i] ?? "");
+			if (keyFile === "" || keyFile.startsWith("--")) throw new Error("--sign-key takes the path of your key, e.g. ~/.ssh/id_ed25519_sk");
+			parsed.signKeys.push(keyFile);
 		} else if (arg === "--help" || arg === "-h") parsed.help = true;
 		else throw new Error(`unknown argument: ${arg}`);
 	}
@@ -312,6 +352,18 @@ export function refusalReasons(facts) {
 	}
 	if (!facts.ghOk) reasons.push("`gh` is not logged in with push access to the repository. Run `gh auth login`.");
 	if (!facts.uvOk) reasons.push("`uv` is not on PATH; `npm run check:release` provisions a Python kernel with it.");
+	/* D-78: once a release key is pinned, every release is signed, or installers that check would warn or refuse. */
+	const pinned = facts.pinnedSigners ?? 0;
+	if (pinned > 0 && facts.publish && (facts.signKeys ?? 0) === 0) {
+		reasons.push(
+			"release keys are pinned in scripts/release-trust.json, so this release must be signed: pass --sign-key <your key> (docs/signing-releases.md).",
+		);
+	}
+	if (pinned === 0 && (facts.signKeys ?? 0) > 0) {
+		reasons.push(
+			"--sign-key was given, but no release key is pinned in scripts/release-trust.json: nothing would check the signature. Pin the keys first.",
+		);
+	}
 	if (facts.betaRun === undefined) {
 		reasons.push(
 			`no Release Relay workflow run exists for ${facts.head}, so the beta version has no run number. ` +

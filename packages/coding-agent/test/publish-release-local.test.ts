@@ -6,10 +6,11 @@
  * command there fails here until the local path changes with it.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 import {
@@ -27,15 +28,27 @@ import {
 	parseSha256Sums,
 	productionReleaseArgs,
 	publicUrl,
+	RELEASE_ADDITIONS,
 	RELEASE_BASE_URL,
 	type ReleaseFacts,
 	redact,
 	refusalReasons,
+	releaseObjectNames,
 	renderInstaller,
 	uploadPlan,
 	withRetries,
 	wranglerPutArgs,
 } from "../../../scripts/lib/local-release.mjs";
+import {
+	addSignature,
+	appendSignatures,
+	checkSignatureFile,
+	describeSigners,
+	findSshKeygen,
+	signWithKey,
+} from "../../../scripts/lib/release-signing.mjs";
+import { type TrustFile, validateTrust } from "../../../scripts/lib/release-trust.mjs";
+import { hardwareEd25519Key, hasSshKeygen, NAMESPACE, softwareKey } from "./release-signature-keys.js";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const workflowText = readFileSync(join(repoRoot, ".github/workflows/build-binaries.yml"), "utf8");
@@ -487,5 +500,172 @@ describe("failure output", () => {
 				{ attempts: 3 },
 			),
 		).toBe(2);
+	});
+});
+
+describe("release signatures (D-78)", () => {
+	const tarballs = (v: string) => ["relay-ai", "relay-worker"].map((n) => `${n}-${v}.tgz`);
+
+	it("uploads SHA256SUMS.sig beside a signed release's SHA256SUMS, as an immutable text file", () => {
+		expect(objectMetadata("SHA256SUMS.sig")).toEqual({
+			contentType: "text/plain",
+			cacheControl: "public, max-age=31536000, immutable",
+		});
+		const plan = uploadPlan({
+			keyPrefix: "harness/",
+			production: { version: "0.6.130", dir: "/p", tarballs: tarballs("0.6.130"), signed: true },
+			beta: { version: "0.6.130-beta.1.1.abcdef0", dir: "/b", tarballs: tarballs("0.6.130-beta.1.1.abcdef0") },
+			installers: { stable: "/i/stable.sh", beta: "/i/beta.sh" },
+		});
+		const keys = plan.map((e) => e.key);
+		expect(keys).toContain("harness/releases/v0.6.130/SHA256SUMS.sig");
+		expect(keys.filter((k) => k.endsWith(".sig"))).toHaveLength(1);
+		const sig = plan.find((e) => e.name === "SHA256SUMS.sig");
+		expect(sig).toMatchObject({ stage: "immutable", file: "/p/SHA256SUMS.sig" });
+		expect(keys.indexOf("harness/releases/v0.6.130/SHA256SUMS.sig")).toBeLessThan(
+			keys.indexOf("harness/latest.json"),
+		);
+	});
+
+	it("uploads nothing new for a release that is not signed", () => {
+		const plan = uploadPlan({
+			keyPrefix: "harness/",
+			production: { version: "0.6.130", dir: "/p", tarballs: tarballs("0.6.130") },
+			installers: { stable: "/i/stable.sh", beta: "/i/beta.sh" },
+		});
+		expect(plan.map((e) => e.name)).not.toContain("SHA256SUMS.sig");
+	});
+
+	it("lets the first signed release add its signatures, and never drop them later", () => {
+		const live = { version: "0.6.129", names: ["relay-worker-0.6.129.tgz", "SHA256SUMS"] };
+		const signed = { version: "0.6.130", names: ["relay-worker-0.6.130.tgz", "SHA256SUMS", "SHA256SUMS.sig"] };
+		expect(compareRelease("r", live, signed, { mayAdd: RELEASE_ADDITIONS })).toEqual([]);
+		expect(compareRelease("r", live, signed)).toHaveLength(1);
+		const liveSigned = { version: "0.6.130", names: signed.names };
+		expect(
+			compareRelease(
+				"r",
+				liveSigned,
+				{ version: "0.6.131", names: ["relay-worker-0.6.131.tgz", "SHA256SUMS"] },
+				{
+					mayAdd: RELEASE_ADDITIONS,
+				},
+			),
+		).toEqual(["r: live has SHA256SUMS.sig, this run would not upload it"]);
+	});
+
+	it("reads the release's own objects from a SHA256SUMS that also lists its manifest", () => {
+		const sums = parseSha256Sums(
+			`${"a".repeat(64)}  relay-ai-0.6.130.tgz\n${"b".repeat(64)}  relay-worker-0.6.130.tgz\n${"c".repeat(64)}  latest.json\n`,
+		);
+		expect(releaseObjectNames(sums)).toEqual(["relay-ai-0.6.130.tgz", "relay-worker-0.6.130.tgz"]);
+	});
+
+	it("has the packer list the channel manifest in SHA256SUMS, after the tarballs", () => {
+		const packer = readFileSync(join(repoRoot, "scripts/pack-relay-release.mjs"), "utf8");
+		const manifestWritten = packer.indexOf("writeJson(join(artifactsDir, manifestName)");
+		const sumsWritten = packer.indexOf('join(artifactsDir, "SHA256SUMS")');
+		expect(manifestWritten).toBeGreaterThan(-1);
+		expect(sumsWritten).toBeGreaterThan(manifestWritten);
+		expect(packer).toContain(["`$", "{sha256File(join(artifactsDir, manifestName))}  $", "{manifestName}`"].join(""));
+	});
+
+	it("takes each --sign-key, and refuses one with no path", () => {
+		expect(parseReleaseArgs([]).signKeys).toEqual([]);
+		expect(parseReleaseArgs(["--sign-key", "/k/a", "--sign-key", "/k/b"]).signKeys).toEqual(["/k/a", "/k/b"]);
+		expect(() => parseReleaseArgs(["--sign-key"])).toThrow(/takes the path/u);
+		expect(() => parseReleaseArgs(["--sign-key", "--publish"])).toThrow(/takes the path/u);
+	});
+
+	it("refuses to publish unsigned once keys are pinned, and to sign before they are", () => {
+		expect(refusalReasons(facts({ pinnedSigners: 3, signKeys: 0, publish: true }))).toEqual([
+			expect.stringMatching(/must be signed: pass --sign-key/u),
+		]);
+		expect(refusalReasons(facts({ pinnedSigners: 3, signKeys: 0, publish: false }))).toEqual([]);
+		expect(refusalReasons(facts({ pinnedSigners: 3, signKeys: 1, publish: true }))).toEqual([]);
+		expect(refusalReasons(facts({ pinnedSigners: 0, signKeys: 1 }))).toEqual([
+			expect.stringMatching(/no release key is pinned/u),
+		]);
+		expect(refusalReasons(facts({ pinnedSigners: 0, signKeys: 0, publish: true }))).toEqual([]);
+	});
+
+	it("finds an ssh-keygen that can use a hardware key", () => {
+		expect(findSshKeygen({ env: { RELAY_SSH_KEYGEN: "/x/ssh-keygen" } })).toBe("/x/ssh-keygen");
+		expect(findSshKeygen({ env: {}, platform: "darwin", exists: (p) => p === "/opt/homebrew/bin/ssh-keygen" })).toBe(
+			"/opt/homebrew/bin/ssh-keygen",
+		);
+		expect(findSshKeygen({ env: {}, platform: "darwin", exists: () => false })).toBe("ssh-keygen");
+		expect(findSshKeygen({ env: {}, platform: "linux", exists: () => true })).toBe("ssh-keygen");
+	});
+
+	describe.skipIf(!hasSshKeygen)("signing with ssh-keygen", () => {
+		let dir: string;
+		let sums: string;
+		let trust: TrustFile;
+		let first: ReturnType<typeof softwareKey>;
+		let second: ReturnType<typeof softwareKey>;
+
+		beforeAll(() => {
+			dir = mkdtempSync(join(tmpdir(), "relay-release-sign-"));
+			first = softwareKey(dir, "first", "arnav@relayevals.com");
+			second = softwareKey(dir, "second", "cofounder@relayevals.com");
+			trust = validateTrust(
+				{
+					namespace: NAMESPACE,
+					required: 2,
+					requireSignatureByDefault: false,
+					signers: [
+						{ principal: first.principal, key: first.key },
+						{ principal: second.principal, key: second.key },
+					],
+				},
+				{ allowSoftwareKeys: true },
+			);
+			sums = join(dir, "SHA256SUMS");
+			writeFileSync(sums, `${"a".repeat(64)}  relay-worker-0.6.130.tgz\n`);
+		});
+
+		afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+		it("adds each founder's signature to SHA256SUMS.sig, and counts both", () => {
+			expect(checkSignatureFile(sums, trust)).toMatchObject({ verified: false, reason: "it has no signature yet" });
+			const one = signWithKey({ keyFile: first.keyFile!, namespace: NAMESPACE, file: sums, stdio: "ignore" });
+			expect(appendSignatures(sums, one)).toBe(1);
+			expect(appendSignatures(sums, one)).toBe(0);
+			expect(checkSignatureFile(sums, trust)).toMatchObject({
+				verified: false,
+				reason: "it is signed by 1 of the 2 people who must sign (arnav@relayevals.com)",
+			});
+			appendSignatures(
+				sums,
+				signWithKey({ keyFile: second.keyFile!, namespace: NAMESPACE, file: sums, stdio: "ignore" }),
+			);
+			expect(checkSignatureFile(sums, trust)).toEqual({
+				verified: true,
+				principals: ["arnav@relayevals.com", "cofounder@relayevals.com"],
+			});
+			expect(describeSigners(trust)).toBe("2 of 2 (arnav@relayevals.com, cofounder@relayevals.com)");
+			expect(existsSync(join(dir, "SHA256SUMS.sig"))).toBe(true);
+		});
+
+		it("never signs over the file's existing signatures", () => {
+			const before = readFileSync(`${sums}.sig`, "utf8");
+			signWithKey({ keyFile: first.keyFile!, namespace: NAMESPACE, file: sums, stdio: "ignore" });
+			expect(readFileSync(`${sums}.sig`, "utf8")).toBe(before);
+		});
+
+		it("fails plainly when ssh-keygen cannot sign", () => {
+			expect(() =>
+				signWithKey({ keyFile: join(dir, "missing-key"), namespace: NAMESPACE, file: sums, stdio: "ignore" }),
+			).toThrow(/-Y sign with .*missing-key failed/u);
+		});
+	});
+
+	it("keeps a signature file free of duplicates", () => {
+		const key = hardwareEd25519Key("arnav@relayevals.com");
+		const signature = key.sign(Buffer.from("x"));
+		expect(addSignature("", signature)).toBe(signature);
+		expect(addSignature(signature, signature)).toBe(signature);
+		expect(addSignature(signature, key.sign(Buffer.from("y"))).match(/BEGIN SSH SIGNATURE/gu)).toHaveLength(2);
 	});
 });

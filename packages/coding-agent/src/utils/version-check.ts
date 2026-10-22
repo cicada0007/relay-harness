@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { DOWNLOAD_BASE_URL } from "../config.js";
 import { getRelayUserAgent } from "./user-agent.js";
 
@@ -155,8 +156,9 @@ async function fetchReleaseManifest(
 	baseUrl: string,
 	currentVersion: string,
 	timeoutMs: number,
-): Promise<{ manifestUrl: string; release: LatestPiRelease }> {
-	const manifestUrl = `${baseUrl}/${getReleaseManifestPath(currentVersion)}`;
+): Promise<{ manifestUrl: string; manifestFile: string; manifestBytesSha256: string; release: LatestPiRelease }> {
+	const manifestFile = getReleaseManifestPath(currentVersion);
+	const manifestUrl = `${baseUrl}/${manifestFile}`;
 	const response = await fetch(manifestUrl, {
 		headers: {
 			"User-Agent": getRelayUserAgent(currentVersion),
@@ -175,8 +177,10 @@ async function fetchReleaseManifest(
 		tarballs?: unknown;
 		version?: unknown;
 	};
+	let bytes: Buffer;
 	try {
-		data = (await response.json()) as typeof data;
+		bytes = Buffer.from(await response.arrayBuffer());
+		data = JSON.parse(bytes.toString("utf-8")) as typeof data;
 	} catch {
 		throw new Error(`${manifestUrl} did not return a release manifest`);
 	}
@@ -201,7 +205,8 @@ async function fetchReleaseManifest(
 	if (tarballs) {
 		release.tarballs = tarballs;
 	}
-	return { manifestUrl, release };
+	const manifestBytesSha256 = createHash("sha256").update(bytes).digest("hex");
+	return { manifestUrl, manifestFile, manifestBytesSha256, release };
 }
 
 export async function getLatestPiRelease(
@@ -232,6 +237,9 @@ export interface SelfUpdateRelease {
 	tarballFile: string;
 	manifestSha256: string;
 	checksumsUrl: string;
+	/** The channel manifest's file name and the SHA-256 of its bytes, which a signed SHA256SUMS lists (D-78). */
+	manifestFile?: string;
+	manifestBytesSha256?: string;
 }
 
 export type SelfUpdateReleaseResult =
@@ -271,9 +279,11 @@ export async function resolveSelfUpdateRelease(
 	}
 
 	let manifestUrl: string;
+	let manifestFile: string;
+	let manifestBytesSha256: string;
 	let release: LatestPiRelease;
 	try {
-		({ manifestUrl, release } = await fetchReleaseManifest(
+		({ manifestUrl, manifestFile, manifestBytesSha256, release } = await fetchReleaseManifest(
 			baseUrl,
 			currentVersion,
 			options.timeoutMs ?? DEFAULT_VERSION_CHECK_TIMEOUT_MS,
@@ -315,6 +325,8 @@ export async function resolveSelfUpdateRelease(
 		tarballFile,
 		manifestSha256,
 		checksumsUrl: `${baseUrl}/releases/v${release.version}/SHA256SUMS`,
+		manifestFile,
+		manifestBytesSha256,
 	};
 	if (release.packageName) {
 		selfUpdateRelease.packageName = release.packageName;

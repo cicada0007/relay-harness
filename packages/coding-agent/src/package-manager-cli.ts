@@ -72,7 +72,7 @@ import {
 	DAEMON_WORKER_SUPERVISOR_SOCKET_ENV,
 } from "./modes/daemon/daemon-worker-protocol.js";
 import { shouldUseWindowsShell } from "./utils/child-process.js";
-import { downloadVerifiedReleaseTarball } from "./utils/self-update-download.js";
+import { downloadVerifiedReleaseTarball, ReleaseSignatureError } from "./utils/self-update-download.js";
 import {
 	getRelayDownloadBaseUrl,
 	isNewerPackageVersion,
@@ -1710,9 +1710,21 @@ export async function handlePackageCommand(args: string[]): Promise<boolean> {
 						}
 						console.log(chalk.dim(`Downloading ${APP_NAME} v${release.version} from ${release.tarballUrl}...`));
 						try {
-							await downloadVerifiedReleaseTarball(release, tarballPath, VERSION);
+							const verification = await downloadVerifiedReleaseTarball(release, tarballPath, VERSION);
+							if (verification.line) {
+								console.log(
+									verification.tone === "verified"
+										? chalk.green(verification.line)
+										: chalk.yellow(verification.line),
+								);
+							}
 						} catch (error: unknown) {
 							countBlocked("UPDATE_FAILED");
+							if (error instanceof ReleaseSignatureError) {
+								console.error(chalk.red(`error: ${error.message}`));
+								process.exitCode = 1;
+								return true;
+							}
 							console.error(
 								chalk.red(
 									`error: Could not download and verify ${APP_NAME} v${release.version}: ${formatUnknownError(error)}`,
