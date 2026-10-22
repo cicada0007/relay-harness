@@ -4,6 +4,11 @@
  * never be above the one over it, so the effective ceiling is the lowest, and each ceiling says which layer set it, so
  * a refusal can say where to raise it.
  *
+ * THE RELEASE IS THE TOP LAYER (D-80). Relay's highest limits ship compiled into each signed release
+ * (`release-ceilings.ts`) and sit above every other layer by the same arithmetic: the lowest wins, so a team's, an
+ * organization's or a repository's setting can only lower them. Two of them have no layer below yet: the wall clock
+ * per attempt and the sub-agent depth.
+ *
  * THE TEAM IS A THIRD LAYER, ABOVE THE ORGANIZATION, AND IT ONLY RESTRICTS (D-64, C13). A team publishes one policy on
  * relayevals.com and each member's machine pulls it (`core/relay-account/team-policy.ts`) and applies it here. It is
  * the same comparison as the other two — the lowest value wins — which is what makes "restrict-only" a property of the
@@ -25,6 +30,7 @@ import {
 } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../../config.js";
 import { cachedTeamPolicy, type TeamCeilings } from "../relay-account/team-policy.js";
+import { type ReleaseCeilings, releaseCeilings } from "./release-ceilings.js";
 
 const POLICY_FILE = "policies.json";
 
@@ -63,7 +69,10 @@ export interface OrgPolicy {
  * `policies.json` allows simply loses the comparison. The local file stays the
  * floor, which is what a member consented to when they joined.
  */
-export type PolicyLayer = "team" | "org" | "repo";
+export type PolicyLayer = "release" | "team" | "org" | "repo";
+
+/** The layers autonomy can come from: the release sets no autonomy. */
+export type AutonomyLayer = Exclude<PolicyLayer, "release">;
 
 export interface Ceiling<T> {
 	value: T;
@@ -73,13 +82,17 @@ export interface Ceiling<T> {
 export interface EffectivePolicy {
 	maxTurnsPerTask?: Ceiling<number>;
 	maxUsdPerTask?: Ceiling<number>;
+	/** Wall clock per attempt, in minutes. Only the release sets it today (D-80). */
+	maxMinutesPerTask?: Ceiling<number>;
+	/** How deep sub-agents may nest. Only the release sets it today (D-80). */
+	maxSubagentDepth?: Ceiling<number>;
 	maxUsdPerDay?: Ceiling<number>;
 	maxUsdPerMonth?: Ceiling<number>;
 	/** The repository's own daily ceiling, which its queue's spend alone is held to. */
 	repoMaxUsdPerDay?: number;
 	/** The organization's daily ceiling, which every queue's spend together is held to. */
 	orgMaxUsdPerDay?: number;
-	autonomy: { value: AutonomyLevel; from: PolicyLayer | "default" };
+	autonomy: { value: AutonomyLevel; from: AutonomyLayer | "default" };
 }
 
 type OrgFields = Omit<OrgPolicy, "version" | "updatedAt">;
@@ -87,7 +100,12 @@ type OrgFields = Omit<OrgPolicy, "version" | "updatedAt">;
 /** When no layer sets one: verified tasks open pull requests ready for review, and a person merges. */
 const DEFAULT_AUTONOMY: AutonomyLevel = "deliver";
 
-const LAYER_NAMES: Record<PolicyLayer, string> = { team: "team", org: "organization", repo: "repository" };
+const LAYER_NAMES: Record<PolicyLayer, string> = {
+	release: "Relay release",
+	team: "team",
+	org: "organization",
+	repo: "repository",
+};
 
 export function orgPolicyPath(agentDir: string = getAgentDir()): string {
 	return join(agentDir, POLICY_FILE);
@@ -177,26 +195,43 @@ export async function writeSpendCeilings(
 /**
  * The ceilings in force for a repository: the lowest layer sets each one.
  *
+ * `release` is this build's own (D-80) unless a test passes others. Its ceilings are the top layer: nothing below can
+ * raise them, and as shipped they change nothing (no spend ceiling, and the 12 hours an attempt always had).
+ *
  * `team` IS OPTIONAL AND RESTRICT-ONLY (D-64, C13). Pass the team's pulled
  * policy and every ceiling becomes the lowest of the three; leave it out and
  * nothing about the two-layer behaviour changes. There is no path by which a
  * team raises anything: `lowest` takes the smallest value it is given, so a
  * team ceiling above this machine's own is simply not the smallest.
  */
-export function effectivePolicy(org: OrgPolicy, repo: RepoPolicy | undefined, team?: TeamCeilings): EffectivePolicy {
-	const maxTurnsPerTask = lowest(team?.maxTurnsPerTask, org.maxTurnsPerTask, repo?.maxTurnsPerTask);
-	const maxUsdPerTask = lowest(team?.maxUsdPerTask, org.maxUsdPerTask, repo?.maxUsdPerTask);
-	const maxUsdPerDay = lowest(team?.maxUsdPerDay, org.maxUsdPerDay, repo?.maxUsdPerDay);
-	const maxUsdPerMonth = lowest(team?.maxUsdPerMonth, org.maxUsdPerMonth, undefined);
+export function effectivePolicy(
+	org: OrgPolicy,
+	repo: RepoPolicy | undefined,
+	team?: TeamCeilings,
+	release: ReleaseCeilings = releaseCeilings(),
+): EffectivePolicy {
+	const maxTurnsPerTask = lowest(undefined, team?.maxTurnsPerTask, org.maxTurnsPerTask, repo?.maxTurnsPerTask);
+	const maxUsdPerTask = lowest(
+		release.maxUsdPerTask ?? undefined,
+		team?.maxUsdPerTask,
+		org.maxUsdPerTask,
+		repo?.maxUsdPerTask,
+	);
+	const maxMinutesPerTask = lowest(release.maxMinutesPerTask, undefined, undefined, undefined);
+	const maxSubagentDepth = lowest(release.maxSubagentDepth ?? undefined, undefined, undefined, undefined);
+	const maxUsdPerDay = lowest(undefined, team?.maxUsdPerDay, org.maxUsdPerDay, repo?.maxUsdPerDay);
+	const maxUsdPerMonth = lowest(undefined, team?.maxUsdPerMonth, org.maxUsdPerMonth, undefined);
 	/* THE MACHINE-WIDE DAILY CEILING IS THE LOWER OF TWO, not the org's alone.
 	   `orgMaxUsdPerDay` is what `ledger.ts` holds every queue's spend together
 	   to, and the team's per-day ceiling has exactly that scope — across every
 	   repository — so it belongs in the same number rather than in a fourth one
 	   the ledger would have to learn about. */
-	const acrossQueues = lowest(team?.maxUsdPerDay, org.maxUsdPerDay, undefined)?.value;
+	const acrossQueues = lowest(undefined, team?.maxUsdPerDay, org.maxUsdPerDay, undefined)?.value;
 	return {
 		...(maxTurnsPerTask ? { maxTurnsPerTask } : {}),
 		...(maxUsdPerTask ? { maxUsdPerTask } : {}),
+		...(maxMinutesPerTask ? { maxMinutesPerTask } : {}),
+		...(maxSubagentDepth ? { maxSubagentDepth } : {}),
 		...(maxUsdPerDay ? { maxUsdPerDay } : {}),
 		...(maxUsdPerMonth ? { maxUsdPerMonth } : {}),
 		...(repo?.maxUsdPerDay === undefined ? {} : { repoMaxUsdPerDay: repo.maxUsdPerDay }),
@@ -244,13 +279,13 @@ export function checkTaskBudgets(policy: EffectivePolicy, budgets: Partial<TaskB
 	const turns = policy.maxTurnsPerTask;
 	if (budgets.turns !== undefined && turns && budgets.turns > turns.value) {
 		throw new Error(
-			`The turn budget ${budgets.turns} is above the ${LAYER_NAMES[turns.from]} ceiling of ${turns.value}. Give ${turns.value} or fewer, or ${howToRaise(turns.from, "--turns <n>")}`,
+			`The turn budget ${budgets.turns} is above the ${LAYER_NAMES[turns.from]} ceiling of ${turns.value}. Give ${turns.value} or fewer${orRaise(turns.from, "--turns <n>")}`,
 		);
 	}
 	const usd = policy.maxUsdPerTask;
 	if (budgets.usd !== undefined && usd && budgets.usd > usd.value) {
 		throw new Error(
-			`The spend budget of ${formatUsd(budgets.usd)} is above the ${LAYER_NAMES[usd.from]} ceiling of ${formatUsd(usd.value)} per task. Give ${formatUsd(usd.value)} or less, or ${howToRaise(usd.from, "--usd <amount>")}`,
+			`The spend budget of ${formatUsd(budgets.usd)} is above the ${LAYER_NAMES[usd.from]} ceiling of ${formatUsd(usd.value)} per task. Give ${formatUsd(usd.value)} or less${orRaise(usd.from, "--usd <amount>")}`,
 		);
 	}
 }
@@ -324,15 +359,17 @@ function checkOrgFields(record: Readonly<Record<string, unknown>>): OrgFields {
  * the arguments are in order: raising a ceiling two layers agree on takes the
  * higher layer, so that is the one a refusal should name. The old two-layer
  * `lower` said the same thing about the organization and a repository; a team
- * is simply one layer further up.
+ * is simply one layer further up, and the release one above that (D-80).
  */
 function lowest(
+	release: number | undefined,
 	team: number | undefined,
 	org: number | undefined,
 	repo: number | undefined,
 ): Ceiling<number> | undefined {
 	let best: Ceiling<number> | undefined;
 	for (const [from, value] of [
+		["release", release],
 		["team", team],
 		["org", org],
 		["repo", repo],
@@ -348,7 +385,7 @@ function lowestAutonomy(
 	org: AutonomyLevel | undefined,
 	repo: AutonomyLevel | undefined,
 ): EffectivePolicy["autonomy"] {
-	let best: { value: AutonomyLevel; from: PolicyLayer } | undefined;
+	let best: { value: AutonomyLevel; from: AutonomyLayer } | undefined;
 	for (const [from, value] of [
 		["team", team],
 		["org", org],
@@ -376,7 +413,13 @@ function rank(level: AutonomyLevel): number {
  * above it and would still be the lowest. So that case names the person who can
  * change it instead of a command that cannot.
  */
-function howToRaise(layer: PolicyLayer, flag: string): string {
+function orRaise(layer: PolicyLayer, flag: string): string {
+	return layer === "release"
+		? ": it is the highest this version of Relay allows, and no setting on this machine or the team's raises it."
+		: `, or ${howToRaise(layer, flag)}`;
+}
+
+function howToRaise(layer: AutonomyLayer, flag: string): string {
 	return layer === "team"
 		? "ask an admin of your team to change it on relayevals.com. A team ceiling is applied above this machine's own and cannot be raised here."
 		: `raise the ceiling with \`${layer === "org" ? `${APP_NAME} policy` : `${APP_NAME} queue policy`} ${flag}\` or in the panel's Budgets & Policies.`;

@@ -20,5 +20,7 @@ export function appendSignatures(file: string, armored: string): number;
 export function checkSignatureFile(
 	file: string,
 	trust: TrustFile,
+	namespace?: string,
 ): { verified: true; principals: string[] } | { verified: false; principals: string[]; reason: string };
 export function describeSigners(trust: TrustFile): string;
+export function namespaceFor(file: string, trust: TrustFile): string;

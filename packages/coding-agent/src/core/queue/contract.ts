@@ -147,7 +147,9 @@ export function taskContract(input: {
 		checkable: !blueprint || gateCommands(blueprint).length > 0 || fixes !== undefined,
 		budgets: {
 			turns: budgets.turns,
-			hours: DEFAULT_QUEUE_LIMITS.timeoutMs / 3_600_000,
+			hours:
+				Math.min(DEFAULT_QUEUE_LIMITS.timeoutMs, (policy.maxMinutesPerTask?.value ?? Infinity) * 60_000) /
+				3_600_000,
 			...(budgets.usd === undefined ? {} : { usdPerTask: budgets.usd }),
 			...(policy.maxUsdPerDay ? { usdPerDay: policy.maxUsdPerDay.value } : {}),
 			...(input.runCapUsd === undefined ? {} : { runCapUsd: input.runCapUsd }),

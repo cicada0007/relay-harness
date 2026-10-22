@@ -197,6 +197,12 @@ import { getCwdRelativePath } from "../../utils/paths.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import { ensureTool, ensureToolWithStatus, formatMissingRipgrepMessage } from "../../utils/tools-manager.js";
 import { checkForNewPiVersion } from "../../utils/version-check.js";
+import {
+	checkWithdrawnVersion,
+	WITHDRAWN_REFRESH_INTERVAL_MS,
+	type WithdrawnCheck,
+	withdrawnCheckEnabled,
+} from "../../utils/withdrawn-versions.js";
 import type {
 	AgentConnection,
 	AgentConnectionCatalogModel,
@@ -228,6 +234,8 @@ import {
 	checkTmuxKeyboardSetup,
 	formatPackageUpdateNotice,
 	formatUpdateAvailableNotice,
+	formatWithdrawnListWarning,
+	formatWithdrawnNotice,
 } from "../shared/startup-notices.js";
 import { AGENT_ACTIVITY_LABELS, AgentActivityTracker, formatTokenCount } from "./agent-activity.js";
 import {
@@ -1111,6 +1119,9 @@ export class InteractiveMode {
 	private connectionNoticesFlushing = false;
 	private lastGoalAnnouncement: GoalAnnouncementSnapshot | undefined = undefined;
 	private goalTrayTimer: NodeJS.Timeout | undefined = undefined;
+	/** D-80: asks again every hour in a session left open, only while the switch-off list check is on. */
+	private withdrawnTimer: NodeJS.Timeout | undefined = undefined;
+	private withdrawnShown = false;
 
 	private streamingComponent: AssistantMessageComponent | undefined = undefined;
 	private streamingMessage: AssistantMessage | undefined = undefined;
@@ -1838,6 +1849,8 @@ export class InteractiveMode {
 		// rendered the agents view and still want the in-session fallback.)
 		const ownsGlobalStartupNotices = !this.options.agentsViewOwnsStartupNotices;
 		const newVersionPromise = ownsGlobalStartupNotices ? checkForNewPiVersion(this.version) : undefined;
+		// D-80: off unless the switch-off list check is switched on, and then at most an hourly request.
+		const withdrawnPromise = ownsGlobalStartupNotices ? checkWithdrawnVersion(this.version) : undefined;
 		const packageUpdatesPromise = ownsGlobalStartupNotices
 			? checkForPackageUpdates({
 					cwd: this.getCurrentCwd(),
@@ -1973,6 +1986,16 @@ export class InteractiveMode {
 			// restored conversation where they read as disconnected clutter.
 			if (!ownsGlobalStartupNotices || !this.isNewChat()) {
 				return;
+			}
+
+			void withdrawnPromise?.then((withdrawn) => this.showWithdrawn(withdrawn)).catch(() => {});
+			if (ownsGlobalStartupNotices && withdrawnCheckEnabled() && !this.withdrawnTimer) {
+				this.withdrawnTimer = setInterval(() => {
+					void checkWithdrawnVersion(this.version)
+						.then((withdrawn) => this.showWithdrawn(withdrawn))
+						.catch(() => {});
+				}, WITHDRAWN_REFRESH_INTERVAL_MS);
+				this.withdrawnTimer.unref?.();
 			}
 
 			void newVersionPromise
@@ -8573,6 +8596,19 @@ export class InteractiveMode {
 		this.ui.requestRender();
 	}
 
+	/** The switch-off list's line for this version, once per session, and a list that could not be trusted (D-80). */
+	private showWithdrawn(withdrawn: WithdrawnCheck): void {
+		const entry = this.withdrawnShown ? undefined : withdrawn.entry;
+		if (entry) {
+			this.withdrawnShown = true;
+			this.chatContainer.addChild(new Text(formatWithdrawnNotice(this.version, entry), 1, 0));
+		}
+		if (withdrawn.warning) {
+			this.chatContainer.addChild(new Text(formatWithdrawnListWarning(withdrawn.warning), 1, 0));
+		}
+		if (entry || withdrawn.warning) this.ui.requestRender();
+	}
+
 	showNewVersionNotification(newVersion: string): void {
 		this.chatContainer.addChild(new Text(formatUpdateAvailableNotice(newVersion), 1, 0));
 		this.ui.requestRender();
@@ -11492,6 +11528,10 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.endFeatureHintRun();
 		this.stopWorkingPulse();
 		this.stopGoalTrayTimer();
+		if (this.withdrawnTimer) {
+			clearInterval(this.withdrawnTimer);
+			this.withdrawnTimer = undefined;
+		}
 		this.closeHeartbeatManager();
 		this.clearExtensionTerminalInputListeners();
 		this.footer.dispose();

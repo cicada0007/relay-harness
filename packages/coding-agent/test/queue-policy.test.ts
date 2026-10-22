@@ -124,11 +124,16 @@ describe("effective ceilings", () => {
 			maxUsdPerTask: { value: 2, from: "org" },
 			maxUsdPerDay: { value: 5, from: "repo" },
 			maxUsdPerMonth: { value: 300, from: "org" },
+			// D-80: the release's wall clock per attempt, the 12 hours it always was.
+			maxMinutesPerTask: { value: 720, from: "release" },
 			repoMaxUsdPerDay: 5,
 			orgMaxUsdPerDay: 20,
 			autonomy: { value: "deliver", from: "default" },
 		});
-		expect(effectivePolicy({ version: 1 }, undefined)).toEqual({ autonomy: { value: "deliver", from: "default" } });
+		expect(effectivePolicy({ version: 1 }, undefined)).toEqual({
+			maxMinutesPerTask: { value: 720, from: "release" },
+			autonomy: { value: "deliver", from: "default" },
+		});
 	});
 
 	it("takes the lower autonomy level", () => {

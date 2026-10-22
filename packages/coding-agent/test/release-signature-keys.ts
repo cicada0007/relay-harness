@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const NAMESPACE = "release@relayevals.com";
+export const WITHDRAWN_NAMESPACE = "withdrawn@relayevals.com";
 
 export const hasSshKeygen = (() => {
 	const probe = spawnSync("ssh-keygen", ["-Y", "sign"], { encoding: "utf-8" });
@@ -144,11 +145,18 @@ export function allowedSigners(keys: readonly TestKey[], namespace = NAMESPACE):
 	return keys.map((key) => `${key.principal} namespaces="${namespace}" ${key.key}`).join("\n");
 }
 
-export function trustFor(keys: readonly TestKey[], required: number, requireSignatureByDefault = false) {
+export function trustFor(
+	keys: readonly TestKey[],
+	required: number,
+	requireSignatureByDefault = false,
+	checkWithdrawnByDefault = false,
+) {
 	return {
 		namespace: NAMESPACE,
+		withdrawnNamespace: WITHDRAWN_NAMESPACE,
 		required,
 		requireSignatureByDefault,
-		allowedSigners: keys.map((key) => `${key.principal} namespaces="${NAMESPACE}" ${key.key}`),
+		checkWithdrawnByDefault,
+		allowedSigners: keys.map((key) => `${key.principal} namespaces="${NAMESPACE},${WITHDRAWN_NAMESPACE}" ${key.key}`),
 	};
 }

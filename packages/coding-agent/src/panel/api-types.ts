@@ -1496,7 +1496,8 @@ export interface CeilingView<T> {
 	/** The team's published ceiling, when it has one (D-64, C13). It can only lower, never raise. */
 	team?: T;
 	effective?: T;
-	from?: "team" | "org" | "repo";
+	/** "release" when the effective ceiling is Relay's own highest limit (D-80). */
+	from?: "release" | "team" | "org" | "repo";
 }
 
 export interface PanelPolicies {

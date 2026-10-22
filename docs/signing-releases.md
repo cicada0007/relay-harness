@@ -90,6 +90,22 @@ curl -fsSL https://relayevals.com/install.sh | RELAY_REQUIRE_SIGNATURE=1 sh
 
 To make it the default for everyone, set `"requireSignatureByDefault": true` in `scripts/release-trust.json`, run `node scripts/sync-release-trust.mjs`, and release. From then on a release without enough valid signatures is refused. A person can still install an old unsigned version on purpose with `RELAY_REQUIRE_SIGNATURE=0`.
 
+## Withdraw a bad version
+
+The same keys sign the switch-off list (D-80): `relayevals.com/harness/withdrawn.json`, the versions you have withdrawn, each with the reason in plain words and the version to update to. A Relay with the check switched on reads it within the hour and tells the person, in one sentence, to update. No release is needed:
+
+```bash
+node scripts/publish-release-local.mjs --withdraw 0.6.130 --reason "It can delete files outside the project folder." \
+  --update-to 0.6.131 --sign-key ~/.ssh/relay_release_sk                 # dry run: shows the list, signs it
+node scripts/publish-release-local.mjs --publish --withdraw 0.6.130 --reason "..." --update-to 0.6.131 \
+  --sign-key ~/.ssh/relay_release_sk --sign-key ~/.ssh/cofounder_release_sk
+node scripts/publish-release-local.mjs --publish --restore 0.6.130 --sign-key ...   # take it off the list
+```
+
+The list is signed for its own purpose (`withdrawn@relayevals.com`), so a release signature can never pass for it. Both of you sign it, as for a release; a co-founder elsewhere signs `withdrawn.json` with `node scripts/sign-release.mjs sign withdrawn.json --key ...`. Withdrawing does not move `stable`: release the fix (or point `stable` back) as well.
+
+The check is off until you switch it on: `"checkWithdrawnByDefault": true` in `scripts/release-trust.json`, sync, release. `RELAY_WITHDRAWN_CHECK=1` tries it on one machine first.
+
 ## When a key is lost, broken or stolen
 
 - **You still have your spare.** Sign with it: it counts as you. Then, in `scripts/release-trust.json`, delete the lost key, add a new spare, sync, and release. That release is checked against the keys people already have, which still include your spare, and it brings the new list with it.

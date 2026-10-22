@@ -15,6 +15,8 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { manifestCeilings, validateCeilings } from "./lib/release-trust.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultOutputDir = join(root, "packages", "coding-agent", "release");
 const defaultBaseUrl = process.env.RELAY_DOWNLOAD_BASE_URL;
@@ -564,6 +566,9 @@ function main() {
 	}
 
 	tarballs.sort((left, right) => left.file.localeCompare(right.file));
+	/* Relay's highest limits (D-80). The CLI compiles in the same file, so the
+	   manifest only says what the signed tarball already enforces. */
+	const ceilings = manifestCeilings(validateCeilings(readJson(join(root, "scripts", "release-ceilings.json"))));
 	writeFileSync(join(artifactsDir, args.channel), `v${releaseVersion}\n`);
 	const manifestName = args.channel === "stable" ? "latest.json" : "beta.json";
 	writeJson(join(artifactsDir, manifestName), {
@@ -575,6 +580,7 @@ function main() {
 			file: tarball.file,
 			sha256: tarball.sha256,
 		})),
+		ceilings,
 	});
 	/* SHA256SUMS lists the channel manifest too, after the tarballs, so the
 	   release's signatures (SHA256SUMS.sig, D-78) cover it: `relay update`

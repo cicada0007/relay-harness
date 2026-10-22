@@ -19,6 +19,11 @@
  * --sign-key <path> (repeatable: a release key that signs each SHA256SUMS),
  * --beta (publish HEAD to the beta channel only) and --skip-soak "<reason>".
  *
+ * The switch-off list (D-80), with nothing built: `--withdraw <version> --reason
+ * "<words>" [--update-to <version>]` or `--restore <version>` changes
+ * withdrawn.json beside the release files, signs it for withdrawn@relayevals.com
+ * and, with --publish, uploads it and its signatures.
+ *
  * Releasing in two steps (D-79), off unless RELAY_RELEASE_SOAK_DAYS is set:
  * `--beta --publish` puts HEAD on the beta channel and records it as a GitHub
  * deployment; the stable publish of that commit is refused until it has been
@@ -59,13 +64,14 @@ import {
 	betaReleaseNotes,
 	betaVersion,
 	CLOUDFLARE_ACCOUNT_ID,
+	compareManifestShape,
 	compareRelease,
 	DEFAULT_BRANCH,
 	extractReleaseNotes,
 	failureReason,
 	installBaseUrl,
 	keyPrefixFromBaseUrl,
-	manifestShape,
+	MANIFEST_ADDITIONS,
 	objectMetadata,
 	parseReleaseArgs,
 	parseSha256Sums,
@@ -89,6 +95,7 @@ import {
 	wranglerPutArgs,
 } from "./lib/local-release.mjs";
 import { checkTarballs } from "./lib/package-guard.mjs";
+import { verifyReleaseSignatures } from "./lib/release-signature.mjs";
 import {
 	appendSignatures,
 	checkSignatureFile,
@@ -98,7 +105,14 @@ import {
 	signWithKey,
 	TRUST_FILE,
 } from "./lib/release-signing.mjs";
-import { validateTrust } from "./lib/release-trust.mjs";
+import { allowedSignersLines, validateTrust } from "./lib/release-trust.mjs";
+import {
+	applyWithdrawal,
+	emptyWithdrawnList,
+	renderWithdrawnList,
+	validateWithdrawnList,
+	WITHDRAWN_FILE,
+} from "./lib/withdrawn-list.mjs";
 
 const WORKFLOW_FILE = "build-binaries.yml";
 
@@ -115,6 +129,8 @@ if (args.help) {
 	console.log(
 		"Usage: node scripts/publish-release-local.mjs [--publish] [--version x.y.z] [--beta-run <number>.<attempt>] " +
 			`[${ALLOW_UNMERGED_FLAG}] [--sign-key <path>]... [--beta] [--skip-soak "<reason>"]\n` +
+			'       node scripts/publish-release-local.mjs [--publish] --withdraw <version> --reason "<words>" ' +
+			"[--update-to <version>] | --restore <version> [--sign-key <path>]...\n" +
 			"Without --publish: build, check, pack and print what would be uploaded. Uploads nothing.",
 	);
 	process.exit(0);
@@ -183,6 +199,153 @@ async function getText(url) {
 
 const line = (text = "") => console.log(text);
 const section = (title) => line(`\n== ${title}`);
+
+/**
+ * Signs each target with every --sign-key (a touch each), then, with --publish, waits at the terminal for anyone else
+ * who must sign (D-78). True once every target has enough signatures.
+ */
+async function collectSignatures(keys, targets, namespace) {
+	const sshKeygen = findSshKeygen();
+	for (const [label, file] of targets) {
+		for (const keyFile of args.signKeys) {
+			line(`${label}: signing ${file} with ${keyFile}. Touch the key when it blinks.`);
+			appendSignatures(file, signWithKey({ sshKeygen, keyFile, namespace, file }));
+		}
+	}
+	for (;;) {
+		const results = targets.map(([label, file]) => [label, checkSignatureFile(file, keys, namespace)]);
+		for (const [label, result] of results) {
+			line(
+				result.verified
+					? `ok    ${label}: signed by ${result.principals.join(", ")}`
+					: `SHORT ${label}: ${result.reason}`,
+			);
+		}
+		if (results.every(([, result]) => result.verified)) return true;
+		if (!args.publish) {
+			line(`DRY RUN: ${describeSigners(keys)} must sign before --publish uploads anything.`);
+			return false;
+		}
+		if (!process.stdin.isTTY) {
+			console.error(`\nREFUSING: ${describeSigners(keys)} must sign, and there is no terminal to wait at for them.`);
+			process.exit(1);
+		}
+		line("\nWaiting for the other signatures. Nothing has been uploaded. Send each file above to whoever still has");
+		line("to sign; they run, with their own key, in the folder they saved it to:");
+		for (const name of new Set(targets.map(([, file]) => path.basename(file)))) {
+			line(`  node scripts/sign-release.mjs sign ${name} --key ~/.ssh/id_ed25519_sk`);
+		}
+		line("and send back each .sig file it writes. Add each one here with:");
+		for (const [label, file] of targets) {
+			line(`  node scripts/sign-release.mjs add ${file} <their ${label} ${path.basename(file)}.sig>`);
+		}
+		line("Then press Enter to check again (Ctrl-C stops; nothing is uploaded).");
+		await new Promise((resolve) => {
+			process.stdin.resume();
+			process.stdin.once("data", () => {
+				process.stdin.pause();
+				resolve();
+			});
+		});
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The switch-off list (D-80): one change, signed, uploaded. Nothing is built.
+// ---------------------------------------------------------------------------
+
+if (args.withdraw !== undefined || args.restore !== undefined) {
+	section("switch-off list");
+	git("fetch", "-q", "origin", `+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}`);
+	/* The keys every released Relay trusts, as main pins them. */
+	const keys = validateTrust(JSON.parse(git("show", `origin/${DEFAULT_BRANCH}:${TRUST_FILE}`)));
+	const refusals = [];
+	if (keys.signers.length === 0) {
+		refusals.push(`no release key is pinned in ${TRUST_FILE} on origin/${DEFAULT_BRANCH}, so no Relay could trust the list`);
+	}
+	if (args.publish && args.signKeys.length === 0) refusals.push("the list must be signed: pass --sign-key <your key>");
+	if (args.publish) {
+		const who = succeeds("wrangler", ["whoami"], wranglerOptions);
+		if (!who.ok || !who.out.includes(CLOUDFLARE_ACCOUNT_ID)) {
+			refusals.push(`\`wrangler whoami\` is not logged in to account ${CLOUDFLARE_ACCOUNT_ID}. Run \`wrangler login\`.`);
+		}
+	}
+	if (refusals.length > 0) {
+		console.error("\nREFUSING:");
+		for (const reason of refusals) console.error(`  - ${reason}`);
+		process.exit(1);
+	}
+
+	const listUrl = `${RELEASE_BASE_URL}/${WITHDRAWN_FILE}`;
+	const live = await get(listUrl);
+	let current = emptyWithdrawnList();
+	if (live.status === 200) {
+		const liveSignatures = await get(`${listUrl}.sig`);
+		const verdict =
+			liveSignatures.status === 200
+				? verifyReleaseSignatures({
+						message: live.body,
+						bundle: liveSignatures.body.toString("utf8"),
+						allowedSigners: allowedSignersLines(keys).join("\n"),
+						namespace: keys.withdrawnNamespace,
+						required: keys.required,
+					})
+				: { verified: false, reason: "it has no signature" };
+		if (!verdict.verified) {
+			console.error(
+				`\nREFUSING: the live ${WITHDRAWN_FILE} does not verify (${verdict.reason}), so every Relay ignores it. ` +
+					"Look at it before building on it.",
+			);
+			process.exit(1);
+		}
+		current = validateWithdrawnList(JSON.parse(live.body.toString("utf8")));
+	} else if (live.status !== 404) {
+		throw new Error(`could not read ${listUrl}: HTTP ${live.status}`);
+	}
+	const next = applyWithdrawal(current, {
+		withdraw: args.withdraw,
+		reason: args.reason,
+		updateTo: args.updateTo,
+		restore: args.restore,
+		now: Date.now(),
+	});
+	const listDir = path.join(root, "packages", "coding-agent", "release", "local-publish", "withdrawn");
+	rmSync(listDir, { recursive: true, force: true });
+	mkdirSync(listDir, { recursive: true });
+	const listFile = path.join(listDir, WITHDRAWN_FILE);
+	writeFileSync(listFile, renderWithdrawnList(next));
+	line(`${listUrl} ${live.status === 200 ? "now" : "(none yet)"} lists ${current.withdrawn.length}; this change lists:`);
+	for (const entry of next.withdrawn) {
+		line(`  v${entry.version}${entry.updateTo ? ` -> v${entry.updateTo}` : ""}: ${entry.reason}`);
+	}
+	if (next.withdrawn.length === 0) line("  nothing");
+
+	const signed = await collectSignatures(keys, [["switch-off list", listFile]], keys.withdrawnNamespace);
+	if (!args.publish) {
+		line(`DRY RUN — nothing uploaded. Re-run with --publish to publish ${listFile}.`);
+		process.exit(0);
+	}
+	if (!signed) process.exit(1);
+
+	const keyPrefix = keyPrefixFromBaseUrl(RELEASE_BASE_URL);
+	for (const [name, file] of [
+		[WITHDRAWN_FILE, listFile],
+		[`${WITHDRAWN_FILE}.sig`, `${listFile}.sig`],
+	]) {
+		const entry = { key: `${keyPrefix}${name}`, file, name, ...objectMetadata(name) };
+		withRetries(() => capture("wrangler", wranglerPutArgs(entry), wranglerOptions), {
+			attempts: 3,
+			pause: (n) => sleep(2000 * n),
+		});
+		const back = await get(`${RELEASE_BASE_URL}/${name}`);
+		if (back.status !== 200 || sha256(back.body) !== sha256(readFileSync(file))) {
+			throw new Error(`${name} did not read back from relayevals.com as it was uploaded`);
+		}
+		line(`  ok  ${entry.key}`);
+	}
+	line(`\nPublished. A Relay with the check switched on reads it within the hour (RELAY_WITHDRAWN_CHECK, D-80).`);
+	process.exit(0);
+}
 
 // ---------------------------------------------------------------------------
 // 1. Preflight: the same release context the workflow resolves, plus the
@@ -260,7 +423,14 @@ try {
 	trust = validateTrust(JSON.parse(git("show", `${head}:${TRUST_FILE}`)));
 } catch (error) {
 	if (/does not exist|exists on disk, but not in/u.test(failureReason(error))) {
-		trust = { namespace: "", required: 0, requireSignatureByDefault: false, signers: [] };
+		trust = {
+			namespace: "",
+			withdrawnNamespace: "",
+			required: 0,
+			requireSignatureByDefault: false,
+			checkWithdrawnByDefault: false,
+			signers: [],
+		};
 	} else {
 		throw new Error(`${TRUST_FILE} at ${head.slice(0, 9)}: ${failureReason(error)}`);
 	}
@@ -560,48 +730,7 @@ let signaturesComplete = false;
 if (trust.signers.length === 0) {
 	line(`not signed: no release key is pinned in ${TRUST_FILE}, so installers and \`relay update\` check nothing yet`);
 } else {
-	const sshKeygen = findSshKeygen();
-	for (const [label, file] of signatureTargets) {
-		for (const keyFile of args.signKeys) {
-			line(`${label}: signing ${file} with ${keyFile}. Touch the key when it blinks.`);
-			appendSignatures(file, signWithKey({ sshKeygen, keyFile, namespace: trust.namespace, file }));
-		}
-	}
-	for (;;) {
-		const results = signatureTargets.map(([label, file]) => [label, file, checkSignatureFile(file, trust)]);
-		for (const [label, , result] of results) {
-			line(
-				result.verified
-					? `ok    ${label}: signed by ${result.principals.join(", ")}`
-					: `SHORT ${label}: ${result.reason}`,
-			);
-		}
-		signaturesComplete = results.every(([, , result]) => result.verified);
-		if (signaturesComplete) break;
-		if (!args.publish) {
-			line(`DRY RUN: ${describeSigners(trust)} must sign before --publish uploads anything.`);
-			break;
-		}
-		if (!process.stdin.isTTY) {
-			console.error(`\nREFUSING: ${describeSigners(trust)} must sign, and there is no terminal to wait at for them.`);
-			process.exit(1);
-		}
-		line("\nWaiting for the other signatures. Nothing has been uploaded. Send each file above to whoever still has");
-		line("to sign; they run, with their own key:");
-		line("  node scripts/sign-release.mjs sign SHA256SUMS --key ~/.ssh/id_ed25519_sk");
-		line("and send back the SHA256SUMS.sig it writes. Add each one here with:");
-		for (const [label, file] of signatureTargets) {
-			line(`  node scripts/sign-release.mjs add ${file} <their ${label} SHA256SUMS.sig>`);
-		}
-		line("Then press Enter to check again (Ctrl-C stops; nothing is uploaded).");
-		await new Promise((resolve) => {
-			process.stdin.resume();
-			process.stdin.once("data", () => {
-				process.stdin.pause();
-				resolve();
-			});
-		});
-	}
+	signaturesComplete = await collectSignatures(trust, signatureTargets, trust.namespace);
 }
 const isSigned = (dir) => signaturesComplete && existsSync(path.join(dir, `SHA256SUMS${SIGNATURE_SUFFIX}`));
 
@@ -695,8 +824,8 @@ for (const [label, liveManifest, ours] of [
 	...(publishProduction ? [["latest.json", liveProduction.manifest, productionManifest]] : []),
 	...(publishBeta ? [["beta.json", liveBeta.manifest, betaManifest]] : []),
 ]) {
-	const [a, b] = [JSON.stringify(manifestShape(liveManifest)), JSON.stringify(manifestShape(ours))];
-	if (a !== b) diffs.push(`${label}: live shape ${a}, this run ${b}`);
+	const difference = compareManifestShape(label, liveManifest, ours, { mayAdd: MANIFEST_ADDITIONS });
+	if (difference) diffs.push(difference);
 }
 
 for (const name of ["latest.json", "stable", "beta.json", "beta", "install.sh", "install-beta.sh"]) {

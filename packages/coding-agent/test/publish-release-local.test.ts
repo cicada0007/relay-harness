@@ -52,10 +52,25 @@ import {
 	checkSignatureFile,
 	describeSigners,
 	findSshKeygen,
+	namespaceFor,
 	signWithKey,
 } from "../../../scripts/lib/release-signing.mjs";
 import { type TrustFile, validateTrust } from "../../../scripts/lib/release-trust.mjs";
-import { hardwareEd25519Key, hasSshKeygen, NAMESPACE, softwareKey } from "./release-signature-keys.js";
+import {
+	applyWithdrawal,
+	emptyWithdrawnList,
+	renderWithdrawnList,
+	validateWithdrawnList,
+} from "../../../scripts/lib/withdrawn-list.mjs";
+import { parseWithdrawnList, refreshWithdrawnList, withdrawnEntryFor } from "../src/utils/withdrawn-versions.js";
+import {
+	hardwareEd25519Key,
+	hasSshKeygen,
+	NAMESPACE,
+	softwareKey,
+	trustFor,
+	WITHDRAWN_NAMESPACE,
+} from "./release-signature-keys.js";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const workflowText = readFileSync(join(repoRoot, ".github/workflows/build-binaries.yml"), "utf8");
@@ -619,8 +634,10 @@ describe("release signatures (D-78)", () => {
 			trust = validateTrust(
 				{
 					namespace: NAMESPACE,
+					withdrawnNamespace: "withdrawn@relayevals.com",
 					required: 2,
 					requireSignatureByDefault: false,
+					checkWithdrawnByDefault: false,
 					signers: [
 						{ principal: first.principal, key: first.key },
 						{ principal: second.principal, key: second.key },
@@ -836,5 +853,112 @@ describe("releasing in two steps (D-79)", () => {
 		expect(script).toContain("const soakDays = releaseSoakDays(originalEnv);");
 		expect(script).toContain("if (args.betaOnly || soakDays > 0) {");
 		expect(script).toContain("soakReleaseNotes(extractReleaseNotes(changelog, version), soak, soakDays)");
+	});
+});
+
+describe("the switch-off list (D-80)", () => {
+	const now = Date.parse("2026-11-02T12:00:00Z");
+
+	it("adds a withdrawal with its reason and the version to update to, and takes one off", () => {
+		const one = applyWithdrawal(emptyWithdrawnList(), {
+			withdraw: "v0.6.130",
+			reason: "  It can delete files outside the project folder.  ",
+			updateTo: "0.6.131",
+			now,
+		});
+		expect(one).toEqual({
+			version: 1,
+			issuedAt: "2026-11-02T12:00:00.000Z",
+			withdrawn: [
+				{ version: "0.6.130", reason: "It can delete files outside the project folder.", updateTo: "0.6.131" },
+			],
+		});
+		const two = applyWithdrawal(one, { withdraw: "0.6.129", reason: "Same bug.", now });
+		expect(two.withdrawn.map((entry) => entry.version)).toEqual(["0.6.129", "0.6.130"]);
+		expect(Date.parse(two.issuedAt)).toBeGreaterThan(Date.parse(one.issuedAt));
+		const replaced = applyWithdrawal(two, { withdraw: "0.6.130", reason: "Clearer words.", now: now + 5 });
+		expect(replaced.withdrawn).toHaveLength(2);
+		expect(replaced.withdrawn[1]).toEqual({ version: "0.6.130", reason: "Clearer words." });
+		const restored = applyWithdrawal(replaced, { restore: "0.6.129", now: now + 6 });
+		expect(restored.withdrawn.map((entry) => entry.version)).toEqual(["0.6.130"]);
+		expect(() => applyWithdrawal(restored, { restore: "0.6.129", now })).toThrow(/not on the list/u);
+	});
+
+	it("refuses what Relay would refuse", () => {
+		expect(() => applyWithdrawal(emptyWithdrawnList(), { withdraw: "0.6.130", reason: " ", now })).toThrow(
+			/needs a reason/u,
+		);
+		expect(() =>
+			applyWithdrawal(emptyWithdrawnList(), { withdraw: "0.6.130", reason: "x", updateTo: "0.6.130", now }),
+		).toThrow(/cannot be the one to update to/u);
+		expect(() => validateWithdrawnList({ version: 2, issuedAt: "2026-11-02T00:00:00Z", withdrawn: [] })).toThrow();
+		for (const list of [
+			{ version: 1, issuedAt: "2026-11-02T00:00:00Z", withdrawn: [{ version: "0.6", reason: "x" }] },
+			{ version: 1, issuedAt: "never", withdrawn: [] },
+		]) {
+			expect(() => validateWithdrawnList(list)).toThrow();
+			expect(() => parseWithdrawnList(list)).toThrow();
+		}
+	});
+
+	it("publishes a list that a Relay with the check on reads, once both founders signed it", async () => {
+		const arnav = hardwareEd25519Key("arnav@relayevals.com");
+		const cofounder = hardwareEd25519Key("cofounder@relayevals.com");
+		const list = applyWithdrawal(emptyWithdrawnList(), {
+			withdraw: "0.6.130",
+			reason: "It can delete files outside the project folder.",
+			updateTo: "0.6.131",
+			now,
+		});
+		const body = Buffer.from(renderWithdrawnList(list));
+		const signature = [arnav, cofounder].map((key) => key.sign(body, { namespace: WITHDRAWN_NAMESPACE })).join("");
+		const url = "https://downloads.example.test/harness/withdrawn.json";
+		const dir = mkdtempSync(join(tmpdir(), "relay-withdrawn-publish-"));
+		try {
+			const cachePath = join(dir, "withdrawn.json");
+			const result = await refreshWithdrawnList({
+				cachePath,
+				url,
+				fetch: async (input) =>
+					String(input) === url ? new Response(new Uint8Array(body)) : new Response(signature),
+				trust: trustFor([arnav, cofounder], 2),
+				env: { RELAY_WITHDRAWN_CHECK: "1" },
+			});
+			expect(result).toEqual({ status: "updated" });
+			const kept = JSON.parse(readFileSync(cachePath, "utf8")).list;
+			expect(withdrawnEntryFor("0.6.130", kept)?.updateTo).toBe("0.6.131");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("is uploaded as two pointers, and signed for its own purpose", () => {
+		expect(objectMetadata("withdrawn.json")).toEqual({ contentType: "application/json", cacheControl: "no-cache" });
+		expect(objectMetadata("withdrawn.json.sig")).toEqual({ contentType: "text/plain", cacheControl: "no-cache" });
+		const keys = { namespace: NAMESPACE, withdrawnNamespace: WITHDRAWN_NAMESPACE } as TrustFile;
+		expect(namespaceFor("/x/local-publish/withdrawn/withdrawn.json", keys)).toBe(WITHDRAWN_NAMESPACE);
+		expect(namespaceFor("/x/production/SHA256SUMS", keys)).toBe(NAMESPACE);
+	});
+
+	it("takes one change from the command line, with a reason in words", () => {
+		expect(
+			parseReleaseArgs([
+				"--withdraw",
+				"v0.6.130",
+				"--reason",
+				"crashes on start",
+				"--update-to",
+				"0.6.131",
+				"--publish",
+			]),
+		).toMatchObject({ withdraw: "0.6.130", reason: "crashes on start", updateTo: "0.6.131", publish: true });
+		expect(parseReleaseArgs(["--restore", "0.6.130"]).restore).toBe("0.6.130");
+		expect(() => parseReleaseArgs(["--withdraw", "0.6.130"])).toThrow(/needs --reason/u);
+		expect(() => parseReleaseArgs(["--withdraw", "latest", "--reason", "x"])).toThrow(/takes a Relay version/u);
+		expect(() => parseReleaseArgs(["--withdraw", "0.6.130", "--reason", "x", "--restore", "0.6.129"])).toThrow(
+			/one at a time/u,
+		);
+		expect(() => parseReleaseArgs(["--reason", "x"])).toThrow(/go with --withdraw/u);
+		expect(() => parseReleaseArgs(["--withdraw", "0.6.130", "--reason", "x", "--beta"])).toThrow(/release nothing/u);
 	});
 });

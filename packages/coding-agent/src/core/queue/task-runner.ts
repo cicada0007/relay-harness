@@ -88,6 +88,7 @@ import {
 	writeDeciderNote,
 } from "./consults.js";
 import { resolveDefaultModel, resolveModel } from "./models.js";
+import { releaseTaskTimeoutMs } from "./release-ceilings.js";
 import {
 	checkRequest,
 	describeTaskDiff,
@@ -136,7 +137,7 @@ function blockedRetryText({ passedOver }: RunRequest): string {
 export interface QueueAgentLimits {
 	/** Non-cached tokens per attempt. Far above what a turn budget uses, so turns bind first. */
 	maxTokens: number;
-	/** Wall clock per attempt. */
+	/** Wall clock per attempt: the release's time ceiling unless a caller sets less (D-80). */
 	timeoutMs: number;
 	/** In-session gate reruns before the attempt hands back to the supervisor. */
 	gateRetries: number;
@@ -145,7 +146,7 @@ export interface QueueAgentLimits {
 
 export const DEFAULT_QUEUE_LIMITS: QueueAgentLimits = {
 	maxTokens: 50_000_000,
-	timeoutMs: 12 * 60 * 60 * 1000,
+	timeoutMs: releaseTaskTimeoutMs(),
 	gateRetries: 3,
 	gateTimeoutMs: 20 * 60 * 1000,
 };
@@ -169,8 +170,8 @@ export interface QueueTaskRunnerOptions {
 	controlDir?: string;
 	/** Commands sent before this time are ignored. Default: when the runner was made. */
 	controlSince?: number;
-	/** The ceilings in force when an attempt starts (D-56). Its budgets are held to them. */
-	ceilings?: () => { turns?: number; usd?: number };
+	/** The ceilings in force when an attempt starts (D-56). Its budgets and its wall clock are held to them. */
+	ceilings?: () => { turns?: number; usd?: number; minutes?: number };
 	/** Whether a claim of done is checked against the request first (D-75). On unless set to false. */
 	requestCheck?: boolean;
 	log?: (line: string) => void;
@@ -254,6 +255,8 @@ interface AttemptRunState {
 	 */
 	carried: { turns: number; costUsd: number; elapsedMs: number; tokens: TokenBuckets | undefined };
 	startedAt: number;
+	/** The attempt's wall clock: the runner's limit, held to the time ceiling in force when it started (D-80). */
+	timeoutMs: number;
 	/** Turns the attempt has used, this run's included. */
 	turns: number;
 	/** What this run spent. */
@@ -333,6 +336,10 @@ export class QueueTaskRunner implements TaskRunner {
 		const closedToolCalls = resuming ? closeInFlightToolCalls(sessionManager).length : 0;
 		const startState = await readWorktreeState(cwd, signal);
 		const state: AttemptRunState = {
+			timeoutMs:
+				ceilings?.minutes === undefined
+					? this.limits.timeoutMs
+					: Math.min(this.limits.timeoutMs, ceilings.minutes * 60_000),
 			carried: {
 				turns: carried?.turns ?? 0,
 				costUsd: carried?.costUsd ?? 0,
@@ -503,7 +510,7 @@ export class QueueTaskRunner implements TaskRunner {
 					maxTokens: limits.maxTokens,
 					// Every continuation is at least one turn, so this can never bind before the turn budget.
 					maxContinuations: remainingTurns,
-					timeoutMs: Math.max(MIN_RESUMED_TIMEOUT_MS, limits.timeoutMs - usedMs),
+					timeoutMs: Math.max(MIN_RESUMED_TIMEOUT_MS, state.timeoutMs - usedMs),
 					gates: { commands: gates, maxRetries: limits.gateRetries, timeoutMs: limits.gateTimeoutMs },
 				},
 			});

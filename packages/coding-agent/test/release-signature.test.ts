@@ -237,7 +237,13 @@ describe("the pinned trust", () => {
 	});
 
 	it("pins hardware keys only, and never more signers than there are people", () => {
-		const base = { namespace: NAMESPACE, required: 2, requireSignatureByDefault: false };
+		const base = {
+			namespace: NAMESPACE,
+			withdrawnNamespace: "withdrawn@relayevals.com",
+			required: 2,
+			requireSignatureByDefault: false,
+			checkWithdrawnByDefault: false,
+		};
 		const soft = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
 		expect(() => validateTrust({ ...base, signers: [{ principal: "a@relayevals.com", key: soft }] })).toThrow(
 			/hardware key/,

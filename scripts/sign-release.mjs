@@ -7,6 +7,7 @@
  *   node scripts/sign-release.mjs verify <file>                            # who signed <file>.sig, and is it enough
  *
  * Keys and the number of people who must sign come from scripts/release-trust.json; --trust <file> reads another.
+ * A file named withdrawn.json is the switch-off list, and is signed for that (D-80); anything else as a release.
  */
 
 import { readFileSync } from "node:fs";
@@ -18,6 +19,7 @@ import {
 	appendSignatures,
 	checkSignatureFile,
 	describeSigners,
+	namespaceFor,
 	readTrust,
 	signWithKey,
 	TRUST_FILE,
@@ -55,11 +57,12 @@ try {
 }
 if (trust.signers.length === 0) fail(`no release key is pinned in ${trustPath} yet. Pin yours first (docs/signing-releases.md).`);
 
+const namespace = namespaceFor(file, trust);
 if (command === "sign") {
 	if (!key) fail("sign needs --key <your key file>, e.g. --key ~/.ssh/id_ed25519_sk");
-	console.log(`Signing ${file} for ${trust.namespace}. Touch your key when it blinks.`);
+	console.log(`Signing ${file} for ${namespace}. Touch your key when it blinks.`);
 	try {
-		appendSignatures(file, signWithKey({ keyFile: key, namespace: trust.namespace, file }));
+		appendSignatures(file, signWithKey({ keyFile: key, namespace, file }));
 	} catch (error) {
 		fail(error instanceof Error ? error.message : String(error));
 	}
@@ -74,14 +77,14 @@ if (command === "sign") {
 		fail(`${other} is not an SSH signature file`);
 	}
 	for (const block of blocks) {
-		const result = verifySshSignature(message, block, signers, trust.namespace);
+		const result = verifySshSignature(message, block, signers, namespace);
 		if (!result.ok) fail(`a signature in ${other} does not count: ${result.reason}. Nothing was added.`);
 	}
 	const added = appendSignatures(file, incoming);
 	console.log(`Added ${added} signature${added === 1 ? "" : "s"} to ${file}.sig.`);
 }
 
-const result = checkSignatureFile(file, trust);
+const result = checkSignatureFile(file, trust, namespace);
 console.log(
 	result.verified
 		? `${file}: signed by ${result.principals.join(", ")}. Enough: ${describeSigners(trust)} must sign.`

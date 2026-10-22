@@ -1748,3 +1748,30 @@ Decided 23 Oct 2026, step 1.5 of the build plan. Built switched off: the release
 - **The gate goes between the steps.** Before promoting, run relay-bench's `runner/gate.mjs` with the stable version as champion and the beta as candidate; AGENTS.md has the commands. The script does not run it: the gate spends money.
 
 **Not done.** No release has gone through the two steps: the GitHub deployment calls were not made, and the script was not run end to end.
+
+### D-80 Relay's highest limits ship in the release, and a signed list can withdraw a version
+
+Decided 23 Oct 2026, step 1.6 of the build plan. Built so that nothing changes: the shipped limits are today's, and the switch-off list is not checked until the founders switch it on.
+
+**Context.** A queue attempt's 12 hours were a constant in `task-runner.ts`. The spend ceilings had three layers, the team's, the organization's and each repository's, but nothing above them that a release could set. And a bad version, once out, could only be replaced by a new release: nothing told the people already running it.
+
+**Decision: the ceilings.**
+- **They ship in the release.** `scripts/release-ceilings.json` holds the maximum spend per attempt, minutes per attempt, sub-agent (RLM) depth, and `egress`, reserved for phase 3 and required to be null until something enforces it. `sync-release-trust.mjs` compiles them into `core/queue/release-ceilings.generated.ts`, so they are inside the signed tarball (D-78). The packer copies them into `latest.json` and `beta.json` as `ceilings`, for anyone reading the manifest; Relay only trusts what is compiled in. The publish script's equivalence check accepts `ceilings` as a new manifest field, but never its removal.
+- **They are the top layer.** `effectivePolicy` takes the release's ceilings above the team's, the organization's and the repository's. The lowest wins and ties go to the release, so no setting below can raise them. A refusal by a release ceiling says that it is the highest this version of Relay allows.
+- **The time ceiling replaces the 12 hours.** `DEFAULT_QUEUE_LIMITS.timeoutMs` is the release's minutes per attempt, and each attempt is held to the time ceiling in force when it starts. The task contract shows that number.
+- **The depth ceiling holds every session.** `AgentSession` clamps its RLM max depth to it, whichever source set the depth, and `/rlm-max-depth` refuses a value above it.
+- **As shipped they change nothing:** no spend ceiling, no depth ceiling, and 720 minutes. A team's, an organization's or a repository's ceilings work as before. `relay queue policy` and the panel show no new row.
+
+**Decision: the switch-off list.**
+- **A signed JSON beside the release files.** `relayevals.com/harness/withdrawn.json` lists withdrawn versions, each with the reason in plain words and the version to update to, plus when it was issued. `withdrawn.json.sig` holds the release keys' signatures, made for `withdrawn@relayevals.com`, so a release signature can never pass for a list, nor the reverse (`withdrawnNamespace` in the trust file; the allowed signers carry both namespaces).
+- **Published by the release script.** `publish-release-local.mjs --withdraw <version> --reason "..." [--update-to <version>]`, or `--restore <version>`, builds nothing. It reads the live list, which must verify, applies the one change, moves `issuedAt` forward, signs the list with every `--sign-key` and waits for a co-founder as a release does. With `--publish` it uploads both files and reads them back.
+- **Read hourly, alongside the model catalogue (D-65).** Interactive start, the agents view and the daemon ask, and an interactive session left open asks again every hour, at most once an hour across every relay process: a plain GET with a 5 s timeout, a 256 KB cap and `redirect: "error"`. Nothing is asked offline or from a source checkout. The last good list is kept at `<agentDir>/catalog/withdrawn.json`.
+- **Only a signed list counts.** A list that is unsigned, short of signers, signed by another key or for another purpose, or changed after signing is ignored with one warning, and the last good list stands. A network failure or a missing list does nothing and says nothing. A list older than the one already kept is not believed, so an old list cannot be replayed to bring a withdrawn version back.
+- **What a person sees.** A withdrawn version shows one line, once a session: "Relay v0.6.130 has been withdrawn: <reason> Run /update to get v0.6.131." It keeps working; the line offers the update.
+- **THE SWITCH: `RELAY_WITHDRAWN_CHECK`.** `1` turns the check on and `0` off; unset takes `checkWithdrawnByDefault` from the trust file, which is `false`. With no release key pinned the check stays off whatever the switch says, because nothing could trust a list.
+
+**Not done.**
+- The founders have to choose real ceilings; the shipped ones are today's limits.
+- Nothing but the time ceiling is enforced in phase 1: `egress` is a reserved field.
+- The installer does not check the list, so it can still install a withdrawn version that `stable` names. Withdrawing a version does not move `stable`; the fix has to be released, or `stable` moved back, as well.
+- No list has been published, and no real key has signed one.

@@ -126,6 +126,11 @@ export function objectMetadata(name) {
 		case "install.sh":
 		case "install-beta.sh":
 			return { contentType: "text/x-shellscript", cacheControl: NO_CACHE };
+		/* The switch-off list and its signatures (D-80): pointers, read hourly. Not in the workflow either. */
+		case "withdrawn.json":
+			return { contentType: "application/json", cacheControl: NO_CACHE };
+		case "withdrawn.json.sig":
+			return { contentType: "text/plain", cacheControl: NO_CACHE };
 		default:
 			throw new Error(`the release workflow uploads no object named ${name}`);
 	}
@@ -270,6 +275,22 @@ export function compareRelease(label, live, planned, { mayAdd = [] } = {}) {
 	return diffs;
 }
 
+/** Manifest fields a release may add that the release before it did not have (D-80). */
+export const MANIFEST_ADDITIONS = ["ceilings"];
+
+/**
+ * The difference between a live manifest's shape and this run's, or undefined when they match. A top-level key in
+ * `mayAdd` that only this run's manifest has is not a difference; one the live manifest has and this run drops is.
+ */
+export function compareManifestShape(label, liveManifest, ours, { mayAdd = [] } = {}) {
+	const live = manifestShape(liveManifest);
+	const planned = manifestShape(ours);
+	const added = planned.keys.filter((key) => !live.keys.includes(key));
+	if (added.every((key) => mayAdd.includes(key))) planned.keys = planned.keys.filter((key) => !added.includes(key));
+	const [a, b] = [JSON.stringify(live), JSON.stringify(planned)];
+	return a === b ? undefined : `${label}: live shape ${a}, this run ${b}`;
+}
+
 /** The fields of latest.json / beta.json, so a shape change is a visible difference. */
 export function manifestShape(manifest) {
 	return {
@@ -296,6 +317,10 @@ export function parseReleaseArgs(argv) {
 		signKeys: [],
 		betaOnly: false,
 		skipSoak: undefined,
+		withdraw: undefined,
+		reason: undefined,
+		updateTo: undefined,
+		restore: undefined,
 		help: false,
 	};
 	for (let i = 0; i < argv.length; i += 1) {
@@ -318,8 +343,31 @@ export function parseReleaseArgs(argv) {
 				throw new Error('--skip-soak takes the reason, in words, e.g. --skip-soak "fixes the 0.6.130 crash on start"');
 			}
 			parsed.skipSoak = reason;
+		} else if (arg === "--withdraw" || arg === "--restore" || arg === "--update-to") {
+			const value = String(argv[++i] ?? "").replace(/^v/u, "");
+			if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/u.test(value)) {
+				throw new Error(`${arg} takes a Relay version, e.g. ${arg} 0.6.130`);
+			}
+			parsed[arg === "--withdraw" ? "withdraw" : arg === "--restore" ? "restore" : "updateTo"] = value;
+		} else if (arg === "--reason") {
+			const reason = String(argv[++i] ?? "").trim();
+			if (reason === "" || reason.startsWith("--")) throw new Error('--reason takes the reason, in plain words, in quotes');
+			parsed.reason = reason;
 		} else if (arg === "--help" || arg === "-h") parsed.help = true;
 		else throw new Error(`unknown argument: ${arg}`);
+	}
+	const listChange = parsed.withdraw !== undefined || parsed.restore !== undefined;
+	if (parsed.withdraw !== undefined && parsed.restore !== undefined) {
+		throw new Error("--withdraw and --restore are one change each; run them one at a time");
+	}
+	if (parsed.withdraw !== undefined && parsed.reason === undefined) {
+		throw new Error('--withdraw needs --reason "<why, in plain words>": it is what people whose Relay it is will read');
+	}
+	if (!listChange && (parsed.reason !== undefined || parsed.updateTo !== undefined)) {
+		throw new Error("--reason and --update-to go with --withdraw");
+	}
+	if (listChange && (parsed.betaOnly || parsed.skipSoak !== undefined || parsed.allowUnmerged)) {
+		throw new Error("--withdraw and --restore change the switch-off list only; they build and release nothing");
 	}
 	if (parsed.betaOnly && parsed.skipSoak !== undefined) {
 		throw new Error("--skip-soak is for a stable release; --beta publishes to the beta channel only");

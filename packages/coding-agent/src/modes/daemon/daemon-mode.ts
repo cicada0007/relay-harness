@@ -116,6 +116,11 @@ import type { SessionStats } from "../../core/session-stats.js";
 import { type SideQuestionRun, startSideQuestion } from "../../core/side-question.js";
 import { killTrackedDetachedChildren } from "../../utils/shell.js";
 import {
+	getWithdrawnListCachePath,
+	refreshWithdrawnList,
+	resolveWithdrawnListUrl,
+} from "../../utils/withdrawn-versions.js";
+import {
 	createAgentConnectionCommands,
 	createAgentConnectionResourceSnapshot,
 	createAgentConnectionState,
@@ -479,6 +484,12 @@ export async function runDaemonMode(options: DaemonModeOptions): Promise<never> 
 			fetch: (input, init) => fetch(input, init),
 		}),
 	);
+	// D-80: the switch-off list, with the catalogue: nothing unless switched on, and at most hourly.
+	void refreshWithdrawnList({
+		cachePath: getWithdrawnListCachePath(options.defaultSessionConfig.agentDir),
+		url: resolveWithdrawnListUrl(),
+		fetch: (input, init) => fetch(input, init),
+	});
 	return new Promise(() => {});
 }
 
