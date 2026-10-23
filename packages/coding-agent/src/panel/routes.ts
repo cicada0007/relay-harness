@@ -19,6 +19,15 @@ import { reposHome } from "../cli/repository-step.js";
 import { getSessionsDir } from "../config.js";
 import { formatAuthRemoveFailure } from "../core/auth-storage.js";
 import {
+	forgetClientFact,
+	forgetEverything,
+	keepClientFact,
+	readAboutYouQuietly,
+	readClientModel,
+	writeClientModel,
+} from "../core/client/model.js";
+import { clientModelEnabled } from "../core/client/switch.js";
+import {
 	addQueueTask,
 	addSuggestedQueueTask,
 	budgetQueueTask,
@@ -1224,6 +1233,26 @@ async function learningRoute(services: RouteServices, method: string, rest: stri
 				rest[0] === "keep" ? keepProposal(harnessDir, id) : forgetProposal(harnessDir, id),
 			);
 			await audit.append(`learning.${rest[0]}`, id, { key: lesson.key, status: lesson.status });
+			return view();
+		}
+		// D-96: Keep and Forget on "What Relay knows about you", and Forget everything. The audit log names ids, never words.
+		case "client-keep":
+		case "client-forget":
+		case "client-forget-all": {
+			if (!clientModelEnabled()) throw new HttpError(404, "Not found.");
+			if (rest[0] === "client-forget-all") {
+				forgetEverything(agentDir);
+				await audit.append("client.forget-all");
+				return view();
+			}
+			const id = text(body.id, "id");
+			await refusedAsync(async () => {
+				const model = readClientModel(agentDir);
+				if (rest[0] === "client-keep") keepClientFact(model, id, Date.now());
+				else forgetClientFact(model, id, readAboutYouQuietly(agentDir));
+				writeClientModel(agentDir, model);
+			});
+			await audit.append(rest[0] === "client-keep" ? "client.keep" : "client.forget", id);
 			return view();
 		}
 		// D-94: "Share what Relay learned". Only while teaching is switched on; the person's own yes, a send, a delete.

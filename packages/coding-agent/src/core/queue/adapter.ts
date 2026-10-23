@@ -77,6 +77,11 @@ export interface AdapterContext {
 	depth: SessionDepth;
 	/** The spend ceiling per attempt in force now (D-56, D-80), when there is one. */
 	ceilingUsd?: () => number | undefined;
+	/**
+	 * What the person said a task should cost, from what Relay knows about them (D-96), when they said so. The adapter
+	 * reads it as one more limit for its choices; it is never a budget, and nothing is held to it.
+	 */
+	habitUsd?: () => number | undefined;
 	/** Where this repository's queue file is, as the record names it. */
 	source: string;
 	arch?: RelayArch;
@@ -156,7 +161,14 @@ export function adaptTask(task: Task, queue: QueueFile, context: AdapterContext)
 	const now = (context.now ?? Date.now)();
 	const kind = task.profile?.kind ?? UNPROFILED_KIND;
 	const tiers = tierRecords(task, queue, { source: context.source, minSamples: minSample, now });
-	const limitUsd = lowest(task.budgets.usd, context.ceilingUsd?.());
+	const ownLimitUsd = lowest(task.budgets.usd, context.ceilingUsd?.());
+	const habitUsd = context.habitUsd?.();
+	const limitUsd = lowest(ownLimitUsd, habitUsd);
+	// D-96: a limit from the person's own words is named as theirs, without the amount, which stays on this machine.
+	const fromHabit =
+		habitUsd !== undefined && limitUsd === habitUsd && (ownLimitUsd === undefined || habitUsd < ownLimitUsd);
+	const limitWords = (): string =>
+		fromHabit ? "the budget you usually keep a task to" : `this task's ${usd(limitUsd ?? 0)} limit`;
 	const rate = (tier: WorkerTier): number | undefined => {
 		const record = tiers[tier];
 		return record?.known && record.sample > 0 ? record.verified / record.sample : undefined;
@@ -184,7 +196,7 @@ export function adaptTask(task: Task, queue: QueueFile, context: AdapterContext)
 			if (strongRate !== undefined && strongRate <= fastRate) {
 				tierWhy = `fast tier: tasks like this passed ${passed("fast")} on fast here, and no more often on strong (${passed("strong")})`;
 			} else if (limitUsd !== undefined && strongCost !== undefined && strongCost > limitUsd) {
-				tierWhy = `fast tier: tasks like this passed ${passed("fast")} on fast here, but cost ${usd(strongCost)} on strong, more than this task's ${usd(limitUsd)} limit`;
+				tierWhy = `fast tier: tasks like this passed ${passed("fast")} on fast here, but cost ${usd(strongCost)} on strong, more than ${limitWords()}`;
 			} else {
 				tier = "strong";
 				tierWhy = `strong tier: tasks like this passed ${passed("fast")} on fast here${strongRate !== undefined ? `, and ${passed("strong")} on strong` : ""}`;
@@ -209,7 +221,7 @@ export function adaptTask(task: Task, queue: QueueFile, context: AdapterContext)
 			fastCost <= limitUsd
 		) {
 			tier = "fast";
-			tierWhy = `fast tier: tasks like this cost ${usd(strongCost)} on strong here, more than this task's ${usd(limitUsd)} limit, and passed ${passed("fast")} on fast for ${usd(fastCost)}`;
+			tierWhy = `fast tier: tasks like this cost ${usd(strongCost)} on strong here, more than ${limitWords()}, and passed ${passed("fast")} on fast for ${usd(fastCost)}`;
 		} else {
 			tierWhy =
 				rate("strong") !== undefined
@@ -245,7 +257,7 @@ export function adaptTask(task: Task, queue: QueueFile, context: AdapterContext)
 		costOnTier >= rules.tightBudgetShare * limitUsd
 	) {
 		subagentDepth = 1;
-		depthWhy = `sub-agents one level deep: tasks like this cost ${usd(costOnTier)} on ${tier} here, ${costOnTier > limitUsd ? "more than" : "close to"} this task's ${usd(limitUsd)} limit`;
+		depthWhy = `sub-agents one level deep: tasks like this cost ${usd(costOnTier)} on ${tier} here, ${costOnTier > limitUsd ? "more than" : "close to"} ${limitWords()}`;
 	}
 
 	// ── Optional checks ──
@@ -291,6 +303,7 @@ export function adaptTask(task: Task, queue: QueueFile, context: AdapterContext)
 			minSample,
 			tiers,
 			...(limitUsd === undefined ? {} : { limitUsd }),
+			...(habitUsd === undefined ? {} : { habitUsd }),
 		},
 		arch: { version: arch.version, hash: arch.hash },
 		adaptedAt: now,

@@ -61,6 +61,9 @@ import { revertOf } from "../../panel/indicators.js";
 import { latestGates } from "../../panel/repos-view.js";
 import { computeSpend, type PanelState, startOfUtcDay, tildePath } from "../../panel/state.js";
 import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.js";
+import { clientModelPath } from "../client/model.js";
+import { clientModelEnabled } from "../client/switch.js";
+import { selfClientPart } from "../client/view.js";
 import { learningGateOnIn } from "../learning/session.js";
 import { lessonLines } from "../learning/view.js";
 import { modelWatchEnabled } from "../model-watch.js";
@@ -107,6 +110,8 @@ export interface SelfSources {
 	selfModel?: boolean;
 	/** Whether the record says which new models wait for the exam (D-93): RELAY_MODEL_WATCH unless a caller says. */
 	modelWatch?: boolean;
+	/** Whether the record says what Relay knows about the person (D-96): RELAY_CLIENT_MODEL unless a caller says. */
+	client?: boolean;
 }
 
 interface PullCounts {
@@ -215,6 +220,14 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 				unread: [],
 			}))
 		: { value: undefined, unread: [] };
+	// D-96: what Relay knows about the person and this project, while the client model is on. Read only.
+	const knowing = sources.client ?? clientModelEnabled();
+	const client = knowing
+		? await guarded(["client"], tildePath(clientModelPath(sources.agentDir)), undefined, async () => ({
+				value: selfClientPart(sources.agentDir, key, now),
+				unread: [],
+			}))
+		: { value: undefined, unread: [] };
 	return {
 		project: projectOf(context),
 		...(branch.value ? { branch: branch.value } : {}),
@@ -233,6 +246,7 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		...(selfModel ? { architecture: selfArchitecture(now), blindSpots: selfBlindSpots(now) } : {}),
 		...(capabilities.value ? { capabilities: capabilities.value } : {}),
 		...(models.value ? { models: models.value } : {}),
+		...(client.value ? { client: client.value } : {}),
 		unread: [
 			...noQueue,
 			...[
@@ -247,6 +261,7 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 				settings,
 				capabilities,
 				models,
+				client,
 			].flatMap((part) => part.unread),
 		],
 	};

@@ -51,6 +51,7 @@ import {
 	type TokenBuckets,
 } from "@relay/supervisor";
 import { claudePlanOverheadUsage } from "../claude-plan/overhead.js";
+import { followedOf } from "../client/block.js";
 import type { ModelRegistry } from "../model-registry.js";
 import { type ModelRefusal, modelName, modelRefusal } from "../model-team.js";
 import { taskText } from "./task-text.js";
@@ -153,11 +154,20 @@ export async function planRequest(
 	call: DeciderCall,
 	request: string,
 	context: PlanContext,
-): Promise<DeciderAnswer<PlannedTask[]>> {
+	/** D-96: what Relay knows about the person, as the client model's "About the person" block for a plan. */
+	aboutThePerson?: string,
+): Promise<DeciderAnswer<PlannedTask[]> & { followed?: string[] }> {
 	const parts = requestParts(request);
-	return askForJson(call, PLAN_SYSTEM_PROMPT, buildPlanRequest(request, context), PLAN_MAX_TOKENS, (value) =>
-		checkPlan(value, { parts }),
-	);
+	let followed: string[] = [];
+	const systemPrompt = aboutThePerson?.trim()
+		? `${PLAN_SYSTEM_PROMPT}\n\n${aboutThePerson.trim()}`
+		: PLAN_SYSTEM_PROMPT;
+	const answer = await askForJson(call, systemPrompt, buildPlanRequest(request, context), PLAN_MAX_TOKENS, (value) => {
+		const checked = checkPlan(value, { parts });
+		if (checked.ok && aboutThePerson?.trim()) followed = followedOf(value);
+		return checked;
+	});
+	return answer.value && followed.length > 0 ? { ...answer, followed } : answer;
 }
 
 export async function assessTask(call: DeciderCall, task: Task): Promise<DeciderAnswer<TaskAssessment>> {

@@ -651,12 +651,38 @@ function steeringLines(data: ReportData): string[] {
 		...(data.steering ?? []).map((line) => ({ line })),
 		...data.tasks.flatMap((task) => task.steering.map((line) => ({ task, line }))),
 	].sort((left, right) => left.line.at - right.line.at);
+	const client = clientLines(data);
 	if (entries.length === 0) {
-		return ["No consults or steering in this run."];
+		return [...client, ...(client.length > 0 ? [] : ["No consults or steering in this run."])];
 	}
-	return entries.map(
-		({ task, line }) => `- ${formatTime(line.at)}${single || !task ? "" : `, ${task.id}`}: ${endSentence(line.text)}`,
-	);
+	return [
+		...client,
+		...entries.map(
+			({ task, line }) =>
+				`- ${formatTime(line.at)}${single || !task ? "" : `, ${task.id}`}: ${endSentence(line.text)}`,
+		),
+	];
+}
+
+/**
+ * What Relay knows about the person that shaped the run (D-96): what its sessions were given, and what each plan's
+ * Decider said it followed. Only in the run report, which stays on this machine: a task's report and its pull request
+ * never carry it.
+ */
+export function clientLines(data: ReportData): string[] {
+	if (data.branch !== undefined) return [];
+	const lines: string[] = [];
+	if (data.client && data.client.length > 0) {
+		lines.push(`- What Relay knows about you went into this run: ${endSentence(data.client.join("; "))}`);
+	}
+	for (const plan of plansOf(data)) {
+		if (plan.followed && plan.followed.length > 0) {
+			lines.push(
+				`- The plan for ${plan.taskIds.join(", ")} followed what you prefer: ${endSentence(plan.followed.join("; "))}`,
+			);
+		}
+	}
+	return lines;
 }
 
 /** Spend by model and role (D-46): the workers by tier, then the Decider's routing calls and any planning before the run. */

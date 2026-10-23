@@ -109,6 +109,8 @@ import {
 	claudePlanUnattendedRefusal,
 	isClaudePlanModel,
 } from "./claude-plan/unattended.js";
+import { clientModelEnabled } from "./client/switch.js";
+import { sessionAboutThePerson } from "./client/view.js";
 import {
 	COMPACT_SKILL_NAME,
 	type CompactionResult,
@@ -1369,6 +1371,8 @@ export class AgentSession {
 	private readonly _learningGateOn: boolean;
 	private readonly _learningContext?: SessionLearningContext;
 	private _sessionLearningInstance?: SessionLearning;
+	/** D-96: the "About the person" block, read once so the system prompt stays the same for the whole session. */
+	private _aboutThePerson?: string;
 	/** Where each plan began, so its lessons' taint is what the session read before it (D-90). */
 	private readonly _planMarks = new WeakMap<RefinementPlan, PlanMark>();
 	/** Subagents may use only this session's model (D-46). */
@@ -4718,8 +4722,22 @@ export class AgentSession {
 			rlmParentAgent: this._rlmParentAgent,
 			harnessState: this._loadMergedHarnessState(),
 			genericMcpServers: this._mcpManager?.getEnabledGenericServers(),
+			...this._aboutThePersonOption(),
 		};
 		return buildSystemPrompt(this._baseSystemPromptOptions);
+	}
+
+	/** D-96: what Relay knows about the person, for a top-level session, while the client model is switched on. */
+	private _aboutThePersonOption(): { aboutThePerson?: string } {
+		if (this._rlmDepth !== 0 || !clientModelEnabled()) return {};
+		if (this._aboutThePerson === undefined) {
+			try {
+				this._aboutThePerson = sessionAboutThePerson(this._agentDir ?? getAgentDir(), this._cwd);
+			} catch {
+				this._aboutThePerson = "";
+			}
+		}
+		return this._aboutThePerson ? { aboutThePerson: this._aboutThePerson } : {};
 	}
 
 	private _refreshExtensionSystemPrompt(extensionPrompt: string, baseSnapshot: string): string {

@@ -49,6 +49,7 @@ import {
 	launchDaemonUpdateRestartCoordinator,
 	resolveDaemonUpdateRestartSocketPath,
 } from "../../cli/daemon-update-restart.js";
+import { runMeCommand } from "../../cli/me-command.js";
 import {
 	APP_NAME,
 	APP_TITLE,
@@ -92,6 +93,8 @@ import {
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
 import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
+import { chatLearnedLine, learnFromChat } from "../../core/client/chat.js";
+import { clientModelEnabled } from "../../core/client/switch.js";
 import { checkMcpServer } from "../../core/connections/mcp-probe.js";
 import { type ConnectionNotice, type NoticeWatcher, watchNotices } from "../../core/connections/notices.js";
 import { firstRunStepCode } from "../../core/counts/codes.js";
@@ -5738,6 +5741,13 @@ export class InteractiveMode {
 					this.editor.setText("");
 					return;
 				}
+				// D-96: "/me", what Relay knows about the person. It is a command only while the client model is on.
+				if (commandName === "me" && clientModelEnabled()) {
+					this.echoLocalCommand(text);
+					this.editor.setText("");
+					await this.handleMeCommand(commandArgs);
+					return;
+				}
 				// "/rewind", which /fork runs, plus the clone and tree verbs.
 				if (commandName === "rewind" && commandVerb.rest === undefined) {
 					if (commandVerb.word === "") {
@@ -6023,6 +6033,8 @@ export class InteractiveMode {
 						queueIfBusy: true,
 						images,
 					});
+					// D-96: what the person typed may say how they like to work. Read after the prompt is accepted.
+					this.noteClientWords(text);
 				} catch (error) {
 					// Generation guards editor ownership, not draft durability: a stale
 					// rejection must be retained rather than overwrite newer input or vanish.
@@ -11386,6 +11398,43 @@ ${interrupt ? `| \`${interrupt}\` | Interrupt current operation |\n` : ""}${shor
 		this.shortcutGuideContainer.addChild(new Spacer(1));
 		this.shortcutGuideContainer.addChild(new Markdown(hotkeys.trim(), 1, 1, this.getMarkdownThemeWithSettings()));
 		this.ui.requestRender();
+	}
+
+	/** D-96: `/me`, the same words as `relay me`, in the chat. */
+	private async handleMeCommand(args: string): Promise<void> {
+		const lines: string[] = [];
+		try {
+			await runMeCommand(args.split(/\s+/u).filter(Boolean), {
+				cwd: this.getCurrentCwd(),
+				command: "/me",
+				print: (line) => lines.push(line),
+			});
+		} catch (error) {
+			this.showError(error instanceof Error ? error.message : String(error));
+			return;
+		}
+		const [title, ...rest] = lines;
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(`${theme.bold(title ?? "")}\n${rest.join("\n")}`, 1, 0));
+		this.ui.requestRender();
+	}
+
+	/** D-96: learns what a message says about the person, and says so in one dim line. Never in the way. */
+	private noteClientWords(text: string): void {
+		if (!clientModelEnabled() || text.trimStart().startsWith("/")) return;
+		try {
+			const learned = learnFromChat(text, {
+				agentDir: getAgentDir(),
+				cwd: this.getCurrentCwd(),
+				...(this.connectionState?.sessionId ? { sessionId: this.connectionState.sessionId } : {}),
+			});
+			const line = chatLearnedLine(learned);
+			if (!line) return;
+			this.chatContainer.addChild(new Text(theme.fg("dim", line), 1, 0));
+			this.ui.requestRender();
+		} catch {
+			// What Relay knows about the person is never worth a failed message.
+		}
 	}
 
 	private handleHotkeysCommand(): void {

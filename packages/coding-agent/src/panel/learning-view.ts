@@ -9,6 +9,8 @@
  */
 
 import type { QueueFile } from "@relay/supervisor";
+import { clientModelEnabled } from "../core/client/switch.js";
+import { panelClientView } from "../core/client/view.js";
 import { DEFAULT_LEARNING_DAY_USD, DEFAULT_LEARNING_SESSION_USD } from "../core/learning/budget.js";
 import { prepareStore } from "../core/learning/proposals.js";
 import { learningGateOn } from "../core/learning/session.js";
@@ -76,6 +78,8 @@ export async function readLearningView(
 		...(gateOn ? gateView(harnessDir, learningSettings) : {}),
 		// D-94: reads only. What a send would carry, with every repository this machine works on kept out of it.
 		...(teachingEnabled() ? { share: { ...previewShare(agentDir, { repos }), words: [...SHARE_WORDS] } } : {}),
+		// D-96: what Relay knows about the person. Read only, and never part of what teaching shares.
+		...(clientModelEnabled() ? { client: panelClientView(agentDir, now) } : {}),
 	};
 }
 

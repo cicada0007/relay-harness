@@ -172,6 +172,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 	const ceiling = text(finished?.ceiling);
 	const model = text(started?.model);
 	const newModels = newModelsOf(started?.modelWatch);
+	const client = taskId ? [] : clientOf(started?.client);
 	const spendCapUsd = number(started?.spendCapUsd);
 	const deciderBudgetUsd = number(started?.deciderBudgetUsd);
 	const runReview = taskId
@@ -223,7 +224,23 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 					.map((task) => ({ id: task.id, title: shortTitle(task.title), status: task.status })),
 		timeline,
 		...(newModels.length > 0 ? { newModels } : {}),
+		...(client.length > 0 ? { client } : {}),
 	};
+}
+
+/** What `run.started` says went into the run's sessions of what Relay knows about the person (D-96). */
+function clientOf(value: unknown): string[] {
+	const used = typeof value === "object" && value !== null ? (value as { used?: unknown }).used : undefined;
+	return stringsOf(used);
+}
+
+function stringsOf(value: unknown): string[] {
+	return Array.isArray(value)
+		? value
+				.filter((line): line is string => typeof line === "string" && line.trim().length > 0)
+				.map((line) => line.replace(/\s+/gu, " ").trim().slice(0, 160))
+				.slice(0, 12)
+		: [];
 }
 
 /** The models `run.started` says wait for the exam (D-93), written only while model watch is on. */
@@ -805,6 +822,7 @@ async function planOf(queueDir: string, planId: string): Promise<ReportPlan | un
 				decider: record.decider,
 				costUsd: record.costUsd,
 				taskIds: record.taskIds,
+				...(record.followed && record.followed.length > 0 ? { followed: stringsOf(record.followed) } : {}),
 			}
 		: undefined;
 }

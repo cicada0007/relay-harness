@@ -53,6 +53,12 @@ export interface ReportData {
 	 * the exam (D-93). Only while model watch is on: the run's start records them.
 	 */
 	newModels?: string[];
+	/**
+	 * What Relay knows about the person that went into the run's sessions (D-96), in the run report's words: "keep pull
+	 * requests small, as you prefer". Only while the client model is on: the run's start records them. Only the run
+	 * report says them; a task's report and its pull request never do.
+	 */
+	client?: string[];
 }
 
 /**
@@ -298,6 +304,8 @@ export interface ReportPlan {
 	decider: string;
 	costUsd: number;
 	taskIds: string[];
+	/** What the Decider said it followed of what Relay knows about the person (D-96). */
+	followed?: string[];
 }
 
 export interface DatedLine {

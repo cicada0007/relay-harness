@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 3,
-	"hash": "36309566d9327f4a1f5081beaef2d1dd2f212224fc49ccb82abb4a4a0b874e52",
+	"version": 4,
+	"hash": "248a9af8fcc0182fe9c33cececc73a9bd69eadd557270671f60b53148bdb1371",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -219,6 +219,22 @@
 			"symbol": "AGENT_STATUS_SYSTEM_PROMPT",
 			"chars": 895,
 			"sha256": "d2f72f4d9cb21e9a6ee6795e5a872e1f663c959dd3b09e7010157edb04c8ec12"
+		},
+		{
+			"id": "client.session",
+			"words": "About the person: what Relay knows about the person it works for, at most 600 characters of its surest facts, after the project's own instructions in a top-level session's system prompt, while the client model is on (D-96).",
+			"file": "packages/coding-agent/src/core/client/block.ts",
+			"symbol": "aboutThePersonBlock",
+			"chars": 223,
+			"sha256": "de7efe8a07d23096562cc021b41922158301c53aaad10ec91c4a8b0e793ad405"
+		},
+		{
+			"id": "client.plan",
+			"words": "About the person for the planner: the same facts after the Decider's planning instructions, and a request to say which shaped the plan (D-96).",
+			"file": "packages/coding-agent/src/core/client/block.ts",
+			"symbol": "aboutThePersonBlock",
+			"chars": 316,
+			"sha256": "6c98b96a49fa980dab5afecd1131d8837b85c4c2836ac91246f3afb5dd39a5b1"
 		}
 	],
 	"skills": [
@@ -549,7 +565,8 @@
 				"session.base",
 				"session.delegation",
 				"tool.ipython",
-				"session.continue"
+				"session.continue",
+				"client.session"
 			]
 		},
 		{
@@ -566,7 +583,8 @@
 			"words": "The queue's Decider splits a request into tasks, each with done-criteria, a size, a risk and a kind.",
 			"runsOn": "the decider tier",
 			"prompts": [
-				"queue.plan"
+				"queue.plan",
+				"client.plan"
 			]
 		},
 		{
@@ -589,7 +607,8 @@
 				"queue.checkedPlan",
 				"session.base",
 				"tool.ipython",
-				"tool.askDecider"
+				"tool.askDecider",
+				"client.session"
 			]
 		},
 		{

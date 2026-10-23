@@ -35,6 +35,8 @@ export interface BuildSystemPromptOptions {
 	harnessState?: HarnessState;
 	/** Enabled user-configured servers available through the generic kernel MCP API. */
 	genericMcpServers?: string[];
+	/** What Relay knows about the person it works for (D-96): the client model's "About the person" block. */
+	aboutThePerson?: string;
 }
 
 /** Build the system prompt with tools, guidelines, and context */
@@ -83,6 +85,7 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
 				prompt += `## ${filePath}\n\n${content}\n\n`;
 			}
 		}
+		prompt += aboutThePersonSection(options.aboutThePerson);
 
 		// Append skills section only when the model has a way to inspect skill files.
 		const customPromptHasFileAccess =
@@ -165,6 +168,7 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
 			prompt += `## ${filePath}\n\n${content}\n\n`;
 		}
 	}
+	prompt += aboutThePersonSection(options.aboutThePerson);
 
 	// Append skills section only when the model has a way to inspect skill files.
 	const hasFileAccess = tools.includes("ipython") || tools.includes("bash");
@@ -177,6 +181,12 @@ export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
 	}
 
 	return prompt;
+}
+
+/** D-96: the "About the person" block, after the project's own instructions; nothing when Relay knows nothing. */
+function aboutThePersonSection(block: string | undefined): string {
+	const text = block?.trim();
+	return text ? `\n\n${text}\n` : "";
 }
 
 function formatGenericMcpGuidance(servers: string[] | undefined): string {

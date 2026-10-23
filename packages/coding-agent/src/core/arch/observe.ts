@@ -31,6 +31,7 @@ import {
 import { AGENT_STATUS_SYSTEM_PROMPT } from "../../modes/daemon/daemon-session-summarizer.js";
 import { FIRST_RUN_SPEND_CAP } from "../../modes/interactive/onboarding-steps.js";
 import { DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT } from "../autonomous.js";
+import { standInAboutThePerson } from "../client/block.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
 import { buildRlmPrompt, buildSubagentGuidance } from "../prompts/rlm.js";
 import { ASK_DECIDER_TOOL, askDeciderTool } from "../queue/consults.js";
@@ -453,6 +454,20 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 			file: "packages/coding-agent/src/modes/daemon/daemon-session-summarizer.ts",
 			symbol: "AGENT_STATUS_SYSTEM_PROMPT",
 			text: () => AGENT_STATUS_SYSTEM_PROMPT,
+		},
+		{
+			id: "client.session",
+			words: "About the person: what Relay knows about the person it works for, at most 600 characters of its surest facts, after the project's own instructions in a top-level session's system prompt, while the client model is on (D-96).",
+			file: `${CA}/client/block.ts`,
+			symbol: "aboutThePersonBlock",
+			text: () => standInAboutThePerson("session"),
+		},
+		{
+			id: "client.plan",
+			words: "About the person for the planner: the same facts after the Decider's planning instructions, and a request to say which shaped the plan (D-96).",
+			file: `${CA}/client/block.ts`,
+			symbol: "aboutThePersonBlock",
+			text: () => standInAboutThePerson("plan"),
 		},
 	];
 	return catalogue.map(({ text, ...entry }) => {

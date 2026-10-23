@@ -315,6 +315,11 @@ export interface TaskAdaptation {
 		tiers: Partial<Record<WorkerTier, AdaptationTierRecord>>;
 		/** The task's spend limit per attempt, when it has one. */
 		limitUsd?: number;
+		/**
+		 * What the person said a task should cost, when they said so (D-96), which the adapter read as a limit. Kept here;
+		 * the reasons only say the choice kept to their usual budget.
+		 */
+		habitUsd?: number;
 	};
 	/** The relay.arch its defaults and thresholds came from. */
 	arch: { version: number; hash: string };
