@@ -318,8 +318,14 @@ export async function writeRunReport(input: {
 		...(input.error ? { error: input.error } : {}),
 		readLearning: async (task) => readTaskLearning(task.sessionFile, input.startedAt),
 		// D-71: a run that ended with the machine waiting for a sign-in says so first; the next run waits for it.
-		...(spendGateHolds(spendGateState()) ? { needsFirst: [spendGateNeedsYou()] } : {}),
+		...signInNeedsYou(),
 	});
+}
+
+/** The run report's first Needs you item while a new run would wait for a sign-in (D-71, and D-81 when it is on). */
+function signInNeedsYou(): { needsFirst?: string[] } {
+	const gate = spendGateState();
+	return spendGateHolds(gate) ? { needsFirst: [spendGateNeedsYou(gate.rule)] } : {};
 }
 
 /**

@@ -1,4 +1,8 @@
 import { APP_NAME } from "../config.js";
+import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
+
+/** Sign in first (D-81) changes when Relay asks for the account, so the help says what this process does. */
+const SIGN_IN_FIRST = signInFirstEnabled();
 
 export interface CommandSpec {
 	path: readonly string[];
@@ -21,7 +25,9 @@ const PANEL_DESCRIPTION = `Starts a small server on 127.0.0.1 and opens a link t
 export const SIGN_IN_FORMS: readonly (readonly [command: string, what: string])[] = [
 	[
 		`${APP_NAME} login`,
-		"Your Relay account on relayevals.com: your plan and machines. Free; asked for after $20 of work on a machine.",
+		SIGN_IN_FIRST
+			? "Your Relay account on relayevals.com: your plan and machines. Free; asked for before you start."
+			: "Your Relay account on relayevals.com: your plan and machines. Free; asked for after $20 of work on a machine.",
 	],
 	[`${APP_NAME} login claude`, "Your Claude Pro or Max plan, to run Claude models on it."],
 	[`/login inside ${APP_NAME}`, "A model provider: an API key, or a sign-in such as OpenAI Codex."],
@@ -441,8 +447,12 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["login"],
 		usage: "login [claude]",
-		summary: "Sign this machine in to your Relay account (free; asked for after $20 of work)",
-		description: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
+		summary: SIGN_IN_FIRST
+			? "Sign this machine in to your Relay account (free; asked for before you start)"
+			: "Sign this machine in to your Relay account (free; asked for after $20 of work)",
+		description: SIGN_IN_FIRST
+			? `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub, Google or Agent ID on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it before you start; a machine that already used Relay has seven days. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`
+			: `${SIGN_INS_BLOCK}\n\n${APP_NAME} login opens the sign-in page on relayevals.com with a one-time code, for approving with GitHub on this or any other device. It links this machine to your account, so your plan and machines show up at relayevals.com. It is free, and Relay asks for it once this machine has done $20 of model work, counted on the machine. Signed in or not, Relay sends only anonymous counts; see relayevals.com/privacy. A script or CI is told what to run instead. ${APP_NAME} logout signs the Relay account out; /logout inside ${APP_NAME} removes a model provider's sign-in.`,
 		examples: ["login", "login claude"],
 	},
 	{
