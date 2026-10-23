@@ -8780,6 +8780,7 @@ export class AgentSession {
 				throw new RefineSkippedError("Refinement skipped by extension");
 			}
 			if (result?.proposal !== undefined) {
+				if (planMark) planMark.via = "extension";
 				return this._markPlan(
 					{
 						proposal: normalizeRefinementProposal(result.proposal),
@@ -8870,7 +8871,6 @@ export class AgentSession {
 
 	private _proposalVia(options: { rollbackId?: string }, trigger: "manual" | "auto"): ProposalVia {
 		if (options.rollbackId) return "rollback";
-		if (this._extensionRunner.hasHandlers("session_before_refine")) return "extension";
 		return trigger === "auto" ? "auto-refine" : "refine";
 	}
 

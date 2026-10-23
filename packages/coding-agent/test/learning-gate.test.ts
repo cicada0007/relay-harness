@@ -210,6 +210,7 @@ describe("taint", () => {
 		expect(kinds("import requests\nrequests.get(url)")).toEqual(["web"]);
 		expect(kinds("bash('curl -s https://example.com')")).toEqual(["web"]);
 		expect(kinds("import imaplib")).toEqual(["email"]);
+		expect(kinds("bash('ssh -p 2222 deploy@example.com cat log')")).toEqual(["web"]);
 		expect(kinds("await mcp.call('linear', 'list_issues')")).toEqual(["mcp"]);
 		expect(kinds("print(open('/tmp/notes.txt').read())")).toEqual(["outside-file"]);
 		expect(kinds("bash('cat ../other-repo/secrets.md')")).toEqual(["outside-file"]);
@@ -221,6 +222,14 @@ describe("taint", () => {
 		expect(classifyToolCall("ipython", { code: "open('/work/repo/README.md')" }, context)).toEqual([]);
 		expect(classifyToolCall("ipython", { code: "open('/usr/share/dict/words')" }, context)).toEqual([]);
 		expect(classifyToolCall("ask_decider", { question: "which file?" }, context)).toEqual([]);
+		// Words and routes are not reads: a string that says "pull requests", an API route, an email address.
+		expect(
+			classifyToolCall(
+				"ipython",
+				{ code: "msg = 'review the pull requests'\nroute = '/api/v1/users'\nto = 'me@gmail.com'" },
+				context,
+			),
+		).toEqual([]);
 	});
 
 	it("marks the whole session when the code cannot tell what was read", () => {

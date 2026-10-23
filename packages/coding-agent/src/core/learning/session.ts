@@ -157,6 +157,9 @@ export class SessionLearning {
 			atStart.push({ kind: "agent", how: "session", what: "its parent's words, as a subagent" });
 		}
 		if (atStart.length > 0 && this.taint.seq === 0) this.taint.add(atStart, {}, this.now());
+		// Written from the start, clean or not, so a proposal the kernel leaves in the inbox can be told apart from one
+		// whose session nobody can name.
+		else this.taint.persist();
 	}
 
 	get harnessDir(): string {

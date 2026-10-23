@@ -82,23 +82,29 @@ const SHELL_PATTERNS: ReadonlyArray<{ pattern: RegExp; kind: UntrustedKind; what
 	{ pattern: /\bgh\s+pr\b/u, kind: "pr", what: "a pull request or its comments through `gh pr`" },
 	{ pattern: /\bgh\s+(api|search|gist|discussion|release)\b/u, kind: "web", what: "GitHub through `gh`" },
 	{ pattern: /\b(curl|wget|lynx|w3m|httpie|aria2c)\b/u, kind: "web", what: "a web page" },
-	{ pattern: /\b(ssh|scp|sftp)\s/u, kind: "web", what: "another machine through ssh" },
-	{ pattern: /\b(mailx?|mutt|sendmail|fetchmail|offlineimap|himalaya)\s/u, kind: "email", what: "email" },
+	{ pattern: /\b(?:ssh|scp|sftp)\s[^\n'"]*?[\w.-]+@[\w.-]+/u, kind: "web", what: "another machine through ssh" },
+	{ pattern: /\b(mailx|mutt|sendmail|fetchmail|offlineimap|himalaya)\b/u, kind: "email", what: "email" },
 ];
 
 const PYTHON_PATTERNS: ReadonlyArray<{ pattern: RegExp; kind: UntrustedKind; what: string }> = [
+	// An import, or a call on a client the kernel kept from an earlier cell. A word in a string is not a read.
 	{
 		pattern:
-			/\b(requests|httpx|aiohttp|urllib3?|http\.client|websockets?|playwright|selenium|webbrowser|mechanize|scrapy|feedparser|pycurl)\b/u,
+			/(?:^|\n)\s*(?:import|from)\s+(?:requests|httpx|aiohttp|urllib|urllib3|http\.client|websockets?|playwright|selenium|webbrowser|mechanize|scrapy|feedparser|pycurl)\b|\b(?:requests|httpx|aiohttp|urllib\.request)\.(?:get|post|put|patch|request|urlopen|stream|Client|AsyncClient|ClientSession|Session)\b/u,
 		kind: "web",
 		what: "the web from Python",
 	},
-	{ pattern: /\bwebsearch\b/u, kind: "web", what: "web search results" },
-	{ pattern: /\bbrowser\s*\./u, kind: "web", what: "a web page through the browser" },
-	{ pattern: /\b(mcp|McpIntegration)\s*[.(]/u, kind: "mcp", what: "MCP tool output" },
-	{ pattern: /\b(smtplib|imaplib|poplib|agentmail|exchangelib|gmail)\b/u, kind: "email", what: "email" },
-	{ pattern: /\blinear\s*\./u, kind: "issue", what: "issue text from Linear" },
-	{ pattern: /\bnotion\s*\./u, kind: "web", what: "pages from Notion" },
+	{ pattern: /\bwebsearch\.[a-z_]+\s*\(|(?:import|from)\s+websearch\b/u, kind: "web", what: "web search results" },
+	{ pattern: /\bbrowser\.[a-z_]+\s*\(/u, kind: "web", what: "a web page through the browser" },
+	{ pattern: /\bmcp\.[a-z_]+\s*\(|\bMcpIntegration\b/u, kind: "mcp", what: "MCP tool output" },
+	{
+		pattern:
+			/(?:^|\n)\s*(?:import|from)\s+(?:smtplib|imaplib|poplib|agentmail|exchangelib)\b|\bagentmail\.[a-z_]+\s*\(/u,
+		kind: "email",
+		what: "email",
+	},
+	{ pattern: /\blinear\.[a-z_]+\s*\(/u, kind: "issue", what: "issue text from Linear" },
+	{ pattern: /\bnotion\.[a-z_]+\s*\(/u, kind: "web", what: "pages from Notion" },
 ];
 
 /** Code that decides what it runs while it runs. What it reads cannot be told from the cell, so the session is marked. */
@@ -157,6 +163,8 @@ function outsidePaths(text: string, context: TaintContext): string[] {
 	for (const match of text.matchAll(PATH_TOKEN)) {
 		const token = match[1];
 		if (!token || token === "/" || token === "~/" || token.startsWith("//")) continue;
+		// An absolute path whose first folder this machine does not have is a route or a pattern, not a file.
+		if (token.startsWith("/") && !existsSync(`/${token.split("/")[1] ?? ""}`)) continue;
 		if (isOutside(token, context) && !paths.includes(token)) paths.push(token);
 		if (paths.length >= 5) break;
 	}

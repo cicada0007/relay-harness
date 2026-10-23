@@ -771,7 +771,8 @@ export function recordUse(
 	use: { sessionId?: string; task?: ProposalTask },
 	now = Date.now(),
 ): void {
-	if (keys.length === 0) return;
+	// Only a use in a queue task can show a lesson helped, so only those are kept.
+	if (keys.length === 0 || !use.task?.queueDir) return;
 	try {
 		mkdirSync(proposalsDir(harnessDir), { recursive: true });
 		appendFileSync(
