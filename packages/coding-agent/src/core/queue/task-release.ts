@@ -72,10 +72,12 @@ export function currentCatalogIdentity(agentDir: string = getAgentDir()): TaskRe
 /** The lessons a task's sessions are given, as they were read when it started. */
 export interface LessonsSnapshot {
 	version: 1;
-	/** SHA-256 of `state` as canonical JSON: what is given, and the file's name. */
+	/** SHA-256 of `state` as canonical JSON: everything given, and the file's name. */
 	sha256: string;
+	/** The lessons' hash as `listActiveLessons` gives it (`activeLessonsHash`). */
+	hash: string;
 	mode: LearningMode;
-	/** `kind:id` of each lesson, sorted. */
+	/** `kind:id` of each lesson, the store's own ids, in `listActiveLessons`'s order. */
 	ids: string[];
 	/** The global harness state as a session in `mode` reads it: entries and recent refinements. */
 	state: HarnessState;
@@ -84,15 +86,57 @@ export interface LessonsSnapshot {
 /** The global lessons a session in `mode` would be given now, read through the same gate a session reads them through. */
 export function lessonsSnapshot(mode: LearningMode, agentDir: string = getAgentDir()): LessonsSnapshot {
 	const state = new LearningStoreGate(mode).load(getGlobalHarnessStateDir(agentDir), "global");
+	const active = activeLessonsHash(state);
 	return {
 		version: 1,
 		sha256: sha256(canonicalJson(state)),
+		hash: active.hash,
 		mode,
-		ids: Object.entries(state.entries)
-			.flatMap(([kind, records]) => Object.keys(records).map((id) => `${kind}:${id}`))
-			.sort(),
+		ids: active.lessons.map((lesson) => lesson.key),
 		state,
 	};
+}
+
+/**
+ * THE LESSONS' HASH AS THE LEARNING GATE NAMES IT (D-90's `listActiveLessons`, PR #216, not on main yet): each lesson's
+ * hash over what it tells a session (kind, id, title, content, path, reference, arguments), then one over the list of
+ * `[kind:id, hash]` in key order. Computed the same way here, so a pin and `listActiveLessons` agree on the same lessons;
+ * once #216 is merged, the snapshot should take its ids and hash from `listActiveLessons` instead.
+ */
+export function activeLessonsHash(state: HarnessState): {
+	lessons: Array<{ key: string; hash: string }>;
+	hash: string;
+} {
+	const lessons = Object.entries(state.entries).flatMap(([kind, records]) =>
+		Object.entries(records).map(([id, entry]) => ({
+			key: `${kind}:${id}`,
+			hash: lessonHash({ ...entry, kind, id }),
+		})),
+	);
+	lessons.sort((left, right) => left.key.localeCompare(right.key));
+	const text = canonicalJson(lessons.map((lesson) => [lesson.key, lesson.hash]));
+	return { lessons, hash: lessonHash({ kind: "memory", id: "lessons", title: "", content: text }) };
+}
+
+function lessonHash(entry: {
+	kind: string;
+	id: string;
+	title: string;
+	content: string;
+	path?: string;
+	reference?: Record<string, unknown>;
+	arguments?: Record<string, unknown>;
+}): string {
+	const text = canonicalJson({
+		kind: entry.kind,
+		id: entry.id,
+		title: entry.title,
+		content: entry.content,
+		path: entry.path ?? "general",
+		reference: entry.reference ?? {},
+		arguments: entry.arguments ?? {},
+	});
+	return `sha256:${sha256(text)}`;
 }
 
 export function pinnedLessonsPath(queueDir: string, sha: string): string {
@@ -239,7 +283,7 @@ export class QueueReleasePinning implements ReleasePinning {
 			version: running.version,
 			build: running.build,
 			catalog,
-			lessons: { count: lessons.ids.length, sha256: lessons.sha256, mode: lessons.mode },
+			lessons: { count: lessons.ids.length, sha256: lessons.sha256, hash: lessons.hash, mode: lessons.mode },
 			...(model ? { model } : {}),
 			pinnedAt: (this.options.now ?? Date.now)(),
 			attempt,

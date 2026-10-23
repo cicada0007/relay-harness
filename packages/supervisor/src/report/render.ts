@@ -737,7 +737,7 @@ export function releaseLines(data: ReportData): string[] {
 		if (!release) {
 			continue;
 		}
-		const words = `Relay ${release.version}, build ${release.build}, ${plural(release.lessons, "lesson")} (sha256 ${release.lessonsSha256.slice(0, 12)})`;
+		const words = `Relay ${release.version}, build ${release.build}, ${plural(release.lessons, "lesson")} (sha256 ${release.lessonsHash.replace(/^sha256:/u, "").slice(0, 12)})`;
 		groups.set(words, [...(groups.get(words) ?? []), task.id]);
 	}
 	const single = groups.size === 1 && data.tasks.every((task) => task.release);

@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR, VERSION } from "../src/config.js";
 import type { ModelCatalogView } from "../src/core/model-catalog-cache.js";
 import {
+	activeLessonsHash,
 	applyPinnedModel,
 	canonicalJson,
 	catalogIdentity,
@@ -159,6 +160,98 @@ describe("the release identity", () => {
 		expect(lessonsSnapshot("off", agentDir)).toMatchObject({ ids: [], mode: "off" });
 	});
 
+	it("names the lessons with the ids and hash the learning gate's listActiveLessons gives (PR #216)", () => {
+		// The state, ids and hashes below were computed with #216's own core/learning/hash.ts, so the two agree.
+		const state = {
+			schema: 1,
+			entries: {
+				prompt: {},
+				memory: {
+					b: {
+						id: "b",
+						kind: "memory",
+						title: "Lesson b",
+						content: "Content of b — naïve café",
+						path: "general",
+						scope: "global",
+						reference: {},
+						arguments: {},
+						metadata: {
+							note: "ignored",
+						},
+						source: "refine",
+						created_at: "2026-10-01T09:00:00.000Z",
+						updated_at: "2026-10-02T09:00:00.000Z",
+						version: 3,
+					},
+					B: {
+						id: "B",
+						kind: "memory",
+						title: "Lesson B",
+						content: "Content of B — naïve café",
+						path: "deploy",
+						scope: "global",
+						reference: {},
+						arguments: {},
+						metadata: {
+							note: "ignored",
+						},
+						source: "refine",
+						created_at: "2026-10-01T09:00:00.000Z",
+						updated_at: "2026-10-02T09:00:00.000Z",
+						version: 3,
+					},
+				},
+				skill: {
+					run_tests: {
+						id: "run_tests",
+						kind: "skill",
+						title: "Lesson run_tests",
+						content: "Content of run_tests — naïve café",
+						path: "general",
+						scope: "global",
+						reference: {
+							module: "x",
+							fn: "y",
+						},
+						arguments: {
+							z: 1,
+							a: [
+								2,
+								{
+									c: 3,
+									b: null,
+								},
+							],
+						},
+						metadata: {
+							note: "ignored",
+						},
+						source: "refine",
+						created_at: "2026-10-01T09:00:00.000Z",
+						updated_at: "2026-10-02T09:00:00.000Z",
+						version: 3,
+					},
+				},
+				subagent: {},
+			},
+			refinements: [],
+		} as unknown as HarnessState;
+		saveHarnessState(join(agentDir, "harness"), state);
+		const snapshot = lessonsSnapshot("on", agentDir);
+
+		expect(snapshot.ids).toEqual(["memory:b", "memory:B", "skill:run_tests"]);
+		expect(activeLessonsHash(snapshot.state)).toEqual({
+			lessons: [
+				{ key: "memory:b", hash: "sha256:9444c225fa8f81eb6fa94d85f2cc9213a48bfd7c4c8147979d85be376e1e31b2" },
+				{ key: "memory:B", hash: "sha256:f0f40305ba4d589f5bce332d97c3f3a1d2da282386b950533bb2f967617eae98" },
+				{ key: "skill:run_tests", hash: "sha256:d63e1da4651e6a402c32f4b80d387c601724284930367bab367ae4ce0b4b5cfe" },
+			],
+			hash: "sha256:572f360b9852c431829ef6b4a4438bc6bb878ce32c918a25c2863c4aced63fdc",
+		});
+		expect(snapshot.hash).toBe("sha256:572f360b9852c431829ef6b4a4438bc6bb878ce32c918a25c2863c4aced63fdc");
+	});
+
 	it("is the same release for every task pinned on the same Relay, catalogue and lessons", async () => {
 		saveHarnessState(join(agentDir, "harness"), lessons(lesson("a", "Deploys are manual.")));
 		const pinning = new QueueReleasePinning({ queueDir, agentDir, enforced: false, now: () => 5 });
@@ -172,7 +265,12 @@ describe("the release identity", () => {
 			version: VERSION,
 			build: runningRelease().build,
 			catalog: { source: "bundled", pricesAsOf: MODEL_PRICES_AS_OF },
-			lessons: { count: 1, sha256: expect.stringMatching(/^[0-9a-f]{64}$/u), mode: "on" },
+			lessons: {
+				count: 1,
+				sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+				hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/u),
+				mode: "on",
+			},
 			pinnedAt: 5,
 			attempt: 1,
 		});

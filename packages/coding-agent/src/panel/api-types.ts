@@ -1835,7 +1835,8 @@ export interface SelfDoing extends SelfSourced {
 export interface SelfRelease extends SelfSourced {
 	version: string;
 	build: string;
-	lessons: { count: number; sha256: string };
+	/** `hash` is the lessons' hash as the learning gate names a set; `sha256` names the file that keeps them. */
+	lessons: { count: number; sha256: string; hash: string };
 	/** Attempts that started on a different release. */
 	mismatches: number;
 }

@@ -624,7 +624,7 @@ describe("Relay's self record (D-77)", () => {
 				version: "0.6.121",
 				build: "v0.6.121-3-g4eb70c6",
 				catalog: { source: "bundled", pricesAsOf: "2026-10-01" },
-				lessons: { count: 1, sha256: "c".repeat(64), mode: "on" },
+				lessons: { count: 1, sha256: "c".repeat(64), hash: `sha256:${"d".repeat(64)}`, mode: "on" },
 				pinnedAt: 1_000,
 				attempt: 1,
 				mismatches: [{ attempt: 2, at: 2_000, version: "0.6.122", build: "release-0.6.122" }],
@@ -638,7 +638,7 @@ describe("Relay's self record (D-77)", () => {
 		expect(on.doing[0]?.release).toEqual({
 			version: "0.6.121",
 			build: "v0.6.121-3-g4eb70c6",
-			lessons: { count: 1, sha256: "c".repeat(64) },
+			lessons: { count: 1, sha256: "c".repeat(64), hash: `sha256:${"d".repeat(64)}` },
 			mismatches: 1,
 			source: tildePath(join(dir, "queue.json")),
 			at: 1_000,

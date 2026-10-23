@@ -459,7 +459,7 @@ function releaseOf(file: QueueFile, taskId: string, source: string): SelfRelease
 	return {
 		version: pinned.version,
 		build: pinned.build,
-		lessons: { count: pinned.lessons.count, sha256: pinned.lessons.sha256 },
+		lessons: { count: pinned.lessons.count, sha256: pinned.lessons.sha256, hash: pinned.lessons.hash },
 		mismatches: pinned.mismatches?.length ?? 0,
 		source,
 		at: pinned.pinnedAt,

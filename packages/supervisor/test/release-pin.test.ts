@@ -50,7 +50,7 @@ class FakePinning implements ReleasePinning {
 			version: this.version,
 			build: this.build,
 			catalog: { source: "bundled", pricesAsOf: "2026-10-01" },
-			lessons: { count: 2, sha256: "a".repeat(64), mode: "on" },
+			lessons: { count: 2, sha256: "a".repeat(64), hash: `sha256:${"a".repeat(64)}`, mode: "on" },
 			pinnedAt: 1,
 			attempt,
 		};
@@ -394,7 +394,12 @@ describe("releaseLines", () => {
 	const task = (id: string, release?: ReportTask["release"]): ReportTask =>
 		({ id, ...(release ? { release } : {}) }) as ReportTask;
 	const data = (tasks: ReportTask[]): ReportData => ({ tasks }) as ReportData;
-	const one = { version: "0.6.121", build: "v0.6.121-3-g4eb70c6", lessons: 1, lessonsSha256: "b".repeat(64) };
+	const one = {
+		version: "0.6.121",
+		build: "v0.6.121-3-g4eb70c6",
+		lessons: 1,
+		lessonsHash: `sha256:${"b".repeat(64)}`,
+	};
 
 	it("is one line when every task ran on one release, and one per release otherwise", () => {
 		expect(releaseLines(data([task("t0001", one)]))).toEqual([

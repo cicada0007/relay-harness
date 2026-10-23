@@ -243,7 +243,7 @@ const SAMPLES: Record<string, PanelEvent> = {
 		version: "0.6.121",
 		build: "v0.6.121-3-g4eb70c6",
 		catalog: { source: "bundled", pricesAsOf: "2026-10-01" },
-		lessons: { count: 4, sha256: "a".repeat(64), mode: "on" },
+		lessons: { count: 4, sha256: "a".repeat(64), hash: `sha256:${"b".repeat(64)}`, mode: "on" },
 		model: "p/worker",
 		taskId: "t0001",
 	}),

@@ -136,7 +136,8 @@ export interface ReportRelease {
 	version: string;
 	build: string;
 	lessons: number;
-	lessonsSha256: string;
+	/** `sha256:…`, as the learning gate names a set of lessons. */
+	lessonsHash: string;
 }
 
 export interface ReportAttempt {

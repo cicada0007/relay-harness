@@ -246,6 +246,8 @@ export interface TaskRelease {
 		count: number;
 		/** SHA-256 of the lessons as they are given, which also names the file that keeps them. */
 		sha256: string;
+		/** The lessons' hash as the learning gate names a set (`sha256:…`), comparable with its `listActiveLessons`. */
+		hash: string;
 		mode: string;
 	};
 	/** What the catalogue said about the task's model when the task started. */
