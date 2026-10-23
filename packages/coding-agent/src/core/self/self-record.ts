@@ -13,6 +13,9 @@
  * the network waits at most `timeoutMs`, and a part that fails never stops the others.
  *
  * It has no command of its own. The panel serves it at `GET /api/self?path=<repository>`, and Home will render it.
+ *
+ * While the self model is on (D-91, `RELAY_SELF_MODEL`) it also says what Relay is (the relay.arch it was built with),
+ * how well it does each kind of task on this computer, and what it cannot measure yet (`self-model.ts`).
  */
 
 import { stat } from "node:fs/promises";

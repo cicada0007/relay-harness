@@ -24,6 +24,7 @@
 
 - After code changes (not documentation changes): `npm run check` (get full output, no tail). Fix all errors, warnings, and infos before committing.
 - Note: `npm run check` does not run tests.
+- Relay's architecture is `relay.arch.json` (D-91). After changing a prompt, a shipped skill, or a value relay.arch reads from the code, run `npm run arch`, which records a new version; `npm run check` fails until relay.arch matches the code. A value the schema marks "Set here" (model tiers, the suitability table, the request check's limits, sub-agent defaults) is changed in `relay.arch.json`, then `npm run arch`, never in the code.
 - NEVER run: `npm run dev`, `npm run build`, `npm test`
 - Only run specific tests if user instructs: `npx tsx ../../node_modules/vitest/dist/cli.js --run test/specific.test.ts`
 - Run tests from the package root, not the repo root.

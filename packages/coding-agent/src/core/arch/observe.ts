@@ -10,8 +10,9 @@
  * module. A queue rule is tied to the code that carries it by the hash of that code's source text.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -217,7 +218,7 @@ function shippedPythonSkills(root: string): string[] {
 		.flatMap((entry) => {
 			try {
 				return readdirSync(join(skills, entry.name, "src"), { withFileTypes: true })
-					.filter((child) => child.isDirectory() && !JUNK.has(child.name))
+					.filter((child) => child.isDirectory() && !isJunk(child.name))
 					.map((child) => child.name);
 			} catch {
 				return [];
@@ -458,15 +459,22 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 /** What a skill folder can hold that is not the skill: caches, virtual environments and lock files a build leaves. */
 const JUNK = new Set(["__pycache__", ".venv", "node_modules", ".DS_Store", "uv.lock"]);
 
+function isJunk(name: string): boolean {
+	return JUNK.has(name) || name.endsWith(".pyc") || name.endsWith(".egg-info");
+}
+
 function observeSkills(root: string): Observed["skills"] {
 	const skillsDir = join(root, "packages/coding-agent/skills");
+	const tracked = trackedFiles(root, "packages/coding-agent/skills");
 	return readdirSync(skillsDir, { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
 		.map((entry) => entry.name)
 		.sort()
 		.map((name) => {
 			const dir = join(skillsDir, name);
-			const files = filesUnder(dir).sort();
+			const files = (
+				tracked ? tracked.filter((file) => file.startsWith(`${dir}/`) && existsSync(file)) : filesUnder(dir)
+			).sort();
 			const hash = createHash("sha256");
 			for (const file of files) {
 				hash.update(relative(dir, file).split("\\").join("/"));
@@ -483,9 +491,21 @@ function observeSkills(root: string): Observed["skills"] {
 		});
 }
 
+/** The files git tracks under `dir`, as absolute paths, so what a build or a test left there is not counted. */
+function trackedFiles(root: string, dir: string): string[] | undefined {
+	try {
+		const listed = execFileSync("git", ["ls-files", "-z", "--", dir], { cwd: root, encoding: "utf8" });
+		const files = listed.split("\0").filter(Boolean);
+		return files.length > 0 ? files.map((file) => join(root, file)) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Without git: every file under `dir` but what builds and tests leave. */
 function filesUnder(dir: string): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-		if (JUNK.has(entry.name) || entry.name.endsWith(".pyc") || entry.name.endsWith(".egg-info")) return [];
+		if (isJunk(entry.name)) return [];
 		const path = join(dir, entry.name);
 		return entry.isDirectory() ? filesUnder(path) : entry.isFile() ? [path] : [];
 	});
