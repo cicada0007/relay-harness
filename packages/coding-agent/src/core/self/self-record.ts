@@ -34,6 +34,7 @@ import {
 } from "@relay/supervisor";
 import { VERSION } from "../../config.js";
 import type {
+	SelfAboutYou,
 	SelfBranch,
 	SelfDoing,
 	SelfKnows,
@@ -54,6 +55,7 @@ import { latestGates } from "../../panel/repos-view.js";
 import { computeSpend, type PanelState, startOfUtcDay, tildePath } from "../../panel/state.js";
 import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.js";
 import { listLearning } from "../refinement/learning-store.js";
+import { aboutYouPath, readAboutYou, toSelfAboutYou } from "./about-you.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -73,6 +75,8 @@ export interface SelfSources {
 	suggestions: TaskSuggestions;
 	/** What GitHub last said, so a read that fails can give the counts it last gave and when. */
 	memory?: SelfMemory;
+	/** Whether to read the person's About you record (D-82): only while the Relay window is on. */
+	aboutYou?: boolean;
 	timeoutMs?: number;
 	now?: () => number;
 }
@@ -145,7 +149,7 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 					parts: ["doing", "needsYou", "lately"],
 				},
 			];
-	const [branch, lookingAt, doing, needsYou, lately, worthDoing, knows] = await Promise.all([
+	const [branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou] = await Promise.all([
 		guarded(["branch"], `git in ${tildePath(repoPath)}`, undefined, () => readBranch(context)),
 		guarded(["lookingAt"], tildePath(identity.path), [], () => readLookingAt(context)),
 		guarded(["doing"], tildePath(join(dir, "queue.json")), [], () => readDoing(context)),
@@ -155,6 +159,9 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		guarded(["knows"], "refine's saved lessons", { lessons: [], source: "refine's saved lessons", at: now }, () =>
 			readKnows(context),
 		),
+		sources.aboutYou
+			? guarded(["aboutYou"], tildePath(aboutYouPath(sources.agentDir)), undefined, () => readAboutYouPart(context))
+			: Promise.resolve<Part<SelfAboutYou | undefined>>({ value: undefined, unread: [] }),
 	]);
 	return {
 		project: projectOf(context),
@@ -167,9 +174,10 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		lately: lately.value,
 		worthDoing: worthDoing.value,
 		knows: knows.value,
+		...(aboutYou.value ? { aboutYou: aboutYou.value } : {}),
 		unread: [
 			...noQueue,
-			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows].flatMap((part) => part.unread),
+			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou].flatMap((part) => part.unread),
 		],
 	};
 }
@@ -607,6 +615,30 @@ async function readKnows(context: Context): Promise<Part<SelfKnows>> {
 			at: context.now,
 		},
 		unread: saved ? [] : [{ source, why: "Refine has saved no lessons on this machine yet.", parts: ["knows"] }],
+	};
+}
+
+// ── About you: what the person told Relay (D-82) ──
+
+async function readAboutYouPart(context: Context): Promise<Part<SelfAboutYou | undefined>> {
+	const file = aboutYouPath(context.sources.agentDir);
+	const source = tildePath(file);
+	const record = await readAboutYou(context.sources.agentDir);
+	const written = await stat(file).then(
+		() => true,
+		() => false,
+	);
+	return {
+		value: toSelfAboutYou(record, source, context.now),
+		unread: written
+			? []
+			: [
+					{
+						source,
+						why: "You haven't told Relay about yourself yet: the Relay window's first run asks.",
+						parts: ["aboutYou"],
+					},
+				],
 	};
 }
 

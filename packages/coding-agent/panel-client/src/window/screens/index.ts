@@ -1,30 +1,38 @@
-/** The window's routes: which screen each `#/<name>` draws. */
+/** The window's routes: which screen each `#/<name>` draws (D-82). */
 
-import { h } from "../../dom.js";
 import type { Screen } from "../screen.js";
-import { frame, step } from "../shell.js";
+import { readState } from "../ui.js";
+import { aboutScreen, aboutYouScreen, ideaScreen } from "./about.js";
+import { connectScreen, keyScreen, noAiScreen } from "./connect.js";
+import { signInScreen } from "./sign-in.js";
+import { welcomeScreen } from "./welcome.js";
 
-export async function routes(_name: string, _params: URLSearchParams): Promise<Screen> {
-	return openScreen();
+export async function routes(name: string, params: URLSearchParams): Promise<Screen> {
+	switch (name) {
+		case "welcome":
+			return welcomeScreen();
+		case "sign-in":
+			return signInScreen();
+		case "connect":
+			return connectScreen();
+		case "key":
+			return keyScreen();
+		case "no-ai":
+			return noAiScreen();
+		case "about":
+			return aboutScreen(params);
+		case "idea":
+			return ideaScreen(params);
+		case "about-you":
+			return aboutYouScreen();
+		default:
+			return entryScreen();
+	}
 }
 
-/** The window's frame, before its screens: says Relay is open here. */
-function openScreen(): Screen {
-	return {
-		title: "",
-		render: () =>
-			frame({
-				right: step("Relay"),
-				body: [
-					h(
-						"div",
-						{ class: "rw-col" },
-						h("p", { class: "rw-eyebrow" }, "Relay"),
-						h("h1", { class: "rw-h1 rw-h1-xl" }, h("span", { class: "rw-line rw-pixel" }, "Hi, I'm Relay.")),
-						h("p", { class: "rw-lead" }, "Relay is open in this window."),
-					),
-				],
-				hint: "Press ? for the keys at any time.",
-			}),
-	};
+/** Where the window opens: the first run, or what the person told Relay once they have told it their idea. */
+async function entryScreen(): Promise<Screen> {
+	const state = await readState().catch(() => undefined);
+	if (state?.aboutYou.idea) return aboutYouScreen();
+	return welcomeScreen();
 }

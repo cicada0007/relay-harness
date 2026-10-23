@@ -182,6 +182,19 @@ code, .rw-code { font-family: var(--rw-mono); font-size: 0.92em; }
 .rw-row-detail { flex: 1 1 260px; min-width: 0; font-size: 16px; color: var(--rw-text-3); }
 .rw-row-go { margin-left: auto; font-size: 15px; font-weight: 500; color: var(--rw-accent); }
 
+.rw-gap { margin-top: 16px; }
+.rw-start { margin-top: 12px; }
+.rw-question { margin-top: 16px; font-size: 18px; font-weight: 500; }
+.rw-heard { gap: 6px; margin-top: 8px; }
+.rw-heard-line { font-size: 17px; }
+.rw-row-static { cursor: default; }
+.rw-row-static:hover .rw-row-name { color: inherit; }
+.rw-row-wide .rw-row-name { flex-basis: 300px; }
+.rw-row-static a { color: var(--rw-accent); }
+.rw-answers { display: flex; flex-direction: column; border-bottom: 1px solid var(--rw-border); }
+.rw-answer { display: flex; flex-direction: column; gap: 8px; padding: 18px 0; border-top: 1px solid var(--rw-border); }
+.rw-answer-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.rw-answer-value { font-size: 19px; line-height: 1.5; color: var(--rw-text); overflow-wrap: anywhere; }
 .rw-field { width: 100%; padding: 16px 18px; background: var(--rw-surface); border: 1px solid var(--rw-border-strong); border-radius: 0; color: var(--rw-text); font-family: inherit; font-size: 19px; line-height: 1.5; resize: none; }
 .rw-field::placeholder { color: var(--rw-text-3); }
 .rw-field-line { height: 52px; padding: 0 18px; font-size: 17px; }

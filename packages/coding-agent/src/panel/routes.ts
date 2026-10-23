@@ -125,6 +125,7 @@ import type { TaskSuggestions } from "./suggestions.js";
 import { attemptStates } from "./task-sessions.js";
 import { taskUsageOf } from "./timeline.js";
 import { computeUsage, usageQuery } from "./usage.js";
+import { type WindowServices, windowRoute } from "./window-routes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DONE_WINDOW_MS = 7 * DAY_MS;
@@ -158,6 +159,8 @@ export interface RouteServices {
 	startRun?: typeof startUnattendedRun;
 	/** Reads the machine's scheduled jobs for the Schedules page (PRO-01); the agent daemons by default. */
 	scheduledJobs?: ScheduledJobsReader;
+	/** The Relay window's own services (D-82); absent while its switch is off, and so are its routes. */
+	window?: WindowServices;
 }
 
 export type Body = Record<string, unknown>;
@@ -184,6 +187,9 @@ export async function route(services: RouteServices, method: string, url: URL, b
 		case "board":
 			if (method === "GET") return board(state);
 			break;
+		case "window":
+			if (services.window) return windowRoute(services, services.window, method, rest, body);
+			break;
 		case "self":
 			// D-77: Relay's self record for the repository at `path`, read-only. It has no command; Home renders it.
 			if (rest.length === 0 && method === "GET") {
@@ -196,6 +202,7 @@ export async function route(services: RouteServices, method: string, url: URL, b
 						github: services.github,
 						suggestions: services.suggestions,
 						memory: services.self,
+						aboutYou: services.window !== undefined,
 					}),
 				);
 			}
