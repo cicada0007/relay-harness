@@ -145,6 +145,8 @@ export interface PlanContext {
 	files: string[];
 	/** How many files the repository tracks. */
 	fileCount: number;
+	/** What the queue does before the planned tasks, when it does something: a new project's set-up task (D-84). */
+	note?: string;
 }
 
 export async function planRequest(
@@ -185,6 +187,9 @@ export function buildPlanRequest(request: string, context: PlanContext): string 
 			? `The first ${context.files.length} of the ${context.fileCount} tracked files:`
 			: "The tracked files:";
 	sections.push(`${listed}\n${context.files.join("\n") || "(none)"}`);
+	if (context.note) {
+		sections.push(context.note);
+	}
 	return sections.join("\n\n");
 }
 

@@ -141,6 +141,8 @@ function budgetsFrom(args: ActionArgs): Partial<TaskBudgets> {
 export async function addQueueTask(
 	scope: QueueScope,
 	args: ActionArgs,
+	/** The task it builds on, as `relay queue add --after` says it: the panel's own page names one, never a remote action. */
+	options: { dependsOn?: string } = {},
 ): Promise<{ task: Task; budgets: Partial<TaskBudgets> }> {
 	const brief = text(args.text, "text");
 	const priority = priorityOf(args.priority);
@@ -154,6 +156,7 @@ export async function addQueueTask(
 			brief,
 			...(priority ? { priority } : {}),
 			...(Object.keys(budgets).length > 0 ? { budgets } : {}),
+			...(options.dependsOn ? { dependsOn: options.dependsOn } : {}),
 		}),
 	);
 	return { task: added.task, budgets };

@@ -138,6 +138,11 @@ export function setUpTaskOf(queue: Pick<QueueFile, "tasks">): Task | undefined {
 		.sort((left, right) => right.seq - left.seq)[0];
 }
 
+/** What Relay's setup found on a verified set-up task's commit, when the task is one and they can be read. */
+export function foundChecksOf(task: Pick<Task, "setsUp" | "status" | "setUpChecks">): SetUpChecks | undefined {
+	return isSetUpTask(task) && task.status === "verified" ? checksOf(task.setUpChecks) : undefined;
+}
+
 /**
  * The checks a task inherits from the set-up task it builds on, directly or through the tasks between: those Relay's
  * setup found on the set-up task's verified commit. Undefined when no task it builds on is a verified set-up task.
@@ -153,7 +158,7 @@ export function setUpChecksFor(
 		const upstream = queue.tasks.find((candidate) => candidate.id === upstreamId);
 		if (!upstream) return undefined;
 		if (isSetUpTask(upstream)) {
-			return upstream.status === "verified" ? checksOf(upstream.setUpChecks) : undefined;
+			return foundChecksOf(upstream);
 		}
 		upstreamId = upstream.dependsOn;
 	}

@@ -30,6 +30,7 @@ import {
 	resolveRepoIdentity,
 	type SetupRecord,
 	type SetupStep,
+	setUpTaskOf,
 	setupRecordPath,
 } from "@relay/supervisor";
 import { VERSION } from "../../config.js";
@@ -478,6 +479,9 @@ async function readNeedsYou(context: Context): Promise<Part<SelfNeed[]>> {
 	const at = needs.finishedAt ?? writtenAt ?? context.now;
 	const source = reported ? tildePath(reported.file) : reports;
 	const titles = new Map(queue.file.tasks.map((task) => [task.id, task.title]));
+	// D-84: a new project's set-up task that was set aside, as the queue has it now: one plain line, and Try again.
+	const setUp = setUpTaskOf(queue.file);
+	const parkedSetUp = setUp?.status === "parked" ? setUp.id : undefined;
 	const items = needs.items
 		.filter((item) => !item.done)
 		.map((item): SelfNeed => {
@@ -488,6 +492,7 @@ async function readNeedsYou(context: Context): Promise<Part<SelfNeed[]>> {
 				action: item.text,
 				key: item.key,
 				reportId: needs.reportId,
+				...(parkedSetUp !== undefined && item.taskId === parkedSetUp ? { setUp: true } : {}),
 				source,
 				at,
 			};

@@ -162,6 +162,8 @@ function showPlan(
 			h("span", { class: "rw-plan-time", title: task.timeSource }, task.time),
 		),
 	);
+	// D-84: a new project's first step is Relay's own, so the steps after it have the project's tests to meet.
+	const setUpFirst = plan.tasks[0]?.setsUp === true;
 	let confirming = false;
 	const start = button(
 		"Start",
@@ -212,7 +214,7 @@ function showPlan(
 		const text = ask.value.trim();
 		if (!text) return;
 		void api
-			.post<PanelTask>(`${queuePath(queue.key)}/tasks`, { text })
+			.post<PanelTask>(`${queuePath(queue.key)}/tasks`, { text, ...(plan.setUp ? { after: plan.setUp.id } : {}) })
 			.then((task) => {
 				ask.value = "";
 				added.appendChild(done(tick(), ` Added to the plan: ${task.title}`));
@@ -227,9 +229,16 @@ function showPlan(
 		plan.tasks.length > 0
 			? h("div", { class: "rw-plan", role: "list", "aria-label": "The plan" }, rows)
 			: caption("The planner made no steps from these words. Change the plan, and say a little more."),
+		setUpFirst
+			? caption(
+					"Step 1 sets the project up so I can test every change: a simple way to build your idea, its first files, and a test that passes. If it needs anything from the internet, I'll say so.",
+				)
+			: null,
 		plan.checks.length > 0
 			? caption(`I'll check every step with ${plan.checks.join(", then ")} before it counts.`)
-			: null,
+			: plan.setUp && !plan.cannotRun
+				? caption("After that, I check every step with the project's own tests before it counts.")
+				: null,
 		plan.cannotRun ? problem(plan.cannotRun) : null,
 		plan.cannotRun
 			? null

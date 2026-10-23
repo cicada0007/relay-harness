@@ -376,6 +376,7 @@ export {
 export {
 	bringsChecks,
 	checkSetUp,
+	foundChecksOf,
 	isEmptyProject,
 	isEmptyProjectFile,
 	isSetUpTask,

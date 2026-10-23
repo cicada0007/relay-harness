@@ -1839,6 +1839,8 @@ export interface SelfNeed extends SelfSourced {
 	/** Its key and its report, to tick it done (`POST /api/reports/<reportId>/needs-you/<key>/done`). */
 	key: string;
 	reportId: string;
+	/** The item is about a new project's set-up task, which was set aside: Try again sends it back (D-84). */
+	setUp?: boolean;
 }
 
 export interface SelfLately {
@@ -2006,6 +2008,8 @@ export interface WindowPlanTask {
 	time: string;
 	/** Where the time came from. */
 	timeSource: string;
+	/** Relay's own first step for a new project: it sets the project up so every change can be tested (D-84). */
+	setsUp?: boolean;
 }
 
 /** The first plan the planner made for the person's words, and whether a run can start on it. `GET /api/window/plan`. */
@@ -2022,4 +2026,6 @@ export interface WindowPlanView {
 	cannotRun?: string;
 	/** The checks the run holds each change to, as people typed them. */
 	checks: string[];
+	/** The set-up task a new project's plan starts with or builds on (D-84): the tasks after it are checked with what it finds. */
+	setUp?: { id: string; status: string };
 }

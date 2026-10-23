@@ -25,16 +25,22 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import {
 	clonePathFor,
+	defaultBaseBranch,
+	foundChecksOf,
 	gateCommands,
+	isSetUpTask,
 	loadBlueprintWithWarnings,
 	type PlanRecord,
+	type QueueFile,
 	readCloneSource,
 	resolveRepoIdentity,
+	setUpTaskOf,
 	slugify,
 	type Task,
 	type TaskSize,
 } from "@relay/supervisor";
 import { reposHome } from "../cli/repository-step.js";
+import { freshSetupEnabled, isFreshProject } from "../core/queue/fresh-setup.js";
 import { readOrgPolicy, writeSpendCeilings } from "../core/queue/policy.js";
 import { cachedPlan } from "../core/relay-account/plan.js";
 import { ABOUT_YOU_SOURCES, type AboutYouRecord, readAboutYou, writeAboutYou } from "../core/self/about-you.js";
@@ -204,6 +210,13 @@ export class WindowSetup {
 				if (current?.queueKey) view.queueKey = current.queueKey;
 				const blueprint = (await loadBlueprintWithWarnings(path).catch(() => undefined))?.blueprint;
 				const gates = blueprint ? gateCommands(blueprint).map(typedCommand) : [];
+				if (gates.length === 0 && freshSetupEnabled() && (await isFreshProject(path, await baseOf(path)))) {
+					// D-84: nothing to test in a new project yet, so the plan's first step makes it testable.
+					line("checks").state = "planned";
+					line("checks").detail =
+						"the first step of the plan: Relay sets the project up so it can test every change, then checks each one";
+					break;
+				}
 				if (gates.length === 0) {
 					// Setup's own words for this are for someone who edits a blueprint; these are for everyone.
 					line("checks").state = "failed";
@@ -283,6 +296,11 @@ export function freshFolder(projectsDir: string, record: AboutYouRecord): string
 	}
 }
 
+/** The branch a project's tasks start from, as its queue takes it (`relay queue`'s own rule). */
+function baseOf(path: string): Promise<string> {
+	return defaultBaseBranch(path).catch(() => "HEAD");
+}
+
 async function git(cwd: string, args: string[]): Promise<string> {
 	const { stdout } = await run("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 	return stdout;
@@ -327,25 +345,62 @@ export async function readWindowPlan(
 	const record = await newestPlan(dir, since);
 	const byId = new Map(file.tasks.map((task) => [task.id, task]));
 	const times = await sizeTimes(state);
-	const tasks: WindowPlanTask[] = (record?.taskIds ?? [])
+	const planned = (record?.taskIds ?? [])
 		.map((id) => byId.get(id))
-		.filter((task): task is Task => task !== undefined && task.status !== "removed")
-		.map((task) => ({ id: task.id, title: task.title, status: task.status, ...timeOf(task.profile?.size, times) }));
+		.filter((task): task is Task => task !== undefined && task.status !== "removed");
+	// D-84: a new project's plan starts with Relay's set-up task, its own or one the queue had, which its tasks build on.
+	const setUp = planned.find((task) => isSetUpTask(task)) ?? setUpBuiltOn(file, planned);
+	const shown = setUp && !planned.includes(setUp) && setUp.status !== "verified" ? [setUp, ...planned] : planned;
+	const tasks: WindowPlanTask[] = shown.map((task) => ({
+		id: task.id,
+		title: task.title,
+		status: task.status,
+		...timeOf(task.profile?.size, times),
+		...(isSetUpTask(task) ? { setsUp: true } : {}),
+	}));
 	const blueprint = (await loadBlueprintWithWarnings(file.repo.path).catch(() => undefined))?.blueprint;
-	const checks = blueprint ? gateCommands(blueprint).map(typedCommand) : [];
+	const found = setUp ? foundChecksOf(setUp) : undefined;
+	const checks = (
+		blueprint && gateCommands(blueprint).length > 0
+			? gateCommands(blueprint)
+			: found
+				? [...found.test, ...found.lint, ...found.build]
+				: []
+	).map(typedCommand);
 	return {
 		queueKey,
 		...(record ? { planId: record.id, decider: record.decider, at: record.createdAt } : {}),
 		tasks,
 		attached: !cachedPlan(agentDir).plan.limits.unattended,
 		checks,
-		...(checks.length === 0
-			? {
-					cannotRun:
-						"Relay checks every change before it counts, with the project's own tests. This project has none yet, so Relay can't start on the plan by itself yet.",
-				}
-			: {}),
+		...(setUp ? { setUp: { id: setUp.id, status: setUp.status } } : {}),
+		...(checks.length > 0
+			? {}
+			: setUp?.status === "parked"
+				? { cannotRun: "I couldn't set the project up so I can test every change. Try it again from Home." }
+				: setUp
+					? {}
+					: {
+							cannotRun:
+								"Relay checks every change before it counts, with the project's own tests. This project has none yet, so Relay can't start on the plan by itself yet.",
+						}),
 	};
+}
+
+/** The queue's set-up task that a task of the plan builds on, directly or through others (D-84). */
+function setUpBuiltOn(file: QueueFile, planned: readonly Task[]): Task | undefined {
+	const setUp = setUpTaskOf(file);
+	if (!setUp) return undefined;
+	const byId = new Map(file.tasks.map((task) => [task.id, task]));
+	const buildsOn = (task: Task): boolean => {
+		const seen = new Set<string>();
+		for (let id = task.dependsOn; id !== undefined && !seen.has(id); id = byId.get(id)?.dependsOn) {
+			if (id === setUp.id) return true;
+			seen.add(id);
+		}
+		return false;
+	};
+	return planned.some(buildsOn) ? setUp : undefined;
 }
 
 async function newestPlan(queueDir: string, since: number): Promise<PlanRecord | undefined> {
