@@ -146,6 +146,11 @@ export class WorkView implements Component, Focusable {
 		if (keys.matches(data, "app.work.source")) {
 			this.screen.key("source");
 			this.ports.requestRender();
+			return;
+		}
+		if (keys.matches(data, "app.work.board")) {
+			this.screen.key("board");
+			this.ports.requestRender();
 		}
 	}
 

@@ -146,6 +146,7 @@ The first run and Home in the terminal (D-86), while `RELAY_WINDOW` is on and th
 |--------|---------|-------------|
 | `app.work.toggle` | `tab` | Switch between the work screens and the chat (on the chat's side, only from an empty prompt) |
 | `app.work.source` | `s` | Show where a line on a work screen came from |
+| `app.work.board` | `b` | Open the Board from Home: every task, what it is doing, its time and cost |
 
 ### Tree Navigation
 

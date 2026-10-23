@@ -68,6 +68,7 @@ export interface AppKeybindings {
 	"app.tree.filter.cycleBackward": true;
 	"app.work.toggle": true;
 	"app.work.source": true;
+	"app.work.board": true;
 }
 
 export type AppKeybinding = keyof AppKeybindings;
@@ -251,6 +252,10 @@ export const KEYBINDINGS = {
 	"app.work.source": {
 		defaultKeys: "s",
 		description: "Show where a line on a work screen came from",
+	},
+	"app.work.board": {
+		defaultKeys: "b",
+		description: "Open the Board from Home: every task, what it is doing, its time and cost",
 	},
 } as const satisfies KeybindingDefinitions;
 

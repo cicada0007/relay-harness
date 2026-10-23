@@ -4,8 +4,10 @@
  * NEXT, each with its time or its one action, under the project's name in the person's words, with the AI and the
  * spending limit on the right. Read again every five seconds and drawn again only when what it says changed.
  *
- * Enter does a line's one action (Done, Start, Add) or, on a line without one, says where it came from; s always says
- * where it came from, and when. What the record could not read is the last line, and opens the same way.
+ * Enter does a line's one action (Start, Add) or, on a line without one, says where it came from; s always says where it
+ * came from, and when. What the record could not read is the last line, and opens the same way. With the Board, Needs
+ * you and the Morning note (D-87): Enter on a NOW line opens the Board, on a NEEDS YOU line Needs you, b opens the Board
+ * from anywhere on Home, and a run that finished while the person was away is shown first, once.
  */
 
 import {
@@ -14,20 +16,28 @@ import {
 	type HomeText,
 	homeActionRequests,
 	homeActionStartsRun,
-	homeAiAndLimit,
 	homeBuiltLine,
 	homeGroups,
-	homeName,
 	homeSeen,
 	homeUnreadTitle,
 	withCode,
 } from "../../../../core/self/home-lines.js";
 import { TERMINAL_WORDS } from "../../../../core/window/first-run.js";
-import type { SelfRecord, WindowState } from "../../../../panel/api-types.js";
-import { messageOf, problemLines, type WorkContext, type WorkScreen, type WorkStatus, wrapWords } from "../kit.js";
+import type { SelfRecord, WindowMorningView, WindowState } from "../../../../panel/api-types.js";
+import {
+	messageOf,
+	problemLines,
+	projectHeader,
+	type WorkContext,
+	type WorkScreen,
+	type WorkStatus,
+	wrapWords,
+} from "../kit.js";
 import { GLYPH, label, look, notice, row, sayDollars, sayWhen, wrap } from "../look.js";
 
 const REFRESH_MS = 5000;
+/** How often Home says the person is here, so a run that finishes now is not one that finished while they were away. */
+const SEEN_MS = 60_000;
 const UNREAD = "unread";
 
 export function homeScreen(context: WorkContext): WorkScreen {
@@ -92,15 +102,7 @@ export function homeScreen(context: WorkContext): WorkScreen {
 	};
 
 	return {
-		header() {
-			if (!record || !state) return {};
-			const right = homeAiAndLimit(record, state);
-			return {
-				project: homeName(record, state),
-				...(record.branch ? { branch: record.branch.name } : {}),
-				...(right ? { right } : {}),
-			};
-		},
+		header: () => projectHeader(record, state),
 		open() {
 			void (async () => {
 				state = await context.api.get<WindowState>("window");
@@ -110,12 +112,22 @@ export function homeScreen(context: WorkContext): WorkScreen {
 					return;
 				}
 				await refresh();
+				// D-87: a run that finished while the person was away is said first, once; then Relay has seen them here.
+				const key = record?.project.queue?.key;
+				if (!key) return;
+				const morning = await context.api.get<WindowMorningView>(`window/morning?key=${encodeURIComponent(key)}`);
+				await context.api.post("window/morning", { key, seen: true });
+				if (morning.due) context.go("morning");
 			})().catch((error: unknown) => {
 				problem = messageOf(error);
 				context.update();
 			});
 			context.every(REFRESH_MS, () => {
 				void refresh().catch(() => {});
+			});
+			context.every(SEEN_MS, () => {
+				const key = record?.project.queue?.key;
+				if (key) void context.api.post("window/morning", { key, seen: true }).catch(() => {});
 			});
 		},
 		body(width) {
@@ -171,28 +183,35 @@ export function homeScreen(context: WorkContext): WorkScreen {
 		hints() {
 			const line = lineById(selectedId());
 			const action = line?.action;
-			const enter = action
-				? action.kind === "done"
-					? "mark it done"
-					: action.kind === "start"
-						? "start it"
-						: action.kind === "set-up"
-							? "try again"
-							: "add it"
-				: openLine === selectedId()
-					? "close it"
-					: "where it came from";
+			const enter =
+				line?.group === "now"
+					? "the Board"
+					: action
+						? action.kind === "done"
+							? "what it needs"
+							: action.kind === "start"
+								? "start it"
+								: action.kind === "set-up"
+									? "try again"
+									: "add it"
+						: openLine === selectedId()
+							? "close it"
+							: "where it came from";
 			return [
 				{ key: "Enter", does: enter },
 				{ key: "↑↓", does: "move" },
 				// Enter already says where a line without an action came from.
 				...(action ? [{ key: "s", does: "where it came from" }] : []),
+				{ key: "b", does: "the Board" },
 				{ key: "Tab", does: "chat" },
 			];
 		},
 		status: () => statusOf(record, context.spinner()),
 		busy: () => (record?.doing ?? []).some((doing) => doing.working),
-		help: () => [{ key: "s", does: "where the line came from, and when" }],
+		help: () => [
+			{ key: "s", does: "where the line came from, and when" },
+			{ key: "b", does: "the Board: every task, what it is doing, its time and cost" },
+		],
 		key(key) {
 			const count = ids().length;
 			if (key === "up" || key === "down") {
@@ -214,9 +233,17 @@ export function homeScreen(context: WorkContext): WorkScreen {
 				}
 				return false;
 			}
+			if (key === "board") {
+				context.go("board");
+				return true;
+			}
 			if (key === "enter") {
 				const line = lineById(id);
-				if (line?.action) act(line);
+				// D-87: what is being worked opens the Board, and what needs the person opens Needs you.
+				if (line?.group === "now") context.go("board");
+				else if (line?.group === "needs" && line.action?.kind === "done") {
+					context.go("needs", { key: line.action.key, from: "home" });
+				} else if (line?.action) act(line);
 				else openLine = openLine === id ? undefined : id;
 				return true;
 			}

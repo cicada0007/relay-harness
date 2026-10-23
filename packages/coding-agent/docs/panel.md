@@ -46,6 +46,7 @@ Behind `RELAY_WINDOW=1` (off by default; D-82), `relay` typed alone at a desktop
 - **Setup and the first plan.** Relay sets the project up (a folder saved with git, a memory in its AGENTS.md, its checks and a spending limit), then plans the first version with the queue's planner; Start runs the queue (D-83).
 - **Home.** The checklist: NOW, NEEDS YOU, DONE and NEXT, built from Relay's self record (`GET /api/self`), each line opening to where it came from (D-83).
 - **In the terminal (D-86).** Where the window cannot open (over SSH, on a machine without a screen, on Windows) or the person presses Enter to stay, the same first run, setup, first plan and Home open in the terminal, over the chat, in the Relay Terminal look. They ask the same routes in the same process (`PanelServer.call`), so they say the same things from the same records; signing in to a model provider is the chat's own sign-in. Tab goes to the chat and back (on the chat's empty prompt); Enter does the highlighted thing, s says where a line came from, ? lists the keys.
+- **The Board, Needs you and the Morning note (D-87).** In the terminal, b on Home (or Enter on a NOW line) opens the Board: every task in plain words with its time and cost, from `GET /api/window/board`. Enter on a NEEDS YOU line opens Needs you: why, in the agent's own words, and the one thing that unblocks it. A run that finished while the person was away is shown first on Home, once (`GET|POST /api/window/morning`).
 
 ## What it is, and what it is not
 
