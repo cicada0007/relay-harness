@@ -8,9 +8,14 @@
  * them. Until each arm has enough finished tasks the page says so plainly rather than showing a rate.
  */
 
+import { DEFAULT_LEARNING_DAY_USD, DEFAULT_LEARNING_SESSION_USD } from "../core/learning/budget.js";
+import { prepareStore } from "../core/learning/proposals.js";
+import { learningGateOn } from "../core/learning/session.js";
+import { lessonLines } from "../core/learning/view.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
 import { learningHistory, listLearning, listLearningSnapshots } from "../core/refinement/learning-store.js";
+import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import type { SettingsManager } from "../core/settings-manager.js";
 import type { PanelLearning } from "./api-types.js";
 import { type AblationInput, measureAblation } from "./learning-ablation.js";
@@ -24,6 +29,17 @@ export async function readLearningView(
 	agentDir: string,
 	now = Date.now(),
 ): Promise<PanelLearning> {
+	const learningSettings = settings.getLearningSettings();
+	const gateOn = learningGateOn(learningSettings);
+	const harnessDir = getGlobalHarnessStateDir(agentDir);
+	if (gateOn) {
+		// D-90: the same housekeeping a session does first, so the list says what a session started now would use.
+		try {
+			prepareStore(harnessDir, { now });
+		} catch {
+			// The page still shows what it can read.
+		}
+	}
 	const [{ statePath, entries }, history, snapshots] = await Promise.all([
 		listLearning(agentDir),
 		learningHistory(agentDir, 50),
@@ -52,6 +68,27 @@ export async function readLearningView(
 			from: since,
 			to: now + 1,
 		}),
+		...(gateOn ? gateView(harnessDir, learningSettings) : {}),
+	};
+}
+
+/** "What Relay learned" (D-90): the lessons as one line each, the ones waiting on the person first. */
+function gateView(
+	harnessDir: string,
+	settings: ReturnType<SettingsManager["getLearningSettings"]>,
+): Pick<PanelLearning, "gate" | "proposals"> {
+	const proposals = lessonLines(harnessDir);
+	const amount = (value: number | undefined, fallback: number) =>
+		typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+	return {
+		gate: {
+			on: true,
+			waiting: proposals.filter((proposal) => proposal.status === "held").length,
+			sessionUsd: amount(settings.sessionUsd, DEFAULT_LEARNING_SESSION_USD),
+			dayUsd: amount(settings.dayUsd, DEFAULT_LEARNING_DAY_USD),
+			replayCapUsd: amount(settings.replay?.capUsd, 0),
+		},
+		proposals,
 	};
 }
 

@@ -11,6 +11,7 @@ import type { AgentAutonomousConfig } from "./autonomous.js";
 import type { AgentRlmHeartbeatController } from "./cron-jobs.js";
 import { createHerdrAgentStateExtension } from "./extensions/builtin/herdr-agent-state.js";
 import type { SessionStartEvent, ToolDefinition } from "./extensions/index.js";
+import type { SessionLearningContext } from "./learning/session.js";
 import { McpManager } from "./mcp/mcp-manager.js";
 import { getModelCatalogCachePath } from "./model-catalog-cache.js";
 import { ModelRegistry } from "./model-registry.js";
@@ -75,6 +76,8 @@ export interface AgentSessionCreationOptions {
 	serializedRefine?: boolean;
 	/** Which arm of the learning ablation this session runs in (TEAM-15). Default: `on`. */
 	learningMode?: LearningMode;
+	/** The task and spending the learning gate records and counts (D-90). Read only when the gate is on. */
+	learning?: SessionLearningContext;
 	executionMode?: AgentExecutionMode;
 	telemetryDisabled?: true;
 	/**
@@ -298,6 +301,7 @@ export async function createAgentSessionFromServices(
 		autonomous: options.autonomous,
 		serializedRefine: options.serializedRefine,
 		learningMode: options.learningMode,
+		...(options.learning ? { learning: options.learning } : {}),
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		refreshPlan: options.refreshPlan,

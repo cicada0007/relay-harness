@@ -57,8 +57,11 @@ import { revertOf } from "../../panel/indicators.js";
 import { latestGates } from "../../panel/repos-view.js";
 import { computeSpend, type PanelState, startOfUtcDay, tildePath } from "../../panel/state.js";
 import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.js";
+import { learningGateOnIn } from "../learning/session.js";
+import { lessonLines } from "../learning/view.js";
 import { orgPolicyPath, readOrgPolicy } from "../queue/policy.js";
 import { listLearning } from "../refinement/learning-store.js";
+import { getGlobalHarnessStateDir } from "../refinement/refinement.js";
 import { aboutYouPath, readAboutYou, toSelfAboutYou } from "./about-you.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -626,18 +629,28 @@ async function readKnows(context: Context): Promise<Part<SelfKnows>> {
 		() => true,
 		() => false,
 	);
+	// D-90: with the learning gate on, Relay knows the lessons in use; the ones waiting on the person are listed apart.
+	const gateOn = learningGateOnIn(context.sources.agentDir);
+	const waiting = gateOn
+		? lessonLines(getGlobalHarnessStateDir(context.sources.agentDir))
+				.filter((line) => line.status === "held")
+				.map((line) => ({ id: line.id, title: line.title, why: line.why, gate: line.gate, source: line.source }))
+		: undefined;
 	return {
 		value: {
-			lessons: entries.map((entry) => {
-				const savedAt = entry.createdAt ? timeOf(entry.createdAt) : undefined;
-				return {
-					title: entry.title,
-					kind: entry.kind,
-					...(entry.scope ? { scope: entry.scope } : {}),
-					...(entry.source ? { source: entry.source } : {}),
-					...(savedAt === undefined ? {} : { savedAt }),
-				};
-			}),
+			lessons: entries
+				.filter((entry) => entry.inUse !== false)
+				.map((entry) => {
+					const savedAt = entry.createdAt ? timeOf(entry.createdAt) : undefined;
+					return {
+						title: entry.title,
+						kind: entry.kind,
+						...(entry.scope ? { scope: entry.scope } : {}),
+						...(entry.source ? { source: entry.source } : {}),
+						...(savedAt === undefined ? {} : { savedAt }),
+					};
+				}),
+			...(waiting ? { waiting } : {}),
 			source,
 			at: context.now,
 		},

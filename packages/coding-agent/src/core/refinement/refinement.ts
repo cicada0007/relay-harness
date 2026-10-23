@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
-import type { Model } from "@relay/ai";
+import type { Model, Usage } from "@relay/ai";
 import { completeSimple } from "@relay/ai";
 import { getAgentDir } from "../../config.js";
 import { serializeConversation } from "../compaction/utils.js";
@@ -105,6 +105,8 @@ export interface RefineOptions {
 	instructions?: string;
 	rollbackId?: string;
 	global?: boolean;
+	/** At most this many output tokens, below the model's own cap: what learning's budget leaves (D-90). */
+	maxOutputTokens?: number;
 }
 
 export type AutoRefineReason = "turn_interval" | "compact";
@@ -112,12 +114,27 @@ export type AutoRefineReason = "turn_interval" | "compact";
 export interface AutoRefineReviewContext {
 	reason: AutoRefineReason;
 	turnsSinceLastReview: number;
+	/** At most this many output tokens, below the review's own cap: what learning's budget leaves (D-90). */
+	maxOutputTokens?: number;
 }
 
 export interface AutoRefineReview {
 	shouldRefine: boolean;
 	rationale: string;
 	instructions?: string;
+	/** What the review's model call used, when it made one. */
+	usage?: Usage;
+}
+
+/** A refine model call that failed after the model answered still cost what it used, and says so. */
+export type RefineCallError = Error & { usage?: Usage };
+
+function callError(message: string, usage: Usage | undefined): RefineCallError {
+	return Object.assign(new Error(message), usage ? { usage } : {});
+}
+
+function outputCap(own: number, limit: number | undefined): number {
+	return typeof limit === "number" && Number.isFinite(limit) && limit > 0 ? Math.min(own, Math.floor(limit)) : own;
 }
 
 const REFINEMENT_SYSTEM_PROMPT = `You are Relay's /refine continual harness subsystem.
@@ -857,6 +874,8 @@ export function getRefinementHistory(entries: readonly CustomEntry[]): Refinemen
 export interface RefinementPlan {
 	proposal: RefinementProposal;
 	id: string;
+	/** What the planning call used, when there was one. */
+	usage?: Usage;
 	rollbackOf?: string;
 	rollbackScope?: HarnessScope;
 	/** Target-scope state captured before planning, used to reject conflicting edits at apply time. */
@@ -931,21 +950,25 @@ export async function planRefinement(
 			systemPrompt: REFINEMENT_SYSTEM_PROMPT,
 			messages: [{ role: "user", content: [{ type: "text", text: userPrompt }], timestamp: Date.now() }],
 		},
-		{ maxTokens: refinementMaxOutputTokens(model), signal, apiKey, headers },
+		{ maxTokens: outputCap(refinementMaxOutputTokens(model), options.maxOutputTokens), signal, apiKey, headers },
 	);
 
 	if (response.stopReason === "error") {
-		throw new Error(`Refinement failed: ${response.errorMessage || "Unknown error"}`);
+		throw callError(`Refinement failed: ${response.errorMessage || "Unknown error"}`, response.usage);
 	}
 	if (response.stopReason === "length") {
-		throw new Error(`Refinement failed: ${TRUNCATED_JSON_ERROR}`);
+		throw callError(`Refinement failed: ${TRUNCATED_JSON_ERROR}`, response.usage);
 	}
 
 	const text = response.content
 		.filter((content): content is { type: "text"; text: string } => content.type === "text")
 		.map((content) => content.text)
 		.join("\n");
-	return { proposal: parseProposal(text), id };
+	try {
+		return { proposal: parseProposal(text), id, usage: response.usage };
+	} catch (error) {
+		throw callError(error instanceof Error ? error.message : String(error), response.usage);
+	}
 }
 
 function parseAutoRefineReview(text: string): AutoRefineReview {
@@ -997,19 +1020,28 @@ ${conversationText}
 			systemPrompt: AUTO_REFINE_REVIEW_SYSTEM_PROMPT,
 			messages: [{ role: "user", content: [{ type: "text", text: userPrompt }], timestamp: Date.now() }],
 		},
-		{ maxTokens: autoRefineReviewMaxOutputTokens(model), signal, apiKey, headers },
+		{
+			maxTokens: outputCap(autoRefineReviewMaxOutputTokens(model), context.maxOutputTokens),
+			signal,
+			apiKey,
+			headers,
+		},
 	);
 	if (response.stopReason === "error") {
-		throw new Error(`Auto-refine review failed: ${response.errorMessage || "Unknown error"}`);
+		throw callError(`Auto-refine review failed: ${response.errorMessage || "Unknown error"}`, response.usage);
 	}
 	if (response.stopReason === "length") {
-		throw new Error(`Auto-refine review failed: ${TRUNCATED_JSON_ERROR}`);
+		throw callError(`Auto-refine review failed: ${TRUNCATED_JSON_ERROR}`, response.usage);
 	}
 	const text = response.content
 		.filter((content): content is { type: "text"; text: string } => content.type === "text")
 		.map((content) => content.text)
 		.join("\n");
-	return parseAutoRefineReview(text);
+	try {
+		return { ...parseAutoRefineReview(text), usage: response.usage };
+	} catch (error) {
+		throw callError(error instanceof Error ? error.message : String(error), response.usage);
+	}
 }
 
 export async function refineHarness(
