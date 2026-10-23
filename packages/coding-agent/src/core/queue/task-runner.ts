@@ -63,6 +63,8 @@ import type { ModelRegistry } from "../model-registry.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
 import {
+	type AgentSessionCreationOptions,
+	type CreateAgentSessionFromServicesOptions,
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -555,21 +557,34 @@ export class QueueTaskRunner implements TaskRunner {
 		const customTools = [...(this.options.customTools ?? []), ...(consults ? [askDeciderTool(ask)] : [])];
 
 		const { onSessionUsage, release } = this.options;
+		// The attempt's session and its subagents' (`rlm.run`) are all made here: a subagent's runtime calls this factory
+		// with the options its parent chose for it (`sessionOptions`, at depth 1 and below).
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
-			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
-			// A pinned model that cannot run stops the attempt; it never falls back to the default model.
-			const model = modelSpec
-				? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
-				: undefined;
+			const own = factoryOptions.sessionOptions;
+			const subagent = own !== undefined && (own.rlmDepth ?? 0) > 0;
+			const services = await createAgentSessionServices({
+				cwd: factoryOptions.cwd,
+				agentDir: this.agentDir,
+				// A subagent shares its parent's Herdr pane, as in main.ts.
+				...(subagent ? { noBuiltinHerdrReporter: true } : {}),
+			});
+			// A pinned model that cannot run stops the attempt; it never falls back to the default model. A subagent runs
+			// on the model its parent chose for it, which a routed task's session holds to its own (D-46).
+			const model =
+				(subagent ? own.model : undefined) ??
+				(modelSpec
+					? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
+					: undefined);
 			// D-88: the lessons and the catalogue's word on the model the task started with, while its switch is on.
 			const pinnedLessons = release?.lessonsFor(task);
-			const created = await createAgentSessionFromServices({
+			// What every session of the task has, a subagent's too: the task's model held fixed, its pinned lessons, its
+			// spend and learning accounting, the service tier and its sandbox.
+			const shared: CreateAgentSessionFromServicesOptions = {
 				services,
 				sessionManager: factoryOptions.sessionManager,
 				sessionStartEvent: factoryOptions.sessionStartEvent,
 				model: model && release ? release.modelFor(task, model) : model,
 				...(pinnedLessons ? { pinnedLessons } : {}),
-				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
 				// TEAM-15: the arm the supervisor put this task in decides how much of the learning store the session
@@ -590,20 +605,32 @@ export class QueueTaskRunner implements TaskRunner {
 				},
 				// Nobody waits on a queue session, so priority processing (`/fast`) would only multiply its cost.
 				serviceTier: "default",
-				// Seeds only a new session; a resumed one keeps the goal it already has.
-				initialGoal: { objective: goalObjective(task) },
 				// D-89: the session's kernels and gates work in the attempt's E2B sandbox.
 				...(state.sandbox ? { taskSandbox: state.sandbox } : {}),
-				autonomous: {
-					enabled: true,
-					maxTurns: remainingTurns,
-					maxTokens: limits.maxTokens,
-					// Every continuation is at least one turn, so this can never bind before the turn budget.
-					maxContinuations: remainingTurns,
-					timeoutMs: Math.max(MIN_RESUMED_TIMEOUT_MS, state.timeoutMs - usedMs),
-					gates: { commands: gates, maxRetries: limits.gateRetries, timeoutMs: limits.gateTimeoutMs },
-				},
-			});
+			};
+			const created = await createAgentSessionFromServices(
+				subagent
+					? // A subagent is a helper its parent waits on, as a chat's subagent is (main.ts): it keeps the rest of what
+						// its parent chose for it (its tools, thinking level, depth and place in the tree), and works its prompt
+						// with autonomous mode off. The task's goal, gates and turn and time budget are the attempt's (D-23):
+						// the attempt's session runs the checks and keeps working, and its budget covers the subagents' work.
+						{ ...subagentOwnOptions(own), ...shared }
+					: {
+							...shared,
+							...(customTools.length > 0 ? { customTools } : {}),
+							// Seeds only a new session; a resumed one keeps the goal it already has.
+							initialGoal: { objective: goalObjective(task) },
+							autonomous: {
+								enabled: true,
+								maxTurns: remainingTurns,
+								maxTokens: limits.maxTokens,
+								// Every continuation is at least one turn, so this can never bind before the turn budget.
+								maxContinuations: remainingTurns,
+								timeoutMs: Math.max(MIN_RESUMED_TIMEOUT_MS, state.timeoutMs - usedMs),
+								gates: { commands: gates, maxRetries: limits.gateRetries, timeoutMs: limits.gateTimeoutMs },
+							},
+						},
+			);
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 
@@ -1220,6 +1247,15 @@ export function goalObjective(task: Task): string {
 		return `${whole.slice(0, MAX_THREAD_GOAL_OBJECTIVE_CHARS - 3)}...`;
 	}
 	return `${task.brief.length > room ? `${task.brief.slice(0, room - 3)}...` : task.brief}${criteria}`;
+}
+
+/**
+ * What a queue task's subagent keeps of the options its parent chose for it at `rlm.run`: everything but an autonomous
+ * mode and a goal, which are the attempt's own. The task's model, lessons, accounting and sandbox are set over these.
+ */
+function subagentOwnOptions(options: AgentSessionCreationOptions): AgentSessionCreationOptions {
+	const { autonomous: _autonomous, initialGoal: _initialGoal, ...own } = options;
+	return own;
 }
 
 export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resume?: ResumeNote): string {
