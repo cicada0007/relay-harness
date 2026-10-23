@@ -1822,6 +1822,15 @@ export interface SelfRecord {
 	done?: SelfTaskLine[];
 	/** The model the work runs on and the spending limit (D-83, Home's header); absent while the window is off. */
 	settings?: SelfSettings;
+	/** What Relay is: the relay.arch it was built with (D-91); absent while the self model is off. */
+	architecture?: SelfArchitecture;
+	/**
+	 * How well Relay does each kind of task on this computer, from its queues' own records (D-91); absent while the self
+	 * model is off. A kind with too few finished tasks says so instead of a number.
+	 */
+	capabilities?: SelfCapability[];
+	/** What Relay cannot measure yet, from relay.arch (D-91); absent while the self model is off. */
+	blindSpots?: SelfBlindSpot[];
 	/** Every source that could not be read for this record, and why. */
 	unread: SelfUnread[];
 }
@@ -1972,6 +1981,44 @@ export interface SelfSettings {
 	spendLimit?: SelfSourced & { perTaskUsd?: number; perDayUsd?: number };
 }
 
+/** The relay.arch this Relay was built with (D-91). */
+export interface SelfArchitecture extends SelfSourced {
+	version: number;
+	/** SHA-256 of the architecture, as relay.arch.json records it. */
+	hash: string;
+}
+
+/**
+ * How Relay has done one kind of task on this computer (D-91): every finished task of that kind in this computer's
+ * queues, verified or parked. Below relay.arch's minimum, `known` is false, `why` says so, and there is no rate.
+ */
+export interface SelfCapability extends SelfSourced {
+	/** The planner's kind: `code`, `tests` or `research`; `unprofiled` for tasks no planner sized. */
+	kind: string;
+	/** Finished tasks of the kind: `verified` plus `parked`. */
+	sample: number;
+	verified: number;
+	parked: number;
+	/** The fewest finished tasks Relay says a rate for. */
+	minSample: number;
+	known: boolean;
+	/** Why there is no rate, when `known` is false. */
+	why?: string;
+	/** `verified / sample`, when known. */
+	passRate?: number;
+	/** The middle of the finished tasks' model spend, over the tasks that recorded it, when known. */
+	cost?: { middleUsd: number; sample: number };
+	/** The middle of the finished tasks' attempt time, when known. */
+	minutes?: { middle: number; sample: number };
+}
+
+/** Something Relay knows it cannot measure yet (D-91). */
+export interface SelfBlindSpot extends SelfSourced {
+	id: string;
+	what: string;
+	why: string;
+}
+
 export type SelfPart =
 	| "project"
 	| "branch"
@@ -1984,7 +2031,10 @@ export type SelfPart =
 	| "aboutYou"
 	| "waiting"
 	| "done"
-	| "settings";
+	| "settings"
+	| "architecture"
+	| "capabilities"
+	| "blindSpots";
 
 export interface SelfUnread {
 	/** What could not be read. */

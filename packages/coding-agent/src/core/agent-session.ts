@@ -74,6 +74,7 @@ import {
 } from "./agent-observe.js";
 import { flushAgentTraceUpload } from "./agent-traces.js";
 import { anthropicSignInRemovedMessage } from "./anthropic-subscription.js";
+import { RELAY_ARCH } from "./arch/relay-arch.generated.js";
 import {
 	addLoginGuidanceToAuthError,
 	formatAuthenticationFailedMessage,
@@ -1798,7 +1799,7 @@ export class AgentSession {
 		if (env !== undefined && env !== "") {
 			return { maxDepth: parseDepth(env, 1, "RLM_MAX_DEPTH"), source: "env" };
 		}
-		return { maxDepth: 2, source: "default" };
+		return { maxDepth: RELAY_ARCH.subAgents.maxDepth, source: "default" };
 	}
 
 	private _loadPersistedGoalState(): GoalState {
@@ -11105,7 +11106,7 @@ export class AgentSession {
 			   with `rlm(model=…)` still works, because that is a person's choice
 			   rather than the team's. */
 			if (!this._planLimits().router) return { model: parentModel };
-			const role = tier ?? "strong";
+			const role = tier ?? RELAY_ARCH.subAgents.childTier;
 			const choice = await chooseTeamModel(role, {
 				registry: this._modelRegistry,
 				settings: this.settingsManager,

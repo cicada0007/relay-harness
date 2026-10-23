@@ -4,6 +4,7 @@ import { AuthStorage } from "../core/auth-storage.js";
 import { runMcpManagementCommand } from "../core/mcp/mcp-command.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import { handlePackageCommand, isSelfUpdateSource } from "../package-manager-cli.js";
+import { runArchCommand } from "./arch-command.js";
 import { INTERNAL_RUNTIME_COMMAND_MARKER, parseArgs } from "./args.js";
 import { runBlueprintCommand } from "./blueprint-command.js";
 import {
@@ -135,6 +136,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return runPolicy(args.slice(1));
 		case "learning":
 			return runLearning(args.slice(1));
+		case "arch":
+			return finish(await runArchCommand(args.slice(1)));
 		case "plan":
 			return runPlan(args.slice(1));
 		case "upgrade":

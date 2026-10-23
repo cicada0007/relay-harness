@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { ENGINE_ARCH } from "./relay-arch.generated.js";
 
 export type WorkerTier = "strong" | "fast";
 export type ModelTier = "decider" | WorkerTier;
@@ -53,23 +54,15 @@ export interface SuitabilityRow {
 	reviewAtDone?: boolean;
 }
 
-/** The suitability table of docs/plan.md, Feature 1, in the order it is read: the first matching row wins. */
-export const DEFAULT_SUITABILITY: readonly SuitabilityRow[] = [
-	{ id: "high-risk", when: [{ risk: ["high"] }], tier: "strong", reviewAtDone: true },
-	{ id: "tests", when: [{ kind: ["tests"] }], tier: "strong" },
-	{ id: "research", when: [{ kind: ["research"] }], tier: "fast" },
-	// Before large-or-cross-file, as in docs/plan.md: a small, low-risk change with tests stays fast when it touches
-	// several files, which nearly every change does (D-46).
-	{
-		id: "small-low-risk",
-		when: [{ size: ["S", "M"], risk: ["low"], singleLanguage: true, testsExist: true }],
-		tier: "fast",
-	},
-	{ id: "large-or-cross-file", when: [{ size: ["L"] }, { crossFile: true }, { risk: ["medium"] }], tier: "strong" },
-];
+/**
+ * The suitability table of docs/plan.md, Feature 1, in the order it is read: the first matching row wins. It is set in
+ * relay.arch (D-91). small-low-risk comes before large-or-cross-file, as in docs/plan.md: a small, low-risk change with
+ * tests stays fast when it touches several files, which nearly every change does (D-46).
+ */
+export const DEFAULT_SUITABILITY: readonly SuitabilityRow[] = ENGINE_ARCH.suitability;
 
-/** The Decider's share of a run's spend cap (D-46). */
-export const DEFAULT_DECIDER_SHARE = 0.15;
+/** The Decider's share of a run's spend cap (D-46), set in relay.arch (D-91). */
+export const DEFAULT_DECIDER_SHARE = ENGINE_ARCH.deciderShare;
 
 /** What a run routes by: the model of every tier, already resolved, and the table. */
 export interface ModelPolicy {

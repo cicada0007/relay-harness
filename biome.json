@@ -41,6 +41,7 @@
 			"!**/client-bundle.generated.ts",
 			"!**/release-trust.generated.ts",
 			"!**/release-ceilings.generated.ts",
+			"!**/relay-arch.generated.ts",
 			"!packages/mom/data/**/*",
 			"!!**/node_modules",
 			"!.worktrees",

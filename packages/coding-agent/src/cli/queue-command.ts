@@ -150,7 +150,10 @@ import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
 import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { type AgentSessionServices, createAgentSessionServices } from "../core/sdk.js";
+import { passWords, readCapabilities } from "../core/self/self-model.js";
+import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import type { SelfCapability } from "../panel/api-types.js";
 import {
 	type Ask,
 	askAtTerminal,
@@ -772,10 +775,14 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		throw new Error(`The plan could not be used (${spent}): ${answer.error ?? "no answer"}. Nothing was added.`);
 	}
 	const planned = answer.value;
+	// D-91: how often tasks like each one passed here, from this computer's queues, while the self model is on.
+	const capabilities = selfModelEnabled()
+		? await readCapabilities(supervisorHome(), Date.now()).catch(() => undefined)
+		: undefined;
 	if (values["dry-run"]) {
 		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
 		if (setUp) console.log(formatSetUpLines(setUp, undefined).join("\n"));
-		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose).join("\n"));
+		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose, capabilities).join("\n"));
 		printOneModelNote(routing, plan.freshness);
 		return 0;
 	}
@@ -796,7 +803,9 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	});
 	console.log(`${added.planId} from ${decider} (${spent}):`);
 	if (setUp) console.log(formatSetUpLines(setUp, added.setUpId).join("\n"));
-	console.log(formatPlan(planned, routing.policy, added.ids, after ?? added.setUpId, verbose).join("\n"));
+	console.log(
+		formatPlan(planned, routing.policy, added.ids, after ?? added.setUpId, verbose, capabilities).join("\n"),
+	);
 	printOneModelNote(routing, plan.freshness);
 	const count = added.ids.size + (setUp?.kind === "create" ? 1 : 0);
 	console.log(
@@ -894,7 +903,8 @@ export async function addPlannedTasks(input: {
 
 /**
  * Each planned task with its model (D-46), its profile, the request's parts it covers and its done-criteria. Its tier and
- * routing row are shown only with --verbose.
+ * routing row are shown only with --verbose. With the self model's capabilities (D-91), each task also says how often
+ * tasks of its kind passed on this computer, or that Relay does not know yet.
  */
 export function formatPlan(
 	tasks: readonly PlannedTask[],
@@ -902,9 +912,11 @@ export function formatPlan(
 	ids: ReadonlyMap<string, string>,
 	after: string | undefined,
 	verbose = false,
+	capabilities?: readonly SelfCapability[],
 ): string[] {
 	return tasks.flatMap((task) => {
 		const choice = chooseTier(task.profile, task.suggestedTier, policy.suitability);
+		const passes = capabilities ? passWords(capabilities, task.profile.kind) : undefined;
 		const upstream = task.dependsOn === undefined ? after : (ids.get(task.dependsOn) ?? task.dependsOn);
 		// D-62: say why the plan's check put a task after another.
 		const chained =
@@ -917,6 +929,7 @@ export function formatPlan(
 			`  ${ids.get(task.key) ?? task.key}  ${task.title}`,
 			`      ${verbose ? `${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})` : `on ${policy.tiers[choice.tier]}`}${upstream ? `, after ${upstream}${chained}` : ""}`,
 			`      ${describeProfile(task.profile)}`,
+			...(passes ? [`      ${passes}`] : []),
 			...(task.parts?.length
 				? [`      covers ${task.parts.length === 1 ? "part" : "parts"} ${task.parts.join(", ")} of the request`]
 				: []),
