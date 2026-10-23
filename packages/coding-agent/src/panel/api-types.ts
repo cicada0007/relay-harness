@@ -1599,6 +1599,38 @@ export interface PanelLearning {
 	gate?: { on: boolean; waiting: number; sessionUsd: number; dayUsd: number; replayCapUsd: number };
 	/** "What Relay learned": the lessons waiting on the person first, then those in use, newest first. */
 	proposals?: PanelLessonProposal[];
+	/** "Share what Relay learned" (D-94). Absent unless teaching is switched on (RELAY_TEACHING). */
+	share?: PanelLearningShare;
+}
+
+/** One lesson exactly as a send would carry it, with this machine's own key for it and whether it went out before. */
+export interface PanelShareLine {
+	key: string;
+	lesson: { kind: "prompt" | "memory" | "subagent"; title: string; text: string; model: string; passes: number };
+	state: "new" | "more passes" | "sent";
+	/** Placeholders redaction put in it: `<link>`, `<email>`, `<name>`, `<repo>`. */
+	replaced: string[];
+}
+
+/** "Share what Relay learned" (D-94): the person's opt-in, the words they agree to, and exactly what would go out. */
+export interface PanelLearningShare {
+	on: boolean;
+	/** The version of the words agreed to. */
+	consent: string;
+	/** The words, one paragraph each, that say exactly what is sent. */
+	words: string[];
+	signedIn: boolean;
+	/** Where a send would go; absent when nowhere. */
+	address?: string;
+	/** This machine's random id, once sharing was turned on. */
+	machine?: string;
+	/** Whether the learning gate is on (D-90): without it nothing qualifies. */
+	gate: boolean;
+	minPassingTasks: number;
+	lines: PanelShareLine[];
+	waiting: Array<{ key: string; title: string; why: string; passes?: number }>;
+	refused: Array<{ key: string; title: string; why: string; passes?: number }>;
+	last?: { at: string; words: string };
 }
 
 /**

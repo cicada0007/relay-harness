@@ -807,9 +807,18 @@ function readUses(harnessDir: string): UseLine[] {
 	return lines;
 }
 
-/** When each lesson last helped: used in a queue task whose checks then passed. */
-function helpedTimes(harnessDir: string): Map<string, number> {
-	const helped = new Map<string, number>();
+/** One use of lessons in a queue task whose checks then passed: the task, when it finished, and the lessons it had. */
+export interface VerifiedUse {
+	at: number;
+	keys: string[];
+	task: { id: string; queueDir: string };
+	/** The queue file's repository, so a reader can keep its names out of anything that leaves the machine (D-94). */
+	repo?: QueueFile["repo"];
+}
+
+/** Every recorded use in a queue task that is now verified, oldest first. One bad queue file loses only its uses. */
+export function verifiedUses(harnessDir: string): VerifiedUse[] {
+	const found: VerifiedUse[] = [];
 	const queues = new Map<string, QueueFile | undefined>();
 	for (const use of readUses(harnessDir)) {
 		if (!use.task) continue;
@@ -823,10 +832,24 @@ function helpedTimes(harnessDir: string): Map<string, number> {
 				queues.set(use.task.queueDir, undefined);
 			}
 		}
-		const task = queues.get(use.task.queueDir)?.tasks.find((candidate) => candidate.id === use.task?.id);
+		const queue = queues.get(use.task.queueDir);
+		const task = queue?.tasks?.find((candidate) => candidate.id === use.task?.id);
 		if (task?.status !== "verified") continue;
-		const at = Math.max(use.at, task.finishedAt ?? use.at);
-		for (const key of use.keys) helped.set(key, Math.max(helped.get(key) ?? 0, at));
+		found.push({
+			at: Math.max(use.at, task.finishedAt ?? use.at),
+			keys: use.keys,
+			task: use.task,
+			...(queue?.repo ? { repo: queue.repo } : {}),
+		});
+	}
+	return found;
+}
+
+/** When each lesson last helped: used in a queue task whose checks then passed. */
+function helpedTimes(harnessDir: string): Map<string, number> {
+	const helped = new Map<string, number>();
+	for (const use of verifiedUses(harnessDir)) {
+		for (const key of use.keys) helped.set(key, Math.max(helped.get(key) ?? 0, use.at));
 	}
 	return helped;
 }

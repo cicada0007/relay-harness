@@ -1,6 +1,7 @@
 import { APP_NAME } from "../config.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
+import { teachingEnabled } from "../core/teaching/switch.js";
 
 /** Sign in first (D-81) changes when Relay asks for the account, so the help says what this process does. */
 const SIGN_IN_FIRST = signInFirstEnabled();
@@ -58,6 +59,31 @@ export const ARCH_COMMAND_SPECS: readonly CommandSpec[] = [
 		description:
 			"Each of a and b is a relay.arch.json file, a git revision of the harness that has one at its root, or installed for this Relay's own.",
 		examples: ["arch diff origin/main HEAD", "arch diff installed relay.arch.json"],
+	},
+];
+
+/** `relay skills` (D-94), which exists only while teaching is switched on: with it off, `relay skills` is a prompt as before. */
+export const SKILLS_COMMAND_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["skills"],
+		usage: "skills pack <name> [--skill <name>]... [--out <dir>] [--json]",
+		summary: "Build a skill pack any agent can load",
+	},
+	{
+		path: ["skills", "pack"],
+		usage: "skills pack <name> [--skill <name>]... [--out <dir>] [--json]",
+		summary: "Build a skill pack, in the Agent Skills format, from accepted skills",
+		description:
+			"Writes <name>/ here, or in --out: skill-pack.json, which lists each skill with its files' sha256, and skills/<skill>/SKILL.md with every file the skill ships. Without --skill it packs Relay's base skills; --skill names one (repeatable), your own skill by that name when you have one. Relay loads a pack with package install <dir>; any agent that reads Agent Skills loads a folder under skills/.",
+		options: [
+			"--skill <name>  Pack this skill (repeatable); without it, every base skill",
+			"--out <dir>     Write the pack in this folder instead of here",
+			"--json          Print the pack's folder and manifest as JSON",
+		],
+		examples: [
+			"skills pack relay-base",
+			"skills pack my-tools --skill websearch --skill skill-creator --out ~/packs",
+		],
 	},
 ];
 
@@ -436,6 +462,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		summary: "Turn automatic refinement back on",
 	},
 	...(selfModelEnabled() ? ARCH_COMMAND_SPECS : []),
+	...(teachingEnabled() ? SKILLS_COMMAND_SPECS : []),
 	{
 		path: ["plan"],
 		usage: "plan [--json] [--refresh]",

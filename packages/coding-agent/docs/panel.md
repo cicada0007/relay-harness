@@ -357,6 +357,7 @@ relay queue policy --turns 80 --usd 5
 - **What each refinement expected:** labelled as expected, because no run records an observed outcome yet.
 - **Snapshots:** take one, or restore one. Restoring takes a snapshot of the current state first, so it can be undone.
 - **Pause learning:** refine stops writing, and sessions still read what it wrote.
+- **Share what Relay learned** (D-94), only while teaching is switched on (`RELAY_TEACHING=1`; off by default): the words that say exactly what is sent, the person's switch (off until they turn it on), each lesson a send would carry exactly as it would carry it, the request itself, the lessons not proven yet, and the ones never sent with why. Nothing is sent until the person presses **Share now**; **Delete what was shared** asks relayevals.com to delete everything this machine's sign-in sent. Each is written to the audit log (`learning.share`, `learning.share-now`, `learning.share-delete`).
 - **The learning ablation:** each arm (off, on, frozen) with its resolved rate, 95% Wilson interval, turns per task and spend per task. The interval is shown only once an arm has 20 finished tasks; below that the row says how many more it needs. **Did it help** shows the difference in points between the learning-on and learning-off arms, or says the ablation is off, or that there is not enough data yet. [How the ablation is measured](learning-ablation.md).
 
 ### Experiments

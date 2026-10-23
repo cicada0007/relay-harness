@@ -8,6 +8,7 @@
  * them. Until each arm has enough finished tasks the page says so plainly rather than showing a rate.
  */
 
+import type { QueueFile } from "@relay/supervisor";
 import { DEFAULT_LEARNING_DAY_USD, DEFAULT_LEARNING_SESSION_USD } from "../core/learning/budget.js";
 import { prepareStore } from "../core/learning/proposals.js";
 import { learningGateOn } from "../core/learning/session.js";
@@ -17,6 +18,8 @@ import { readOrgPolicy } from "../core/queue/policy.js";
 import { learningHistory, listLearning, listLearningSnapshots } from "../core/refinement/learning-store.js";
 import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import type { SettingsManager } from "../core/settings-manager.js";
+import { previewShare, SHARE_WORDS } from "../core/teaching/share.js";
+import { teachingEnabled } from "../core/teaching/switch.js";
 import type { PanelLearning } from "./api-types.js";
 import { type AblationInput, measureAblation } from "./learning-ablation.js";
 import type { PanelState } from "./state.js";
@@ -47,8 +50,10 @@ export async function readLearningView(
 	]);
 	const since = now - 30 * DAY_MS;
 	const queueLearning: PanelLearning["queueLearning"] = [];
+	const repos: QueueFile["repo"][] = [];
 	for (const queue of await state.queues()) {
 		const file = await state.readQueueFile(queue.key);
+		if (file?.repo) repos.push(file.repo);
 		let writes = 0;
 		for (const task of file?.tasks ?? []) {
 			if (task.updatedAt < since) continue;
@@ -69,6 +74,8 @@ export async function readLearningView(
 			to: now + 1,
 		}),
 		...(gateOn ? gateView(harnessDir, learningSettings) : {}),
+		// D-94: reads only. What a send would carry, with every repository this machine works on kept out of it.
+		...(teachingEnabled() ? { share: { ...previewShare(agentDir, { repos }), words: [...SHARE_WORDS] } } : {}),
 	};
 }
 
@@ -112,6 +119,16 @@ async function ablationEnabled(agentDir: string): Promise<boolean> {
 	} catch {
 		return false;
 	}
+}
+
+/** The repositories of this machine's queues, so what teaching shares keeps their names out (D-94). */
+export async function queueRepos(state: PanelState): Promise<QueueFile["repo"][]> {
+	const repos: QueueFile["repo"][] = [];
+	for (const queue of await state.queues()) {
+		const repo = (await state.readQueueFile(queue.key))?.repo;
+		if (repo) repos.push(repo);
+	}
+	return repos;
 }
 
 /** Refinements written in queue sessions in the last 30 days, for the Overview's learning tile. */

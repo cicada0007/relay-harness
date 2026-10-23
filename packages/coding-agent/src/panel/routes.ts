@@ -52,6 +52,8 @@ import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
 import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import { buildSelfRecord, type SelfMemory } from "../core/self/self-record.js";
+import { deleteSharedLessons, setSharing, shareLessons } from "../core/teaching/share.js";
+import { teachingEnabled } from "../core/teaching/switch.js";
 import type {
 	ControlCommandView,
 	PanelArtifactView,
@@ -90,7 +92,7 @@ import {
 	text,
 } from "./http.js";
 import { computeIndicators } from "./indicators.js";
-import { learningWrites, readLearningView } from "./learning-view.js";
+import { learningWrites, queueRepos, readLearningView } from "./learning-view.js";
 import { readModels, setTiers } from "./models-view.js";
 import { readPolicies } from "./policies-view.js";
 import { readPriceSheet } from "./prices.js";
@@ -1222,6 +1224,24 @@ async function learningRoute(services: RouteServices, method: string, rest: stri
 				rest[0] === "keep" ? keepProposal(harnessDir, id) : forgetProposal(harnessDir, id),
 			);
 			await audit.append(`learning.${rest[0]}`, id, { key: lesson.key, status: lesson.status });
+			return view();
+		}
+		// D-94: "Share what Relay learned". Only while teaching is switched on; the person's own yes, a send, a delete.
+		case "share":
+		case "share-now":
+		case "share-delete": {
+			if (!teachingEnabled()) throw new HttpError(404, "Not found.");
+			if (rest[0] === "share") {
+				if (typeof body.on !== "boolean") throw new HttpError(400, "on is true or false.");
+				setSharing(agentDir, body.on);
+				await audit.append("learning.share", body.on ? "on" : "off");
+			} else if (rest[0] === "share-now") {
+				const result = await shareLessons(agentDir, { repos: await queueRepos(state) });
+				await audit.append("learning.share-now", undefined, { sent: result.sent, refused: result.refused });
+			} else {
+				const result = await deleteSharedLessons(agentDir);
+				await audit.append("learning.share-delete", undefined, { deleted: result.deleted });
+			}
 			return view();
 		}
 	}
