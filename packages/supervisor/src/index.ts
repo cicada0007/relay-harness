@@ -462,6 +462,7 @@ export {
 	type Claim,
 	commandToFix,
 	DEFAULT_TURN_BUDGET,
+	dependsOnValue,
 	findTask,
 	HEARTBEAT_INTERVAL_MS,
 	HEARTBEAT_STALE_MS,
@@ -476,6 +477,7 @@ export {
 	slugify,
 	startSupervisorHeartbeat,
 	taskBranchName,
+	upstreamsOf,
 } from "./store.js";
 export {
 	DEFAULT_STUCK_THRESHOLDS,
@@ -499,4 +501,6 @@ export {
 export { addTokens, NO_TOKENS, TOKEN_BUCKETS, tokenBucketsOf, tokensBeyond } from "./tokens.js";
 export type * from "./types.js";
 export { AUTONOMY_LEVELS, ENFORCED_AUTONOMY, GATE_FIELDS } from "./types.js";
-export { outcomeWord, statusWord, tryWord } from "./words.js";
+// D-97: where a task's branch starts, when it builds on nothing, one task or several.
+export { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
+export { andList, outcomeWord, statusWord, tryWord } from "./words.js";

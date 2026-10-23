@@ -272,7 +272,7 @@ export function boardView(params: URLSearchParams): View {
 					`${task.budgets.turns} turns${task.budgets.usd ? ` · ${usd(task.budgets.usd)}` : ""}`,
 					task.attempts > 0 ? `attempt ${task.attempts}/${task.maxAttempts}` : undefined,
 					task.source.kind === "issue" ? `issue #${task.source.number}` : undefined,
-					task.dependsOn ? `after ${task.dependsOn}` : undefined,
+					task.dependsOn?.length ? `after ${task.dependsOn.join(", ")}` : undefined,
 				]
 					.filter(Boolean)
 					.join(" · "),

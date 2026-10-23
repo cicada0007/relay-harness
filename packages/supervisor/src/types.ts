@@ -141,8 +141,17 @@ export interface Task {
 	priority: TaskPriority;
 	/** Arrival order. Within a priority, lower runs first. */
 	seq: number;
-	/** The task this one builds on. It starts from that task's branch once that task is verified. */
-	dependsOn?: string;
+	/**
+	 * The task this one builds on, or the tasks (D-97). It starts once every one of them is verified: from that task's
+	 * branch, or, for several, from a commit merging their branches (`mergedBase`). One task is kept as a string, as
+	 * queue files have always held it; `upstreamsOf` reads either form.
+	 */
+	dependsOn?: string | string[];
+	/**
+	 * D-97: the commit merging the branches of the tasks this one builds on, when it builds on more than one. Its branch
+	 * starts there, and what it changed is measured from there. Made when its branch is first made.
+	 */
+	mergedBase?: string;
 	/**
 	 * Tasks of its plan this one was planned to build on that were parked, so it builds on the task before them, or on
 	 * the queue's base, instead (D-74). Their changes are not in its branch. Nearest first.

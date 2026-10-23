@@ -753,7 +753,8 @@ function taskRef(id: string | undefined): string | undefined {
 /** A task as titles and numbers. Its brief, branch, failure output and failing command stay on the machine. */
 function fleetTask(task: PanelTask): FleetTask | undefined {
 	if (!taskRef(task.id) || !STATUSES.has(task.status)) return undefined;
-	const dependsOn = taskRef(task.dependsOn);
+	// D-97: the website's task keeps one upstream, the first a task names, which its pull request targets.
+	const dependsOn = taskRef(task.dependsOn?.[0]);
 	const splitFrom = taskRef(task.splitFrom);
 	const parkedReason = task.parkedReason === undefined ? "" : sanitizeLine(task.parkedReason, 200);
 	const issueNumber = task.source.kind === "issue" ? task.source.number : undefined;

@@ -16,7 +16,8 @@ export interface PanelTask {
 	attempts: number;
 	maxAttempts: number;
 	branch: string;
-	dependsOn?: string;
+	/** The tasks it builds on, in the order it names them (D-97). Absent when it builds on none. */
+	dependsOn?: string[];
 	budgets: { turns: number; usd?: number };
 	source: { kind: string; number?: number; url?: string };
 	route?: { tier: string; model: string; row: string };
