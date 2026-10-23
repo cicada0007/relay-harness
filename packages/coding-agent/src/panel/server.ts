@@ -438,6 +438,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			}
 			relaySignIn.dispose();
 			providerSignIns.dispose();
+			services.window?.claude.dispose();
 			repoJobs.dispose();
 			verifyJobs.dispose();
 			for (const stream of streams) stream.end();

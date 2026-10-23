@@ -11,7 +11,8 @@
  *   for a claude.ai login email, orgId, orgName and subscriptionType. Relay keeps loggedIn, authMethod, apiProvider,
  *   apiKeySource and subscriptionType only.
  * - `auth login` signs in through the browser; `--claudeai` (the default) asks for the Claude subscription, `--console`
- *   would ask for API billing instead. `auth logout` signs Claude Code out.
+ *   would ask for API billing instead. `auth logout` signs Claude Code out. `auth login` needs no terminal: the Relay
+ *   window runs it with its output read instead (login-without-terminal.ts, D-85).
  * - The SDK's `initializationResult()` answers with the account and the model list without sending a prompt, so the
  *   connection check makes no model call. OBSERVED on a real claude.ai Max login (2 Oct 2026, binaries 2.1.283 and
  *   2.1.286): the account is {email, organization, subscriptionType: "Claude Max", apiProvider: "firstParty"}, with NO

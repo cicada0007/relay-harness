@@ -68,23 +68,130 @@ export function connectScreen(): Screen {
 			.then(() => go("about"));
 	};
 
+	/**
+	 * Claude Pro/Max (D-85): signed in on this computer already, it connects; signed out, Claude opens its sign-in page
+	 * in the browser and this waits, then goes on by itself. The page's address and a field for the code it shows are
+	 * there for when the browser did not open.
+	 */
 	const claude = () => {
+		let showCode = false;
+		let stopping = false;
+		let last: WindowClaudeView | undefined;
+		const field = h("input", {
+			type: "text",
+			class: "rw-field rw-field-line",
+			id: "rw-claude-code",
+			placeholder: "Paste the code here",
+			autocomplete: "off",
+			spellcheck: "false",
+		}) as HTMLInputElement;
+		const note = h("div", { class: "rw-col", "aria-live": "polite" });
+		const send = () => {
+			const code = field.value.trim();
+			if (!code) {
+				replace(note, problem("Paste the code from Claude's page first."));
+				return;
+			}
+			// The code leaves the field as it is sent, whatever the answer.
+			field.value = "";
+			replace(note, caption("Sending the code to Claude…"));
+			void api
+				.post<WindowClaudeView>("window/claude/code", { code })
+				.then(draw)
+				.catch((error: Error) => replace(note, problem(error.message)));
+		};
+		onEnter(field, send);
+		const cancel = () => {
+			stopping = true;
+			replace(status, caption("Stopping…"));
+			void api
+				.delete<WindowClaudeView>("window/claude")
+				.then(draw)
+				.catch((error: Error) => {
+					stopping = false;
+					replace(status, problem(error.message));
+				});
+		};
+		const waiting = (view: WindowClaudeView) => {
+			const key = `waiting|${view.url ?? ""}|${view.codeProblem ?? ""}|${showCode}`;
+			if (status.dataset.view === key) return;
+			status.dataset.view = key;
+			if (view.codeProblem) replace(note);
+			const again = view.url ? outLink(view.url, "Didn't open? Open Claude's sign-in page") : null;
+			again?.addEventListener("click", () => {
+				showCode = true;
+				if (last) draw(last);
+			});
+			replace(
+				status,
+				h("p", { class: "rw-question" }, "Sign in with your Claude account"),
+				caption("Claude's sign-in page opened in your browser. Sign in there, and this window goes on by itself."),
+				actions(again, button("Cancel", cancel)),
+				showCode
+					? h(
+							"div",
+							{ class: "rw-col" },
+							h("label", { class: "rw-label", for: "rw-claude-code" }, "The code Claude shows when you're done"),
+							field,
+							actions(button("Continue", send, "primary")),
+						)
+					: null,
+				view.codeProblem ? problem(view.codeProblem) : null,
+				note,
+			);
+			if (showCode) field.focus();
+			// The list can push this below the fold: the person should see that the window is waiting for them.
+			else status.scrollIntoView({ block: "nearest" });
+		};
+		let over = false;
+		const draw = (view: WindowClaudeView) => {
+			// An answer that comes after the end (a poll in flight) changes nothing.
+			if (over) return;
+			last = view;
+			if (view.phase === "done") {
+				over = true;
+				connected("Claude");
+				return;
+			}
+			if (view.phase === "failed" || view.phase === "cancelled") {
+				over = true;
+				stop();
+				status.dataset.view = "";
+				replace(
+					status,
+					view.phase === "failed"
+						? [
+								problem(view.message ?? "Claude didn't connect. Try again, or pick another way."),
+								view.claudeSaid ? caption(`Claude said: ${view.claudeSaid}`) : null,
+								actions(
+									button("Try again", claude, "primary"),
+									button("Use a key instead", () => go("key")),
+								),
+							]
+						: caption(view.message ?? "Stopped. Choose Claude again whenever you're ready."),
+				);
+				return;
+			}
+			if (stopping) return;
+			if (view.phase === "waiting") {
+				waiting(view);
+				return;
+			}
+			status.dataset.view = "";
+			replace(status, caption(view.lines.at(-1) ?? "Connecting Claude…"));
+		};
+		status.dataset.view = "";
 		replace(status, caption("Connecting Claude…"));
 		void api
 			.post<WindowClaudeView>("window/claude")
-			.then(() => {
+			.then((view) => {
+				draw(view);
 				stop();
 				timer = window.setInterval(() => {
-					void api.get<WindowClaudeView>("window/claude").then((view) => {
-						if (view.phase === "working") {
-							replace(status, caption(view.lines.at(-1) ?? "Connecting Claude…"));
-						} else if (view.phase === "done") {
-							connected("Claude");
-						} else if (view.phase === "failed") {
-							stop();
-							replace(status, problem(view.message ?? "Claude did not connect."));
-						}
-					});
+					void api
+						.get<WindowClaudeView>("window/claude")
+						.then(draw)
+						.catch(() => {});
 				}, POLL_MS);
 			})
 			.catch((error: Error) => replace(status, problem(error.message)));

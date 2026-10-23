@@ -178,15 +178,15 @@ describe("the window's routes", () => {
 		expect(audit).not.toContain("yoga");
 	});
 
-	it("connect Claude through relay login claude's own steps, without its browser sign-in", async () => {
-		const calls: Array<{ interactive: boolean }> = [];
+	it("connect Claude through relay login claude's own steps, its browser sign-in run from the window (D-85)", async () => {
+		const calls: Array<{ interactive: boolean; runLogin: boolean }> = [];
 		open = await startWindowPanel(root, {
 			overrides: {
 				window: {
 					enabled: true,
 					cwd: root,
 					claudeLogin: async (options) => {
-						calls.push({ interactive: options.interactive });
+						calls.push({ interactive: options.interactive, runLogin: typeof options.runLogin === "function" });
 						options.log?.("✓ Signed in with your Claude account (Max).");
 						return 0;
 					},
@@ -197,10 +197,10 @@ describe("the window's routes", () => {
 		await until(
 			async () => (await getJson<{ phase: string }>(open as WindowPanel, "/api/window/claude")).phase === "done",
 		);
-		expect(calls).toEqual([{ interactive: false }]);
+		expect(calls).toEqual([{ interactive: false, runLogin: true }]);
 		expect(
 			claudeFailureWords("Claude isn't signed in. Run relay login claude in a terminal to open the sign-in page."),
-		).toMatch(/^Claude isn't signed in on this computer yet\. .*relay login claude/u);
+		).toBe("Claude isn't signed in yet. Try again, and finish signing in on the page that opens.");
 		expect(claudeFailureWords("Couldn't get Claude ready.")).toBe("Couldn't get Claude ready.");
 	});
 });

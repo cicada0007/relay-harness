@@ -2,7 +2,8 @@
  * `relay login claude`: the Claude Pro/Max sign-in from the shell, in one step and with no question (on unless
  * RELAY_CLAUDE_PLAN=0 or the catalogue's switch turned the route off, which it then says). The same steps as the /login
  * row: Claude is downloaded the first time (one line, then a tick), Claude's own login on this computer is used when it
- * is a Claude account, the browser sign-in opens in this terminal when there is none, a check with no model call, and
+ * is a Claude account, the browser sign-in opens in this terminal when there is none (or from the Relay window, which
+ * runs these same steps with its own `runLogin`, D-85), a check with no model call, and
  * the model switch: a missing or unrunnable default becomes Claude Sonnet 5.5, and saved anthropic/<id> picks Anthropic
  * cannot run here move to claude-plan/<id>. Relay stores only a marker; Claude keeps the login.
  */
@@ -12,6 +13,7 @@ import { getAgentDir } from "../config.js";
 import { AuthStorage } from "../core/auth-storage.js";
 import {
 	CLAUDE_NOT_SIGNED_IN,
+	type ClaudeInteractiveRunner,
 	ClaudePlanAuthError,
 	checkClaudePlanConnection,
 	claudePlanSignedInLine,
@@ -55,6 +57,11 @@ export interface ClaudePlanLoginCommandOptions {
 	modelRegistry?: Pick<ModelRegistry, "getAvailable" | "authStorage" | "refresh">;
 	log?: (line: string) => void;
 	error?: (line: string) => void;
+	/**
+	 * Runs Claude's browser sign-in where there is no terminal but a person is there (the Relay window, D-85). Takes the
+	 * place of the terminal's when set.
+	 */
+	runLogin?: ClaudeInteractiveRunner;
 	signIn?: typeof signInToClaudePlan;
 	checkConnection?: typeof checkClaudePlanConnection;
 }
@@ -85,8 +92,12 @@ export async function runClaudePlanLoginCommand(options: ClaudePlanLoginCommandO
 			catalogPath,
 			executableOverride,
 			npmCommand: settings.getNpmCommand(),
-			// The browser sign-in needs a person here; without one a signed-out Claude says what to run.
-			...(options.interactive ? { runLogin: defaultClaudeInteractiveRunner } : {}),
+			// The browser sign-in needs a person here or in the window; without one a signed-out Claude says what to run.
+			...(options.runLogin
+				? { runLogin: options.runLogin }
+				: options.interactive
+					? { runLogin: defaultClaudeInteractiveRunner }
+					: {}),
 			progress: log,
 		});
 		// relayevals.com lists this machine's sign-ins: the sync agent sends the change now rather than on its timer.
