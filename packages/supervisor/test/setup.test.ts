@@ -444,7 +444,7 @@ describe("describeBlueprintContents", () => {
 			describeBlueprintContents(
 				blueprintWith({ packageManager: "pnpm", test: ["pnpm test"], browserTests: ["pnpm run e2e"] }),
 			),
-		).toBe("package manager pnpm; test `pnpm test`; browser tests `pnpm run e2e` (a gate only under test)");
+		).toBe("package manager pnpm; test `pnpm test`; browser tests `pnpm run e2e` (a check only under test)");
 	});
 });
 

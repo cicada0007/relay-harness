@@ -695,7 +695,7 @@ describe("applyFleetCommand", () => {
 
 		expect(await apply("task.retry", { taskId: "t0001" })).toEqual({
 			status: "refused",
-			message: "Task t0001 is queued; only a parked task can be retried.",
+			message: "Task t0001 is queued; only a task that was set aside can be retried.",
 		});
 		await scratch.store.update("t0001", (entry) => {
 			entry.status = "parked";

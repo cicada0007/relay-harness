@@ -84,6 +84,7 @@ import type {
 	TaskRunner,
 	TokenBuckets,
 } from "./types.js";
+import { outcomeWord, tryWord } from "./words.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_HISTORY_DETAIL_CHARS = 2000;
@@ -180,6 +181,8 @@ export interface SupervisorOptions {
 	beforeClaim?: () => Promise<string | undefined>;
 	signal?: AbortSignal;
 	log?: (line: string) => void;
+	/** `relay queue run --verbose`: the log also says each task's tier and routing row, and where its files are. */
+	verbose?: boolean;
 }
 
 /** Why a run stopped claiming tasks. */
@@ -211,7 +214,7 @@ class PreparationFailed extends Error {
 		readonly stage: "initialize" | "maintenance",
 		readonly report: GateReport,
 	) {
-		super(`Preparing the worktree failed during ${stage}.\n\n${describeFailedRun(report)}`);
+		super(`Setting up the task's branch failed during ${stage}.\n\n${describeFailedRun(report)}`);
 	}
 
 	get command(): string | undefined {
@@ -248,7 +251,7 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
 		// D-41: runs kept stopping during this attempt, so it no longer holds the queue.
 		summary.parked++;
 		await commitRecoveredTaskReport(task, options, log);
-		log(`${task.id} parked: ${task.parkedReason}`);
+		log(`${task.id} set aside: ${task.parkedReason}`);
 		await emit(options, log, task, { type: "task.parked", reason: task.parkedReason });
 	}
 	const concurrency = Math.max(1, Math.trunc(options.concurrency ?? 1));
@@ -281,7 +284,7 @@ async function checkGatelessRun(options: SupervisorOptions, log: (line: string) 
 	}
 	const waiting = tasks.filter((task) => task.status === "queued" && !hasOwnGate(task)).length;
 	log(
-		`no test, lint or build command is a gate on this machine, so only ${own.length === 1 ? "the task" : "tasks"} chosen to fix a failing command ${own.length === 1 ? "runs" : "run"}, each verified by that command${waiting > 0 ? `; ${waiting === 1 ? "1 other task waits" : `${waiting} other tasks wait`} in the queue for a gate` : ""}`,
+		`no test, lint or build command is a check on this machine, so only ${own.length === 1 ? "the task" : "tasks"} chosen to fix a failing command ${own.length === 1 ? "runs" : "run"}, each verified by that command${waiting > 0 ? `; ${waiting === 1 ? "1 other task waits" : `${waiting} other tasks wait`} in the queue for a check` : ""}`,
 	);
 }
 
@@ -340,14 +343,14 @@ async function work(
 		}
 		for (const parked of claim.parked) {
 			summary.parked++;
-			log(`${parked.id} parked: ${parked.parkedReason}`);
+			log(`${parked.id} set aside: ${parked.parkedReason}`);
 			await emit(options, log, parked, { type: "task.parked", reason: parked.parkedReason });
 		}
 		for (const rebased of claim.rebased) {
 			// D-74: the plan's task it was to build on was parked, so it builds on the one before that, or on the base.
 			const passedOver = rebased.passedOver?.at(-1) ?? "its upstream";
 			const builds = rebased.dependsOn ?? "the queue's base";
-			log(`${rebased.id} builds on ${builds} instead: ${passedOver} was parked`);
+			log(`${rebased.id} builds on ${builds} instead: ${passedOver} was set aside`);
 			await emit(options, log, rebased, {
 				type: "task.rebased",
 				passedOver,
@@ -403,7 +406,7 @@ async function runAttempt(
 		...(extra.detail === undefined ? {} : { detail: historyDetail(extra.detail) }),
 	});
 
-	log(`${task.id} attempt ${attempt}/${task.maxAttempts} started on ${task.branch} from ${base}`);
+	log(`${task.id} ${tryWord(attempt)} started on ${task.branch} from ${base}`);
 	await emit(options, log, task, {
 		type: "attempt.started",
 		attempt,
@@ -444,7 +447,7 @@ async function runAttempt(
 			const cacheKey = created ? await dependencyCacheKey(options, worktree, commands, log) : undefined;
 			const restored = cacheKey ? await restoreDependencies(options, cacheKey, worktree, task, log) : false;
 			if (!restored) {
-				log(`${task.id} initializing its worktree`);
+				log(`${task.id} setting up its branch`);
 				const report = await runGates(commands.initialize, workDir, commandOptions);
 				signal?.throwIfAborted();
 				if (!report.passed) {
@@ -642,7 +645,7 @@ async function runAttempt(
 		const report = await commitTaskReport(options, task, worktree, base, log, {
 			record: failed,
 			state: "parked",
-			parkedReason: parkReason(failure, attempt, task.maxAttempts),
+			parkedReason: parkReason(failure, attempt),
 		});
 		reportPath = report.path;
 	}
@@ -652,7 +655,7 @@ async function runAttempt(
 		current.status = exhausted ? "parked" : "queued";
 		current.lastFailure = failure;
 		if (exhausted) {
-			current.parkedReason = parkReason(failure, attempt, task.maxAttempts);
+			current.parkedReason = parkReason(failure, attempt);
 			current.finishedAt = Date.now();
 		}
 		if (reportPath) {
@@ -664,11 +667,13 @@ async function runAttempt(
 	if (exhausted) {
 		summary.parked++;
 		await emit(options, log, saved, { type: "task.parked", attempt, outcome, reason: saved.parkedReason });
-		log(`${task.id} parked after attempt ${attempt}: ${saved.parkedReason}; worktree kept at ${worktree}`);
+		log(
+			`${task.id} set aside: ${saved.parkedReason}; its branch is kept${options.verbose ? `, at ${worktree}` : ""}`,
+		);
 	} else {
 		summary.retried++;
 		await emit(options, log, saved, { type: "task.retry", attempt, outcome, failingCommand });
-		log(`${task.id} attempt ${attempt} not verified (${outcome}); it gets one more`);
+		log(`${task.id} ${tryWord(attempt)} not verified (${outcomeWord(outcome)}); it gets a ${tryWord(attempt + 1)}`);
 	}
 }
 
@@ -753,7 +758,7 @@ async function finishCancelled(
 	summary.cancelled = (summary.cancelled ?? 0) + 1;
 	await emit(options, log, saved, attemptFinished(stopped));
 	await emit(options, log, saved, { type: "task.cancelled", attempt: stopped.attempt, note });
-	log(`${task.id} ${reason}; worktree kept at ${worktree}`);
+	log(`${task.id} ${reason}; its branch is kept${options.verbose ? `, at ${worktree}` : ""}`);
 }
 
 /** Why the run must not claim another task, when it must not. A check that fails stops the run too. */
@@ -801,7 +806,7 @@ async function reviewTask(
 		summary.costUsd += outcome.costUsd;
 		await emit(options, log, task, { type: "review.final", scope: "task", ...reviewFields(outcome) });
 		log(
-			`${task.id} reviewed by the Decider${outcome.review ? "" : `: no review (${outcome.note ?? outcome.skipped ?? "no answer"})`}`,
+			`${task.id} reviewed by the planner${outcome.review ? "" : `: no review (${outcome.note ?? outcome.skipped ?? "no answer"})`}`,
 		);
 	} catch (error) {
 		signal?.throwIfAborted();
@@ -850,7 +855,7 @@ async function reviewRun(
 		summary.costUsd += outcome.costUsd;
 		await options.events?.append({ type: "review.final", scope: "run", ...reviewFields(outcome) });
 		log(
-			`the Decider reviewed the run${outcome.review ? "" : `: no review (${outcome.note ?? outcome.skipped ?? "no answer"})`}`,
+			`the planner reviewed the run${outcome.review ? "" : `: no review (${outcome.note ?? outcome.skipped ?? "no answer"})`}`,
 		);
 	} catch (error) {
 		log(`the run could not be reviewed: ${errorMessage(error)}`);
@@ -924,7 +929,7 @@ async function routeTask(
 		}
 	});
 	log(
-		`${task.id} runs on ${route.model} (${route.tier} tier, row ${route.row})${routed.note ? `: ${routed.note}` : ""}`,
+		`${task.id} runs on ${route.model}${options.verbose ? ` (${route.tier} tier, row ${route.row})` : ""}${routed.note ? `: ${routed.note}` : ""}`,
 	);
 	await emit(options, log, saved, {
 		type: "route.assigned",
@@ -1019,7 +1024,9 @@ async function finishVerified(
 	const report = await commitTaskReport(options, task, worktree, base, log, { record: passed, state: "verified" });
 	const reportPath = report.path;
 	await removeWorktree(options.repo, worktree).catch((error: unknown) => {
-		log(`${task.id} could not remove its worktree ${worktree}: ${errorMessage(error)}`);
+		log(
+			`${task.id} could not clean up its copy of the repository${options.verbose ? ` at ${worktree}` : ""}: ${errorMessage(error)}`,
+		);
 	});
 	const published = await publish(options, verified, {
 		gates: passed.gates ?? [],
@@ -1084,7 +1091,7 @@ async function recordFixedCommand(
 	const queueDir = options.store.dir;
 	const record = await readSetupRecord(queueDir);
 	if (record && isVerified(record, fix.field, fix.command)) {
-		log(`${task.id} fixes ${named}, which is a gate on this machine already, so there is no pass to keep`);
+		log(`${task.id} fixes ${named}, which is a check on this machine already, so there is no pass to keep`);
 		return;
 	}
 	if (!record?.unverified.some((entry) => entry.field === fix.field && entry.command === fix.command)) {
@@ -1096,7 +1103,7 @@ async function recordFixedCommand(
 	const gate = verification.gates.find((run) => run.command === fix.command);
 	if (!gate) {
 		// Not reached: the command is one of the task's gates, and every gate passed.
-		log(`${task.id} fixes ${named}, which was not among the gates it was verified by, so no pass is kept`);
+		log(`${task.id} fixes ${named}, which was not among the checks it was verified by, so no pass is kept`);
 		return;
 	}
 	const counts = verification.tests.find((collected) => collected.command === fix.command);
@@ -1130,7 +1137,7 @@ async function recordFixedCommand(
 	log(
 		`${task.id} ${
 			recorded
-				? `\`${fix.command}\` passes on ${task.branch}; it becomes a gate once that branch is merged`
+				? `\`${fix.command}\` passes on ${task.branch}; it becomes a check once that branch is merged`
 				: `\`${fix.command}\` passes on ${task.branch}, but it could not be recorded, so it will not be tried on the base on its own`
 		}`,
 	);
@@ -1320,7 +1327,7 @@ async function verifyCommit(
 			tests: [],
 			artifacts: [],
 			where: LOCAL_CHECKS,
-			failure: "No test, lint or build command is a gate for this task, so nothing could verify its change.",
+			failure: "No test, lint or build command is a check for this task, so nothing could verify its change.",
 		};
 	}
 	const runner =
@@ -1360,7 +1367,7 @@ async function verifyCommit(
 		return {
 			...kept,
 			failure:
-				`The services the test commands need did not come up in ${result.place}${what}. No gate ran.\n\n${failed?.output ?? ""}`.trimEnd(),
+				`The services the test commands need did not come up in ${result.place}${what}. No check ran.\n\n${failed?.output ?? ""}`.trimEnd(),
 			...(failed ? { failingCommand: failed.command } : {}),
 		};
 	}
@@ -1382,7 +1389,7 @@ async function verifyCommit(
 	}
 	return {
 		...kept,
-		failure: `${describeFailedRun(result.report, result.place)}\nThat ${heldIn(result)} holds only committed files; anything git ignores in the worktree is not there.`,
+		failure: `${describeFailedRun(result.report, result.place)}\nThat ${heldIn(result)} holds only committed files; anything git ignores in the task's copy of the repository is not there.`,
 		...(failed ? { failingCommand: failed.command } : {}),
 	};
 }
@@ -1599,13 +1606,13 @@ function describeFailedRun(report: GateReport, where?: string): string {
 		return "No command ran.";
 	}
 	const how = failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`;
-	return `Gate \`${failed.command}\` ${how}${where ? ` in ${where}` : ""}.\n\n${failed.output}`.trimEnd();
+	return `Check \`${failed.command}\` ${how}${where ? ` in ${where}` : ""}.\n\n${failed.output}`.trimEnd();
 }
 
 /** The agent's own account of what blocks it (D-38): the opening of its note, then the whole note. */
 function describeBlocked(note: string): string {
 	const body = note.trim();
-	return `The agent reported it is blocked: ${blockedReason(body)}\n\n${body.slice(0, 1800)}`;
+	return `Waiting on you: ${blockedReason(body)}\n\n${body.slice(0, 1800)}`;
 }
 
 /**
@@ -1622,7 +1629,7 @@ function blockedReason(note: string): string {
 		.map((block) => block.replaceAll("\n", " ").trim())
 		.find((block) => block.length > 0);
 	if (paragraph === undefined) {
-		return "no reason given in BLOCKED.md";
+		return "the agent gave no reason";
 	}
 	let reason = "";
 	for (const sentence of paragraph.split(/(?<=[.!?])\s+/u)) {
@@ -1634,7 +1641,7 @@ function blockedReason(note: string): string {
 	return reason;
 }
 
-/** Leaves room for the "The agent reported it is blocked: " prefix inside the 200 characters a parked reason keeps. */
+/** Leaves room for the "Waiting on you: " prefix inside the 200 characters a parked reason keeps. */
 const MAX_BLOCKED_REASON_CHARS = 160;
 
 /** The failure of a stuck attempt: why its model gave up on it, or that a fresh start did not help (D-43). */
@@ -1679,10 +1686,10 @@ export function historyDetail(detail: string): string {
 	return `${first}${gap}${detail.slice(-(MAX_HISTORY_DETAIL_CHARS - first.length - gap.length))}`;
 }
 
-function parkReason(failure: string, attempt: number, maxAttempts: number): string {
+function parkReason(failure: string, attempt: number): string {
 	const first = (failure.split("\n", 1)[0] ?? "").trim();
 	const reason = first.length > 200 ? `${first.slice(0, 197)}...` : first;
-	return `${reason} (attempt ${attempt} of ${maxAttempts})`;
+	return `${reason} (${tryWord(attempt)})`;
 }
 
 function toGateResult(run: GateRun): GateResult {
@@ -1769,7 +1776,7 @@ async function keepDependencies(
 		const saved = await cache.save(key, worktree, options.repo, base);
 		if (saved.saved) {
 			log(
-				`${task.id} kept its dependencies in the cache for the next worktree: ${saved.folders.join(", ")} (${formatMegabytes(saved.size)})`,
+				`${task.id} kept its dependencies in the cache for the next task: ${saved.folders.join(", ")} (${formatMegabytes(saved.size)})`,
 			);
 		} else if (saved.reason !== "the cache already has it") {
 			logCacheOnce(cache, log, `the dependency cache keeps nothing: ${saved.reason}`);

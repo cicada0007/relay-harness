@@ -106,6 +106,14 @@ export const NEVER_BILLS_FOR_MODELS = "Relay never bills for models; this uses y
  */
 export const API_KEY_ROW = { label: "API key", detail: "bills your platform account" } as const;
 
+/**
+ * What the chat says when first run is put off (Skip or Esc). With no model yet it says how to connect one; with one, that
+ * the chat is ready.
+ */
+export function firstRunPutOffLine(modelReady: boolean): string {
+	return modelReady ? "Setup closed. Your model is ready, so start typing." : "No model yet. Connect one with /login.";
+}
+
 /** The Skip row: first run is put off, not failed, and says where to pick it up. */
 export const SKIP_ROW = { label: "Skip", detail: "I will sign in later with /login" } as const;
 

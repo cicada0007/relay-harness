@@ -138,7 +138,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "queue <add|suggest|plan|list|rm|run|stop|pause|resume|retry|priority|move|budget|split|cancel|message|quarantine|unquarantine|policy|prune>",
 		summary: "Turn a backlog of tasks into verified branches and pull requests",
 		description:
-			"Each task runs in its own worktree on relay/<slug>. The repository's test, lint and build are re-run on the final commit, in a fresh Relay sandbox when this machine is signed in and in a clean checkout otherwise; a task that fails twice is parked and the queue moves on.",
+			"Each task runs on its own branch, relay/<slug>. The repository's test, lint and build are re-run on the final commit, in a fresh Relay sandbox when this machine is signed in and in a clean checkout otherwise; a task that fails twice is set aside and the queue moves on.",
 	},
 	{
 		path: ["queue", "add"],
@@ -168,13 +168,14 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue", "plan"],
-		usage: "queue plan <request | --file <path>> [--dry-run] [--priority high|normal|low] [--after <id>] [--turns <n>]",
-		summary: "Have the Decider split a request into tasks, then add them",
+		usage: "queue plan <request | --file <path>> [--dry-run] [--verbose] [--priority high|normal|low] [--after <id>] [--turns <n>]",
+		summary: "Have the planner split a request into tasks, then add them",
 		description:
-			"The Decider (models.tiers.decider in settings) reads the request, the blueprint, AGENTS.md and the tracked files, and answers with tasks: each has a brief, done-criteria, a size, a risk and a suggested tier. The plan is printed with the tier each task would run on, then added.",
+			"The planner (models.tiers.decider in settings) reads the request, the blueprint, AGENTS.md and the tracked files, and answers with tasks: each has a brief, done-criteria, a size, a risk and the model it suggests. The plan is printed, then added. --verbose also prints why each task would get its model.",
 		options: [
 			"--file <path>       Read the request from a file",
 			"--dry-run           Print the plan and add nothing",
+			"--verbose           Also print why each task would get its model",
 			"--priority <p>      high, normal (default) or low",
 			"--after <id>        Start the plan's first tasks from that task's branch once it is verified",
 			"--turns <n>         Assistant turns per attempt (default: 80)",
@@ -183,9 +184,9 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue", "list"],
-		usage: "queue list [--json]",
+		usage: "queue list [--json] [--verbose]",
 		summary: "List the queue in the order it runs",
-		options: ["--json  Print JSON"],
+		options: ["--json     Print JSON", "--verbose  Also show the model size each task was given"],
 	},
 	{
 		path: ["queue", "rm"],
@@ -194,14 +195,15 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	{
 		path: ["queue", "run"],
-		usage: "queue run [--unattended] [--until <time>] [--spend-cap <usd>]",
+		usage: "queue run [--unattended] [--until <time>] [--spend-cap <usd>] [--verbose]",
 		summary: "Work the queue until it is empty, the time is up, or the spend cap is reached",
 		description:
-			"At a terminal, a queue's first task shows its contract before it runs: what makes it done, its budgets, its branch and what comes back. Before its first attempt, each task is routed once to the strong or fast tier by the suitability table and fixed there (models in settings). The Decider is consulted at decision points and reviews each verified task and the run, spending up to models.deciderShare of --spend-cap, 15 percent by default.",
+			"At a terminal, a queue's first task shows its contract before it runs: what makes it done, its budgets, its branch and what comes back. Before its first try, each task is given the strong or the fast model by the suitability table, and keeps it (models in settings). The planner is asked at decision points and reviews each verified task and the run, spending up to models.deciderShare of --spend-cap, 15 percent by default.",
 		options: [
 			"--unattended        Keep working in the background after this terminal closes",
 			"--until <time>      Start no new attempt after 07:00, 8h from now, or 2026-09-16T07:00",
 			"--spend-cap <usd>   Start no new attempt once model spend reaches this",
+			"--verbose           Also print why each task got its model, the policy version, and where its files are",
 		],
 	},
 	{
@@ -225,7 +227,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["queue", "retry"],
 		usage: "queue retry <id> [--turns <n>] [--usd <amount>] [--note <text>]",
-		summary: "Give a parked task one more attempt, optionally with more budget and a note",
+		summary: "Give a task that was set aside one more try, optionally with more budget and a note",
 		options: [
 			"--turns <n>         Raise the turn budget for the attempt",
 			"--usd <amount>      Set a spend budget for the attempt",
@@ -313,7 +315,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "queue prune [--days <n>] [--dry-run]",
 		summary: "Delete finished runs, their reports, and the sessions of finished tasks older than a number of days",
 		description:
-			"The newest run, runs that never finished, and the sessions of parked tasks are kept. Without --days, the organization's retention (relay policy --retention-days) is used.",
+			"The newest run, runs that never finished, and the sessions of tasks that were set aside are kept. Without --days, the organization's retention (relay policy --retention-days) is used.",
 		options: [
 			"--days <n>          Delete what is older than this",
 			"--dry-run           Say what would go, and delete nothing",
@@ -324,21 +326,21 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "blueprint [verify|edit|commit]",
 		summary: "Show the repository's .relay/blueprint.yaml and what this machine has verified of it",
 		description:
-			"Without a command, prints where the file is, whether it is committed, what it holds, and which of its commands have passed on this machine. The blueprint is the main checkout's, the one relay queue run reads. Browser tests listed in it are recorded, not run: a browser suite is a gate only when it is also listed under test.",
+			"Without a command, prints where the file is, whether it is committed, what it holds, and which of its commands have passed on this machine. The blueprint is the main checkout's, the one relay queue run reads. Browser tests listed in it are recorded, not run: a browser suite is a check only when it is also listed under test.",
 	},
 	{
 		path: ["blueprint", "verify"],
 		usage: "blueprint verify",
 		summary: "Run every command in a clean checkout of the base branch, as the panel's Verify now does",
 		description:
-			"Prints one timed line per command as it completes and stops at the first that fails. The result is kept in setup.json beside the queue. A command that passes counts as verified on this machine; one that fails stays a gate until you change it.",
+			"Prints one timed line per command as it completes and stops at the first that fails. The result is kept in setup.json beside the queue. A command that passes counts as verified on this machine; one that fails stays a check until you change it.",
 	},
 	{
 		path: ["blueprint", "edit"],
 		usage: "blueprint edit",
 		summary: "Open the blueprint in $VISUAL or $EDITOR, then say whether it still loads",
 		description:
-			"Without an editor set, prints the file's path. After the editor closes, names any field the file's reader passed over, or why it refuses the file, and which commands are not gates here until they pass.",
+			"Without an editor set, prints the file's path. After the editor closes, names any field the file's reader passed over, or why it refuses the file, and which commands are not checks here until they pass.",
 	},
 	{
 		path: ["blueprint", "commit"],
@@ -487,7 +489,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "remote <on|off|status>",
 		summary: "Sync this machine with relayevals.com's control room, and optionally take commands from it",
 		description:
-			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, one-line parked reasons and indicators about every 30 seconds, and which AI providers, MCP servers and environment variables this machine has, by name and status; never a brief, a log, a diff, a file path, a command, a report, a prompt, a key or a value. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log; a key, token or variable typed there arrives encrypted so only this machine can read it. With --share-chats, it also lists this machine's chats: each one's title (from its name or first line), folder name, model, status, cost and times; never its messages, tool output, code, diffs or paths. relay panel and relay queue run start the agent again when sync is on.",
+			"Off until turned on. A background agent sends task titles, statuses, budgets, spend, run outcomes, a one-line reason for each task set aside, and indicators about every 30 seconds, and which AI providers, MCP servers and environment variables this machine has, by name and status; never a brief, a log, a diff, a file path, a command, a report, a prompt, a key or a value. With --control, commands sent from relayevals.com are applied through the same checks as relay panel, and each is written to the audit log; a key, token or variable typed there arrives encrypted so only this machine can read it. With --share-chats, it also lists this machine's chats: each one's title (from its name or first line), folder name, model, status, cost and times; never its messages, tool output, code, diffs or paths. relay panel and relay queue run start the agent again when sync is on.",
 	},
 	{
 		path: ["remote", "on"],
@@ -572,7 +574,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "trust [dir] [--revoke]",
 		summary: "Let a folder's own extensions, packages and command settings run",
 		description:
-			"A repository can name code in its .relay/agent: extensions, packages, and the npmCommand, shellPath and shellCommandPrefix settings. None of it runs until the folder is trusted. An interactive start asks; relay -p, the daemon and relay queue do not ask and leave it out. Trust is kept for the folder and that exact code: when any of it changes, it is asked about again. Trusting a repository also covers its git worktrees, such as relay queue's, while their code is the same.",
+			"A repository can name code in its .relay/agent: extensions, packages, and the npmCommand, shellPath and shellCommandPrefix settings. None of it runs until the folder is trusted. An interactive start asks; relay -p, the daemon and relay queue do not ask and leave it out. Trust is kept for the folder and that exact code: when any of it changes, it is asked about again. Trusting a repository also covers the copies relay queue checks out for its tasks, while their code is the same.",
 		options: ["--revoke  Forget the trust for this folder"],
 		examples: ["trust", "trust ~/src/api", "trust --revoke"],
 	},
@@ -781,10 +783,10 @@ const TOP_LEVEL_OPTION_GROUPS: ReadonlyArray<{ heading: string; options: readonl
 	{
 		heading: "Autonomous options",
 		options: [
-			["--autonomous", "Continue until gates pass or a limit is reached"],
-			["--autonomous-gate <command>", "Run a completion gate (repeatable)"],
-			["--autonomous-gate-retries <n>", "Set positive retries per failed gate (default: 3)"],
-			["--autonomous-gate-timeout-ms <n>", "Set positive per-gate timeout in ms (default: 300000)"],
+			["--autonomous", "Continue until the checks pass or a limit is reached"],
+			["--autonomous-gate <command>", "Run a check before finishing (repeatable)"],
+			["--autonomous-gate-retries <n>", "Set positive retries per failed check (default: 3)"],
+			["--autonomous-gate-timeout-ms <n>", "Set positive per-check timeout in ms (default: 300000)"],
 			["--autonomous-max-continuations <n>", "Set positive follow-up limit (default: 3)"],
 			["--autonomous-max-turns <n>", "Set positive assistant-turn limit (default: 12)"],
 			["--autonomous-max-tokens <n>", "Set positive token limit (default: 80000)"],
@@ -841,11 +843,15 @@ export function findCommandSuggestion(input: string, candidates: readonly string
 	return closest.candidate;
 }
 
+/** What `relay --help` says Relay is, in the website's words. */
+export const HELP_TAGLINE =
+	"coding agents that learn from every run and re-test every pull request. Free, on your machine, with your models.";
+
 export function formatTopLevelHelp(): string {
 	const commands = COMMAND_SPECS.filter((spec) => spec.path.length === 1);
 	const commandWidth = Math.max(...commands.map((spec) => spec.path[0]!.length));
 	const options = TOP_LEVEL_OPTION_GROUPS.map((group) => formatOptionGroup(group.heading, group.options)).join("\n\n");
-	return `${APP_NAME} - AI coding assistant with a Python REPL tool
+	return `${APP_NAME} - ${HELP_TAGLINE}
 
 Usage:
   ${APP_NAME} [options] [@files...] [message...]

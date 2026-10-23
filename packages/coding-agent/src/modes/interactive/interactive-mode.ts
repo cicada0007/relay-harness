@@ -338,6 +338,7 @@ import {
 	API_KEY_ROW,
 	describeSpendCap,
 	FIRST_RUN_SPEND_CAP,
+	firstRunPutOffLine,
 	getConnectProviderOptions,
 	getRecommendedModels,
 	nextOnboardingStep,
@@ -2255,7 +2256,7 @@ export class InteractiveMode {
 				hide();
 				countFirstRunEnd(end === "completed" ? "COMPLETED" : end === "not_now" ? "NOT_NOW" : "LEFT");
 				if (end === "not_now") {
-					this.showStatus(`Setup put off. /login signs in to a model provider whenever you are ready.`);
+					this.showStatus(firstRunPutOffLine(isOnboardingModelReady(this.getOnboardingState())));
 				} else if (end === "left") {
 					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
 				}

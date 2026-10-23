@@ -59,7 +59,7 @@ export function planClaudePlanRemap(settings: RemapSettings): ClaudePlanRemapPla
 export function describeClaudePlanRemap(plan: ClaudePlanRemapPlan): string[] {
 	return [
 		...(plan.defaultModel ? [`default model: ${plan.defaultModel.from} -> ${plan.defaultModel.to}`] : []),
-		...plan.tiers.map((change) => `${change.tier} tier: ${change.from} -> ${change.to}`),
+		...plan.tiers.map((change) => `models.tiers.${change.tier}: ${change.from} -> ${change.to}`),
 	];
 }
 

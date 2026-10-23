@@ -221,7 +221,7 @@ describe("relay blueprint (REPO-07)", () => {
 			expect(edited.out[0]).toContain('ignored the unknown field "notifications"');
 			expect(edited.out[1]).toBe(".relay/blueprint.yaml loads: initialize `make install`; test `make lint`.");
 			expect(edited.out[2]).toBe(
-				"Not a gate until it passes on this machine: test `make lint`. The next `relay queue run` tries it once before any task; `relay blueprint verify` runs every command now.",
+				"Not a check until it passes on this machine: test `make lint`. The next `relay queue run` tries it once before any task; `relay blueprint verify` runs every command now.",
 			);
 		});
 

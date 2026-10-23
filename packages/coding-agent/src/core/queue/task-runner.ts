@@ -664,7 +664,7 @@ export class QueueTaskRunner implements TaskRunner {
 					})
 					.catch((error: unknown) => {
 						if (!signal.aborted) {
-							this.options.log?.(`${task.id} could not consult the Decider: ${errorText(error)}`);
+							this.options.log?.(`${task.id} could not ask the planner: ${errorText(error)}`);
 						}
 					}),
 			);

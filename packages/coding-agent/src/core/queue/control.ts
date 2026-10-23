@@ -240,7 +240,7 @@ async function withoutUnreachableServices<Prepared extends { blueprint: Blueprin
 	input.log?.(
 		docker.tellOnce()
 			? dockerMissingLine(blueprint.services, blueprint.test)
-			: `the test ${blueprint.test.length === 1 ? "command verified here before is not a gate" : "commands verified here before are not gates"} for this run either, since the services cannot be up: ${blueprint.test.map((command) => `\`${command}\``).join(", ")}`,
+			: `the test ${blueprint.test.length === 1 ? "command verified here before is not a check" : "commands verified here before are not checks"} for this run either, since the services cannot be up: ${blueprint.test.map((command) => `\`${command}\``).join(", ")}`,
 	);
 	const waiting: DeferredCommand[] = blueprint.test.map((command) => ({
 		field: "test",
@@ -464,13 +464,13 @@ export async function trySetupCommands(
 			// REPO-06: the base now has what the branch had, or it has not yet.
 			log(
 				step.outcome === "passed"
-					? `${target.field} \`${target.command}\` passes on ${input.baseBranch} now, so it is a gate from this run on (it had passed on ${pass.branch})`
-					: `${target.field} \`${target.command}\` still fails on ${input.baseBranch}, so it is not a gate yet: it passes on ${pass.branch}, and becomes a gate once that branch is merged`,
+					? `${target.field} \`${target.command}\` passes on ${input.baseBranch} now, so it is a check from this run on (it had passed on ${pass.branch})`
+					: `${target.field} \`${target.command}\` still fails on ${input.baseBranch}, so it is not a check yet: it passes on ${pass.branch}, and becomes a check once that branch is merged`,
 			);
 		} else if (step && step.outcome !== "passed") {
 			log(
 				final[target.field].includes(target.command)
-					? `not a gate until it passes: ${target.field} \`${target.command}\`. Fix it in ${BLUEPRINT_PATH} and run \`${APP_NAME} queue run\` again, which tries it first`
+					? `not a check until it passes: ${target.field} \`${target.command}\`. Fix it in ${BLUEPRINT_PATH} and run \`${APP_NAME} queue run\` again, which tries it first`
 					: `left out of ${target.field}: \`${target.command}\`, which did not pass on ${input.baseBranch}. To try it again, put it, fixed, under ${target.field} in ${BLUEPRINT_PATH} and run \`${APP_NAME} queue run\` again`,
 			);
 		}
@@ -544,12 +544,12 @@ async function verifyChangedCommands(
 	if (pending.length > 0) {
 		const named = pending.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
 		input.log?.(
-			`${pending.length === 1 ? "1 command is" : `${pending.length} commands are`} new, changed or put off since setup (${named}): trying ${pending.length === 1 ? "it" : "each"} once on ${input.baseBranch} before any task, since only a command that passes is a gate`,
+			`${pending.length === 1 ? "1 command is" : `${pending.length} commands are`} new, changed or put off since setup (${named}): trying ${pending.length === 1 ? "it" : "each"} once on ${input.baseBranch} before any task, since only a command that passes is a check`,
 		);
 	}
 	for (const entry of awaiting) {
 		input.log?.(
-			`${entry.field} \`${entry.command}\` passed on ${entry.pass.branch}: trying it once on ${input.baseBranch} before any task, since it becomes a gate once it passes there`,
+			`${entry.field} \`${entry.command}\` passed on ${entry.pass.branch}: trying it once on ${input.baseBranch} before any task, since it becomes a check once it passes there`,
 		);
 	}
 	return trySetupCommands({
@@ -614,17 +614,17 @@ function announceSaved(input: SetupInput, path: string, blueprint: Blueprint): v
 
 /** How to retry a command setup left out, from the terminal, with the blueprint file (REPO-03). */
 function retryHint(baseBranch: string): string {
-	return `to retry a command that was left out, put it, fixed, under its field in ${BLUEPRINT_PATH} (the comments at the top say why each was left out) and run \`${APP_NAME} queue run\` again. A command that is new or changed since setup is tried once on ${baseBranch} before any task, and is a gate only once it passes`;
+	return `to retry a command that was left out, put it, fixed, under its field in ${BLUEPRINT_PATH} (the comments at the top say why each was left out) and run \`${APP_NAME} queue run\` again. A command that is new or changed since setup is tried once on ${baseBranch} before any task, and is a check only once it passes`;
 }
 
 /** What was put off, and how it gets verified later (LOGIN_PLAN §2 F3). */
 function deferredHint(command: DeferredCommand): string {
-	return `not yet verified: ${command.field} \`${command.command}\`, put off by the ten-minute guard, so it is not a gate yet. The next \`${APP_NAME} queue run\` tries it once before any task and adds it to the file if it passes; the repository's page in \`${APP_NAME} panel\` can try it now`;
+	return `not yet verified: ${command.field} \`${command.command}\`, put off by the ten-minute guard, so it is not a check yet. The next \`${APP_NAME} queue run\` tries it once before any task and adds it to the file if it passes; the repository's page in \`${APP_NAME} panel\` can try it now`;
 }
 
 /** What waits for its services, and when it is tried again (REPO-08). */
 function servicesHint(command: DeferredCommand): string {
-	return `not verified here: ${command.field} \`${command.command}\`, which ${command.reason}, so it is not a gate yet. The next \`${APP_NAME} queue run\` tries it first, with its services, and adds it to the file if it passes`;
+	return `not verified here: ${command.field} \`${command.command}\`, which ${command.reason}, so it is not a check yet. The next \`${APP_NAME} queue run\` tries it first, with its services, and adds it to the file if it passes`;
 }
 
 export interface UnattendedStart {
@@ -651,6 +651,8 @@ export async function startUnattendedRun(input: {
 	spendCapUsd?: number;
 	/** The pid of the process the run is attached to: it stops when that process is gone. */
 	attachedTo?: number;
+	/** `--verbose`, passed on to the run. */
+	verbose?: boolean;
 	entrypoint?: string;
 	execArgv?: readonly string[];
 }): Promise<UnattendedStart> {
@@ -668,6 +670,7 @@ export async function startUnattendedRun(input: {
 	const forwarded = [
 		...(input.deadline === undefined ? [] : ["--until", new Date(input.deadline).toISOString()]),
 		...(input.spendCapUsd === undefined ? [] : ["--spend-cap", String(input.spendCapUsd)]),
+		...(input.verbose ? ["--verbose"] : []),
 		// A run tied to nothing is unattended: it starts the sandbox image early and never waits on a question (REPO-10).
 		...(input.attachedTo === undefined ? ["--started-unattended"] : ["--attached-to", String(input.attachedTo)]),
 	];
