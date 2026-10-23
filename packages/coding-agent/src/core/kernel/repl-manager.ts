@@ -1,7 +1,7 @@
 // Kernel client for the REPL runtime: the kernel is a JSON-lines subprocess
 // (`python -m rlm.repl`) — requests on stdin, events on stdout, stderr kept as
 // a diagnostics tail. The protocol is documented in relay-runtime/src/rlm/repl.md.
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { v4 as uuid } from "uuid";
 import { reapKernelOrphanProcesses, recordOrphanProcessState } from "../orphan-process-journal.js";
@@ -26,6 +26,7 @@ import {
 	KERNEL_SHUTDOWN_TIMEOUT_MS,
 	type KernelAttachment,
 	KernelBusyAfterInterruptError,
+	type KernelChildProcess,
 	type KernelDiffDisplay,
 	type KernelManagerOptions,
 	KernelRequestNotDeliveredError,
@@ -153,10 +154,18 @@ function isKernelGoneWriteError(error: unknown): boolean {
 export class ReplKernelManager {
 	private readonly options: Pick<
 		KernelManagerOptions,
-		"python" | "cwd" | "env" | "sessionId" | "hostHandlers" | "pythonSkills" | "snapshot" | "bootstrapCode"
+		| "launcher"
+		| "python"
+		| "cwd"
+		| "env"
+		| "sessionId"
+		| "hostHandlers"
+		| "pythonSkills"
+		| "snapshot"
+		| "bootstrapCode"
 	>;
 	private readonly handledHostRequestIds = new Set<string>();
-	private child?: ChildProcess;
+	private child?: KernelChildProcess;
 	private readyDeferred?: ReturnType<typeof createDeferred<number>>;
 	private kernelStderr = "";
 	/** Serializes execute() calls — the runtime runs one request at a time. */
@@ -204,7 +213,8 @@ export class ReplKernelManager {
 
 	constructor(options: KernelManagerOptions) {
 		this.options = {
-			python: options.python,
+			launcher: options.launcher,
+			python: options.python ?? options.launcher?.python,
 			cwd: options.cwd,
 			env: options.env,
 			sessionId: options.sessionId,
@@ -268,17 +278,27 @@ export class ReplKernelManager {
 			throw new Error("Kernel was disposed during startup");
 		}
 
-		const child = spawn(python, ["-m", "rlm.repl"], {
-			cwd: this.options.cwd,
-			// bash.py journals its process groups under this pid so the host can
-			// reap them if the runtime dies without running its shutdown hook.
-			env: {
-				...process.env,
-				...this.options.env,
-				RELAY_KERNEL_OWNER_PID: String(process.pid),
-			},
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+		const launcher = this.options.launcher;
+		const child: KernelChildProcess = launcher
+			? // D-89: the kernel runs in a queue task's sandbox, with only Relay's own variables.
+				launcher.launch({
+					python,
+					args: ["-m", "rlm.repl"],
+					...(this.options.cwd ? { cwd: this.options.cwd } : {}),
+					env: { ...this.options.env },
+					pythonSkills: this.options.pythonSkills ?? [],
+				})
+			: spawn(python, ["-m", "rlm.repl"], {
+					cwd: this.options.cwd,
+					// bash.py journals its process groups under this pid so the host can
+					// reap them if the runtime dies without running its shutdown hook.
+					env: {
+						...process.env,
+						...this.options.env,
+						RELAY_KERNEL_OWNER_PID: String(process.pid),
+					},
+					stdio: ["pipe", "pipe", "pipe"],
+				});
 		this.child = child;
 		if (child.pid !== undefined) recordOrphanProcessState(child.pid, true);
 		this.readyDeferred = createDeferred<number>();
@@ -315,7 +335,7 @@ export class ReplKernelManager {
 		return generation !== this.startGeneration;
 	}
 
-	private wireChild(child: ChildProcess): void {
+	private wireChild(child: KernelChildProcess): void {
 		const decoder = new StringDecoder("utf8");
 		let buffered = "";
 		child.stdout?.on("data", (buf: Buffer) => {
@@ -389,7 +409,7 @@ export class ReplKernelManager {
 		});
 	}
 
-	private failProtocolFrame(child: ChildProcess, diagnostic: string): void {
+	private failProtocolFrame(child: KernelChildProcess, diagnostic: string): void {
 		if (this.child !== child) return;
 		this.appendKernelDiagnostic(diagnostic);
 		const error = new Error(`Kernel protocol error: ${diagnostic}`);
@@ -430,7 +450,7 @@ export class ReplKernelManager {
 		);
 	}
 
-	private async repairProtocolChild(child: ChildProcess, owner: { superseded: boolean }): Promise<void> {
+	private async repairProtocolChild(child: KernelChildProcess, owner: { superseded: boolean }): Promise<void> {
 		if (this.child !== child || this.state === "shutdown") return;
 		this.killChildToIdle();
 
@@ -635,7 +655,7 @@ export class ReplKernelManager {
 		}
 	}
 
-	private async waitForReady(child: ChildProcess): Promise<number> {
+	private async waitForReady(child: KernelChildProcess): Promise<number> {
 		const ready = this.readyDeferred;
 		if (!ready) throw new Error("Kernel ready state is missing");
 		let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;

@@ -109,6 +109,8 @@ export interface ReportTask {
 	sandboxes?: ReportSandbox[];
 	/** Checks that ran on this machine when a sandbox was wanted (D-50). */
 	fallbacks?: ReportFallback[];
+	/** What its E2B sandboxes ran and cost, its attempts' and its checks', in the person's own E2B account (D-89). */
+	e2b?: { seconds: number; usd: number };
 	/** The failing setup command the task was chosen to fix, as it went on the task's branch (REPO-06). */
 	fix?: ReportFix;
 	state: TaskState;

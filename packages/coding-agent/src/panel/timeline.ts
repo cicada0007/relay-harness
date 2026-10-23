@@ -75,8 +75,13 @@ export function describeEvent(event: PanelEvent): string {
 			return `The Decider says ${words(event.direction) || "nothing"}${text(event.instructions) ? `: ${firstLine(text(event.instructions))}` : ""}`;
 		case "decider.replaced":
 			return `The provider refused the Decider's model ${shortModel(text(event.from))}, so ${shortModel(text(event.to))} decides from here`;
-		case "check.sandbox":
-			return `Checks ran in a sandbox for ${num(event.minutes) ?? 0} min`;
+		case "check.sandbox": {
+			const cost = num(event.usd);
+			return `Checks ran in a sandbox for ${num(event.minutes) ?? 0} min${cost === undefined ? "" : `, about ${usd(cost)}`}`;
+		}
+		case "attempt.sandbox":
+			// D-89: the attempt's own E2B sandbox, what it ran and what it cost by E2B's prices.
+			return `Worked in E2B sandbox ${text(event.sandboxId) || "?"} for ${Math.max(1, Math.round((num(event.seconds) ?? 0) / 60))} min, about ${usd(num(event.usd))}`;
 		case "check.fallback":
 			return `Checks ran on this machine${text(event.reason) ? `: ${firstLine(text(event.reason))}` : ""}`;
 		case "check.runner": {

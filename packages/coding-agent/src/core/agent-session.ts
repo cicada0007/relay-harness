@@ -84,6 +84,7 @@ import type { AuthSourceToken } from "./auth-storage.js";
 import {
 	type AgentAutonomousConfig,
 	type AgentAutonomousStatus,
+	type AutonomousGateRunner,
 	type AutonomousRuntimeState,
 	addAutonomousContinuation,
 	addAutonomousUsage,
@@ -273,6 +274,7 @@ import {
 	type RlmSubagentRuntime,
 	type SubagentRuntimeHost,
 } from "./rlm-runtime.js";
+import type { TaskSandbox } from "./sandbox/task-sandbox.js";
 import {
 	ActionStore,
 	type ActionTicket,
@@ -538,6 +540,11 @@ export interface AgentSessionConfig {
 	 * session counts nothing.
 	 */
 	countSpend?: boolean;
+	/**
+	 * Where the session's kernels and gates run instead of this machine (D-89: a queue task's E2B sandbox). Its
+	 * subagents run there too. Model calls stay in this process. Unset, everything runs here, as before.
+	 */
+	taskSandbox?: TaskSandbox;
 	/**
 	 * The team role this session's model was chosen for (D-60): a new session planning on the decider tier, or a child
 	 * running on a worker tier. A refused model is then replaced by the role's next candidate. Unset when a person chose
@@ -1243,6 +1250,8 @@ export class AgentSession {
 	private _rlmHeartbeatController?: AgentRlmHeartbeatController;
 	private readonly _spendGate: "auto" | "off";
 	private readonly _countSpend: boolean;
+	/** Where this session's kernels and gates run instead of this machine (D-89). */
+	private readonly _taskSandbox: TaskSandbox | undefined;
 	/** The client that made this session has telemetry off (D-72): its session counts nothing anonymous either. */
 	private _usageCountsDisabled = false;
 	private _agentMessageController?: AgentSessionMessageController;
@@ -1369,6 +1378,7 @@ export class AgentSession {
 		this._agentDir = config.agentDir;
 		this._spendGate = config.spendGate ?? "off";
 		this._countSpend = config.countSpend ?? (config.agentDir !== undefined || this._spendGate === "auto");
+		this._taskSandbox = config.taskSandbox;
 		this._modelRegistry = config.modelRegistry;
 		this._extensionRunnerRef = config.extensionRunnerRef;
 		this._initialActiveToolNames = config.initialActiveToolNames;
@@ -3017,6 +3027,7 @@ export class AgentSession {
 		const autonomousMessage = await nextAutonomousContinuation(this._autonomousState, message, {
 			cwd: this._cwd,
 			signal: this.agent.signal,
+			...this._gateRunner(),
 		});
 		if (!autonomousMessage) {
 			return undefined;
@@ -3574,6 +3585,7 @@ export class AgentSession {
 		const autonomousMessage = await nextAutonomousContinuation(this._autonomousState, context.message, {
 			cwd: this._cwd,
 			signal,
+			...this._gateRunner(),
 		});
 		if (autonomousMessage && this._sessionInputArrivalEpoch !== arrivalEpoch) {
 			this._restoreAutonomousRuntimeSnapshot(autonomousSnapshot);
@@ -4570,7 +4582,13 @@ export class AgentSession {
 	async refreshAutonomousGates(): Promise<void> {
 		await refreshAutonomousQualityGates(this._autonomousState, {
 			cwd: this._cwd,
+			...this._gateRunner(),
 		});
+	}
+
+	/** D-89: in a task sandbox, the gates run there, where the task's files and installs are. */
+	private _gateRunner(): { runGate?: AutonomousGateRunner } {
+		return this._taskSandbox ? { runGate: this._taskSandbox.runGate } : {};
 	}
 
 	private async _runWithAutonomousContinuationSuppressed<T>(fn: () => Promise<T>): Promise<T> {
@@ -4649,7 +4667,8 @@ export class AgentSession {
 		const loadedContextFiles = this._resourceLoader.getAgentsFiles().agentsFiles;
 
 		this._baseSystemPromptOptions = {
-			cwd: this._cwd,
+			// D-89: the kernel's commands run in the task's sandbox, where its folder has another path.
+			cwd: this._taskSandbox?.workspaceDir ?? this._cwd,
 			skills: loadedSkills,
 			contextFiles: loadedContextFiles,
 			customPrompt: loaderSystemPrompt,
@@ -9595,7 +9614,10 @@ export class AgentSession {
 			// build (a genuine resume). A later rebuild (/reload) restores state silently
 			// for continuity — the conversation is unchanged, so there's nothing to flag.
 			const notifyRestore = !this._ipythonRuntimeBuilt;
+			const sandbox = this._taskSandbox;
 			this._ipythonKernelProvisioner = new IpythonKernelProvisioner(this._cwd, {
+				// D-89: in a task sandbox the kernel runs there, and each cell's changes come back to the worktree.
+				...(sandbox ? { launcher: sandbox.kernel, afterCell: () => sandbox.syncWorkspace() } : {}),
 				env: this._rlmKernelEnv(),
 				commandPrefix: this.settingsManager.getShellCommandPrefix(),
 				shellPath: this.settingsManager.getShellPath(),
@@ -9852,7 +9874,10 @@ export class AgentSession {
 			// ephemeral sessions fall back to the RLM session dir once it exists.
 			env.RLM_HARNESS_STATE_DIR = this._localHarnessStateDir() ?? getLocalHarnessStateDir(rlmSessionDir)!;
 		}
-		this._addWebsearchKeyEnv(env);
+		// D-89: a task sandbox gets no keys, and Relay's folder on this machine means nothing there.
+		if (!this._taskSandbox) {
+			this._addWebsearchKeyEnv(env);
+		}
 		return env;
 	}
 
@@ -10045,6 +10070,8 @@ export class AgentSession {
 			sessionStartEvent: { type: "session_start", reason: "startup" },
 			fixedModel: options.fixedModel,
 			countSpend: this._countSpend,
+			// D-89: a subagent works in its parent's sandbox, on the same files.
+			...(this._taskSandbox ? { taskSandbox: this._taskSandbox } : {}),
 		});
 		if (child.sessionName !== options.sessionName) {
 			try {

@@ -157,6 +157,7 @@ const SAMPLES: Record<string, PanelEvent> = {
 		quotaExhausted: true,
 		taskId: "t0001",
 	}),
+	"attempt.sandbox": at("attempt.sandbox", { sandboxId: "sbx-9", seconds: 754, usd: 0.0228, ...onTask }),
 	"check.sandbox": at("check.sandbox", {
 		attempt: 2,
 		sandboxId: "sbx-1",

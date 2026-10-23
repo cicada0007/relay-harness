@@ -359,6 +359,17 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 				]
 			: [];
 	});
+	// D-89: what the task's E2B sandboxes cost, its attempts' own and its checks', when they ran in the person's account.
+	const e2b = events.reduce(
+		(total, event) => {
+			const usd = number(event.usd);
+			if (usd === undefined || (event.type !== "attempt.sandbox" && event.type !== "check.sandbox")) return total;
+			const seconds =
+				event.type === "attempt.sandbox" ? (number(event.seconds) ?? 0) : (number(event.minutes) ?? 0) * 60;
+			return { seconds: total.seconds + seconds, usd: total.usd + usd };
+		},
+		{ seconds: 0, usd: 0 },
+	);
 	const fallbacks: ReportFallback[] = events.flatMap((event) =>
 		event.type === "check.fallback"
 			? [
@@ -416,6 +427,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		...(artifacts.length > 0 ? { artifacts } : {}),
 		...(sandboxes.length > 0 ? { sandboxes } : {}),
 		...(fallbacks.length > 0 ? { fallbacks } : {}),
+		...(e2b.usd > 0 || e2b.seconds > 0 ? { e2b } : {}),
 		...(fix ? { fix } : {}),
 		state,
 		...(outcome ? { outcome } : {}),
@@ -857,8 +869,12 @@ function describeEvent(event: LoggedEvent): string {
 			const cost = number(event.costUsd);
 			return `${task} attempt ${number(event.attempt) ?? "?"} ended: ${outcome && outcome in OUTCOME_LABELS ? OUTCOME_LABELS[outcome as AttemptOutcome] : "unknown"}${turns === undefined ? "" : `, ${plural(turns, "turn")}`}${cost === undefined ? "" : `, ${formatUsd(cost)}`}`;
 		}
-		case "check.sandbox":
-			return `${task} checks ran in sandbox ${text(event.sandboxId) ?? "?"} for ${number(event.minutes) ?? 0} min`;
+		case "check.sandbox": {
+			const usd = number(event.usd);
+			return `${task} checks ran in sandbox ${text(event.sandboxId) ?? "?"} for ${number(event.minutes) ?? 0} min${usd === undefined ? "" : `, about ${formatUsd(usd)} at E2B's prices`}`;
+		}
+		case "attempt.sandbox":
+			return `${task} attempt ${number(event.attempt) ?? "?"} worked in E2B sandbox ${text(event.sandboxId) ?? "?"} for ${Math.max(1, Math.round((number(event.seconds) ?? 0) / 60))} min, about ${formatUsd(number(event.usd) ?? 0)} at E2B's prices`;
 		case "check.fallback":
 			return `${task} checks ran local, not sandboxed: ${text(event.reason) ?? "no reason recorded"}`;
 		case "check.runner": {

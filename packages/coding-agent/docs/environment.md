@@ -31,6 +31,7 @@ You can also add, replace and remove them on the Connections page at [relayevals
 
 - **A sandbox.** Sandboxes never get your variables. So when a repository has any, its queue checks run on this machine, not in a Relay sandbox, and the run's log says so, with the names only.
   - **A variable for all repositories counts for every repository.** With one global variable saved, every repository's checks run on this machine. To keep sandbox checks for the others, save the variable for the one repository that needs it (`--repo owner/name`).
+- **A queue task's E2B sandbox.** With [tasks in E2B](queue.md#tasks-in-e2b) on, a task's sandbox gets none of your variables, and a repository that has any keeps its checks on this machine.
 - **Relay's own sign-ins.** The keys Relay uses to call model providers live in its sign-in store (`/login`, or the Connections page's AI providers), not here. A variable here named `OPENAI_API_KEY` reaches your product's code, not Relay.
 - **relayevals.com.** The dashboard shows each variable's name, scope and when it was set, never its value. A value typed there is encrypted in your browser so that only this machine can read it.
 

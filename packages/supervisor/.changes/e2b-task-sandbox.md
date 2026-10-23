@@ -1,0 +1,1 @@
+- Added an E2B column beside each task's model spend in the run report, and an E2B total under Cost, when tasks ran in E2B sandboxes in your own account (D-89).

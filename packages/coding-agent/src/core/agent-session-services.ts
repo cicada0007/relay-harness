@@ -18,6 +18,7 @@ import { formatUntrustedProjectNotice } from "./project-trust.js";
 import type { LearningMode } from "./refinement/learning-mode.js";
 import { DefaultResourceLoader, type DefaultResourceLoaderOptions, type ResourceLoader } from "./resource-loader.js";
 import type { SubagentRuntimeHost } from "./rlm-runtime.js";
+import type { TaskSandbox } from "./sandbox/task-sandbox.js";
 import { type CreateAgentSessionResult, createAgentSession } from "./sdk.js";
 import type { SessionManager } from "./session-manager.js";
 import { SettingsManager } from "./settings-manager.js";
@@ -75,6 +76,8 @@ export interface AgentSessionCreationOptions {
 	serializedRefine?: boolean;
 	/** Which arm of the learning ablation this session runs in (TEAM-15). Default: `on`. */
 	learningMode?: LearningMode;
+	/** Where the session's kernels and gates run instead of this machine (D-89). */
+	taskSandbox?: TaskSandbox;
 	executionMode?: AgentExecutionMode;
 	telemetryDisabled?: true;
 	/**
@@ -298,6 +301,7 @@ export async function createAgentSessionFromServices(
 		autonomous: options.autonomous,
 		serializedRefine: options.serializedRefine,
 		learningMode: options.learningMode,
+		taskSandbox: options.taskSandbox,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		refreshPlan: options.refreshPlan,

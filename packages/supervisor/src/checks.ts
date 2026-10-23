@@ -60,6 +60,8 @@ export interface SandboxUse {
 	minutes: number;
 	/** The account's sandbox minutes after this check, when the service said. */
 	quota?: { taskMinutes: number; taskLimit: number; dayMinutes: number; dayLimit: number };
+	/** What the sandbox cost in US dollars, when it ran in the person's own E2B account (D-89). */
+	usd?: number;
 }
 
 /** The kinds of runner a blueprint can name (D-69, D-70). */

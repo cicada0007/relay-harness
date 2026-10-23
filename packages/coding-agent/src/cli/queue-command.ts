@@ -55,6 +55,7 @@ import {
 	RUNNERS_NEED_TEAM,
 	RunEventLog,
 	RunnerNotUsed,
+	type RunRequest,
 	resolveGitHubToken,
 	resolveRepoIdentity,
 	resumeQueueWork,
@@ -142,6 +143,7 @@ import { cachedTeamPolicy } from "../core/relay-account/team-policy.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
 import { BrokerClient } from "../core/sandbox/broker.js";
 import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
+import { e2bEstimateNote, e2bTasksEnabled, setUpE2BTasks } from "../core/sandbox/e2b-tasks.js";
 import { type AgentSessionServices, createAgentSessionServices } from "../core/sdk.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import {
@@ -1659,9 +1661,36 @@ async function runForeground(
 		const usageReporter = new QueueUsageReporter((usage) =>
 			reportSessionUsageInBackground({ agentDir: getAgentDir(), settingsManager: services.settingsManager, usage }),
 		);
+		const runCommands = {
+			initialize: blueprint.initialize,
+			maintenance: blueprint.maintenance,
+			gates,
+			scope: blueprint.scope,
+			junit: blueprint.junit,
+			tests: blueprint.test,
+			// REPO-08: started before the test gates in each check, and brought down after. Setup left them out, and the
+			// test commands with them, when Docker is not here.
+			services: blueprint.services,
+			...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
+		};
+		// D-89: with its switch on and an E2B key, each task attempt works in its own E2B sandbox, and its checks run in
+		// a fresh one. Off, or without a key, the run is what it was.
+		const e2b = await setUpE2BTasks({
+			enabled: e2bTasksEnabled(services.settingsManager.getE2BTasks()),
+			repo: identity.path,
+			repoKey: sandboxRepoKey(identity),
+			queueDir: dir,
+			agentDir: getAgentDir(),
+			commands: runCommands,
+			...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
+			secrets: blueprint.secrets,
+			log,
+		});
+		const e2bTasks = e2b.state === "on" ? e2b.tasks : undefined;
 		const runner = new QueueTaskRunner({
 			sessionDir: join(dir, "sessions"),
 			log,
+			...(e2bTasks ? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) } : {}),
 			...(decider ? { decider } : {}),
 			onSessionUsage: (usage, task) => usageReporter.session(task, usage),
 			// D-56: people steer live attempts through the queue's control channel, and ceilings hold each attempt.
@@ -1678,27 +1707,17 @@ async function runForeground(
 		const ownRunner = runnerChecks({ identity, dir, blueprint, plan });
 		const checks: { runner?: SandboxCheckRunner; note: string } = ownRunner
 			? { note: ownRunner.note }
-			: sandboxChecks({
-					identity,
-					dir,
-					blueprint,
-					settingsManager: services.settingsManager,
-					plan,
-					onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
-				});
+			: e2bTasks
+				? { runner: e2bTasks.checks, note: E2B_CHECKS_NOTE }
+				: sandboxChecks({
+						identity,
+						dir,
+						blueprint,
+						settingsManager: services.settingsManager,
+						plan,
+						onMinutes: (task, minutes, durationMs) => usageReporter.sandbox(task, minutes, durationMs),
+					});
 		const checkRunner: CheckRunner | undefined = ownRunner?.runner ?? checks.runner;
-		const runCommands = {
-			initialize: blueprint.initialize,
-			maintenance: blueprint.maintenance,
-			gates,
-			scope: blueprint.scope,
-			junit: blueprint.junit,
-			tests: blueprint.test,
-			// REPO-08: started before the test gates in each check, and brought down after. Setup left them out, and the
-			// test commands with them, when Docker is not here.
-			services: blueprint.services,
-			...(blueprint.workingDirectory ? { workingDirectory: blueprint.workingDirectory } : {}),
-		};
 		// REPO-10: a new task worktree takes a kept install where skipping `initialize` loses nothing.
 		const dependencyCache = services.settingsManager.getDependencyCache()
 			? new DependencyCache({
@@ -1719,6 +1738,12 @@ async function runForeground(
 			`run ${runId}: ${verbose ? `${describeTiers(routing)} (policy ${routing.version}), ` : ""}base ${queue.baseBranch}, checks ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
 		log(checks.note);
+		if (e2b.state === "unavailable") {
+			log(e2b.note);
+		} else if (e2bTasks) {
+			log(E2B_TASKS_NOTE);
+			log(e2bEstimateNote((await store.read()).tasks));
+		}
 		for (const warning of routing.priceWarnings) {
 			log(warning);
 		}
@@ -1795,6 +1820,8 @@ async function runForeground(
 			...(reviewer ? { reviewer } : {}),
 			...(checkRunner ? { checkRunner } : {}),
 			...(dependencyCache ? { dependencyCache } : {}),
+			// D-89: an E2B task's sandbox comes with `initialize` done, and runs `maintenance` itself.
+			...(e2bTasks ? { runnerPrepares: true } : {}),
 			commands: runCommands,
 			worktreesDir: join(dir, "worktrees"),
 			...(identity.github ? { fullName: identity.github } : {}),
@@ -1899,6 +1926,19 @@ async function runForeground(
 	}
 }
 
+/** What names a repository to a sandbox service (D-50, D-89): a hash of its GitHub name, or of its local one. */
+export function sandboxRepoKey(identity: RepoIdentity): string {
+	return createHash("sha256")
+		.update(identity.github ? `github:${identity.github.toLowerCase()}` : `local:${identity.owner}/${identity.name}`)
+		.digest("hex");
+}
+
+/** What a run says about its tasks and checks when they work in E2B (D-89). */
+export const E2B_TASKS_NOTE =
+	"each task attempt works in its own E2B sandbox in your E2B account (E2B_API_KEY): its commands, file edits and subagents run there with no keys or tokens, model calls stay on this machine, and its work comes back to the task's branch here";
+export const E2B_CHECKS_NOTE =
+	"checks run in fresh E2B sandboxes in your E2B account; each check sends the commit's tracked files and its diff to E2B, and falls back to this machine when a sandbox cannot be had";
+
 /**
  * Sandbox checks (D-50) when this machine is signed in to Relay and they are not turned off. Returns the runner, if
  * any, and the sentence the run logs about where checks run.
@@ -1931,9 +1971,7 @@ export function sandboxChecks(input: {
 			note: `checks run on this machine: ${lowerFirst(refusalLine("running them in Relay sandboxes", input.plan.freshness))}`,
 		};
 	}
-	const repoKey = createHash("sha256")
-		.update(identity.github ? `github:${identity.github.toLowerCase()}` : `local:${identity.owner}/${identity.name}`)
-		.digest("hex");
+	const repoKey = sandboxRepoKey(identity);
 	const runner = new SandboxCheckRunner({
 		repo: identity.path,
 		worktreesDir: join(input.dir, "worktrees"),

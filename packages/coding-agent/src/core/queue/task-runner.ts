@@ -60,6 +60,8 @@ import type { ToolDefinition } from "../extensions/types.js";
 import { MAX_THREAD_GOAL_OBJECTIVE_CHARS } from "../goals.js";
 import { closeInFlightToolCalls } from "../in-flight-tools.js";
 import type { ModelRegistry } from "../model-registry.js";
+import { usdText } from "../sandbox/e2b-pricing.js";
+import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
 import {
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
@@ -175,6 +177,11 @@ export interface QueueTaskRunnerOptions {
 	ceilings?: () => { turns?: number; usd?: number; minutes?: number };
 	/** Whether a claim of done is checked against the request first (D-75). On unless set to false. */
 	requestCheck?: boolean;
+	/**
+	 * Opens the E2B sandbox an attempt's tools run in (D-89). It is closed, and the sandbox killed, when the attempt
+	 * ends, however it ends. Without it, the tools run on this machine, as before.
+	 */
+	taskSandbox?: (request: RunRequest) => Promise<QueueTaskSandbox>;
 	log?: (line: string) => void;
 }
 
@@ -267,6 +274,8 @@ interface AttemptRunState {
 	requestChecks: number;
 	lastState: WorktreeState | undefined;
 	checkpoints: Promise<void>;
+	/** The attempt's E2B sandbox, which every session of this run works in (D-89). */
+	sandbox?: QueueTaskSandbox;
 }
 
 /** How one session of an attempt ended. */
@@ -394,14 +403,32 @@ export class QueueTaskRunner implements TaskRunner {
 			task.route && this.options.decider
 				? new TaskConsults(this.options.decider, request, this.options.log)
 				: undefined;
-		let prompt = buildAttemptPrompt(request, resuming, resume);
+		let prompt = "";
 		let opening = resume ? `resuming attempt ${request.attempt} after ${state.carried.turns} turns` : undefined;
 		let lastAnswer: ViabilityAnswer | undefined;
+		// D-89: the attempt's own sandbox closes when the attempt ends. Work that could not be brought back is not
+		// verified as if it were whole.
+		const closing = async (value: RunResult): Promise<RunResult> => {
+			const failure = await this.closeSandbox(request, state);
+			return failure && !value.error ? { ...value, error: failure } : value;
+		};
 		try {
+			if (this.options.taskSandbox) {
+				try {
+					state.sandbox = await this.options.taskSandbox(request);
+				} catch (error) {
+					signal.throwIfAborted();
+					return result({ error: `E2B could not start this task's sandbox: ${errorText(error)}` });
+				}
+				this.options.log?.(`${task.id} works in E2B sandbox ${state.sandbox.id}`);
+			}
+			// D-89: in a sandbox the agent works on its copy of the worktree, which is at another path there.
+			const promptRequest = state.sandbox ? { ...request, cwd: state.sandbox.workspaceDir } : request;
+			prompt = buildAttemptPrompt(promptRequest, resuming, resume);
 			while (true) {
 				const end = await this.runSession(request, sessionManager, prompt, opening, state, consults);
 				if (!end.stuck) {
-					return result(end);
+					return await closing(result(end));
 				}
 				const { finding, answer } = end.stuck;
 				lastAnswer = answer ?? lastAnswer;
@@ -409,7 +436,7 @@ export class QueueTaskRunner implements TaskRunner {
 					state.handoffs++;
 					request.onEvent?.({ type: "attempt.handoff", handoff: state.handoffs, turn: state.turns });
 					sessionManager = SessionManager.create(cwd, this.options.sessionDir);
-					prompt = buildHandoffPrompt(request, {
+					prompt = buildHandoffPrompt(promptRequest, {
 						finding,
 						answer,
 						turns: state.turns,
@@ -419,19 +446,49 @@ export class QueueTaskRunner implements TaskRunner {
 					opening = "a fresh start after the session before it was stuck";
 					continue;
 				}
-				return result(end, {
-					stuck: {
-						signal: finding.signal,
-						detail: finding.detail,
-						reason: lastAnswer?.reason ?? "its model was not asked again after the fresh start",
-						handoffs: state.handoffs,
-					},
-				});
+				return await closing(
+					result(end, {
+						stuck: {
+							signal: finding.signal,
+							detail: finding.detail,
+							reason: lastAnswer?.reason ?? "its model was not asked again after the fresh start",
+							handoffs: state.handoffs,
+						},
+					}),
+				);
 			}
 		} finally {
+			// A run that threw or was stopped still kills its sandbox.
+			await this.closeSandbox(request, state).catch(() => undefined);
 			await state.checkpoints;
 			request.onCost?.(state.spend.costUsd, state.spend.tokens);
 		}
+	}
+
+	/**
+	 * Closes the attempt's E2B sandbox (D-89): brings the work back once more, kills it, and records how long it ran and
+	 * what that cost. Returns why the work could not all be brought back, when it could not. Does nothing twice.
+	 */
+	private async closeSandbox(request: RunRequest, state: AttemptRunState): Promise<string | undefined> {
+		const sandbox = state.sandbox;
+		if (!sandbox) return undefined;
+		state.sandbox = undefined;
+		const { task, attempt } = request;
+		const closed = await sandbox.close();
+		const minutes = Math.max(1, Math.round(closed.seconds / 60));
+		this.options.log?.(
+			`${task.id} its E2B sandbox ${sandbox.id} ran ${minutes} min, about ${usdText(closed.usd)} at E2B's prices`,
+		);
+		request.onEvent?.({
+			type: "attempt.sandbox",
+			attempt,
+			sandboxId: sandbox.id,
+			seconds: Math.round(closed.seconds),
+			usd: closed.usd,
+		});
+		return closed.synced
+			? undefined
+			: `the work in its E2B sandbox could not all be brought back: ${closed.failure ?? "the last bring-back failed"}`;
 	}
 
 	/** Runs one session of the attempt until it finishes, is stopped, or shows a stuck signal. */
@@ -505,6 +562,8 @@ export class QueueTaskRunner implements TaskRunner {
 				serviceTier: "default",
 				// Seeds only a new session; a resumed one keeps the goal it already has.
 				initialGoal: { objective: goalObjective(task) },
+				// D-89: the session's kernels and gates work in the attempt's E2B sandbox.
+				...(state.sandbox ? { taskSandbox: state.sandbox } : {}),
 				autonomous: {
 					enabled: true,
 					maxTurns: remainingTurns,
