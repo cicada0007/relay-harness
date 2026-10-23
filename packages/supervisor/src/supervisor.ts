@@ -156,6 +156,11 @@ export interface SupervisorOptions {
 	 * when it is not (REPO-10). Verification's clean checkout never uses it: it proves the commit installs on its own.
 	 */
 	dependencyCache?: DependencyCache;
+	/**
+	 * The runner prepares each attempt where its agent works (D-89: a queue task's E2B sandbox, made from a template
+	 * where `initialize` already ran, runs `maintenance` itself). Relay then runs neither in the task's worktree here.
+	 */
+	runnerPrepares?: boolean;
 	commands: QueueCommands;
 	worktreesDir: string;
 	/** `owner/name` on GitHub, so a task report refers to an issue in the same repository as `#n`. */
@@ -508,7 +513,7 @@ async function runAttempt(
 		}
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
-		if (commands.initialize.length > 0 && (created || !task.initialized)) {
+		if (!options.runnerPrepares && commands.initialize.length > 0 && (created || !task.initialized)) {
 			// REPO-10: only a worktree just made is offered the cache; one an earlier attempt left may hold anything.
 			const cacheKey = created ? await dependencyCacheKey(options, worktree, commands, log) : undefined;
 			const restored = cacheKey ? await restoreDependencies(options, cacheKey, worktree, task, log) : false;
@@ -528,7 +533,7 @@ async function runAttempt(
 				current.initialized = true;
 			});
 		}
-		if (commands.maintenance.length > 0) {
+		if (!options.runnerPrepares && commands.maintenance.length > 0) {
 			const report = await runGates(commands.maintenance, workDir, commandOptions);
 			signal?.throwIfAborted();
 			if (!report.passed) {
@@ -1719,6 +1724,7 @@ async function recordCheck(
 			sandboxId: sandbox.id,
 			template: sandbox.template,
 			minutes: sandbox.minutes,
+			...(sandbox.usd === undefined ? {} : { usd: sandbox.usd }),
 			commands: verification.gates.map((gate) => ({
 				command: gate.command,
 				exitCode: gate.exitCode,

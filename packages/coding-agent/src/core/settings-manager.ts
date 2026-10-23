@@ -209,6 +209,7 @@ export interface Settings {
 	 */
 	relayUsageReporting?: boolean;
 	sandboxChecks?: boolean; // Run relay queue checks in Relay's sandboxes when signed in (D-50); default: true
+	e2bTasks?: boolean; // Run relay queue tasks and their checks in E2B with E2B_API_KEY (D-89); read from the global settings only; RELAY_E2B_TASKS wins; default: false
 	dependencyCache?: boolean; // Give a new queue worktree a kept install when its lockfile matches (REPO-10); default: true
 	dependencyCacheMaxGb?: number; // How much the dependency cache may hold, in GB (REPO-10); default: 10
 	setupProposals?: boolean; // Ask the model for setup commands a repository's files do not name, and one fix for a failing one (REPO-05); default: true
@@ -1240,6 +1241,14 @@ export class SettingsManager {
 	 */
 	getSandboxChecks(): boolean {
 		return this.settings.sandboxChecks ?? true;
+	}
+
+	/**
+	 * The `e2bTasks` setting (D-89), from the global settings only: a repository's own settings cannot send its tasks,
+	 * and the person's E2B account, anywhere. Undefined when unset; `e2bTasksEnabled` decides with the switch.
+	 */
+	getE2BTasks(): boolean | undefined {
+		return this.globalSettings.e2bTasks;
 	}
 
 	/**

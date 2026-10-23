@@ -1109,6 +1109,34 @@ describe("runSupervisor", () => {
 		]);
 	});
 
+	it("leaves an attempt's preparation to a runner that prepares it, and still checks in a clean checkout (D-89)", async () => {
+		const logFile = join(root, "commands.log");
+		await store.addTask({ title: "Prepared elsewhere", brief: "Prepared elsewhere" });
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "done.txt"), "x\n");
+			return {};
+		});
+
+		const summary = await runSupervisor({
+			repo,
+			store,
+			runner,
+			runnerPrepares: true,
+			commands: commands(["test -f done.txt"], {
+				initialize: ['echo "init $(basename "$PWD")" >> "$COMMANDS_LOG"'],
+				maintenance: ['echo "maint $(basename "$PWD")" >> "$COMMANDS_LOG"'],
+			}),
+			worktreesDir,
+			env: { COMMANDS_LOG: logFile },
+		});
+
+		expect(summary.verified).toBe(1);
+		expect(runner.requests).toHaveLength(1);
+		// Nothing ran in the task's worktree here: the runner's sandbox did that. The clean checkout still prepares.
+		expect(readFileSync(logFile, "utf8").trim().split("\n")).toEqual(["init t0001.verify", "maint t0001.verify"]);
+		expect((await store.read()).tasks[0]?.initialized).toBeUndefined();
+	});
+
 	it("parks a task whose worktree cannot be initialized, without running the agent", async () => {
 		await store.addTask({ title: "Broken setup", brief: "Broken setup" });
 		const runner = new ScriptedRunner(() => ({}));

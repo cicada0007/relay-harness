@@ -1,0 +1,2 @@
+- Added queue tasks in E2B, off by default (`RELAY_E2B_TASKS=1` or `"e2bTasks": true`, with `E2B_API_KEY`): each task attempt's kernel, commands, edits, subagents and gates run in its own sandbox in your E2B account with no keys or tokens, model calls stay on this machine, the work comes back to the task's branch, its checks run in a fresh sandbox, and the sandbox is killed when the attempt ends (D-89).
+- Added what each attempt's E2B sandbox ran and cost, by E2B's published prices, to the run's log and the panel's timeline, and a cost estimate when a run starts (D-89).

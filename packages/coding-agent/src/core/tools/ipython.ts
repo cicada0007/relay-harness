@@ -17,6 +17,7 @@ import {
 	KernelBusyAfterInterruptError,
 	type KernelClient,
 	type KernelDiffDisplay,
+	type KernelLauncher,
 	type KernelSentAgentMessage,
 	ReplKernelManager,
 } from "../kernel/index.js";
@@ -335,6 +336,13 @@ export interface IpythonToolOptions {
 	provisioner?: IpythonKernelProvisioner;
 	/** The time limit for a call that names none. Defaults to {@link DEFAULT_CELL_TIMEOUT_SECONDS}. */
 	cellTimeoutSeconds?: number;
+	/**
+	 * Starts the kernel somewhere else (D-89: a queue task's E2B sandbox). It then gets neither the person's environment
+	 * store nor a snapshot, both of which are files on this machine.
+	 */
+	launcher?: KernelLauncher;
+	/** Runs after every cell, whatever it did: D-89 brings the sandbox's changes back to the worktree here. */
+	afterCell?: () => Promise<void>;
 }
 
 /**
@@ -395,6 +403,11 @@ export class IpythonKernelProvisioner {
 				},
 			]),
 		);
+	}
+
+	/** What runs after each cell (D-89). Never throws: a cell's result stands whatever happens here. */
+	async afterCell(): Promise<void> {
+		await this.options?.afterCell?.().catch(() => undefined);
 	}
 
 	/** Start the kernel in the background. Failures are swallowed here and surface on the next ensure(). */
@@ -519,19 +532,22 @@ export class IpythonKernelProvisioner {
 					startupSignal,
 				);
 			}
-			const snapshotDir = this.options?.snapshotDir;
+			// D-89: a kernel started elsewhere cannot read a snapshot or the environment store, both files on this machine.
+			const launcher = this.options?.launcher;
+			const snapshotDir = launcher ? undefined : this.options?.snapshotDir;
 			// Always inject an absolute trusted shell (undefined only on win32
 			// without bash, where the runtime's teaching error fires instead).
-			const shellPath = resolveKernelBashShell(this.options?.shellPath);
+			const shellPath = launcher ? "/bin/bash" : resolveKernelBashShell(this.options?.shellPath);
 			const commandPrefix = this.options?.commandPrefix;
 			const bootstrapCode = buildRlmBootstrapCode(this.options?.pythonSkills);
 			const m = new ReplKernelManager({
+				...(launcher ? { launcher } : {}),
 				python: this.options?.python,
 				cwd: this.cwd,
 				// bash() reads these to pick its shell and command prefix. The kernel reads the person's environment store
 				// itself, before each cell and each command, for this folder's repository (`rlm/environment.py`).
 				env: {
-					...kernelEnvironmentPointer(getAgentDir(), this.cwd),
+					...(launcher ? {} : kernelEnvironmentPointer(getAgentDir(), this.cwd)),
 					...this.options?.env,
 					...(shellPath ? { RELAY_BASH_SHELL: shellPath } : {}),
 					...(commandPrefix ? { RELAY_BASH_COMMAND_PREFIX: commandPrefix } : {}),
@@ -636,18 +652,19 @@ async function executeWithBusyKernelChoice(
 	while (true) {
 		const m = await provisioner.ensure(reportStartupProgress, signal);
 		try {
-			return {
-				result: await m.execute(code, {
-					signal,
-					onStream,
-					onLateSentAgentMessage: onLateSentAgentMessage
-						? (message) => onLateSentAgentMessage(toolCallId, message)
-						: undefined,
-				}),
-				kernelRestarted,
-			};
+			const result = await m.execute(code, {
+				signal,
+				onStream,
+				onLateSentAgentMessage: onLateSentAgentMessage
+					? (message) => onLateSentAgentMessage(toolCallId, message)
+					: undefined,
+			});
+			await provisioner.afterCell?.();
+			return { result, kernelRestarted };
 		} catch (error) {
 			if (!(error instanceof KernelBusyAfterInterruptError) || signal?.aborted) {
+				// A cell that failed or was stopped may still have changed files.
+				await provisioner.afterCell?.();
 				throw error;
 			}
 			// A cell stopped at its time limit that ignored the interrupt: with nobody to ask, waiting on it would fail

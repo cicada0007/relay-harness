@@ -1,3 +1,4 @@
+import type { Readable, Writable } from "node:stream";
 import { registerSessionResourceCleanup } from "@relay/ai";
 import type { KernelBootstrapProgressHandler, KernelPythonSkill } from "./bootstrap.js";
 import type { RestoreResult, SnapshotResult } from "./state-snapshot.js";
@@ -63,7 +64,40 @@ export interface KernelSnapshotConfig {
 	debounceMs?: number;
 }
 
+/** What the kernel manager needs of the kernel's process: a local child process, or one running elsewhere. */
+export interface KernelChildProcess {
+	readonly pid?: number;
+	readonly exitCode: number | null;
+	readonly signalCode: NodeJS.Signals | null;
+	readonly stdin: Writable | null;
+	readonly stdout: Readable | null;
+	readonly stderr: Readable | null;
+	kill(signal?: NodeJS.Signals): boolean;
+	on(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+	on(event: "error", listener: (error: Error) => void): this;
+	once(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+	removeListener(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+}
+
+/**
+ * Starts the kernel somewhere other than this machine (D-89: a queue task's E2B sandbox). `python` is the interpreter
+ * there, so no local one is set up. `env` is only what Relay itself gives the kernel; the launcher decides what of it
+ * goes, and this process's own environment never does.
+ */
+export interface KernelLauncher {
+	readonly python: string;
+	launch(spec: {
+		python: string;
+		args: string[];
+		cwd?: string;
+		env: Record<string, string>;
+		pythonSkills: readonly KernelPythonSkill[];
+	}): KernelChildProcess;
+}
+
 export interface KernelManagerOptions {
+	/** Starts the kernel's process elsewhere (D-89). Without one, it is a child process of this one. */
+	launcher?: KernelLauncher;
 	/** Python interpreter with the kernel runtime available. Defaults to the auto-bootstrapped kernel. */
 	python?: string;
 	cwd?: string;

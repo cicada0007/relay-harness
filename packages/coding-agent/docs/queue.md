@@ -389,6 +389,41 @@ The report says where every check ran, and lists each check that ran on this mac
 
 **On relayevals.com.** With [remote sync](remote.md) on, relayevals.com/control/usage shows each repository's sandbox templates, marks one stale when the lockfiles, `initialize` or runtime on the base branch have moved since it was built (the next sandboxed run builds the new one), counts the checks that ran in a sandbox and those that ran on this machine instead over the last 30 days, and lists each sandbox's minutes. The machine sends only the key a check of the base branch would ask for now, worked out from its own git, and those counts; why a check ran here stays in the report.
 
+## Tasks in E2B
+
+Off unless you turn it on. With it on and an E2B key, every attempt of a queue task works in a sandbox of its own in **your** E2B account, and its checks run in a fresh one, so "it passed" means it passed on a clean machine. The chat in a terminal is not affected: it works on this machine, as it always has.
+
+**Turn it on.**
+
+```bash
+export E2B_API_KEY=e2b_...        # your key from e2b.dev; Relay only ever sends it to E2B's API
+export RELAY_E2B_TASKS=1          # or "e2bTasks": true in ~/.relay/agent/settings.json
+relay queue run
+```
+
+`RELAY_E2B_TASKS=0` turns it off whatever the setting says. The setting is read from your global settings only: a repository's own `.relay/settings.json` cannot turn it on or off. On without a key, the run says "E2B is on for queue tasks, but no E2B key is set (E2B_API_KEY), so tasks run on this machine as before" and runs as before. It needs macOS or Linux here.
+
+**What runs where.**
+- **In the task's sandbox:** the agent's Python kernel and everything it does: its `bash()` commands, its file edits, the packages it installs, the MCP servers it starts, its subagents' kernels, and the checks it runs before it says it is done.
+- **On this machine:** every model call (the kernel asks Relay for them, as it does here), the session and its checkpoints, the supervisor's git work, commits and pull requests, and the chat in your terminal.
+- **In a fresh sandbox:** the task's checks, from the same template, as [sandbox checks](#sandbox-checks) do. A check still runs here when the blueprint names `secrets`, when your [environment variables](environment.md) apply to the repository, or when a test gate needs `services`.
+
+**What the sandbox gets.** The worktree's files as they are, uncommitted work included, on a template with `initialize` done and Relay's Python runtime installed. The template is built once per repository, lockfiles and Relay version, in your E2B account, and the three newest are kept. The sandbox runs `maintenance` itself; Relay does not run `initialize` or `maintenance` in the worktree on this machine. It gets no provider key, no token, none of your environment variables and none of Relay's files: only the RLM depth, the shell and the folders its kernel writes in.
+
+**How the work comes back.** After every cell, and once more when the attempt ends, Relay brings the files that changed in the sandbox back into the task's worktree here, so the supervisor commits them and opens the pull request as it always does. Only files git does not ignore come back, never anything in `.git`, never a path outside the worktree, and a symbolic link only when it points inside it. When the last bring-back fails, the attempt ends with "the work in its E2B sandbox could not all be brought back", and is not verified on a worktree that may be missing part of it.
+
+**When E2B cannot be had.** An attempt whose sandbox E2B cannot start, or that cannot be set up there (a `maintenance` command that fails, say), ends with that reason in plain words, "E2B could not start this task's sandbox: ...", and is tried again and then parked like any failed attempt. It never falls back to this machine, which would run the agent where the switch says it should not.
+
+**When it ends.** The sandbox is killed when the attempt ends, however it ends: done, out of turns, stopped, paused, cancelled or failed. Relay keeps it alive in ten-minute steps while the attempt works, so a Relay that dies leaves it running ten minutes at most, and the next run kills any sandbox a run that died left behind (it keeps the list in `~/.relay/agent/e2b/live.json`).
+
+**What it costs.** E2B bills a running sandbox by the second for its CPUs and memory. A run says the rate as it starts, about $0.11 an hour for E2B's base size (2 vCPUs, 512 MB) at E2B's published prices, and, once this queue has verified three tasks, an estimate for the waiting ones from the middle of their times. The log says what each attempt's sandbox ran and cost, the run report shows an E2B column beside each task's model spend and a total under Cost, and the panel's timeline shows each attempt's sandbox. The amounts are estimates from E2B's prices; E2B's invoice is the bill.
+
+**Not yet.**
+- An attempt's Python state is not saved across runs in E2B: a resumed attempt keeps its conversation and its files, and starts a fresh kernel.
+- What the kernel writes to the global learning store stays in the sandbox. The session's own store comes back.
+- MCP servers that need a sign-in stored on this machine cannot sign in from the sandbox.
+- E2B's Hobby plan ends a sandbox after an hour; a longer attempt there ends when E2B ends it, and is tried again.
+
 ## Checks on your own runners
 
 On the Team and Enterprise plans, a repository can run its checks on the team's own machines instead of in Relay's sandboxes, by naming a runner in `.relay/blueprint.yaml`:

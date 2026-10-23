@@ -96,9 +96,30 @@ interface GitWorktreeSnapshot {
 	untrackedHash: string;
 }
 
+/** How a gate command ended, wherever it ran. */
+export interface AutonomousGateRun {
+	status: number | null;
+	signal: NodeJS.Signals | null;
+	stdout: string;
+	stderr: string;
+	error?: Error;
+	timedOut?: boolean;
+	outputTruncated: boolean;
+}
+
+/**
+ * Runs one gate command somewhere other than this machine (D-89: in a queue task's E2B sandbox, where its files and
+ * installs are). Without one, gates run here as child processes.
+ */
+export type AutonomousGateRunner = (
+	command: string,
+	options: { cwd: string; timeoutMs?: number; maxOutputChars: number; signal?: AbortSignal },
+) => Promise<AutonomousGateRun>;
+
 interface AutonomousOperationOptions {
 	cwd?: string;
 	signal?: AbortSignal;
+	runGate?: AutonomousGateRunner;
 }
 
 type GateFailure = AgentAutonomousGateFailure;
@@ -278,13 +299,14 @@ export async function refreshAutonomousQualityGates(
 	if (!state.enabled || state.gates.commands.length === 0) {
 		return undefined;
 	}
-	return await runAutonomousQualityGates(state, options.cwd, options.signal);
+	return await runAutonomousQualityGates(state, options.cwd, options.signal, options.runGate);
 }
 
 async function runAutonomousQualityGates(
 	state: AutonomousRuntimeState,
 	cwd: string | undefined,
 	signal: AbortSignal | undefined,
+	runGate?: AutonomousGateRunner,
 ): Promise<AutonomousGateResult> {
 	signal?.throwIfAborted();
 	if (!cwd) {
@@ -309,13 +331,15 @@ async function runAutonomousQualityGates(
 			};
 			return attempt > state.gates.maxRetries ? "retry_exhausted" : "failed";
 		}
-		const result = await runChildProcess(command, [], {
+		const gateOptions = {
 			cwd,
-			shell: true,
 			timeoutMs: state.gates.timeoutMs,
 			maxOutputChars: MAX_GATE_OUTPUT_CHARS,
-			signal,
-		});
+			...(signal ? { signal } : {}),
+		};
+		const result = runGate
+			? await runGate(command, gateOptions)
+			: await runChildProcess(command, [], { ...gateOptions, shell: true });
 		signal?.throwIfAborted();
 		const postRunSnapshot = await captureGitWorktreeSnapshot(cwd, signal);
 		signal?.throwIfAborted();
@@ -486,15 +510,7 @@ async function hashUntrackedPath(path: string, signal?: AbortSignal): Promise<st
 	}
 }
 
-interface ChildProcessResult {
-	status: number | null;
-	signal: NodeJS.Signals | null;
-	stdout: string;
-	stderr: string;
-	error?: Error;
-	timedOut?: boolean;
-	outputTruncated: boolean;
-}
+type ChildProcessResult = AutonomousGateRun;
 
 function runChildProcess(
 	command: string,

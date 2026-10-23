@@ -1060,3 +1060,96 @@ describe("collectReport with consults and reviews (D-48, D-49)", () => {
 		);
 	});
 });
+
+describe("what a task's E2B sandboxes cost (D-89)", () => {
+	let root: string;
+	let repo: string;
+
+	beforeEach(() => {
+		root = scratch("report-e2b-");
+		repo = join(root, "repo");
+		initRepo(repo);
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it("adds up the attempt's sandbox and its checks', and shows it beside the model spend", async () => {
+		const runDir = join(root, "run");
+		mkdirSync(runDir, { recursive: true });
+		const events: LoggedEvent[] = [
+			{ ts: at(0), run: "r1", type: "run.started", model: "faux/m", base: "main" },
+			{ ts: at(1), run: "r1", type: "attempt.started", taskId: "t0001", attempt: 1, branch: "relay/add-a-helper" },
+			{
+				ts: at(20),
+				run: "r1",
+				type: "attempt.sandbox",
+				taskId: "t0001",
+				attempt: 1,
+				sandboxId: "sbx-1",
+				seconds: 600,
+				usd: 0.0182,
+			},
+			{
+				ts: at(22),
+				run: "r1",
+				type: "check.sandbox",
+				taskId: "t0001",
+				attempt: 1,
+				sandboxId: "sbx-2",
+				template: "snap",
+				minutes: 2,
+				usd: 0.0036,
+			},
+			{
+				ts: at(23),
+				run: "r1",
+				type: "attempt.finished",
+				taskId: "t0001",
+				attempt: 1,
+				outcome: "verified",
+				startedAt: 1,
+				finishedAt: 2,
+				turns: 9,
+				costUsd: 0.4,
+			},
+		];
+		const data = await collectReport({
+			events,
+			runDir,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(23)),
+		});
+		expect(data.tasks[0]?.e2b?.seconds).toBe(720);
+		expect(data.tasks[0]?.e2b?.usd).toBeCloseTo(0.0218, 6);
+		const { text } = renderReport(data, "r1");
+		expect(text).toContain("| # | Task | Model | Outcome | Turns | Spend | E2B | PR |");
+		expect(text).toContain("| $0.40 | $0.02 |");
+		expect(text).toContain(
+			"E2B: the tasks' sandboxes and their checks ran 12 min in your E2B account, about $0.02 at E2B's published prices, beside the model spend above.",
+		);
+
+		// Without a sandbox in the person's account, the report is what it was.
+		const without = await collectReport({
+			events: events.filter((event) => event.type !== "attempt.sandbox" && event.type !== "check.sandbox"),
+			runDir,
+			repo,
+			repoName: "acme/lib",
+			runId: "r1",
+			baseBranch: "main",
+			tasks: [task()],
+			startedAt: Date.parse(at(0)),
+			finishedAt: Date.parse(at(23)),
+		});
+		expect(without.tasks[0]?.e2b).toBeUndefined();
+		const plain = renderReport(without, "r1").text;
+		expect(plain).toContain("| # | Task | Model | Outcome | Turns | Spend | PR |");
+		expect(plain).not.toContain("E2B");
+	});
+});

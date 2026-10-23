@@ -26,8 +26,7 @@ import {
 	runInOrder,
 	type Task,
 } from "@relay/supervisor";
-import type { BrokerClient, CheckSandbox, FinishedCheck } from "./broker.js";
-import { BrokerError, type TemplateRef } from "./broker.js";
+import { BrokerError, type SandboxQuota, type TemplatePreparation, type TemplateRef } from "./broker.js";
 import { EnvdClient, type FetchLike, type SandboxCommandRun, type SandboxConnection, SandboxError } from "./envd.js";
 
 const execFileAsync = promisify(execFile);
@@ -65,13 +64,78 @@ const LISTING_TIMEOUT_MS = 60_000;
 const MAX_LISTING_CHARS = 200_000;
 const MAX_GIT_BYTES = 512 * 1024 * 1024;
 
+/** A sandbox handed out for one check. */
+export interface StartedCheck {
+	id: string;
+	sandbox: SandboxConnection;
+	timeoutMs: number;
+	/** The account's sandbox minutes, when the service counts them (Relay's broker does, D-50). */
+	quota?: SandboxQuota;
+}
+
+/** A check's sandbox, once it is gone. */
+export interface FinishedSandboxCheck {
+	minutes: number;
+	quota?: SandboxQuota;
+	/** What it cost, when the sandbox ran in the person's own E2B account (D-89). */
+	usd?: number;
+}
+
+/**
+ * Who makes the sandboxes: Relay's broker, with Relay's key on relayevals.com (D-50), or E2B itself with the person's
+ * own key (D-89, `e2b-control.ts`). The runner drives each sandbox the same way whichever made it.
+ */
+export interface SandboxControl {
+	prepareTemplate(body: { repo: string; key: string }, signal?: AbortSignal): Promise<TemplatePreparation>;
+	templateReady(buildId: string, commit: string, signal?: AbortSignal): Promise<TemplateRef>;
+	templateFailed(buildId: string, reason: string, signal?: AbortSignal): Promise<void>;
+	startCheck(body: { repo: string; task: string; template: string }, signal?: AbortSignal): Promise<StartedCheck>;
+	finishCheck(checkId: string, signal?: AbortSignal): Promise<FinishedSandboxCheck>;
+}
+
+/**
+ * Relay's Python runtime, installed into a template so a queue task's kernel can run in sandboxes made from it (D-89).
+ * Its identity is part of the template's key, so a template is rebuilt when the runtime changes.
+ */
+export interface KernelLayer {
+	identity: string;
+	/** A gzipped tar of relay-runtime's directory: its pyproject, its hash-pinned lock and `src/rlm`. */
+	tarball(): Promise<Uint8Array>;
+}
+
+/** Where the kernel layer puts its Python, and the venv a task's kernel runs on. */
+export const SANDBOX_KERNEL_DIR = "/home/user/.relay-kernel";
+export const SANDBOX_KERNEL_PYTHON = `${SANDBOX_KERNEL_DIR}/venv/bin/python`;
+/** The Python version the kernel layer installs, the one Relay's own kernel runs (bootstrap.ts). */
+const KERNEL_PYTHON_VERSION = "3.11";
+
+/**
+ * Installs the kernel layer from its unpacked tarball: uv, Python, the lock's hash-pinned packages and the runtime
+ * itself with no dependencies, as Relay's own bootstrap does on this machine (bootstrap.ts).
+ */
+export const KERNEL_LAYER_SCRIPT = [
+	"set -e",
+	`cd ${SANDBOX_KERNEL_DIR}`,
+	'UV="$(command -v uv || true)"',
+	'if [ -z "$UV" ]; then curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null; UV="$HOME/.local/bin/uv"; fi',
+	`"$UV" python install ${KERNEL_PYTHON_VERSION}`,
+	`"$UV" venv ${SANDBOX_KERNEL_DIR}/venv --python ${KERNEL_PYTHON_VERSION} --seed`,
+	`"$UV" pip install --python ${SANDBOX_KERNEL_PYTHON} --require-hashes -r ${SANDBOX_KERNEL_DIR}/runtime/requirements.lock.txt`,
+	`"$UV" pip install --python ${SANDBOX_KERNEL_PYTHON} --no-deps ${SANDBOX_KERNEL_DIR}/runtime`,
+].join("\n");
+
+const KERNEL_LAYER_TIMEOUT_MS = 15 * 60_000;
+
 export interface SandboxCheckRunnerOptions {
 	/** The main checkout, which holds every commit a check needs. */
 	repo: string;
 	worktreesDir: string;
 	/** A hash that names the repository to the service. */
 	repoKey: string;
-	broker: BrokerClient;
+	/** Relay's broker (D-50), or E2B with the person's key (D-89). */
+	broker: SandboxControl;
+	/** Relay's Python runtime, added to the template so queue tasks can run their kernel in it (D-89). */
+	kernel?: KernelLayer;
 	/** The blueprint's runtime, part of the template's key. */
 	runtime?: string;
 	/** The secret names the blueprint declares. Their values are never sent to a sandbox. */
@@ -101,6 +165,8 @@ export class SandboxCheckRunner implements CheckRunner {
 	private buildingInBackground = false;
 	/** The broker handed that build a sandbox: there was no template yet. */
 	private builtInBackground = false;
+	/** Templates being built in this process, so tasks starting together build once (D-89). */
+	private readonly building = new Map<string, Promise<TemplateRef>>();
 
 	constructor(private readonly options: SandboxCheckRunnerOptions) {
 		this.local = new LocalCheckRunner({
@@ -138,9 +204,9 @@ export class SandboxCheckRunner implements CheckRunner {
 			return this.fallback(request, BUILDING_IN_BACKGROUND);
 		}
 		let template: TemplateRef;
-		let started: CheckSandbox;
+		let started: StartedCheck;
 		try {
-			template = await this.template(request);
+			template = await this.templateFor(request);
 			started = await broker.startCheck(
 				{ repo: repoKey, task: request.task.id, template: template.id },
 				request.signal,
@@ -156,7 +222,7 @@ export class SandboxCheckRunner implements CheckRunner {
 		} catch (error) {
 			failure = error;
 		}
-		let finished: FinishedCheck | undefined;
+		let finished: FinishedSandboxCheck | undefined;
 		try {
 			finished = await broker.finishCheck(started.id);
 			this.options.onMinutes?.(request.task, finished.minutes, Date.now() - startedAt);
@@ -173,7 +239,8 @@ export class SandboxCheckRunner implements CheckRunner {
 				id: started.sandbox.sandboxId,
 				template: template.snapshotId,
 				minutes: finished?.minutes ?? 0,
-				quota: finished?.quota ?? started.quota,
+				...((finished?.quota ?? started.quota) ? { quota: finished?.quota ?? started.quota } : {}),
+				...(finished?.usd === undefined ? {} : { usd: finished.usd }),
 			},
 		};
 	}
@@ -199,7 +266,7 @@ export class SandboxCheckRunner implements CheckRunner {
 			return this.background;
 		}
 		this.buildingInBackground = true;
-		this.background = this.template(request, true).then(
+		this.background = this.templateFor(request, true).then(
 			(template): BackgroundBuild => ({ state: "ready", template, built: this.builtInBackground }),
 			(error: unknown): BackgroundBuild => ({ state: "failed", reason: messageOf(error) }),
 		);
@@ -209,10 +276,29 @@ export class SandboxCheckRunner implements CheckRunner {
 		return this.background;
 	}
 
-	/** The repository's template: ready, or built now in a sandbox the broker hands out. */
-	private async template(request: TemplateRequest, inBackground = false): Promise<TemplateRef> {
+	/**
+	 * The repository's template for `request.head`: ready, or built now in a sandbox the broker hands out. A queue task's
+	 * sandbox starts from it too (D-89).
+	 */
+	async templateFor(request: TemplateRequest, inBackground = false): Promise<TemplateRef> {
+		const key = await templateKey(
+			this.options.repo,
+			request.head,
+			request.commands,
+			this.options.runtime,
+			this.options.kernel?.identity,
+		);
+		const pending = this.building.get(key);
+		if (pending) {
+			return pending;
+		}
+		const built = this.prepare(key, request, inBackground).finally(() => this.building.delete(key));
+		this.building.set(key, built);
+		return built;
+	}
+
+	private async prepare(key: string, request: TemplateRequest, inBackground: boolean): Promise<TemplateRef> {
 		const { broker, repoKey, log } = this.options;
-		const key = await templateKey(this.options.repo, request.head, request.commands, this.options.runtime);
 		const prepared = await broker.prepareTemplate({ repo: repoKey, key }, request.signal);
 		if (prepared.state === "ready") {
 			return prepared.template;
@@ -282,10 +368,33 @@ export class SandboxCheckRunner implements CheckRunner {
 				`installing Playwright's Chromium in the template failed, so browser tests may fail in sandboxes: ${describeRun(browsers)}`,
 			);
 		}
+		const kernel = this.options.kernel;
+		if (kernel) {
+			// D-89: a task's kernel runs on this layer, so a template without it serves no task.
+			await envd.upload("/home/user/relay-kernel.tar.gz", await kernel.tarball(), signal);
+			const installed = await envd.run(
+				[
+					`mkdir -p ${SANDBOX_KERNEL_DIR}/runtime`,
+					`tar -xzf /home/user/relay-kernel.tar.gz -C ${SANDBOX_KERNEL_DIR}/runtime`,
+					"rm -f /home/user/relay-kernel.tar.gz",
+					`bash -c ${shellQuote(KERNEL_LAYER_SCRIPT)}`,
+				].join(" && "),
+				{
+					cwd: "/home/user",
+					timeoutMs: Math.min(KERNEL_LAYER_TIMEOUT_MS, timeoutMs),
+					...(signal ? { signal } : {}),
+				},
+			);
+			if (installed.exitCode !== 0) {
+				throw new SandboxError(
+					`installing Relay's Python runtime in the template failed: ${describeRun(installed)}`,
+				);
+			}
+		}
 	}
 
 	/** Brings a fresh sandbox to the commit, then runs `maintenance` and the gates there. */
-	private async checkIn(started: CheckSandbox, template: TemplateRef, request: CheckRequest): Promise<CheckResult> {
+	private async checkIn(started: StartedCheck, template: TemplateRef, request: CheckRequest): Promise<CheckResult> {
 		const envd = new EnvdClient(started.sandbox, this.options.fetch);
 		const id = started.sandbox.sandboxId;
 		const where = `sandbox ${id}`;
@@ -334,32 +443,7 @@ export class SandboxCheckRunner implements CheckRunner {
 
 	/** The diff from the template's commit when this repository has it, otherwise the whole tree. */
 	private async bringToCommit(envd: EnvdClient, template: TemplateRef, request: CheckRequest): Promise<void> {
-		const { repo } = this.options;
-		const { head, signal } = request;
-		if (template.commit === head) {
-			return;
-		}
-		const options = { cwd: SANDBOX_REPO_DIR, timeoutMs: SETUP_TIMEOUT_MS, ...(signal ? { signal } : {}) };
-		if (await hasCommit(repo, template.commit)) {
-			const diff = await gitDiff(repo, template.commit, head);
-			if (diff.byteLength === 0) {
-				return;
-			}
-			await envd.upload("/home/user/relay.patch", diff, signal);
-			const applied = await envd.run("git apply --whitespace=nowarn /home/user/relay.patch", options);
-			if (applied.exitCode === 0) {
-				return;
-			}
-			this.options.log?.(`the diff from ${template.commit.slice(0, 12)} did not apply; sending the whole tree`);
-		}
-		await envd.upload("/home/user/relay-tree.tar.gz", await gitArchive(repo, head), signal);
-		const replaced = await envd.run(
-			`git ls-files -z | xargs -0 -r rm -f -- && tar -xzf /home/user/relay-tree.tar.gz -C ${SANDBOX_REPO_DIR}`,
-			options,
-		);
-		if (replaced.exitCode !== 0) {
-			throw new SandboxError(`unpacking commit ${head.slice(0, 12)} failed: ${describeRun(replaced)}`);
-		}
+		await bringToTree(envd, this.options.repo, template, request.head, request.signal, this.options.log);
 	}
 
 	/** The gate's JUnit output and new browser results, brought back from the sandbox (D-45, D-51). */
@@ -431,12 +515,54 @@ const LISTING_SCRIPT = [
 	"exit 0",
 ].join("\n");
 
-/** The SHA-256 that names a template: its recipe, `initialize`, and the lockfiles at the commit (D-50). */
+/**
+ * Brings a sandbox made from `template` to `treeish` (a commit, or the tree of a worktree's files, D-89): the diff from
+ * the template's commit when this repository has it, otherwise the whole tree.
+ */
+export async function bringToTree(
+	envd: EnvdClient,
+	repo: string,
+	template: TemplateRef,
+	treeish: string,
+	signal: AbortSignal | undefined,
+	log?: (line: string) => void,
+): Promise<void> {
+	if (template.commit === treeish) {
+		return;
+	}
+	const options = { cwd: SANDBOX_REPO_DIR, timeoutMs: SETUP_TIMEOUT_MS, ...(signal ? { signal } : {}) };
+	if (await hasCommit(repo, template.commit)) {
+		const diff = await gitDiff(repo, template.commit, treeish);
+		if (diff.byteLength === 0) {
+			return;
+		}
+		await envd.upload("/home/user/relay.patch", diff, signal);
+		const applied = await envd.run("git apply --whitespace=nowarn /home/user/relay.patch", options);
+		if (applied.exitCode === 0) {
+			return;
+		}
+		log?.(`the diff from ${template.commit.slice(0, 12)} did not apply; sending the whole tree`);
+	}
+	await envd.upload("/home/user/relay-tree.tar.gz", await gitArchive(repo, treeish), signal);
+	const replaced = await envd.run(
+		`git ls-files -z | xargs -0 -r rm -f -- && tar -xzf /home/user/relay-tree.tar.gz -C ${SANDBOX_REPO_DIR}`,
+		options,
+	);
+	if (replaced.exitCode !== 0) {
+		throw new SandboxError(`unpacking ${treeish.slice(0, 12)} failed: ${describeRun(replaced)}`);
+	}
+}
+
+/**
+ * The SHA-256 that names a template: its recipe, `initialize`, and the lockfiles at the commit (D-50). A template with
+ * Relay's Python runtime (D-89) also names the runtime, so the two never share a key.
+ */
 export async function templateKey(
 	repo: string,
 	commit: string,
 	commands: QueueCommands,
 	runtime?: string,
+	kernel?: string,
 ): Promise<string> {
 	const hash = createHash("sha256");
 	hash.update(
@@ -446,6 +572,7 @@ export async function templateKey(
 			runtime: runtime ?? "",
 			initialize: commands.initialize,
 			workingDirectory: commands.workingDirectory ?? "",
+			...(kernel ? { kernel } : {}),
 		}),
 	);
 	const prefix = commands.workingDirectory ? `${commands.workingDirectory.replace(/\/+$/u, "")}/` : "";
@@ -476,10 +603,15 @@ function workDirOf(commands: QueueCommands): string {
 		: SANDBOX_REPO_DIR;
 }
 
-function describeRun(run: SandboxCommandRun): string {
+export function describeRun(run: SandboxCommandRun): string {
 	const how = run.timedOut ? "timed out" : `exited ${run.exitCode ?? "without a code"}`;
 	const output = run.output.trim();
 	return `${how}${output ? `\n${output.slice(-2000)}` : ""}`;
+}
+
+/** One single-quoted POSIX shell word. */
+export function shellQuote(value: string): string {
+	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function messageOf(error: unknown): string {

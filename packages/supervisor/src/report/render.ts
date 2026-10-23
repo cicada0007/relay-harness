@@ -490,6 +490,8 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 	if (data.tasks.length === 0) {
 		return ["No task ran."];
 	}
+	// D-89: what each task's E2B sandboxes cost sits beside its model spend, in runs where any task had one.
+	const e2b = data.tasks.some((task) => task.e2b);
 	const rows = data.tasks.map((task, index) => [
 		String(index + 1),
 		`${task.id} ${task.title}`,
@@ -497,11 +499,12 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 		outcomeOf(task),
 		String(turnsOf(task)),
 		formatUsd(spendOf(task)),
+		...(e2b ? [task.e2b ? formatUsd(task.e2b.usd) : "–"] : []),
 		task.pullRequest ? `[${pullRequestLabel(task.pullRequest, data.fullName)}](${task.pullRequest})` : "–",
 	]);
 	const lines = collapse(
 		"tasks",
-		table(["#", "Task", "Model", "Outcome", "Turns", "Spend", "PR"], rows),
+		table(["#", "Task", "Model", "Outcome", "Turns", "Spend", ...(e2b ? ["E2B"] : []), "PR"], rows),
 		rows.length,
 		`${plural(rows.length, "task")} ran.`,
 	);
@@ -725,6 +728,18 @@ function costLines(data: ReportData): string[] {
 		0,
 	);
 	lines.push(`Sandbox minutes: ${formatMinutes(minutes)}. Where checks ran: ${wheresOf(data).join("; ")}.`);
+	const e2b = data.tasks.reduce(
+		(total, task) => ({
+			seconds: total.seconds + (task.e2b?.seconds ?? 0),
+			usd: total.usd + (task.e2b?.usd ?? 0),
+		}),
+		{ seconds: 0, usd: 0 },
+	);
+	if (e2b.seconds > 0 || e2b.usd > 0) {
+		lines.push(
+			`E2B: the tasks' sandboxes and their checks ran ${formatMinutes(Math.ceil(e2b.seconds / 60))} min in your E2B account, about ${formatUsd(e2b.usd)} at E2B's published prices, beside the model spend above.`,
+		);
+	}
 	lines.push(...releaseLines(data));
 	return lines;
 }
