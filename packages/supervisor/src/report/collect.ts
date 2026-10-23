@@ -449,6 +449,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 					release: {
 						version: task.release.version,
 						build: task.release.build,
+						...(task.release.arch ? { arch: { ...task.release.arch } } : {}),
 						lessons: task.release.lessons.count,
 						lessonsHash: task.release.lessons.hash,
 					},

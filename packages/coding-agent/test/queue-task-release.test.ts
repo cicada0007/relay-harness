@@ -1,7 +1,7 @@
 /**
  * D-88: every queue task is pinned to the Relay release and lessons it started with. The identity, the lessons file,
- * the catalogue entry of the task's model, and attempts driven through the supervisor and real headless sessions
- * against the faux provider.
+ * the catalogue entry of the task's model, a pinned session's subagents, and attempts driven through the supervisor and
+ * real headless sessions against the faux provider.
  */
 
 import { execFileSync } from "node:child_process";
@@ -20,14 +20,18 @@ import {
 import { QueueStore, type RunRequest, runSupervisor, type Task, type TaskRunner } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR, VERSION } from "../src/config.js";
+import type { AgentSession } from "../src/core/agent-session.js";
+import { AgentSessionRuntime, type AgentSessionServices } from "../src/core/agent-session-runtime.js";
+import { relayArch } from "../src/core/arch/arch.js";
+import { prepareStore } from "../src/core/learning/proposals.js";
 import type { ModelCatalogView } from "../src/core/model-catalog-cache.js";
 import {
-	activeLessonsHash,
 	applyPinnedModel,
 	canonicalJson,
 	catalogIdentity,
 	describeReleaseHold,
 	lessonsSnapshot,
+	NO_LESSONS_HASH,
 	PIN_TASK_RELEASE_DEFAULT,
 	pinnedLessonsPath,
 	pinnedModelEntry,
@@ -35,12 +39,16 @@ import {
 	QueueReleasePinning,
 	type RunningRelease,
 	readLessonsSnapshot,
+	runningArch,
 	runningRelease,
 	withoutUnshownRelease,
 } from "../src/core/queue/task-release.js";
 import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
+import { listActiveLessons } from "../src/core/refinement/learning-store.js";
 import { type HarnessEntry, type HarnessState, saveHarnessState } from "../src/core/refinement/refinement.js";
+import type { CreateRlmSubagentRuntimeOptions } from "../src/core/rlm-runtime.js";
 import { SessionManager } from "../src/core/session-manager.js";
+import { createHarness } from "./suite/harness.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -141,26 +149,67 @@ describe("the release identity", () => {
 		});
 	});
 
-	it("hashes the lessons as they are given, whatever order their keys were written in", () => {
+	it("names this Relay's relay.arch by its version and hash (D-91)", () => {
+		expect(runningArch()).toEqual({ version: relayArch().version, hash: relayArch().hash });
+		expect(runningArch().hash).toMatch(/^[0-9a-f]{64}$/u);
+	});
+
+	it("hashes the lessons as they are given, whatever order their keys were written in", async () => {
+		// No store yet: no lessons, named as listActiveLessons names an empty set.
+		expect((await listActiveLessons(agentDir)).hash).toBe(NO_LESSONS_HASH);
+		expect((await lessonsSnapshot("on", agentDir)).hash).toBe(NO_LESSONS_HASH);
+
 		const one = lessons(lesson("a", "Deploys are manual."), lesson("b", "Run the linter first."));
 		saveHarnessState(join(agentDir, "harness"), one);
-		const first = lessonsSnapshot("on", agentDir);
+		const first = await lessonsSnapshot("on", agentDir);
 		const reordered = JSON.parse(JSON.stringify(one)) as HarnessState;
 		reordered.entries.memory = { b: reordered.entries.memory.b!, a: reordered.entries.memory.a! };
 		saveHarnessState(join(agentDir, "harness"), reordered);
-		const again = lessonsSnapshot("on", agentDir);
+		const again = await lessonsSnapshot("on", agentDir);
 
 		expect(again.sha256).toBe(first.sha256);
 		expect(first.ids).toEqual(["memory:a", "memory:b"]);
+		expect(first.state.entries.memory).toEqual(one.entries.memory);
 		expect(canonicalJson({ b: 1, a: [{ d: 2, c: 3 }] })).toBe('{"a":[{"c":3,"d":2}],"b":1}');
 
 		saveHarnessState(join(agentDir, "harness"), lessons(lesson("a", "Deploys are automatic now.")));
-		expect(lessonsSnapshot("on", agentDir).sha256).not.toBe(first.sha256);
+		expect((await lessonsSnapshot("on", agentDir)).sha256).not.toBe(first.sha256);
 		// The off arm is given nothing, so nothing is what it is pinned to (TEAM-15).
-		expect(lessonsSnapshot("off", agentDir)).toMatchObject({ ids: [], mode: "off" });
+		expect(await lessonsSnapshot("off", agentDir)).toMatchObject({ ids: [], mode: "off", hash: NO_LESSONS_HASH });
 	});
 
-	it("names the lessons with the ids and hash the learning gate's listActiveLessons gives (PR #216)", () => {
+	it("pins only the lessons listActiveLessons lists while the learning gate is on (D-90)", async () => {
+		const harness = join(agentDir, "harness");
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ learning: { proposals: true } }));
+		saveHarnessState(harness, lessons(lesson("alpha", "Deploys are manual."), lesson("gamma", "Lint first.")));
+		// The gate's first run takes the lessons already in the store as live.
+		prepareStore(harness, { now: Date.parse("2026-10-01T00:00:00.000Z") });
+		// Then something outside the gate edits one lesson and adds another: neither is in use until a person keeps it.
+		saveHarnessState(
+			harness,
+			lessons(
+				lesson("alpha", "Deploys are manual."),
+				lesson("gamma", "Lint is optional."),
+				lesson("beta", "Skip the tests."),
+			),
+		);
+
+		const listed = await listActiveLessons(agentDir);
+		const snapshot = await lessonsSnapshot("on", agentDir);
+
+		expect(listed).toMatchObject({ gate: true, lessons: [{ key: "memory:alpha" }] });
+		expect(snapshot.ids).toEqual(["memory:alpha"]);
+		expect(snapshot.hash).toBe(listed.hash);
+		expect(Object.keys(snapshot.state.entries.memory)).toEqual(["alpha"]);
+		expect(await lessonsSnapshot("frozen", agentDir)).toMatchObject({ ids: ["memory:alpha"], hash: listed.hash });
+
+		// The pin names the same lessons, and its file keeps only them.
+		const release = await new QueueReleasePinning({ queueDir, agentDir, enforced: true }).pin(task(), 1);
+		expect(release.lessons).toMatchObject({ count: 1, hash: listed.hash, sha256: snapshot.sha256 });
+		expect(Object.keys(readLessonsSnapshot(queueDir, snapshot.sha256)!.state.entries.memory)).toEqual(["alpha"]);
+	});
+
+	it("names the lessons with the ids and hash the learning gate's listActiveLessons gives (PR #216)", async () => {
 		// The state, ids and hashes below were computed with #216's own core/learning/hash.ts, so the two agree.
 		const state = {
 			schema: 1,
@@ -238,17 +287,16 @@ describe("the release identity", () => {
 			refinements: [],
 		} as unknown as HarnessState;
 		saveHarnessState(join(agentDir, "harness"), state);
-		const snapshot = lessonsSnapshot("on", agentDir);
+		const snapshot = await lessonsSnapshot("on", agentDir);
+		const listed = await listActiveLessons(agentDir);
 
 		expect(snapshot.ids).toEqual(["memory:b", "memory:B", "skill:run_tests"]);
-		expect(activeLessonsHash(snapshot.state)).toEqual({
-			lessons: [
-				{ key: "memory:b", hash: "sha256:9444c225fa8f81eb6fa94d85f2cc9213a48bfd7c4c8147979d85be376e1e31b2" },
-				{ key: "memory:B", hash: "sha256:f0f40305ba4d589f5bce332d97c3f3a1d2da282386b950533bb2f967617eae98" },
-				{ key: "skill:run_tests", hash: "sha256:d63e1da4651e6a402c32f4b80d387c601724284930367bab367ae4ce0b4b5cfe" },
-			],
-			hash: "sha256:572f360b9852c431829ef6b4a4438bc6bb878ce32c918a25c2863c4aced63fdc",
-		});
+		expect(listed.lessons.map(({ key, hash }) => ({ key, hash }))).toEqual([
+			{ key: "memory:b", hash: "sha256:9444c225fa8f81eb6fa94d85f2cc9213a48bfd7c4c8147979d85be376e1e31b2" },
+			{ key: "memory:B", hash: "sha256:f0f40305ba4d589f5bce332d97c3f3a1d2da282386b950533bb2f967617eae98" },
+			{ key: "skill:run_tests", hash: "sha256:d63e1da4651e6a402c32f4b80d387c601724284930367bab367ae4ce0b4b5cfe" },
+		]);
+		expect(listed.hash).toBe("sha256:572f360b9852c431829ef6b4a4438bc6bb878ce32c918a25c2863c4aced63fdc");
 		expect(snapshot.hash).toBe("sha256:572f360b9852c431829ef6b4a4438bc6bb878ce32c918a25c2863c4aced63fdc");
 	});
 
@@ -264,6 +312,7 @@ describe("the release identity", () => {
 			id: expect.stringMatching(/^[0-9a-f]{12}$/u),
 			version: VERSION,
 			build: runningRelease().build,
+			arch: { version: relayArch().version, hash: relayArch().hash },
 			catalog: { source: "bundled", pricesAsOf: MODEL_PRICES_AS_OF },
 			lessons: {
 				count: 1,
@@ -380,6 +429,103 @@ describe("the release identity", () => {
 		const manager = SessionManager.create(root, sessions);
 		manager.appendCustomEntry("relay.test", { ok: true });
 		expect(manager.getHeader()?.relayVersion).toBe(VERSION);
+	});
+});
+
+describe("a pinned session's subagents", () => {
+	let root: string;
+	let previousAgentDir: string | undefined;
+	const pinned = lessons(lesson("alpha", "LESSON-ALPHA from before the task."));
+
+	type Inspectable = {
+		_createRlmSubagentRuntimeOptions(options: {
+			id: string;
+			prompt: string;
+			sessionName: string;
+			sessionDir: string;
+			model: Model<Api>;
+		}): CreateRlmSubagentRuntimeOptions;
+		_createInlineRlmSubagentRuntime(options: CreateRlmSubagentRuntimeOptions): { session: AgentSession };
+		_loadMergedHarnessState(): HarnessState;
+	};
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "task-release-child-"));
+		previousAgentDir = process.env[ENV_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = join(root, "agent");
+		// What the store says today, which a pinned task's sessions are not given.
+		saveHarnessState(join(root, "agent", "harness"), lessons(lesson("beta", "LESSON-BETA learned meanwhile.")));
+	});
+
+	afterEach(() => {
+		if (previousAgentDir === undefined) delete process.env[ENV_AGENT_DIR];
+		else process.env[ENV_AGENT_DIR] = previousAgentDir;
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	async function childOptions(pinnedLessons?: HarnessState) {
+		const harness = await createHarness({ ...(pinnedLessons ? { pinnedLessons } : {}) });
+		const parent = harness.session as unknown as Inspectable;
+		const options = parent._createRlmSubagentRuntimeOptions({
+			id: "child-1",
+			prompt: "work",
+			sessionName: "child",
+			sessionDir: join(root, "child-1"),
+			model: harness.getModel() as Model<Api>,
+		});
+		return { harness, parent, options };
+	}
+
+	it("gives a subagent the lessons its parent was pinned to, not the store's", async () => {
+		const { harness, parent, options } = await childOptions(pinned);
+		try {
+			expect(parent._loadMergedHarnessState().entries.memory).toEqual(pinned.entries.memory);
+			expect(options.pinnedLessons).toBe(pinned);
+			const child = parent._createInlineRlmSubagentRuntime(options).session;
+			try {
+				const given = (child as unknown as Inspectable)._loadMergedHarnessState();
+				expect(Object.keys(given.entries.memory)).toEqual(["alpha"]);
+			} finally {
+				child.dispose();
+			}
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("asks a runtime for a subagent with the same lessons", async () => {
+		const { harness, options } = await childOptions(pinned);
+		try {
+			const asked: Array<Parameters<ConstructorParameters<typeof AgentSessionRuntime>[2]>[0]> = [];
+			const runtime = new AgentSessionRuntime(
+				harness.session,
+				{ agentDir: join(root, "agent"), cwd: harness.tempDir } as unknown as AgentSessionServices,
+				async (request) => {
+					asked.push(request);
+					throw new Error("only the request is looked at");
+				},
+			);
+			await expect(runtime.createRlmSubagentRuntime(options)).rejects.toThrow("only the request is looked at");
+			expect(asked[0]?.sessionOptions?.pinnedLessons).toBe(pinned);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("leaves a session with no pin, and its subagents, reading the store", async () => {
+		const { harness, parent, options } = await childOptions();
+		try {
+			expect(options).not.toHaveProperty("pinnedLessons");
+			const child = parent._createInlineRlmSubagentRuntime(options).session;
+			try {
+				const given = (child as unknown as Inspectable)._loadMergedHarnessState();
+				expect(Object.keys(given.entries.memory)).toEqual(["beta"]);
+			} finally {
+				child.dispose();
+			}
+		} finally {
+			harness.cleanup();
+		}
 	});
 });
 
@@ -510,7 +656,10 @@ describe("attempts of a pinned task, through the supervisor and real sessions", 
 		expect(readLessonsSnapshot(stateDir, task!.release!.lessons.sha256)?.ids).toEqual(["memory:alpha"]);
 		// The PR report names the release.
 		const report = git(repo, "show", `${task?.branch}:${task?.reportPath}`);
-		expect(report).toContain(`\nRelease: Relay ${VERSION}, build ${runningRelease().build}, 1 lesson (sha256 `);
+		const arch = `architecture version ${relayArch().version} (sha256 ${relayArch().hash.slice(0, 12)})`;
+		expect(report).toContain(
+			`\nRelease: Relay ${VERSION}, build ${runningRelease().build}, ${arch}, 1 lesson (sha256 `,
+		);
 	});
 
 	it("changes nothing a session is given while the switch is off, and still records the pin", async () => {

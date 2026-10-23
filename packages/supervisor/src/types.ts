@@ -233,12 +233,14 @@ export interface SetUpChecks {
  * the runner's. Two pins with the same `id` are the same release.
  */
 export interface TaskRelease {
-	/** A short hash of the version, build, catalogue and lessons below. */
+	/** A short hash of the version, build, architecture, catalogue and lessons below. */
 	id: string;
 	/** Relay's version, as `relay --version` says it. */
 	version: string;
 	/** The build Relay names itself with: the git description its bundle was built from, or `release-<version>`. */
 	build: string;
+	/** The relay.arch this Relay was built with (D-91): its version and SHA-256. Absent from older pins. */
+	arch?: { version: number; hash: string };
 	/** The model catalogue the process loaded: the bundled one alone, or with the last good download. */
 	catalog: { source: "bundled" | "downloaded"; pricesAsOf: string; sha256?: string };
 	/** The lessons the task's sessions are given, read in the learning arm the task runs in (TEAM-15). */

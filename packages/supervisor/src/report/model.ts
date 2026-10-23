@@ -137,6 +137,8 @@ export interface ReportTask {
 export interface ReportRelease {
 	version: string;
 	build: string;
+	/** relay.arch's version and SHA-256 (D-91), when the pin names them. */
+	arch?: { version: number; hash: string };
 	lessons: number;
 	/** `sha256:…`, as the learning gate names a set of lessons. */
 	lessonsHash: string;

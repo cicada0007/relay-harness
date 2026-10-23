@@ -341,6 +341,7 @@ export class AgentSessionRuntime implements SubagentRuntimeHost {
 					rlmParentNodeId: options.rlmParentNodeId,
 					rlmParentAgent: options.parentSession.sessionName ?? options.parentSession.sessionId,
 					fixedModel: options.fixedModel,
+					...(options.pinnedLessons ? { pinnedLessons: options.pinnedLessons } : {}),
 				},
 				runtimeMetadata: {
 					kind: "subagent",

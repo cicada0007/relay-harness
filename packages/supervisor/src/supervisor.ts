@@ -833,6 +833,7 @@ function releaseFields(release: TaskRelease): Record<string, unknown> {
 		releaseId: release.id,
 		version: release.version,
 		build: release.build,
+		...(release.arch ? { arch: release.arch } : {}),
 		catalog: release.catalog,
 		lessons: release.lessons,
 		...(release.model ? { model: `${release.model.provider}/${release.model.id}` } : {}),
