@@ -8,6 +8,9 @@
  * - `PUT /api/window/about-you`: one change to the About you record, from the first run or the About you page.
  * - `GET|POST /api/window/setup`: what Relay will set up for the project, then setting it up (D-83).
  * - `GET /api/window/plan?key=&since=`: the first plan the queue's planner made, in plain words (D-83).
+ * - `GET /api/window/board?key=`: the Board, every task in plain words with its time and cost (D-87).
+ * - `GET /api/window/morning?key=`, `POST /api/window/morning`: the Morning note, whether it is due, and marking it shown
+ *   or the person seen on Home (D-87).
  * - `POST|GET|DELETE /api/window/claude`, `POST /api/window/claude/code`: Claude Pro/Max through `relay login claude`'s
  *   own steps, Claude's browser sign-in included (D-85): started, followed, stopped, and the code Claude's page shows
  *   when the page was opened from its address.
@@ -37,6 +40,7 @@ import type { Body, RouteServices } from "./routes.js";
 import { listProviders, readSetup, type SetupServices } from "./setup.js";
 import { tildePath } from "./state.js";
 import { readWindowPlan, type WindowSetup } from "./window-project.js";
+import { noteSeen, noteShown, readMorningNote, readWorkBoard } from "./window-work.js";
 
 /** Runs `relay login claude`'s steps for the window; tests replace it so nothing asks Claude. */
 export type ClaudeLogin = typeof runClaudePlanLoginCommand;
@@ -105,6 +109,20 @@ export async function windowRoute(
 		return refusedAsync(() =>
 			readWindowPlan(services.state, services.agentDir, key, Number.isFinite(since) ? since : 0),
 		);
+	}
+	// D-87: the Board and the Morning note, from the queue's records.
+	if (section === "board" && rest.length === 1 && method === "GET") {
+		const key = text(url.searchParams.get("key"), "key");
+		return refusedAsync(() => readWorkBoard(services.state, key, nowOf(window)));
+	}
+	if (section === "morning" && rest.length === 1) {
+		const key = method === "GET" ? text(url.searchParams.get("key"), "key") : text(body.key, "key");
+		if (method === "GET") return refusedAsync(() => readMorningNote(services.state, services.agentDir, key));
+		if (method === "POST") {
+			if (typeof body.shown === "string") await noteShown(services.agentDir, key, body.shown);
+			if (body.seen === true) await noteSeen(services.agentDir, key, nowOf(window));
+			return { ok: true };
+		}
 	}
 	if (section === "claude" && rest.length === 1) {
 		if (method === "GET") return window.claude.current();

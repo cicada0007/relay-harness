@@ -1,0 +1,1 @@
+- Added the Board, Needs you and the Morning note to the terminal, behind `RELAY_WINDOW`: every task of a run in plain words with its time and cost, what a waiting task needs with the one thing that unblocks it, and what finished while you were away, once.

@@ -1922,3 +1922,19 @@ Decided 23 Oct 2026, steps 2.4 and 2.6 of the build plan for SSH and machines wi
 - The idea's box is one line that scrolls, not one that grows to eight.
 - Setup records the project as given by "Relay's setup, in the Relay window" in the terminal too: its words are in the setup the window builds (`window-project.ts`).
 - The terminal's screens were driven in tmux with a stand-in sign-in and no model; the founder tests them on a real SSH session.
+
+### D-87 The Board, Needs you and the Morning note in the terminal
+
+Decided 23 Oct 2026, step 2.7 of the build plan, at the founder's direction: after the first run and Home (D-86), the terminal shows what Relay is doing, what waits on the person, and what happened while they were away. Built behind the window's switch with D-86: nothing changes for anyone until the founders turn it on.
+
+**Decision.**
+- **The Board** is every task of the project's queue still to do, being worked, waiting on the person or set aside, and those done in the newest run: one row each, its state as a glyph and a word, what it is doing in plain words, and its time and cost at the right; the selected task's detail under a rule. Every word comes from the queue's records and the newest run's events, rewritten (`core/self/work-words.ts`), never from the log: "writing code", "running the checks · turn 9", "checking it against the request", "asking the planner", "pull request #14 ready", "waiting for Add notes search", "needs you", "set aside". It never says the Decider, an attempt number, a tier, parked or BLOCKED.md; tries are "first try" and "second try". Served at `GET /api/window/board?key=` (`panel/window-work.ts`).
+- **On the Board, Enter does the selected task's one thing:** a note to a task being worked, which it reads at the end of its turn (the panel's `tasks/<id>/message`); what a waiting task needs (Needs you); a ready task's pull request (opened, or its address shown where no browser opens); another try for one set aside (`tasks/<id>/retry`). Home opens it from a NOW line, or with b (`app.work.board`).
+- **Needs you** is one item as a sentence and its choices. A task waiting on the person says why in a sentence or two of the agent's own note (D-74), without the queue's framing, and offers "Tell it something else" (a note it reads as it tries again: `retry` with the note), "Skip this task" (`cancel`), and "Mark it done" when the item is on a report. One set aside offers "Try it again" first. A ready task's item opens its pull request. Anything else is the report's own sentence, in plain words, ticked done. Home opens it from a NEEDS YOU line; the set-up task's line keeps D-84's Try again.
+- **The Morning note** is the newest finished run, shown first on Home once, when it finished after Relay last saw the person on Home: what is ready with its pull request number, what needs them, what each changed (+added −deleted), whether its tests passed, and what the run cost and how long it worked. Home says it saw the person when it opens and once a minute while it is open; a note shown is not shown again. Both are kept per project in `<agentDir>/morning-note.json` (0600). `GET /api/window/morning?key=` reads it, `POST /api/window/morning` marks it shown or the person seen.
+
+**Not done.**
+- The window's own Board, Needs you and Morning note: the words and the routes are shared and ready for them, but the window has no screens for them yet.
+- Watching a task work read-only from the Board (the guide's "Enter watch it work"), and its changed files.
+- Home's NEEDS YOU still lists only what a run report has (D-83); a task waiting on the person before its run writes a report shows on the Board, and Needs you opens from there.
+- Email or Slack for the Morning note.

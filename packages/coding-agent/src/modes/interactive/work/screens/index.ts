@@ -1,6 +1,7 @@
 /** The terminal's screens by route (D-86), the window's route names. */
 
 import type { WorkScreens } from "../work-view.js";
+import { boardScreen } from "./board.js";
 import {
 	aboutScreen,
 	connectScreen,
@@ -11,6 +12,8 @@ import {
 	welcomeScreen,
 } from "./first-run.js";
 import { homeScreen } from "./home.js";
+import { morningScreen } from "./morning.js";
+import { needsYouScreen } from "./needs-you.js";
 import { planScreen } from "./plan.js";
 import { setupScreen } from "./setup.js";
 
@@ -37,5 +40,11 @@ export const workScreens: WorkScreens = (route, params, context) => {
 			return planScreen(context);
 		case "home":
 			return homeScreen(context);
+		case "board":
+			return boardScreen(context);
+		case "needs":
+			return needsYouScreen(context, params);
+		case "morning":
+			return morningScreen(context);
 	}
 };

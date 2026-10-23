@@ -4,15 +4,17 @@
  */
 
 import { Input } from "@relay/tui";
+import { homeAiAndLimit, homeName } from "../../../core/self/home-lines.js";
 import type { FirstRunRoute } from "../../../core/window/first-run.js";
+import type { SelfRecord, WindowState } from "../../../panel/api-types.js";
 import { column, GLYPH, type KeyHint, look, promptBox, row } from "./look.js";
 import type { WorkApi, WorkPorts } from "./ports.js";
 
 /** Every screen, by the window's route names, and the ones only the terminal has so far. */
-export type WorkRoute = FirstRunRoute | "about-you";
+export type WorkRoute = FirstRunRoute | "about-you" | "board" | "needs" | "morning";
 
 /** The keys every screen is given, already read through the keybindings. */
-export type WorkKey = "up" | "down" | "enter" | "escape" | "source";
+export type WorkKey = "up" | "down" | "enter" | "escape" | "source" | "board";
 
 export interface WorkHeader {
 	project?: string;
@@ -249,4 +251,15 @@ export function wrapWords(text: string, width: number): string[] {
 /** The message of whatever was thrown. */
 export function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/** A project's header: its name in the person's words, its branch, and the AI and the spending limit on the right. */
+export function projectHeader(record: SelfRecord | undefined, state: WindowState | undefined): WorkHeader {
+	if (!record || !state) return {};
+	const right = homeAiAndLimit(record, state);
+	return {
+		project: homeName(record, state),
+		...(record.branch ? { branch: record.branch.name } : {}),
+		...(right ? { right } : {}),
+	};
 }

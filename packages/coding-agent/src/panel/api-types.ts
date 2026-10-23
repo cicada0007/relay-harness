@@ -2039,3 +2039,56 @@ export interface WindowPlanView {
 	/** The set-up task a new project's plan starts with or builds on (D-84): the tasks after it are checked with what it finds. */
 	setUp?: { id: string; status: string };
 }
+
+/** One task on the Board (D-87): its state and status in plain words, its time and cost, from the queue's records. */
+export interface WindowBoardTask extends SelfSourced {
+	id: string;
+	title: string;
+	/** queued, working, stopped (its run stopped), ready, waits (on the person) or set-aside. */
+	state: "queued" | "working" | "stopped" | "ready" | "waits" | "set-aside";
+	/** "running the checks · turn 9", "pull request #14 ready", "waiting for Add notes count". */
+	words: string;
+	/** Why it waits on the person or was set aside, in a sentence or two (D-74's note). */
+	why?: string;
+	/** How long it has worked, or took. */
+	ms?: number;
+	costUsd?: number;
+	pullRequest?: { number: number; url: string };
+	branch: string;
+}
+
+/** The Board: the project's queue, its newest run, and every task to do, being worked or done in that run. */
+export interface WindowBoardView extends SelfSourced {
+	queueKey: string;
+	run?: {
+		id: string;
+		startedAt: number;
+		finishedAt?: number;
+		running: boolean;
+		/** Started on Free from a window or the terminal, so it works while that `relay` is open (D-64). */
+		attached?: boolean;
+		costUsd: number;
+	};
+	tasks: WindowBoardTask[];
+}
+
+/** One task of the Morning note: what it came to, its pull request, what it changed and whether its tests passed. */
+export interface WindowMorningTask {
+	id: string;
+	title: string;
+	state: WindowBoardTask["state"];
+	words: string;
+	why?: string;
+	pullRequest?: { number: number; url: string };
+	change?: { added: number; deleted: number; files: number };
+	tests?: "pass" | "fail";
+}
+
+/** The newest finished run, as the Morning note says it, and whether it is due to be shown (D-87). */
+export interface WindowMorningView {
+	queueKey: string;
+	/** It finished after Relay last saw the person on Home, and it has not been shown. */
+	due: boolean;
+	run?: { id: string; startedAt: number; finishedAt: number; costUsd: number; workMs: number; source: string };
+	tasks: WindowMorningTask[];
+}
