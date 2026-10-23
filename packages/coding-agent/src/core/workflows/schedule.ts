@@ -154,8 +154,23 @@ export function startWorkflowSchedules(input: {
 	rescanMs?: number;
 }): WorkflowSchedules | undefined {
 	if (!workflowsEnabled(input.env)) return undefined;
+	// The background service must start whatever happens here: a scheduler that cannot start says so and fires nothing.
+	try {
+		return startScheduler({ ...input, fire: input.fire ?? ((what) => spawnWorkflowFire(input.agentDir, what)) });
+	} catch (error) {
+		input.log(`Scheduled workflows could not start: ${error instanceof Error ? error.message : String(error)}`);
+		return undefined;
+	}
+}
+
+function startScheduler(input: {
+	agentDir: string;
+	log: (line: string) => void;
+	fire: (fire: WorkflowFire) => number | undefined;
+	rescanMs?: number;
+}): WorkflowSchedules {
 	const store = workflowScheduleStore(input.agentDir);
-	const fire = input.fire ?? ((what: WorkflowFire) => spawnWorkflowFire(input.agentDir, what));
+	const fire = input.fire;
 	const scheduler = new AgentCronScheduler(store, {
 		runJob: async (job) => {
 			if (!existsSync(job.cwd)) {

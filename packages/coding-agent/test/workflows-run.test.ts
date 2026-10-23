@@ -296,6 +296,23 @@ describe("a workflow's run", () => {
 		expect(kept.cancelled).toEqual([]);
 	});
 
+	it("never stops the background service: a scheduler that cannot start says why and fires nothing", () => {
+		// A file where the workflows folder should be: nothing can be kept there.
+		mkdirSync(agentDir, { recursive: true });
+		writeFileSync(join(agentDir, "workflows"), "not a folder\n");
+		const lines: string[] = [];
+
+		const schedules = startWorkflowSchedules({
+			agentDir,
+			log: (line) => lines.push(line),
+			env: { RELAY_WORKFLOWS: "1" },
+		});
+
+		expect(schedules).toBeUndefined();
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toMatch(/^Scheduled workflows could not start: /u);
+	});
+
 	it("fires a scheduled and a labelled workflow from the background service's scheduler, and each fire makes a plan", async () => {
 		write("nightly", "name: nightly\ntrigger:\n  schedule: every 10m\ntasks:\n  - id: a\n    title: Tidy up\n");
 		write("bugs", templateText("on-label", "bugs"));
