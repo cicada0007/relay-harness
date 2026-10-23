@@ -205,6 +205,12 @@ export interface Task {
 	 * attempt is checked against it. A person's retry clears it, so the next attempt is pinned again.
 	 */
 	release?: TaskRelease;
+	/**
+	 * How the adapter fitted the task (D-92): its tier and model, a single run or a checked plan, how deep its
+	 * sub-agents may go and which optional checks run, each with its reason. Decided once, before the first attempt and
+	 * before the release pin, and kept for good. Absent while the adapter's switch is off.
+	 */
+	adaptation?: TaskAdaptation;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -261,6 +267,66 @@ export interface TaskRelease {
 	mismatches?: ReleaseMismatch[];
 	/** The plain sentence the task is held with, while it is held for a different release. */
 	held?: string;
+}
+
+/**
+ * A single run, or a checked plan: the worker writes its plan first and checks it (with the Decider when the run has
+ * one) before it changes a file (D-92).
+ */
+export type TaskPlanSize = "single" | "checked";
+
+/** What one tier did with tasks of a kind in this repository, as the adapter read it (D-92). */
+export interface AdaptationTierRecord {
+	/** Finished tasks of the kind that ran on the tier: verified plus parked. */
+	sample: number;
+	verified: number;
+	/** Whether the sample reached the self model's minimum, so the rate may be used. */
+	known: boolean;
+	/** The middle of what those tasks cost, over the ones whose every attempt recorded a cost. */
+	middleUsd?: number;
+}
+
+/** HOW THE ADAPTER FITTED A TASK (D-92). The engine stores and applies it; the queue command decides it. */
+export interface TaskAdaptation {
+	/** The tier the task works on, and its model: the table's, or the adapter's when it moved the task. */
+	tier: WorkerTier;
+	model: string;
+	/** What the suitability table chose, when the adapter moved the task off it. */
+	table?: { tier: WorkerTier; model: string };
+	plan: TaskPlanSize;
+	/** The deepest sub-agents the task's sessions may start, never above what they would have had without it. */
+	subagentDepth: number;
+	checks: {
+		/** The check of a claim of done against the request (D-75). */
+		requestCheck: boolean;
+		/** The Decider's look when the worker says it is done (D-48). */
+		deciderAtDone: boolean;
+	};
+	/** Each choice and why, in plain words: "strong tier: tasks like this passed 3 of 10 times on fast here". */
+	reasons: { tier: string; plan: string; subagentDepth: string; checks: string };
+	/** What it was decided from. */
+	evidence: {
+		/** The task's kind, as the self model counts it. */
+		kind: string;
+		/** Where the records were read. */
+		source: string;
+		/** Finished tasks a rate needs (relay.arch `selfModel.minSamples`). */
+		minSample: number;
+		tiers: Partial<Record<WorkerTier, AdaptationTierRecord>>;
+		/** The task's spend limit per attempt, when it has one. */
+		limitUsd?: number;
+	};
+	/** The relay.arch its defaults and thresholds came from. */
+	arch: { version: number; hash: string };
+	adaptedAt: number;
+}
+
+/**
+ * Fits each task before its first attempt (D-92). Asked once, after routing and before the release pin, with the
+ * queue's own records as its evidence. A failure leaves the task as routed.
+ */
+export interface TaskAdapter {
+	adapt(task: Task, queue: QueueFile, signal?: AbortSignal): Promise<TaskAdaptation>;
 }
 
 /** The catalogue's word on one model as a task started with it (D-88): only what a catalogue may set (D-65). */

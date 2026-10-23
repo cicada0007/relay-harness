@@ -307,6 +307,21 @@ Each task runs on one model, chosen once, just before its first attempt.
   - Once the budget is used up, a task without a profile goes to the strong tier, and the report lists it under Needs you.
 - **Settings:** tiers, the table and the Decider's share are under `models`; see [settings.md](settings.md#queue-routing).
 
+### The adapter
+
+With `RELAY_ADAPTER=1` (off by default; D-92), each task is fitted to this repository and its budget once it is routed, before its first attempt, from what tasks of the same kind did in this repository's queue on each tier:
+
+- **Tier.** A task the table sends to fast goes to strong when tasks like it passed less than half the time on fast here, unless strong did no better or costs more than the task may spend. A task goes from strong to fast only when strong's usual cost here is more than the task may spend and fast did well enough. A high-risk task, your own `models.suitability` and a run on one model keep the table's tier.
+- **Plan.** When tasks like it passed less than half the time on its tier here, the worker writes its plan first and checks it, with the Decider when the run has one, before it changes a file.
+- **Sub-agents.** Never deeper than the session would go without the adapter; one level when tasks like it usually cost three quarters of what the task may spend, or more.
+- **Checks.** The request check always runs. The Decider's look when the worker says it is done is skipped only for a small, low-risk task of a kind that passed at least 8 times in 10 on its tier here.
+
+Until 5 tasks of a kind have finished on a tier here, relay.arch's defaults stand. Each choice is written on the task with its reason, "strong tier: tasks like this passed 3 of 10 times on fast here", and the report and pull request show it in one Adapter line under "Cost and models". The adapter never changes a budget, a spend cap or a ceiling, and only picks between the tiers the run already chose models for.
+
+### New models
+
+With `RELAY_MODEL_WATCH=1` (off by default; D-93), a model the catalogue adds is not used by the model team until relay-bench's exam has passed it. The first time model watch runs, every model in the catalogue is taken as known, so turning it on changes no route; a model added after that waits, and the run and its report say "New model: X. Relay will use it after it passes the exam." for each one your sign-ins can reach. The exam's result goes in `~/.relay/agent/model-watch/exams/`; only a result whose hash holds and whose verdict is PASS lets the model be chosen. A model you set in `models.tiers` is yours and never waits.
+
 ## Consults and reviews
 
 When the tiers name more than one model, the Decider also oversees each task.

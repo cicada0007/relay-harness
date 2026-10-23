@@ -94,7 +94,9 @@ import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { ModelHealth } from "../core/model-team.js";
+import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
+import { adapterEnabled, QueueAdapter, sessionSubagentDepth } from "../core/queue/adapter.js";
 import { offerBlueprintCommit } from "../core/queue/blueprint-commit.js";
 import type { DeciderAccess } from "../core/queue/consults.js";
 import {
@@ -156,6 +158,7 @@ import { passWords, readCapabilities } from "../core/self/self-model.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { SettingsManager } from "../core/settings-manager.js";
 import type { SelfCapability } from "../panel/api-types.js";
+import { tildePath } from "../panel/state.js";
 import {
 	type Ask,
 	askAtTerminal,
@@ -339,6 +342,8 @@ export async function writeRunReport(input: {
 		...signInNeedsYou(),
 		// D-88: the Release line, while the pinning's switch is on.
 		...(pinTaskReleaseEnabled() ? { showRelease: true } : {}),
+		// D-92: the adapter's line for each task, while its switch is on.
+		...(adapterEnabled() ? { showAdaptation: true } : {}),
 	});
 }
 
@@ -1629,6 +1634,14 @@ async function runForeground(
 			await services.settingsManager.flush();
 			console.log(describeClaudePlanSwitchRemap(movedToClaudePlan));
 		}
+		// D-93: the catalogue's new models are recorded before routing, so the team never chooses one that has not passed
+		// the exam, and each one of a connected provider is said once.
+		const modelWatch = modelWatchEnabled() ? ModelWatch.forAgentDir(getAgentDir()) : undefined;
+		modelWatch?.observeCatalogue();
+		const newModels = modelWatch
+			? waitingModels(modelWatch, connectedIn(services.modelRegistry)).map((entry) => entry.model)
+			: [];
+		for (const name of newModels) log(newModelWords(name));
 		const routing = await loadRouting({
 			settings: services.settingsManager,
 			registry: services.modelRegistry,
@@ -1755,6 +1768,19 @@ async function runForeground(
 				})
 			: undefined;
 		const router = new QueueRouter({ routing, budget, log });
+		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.
+		const adapter = adapterEnabled()
+			? new QueueAdapter({
+					oneModel: routing.oneModel,
+					tiers: { strong: routing.policy.tiers.strong, fast: routing.policy.tiers.fast },
+					ownTable: services.settingsManager.getModelsSettings().suitability !== undefined,
+					decider: decider !== undefined,
+					requestCheck: true,
+					depth: sessionSubagentDepth(services.settingsManager),
+					ceilingUsd: () => policy.maxUsdPerTask?.value,
+					source: tildePath(join(dir, "queue.json")),
+				})
+			: undefined;
 		const reviewer = decider ? new QueueReviewer({ routing, budget, log }) : undefined;
 		const draft = policy.autonomy.value === "propose";
 		// D-64, C13: the version of the team policy whose ceilings this run started under.
@@ -1817,6 +1843,8 @@ async function runForeground(
 				...runningRelease(),
 				catalog: currentCatalogIdentity(getAgentDir()),
 			},
+			// D-93: the new models routing waits to use, while model watch is on. The report says them.
+			...(modelWatch ? { modelWatch: { waiting: newModels } } : {}),
 		});
 		eventsStarted = true;
 		// LOGIN_PLAN §3 P3: an unattended run starts the sandbox image now, and checks here until it is ready.
@@ -1848,6 +1876,7 @@ async function runForeground(
 			store,
 			runner,
 			router,
+			...(adapter ? { adapter } : {}),
 			...(reviewer ? { reviewer } : {}),
 			...(checkRunner ? { checkRunner } : {}),
 			...(dependencyCache ? { dependencyCache } : {}),

@@ -237,6 +237,23 @@ const SAMPLES: Record<string, PanelEvent> = {
 	"task.requeued": at("task.requeued", { reason: "a previous run stopped mid-attempt", taskId: "t0001" }),
 	// D-74: the plan's task it was to build on was parked, so it builds on the one before that.
 	"task.rebased": at("task.rebased", { passedOver: "t0002", dependsOn: "t0001", taskId: "t0003" }),
+	// D-92: how the adapter fitted a task before its first attempt.
+	"task.adapted": at("task.adapted", {
+		tier: "strong",
+		model: "p/strong",
+		from: { tier: "fast", model: "p/fast" },
+		plan: "checked",
+		subagentDepth: 1,
+		checks: { requestCheck: true, deciderAtDone: true },
+		reasons: {
+			tier: "strong tier: tasks like this passed 3 of 10 times on fast here",
+			plan: "checked plan: tasks like this passed 3 of 10 times on fast here",
+			subagentDepth: "sub-agents up to 2 deep: relay.arch's default",
+			checks: "checks: the request check and the Decider's look at done: relay.arch's default",
+		},
+		arch: { version: 3, hash: "c".repeat(64) },
+		taskId: "t0001",
+	}),
 	// D-88: the release a task was pinned to as its first attempt started, and a later attempt held for another.
 	"release.pinned": at("release.pinned", {
 		attempt: 1,

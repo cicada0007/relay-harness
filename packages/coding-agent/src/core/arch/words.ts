@@ -80,6 +80,24 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		`  Relay says how well it does a kind of task once ${count(selfModel.minSamples, "task")} of that kind have finished on this computer; before that it says it does not know.`,
 		"  What it cannot see yet:",
 		...selfModel.blindSpots.map((spot) => `    ${spot.what}: ${spot.why}`),
+		...adapterWords(arch),
+	];
+}
+
+/** The adapter's rules (D-92), for a relay.arch that has them. */
+function adapterWords({ adapter }: RelayArch): string[] {
+	if (!adapter) return [];
+	const checks = [
+		adapter.checks.requestCheck ? "the request check" : undefined,
+		adapter.checks.deciderAtDone ? "the Decider's look at done" : undefined,
+	].filter((check): check is string => check !== undefined);
+	return [
+		"",
+		"Adapter (D-92)",
+		`  With too little evidence a queue task is ${adapter.plan === "checked" ? "a checked plan" : "a single run"} on the table's tier, with ${checks.length > 0 ? list(checks) : "no optional checks"}.`,
+		`  Tasks of a kind that passed less than ${percent(adapter.lowPassRate)} of the time on fast here move to strong; under that on their tier, the worker checks its plan first.`,
+		`  A small low-risk task of a kind that passed ${percent(adapter.highPassRate)} of the time or more skips the Decider's look at done.`,
+		`  When tasks like it cost ${percent(adapter.tightBudgetShare)} of the task's limit or more, its sub-agents go one level deep.`,
 	];
 }
 
@@ -117,6 +135,12 @@ const LABELS: Record<string, string> = {
 	"budgets.turnsPerAttempt": "Turns an attempt",
 	"budgets.tokensPerAttempt": "Tokens an attempt",
 	"selfModel.minSamples": "Finished tasks before Relay says how well it does a kind",
+	adapter: "The adapter's rules",
+	"adapter.lowPassRate": "The pass rate below which the adapter moves a task up",
+	"adapter.highPassRate": "The pass rate from which the adapter skips the Decider's look at done",
+	"adapter.tightBudgetShare": "The share of a task's limit that makes its budget tight",
+	"adapter.plan": "A task's plan without evidence",
+	"adapter.checks": "A task's optional checks without evidence",
 };
 
 /** Lists of entries matched by a key rather than by place, so an insertion reads as one added entry. */

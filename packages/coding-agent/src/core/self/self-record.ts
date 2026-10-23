@@ -63,6 +63,7 @@ import { computeSpend, type PanelState, startOfUtcDay, tildePath } from "../../p
 import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.js";
 import { learningGateOnIn } from "../learning/session.js";
 import { lessonLines } from "../learning/view.js";
+import { modelWatchEnabled } from "../model-watch.js";
 import { orgPolicyPath, readOrgPolicy } from "../queue/policy.js";
 import { pinTaskReleaseEnabled } from "../queue/task-release.js";
 import { listLearning } from "../refinement/learning-store.js";
@@ -70,6 +71,7 @@ import { getGlobalHarnessStateDir } from "../refinement/refinement.js";
 import { aboutYouPath, readAboutYou, toSelfAboutYou } from "./about-you.js";
 import { readCapabilities, selfArchitecture, selfBlindSpots } from "./self-model.js";
 import { selfModelEnabled } from "./self-model-switch.js";
+import { readModelWatchPart } from "./self-models.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -103,6 +105,8 @@ export interface SelfSources {
 	now?: () => number;
 	/** Whether the self model's parts are in the record (D-91): RELAY_SELF_MODEL unless a caller says. */
 	selfModel?: boolean;
+	/** Whether the record says which new models wait for the exam (D-93): RELAY_MODEL_WATCH unless a caller says. */
+	modelWatch?: boolean;
 }
 
 interface PullCounts {
@@ -203,6 +207,14 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 				unread: [],
 			}))
 		: { value: undefined, unread: [] };
+	// D-93: the new models routing waits to use until they pass the exam, while model watch is on.
+	const watching = sources.modelWatch ?? modelWatchEnabled();
+	const models = watching
+		? await guarded(["models"], tildePath(join(sources.agentDir, "model-watch.json")), undefined, async () => ({
+				value: readModelWatchPart(sources.agentDir, now),
+				unread: [],
+			}))
+		: { value: undefined, unread: [] };
 	return {
 		project: projectOf(context),
 		...(branch.value ? { branch: branch.value } : {}),
@@ -220,11 +232,22 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		...(settings.value ? { settings: settings.value } : {}),
 		...(selfModel ? { architecture: selfArchitecture(now), blindSpots: selfBlindSpots(now) } : {}),
 		...(capabilities.value ? { capabilities: capabilities.value } : {}),
+		...(models.value ? { models: models.value } : {}),
 		unread: [
 			...noQueue,
-			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou, settings, capabilities].flatMap(
-				(part) => part.unread,
-			),
+			...[
+				branch,
+				lookingAt,
+				doing,
+				needsYou,
+				lately,
+				worthDoing,
+				knows,
+				aboutYou,
+				settings,
+				capabilities,
+				models,
+			].flatMap((part) => part.unread),
 		],
 	};
 }

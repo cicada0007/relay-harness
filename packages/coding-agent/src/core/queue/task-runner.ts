@@ -439,7 +439,7 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			// D-89: in a sandbox the agent works on its copy of the worktree, which is at another path there.
 			const promptRequest = state.sandbox ? { ...request, cwd: state.sandbox.workspaceDir } : request;
-			prompt = buildAttemptPrompt(promptRequest, resuming, resume);
+			prompt = buildAttemptPrompt(promptRequest, resuming, resume, { canAskDecider: consults !== undefined });
 			while (true) {
 				const end = await this.runSession(request, sessionManager, prompt, opening, state, consults);
 				if (!end.stuck) {
@@ -587,6 +587,8 @@ export class QueueTaskRunner implements TaskRunner {
 				...(pinnedLessons ? { pinnedLessons } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
+				// D-92: the adapter's sub-agent depth, never above what the session would have had without it.
+				...(task.adaptation ? { rlmMaxDepth: task.adaptation.subagentDepth } : {}),
 				// TEAM-15: the arm the supervisor put this task in decides how much of the learning store the session
 				// gets. A task with no arm runs with learning on, which is what every task did before the ablation.
 				...(task.learningArm ? { learningMode: task.learningArm } : {}),
@@ -1030,6 +1032,7 @@ export class QueueTaskRunner implements TaskRunner {
 				// D-84: not a set-up task's, whose part is Relay's own and whose check is setup's.
 				if (
 					this.options.requestCheck !== false &&
+					request.task.adaptation?.checks.requestCheck !== false &&
 					!isSetUpTask(request.task) &&
 					state.requestChecks < MAX_REQUEST_CHECKS &&
 					!runtime.session.getAutonomousStatus().lastGateFailure
@@ -1043,9 +1046,11 @@ export class QueueTaskRunner implements TaskRunner {
 						continue;
 					}
 				}
-				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task.
+				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task. D-92: unless the
+				// adapter left the Decider's look out for this task.
 				if (
 					!consults ||
+					request.task.adaptation?.checks.deciderAtDone === false ||
 					consults.doneReturns >= MAX_DONE_RETURNS ||
 					runtime.session.getAutonomousStatus().lastGateFailure
 				) {
@@ -1258,7 +1263,12 @@ function subagentOwnOptions(options: AgentSessionCreationOptions): AgentSessionC
 	return own;
 }
 
-export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resume?: ResumeNote): string {
+export function buildAttemptPrompt(
+	request: RunRequest,
+	resuming: boolean,
+	resume?: ResumeNote,
+	options: { canAskDecider?: boolean } = {},
+): string {
 	const { task, attempt } = request;
 	if (resuming) {
 		const opening = resume
@@ -1275,10 +1285,24 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 		worktreeText(request),
 		retryText(request),
 		acceptanceText(request),
+		// D-92: a task the adapter gave a checked plan plans first. Only its first prompt says so: a later session of the
+		// task resumes the one that made the plan.
+		task.adaptation?.plan === "checked" ? checkedPlanText(options.canAskDecider === true) : "",
 		`${RULES} ${BLOCKED_RULE}`,
 	]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+/**
+ * What a task the adapter gave a checked plan is told (D-92): write the plan first, check it, then follow it. With a
+ * Decider, the check is one `ask_decider` question, one of the attempt's design consults (D-48).
+ */
+export function checkedPlanText(canAskDecider: boolean): string {
+	const check = canAskDecider
+		? "Then ask the Decider with ask_decider whether the plan does what the task asks, and change it as the Decider says."
+		: "Then check the plan against every done-criterion yourself, and change it where one would not hold.";
+	return `Plan first. Before you change any file, write your plan: the files you will change, the steps in order, and how you will show each done-criterion holds. ${check} Only then make the changes, following the plan.`;
 }
 
 /**
