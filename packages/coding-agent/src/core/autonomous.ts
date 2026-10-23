@@ -303,7 +303,7 @@ async function runAutonomousQualityGates(
 			state.lastGateFailure = {
 				...state.lastGateFailure,
 				attempt,
-				exitText: "not rerun: workspace unchanged since previous failed gate",
+				exitText: "not rerun: workspace unchanged since the check last failed",
 				output:
 					"The autonomous gate was not rerun because the workspace has not changed since this failure. Edit source files, tests, or a blocker artifact before attempting to finish again.",
 			};

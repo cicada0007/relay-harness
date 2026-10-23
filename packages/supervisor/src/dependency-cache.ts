@@ -265,7 +265,7 @@ export class DependencyCache {
 				const rule = ruleFor(folder);
 				const target = join(worktree, folder);
 				if (!rule || (await exists(target))) {
-					throw new Error(`${folder} is already in the worktree`);
+					throw new Error(`${folder} is already in the task's copy of the repository`);
 				}
 				await mkdir(dirname(target), { recursive: true });
 				const source = join(entry, "files", folder);
@@ -318,7 +318,7 @@ export class DependencyCache {
 		if (!baseCommit || head !== baseCommit) {
 			return {
 				saved: false,
-				reason: `the worktree is no longer at ${base}, and only an install of ${base} is kept`,
+				reason: `the task's branch is no longer at ${base}, and only an install of ${base} is kept`,
 			};
 		}
 		if ((await workingTreeChanges(worktree)) > 0) {
@@ -334,7 +334,7 @@ export class DependencyCache {
 		}
 		const folders = ignored.filter((path) => ruleFor(path));
 		if (folders.length === 0) {
-			return { saved: false, reason: "initialize left no dependency folder in the worktree" };
+			return { saved: false, reason: "initialize left no dependency folder in the task's copy of the repository" };
 		}
 		// Measured before anything is copied, so an install larger than the cap never fills the disk on its way out.
 		const origins = [...new Set([worktree, await realpath(worktree)])];
@@ -345,7 +345,7 @@ export class DependencyCache {
 				// A copy elsewhere would still point at this worktree, or at whichever task's worktree has its path next.
 				return {
 					saved: false,
-					reason: `${folder}/${measured.linkInto} links into the worktree by its full path, which a copy would still point at`,
+					reason: `${folder}/${measured.linkInto} links into the task's copy of the repository by its full path, which a copy would still point at`,
 				};
 			}
 			size += measured.size;

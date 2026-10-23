@@ -415,7 +415,7 @@ export const scenarios: Scenario[] = [
 				worktreesDir,
 			});
 			const [saved] = (await store.read()).tasks;
-			expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
+			expect(saved?.parkedReason).toContain("Waiting on you: The service cannot be reached.");
 			const report = readFileSync(
 				await writeRunReport({
 					dir: stateDir,

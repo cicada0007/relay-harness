@@ -292,7 +292,7 @@ async function report(located: Located, io: BlueprintCommandIO): Promise<number>
 	if (waiting.length > 0) {
 		const named = waiting.map((entry) => `${entry.field} \`${entry.command}\``).join(", ");
 		io.out(
-			`Not a gate until it passes on this machine: ${named}. The next \`${APP_NAME} queue run\` tries ${waiting.length === 1 ? "it" : "each"} once before any task; \`${APP_NAME} blueprint verify\` runs every command now.`,
+			`Not a check until it passes on this machine: ${named}. The next \`${APP_NAME} queue run\` tries ${waiting.length === 1 ? "it" : "each"} once before any task; \`${APP_NAME} blueprint verify\` runs every command now.`,
 		);
 	}
 	return 0;

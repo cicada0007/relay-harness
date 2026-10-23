@@ -190,7 +190,9 @@ function walk(
 /** Queue worktrees are git checkouts of the repository, not records of the queue. */
 function supervisorSkip(rel: string): string | undefined {
 	const parts = rel.split("/");
-	return parts.length === 3 && parts[2] === "worktrees" ? "queue worktrees: checkouts of your repository" : undefined;
+	return parts.length === 3 && parts[2] === "worktrees"
+		? "the queue's copies of your repository for its tasks"
+		: undefined;
 }
 
 /** Decides what goes in the export, without reading any file's contents. */

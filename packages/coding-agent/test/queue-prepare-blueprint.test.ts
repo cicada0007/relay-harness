@@ -216,7 +216,7 @@ describe("setting a repository up (REPO-03)", () => {
 		expect(existsSync(built)).toBe(false);
 		expect(results(lines)).toContain("· build        make build   not yet verified");
 		expect(lines).toContain(
-			"not yet verified: build `make build`, put off by the ten-minute guard, so it is not a gate yet. The next `relay queue run` tries it once before any task and adds it to the file if it passes; the repository's page in `relay panel` can try it now",
+			"not yet verified: build `make build`, put off by the ten-minute guard, so it is not a check yet. The next `relay queue run` tries it once before any task and adds it to the file if it passes; the repository's page in `relay panel` can try it now",
 		);
 		const text = readFileSync(join(repo, ".relay", "blueprint.yaml"), "utf8");
 		expect(parseBlueprint(text).build).toEqual([]);
@@ -229,7 +229,7 @@ describe("setting a repository up (REPO-03)", () => {
 		const second = await prepareBlueprint({ identity, queueDir, baseBranch: "main", log: (line) => next.push(line) });
 
 		expect(next[0]).toBe(
-			"1 command is new, changed or put off since setup (build `make build`): trying it once on main before any task, since only a command that passes is a gate",
+			"1 command is new, changed or put off since setup (build `make build`): trying it once on main before any task, since only a command that passes is a check",
 		);
 		expect(results(next)).toEqual(["✓ initialize   make install   ok", "✓ build        make build   ok"]);
 		expect(existsSync(built)).toBe(true);
@@ -319,7 +319,7 @@ describe("setting a repository up (REPO-03)", () => {
 			{ field: "test", command: "make lint", reason: "failed when tried: exit 2" },
 		]);
 		expect(lines).toContain(
-			"not a gate until it passes: test `make lint`. Fix it in .relay/blueprint.yaml and run `relay queue run` again, which tries it first",
+			"not a check until it passes: test `make lint`. Fix it in .relay/blueprint.yaml and run `relay queue run` again, which tries it first",
 		);
 
 		writeFileSync(path, readFileSync(path, "utf8").replace("  - make lint", "  - make lint-fixed"));
@@ -431,11 +431,11 @@ describe("a failing command a task fixed becomes a gate once the base passes it 
 		git("commit", "-q", "-m", "Unrelated");
 		const moved = await prepare();
 		expect(moved.lines[0]).toBe(
-			"lint `make lint` passed on relay/fix-lint: trying it once on main before any task, since it becomes a gate once it passes there",
+			"lint `make lint` passed on relay/fix-lint: trying it once on main before any task, since it becomes a check once it passes there",
 		);
 		expect(results(moved.lines)).toEqual(["✓ initialize   make install   ok", "✗ lint         make lint   exit 2"]);
 		expect(moved.lines).toContain(
-			"lint `make lint` still fails on main, so it is not a gate yet: it passes on relay/fix-lint, and becomes a gate once that branch is merged",
+			"lint `make lint` still fails on main, so it is not a check yet: it passes on relay/fix-lint, and becomes a check once that branch is merged",
 		);
 		expect(gateCommands(moved.prepared.blueprint)).toEqual(["make test", "make build"]);
 		const waiting = (await readSetupRecord(queueDir))?.unverified.find((entry) => entry.command === "make lint");
@@ -452,7 +452,7 @@ describe("a failing command a task fixed becomes a gate once the base passes it 
 		const merged = await prepare();
 		expect(results(merged.lines)).toEqual(["✓ initialize   make install   ok", "✓ lint         make lint   ok"]);
 		expect(merged.lines).toContain(
-			"lint `make lint` passes on main now, so it is a gate from this run on (it had passed on relay/fix-lint)",
+			"lint `make lint` passes on main now, so it is a check from this run on (it had passed on relay/fix-lint)",
 		);
 		expect(gateCommands(merged.prepared.blueprint)).toEqual(["make test", "make lint", "make build"]);
 		const text = readFileSync(join(repo, ".relay", "blueprint.yaml"), "utf8");

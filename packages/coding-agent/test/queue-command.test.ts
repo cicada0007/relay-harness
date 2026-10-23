@@ -133,9 +133,16 @@ describe("relay queue add, list and rm", () => {
 		expect(table).toContain(`${identity.owner}/${identity.name}  ·  base main  ·  not running`);
 		expect(table.indexOf("t0002")).toBeLessThan(table.indexOf("t0001"));
 		expect(table).toContain("after t0001");
-		expect(table).toMatch(/^id\s+status\s+priority\s+tier\s+tries\s+task$/mu);
-		expect(table).toMatch(/^t0001\s+queued\s+normal\s+–\s+0\/2\s+Fix the flaky login test/mu);
+		expect(table).toMatch(/^id\s+status\s+priority\s+tries\s+task$/mu);
+		expect(table).toMatch(/^t0001\s+queued\s+normal\s+0\/2\s+Fix the flaky login test/mu);
 		expect(table).toContain("3 tasks: 3 queued");
+
+		// The tier each task was routed to only with --verbose.
+		logSpy.mockClear();
+		expect(await runQueueCommand(["list", "--verbose"], repo)).toBe(0);
+		const verbose = printed();
+		expect(verbose).toMatch(/^id\s+status\s+priority\s+tier\s+tries\s+task$/mu);
+		expect(verbose).toMatch(/^t0001\s+queued\s+normal\s+–\s+0\/2\s+Fix the flaky login test/mu);
 	});
 
 	it("takes a task off the queue, and leaves it out of the list", async () => {
@@ -178,7 +185,7 @@ describe("relay queue add, list and rm", () => {
 			task.parkedReason = "npm test failed (attempt 2 of 2)";
 		});
 		expect(await runQueueCommand(["retry", "t0001", "--turns", "30", "--note", "fixed the fixture"], repo)).toBe(0);
-		expect(printed()).toContain("t0001 back in the queue for attempt 3  First task");
+		expect(printed()).toContain("t0001 back in the queue for its third try  First task");
 		const retried = (await store.read()).tasks.find((task) => task.id === "t0001");
 		expect(retried).toMatchObject({ status: "queued", maxAttempts: 3, budgets: { turns: 30 } });
 		await expect(runQueueCommand(["retry"], repo)).rejects.toThrow("Usage: relay queue retry");
@@ -401,7 +408,7 @@ describe("relay queue add, list and rm", () => {
 		await expect(runQueueCommand(["add", "text", "--turns", "0"], repo)).rejects.toThrow("--turns takes");
 		await expect(runQueueCommand(["run", "--until", "someday"], repo)).rejects.toThrow("--until takes");
 		await expect(runQueueCommand(["run", "--spend-cap", "0"], repo)).rejects.toThrow("--spend-cap takes");
-		await expect(runQueueCommand(["list", "--verbose"], repo)).rejects.toThrow();
+		await expect(runQueueCommand(["list", "--loud"], repo)).rejects.toThrow();
 		await expect(runQueueCommand(["plan"], repo)).rejects.toThrow("Usage: relay queue plan");
 		await expect(runQueueCommand(["plan", "text", "--file", "request.md"], repo)).rejects.toThrow("not both");
 		await expect(runQueueCommand(["plan", "text", "--priority", "urgent"], repo)).rejects.toThrow(
@@ -506,7 +513,8 @@ describe("relay queue add, list and rm", () => {
 			suitability: DEFAULT_SUITABILITY,
 			deciderShare: 0.15,
 		};
-		expect(formatPlan(tasks, policy, added.ids, "t0001")).toEqual([
+		// The tier and routing row are shown only with --verbose.
+		expect(formatPlan(tasks, policy, added.ids, "t0001", true)).toEqual([
 			"  t0002  Add repeat",
 			"      fast tier, faux/fast (row small-low-risk), after t0001",
 			"      size S, low risk, code, one file, one language, with tests",
@@ -520,9 +528,14 @@ describe("relay queue add, list and rm", () => {
 			"      size S, high risk, code, one file, one language, with tests",
 			"      done when: tokens expire",
 		]);
-		expect(formatPlan(tasks.slice(0, 2), policy, new Map(), undefined)).toContain(
+		expect(formatPlan(tasks.slice(0, 2), policy, new Map(), undefined, true)).toContain(
 			"      fast tier, faux/fast (row research), after a",
 		);
+		expect(formatPlan(tasks, policy, added.ids, "t0001").filter((line) => line.includes("after"))).toEqual([
+			"      on faux/fast, after t0001",
+			"      on faux/fast, after t0002",
+			"      on faux/strong, after t0001",
+		]);
 		// D-62: a task the plan's check put after another says why.
 		const [first, second] = tasks;
 		if (!first || !second) throw new Error("the plan has two tasks");
@@ -531,7 +544,7 @@ describe("relay queue add, list and rm", () => {
 			{ ...second, chainedFor: ["public/app.js", "README.md"] },
 			{ ...second, key: "d", dependsOn: "b", chainedFor: [] },
 		];
-		expect(formatPlan(chained, policy, new Map(), undefined).filter((line) => line.includes("after"))).toEqual([
+		expect(formatPlan(chained, policy, new Map(), undefined, true).filter((line) => line.includes("after"))).toEqual([
 			"      fast tier, faux/fast (row research), after a (it also changes public/app.js, README.md)",
 			"      fast tier, faux/fast (row research), after b (the plan is one line, so every branch merges cleanly)",
 		]);

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Container } from "@relay/tui";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getModelCatalogCachePath } from "../src/core/model-catalog-cache.js";
 import { FREE_PLAN, PLAN_LIMITS, type PlanState, type RelayPlan } from "../src/core/relay-account/plan.js";
 import { readSpendLedger, spendLedgerPath, updateSpendLedger } from "../src/core/relay-account/spend.js";
@@ -425,6 +425,121 @@ describe("sign in after $20 of work, in a chat", () => {
 		ui.gate.atStart();
 		ui.gate.atStart();
 		expect(ui.said).toEqual([["warning", "Your scheduled check-ins are waiting until you sign in."]]);
+	});
+});
+
+/* SIGN IN FIRST (D-81), switched on: the same screens ask before any work, in their own words. Off, everything above
+   holds as it is. */
+describe("sign in first, in a chat", () => {
+	const switchBefore = process.env.RELAY_SIGN_IN_FIRST;
+	beforeAll(() => initTheme("dark"));
+	beforeEach(() => {
+		process.env.RELAY_SIGN_IN_FIRST = "1";
+	});
+	afterEach(() => {
+		if (switchBefore === undefined) delete process.env.RELAY_SIGN_IN_FIRST;
+		else process.env.RELAY_SIGN_IN_FIRST = switchBefore;
+	});
+
+	/** A machine whose place under sign in first is recorded: new (no grace), or one that already used Relay. */
+	function placed(totalUsd: number, graceUntil?: number): string {
+		const since = new Date(Date.now() - 3_600_000).toISOString();
+		return agentDir(totalUsd, {
+			signInFirstSince: since,
+			...(graceUntil !== undefined ? { signInFirstGraceUntil: new Date(graceUntil).toISOString() } : {}),
+		});
+	}
+
+	it("keeps a new person's first prompt for the sign-in, and says why in plain words", async () => {
+		const ui = harness(placed(0));
+		expect(ui.gate.footerLabel()).toBe("sign in to Relay to keep going");
+		expect(ui.gate.submitPrompt("fix the failing test", undefined)).toBe(true);
+		expect(ui.placeholders.at(-1)).toBe(SAVED_MESSAGE_PLACEHOLDER);
+		expect(ui.screen()).toBe(
+			plain([
+				"Sign in to Relay",
+				"Relay now asks everyone to sign in. It's still free, and signing in gets you more of it:",
+				"· Pro free for 14 days. Relay keeps working overnight on every repo, even after you close the terminal.",
+				"· Apps in one click. Add Linear, Figma, Sentry and 20 more on relayevals.com, and they're ready here.",
+				`· Every ${machine} in one place. Send keys, apps and secrets to any of your machines from the browser.`,
+				`It takes a minute, with GitHub, Google or Agent ID. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
+				"[Enter] Sign in [Esc] Not now, I'm just reading",
+				"The two of us who build Relay",
+			]),
+		);
+		ui.press("\r");
+		// The same device flow and reason as D-71's gate: nothing new is sent.
+		expect(ui.reasons).toEqual(["spend-gate"]);
+		ui.press("q");
+		expect(ui.screen()).toContain("Sign in to Relay");
+		ui.press("\r");
+		ui.linked(account());
+		await vi.waitFor(() => expect(ui.sent).toEqual(["fix the failing test"]));
+		expect(ui.gate.footerLabel()).toBeUndefined();
+	});
+
+	it("lets somebody who already used Relay keep working for seven days, with one reminder a day", () => {
+		let now = Date.parse("2026-10-23T12:00:00.000Z");
+		const until = now + 7 * 86_400_000;
+		const dir = placed(4, until);
+		const ui = harness(dir, () => now);
+		expect(ui.gate.footerLabel()).toBe(`sign in to Relay by ${formatDay(until)}`);
+		expect(ui.gate.submitPrompt("keep going", undefined)).toBe(false);
+		ui.gate.afterReply();
+		expect(ui.screen()).toBe(
+			plain([
+				`Relay now asks everyone to sign in. You can keep working on this ${machine} until ${formatDay(until)}. It's free and takes a minute. Want to do it now?`,
+				"[Enter] Sure, sign in [L] Later",
+			]),
+		);
+		ui.press("L");
+		now += 3_600_000;
+		ui.gate.afterReply();
+		expect(ui.screen()).toBe("");
+		now += 24 * 3_600_000;
+		ui.gate.afterReply();
+		expect(ui.screen()).toContain("Relay now asks everyone to sign in.");
+		ui.press("\r");
+		expect(ui.reasons).toEqual(["grace"]);
+	});
+
+	it("asks once the seven days are over, never stopping a reply", () => {
+		const now = Date.parse("2026-10-23T12:00:00.000Z");
+		const ui = harness(placed(4, now - 1), () => now);
+		ui.gate.afterReply();
+		expect(ui.screen()).toBe("");
+		expect(ui.gate.submitPrompt("next thing", undefined)).toBe(true);
+		expect(ui.screen()).toContain("Sign in to Relay");
+	});
+
+	it("does not keep anything back offline, and says so once", () => {
+		const dir = placed(0);
+		mkdirSync(join(dir, "catalog"), { recursive: true });
+		writeFileSync(
+			getModelCatalogCachePath(dir),
+			JSON.stringify({ version: 1, url: "https://x.test", checkedAt: Date.now() - 60_000, fetchedAt: 0 }),
+		);
+		const ui = harness(dir);
+		expect(ui.gate.footerLabel()).toBe("not signed in · we'll ask when you're back online");
+		expect(ui.gate.submitPrompt("go", undefined)).toBe(false);
+		expect(ui.gate.submitPrompt("go again", undefined)).toBe(false);
+		expect(ui.said).toEqual([["warning", OFFLINE_LINE]]);
+	});
+
+	it("is not asked of a machine whose place is not recorded yet, nor of one signed in", () => {
+		expect(harness(agentDir(0)).gate.submitPrompt("go", undefined)).toBe(false);
+		const signedIn = placed(0);
+		saveRelayAccount(account(), relayAccountPath(signedIn));
+		const ui = harness(signedIn);
+		expect(ui.gate.submitPrompt("go", undefined)).toBe(false);
+		expect(ui.gate.footerLabel()).toBeUndefined();
+	});
+
+	it("off, the same machine is not asked at all", () => {
+		process.env.RELAY_SIGN_IN_FIRST = "0";
+		const ui = harness(placed(0));
+		expect(ui.gate.footerLabel()).toBeUndefined();
+		expect(ui.gate.submitPrompt("go", undefined)).toBe(false);
 	});
 });
 

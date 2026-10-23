@@ -652,7 +652,7 @@ export function describeBlueprintContents(blueprint: Blueprint): string {
 	if (blueprint.browserTests.length > 0) {
 		// Said with the reason they are listed apart, so nobody reads them as gates.
 		parts.push(
-			`browser tests ${blueprint.browserTests.map((command) => `\`${command}\``).join(", ")} (a gate only under test)`,
+			`browser tests ${blueprint.browserTests.map((command) => `\`${command}\``).join(", ")} (a check only under test)`,
 		);
 	}
 	if (blueprint.services.length > 0) {

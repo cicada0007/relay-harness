@@ -1,0 +1,1 @@
+- Changed a run's lines, failure reasons and the queue's refusals to plain words (set aside, checks, first try, waiting on you, the planner), and added `verbose` to `runSupervisor` for a task's tier, routing row and folder; added `tryWord`, `statusWord` and `outcomeWord`.

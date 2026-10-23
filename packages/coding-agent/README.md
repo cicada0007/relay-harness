@@ -666,6 +666,7 @@ relay --thinking high "Solve this complex problem"
 | `RELAY_TELEMETRY` | Override the anonymous usage counts and pseudonymous aggregate usage analytics with `1`/`true`/`yes` or `0`/`false`/`no` |
 | `RELAY_TELEMETRY_ENDPOINT` | Override the aggregate analytics ingestion endpoint |
 | `RELAY_COUNTS_URL` | Override where the anonymous usage counts go; empty sends nothing (see [docs/settings.md](docs/settings.md#anonymous-usage-counts)) |
+| `RELAY_SIGN_IN_FIRST` | `1` asks a machine that is not signed in to Relay to sign in before any work, instead of after $20; off by default (see [docs/plans.md](docs/plans.md#sign-in-first-off-by-default)) |
 | `DO_NOT_TRACK` | Send no anonymous usage counts and no aggregate usage analytics when set to `1`/`true`/`yes` |
 | `RELAY_DOWNLOAD_BASE_URL` | Override the Relay release manifest and tarball base URL |
 | `RELAY_MODEL_CATALOG_URL` | Read the model catalogue from another https address (see [docs/providers.md](docs/providers.md#where-models-come-from)) |

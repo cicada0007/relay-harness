@@ -10,9 +10,11 @@ import {
 	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
+	nextOnboardingStep,
 	ONBOARDING_STEPS,
 	onboardingSteps,
 	parseSpendCapAnswer,
+	previousOnboardingStep,
 	proposedSpendCap,
 	RECOMMENDED_CONNECT_PROVIDERS,
 	resumeOnboardingStep,
@@ -202,6 +204,32 @@ describe("onboardingSteps", () => {
 	it("offers the Relay account, before the last screen, only to a machine not signed in to Relay", () => {
 		expect(onboardingSteps(false)).toEqual(["connect", "choose", "cap", "relay", "ready"]);
 		expect(onboardingSteps(true)).toEqual(["connect", "choose", "cap", "ready"]);
+	});
+
+	it("with sign in first (D-81), starts a machine not signed in with the Relay account, and changes nothing else", () => {
+		expect(onboardingSteps(false, false)).toEqual(["connect", "choose", "cap", "relay", "ready"]);
+		expect(onboardingSteps(false, true)).toEqual(["relay", "connect", "choose", "cap", "ready"]);
+		expect(onboardingSteps(true, true)).toEqual(["connect", "choose", "cap", "ready"]);
+		const first = onboardingSteps(false, true);
+		expect(nextOnboardingStep(first, "relay")).toBe("connect");
+		expect(nextOnboardingStep(first, "cap")).toBe("ready");
+		expect(previousOnboardingStep(first, "ready")).toBe("cap");
+		expect(previousOnboardingStep(first, "relay")).toBeUndefined();
+		const today = onboardingSteps(false);
+		expect(nextOnboardingStep(today, "cap")).toBe("relay");
+		expect(nextOnboardingStep(today, "relay")).toBe("ready");
+		expect(previousOnboardingStep(today, "ready")).toBe("relay");
+	});
+
+	it("with sign in first, opens on signing in unless first run was left on a later step", () => {
+		const first = onboardingSteps(false, true);
+		expect(resumeOnboardingStep(undefined, false, first)).toBe("relay");
+		expect(resumeOnboardingStep(undefined, true, first)).toBe("relay");
+		expect(resumeOnboardingStep("relay", true, first)).toBe("relay");
+		expect(resumeOnboardingStep("account", true, first)).toBe("relay");
+		expect(resumeOnboardingStep("connect", false, first)).toBe("connect");
+		expect(resumeOnboardingStep("cap", true, first)).toBe("cap");
+		expect(resumeOnboardingStep("cap", false, first)).toBe("connect");
 	});
 });
 

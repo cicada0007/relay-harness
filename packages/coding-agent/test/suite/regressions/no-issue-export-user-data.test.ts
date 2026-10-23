@@ -166,7 +166,7 @@ describe("relay export", () => {
 		expect(reasons["agent/models.json"]).toMatch(/^credential/);
 		expect(reasons["agent/kernel-venv"]).toBeDefined();
 		expect(reasons["agent/mystery.bin"]).toMatch(/left out to be safe/);
-		expect(reasons["agent/supervisor/acme/api/worktrees"]).toMatch(/worktrees/);
+		expect(reasons["agent/supervisor/acme/api/worktrees"]).toMatch(/copies of your repository/);
 		expect(written.redacted).toEqual([{ path: `agent/sessions/${sessionFile.split("/").at(-1)}`, count: 1 }]);
 
 		// The exported session opens with the session manager, as `relay --resume <file>` does.

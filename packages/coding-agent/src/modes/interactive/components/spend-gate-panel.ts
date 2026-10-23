@@ -1,18 +1,20 @@
 /**
  * The screens of "sign in after $20 of work" (D-71), above the editor: the heads-up and grace notes, the gate, and
  * the sign-in itself. The copy is the approved copy, word for word; "this Mac" on macOS and "this machine" elsewhere.
+ * With sign in first on (D-81), the gate says why in its own words (`rule: "first"`).
  *
  * It renders a state and reports keys. The controller in spend-gate.ts owns the sign-in, the saved message and when
  * each screen is shown.
  */
 
 import { type Component, type Focusable, getKeybindings, visibleWidth, wrapTextWithAnsi } from "@relay/tui";
+import type { SignInRule } from "../../../core/relay-account/spend.js";
 import { theme } from "../theme/theme.js";
 import { renderHairlineBox } from "./hairline-box.js";
 
 export type SpendPanelState =
 	| { kind: "note"; text: string }
-	| { kind: "gate" }
+	| { kind: "gate"; rule?: SignInRule }
 	| { kind: "starting" }
 	| {
 			kind: "waiting";
@@ -78,7 +80,7 @@ export class SpendPanelComponent implements Component, Focusable {
 			case "note":
 				return this.renderNote(this.state.text, width);
 			case "gate":
-				return this.renderBox(this.gateLines(), width);
+				return this.renderBox(this.gateLines(this.state.rule ?? "spend"), width);
 			case "starting":
 				return this.renderBox(
 					[
@@ -109,16 +111,19 @@ export class SpendPanelComponent implements Component, Focusable {
 		return ["", ...lines.map((line) => padTo(line, width))];
 	}
 
-	private gateLines(): string[][] {
+	private gateLines(rule: SignInRule): string[][] {
 		const machine = this.machine;
 		const point = (lead: string, rest: string) =>
 			`${theme.fg("accent", "·")} ${theme.bold(theme.fg("text", lead))} ${theme.fg("muted", rest)}`;
+		const first = rule === "first";
 		return [
-			[theme.bold(theme.fg("text", "Sign in to keep going"))],
+			[theme.bold(theme.fg("text", first ? "Sign in to Relay" : "Sign in to keep going"))],
 			[
 				theme.fg(
 					"text",
-					`You've done $20 of work with Relay on this ${machine}. Relay is still free, and signing in gets you more of it:`,
+					first
+						? "Relay now asks everyone to sign in. It's still free, and signing in gets you more of it:"
+						: `You've done $20 of work with Relay on this ${machine}. Relay is still free, and signing in gets you more of it:`,
 				),
 				point(
 					"Pro free for 14 days.",
@@ -136,10 +141,14 @@ export class SpendPanelComponent implements Component, Focusable {
 			[
 				theme.fg(
 					"muted",
-					`One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
+					first
+						? `It takes a minute, with GitHub, Google or Agent ID. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`
+						: `One minute with GitHub. Your message is saved and goes out the moment you're back. We see this ${machine}'s name and what each session cost, never your code, prompts or files.`,
 				),
 			],
-			[`${key("Enter")} Sign in with GitHub   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`],
+			[
+				`${key("Enter")} ${first ? "Sign in" : "Sign in with GitHub"}   ${theme.fg("muted", `${quietKey("Esc")} Not now, I'm just reading`)}`,
+			],
 			[theme.fg("dim", "The two of us who build Relay")],
 		];
 	}

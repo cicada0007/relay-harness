@@ -143,15 +143,15 @@ describe("runSupervisor", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.status).toBe("parked");
 		expect(saved?.attempts).toBe(2);
-		expect(saved?.parkedReason).toContain("Gate `false` exited 1");
-		expect(saved?.parkedReason).toContain("(attempt 2 of 2)");
+		expect(saved?.parkedReason).toContain("Check `false` exited 1");
+		expect(saved?.parkedReason).toContain("(second try)");
 		expect(existsSync(join(worktreesDir, task.id, "try-2.txt"))).toBe(true);
 		expect(saved?.reportPath).toMatch(REPORT_PATH);
 		const report = git(repo, "show", `${task.branch}:${saved?.reportPath}`);
 		expect(report).toContain("# Run report: Impossible\n");
-		expect(report).toContain("t0001 Impossible was parked: Gate `false` exited 1");
+		expect(report).toContain("t0001 Impossible was parked: Check `false` exited 1");
 		expect(report).toContain(
-			"- [ ] Decide what to do with t0001 Impossible, which was parked: Gate `false` exited 1",
+			"- [ ] Decide what to do with t0001 Impossible, which was parked: Check `false` exited 1",
 		);
 		expect(report).toContain("Why t0001 was parked:");
 		expect(report).toContain("- `false` exited 1 in 0s, local, not sandboxed.");
@@ -216,7 +216,7 @@ describe("runSupervisor", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["no_changes", "no_changes"]);
 		expect(saved?.parkedReason).toBe(
-			"The attempt changed nothing: relay/declines-the-work has no changes compared with main. (attempt 2 of 2)",
+			"The attempt changed nothing: relay/declines-the-work has no changes compared with main. (second try)",
 		);
 		expect(runner.requests[1]?.retry?.failure).toContain("The attempt changed nothing");
 	});
@@ -248,7 +248,7 @@ describe("runSupervisor", () => {
 		const retry = runner.requests[1]?.retry;
 		expect(retry?.blockedNoteRemoved).toBe(true);
 		expect(retry?.failure).toContain(
-			"The agent reported it is blocked: The request conflicts with an existing test. It asks for an error on empty input, and the test expects an empty list.",
+			"Waiting on you: The request conflicts with an existing test. It asks for an error on empty input, and the test expects an empty list.",
 		);
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked", "verified"]);
@@ -284,7 +284,7 @@ describe("runSupervisor", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["blocked", "blocked"]);
 		expect(saved?.parkedReason).toBe(
-			"The agent reported it is blocked: The service address can never resolve. Its domain is reserved, so nothing answers there. (attempt 2 of 2)",
+			"Waiting on you: The service address can never resolve. Its domain is reserved, so nothing answers there. (second try)",
 		);
 		expect(git(repo, "show", `${saved?.branch}:${saved?.reportPath}`)).toContain("Details follow.");
 	});
@@ -304,7 +304,7 @@ describe("runSupervisor", () => {
 		expect(summary).toMatchObject({ verified: 0, parked: 1, retried: 0 });
 		expect(runner.requests).toHaveLength(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved?.parkedReason).toContain("(attempt 1 of 2)");
+		expect(saved?.parkedReason).toContain("(first try)");
 	});
 
 	it("runs a planned task on the branch before its plan's parked task, and tells it what it passed over (D-74)", async () => {
@@ -358,7 +358,7 @@ describe("runSupervisor", () => {
 		expect(summary).toMatchObject({ verified: 0, parked: 1 });
 		expect(runner.requests).toHaveLength(0);
 		const [saved] = (await store.read()).tasks;
-		expect(saved?.parkedReason).toBe("runs stopped during attempt 1 3 times");
+		expect(saved?.parkedReason).toBe("runs stopped during its first try 3 times");
 	});
 
 	it("gives a resumed attempt's record the usage its checkpoint holds and no earlier record does (D-42)", async () => {
@@ -575,7 +575,7 @@ describe("runSupervisor", () => {
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["stuck"]);
 		expect(saved?.parkedReason).toBe(
-			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (attempt 1 of 2)",
+			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (first try)",
 		);
 		expect(saved?.lastFailure).toContain("What showed it was stuck: 3 turns in a row without a tool call.");
 	});
@@ -1003,7 +1003,7 @@ describe("runSupervisor", () => {
 
 		expect(summary.parked).toBe(1);
 		const [saved] = (await store.read()).tasks;
-		expect(saved?.lastFailure).toContain("Gate `test -f generated.txt` exited 1 in a clean checkout of commit");
+		expect(saved?.lastFailure).toContain("Check `test -f generated.txt` exited 1 in a clean checkout of commit");
 		expect(existsSync(join(worktreesDir, `${saved?.id}.verify`))).toBe(false);
 	});
 
@@ -1125,7 +1125,7 @@ describe("runSupervisor", () => {
 		expect(runner.requests).toHaveLength(0);
 		const [saved] = (await store.read()).tasks;
 		expect(saved?.history.map((entry) => entry.outcome)).toEqual(["error", "error"]);
-		expect(saved?.lastFailure).toContain("Preparing the worktree failed during initialize");
+		expect(saved?.lastFailure).toContain("Setting up the task's branch failed during initialize");
 		expect(saved?.lastFailure).toContain("cannot install");
 		expect(saved?.history[1]?.failingCommand).toBe("echo cannot install; exit 9");
 	});
@@ -1308,6 +1308,60 @@ describe("runSupervisor", () => {
 		expect(report).not.toContain("first.jsonl");
 		expect(report).not.toContain("fresh.jsonl");
 		expect(report).not.toContain("attempt.session");
+	});
+
+	it("says each try in words, and a task's tier, routing row and folder only with verbose", async () => {
+		const router: TaskRouter = {
+			async route() {
+				return {
+					route: {
+						tier: "fast",
+						row: "small-low-risk",
+						reviewAtDone: false,
+						model: "faux/fast",
+						decider: "faux/decider",
+						policyVersion: "abc123def456",
+						routedAt: 1,
+					},
+					costUsd: 0,
+				};
+			},
+		};
+		for (const verbose of [false, true]) {
+			const own = await QueueStore.init(join(root, `state-${verbose}`), {
+				repo: localRepo(repo),
+				baseBranch: "main",
+			});
+			const { task } = await own.addTask({ title: `Never ${verbose}`, brief: "Never" });
+			const lines: string[] = [];
+			const folders = join(root, `worktrees-${verbose}`);
+			await runSupervisor({
+				repo,
+				store: own,
+				runner: new ScriptedRunner(({ cwd }) => {
+					writeFileSync(join(cwd, "tried.txt"), "tried\n");
+					return {};
+				}),
+				router,
+				commands: commands(["false"]),
+				worktreesDir: folders,
+				log: (line) => lines.push(line),
+				...(verbose ? { verbose: true } : {}),
+			});
+			const said = lines.filter((line) => line.startsWith(task.id));
+			expect(said).toContain(
+				verbose ? `${task.id} runs on faux/fast (fast tier, row small-low-risk)` : `${task.id} runs on faux/fast`,
+			);
+			expect(said).toContain(`${task.id} first try started on ${task.branch} from main`);
+			expect(said).toContain(`${task.id} first try not verified (a check failed); it gets a second try`);
+			expect(said).toContain(`${task.id} second try started on ${task.branch} from main`);
+			const setAside = said.find((line) => line.startsWith(`${task.id} set aside: Check \`false\` exited 1`));
+			expect(setAside).toMatch(
+				verbose
+					? `(second try); its branch is kept, at ${join(folders, task.id)}`
+					: /\(second try\); its branch is kept$/u,
+			);
+		}
 	});
 
 	it("routes a task once, before its first attempt, and keeps the route through its retry (D-46)", async () => {
@@ -1618,7 +1672,7 @@ describe("runSupervisor", () => {
 
 		expect(summary.verified).toBe(1);
 		expect(logged).toContain("t0001 could not be reviewed: the Decider is down");
-		expect(logged).toContain("the Decider reviewed the run: no review (no answer)");
+		expect(logged).toContain("the planner reviewed the run: no review (no answer)");
 		const [saved] = (await store.read()).tasks;
 		const report = git(repo, "show", `${saved?.branch}:${saved?.reportPath}`);
 		expect(report).toContain("t0001 Unreviewed was verified in a clean checkout of");
@@ -1703,7 +1757,7 @@ describe("a task chosen to fix a failing setup command (REPO-06, REPO-12)", () =
 		]);
 		expect(lines.find((line) => line.startsWith(`${task.id} ✓ test`))).toContain(FIX);
 		expect(lines).toContain(
-			`${task.id} \`${FIX}\` passes on ${task.branch}; it becomes a gate once that branch is merged`,
+			`${task.id} \`${FIX}\` passes on ${task.branch}; it becomes a check once that branch is merged`,
 		);
 		// A pass on the branch, not the base: still unverified, so still no gate for the other tasks.
 		const record = await readSetupRecord(store.dir);
@@ -1767,7 +1821,7 @@ describe("a task chosen to fix a failing setup command (REPO-06, REPO-12)", () =
 		]);
 		// The second attempt is told which command failed: the one it was chosen to fix.
 		expect(runner.requests[1]?.retry?.failingCommand).toBe(FIX);
-		expect(saved?.parkedReason).toContain(`Gate \`${FIX}\` exited 1`);
+		expect(saved?.parkedReason).toContain(`Check \`${FIX}\` exited 1`);
 		expect((await readSetupRecord(store.dir))?.unverified).toEqual([
 			{ field: "test", command: FIX, reason: "exit 1", at: AT },
 		]);
@@ -1790,7 +1844,7 @@ describe("a task chosen to fix a failing setup command (REPO-06, REPO-12)", () =
 		expect(summary).toMatchObject({ verified: 1, parked: 0, stopReason: "drained" });
 		expect(runner.requests.map((request) => [request.task.id, request.gates])).toEqual([[fix.task.id, [FIX]]]);
 		expect(lines[0]).toBe(
-			"no test, lint or build command is a gate on this machine, so only the task chosen to fix a failing command runs, each verified by that command; 1 other task waits in the queue for a gate",
+			"no test, lint or build command is a check on this machine, so only the task chosen to fix a failing command runs, each verified by that command; 1 other task waits in the queue for a check",
 		);
 		const tasks = (await store.read()).tasks;
 		expect(tasks.find((task) => task.id === fix.task.id)?.status).toBe("verified");
@@ -1801,7 +1855,7 @@ describe("a task chosen to fix a failing setup command (REPO-06, REPO-12)", () =
 			history: [],
 		});
 		expect(lines).toContain(
-			`${fix.task.id} \`${FIX}\` passes on ${fix.task.branch}; it becomes a gate once that branch is merged`,
+			`${fix.task.id} \`${FIX}\` passes on ${fix.task.branch}; it becomes a check once that branch is merged`,
 		);
 	});
 
@@ -1843,7 +1897,7 @@ describe("a task chosen to fix a failing setup command (REPO-06, REPO-12)", () =
 		// A command that is a gate already is not run twice, and a link that is not one adds no gate.
 		expect(runner.requests.map((request) => request.gates)).toEqual([["true"], ["true"], ["true"]]);
 		expect(lines).toContain(
-			`${gate.task.id} fixes lint \`true\`, which is a gate on this machine already, so there is no pass to keep`,
+			`${gate.task.id} fixes lint \`true\`, which is a check on this machine already, so there is no pass to keep`,
 		);
 		expect(lines.filter((line) => line.includes("passes on"))).toEqual([]);
 		expect(lines.some((line) => line.startsWith(plain.task.id) && line.includes("fixes"))).toBe(false);

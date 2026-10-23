@@ -886,7 +886,7 @@ describe("a task attempt's gates with services (REPO-08)", () => {
 			"The services the test commands need did not come up in a clean checkout of commit",
 		);
 		expect(failed?.lastFailure).toContain(
-			"postgres did not start: exit 1 (Cannot connect to the Docker daemon). No gate ran.",
+			"postgres did not start: exit 1 (Cannot connect to the Docker daemon). No check ran.",
 		);
 		// Each attempt brought down what it tried.
 		expect(broken.commands().filter((command) => command.includes(" down "))).toHaveLength(

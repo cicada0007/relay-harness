@@ -359,7 +359,7 @@ function describeOutcome(input: FirstResultInput): string {
 		case "verified":
 			return "was verified.";
 		case "parked":
-			return `was parked: ${task.parkedReason ?? "no reason recorded"}.`;
+			return `was set aside: ${task.parkedReason ?? "no reason recorded"}.`;
 		case "removed":
 			return `was taken off the queue: ${task.removedReason ?? "cancelled"}.`;
 		default:

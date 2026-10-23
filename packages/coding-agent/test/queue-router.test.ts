@@ -171,12 +171,12 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(routed.policy.suitability).toEqual(DEFAULT_SUITABILITY);
 		expect(routed.policy.deciderShare).toBe(0.15);
 		expect(routed.version).toMatch(/^[0-9a-f]{12}$/u);
-		expect(describeTiers(routed)).toBe(`decider ${name("decider")}, strong ${name("strong")}, fast ${name("fast")}`);
+		expect(describeTiers(routed)).toBe(`planner ${name("decider")}, strong ${name("strong")}, fast ${name("fast")}`);
 
 		const single = await routing();
 		expect(single.oneModel).toBe(true);
 		expect(single.unset).toEqual(["decider", "strong", "fast"]);
-		expect(describeTiers(single)).toBe(`model ${name("strong")} for every tier`);
+		expect(describeTiers(single)).toBe(`model ${name("strong")} for every task`);
 	});
 
 	it("PUTS EVERY TIER ON ONE MODEL WITHOUT THE ROUTER, and says the tiers were ignored (D-63)", async () => {
@@ -199,7 +199,7 @@ describe("relay queue routing (D-46, D-47)", () => {
 		expect(free.oneModel).toBe(true);
 		expect(free.routerWithoutPlan).toBe(true);
 		expect(free.ignoredTiers).toBe(true);
-		expect(describeTiers(free)).toBe(`model ${model} for every tier`);
+		expect(describeTiers(free)).toBe(`model ${model} for every task`);
 
 		// And with nothing set, there is nothing to say was ignored.
 		const plain = await loadRouting({ settings: settingsWith(defaults), registry, model, router: false });
@@ -295,10 +295,10 @@ describe("relay queue routing (D-46, D-47)", () => {
 				[],
 			);
 			expect(tierPriceWarnings({ decider: p("work"), strong: p("frontier"), fast: p("quick") }, registry)).toEqual([
-				"the strong tier, faux-priced/frontier ($5 in and $30 out per million tokens), costs more than the Decider, faux-priced/work ($2.5 in and $15 out per million tokens). Workers do most of the work, so this run costs more than it needs to, and the Decider's share of spend understates that. Put the dearer model on models.tiers.decider",
+				"the strong model, faux-priced/frontier ($5 in and $30 out per million tokens), costs more than the planner, faux-priced/work ($2.5 in and $15 out per million tokens). Most of the work runs on the strong model, so this run costs more than it needs to, and the planner's share of spend understates that. Put the dearer model on models.tiers.decider",
 			]);
 			expect(tierPriceWarnings({ decider: p("frontier"), strong: p("quick"), fast: p("work") }, registry)).toEqual([
-				"the fast tier, faux-priced/work ($2.5 in and $15 out per million tokens), costs more than the strong tier, faux-priced/quick ($1 in and $6 out per million tokens), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong",
+				"the fast model, faux-priced/work ($2.5 in and $15 out per million tokens), costs more than the strong model, faux-priced/quick ($1 in and $6 out per million tokens), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong",
 			]);
 			// The faux-route models carry no price, so nothing is compared.
 			expect(

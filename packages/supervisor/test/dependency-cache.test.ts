@@ -199,7 +199,7 @@ describe("DependencyCache", () => {
 		expect(await cache().save(key, first, repo, "main")).toEqual({
 			saved: false,
 			reason:
-				"node_modules/left-pad/readme links into the worktree by its full path, which a copy would still point at",
+				"node_modules/left-pad/readme links into the task's copy of the repository by its full path, which a copy would still point at",
 		});
 		rmSync(join(first, "node_modules", "left-pad", "readme"));
 		// A link that stays inside the folder, as workspaces and pnpm make them, moves with it.
@@ -410,7 +410,7 @@ describe("runSupervisor with the dependency cache", () => {
 		expect(lines).toContain(`ci ${first.task.id}`);
 		expect(lines).not.toContain(`ci ${second.task.id}`);
 		expect(logs).toContain(
-			`${first.task.id} kept its dependencies in the cache for the next worktree: node_modules (0.0 MB)`,
+			`${first.task.id} kept its dependencies in the cache for the next task: node_modules (0.0 MB)`,
 		);
 		expect(logs).toContain(
 			`${second.task.id} took its dependencies from the cache instead of running initialize: node_modules (copied)`,

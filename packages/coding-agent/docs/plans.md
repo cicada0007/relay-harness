@@ -32,6 +32,14 @@ Relay is free, with a free account once a machine has done $20 of model work thr
 - **Offline.** When relayevals.com is not answering (the model catalogue's last hourly attempt failed), nobody is held up: the footer says `$<n> of work · we'll ask when you're back online`, and Relay asks again once it answers. It never makes a request of its own to find out.
 - **Signing in removes it**; signing out brings it back while the total is $20 or more. Right after a sign-in, the chat asks for your plan, which starts the [trial](#the-trial) on an account that has not had it, and says so: "Your 14-day Pro trial is on: Relay keeps working overnight on every repo."
 
+## Sign in first (off by default)
+
+Built, and off until it is turned on: `RELAY_SIGN_IN_FIRST=1` asks a machine that is not signed in to Relay before any work, instead of after $20. Everything above still holds, and the stricter of the two wins.
+
+- **A new person** signs in as the first step of first run, then connects a model; the sign-in page offers GitHub, Google or Agent ID. Not now goes on to the model, and the first new prompt waits for the sign-in, saved and sent the moment you are back.
+- **If you already use Relay**, you keep working for seven days, with one reminder a day, and the footer says `sign in to Relay by <day>`. After that, a new prompt waits for the sign-in. Work in progress always finishes.
+- **Offline, with nobody at the terminal, or in CI**, nothing is held up, as above. Nothing new is sent.
+
 ## Upgrading a machine that is not signed in
 
 A plan reaches a machine only through its Relay sign-in, so `relay upgrade` on a machine that is not signed in signs it in first, in the terminal, and then opens the page:

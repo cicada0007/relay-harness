@@ -1,5 +1,6 @@
 /**
- * "Sign in after $20 of work" in a chat (D-71): when each screen shows, the saved message, and the sign-in.
+ * "Sign in after $20 of work" in a chat (D-71): when each screen shows, the saved message, and the sign-in. With sign in
+ * first on (D-81) the same screens ask before any work, in its own words (`SpendGateState.rule`).
  *
  * The gate is asked only when a person sends a new prompt (submitPrompt). A reply, an agent's own follow-up turns and
  * anything already running finish whatever the count; the notes wait for a reply to end (afterReply). The count and the
@@ -103,6 +104,7 @@ export class SpendGateController {
 	 */
 	footerLabel(): string | undefined {
 		const state = this.state();
+		if (state.rule === "first") return signInFirstFooter(state);
 		const dollars = wholeDollars(state.totalUsd);
 		switch (state.state) {
 			case "footer":
@@ -142,7 +144,7 @@ export class SpendGateController {
 		if (this.signingIn()) {
 			this.focusPanel();
 		} else {
-			this.show({ kind: "gate" });
+			this.show({ kind: "gate", rule: state.rule });
 			countGate("ASKED");
 		}
 		return true;
@@ -178,7 +180,10 @@ export class SpendGateController {
 			countGate("REMINDER");
 			this.show({
 				kind: "note",
-				text: `You've done $${wholeDollars(state.totalUsd)} of work with Relay on this ${this.machine}. From ${formatDay(state.graceUntil)} we'll ask you to sign in with GitHub. It's free and takes a minute. Want to do it now?`,
+				text:
+					state.rule === "first"
+						? `Relay now asks everyone to sign in. You can keep working on this ${this.machine} until ${formatDay(state.graceUntil)}. It's free and takes a minute. Want to do it now?`
+						: `You've done $${wholeDollars(state.totalUsd)} of work with Relay on this ${this.machine}. From ${formatDay(state.graceUntil)} we'll ask you to sign in with GitHub. It's free and takes a minute. Want to do it now?`,
 			});
 		}
 	}
@@ -292,7 +297,7 @@ export class SpendGateController {
 				return;
 			case "idle":
 				// Stopped with q: back to where the person was.
-				if (this.saved && this.state(true).state === "gated") this.show({ kind: "gate" });
+				if (this.saved && this.state(true).state === "gated") this.show({ kind: "gate", rule: this.state().rule });
 				else this.closePanel();
 				return;
 			case "linked":
@@ -373,6 +378,21 @@ export class SpendGateController {
 
 	private now(): number {
 		return this.host.now?.() ?? Date.now();
+	}
+}
+
+/**
+ * The footer under sign in first (D-81): the day to sign in by during the seven days, and "sign in to keep going" only
+ * while a new prompt would be kept back.
+ */
+function signInFirstFooter(state: SpendGateState): string | undefined {
+	switch (state.state) {
+		case "grace":
+			return state.graceUntil === undefined ? undefined : `sign in to Relay by ${formatDay(state.graceUntil)}`;
+		case "gated":
+			return state.offline ? "not signed in · we'll ask when you're back online" : "sign in to Relay to keep going";
+		default:
+			return undefined;
 	}
 }
 

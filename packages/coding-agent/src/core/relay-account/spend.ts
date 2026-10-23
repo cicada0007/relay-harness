@@ -16,6 +16,13 @@
  * The rule is asked only when a person starts something new: a prompt, a print run, a queue run. A reply, an agent's
  * follow-up turns or a run already working always finish. Offline, or with relayevals.com not answering, nobody is
  * held up: the gate waits until the site answers again.
+ *
+ * ── SIGN IN FIRST (D-81), OFF UNTIL SWITCHED ON ──
+ *
+ * With RELAY_SIGN_IN_FIRST on (sign-in-first.ts), a machine that is not signed in is asked before any work, not after
+ * $20: a new person at once, and one that already used Relay after seven days of grace. Which of the two it is gets
+ * recorded once (`noteSignInFirst`). The same gate, the same exceptions (work in progress, offline, nobody there), and
+ * the stricter of the two rules wins. Off, nothing here changes.
  */
 
 import { type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -27,6 +34,7 @@ import { writeFileAtomicSync } from "../../utils/atomic-write.js";
 import { isCiRun } from "../../utils/headless.js";
 import { SDK_OVERHEAD_USAGE_ENTRY } from "../claude-plan/overhead.js";
 import { getModelCatalogCachePath } from "../model-catalog-cache.js";
+import { signInFirstEnabled } from "./sign-in-first.js";
 import { loadRelayAccount, relayAccountPath } from "./store.js";
 
 /** The one threshold: past this much model work on a machine, Relay asks for a free account. */
@@ -79,9 +87,16 @@ export interface SpendLedger {
 	checkInsPausedAt?: string;
 	/** The next chat said so. */
 	checkInsNoticeAt?: string;
+	/** Sign in first (D-81): when the rule first applied to this machine, not signed in. */
+	signInFirstSince?: string;
+	/** A machine that had already used Relay by then may keep working until this. */
+	signInFirstGraceUntil?: string;
 }
 
 export type SpendGateStateName = "free" | "footer" | "headsUp" | "grace" | "gated";
+
+/** Which rule asks for the sign-in: D-71's $20 of work, or sign in first (D-81). */
+export type SignInRule = "spend" | "first";
 
 export interface SpendGateState {
 	totalUsd: number;
@@ -93,11 +108,15 @@ export interface SpendGateState {
 	offline: boolean;
 	headsUpShownAt?: number;
 	lastReminderAt?: number;
+	/** The rule behind `state`: "spend" unless sign in first (D-81) is on and asks more of this machine. */
+	rule: SignInRule;
 }
 
 export interface SpendOptions {
 	agentDir?: string;
 	now?: number;
+	/** Sign in first (D-81); the switch (RELAY_SIGN_IN_FIRST) when not given. */
+	signInFirst?: boolean;
 }
 
 export function spendLedgerPath(agentDir: string = getAgentDir()): string {
@@ -123,6 +142,8 @@ export function readSpendLedger(agentDir: string = getAgentDir()): SpendLedger |
 		"lastReminderAt",
 		"checkInsPausedAt",
 		"checkInsNoticeAt",
+		"signInFirstSince",
+		"signInFirstGraceUntil",
 	] as const) {
 		const value = parsed[key];
 		if (typeof value === "string" && Number.isFinite(Date.parse(value))) ledger[key] = value;
@@ -215,14 +236,20 @@ export function relayevalsAnswering(options: SpendOptions = {}): boolean {
 	}
 }
 
-/** Where this machine is on the way to $20, and what that asks of the screens. */
+const STATE_RANK: Record<SpendGateStateName, number> = { free: 0, footer: 1, headsUp: 2, grace: 3, gated: 4 };
+
+/**
+ * Where this machine is on the way to $20, and what that asks of the screens. With sign in first on (D-81) and the
+ * machine's place under it recorded, the stricter of the two rules decides: gated over grace, and the earlier end of
+ * two graces.
+ */
 export function spendGateState(options: SpendOptions = {}): SpendGateState {
 	const agentDir = options.agentDir ?? getAgentDir();
 	const now = options.now ?? Date.now();
 	const ledger = readSpendLedger(agentDir);
 	const totalUsd = ledger?.totalUsd ?? 0;
 	const signedIn = relaySignedIn(agentDir);
-	const graceUntil = ledger?.graceUntil ? Date.parse(ledger.graceUntil) : undefined;
+	let graceUntil = ledger?.graceUntil ? Date.parse(ledger.graceUntil) : undefined;
 	let state: SpendGateStateName;
 	if (signedIn || totalUsd < SPEND_FOOTER_USD) {
 		state = "free";
@@ -233,6 +260,18 @@ export function spendGateState(options: SpendOptions = {}): SpendGateState {
 	} else {
 		state = graceUntil !== undefined && now < graceUntil ? "grace" : "gated";
 	}
+	let rule: SignInRule = "spend";
+	const first = !signedIn && (options.signInFirst ?? signInFirstEnabled()) ? signInFirstState(ledger, now) : undefined;
+	if (first) {
+		const laterEnd = (first.graceUntil ?? Number.POSITIVE_INFINITY) > (graceUntil ?? Number.POSITIVE_INFINITY);
+		const stricter =
+			STATE_RANK[first.state] > STATE_RANK[state] || (first.state === state && (state === "gated" || !laterEnd));
+		if (stricter) {
+			state = first.state;
+			graceUntil = first.graceUntil;
+			rule = "first";
+		}
+	}
 	return {
 		totalUsd,
 		signedIn,
@@ -241,7 +280,47 @@ export function spendGateState(options: SpendOptions = {}): SpendGateState {
 		offline: state === "gated" ? !relayevalsAnswering({ ...options, agentDir, now }) : false,
 		...(ledger?.headsUpShownAt ? { headsUpShownAt: Date.parse(ledger.headsUpShownAt) } : {}),
 		...(ledger?.lastReminderAt ? { lastReminderAt: Date.parse(ledger.lastReminderAt) } : {}),
+		rule,
 	};
+}
+
+/** Sign in first's own answer, once the machine's place under it is recorded: grace while it lasts, gated after. */
+function signInFirstState(
+	ledger: SpendLedger | undefined,
+	now: number,
+): { state: "grace" | "gated"; graceUntil?: number } | undefined {
+	if (!ledger?.signInFirstSince) return undefined;
+	const until = ledger.signInFirstGraceUntil ? Date.parse(ledger.signInFirstGraceUntil) : undefined;
+	if (until !== undefined && now < until) return { state: "grace", graceUntil: until };
+	return { state: "gated", ...(until !== undefined ? { graceUntil: until } : {}) };
+}
+
+export interface NoteSignInFirstOptions extends SpendOptions {
+	/**
+	 * This machine used Relay before this start: first run was settled, the ledger had spend, or the one-time backfill
+	 * found past sessions. Read as the process starts, so this start's own first run cannot change it.
+	 */
+	usedBefore: boolean;
+}
+
+/**
+ * Sign in first (D-81): the first time it applies to a machine that is not signed in, the machine's place is recorded,
+ * once: when, and for a machine that already used Relay, the seven days it may keep working (D-71's grace). Later
+ * calls change nothing. Off, or signed in, nothing is written. Never throws.
+ */
+export function noteSignInFirst(options: NoteSignInFirstOptions): void {
+	if (!(options.signInFirst ?? signInFirstEnabled())) return;
+	const agentDir = options.agentDir ?? getAgentDir();
+	if (relaySignedIn(agentDir) || readSpendLedger(agentDir)?.signInFirstSince) return;
+	const now = options.now ?? Date.now();
+	updateSpendLedger(
+		(ledger) => {
+			if (ledger.signInFirstSince) return;
+			ledger.signInFirstSince = new Date(now).toISOString();
+			if (options.usedBefore) ledger.signInFirstGraceUntil = new Date(now + SPEND_GRACE_MS).toISOString();
+		},
+		{ agentDir, now },
+	);
 }
 
 /** The gate holds: past $20, past any grace, not signed in, and relayevals.com answering. */
@@ -266,31 +345,50 @@ export function personPresent(
 export type SpendRunDecision = "allow" | "warn" | "refuse";
 
 export function spendRunDecision(present: boolean, options: SpendOptions = {}): SpendRunDecision {
+	return spendRunVerdict(present, options).decision;
+}
+
+/** The decision, and the rule behind it, so the lines said name the right reason. */
+export function spendRunVerdict(
+	present: boolean,
+	options: SpendOptions = {},
+): { decision: SpendRunDecision; rule: SignInRule } {
 	const state = spendGateState(options);
-	if (!spendGateHolds(state)) return "allow";
-	return present ? "refuse" : "warn";
+	if (!spendGateHolds(state)) return { decision: "allow", rule: state.rule };
+	return { decision: present ? "refuse" : "warn", rule: state.rule };
 }
 
 /** `relay -p`, RPC, ACP and the SDK when a person is there: two lines, then exit code 5. */
-export function spendGateRefusalLines(): [string, string] {
+export function spendGateRefusalLines(rule: SignInRule = "spend"): [string, string] {
 	return [
-		"You've done $20 of work with Relay on this machine, so it's time to sign in.",
+		rule === "first"
+			? "Sign in to Relay first. It's free and takes a minute."
+			: "You've done $20 of work with Relay on this machine, so it's time to sign in.",
 		`Run ${APP_NAME} login once at a terminal, then run this again.`,
 	];
 }
 
 /** The same with nobody there: one line on stderr, and the run goes on. */
-export function spendGateWarning(): string {
+export function spendGateWarning(rule: SignInRule = "spend"): string {
+	if (rule === "first") {
+		return `Relay: this machine is not signed in. Run ${APP_NAME} login at a terminal. Not blocking, since no one is at this terminal.`;
+	}
 	return `Relay: you've done $20 of work on this machine without signing in. Run ${APP_NAME} login at a terminal. Not blocking, since no one is at this terminal.`;
 }
 
 /** A queue run refused while the gate holds. */
-export function spendGateQueueRefusal(): string {
+export function spendGateQueueRefusal(rule: SignInRule = "spend"): string {
+	if (rule === "first") {
+		return `Sign in to Relay first. Run ${APP_NAME} login, then start the run again. Your queue is waiting where you left it.`;
+	}
 	return `You've done $20 of work with Relay on this machine, so it's time to sign in. Run ${APP_NAME} login, then start the run again. Your queue is waiting where you left it.`;
 }
 
 /** The run report's first Needs you item once a run ended with the gate holding. */
-export function spendGateNeedsYou(): string {
+export function spendGateNeedsYou(rule: SignInRule = "spend"): string {
+	if (rule === "first") {
+		return `Sign in before your next run: ${APP_NAME} login. It takes a minute. Your queue is waiting where you left it.`;
+	}
 	return `Sign in before your next run: ${APP_NAME} login. One minute with GitHub. Your queue is waiting where you left it.`;
 }
 
