@@ -93,6 +93,10 @@ import {
 	isClaudePlanModel,
 	taskRunsOnClaudePlan,
 } from "../core/claude-plan/unattended.js";
+import { clientProjectFromIdentity } from "../core/client/model.js";
+import { learnFromPullRequests } from "../core/client/pulls.js";
+import { clientModelEnabled } from "../core/client/switch.js";
+import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/view.js";
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
@@ -773,6 +777,10 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	routing.onDeciderReplaced = ({ from, to, reason }) => {
 		console.log(`${from} was refused, so ${to} plans the request instead. The provider said: ${reason}`);
 	};
+	// D-96: what Relay knows about the person goes into the plan, while the client model is on.
+	const about = clientModelEnabled()
+		? aboutThePerson(getAgentDir(), clientProjectFromIdentity(identity), "plan").text
+		: "";
 	const answer = await planRequest(
 		{
 			model: resolveModel(routing.registry, routing.policy.tiers.decider),
@@ -781,7 +789,9 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		},
 		request,
 		{ ...(await readPlanContext(identity.path)), ...(setUp ? { note: SET_UP_PLAN_NOTE } : {}) },
+		about || undefined,
 	);
+	const followed = answer.followed ?? [];
 	const decider = answer.model;
 	const spent = `${formatUsd(answer.costUsd)}, ${answer.calls} ${answer.calls === 1 ? "call" : "calls"}`;
 	if (!answer.value) {
@@ -798,6 +808,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		console.log(
 			formatPlan(planned, routing.policy, new Map(), after && andList(after), verbose, capabilities).join("\n"),
 		);
+		if (followed.length > 0) console.log(followedLine(followed));
 		printOneModelNote(routing, plan.freshness);
 		return 0;
 	}
@@ -815,6 +826,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		...(priority ? { priority } : {}),
 		...(turns === undefined ? {} : { turns }),
 		...(setUp ? { setUp } : {}),
+		...(followed.length > 0 ? { followed } : {}),
 	});
 	console.log(`${added.planId} from ${decider} (${spent}):`);
 	if (setUp) console.log(formatSetUpLines(setUp, added.setUpId).join("\n"));
@@ -828,12 +840,35 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 			capabilities,
 		).join("\n"),
 	);
+	if (followed.length > 0) console.log(followedLine(followed));
 	printOneModelNote(routing, plan.freshness);
 	const count = added.ids.size + (setUp?.kind === "create" ? 1 : 0);
 	console.log(
 		`\nAdded ${count} ${count === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is given its model when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
 	);
 	return 0;
+}
+
+/** How long a run waits to learn from its pull requests before it starts without them (D-96). */
+const CLIENT_PULLS_WAIT_MS = 8_000;
+
+/** The work's value, or undefined when it fails or takes longer than `ms`; it goes on either way. */
+async function settleWithin<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+	let timer: NodeJS.Timeout | undefined;
+	const late = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), ms);
+		timer.unref?.();
+	});
+	try {
+		return await Promise.race([work.catch(() => undefined), late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** D-96: what the planner said it followed of what Relay knows about the person. */
+function followedLine(followed: readonly string[]): string {
+	return `  Planned as you prefer: ${followed.join("; ").replace(/[.;\s]+$/u, "")}.`;
 }
 
 /** The set-up task's lines above a new project's plan (D-84): Relay's own first task, or the one the plan builds on. */
@@ -872,6 +907,8 @@ export async function addPlannedTasks(input: {
 	/** Each task's spend per attempt, in US dollars: a saved workflow's budget (D-97). */
 	usd?: number;
 	setUp?: PlanSetUp;
+	/** What the Decider said it followed of what Relay knows about the person (D-96). */
+	followed?: readonly string[];
 	/** D-97: the saved workflow whose run the plan is. */
 	workflow?: TaskWorkflow;
 	now?: number;
@@ -930,6 +967,7 @@ export async function addPlannedTasks(input: {
 		...(input.tokens ? { tokens: input.tokens } : {}),
 		calls: input.calls,
 		taskIds,
+		...(input.followed && input.followed.length > 0 ? { followed: [...input.followed] } : {}),
 	});
 	return { planId, ids, path, ...(setUpId ? { setUpId } : {}) };
 }
@@ -1794,6 +1832,21 @@ async function runForeground(
 				})
 			: undefined;
 		const router = new QueueRouter({ routing, budget, log });
+		// D-96: while the client model is on, what happened to Relay's pull requests here is learned first, so the
+		// run's sessions are given what Relay knows now.
+		const clientProject = clientModelEnabled() ? clientProjectFromIdentity(identity) : undefined;
+		if (clientProject) {
+			const learned = await settleWithin(
+				learnFromPullRequests({ agentDir: getAgentDir(), project: clientProject, queue: await store.read() }),
+				CLIENT_PULLS_WAIT_MS,
+			);
+			const taught = learned ? learned.learned.length + learned.held.length : 0;
+			if (taught > 0) {
+				log(
+					`Relay learned ${taught === 1 ? "1 thing" : `${taught} things`} about how you work from its pull requests here: ${APP_NAME} me shows ${taught === 1 ? "it" : "them"}`,
+				);
+			}
+		}
 		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.
 		const adapter = adapterEnabled()
 			? new QueueAdapter({
@@ -1804,6 +1857,7 @@ async function runForeground(
 					requestCheck: true,
 					depth: sessionSubagentDepth(services.settingsManager),
 					ceilingUsd: () => policy.maxUsdPerTask?.value,
+					...(clientProject ? { habitUsd: () => budgetHabitUsd(getAgentDir(), clientProject) } : {}),
 					source: tildePath(join(dir, "queue.json")),
 				})
 			: undefined;
@@ -1871,6 +1925,8 @@ async function runForeground(
 			},
 			// D-93: the new models routing waits to use, while model watch is on. The report says them.
 			...(modelWatch ? { modelWatch: { waiting: newModels } } : {}),
+			// D-96: what Relay knows about the person that its sessions are given; the run report, and only it, says so.
+			...(clientProject ? { client: { used: runClientWords(getAgentDir(), clientProject) } } : {}),
 		});
 		eventsStarted = true;
 		// LOGIN_PLAN §3 P3: an unattended run starts the sandbox image now, and checks here until it is ready.

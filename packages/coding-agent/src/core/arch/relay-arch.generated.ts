@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 5,
-	"hash": "4c41d8debee133809bfdd8dd053576dffe716bcf37aeb653a44255bea5964593",
+	"version": 6,
+	"hash": "cb0e9faab3eec683083a69215651f21c323b4ae52c65edaf4345b96b3a5c0aec",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -223,6 +223,22 @@ export const RELAY_ARCH: RelayArch = {
 			"symbol": "AGENT_STATUS_SYSTEM_PROMPT",
 			"chars": 895,
 			"sha256": "d2f72f4d9cb21e9a6ee6795e5a872e1f663c959dd3b09e7010157edb04c8ec12"
+		},
+		{
+			"id": "client.session",
+			"words": "About the person: what Relay knows about the person it works for, at most 600 characters of its surest facts, after the project's own instructions in a top-level session's system prompt, while the client model is on (D-96).",
+			"file": "packages/coding-agent/src/core/client/block.ts",
+			"symbol": "aboutThePersonBlock",
+			"chars": 223,
+			"sha256": "de7efe8a07d23096562cc021b41922158301c53aaad10ec91c4a8b0e793ad405"
+		},
+		{
+			"id": "client.plan",
+			"words": "About the person for the planner: the same facts after the Decider's planning instructions, and a request to say which shaped the plan (D-96).",
+			"file": "packages/coding-agent/src/core/client/block.ts",
+			"symbol": "aboutThePersonBlock",
+			"chars": 316,
+			"sha256": "6c98b96a49fa980dab5afecd1131d8837b85c4c2836ac91246f3afb5dd39a5b1"
 		}
 	],
 	"skills": [
@@ -623,7 +639,8 @@ export const RELAY_ARCH: RelayArch = {
 				"session.base",
 				"session.delegation",
 				"tool.ipython",
-				"session.continue"
+				"session.continue",
+				"client.session"
 			]
 		},
 		{
@@ -640,7 +657,8 @@ export const RELAY_ARCH: RelayArch = {
 			"words": "The queue's Decider splits a request into tasks, each with done-criteria, a size, a risk and a kind.",
 			"runsOn": "the decider tier",
 			"prompts": [
-				"queue.plan"
+				"queue.plan",
+				"client.plan"
 			]
 		},
 		{
@@ -663,7 +681,8 @@ export const RELAY_ARCH: RelayArch = {
 				"queue.checkedPlan",
 				"session.base",
 				"tool.ipython",
-				"tool.askDecider"
+				"tool.askDecider",
+				"client.session"
 			]
 		},
 		{

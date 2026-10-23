@@ -27,6 +27,7 @@ import { runLearningCommand } from "./learning-command.js";
 import { runLoginCommand } from "./login-command.js";
 import { runLogoutCommand } from "./logout-command.js";
 import { runMcpCli } from "./mcp-add-sign-in.js";
+import { runMeCommand } from "./me-command.js";
 import { runPanelCommand } from "./panel-command.js";
 import { runDowngradeCommand, runPlanCommand, runUpgradeCommand } from "./plan-command.js";
 import { runPolicyCommand } from "./policy-command.js";
@@ -142,6 +143,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return finish(await runArchCommand(args.slice(1)));
 		case "skills":
 			return finish(await runSkillsCommand(args.slice(1)));
+		case "me":
+			return finish(await runMeCommand(args.slice(1)));
 		case "workflow":
 			return finish(await runWorkflowCommand(args.slice(1)));
 		case "plan":

@@ -1,4 +1,5 @@
 import { APP_NAME } from "../config.js";
+import { clientModelEnabled } from "./client/switch.js";
 import type { SourceInfo } from "./source-info.js";
 
 export type SlashCommandSource = "extension" | "prompt" | "skill";
@@ -137,6 +138,16 @@ export function isSlashCommandOnSurface(name: string): boolean {
 	return SURFACE_ROW_BY_NAME.has(name);
 }
 
+/** `/me` (D-96), only while the client model is switched on: with it off there is no such command. */
+const CLIENT_MODEL_ON = clientModelEnabled();
+
+const ME_SLASH_COMMAND: BuiltinSlashCommand = {
+	name: "me",
+	description: "What Relay knows about you, and where it came from",
+	argumentHint: "[--all|keep <n>|forget <n>|forget --all]",
+	takesArgument: true,
+};
+
 const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "new",
@@ -248,6 +259,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		argumentHint: "[on|off]",
 		takesArgument: true,
 	},
+	...(CLIENT_MODEL_ON ? [ME_SLASH_COMMAND] : []),
 ];
 
 /**
@@ -323,6 +335,7 @@ const SLASH_COMMAND_MORE: ReadonlyArray<string> = [
 	"btw",
 	"copy",
 	"name",
+	...(CLIENT_MODEL_ON ? ["me"] : []),
 ];
 
 function buildBuiltinSlashCommands(): ReadonlyArray<BuiltinSlashCommand> {

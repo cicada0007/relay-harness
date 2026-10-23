@@ -1641,8 +1641,41 @@ export interface PanelLearning {
 	proposals?: PanelLessonProposal[];
 	/** "Share what Relay learned" (D-94). Absent unless teaching is switched on (RELAY_TEACHING). */
 	share?: PanelLearningShare;
+	/** "What Relay knows about you" (D-96). Absent unless the client model is switched on (RELAY_CLIENT_MODEL). */
+	client?: PanelClient;
 	/** Changes Relay proposes to saved workflows (D-97). Absent unless they are switched on (RELAY_WORKFLOWS). */
 	workflowChanges?: PanelWorkflowChange[];
+}
+
+/** "What Relay knows about you" (D-96): every fact, those waiting for the person first, each with where it came from. */
+export interface PanelClient {
+	/** The file that keeps them, on this machine. */
+	path: string;
+	/** That they stay here: never sent anywhere. */
+	words: string;
+	facts: PanelClientFact[];
+	/** Older facts a newer one replaced. */
+	replaced: number;
+}
+
+export interface PanelClientFact {
+	/** What Keep and Forget act on (`POST /api/learning/client-keep`, `/client-forget`). */
+	id: string;
+	text: string;
+	/** `preference`, `goal`, `rule` or `dislike`. */
+	kind: string;
+	scope: "person" | "project";
+	/** The project's name, for a fact about one project. */
+	project?: string;
+	confidence: number;
+	/** How sure Relay is, in a word: sure, likely, a guess. */
+	sure: string;
+	/** Where it came from, in a sentence. */
+	source: string;
+	at: number;
+	confirmedAt: number;
+	/** Why it waits for the person: it is not used until they keep it. */
+	held?: string;
 }
 
 /** One lesson exactly as a send would carry it, with this machine's own key for it and whether it went out before. */
@@ -1910,6 +1943,8 @@ export interface SelfRecord {
 	 * (D-93); absent while model watch is off.
 	 */
 	models?: SelfModelWatch;
+	/** What Relay knows about the person and this project (D-96): counts and its surest facts; absent while it is off. */
+	client?: SelfClient;
 	/** Every source that could not be read for this record, and why. */
 	unread: SelfUnread[];
 }
@@ -2107,6 +2142,31 @@ export interface SelfModelWatch extends SelfSourced {
 	passed: Array<{ model: string; firstSeen: number; decidedAt: string }>;
 }
 
+/** The client model as the self record holds it (D-96): how much Relay knows, and its surest facts with their sources. */
+export interface SelfClient extends SelfSourced {
+	counts: {
+		/** Facts in use about the person, the About you answers among them. */
+		person: number;
+		/** Facts in use about this project. */
+		project: number;
+		/** Facts that wait for the person's Keep or Forget. */
+		held: number;
+		/** Older facts a newer one replaced. */
+		replaced: number;
+	};
+	/** At most five, the ones the prompts are given first: `source` says where each came from, `at` when. */
+	top: Array<
+		SelfSourced & {
+			id: string;
+			text: string;
+			kind: string;
+			scope: "person" | "project";
+			confidence: number;
+			confirmedAt: number;
+		}
+	>;
+}
+
 /** Something Relay knows it cannot measure yet (D-91). */
 export interface SelfBlindSpot extends SelfSourced {
 	id: string;
@@ -2130,7 +2190,8 @@ export type SelfPart =
 	| "architecture"
 	| "capabilities"
 	| "blindSpots"
-	| "models";
+	| "models"
+	| "client";
 
 export interface SelfUnread {
 	/** What could not be read. */

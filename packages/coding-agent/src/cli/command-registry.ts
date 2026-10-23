@@ -1,4 +1,5 @@
 import { APP_NAME } from "../config.js";
+import { clientModelEnabled } from "../core/client/switch.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { teachingEnabled } from "../core/teaching/switch.js";
@@ -85,6 +86,32 @@ export const SKILLS_COMMAND_SPECS: readonly CommandSpec[] = [
 			"skills pack relay-base",
 			"skills pack my-tools --skill websearch --skill skill-creator --out ~/packs",
 		],
+	},
+];
+
+/** `relay me` (D-96), which exists only while the client model is on: with it off, `relay me` is a prompt as before. */
+export const ME_COMMAND_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["me"],
+		usage: "me [--all] [--json]",
+		summary: "Show what Relay knows about you, each fact with where it came from",
+		description:
+			"Relay learns how you like to work from what you tell it in chat, your About you answers, and what happens to its pull requests. It gives the facts it is surest of to its plans and chats. Everything stays on this computer.",
+		options: [
+			"--all   Every project's facts, and the ones replaced by something newer",
+			"--json  Print the facts as JSON",
+		],
+		examples: ["me", "me forget 2", "me keep 1", "me forget --all"],
+	},
+	{
+		path: ["me", "keep"],
+		usage: "me keep <n>",
+		summary: "Let Relay use a fact that waits for you",
+	},
+	{
+		path: ["me", "forget"],
+		usage: "me forget <n|--all>",
+		summary: "Forget one fact, or everything Relay knows about you",
 	},
 ];
 
@@ -510,6 +537,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	},
 	...(selfModelEnabled() ? ARCH_COMMAND_SPECS : []),
 	...(teachingEnabled() ? SKILLS_COMMAND_SPECS : []),
+	...(clientModelEnabled() ? ME_COMMAND_SPECS : []),
 	...(workflowsEnabled() ? WORKFLOW_COMMAND_SPECS : []),
 	{
 		path: ["plan"],

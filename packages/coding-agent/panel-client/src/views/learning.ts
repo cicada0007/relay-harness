@@ -9,6 +9,8 @@
  */
 
 import type {
+	PanelClient,
+	PanelClientFact,
 	PanelLearning,
 	PanelLearningArm,
 	PanelLearningEntry,
@@ -110,6 +112,7 @@ export function learningView(): View {
 					),
 				),
 			),
+			...(learning.client ? [whatRelayKnowsAboutYou(learning.client, post)] : []),
 			...(learning.gate?.on ? [whatRelayLearned(learning, post)] : []),
 			...(learning.workflowChanges ? [workflowChanges(learning.workflowChanges, post)] : []),
 			...(learning.share ? [shareWhatRelayLearned(learning.share, post)] : []),
@@ -325,6 +328,90 @@ export function learningView(): View {
 		onChange() {},
 		dispose() {},
 	};
+}
+
+/**
+ * "What Relay knows about you" (D-96): one line per fact, with where it came from. A fact that may have come from
+ * someone else waits here with Keep and Forget; every other fact is in use already and has a Forget.
+ */
+function whatRelayKnowsAboutYou(
+	client: PanelClient,
+	post: (path: string, body: unknown, done: string) => unknown,
+): HTMLElement {
+	const waiting = client.facts.filter((fact) => fact.held).length;
+	return section(
+		"What Relay knows about you",
+		h(
+			"p",
+			{ class: "muted small" },
+			`${waiting > 0 ? `${plural(waiting, "fact")} ${waiting === 1 ? "waits" : "wait"} for you. ` : ""}${client.words}`,
+		),
+		client.facts.length === 0
+			? h(
+					"div",
+					{ class: "empty" },
+					h(
+						"p",
+						{},
+						"Nothing yet. Relay learns from what you tell it in chat, your About you answers, and what happens to its pull requests.",
+					),
+				)
+			: h(
+					"div",
+					{ class: "stack" },
+					client.facts.map((fact) => clientFactRow(fact, post)),
+				),
+		h(
+			"div",
+			{ class: "row" },
+			client.facts.length > 0
+				? confirmButton("Forget everything", "Click again to forget everything Relay knows about you", () =>
+						post("client-forget-all", {}, "Relay forgot everything it knew about you."),
+					)
+				: false,
+			h(
+				"span",
+				{ class: "faint small mono" },
+				`${client.path}${client.replaced > 0 ? ` · ${plural(client.replaced, "older fact")} replaced` : ""}`,
+			),
+		),
+	);
+}
+
+function clientFactRow(
+	fact: PanelClientFact,
+	post: (path: string, body: unknown, done: string) => unknown,
+): HTMLElement {
+	return h(
+		"div",
+		{
+			class: "row grow",
+			title: fact.held ? `${fact.source}\nNot used until you keep it: ${fact.held}.` : fact.source,
+		},
+		fact.held ? flag("warn", "waits") : flag("on", "in use"),
+		h("span", { class: "title" }, fact.text),
+		h(
+			"span",
+			{ class: "muted small" },
+			`${fact.kind}, ${fact.sure}${fact.project ? ` · ${fact.project}` : ""} · ${fact.source}`,
+		),
+		fact.held
+			? h(
+					"button",
+					{
+						type: "button",
+						class: "primary",
+						onclick: () => post("client-keep", { id: fact.id }, `Kept: ${fact.text}.`),
+					},
+					"Keep",
+				)
+			: false,
+		h(
+			"button",
+			{ type: "button", onclick: () => post("client-forget", { id: fact.id }, `Forgot: ${fact.text}.`) },
+			"Forget",
+		),
+	);
 }
 
 /**

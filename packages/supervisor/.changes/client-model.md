@@ -1,0 +1,1 @@
+- Added two lines to the run report, while the client model is on: what Relay knows about you that went into the run, and what each plan's Decider said it followed. A task's report and its pull request never carry them (D-96).

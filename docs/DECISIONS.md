@@ -2168,6 +2168,56 @@ With the learning gate off nothing qualifies: without it nothing records a lesso
 - Sending is by hand. Nothing shares on a schedule.
 - The thresholds (3 here; 5 machines, 25 passes and 0.6 similarity there) are starting choices, not measured ones.
 
+## 2026-10-24
+
+### D-96 Relay keeps a model of the person it works for, and gives its surest facts to every plan and chat
+
+Decided 24 Oct 2026 at the founder's direction: "a meta harness that personalizes and is conscious enough to understand the client", simple, and nothing in the way. Built behind a switch that is off by default; nothing is merged, released or published.
+
+**Context.** Relay knew four answers about the person (About you, D-82), wrote them into the project's instructions file (D-83), and learned lessons about how to work (D-90). Nothing recorded what the person prefers, the rules they set, their deadlines and budget habits, or what they did with Relay's pull requests, and no plan or session was told any of it.
+
+**Decision: the client model.** One file per person, `<agentDir>/client.json` (0600), `core/client/model.ts`:
+- `person`: facts about the person, for every project; `projects`: per project, keyed as the queue keys a repository (D-05), its facts and the pull requests already read. Outside a repository a fact is the person's.
+- **A fact** has its words (`text`, written to read as an instruction: "Keep pull requests small"), its `kind`, its `topic` and `value`, its `scope`, its `source` (chat, corrections, a pull request or the About you answers, with the session or the pull request, in words, and the person's own sentence when there is one), its `confidence` (0 to 1, said as sure, likely or a guess), `at` (learned), `confirmedAt` and `confirmations`.
+- **Kinds.** Preferences: package manager, test framework, pull request size, naming, comment density, programming language, the language replies are in, how long reports are and whether they use plain words, indentation, and "I prefer ...". Goals: the About you goal and idea, "my goal is ...", "I'm building a ...". Constraints: "never touch X", "always/never ..." rules, deadlines, budget habits ("keep each task under $2", "a tight budget"). Dislikes: "I hate ...", corrections, what the person edits away, closes or reverts.
+- **The same thing again** (same scope, topic and value) confirms the fact. **A contradiction** (same topic, another value) replaces the older fact, which goes to `history` with when and by what. A project's fact wins over the person's on the same topic.
+- **Held, like a tainted lesson (D-90).** A fact that may have come from someone else waits for the person's Keep or Forget and is never used until kept; a held fact never replaces one in use until then. Held: what a long message says (more than 1,200 characters or 15 lines: it may hold pasted text), what commits by anyone but the person teach, a close or revert by someone else or by nobody Relay can name, and a title taken from an issue.
+- **Forget** deletes a fact's words everywhere in the file and keeps only its id, so nothing inferred learns it again; the person saying it again does. **Forget everything** leaves a file holding only when it happened, so About you answers given before it are not used until they change.
+
+**Where facts come from.**
+- **The chat** (`detect.ts`, `chat.ts`): what the person types at Relay's own interactive chat, read by a small set of rules. Statements ("use pnpm", "I prefer small PRs", "never touch vendor/", "the deadline is Friday") are learned at once. Fenced code, quoted lines, links, questions, sentences starting with "if" and anything unsure are left out; the rules are written to miss rather than guess. No model is asked, so learning's budget (D-90) is not spent.
+- **Repeated corrections**: "stop adding comments", "too many emojis", "shorter" are counted, and become a fact the second time, with a confidence that grows with each time.
+- **The About you answers** (D-82): the goal and the idea, read from their own record each time, never copied.
+- **Pull requests** (`pulls.ts`), read from GitHub with the publisher's token at the start of `relay queue run`, for at most 8 seconds before the run goes on: merged as Relay left it confirms the facts in force when the task started; merged after edits reads what changed between Relay's commit and the head that merged (GitHub's compare) for comments taken out or added, a package manager switched, names renamed to another case, emojis removed, tests moved to vitest, re-indentation and Markdown notes deleted; closed without a merge, and reverted within 14 days by the revert rate's rule (D-56), each a dislike naming the task. A pull request is read until its outcome is final, and a merged one until its 14 days are over.
+
+**Using it.**
+- **"About the person"** (`block.ts`): at most 600 characters, heading included, of the surest facts in use, the rest left out rather than cut. A top-level session's system prompt has it after the project's instructions, read once when the session starts so the prompt stays the same all session; a child agent has none. The planner has it after its instructions, asked to add `"followed": [...]` to its answer when a fact shaped the plan. Both are in relay.arch (`client.session`, `client.plan`; version 4) and its topology (session, worker, planner).
+- **The adapter** (D-92) reads a budget habit ("keep a task under $X") as one more limit for its choices, never as a budget; its reason says "the budget you usually keep a task to", without the amount, and the amount is kept on the task's evidence (`habitUsd`).
+- **The run report** says "What Relay knows about you went into this run: keep pull requests small, as you prefer; ..." (from `run.started`'s `client.used`) and "The plan for t0003, t0004 followed what you prefer: ..." (from the plan record's `followed`). `relay queue plan` prints "Planned as you prefer: ...".
+
+**Showing it.**
+- **`relay me`** prints "What Relay knows about you": the facts that wait for you, then about you, then about this project, each with where it came from and when, how sure Relay is, and `Forget: relay me forget <n>` (and `Keep` for a held one); `--all` adds every project and the replaced facts, `--json` the facts; `relay me forget --all` forgets everything. **`/me`** in the chat says the same. A message that teaches Relay something gets one dim line: "Relay will remember: ... /me shows what Relay knows about you."
+- **The panel's Learning page** has "What Relay knows about you", one line per fact with Keep and Forget and a Forget everything (`POST /api/learning/client-keep`, `client-forget`, `client-forget-all`; the audit log names ids, never words).
+- **The self record** (D-77) has a `client` part: counts (the person's facts, this project's, held, replaced) and the five surest facts with their sources. Building it writes nothing.
+
+**Privacy.** Everything stays on this computer. Nothing that sends anything reads the file: teaching (D-94), the counts (D-72), fleet sync, traces and the Relay account do not import it, and a test holds that. A task's report on its branch and its pull request never carry a fact; only the run report, which stays here, names them. The only thing that leaves the machine is the "About the person" block inside the prompt, to the model provider, as every prompt does.
+
+**THE SWITCH: `RELAY_CLIENT_MODEL`.** `1` turns it on and `0` off; unset takes `CLIENT_MODEL_DEFAULT` (`core/client/switch.ts`), which is false. Off, nothing reads or writes `client.json`, no prompt changes, no run report line or adapter reason changes, the self record and the Learning page have no client part and its routes answer 404, and there is no `relay me` (it is a prompt as before) and no `/me`.
+
+**Where code reality changed the plan.**
+- **No model call for statements.** Rules alone found what the brief listed, so nothing is spent; D-90's learning budget is not used.
+- **"Chat" is Relay's own interactive chat.** `relay -p`, RPC, ACP, the panel's chats and agents' messages are not read: `relay -p` can carry a file's text (`@file`), and the others are not the person typing.
+- **"Goals from stated intents"** are "my goal is ..." and "I'm building a ...": "I want to ..." is how most tasks are asked.
+- **The per-project part is in the same file**, keyed by project, so one Forget everything clears it all.
+- **"Merged as-is" confirms rather than adds:** an unchanged merge says the facts in force were right, not something new.
+
+**Not done.**
+- No real model or GitHub was called: tests use the faux provider and a stand-in for GitHub. The chat's line and `/me` were not seen in a real terminal, nor the Learning page's section in a browser. The Relay window's About you page does not show the facts.
+- The rules read English only, and reading code edits is a heuristic.
+- Two processes learning at the same moment can lose one update: the file is read, changed and written whole.
+- A fact learned during a chat reaches the next session, not the one it was said in.
+- `followed` is the planner's own word. Nothing measures whether the block helps.
+
 ### D-97 Saved workflows, and a task may build on several
 
 Decided 24 Oct 2026, from the founder's v6 plan item 3.3 ("Saved workflows: a plan that runs again on its own (every night, on an email, on an issue label); it shows on the Board; any task can depend on several others, not just one"). Built behind a switch that is off by default; nothing is merged, released or published.

@@ -22,6 +22,11 @@ export interface PlanRecord {
 	calls: number;
 	/** The queue's ids for the planned tasks, in plan order. */
 	taskIds: string[];
+	/**
+	 * What the Decider said it followed of what Relay knows about the person (D-96), in a few words each. Only the run
+	 * report on this machine names it: a task's report and its pull request never do.
+	 */
+	followed?: string[];
 }
 
 export function newPlanId(now = Date.now()): string {
