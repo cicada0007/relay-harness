@@ -220,10 +220,24 @@ export interface Task {
 	 * before the release pin, and kept for good. Absent while the adapter's switch is off.
 	 */
 	adaptation?: TaskAdaptation;
+	/** D-97: the saved workflow whose run made the task. Absent from every other task. */
+	workflow?: TaskWorkflow;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
 	finishedAt?: number;
+}
+
+/** D-97: what a task keeps of the saved workflow whose run made it. */
+export interface TaskWorkflow {
+	/** The workflow's name, as its file `.relay/workflows/<name>.yaml` is called. */
+	name: string;
+	/** The run of the workflow that made the task. */
+	run: string;
+	/** Its pull request opens as a draft, as the workflow's `results` asks. A run that opens drafts anyway still does. */
+	draft?: boolean;
+	/** Commands the workflow adds to the task's checks (`checks.add`): only ever more checks, never fewer. */
+	checks?: string[];
 }
 
 /**

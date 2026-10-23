@@ -52,6 +52,7 @@ import { canonicalSessionPath, getProcessStartId, SessionAlreadyActiveError } fr
 import { getSessionArtifactPathForFile, readSessionInfo, type SessionInfo } from "../../core/session-manager.js";
 import { looksLikeSessionPath } from "../../core/session-resolver.js";
 import { SettingsManager } from "../../core/settings-manager.js";
+import { startWorkflowSchedules, type WorkflowSchedules } from "../../core/workflows/schedule.js";
 import { isProcessAlive, processIdExists, signalProcessGroupOrProcess } from "../../utils/child-process.js";
 import type { AgentConnectionHeartbeat } from "../agent-connection/types.js";
 import { attachJsonlLineReader, serializeJsonLine } from "../rpc/jsonl.js";
@@ -746,6 +747,8 @@ export class DaemonSupervisor {
 	private readonly publishedRosterIds = new Set<string>();
 	private rosterPushScheduled = false;
 	private rosterWatchdogTimer?: ReturnType<typeof setInterval>;
+	/** D-97: fires scheduled workflows, while they are switched on in this process. */
+	private workflowSchedules?: WorkflowSchedules;
 	private rlmSpawnLedgerInstance?: RlmSpawnLedger;
 	private idleEvictionTimer?: ReturnType<typeof setTimeout>;
 	private idleEvictionSweep?: Promise<void>;
@@ -859,6 +862,7 @@ export class DaemonSupervisor {
 				this.probeSilentGoalWorkers();
 			}, ROSTER_WATCHDOG_INTERVAL_MS);
 			this.rosterWatchdogTimer.unref();
+			this.workflowSchedules = startWorkflowSchedules({ agentDir, log: (line) => this.log(line, "info") });
 			await this.ownership.updatePhase("owner");
 			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`, "info");
 			// A predecessor's restart, if this is one, is complete (its workers are adopted), and an earlier stop is over.
@@ -6512,6 +6516,8 @@ export class DaemonSupervisor {
 		this.shuttingDown = true;
 		this.clearIdleEvictionTimer();
 		this.clearRosterWatchdogTimer();
+		this.workflowSchedules?.stop();
+		this.workflowSchedules = undefined;
 		await this.idleEvictionSweep?.catch(() => undefined);
 		for (const cleanup of this.signalCleanupHandlers.splice(0)) {
 			await this.runCleanupStep("signal handler", cleanup);
@@ -6674,6 +6680,8 @@ export class DaemonSupervisor {
 		}
 		this.clearIdleEvictionTimer();
 		this.clearRosterWatchdogTimer();
+		this.workflowSchedules?.stop();
+		this.workflowSchedules = undefined;
 		await this.idleEvictionSweep?.catch(() => undefined);
 		if (closingReason) {
 			for (const client of this.clients) {

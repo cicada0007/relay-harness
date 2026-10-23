@@ -77,6 +77,7 @@ import {
 	type TaskBudgets,
 	type TaskPriority,
 	type TaskSuggestion,
+	type TaskWorkflow,
 	type TokenBuckets,
 	tryWord,
 	upstreamsOf,
@@ -868,10 +869,18 @@ export async function addPlannedTasks(input: {
 	after?: string | readonly string[];
 	priority?: TaskPriority;
 	turns?: number;
+	/** Each task's spend per attempt, in US dollars: a saved workflow's budget (D-97). */
+	usd?: number;
 	setUp?: PlanSetUp;
+	/** D-97: the saved workflow whose run the plan is. */
+	workflow?: TaskWorkflow;
 	now?: number;
 }): Promise<{ planId: string; ids: Map<string, string>; path: string; setUpId?: string }> {
 	const now = input.now ?? Date.now();
+	const budgets: Partial<TaskBudgets> = {
+		...(input.turns === undefined ? {} : { turns: input.turns }),
+		...(input.usd === undefined ? {} : { usd: input.usd }),
+	};
 	const planId = newPlanId(now);
 	const ids = new Map<string, string>();
 	const taskIds: string[] = [];
@@ -883,7 +892,8 @@ export async function addPlannedTasks(input: {
 				planId,
 				...(input.priority ? { priority: input.priority } : {}),
 				...(input.after === undefined ? {} : { dependsOn: input.after }),
-				...(input.turns === undefined ? {} : { budgets: { turns: input.turns } }),
+				...(Object.keys(budgets).length > 0 ? { budgets } : {}),
+				...(input.workflow ? { workflow: input.workflow } : {}),
 			},
 			now,
 		);
@@ -903,7 +913,8 @@ export async function addPlannedTasks(input: {
 				planId,
 				...(input.priority ? { priority: input.priority } : {}),
 				...(dependsOn === undefined ? {} : { dependsOn }),
-				...(input.turns === undefined ? {} : { budgets: { turns: input.turns } }),
+				...(Object.keys(budgets).length > 0 ? { budgets } : {}),
+				...(input.workflow ? { workflow: input.workflow } : {}),
 			},
 			now,
 		);
@@ -2370,7 +2381,7 @@ function formatAdded(task: Task, created: boolean): string {
 }
 
 /** The ceilings in force for the queue: the organization's policy over the repository's (D-56). */
-async function policyOf(queue: QueueFile): Promise<EffectivePolicy> {
+export async function policyOf(queue: QueueFile): Promise<EffectivePolicy> {
 	return effectivePolicy(await readOrgPolicy(), queue.policy, readTeamCeilings());
 }
 

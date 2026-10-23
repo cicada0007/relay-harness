@@ -168,7 +168,7 @@ export {
 	type TodoFile,
 	type TodoNote,
 } from "./first-task.js";
-export { hasOwnGate, taskCommands } from "./fix-command.js";
+export { hasOwnGate, taskCommands, workflowChecks } from "./fix-command.js";
 export {
 	type CommandOptions,
 	commandSucceeded,

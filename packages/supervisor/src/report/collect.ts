@@ -472,6 +472,10 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 				}
 			: {}),
 		...(options.showAdaptation && task.adaptation ? { adaptation: adaptationReasons(task.adaptation) } : {}),
+		// D-97: the saved workflow whose run made it.
+		...(typeof task.workflow?.name === "string" && typeof task.workflow.run === "string"
+			? { workflow: { name: task.workflow.name, run: task.workflow.run } }
+			: {}),
 	};
 }
 

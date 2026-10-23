@@ -20,9 +20,11 @@ import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import type { SettingsManager } from "../core/settings-manager.js";
 import { previewShare, SHARE_WORDS } from "../core/teaching/share.js";
 import { teachingEnabled } from "../core/teaching/switch.js";
+import { workflowsEnabled } from "../core/workflows/switch.js";
 import type { PanelLearning } from "./api-types.js";
 import { type AblationInput, measureAblation } from "./learning-ablation.js";
 import type { PanelState } from "./state.js";
+import { readWorkflowChanges } from "./workflows-view.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -76,6 +78,8 @@ export async function readLearningView(
 		...(gateOn ? gateView(harnessDir, learningSettings) : {}),
 		// D-94: reads only. What a send would carry, with every repository this machine works on kept out of it.
 		...(teachingEnabled() ? { share: { ...previewShare(agentDir, { repos }), words: [...SHARE_WORDS] } } : {}),
+		// D-97: the changes Relay proposes to saved workflows, one line each with Keep and Forget.
+		...(workflowsEnabled() ? { workflowChanges: await readWorkflowChanges(state, agentDir) } : {}),
 	};
 }
 

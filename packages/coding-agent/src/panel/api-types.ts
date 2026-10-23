@@ -291,6 +291,45 @@ export interface PanelQueueDetail {
 	queue: PanelQueue;
 	tasks: PanelTask[];
 	runs: PanelRunSummary[];
+	/** The repository's saved workflows (D-97). Absent unless they are switched on (RELAY_WORKFLOWS). */
+	workflows?: PanelWorkflows;
+}
+
+/** A repository's saved workflows (D-97), and the files in its workflows folder that are not workflows. */
+export interface PanelWorkflows {
+	rows: PanelWorkflow[];
+	broken: Array<{ file: string; problems: string[] }>;
+	/** Some workflow fires by itself, and nothing on this machine runs their scheduler. */
+	notFiring: boolean;
+}
+
+export interface PanelWorkflow {
+	name: string;
+	file: string;
+	description?: string;
+	/** When it runs, in words. */
+	trigger: string;
+	/** What each run does, in words. */
+	work: string;
+	/** When it fires next by itself, as an ISO time. */
+	nextRunAt?: string;
+	runs: number;
+	lastRun?: { run: string; at: number; outcome: "planned" | "nothing" | "refused" | "failed"; line: string };
+	/** The change Relay proposes to it, in one line, when one waits on the Learning page. */
+	waiting?: string;
+}
+
+/** A change Relay proposes to a saved workflow (D-97): one line with Keep and Forget, on the Learning page. */
+export interface PanelWorkflowChange {
+	id: string;
+	/** The queue's key, which Keep and Forget name. */
+	queue: string;
+	queueName: string;
+	workflow: string;
+	line: string;
+	/** The change to its file, as a unified diff. */
+	diff: string;
+	createdAt: number;
 }
 
 /** A run ended with `run.finished`, is being worked now, or stopped without finishing. */
@@ -1602,6 +1641,8 @@ export interface PanelLearning {
 	proposals?: PanelLessonProposal[];
 	/** "Share what Relay learned" (D-94). Absent unless teaching is switched on (RELAY_TEACHING). */
 	share?: PanelLearningShare;
+	/** Changes Relay proposes to saved workflows (D-97). Absent unless they are switched on (RELAY_WORKFLOWS). */
+	workflowChanges?: PanelWorkflowChange[];
 }
 
 /** One lesson exactly as a send would carry it, with this machine's own key for it and whether it went out before. */

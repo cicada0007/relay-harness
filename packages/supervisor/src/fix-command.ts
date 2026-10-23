@@ -29,7 +29,14 @@ import type { Task } from "./types.js";
  * The commands a task is verified by: the gates verified on this machine and, for a task chosen to fix a failing setup
  * command, that command after them. A command that is already a gate is not run twice.
  */
-export function taskCommands(commands: QueueCommands, task: Pick<Task, "fixes">): QueueCommands {
+export function taskCommands(commands: QueueCommands, task: Pick<Task, "fixes" | "workflow">): QueueCommands {
+	const withFix = fixCommands(commands, task);
+	// D-97: a saved workflow can add checks to its tasks, never take one away.
+	const added = workflowChecks(task).filter((command) => !withFix.gates.includes(command));
+	return added.length === 0 ? withFix : { ...withFix, gates: [...withFix.gates, ...added] };
+}
+
+function fixCommands(commands: QueueCommands, task: Pick<Task, "fixes">): QueueCommands {
 	const fix = commandToFix(task.fixes);
 	if (!fix || commands.gates.includes(fix.command)) {
 		return commands;
@@ -40,6 +47,18 @@ export function taskCommands(commands: QueueCommands, task: Pick<Task, "fixes">)
 		// The report reads JUnit counts for the test gates only, and this one is a test command's.
 		...(fix.field === "test" ? { tests: [...(commands.tests ?? []), fix.command] } : {}),
 	};
+}
+
+/** The commands a task's saved workflow adds to its checks (D-97). A queue file may be edited by hand, so only text counts. */
+export function workflowChecks(task: Pick<Task, "workflow">): string[] {
+	const checks = task.workflow?.checks;
+	return Array.isArray(checks)
+		? [
+				...new Set(
+					checks.filter((command): command is string => typeof command === "string" && command.trim() !== ""),
+				),
+			]
+		: [];
 }
 
 /** Whether a task brings a gate of its own (REPO-12): it was chosen to fix a failing setup command. */

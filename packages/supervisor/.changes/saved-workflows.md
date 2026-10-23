@@ -1,0 +1,1 @@
+- Added a task's saved workflow: a task keeps the workflow and run that made it, is checked with the checks the workflow adds, opens its pull request as a draft when the workflow asks, and its report names the workflow.
