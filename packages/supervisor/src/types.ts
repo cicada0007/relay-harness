@@ -200,6 +200,11 @@ export interface Task {
 	setsUp?: boolean;
 	/** What Relay's setup found on the set-up task's verified commit: the checks of every task built on it (D-84). */
 	setUpChecks?: SetUpChecks;
+	/**
+	 * The Relay release and lessons the task started with (D-88), pinned when its first attempt starts. Every later
+	 * attempt is checked against it. A person's retry clears it, so the next attempt is pinned again.
+	 */
+	release?: TaskRelease;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
@@ -221,6 +226,73 @@ export interface SetUpChecks {
 	/** The JUnit file each test command writes, as a blueprint's `junit` (D-45). */
 	junit: Record<string, string>;
 	workingDirectory?: string;
+}
+
+/**
+ * THE RELAY RELEASE A TASK STARTED WITH (D-88): base plus overlay. The engine stores and compares it; what it names is
+ * the runner's. Two pins with the same `id` are the same release.
+ */
+export interface TaskRelease {
+	/** A short hash of the version, build, catalogue and lessons below. */
+	id: string;
+	/** Relay's version, as `relay --version` says it. */
+	version: string;
+	/** The build Relay names itself with: the git description its bundle was built from, or `release-<version>`. */
+	build: string;
+	/** The model catalogue the process loaded: the bundled one alone, or with the last good download. */
+	catalog: { source: "bundled" | "downloaded"; pricesAsOf: string; sha256?: string };
+	/** The lessons the task's sessions are given, read in the learning arm the task runs in (TEAM-15). */
+	lessons: {
+		count: number;
+		/** SHA-256 of the lessons as they are given, which also names the file that keeps them. */
+		sha256: string;
+		/** The lessons' hash as the learning gate names a set (`sha256:…`), comparable with its `listActiveLessons`. */
+		hash: string;
+		mode: string;
+	};
+	/** What the catalogue said about the task's model when the task started. */
+	model?: PinnedModelEntry;
+	pinnedAt: number;
+	/** The attempt it was pinned for. */
+	attempt: number;
+	/** Each attempt that started on a different release. Recorded whatever the switch says. */
+	mismatches?: ReleaseMismatch[];
+	/** The plain sentence the task is held with, while it is held for a different release. */
+	held?: string;
+}
+
+/** The catalogue's word on one model as a task started with it (D-88): only what a catalogue may set (D-65). */
+export interface PinnedModelEntry {
+	provider: string;
+	id: string;
+	fields: Readonly<Record<string, unknown>>;
+}
+
+/** An attempt of a task that started on a release other than the one the task was pinned to (D-88). */
+export interface ReleaseMismatch {
+	attempt: number;
+	at: number;
+	version: string;
+	build: string;
+}
+
+/** Why this process may not run a task's next attempt with what it was pinned to (D-88). */
+export interface ReleaseCheck {
+	/** One plain sentence, the task's parked reason while it is held. */
+	reason: string;
+	/** The release this process runs, when that is what differs. It is recorded on the task. */
+	running?: { version: string; build: string };
+}
+
+/**
+ * Pins each task to the release it started with (D-88). `pin` is asked once per task, when its first attempt starts,
+ * after routing, so the task's model and learning arm are fixed; `check` before every attempt after that. While
+ * `enforced` is false, pins and mismatches are only recorded on the task, and nothing a person sees changes.
+ */
+export interface ReleasePinning {
+	readonly enforced: boolean;
+	pin(task: Task, attempt: number): Promise<TaskRelease>;
+	check(task: Task, release: TaskRelease): ReleaseCheck | undefined;
 }
 
 export interface RepoIdentity {

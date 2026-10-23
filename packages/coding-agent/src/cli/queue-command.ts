@@ -133,6 +133,13 @@ import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } 
 import { ensureRuntime, runInstall } from "../core/queue/runtime-check.js";
 import { sandboxImageSeen, startSandboxImage } from "../core/queue/sandbox-image.js";
 import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
+import {
+	currentCatalogIdentity,
+	pinTaskReleaseEnabled,
+	QueueReleasePinning,
+	runningRelease,
+	withoutUnshownRelease,
+} from "../core/queue/task-release.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
@@ -328,6 +335,8 @@ export async function writeRunReport(input: {
 		readLearning: async (task) => readTaskLearning(task.sessionFile, input.startedAt),
 		// D-71: a run that ended with the machine waiting for a sign-in says so first; the next run waits for it.
 		...signInNeedsYou(),
+		// D-88: the Release line, while the pinning's switch is on.
+		...(pinTaskReleaseEnabled() ? { showRelease: true } : {}),
 	});
 }
 
@@ -980,7 +989,8 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 			repo: queue.repo,
 			baseBranch: queue.baseBranch,
 			running: run?.pid ?? null,
-			tasks: orderedTasks(queue.tasks),
+			// D-88: a task's pin is a record the listing shows only while the pinning's switch is on.
+			tasks: orderedTasks(queue.tasks).map((task) => withoutUnshownRelease(task)),
 		};
 		console.log(JSON.stringify(listing, null, 2));
 		return 0;
@@ -1672,6 +1682,8 @@ async function runForeground(
 		const usageReporter = new QueueUsageReporter((usage) =>
 			reportSessionUsageInBackground({ agentDir: getAgentDir(), settingsManager: services.settingsManager, usage }),
 		);
+		// D-88: every task is pinned to the release and lessons it started with; held to them only while the switch is on.
+		const pinning = new QueueReleasePinning({ queueDir: dir, agentDir: getAgentDir() });
 		const runner = new QueueTaskRunner({
 			sessionDir: join(dir, "sessions"),
 			log,
@@ -1686,6 +1698,7 @@ async function runForeground(
 				// D-80: the release's wall clock per attempt, which no layer below raises.
 				...(policy.maxMinutesPerTask ? { minutes: policy.maxMinutesPerTask.value } : {}),
 			}),
+			release: pinning,
 		});
 		// D-69: a runner the blueprint names takes the sandbox's place; `sandboxChecks` decides only without one.
 		const ownRunner = runnerChecks({ identity, dir, blueprint, plan });
@@ -1774,6 +1787,11 @@ async function runForeground(
 			// PRO-01: a run nobody is at a terminal for is listed with the machine's schedules, by this mark.
 			...(startedUnattended ? { unattended: true } : {}),
 			...runPolicyManifest(policy, teamPolicyVersion),
+			// D-88: the Relay this run is and the model catalogue it loaded. Each task's lessons are pinned on the task.
+			release: {
+				...runningRelease(),
+				catalog: currentCatalogIdentity(getAgentDir()),
+			},
 		});
 		eventsStarted = true;
 		// LOGIN_PLAN §3 P3: an unattended run starts the sandbox image now, and checks here until it is ready.
@@ -1821,6 +1839,7 @@ async function runForeground(
 			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
 			...(learningAblation ? { learningAblation: true } : {}),
 			...(setUp ? { setUp } : {}),
+			release: pinning,
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,

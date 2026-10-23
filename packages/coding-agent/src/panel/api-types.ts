@@ -1547,6 +1547,35 @@ export interface PanelLearningEntry {
 	createdAt?: string;
 	updatedAt?: string;
 	version?: number;
+	/** With the learning gate on: whether sessions use it (D-90). Absent with the gate off, when all of them are used. */
+	inUse?: boolean;
+}
+
+/**
+ * One lesson as the "What Relay learned" list shows it (D-90): one line, and Keep or Forget when it waits on the person.
+ * Personal: it is this machine's, and nothing of it leaves the machine.
+ */
+export interface PanelLessonProposal {
+	id: string;
+	/** `memory:build_command`: the entry it is about. */
+	key: string;
+	title: string;
+	status: "held" | "live" | "refused" | "replaced" | "removed" | "forgotten" | "expired";
+	/** Why, in the words of what proposed it. */
+	why: string;
+	/** Where it came from, in one line: what proposed it, its session and its task. */
+	source: string;
+	/** `provider/model-id`, or `unknown`. */
+	model: string;
+	tainted: boolean;
+	/** What made it tainted, in one line; "clean" when nothing did. */
+	taint: string;
+	/** The gate's answer in one line: why it waits, or that its checks passed and whether it was replayed. */
+	gate: string;
+	createdAt: number;
+	expiresAt: number;
+	canKeep: boolean;
+	canForget: boolean;
 }
 
 export interface PanelLearning {
@@ -1566,6 +1595,10 @@ export interface PanelLearning {
 	/** Refinements the queue's task sessions recorded, per repository, in the last 30 days. */
 	queueLearning: Array<{ key: string; name: string; writes: number }>;
 	ablation: PanelLearningAblation;
+	/** Safe local learning (D-90). With the gate off, `on` is false and there are no proposals. */
+	gate?: { on: boolean; waiting: number; sessionUsd: number; dayUsd: number; replayCapUsd: number };
+	/** "What Relay learned": the lessons waiting on the person first, then those in use, newest first. */
+	proposals?: PanelLessonProposal[];
 }
 
 /**
@@ -1836,6 +1869,18 @@ export interface SelfDoing extends SelfSourced {
 	turn?: number;
 	/** False when the run working it stopped: the task carries on when the queue runs again. */
 	working: boolean;
+	/** The Relay release and lessons the task was pinned to (D-88); absent while that switch is off. */
+	release?: SelfRelease;
+}
+
+/** The release a task was pinned to when it started (D-88), from the queue file. */
+export interface SelfRelease extends SelfSourced {
+	version: string;
+	build: string;
+	/** `hash` is the lessons' hash as the learning gate names a set; `sha256` names the file that keeps them. */
+	lessons: { count: number; sha256: string; hash: string };
+	/** Attempts that started on a different release. */
+	mismatches: number;
 }
 
 export interface SelfNeed extends SelfSourced {
@@ -1889,6 +1934,11 @@ export interface SelfSuggestion extends SelfSourced {
 export interface SelfKnows extends SelfSourced {
 	/** What refine has saved on this machine. Lessons hold for every project here, not this one alone. */
 	lessons: SelfLesson[];
+	/**
+	 * With the learning gate on (D-90): lessons that wait on the person, one line each, with what Keep and Forget act on.
+	 * Absent with the gate off.
+	 */
+	waiting?: Array<{ id: string; title: string; why: string; gate: string; source: string }>;
 }
 
 export interface SelfLesson {

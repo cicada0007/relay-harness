@@ -45,10 +45,12 @@ import {
 	unquarantineQueue,
 } from "../core/fleet/actions.js";
 import { changeRemote, type RemoteAgentControl } from "../core/fleet/remote.js";
+import { forgetProposal, keepProposal } from "../core/learning/proposals.js";
 import type { PushPorts } from "../core/queue/contract.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
 import { forgetLearningEntry, restoreLearningSnapshot, snapshotLearning } from "../core/refinement/learning-store.js";
+import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import { buildSelfRecord, type SelfMemory } from "../core/self/self-record.js";
 import type {
 	ControlCommandView,
@@ -1209,6 +1211,17 @@ async function learningRoute(services: RouteServices, method: string, rest: stri
 		case "resume": {
 			await setLearningEnabled(setup.settingsManager, rest[0] === "resume");
 			await audit.append(`learning.${rest[0]}`);
+			return view();
+		}
+		// D-90: Keep and Forget on one line of "What Relay learned".
+		case "keep":
+		case "forget-lesson": {
+			const id = text(body.id, "id");
+			const harnessDir = getGlobalHarnessStateDir(agentDir);
+			const lesson = await refusedAsync(async () =>
+				rest[0] === "keep" ? keepProposal(harnessDir, id) : forgetProposal(harnessDir, id),
+			);
+			await audit.append(`learning.${rest[0]}`, id, { key: lesson.key, status: lesson.status });
 			return view();
 		}
 	}

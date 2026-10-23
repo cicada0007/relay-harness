@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 1,
-	"hash": "41a620f1ec3732570520bb231000cd1a0c68d12da76354d5f09ebaab9046c473",
+	"version": 2,
+	"hash": "7da56b476aef08e0e56948926724df2d97dfce3ff2f286ce775bb2e834b70a4a",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -458,12 +458,12 @@
 			{
 				"id": "parked-upstream",
 				"decision": "D-74",
-				"words": "A task built on a parked task of its own plan builds on that task's upstream instead; one built on a parked task outside its plan, or on one that is gone, is parked too.",
+				"words": "A task built on a parked task of its own plan builds on that task's upstream instead; one built on a parked task outside its plan, or on one that is gone, is parked too. A task built on one held for a different release of Relay (D-88) waits for it.",
 				"code": {
 					"file": "packages/supervisor/src/store.ts",
 					"symbol": "settleOrphanedDependents"
 				},
-				"sha256": "9874609a0ac6aec8792e775ac54f7d022a17de48b0735a0f9dcb11f9045af95c"
+				"sha256": "d278ad5efee38dfcabe30bbb54688f26728b91da8157f50db5e035882b193ecf"
 			},
 			{
 				"id": "plan-chain",

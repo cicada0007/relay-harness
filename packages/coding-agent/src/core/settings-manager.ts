@@ -35,6 +35,20 @@ export interface AutoRefineSettings {
 	cooldownMs?: number; // default: 20 minutes
 }
 
+/**
+ * Safe local learning (D-90). Read from the global settings file only: a repository's settings can neither turn the gate
+ * off nor give learning more to spend.
+ */
+export interface LearningSettings {
+	proposals?: boolean; // default: false. On: a new or changed lesson is a proposal, used only once it passes the gate
+	sessionUsd?: number; // default: 0.25. Learning's own ceiling per session, with proposals on
+	dayUsd?: number; // default: 1. Learning's own ceiling per UTC day on this machine, with proposals on
+	replay?: {
+		capUsd?: number; // default: 0, which means no replay. Replay runs only under a cap given here
+		tasks?: number; // default: 5. How many recorded tasks a proposal is replayed against
+	};
+}
+
 export interface ProviderRetrySettings {
 	timeoutMs?: number; // SDK/provider request timeout in milliseconds
 	maxRetries?: number; // SDK/provider retry attempts
@@ -175,6 +189,7 @@ export interface Settings {
 	theme?: string;
 	compaction?: CompactionSettings;
 	autoRefine?: AutoRefineSettings;
+	learning?: LearningSettings;
 	agentTraces?: AgentTracesSettings;
 	telemetry?: TelemetrySettings;
 	branchSummary?: BranchSummarySettings;
@@ -1115,6 +1130,14 @@ export class SettingsManager {
 				typeof cooldownMs === "number" && Number.isFinite(cooldownMs) ? cooldownMs : 20 * 60_000,
 			),
 		};
+	}
+
+	/**
+	 * Safe local learning's settings (D-90), from the global settings file alone. The switch is off unless that file
+	 * turns it on; an unreadable number falls back to its default.
+	 */
+	getLearningSettings(): LearningSettings {
+		return structuredClone(this.globalSettings.learning ?? {});
 	}
 
 	/** Turns automatic refinement on or off globally, keeping its other settings. */

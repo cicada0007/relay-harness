@@ -184,6 +184,33 @@ or in settings:
 }
 ```
 
+### Safe local learning
+
+Off by default (D-90). With `learning.proposals` on, a lesson refine wants to save for every session on this machine is
+a proposal first: it goes live at once when its session read nothing untrusted and it passes the checks (no secret, no
+instruction to skip checks, lift limits or send data away, not too long, not a change to a lesson you kept), and
+otherwise waits as one line with Keep and Forget on the panel's Learning page. Learning's model calls spend from their
+own ceilings, and in a queue task they count as the task's spend. Read from the global settings file only.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `learning.proposals` | boolean | `false` | Lessons become proposals that pass the local gate before any session uses them. `RELAY_LEARNING_PROPOSALS=1` turns it on for one process |
+| `learning.sessionUsd` | number | `0.25` | Learning's ceiling per session, in dollars |
+| `learning.dayUsd` | number | `1` | Learning's ceiling per UTC day on this machine, in dollars |
+| `learning.replay.capUsd` | number | `0` | Replay a lesson against recent verified tasks before it passes, spending at most this. `0` means no replay, and the gate says "not replayed" |
+| `learning.replay.tasks` | number | `5` | How many recent verified tasks a lesson is replayed against |
+
+```json
+{
+  "learning": {
+    "proposals": true,
+    "sessionUsd": 0.25,
+    "dayUsd": 1,
+    "replay": { "capUsd": 0.2, "tasks": 5 }
+  }
+}
+```
+
 ### Branch Summary
 
 | Setting | Type | Default | Description |

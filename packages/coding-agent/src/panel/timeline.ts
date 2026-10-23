@@ -122,6 +122,20 @@ export function describeEvent(event: PanelEvent): string {
 				? `Set the project up: the tasks after it are checked with ${checks.join(", then ")}`
 				: "Set the project up so every change can be tested";
 		}
+		// D-88: the release a task was pinned to, and a task held for another, while RELAY_PIN_TASK_RELEASE is on.
+		case "release.pinned": {
+			const lessons =
+				event.lessons && typeof event.lessons === "object"
+					? num((event.lessons as Record<string, unknown>).count)
+					: undefined;
+			return text(event.version)
+				? `Pinned to Relay ${text(event.version)}${text(event.build) ? ` (${text(event.build)})` : ""}${lessons === undefined ? "" : ` with ${lessons} ${lessons === 1 ? "lesson" : "lessons"}`}, for every attempt`
+				: "Pinned to the release of Relay it started on, for every attempt";
+		}
+		case "release.held":
+			return text(event.reason)
+				? `Held: ${firstLine(text(event.reason))}`
+				: "Held: it started on another release of Relay";
 		case "quota.tick":
 			return `Sandbox minutes: ${num(event.taskMinutes) ?? 0} of ${num(event.taskLimit) ?? DASH} for the task, ${num(event.dayMinutes) ?? 0} of ${num(event.dayLimit) ?? DASH} today`;
 		case "review.final":
