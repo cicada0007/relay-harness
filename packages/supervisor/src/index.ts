@@ -375,6 +375,7 @@ export {
 } from "./services.js";
 export {
 	bringsChecks,
+	buildsOnSetUp,
 	checkSetUp,
 	foundChecksOf,
 	isEmptyProject,

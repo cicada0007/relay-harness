@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+	buildsOnSetUp,
 	clonePathFor,
 	defaultBaseBranch,
 	foundChecksOf,
@@ -390,17 +391,7 @@ export async function readWindowPlan(
 /** The queue's set-up task that a task of the plan builds on, directly or through others (D-84). */
 function setUpBuiltOn(file: QueueFile, planned: readonly Task[]): Task | undefined {
 	const setUp = setUpTaskOf(file);
-	if (!setUp) return undefined;
-	const byId = new Map(file.tasks.map((task) => [task.id, task]));
-	const buildsOn = (task: Task): boolean => {
-		const seen = new Set<string>();
-		for (let id = task.dependsOn; id !== undefined && !seen.has(id); id = byId.get(id)?.dependsOn) {
-			if (id === setUp.id) return true;
-			seen.add(id);
-		}
-		return false;
-	};
-	return planned.some(buildsOn) ? setUp : undefined;
+	return setUp && planned.some((task) => buildsOnSetUp(file, task)) ? setUp : undefined;
 }
 
 async function newestPlan(queueDir: string, since: number): Promise<PlanRecord | undefined> {

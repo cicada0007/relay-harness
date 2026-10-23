@@ -52,6 +52,7 @@ import { checkScope, describeScopeViolations } from "./scope.js";
 import type { DockerRunner } from "./services.js";
 import {
 	bringsChecks,
+	buildsOnSetUp,
 	checkSetUp,
 	isSetUpTask,
 	SET_UP_PARKED_REASON,
@@ -310,7 +311,10 @@ async function checkGatelessRun(options: SupervisorOptions, log: (line: string) 
 			"The blueprint has no test, lint or build command, so no task could be verified. Add at least one to .relay/blueprint.yaml.",
 		);
 	}
-	const waiting = tasks.filter((task) => task.status === "queued" && !brings(task)).length;
+	// A task built on a set-up task waits for that task, not for a check: it runs once that task is verified.
+	const waiting = tasks.filter(
+		(task) => task.status === "queued" && !brings(task) && !(options.setUp && buildsOnSetUp(queue, task)),
+	).length;
 	const others =
 		waiting > 0
 			? `; ${waiting === 1 ? "1 other task waits" : `${waiting} other tasks wait`} in the queue for a check`
@@ -634,8 +638,9 @@ async function runAttempt(
 					failure = describeScopeViolations(violations, `commit ${head.slice(0, 12)}`);
 				} else {
 					// D-84: a new project's set-up task is checked by Relay's setup on its commit, not by checks it has none of.
+					// Where the project has checks of its own, it is held to them like any task.
 					const verification =
-						options.setUp && isSetUpTask(task)
+						options.setUp && isSetUpTask(task) && options.commands.gates.length === 0
 							? await verifySetUp(options, task, head, commandOptions, log)
 							: await verifyCommit(options, task, attempt, head, base, commandOptions);
 					signal?.throwIfAborted();

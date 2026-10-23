@@ -165,6 +165,19 @@ export function setUpChecksFor(
 	return undefined;
 }
 
+/** Whether the task builds on a set-up task, directly or through the tasks between, whatever that task's state. */
+export function buildsOnSetUp(queue: Pick<QueueFile, "tasks">, task: Pick<Task, "id" | "dependsOn">): boolean {
+	const seen = new Set<string>([task.id]);
+	for (let id = task.dependsOn; id !== undefined && !seen.has(id); ) {
+		seen.add(id);
+		const upstream = queue.tasks.find((candidate) => candidate.id === id);
+		if (!upstream) return false;
+		if (isSetUpTask(upstream)) return true;
+		id = upstream.dependsOn;
+	}
+	return false;
+}
+
 /** A new project's set-up task, while its switch is on (D-84). */
 export interface SetUpOptions {
 	/**
