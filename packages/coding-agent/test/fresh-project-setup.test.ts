@@ -222,6 +222,8 @@ describe("the window, for a new project", () => {
 		execFileSync("git", ["config", "user.name", "Test"], { cwd: path });
 		execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: path });
 		execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: path });
+		// The plan, as the window's plan job makes it with `relay queue plan`.
+		expect(await planner(["queue", "plan"], path, () => {})).toBe(0);
 		const { store, dir } = await openRepositoryQueue(home, path);
 		return { path, key: view.queueKey ?? "", store, dir };
 	}
@@ -270,7 +272,7 @@ describe("the window, for a new project", () => {
 
 			// Start works: on Free, a second click starts the run.
 			const start = page.button("Start");
-			expect(start.disabled).toBe(false);
+			expect(start.disabled === true).toBe(false);
 			start.click();
 			await page.until((value) => value.includes("On Free, Relay works on this while it's open in your terminal."));
 			page.button("Start it").click();

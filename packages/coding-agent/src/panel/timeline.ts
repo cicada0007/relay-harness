@@ -113,6 +113,15 @@ export function describeEvent(event: PanelEvent): string {
 				? `Could not try ${command} on ${branch}${detail ? `: ${detail}` : ""}`
 				: `${command} still fails on ${branch}${detail ? ` (${detail})` : ""}, so it is still not a gate`;
 		}
+		case "setup.found": {
+			// D-84: what Relay's setup found on a new project's set-up task's commit; the tasks built on it are checked with it.
+			const checks = [event.test, event.lint, event.build].flatMap((list) =>
+				Array.isArray(list) ? list.map(text).filter(Boolean) : [],
+			);
+			return checks.length > 0
+				? `Set the project up: the tasks after it are checked with ${checks.join(", then ")}`
+				: "Set the project up so every change can be tested";
+		}
 		case "quota.tick":
 			return `Sandbox minutes: ${num(event.taskMinutes) ?? 0} of ${num(event.taskLimit) ?? DASH} for the task, ${num(event.dayMinutes) ?? 0} of ${num(event.dayLimit) ?? DASH} today`;
 		case "review.final":

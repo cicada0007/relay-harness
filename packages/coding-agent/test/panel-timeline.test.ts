@@ -186,6 +186,14 @@ const SAMPLES: Record<string, PanelEvent> = {
 		where: "sandbox sbx-1",
 		taskId: "t0001",
 	}),
+	"setup.found": at("setup.found", {
+		attempt: 1,
+		commit: "0123456789abcdef0123456789abcdef01234567",
+		initialize: [],
+		test: ["npm run test"],
+		lint: [],
+		build: [],
+	}),
 	"check.artifact": at("check.artifact", {
 		attempt: 2,
 		command: "npx playwright test",
