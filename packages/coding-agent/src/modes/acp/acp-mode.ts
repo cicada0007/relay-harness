@@ -9,7 +9,7 @@ import { APP_NAME, APP_TITLE, VERSION } from "../../config.js";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.js";
 import type { AgentAutonomousStatus } from "../../core/autonomous.js";
 import { takeOverStdout, writeRawStdout } from "../../core/output-guard.js";
-import { spendGateRefusalLines, spendRunDecision } from "../../core/relay-account/spend.js";
+import { spendGateRefusalLines, spendRunVerdict } from "../../core/relay-account/spend.js";
 import { InProcessAgentConnection } from "../agent-connection/in-process-agent-connection.js";
 import type {
 	AgentConnection,
@@ -858,10 +858,11 @@ export async function runAcpModeWithConnection(
 			}
 			if (entry.abort) throw new Error("A prompt turn is already running for this ACP session");
 			// D-71: an editor's person is there, so a new prompt waits for a sign-in once this machine has done $20 of
-			// work; the editor shows the two lines.
-			if (spendRunDecision(true) === "refuse") {
+			// work (or at once, with sign in first on: D-81); the editor shows the two lines.
+			const verdict = spendRunVerdict(true);
+			if (verdict.decision === "refuse") {
 				// ACP's own "authentication required" code, with the two lines as the message the editor shows.
-				throw new acp.RequestError(-32000, spendGateRefusalLines().join("\n"), {
+				throw new acp.RequestError(-32000, spendGateRefusalLines(verdict.rule).join("\n"), {
 					reason: "spend-gate",
 					command: `${APP_NAME} login`,
 				});

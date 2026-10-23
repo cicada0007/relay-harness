@@ -1776,6 +1776,29 @@ Decided 23 Oct 2026, step 1.6 of the build plan. Built so that nothing changes: 
 - The installer does not check the list, so it can still install a withdrawn version that `stable` names. Withdrawing a version does not move `stable`; the fix has to be released, or `stable` moved back, as well.
 - No list has been published, and no real key has signed one.
 
+### D-81 Sign in first
+
+Decided 23 Oct 2026 by the founder, step 2.3 of the build plan: a new person signs in to Relay before anything else. Built switched off: nothing changes for anyone until the founders turn it on.
+
+**Context.** Since D-71, Relay asks for a free account only once a machine has done $20 of model work, and first run's Relay account step says "You don't need one to start". Most people never reach $20, so most machines are never signed in, and nobody can be reached. The founder chose to ask first. The website's half (relayevals.com/device offering GitHub, Google and Agent ID) is being built separately; the terminal uses the same device flow it already has.
+
+**Decision.**
+- **THE SWITCH: `RELAY_SIGN_IN_FIRST`.** `1` turns it on and `0` off; unset takes `SIGN_IN_FIRST_DEFAULT` in `core/relay-account/sign-in-first.ts`, which is `false`. Off, D-71 is the only rule and every screen, line and count is what it was. A local switch, the way D-78, D-79 and D-80 are built, and not the hourly catalogue's: the catalogue's switches can only turn something off (D-65's `claudePlan.enabled`), and turning this on is the founders' release decision, made once the website's half is live.
+- **It supersedes D-71's "only after $20" while it is on.** A machine that is not signed in is asked before any work instead. D-71 stays in force beside it, and the stricter of the two decides (`spendGateState`): a machine D-71 already holds at $20 stays held, and of two graces the earlier end wins. Its heads-up at $15 does not show during the seven days.
+- **A new person** is asked at once. First run opens on the Relay account (`onboardingSteps(signedIn, signInFirst)`), with the welcome and the counts notice on it: "First, sign in to Relay. It's free, and you can use GitHub, Google or Agent ID. Then you'll connect a model." Then connect a model, choose one, the spend cap and the last screen, as before; a provider already there goes straight to choosing a model. Not now, Esc and a sign-in that failed or was stopped go on to connecting a model, so the step is never a dead end; the first new prompt then waits for the sign-in, saved and sent afterwards, exactly as D-71's gate does at $20, in its own words ("Sign in to Relay", "[Enter] Sign in").
+- **Somebody who already uses Relay** keeps working for D-71's seven days, with its reminder at most once a day after a reply ("Relay now asks everyone to sign in. You can keep working on this Mac until <day>. ..."), and the footer says "sign in to Relay by <day>". After that, a new prompt waits for the sign-in. Work in progress always finishes: as in D-71, only a new prompt, a new `relay -p`, an ACP prompt, an SDK program's `prompt()` and a new queue run are asked.
+- **Who is new is settled once.** The first start with the switch on, not signed in, records the machine's place in the ledger after the one-time backfill settles (`noteSignInFirst`): `signInFirstSince`, and for a machine that already used Relay `signInFirstGraceUntil`, seven days on. Already used means first run was settled, the ledger had spend, or the backfill found past sessions, all read as the process starts, so this start's own first run cannot change it. `relay -p` waits for that record (the backfill runs once ever, three seconds at most) before it is asked. Until a machine's place is recorded, D-71 alone decides, so nothing is held up by a record not yet written.
+- **Offline, nobody at the terminal, or CI**: as D-71. Offline (the catalogue's last attempt failed), nothing is held up and the chat says so once. With nobody there, and in RPC mode, one line on stderr ("Relay: this machine is not signed in. Run relay login at a terminal. Not blocking, since no one is at this terminal.") and the run goes on. At a terminal, `relay -p` stops with "Sign in to Relay first. It's free and takes a minute." and exit code 5.
+- **Nothing new is sent.** The device flow sends the reasons it already has (`first-run` from first run, `spend-gate` from the gate, `grace` from the reminder), and the counts are D-72's names and codes: `relay.gate` ASKED, REMINDER and NOT_NOW also count the sign-in-first gate while it is on. A machine that is not signed in still sends only the anonymous counts.
+
+**Where code reality changed the plan.**
+- **A machine whose model is already set up** (a key in the environment) skips first run today, and still does; its first prompt asks for the sign-in instead.
+- **`relay login --help` and `/account login`** say "asked for before you start" and "GitHub, Google or Agent ID" only while the switch is on.
+- **A queue run or SDK program on a machine that never started `relay`** has no record yet and follows D-71 until a start makes one.
+- **A running daemon keeps the switch it started with** for its own check-ins, as it keeps its other environment (D-72).
+
+**Not done.** The sign-in screens were not seen in a real terminal, and the website's GitHub, Google and Agent ID choices are not live: the device flow is the one `relay login` uses today. The founder tests it end to end before the switch's default changes.
+
 ### D-82 Typing `relay` opens a Relay window at a desktop
 
 Decided 23 Oct 2026 by the founders, steps 2.4 and 2.6 of the build plan (decision D2: the first run and Home in a window). Built switched off: nothing changes for anyone until the founders turn it on.

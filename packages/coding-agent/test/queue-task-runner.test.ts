@@ -379,7 +379,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 			["blocked", 1],
 			["blocked", 1],
 		]);
-		expect(saved?.parkedReason).toContain("The agent reported it is blocked: The service cannot be reached.");
+		expect(saved?.parkedReason).toContain("Waiting on you: The service cannot be reached.");
 		expect(readFileSync(saved?.sessionFile ?? "", "utf8")).toContain(
 			"Your BLOCKED.md was taken out of the branch, and this attempt is your second look.",
 		);
@@ -1290,7 +1290,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(summary, saved?.lastFailure).toMatchObject({ parked: 1, retried: 0 });
 		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["stuck", 3]]);
 		expect(saved?.parkedReason).toBe(
-			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (attempt 1 of 2)",
+			"The agent was stuck and its model judged that the task cannot be finished: The service it needs can never be reached. (first try)",
 		);
 		expect(questions).toHaveLength(1);
 		expect(questions[0]).toContain("3 turns in a row without a tool call");
@@ -1315,7 +1315,7 @@ describe("QueueTaskRunner driving real headless sessions", () => {
 		expect(questions).toHaveLength(1);
 		expect(saved?.history.map((entry) => [entry.outcome, entry.turns])).toEqual([["stuck", 6]]);
 		expect(saved?.parkedReason).toBe(
-			"The agent was still stuck after a fresh start: 3 turns in a row without a tool call. (attempt 1 of 2)",
+			"The agent was still stuck after a fresh start: 3 turns in a row without a tool call. (first try)",
 		);
 		expect(sessionFiles()).toHaveLength(2);
 		const fresh = readFileSync(saved?.sessionFile ?? "", "utf8");

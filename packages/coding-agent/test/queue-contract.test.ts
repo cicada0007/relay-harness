@@ -543,7 +543,7 @@ describe("the first result (REPO-12)", () => {
 		});
 
 		expect(branchOnly).toContain("  branch        relay/fix-it (a branch only: origin is not a GitHub repository)");
-		expect(parked[0]).toBe("First result: t0001 Fix it was parked: Gate `npm test` exited 1 (attempt 2 of 2).");
+		expect(parked[0]).toBe("First result: t0001 Fix it was set aside: Gate `npm test` exited 1 (attempt 2 of 2).");
 		expect(parked).toContain(
 			"  spent         $7.00 on your provider account over 0 turns; the spend budget bound: it reached $5.00",
 		);

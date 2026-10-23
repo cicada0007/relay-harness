@@ -52,6 +52,13 @@ function relayStepSubtitle(machine: MachineWord): string {
 	return `You don't need one to start. Relay is free. Once you've done $20 of work on this ${machine}, we'll ask you to sign in with GitHub. Or do it now and never think about it again.`;
 }
 
+/** What the Relay account step says when it comes first (D-81): sign in, then connect a model. */
+export const SIGN_IN_FIRST_SUBTITLE =
+	"First, sign in to Relay. It's free, and you can use GitHub, Google or Agent ID. Then you'll connect a model.";
+
+/** The first step's title when the Relay account comes first, and the welcome is on it. */
+export const CONNECT_AFTER_SIGN_IN_TITLE = "Connect a model";
+
 /**
  * The rows after the sign-ins on the first list: the API key (D-64), after every subscription and never pre-selected,
  * then Skip, which puts first run off rather than failing it.
@@ -168,6 +175,11 @@ export interface OnboardingMenuOptions {
 	readySummary: OnboardingReadySummary;
 	/** The steps this run walks, in order: every one unless the caller leaves the Relay account out. */
 	steps?: ReadonlyArray<OnboardingStep>;
+	/**
+	 * Sign in first (D-81): the Relay account is the first step and carries the welcome; connecting a model follows.
+	 * Set only when `steps` starts with "relay".
+	 */
+	signInFirst?: boolean;
 	initialStep: OnboardingStep;
 	getRows?: () => number;
 	requestRender: () => void;
@@ -226,13 +238,15 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 	constructor(private readonly options: OnboardingMenuOptions) {
 		super();
 		this.activeStep = options.initialStep;
+		const steps = options.steps ?? ONBOARDING_STEPS;
+		const signInFirst = options.signInFirst === true;
 		// Opening part-way (resumed, or with a provider already there) means the steps before it were done. Not the Relay
 		// account: a machine still on the bar was not signed in, so that step was skipped, not done.
-		for (const step of ONBOARDING_STEPS.slice(0, ONBOARDING_STEPS.indexOf(options.initialStep))) {
+		for (const step of steps.slice(0, Math.max(0, steps.indexOf(options.initialStep)))) {
 			if (step !== "relay") this.completed.add(step);
 		}
 		const stepBar = new OnboardingStepBar(
-			options.steps ?? ONBOARDING_STEPS,
+			steps,
 			() => this.activeStep,
 			(step) => this.completed.has(step),
 		);
@@ -256,9 +270,10 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 				getRows: options.getRows,
 				header: stepBar,
 				getHeaderRows,
-				// The welcome line, and what the rows below say: a subscription first, an API key as the last way in.
-				title: firstRunWelcome(VERSION),
-				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""} ${tabKey} for every provider.${options.welcomeNotice ? `\n\n${options.welcomeNotice}` : ""}`,
+				// The welcome line, and what the rows below say: a subscription first, an API key as the last way in. With sign in
+				// first, the welcome was on the step before.
+				title: signInFirst ? CONNECT_AFTER_SIGN_IN_TITLE : firstRunWelcome(VERSION),
+				subtitle: `Sign in to a model provider to get started. ${NEVER_BILLS_FOR_MODELS}${options.noBrowserSubtitle ? ` ${options.noBrowserSubtitle}` : ""} ${tabKey} for every provider.${options.welcomeNotice && !signInFirst ? `\n\n${options.welcomeNotice}` : ""}`,
 				searchPlaceholder: "Search providers",
 				actions: onboardingConnectActions(options.onClaudePlan !== undefined),
 				onSelectAction,
@@ -308,18 +323,22 @@ export class OnboardingMenuComponent extends Container implements Focusable {
 			},
 		);
 		const cap = new OnboardingSpendCapComponent(options.onSpendCap, options.onCancel, { header: stepBar });
-		// The same sign-in screen as /account login, under the step bar.
+		// The same sign-in screen as /account login, under the step bar. First (D-81), it carries the welcome.
 		const relay = new RelaySignInComponent({ phase: "idle" }, options.onRelayAction, {
 			header: stepBar,
 			getHeaderRows,
 			getRows: options.getRows,
 			openBrowser: options.relayOpenBrowser ?? true,
-			title: "Your Relay account",
-			subtitle: relayStepSubtitle(machineWord()),
+			title: signInFirst ? firstRunWelcome(VERSION) : "Your Relay account",
+			subtitle: signInFirst
+				? `${SIGN_IN_FIRST_SUBTITLE}${options.welcomeNotice ? `\n\n${options.welcomeNotice}` : ""}`
+				: relayStepSubtitle(machineWord()),
 			idleLines: [
 				`We see this ${machineWord()}'s name and what each session cost. Never your code or your prompts.`,
 			],
-			idleChoices: { signIn: "Sign in with GitHub now", skip: "Later" },
+			idleChoices: signInFirst
+				? { signIn: "Sign in", skip: "Not now" }
+				: { signIn: "Sign in with GitHub now", skip: "Later" },
 			escapeOnlyHint: true,
 		});
 		const ready = new OnboardingReadyComponent(options.readySummary, options.onReadyChoice, options.onCancel, {
