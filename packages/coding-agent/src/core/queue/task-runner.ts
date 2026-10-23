@@ -37,6 +37,7 @@ import {
 	type ControlCommand,
 	ControlFollower,
 	EXPECTED_CHANGED_LINES,
+	isSetUpTask,
 	MAX_DESIGN_CONSULTS,
 	MAX_DONE_RETURNS,
 	NO_TOKENS,
@@ -910,8 +911,10 @@ export class QueueTaskRunner implements TaskRunner {
 				}
 				// D-75: a claim of done is checked against the request first, by the task's own model. What it finds
 				// sends the work back; a check that cannot run lets it go on.
+				// D-84: not a set-up task's, whose part is Relay's own and whose check is setup's.
 				if (
 					this.options.requestCheck !== false &&
+					!isSetUpTask(request.task) &&
 					state.requestChecks < MAX_REQUEST_CHECKS &&
 					!runtime.session.getAutonomousStatus().lastGateFailure
 				) {
@@ -1136,7 +1139,7 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 		const opening = resume
 			? describeResume(request, resume)
 			: `Attempt ${attempt} of ${task.maxAttempts} for this task.`;
-		return [opening, retryText(request), acceptanceText(request.gates), RULES].filter(Boolean).join("\n\n");
+		return [opening, retryText(request), acceptanceText(request), RULES].filter(Boolean).join("\n\n");
 	}
 
 	return [
@@ -1146,7 +1149,7 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 		passedOverText(request),
 		worktreeText(request),
 		retryText(request),
-		acceptanceText(request.gates),
+		acceptanceText(request),
 		`${RULES} ${BLOCKED_RULE}`,
 	]
 		.filter(Boolean)
@@ -1182,7 +1185,7 @@ export function buildHandoffPrompt(request: RunRequest, note: HandoffNote): stri
 		`Its last turns:\n${formatRecentTurns(note.recentTurns)}`,
 		worktreeText(request),
 		retryText(request),
-		acceptanceText(request.gates),
+		acceptanceText(request),
 		`${RULES} ${BLOCKED_RULE}`,
 	]
 		.filter(Boolean)
@@ -1205,7 +1208,11 @@ function worktreeText({ cwd, task }: RunRequest): string {
 	return `Work only in ${cwd}. It is an isolated git worktree on branch ${task.branch}. Do not push; the supervisor commits your work and publishes it once verification passes.`;
 }
 
-function acceptanceText(gates: readonly string[]): string {
+function acceptanceText({ gates, task }: Pick<RunRequest, "gates" | "task">): string {
+	if (isSetUpTask(task)) {
+		// D-84: a new project's set-up task has no checks to meet yet; making the first one is the task.
+		return "When you stop, the supervisor commits the worktree and runs Relay's setup on that commit, in a clean checkout. It accepts the task only when setup finds a test command that passes there, with at least one test passing: the test script of package.json, or the stack's own. Files git ignores are not in that checkout, so the tests must not depend on them.";
+	}
 	const gateList = gates.map((gate) => `- \`${gate}\``).join("\n");
 	return `When you stop, the supervisor commits the worktree and accepts the task only when every one of these commands exits 0 in a clean checkout of that commit:\n${gateList}\nFiles git ignores are not in that checkout, so the commands must not depend on them.`;
 }

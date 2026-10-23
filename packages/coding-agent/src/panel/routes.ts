@@ -608,7 +608,9 @@ async function queueRoute(
 			if (id === undefined && method === "POST") {
 				const issue = issueNumber(body.text);
 				if (issue !== undefined) return importIssue(services, scope, issue, body);
-				const { task, budgets } = await addQueueTask(scope, body);
+				// D-84: the window's plan adds a new project's tasks after its set-up task, as `queue add --after` does.
+				const after = typeof body.after === "string" && body.after ? { dependsOn: body.after } : {};
+				const { task, budgets } = await addQueueTask(scope, body, after);
 				await audit.append("task.add", `${key} ${task.id}`, { title: task.title, ...budgets });
 				return task;
 			}

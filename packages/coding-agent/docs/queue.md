@@ -143,6 +143,15 @@ The plan is printed with the tier each task would run on, then added. `--dry-run
 - **Research tasks** name the Markdown file their note goes in, because a task that changes nothing is not verified.
 - **The plan is kept** under `plans/`, beside the queue, and the run report shows it.
 
+### A new project
+
+With `RELAY_FRESH_SETUP=1`, or with the Relay window on and `RELAY_FRESH_SETUP` unset, a plan for a project with nothing to build or test yet starts with one task of Relay's own: "Set up the project so I can test every change". A project is new when its base branch tracks only AGENTS.md, CLAUDE.md, a README, a LICENSE, .gitignore, .gitattributes or `.relay/`, and its blueprint names no test, lint or build command.
+
+- **What it does:** chooses the simplest stack for the request (plain HTML, CSS and JavaScript for a small website or a browser app, a Node.js script for a tool, another language only when the request names one), creates the first files and a first small piece of the idea, and adds a test command, package.json's `test` script, with a test that passes. It uses no packages from the internet unless the idea needs them, and then the README says which.
+- **Its check:** Relay's setup runs again, on the task's commit in a clean checkout, and the task is verified when it finds a test command that passes there. It is the only task that runs without the project's own checks.
+- **The tasks after it** build on it, and are checked with the commands setup found on its commit. The planner is told not to plan a set-up task of its own; a queue that has one already builds the new plan on it.
+- **Failed twice**, it is set aside with "Relay couldn't set the project up so it can test every change", and the tasks built on it wait for it. `relay queue retry <id>` sends it back.
+
 ## Run the queue
 
 ```bash

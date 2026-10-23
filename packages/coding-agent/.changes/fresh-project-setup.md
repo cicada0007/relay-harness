@@ -1,0 +1,1 @@
+- Added a first step for a brand-new project, off unless `RELAY_FRESH_SETUP=1` or the Relay window is on: a plan for a project with nothing in it starts with "Set up the project so I can test every change", which picks a simple stack, makes the first files and a passing test, and the window's Start works on it. If it fails twice, Home says so in one sentence with Try again.

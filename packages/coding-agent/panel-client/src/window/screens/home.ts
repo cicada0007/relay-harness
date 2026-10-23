@@ -10,7 +10,7 @@
 
 import { typedCommandsIn, withoutRelayWrappers } from "../../../../src/core/self/typed-command.js";
 import type { SelfRecord, SelfSourced, WindowState } from "../../../../src/panel/api-types.js";
-import { api, queuePath, reportPath } from "../../api.js";
+import { api, queuePath, reportPath, taskPath } from "../../api.js";
 import { type Child, h, replace } from "../../dom.js";
 import { go, type Screen } from "../screen.js";
 import { frame } from "../shell.js";
@@ -138,7 +138,7 @@ function homeBody(
 ): Child[] {
 	const groups: Array<[string, HomeLine[], string]> = [
 		["Now", nowLines(record), "Nothing is being worked on right now."],
-		["Needs you", needsLines(record), "Nothing needs you."],
+		["Needs you", needsLines(record, state), "Nothing needs you."],
 		["Done", doneLines(record), "Nothing is done yet."],
 		["Next", nextLines(record, state), "Nothing is waiting."],
 	];
@@ -260,8 +260,38 @@ function nowLines(record: SelfRecord): HomeLine[] {
 	}));
 }
 
-function needsLines(record: SelfRecord): HomeLine[] {
-	return record.needsYou.map((need) => {
+/** What Home says when a new project's set-up task was set aside (D-84). */
+const SET_UP_NEED = "I couldn't set the project up so I can test every change.";
+
+function needsLines(record: SelfRecord, state: WindowState): HomeLine[] {
+	// D-84: a new project's set-up task that was set aside is one plain line with one action, whatever its report says.
+	const setUp = record.needsYou.find((need) => need.setUp && need.task);
+	const key = record.project.queue?.key;
+	const setUpLine: HomeLine[] =
+		setUp?.task && key
+			? [
+					{
+						id: `needs:set-up:${setUp.task.id}`,
+						text: SET_UP_NEED,
+						label: SET_UP_NEED,
+						action: {
+							label: "Try again",
+							run: async () => {
+								await api.post(`${taskPath(key, setUp.task?.id ?? "")}/retry`, {});
+								return api.post(`${queuePath(key)}/run`, state.attached ? { attached: true } : {});
+							},
+							...(state.attached ? { confirm: { say: FREE_RUN_NOTICE, label: "Try it again" } } : {}),
+						},
+						from: { ...setUp, more: [`the newest run report's Needs you, about ${setUp.task.id}`] },
+					},
+				]
+			: [];
+	const rest = record.needsYou.filter((need) => !(setUp?.task && need.task?.id === setUp.task.id));
+	return [...setUpLine, ...needsOf(rest)];
+}
+
+function needsOf(needs: SelfRecord["needsYou"]): HomeLine[] {
+	return needs.map((need) => {
 		const words = plainMarkdown(typedCommandsIn(need.action));
 		return {
 			id: `needs:${need.key}`,
@@ -331,12 +361,14 @@ function doneLines(record: SelfRecord): HomeLine[] {
 
 function nextLines(record: SelfRecord, state: WindowState): HomeLine[] {
 	const key = record.project.queue?.key;
+	// D-84: while the set-up task waits on the person, its Try again is the one way on; nothing after it can run.
+	const startable = record.doing.length === 0 && !record.needsYou.some((need) => need.setUp);
 	const waiting: HomeLine[] = (record.waiting ?? []).map((task, index) => ({
 		id: `next:${task.task.id}`,
 		text: task.task.title,
 		label: task.task.title,
-		right: index === 0 && record.doing.length === 0 ? undefined : "waiting",
-		...(index === 0 && record.doing.length === 0 && key
+		right: index === 0 && startable ? undefined : "waiting",
+		...(index === 0 && startable && key
 			? {
 					action: {
 						label: "Start",

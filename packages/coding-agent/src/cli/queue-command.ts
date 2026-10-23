@@ -17,6 +17,7 @@ import {
 	acquireSupervisorLock,
 	BLUEPRINT_PATH,
 	type Blueprint,
+	bringsChecks,
 	type CheckRunner,
 	CommandCheckRunner,
 	chooseTier,
@@ -31,7 +32,6 @@ import {
 	gateCommands,
 	getIssue,
 	HEARTBEAT_STALE_MS,
-	hasOwnGate,
 	type IssueDetails,
 	issueBrief,
 	LocalCheckRunner,
@@ -61,10 +61,13 @@ import {
 	runDirFor,
 	runningSupervisor,
 	runSupervisor,
+	SET_UP_PARKED_REASON,
+	type SetUpOptions,
 	type SetupAdvisor,
 	SshCheckRunner,
 	type SupervisorSummary,
 	sendControl,
+	setUpTaskOf,
 	startSupervisorHeartbeat,
 	statusWord,
 	suggestFirstTasks,
@@ -110,6 +113,7 @@ import {
 	stopWhenAsked,
 } from "../core/queue/control.js";
 import { planRequest, readPlanContext } from "../core/queue/decider.js";
+import { type PlanSetUp, planSetUp, runSetUp, SET_UP_PLAN_NOTE, SET_UP_TASK } from "../core/queue/fresh-setup.js";
 import { readTaskLearning } from "../core/queue/learning.js";
 import { ceilingReached } from "../core/queue/ledger.js";
 import { checkQueuePlan } from "../core/queue/plan-gate.js";
@@ -668,15 +672,21 @@ async function editContractTask(input: ContractConfirmation, task: Task): Promis
 }
 
 /**
- * With no gate verified on this machine, whether the run still has a task it can verify (REPO-12): only one chosen to
- * fix a failing setup command, which is its own gate. At a terminal that is the queue's first task, if it has one.
+ * With no gate verified on this machine, whether the run still has a task it can verify (REPO-12): one chosen to fix a
+ * failing setup command, which is its own gate, or on a new project its set-up task and the tasks built on it once it is
+ * verified (D-84). At a terminal that is the queue's first task, if it has one.
  */
-async function runsWithoutGates(store: QueueStore, first: Task | undefined): Promise<boolean> {
+async function runsWithoutGates(
+	store: QueueStore,
+	first: Task | undefined,
+	setUp: SetUpOptions | undefined,
+): Promise<boolean> {
+	const queue = await store.read();
 	if (first) {
-		return hasOwnGate(first);
+		return bringsChecks(first, queue, setUp);
 	}
-	return (await store.read()).tasks.some(
-		(task) => (task.status === "queued" || task.status === "running") && hasOwnGate(task),
+	return queue.tasks.some(
+		(task) => (task.status === "queued" || task.status === "running") && bringsChecks(task, queue, setUp),
 	);
 }
 
@@ -717,6 +727,8 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 			throw new Error(`There is no task ${after} in the queue to build on.`);
 		}
 	}
+	// D-84: a project with nothing in it starts with Relay's set-up task, which the plan's tasks build on.
+	const setUp = await planSetUp({ repo: identity.path, queue: await store.read() });
 	const services = await createAgentSessionServices({ cwd: identity.path, agentDir: getAgentDir() });
 	const routing = await loadRouting({
 		settings: services.settingsManager,
@@ -743,7 +755,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 			onRefused: (model, refusal) => routing.replaceDecider(model, refusal),
 		},
 		request,
-		await readPlanContext(identity.path),
+		{ ...(await readPlanContext(identity.path)), ...(setUp ? { note: SET_UP_PLAN_NOTE } : {}) },
 	);
 	const decider = answer.model;
 	const spent = `${formatUsd(answer.costUsd)}, ${answer.calls} ${answer.calls === 1 ? "call" : "calls"}`;
@@ -753,6 +765,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	const planned = answer.value;
 	if (values["dry-run"]) {
 		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
+		if (setUp) console.log(formatSetUpLines(setUp, undefined).join("\n"));
 		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose).join("\n"));
 		printOneModelNote(routing, plan.freshness);
 		return 0;
@@ -770,19 +783,36 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		...(after === undefined ? {} : { after }),
 		...(priority ? { priority } : {}),
 		...(turns === undefined ? {} : { turns }),
+		...(setUp ? { setUp } : {}),
 	});
 	console.log(`${added.planId} from ${decider} (${spent}):`);
-	console.log(formatPlan(planned, routing.policy, added.ids, after, verbose).join("\n"));
+	if (setUp) console.log(formatSetUpLines(setUp, added.setUpId).join("\n"));
+	console.log(formatPlan(planned, routing.policy, added.ids, after ?? added.setUpId, verbose).join("\n"));
 	printOneModelNote(routing, plan.freshness);
+	const count = added.ids.size + (setUp?.kind === "create" ? 1 : 0);
 	console.log(
-		`\nAdded ${added.ids.size} ${added.ids.size === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is given its model when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
+		`\nAdded ${count} ${count === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is given its model when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
 	);
 	return 0;
+}
+
+/** The set-up task's lines above a new project's plan (D-84): Relay's own first task, or the one the plan builds on. */
+function formatSetUpLines(setUp: PlanSetUp, id: string | undefined): string[] {
+	if (setUp.kind === "builds") {
+		return [`  The plan builds on ${setUp.taskId}, which sets the project up so every change can be tested.`];
+	}
+	return [
+		`  ${id ?? "first"}  ${SET_UP_TASK.title}`,
+		"      Relay's own first task for a new project: a simple stack for the request, its first files, and a test command that passes",
+	];
 }
 
 /**
  * Adds a plan's tasks in plan order (D-47). A task builds on the task its plan names, or, when it names none, on
  * `after`. The plan is kept beside the queue with the ids it was given.
+ *
+ * D-84: on a new project (`setUp`), a task that names none builds on its set-up task instead: a new one, added first and
+ * kept first in the plan, or the one the queue has already. `after` still wins when it is given.
  */
 export async function addPlannedTasks(input: {
 	store: QueueStore;
@@ -798,13 +828,31 @@ export async function addPlannedTasks(input: {
 	after?: string;
 	priority?: TaskPriority;
 	turns?: number;
+	setUp?: PlanSetUp;
 	now?: number;
-}): Promise<{ planId: string; ids: Map<string, string>; path: string }> {
+}): Promise<{ planId: string; ids: Map<string, string>; path: string; setUpId?: string }> {
 	const now = input.now ?? Date.now();
 	const planId = newPlanId(now);
 	const ids = new Map<string, string>();
+	const taskIds: string[] = [];
+	let setUpId = input.setUp?.kind === "builds" ? input.setUp.taskId : undefined;
+	if (input.setUp?.kind === "create") {
+		const { task: saved } = await input.store.addTask(
+			{
+				...SET_UP_TASK,
+				planId,
+				...(input.priority ? { priority: input.priority } : {}),
+				...(input.after === undefined ? {} : { dependsOn: input.after }),
+				...(input.turns === undefined ? {} : { budgets: { turns: input.turns } }),
+			},
+			now,
+		);
+		setUpId = saved.id;
+		taskIds.push(saved.id);
+	}
+	const after = input.after ?? setUpId;
 	for (const task of input.tasks) {
-		const dependsOn = task.dependsOn === undefined ? input.after : ids.get(task.dependsOn);
+		const dependsOn = task.dependsOn === undefined ? after : ids.get(task.dependsOn);
 		const { task: saved } = await input.store.addTask(
 			{
 				title: task.title,
@@ -820,6 +868,7 @@ export async function addPlannedTasks(input: {
 			now,
 		);
 		ids.set(task.key, saved.id);
+		taskIds.push(saved.id);
 	}
 	const path = await writePlanRecord(input.dir, {
 		id: planId,
@@ -829,9 +878,9 @@ export async function addPlannedTasks(input: {
 		costUsd: input.costUsd,
 		...(input.tokens ? { tokens: input.tokens } : {}),
 		calls: input.calls,
-		taskIds: [...ids.values()],
+		taskIds,
 	});
-	return { planId, ids, path };
+	return { planId, ids, path, ...(setUpId ? { setUpId } : {}) };
 }
 
 /**
@@ -1512,8 +1561,15 @@ async function runForeground(
 		   the person at this terminal is shown what it is held to and what comes back, and runs it, changes it or leaves
 		   it queued. A run nobody is at does not ask: the panel shows its own contract before it starts one. */
 		const first = personAtTerminal(attachedTo) ? firstTaskOf(await store.read()) : undefined;
-		if (gates.length === 0 && !(await runsWithoutGates(store, first))) {
-			failure = noGatesMessage(prepared);
+		// D-84: while its switch is on, a new project's set-up task is checked by Relay's setup, and on a project with
+		// nothing in it yet it runs without a gate.
+		const setUp = await runSetUp({ repo: identity.path, baseBranch: queue.baseBranch, gates });
+		if (gates.length === 0 && !(await runsWithoutGates(store, first, setUp))) {
+			const parkedSetUp = setUp ? setUpTaskOf(await store.read()) : undefined;
+			failure =
+				parkedSetUp?.status === "parked"
+					? `${SET_UP_PARKED_REASON}, so nothing after it can be checked yet. Send it back with \`${APP_NAME} queue retry ${parkedSetUp.id}\` and run the queue again.`
+					: noGatesMessage(prepared);
 			console.error(failure);
 			return 1;
 		}
@@ -1751,6 +1807,7 @@ async function runForeground(
 			readLearning: async (task) => readTaskLearning(task.sessionFile, startedAt),
 			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
 			...(learningAblation ? { learningAblation: true } : {}),
+			...(setUp ? { setUp } : {}),
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,
