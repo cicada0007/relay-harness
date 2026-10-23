@@ -1823,3 +1823,30 @@ Decided 23 Oct 2026 by the founders, steps 2.4 and 2.6 of the build plan (decisi
 - **The About you record.** One file per person, `<agentDir>/about-you.json` (0600): the goal, the idea and what was heard, what they have, what they call it (the idea's first sentence until they name it), and, once the first run sets it up, the project. Every answer keeps its source and time. `GET /api/window` and `PUT /api/window/about-you` read and change it; the audit log records which answers changed, never the words. Relay's self record (D-77) shows it as its `aboutYou` part while the window is on, and the window's About you page shows each answer with where it came from and lets the person change any of them.
 
 **Not done.** A native window app. Windows. The terminal versions of the same screens, built separately with the same words. Claude's browser sign-in from the window. Google and Agent ID on relayevals.com/device (steps 2.1 and 2.2): until they are built, all three rows open the same page, which offers GitHub.
+
+### D-83 Home is the checklist, and the first run sets the project up and plans it
+
+Decided 23 Oct 2026 by the founders: Home is direction A on the Relay Self canvas, "the checklist", and the first run ends with Relay setting itself up and a first plan (steps 2.4 and 2.6, behind the Relay window's switch, D-82). Built switched off with it.
+
+**Relay sets itself up** (screen 6). One line for each thing it does, in plain words, then each one as it is done, through the code that already does it (`packages/coding-agent/src/panel/window-project.ts`):
+- **A home for it.** Start fresh: a new folder, `~/Relay/<the project's name>`, saved with git, its first version holding the memory (committed with the person's git name, or "Relay" when git has none). On GitHub: the public repository, cloned by the panel's clone job (`relay init --repo <owner/name> --yes`). A folder here: used as it is when git already saves it; a plain folder is refused with "Start fresh instead", since Relay only works in a git repository.
+- **Every version saved.** Git, and a branch per task, as the queue always works.
+- **A memory.** What the person is building and their About you answers, in a block of Relay's own in the project's instructions file (AGENTS.md, or CLAUDE.md when that is the one it has), the file Relay reads at the start of every session and when it plans (`core/self/memory-file.ts`). Writing it again replaces only the block. In a repository that was already there it is written and not committed (D-09: the repository is the person's).
+- **Checks.** The panel's own setup job (`RepoJobs`, as Add a repository runs it), which works out how to install, test, lint and build the project and writes its blueprint. With nothing to test, the line says so.
+- **A spending limit.** The first run's cap, as the terminal's first run writes it (`proposedSpendCap`, `writeSpendCeilings`): $25 a task and $100 a day unless the person already set one.
+- **Not listed: "the right skills" and "apps it will need".** Relay cannot choose skills or connect apps for a project yet, so the screen does not say it does.
+
+**The first plan** (screen 7). The queue's own planner on the person's words (the panel's plan job, `relay queue plan --file`), its tasks in plain words. A task shows a time ("about 15 min") only when this computer has finished at least three tasks of the same size (the middle of their attempts' times), and the planner's size in words ("a small step") otherwise. Start runs the queue as the panel does, held to D-64 (on Free, a second click after saying the run lives while the `relay` in the terminal is open). Change the plan takes the plan's tasks back out and goes back to the idea; the plan is made again from the changed words. Anything typed under it is added as a task. For someone who codes every day the step is the repository's first-task suggestions (`relay queue suggest`) instead, one or all of them.
+
+**Home, the checklist** (screen 8). One line per thing in four groups, NOW, NEEDS YOU, DONE and NEXT, each with its time or one action (Done for a Needs you item, Start for the first waiting task, Add for a suggestion), under the project's name in the person's words and the AI and the spending limit on the right. It is built only from Relay's self record (D-77), read again every five seconds and redrawn only when what it says changed. Every line is a button that opens to where it came from and when (a click, Enter or s), and what the record could not read is listed at the bottom with why. Commands are shown as people typed them: Relay's own JUnit wrapper around a test command (D-45) is taken off, and nothing else (`core/self/typed-command.ts`).
+
+**The self record grows three parts, while the window is on only:** `waiting` (the queue's waiting tasks, in its order), `done` (the tasks verified in the last 30 days, with their pull requests) and `settings` (the default model, and the spending limit with its file). With the window off, the record is as D-77 left it.
+
+**A later `relay`** opens the window on Home for the project the first run set up.
+
+**Not done.**
+- A brand-new project cannot start its plan: the queue verifies every task with the project's own checks, and an empty project has none, so the plan says so and Start is off. Closing that needs a first check for a new project, which Relay does not make yet.
+- Skills and apps for a project, and their setup lines.
+- "Just chat" on the daily-coding plan: the chat is the terminal's.
+- Home has no NEEDS YOU line that does not come from a run report, and none of the HomeRows mockup's "Knows" line.
+- Notifications ("I'll tell you when it's ready"): Home shows it instead.

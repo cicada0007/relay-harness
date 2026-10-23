@@ -125,7 +125,7 @@ import type { TaskSuggestions } from "./suggestions.js";
 import { attemptStates } from "./task-sessions.js";
 import { taskUsageOf } from "./timeline.js";
 import { computeUsage, usageQuery } from "./usage.js";
-import { type WindowServices, windowRoute } from "./window-routes.js";
+import { type WindowServices, windowModelOf, windowRoute } from "./window-routes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DONE_WINDOW_MS = 7 * DAY_MS;
@@ -188,7 +188,7 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			if (method === "GET") return board(state);
 			break;
 		case "window":
-			if (services.window) return windowRoute(services, services.window, method, rest, body);
+			if (services.window) return windowRoute(services, services.window, method, rest, body, url);
 			break;
 		case "self":
 			// D-77: Relay's self record for the repository at `path`, read-only. It has no command; Home renders it.
@@ -202,7 +202,7 @@ export async function route(services: RouteServices, method: string, url: URL, b
 						github: services.github,
 						suggestions: services.suggestions,
 						memory: services.self,
-						aboutYou: services.window !== undefined,
+						...(services.window ? { window: { ...windowModelOf(setup) } } : {}),
 					}),
 				);
 			}

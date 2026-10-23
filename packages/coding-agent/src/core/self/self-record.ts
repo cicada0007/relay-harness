@@ -45,7 +45,9 @@ import type {
 	SelfProject,
 	SelfPullRequests,
 	SelfRecord,
+	SelfSettings,
 	SelfSuggestion,
+	SelfTaskLine,
 	SelfUnread,
 } from "../../panel/api-types.js";
 import { lastAction } from "../../panel/event-words.js";
@@ -54,6 +56,7 @@ import { revertOf } from "../../panel/indicators.js";
 import { latestGates } from "../../panel/repos-view.js";
 import { computeSpend, type PanelState, startOfUtcDay, tildePath } from "../../panel/state.js";
 import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.js";
+import { orgPolicyPath, readOrgPolicy } from "../queue/policy.js";
 import { listLearning } from "../refinement/learning-store.js";
 import { aboutYouPath, readAboutYou, toSelfAboutYou } from "./about-you.js";
 
@@ -75,8 +78,14 @@ export interface SelfSources {
 	suggestions: TaskSuggestions;
 	/** What GitHub last said, so a read that fails can give the counts it last gave and when. */
 	memory?: SelfMemory;
-	/** Whether to read the person's About you record (D-82): only while the Relay window is on. */
-	aboutYou?: boolean;
+	/**
+	 * The Relay window's parts (D-82, D-83), read only while the window is on: the person's About you record, the tasks
+	 * waiting and done, and the model and spending limit.
+	 */
+	window?: {
+		/** The default model, when settings name one, and where that was read. */
+		model?: { id: string; name: string; source: string };
+	};
 	timeoutMs?: number;
 	now?: () => number;
 }
@@ -159,10 +168,18 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		guarded(["knows"], "refine's saved lessons", { lessons: [], source: "refine's saved lessons", at: now }, () =>
 			readKnows(context),
 		),
-		sources.aboutYou
+		sources.window
 			? guarded(["aboutYou"], tildePath(aboutYouPath(sources.agentDir)), undefined, () => readAboutYouPart(context))
 			: Promise.resolve<Part<SelfAboutYou | undefined>>({ value: undefined, unread: [] }),
 	]);
+	const tasks = sources.window
+		? readTaskLines(context, latelyWindow(now).since)
+		: { waiting: undefined, done: undefined };
+	const settings = sources.window
+		? await guarded(["settings"], tildePath(orgPolicyPath(sources.agentDir)), undefined, () =>
+				readSettingsPart(context),
+			)
+		: { value: undefined, unread: [] };
 	return {
 		project: projectOf(context),
 		...(branch.value ? { branch: branch.value } : {}),
@@ -175,9 +192,14 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		worthDoing: worthDoing.value,
 		knows: knows.value,
 		...(aboutYou.value ? { aboutYou: aboutYou.value } : {}),
+		...(tasks.waiting ? { waiting: tasks.waiting } : {}),
+		...(tasks.done ? { done: tasks.done } : {}),
+		...(settings.value ? { settings: settings.value } : {}),
 		unread: [
 			...noQueue,
-			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou].flatMap((part) => part.unread),
+			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou, settings].flatMap(
+				(part) => part.unread,
+			),
 		],
 	};
 }
@@ -639,6 +661,76 @@ async function readAboutYouPart(context: Context): Promise<Part<SelfAboutYou | u
 						parts: ["aboutYou"],
 					},
 				],
+	};
+}
+
+// ── Waiting and done: the queue's tasks (D-83) ──
+
+/** The queued tasks in the queue's order, and the tasks verified since `since`, newest first, from the queue file. */
+function readTaskLines(context: Context, since: number): { waiting?: SelfTaskLine[]; done?: SelfTaskLine[] } {
+	const { queue, dir } = context;
+	if (!queue) return { waiting: [], done: [] };
+	const source = tildePath(join(dir, "queue.json"));
+	const waiting = queue.file.tasks
+		.filter((task) => task.status === "queued")
+		.sort((left, right) => PRIORITY_ORDER[left.priority] - PRIORITY_ORDER[right.priority] || left.seq - right.seq)
+		.map((task): SelfTaskLine => ({ task: { id: task.id, title: task.title }, source, at: task.createdAt }));
+	const done = queue.file.tasks
+		.filter((task) => task.status === "verified")
+		.map((task) => ({ task, at: task.finishedAt ?? task.history.at(-1)?.finishedAt ?? task.updatedAt }))
+		.filter((each) => each.at >= since)
+		.sort((left, right) => right.at - left.at)
+		.map(
+			({ task, at }): SelfTaskLine => ({
+				task: { id: task.id, title: task.title },
+				...(task.pullRequest
+					? { pullRequest: { number: task.pullRequest.number, url: task.pullRequest.url } }
+					: {}),
+				source,
+				at,
+			}),
+		);
+	return { waiting, done };
+}
+
+const PRIORITY_ORDER: Record<string, number> = { high: 0, normal: 1, low: 2 };
+
+// ── Settings: the model and the spending limit (D-83) ──
+
+async function readSettingsPart(context: Context): Promise<Part<SelfSettings | undefined>> {
+	const { sources, now } = context;
+	const path = orgPolicyPath(sources.agentDir);
+	const policy = await readOrgPolicy(sources.agentDir);
+	const model = sources.window?.model;
+	const limit = policy.maxUsdPerTask !== undefined || policy.maxUsdPerDay !== undefined;
+	return {
+		value: {
+			...(model ? { model: { id: model.id, name: model.name, source: model.source, at: now } } : {}),
+			...(limit
+				? {
+						spendLimit: {
+							...(policy.maxUsdPerTask !== undefined ? { perTaskUsd: policy.maxUsdPerTask } : {}),
+							...(policy.maxUsdPerDay !== undefined ? { perDayUsd: policy.maxUsdPerDay } : {}),
+							source: tildePath(path),
+							at: now,
+						},
+					}
+				: {}),
+		},
+		unread: [
+			...(model
+				? []
+				: [{ source: "Relay's settings", why: "No default model is set yet.", parts: ["settings" as const] }]),
+			...(limit
+				? []
+				: [
+						{
+							source: tildePath(path),
+							why: "No spending limit is set on this computer.",
+							parts: ["settings" as const],
+						},
+					]),
+		],
 	};
 }
 

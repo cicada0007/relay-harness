@@ -1,0 +1,1 @@
+- Added the Relay window's setup, first plan and Home, behind `RELAY_WINDOW`: Relay sets the project up in plain words, plans the first version from your words, and Home shows what it is doing, what needs you, what is done and what is next, each line with where it came from.
