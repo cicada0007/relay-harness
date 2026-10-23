@@ -33,6 +33,7 @@ import { describeDetection } from "./detect.js";
 import { hasOwnGate } from "./fix-command.js";
 import type { TaskProfile } from "./route.js";
 import { formatSetupStep, type SetupStep } from "./setup.js";
+import { upstreamsOf } from "./store.js";
 import type { QueueCommands } from "./supervisor.js";
 import type { GateResult, QueueFile, SetUpChecks, Task } from "./types.js";
 
@@ -145,37 +146,36 @@ export function foundChecksOf(task: Pick<Task, "setsUp" | "status" | "setUpCheck
 
 /**
  * The checks a task inherits from the set-up task it builds on, directly or through the tasks between: those Relay's
- * setup found on the set-up task's verified commit. Undefined when no task it builds on is a verified set-up task.
+ * setup found on the set-up task's verified commit. Undefined when no task it builds on is a verified set-up task. A
+ * task that builds on several (D-97) is followed down each of them, nearest first.
  */
 export function setUpChecksFor(
 	queue: Pick<QueueFile, "tasks">,
 	task: Pick<Task, "id" | "dependsOn">,
 ): SetUpChecks | undefined {
-	const seen = new Set<string>([task.id]);
-	let upstreamId = task.dependsOn;
-	while (upstreamId !== undefined && !seen.has(upstreamId)) {
-		seen.add(upstreamId);
-		const upstream = queue.tasks.find((candidate) => candidate.id === upstreamId);
-		if (!upstream) return undefined;
-		if (isSetUpTask(upstream)) {
-			return foundChecksOf(upstream);
-		}
-		upstreamId = upstream.dependsOn;
-	}
-	return undefined;
+	const setUp = setUpTaskUnder(queue, task);
+	return setUp ? foundChecksOf(setUp) : undefined;
 }
 
 /** Whether the task builds on a set-up task, directly or through the tasks between, whatever that task's state. */
 export function buildsOnSetUp(queue: Pick<QueueFile, "tasks">, task: Pick<Task, "id" | "dependsOn">): boolean {
+	return setUpTaskUnder(queue, task) !== undefined;
+}
+
+/** The first set-up task found below a task, walking what it builds on breadth first, each task once. */
+function setUpTaskUnder(queue: Pick<QueueFile, "tasks">, task: Pick<Task, "id" | "dependsOn">): Task | undefined {
 	const seen = new Set<string>([task.id]);
-	for (let id = task.dependsOn; id !== undefined && !seen.has(id); ) {
+	const next = upstreamsOf(task);
+	while (next.length > 0) {
+		const id = next.shift() as string;
+		if (seen.has(id)) continue;
 		seen.add(id);
 		const upstream = queue.tasks.find((candidate) => candidate.id === id);
-		if (!upstream) return false;
-		if (isSetUpTask(upstream)) return true;
-		id = upstream.dependsOn;
+		if (!upstream) continue;
+		if (isSetUpTask(upstream)) return upstream;
+		next.push(...upstreamsOf(upstream));
 	}
-	return false;
+	return undefined;
 }
 
 /** A new project's set-up task, while its switch is on (D-84). */

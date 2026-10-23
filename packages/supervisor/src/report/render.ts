@@ -508,6 +508,10 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 		rows.length,
 		`${plural(rows.length, "task")} ran.`,
 	);
+	const fromWorkflows = workflowLines(data);
+	if (fromWorkflows.length > 0) {
+		lines.push("", ...fromWorkflows);
+	}
 	for (const task of data.tasks) {
 		const detail = task.state === "parked" ? task.attempts.at(-1)?.detail : undefined;
 		if (detail?.includes("\n")) {
@@ -515,6 +519,21 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 		}
 	}
 	return lines;
+}
+
+/** D-97: which saved workflow's run made which tasks, one line per run. Nothing when no task came from one. */
+export function workflowLines(data: ReportData): string[] {
+	const runs = new Map<string, { name: string; run: string; ids: string[] }>();
+	for (const task of data.tasks) {
+		if (!task.workflow) continue;
+		const key = `${task.workflow.name}\n${task.workflow.run}`;
+		const entry = runs.get(key) ?? { ...task.workflow, ids: [] };
+		entry.ids.push(task.id);
+		runs.set(key, entry);
+	}
+	return [...runs.values()].map(
+		(entry) => `From the saved workflow \`${entry.name}\`, run ${entry.run}: ${entry.ids.join(", ")}.`,
+	);
 }
 
 function testsLines(data: ReportData, collapse: Collapse): string[] {

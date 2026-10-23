@@ -16,7 +16,8 @@ export interface PanelTask {
 	attempts: number;
 	maxAttempts: number;
 	branch: string;
-	dependsOn?: string;
+	/** The tasks it builds on, in the order it names them (D-97). Absent when it builds on none. */
+	dependsOn?: string[];
 	budgets: { turns: number; usd?: number };
 	source: { kind: string; number?: number; url?: string };
 	route?: { tier: string; model: string; row: string };
@@ -290,6 +291,45 @@ export interface PanelQueueDetail {
 	queue: PanelQueue;
 	tasks: PanelTask[];
 	runs: PanelRunSummary[];
+	/** The repository's saved workflows (D-97). Absent unless they are switched on (RELAY_WORKFLOWS). */
+	workflows?: PanelWorkflows;
+}
+
+/** A repository's saved workflows (D-97), and the files in its workflows folder that are not workflows. */
+export interface PanelWorkflows {
+	rows: PanelWorkflow[];
+	broken: Array<{ file: string; problems: string[] }>;
+	/** Some workflow fires by itself, and nothing on this machine runs their scheduler. */
+	notFiring: boolean;
+}
+
+export interface PanelWorkflow {
+	name: string;
+	file: string;
+	description?: string;
+	/** When it runs, in words. */
+	trigger: string;
+	/** What each run does, in words. */
+	work: string;
+	/** When it fires next by itself, as an ISO time. */
+	nextRunAt?: string;
+	runs: number;
+	lastRun?: { run: string; at: number; outcome: "planned" | "nothing" | "refused" | "failed"; line: string };
+	/** The change Relay proposes to it, in one line, when one waits on the Learning page. */
+	waiting?: string;
+}
+
+/** A change Relay proposes to a saved workflow (D-97): one line with Keep and Forget, on the Learning page. */
+export interface PanelWorkflowChange {
+	id: string;
+	/** The queue's key, which Keep and Forget name. */
+	queue: string;
+	queueName: string;
+	workflow: string;
+	line: string;
+	/** The change to its file, as a unified diff. */
+	diff: string;
+	createdAt: number;
 }
 
 /** A run ended with `run.finished`, is being worked now, or stopped without finishing. */
@@ -1603,6 +1643,8 @@ export interface PanelLearning {
 	share?: PanelLearningShare;
 	/** "What Relay knows about you" (D-96). Absent unless the client model is switched on (RELAY_CLIENT_MODEL). */
 	client?: PanelClient;
+	/** Changes Relay proposes to saved workflows (D-97). Absent unless they are switched on (RELAY_WORKFLOWS). */
+	workflowChanges?: PanelWorkflowChange[];
 }
 
 /** "What Relay knows about you" (D-96): every fact, those waiting for the person first, each with where it came from. */

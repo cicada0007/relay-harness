@@ -32,3 +32,9 @@ export function outcomeWord(outcome: AttemptOutcome): string {
 			return OUTCOME_LABELS[outcome];
 	}
 }
+
+/** Names joined as a person lists them: "t0001", "t0001 and t0002", "t0001, t0002 and t0003". */
+export function andList(names: readonly string[]): string {
+	if (names.length <= 1) return names[0] ?? "";
+	return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}

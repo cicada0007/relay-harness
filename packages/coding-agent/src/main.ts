@@ -125,6 +125,8 @@ import { isTelemetryEnabled } from "./core/telemetry.js";
 import { thinkingOffUnavailableMessage } from "./core/thinking-levels.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
 import { windowEnabled } from "./core/window/switch.js";
+import { createWorkflowExtension } from "./core/workflows/extension.js";
+import { workflowsEnabled } from "./core/workflows/switch.js";
 import { runMigrations, showDeprecationWarnings } from "./migrations.js";
 import { isDaemonCatalogProcess, runDaemonCatalogProcess } from "./modes/daemon/daemon-catalog-process.js";
 import { DaemonSessionCreateError, deserializeDaemonCreateError } from "./modes/daemon/daemon-errors.js";
@@ -831,7 +833,13 @@ async function prepareRuntimeServices(options: {
 			noContextFiles: config.noContextFiles,
 			systemPrompt: config.systemPrompt,
 			appendSystemPrompt: config.appendSystemPrompt,
-			extensionFactories: options.extensionFactories,
+			// D-97: `/workflow` exists only while saved workflows are switched on.
+			extensionFactories: [
+				...(workflowsEnabled() && !config.noExtensions && (options.sessionOptionsOverride?.rlmDepth ?? 0) === 0
+					? [createWorkflowExtension()]
+					: []),
+				...(options.extensionFactories ?? []),
+			],
 		},
 	});
 	const { settingsManager, modelRegistry, resourceLoader } = services;

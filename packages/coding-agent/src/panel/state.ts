@@ -31,9 +31,11 @@ import {
 	type SupervisorRun,
 	type Task,
 	tokenBucketsOf,
+	upstreamsOf,
 } from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
+import { workflowsEnabled } from "../core/workflows/switch.js";
 import type {
 	LiveCard,
 	PanelBudget,
@@ -68,6 +70,7 @@ import {
 	summaryOf,
 } from "./run-log.js";
 import { type AttemptSession, attemptSessions, attemptStates } from "./task-sessions.js";
+import { readQueueWorkflows } from "./workflows-view.js";
 
 export { eventCost, summarizeRun } from "./run-log.js";
 
@@ -268,6 +271,12 @@ export class PanelState {
 		const { queue, file } = found;
 		const runs = found.runs.map((entry) => entry.summary);
 		const progress = await this.latestProgress(key, runs[0]);
+		const dir = this.queueDir(key);
+		// D-97: the repository's saved workflows, while they are switched on.
+		const workflows =
+			workflowsEnabled() && this.agentDir !== undefined && dir !== undefined && file.repo?.path
+				? await readQueueWorkflows(this.agentDir, dir, file).catch(() => undefined)
+				: undefined;
 		return {
 			queue,
 			tasks: orderedTasks(file.tasks).map((task) => {
@@ -275,6 +284,7 @@ export class PanelState {
 				return view.status === "running" && !queue.run ? { ...view, stopped: true } : view;
 			}),
 			runs,
+			...(workflows ? { workflows } : {}),
 		};
 	}
 
@@ -864,7 +874,7 @@ export function toPanelTask(task: Task, progress?: PanelTask["progress"]): Panel
 		attempts: task.attempts,
 		maxAttempts: task.maxAttempts,
 		branch: task.branch,
-		...(task.dependsOn === undefined ? {} : { dependsOn: task.dependsOn }),
+		...(upstreamsOf(task).length === 0 ? {} : { dependsOn: upstreamsOf(task) }),
 		budgets: { turns: task.budgets.turns, ...(task.budgets.usd === undefined ? {} : { usd: task.budgets.usd }) },
 		source:
 			task.source.kind === "issue"

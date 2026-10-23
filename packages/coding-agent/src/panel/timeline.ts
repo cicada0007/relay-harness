@@ -163,7 +163,7 @@ export function describeEvent(event: PanelEvent): string {
 		case "task.retry":
 			return `Not verified${text(event.outcome) ? ` (${words(event.outcome)})` : ""}; one more attempt`;
 		case "task.rebased":
-			return `Builds on ${text(event.dependsOn) || "the base branch"} instead: ${text(event.passedOver) || "its upstream"} was parked`;
+			return `Builds on ${upstreamWords(event.dependsOn) || "the base branch"} instead: ${text(event.passedOver) || "its upstream"} was parked`;
 		case "request.check": {
 			const unmet = Array.isArray(event.unmet) ? event.unmet.length : 0;
 			return text(event.note)
@@ -440,6 +440,13 @@ function tokensOf(value: unknown): PanelTokenBuckets | undefined {
 
 function text(value: unknown): string {
 	return typeof value === "string" ? value : "";
+}
+
+/** A `task.rebased` event's upstreams: one as the event always held it, or several as a list (D-97). */
+function upstreamWords(value: unknown): string {
+	if (!Array.isArray(value)) return text(value);
+	const ids = value.filter((id): id is string => typeof id === "string" && id.length > 0);
+	return ids.length <= 1 ? (ids[0] ?? "") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
 }
 
 /** A code word in a sentence: `gate_failed` reads "gate failed". */

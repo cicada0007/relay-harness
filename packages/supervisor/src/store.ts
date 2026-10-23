@@ -16,6 +16,7 @@ import {
 	type TaskBudgets,
 	type TaskPriority,
 	type TaskSource,
+	type TaskWorkflow,
 } from "./types.js";
 import { statusWord, tryWord } from "./words.js";
 
@@ -49,7 +50,8 @@ export interface NewTask {
 	brief: string;
 	source?: TaskSource;
 	priority?: TaskPriority;
-	dependsOn?: string;
+	/** The task it builds on, or the tasks (D-97). */
+	dependsOn?: string | readonly string[];
 	budgets?: Partial<TaskBudgets>;
 	/** From the Decider's plan (D-47). */
 	doneCriteria?: string[];
@@ -60,6 +62,8 @@ export interface NewTask {
 	fixes?: CommandToFix;
 	/** A new project's set-up task (D-84). */
 	setsUp?: boolean;
+	/** D-97: the saved workflow whose run adds it. */
+	workflow?: TaskWorkflow;
 }
 
 export interface AddedTask {
@@ -157,9 +161,13 @@ export class QueueStore {
 					return { task: structuredClone(existing), created: false };
 				}
 			}
-			if (input.dependsOn !== undefined && findTask(queue, input.dependsOn).status === "removed") {
-				throw new Error(`Task ${input.dependsOn} was removed, so nothing can build on it.`);
+			const upstreams = upstreamsOf(input);
+			for (const upstreamId of upstreams) {
+				if (findTask(queue, upstreamId).status === "removed") {
+					throw new Error(`Task ${upstreamId} was removed, so nothing can build on it.`);
+				}
 			}
+			const dependsOn = dependsOnValue(upstreams);
 			const seq = queue.nextSeq;
 			queue.nextSeq++;
 			const id = `t${String(seq).padStart(4, "0")}`;
@@ -173,12 +181,13 @@ export class QueueStore {
 				source,
 				priority: input.priority ?? "normal",
 				seq,
-				...(input.dependsOn === undefined ? {} : { dependsOn: input.dependsOn }),
+				...(dependsOn === undefined ? {} : { dependsOn }),
 				...(input.profile ? { profile: { ...input.profile } } : {}),
 				...(input.suggestedTier ? { suggestedTier: input.suggestedTier } : {}),
 				...(input.planId ? { planId: input.planId } : {}),
 				...(fixes ? { fixes } : {}),
 				...(input.setsUp === true ? { setsUp: true } : {}),
+				...(input.workflow ? { workflow: structuredClone(input.workflow) } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
@@ -194,7 +203,7 @@ export class QueueStore {
 	}
 
 	/**
-	 * Takes the next task to run: priority first, then arrival. A task waits until the task it depends on is verified.
+	 * Takes the next task to run: priority first, then arrival. A task waits until every task it depends on is verified.
 	 * When that task was parked or removed the queue never waits on work that will not come: a planned task whose plan's
 	 * task was parked builds on the one before it (D-74), and any other is parked.
 	 *
@@ -212,7 +221,7 @@ export class QueueStore {
 				if (task.status !== "queued") {
 					continue;
 				}
-				if (task.dependsOn !== undefined && findTask(queue, task.dependsOn).status !== "verified") {
+				if (upstreamsOf(task).some((upstreamId) => findTask(queue, upstreamId).status !== "verified")) {
 					continue;
 				}
 				if (claimable && seen && !claimable(structuredClone(task), seen)) {
@@ -419,7 +428,7 @@ export class QueueStore {
 	/**
 	 * Splits a waiting task into parts that run one after another, each a new task with the original's priority and
 	 * budgets. The first part builds on what the original built on, and anything that built on the original builds on the
-	 * last part. The original is removed. Returns the parts in order.
+	 * last part instead, beside whatever else it built on (D-97). The original is removed. Returns the parts in order.
 	 */
 	async splitTask(id: string, parts: string[], now = Date.now()): Promise<Task[]> {
 		const texts = parts.map((part) => part.trim());
@@ -468,6 +477,8 @@ export class QueueStore {
 					...(last && fixes ? { fixes } : {}),
 					// D-84: the last part's commit holds every part, so it is the one Relay's setup checks.
 					...(last && original.setsUp === true ? { setsUp: true } : {}),
+					// D-97: every part is the workflow run's, held to its checks and opened as it asks.
+					...(original.workflow ? { workflow: structuredClone(original.workflow) } : {}),
 					createdAt: now,
 					updatedAt: now,
 				};
@@ -476,8 +487,11 @@ export class QueueStore {
 			}
 			const last = created.at(-1);
 			for (const task of queue.tasks) {
-				if (last && task.dependsOn === original.id && task.splitFrom !== original.id) {
-					task.dependsOn = last.id;
+				const upstreams = upstreamsOf(task);
+				if (last && upstreams.includes(original.id) && task.splitFrom !== original.id) {
+					task.dependsOn = dependsOnValue(
+						upstreams.map((upstreamId) => (upstreamId === original.id ? last.id : upstreamId)),
+					);
 					task.updatedAt = now;
 				}
 			}
@@ -538,8 +552,8 @@ export class QueueStore {
 			if (task.status !== "parked") {
 				throw new Error(`Task ${id} is ${statusWord(task.status)}; only a task that was set aside can be retried.`);
 			}
-			if (task.dependsOn !== undefined) {
-				const upstream = findTask(queue, task.dependsOn);
+			for (const upstreamId of upstreamsOf(task)) {
+				const upstream = findTask(queue, upstreamId);
 				if (upstream.status === "parked" || upstream.status === "removed") {
 					throw new Error(`Task ${id} builds on ${upstream.id}, which is ${upstream.status}. Retry that first.`);
 				}
@@ -736,13 +750,16 @@ function checkPolicy(policy: RepoPolicy): RepoPolicy {
 /**
  * Settles every queued task whose upstream will not be verified, repeating until a whole chain is settled.
  *
- * A planned task whose upstream is a parked task of the same plan builds on that task's own upstream instead, or on the
+ * A planned task whose upstream is a parked task of the same plan builds on that task's own upstreams instead, or on the
  * queue's base when it had none, and the parked task joins its `passedOver` (D-74). A plan chains tasks mostly so they
  * do not change the same files on separate branches, and the task's own part can often still be done; its agent is told
  * what is missing. Every other dependent is parked: a person chained it, or its upstream was removed or is missing.
  *
  * D-84: a task built on a parked set-up task waits for it instead. Nothing can be checked without the project it sets
  * up, and the person is asked to send it back, so its tasks go on once it is verified.
+ *
+ * D-97: a task that builds on several is settled upstream by upstream, by the same rules. One upstream that parks it
+ * parks it, naming that one; the others are kept, waited for, or replaced by their own upstreams.
  */
 function settleOrphanedDependents(queue: QueueFile, now: number): { parked: Task[]; rebased: Task[] } {
 	const parked: Task[] = [];
@@ -754,41 +771,82 @@ function settleOrphanedDependents(queue: QueueFile, now: number): { parked: Task
 			if (task.status !== "queued" || task.dependsOn === undefined) {
 				continue;
 			}
-			const upstream = queue.tasks.find((candidate) => candidate.id === task.dependsOn);
-			if (upstream && upstream.status !== "parked" && upstream.status !== "removed") {
-				continue;
-			}
-			if (upstream?.status === "parked" && upstream.setsUp === true) {
-				continue;
-			}
-			// D-88: held for a different release of Relay, not given up on, so what builds on it waits for it.
-			if (upstream?.status === "parked" && upstream.release?.held !== undefined) {
-				continue;
-			}
-			if (upstream?.status === "parked" && task.planId !== undefined && upstream.planId === task.planId) {
-				task.passedOver = [...(task.passedOver ?? []), upstream.id];
-				if (upstream.dependsOn === undefined) {
-					delete task.dependsOn;
-				} else {
-					task.dependsOn = upstream.dependsOn;
+			const kept: string[] = [];
+			const passedOver: string[] = [];
+			let parkedReason: string | undefined;
+			for (const upstreamId of upstreamsOf(task)) {
+				const upstream = queue.tasks.find((candidate) => candidate.id === upstreamId);
+				if (upstream && upstream.status !== "parked" && upstream.status !== "removed") {
+					kept.push(upstreamId);
+					continue;
 				}
+				if (upstream?.status === "parked" && upstream.setsUp === true) {
+					kept.push(upstreamId);
+					continue;
+				}
+				// D-88: held for a different release of Relay, not given up on, so what builds on it waits for it.
+				if (upstream?.status === "parked" && upstream.release?.held !== undefined) {
+					kept.push(upstreamId);
+					continue;
+				}
+				if (upstream?.status === "parked" && task.planId !== undefined && upstream.planId === task.planId) {
+					passedOver.push(upstream.id);
+					kept.push(...upstreamsOf(upstream));
+					continue;
+				}
+				parkedReason = upstream
+					? `upstream ${upstream.id} ${upstream.status}`
+					: `upstream ${upstreamId} is missing`;
+				break;
+			}
+			if (parkedReason !== undefined) {
+				task.status = "parked";
+				task.parkedReason = parkedReason;
+				task.finishedAt = now;
 				task.updatedAt = now;
-				rebased.set(task.id, task);
+				rebased.delete(task.id);
+				parked.push(structuredClone(task));
 				changed = true;
 				continue;
 			}
-			task.status = "parked";
-			task.parkedReason = upstream
-				? `upstream ${upstream.id} ${upstream.status}`
-				: `upstream ${task.dependsOn} is missing`;
-			task.finishedAt = now;
+			if (passedOver.length === 0) {
+				continue;
+			}
+			task.passedOver = [...(task.passedOver ?? []), ...passedOver];
+			const dependsOn = dependsOnValue(kept.filter((upstreamId) => upstreamId !== task.id));
+			if (dependsOn === undefined) {
+				delete task.dependsOn;
+			} else {
+				task.dependsOn = dependsOn;
+			}
 			task.updatedAt = now;
-			rebased.delete(task.id);
-			parked.push(structuredClone(task));
+			rebased.set(task.id, task);
 			changed = true;
 		}
 	}
 	return { parked, rebased: [...rebased.values()].map((task) => structuredClone(task)) };
+}
+
+/**
+ * The tasks a task builds on (D-97), in the order it names them: none, the one a queue file has always held as a
+ * string, or a list. What a queue file holds may be old or edited by hand, so anything that is not an id is left out.
+ */
+export function upstreamsOf(task: { dependsOn?: string | readonly string[] }): string[] {
+	const value = task.dependsOn;
+	const ids = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+	const seen = new Set<string>();
+	for (const id of ids) {
+		if (typeof id === "string" && id.trim()) {
+			seen.add(id.trim());
+		}
+	}
+	return [...seen];
+}
+
+/** How a task's upstreams are stored (D-97): one as a string, so a queue file reads as it always has; several as a list. */
+export function dependsOnValue(ids: readonly string[]): string | string[] | undefined {
+	const unique = upstreamsOf({ dependsOn: ids });
+	return unique.length === 0 ? undefined : unique.length === 1 ? unique[0] : unique;
 }
 
 /** Prevents two runs from working the same queue. Returns a release function. */

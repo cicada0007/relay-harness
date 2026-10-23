@@ -17,6 +17,7 @@ import type {
 	PanelLearningShare,
 	PanelLessonProposal,
 	PanelShareLine,
+	PanelWorkflowChange,
 } from "../../../src/panel/api-types.js";
 import { api } from "../api.js";
 import { confirmButton, h, replace } from "../dom.js";
@@ -113,6 +114,7 @@ export function learningView(): View {
 			),
 			...(learning.client ? [whatRelayKnowsAboutYou(learning.client, post)] : []),
 			...(learning.gate?.on ? [whatRelayLearned(learning, post)] : []),
+			...(learning.workflowChanges ? [workflowChanges(learning.workflowChanges, post)] : []),
 			...(learning.share ? [shareWhatRelayLearned(learning.share, post)] : []),
 			section(
 				"What it has learned",
@@ -437,6 +439,64 @@ function whatRelayLearned(
 					"div",
 					{ class: "stack" },
 					lessons.map((lesson) => lessonRow(lesson, post)),
+				),
+	);
+}
+
+/**
+ * D-97: the changes Relay proposes to saved workflows, one line each, as a held lesson is shown: Keep writes the change
+ * to the workflow's file, Forget drops it. The line's tooltip is the change itself.
+ */
+function workflowChanges(
+	changes: readonly PanelWorkflowChange[],
+	post: (path: string, body: unknown, done: string) => unknown,
+): HTMLElement {
+	return section(
+		"Workflow changes · personal",
+		h(
+			"p",
+			{ class: "muted small" },
+			changes.length > 0
+				? `${plural(changes.length, "change")} to your saved workflows ${changes.length === 1 ? "waits" : "wait"} for you. Nothing changes until you press Keep.`
+				: "Nothing waits for you. After a few runs of a workflow, Relay may propose a change to it here.",
+		),
+		changes.length === 0
+			? false
+			: h(
+					"div",
+					{ class: "stack" },
+					changes.map((change) =>
+						h(
+							"div",
+							{ class: "row grow", title: change.diff },
+							flag("warn", "waits"),
+							h("span", { class: "title" }, change.line),
+							h("span", { class: "muted small" }, `${change.queueName} · ${ago(change.createdAt)}`),
+							h(
+								"button",
+								{
+									type: "button",
+									class: "primary",
+									onclick: () =>
+										post("keep-workflow", { queue: change.queue, id: change.id }, `Kept: ${change.line}.`),
+								},
+								"Keep",
+							),
+							h(
+								"button",
+								{
+									type: "button",
+									onclick: () =>
+										post(
+											"forget-workflow",
+											{ queue: change.queue, id: change.id },
+											`Forgot: ${change.line}.`,
+										),
+								},
+								"Forget",
+							),
+						),
+					),
 				),
 	);
 }

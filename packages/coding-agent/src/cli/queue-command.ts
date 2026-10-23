@@ -15,6 +15,7 @@ import {
 	AUTONOMY_LEVELS,
 	type AutonomyLevel,
 	acquireSupervisorLock,
+	andList,
 	BLUEPRINT_PATH,
 	type Blueprint,
 	bringsChecks,
@@ -76,8 +77,10 @@ import {
 	type TaskBudgets,
 	type TaskPriority,
 	type TaskSuggestion,
+	type TaskWorkflow,
 	type TokenBuckets,
 	tryWord,
+	upstreamsOf,
 	writePlanRecord,
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
@@ -161,6 +164,7 @@ import { type AgentSessionServices, createAgentSessionServices } from "../core/s
 import { passWords, readCapabilities } from "../core/self/self-model.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import { afterIds } from "../core/workflows/switch.js";
 import type { SelfCapability } from "../panel/api-types.js";
 import { tildePath } from "../panel/state.js";
 import {
@@ -413,12 +417,14 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 		strict: true,
 		options: {
 			priority: { type: "string" },
-			after: { type: "string" },
+			after: { type: "string", multiple: true },
 			turns: { type: "string" },
 			usd: { type: "string" },
 			"from-label": { type: "string" },
 		},
 	});
+	// D-97: with workflows on, a task may build on several.
+	const after = afterIds(values.after);
 	const priority = values.priority === undefined ? undefined : parsePriority(values.priority);
 	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
 	const usd = values.usd === undefined ? undefined : positiveNumber(values.usd, "--usd");
@@ -437,7 +443,7 @@ async function queueAdd(args: string[], cwd: string): Promise<number> {
 	// D-56: a budget above a ceiling in force is refused before anything is added.
 	checkTaskBudgets(await policyOf(await store.read()), budgets);
 	const shared = {
-		...(values.after === undefined ? {} : { dependsOn: values.after }),
+		...(after === undefined ? {} : { dependsOn: after }),
 		...(Object.keys(budgets).length > 0 ? { budgets } : {}),
 	};
 	const issueNumber = text.match(/^#(\d+)$/u)?.[1];
@@ -724,11 +730,12 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 			"dry-run": { type: "boolean" },
 			verbose: { type: "boolean" },
 			priority: { type: "string" },
-			after: { type: "string" },
+			after: { type: "string", multiple: true },
 			turns: { type: "string" },
 		},
 	});
 	const verbose = values.verbose === true;
+	const after = afterIds(values.after);
 	const priority = values.priority === undefined ? undefined : parsePriority(values.priority);
 	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
 	const text = positionals.join(" ").trim();
@@ -743,11 +750,10 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	const { identity, dir, store } = await openQueue(cwd);
 	const plan = await queuePlanState(identity);
 	checkTaskBudgets(await policyOf(await store.read()), givenBudgets(turns, undefined));
-	const after = values.after;
-	if (after !== undefined) {
-		const upstream = (await store.read()).tasks.find((task) => task.id === after);
+	for (const id of after ?? []) {
+		const upstream = (await store.read()).tasks.find((task) => task.id === id);
 		if (!upstream || upstream.status === "removed") {
-			throw new Error(`There is no task ${after} in the queue to build on.`);
+			throw new Error(`There is no task ${id} in the queue to build on.`);
 		}
 	}
 	// D-84: a project with nothing in it starts with Relay's set-up task, which the plan's tasks build on.
@@ -799,7 +805,9 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	if (values["dry-run"]) {
 		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
 		if (setUp) console.log(formatSetUpLines(setUp, undefined).join("\n"));
-		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose, capabilities).join("\n"));
+		console.log(
+			formatPlan(planned, routing.policy, new Map(), after && andList(after), verbose, capabilities).join("\n"),
+		);
 		if (followed.length > 0) console.log(followedLine(followed));
 		printOneModelNote(routing, plan.freshness);
 		return 0;
@@ -823,7 +831,14 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	console.log(`${added.planId} from ${decider} (${spent}):`);
 	if (setUp) console.log(formatSetUpLines(setUp, added.setUpId).join("\n"));
 	console.log(
-		formatPlan(planned, routing.policy, added.ids, after ?? added.setUpId, verbose, capabilities).join("\n"),
+		formatPlan(
+			planned,
+			routing.policy,
+			added.ids,
+			after ? andList(after) : added.setUpId,
+			verbose,
+			capabilities,
+		).join("\n"),
 	);
 	if (followed.length > 0) console.log(followedLine(followed));
 	printOneModelNote(routing, plan.freshness);
@@ -885,15 +900,24 @@ export async function addPlannedTasks(input: {
 	/** The planning calls' tokens by bucket (PRO-04). */
 	tokens?: TokenBuckets;
 	calls: number;
-	after?: string;
+	/** What the plan's first tasks build on: one task, or several (D-97). */
+	after?: string | readonly string[];
 	priority?: TaskPriority;
 	turns?: number;
+	/** Each task's spend per attempt, in US dollars: a saved workflow's budget (D-97). */
+	usd?: number;
 	setUp?: PlanSetUp;
 	/** What the Decider said it followed of what Relay knows about the person (D-96). */
 	followed?: readonly string[];
+	/** D-97: the saved workflow whose run the plan is. */
+	workflow?: TaskWorkflow;
 	now?: number;
 }): Promise<{ planId: string; ids: Map<string, string>; path: string; setUpId?: string }> {
 	const now = input.now ?? Date.now();
+	const budgets: Partial<TaskBudgets> = {
+		...(input.turns === undefined ? {} : { turns: input.turns }),
+		...(input.usd === undefined ? {} : { usd: input.usd }),
+	};
 	const planId = newPlanId(now);
 	const ids = new Map<string, string>();
 	const taskIds: string[] = [];
@@ -905,7 +929,8 @@ export async function addPlannedTasks(input: {
 				planId,
 				...(input.priority ? { priority: input.priority } : {}),
 				...(input.after === undefined ? {} : { dependsOn: input.after }),
-				...(input.turns === undefined ? {} : { budgets: { turns: input.turns } }),
+				...(Object.keys(budgets).length > 0 ? { budgets } : {}),
+				...(input.workflow ? { workflow: input.workflow } : {}),
 			},
 			now,
 		);
@@ -925,7 +950,8 @@ export async function addPlannedTasks(input: {
 				planId,
 				...(input.priority ? { priority: input.priority } : {}),
 				...(dependsOn === undefined ? {} : { dependsOn }),
-				...(input.turns === undefined ? {} : { budgets: { turns: input.turns } }),
+				...(Object.keys(budgets).length > 0 ? { budgets } : {}),
+				...(input.workflow ? { workflow: input.workflow } : {}),
 			},
 			now,
 		);
@@ -2396,7 +2422,7 @@ function describeTask(task: Task): string {
 		case "running":
 			return task.branch;
 		case "queued":
-			if (task.dependsOn) return `after ${task.dependsOn}`;
+			if (upstreamsOf(task).length > 0) return `after ${andList(upstreamsOf(task))}`;
 			return task.attempts > 0 ? "retrying" : "";
 		default:
 			return "";
@@ -2407,11 +2433,11 @@ function formatAdded(task: Task, created: boolean): string {
 	if (!created) {
 		return `${task.id}  already in the queue (${statusWord(task.status)})  ${task.title}`;
 	}
-	return `${task.id}  queued  ${task.priority}  ${task.title}${task.dependsOn ? `  (after ${task.dependsOn})` : ""}`;
+	return `${task.id}  queued  ${task.priority}  ${task.title}${upstreamsOf(task).length > 0 ? `  (after ${andList(upstreamsOf(task))})` : ""}`;
 }
 
 /** The ceilings in force for the queue: the organization's policy over the repository's (D-56). */
-async function policyOf(queue: QueueFile): Promise<EffectivePolicy> {
+export async function policyOf(queue: QueueFile): Promise<EffectivePolicy> {
 	return effectivePolicy(await readOrgPolicy(), queue.policy, readTeamCeilings());
 }
 

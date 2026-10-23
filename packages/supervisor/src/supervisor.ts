@@ -40,7 +40,9 @@ import {
 	excludeFromCommits,
 	fileChangesBetween,
 	headCommit,
+	MergeConflictError,
 	mergeBase,
+	mergeCommitOf,
 	removeWorktree,
 } from "./git.js";
 import { readPlanRecord } from "./plans.js";
@@ -72,7 +74,7 @@ import {
 	type SetupStep,
 	updateSetupRecord,
 } from "./setup.js";
-import { commandToFix, type QueueStore } from "./store.js";
+import { commandToFix, type QueueStore, upstreamsOf } from "./store.js";
 import { addTokens, NO_TOKENS, tokensBeyond } from "./tokens.js";
 import type {
 	AttemptOutcome,
@@ -101,7 +103,8 @@ import type {
 	TaskRunner,
 	TokenBuckets,
 } from "./types.js";
-import { outcomeWord, tryWord } from "./words.js";
+import { branchBaseOf, type TaskBase, taskBase } from "./upstreams.js";
+import { andList, outcomeWord, tryWord } from "./words.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_HISTORY_DETAIL_CHARS = 2000;
@@ -416,11 +419,13 @@ async function work(
 		for (const rebased of claim.rebased) {
 			// D-74: the plan's task it was to build on was parked, so it builds on the one before that, or on the base.
 			const passedOver = rebased.passedOver?.at(-1) ?? "its upstream";
-			const builds = rebased.dependsOn ?? "the queue's base";
+			const upstreams = upstreamsOf(rebased);
+			const builds = upstreams.length > 0 ? andList(upstreams) : "the queue's base";
 			log(`${rebased.id} builds on ${builds} instead: ${passedOver} was set aside`);
 			await emit(options, log, rebased, {
 				type: "task.rebased",
 				passedOver,
+				// D-97: one upstream is a string, as the event always had it; several are a list.
 				...(rebased.dependsOn ? { dependsOn: rebased.dependsOn } : {}),
 			});
 		}
@@ -452,8 +457,9 @@ async function runAttempt(
 	const options = commands === runOptions.commands ? runOptions : { ...runOptions, commands };
 	const { store, signal } = options;
 	let task = claimed;
-	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
-	const base = upstream ? upstream.branch : queue.baseBranch;
+	// D-12, D-97: the queue's base, its upstream's branch, or a commit merging its upstreams' branches.
+	const start = taskBase(queue, task);
+	let base = start.ref ?? queue.baseBranch;
 	const attempt = task.attempts + 1;
 	const startedAt = Date.now();
 	const worktree = join(options.worktreesDir, task.id);
@@ -477,12 +483,12 @@ async function runAttempt(
 		...(extra.detail === undefined ? {} : { detail: historyDetail(extra.detail) }),
 	});
 
-	log(`${task.id} ${tryWord(attempt)} started on ${task.branch} from ${base}`);
+	log(`${task.id} ${tryWord(attempt)} started on ${task.branch} from ${start.words}`);
 	await emit(options, log, task, {
 		type: "attempt.started",
 		attempt,
 		branch: task.branch,
-		base,
+		base: start.words,
 		...(task.route ? { model: task.route.model, tier: task.route.tier } : {}),
 		// DASH-11: the session the attempt goes on with, when the task has one (a retry, or an attempt a stopped run cut
 		// short, resumes it). A first attempt's is named by `attempt.session` once the runner starts it. A local path, as
@@ -526,6 +532,15 @@ async function runAttempt(
 			}
 			task = pinned;
 		}
+		if (start.toMerge) {
+			const merged = await mergeUpstreams(options, task, start.toMerge, log);
+			if (merged === undefined) {
+				await parkUnmergeable(options, summary, log, task, record("error", { detail: UNMERGEABLE_DETAIL }), start);
+				return;
+			}
+			task = merged;
+			base = merged.mergedBase ?? base;
+		}
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
 		if (!options.runnerPrepares && commands.initialize.length > 0 && (created || !task.initialized)) {
@@ -540,7 +555,7 @@ async function runAttempt(
 					throw new PreparationFailed("initialize", report);
 				}
 				// Kept only from a worktree of the queue's own base: a task's branch holds files an agent wrote.
-				if (cacheKey && !upstream) {
+				if (cacheKey && start.fromQueueBase) {
 					await keepDependencies(options, cacheKey, worktree, base, task, log);
 				}
 			}
@@ -686,6 +701,7 @@ async function runAttempt(
 						await finishVerified(task, options, summary, log, {
 							attempt,
 							base,
+							pullRequestBase: start.pullRequestBase,
 							head,
 							worktree,
 							changedFiles,
@@ -853,6 +869,62 @@ function releaseFields(release: TaskRelease): Record<string, unknown> {
 		lessons: release.lessons,
 		...(release.model ? { model: `${release.model.provider}/${release.model.id}` } : {}),
 	};
+}
+
+/** What the history records when the branches a task builds on do not merge (D-97). */
+const UNMERGEABLE_DETAIL = "the branches it builds on do not merge cleanly";
+
+/**
+ * D-97: the commit merging the branches of the tasks a task builds on, made once, before its branch, and kept on the
+ * task. Undefined when they do not merge cleanly: no attempt could start from all of them.
+ */
+async function mergeUpstreams(
+	options: SupervisorOptions,
+	task: Task,
+	branches: readonly string[],
+	log: (line: string) => void,
+): Promise<Task | undefined> {
+	let commit: string;
+	try {
+		commit = await mergeCommitOf(options.repo, branches, `Merge ${andList(branches)} for ${task.slug}`);
+	} catch (error) {
+		if (error instanceof MergeConflictError) {
+			log(`${task.id} cannot start: ${error.message}`);
+			return undefined;
+		}
+		throw error;
+	}
+	log(`${task.id} starts from ${commit.slice(0, 10)}, which merges ${andList(branches)}`);
+	return options.store.update(task.id, (current) => {
+		current.mergedBase = commit;
+	});
+}
+
+/**
+ * D-97: a task whose upstreams' branches change the same lines is set aside at once, without spending an attempt: no
+ * attempt could start from all of them. A person merges one of them, or changes what it builds on, and sends it back.
+ */
+async function parkUnmergeable(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	task: Task,
+	stopped: AttemptRecord,
+	start: TaskBase,
+): Promise<void> {
+	const reason = `it builds on ${start.words}, which change the same lines, so it cannot start from all of them; merge one of them first`;
+	const saved = await options.store.update(task.id, (current) => {
+		current.status = "parked";
+		current.parkedReason = reason;
+		current.lastFailure = reason;
+		current.recoveries = undefined;
+		current.finishedAt = Date.now();
+		current.history.push(stopped);
+	});
+	summary.parked++;
+	await emit(options, log, saved, attemptFinished(stopped));
+	await emit(options, log, saved, { type: "task.parked", attempt: stopped.attempt, outcome: stopped.outcome, reason });
+	log(`${task.id} set aside: ${reason}`);
 }
 
 /**
@@ -1039,8 +1111,7 @@ async function reviewRun(
 			if (!requests.includes(request)) {
 				requests.push(request);
 			}
-			const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
-			const base = upstream ? upstream.branch : queue.baseBranch;
+			const base = branchBaseOf(queue, task);
 			const changes = (await fileChangesBetween(options.repo, base, task.branch).catch(() => [])).filter(
 				(change) => !change.path.startsWith(`${TASK_REPORTS_DIR}/`),
 			);
@@ -1225,8 +1296,7 @@ async function commitRecoveredTaskReport(
 		return;
 	}
 	const queue = await options.store.read();
-	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
-	const base = upstream ? upstream.branch : queue.baseBranch;
+	const base = branchBaseOf(queue, task);
 	const { path: reportPath } = await commitTaskReport(options, task, worktree, base, log);
 	if (reportPath) {
 		await options.store.update(task.id, (current) => {
@@ -1244,6 +1314,8 @@ async function finishVerified(
 	done: {
 		attempt: number;
 		base: string;
+		/** The branch the pull request targets (D-12, D-97). */
+		pullRequestBase: string;
 		head: string;
 		worktree: string;
 		changedFiles: string[];
@@ -1252,7 +1324,7 @@ async function finishVerified(
 		passed: AttemptRecord;
 	},
 ): Promise<void> {
-	const { attempt, base, head, worktree, changedFiles, verification, passed } = done;
+	const { attempt, base, pullRequestBase, head, worktree, changedFiles, verification, passed } = done;
 	const verified: Task = {
 		...task,
 		status: "verified",
@@ -1274,7 +1346,7 @@ async function finishVerified(
 	});
 	const published = await publish(options, verified, {
 		gates: passed.gates ?? [],
-		baseBranch: base,
+		baseBranch: pullRequestBase,
 		changedFiles,
 		...(report.text ? { report: report.text } : {}),
 	});

@@ -52,6 +52,7 @@ import { VIABILITY_SYSTEM_PROMPT } from "../queue/unstick.js";
 import { DEFAULT_LEARNING_MODE } from "../refinement/learning-mode.js";
 import { SettingsManager } from "../settings-manager.js";
 import { createAllToolDefinitions } from "../tools/index.js";
+import { templateEntries } from "../workflows/templates.js";
 import type { RelayArchPrompt } from "./schema.js";
 
 /** The harness's root, from this file's place in a source checkout. */
@@ -157,6 +158,11 @@ export function observeArchitecture(root: string = harnessRoot()): Observed {
 			path: ["budgets", "releaseCeilings"],
 			value: { ...ceilings },
 			from: "scripts/release-ceilings.json, compiled into core/queue/release-ceilings.generated.ts",
+		},
+		{
+			path: ["workflows", "templates"],
+			value: templateEntries(),
+			from: `${CA}/workflows/templates.ts WORKFLOW_TEMPLATES`,
 		},
 	];
 	return {

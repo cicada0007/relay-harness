@@ -3,6 +3,7 @@ import { clientModelEnabled } from "../core/client/switch.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { teachingEnabled } from "../core/teaching/switch.js";
+import { workflowsEnabled } from "../core/workflows/switch.js";
 
 /** Sign in first (D-81) changes when Relay asks for the account, so the help says what this process does. */
 const SIGN_IN_FIRST = signInFirstEnabled();
@@ -111,6 +112,52 @@ export const ME_COMMAND_SPECS: readonly CommandSpec[] = [
 		path: ["me", "forget"],
 		usage: "me forget <n|--all>",
 		summary: "Forget one fact, or everything Relay knows about you",
+	},
+];
+
+/** `relay workflow` (D-97), which exists only while workflows are switched on: with them off, it is a prompt as before. */
+export const WORKFLOW_COMMAND_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["workflow"],
+		usage: "workflow <list|add|run|show|history>",
+		summary: "Saved workflows: plans that run again on a schedule, on an issue label, or when you ask",
+		description:
+			"A workflow is a file in .relay/workflows/<name>.yaml: when it runs, what each run does (a request to plan, tasks as written, or the open issues with a label), its budget, the checks it adds and how its pull requests open. Each run becomes an ordinary queue plan whose tasks name the workflow. After a few runs Relay may propose a change to the file; it waits on the panel's Learning page for Keep or Forget. /workflow in the chat takes the same verbs.",
+	},
+	{
+		path: ["workflow", "list"],
+		usage: "workflow list [--json]",
+		summary: "List the repository's workflows, when each runs next and how its last run went",
+	},
+	{
+		path: ["workflow", "add"],
+		usage: "workflow add <name> (--template <nightly|weekly|on-label> | [--schedule <when> | --label <label>] <what each run asks>)",
+		summary: "Write a new workflow from a template or a short prompt",
+		options: [
+			"--template <name>  nightly, weekly or on-label",
+			'--schedule <when>  Run it on a cron schedule such as "0 2 * * *", or "every 6h"',
+			"--label <label>    Run it when open issues get this label",
+		],
+		examples: [
+			"workflow add nightly --template nightly",
+			'workflow add flaky --schedule "0 3 * * *" Find a flaky test and make it reliable',
+		],
+	},
+	{
+		path: ["workflow", "run"],
+		usage: "workflow run <name> [--no-start]",
+		summary: "Run a workflow now: its tasks join the queue, and the queue starts",
+		options: ["--no-start  Add its tasks and leave them queued"],
+	},
+	{
+		path: ["workflow", "show"],
+		usage: "workflow show <name> [--json]",
+		summary: "Say what a workflow does, and the change Relay proposes to it",
+	},
+	{
+		path: ["workflow", "history"],
+		usage: "workflow history <name> [--json]",
+		summary: "List a workflow's runs and how their tasks went",
 	},
 ];
 
@@ -491,6 +538,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 	...(selfModelEnabled() ? ARCH_COMMAND_SPECS : []),
 	...(teachingEnabled() ? SKILLS_COMMAND_SPECS : []),
 	...(clientModelEnabled() ? ME_COMMAND_SPECS : []),
+	...(workflowsEnabled() ? WORKFLOW_COMMAND_SPECS : []),
 	{
 		path: ["plan"],
 		usage: "plan [--json] [--refresh]",

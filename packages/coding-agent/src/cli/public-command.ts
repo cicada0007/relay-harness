@@ -37,6 +37,7 @@ import { runRemoteCommand } from "./remote-command.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
+import { runWorkflowCommand } from "./workflow-command.js";
 
 export interface PublicCommandResult {
 	handled: boolean;
@@ -144,6 +145,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return finish(await runSkillsCommand(args.slice(1)));
 		case "me":
 			return finish(await runMeCommand(args.slice(1)));
+		case "workflow":
+			return finish(await runWorkflowCommand(args.slice(1)));
 		case "plan":
 			return runPlan(args.slice(1));
 		case "upgrade":

@@ -12,6 +12,8 @@ import type {
 	PanelQueueDetail,
 	PanelRunStart,
 	PanelTask,
+	PanelWorkflow,
+	PanelWorkflows,
 	TaskDiffView,
 } from "../../../src/panel/api-types.js";
 import { addWork, api, queuePath, taskPath } from "../api.js";
@@ -36,6 +38,59 @@ import { queueState } from "./overview.js";
 import type { View } from "./types.js";
 
 type DrawerTab = "task" | "changes" | "controls";
+
+/**
+ * D-97: the repository's saved workflows, each with when it runs, when next, how its last run went, and the change that
+ * waits for the person on the Learning page.
+ */
+function workflowsSection(workflows: PanelWorkflows): HTMLElement {
+	return h(
+		"section",
+		{ class: "stack" },
+		h("h2", {}, `Workflows · ${plural(workflows.rows.length, "workflow")}`),
+		workflows.notFiring
+			? h(
+					"p",
+					{ class: "muted small" },
+					"Nothing fires them by themselves right now: Relay's background service runs them while it runs with workflows on.",
+				)
+			: null,
+		table(
+			[
+				{
+					label: "Workflow",
+					cell: (row: PanelWorkflow) => [
+						h("span", { class: "title" }, row.name),
+						h("div", { class: "sub" }, row.description ?? row.file),
+					],
+				},
+				{
+					label: "Runs",
+					cell: (row) => [
+						row.trigger,
+						row.nextRunAt ? h("div", { class: "sub" }, `next ${dateTime(Date.parse(row.nextRunAt))}`) : null,
+					],
+				},
+				{
+					label: "Last run",
+					cell: (row) => [
+						row.lastRun ? row.lastRun.line : "none yet",
+						row.waiting ? h("div", { class: "sub" }, `Waits for you on the Learning page: ${row.waiting}`) : null,
+					],
+				},
+			],
+			workflows.rows,
+			{ empty: "No workflows yet. Add one with relay workflow add <name> --template nightly." },
+		),
+		...workflows.broken.map((entry) =>
+			h(
+				"p",
+				{ class: "muted small" },
+				`${entry.file} is not a workflow, so it does not run: ${entry.problems.join(" ")}`,
+			),
+		),
+	);
+}
 
 export function queueView(key: string, initialTask: string | undefined): View {
 	const root = h("div", { class: "content" });
@@ -249,7 +304,7 @@ export function queueView(key: string, initialTask: string | undefined): View {
 								h(
 									"div",
 									{ class: "sub" },
-									`${task.id} · ${task.priority}${task.dependsOn ? ` · after ${task.dependsOn}` : ""}${task.status === "parked" ? ` · ${firstLine(task.parkedReason, 80)}` : ""}`,
+									`${task.id} · ${task.priority}${task.dependsOn?.length ? ` · after ${task.dependsOn.join(", ")}` : ""}${task.status === "parked" ? ` · ${firstLine(task.parkedReason, 80)}` : ""}`,
 								),
 							],
 						},
@@ -311,6 +366,7 @@ export function queueView(key: string, initialTask: string | undefined): View {
 						)
 					: null,
 			),
+			data.workflows ? workflowsSection(data.workflows) : null,
 			h(
 				"section",
 				{ class: "stack" },

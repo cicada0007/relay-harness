@@ -32,11 +32,19 @@ export class GitHubPublisher implements TaskPublisher {
 				head: task.branch,
 				base: context.baseBranch.replace(/^origin\//u, ""),
 				body: pullRequestBody(task, context, this.options.fullName),
-				...(this.options.draft ? { draft: true } : {}),
+				...(opensAsDraft(task, this.options.draft === true) ? { draft: true } : {}),
 			},
 			this.options.api,
 		);
 	}
+}
+
+/**
+ * Whether a task's pull request opens as a draft: the run's autonomy says so (`propose`), or its saved workflow does
+ * (D-97). A workflow can ask for a draft; it cannot turn a run's drafts into pull requests ready for review.
+ */
+export function opensAsDraft(task: Pick<Task, "workflow">, runOpensDrafts: boolean): boolean {
+	return runOpensDrafts || task.workflow?.draft === true;
 }
 
 export function pullRequestTitle(task: Task): string {

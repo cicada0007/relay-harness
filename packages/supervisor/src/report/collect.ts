@@ -15,6 +15,7 @@ import { branchPassOf, readSetupRecord } from "../setup.js";
 import { commandToFix } from "../store.js";
 import type { StopReason } from "../supervisor.js";
 import type { AttemptOutcome, AttemptRecord, GateResult, Task, TaskEvent } from "../types.js";
+import { andList } from "../words.js";
 import { classifyChange } from "./classify.js";
 import {
 	endSentence,
@@ -488,6 +489,10 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 				}
 			: {}),
 		...(options.showAdaptation && task.adaptation ? { adaptation: adaptationReasons(task.adaptation) } : {}),
+		// D-97: the saved workflow whose run made it.
+		...(typeof task.workflow?.name === "string" && typeof task.workflow.run === "string"
+			? { workflow: { name: task.workflow.name, run: task.workflow.run } }
+			: {}),
 	};
 }
 
@@ -599,7 +604,7 @@ function steeringOf(event: LoggedEvent): DatedLine[] {
 			return [
 				{
 					at,
-					text: `built on ${text(event.dependsOn) ?? "the base branch"} instead of ${text(event.passedOver) ?? "its upstream"}, which was parked`,
+					text: `built on ${upstreamWords(event.dependsOn) ?? "the base branch"} instead of ${text(event.passedOver) ?? "its upstream"}, which was parked`,
 				},
 			];
 		case "task.retry":
@@ -959,7 +964,7 @@ function describeEvent(event: LoggedEvent): string {
 		case "task.retry":
 			return `${task} gets another attempt`;
 		case "task.rebased":
-			return `${task} builds on ${text(event.dependsOn) ?? "the base branch"} instead: ${text(event.passedOver) ?? "its upstream"} was parked`;
+			return `${task} builds on ${upstreamWords(event.dependsOn) ?? "the base branch"} instead: ${text(event.passedOver) ?? "its upstream"} was parked`;
 		case "request.check": {
 			const unmet = unmetOf(event);
 			return text(event.note)
@@ -1049,6 +1054,15 @@ function budgetOf(value: unknown): ReportAttempt["budget"] {
 
 function text(value: unknown): string | undefined {
 	return typeof value === "string" && value ? value : undefined;
+}
+
+/** A `task.rebased` event's upstreams in words: one as the event always held it, or several as a list (D-97). */
+function upstreamWords(value: unknown): string | undefined {
+	if (Array.isArray(value)) {
+		const ids = value.filter((id): id is string => typeof id === "string" && id.length > 0);
+		return ids.length > 0 ? andList(ids) : undefined;
+	}
+	return text(value);
 }
 
 function number(value: unknown): number | undefined {

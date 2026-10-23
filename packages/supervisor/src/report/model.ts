@@ -144,6 +144,8 @@ export interface ReportTask {
 	release?: ReportRelease;
 	/** How the adapter fitted the task, each choice with its reason (D-92), while the adapter is on. */
 	adaptation?: string[];
+	/** The saved workflow whose run made the task (D-97). */
+	workflow?: { name: string; run: string };
 }
 
 /** The release a task was pinned to (D-88), as the report's Release line names it. */
