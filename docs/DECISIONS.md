@@ -1925,14 +1925,20 @@ Decided 23 Oct 2026, step 0 part A of the v6/v7 build: the v6 box "Running relea
   - Relay's self record (D-77): each task in `doing` names its pinned release, its lessons' count and hash, and how many attempts met another release, with the queue file as its source. Switch on only.
   - `relay queue list --json` leaves the pin out while the switch is off.
 - **THE SWITCH: `RELAY_PIN_TASK_RELEASE`.** `1` turns it on and `0` off; unset takes `PIN_TASK_RELEASE_DEFAULT`, which is false. Off, the pins, the lessons files, the mismatches, `run.started`'s release and the session header's version are written, and no log line, run-log event, report line, panel or self record field, prompt or model value changes.
+- **Amended 23 Oct 2026 (D-90, D-91):** now that both are merged:
+  - The pinned lessons are the ones the learning gate's `listActiveLessons` lists, with its ids and hash, so with the gate on a held or expired lesson is not pinned. The hash this file computed the same way is gone. The snapshot keeps each listed lesson as the store holds it; a lesson that changes between the two reads is read again, up to three times, and a pin that still cannot be made leaves the task unpinned, as before. An `off` task is pinned to no lessons, named as `listActiveLessons` names an empty set.
+  - The release names the relay.arch Relay was built with (`arch`: its version and hash, from `relayArch()`). It joins the `id`, the `release.pinned` event and the Release line: "Release: Relay 0.6.121, build v0.6.121-3-g4eb70c6, architecture version 2 (sha256 7da56b476aef), 4 lessons (sha256 1a2b3c4d5e6f)." A pin made before has no `arch`, and its line says nothing of it. This answers the first of D-91's "Not done": capabilities are still not counted per architecture.
+  - A pinned session's subagents are given its pinned lessons too: they travel with a subagent's options, as its fixed model does (D-46). A queue task's subagents already got them, since the queue builds each session of a task, subagents included, with the task's own options.
+  - With the switch off nothing a person sees changes, as before.
 
 **Where code reality changed the plan.** The session header's version also reaches the daemon's `get_session_header` reply, as one more optional field of the header it passes through. The declared wire types and `DAEMON_SCHEMA_REVISION` are unchanged: an older client ignores the field, and an older daemon's header lacks it (backward-compatible).
 
 **Not done.**
-- Only the global lessons a session's system prompt is given are pinned. A Python kernel that reads the global store itself and a subagent's own session read today's. Refine still plans and writes against today's store, so a global lesson a pinned session writes does not show in its own prompt.
+- Only the global lessons a session's system prompt is given, and its subagents', are pinned. A Python kernel reads the global store itself, so it reads today's: giving it the pin needs a read-only view in `rlm/harness.py`, whose saves write back the whole file they read. Refine still plans and writes against today's store, so a global lesson a pinned session writes does not show in its own prompt.
 - Only the task's own model's catalogue entry is pinned, not the Decider's, and a model the catalogue drops is not brought back from a pin.
 - Lessons files are not pruned with the queue's history.
-- The model tags, expiry and gate the safe-local-learning work (PR #216) is adding to lessons are not part of the snapshot: it reads the store through `LearningStoreGate`, as sessions on main do. While #216's gate is off, the pin and `listActiveLessons` give the same ids and hash. With it on, `listActiveLessons` leaves out lessons a session would not use (held, expired), and the snapshot does not yet: once #216 is merged, the snapshot should call `listActiveLessons` for its ids and hash, and pin the lessons it lists.
+- `listActiveLessons` does not sweep expiry itself (a session's start does), so a lesson past its date that no session has swept yet is still pinned.
+- With this switch and the learning gate both on, a session given the pinned lessons does not read the store as it starts, so the gate's start-of-session housekeeping (expiry, the kernel's inbox, recording which lessons the session used) waits until it refines.
 - No real update mid-task was tried: the tests change the release a process reports.
 
 ### D-89 Queue tasks work in E2B

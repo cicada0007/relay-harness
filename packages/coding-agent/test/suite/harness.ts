@@ -18,6 +18,7 @@ import type { ExtensionRunner } from "../../src/core/extensions/index.js";
 import type { SessionLearningContext } from "../../src/core/learning/session.js";
 import { convertToLlm } from "../../src/core/messages.js";
 import { ModelRegistry } from "../../src/core/model-registry.js";
+import type { HarnessState } from "../../src/core/refinement/refinement.js";
 import type { SubagentRuntimeHost } from "../../src/core/rlm-runtime.js";
 import { SessionManager } from "../../src/core/session-manager.js";
 import type { Settings } from "../../src/core/settings-manager.js";
@@ -81,6 +82,8 @@ export interface HarnessOptions {
 	serializedRefine?: boolean;
 	initialGoal?: { objective: string; tokenBudget?: number };
 	fixedModel?: boolean;
+	/** D-88: the global lessons the session is given in place of the store's. */
+	pinnedLessons?: HarnessState;
 	agentDir?: string;
 	refreshPlan?: (onChange: () => void) => void;
 	learning?: SessionLearningContext;
@@ -209,6 +212,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		serializedRefine: options.serializedRefine,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
+		...(options.pinnedLessons ? { pinnedLessons: options.pinnedLessons } : {}),
 		agentDir: options.agentDir,
 		refreshPlan: options.refreshPlan,
 		...(options.learning ? { learning: options.learning } : {}),

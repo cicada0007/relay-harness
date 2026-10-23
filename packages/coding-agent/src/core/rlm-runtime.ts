@@ -3,6 +3,7 @@ import type { Api, Model, ServiceTier } from "@relay/ai";
 import type { AgentSession } from "./agent-session.js";
 import type { ToolDefinition } from "./extensions/index.js";
 import type { HostRequestHandler } from "./kernel/index.js";
+import type { HarnessState } from "./refinement/refinement.js";
 import { THINKING_LEVELS } from "./thinking-levels.js";
 
 /** Request emitted by `rlm.run`; cellSourceCode preserves the spawning cell for display. */
@@ -235,6 +236,8 @@ export interface CreateRlmSubagentRuntimeOptions {
 	rlmParentNodeId: string;
 	/** The subagent's own subagents may use only its model too (D-46). */
 	fixedModel?: boolean;
+	/** The global lessons its parent is given in place of the store's (D-88): a queue task's pin, while its switch is on. */
+	pinnedLessons?: HarnessState;
 	/** Source of the Python cell that spawned this subagent, for display. */
 	spawnCode?: string;
 	/** Publish the session to the parent before a host makes the runtime addressable. */

@@ -49,6 +49,7 @@ class FakePinning implements ReleasePinning {
 			id: `id-${this.version}`,
 			version: this.version,
 			build: this.build,
+			arch: { version: 2, hash: "c".repeat(64) },
 			catalog: { source: "bundled", pricesAsOf: "2026-10-01" },
 			lessons: { count: 2, sha256: "a".repeat(64), hash: `sha256:${"a".repeat(64)}`, mode: "on" },
 			pinnedAt: 1,
@@ -240,6 +241,12 @@ describe("D-88: each task is pinned to the release it started with", () => {
 		expect(logged.map((event) => event.type)).toEqual(
 			expect.arrayContaining(["release.pinned", "release.held", "task.parked"]),
 		);
+		// The pinned event names the release, relay.arch included, and never the lessons themselves.
+		expect(logged.find((event) => event.type === "release.pinned")).toMatchObject({
+			releaseId: "id-0.6.121",
+			arch: { version: 2, hash: "c".repeat(64) },
+			lessons: { count: 2 },
+		});
 		expect(logged.find((event) => event.type === "task.parked")?.reason).toBe(reason);
 		// Held, not given up on: the task built on it neither parks nor moves onto the base (D-74).
 		const waiting = queue.tasks.find((each) => each.id === after.id);
@@ -333,7 +340,7 @@ describe("D-88: each task is pinned to the release it started with", () => {
 		};
 
 		expect(await reportOf(true)).toContain(
-			"\nRelease: Relay 0.6.121, build release-0.6.121, 2 lessons (sha256 aaaaaaaaaaaa).\n",
+			"\nRelease: Relay 0.6.121, build release-0.6.121, architecture version 2 (sha256 cccccccccccc), 2 lessons (sha256 aaaaaaaaaaaa).\n",
 		);
 		expect(await reportOf(false)).not.toContain("Release:");
 	});
@@ -412,5 +419,17 @@ describe("releaseLines", () => {
 			"Release: Relay 0.6.122, build v0.6.121-3-g4eb70c6, 1 lesson (sha256 bbbbbbbbbbbb), for t0002.",
 		]);
 		expect(releaseLines(data([task("t0001")]))).toEqual([]);
+	});
+
+	it("names relay.arch's version and hash when the pin does (D-91)", () => {
+		const arch = { ...one, arch: { version: 7, hash: "d".repeat(64) } };
+		expect(releaseLines(data([task("t0001", arch)]))).toEqual([
+			"Release: Relay 0.6.121, build v0.6.121-3-g4eb70c6, architecture version 7 (sha256 dddddddddddd), 1 lesson (sha256 bbbbbbbbbbbb).",
+		]);
+		// A pin made before relay.arch joined the release says nothing of it, and gets a line of its own.
+		expect(releaseLines(data([task("t0001", arch), task("t0002", one)]))).toEqual([
+			"Release: Relay 0.6.121, build v0.6.121-3-g4eb70c6, architecture version 7 (sha256 dddddddddddd), 1 lesson (sha256 bbbbbbbbbbbb), for t0001.",
+			"Release: Relay 0.6.121, build v0.6.121-3-g4eb70c6, 1 lesson (sha256 bbbbbbbbbbbb), for t0002.",
+		]);
 	});
 });
