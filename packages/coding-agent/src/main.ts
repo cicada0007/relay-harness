@@ -35,7 +35,7 @@ import {
 	SessionSelectorNotFoundError,
 } from "./cli/session-resolver.js";
 import { takeOverStaleDaemon } from "./cli/stale-daemon-takeover.js";
-import { defaultWindowPorts, launchWindow, windowLaunchDecision } from "./cli/window-launch.js";
+import { defaultWindowPorts, launchWindow, opensWorkScreens, windowLaunchDecision } from "./cli/window-launch.js";
 import { APP_NAME, expandTildePath, getAgentDir, getSessionDirEnvOverride, VERSION } from "./config.js";
 import {
 	type AgentExecutionMode,
@@ -1196,24 +1196,23 @@ export async function main(args: string[], options?: MainOptions) {
 		return;
 	}
 
-	// D-82: `relay` typed alone at a desktop opens the Relay window, behind its switch (off by default). Enter there, or
-	// any other start, is the terminal exactly as before.
-	if (
-		windowLaunchDecision(
-			{
-				args: typedArgs,
-				env: process.env,
-				platform: process.platform,
-				stdinIsTTY: process.stdin.isTTY === true,
-				stdoutIsTTY: process.stdout.isTTY === true,
-			},
-			windowEnabled(),
-		).open
-	) {
-		if ((await launchWindow(defaultWindowPorts(process.cwd()))) === "exit") {
-			process.exit(0);
-		}
+	// D-82: `relay` typed alone at a desktop opens the Relay window, behind its switch (off by default). D-86: where the
+	// window cannot open (SSH, no screen) or the person pressed Enter to stay, the same first run and Home open in the
+	// terminal instead, over the chat. Any other start is the terminal exactly as before.
+	const windowDecision = windowLaunchDecision(
+		{
+			args: typedArgs,
+			env: process.env,
+			platform: process.platform,
+			stdinIsTTY: process.stdin.isTTY === true,
+			stdoutIsTTY: process.stdout.isTTY === true,
+		},
+		windowEnabled(),
+	);
+	if (windowDecision.open && (await launchWindow(defaultWindowPorts(process.cwd()))) === "exit") {
+		process.exit(0);
 	}
+	const workScreens = opensWorkScreens(windowDecision) ? { work: { cwd: process.cwd() } } : {};
 
 	const explicitAgentsView = publicCommand.explicitAgentsView;
 
@@ -1779,6 +1778,7 @@ export async function main(args: string[], options?: MainOptions) {
 			// child snapshots augment this running-child fallback inside chat.
 			sessionHasChildren: summary.hasRunningRlmChildren === true,
 			modelCatalog,
+			...workScreens,
 		});
 
 		await preloadCodeHighlighter();
@@ -1980,6 +1980,7 @@ export async function main(args: string[], options?: MainOptions) {
 			verbose: parsed.verbose,
 			// InteractiveMode.run() asks for it, so the startup benchmark (init only) fetches nothing.
 			modelCatalog: createInteractiveModelCatalog(agentDir),
+			...workScreens,
 		});
 		if (startupBenchmark) {
 			await interactiveMode.init();

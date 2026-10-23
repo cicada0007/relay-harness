@@ -1,5 +1,9 @@
 /** The panel's own API. Same origin; the session is a cookie the server set. */
 
+import { queuePath } from "../../src/panel/api-paths.js";
+
+export { queuePath, repoPath, reportPath, taskPath } from "../../src/panel/api-paths.js";
+
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
@@ -37,26 +41,6 @@ export const api = {
 	put: <T>(path: string, body: unknown = {}) => call<T>("PUT", path, body),
 	delete: <T>(path: string) => call<T>("DELETE", path),
 };
-
-/** `repo/<owner>/<name>`, the API path of a repository's detail. */
-export function repoPath(key: string): string {
-	const [owner = "", name = ""] = key.split("/");
-	return `repo/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-}
-
-export function taskPath(queueKey: string, taskId: string): string {
-	return `${queuePath(queueKey)}/tasks/${encodeURIComponent(taskId)}`;
-}
-
-export function queuePath(key: string): string {
-	const [owner = "", name = ""] = key.split("/");
-	return `queues/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-}
-
-/** `reports/<kind>/<owner>/<name>/<id>`, the API path of one report (DASH-08). */
-export function reportPath(id: string): string {
-	return `reports/${id.split("/").map(encodeURIComponent).join("/")}`;
-}
 
 /** A `relay` command the panel runs for a person — planning a request, importing issues — and what it printed. */
 export interface CliJob {

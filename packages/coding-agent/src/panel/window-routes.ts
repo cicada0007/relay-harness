@@ -75,7 +75,13 @@ export async function windowRoute(
 		if (method === "GET") return readAboutYouView(services.agentDir, nowOf(window));
 		if (method === "PUT") {
 			const change = aboutYouChangeOf(body);
-			const source = body.from === "about-you" ? ABOUT_YOU_SOURCES.changed : ABOUT_YOU_SOURCES.firstRun;
+			// The terminal's first run (D-86) says so, so the record says where each answer was given.
+			const source =
+				body.from === "about-you"
+					? ABOUT_YOU_SOURCES.changed
+					: body.from === "terminal"
+						? ABOUT_YOU_SOURCES.terminal
+						: ABOUT_YOU_SOURCES.firstRun;
 			const record = await refusedAsync(async () =>
 				changeAboutYou(await readAboutYou(services.agentDir), change, { source, now: nowOf(window) }),
 			);

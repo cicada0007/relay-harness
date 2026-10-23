@@ -1,0 +1,1 @@
+- Added the first run, setup, first plan and Home in the terminal, behind `RELAY_WINDOW`, for SSH and machines without a screen: the Relay window's screens and words, drawn in the terminal over the chat, with Tab to go between them.

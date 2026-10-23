@@ -141,6 +141,20 @@ describe("CustomEditor", () => {
 		expect(editor.getText()).toBe("Can this contain?");
 	});
 
+	it("goes back to the work screens on Tab from an empty prompt, and completes as always with text (D-86)", () => {
+		const editor = new CustomEditor(fakeTui, editorTheme, new KeybindingsManager());
+		const back = vi.fn();
+		editor.onAction("app.work.toggle", back);
+
+		editor.handleInput("\t");
+		expect(back).toHaveBeenCalledTimes(1);
+
+		editor.setText("notes ");
+		editor.handleInput("\t");
+		expect(back).toHaveBeenCalledTimes(1);
+		expect(editor.getText()).toBe("notes ");
+	});
+
 	it("splits terminal-batched repeats for the configured clear-input binding", () => {
 		const editor = new CustomEditor(fakeTui, editorTheme, new KeybindingsManager());
 		const handler = vi.fn();
