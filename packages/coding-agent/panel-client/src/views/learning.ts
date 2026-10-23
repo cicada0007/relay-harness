@@ -12,7 +12,9 @@ import type {
 	PanelLearning,
 	PanelLearningArm,
 	PanelLearningEntry,
+	PanelLearningShare,
 	PanelLessonProposal,
+	PanelShareLine,
 } from "../../../src/panel/api-types.js";
 import { api } from "../api.js";
 import { confirmButton, h, replace } from "../dom.js";
@@ -108,6 +110,7 @@ export function learningView(): View {
 				),
 			),
 			...(learning.gate?.on ? [whatRelayLearned(learning, post)] : []),
+			...(learning.share ? [shareWhatRelayLearned(learning.share, post)] : []),
 			section(
 				"What it has learned",
 				h(
@@ -383,6 +386,147 @@ function lessonRow(
 					"button",
 					{ type: "button", onclick: () => post("forget-lesson", { id: lesson.id }, `Forgot ${lesson.title}.`) },
 					"Forget",
+				)
+			: false,
+	);
+}
+
+/**
+ * "Share what Relay learned" (D-94): the words that say exactly what goes out, the person's switch, and every lesson a
+ * send would carry, as it would carry it. Off until the person turns it on, and nothing is sent until they press Share
+ * now.
+ */
+function shareWhatRelayLearned(
+	share: PanelLearningShare,
+	post: (path: string, body: unknown, done: string) => unknown,
+): HTMLElement {
+	const due = share.lines.filter((line) => line.state !== "sent");
+	const blocked = !share.gate
+		? "Lessons are proposals only with the learning gate on (learning.proposals). Without it nothing records which model wrote a lesson or what its session read, so no lesson can be shared."
+		: !share.signedIn
+			? "This machine is not signed in to Relay, so nothing can be sent."
+			: !share.address
+				? "There is no address to share with from here, so nothing can be sent."
+				: undefined;
+	const body = share.machine
+		? { consent: share.consent, machine: share.machine, lessons: due.map((line) => line.lesson) }
+		: undefined;
+	return section(
+		"Share what Relay learned",
+		h(
+			"div",
+			{ class: "row grow" },
+			share.on ? flag("on", "on") : flag("off", "off"),
+			h(
+				"span",
+				{ class: "muted small" },
+				share.on
+					? `you agreed to these words, version ${share.consent}`
+					: `these words are version ${share.consent}`,
+			),
+		),
+		...share.words.map((words) => h("p", { class: "small" }, words)),
+		h(
+			"div",
+			{ class: "row" },
+			share.on
+				? h(
+						"button",
+						{
+							type: "button",
+							onclick: () => post("share", { on: false }, "Sharing is off. Nothing more will be sent."),
+						},
+						"Turn sharing off",
+					)
+				: h(
+						"button",
+						{
+							type: "button",
+							class: "primary",
+							onclick: () =>
+								post("share", { on: true }, "Sharing is on. Nothing is sent until you press Share now."),
+						},
+						"Turn sharing on",
+					),
+			share.on && !blocked && due.length > 0
+				? h(
+						"button",
+						{ type: "button", class: "primary", onclick: () => post("share-now", {}, "Asked relayevals.com.") },
+						"Share now",
+					)
+				: false,
+			share.machine && share.signedIn && share.address
+				? confirmButton("Delete what was shared", "Click again to ask relayevals.com to delete it", () =>
+						post("share-delete", {}, "Asked relayevals.com to delete what this machine shared."),
+					)
+				: false,
+		),
+		blocked ? h("p", { class: "muted small" }, blocked) : false,
+		share.last
+			? h("p", { class: "muted small" }, `${share.last.words} ${dateTime(Date.parse(share.last.at))}`)
+			: false,
+		table(
+			[
+				{
+					label: "Lesson, as it would be sent",
+					cell: (line: PanelShareLine) =>
+						h(
+							"details",
+							{},
+							h(
+								"summary",
+								{},
+								h("span", { class: "title" }, line.lesson.title),
+								" ",
+								h("span", { class: "pill" }, line.lesson.kind),
+							),
+							h("pre", { class: "term" }, line.lesson.text),
+						),
+				},
+				{ label: "Model", class: "mono small", cell: (line) => line.lesson.model },
+				{ label: "Passed tasks", class: "num", cell: (line) => String(line.lesson.passes) },
+				{ label: "Taken out", class: "mono small", cell: (line) => line.replaced.join(" ") || DASH },
+				{
+					label: "",
+					class: "small",
+					cell: (line) =>
+						line.state === "sent" ? "sent" : line.state === "new" ? "not sent yet" : "sent; more passes since",
+				},
+			],
+			share.lines,
+			{
+				empty: `No lesson qualifies yet: each needs ${plural(share.minPassingTasks, "task")} that used it and then passed their checks.`,
+			},
+		),
+		body
+			? h(
+					"details",
+					{},
+					h("summary", { class: "small" }, "The request Share now would send"),
+					h("pre", { class: "term" }, JSON.stringify(body, null, 2)),
+				)
+			: false,
+		share.waiting.length > 0
+			? h(
+					"p",
+					{ class: "muted small" },
+					`${plural(share.waiting.length, "lesson")} not proven yet: ${share.waiting.map((lesson) => `${lesson.title} (${lesson.why})`).join("; ")}.`,
+				)
+			: false,
+		share.refused.length > 0
+			? h(
+					"div",
+					{ class: "stack" },
+					h("p", { class: "muted small" }, "Never sent as they are:"),
+					share.refused.map((lesson) =>
+						h(
+							"div",
+							{ class: "row grow small" },
+							flag("off", "kept here"),
+							h("span", { class: "title" }, lesson.title),
+							h("span", { class: "muted" }, lesson.why),
+						),
+					),
 				)
 			: false,
 	);

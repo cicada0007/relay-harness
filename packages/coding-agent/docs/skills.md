@@ -18,6 +18,7 @@ Relay implements the [Agent Skills standard](https://agentskills.io/specificatio
 - [Frontmatter](#frontmatter)
 - [Validation](#validation)
 - [Example](#example)
+- [Skill Packs](#skill-packs)
 - [Skill Repositories](#skill-repositories)
 
 ## Locations
@@ -384,6 +385,39 @@ cd /path/to/brave-search && npm install
 ./content.js https://example.com
 ```
 ````
+
+## Skill Packs
+
+A skill pack is a folder of skills any agent can load (D-94). It adds nothing to the Agent Skills format above, only a manifest beside the skills:
+
+```text
+relay-base/
+  skill-pack.json          # the manifest
+  skills/
+    websearch/SKILL.md     # each skill exactly as it ships, with every file it has
+    websearch/...
+```
+
+`skill-pack.json`:
+
+```json
+{
+  "schema": 1,
+  "format": "agent-skills",
+  "name": "relay-base",
+  "createdAt": "2026-10-23T00:00:00.000Z",
+  "createdBy": "Relay 0.6.121",
+  "skills": [
+    { "name": "websearch", "description": "...", "path": "skills/websearch", "files": 4, "sha256": "...", "from": "base" }
+  ]
+}
+```
+
+- A skill's `sha256` is over its files the way `relay.arch.json` hashes the skills Relay ships (each file's path, a NUL, its bytes, a NUL, in path order, leaving out caches such as `__pycache__`), so a packed base skill can be checked against the release that shipped it.
+- There is no Markdown file at the pack's root, because `--skill <folder>` reads a root `.md` file as a skill.
+- Load a pack in Relay as a local package (`relay package install <pack>`, which reads its `skills/` folder), with `--skill <pack>`, or from a `skills` entry in settings. Any other agent that reads Agent Skills loads a folder under `skills/` copied into its own skills folder (`~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`).
+
+`relay skills pack <name> [--skill <name>]... [--out <dir>] [--json]` builds one from accepted skills: Relay's base skills, or, with `--skill`, the ones named (your own skill in `~/.relay/agent/skills` by that name when you have one). It refuses a folder that is already there. The command exists only while teaching is switched on (`RELAY_TEACHING=1`, off by default).
 
 ## Skill Repositories
 

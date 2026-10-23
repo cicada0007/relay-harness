@@ -2092,3 +2092,78 @@ Decided 23 Oct 2026, v7 step 4, the Meta box Model watch. Built switched off.
 - Never run for real: the bench's tests stand in for the gate's runs, and one reads the real gate over made-up records. The first paid exam of a model is the founders'.
 - The result reaches another machine only by copying the file (`--relay-dir`); there is no download of exam results.
 - A Relay release that names a new model in its own tier lists also waits for that model's exam.
+
+### D-94 Teaching: proven lessons may be shared, graduate into base skills only through the gate, and skill packs carry skills to any agent
+
+Decided 23 Oct 2026, v7 step 5, teaching. Built behind switches that are off by default; nothing is merged, released or published, and the website's receiver is built but not deployed. The privacy page's wording is the founder's.
+
+**Context.** Safe local learning (D-90) made a lesson a proposal that records its model, its source and its taint, and lets it live only while it helps. Every lesson stays on its machine: what one machine proves helps nobody else. Relay ships twelve skills (D-91) and loads skills in the Agent Skills format, but has no way to give a skill to another agent, and no path from "many machines learned this" to "every Relay knows this" that goes through the gate.
+
+**Decision: the switches.**
+- **`RELAY_TEACHING`** (`core/teaching/switch.ts`): `1` on, `0` off, unset takes `TEACHING_DEFAULT`, which is false. Off, there is no "Share what Relay learned" line on the Learning page, its routes answer 404, there is no `relay skills` command, and nothing of teaching reads, writes or sends anything.
+- **The person's opt-in**, off until they turn it on, on the Learning page. Turning it on writes `<agentDir>/teaching.json` (0600): when, to which words (`lessons-v1`, `SHARE_WORDS`), and a random machine id (`m_` and 32 hex digits, made on the machine, tied to nothing else: not the install id the counts hash, not the account). Never turned on, nothing is written. Read only from the agent folder, so a repository cannot turn it on.
+- **A send is the person's act**: Share now on the Learning page. Nothing sends on a timer.
+- **The website's receiver** answers only with `RELAY_LESSON_RECEIVER=1` (relayevals, below), off by default.
+
+**Decision: which lessons qualify** (`core/teaching/qualify.ts`). All of these:
+- accepted: live in the store with the content the gate let in, and passed by the gate itself (a lesson the gate held and the person kept is theirs to use, not to spread);
+- clean: not tainted (D-90);
+- proven: used in at least 3 (`MIN_PASSING_TASKS`) different queue tasks that then passed their checks, counted since this version of it went live (`verifiedUses` in `learning/proposals.ts`, the same records D-90's expiry reads);
+- a prompt note, a memory or a sub-agent spec; a skill entry is a pointer to Python code, and code is never shared;
+- still passing the gate's checks today (no secret, no instruction to skip checks or send data away, within 2,000 characters);
+- and through redaction.
+With the learning gate off nothing qualifies: without it nothing records a lesson's model or what its session read.
+
+**Decision: redaction** (`core/teaching/redact.ts`): redact first, refuse when unsure.
+- A secret is refused, never redacted: the gate's shapes, keys this machine holds, and long random-looking runs (a commit id or UUID too, on purpose).
+- A fenced code block is refused.
+- Replaced: links (`<link>`), email addresses (`<email>`), @handles and this machine's own names (its user and home folder, its host, the git name and email, the Relay account's GitHub login) with `<name>`, and the repositories its queues work on with `<repo>`.
+- Then refused when anything may still name someone or somewhere: any file path (absolute, `~/`, `./`, Windows, `a/b/c`, `a/b.ext`); an `owner/repo` shape; a capitalised word in mid-sentence that is not a known tool, language, service, model or Relay's own word; more than three placeholders; or past the lengths once redacted.
+
+**Decision: exactly what is shared.** One request of at most 20 lessons, with the machine's Relay sign-in as its bearer token:
+
+    { "consent": "lessons-v1", "machine": "m_<32 hex>",
+      "lessons": [ { "kind": "prompt|memory|subagent", "title": "...", "text": "...", "model": "...", "passes": 3 } ] }
+
+- `title` and `text`: the lesson's words as redacted.
+- `model`: `provider/id` only for a public provider's catalogued model, `provider/other` for another of its models, else `unknown`, since a custom provider's name can be a company's.
+- `passes`: the passing tasks.
+- Never the session, the conversation, the task, the code, a file, the repository's name, this machine's name or this machine's own key for the lesson.
+- **Where:** `<RELAY_SERVER or relayevals.com>/api/teaching/lessons`. `RELAY_LESSONS_URL` replaces it, and empty sends nowhere. There is no address under a test runner unless `RELAY_LESSONS_URL` names one, and none in offline mode.
+- **Repeats:** a lesson is sent again only when it has passed more tasks.
+- **Delete what was shared:** asks the receiver to delete every lesson this sign-in sent, then forgets what was sent and takes a new machine id.
+- The page shows the words, the switch, every lesson as it would be sent, the request itself, and why the rest are not sent. The switch, each send and each delete are written to the panel's audit log.
+
+**Decision: graduation is Central's, and goes through the gate** (relay-bench `teaching/`, `TEACHING.md`, cicada0007/relay-bench#9).
+- `teaching/graduate.mjs` reads shared lessons, from files until the receiver's export exists, and skips anything malformed, without `lessons-v1`, or still holding a secret, path, email or link.
+- **Near-duplicates are grouped:** the same kind, the same negation, word sets that overlap by 0.6 or more (Jaccard), transitively.
+- **A group qualifies** with at least 5 independent machines and at least 25 passing uses, each machine counted at its best so re-sending cannot inflate it. It becomes a **skill candidate** in the harness's skill format (`SKILL.md` with `name` and `description`, and `candidate.json` with the evidence).
+- **A candidate becomes a base skill only through the improvement loop's prompts-and-skills lane and the gate:** `loop/cycle.mjs --teaching` turns it into a proposal that adds one new `SKILL.md`, checked against every invariant, pre-screened, gated on the exam and signed like any other change. Nothing writes into the harness directly.
+- The loop's invariants now cover `teaching/**` and `**/core/teaching/**` (tenant data), so no lane can change how lessons are shared or graduated.
+
+**Decision: skill packs** (`core/teaching/skill-pack.ts`, docs/skills.md "Skill Packs").
+- The Agent Skills format the harness already loads is enough. A pack is `<name>/skill-pack.json` (schema 1, format `agent-skills`, and each skill's name, description, `skills/<name>` path, file count, sha256 and origin) and `<name>/skills/<skill>/` exactly as Agent Skills defines a skill. There is no Markdown at its root.
+- A skill's sha256 uses relay.arch's scheme, so a packed base skill matches the release's hash.
+- **Loading it:** Relay loads a pack as a local package (its `skills/` folder by convention), with `--skill <pack>`, or from a settings entry. Any other agent that reads Agent Skills loads a copied folder.
+- **`relay skills pack <name> [--skill <name>]... [--out <dir>] [--json]`** packs the base skills, or the named ones, the person's own skill by that name winning as it does when Relay loads it. It refuses an existing folder. `readSkillPack` checks a pack against its manifest.
+
+**Decision: training data is documented only** (TEACHING.md, "Training data"). Trajectories are never collected by default. Collecting them would need its own written opt-in, with its own words and version, signed by the person and revocable, saying exactly what, with what redaction, for what and kept how long. Nothing in Relay exports trajectories, and nothing here was built to.
+
+**The website** (cicada0007/relayevals#125, recorded in its docs/PLAN.md §19.1).
+- `POST` and `DELETE /api/teaching/lessons`, behind `RELAY_LESSON_RECEIVER` (off: every method is a 404 before anything is read).
+- It takes the bearer token as `/api/fleet/sync` does, with a closed schema exactly as above, 64 KB at most, and 12 requests an hour per credential, failing closed.
+- It redacts again and refuses secrets, so it trusts no client.
+- Each machine keeps one machine id; a new one replaces that machine's earlier lessons.
+- Deletion works by the machine's token, or by the signed-in account on the website.
+- It stores `shared_lessons` in Neon. Migration `0029_the_shared_lessons.sql` is written and not applied. The account and producer are kept only to limit and to delete; graduation reads machine, kind, title, text, model and passes.
+
+**Consequence.** With both switches on and a person's yes, a lesson that helped three tasks pass on one machine can reach Central as a few words, a kind, a model tag and a count. When five machines prove the same lesson, it can become a skill every Relay gets, but only by passing the same gate as any change to Relay. With either switch off, nothing changes for anyone.
+
+**Not done.**
+- The receiver is not deployed and its migration not applied. The privacy page does not describe sharing yet; that is the founder's.
+- The receiver has no export for graduation yet; relay-bench reads files.
+- Independence is per machine id, tied to a sign-in: one person signed in on five machines counts as five. The gate is what keeps such a candidate out.
+- `passes` is the machine's own count. Nothing measures whether a shared lesson helps elsewhere; the gate on the exam is the measure for a candidate.
+- The name check is a heuristic, conservative by choice: it refuses many lessons that name nothing, and a name written in lower case can pass it.
+- Sending is by hand. Nothing shares on a schedule.
+- The thresholds (3 here; 5 machines, 25 passes and 0.6 similarity there) are starting choices, not measured ones.

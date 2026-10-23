@@ -89,6 +89,10 @@ Counts wait in `counts.json` in the agent directory (at most 200, none older tha
 
 They use the same switches as telemetry below: `DO_NOT_TRACK=1`, `RELAY_TELEMETRY=0`, `telemetry.enabled: false`, or offline mode each send nothing, from Relay or its installer. `RELAY_COUNTS_URL` replaces the address they go to (empty sends nothing), for development. Relay's background service keeps the environment and settings it started with, so after turning counts off run `relay shutdown` once (it stops your running agents); Relay starts the service again, with the new setting, the next time you run it.
 
+### Shared lessons (off)
+
+Relay sends no lesson anywhere unless teaching is switched on (`RELAY_TEACHING=1`, off by default) **and** you turn on "Share what Relay learned" on the panel's Learning page (off until you do) **and** you press Share now (D-94). Even then a lesson goes only when the learning gate let it in, no untrusted input reached it, it was used in at least 3 tasks that then passed their checks, and redaction leaves no file path, name, code or anything like a key in it. A send carries, for each lesson, its words, its kind, the model tag, its pass count, and a random id for this machine kept in `teaching.json` in the agent directory, with this machine's Relay sign-in so relayevals.com can limit and delete on request. Never your code, files, sessions, prompts, tasks or repository names. `RELAY_LESSONS_URL` replaces the address (empty sends nothing); offline mode sends nothing.
+
 ### Pseudonymous usage analytics
 
 Relay can send pseudonymous, aggregate usage and performance events to a collector you configure with `RELAY_TELEMETRY_ENDPOINT`. Nothing is sent when no endpoint is configured, which is the default. These events include version and operating-system category, onboarding outcome and duration, execution mode (`interactive`, `print`, `json`, `rpc`, or `acp`), run outcomes, TTFT and latency, prompt and turn counts, token usage, tool success counts, retries, and compactions.
