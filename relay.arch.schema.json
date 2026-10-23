@@ -1,0 +1,744 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"type": "object",
+	"required": [
+		"version",
+		"hash",
+		"prompts",
+		"skills",
+		"tools",
+		"routing",
+		"subAgents",
+		"memory",
+		"queue",
+		"checks",
+		"budgets",
+		"topology",
+		"selfModel"
+	],
+	"properties": {
+		"$schema": {
+			"type": "string"
+		},
+		"$comment": {
+			"type": "string"
+		},
+		"version": {
+			"type": "integer",
+			"minimum": 1,
+			"description": "Goes up by one each time the architecture changes. The generator moves it."
+		},
+		"hash": {
+			"type": "string",
+			"pattern": "^[0-9a-f]{64}$",
+			"description": "SHA-256 of everything below, as canonical JSON. The generator writes it; a file changed without a new version fails the check."
+		},
+		"prompts": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": [
+					"id",
+					"words",
+					"file",
+					"symbol",
+					"chars",
+					"sha256"
+				],
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"words": {
+						"type": "string",
+						"description": "What the prompt is for, in plain words."
+					},
+					"file": {
+						"type": "string"
+					},
+					"symbol": {
+						"type": "string"
+					},
+					"chars": {
+						"type": "integer",
+						"minimum": 0
+					},
+					"sha256": {
+						"type": "string",
+						"pattern": "^[0-9a-f]{64}$"
+					}
+				},
+				"additionalProperties": false,
+				"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The text as Relay sends it, or the source text when unexported."
+			}
+		},
+		"skills": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": [
+					"name",
+					"dir",
+					"files",
+					"sha256"
+				],
+				"properties": {
+					"name": {
+						"type": "string"
+					},
+					"dir": {
+						"type": "string"
+					},
+					"files": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"sha256": {
+						"type": "string",
+						"pattern": "^[0-9a-f]{64}$"
+					}
+				},
+				"additionalProperties": false,
+				"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+			}
+		},
+		"tools": {
+			"type": "object",
+			"required": [
+				"builtIn",
+				"queueTask"
+			],
+			"properties": {
+				"builtIn": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"queueTask": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. Tools a queue task's session gets beside the built-in ones."
+				}
+			},
+			"additionalProperties": false
+		},
+		"routing": {
+			"type": "object",
+			"required": [
+				"tiers",
+				"suitability",
+				"deciderShare",
+				"refusalHoldHours",
+				"newSessionsPlan"
+			],
+			"properties": {
+				"tiers": {
+					"type": "object",
+					"required": [
+						"decider",
+						"strong",
+						"fast"
+					],
+					"properties": {
+						"decider": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"minItems": 1
+						},
+						"strong": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"minItems": 1
+						},
+						"fast": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"minItems": 1
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. Each tier's models, best first (D-60)."
+				},
+				"suitability": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"when",
+							"tier"
+						],
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"when": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"size": {
+											"type": "array",
+											"items": {
+												"anyOf": [
+													{
+														"type": "string",
+														"const": "S"
+													},
+													{
+														"type": "string",
+														"const": "M"
+													},
+													{
+														"type": "string",
+														"const": "L"
+													}
+												]
+											}
+										},
+										"risk": {
+											"type": "array",
+											"items": {
+												"anyOf": [
+													{
+														"type": "string",
+														"const": "low"
+													},
+													{
+														"type": "string",
+														"const": "medium"
+													},
+													{
+														"type": "string",
+														"const": "high"
+													}
+												]
+											}
+										},
+										"kind": {
+											"type": "array",
+											"items": {
+												"anyOf": [
+													{
+														"type": "string",
+														"const": "code"
+													},
+													{
+														"type": "string",
+														"const": "tests"
+													},
+													{
+														"type": "string",
+														"const": "research"
+													}
+												]
+											}
+										},
+										"crossFile": {
+											"type": "boolean"
+										},
+										"singleLanguage": {
+											"type": "boolean"
+										},
+										"testsExist": {
+											"type": "boolean"
+										}
+									},
+									"additionalProperties": false
+								},
+								"minItems": 1
+							},
+							"tier": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "strong"
+									},
+									{
+										"type": "string",
+										"const": "fast"
+									}
+								]
+							},
+							"reviewAtDone": {
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"minItems": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The default suitability table, first match wins (D-46)."
+				},
+				"deciderShare": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The Decider's share of a run's spend cap (D-46)."
+				},
+				"refusalHoldHours": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"description": "Set here: Relay reads this value from relay.arch. How long a refused model the team chose is set aside (D-60, D-61)."
+				},
+				"newSessionsPlan": {
+					"type": "boolean",
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. A new session starts on the decider tier unless models.autoPlanner is false."
+				}
+			},
+			"additionalProperties": false
+		},
+		"subAgents": {
+			"type": "object",
+			"required": [
+				"maxDepth",
+				"childTier"
+			],
+			"properties": {
+				"maxDepth": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Set here: Relay reads this value from relay.arch. How deep sub-agents may nest when nothing else sets it."
+				},
+				"childTier": {
+					"anyOf": [
+						{
+							"type": "string",
+							"const": "decider"
+						},
+						{
+							"anyOf": [
+								{
+									"type": "string",
+									"const": "strong"
+								},
+								{
+									"type": "string",
+									"const": "fast"
+								}
+							]
+						}
+					],
+					"description": "Set here: Relay reads this value from relay.arch. The tier a child runs on when its parent names none (D-60)."
+				}
+			},
+			"additionalProperties": false
+		},
+		"memory": {
+			"type": "object",
+			"required": [
+				"learningMode",
+				"refineKinds",
+				"autoRefine"
+			],
+			"properties": {
+				"learningMode": {
+					"type": "string",
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. What a session may do with what was learned."
+				},
+				"refineKinds": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"autoRefine": {
+					"type": "object",
+					"required": [
+						"enabled",
+						"everyTurns",
+						"onCompact",
+						"cooldownMinutes"
+					],
+					"properties": {
+						"enabled": {
+							"type": "boolean"
+						},
+						"everyTurns": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"onCompact": {
+							"type": "boolean"
+						},
+						"cooldownMinutes": {
+							"type": "number",
+							"minimum": 0
+						}
+					},
+					"additionalProperties": false,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				}
+			},
+			"additionalProperties": false
+		},
+		"queue": {
+			"type": "object",
+			"required": [
+				"maxAttempts",
+				"maxRecoveries",
+				"requestCheck",
+				"stuck",
+				"plan",
+				"rules"
+			],
+			"properties": {
+				"maxAttempts": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. One attempt and one retry (D-11)."
+				},
+				"maxRecoveries": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"requestCheck": {
+					"type": "object",
+					"required": [
+						"maxChecks",
+						"maxUnmet",
+						"diffChars"
+					],
+					"properties": {
+						"maxChecks": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"maxUnmet": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"diffChars": {
+							"type": "integer",
+							"minimum": 1
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. The request check's limits (D-75)."
+				},
+				"stuck": {
+					"type": "object",
+					"required": [
+						"idleTurns",
+						"repeatedActions",
+						"alternationWindow",
+						"repeatedErrors",
+						"errorWindowTurns"
+					],
+					"properties": {
+						"idleTurns": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"repeatedActions": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"alternationWindow": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"repeatedErrors": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"errorWindowTurns": {
+							"type": "integer",
+							"minimum": 1
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. What counts as stuck (D-17, D-39, D-43)."
+				},
+				"plan": {
+					"type": "object",
+					"required": [
+						"maxTasks",
+						"maxDoneCriteria",
+						"filesShown"
+					],
+					"properties": {
+						"maxTasks": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"maxDoneCriteria": {
+							"type": "integer",
+							"minimum": 1
+						},
+						"filesShown": {
+							"type": "integer",
+							"minimum": 0
+						}
+					},
+					"additionalProperties": false,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. A plan's limits (D-47)."
+				},
+				"rules": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"decision",
+							"words",
+							"code",
+							"sha256"
+						],
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"decision": {
+								"type": "string",
+								"pattern": "^D-\\d+$"
+							},
+							"words": {
+								"type": "string"
+							},
+							"code": {
+								"type": "object",
+								"required": [
+									"file",
+									"symbol"
+								],
+								"properties": {
+									"file": {
+										"type": "string",
+										"description": "Path from the harness's root."
+									},
+									"symbol": {
+										"type": "string",
+										"description": "The constant or function that holds it."
+									}
+								},
+								"additionalProperties": false
+							},
+							"sha256": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{64}$",
+								"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The source text of the code that carries the rule, so a change to it is seen."
+							}
+						},
+						"additionalProperties": false
+					},
+					"description": "How the queue retries, parks and checks, each tied to its code."
+				}
+			},
+			"additionalProperties": false
+		},
+		"checks": {
+			"type": "object",
+			"required": [
+				"gates",
+				"scopeAllow",
+				"scopeDeny",
+				"inSessionRetries",
+				"gateTimeoutMinutes",
+				"setupGuardMinutes"
+			],
+			"properties": {
+				"gates": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The blueprint's gates, in order (D-09)."
+				},
+				"scopeAllow": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"scopeDeny": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. (D-10)"
+				},
+				"inSessionRetries": {
+					"type": "integer",
+					"minimum": 0,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"gateTimeoutMinutes": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"setupGuardMinutes": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. (D-09, REPO-03)"
+				}
+			},
+			"additionalProperties": false
+		},
+		"budgets": {
+			"type": "object",
+			"required": [
+				"turnsPerAttempt",
+				"tokensPerAttempt",
+				"firstRunSpendCap",
+				"releaseCeilings"
+			],
+			"properties": {
+				"turnsPerAttempt": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. (D-08)"
+				},
+				"tokensPerAttempt": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise."
+				},
+				"firstRunSpendCap": {
+					"type": "object",
+					"required": [
+						"perTaskUsd",
+						"perDayUsd"
+					],
+					"properties": {
+						"perTaskUsd": {
+							"type": "number"
+						},
+						"perDayUsd": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": false,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. (D-08, D-64)"
+				},
+				"releaseCeilings": {
+					"type": "object",
+					"required": [
+						"maxUsdPerTask",
+						"maxMinutesPerTask",
+						"maxSubagentDepth",
+						"egress"
+					],
+					"properties": {
+						"maxUsdPerTask": {
+							"anyOf": [
+								{
+									"type": "number"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"maxMinutesPerTask": {
+							"type": "number"
+						},
+						"maxSubagentDepth": {
+							"anyOf": [
+								{
+									"type": "integer"
+								},
+								{
+									"type": "null"
+								}
+							]
+						},
+						"egress": {
+							"type": "null"
+						}
+					},
+					"additionalProperties": false,
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. scripts/release-ceilings.json, compiled into the signed release (D-80)."
+				}
+			},
+			"additionalProperties": false
+		},
+		"topology": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": [
+					"id",
+					"words",
+					"runsOn",
+					"prompts"
+				],
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"words": {
+						"type": "string"
+					},
+					"runsOn": {
+						"type": "string",
+						"description": "The tier or model it runs on."
+					},
+					"prompts": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "Ids of the prompts it is given."
+					}
+				},
+				"additionalProperties": false
+			},
+			"description": "Who does what, on which tier, with which prompts."
+		},
+		"selfModel": {
+			"type": "object",
+			"required": [
+				"minSamples",
+				"blindSpots"
+			],
+			"properties": {
+				"minSamples": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. Finished tasks of a kind before Relay says how well it does them."
+				},
+				"blindSpots": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"what",
+							"why"
+						],
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"what": {
+								"type": "string"
+							},
+							"why": {
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"description": "Set here: Relay reads this value from relay.arch. What Relay knows it cannot measure yet."
+				}
+			},
+			"additionalProperties": false
+		}
+	},
+	"additionalProperties": false,
+	"title": "relay.arch"
+}
