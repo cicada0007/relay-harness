@@ -10,6 +10,8 @@ export const PANEL_CSP = [
 	"script-src 'self'",
 	"style-src 'self'",
 	"img-src 'self' data:",
+	// The Relay window's fonts (D-82), served by the panel itself.
+	"font-src 'self'",
 	"connect-src 'self'",
 	"base-uri 'none'",
 	"form-action 'self'",

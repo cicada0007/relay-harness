@@ -60,6 +60,11 @@ export function panelLink(port: number, token: string): string {
 	return `http://127.0.0.1:${port}/login?token=${encodeURIComponent(token)}`;
 }
 
+/** The link that signs a browser in and lands on the Relay window (D-82). */
+export function windowLink(port: number, token: string): string {
+	return `${panelLink(port, token)}&to=window`;
+}
+
 /**
  * Writes the note and the key, and returns what removes them at a clean shutdown. That removes them only while the note
  * is still this panel's: when two start at once, the later one's note stands.

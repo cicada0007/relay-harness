@@ -33,6 +33,16 @@ was started; press Ctrl+C there to stop it. Run this again for another link.
 - **How it finds the panel.** A running panel keeps two files in `~/.relay/agent`, both readable by you alone and both removed when it shuts down: `panel-running.json` (its pid, port and start time, never its link) and `panel-running.key` (a random key, new at each start). A second start opens the panel only when that pid is alive and the port answers as that panel. Otherwise the files are left over from a panel that was killed, and they are removed and a new panel starts as usual.
 - **If the running panel gives no link**, for example because its key file was deleted, the command says why and starts another panel on a free port.
 
+## The Relay window
+
+Behind `RELAY_WINDOW=1` (off by default; D-82), `relay` typed alone at a desktop terminal opens the Relay window instead of the terminal: the panel's window pages, in relayevals.com's look, in the default browser.
+
+- **When.** Only `relay` with nothing after it, at an interactive terminal, on a macOS desktop or a Linux session with `DISPLAY` or `WAYLAND_DISPLAY`, not over SSH and not in CI. Anything else is the terminal as before.
+- **The terminal says one line:** "Relay opened in your browser. Press Enter to stay here instead." Enter closes the window and goes on in the terminal; Ctrl+C or closing the terminal closes it too.
+- **What serves it.** A panel server that `relay` starts for itself on a free loopback port, signed in by the panel's own link (which lands on `/window`). It is not the machine's panel: `relay panel` still starts or opens that one, and serves the window's pages too while the switch is on.
+- **Its look.** The site's tokens, square corners and buttons, its logo, and its fonts (Geist, Geist Mono, Geist Pixel), served by the panel at `/assets/fonts/` with their licence. Nothing loads from another host.
+- **Keys.** Every choice is a button. Up and down move between choices, Enter does the highlighted thing, Esc goes back, ? shows the keys.
+
 ## What it is, and what it is not
 
 - **It runs on your machine.** The server listens on `127.0.0.1` only, and nothing in it loads from another host.

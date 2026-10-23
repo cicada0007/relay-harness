@@ -34,7 +34,7 @@ import {
 import { RawAnswer } from "./artifacts.js";
 import { AuditLog } from "./audit.js";
 import { CliJobs } from "./cli-jobs.js";
-import { PANEL_CLIENT_JS } from "./client-bundle.generated.js";
+import { PANEL_CLIENT_JS, PANEL_WINDOW_JS, WINDOW_FONT_LICENSES, WINDOW_FONTS } from "./client-bundle.generated.js";
 import { FleetReader } from "./fleet.js";
 import { type GitHubHistorySource, GitHubReader } from "./github-reader.js";
 import { HttpError } from "./http.js";
@@ -51,6 +51,7 @@ import { ProviderSignIns, RelaySignIn, type SetupServices } from "./setup.js";
 import type { PanelState } from "./state.js";
 import { SessionSummaries } from "./subagents.js";
 import { TaskSuggestions } from "./suggestions.js";
+import { WINDOW_CSS, windowPage, windowSignedOutPage } from "./window-page.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
 /** A nonce shorter than this is too easy to repeat; one longer is not a nonce. */
@@ -82,7 +83,18 @@ export interface PanelServerOptions {
 	setupAdvisor?: SetupAdvisorFor;
 	/** Reads the scheduled jobs for the Schedules page (PRO-01); tests stand in for the daemons. */
 	scheduledJobs?: ScheduledJobsReader;
+	/**
+	 * The Relay window (D-82): whether its pages and routes are served, which is the window's switch, and the folder
+	 * `relay` was typed in. Absent, there is no window.
+	 */
+	window?: PanelWindowOptions;
 	log?: (line: string) => void;
+}
+
+export interface PanelWindowOptions {
+	enabled: boolean;
+	/** Where `relay` was typed: the project Home opens on when it is in a repository. */
+	cwd: string;
 }
 
 export interface PanelServer {
@@ -176,6 +188,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 	};
 	const streams = new Set<ServerResponse>();
 	const oneTimeLinks = new OneTimeLinks();
+	const windowOn = options.window?.enabled === true;
 	let port = 0;
 
 	const server = createServer((request, response) => {
@@ -209,17 +222,27 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 				sendHtml(response, 403, signedOutPage());
 				return;
 			}
-			// A chat's link that found this browser locked lands on that chat once it is signed in.
-			const chat = nextChat(request.headers.cookie);
+			// The window's link lands on the window (D-82); a chat's link that found this browser locked lands on that chat.
+			const toWindow = windowOn && url.searchParams.get("to") === "window";
+			const chat = toWindow ? undefined : nextChat(request.headers.cookie);
 			response.writeHead(303, {
 				"set-cookie": chat ? [sessionCookie(access), clearNextChatCookie()] : sessionCookie(access),
-				location: chat ? chatRoute(chat) : "/",
+				location: toWindow ? WINDOW_PATH : chat ? chatRoute(chat) : "/",
 			});
 			response.end();
 			return;
 		}
 		if (url.pathname === "/assets/panel.css") {
 			send(response, 200, "text/css; charset=utf-8", PANEL_CSS);
+			return;
+		}
+		// The window's look is public, like the panel's stylesheet: its signed-out page needs it too.
+		if (windowOn && url.pathname === "/assets/window.css") {
+			send(response, 200, "text/css; charset=utf-8", WINDOW_CSS);
+			return;
+		}
+		if (windowOn && url.pathname.startsWith(FONTS_PATH)) {
+			sendFont(response, url.pathname.slice(FONTS_PATH.length));
 			return;
 		}
 		if (url.pathname === LOCAL_HEALTH_PATH || url.pathname === LOCAL_LINK_PATH) {
@@ -234,6 +257,10 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			return;
 		}
 		if (!signedIn) {
+			if (windowOn && url.pathname === WINDOW_PATH) {
+				sendHtml(response, 401, windowSignedOutPage());
+				return;
+			}
 			if (url.pathname.startsWith("/api/")) {
 				throw new HttpError(
 					401,
@@ -253,6 +280,14 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		}
 		if (url.pathname === "/assets/panel.js") {
 			send(response, 200, "text/javascript; charset=utf-8", PANEL_CLIENT_JS);
+			return;
+		}
+		if (windowOn && url.pathname === WINDOW_PATH && method === "GET") {
+			sendHtml(response, 200, windowPage(VERSION));
+			return;
+		}
+		if (windowOn && url.pathname === "/assets/window.js") {
+			send(response, 200, "text/javascript; charset=utf-8", PANEL_WINDOW_JS);
 			return;
 		}
 		const stream = method === "GET" ? streamRoute(url.pathname) : undefined;
@@ -391,6 +426,26 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 			return streams.size;
 		},
 	};
+}
+
+/** The Relay window's page (D-82). */
+export const WINDOW_PATH = "/window";
+
+const FONTS_PATH = "/assets/fonts/";
+
+/** One of the window's fonts, or their licenses; anything else under the folder is not found. */
+function sendFont(response: ServerResponse, name: string): void {
+	if (name === "LICENSE.txt") {
+		send(response, 200, "text/plain; charset=utf-8", WINDOW_FONT_LICENSES);
+		return;
+	}
+	const font = Object.hasOwn(WINDOW_FONTS, name) ? WINDOW_FONTS[name] : undefined;
+	if (font === undefined) {
+		sendJson(response, 404, { error: "Not found." });
+		return;
+	}
+	response.writeHead(200, { "content-type": "font/woff2" });
+	response.end(Buffer.from(font, "base64"));
 }
 
 /** Where the panel's page shows one chat, read-only (DASH-09). */

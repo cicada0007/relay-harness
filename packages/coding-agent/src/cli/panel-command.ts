@@ -15,6 +15,7 @@ import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { ModelRegistry } from "../core/model-registry.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import { windowEnabled } from "../core/window/switch.js";
 import { createPanelAccess, ONE_TIME_LINK_MS } from "../panel/access.js";
 import { panelAuditFile } from "../panel/audit.js";
 import {
@@ -24,7 +25,7 @@ import {
 	type RunningPanel,
 	requestOneTimeLink,
 } from "../panel/running.js";
-import { createPanelServer, shutdownSignal } from "../panel/server.js";
+import { createPanelServer, type PanelServer, shutdownSignal } from "../panel/server.js";
 import { PanelState } from "../panel/state.js";
 import { openUrl } from "../utils/open-url.js";
 import { supervisorHome } from "./queue-command.js";
@@ -54,6 +55,43 @@ export function parsePanelArgs(args: string[]): PanelOptions {
 	return { port, open };
 }
 
+/**
+ * The panel's server over this machine's files: its sign-ins, models, settings and queues. `relay panel` and the Relay
+ * window (D-82) both start one; the window's pages are served only while the window's switch is on.
+ */
+export function createLocalPanel(options: {
+	agentDir: string;
+	cwd: string;
+	log: (line: string) => void;
+	/** The launcher's own server is the window's, so it is on whatever the environment says; `relay panel` asks it. */
+	window?: boolean;
+}): {
+	panel: PanelServer;
+	state: PanelState;
+} {
+	const { agentDir, cwd } = options;
+	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
+	const state = new PanelState(supervisorHome(), agentDir);
+	const panel = createPanelServer({
+		access: createPanelAccess(),
+		state,
+		setup: {
+			authStorage,
+			modelRegistry: ModelRegistry.create(
+				authStorage,
+				join(agentDir, "models.json"),
+				getModelCatalogCachePath(agentDir),
+			),
+			settingsManager: SettingsManager.create(cwd, agentDir),
+		},
+		agentDir,
+		auditFile: panelAuditFile(agentDir),
+		window: { enabled: options.window ?? windowEnabled(), cwd },
+		log: options.log,
+	});
+	return { panel, state };
+}
+
 export async function runPanelCommand(args: string[], cwd = process.cwd()): Promise<number> {
 	const options = parsePanelArgs(args);
 	const agentDir = getAgentDir();
@@ -71,24 +109,7 @@ export async function runPanelCommand(args: string[], cwd = process.cwd()): Prom
 		}
 	}
 
-	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
-	const state = new PanelState(supervisorHome(), agentDir);
-	const panel = createPanelServer({
-		access: createPanelAccess(),
-		state,
-		setup: {
-			authStorage,
-			modelRegistry: ModelRegistry.create(
-				authStorage,
-				join(agentDir, "models.json"),
-				getModelCatalogCachePath(agentDir),
-			),
-			settingsManager: SettingsManager.create(cwd, agentDir),
-		},
-		agentDir,
-		auditFile: panelAuditFile(agentDir),
-		log: (line) => console.error(line),
-	});
+	const { panel, state } = createLocalPanel({ agentDir, cwd, log: (line) => console.error(line) });
 	const access = panel.access;
 
 	const requested = options.port ?? DEFAULT_PANEL_PORT;
