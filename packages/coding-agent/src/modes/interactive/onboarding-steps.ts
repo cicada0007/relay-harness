@@ -13,6 +13,10 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
  * without it, so skipping it, Esc, and a sign-in that is stopped all go on to the last step; one that fails offers Try
  * again beside Skip for now.
  *
+ * With sign in first on (D-81), a machine that is not signed in walks the Relay account first: sign in, then connect a
+ * model, and the rest as before. It is still never a dead end: Not now goes on to the next step, and the first new
+ * prompt waits for the sign-in instead (spend-gate.ts).
+ *
  * Still absent, deliberately: the mockup also drew a scan for other coding agents
  * to orchestrate. This product does not drive other agents, and a step that cannot
  * do what it says is worse than no step.
@@ -20,9 +24,32 @@ import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 export const ONBOARDING_STEPS = ["connect", "choose", "cap", "relay", "ready"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
-/** The steps this machine's first run walks: every one, less the Relay account when the machine is signed in. */
-export function onboardingSteps(signedInToRelay: boolean): OnboardingStep[] {
-	return ONBOARDING_STEPS.filter((step) => step !== "relay" || !signedInToRelay);
+/**
+ * The steps this machine's first run walks: every one, less the Relay account when the machine is signed in. With sign
+ * in first (D-81), a machine that is not signed in starts with the Relay account.
+ */
+export function onboardingSteps(signedInToRelay: boolean, signInFirst = false): OnboardingStep[] {
+	const steps = ONBOARDING_STEPS.filter((step) => step !== "relay" || !signedInToRelay);
+	if (!signInFirst || signedInToRelay) return steps;
+	return ["relay", ...steps.filter((step) => step !== "relay")];
+}
+
+/** The step after `step` in this run's order, if any. */
+export function nextOnboardingStep(
+	steps: ReadonlyArray<OnboardingStep>,
+	step: OnboardingStep,
+): OnboardingStep | undefined {
+	const index = steps.indexOf(step);
+	return index >= 0 ? steps[index + 1] : undefined;
+}
+
+/** The step before `step` in this run's order, if any. */
+export function previousOnboardingStep(
+	steps: ReadonlyArray<OnboardingStep>,
+	step: OnboardingStep,
+): OnboardingStep | undefined {
+	const index = steps.indexOf(step);
+	return index > 0 ? steps[index - 1] : undefined;
 }
 
 export interface OnboardingFlowOutcome {
@@ -50,12 +77,15 @@ export function isOnboardingStep(value: unknown): value is OnboardingStep {
  * on "connect" instead. With nothing saved, a provider already there (a key in the environment, a sign-in from before)
  * skips straight to choosing a model. A step this run does not walk (the Relay account, on a machine signed in since
  * it was left there) opens on the next one it does.
+ *
+ * With sign in first (D-81) the run starts with the Relay account, and opens there unless it was left on a later step.
  */
 export function resumeOnboardingStep(
 	saved: string | undefined,
 	hasProvider: boolean,
 	steps: ReadonlyArray<OnboardingStep> = ONBOARDING_STEPS,
 ): OnboardingStep {
+	if (steps[0] === "relay" && (saved === undefined || saved === "relay" || !isOnboardingStep(saved))) return "relay";
 	if (!hasProvider) return "connect";
 	if (saved === undefined || !isOnboardingStep(saved)) return "choose";
 	return ONBOARDING_STEPS.slice(ONBOARDING_STEPS.indexOf(saved)).find((step) => steps.includes(step)) ?? "ready";

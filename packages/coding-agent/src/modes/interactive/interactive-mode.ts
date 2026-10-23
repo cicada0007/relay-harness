@@ -148,6 +148,7 @@ import { checkProviderConnection, type ProviderCheck, providerCheckResult } from
 import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
 import type { DeviceLoginPorts, DeviceLoginReason } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
+import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
 import {
 	isRelayAccountLinked,
@@ -339,10 +340,12 @@ import {
 	FIRST_RUN_SPEND_CAP,
 	getConnectProviderOptions,
 	getRecommendedModels,
+	nextOnboardingStep,
 	type OnboardingFlowOutcome,
 	type OnboardingStep,
 	onboardingSteps,
 	parseSpendCapAnswer,
+	previousOnboardingStep,
 	proposedSpendCap,
 	resumeOnboardingStep,
 	type SpendCap,
@@ -2204,7 +2207,9 @@ export class InteractiveMode {
 			let settled = false;
 			let removed = false;
 			// The Relay account is offered only to a machine not signed in to Relay yet; every other step is walked by all.
-			const steps = onboardingSteps(isRelayAccountLinked());
+			// With sign in first on (D-81), that machine walks it first.
+			const steps = onboardingSteps(isRelayAccountLinked(), signInFirstEnabled());
+			const relayFirst = steps[0] === "relay";
 			// Where the flow opens, computed once: the step it was left on, when that still makes sense. `lastStep`
 			// starts here rather than at a literal, so an abort on the very first screen reports the screen the user was
 			// actually looking at.
@@ -2233,7 +2238,7 @@ export class InteractiveMode {
 			};
 			countStep(initialStep);
 			// The counts notice goes under the welcome, which only the first step shows; otherwise the chat says it.
-			const noticeUnderWelcome = initialStep === "connect" ? this.firstRunCountsNotice : undefined;
+			const noticeUnderWelcome = initialStep === steps[0] ? this.firstRunCountsNotice : undefined;
 			if (noticeUnderWelcome) this.countsNoticeUnderWelcome = true;
 
 			const hide = () => {
@@ -2411,14 +2416,25 @@ export class InteractiveMode {
 			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so Skip, Esc, Cancel and a sign-in that finishes all go on
 			   to the last step. A sign-in that fails stays on its screen, which says why and offers Try again (or a new code)
 			   beside Skip for now: a code that ran out while the person was in the browser is fixed with one key, not by
-			   finding /account login later. Only back and the interrupt key go anywhere else, as on every step. */
+			   finding /account login later. Only back and the interrupt key go anywhere else, as on every step.
+			   With sign in first (D-81) the step comes first and the same choices go on to connecting a model, or straight
+			   to choosing one when a provider is already there; the first new prompt then waits for the sign-in. */
+			const afterRelay = () => {
+				const next = nextOnboardingStep(steps, "relay") ?? "ready";
+				if (next === "connect" && this.connectionConfiguredProviders.size > 0) {
+					menu.markStepComplete("connect");
+					goTo("choose");
+					return;
+				}
+				goTo(next);
+			};
 			const relayState = (state: RelaySignInState) => {
 				if (settled) return;
 				menu.setRelaySignInState(state);
 				if (state.phase === "linked") {
 					relayProblem = undefined;
 					menu.markStepComplete("relay");
-					goTo("ready");
+					afterRelay();
 				} else if (state.phase === "failed") {
 					relayProblem = state.message;
 				}
@@ -2442,11 +2458,11 @@ export class InteractiveMode {
 						return;
 					case "cancel":
 						relayDriver?.cancel();
-						goTo("ready");
+						afterRelay();
 						return;
 					case "skip":
 					case "continue":
-						goTo("ready");
+						afterRelay();
 						return;
 				}
 			};
@@ -2475,7 +2491,7 @@ export class InteractiveMode {
 				if (settled) return;
 				capAnswered = true;
 				menu.markStepComplete("cap");
-				goTo(steps.includes("relay") ? "relay" : "ready");
+				goTo(nextOnboardingStep(steps, "cap") ?? "ready");
 			};
 
 			menu = new OnboardingMenuComponent({
@@ -2493,6 +2509,7 @@ export class InteractiveMode {
 				currentModel: this.getCurrentModel(),
 				readySummary: summariseRows(),
 				steps,
+				...(relayFirst ? { signInFirst: true } : {}),
 				initialStep,
 				...(noticeUnderWelcome ? { welcomeNotice: noticeUnderWelcome } : {}),
 				getRows: () => this.ui.terminal.rows,
@@ -2534,11 +2551,13 @@ export class InteractiveMode {
 				onBack: () => {
 					if (lastStep === "choose") goTo("connect");
 					else if (lastStep === "cap") goTo("choose");
+					else if (lastStep === "connect" && relayFirst) goTo("relay");
 					else if (lastStep === "relay") {
-						// Back from a sign-in in flight stops it; the step opens on its first screen again.
+						// Back from a sign-in in flight stops it; the step opens on its first screen again. First, there is
+						// nothing before it.
 						relayDriver?.cancel();
-						goTo("cap");
-					} else if (lastStep === "ready") goTo(steps.includes("relay") ? "relay" : "cap");
+						if (!relayFirst) goTo("cap");
+					} else if (lastStep === "ready") goTo(previousOnboardingStep(steps, "ready") ?? "cap");
 				},
 				onCancel: () => finish("not_now"),
 				onLeave: () => finish("left"),
@@ -2664,7 +2683,17 @@ export class InteractiveMode {
 							return;
 					}
 				},
-				{ getRows: () => this.ui.terminal.rows, openBrowser: browser },
+				{
+					getRows: () => this.ui.terminal.rows,
+					openBrowser: browser,
+					// D-81: with sign in first on, the sign-in is not about $20, and the page offers more than GitHub.
+					...(signInFirstEnabled()
+						? {
+								subtitle: "Free. You can use GitHub, Google or Agent ID.",
+								idleChoices: { signIn: "Sign in", skip: "Not now" },
+							}
+						: {}),
+				},
 			);
 
 			handle = this.showFullPaneOverlay(component, 78);

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { type Component, type OverlayHandle, setKeybindings, type TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ENV_AGENT_DIR } from "../src/config.js";
+import { ENV_AGENT_DIR, VERSION } from "../src/config.js";
 import { COUNTS_NOTICE } from "../src/core/counts/sender.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
 import type { ModelRegistry } from "../src/core/model-registry.js";
@@ -508,6 +508,122 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 			await walkTo(first, "relay");
 			first.menu().handleInput("\x1b[D");
 			await vi.waitFor(() => expect(first.menu().getActiveStep()).toBe("cap"));
+		});
+	});
+
+	/* SIGN IN FIRST (D-81), switched on: a new person signs in before anything else, then connects a model, and the rest
+	   is as above. The step is never a wall: Not now goes on to the model, and the first prompt waits for the sign-in
+	   instead. Off (above), the Relay account stays an optional step before the last screen. */
+	describe("sign in first, switched on", () => {
+		const switchBefore = process.env.RELAY_SIGN_IN_FIRST;
+		beforeEach(() => {
+			process.env.RELAY_SIGN_IN_FIRST = "1";
+		});
+		afterEach(() => {
+			if (switchBefore === undefined) delete process.env.RELAY_SIGN_IN_FIRST;
+			else process.env.RELAY_SIGN_IN_FIRST = switchBefore;
+		});
+
+		it("opens on signing in to Relay, with the welcome, then connects a model, and the rest is as before", async () => {
+			const first = await start(false, { responses: [CHALLENGE, STARTED, GRANTED] }, COUNTS_NOTICE);
+			const menu = first.menu();
+			expect(menu.getActiveStep()).toBe("relay");
+			const flat = screen(first);
+			expect(flat).toContain(`Welcome to Relay v${VERSION}`);
+			expect(flat).toContain(
+				"First, sign in to Relay. It's free, and you can use GitHub, Google or Agent ID. Then you'll connect a model.",
+			);
+			expect(flat).toContain(COUNTS_NOTICE);
+			expect(flat).toContain("▶ 01 Relay account");
+			expect(flat).toContain("· 02 model provider");
+			expect(flat).toContain("· 05 ready");
+			expect(flat).toContain("Sign in");
+			expect(flat).toContain("Not now");
+			expect(flat).not.toContain("Sign in with GitHub");
+			expect(savedStep()).toBe("relay");
+
+			menu.handleInput("\r"); // Sign in
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
+			expect(first.opened).toEqual(["https://relay.test/device?code=RLAY-A1B2-C3D4"]);
+			expect(loadRelayAccount()).toMatchObject({ githubLogin: "octocat" });
+			expect(menu.isStepComplete("relay")).toBe(true);
+			const connect = screen(first);
+			expect(connect).toContain("Connect a model");
+			expect(connect).not.toContain("Welcome to Relay");
+			expect(connect).not.toContain(COUNTS_NOTICE);
+
+			menu.handleInput("\r"); // the first sign-in
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("choose"));
+			menu.handleInput("\r"); // the first model
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("cap"));
+			await vi.waitFor(() => expect(screen(first)).toContain("Spend cap: $25 per task, $100 per day"));
+			menu.handleInput("\r"); // the cap shown: straight to the last screen, the account is done
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("ready"));
+			await vi.waitFor(() => expect(screen(first)).toContain("Relay account @octocat"));
+			menu.handleInput("\x1b[D"); // back from the last screen is the spend cap, not the account
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("cap"));
+		});
+
+		it("goes on to connecting a model on Not now, and first run stays open", async () => {
+			const first = await start(false);
+			const menu = first.menu();
+			expect(menu.getActiveStep()).toBe("relay");
+			skipRelay(first);
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
+			expect(menu.isStepComplete("relay")).toBe(false);
+			expect(first.settings.getOnboardingShown()).toBe(false);
+			// Back from connecting a model is the sign-in again.
+			menu.handleInput("\x1b[D");
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("relay"));
+			menu.handleInput("\x1b"); // Esc on the sign-in skips it, as before
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
+			expect(loadRelayAccount()).toBeUndefined();
+		});
+
+		it("goes straight to choosing a model after the sign-in when a provider is already there", async () => {
+			const first = await start(false);
+			first.menu().handleInput("\x03"); // the terminal closes on the sign-in
+			await expect(first.run).resolves.toBe(true);
+			expect(savedStep()).toBe("relay");
+
+			// A provider was connected some other way in between: the sign-in still comes first.
+			const next = await start(true, { responses: [CHALLENGE, STARTED, GRANTED] });
+			const menu = next.menu();
+			expect(menu.getActiveStep()).toBe("relay");
+			menu.handleInput("\r"); // Sign in
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("choose"));
+			expect(menu.isStepComplete("connect")).toBe(true);
+		});
+
+		it("leaves a machine whose model is already set up out of first run, as before: its first prompt asks", async () => {
+			expect((await start(true)).run).toBeUndefined();
+		});
+
+		it("goes on to connecting a model when the sign-in cannot reach relayevals.com", async () => {
+			const first = await start(false, { responses: [{ status: 503 }, { status: 503 }, { status: 503 }] });
+			const menu = first.menu();
+			menu.handleInput("\r"); // Sign in
+			await vi.waitFor(() => expect(screen(first)).toContain("Try again"));
+			expect(menu.getActiveStep()).toBe("relay");
+			skipRelay(first); // Not now
+			await vi.waitFor(() => expect(menu.getActiveStep()).toBe("connect"));
+		});
+
+		it("is not shown to a machine already signed in: first run is exactly as before", async () => {
+			signInToRelay();
+			const first = await start(false);
+			expect(first.menu().getActiveStep()).toBe("connect");
+			expect(screen(first)).toContain(`Welcome to Relay v${VERSION}`);
+			expect(screen(first)).not.toContain("Relay account");
+		});
+
+		it("off, first run opens on the model provider and keeps the account step before the last screen", async () => {
+			process.env.RELAY_SIGN_IN_FIRST = "0";
+			const first = await start(false);
+			expect(first.menu().getActiveStep()).toBe("connect");
+			expect(screen(first)).toContain("· 04 Relay account");
+			await walkTo(first, "relay");
+			expect(screen(first)).toContain("Sign in with GitHub now");
 		});
 	});
 
