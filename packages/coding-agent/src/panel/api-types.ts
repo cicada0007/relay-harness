@@ -1972,11 +1972,21 @@ export interface WindowState {
 
 /** Connecting Claude Pro/Max from the window, through `relay login claude`'s own steps. */
 export interface WindowClaudeView {
-	phase: "idle" | "working" | "done" | "failed";
+	/**
+	 * `waiting` is Claude's sign-in page open in the browser, waiting for the person to sign in there (D-85); `cancelled`
+	 * is the person having stopped it.
+	 */
+	phase: "idle" | "working" | "waiting" | "done" | "failed" | "cancelled";
 	/** What it has said so far, one line at a time. */
 	lines: string[];
-	/** Why it did not connect, in a sentence. */
+	/** Claude's sign-in page while it waits: Claude opened it already, so the window offers it only for when it did not. */
+	url?: string;
+	/** Why the code pasted last was not taken, in a sentence. */
+	codeProblem?: string;
+	/** Why it did not connect, and what to do next, in a sentence. */
 	message?: string;
+	/** Claude's own words for why its sign-in failed, when it said. */
+	claudeSaid?: string;
 }
 
 /** One line of the window's setup screen (D-83): a thing Relay sets up, in plain words, and how far it got. */

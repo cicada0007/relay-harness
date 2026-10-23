@@ -1,0 +1,1 @@
+- Added Claude's sign-in to the Relay window, behind `RELAY_WINDOW`: choosing Claude opens Claude's sign-in page in your browser, and the window goes on by itself once you're signed in, with nothing to type in a terminal.

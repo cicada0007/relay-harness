@@ -8,14 +8,16 @@
  * - `PUT /api/window/about-you`: one change to the About you record, from the first run or the About you page.
  * - `GET|POST /api/window/setup`: what Relay will set up for the project, then setting it up (D-83).
  * - `GET /api/window/plan?key=&since=`: the first plan the queue's planner made, in plain words (D-83).
- * - `POST /api/window/claude`, `GET /api/window/claude`: Claude Pro/Max through `relay login claude`'s own steps, with
- *   the Claude login already on this computer. Claude's browser sign-in needs a terminal, so the window says so.
+ * - `POST|GET|DELETE /api/window/claude`, `POST /api/window/claude/code`: Claude Pro/Max through `relay login claude`'s
+ *   own steps, Claude's browser sign-in included (D-85): started, followed, stopped, and the code Claude's page shows
+ *   when the page was opened from its address.
  */
 
 import { hostname } from "node:os";
 import { basename } from "node:path";
 import { resolveRepoIdentity } from "@relay/supervisor";
 import { runClaudePlanLoginCommand } from "../cli/claude-plan-login.js";
+import { CLAUDE_CODE_NOT_WHOLE, ClaudeLoginWithoutTerminal } from "../core/claude-plan/login-without-terminal.js";
 import { CLAUDE_PLAN_LOGIN_COMMAND, claudePlanSwitch } from "../core/claude-plan/provider.js";
 import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { machineLabel } from "../core/relay-account/device-login.js";
@@ -105,6 +107,11 @@ export async function windowRoute(
 			await services.audit.append("provider.sign-in", "claude-plan");
 			return view;
 		}
+		if (method === "DELETE") return window.claude.cancel();
+	}
+	if (section === "claude" && rest[1] === "code" && rest.length === 2 && method === "POST") {
+		// The code goes to Claude only: not into the view, the audit log or an error.
+		return refused(() => window.claude.sendCode(text(body.code, "code")));
 	}
 	throw new HttpError(404, "Not found.");
 }
@@ -171,18 +178,23 @@ function nowOf(window: WindowServices): number {
 }
 
 /**
- * Claude Pro/Max from the window: `relay login claude`'s own steps (`cli/claude-plan-login.ts`) without the browser
- * sign-in, which opens from a terminal only. With Claude already signed in on this computer with a Claude account, that
- * is the whole sign-in: Claude is set up if it is missing, the login is checked without a prompt, and its models are
- * taken on as the terminal takes them. Signed out, it says so, and how to sign in once.
+ * Claude Pro/Max from the window (D-85): `relay login claude`'s own steps (`cli/claude-plan-login.ts`), with Claude's
+ * browser sign-in run from here (`core/claude-plan/login-without-terminal.ts`) instead of on a terminal. Claude is set
+ * up if it is missing; Claude's own login on this computer is used when it is a Claude account; signed out, Claude opens
+ * its sign-in page in the browser and the window waits, then goes on by itself; the login is checked without a prompt
+ * and its models are taken on as the terminal takes them. The person can stop it, and paste the code Claude's page shows
+ * when the page was opened from its address.
  */
 export class ClaudeConnect {
 	private view: WindowClaudeView = { phase: "idle", lines: [] };
+	private signIn: ClaudeLoginWithoutTerminal | undefined;
 
 	constructor(
 		private readonly setup: SetupServices,
 		private readonly agentDir: string,
 		private readonly login: ClaudeLogin = runClaudePlanLoginCommand,
+		/** How long Claude's sign-in page is waited for; tests shorten it. */
+		private readonly signInTimeoutMs?: number,
 	) {}
 
 	current(): WindowClaudeView {
@@ -190,12 +202,40 @@ export class ClaudeConnect {
 	}
 
 	start(): WindowClaudeView {
-		if (this.view.phase === "working") return this.current();
+		if (this.view.phase === "working" || this.view.phase === "waiting") return this.current();
 		const view: WindowClaudeView = { phase: "working", lines: [] };
 		this.view = view;
 		const errors: string[] = [];
+		const signIn = new ClaudeLoginWithoutTerminal({
+			onPage: (url) => {
+				if (view.phase !== "working") return;
+				view.phase = "waiting";
+				view.url = url;
+			},
+			onCodeRefused: () => {
+				view.codeProblem = CLAUDE_CODE_NOT_WHOLE;
+			},
+			...(this.signInTimeoutMs !== undefined ? { timeoutMs: this.signInTimeoutMs } : {}),
+		});
+		this.signIn = signIn;
+		const end = (failure?: string) => {
+			delete view.url;
+			delete view.codeProblem;
+			if (failure === undefined) {
+				view.phase = "done";
+			} else if (signIn.cancelled) {
+				view.phase = "cancelled";
+				view.message = CLAUDE_SIGN_IN_STOPPED;
+			} else {
+				view.phase = "failed";
+				view.message = signIn.timedOut ? CLAUDE_SIGN_IN_TIMED_OUT : claudeFailureWords(failure);
+				if (signIn.claudeSaid && !signIn.timedOut) view.claudeSaid = signIn.claudeSaid;
+			}
+			if (this.signIn === signIn) this.signIn = undefined;
+		};
 		void this.login({
 			interactive: false,
+			runLogin: signIn.run,
 			env: this.setup.env ?? process.env,
 			agentDir: this.agentDir,
 			authStorage: this.setup.authStorage,
@@ -207,28 +247,67 @@ export class ClaudeConnect {
 			.then(
 				(code) => {
 					this.setup.modelRegistry.refresh();
-					if (code === 0) {
-						view.phase = "done";
-						return;
-					}
-					view.phase = "failed";
-					view.message = claudeFailureWords(errors.join(" "));
+					end(code === 0 ? undefined : errors.join("\n"));
 				},
-				(error: unknown) => {
-					view.phase = "failed";
-					view.message = claudeFailureWords(error instanceof Error ? error.message : String(error));
-				},
+				(error: unknown) => end(error instanceof Error ? error.message : String(error)),
 			)
 			.catch(() => {});
 		return this.current();
 	}
+
+	/** The code Claude's page shows, sent to Claude; never kept, logged or said back. */
+	sendCode(code: string): WindowClaudeView {
+		if (this.view.phase !== "waiting" || !this.signIn) {
+			throw new Error("There's no Claude sign-in waiting for a code. Choose Claude to start one.");
+		}
+		delete this.view.codeProblem;
+		this.signIn.sendCode(code);
+		return this.current();
+	}
+
+	/** Stops the sign-in the person started; the view says so once Claude has stopped. */
+	cancel(): WindowClaudeView {
+		this.signIn?.cancel();
+		return this.current();
+	}
+
+	/** The window is closing: a sign-in still waiting stops with it. */
+	dispose(): void {
+		this.signIn?.cancel();
+	}
 }
 
-/** Claude's own sentence, with the one way on that works from here when it is the terminal's browser sign-in. */
+/** Said when the person stopped the Claude sign-in. */
+export const CLAUDE_SIGN_IN_STOPPED = "Stopped. Choose Claude again whenever you're ready.";
+
+/** Said when Claude's sign-in page waited longer than the window waits. */
+export const CLAUDE_SIGN_IN_TIMED_OUT =
+	"The Claude sign-in waited too long. Try again, and finish signing in on the page that opens.";
+
+/**
+ * What went wrong and the one thing to do next, in the window's words: `relay login claude`'s own sentences, less every
+ * command to type, since the window does that part itself. The detail lines a bug report wants are left out.
+ */
 export function claudeFailureWords(message: string): string {
-	const text = message.trim() || "Claude did not connect.";
+	const text = message.trim().split("\n")[0]?.trim() || "Claude did not connect.";
 	if (/isn't signed in|not signed in/iu.test(text)) {
-		return `Claude isn't signed in on this computer yet. Signing in to Claude opens from a terminal for now: in a new terminal window, type ${CLAUDE_PLAN_LOGIN_COMMAND}, then choose Claude here again. Or pick another way.`;
+		return "Claude isn't signed in yet. Try again, and finish signing in on the page that opens.";
 	}
-	return text;
+	if (/sign-in didn't finish/iu.test(text)) {
+		return "The Claude sign-in didn't finish. Try again, and finish signing in on the page that opens.";
+	}
+	if (text.startsWith("Signed in, but Claude did not answer the check")) {
+		return `${text.replace(/[.\s]*$/u, ".")} Try again in a minute.`;
+	}
+	const words = text
+		.replace(/\s*\(exit code [^)]*\)/u, "")
+		.replace(
+			"To use an Anthropic API key instead, choose Anthropic in /login.",
+			"To use an Anthropic key instead, choose A key.",
+		)
+		.replace(`Fix that, then run ${CLAUDE_PLAN_LOGIN_COMMAND} again.`, "Fix that, then try again.");
+	if (words.includes(CLAUDE_PLAN_LOGIN_COMMAND) || words.includes("/login")) {
+		return "Claude didn't connect. Try again, or pick another way.";
+	}
+	return words;
 }
