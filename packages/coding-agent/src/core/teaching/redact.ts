@@ -231,7 +231,8 @@ export function screenLesson(
 	}
 	if (placeholders > MAX_PLACEHOLDERS) return { ok: false, why: "most of it was about this machine" };
 	if (!title || !text) return { ok: false, why: "nothing is left of it" };
-	if ([...title].length > MAX_SHARED_TITLE || [...text].length > MAX_SHARED_TEXT) {
+	// Counted as the receiver's schema counts, in UTF-16 units, so a lesson that passes here is never a 400 there.
+	if (title.length > MAX_SHARED_TITLE || text.length > MAX_SHARED_TEXT) {
 		return { ok: false, why: "it is too long to share" };
 	}
 	return { ok: true, title, text, replaced: [...replaced].sort() };

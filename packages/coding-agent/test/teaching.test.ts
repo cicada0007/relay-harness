@@ -366,6 +366,11 @@ describe("redaction", () => {
 	it("refuses code, and a lesson too long once redacted", () => {
 		expect(screen("Do this:\n```\nrm -rf build\n```")).toEqual({ ok: false, why: "it holds code" });
 		expect(screen("x".repeat(2_001))).toEqual({ ok: false, why: "it is too long to share" });
+		// 120 characters the receiver counts as 240.
+		expect(screenLesson({ title: "\u{1F600}".repeat(61), text: "Keep commits small." }, NO_NAMES)).toEqual({
+			ok: false,
+			why: "it is too long to share",
+		});
 	});
 });
 
