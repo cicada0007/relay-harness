@@ -6,6 +6,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { adaptationReasons } from "../adaptation.js";
 import { loadBlueprintWithWarnings } from "../blueprint.js";
 import { commitsBetween, fileChangesBetween } from "../git.js";
 import { readPlanRecord } from "../plans.js";
@@ -93,6 +94,8 @@ export interface CollectOptions {
 	readLearning?: (task: Task) => Promise<LearningEntry[]>;
 	/** Name each task's pinned release (D-88): only while the pinning is enforced. */
 	showRelease?: boolean;
+	/** Say how the adapter fitted each task (D-92): only while the adapter is on. */
+	showAdaptation?: boolean;
 }
 
 /** One JSON line per event; lines that cannot be read are skipped. */
@@ -168,6 +171,7 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 	const providerLimit = providerLimitOf(finished?.providerLimit);
 	const ceiling = text(finished?.ceiling);
 	const model = text(started?.model);
+	const newModels = newModelsOf(started?.modelWatch);
 	const spendCapUsd = number(started?.spendCapUsd);
 	const deciderBudgetUsd = number(started?.deciderBudgetUsd);
 	const runReview = taskId
@@ -218,7 +222,16 @@ export async function collectReport(options: CollectOptions): Promise<ReportData
 					.filter((task) => (task.status === "queued" || task.status === "running") && !ids.includes(task.id))
 					.map((task) => ({ id: task.id, title: shortTitle(task.title), status: task.status })),
 		timeline,
+		...(newModels.length > 0 ? { newModels } : {}),
 	};
+}
+
+/** The models `run.started` says wait for the exam (D-93), written only while model watch is on. */
+function newModelsOf(value: unknown): string[] {
+	const waiting = typeof value === "object" && value !== null ? (value as { waiting?: unknown }).waiting : undefined;
+	return Array.isArray(waiting)
+		? waiting.filter((name): name is string => typeof name === "string" && name.includes("/")).slice(0, 20)
+		: [];
 }
 
 /**
@@ -288,8 +301,10 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 	const started = latest("attempt.started");
 	const routed = latest("route.assigned");
 	const route = routed ? routeOf(routed) : undefined;
-	const model = route?.model ?? text(started?.model);
-	const tier = route?.tier ?? text(started?.tier);
+	// D-92: a task the adapter moved works on the adapter's tier and model, not the table's.
+	const adapted = latest("task.adapted");
+	const model = text(adapted?.model) ?? route?.model ?? text(started?.model);
+	const tier = text(adapted?.tier) ?? route?.tier ?? text(started?.tier);
 	const plan = task.planId && options.queueDir ? await planOf(options.queueDir, task.planId) : undefined;
 	const review = reviewOf(latest("review.final"));
 	const classified = new Map((review?.changes ?? []).map((change) => [change.path, change]));
@@ -455,6 +470,7 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 					},
 				}
 			: {}),
+		...(options.showAdaptation && task.adaptation ? { adaptation: adaptationReasons(task.adaptation) } : {}),
 	};
 }
 
@@ -952,6 +968,9 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} started a fresh session`;
 		case "decider.replaced":
 			return describeReplacement(event);
+		// D-92: written only while the adapter is on.
+		case "task.adapted":
+			return `${task} fitted by the adapter: ${text(event.tier) ?? "?"} tier, ${event.plan === "checked" ? "a checked plan" : "a single run"}, sub-agents to depth ${number(event.subagentDepth) ?? "?"}`;
 		// D-88: written only while the pinning is enforced.
 		case "release.pinned":
 			return `${task} pinned to Relay ${text(event.version) ?? "?"} (${text(event.build) ?? "?"})`;

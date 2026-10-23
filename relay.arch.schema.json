@@ -666,6 +666,68 @@
 			},
 			"additionalProperties": false
 		},
+		"adapter": {
+			"type": "object",
+			"required": [
+				"lowPassRate",
+				"highPassRate",
+				"tightBudgetShare",
+				"plan",
+				"checks"
+			],
+			"properties": {
+				"lowPassRate": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. Below this share passed on a tier, tasks like it move up from fast and plan first (D-92)."
+				},
+				"highPassRate": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. At or above this share passed, a small low-risk task skips the Decider's look at done (D-92)."
+				},
+				"tightBudgetShare": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. When tasks like it cost this share of the task's limit or more, its sub-agents go one level deep (D-92)."
+				},
+				"plan": {
+					"anyOf": [
+						{
+							"type": "string",
+							"const": "single"
+						},
+						{
+							"type": "string",
+							"const": "checked"
+						}
+					],
+					"description": "Set here: Relay reads this value from relay.arch. A task's plan when there is too little evidence: a single run, or a checked plan (D-92)."
+				},
+				"checks": {
+					"type": "object",
+					"required": [
+						"requestCheck",
+						"deciderAtDone"
+					],
+					"properties": {
+						"requestCheck": {
+							"type": "boolean"
+						},
+						"deciderAtDone": {
+							"type": "boolean"
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. The optional checks a task runs when there is too little evidence (D-92)."
+				}
+			},
+			"additionalProperties": false,
+			"description": "How the adapter fits each queue task (D-92). Every relay.arch from version 3 on has it; an older one, read by relay arch diff, does not."
+		},
 		"topology": {
 			"type": "array",
 			"items": {

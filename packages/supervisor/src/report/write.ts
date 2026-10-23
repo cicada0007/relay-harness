@@ -42,6 +42,8 @@ export interface RunReportOptions {
 	needsFirst?: readonly string[];
 	/** Name each task's pinned release (D-88): only while the pinning is enforced. */
 	showRelease?: boolean;
+	/** Say how the adapter fitted each task (D-92): only while the adapter is on. */
+	showAdaptation?: boolean;
 }
 
 /** The morning report for one run (D-14, D-44), written however the run ended. Returns its path. */
@@ -64,6 +66,7 @@ export async function writeRunReport(options: RunReportOptions): Promise<string>
 		...(options.error ? { error: options.error } : {}),
 		...(options.readLearning ? { readLearning: options.readLearning } : {}),
 		...(options.showRelease ? { showRelease: true } : {}),
+		...(options.showAdaptation ? { showAdaptation: true } : {}),
 	});
 	if (options.needsFirst && options.needsFirst.length > 0) data.needsFirst = options.needsFirst;
 	const fileName = runReportFileName(options.runId, new Date(finishedAt));

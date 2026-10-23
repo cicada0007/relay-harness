@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 2,
-	"hash": "7da56b476aef08e0e56948926724df2d97dfce3ff2f286ce775bb2e834b70a4a",
+	"version": 3,
+	"hash": "36309566d9327f4a1f5081beaef2d1dd2f212224fc49ccb82abb4a4a0b874e52",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -103,6 +103,14 @@ export const RELAY_ARCH: RelayArch = {
 			"symbol": "buildHandoffPrompt",
 			"chars": 1749,
 			"sha256": "637178bfc66d4cbbc7bb518ecdcd78f126b118f363d86b74b80cebe6bf6c42c8"
+		},
+		{
+			"id": "queue.checkedPlan",
+			"words": "What a task the adapter gave a checked plan is told: plan first, check the plan with the Decider (D-92).",
+			"file": "packages/coding-agent/src/core/queue/task-runner.ts",
+			"symbol": "checkedPlanText",
+			"chars": 315,
+			"sha256": "f8e0bde522a63be8581e60df1c37345a80269bc928bbbfef94d617e7ffa3973d"
 		},
 		{
 			"id": "queue.consult",
@@ -526,6 +534,16 @@ export const RELAY_ARCH: RelayArch = {
 			"egress": null
 		}
 	},
+	"adapter": {
+		"lowPassRate": 0.5,
+		"highPassRate": 0.8,
+		"tightBudgetShare": 0.75,
+		"plan": "single",
+		"checks": {
+			"requestCheck": true,
+			"deciderAtDone": true
+		}
+	},
 	"topology": [
 		{
 			"id": "session",
@@ -566,12 +584,13 @@ export const RELAY_ARCH: RelayArch = {
 		{
 			"id": "worker",
 			"words": "A queue task's session, in its own git worktree, on the model its route fixed before its first attempt.",
-			"runsOn": "the strong or fast tier, as the suitability table chose",
+			"runsOn": "the strong or fast tier, as the suitability table chose, or the adapter when it is on (D-92)",
 			"prompts": [
 				"queue.attempt",
 				"queue.retry",
 				"queue.blockedRetry",
 				"queue.handoff",
+				"queue.checkedPlan",
 				"session.base",
 				"tool.ipython",
 				"tool.askDecider"

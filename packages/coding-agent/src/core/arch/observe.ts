@@ -46,7 +46,7 @@ import {
 } from "../queue/decider.js";
 import { releaseCeilings } from "../queue/release-ceilings.js";
 import { REQUEST_CHECK_SYSTEM_PROMPT } from "../queue/request-check.js";
-import { buildAttemptPrompt, buildHandoffPrompt, DEFAULT_QUEUE_LIMITS } from "../queue/task-runner.js";
+import { buildAttemptPrompt, buildHandoffPrompt, checkedPlanText, DEFAULT_QUEUE_LIMITS } from "../queue/task-runner.js";
 import { VIABILITY_SYSTEM_PROMPT } from "../queue/unstick.js";
 import { DEFAULT_LEARNING_MODE } from "../refinement/learning-mode.js";
 import { SettingsManager } from "../settings-manager.js";
@@ -348,6 +348,13 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 					worktreeChanges: "<the uncommitted changes>",
 					recentTurns: [{ turn: 3, text: "<what the model wrote>", tools: [] }],
 				}),
+		},
+		{
+			id: "queue.checkedPlan",
+			words: "What a task the adapter gave a checked plan is told: plan first, check the plan with the Decider (D-92).",
+			file: `${CA}/queue/task-runner.ts`,
+			symbol: "checkedPlanText",
+			text: () => checkedPlanText(true),
 		},
 		{
 			id: "queue.consult",

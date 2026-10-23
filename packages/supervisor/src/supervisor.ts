@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { assignLearningArm } from "./ablation.js";
+import { adaptable, describeAdaptation } from "./adaptation.js";
 import {
 	type BlueprintScope,
 	type BlueprintService,
@@ -90,6 +91,8 @@ import type {
 	SetUpChecks,
 	StuckReport,
 	Task,
+	TaskAdaptation,
+	TaskAdapter,
 	TaskEvent,
 	TaskPublisher,
 	TaskRelease,
@@ -204,6 +207,12 @@ export interface SupervisorOptions {
 	 * the pin. While it is not enforced, the pins and any mismatch are only recorded on the task.
 	 */
 	release?: ReleasePinning;
+	/**
+	 * Fits each task before its first attempt (D-92): its tier and model, a single run or a checked plan, how deep its
+	 * sub-agents may go and which optional checks run. Asked after routing and before the release pin, so the pin names
+	 * the model the task works on. Only while the adapter's switch is on; without one, a task runs as routed.
+	 */
+	adapter?: TaskAdapter;
 	/**
 	 * Asked before each claim whether the run may start another task. A returned reason, such as a daily spending
 	 * ceiling that has been reached, stops the run from claiming; attempts already running finish.
@@ -500,6 +509,12 @@ async function runAttempt(
 		}
 		if (options.router && !task.route) {
 			task = await routeTask(task, options.router, options, summary, log);
+			signal?.throwIfAborted();
+		}
+		// D-92: after routing, so the adapter starts from the table's choice, and before the pin, so the pin names the
+		// model the task works on. Once, before the task starts: an attempt, a session or a pin keeps what it had.
+		if (options.adapter && adaptable(task)) {
+			task = await adaptTask(task, options.adapter, options, log);
 			signal?.throwIfAborted();
 		}
 		// D-88: after routing, so the pin names the task's model and the lessons of its learning arm.
@@ -1140,6 +1155,47 @@ async function routeTask(
 	return saved;
 }
 
+/**
+ * Fits a task before its first attempt (D-92). The adapter's tier and model replace the route's, so the session, the
+ * pin and the report all name the model the task works on; the route keeps its row and policy version. An adapter that
+ * fails leaves the task as routed.
+ */
+async function adaptTask(
+	task: Task,
+	adapter: TaskAdapter,
+	options: SupervisorOptions,
+	log: (line: string) => void,
+): Promise<Task> {
+	let adaptation: TaskAdaptation;
+	try {
+		adaptation = await adapter.adapt(task, await options.store.read(), options.signal);
+	} catch (error) {
+		options.signal?.throwIfAborted();
+		log(`${task.id} could not be fitted by the adapter, so it runs as routed: ${errorMessage(error)}`);
+		return task;
+	}
+	const saved = await options.store.update(task.id, (current) => {
+		current.adaptation = adaptation;
+		if (current.route) {
+			current.route.tier = adaptation.tier;
+			current.route.model = adaptation.model;
+		}
+	});
+	log(`${task.id} fitted: ${describeAdaptation(adaptation)}`);
+	await emit(options, log, saved, {
+		type: "task.adapted",
+		tier: adaptation.tier,
+		model: adaptation.model,
+		...(adaptation.table ? { from: adaptation.table } : {}),
+		plan: adaptation.plan,
+		subagentDepth: adaptation.subagentDepth,
+		checks: adaptation.checks,
+		reasons: adaptation.reasons,
+		arch: adaptation.arch,
+	});
+	return saved;
+}
+
 /** What a resumed attempt had used by its checkpoint, less what earlier records of the attempt already hold. */
 function unrecordedUsage(task: Task, attempt: number, resumed: ResumedUsage): ResumedUsage {
 	const earlier = task.history.filter((entry) => entry.attempt === attempt);
@@ -1398,6 +1454,8 @@ async function commitTaskReport(
 			...(options.readLearning ? { readLearning: options.readLearning } : {}),
 			// D-88: the Release line, while the pinning is enforced.
 			...(options.release?.enforced ? { showRelease: true } : {}),
+			// D-92: the adapter's line, while it is on.
+			...(options.adapter ? { showAdaptation: true } : {}),
 		});
 		const rendered = renderReport(data, basename(path).replace(/\.md$/u, ""));
 		await mkdir(dirname(join(worktree, path)), { recursive: true });

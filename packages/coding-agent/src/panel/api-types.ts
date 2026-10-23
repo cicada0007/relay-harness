@@ -1831,6 +1831,11 @@ export interface SelfRecord {
 	capabilities?: SelfCapability[];
 	/** What Relay cannot measure yet, from relay.arch (D-91); absent while the self model is off. */
 	blindSpots?: SelfBlindSpot[];
+	/**
+	 * Models the catalogue added since model watch started, and which wait for the exam before routing uses them
+	 * (D-93); absent while model watch is off.
+	 */
+	models?: SelfModelWatch;
 	/** Every source that could not be read for this record, and why. */
 	unread: SelfUnread[];
 }
@@ -2012,6 +2017,22 @@ export interface SelfCapability extends SelfSourced {
 	minutes?: { middle: number; sample: number };
 }
 
+/** New models and the exam (D-93), as model watch recorded them on this machine. */
+export interface SelfModelWatch extends SelfSourced {
+	/** New models of a provider this machine has connected that routing does not choose until they pass the exam. */
+	waiting: Array<{
+		/** `provider/id`. */
+		model: string;
+		firstSeen: number;
+		/** "New model: X. Relay will use it after it passes the exam." */
+		words: string;
+		/** The latest exam recorded for it, when one is: a BLOCK or an UNRESOLVED. */
+		exam?: { verdict: string; label: string; decidedAt: string };
+	}>;
+	/** New models whose exam passed, which routing may now choose. */
+	passed: Array<{ model: string; firstSeen: number; decidedAt: string }>;
+}
+
 /** Something Relay knows it cannot measure yet (D-91). */
 export interface SelfBlindSpot extends SelfSourced {
 	id: string;
@@ -2034,7 +2055,8 @@ export type SelfPart =
 	| "settings"
 	| "architecture"
 	| "capabilities"
-	| "blindSpots";
+	| "blindSpots"
+	| "models";
 
 export interface SelfUnread {
 	/** What could not be read. */

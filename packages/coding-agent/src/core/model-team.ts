@@ -15,9 +15,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
+import { getAgentDir } from "../config.js";
 import { RELAY_ARCH } from "./arch/relay-arch.generated.js";
 import { CLAUDE_PLAN_PROVIDER, claudePlanClaudeCodeVersion } from "./claude-plan/provider.js";
 import type { ModelRegistry } from "./model-registry.js";
+import { ModelWatch, modelWatchEnabled } from "./model-watch.js";
 import type { SettingsManager } from "./settings-manager.js";
 
 export type TeamRole = "decider" | "strong" | "fast";
@@ -198,6 +200,19 @@ export interface TeamChoiceOptions {
 	/** Models not to choose, such as the one just refused. */
 	exclude?: readonly string[];
 	now?: number;
+	/**
+	 * New models wait for the exam (D-93): the team never chooses one by itself until a pass is recorded. Default: this
+	 * machine's model watch while its switch is on, else none; null for none.
+	 */
+	watch?: ModelWatch | null;
+}
+
+/** This machine's model watch while its switch is on, with the catalogue it reads now recorded. */
+export function machineModelWatch(): ModelWatch | undefined {
+	if (!modelWatchEnabled()) return undefined;
+	const watch = ModelWatch.forAgentDir(getAgentDir());
+	watch.observeCatalogue();
+	return watch;
 }
 
 export interface TeamChoice {
@@ -215,33 +230,38 @@ export async function chooseTeamModel(role: TeamRole, options: TeamChoiceOptions
 	const now = options.now ?? Date.now();
 	const excluded = new Set((options.exclude ?? []).map((name) => name.toLowerCase()));
 	const executable = new Set((await registry.getExecutableModels()).map((model) => modelName(model).toLowerCase()));
-	const runnable = (model: Model<Api> | undefined): Model<Api> | undefined => {
+	// D-93: a model the catalogue added waits for a passing exam before the team chooses it by itself.
+	const watch = options.watch === undefined ? machineModelWatch() : (options.watch ?? undefined);
+	const exams = watch?.recorded ? watch.exams() : undefined;
+	const runnable = (model: Model<Api> | undefined, auto: boolean): Model<Api> | undefined => {
 		if (!model) return undefined;
 		const key = modelName(model).toLowerCase();
 		if (excluded.has(key) || !executable.has(key) || !registry.hasConfiguredAuth(model)) return undefined;
 		if (health.refusal(modelName(model), now)) return undefined;
+		if (auto && watch && exams && watch.held(model, exams)) return undefined;
 		return model;
 	};
-	const usable = (name: string): Model<Api> | undefined => {
+	const usable = (name: string, auto: boolean): Model<Api> | undefined => {
 		const slash = name.indexOf("/");
 		if (slash <= 0) return undefined;
 		const provider = name.slice(0, slash);
 		const id = name.slice(slash + 1);
 		const model = registry.find(provider, id);
-		const direct = runnable(model);
+		const direct = runnable(model, auto);
 		if (direct || provider !== "anthropic") return direct;
 		// No Anthropic credential (or only the removed Claude sign-in): the same model through the Claude plan route,
 		// which the registry lists only while the route is on, and runs only when signed in and the binary is new enough.
 		if (model && registry.hasConfiguredAuth(model)) return undefined;
-		return runnable(registry.find(CLAUDE_PLAN_PROVIDER, id));
+		return runnable(registry.find(CLAUDE_PLAN_PROVIDER, id), auto);
 	};
 	const pinned = settings.getModelsSettings().tiers?.[role]?.trim();
 	if (pinned) {
-		const model = usable(pinned);
+		// A person's own model: model watch never holds it.
+		const model = usable(pinned, false);
 		if (model) return { model, source: "pinned" };
 	}
 	for (const candidate of TEAM_CANDIDATES[role]) {
-		const model = usable(candidate);
+		const model = usable(candidate, true);
 		if (model) return { model, source: "auto" };
 	}
 	return undefined;
