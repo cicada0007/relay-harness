@@ -1860,6 +1860,18 @@ export interface SelfDoing extends SelfSourced {
 	turn?: number;
 	/** False when the run working it stopped: the task carries on when the queue runs again. */
 	working: boolean;
+	/** The Relay release and lessons the task was pinned to (D-88); absent while that switch is off. */
+	release?: SelfRelease;
+}
+
+/** The release a task was pinned to when it started (D-88), from the queue file. */
+export interface SelfRelease extends SelfSourced {
+	version: string;
+	build: string;
+	/** `hash` is the lessons' hash as the learning gate names a set; `sha256` names the file that keeps them. */
+	lessons: { count: number; sha256: string; hash: string };
+	/** Attempts that started on a different release. */
+	mismatches: number;
 }
 
 export interface SelfNeed extends SelfSourced {

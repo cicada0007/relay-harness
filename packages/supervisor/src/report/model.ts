@@ -127,6 +127,17 @@ export interface ReportTask {
 	commits: ReportCommit[];
 	steering: DatedLine[];
 	learning: LearningEntry[];
+	/** The Relay release the task was pinned to (D-88), while the pinning is enforced. */
+	release?: ReportRelease;
+}
+
+/** The release a task was pinned to (D-88), as the report's Release line names it. */
+export interface ReportRelease {
+	version: string;
+	build: string;
+	lessons: number;
+	/** `sha256:…`, as the learning gate names a set of lessons. */
+	lessonsHash: string;
 }
 
 export interface ReportAttempt {

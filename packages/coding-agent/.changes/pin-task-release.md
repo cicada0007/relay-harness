@@ -1,0 +1,2 @@
+- Added pinning each queue task to the Relay release and lessons it started with, off unless `RELAY_PIN_TASK_RELEASE=1`: an attempt after an update to Relay is held with one plain sentence instead of finishing on a different version, every attempt is given the lessons the task started with and its model's catalogue entry as it was then, and the pull request names the release in one Release line. Off, the pin and any update are only recorded, and nothing a person sees changes.
+- Added the Relay version to every new session's header.

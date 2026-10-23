@@ -522,6 +522,11 @@ export interface AgentSessionConfig {
 	 */
 	learningMode?: LearningMode;
 	/**
+	 * The global lessons this session is given in place of the store's (D-88): the snapshot a queue task was pinned to
+	 * when it started, so every attempt is given the same ones. Refine still reads and writes the store itself.
+	 */
+	pinnedLessons?: HarnessState;
+	/**
 	 * Safe local learning (D-90): the task this session works and its spending, for the learning gate. Read only when
 	 * the gate is on; without it the session learns exactly as it always did.
 	 */
@@ -1348,6 +1353,8 @@ export class AgentSession {
 	private readonly _serializedRefine: boolean;
 	/** The one door between this session and the learning store on disk (TEAM-15). */
 	private readonly _learning: LearningStoreGate;
+	/** The global lessons a pinned queue task is given instead of the store's (D-88). */
+	private readonly _pinnedLessons: HarnessState | undefined;
 	/** Whether lessons are proposals on this machine (D-90). Off, nothing below is ever built. */
 	private readonly _learningGateOn: boolean;
 	private readonly _learningContext?: SessionLearningContext;
@@ -1418,6 +1425,7 @@ export class AgentSession {
 			config.learningMode,
 			this._learningGateOn ? { live: (state) => this._sessionLearning().live(state) } : undefined,
 		);
+		this._pinnedLessons = config.pinnedLessons;
 		this._fixedModel = config.fixedModel ?? false;
 		this._teamRole = config.teamRole;
 		this._modelHealth = config.modelHealth;
@@ -8561,7 +8569,7 @@ export class AgentSession {
 	private _loadMergedHarnessState(): HarnessState {
 		const localHarnessStateDir = this._localHarnessStateDir();
 		return mergeHarnessStates(
-			this._learning.load(getGlobalHarnessStateDir(), "global"),
+			this._pinnedLessons ?? this._learning.load(getGlobalHarnessStateDir(), "global"),
 			localHarnessStateDir ? this._learning.load(localHarnessStateDir, "local") : undefined,
 		);
 	}
