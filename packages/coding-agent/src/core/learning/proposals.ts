@@ -316,7 +316,8 @@ export interface ActiveLesson {
  */
 export function activeLessons(harnessDir: string, gateOn: boolean): { lessons: ActiveLesson[]; hash: string } {
 	const raw = loadHarnessState(harnessDir, "global");
-	const state = gateOn ? liveState(raw, acceptedHashes(harnessDir)) : raw;
+	// Before the gate's first run every lesson in the store is about to be taken as live, so all of them are active.
+	const state = gateOn && gateStarted(harnessDir) ? liveState(raw, acceptedHashes(harnessDir)) : raw;
 	const lessons: ActiveLesson[] = [];
 	for (const kind of KINDS) {
 		for (const [id, entry] of Object.entries(state.entries[kind])) {
@@ -332,6 +333,11 @@ export function activeLessons(harnessDir: string, gateOn: boolean): { lessons: A
 	lessons.sort((left, right) => left.key.localeCompare(right.key));
 	const text = canonicalJson(lessons.map((lesson) => [lesson.key, lesson.hash]));
 	return { lessons, hash: lessonHash({ kind: "memory", id: "lessons", title: "", content: text }) };
+}
+
+/** Whether the gate has run here before: until it has, every lesson in the store is taken as live on its first run. */
+export function gateStarted(harnessDir: string): boolean {
+	return existsSync(join(proposalsDir(harnessDir), STARTED_FILE));
 }
 
 // ── The gate ──

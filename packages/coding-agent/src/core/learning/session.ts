@@ -19,7 +19,7 @@ import {
 	type RefinementResult,
 } from "../refinement/refinement.js";
 import type { LearningSettings } from "../settings-manager.js";
-import { LearningBudget } from "./budget.js";
+import { LearningBudget, worstCaseUsd } from "./budget.js";
 import {
 	acceptedHashes,
 	editKey,
@@ -243,6 +243,30 @@ export class SessionLearning {
 	/** Marks where a plan begins, so its taint is the reads before it and not after. */
 	begin(via: ProposalVia, model?: string): PlanMark {
 		return { seq: this.taint.seq, via, model, at: this.now() };
+	}
+
+	/**
+	 * How much output a learning call may ask for: what the budget has left after its prompt, at the model's prices, up
+	 * to the call's own cap. Below `least` the call is not worth making, and the answer says which ceiling stopped it.
+	 */
+	allowance(
+		model: Pick<Model<any>, "cost">,
+		promptChars: number,
+		ownMaxOutput: number,
+		least: number,
+	): { ok: true; maxOutputTokens: number } | { ok: false; why: string } {
+		const remaining = this.budget.remainingUsd();
+		const inputUsd = worstCaseUsd(model, promptChars, 0);
+		const outputPrice = model.cost.output / 1_000_000;
+		const affordable = outputPrice > 0 ? Math.floor((remaining - inputUsd) / outputPrice) : ownMaxOutput;
+		const maxOutputTokens = Math.min(ownMaxOutput, affordable);
+		const smallest = worstCaseUsd(model, promptChars, least);
+		const allowed = this.budget.allows(smallest);
+		if (!allowed.ok) return { ok: false, why: allowed.why ?? "learning's budget is spent" };
+		if (remaining <= 0 || maxOutputTokens < least) {
+			return { ok: false, why: "learning's budget has too little left for this call" };
+		}
+		return { ok: true, maxOutputTokens };
 	}
 
 	/** The settings' replay cap, or 0 when replay is off. */
