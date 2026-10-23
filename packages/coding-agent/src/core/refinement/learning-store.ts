@@ -3,6 +3,10 @@
  * the refinements that wrote them, snapshots to go back to, and removing one entry by hand.
  *
  * Only the global state is managed here. A session's local state lives and ends with that session.
+ *
+ * With the learning gate on (D-90) an entry is in use only while the gate or a person accepted it, and a person's
+ * Forget and Restore here are decisions the gate records: what was forgotten is no longer a live lesson, and what a
+ * restore puts back is the person's.
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -10,6 +14,16 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { APP_NAME, getAgentDir } from "../../config.js";
 import { nudgeRemoteSync } from "../fleet/nudge.js";
+import { lessonHash, lessonKey } from "../learning/hash.js";
+import {
+	type ActiveLesson,
+	acceptedHashes,
+	acceptStateAsYours,
+	activeLessons,
+	forgetKey,
+	gateStarted,
+} from "../learning/proposals.js";
+import { learningGateOnIn } from "../learning/session.js";
 import {
 	getGlobalHarnessStateDir,
 	getHarnessStatePath,
@@ -34,6 +48,8 @@ export interface LearningEntryView {
 	createdAt?: string;
 	updatedAt?: string;
 	version?: number;
+	/** With the learning gate on: whether sessions use it, because the gate or a person accepted it as it is (D-90). */
+	inUse?: boolean;
 }
 
 export interface LearningSnapshot {
@@ -48,6 +64,8 @@ export interface LearningSnapshot {
 export async function listLearning(agentDir?: string): Promise<{ statePath: string; entries: LearningEntryView[] }> {
 	const dir = stateDir(agentDir);
 	const state = loadHarnessState(dir, "global");
+	const gate = learningGateOnIn(agentDir ?? getAgentDir());
+	const accepted = gate ? (gateStarted(dir) ? acceptedHashes(dir) : "all") : undefined;
 	const entries = KINDS.flatMap((kind) =>
 		Object.entries(state.entries[kind]).map(([id, entry]): LearningEntryView => {
 			const view: LearningEntryView = {
@@ -67,6 +85,11 @@ export async function listLearning(agentDir?: string): Promise<{ statePath: stri
 				...(createdAt ? { createdAt } : {}),
 				...(updatedAt ? { updatedAt } : {}),
 				...(typeof entry.version === "number" && Number.isFinite(entry.version) ? { version: entry.version } : {}),
+				...(accepted === "all"
+					? { inUse: true }
+					: accepted
+						? { inUse: accepted.get(lessonKey(kind, id)) === lessonHash({ ...entry, kind, id }) }
+						: {}),
 			};
 		}),
 	);
@@ -174,6 +197,10 @@ export async function restoreLearningSnapshot(
 	const backup = await snapshotLearning(agentDir, `before restoring ${id}`, now);
 	await mkdir(dir, { recursive: true });
 	await writeAtomically(getHarnessStatePath(dir), text);
+	if (learningGateOnIn(agentDir ?? getAgentDir())) {
+		// D-90: a person chose this whole state, so every lesson in it is theirs and in use.
+		acceptStateAsYours(dir, now);
+	}
 	return { restored, backup };
 }
 
@@ -195,9 +222,24 @@ export async function forgetLearningEntry(
 	}
 	delete state.entries[kind][id];
 	saveHarnessState(dir, state);
+	if (learningGateOnIn(agentDir ?? getAgentDir())) {
+		forgetKey(dir, lessonKey(kind, id));
+	}
 	// What refine wrote is one of the numbers the fleet snapshot carries, so forgetting one is a change worth
 	// syncing sooner (PRO-06). The nudge writes nothing when no sync agent is running on this machine.
 	nudgeRemoteSync("refine", agentDir ?? getAgentDir());
+}
+
+/**
+ * The lessons a session started now would use, with each one's content hash and a hash over the whole set (D-90).
+ * Ids are the store's own (`memory:build_command`) and stay the same when a lesson is edited; its hash changes. With
+ * the learning gate off that is every entry in the store, which is what every session uses then.
+ */
+export async function listActiveLessons(
+	agentDir?: string,
+): Promise<{ lessons: ActiveLesson[]; hash: string; gate: boolean }> {
+	const gate = learningGateOnIn(agentDir ?? getAgentDir());
+	return { ...activeLessons(stateDir(agentDir), gate), gate };
 }
 
 function stateDir(agentDir: string | undefined): string {

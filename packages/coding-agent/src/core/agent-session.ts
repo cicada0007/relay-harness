@@ -34,6 +34,7 @@ import {
 	resetApiProviders,
 	supportsFastMode,
 } from "@relay/ai";
+import { getAgentDir } from "../config.js";
 import { theme } from "../modes/interactive/theme/theme.js";
 import { stripFrontmatter } from "../utils/frontmatter.js";
 import { sleep } from "../utils/sleep.js";
@@ -187,6 +188,8 @@ import {
 } from "./goals.js";
 import type { HostRequestHandlers, KernelSentAgentMessage } from "./kernel/index.js";
 import { type RestoreResult, snapshotPathIn } from "./kernel/state-snapshot.js";
+import type { ProposalVia } from "./learning/proposals.js";
+import { learningGateOn, type PlanMark, SessionLearning, type SessionLearningContext } from "./learning/session.js";
 import type { AcpMcpServerConfig } from "./mcp/acp-mcp-types.js";
 import type { McpManager } from "./mcp/mcp-manager.js";
 import {
@@ -224,6 +227,7 @@ import { clampSubagentDepth } from "./queue/release-ceilings.js";
 import {
 	type AutoRefineReason,
 	type AutoRefineReview,
+	type AutoRefineReviewContext,
 	applyRefinementProposal,
 	generateRefinementId,
 	getGlobalHarnessStateDir,
@@ -238,8 +242,10 @@ import {
 	normalizeRefinementProposal,
 	planRefinement,
 	REFINE_SKILL_NAME,
+	type RefineCallError,
 	type RefinementPlan,
 	type RefinementResult,
+	type RefineOptions,
 	reviewAutoRefine,
 } from "./refinement/index.js";
 import { cachedPlan, type PlanLimits } from "./relay-account/plan.js";
@@ -520,6 +526,11 @@ export interface AgentSessionConfig {
 	 * when it started, so every attempt is given the same ones. Refine still reads and writes the store itself.
 	 */
 	pinnedLessons?: HarnessState;
+	/**
+	 * Safe local learning (D-90): the task this session works and its spending, for the learning gate. Read only when
+	 * the gate is on; without it the session learns exactly as it always did.
+	 */
+	learning?: SessionLearningContext;
 	/**
 	 * Initial goal to seed at session creation. Only applied when rlmDepth
 	 * is 0 and no persisted thread_goal_state entry exists in the branch.
@@ -1344,6 +1355,12 @@ export class AgentSession {
 	private readonly _learning: LearningStoreGate;
 	/** The global lessons a pinned queue task is given instead of the store's (D-88). */
 	private readonly _pinnedLessons: HarnessState | undefined;
+	/** Whether lessons are proposals on this machine (D-90). Off, nothing below is ever built. */
+	private readonly _learningGateOn: boolean;
+	private readonly _learningContext?: SessionLearningContext;
+	private _sessionLearningInstance?: SessionLearning;
+	/** Where each plan began, so its lessons' taint is what the session read before it (D-90). */
+	private readonly _planMarks = new WeakMap<RefinementPlan, PlanMark>();
 	/** Subagents may use only this session's model (D-46). */
 	private readonly _fixedModel: boolean;
 	private _teamRole: TeamRole | undefined;
@@ -1402,7 +1419,12 @@ export class AgentSession {
 		this._prewarmIpythonKernel = (config.prewarmIpythonKernel ?? false) && this._rlmDepth === 0;
 		this._autoRefineReviewer = config.autoRefineReviewer;
 		this._serializedRefine = config.serializedRefine ?? false;
-		this._learning = new LearningStoreGate(config.learningMode);
+		this._learningGateOn = learningGateOn(this.settingsManager.getLearningSettings());
+		this._learningContext = config.learning;
+		this._learning = new LearningStoreGate(
+			config.learningMode,
+			this._learningGateOn ? { live: (state) => this._sessionLearning().live(state) } : undefined,
+		);
 		this._pinnedLessons = config.pinnedLessons;
 		this._fixedModel = config.fixedModel ?? false;
 		this._teamRole = config.teamRole;
@@ -3818,6 +3840,11 @@ export class AgentSession {
 
 		if (event.type === "message_start" && startsAgentRun(event.message)) {
 			this._overflowRecovery = "idle";
+		}
+
+		// D-90: what the session reads, for its lessons' taint. Never built with the learning gate off.
+		if (this._learningGateOn) {
+			this._sessionLearning().observe(event);
 		}
 
 		await this._emitExtensionEvent(event);
@@ -8507,17 +8534,35 @@ export class AgentSession {
 			return { shouldRefine: false, rationale: "No model selected." };
 		}
 		const { apiKey, headers } = await this._getRequiredRequestAuth(model);
-		return reviewAutoRefine(
-			this.agent.state.messages,
-			this._loadMergedHarnessState(),
-			this._loadRefinementHistory(),
-			model,
-			apiKey,
-			context,
-			headers,
-			signal,
-			this.thinkingLevel,
-		);
+		const lessons = this._learningGateOn ? this._sessionLearning() : undefined;
+		const harnessState = this._loadMergedHarnessState();
+		let reviewContext: AutoRefineReviewContext = context;
+		if (lessons) {
+			// D-90: the review is a learning call, so it spends from learning's budget and stops when that is spent.
+			const allowance = lessons.allowance(model, 40_000 + JSON.stringify(harnessState.entries).length, 4_096, 256);
+			if (!allowance.ok) {
+				return { shouldRefine: false, rationale: `Not reviewed: ${allowance.why}.` };
+			}
+			reviewContext = { ...context, maxOutputTokens: allowance.maxOutputTokens };
+		}
+		try {
+			const review = await reviewAutoRefine(
+				this.agent.state.messages,
+				harnessState,
+				this._loadRefinementHistory(),
+				model,
+				apiKey,
+				reviewContext,
+				headers,
+				signal,
+				this.thinkingLevel,
+			);
+			lessons?.budget.charge(review.usage);
+			return review;
+		} catch (error) {
+			lessons?.budget.charge((error as RefineCallError | undefined)?.usage);
+			throw error;
+		}
 	}
 
 	/** Global harness state overlaid with this session's local state, when persisted. */
@@ -8688,6 +8733,10 @@ export class AgentSession {
 		}
 
 		const model = this.model;
+		// D-90: where the plan begins. What the session read before now could reach the lessons it plans; later reads not.
+		const planMark = this._learningGateOn
+			? this._sessionLearning().begin(this._proposalVia(options, trigger), `${model.provider}/${model.id}`)
+			: undefined;
 		const { apiKey, headers } = await this._getRequiredRequestAuth(model);
 		const globalHarnessStateDir = getGlobalHarnessStateDir();
 		const localHarnessStateDir = this._localHarnessStateDir();
@@ -8739,28 +8788,98 @@ export class AgentSession {
 				throw new RefineSkippedError("Refinement skipped by extension");
 			}
 			if (result?.proposal !== undefined) {
-				return {
-					proposal: normalizeRefinementProposal(result.proposal),
-					id: generateRefinementId(),
-					baselineState,
-				};
+				if (planMark) planMark.via = "extension";
+				return this._markPlan(
+					{
+						proposal: normalizeRefinementProposal(result.proposal),
+						id: generateRefinementId(),
+						baselineState,
+					},
+					planMark,
+				);
 			}
 		}
-		const plan = await planRefinement(
-			this.agent.state.messages,
-			planningState,
-			history,
-			model,
-			apiKey,
-			options,
-			headers,
-			signal,
-			this.thinkingLevel,
-		);
+		let planOptions: RefineOptions = options;
+		const lessons = this._learningGateOn && !options.rollbackId ? this._sessionLearning() : undefined;
+		if (lessons) {
+			// D-90: planning is a learning call. It is given only the output its budget can still pay for.
+			const conversationChars = Math.min(
+				serializeConversation(convertToLlm(this.agent.state.messages)).length,
+				80_000,
+			);
+			const allowance = lessons.allowance(
+				model,
+				conversationChars + JSON.stringify(planningState.entries).length + 20_000,
+				32_000,
+				1_024,
+			);
+			if (!allowance.ok) {
+				throw new Error(`Refinement skipped: ${allowance.why}.`);
+			}
+			planOptions = { ...options, maxOutputTokens: allowance.maxOutputTokens };
+		}
+		let plan: RefinementPlan;
+		try {
+			plan = await planRefinement(
+				this.agent.state.messages,
+				planningState,
+				history,
+				model,
+				apiKey,
+				planOptions,
+				headers,
+				signal,
+				this.thinkingLevel,
+			);
+		} catch (error) {
+			lessons?.budget.charge((error as RefineCallError | undefined)?.usage);
+			throw error;
+		}
+		lessons?.budget.charge(plan.usage);
 		if (this._disposed || signal.aborted) {
 			throw new Error("Refinement cancelled because the session was disposed.");
 		}
-		return { ...plan, baselineState };
+		const marked = this._markPlan({ ...plan, baselineState }, planMark);
+		if (lessons && planMark && requestedScope === "global") {
+			await lessons.replay(plan.proposal, planMark, { model, apiKey, headers, signal });
+		}
+		return marked;
+	}
+
+	/** Keeps where a plan began beside it, for its lessons' taint and replay (D-90). */
+	private _markPlan(plan: RefinementPlan, mark: PlanMark | undefined): RefinementPlan {
+		if (mark) this._planMarks.set(plan, mark);
+		return plan;
+	}
+
+	/** This session's learning gate (D-90), built on first use and only while the gate is on. */
+	private _sessionLearning(): SessionLearning {
+		if (!this._sessionLearningInstance) {
+			const context = this._learningContext ?? {};
+			const localHarnessDir = this._localHarnessStateDir();
+			this._sessionLearningInstance = new SessionLearning({
+				...context,
+				harnessDir: getGlobalHarnessStateDir(),
+				...(localHarnessDir ? { localHarnessDir } : {}),
+				agentDir: this._agentDir ?? getAgentDir(),
+				cwd: this._cwd,
+				sessionId: this.sessionManager.getSessionId(),
+				...(this.sessionManager.getSessionFile() ? { sessionFile: this.sessionManager.getSessionFile() } : {}),
+				subagent: this._rlmDepth > 0,
+				settings: this.settingsManager.getLearningSettings(),
+			});
+		}
+		return this._sessionLearningInstance;
+	}
+
+	/** What this session's learning has spent, in dollars (D-90). Zero with the gate off. */
+	get learningSpentUsd(): number {
+		return this._sessionLearningInstance?.budget.spentUsd ?? 0;
+	}
+
+	private _proposalVia(options: { rollbackId?: string }, trigger: "manual" | "auto"): ProposalVia {
+		if (options.rollbackId) return "rollback";
+		return trigger === "auto" ? "auto-refine" : "refine";
 	}
 
 	private _recordRefinementOutcome(result: RefinementResult): void {
@@ -8843,18 +8962,27 @@ export class AgentSession {
 			if (this._disposed || refineAbort.signal.aborted) {
 				throw new Error("Refinement cancelled because the session was disposed.");
 			}
-			const result = applyRefinementProposal(state, proposal, {
-				id: plan.id,
-				rollbackOf: plan.rollbackOf,
-				scope: targetScope,
-				baselineState: plan.baselineState,
-			});
-			// TEAM-15: a frozen or off arm leaves the global store exactly as it found it, so there is no path to record
-			// and nothing to sync. The session is still told what refine concluded, which is what makes the arms cost
-			// the same.
-			result.harnessStatePath = this._learning.save(targetHarnessStateDir, state, targetScope);
-			if (targetScope === "global") {
-				this._learning.appendGlobal(globalHarnessStateDir, result);
+			let result: RefinementResult;
+			if (targetScope === "global" && this._learning.proposes) {
+				// D-90: lessons for the machine's store are proposals. What passes the gate is applied by it, now; what
+				// does not waits for the person and changes nothing. The session never writes the store itself.
+				const lessons = this._sessionLearning();
+				const mark = this._planMarks.get(plan) ?? lessons.begin(plan.rollbackOf ? "rollback" : "refine");
+				result = lessons.propose(proposal, { id: plan.id, rollbackOf: plan.rollbackOf }, mark).result;
+			} else {
+				result = applyRefinementProposal(state, proposal, {
+					id: plan.id,
+					rollbackOf: plan.rollbackOf,
+					scope: targetScope,
+					baselineState: plan.baselineState,
+				});
+				// TEAM-15: a frozen or off arm leaves the global store exactly as it found it, so there is no path to record
+				// and nothing to sync. The session is still told what refine concluded, which is what makes the arms cost
+				// the same.
+				result.harnessStatePath = this._learning.save(targetHarnessStateDir, state, targetScope);
+				if (targetScope === "global") {
+					this._learning.appendGlobal(globalHarnessStateDir, result);
+				}
 			}
 			if (result.harnessStatePath) {
 				// REFINE WROTE, SO SYNC SOONER (PRO-06, LOGIN_BUILD §10). relayevals.com counts what refine wrote and never
@@ -9806,7 +9934,20 @@ export class AgentSession {
 			);
 		}
 		if (this._mcpManager) {
-			Object.assign(handlers, this._mcpManager.hostHandlers());
+			const mcpHandlers = this._mcpManager.hostHandlers();
+			if (this._learningGateOn) {
+				// D-90: the kernel asks for a server's connection before it calls a tool there, so this is where the
+				// session is known to read MCP tool output.
+				for (const type of ["mcp.config", "mcp.refresh"]) {
+					const inner = mcpHandlers[type];
+					if (!inner) continue;
+					mcpHandlers[type] = async (payload) => {
+						this._sessionLearning().markMcp(String(payload.server ?? ""));
+						return inner(payload);
+					};
+				}
+			}
+			Object.assign(handlers, mcpHandlers);
 		}
 		return handlers;
 	}
@@ -9852,6 +9993,10 @@ export class AgentSession {
 			RLM_MAX_DEPTH: String(this._rlmMaxDepth),
 			RLM_GLOBAL_HARNESS_STATE_DIR: getGlobalHarnessStateDir(),
 		};
+		// D-90: with the learning gate on, the kernel's writes to the machine's store become proposals in its inbox.
+		if (this._learningGateOn) {
+			env.RELAY_LEARNING_PROPOSALS = "1";
+		}
 		const rlmSessionDir = this._ensureRlmSessionDir();
 		if (rlmSessionDir) {
 			env.RLM_SESSION_DIR = rlmSessionDir;

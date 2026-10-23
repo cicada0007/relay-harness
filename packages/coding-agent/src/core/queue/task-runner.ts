@@ -210,9 +210,16 @@ export interface HandoffNote {
  */
 export class AttemptSpend {
 	private readonly messages = new Set<AssistantMessage>();
+	/** Model calls that are not the session's own messages: learning's, with the learning gate on (D-90). */
+	private other = 0;
 
 	add(message: AssistantMessage): void {
 		this.messages.add(message);
+	}
+
+	/** Counts a cost that is not one of the session's messages, so the attempt's limits hold it too. */
+	addCost(usd: number): void {
+		if (Number.isFinite(usd) && usd > 0) this.other += usd;
 	}
 
 	/** Each message's usage, and on the Claude plan route what Claude Code used beyond it (overhead.ts). */
@@ -227,7 +234,7 @@ export class AttemptSpend {
 	}
 
 	get costUsd(): number {
-		let total = 0;
+		let total = this.other;
 		for (const usage of this.usages()) {
 			const cost = usage.cost.total;
 			if (Number.isFinite(cost)) {
@@ -511,6 +518,19 @@ export class QueueTaskRunner implements TaskRunner {
 				// TEAM-15: the arm the supervisor put this task in decides how much of the learning store the session
 				// gets. A task with no arm runs with learning on, which is what every task did before the ablation.
 				...(task.learningArm ? { learningMode: task.learningArm } : {}),
+				// D-90: with the learning gate on, a lesson records the task it came from, and learning spends inside the
+				// task's budget: its calls count as the task's spend and never plan past what the task has left.
+				learning: {
+					task: {
+						id: task.id,
+						title: task.title,
+						source: task.source.kind,
+						...(task.source.kind === "issue" ? { issue: task.source.url } : {}),
+						...(this.options.controlDir ? { queueDir: this.options.controlDir } : {}),
+					},
+					remainingTaskUsd: () => (usdBudget === undefined ? undefined : usdBudget - spent()),
+					onSpend: (usd: number) => state.spend.addCost(usd),
+				},
 				// Nobody waits on a queue session, so priority processing (`/fast`) would only multiply its cost.
 				serviceTier: "default",
 				// Seeds only a new session; a resumed one keeps the goal it already has.

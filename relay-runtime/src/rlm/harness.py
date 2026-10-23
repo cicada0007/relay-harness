@@ -5,12 +5,22 @@ skills, subagent specs, and refinement events in the session-local harness
 store by default; pass ``global_=True`` for the cross-session global store.
 Execution still belongs to Relay's TypeScript host and the existing
 ``rlm.run`` recursion bridge.
+
+With Relay's learning gate on (``RELAY_LEARNING_PROPOSALS=1``, D-90) the kernel
+never writes the global store: a create, update or delete there becomes a
+proposal in ``<global>/proposals/inbox/``, which the host puts through the same
+gate as ``/refine``. Reads of the global store see only the lessons the gate or
+a person accepted, by the same content hash the host uses.
 """
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import json
 import os
+import time
+import uuid
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +33,8 @@ _DEFAULT_FILE_NAME = "harness_state.json"
 _DEFAULT_HARNESS_DIR_NAME = "harness"
 _KINDS: tuple[HarnessKind, ...] = ("prompt", "memory", "skill", "subagent")
 _state_cache: dict[tuple[Path, HarnessScope], "HarnessState"] = {}
+# Orders this kernel's proposals within one millisecond, so the host gates them in the order they were made.
+_proposal_sequence = itertools.count()
 
 
 def _now() -> str:
@@ -66,6 +78,70 @@ def _strip_scope_prefix(id: str | None, global_: bool) -> tuple[str | None, bool
         if sep and rest and scope in ("local", "global"):
             return rest, global_ or scope == "global"
     return id, global_
+
+
+def _proposals_on() -> bool:
+    return os.environ.get("RELAY_LEARNING_PROPOSALS") == "1"
+
+
+def lesson_hash(
+    kind: str,
+    id: str,
+    title: str,
+    content: str,
+    path: str | None = None,
+    reference: dict[str, Any] | None = None,
+    arguments: dict[str, Any] | None = None,
+) -> str:
+    """The content hash the host's gate accepts a lesson by (core/learning/hash.ts)."""
+    text = json.dumps(
+        {
+            "kind": kind,
+            "id": id,
+            "title": title,
+            "content": content,
+            "path": path if path is not None else "general",
+            "reference": reference or {},
+            "arguments": arguments or {},
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _accepted_hashes(global_dir: Path) -> dict[str, str] | None:
+    """The hash of each live lesson, by ``kind:id``; None before the gate's first run, when every lesson counts."""
+    proposals = global_dir / "proposals"
+    if not (proposals / "started.json").exists():
+        return None
+    found: list[tuple[str, str, str]] = []
+    try:
+        names = sorted(os.listdir(proposals))
+    except OSError:
+        return {}
+    for name in names:
+        if not (name.startswith("lp_") and name.endswith(".json")):
+            continue
+        try:
+            with (proposals / name).open("r", encoding="utf-8") as f:
+                record = json.load(f)
+        except (OSError, ValueError):
+            continue
+        applied = record.get("applied") if isinstance(record, dict) else None
+        if (
+            isinstance(record, dict)
+            and record.get("status") == "live"
+            and isinstance(applied, dict)
+            and isinstance(applied.get("hash"), str)
+            and isinstance(record.get("key"), str)
+        ):
+            found.append((str(record.get("createdAt", "")), record["key"], applied["hash"]))
+    accepted: dict[str, str] = {}
+    for _, key, digest in sorted(found, reverse=True):
+        accepted.setdefault(key, digest)
+    return accepted
 
 
 def _env_dir(name: str) -> str | None:
@@ -176,6 +252,92 @@ class HarnessState:
         if self._local_write_error is not None:
             raise RuntimeError(self._local_write_error)
 
+    def _is_global_store(self) -> bool:
+        if self.scope == "global":
+            return True
+        if self.file_path is None:
+            return False
+        try:
+            return self.file_path == _state_file(global_=True)
+        except RuntimeError:
+            return False
+
+    def _gated(self) -> bool:
+        """True when this store is the machine's and the learning gate is on: then it is proposed to, never written."""
+        return self.file_path is not None and _proposals_on() and self._is_global_store()
+
+    def _propose(
+        self,
+        action: str,
+        kind: HarnessKind,
+        *,
+        id: str,
+        title: str | None = None,
+        content: str | None = None,
+        path: str | None = None,
+        reference: dict[str, Any] | None = None,
+        arguments: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        """Writes one proposal into the global store's inbox for the host's gate, and returns its file name."""
+        assert self.file_path is not None
+        inbox = self.file_path.parent / "proposals" / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        created_at = int(time.time() * 1000)
+        edit: dict[str, Any] = {"action": action, "kind": kind, "id": id}
+        if title is not None:
+            edit["title"] = title
+        if content is not None:
+            edit["content"] = content
+        if path is not None:
+            edit["path"] = path
+        if reference is not None:
+            edit["reference"] = dict(reference)
+        if arguments is not None:
+            edit["arguments"] = dict(arguments)
+        if metadata is not None:
+            edit["metadata"] = dict(metadata)
+        item = {
+            "schema": 1,
+            "createdAt": created_at,
+            "edit": edit,
+            "localHarnessDir": _env_dir("RLM_HARNESS_STATE_DIR"),
+            "sessionDir": _env_dir("RLM_SESSION_DIR"),
+        }
+        name = f"{created_at:015d}-{next(_proposal_sequence):06d}-{uuid.uuid4().hex[:8]}.json"
+        temp = inbox / f".{name}.tmp"
+        with temp.open("w", encoding="utf-8") as f:
+            json.dump(item, f, indent=2, ensure_ascii=False)
+        os.replace(temp, inbox / name)
+        return name
+
+    def _proposed_entry(
+        self,
+        kind: HarnessKind,
+        entry_id: str,
+        title: str,
+        content: str,
+        path: str | None,
+        reference: dict[str, Any] | None,
+        arguments: dict[str, Any] | None,
+        metadata: dict[str, Any] | None,
+        source: str,
+        proposal: str,
+    ) -> HarnessEntry:
+        """The entry as proposed: returned to the caller, saved nowhere until the gate passes it."""
+        return HarnessEntry(
+            id=entry_id,
+            kind=kind,
+            title=title,
+            content=content,
+            path=path if path is not None else "general",
+            scope="global",
+            reference=dict(reference or {}),
+            arguments=dict(arguments or {}),
+            metadata={**dict(metadata or {}), "proposed": proposal},
+            source=source,
+        )
+
     def _disk_mtime(self) -> int | None:
         if self.file_path is None:
             return None
@@ -251,6 +413,17 @@ class HarnessState:
                         if not isinstance(entry_data.get("metadata"), dict):
                             entry_data["metadata"] = {}
                         entries[kind][str(entry_id)] = HarnessEntry(**entry_data)
+        if self._gated():
+            # D-90: only lessons the gate or a person accepted are read, whatever else the file holds.
+            accepted = _accepted_hashes(self.file_path.parent)  # type: ignore[union-attr]
+            if accepted is not None:
+                for kind in _KINDS:
+                    for entry_id, entry in list(entries[kind].items()):
+                        digest = lesson_hash(
+                            kind, entry_id, entry.title, entry.content, entry.path, entry.reference, entry.arguments
+                        )
+                        if accepted.get(f"{kind}:{entry_id}") != digest:
+                            del entries[kind][entry_id]
         self.entries = entries
 
         self.refinements = []
@@ -285,6 +458,9 @@ class HarnessState:
     def save(self) -> "HarnessState":
         if self.file_path is None:
             # in_memory fallback: nothing to persist.
+            return self
+        if self._gated():
+            # D-90: the machine's store is the gate's to write. What this instance holds is only its live part.
             return self
         self.file_path.parent.mkdir(parents=True, exist_ok=True)
         data = {
@@ -330,6 +506,25 @@ class HarnessState:
             )
         self._ensure_local_writable()
         self._sync_from_disk()
+        if self._gated():
+            if kind not in self.entries:
+                raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
+            entry_id = id or _slug(title, kind)
+            existing = self.entries[kind].get(entry_id)
+            proposal = self._propose(
+                "update" if existing else "create",
+                kind,
+                id=entry_id,
+                title=title,
+                content=content,
+                path=path,
+                reference=reference,
+                arguments=arguments,
+                metadata=metadata,
+            )
+            return self._proposed_entry(
+                kind, entry_id, title, content, path, reference, arguments, metadata, source, proposal
+            )
         return self._upsert(
             kind,
             title,
@@ -419,6 +614,10 @@ class HarnessState:
             raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
         if id not in self.entries[kind]:
             return False
+        if self._gated():
+            # Proposed, not done: the lesson stays in use until the gate passes its removal.
+            self._propose("delete", kind, id=id)
+            return False
         del self.entries[kind][id]
         self.save()
         return True
@@ -470,6 +669,21 @@ class HarnessState:
         entry_id = id or _slug(title, kind)
         if entry_id in self.entries[kind]:
             raise ValueError(f"{kind} entry {entry_id!r} already exists")
+        if self._gated():
+            proposal = self._propose(
+                "create",
+                kind,
+                id=entry_id,
+                title=title,
+                content=content,
+                path=path,
+                reference=reference,
+                arguments=arguments,
+                metadata=metadata,
+            )
+            return self._proposed_entry(
+                kind, entry_id, title, content, path, reference, arguments, metadata, source, proposal
+            )
         return self._upsert(
             kind,
             title,
@@ -516,6 +730,31 @@ class HarnessState:
             raise ValueError(f"unknown harness kind {kind!r}; expected one of {_KINDS}")
         if id not in self.entries[kind]:
             raise ValueError(f"{kind} entry {id!r} does not exist")
+        if self._gated():
+            existing = self.entries[kind][id]
+            proposal = self._propose(
+                "update",
+                kind,
+                id=id,
+                title=title,
+                content=content,
+                path=path,
+                reference=reference,
+                arguments=arguments,
+                metadata=metadata,
+            )
+            return self._proposed_entry(
+                kind,
+                id,
+                title,
+                content,
+                path if path is not None else existing.path,
+                reference if reference is not None else existing.reference,
+                arguments if arguments is not None else existing.arguments,
+                metadata if metadata is not None else existing.metadata,
+                source,
+                proposal,
+            )
         return self._upsert(
             kind,
             title,
@@ -698,6 +937,9 @@ class HarnessState:
             rationale=rationale,
             outcome=outcome,
         )
+        if self._gated():
+            # Its trigger would be read by every session; with the gate on only the gate records refinements here.
+            return event
         self.refinements.append(event)
         self.save()
         return event
@@ -812,6 +1054,7 @@ def get_harness_state(
 
 
 __all__ = [
+    "lesson_hash",
     "HarnessEntry",
     "HarnessKind",
     "HarnessScope",

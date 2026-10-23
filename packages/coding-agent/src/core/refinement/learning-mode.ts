@@ -16,6 +16,10 @@
  * would change how a session works without measuring anything about learning, so every mode leaves it alone.
  *
  * Nothing here reads or writes a person's entries anywhere but this machine: an arm is a word and a count (D-57).
+ *
+ * WITH THE LEARNING GATE ON (D-90) the door narrows further: a session reads only the lessons the gate or a person
+ * accepted, and never writes the global store itself. Its lessons go to the store as proposals, through
+ * `core/learning`, which is then the only writer. Without the gate this file behaves exactly as it did.
  */
 
 import {
@@ -42,12 +46,25 @@ export function learningMode(value: string | undefined): LearningMode {
 	return LEARNING_MODES.find((mode) => mode === value) ?? DEFAULT_LEARNING_MODE;
 }
 
+/** What the learning gate (D-90) lends this door: the store as a session may use it. */
+export interface LessonFilter {
+	live(state: HarnessState): HarnessState;
+}
+
 /**
  * The one door between a session and the harness state on disk. Local-scope reads and writes always go through; the
  * mode only decides what the global store gives and takes.
  */
 export class LearningStoreGate {
-	constructor(readonly mode: LearningMode = DEFAULT_LEARNING_MODE) {}
+	constructor(
+		readonly mode: LearningMode = DEFAULT_LEARNING_MODE,
+		private readonly lessons?: LessonFilter,
+	) {}
+
+	/** True when this session's lessons for the global store become proposals rather than writes (D-90). */
+	get proposes(): boolean {
+		return this.lessons !== undefined && this.writes;
+	}
 
 	/** True while refine may add to what this machine has learned. */
 	get writes(): boolean {
@@ -64,6 +81,9 @@ export class LearningStoreGate {
 		if (scope === "global" && !this.reads) {
 			return emptyHarnessState();
 		}
+		if (scope === "global" && this.lessons) {
+			return this.lessons.live(loadHarnessState(harnessStateDir, scope));
+		}
 		return loadHarnessState(harnessStateDir, scope);
 	}
 
@@ -72,7 +92,8 @@ export class LearningStoreGate {
 	 * "", the same empty path a refinement carries before it is saved.
 	 */
 	save(harnessStateDir: string, state: HarnessState, scope: HarnessScope): string {
-		if (scope === "global" && !this.writes) {
+		// With the gate on the session never writes the global store: what it loaded is only the live part of it.
+		if (scope === "global" && (!this.writes || this.lessons)) {
 			return "";
 		}
 		return saveHarnessState(harnessStateDir, state);
@@ -80,7 +101,7 @@ export class LearningStoreGate {
 
 	/** Appends the refinement to the global history, unless this arm may not write. */
 	appendGlobal(harnessStateDir: string, result: RefinementResult): void {
-		if (!this.writes) {
+		if (!this.writes || this.lessons) {
 			return;
 		}
 		appendGlobalRefinement(harnessStateDir, result);
