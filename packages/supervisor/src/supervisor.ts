@@ -51,6 +51,16 @@ import { renderReport } from "./report/render.js";
 import { checkScope, describeScopeViolations } from "./scope.js";
 import type { DockerRunner } from "./services.js";
 import {
+	bringsChecks,
+	checkSetUp,
+	isSetUpTask,
+	SET_UP_PARKED_REASON,
+	type SetUpOptions,
+	setUpChecksFor,
+	setUpTaskOf,
+	withSetUpChecks,
+} from "./set-up-task.js";
+import {
 	type BranchPass,
 	formatSetupStep,
 	isVerified,
@@ -75,6 +85,7 @@ import type {
 	ReviewOutcome,
 	RunResult,
 	RunReviewInput,
+	SetUpChecks,
 	StuckReport,
 	Task,
 	TaskEvent,
@@ -175,6 +186,12 @@ export interface SupervisorOptions {
 	 */
 	learningAblation?: boolean;
 	/**
+	 * A new project's set-up task (D-84), while its switch is on: it is checked by Relay's setup on its commit, the tasks
+	 * built on it with what setup found there, and on a fresh project it runs with no gate. Absent, a set-up task is a
+	 * task like any other.
+	 */
+	setUp?: SetUpOptions;
+	/**
 	 * Asked before each claim whether the run may start another task. A returned reason, such as a daily spending
 	 * ceiling that has been reached, stops the run from claiming; attempts already running finish.
 	 */
@@ -272,19 +289,44 @@ export async function runSupervisor(options: SupervisorOptions): Promise<Supervi
  * fix a failing setup command: that command is its own gate (fix-command.ts). That is how a repository whose only test
  * command failed at setup gets it repaired. Every other task is refused as before, and stays queued for a run that has
  * a gate. With no such task there is nothing to run, and the run does not start.
+ *
+ * D-84: on a new project, its set-up task runs too, checked by Relay's setup on its commit, and so do the tasks built on
+ * it once it is verified, checked with what setup found there.
  */
 async function checkGatelessRun(options: SupervisorOptions, log: (line: string) => void): Promise<void> {
-	const { tasks } = await options.store.read();
+	const queue = await options.store.read();
+	const { tasks } = queue;
+	const brings = (task: Task) => bringsChecks(task, queue, options.setUp);
 	// A running one is an attempt a stopped run left, which this run puts back in the queue first.
-	const own = tasks.filter((task) => (task.status === "queued" || task.status === "running") && hasOwnGate(task));
+	const own = tasks.filter((task) => (task.status === "queued" || task.status === "running") && brings(task));
 	if (own.length === 0) {
+		const setUp = options.setUp ? setUpTaskOf(queue) : undefined;
+		if (setUp?.status === "parked") {
+			throw new Error(
+				`${SET_UP_PARKED_REASON}, so nothing after it can be checked yet. Send ${setUp.id} back with \`relay queue retry ${setUp.id}\` and run the queue again.`,
+			);
+		}
 		throw new Error(
 			"The blueprint has no test, lint or build command, so no task could be verified. Add at least one to .relay/blueprint.yaml.",
 		);
 	}
-	const waiting = tasks.filter((task) => task.status === "queued" && !hasOwnGate(task)).length;
+	const waiting = tasks.filter((task) => task.status === "queued" && !brings(task)).length;
+	const others =
+		waiting > 0
+			? `; ${waiting === 1 ? "1 other task waits" : `${waiting} other tasks wait`} in the queue for a check`
+			: "";
+	const fixing = own.filter((task) => hasOwnGate(task));
+	if (fixing.length === own.length) {
+		log(
+			`no test, lint or build command is a check on this machine, so only ${own.length === 1 ? "the task" : "tasks"} chosen to fix a failing command ${own.length === 1 ? "runs" : "run"}, each verified by that command${others}`,
+		);
+		return;
+	}
+	const setUp = own.find((task) => isSetUpTask(task));
 	log(
-		`no test, lint or build command is a check on this machine, so only ${own.length === 1 ? "the task" : "tasks"} chosen to fix a failing command ${own.length === 1 ? "runs" : "run"}, each verified by that command${waiting > 0 ? `; ${waiting === 1 ? "1 other task waits" : `${waiting} other tasks wait`} in the queue for a check` : ""}`,
+		setUp
+			? `the project has nothing to check yet, so ${setUp.id} sets it up first: it is verified once Relay's setup finds a test command that passes on its commit, and the tasks built on it are checked with what setup finds there${others}`
+			: `no test, lint or build command is a check on this machine, so only the tasks built on the project's set-up task run, each checked with what Relay's setup found on its branch${others}`,
 	);
 }
 
@@ -332,10 +374,10 @@ async function work(
 			summary.ceiling = ceiling;
 			return;
 		}
-		// REPO-12: with no gate, only a task that brings its own can be verified, so only such a task is taken.
+		// REPO-12, D-84: with no gate, only a task that brings its own can be verified, so only such a task is taken.
 		const claim = await options.store.claimNext(
 			Date.now(),
-			options.commands.gates.length === 0 ? hasOwnGate : undefined,
+			options.commands.gates.length === 0 ? (task, queue) => bringsChecks(task, queue, options.setUp) : undefined,
 		);
 		if (claim.paused) {
 			summary.stopReason = "paused";
@@ -374,13 +416,17 @@ async function runAttempt(
 	log: (line: string) => void,
 	alone: SoloLane,
 ): Promise<void> {
+	const queue = await runOptions.store.read();
 	// REPO-12: a task chosen to fix a failing setup command is verified by that command as well as the gates, and its
-	// agent is told so. Everything else this attempt does is the run's own.
-	const commands = taskCommands(runOptions.commands, claimed);
+	// agent is told so. D-84: a task built on a new project's set-up task is checked with what Relay's setup found on
+	// that task's commit. Everything else this attempt does is the run's own.
+	const commands = taskCommands(
+		runOptions.setUp ? withSetUpChecks(runOptions.commands, setUpChecksFor(queue, claimed)) : runOptions.commands,
+		claimed,
+	);
 	const options = commands === runOptions.commands ? runOptions : { ...runOptions, commands };
 	const { store, signal } = options;
 	let task = claimed;
-	const queue = await store.read();
 	const upstream = task.dependsOn === undefined ? undefined : queue.tasks.find((c) => c.id === task.dependsOn);
 	const base = upstream ? upstream.branch : queue.baseBranch;
 	const attempt = task.attempts + 1;
@@ -587,7 +633,11 @@ async function runAttempt(
 					outcome = "scope_failed";
 					failure = describeScopeViolations(violations, `commit ${head.slice(0, 12)}`);
 				} else {
-					const verification = await verifyCommit(options, task, attempt, head, base, commandOptions);
+					// D-84: a new project's set-up task is checked by Relay's setup on its commit, not by checks it has none of.
+					const verification =
+						options.setUp && isSetUpTask(task)
+							? await verifySetUp(options, task, head, commandOptions, log)
+							: await verifyCommit(options, task, attempt, head, base, commandOptions);
 					signal?.throwIfAborted();
 					gates = verification.gates;
 					await recordCheck(options, log, task, attempt, verification);
@@ -641,11 +691,16 @@ async function runAttempt(
 		...(failingCommand ? { failingCommand } : {}),
 	});
 	let reportPath: string | undefined;
+	// D-84: whatever stopped a set-up task, a person reads one plain sentence; what happened is in its history and report.
+	const parkedReason =
+		options.setUp && isSetUpTask(task)
+			? `${SET_UP_PARKED_REASON} (${tryWord(attempt)})`
+			: parkReason(failure, attempt);
 	if (exhausted && existsSync(join(worktree, ".git"))) {
 		const report = await commitTaskReport(options, task, worktree, base, log, {
 			record: failed,
 			state: "parked",
-			parkedReason: parkReason(failure, attempt),
+			parkedReason,
 		});
 		reportPath = report.path;
 	}
@@ -655,7 +710,7 @@ async function runAttempt(
 		current.status = exhausted ? "parked" : "queued";
 		current.lastFailure = failure;
 		if (exhausted) {
-			current.parkedReason = parkReason(failure, attempt);
+			current.parkedReason = parkedReason;
 			current.finishedAt = Date.now();
 		}
 		if (reportPath) {
@@ -1047,9 +1102,28 @@ async function finishVerified(
 		if (reportPath) {
 			current.reportPath = reportPath;
 		}
+		if (verification.setUpChecks) {
+			current.setUpChecks = verification.setUpChecks;
+		}
 		current.history.push(passed);
 	});
 	await emit(options, log, saved, attemptFinished(passed));
+	if (verification.setUpChecks) {
+		const found = verification.setUpChecks;
+		const checks = [...found.test, ...found.lint, ...found.build];
+		log(
+			`${task.id} set the project up: the tasks built on it are checked with ${checks.map((command) => `\`${command}\``).join(", then ")}`,
+		);
+		await emit(options, log, saved, {
+			type: "setup.found",
+			attempt,
+			commit: head,
+			initialize: found.initialize,
+			test: found.test,
+			lint: found.lint,
+			build: found.build,
+		});
+	}
 	summary.verified++;
 	await emit(options, log, saved, {
 		type: "task.verified",
@@ -1296,6 +1370,41 @@ interface Verification {
 	/** The runner the checks were meant for when they fell back to this machine (D-69). */
 	fallbackFrom?: RunnerKind;
 	quotaExhausted?: boolean;
+	/** What Relay's setup found on a new project's set-up task's commit: the checks of the tasks built on it (D-84). */
+	setUpChecks?: SetUpChecks;
+}
+
+/**
+ * A NEW PROJECT'S SET-UP TASK, CHECKED (D-84): Relay's setup runs again, on the task's commit in a clean checkout, and
+ * the task is verified when it finds a test command that passes there (set-up-task.ts). Setup runs on this machine, as
+ * it always does. What it kept is the project's checks from then on.
+ */
+async function verifySetUp(
+	options: SupervisorOptions,
+	task: Task,
+	head: string,
+	commandOptions: { timeoutMs: number; signal?: AbortSignal; env?: Record<string, string> },
+	log: (line: string) => void,
+): Promise<Verification> {
+	log(`${task.id} running Relay's setup on its commit, to find the project's checks`);
+	const checked = await checkSetUp({
+		repo: options.repo,
+		head,
+		scratchDir: options.worktreesDir,
+		timeoutMs: commandOptions.timeoutMs,
+		...(commandOptions.signal ? { signal: commandOptions.signal } : {}),
+		...(commandOptions.env ? { env: commandOptions.env } : {}),
+		log: (line) => log(`${task.id} ${line}`),
+	});
+	return {
+		gates: checked.gates,
+		tests: [],
+		artifacts: [],
+		where: LOCAL_CHECKS,
+		...(checked.failure === undefined ? {} : { failure: checked.failure }),
+		...(checked.failingCommand ? { failingCommand: checked.failingCommand } : {}),
+		...(checked.checks ? { setUpChecks: checked.checks } : {}),
+	};
 }
 
 /** A browser result a check handed back, kept in the run's `artifacts/` by SHA-256 (D-51). */

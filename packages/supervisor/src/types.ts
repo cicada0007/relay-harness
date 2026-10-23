@@ -193,10 +193,34 @@ export interface Task {
 	 * (REPO-06). Absent from tasks added any other way, and from queue files written before it existed.
 	 */
 	fixes?: CommandToFix;
+	/**
+	 * A new project's set-up task (D-84): the one task that runs before the project has checks of its own, checked by
+	 * Relay's setup on its commit. Absent from every other task.
+	 */
+	setsUp?: boolean;
+	/** What Relay's setup found on the set-up task's verified commit: the checks of every task built on it (D-84). */
+	setUpChecks?: SetUpChecks;
 	createdAt: number;
 	updatedAt: number;
 	startedAt?: number;
 	finishedAt?: number;
+}
+
+/**
+ * The commands Relay's setup verified on a set-up task's commit (D-84), as a blueprint's fields: each passed there in a
+ * clean checkout. The tasks built on the set-up task run `initialize` and are checked with `test`, `lint` and `build`.
+ */
+export interface SetUpChecks {
+	/** The commit they passed on. */
+	commit: string;
+	initialize: string[];
+	maintenance: string[];
+	test: string[];
+	lint: string[];
+	build: string[];
+	/** The JUnit file each test command writes, as a blueprint's `junit` (D-45). */
+	junit: Record<string, string>;
+	workingDirectory?: string;
 }
 
 export interface RepoIdentity {

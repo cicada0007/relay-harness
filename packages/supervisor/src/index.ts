@@ -374,6 +374,24 @@ export {
 	withServices,
 } from "./services.js";
 export {
+	bringsChecks,
+	checkSetUp,
+	isEmptyProject,
+	isEmptyProjectFile,
+	isSetUpTask,
+	SET_UP_BRIEF,
+	SET_UP_DONE_CRITERIA,
+	SET_UP_PARKED_REASON,
+	SET_UP_PROFILE,
+	SET_UP_TITLE,
+	type SetUpCheck,
+	type SetUpOptions,
+	setUpChecksFor,
+	setUpOutcome,
+	setUpTaskOf,
+	withSetUpChecks,
+} from "./set-up-task.js";
+export {
 	type AwaitingMerge,
 	applySetupSteps,
 	type BranchPass,

@@ -58,6 +58,8 @@ export interface NewTask {
 	planId?: string;
 	/** The failing setup command the task is to make pass, from a "fix the failing tests" suggestion (REPO-06). */
 	fixes?: CommandToFix;
+	/** A new project's set-up task (D-84). */
+	setsUp?: boolean;
 }
 
 export interface AddedTask {
@@ -176,6 +178,7 @@ export class QueueStore {
 				...(input.suggestedTier ? { suggestedTier: input.suggestedTier } : {}),
 				...(input.planId ? { planId: input.planId } : {}),
 				...(fixes ? { fixes } : {}),
+				...(input.setsUp === true ? { setsUp: true } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
@@ -196,14 +199,15 @@ export class QueueStore {
 	 * task was parked builds on the one before it (D-74), and any other is parked.
 	 *
 	 * `claimable` narrows which tasks this run may take; the others are left queued as they are. A run with no gate takes
-	 * only tasks that bring their own (REPO-12).
+	 * only tasks that bring their own (REPO-12, D-84). It is given the queue as it stands, to read what a task builds on.
 	 */
-	claimNext(now = Date.now(), claimable?: (task: Task) => boolean): Promise<Claim> {
+	claimNext(now = Date.now(), claimable?: (task: Task, queue: QueueFile) => boolean): Promise<Claim> {
 		return this.mutate((queue) => {
 			if (queue.paused) {
 				return { parked: [], rebased: [], paused: { ...queue.paused } };
 			}
 			const { parked, rebased } = settleOrphanedDependents(queue, now);
+			const seen = claimable ? structuredClone(queue) : undefined;
 			for (const task of orderedTasks(queue.tasks)) {
 				if (task.status !== "queued") {
 					continue;
@@ -211,7 +215,7 @@ export class QueueStore {
 				if (task.dependsOn !== undefined && findTask(queue, task.dependsOn).status !== "verified") {
 					continue;
 				}
-				if (claimable && !claimable(structuredClone(task))) {
+				if (claimable && seen && !claimable(structuredClone(task), seen)) {
 					continue;
 				}
 				task.status = "running";
@@ -462,6 +466,8 @@ export class QueueStore {
 					history: [],
 					splitFrom: original.id,
 					...(last && fixes ? { fixes } : {}),
+					// D-84: the last part's commit holds every part, so it is the one Relay's setup checks.
+					...(last && original.setsUp === true ? { setsUp: true } : {}),
 					createdAt: now,
 					updatedAt: now,
 				};
@@ -721,6 +727,9 @@ function checkPolicy(policy: RepoPolicy): RepoPolicy {
  * queue's base when it had none, and the parked task joins its `passedOver` (D-74). A plan chains tasks mostly so they
  * do not change the same files on separate branches, and the task's own part can often still be done; its agent is told
  * what is missing. Every other dependent is parked: a person chained it, or its upstream was removed or is missing.
+ *
+ * D-84: a task built on a parked set-up task waits for it instead. Nothing can be checked without the project it sets
+ * up, and the person is asked to send it back, so its tasks go on once it is verified.
  */
 function settleOrphanedDependents(queue: QueueFile, now: number): { parked: Task[]; rebased: Task[] } {
 	const parked: Task[] = [];
@@ -734,6 +743,9 @@ function settleOrphanedDependents(queue: QueueFile, now: number): { parked: Task
 			}
 			const upstream = queue.tasks.find((candidate) => candidate.id === task.dependsOn);
 			if (upstream && upstream.status !== "parked" && upstream.status !== "removed") {
+				continue;
+			}
+			if (upstream?.status === "parked" && upstream.setsUp === true) {
 				continue;
 			}
 			if (upstream?.status === "parked" && task.planId !== undefined && upstream.planId === task.planId) {
