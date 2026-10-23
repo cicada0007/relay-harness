@@ -35,6 +35,7 @@ import {
 	SessionSelectorNotFoundError,
 } from "./cli/session-resolver.js";
 import { takeOverStaleDaemon } from "./cli/stale-daemon-takeover.js";
+import { defaultWindowPorts, launchWindow, windowLaunchDecision } from "./cli/window-launch.js";
 import { APP_NAME, expandTildePath, getAgentDir, getSessionDirEnvOverride, VERSION } from "./config.js";
 import {
 	type AgentExecutionMode,
@@ -123,6 +124,7 @@ import { chooseStartupModel } from "./core/startup-model.js";
 import { isTelemetryEnabled } from "./core/telemetry.js";
 import { thinkingOffUnavailableMessage } from "./core/thinking-levels.js";
 import { printTimings, resetTimings, time } from "./core/timings.js";
+import { windowEnabled } from "./core/window/switch.js";
 import { runMigrations, showDeprecationWarnings } from "./migrations.js";
 import { isDaemonCatalogProcess, runDaemonCatalogProcess } from "./modes/daemon/daemon-catalog-process.js";
 import { DaemonSessionCreateError, deserializeDaemonCreateError } from "./modes/daemon/daemon-errors.js";
@@ -1161,6 +1163,8 @@ export interface MainOptions {
 }
 
 export async function main(args: string[], options?: MainOptions) {
+	// What the person typed, before a command (`relay agents`, `relay attach`) rewrites it.
+	const typedArgs = [...args];
 	resetTimings();
 	if (isDaemonWorkerProcess()) {
 		waitForDaemonWorkerStartupGate();
@@ -1190,6 +1194,25 @@ export async function main(args: string[], options?: MainOptions) {
 
 	if (await handleConfigCommand(args)) {
 		return;
+	}
+
+	// D-82: `relay` typed alone at a desktop opens the Relay window, behind its switch (off by default). Enter there, or
+	// any other start, is the terminal exactly as before.
+	if (
+		windowLaunchDecision(
+			{
+				args: typedArgs,
+				env: process.env,
+				platform: process.platform,
+				stdinIsTTY: process.stdin.isTTY === true,
+				stdoutIsTTY: process.stdout.isTTY === true,
+			},
+			windowEnabled(),
+		).open
+	) {
+		if ((await launchWindow(defaultWindowPorts(process.cwd()))) === "exit") {
+			process.exit(0);
+		}
 	}
 
 	const explicitAgentsView = publicCommand.explicitAgentsView;
