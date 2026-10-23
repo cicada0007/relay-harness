@@ -2167,3 +2167,22 @@ With the learning gate off nothing qualifies: without it nothing records a lesso
 - The name check is a heuristic, conservative by choice: it refuses many lessons that name nothing, and a name written in lower case can pass it.
 - Sending is by hand. Nothing shares on a schedule.
 - The thresholds (3 here; 5 machines, 25 passes and 0.6 similarity there) are starting choices, not measured ones.
+
+### D-97 Saved workflows, and a task may build on several
+
+Decided 24 Oct 2026, from the founder's v6 plan item 3.3 ("Saved workflows: a plan that runs again on its own (every night, on an email, on an issue label); it shows on the Board; any task can depend on several others, not just one"). Built behind a switch that is off by default; nothing is merged, released or published.
+
+**THE SWITCH: `RELAY_WORKFLOWS`** (`core/workflows/switch.ts`). `1` turns it on and `0` off; unset takes `WORKFLOWS_DEFAULT`, which is false. Off, `--after` takes one task as it always did, and the engine's reading of a queue file is unchanged for every queue file Relay has written.
+
+**Decision: a task may build on several** (amends D-12 and D-74, the queue core).
+- **Stored.** `Task.dependsOn` is one task id, as queue files have always held it, or a list of them when there are several (`upstreamsOf` reads either, `dependsOnValue` writes one as a string). A list of one collapses to a string, and repeats to one entry.
+- **When it runs.** Once every task it builds on is verified (`claimNext`).
+- **Where it starts.** On one task: that task's branch, as D-12 says. On several: a commit merging their branches in the order they are named, made without a checkout (`git merge-tree --write-tree` and `git commit-tree`, `mergeCommitOf`) when its branch is first made, and kept on the task as `mergedBase`. Its branch descends from that commit, so no ref is left in the repository. What it changed (its scope check, "changed nothing", its report, its review, its retry brief) is measured from that commit, so the other branches' changes are never counted as its own. Its pull request targets the first task's branch, as D-12 does for one, and the log, its events and its report say every branch it starts from.
+- **Branches that do not merge.** When two of them change the same lines no attempt can start from all of them, so the task is set aside at once with one sentence and without spending an attempt (`parkUnmergeable`); a person merges one of them, or changes what it builds on, and sends it back.
+- **Settling (D-74, D-84, D-88).** Each upstream is settled by the rules one upstream always had: verified or still to come is kept; a parked set-up task, or one held for another release, is waited for; a parked task of the same plan is replaced by that task's own upstreams, and joins `passedOver`; a parked task outside the plan, a removed one or a missing one parks the task, naming that one. A task whose upstreams all collapse to none starts from the queue's base. `task.rebased` carries `dependsOn` as a string for one and a list for several, and the report and the panel's timeline word either.
+- **Everything else that walked one upstream** walks them all: a retry is refused while any of them is set aside; splitting a task rewires each task that built on it onto its last part, beside whatever else it built on; the set-up task's checks (D-84) are found down any of them.
+- **Making one.** `relay queue add` and `relay queue plan` take `--after` more than once, or `--after t0001,t0002`, while the switch is on. The Decider's plans (D-47, D-62) still chain each task to one task; nothing about planning changed.
+- **What leaves the machine** (D-57): the snapshot's task keeps one `dependsOn`, the first task it names, so relayevals.com's shape is unchanged.
+- **Older Relays.** An older Relay reading a queue file with a list parks that task as "upstream … is missing", rather than running it before its upstreams; every other task reads as before.
+
+**Not done (several upstreams).** The window's plan and the Board show the tasks a task waits for, but no screen adds one with several. `relay queue plan --after` with several makes the plan's first tasks build on all of them; a plan's own chain stays one line (D-62). The merged commit is never refreshed: a task that waits on its upstreams' later changes should be sent back after them.

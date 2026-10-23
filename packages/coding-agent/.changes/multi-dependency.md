@@ -1,0 +1,1 @@
+- Added several `--after` tasks to `relay queue add` and `relay queue plan` (repeated, or as `t0001,t0002`) while saved workflows are switched on (`RELAY_WORKFLOWS=1`); off, `--after` takes one task as before.

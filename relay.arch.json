@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 3,
-	"hash": "36309566d9327f4a1f5081beaef2d1dd2f212224fc49ccb82abb4a4a0b874e52",
+	"version": 4,
+	"hash": "5757b2f2a3d0b421b5444b4fb9989dd75d6f91722c4425afdbe9f9e0273b9481",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -466,12 +466,22 @@
 			{
 				"id": "parked-upstream",
 				"decision": "D-74",
-				"words": "A task built on a parked task of its own plan builds on that task's upstream instead; one built on a parked task outside its plan, or on one that is gone, is parked too. A task built on one held for a different release of Relay (D-88) waits for it.",
+				"words": "A task built on a parked task of its own plan builds on that task's upstreams instead; one built on a parked task outside its plan, or on one that is gone, is parked too. A task built on one held for a different release of Relay (D-88) waits for it. A task built on several (D-97) waits for all of them, and each is settled by these rules.",
 				"code": {
 					"file": "packages/supervisor/src/store.ts",
 					"symbol": "settleOrphanedDependents"
 				},
-				"sha256": "d278ad5efee38dfcabe30bbb54688f26728b91da8157f50db5e035882b193ecf"
+				"sha256": "2a0d6b76064718306fd02f5428f1da330c7630614636a971c971edf55e3a3572"
+			},
+			{
+				"id": "merged-start",
+				"decision": "D-97",
+				"words": "A task built on several tasks starts from a commit merging their branches, and only what it changes after that counts as its work; its pull request targets the first one's branch. When the branches do not merge cleanly it is set aside at once, without spending an attempt.",
+				"code": {
+					"file": "packages/supervisor/src/supervisor.ts",
+					"symbol": "mergeUpstreams"
+				},
+				"sha256": "6efce79179bad06abd43683030bf224bea08a3e6eaf8d57e5f0cf37d6b291fe1"
 			},
 			{
 				"id": "plan-chain",

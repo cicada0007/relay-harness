@@ -249,7 +249,7 @@ export function queueView(key: string, initialTask: string | undefined): View {
 								h(
 									"div",
 									{ class: "sub" },
-									`${task.id} · ${task.priority}${task.dependsOn ? ` · after ${task.dependsOn}` : ""}${task.status === "parked" ? ` · ${firstLine(task.parkedReason, 80)}` : ""}`,
+									`${task.id} · ${task.priority}${task.dependsOn?.length ? ` · after ${task.dependsOn.join(", ")}` : ""}${task.status === "parked" ? ` · ${firstLine(task.parkedReason, 80)}` : ""}`,
 								),
 							],
 						},

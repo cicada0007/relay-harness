@@ -31,6 +31,7 @@ import {
 	type SupervisorRun,
 	type Task,
 	tokenBucketsOf,
+	upstreamsOf,
 } from "@relay/supervisor";
 import { AttachedRuns } from "../core/queue/control.js";
 import { cachedPlan, planCachePath } from "../core/relay-account/plan.js";
@@ -864,7 +865,7 @@ export function toPanelTask(task: Task, progress?: PanelTask["progress"]): Panel
 		attempts: task.attempts,
 		maxAttempts: task.maxAttempts,
 		branch: task.branch,
-		...(task.dependsOn === undefined ? {} : { dependsOn: task.dependsOn }),
+		...(upstreamsOf(task).length === 0 ? {} : { dependsOn: upstreamsOf(task) }),
 		budgets: { turns: task.budgets.turns, ...(task.budgets.usd === undefined ? {} : { usd: task.budgets.usd }) },
 		source:
 			task.source.kind === "issue"

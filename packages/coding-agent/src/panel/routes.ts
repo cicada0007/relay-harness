@@ -6,6 +6,7 @@
 import { mkdir, stat } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import {
+	branchBaseOf,
 	clonePathFor,
 	pauseQueueNow,
 	pruneQueueHistory,
@@ -1060,8 +1061,7 @@ async function taskRoute(
 	if (method === "GET" && action === "diff") {
 		const task = await findQueueTask(scope, id);
 		const queue = await store.read();
-		const upstream = task.dependsOn ? queue.tasks.find((candidate) => candidate.id === task.dependsOn) : undefined;
-		return taskDiff(queue.repo.path, upstream?.branch ?? queue.baseBranch, task);
+		return taskDiff(queue.repo.path, branchBaseOf(queue, task), task);
 	}
 	if (method === "GET" && action === "checkpoint") {
 		return { checkpoint: taskCheckpoint(await findQueueTask(scope, id)) ?? null };

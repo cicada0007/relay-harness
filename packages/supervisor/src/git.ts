@@ -82,6 +82,47 @@ export async function ensureWorktree(repo: string, path: string, branch: string,
 	return true;
 }
 
+/** D-97: two branches a task builds on change the same lines, so no commit can hold both as they are. */
+export class MergeConflictError extends Error {
+	constructor(
+		readonly branches: readonly string[],
+		readonly conflicting: string,
+	) {
+		super(
+			`${conflicting} does not merge cleanly with ${branches.slice(0, branches.indexOf(conflicting)).join(" and ")}`,
+		);
+		this.name = "MergeConflictError";
+	}
+}
+
+/**
+ * D-97: a commit merging `branches`, made without a checkout. Each branch is merged into what the ones before it made
+ * (`git merge-tree --write-tree`, then `git commit-tree` with both as parents), so the result holds every branch. Throws
+ * MergeConflictError naming the first branch that does not merge cleanly; nothing is written to any branch either way.
+ */
+export async function mergeCommitOf(repo: string, branches: readonly string[], message: string): Promise<string> {
+	const [first, ...rest] = branches;
+	if (first === undefined) {
+		throw new Error("Nothing to merge.");
+	}
+	let head = await git(repo, ["rev-parse", "--verify", `${first}^{commit}`]);
+	for (const branch of rest) {
+		const other = await git(repo, ["rev-parse", "--verify", `${branch}^{commit}`]);
+		let tree: string;
+		try {
+			tree = (await git(repo, ["merge-tree", "--write-tree", "--no-messages", head, other])).split("\n")[0] ?? "";
+		} catch (error) {
+			// Exit 1 is git's answer that the merge has conflicts; anything else is git failing.
+			if ((error as { code?: unknown }).code === 1) {
+				throw new MergeConflictError(branches, branch);
+			}
+			throw error;
+		}
+		head = await git(repo, ["commit-tree", tree, "-p", head, "-p", other, "-m", message]);
+	}
+	return head;
+}
+
 /** Commits everything in a supervisor-owned worktree. Returns the commit sha, or undefined when there was nothing to commit. */
 export async function commitAll(worktree: string, message: string): Promise<string | undefined> {
 	await git(worktree, ["add", "-A"]);
