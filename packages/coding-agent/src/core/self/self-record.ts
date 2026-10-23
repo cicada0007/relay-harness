@@ -60,6 +60,8 @@ import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.j
 import { orgPolicyPath, readOrgPolicy } from "../queue/policy.js";
 import { listLearning } from "../refinement/learning-store.js";
 import { aboutYouPath, readAboutYou, toSelfAboutYou } from "./about-you.js";
+import { readCapabilities, selfArchitecture, selfBlindSpots } from "./self-model.js";
+import { selfModelEnabled } from "./self-model-switch.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -89,6 +91,8 @@ export interface SelfSources {
 	};
 	timeoutMs?: number;
 	now?: () => number;
+	/** Whether the self model's parts are in the record (D-91): RELAY_SELF_MODEL unless a caller says. */
+	selfModel?: boolean;
 }
 
 interface PullCounts {
@@ -181,6 +185,14 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 				readSettingsPart(context),
 			)
 		: { value: undefined, unread: [] };
+	// D-91: what Relay is, how well it does each kind of task here, and what it cannot see, while the switch is on.
+	const selfModel = sources.selfModel ?? selfModelEnabled();
+	const capabilities = selfModel
+		? await guarded(["capabilities"], tildePath(sources.state.home), undefined, async () => ({
+				value: await readCapabilities(sources.state.home, now),
+				unread: [],
+			}))
+		: { value: undefined, unread: [] };
 	return {
 		project: projectOf(context),
 		...(branch.value ? { branch: branch.value } : {}),
@@ -196,9 +208,11 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		...(tasks.waiting ? { waiting: tasks.waiting } : {}),
 		...(tasks.done ? { done: tasks.done } : {}),
 		...(settings.value ? { settings: settings.value } : {}),
+		...(selfModel ? { architecture: selfArchitecture(now), blindSpots: selfBlindSpots(now) } : {}),
+		...(capabilities.value ? { capabilities: capabilities.value } : {}),
 		unread: [
 			...noQueue,
-			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou, settings].flatMap(
+			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou, settings, capabilities].flatMap(
 				(part) => part.unread,
 			),
 		],

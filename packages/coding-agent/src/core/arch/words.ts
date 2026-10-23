@@ -57,7 +57,7 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		`  A first run proposes $${budgets.firstRunSpendCap.perTaskUsd} a task and $${budgets.firstRunSpendCap.perDayUsd} a day.`,
 		"",
 		"Memory (refine)",
-		`  Learning mode: ${memory.learningMode}. Refine writes ${list(memory.refineKinds)}.`,
+		`  Learning mode: ${memory.learningMode}. Refine writes ${list(memory.refineKinds.map((kind) => REFINE_KIND_WORDS[kind] ?? kind))}.`,
 		memory.autoRefine.enabled
 			? `  Automatic refinement: every ${count(memory.autoRefine.everyTurns, "turn")}${memory.autoRefine.onCompact ? " and at compaction" : ""}, at most once in ${count(memory.autoRefine.cooldownMinutes, "minute")}.`
 			: "  Automatic refinement: off.",
@@ -244,8 +244,15 @@ function suitabilityWords(row: RelayArch["routing"]["suitability"][number]): str
 			.filter((part) => part !== undefined)
 			.join(", "),
 	);
-	return `${row.id}: ${conditions.join("; or ")} goes to ${row.tier}${row.reviewAtDone ? ", and the Decider reviews it at done" : ""}`;
+	return `${row.id}: ${conditions.join(", or ")} goes to ${row.tier}${row.reviewAtDone ? ", and the Decider reviews it at done" : ""}`;
 }
+
+const REFINE_KIND_WORDS: Record<string, string> = {
+	prompt: "prompt notes",
+	memory: "memories",
+	skill: "skills",
+	subagent: "subagents",
+};
 
 function list(items: readonly string[]): string {
 	if (items.length <= 1) return items.join("");

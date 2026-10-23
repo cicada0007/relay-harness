@@ -1,5 +1,6 @@
 import { APP_NAME } from "../config.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
+import { selfModelEnabled } from "../core/self/self-model-switch.js";
 
 /** Sign in first (D-81) changes when Relay asks for the account, so the help says what this process does. */
 const SIGN_IN_FIRST = signInFirstEnabled();
@@ -40,6 +41,25 @@ export function formatSignInForms(): string[] {
 }
 
 const SIGN_INS_BLOCK = ["Three sign-ins, each for its own thing:", ...formatSignInForms()].join("\n");
+
+/** `relay arch` (D-91), which exists only while the self model is on: with it off, `relay arch` is a prompt as before. */
+export const ARCH_COMMAND_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["arch"],
+		usage: "arch [diff <a> <b>] [--json]",
+		summary: "Show how this Relay is put together: its prompts, tools, routing, memory, agents, checks and budgets",
+		description:
+			"Reads relay.arch, the one versioned file that describes Relay's own architecture, as it was built into this version. Every change to the architecture is a change to that file. --json prints the file itself.",
+	},
+	{
+		path: ["arch", "diff"],
+		usage: "arch diff <a> <b>",
+		summary: "Say what changed in the architecture between two relay.arch files",
+		description:
+			"Each of a and b is a relay.arch.json file, a git revision of the harness that has one at its root, or installed for this Relay's own.",
+		examples: ["arch diff origin/main HEAD", "arch diff installed relay.arch.json"],
+	},
+];
 
 export const COMMAND_SPECS: readonly CommandSpec[] = [
 	{
@@ -415,6 +435,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "learning resume",
 		summary: "Turn automatic refinement back on",
 	},
+	...(selfModelEnabled() ? ARCH_COMMAND_SPECS : []),
 	{
 		path: ["plan"],
 		usage: "plan [--json] [--refresh]",
