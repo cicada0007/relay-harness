@@ -265,7 +265,9 @@ describe("the first run, screen by screen", () => {
 			where.value = "maya/yoga";
 			page.button("Continue").click();
 
-			// The About you page: every answer, with where it came from.
+			// On to Relay setting itself up; the About you page has every answer, with where it came from.
+			await page.until(() => page.route() === "setup");
+			await page.go("about-you");
 			await page.until((text) => text.includes("What Relay knows about you."));
 			expect(page.text()).toContain("Improve what I have");
 			expect(page.text()).toContain("On GitHub: maya/yoga");

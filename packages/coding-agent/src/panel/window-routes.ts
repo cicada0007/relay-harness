@@ -6,6 +6,8 @@
  * - `GET /api/window`: where the window should open, from what is on disk: the Relay account, the models that can run,
  *   the person's About you record, and where `relay` was typed.
  * - `PUT /api/window/about-you`: one change to the About you record, from the first run or the About you page.
+ * - `GET|POST /api/window/setup`: what Relay will set up for the project, then setting it up (D-83).
+ * - `GET /api/window/plan?key=&since=`: the first plan the queue's planner made, in plain words (D-83).
  * - `POST /api/window/claude`, `GET /api/window/claude`: Claude Pro/Max through `relay login claude`'s own steps, with
  *   the Claude login already on this computer. Claude's browser sign-in needs a terminal, so the window says so.
  */
@@ -17,6 +19,7 @@ import { runClaudePlanLoginCommand } from "../cli/claude-plan-login.js";
 import { CLAUDE_PLAN_LOGIN_COMMAND, claudePlanSwitch } from "../core/claude-plan/provider.js";
 import { getModelCatalogCachePath } from "../core/model-catalog-cache.js";
 import { machineLabel } from "../core/relay-account/device-login.js";
+import { cachedPlan } from "../core/relay-account/plan.js";
 import {
 	ABOUT_YOU_SOURCES,
 	type AboutYouChange,
@@ -27,10 +30,11 @@ import {
 	writeAboutYou,
 } from "../core/self/about-you.js";
 import type { SelfAboutYou, WindowClaudeView, WindowState } from "./api-types.js";
-import { HttpError, refused, refusedAsync } from "./http.js";
+import { HttpError, refused, refusedAsync, text } from "./http.js";
 import type { Body, RouteServices } from "./routes.js";
 import { listProviders, readSetup, type SetupServices } from "./setup.js";
 import { tildePath } from "./state.js";
+import { readWindowPlan, type WindowSetup } from "./window-project.js";
 
 /** Runs `relay login claude`'s steps for the window; tests replace it so nothing asks Claude. */
 export type ClaudeLogin = typeof runClaudePlanLoginCommand;
@@ -39,7 +43,20 @@ export interface WindowServices {
 	/** Where `relay` was typed. */
 	cwd: string;
 	claude: ClaudeConnect;
+	/** Relay sets itself up for the project (D-83). */
+	setup: WindowSetup;
 	now?: () => number;
+}
+
+/** The default model for the self record's settings part, when Relay's settings name one that this machine knows. */
+export function windowModelOf(setup: SetupServices): { model?: { id: string; name: string; source: string } } {
+	const provider = setup.settingsManager.getDefaultProvider();
+	const id = setup.settingsManager.getDefaultModel();
+	if (!provider || !id) return {};
+	const model = setup.modelRegistry.getAll().find((each) => each.provider === provider && each.id === id);
+	return {
+		model: { id: `${provider}/${id}`, name: model?.name ?? id, source: "the default model in Relay's settings" },
+	};
 }
 
 export async function windowRoute(
@@ -48,6 +65,7 @@ export async function windowRoute(
 	method: string,
 	rest: string[],
 	body: Body,
+	url: URL,
 ): Promise<unknown> {
 	const [section] = rest;
 	if (section === undefined && method === "GET") return windowState(services, window);
@@ -64,6 +82,21 @@ export async function windowRoute(
 			await services.audit.append("window.about-you", undefined, { changed: Object.keys(change).join(",") });
 			return toSelfAboutYou(record, tildePath(aboutYouPath(services.agentDir)), nowOf(window));
 		}
+	}
+	if (section === "setup" && rest.length === 1) {
+		if (method === "GET") return refusedAsync(() => window.setup.current());
+		if (method === "POST") {
+			const view = await refusedAsync(() => window.setup.start());
+			await services.audit.append("window.setup", view.path);
+			return view;
+		}
+	}
+	if (section === "plan" && rest.length === 1 && method === "GET") {
+		const key = text(url.searchParams.get("key"), "key");
+		const since = Number(url.searchParams.get("since") ?? "0");
+		return refusedAsync(() =>
+			readWindowPlan(services.state, services.agentDir, key, Number.isFinite(since) ? since : 0),
+		);
 	}
 	if (section === "claude" && rest.length === 1) {
 		if (method === "GET") return window.claude.current();
@@ -103,6 +136,7 @@ async function windowState(services: RouteServices, window: WindowServices): Pro
 			...(here ? { repository: here } : {}),
 		},
 		...(machine ? { machine } : {}),
+		attached: !cachedPlan(services.agentDir).plan.limits.unattended,
 	};
 }
 

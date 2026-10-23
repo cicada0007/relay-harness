@@ -36,8 +36,8 @@ const GOALS = [
 	{ value: "learn", name: "Learn to build", detail: "show me how, one step at a time" },
 ] as const;
 
-/** Where the first run goes after the idea. The setup screen comes with the next change; until then, About you. */
-export const AFTER_IDEA = "about-you";
+/** Where the first run goes after the idea: Relay sets itself up. */
+export const AFTER_IDEA = "setup";
 
 function saveAboutYou(change: Record<string, unknown>): Promise<SelfAboutYou> {
 	return api.put<SelfAboutYou>("window/about-you", change);
@@ -102,10 +102,12 @@ export function aboutScreen(params: URLSearchParams): Screen {
 
 export function ideaScreen(params: URLSearchParams): Screen {
 	const changing = params.get("from") === "about-you";
+	// From the plan, a changed idea goes straight back to be planned again.
+	const replanning = params.get("from") === "plan";
 	let firstChoice: HTMLButtonElement | undefined;
 	return {
 		title: "Your idea",
-		back: changing ? "about-you" : "about",
+		back: changing ? "about-you" : replanning ? "plan" : "about",
 		async render() {
 			const state = await readState();
 			const status = h("div", { class: "rw-col", "aria-live": "polite" });
@@ -127,7 +129,7 @@ export function ideaScreen(params: URLSearchParams): Screen {
 			const have = state.aboutYou.have;
 			const send = (change: Record<string, unknown>) => {
 				void saveAboutYou({ idea: words.value, ...change, ...(changing ? { from: "about-you" } : {}) })
-					.then(() => go(changing ? "about-you" : AFTER_IDEA))
+					.then(() => go(changing ? "about-you" : replanning ? "plan" : AFTER_IDEA))
 					.catch((error: Error) => replace(status, problem(error.message)));
 			};
 			const ask = (kind: "github" | "folder") => {
@@ -206,7 +208,7 @@ export function heardLines(text: string): HTMLElement[] {
 export function aboutYouScreen(): Screen {
 	return {
 		title: "About you",
-		back: "welcome",
+		back: "",
 		async render() {
 			const state = await readState();
 			const about = state.aboutYou;
@@ -296,6 +298,7 @@ export function aboutYouScreen(): Screen {
 							),
 							status,
 							caption(`Relay keeps this on this computer only, in ${about.source}.`),
+							about.project ? actions(button("Back to Home", () => go("home"), "primary")) : null,
 						],
 						true,
 					),

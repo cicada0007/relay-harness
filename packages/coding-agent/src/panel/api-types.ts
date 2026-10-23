@@ -1783,6 +1783,12 @@ export interface SelfRecord {
 	knows: SelfKnows;
 	/** What the person told Relay about themselves in the Relay window (D-82); absent while the window is off. */
 	aboutYou?: SelfAboutYou;
+	/** The tasks waiting in the queue, in its order (D-83, Home's NEXT); absent while the window is off. */
+	waiting?: SelfTaskLine[];
+	/** The tasks verified in `lately`'s window, newest first (D-83, Home's DONE); absent while the window is off. */
+	done?: SelfTaskLine[];
+	/** The model the work runs on and the spending limit (D-83, Home's header); absent while the window is off. */
+	settings?: SelfSettings;
 	/** Every source that could not be read for this record, and why. */
 	unread: SelfUnread[];
 }
@@ -1900,6 +1906,20 @@ export interface SelfAboutYou extends SelfSourced {
 	project?: SelfSourced & { path: string };
 }
 
+/** One task, for Home's NEXT and DONE (D-83). */
+export interface SelfTaskLine extends SelfSourced {
+	task: { id: string; title: string };
+	/** The pull request a verified task opened. */
+	pullRequest?: { number: number; url: string };
+}
+
+export interface SelfSettings {
+	/** The default model, as Relay's settings name it. */
+	model?: SelfSourced & { id: string; name: string };
+	/** The organization's ceilings on this computer: what one task and one day may spend. */
+	spendLimit?: SelfSourced & { perTaskUsd?: number; perDayUsd?: number };
+}
+
 export type SelfPart =
 	| "project"
 	| "branch"
@@ -1909,7 +1929,10 @@ export type SelfPart =
 	| "lately"
 	| "worthDoing"
 	| "knows"
-	| "aboutYou";
+	| "aboutYou"
+	| "waiting"
+	| "done"
+	| "settings";
 
 export interface SelfUnread {
 	/** What could not be read. */
@@ -1941,6 +1964,8 @@ export interface WindowState {
 	here: { path: string; display: string; repository?: { name: string; path: string } };
 	/** This machine's name, as the sign-in page shows it. */
 	machine?: string;
+	/** On Free a run started from the window is attached to the `relay` serving it, and asks a second click (D-64). */
+	attached: boolean;
 }
 
 /** Connecting Claude Pro/Max from the window, through `relay login claude`'s own steps. */
@@ -1950,4 +1975,51 @@ export interface WindowClaudeView {
 	lines: string[];
 	/** Why it did not connect, in a sentence. */
 	message?: string;
+}
+
+/** One line of the window's setup screen (D-83): a thing Relay sets up, in plain words, and how far it got. */
+export interface WindowSetupLine {
+	id: "home" | "versions" | "memory" | "checks" | "limit";
+	title: string;
+	detail: string;
+	state: "planned" | "working" | "done" | "failed";
+}
+
+/** The window's setup: what it will set up (`planned`), then each line as it is done. `GET|POST /api/window/setup`. */
+export interface WindowSetupView {
+	phase: "ready" | "working" | "done" | "failed";
+	lines: WindowSetupLine[];
+	/** The project's folder, once there is one. */
+	path?: string;
+	queueKey?: string;
+	/** The panel's setup job for the checks (`repos/jobs/<id>`), once it has started. */
+	checksJob?: string;
+	message?: string;
+}
+
+/** One task of the window's first plan, in plain words. */
+export interface WindowPlanTask {
+	id: string;
+	title: string;
+	status: string;
+	/** "about 15 min" from this computer's own finished tasks of that size, or the size in words when there are too few. */
+	time: string;
+	/** Where the time came from. */
+	timeSource: string;
+}
+
+/** The first plan the planner made for the person's words, and whether a run can start on it. `GET /api/window/plan`. */
+export interface WindowPlanView {
+	queueKey: string;
+	planId?: string;
+	/** The planner's model, `provider/id`, and when it planned. */
+	decider?: string;
+	at?: number;
+	tasks: WindowPlanTask[];
+	/** On Free a run started here works while the `relay` in the terminal is open (D-64). */
+	attached: boolean;
+	/** Why a run cannot start yet, in plain words: no check to hold the work to. */
+	cannotRun?: string;
+	/** The checks the run holds each change to, as people typed them. */
+	checks: string[];
 }

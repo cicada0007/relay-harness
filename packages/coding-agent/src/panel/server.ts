@@ -52,6 +52,7 @@ import type { PanelState } from "./state.js";
 import { SessionSummaries } from "./subagents.js";
 import { TaskSuggestions } from "./suggestions.js";
 import { WINDOW_CSS, windowPage, windowSignedOutPage } from "./window-page.js";
+import { WindowSetup } from "./window-project.js";
 import { ClaudeConnect, type ClaudeLogin } from "./window-routes.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -98,6 +99,8 @@ export interface PanelWindowOptions {
 	cwd: string;
 	/** Claude Pro/Max's sign-in steps; tests replace them, so nothing asks Claude. */
 	claudeLogin?: ClaudeLogin;
+	/** Where a fresh project's folder goes: `~/Relay` unless a test says otherwise. */
+	projectsDir?: string;
 }
 
 export interface PanelServer {
@@ -167,6 +170,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 				})),
 	);
 	const verifyJobs = new VerifyJobs();
+	const cliJobs = options.cliJobs ?? new CliJobs();
 	const services: RouteServices = {
 		state,
 		setup,
@@ -175,7 +179,7 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		relaySignIn,
 		providerSignIns,
 		repoJobs,
-		cliJobs: options.cliJobs ?? new CliJobs(),
+		cliJobs,
 		github: options.github ?? new GitHubReader(),
 		verifyJobs,
 		fleet: options.fleet ?? new FleetReader(state, options.agentDir),
@@ -193,6 +197,12 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 					window: {
 						cwd: options.window.cwd,
 						claude: new ClaudeConnect(setup, options.agentDir, options.window.claudeLogin),
+						setup: new WindowSetup({
+							agentDir: options.agentDir,
+							cliJobs,
+							repoJobs,
+							...(options.window.projectsDir ? { projectsDir: options.window.projectsDir } : {}),
+						}),
 					},
 				}
 			: {}),
