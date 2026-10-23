@@ -1781,6 +1781,8 @@ export interface SelfRecord {
 	/** The first tasks Relay would suggest, as the F4 screen offers them. */
 	worthDoing: SelfSuggestion[];
 	knows: SelfKnows;
+	/** What the person told Relay about themselves in the Relay window (D-82); absent while the window is off. */
+	aboutYou?: SelfAboutYou;
 	/** Every source that could not be read for this record, and why. */
 	unread: SelfUnread[];
 }
@@ -1881,7 +1883,33 @@ export interface SelfLesson {
 	savedAt?: number;
 }
 
-export type SelfPart = "project" | "branch" | "lookingAt" | "doing" | "needsYou" | "lately" | "worthDoing" | "knows";
+/**
+ * The person's About you record (D-82): one per person on this machine, not per project. Each answer keeps where it came
+ * from and when; an answer not given is absent. `source` is the record's file.
+ */
+export interface SelfAboutYou extends SelfSourced {
+	/** What they want to do: `build`, `improve`, `daily` or `learn`, and the screen's words for it. */
+	goal?: SelfSourced & { value: string; words: string };
+	/** Their idea in their own words, and what Relay heard in it. */
+	idea?: SelfSourced & { words: string; heard: string[] };
+	/** What they have of it already: `fresh`, `github` (with the repository) or `folder` (with its path). */
+	have?: SelfSourced & { value: string; github?: string; folder?: string };
+	/** What they call it. */
+	name?: SelfSourced & { value: string };
+	/** The project the first run set up for it. */
+	project?: SelfSourced & { path: string };
+}
+
+export type SelfPart =
+	| "project"
+	| "branch"
+	| "lookingAt"
+	| "doing"
+	| "needsYou"
+	| "lately"
+	| "worthDoing"
+	| "knows"
+	| "aboutYou";
 
 export interface SelfUnread {
 	/** What could not be read. */
@@ -1889,4 +1917,37 @@ export interface SelfUnread {
 	why: string;
 	/** The parts of the record it leaves empty or short. */
 	parts: SelfPart[];
+}
+
+/** What the Relay window (D-82) needs to know to open on the right screen: `GET /api/window`. */
+export interface WindowState {
+	relay: {
+		signedIn: boolean;
+		/** The GitHub login the account was made with, when there is one: "You're in, maya." */
+		name?: string;
+	};
+	ai: {
+		/** A model can run: a sign-in, a key or the environment. The window skips its AI step then. */
+		connected: boolean;
+		/** The connected providers, by name, in the order the window offers them. */
+		names: string[];
+		/** The default model, `provider/id`, when one is set. */
+		model?: string;
+	};
+	/** Whether the Claude Pro/Max row is offered: the route is on (RELAY_CLAUDE_PLAN and the catalogue's switch). */
+	claudePlan: boolean;
+	aboutYou: SelfAboutYou;
+	/** Where `relay` was typed, and the repository it is in, when it is in one. */
+	here: { path: string; display: string; repository?: { name: string; path: string } };
+	/** This machine's name, as the sign-in page shows it. */
+	machine?: string;
+}
+
+/** Connecting Claude Pro/Max from the window, through `relay login claude`'s own steps. */
+export interface WindowClaudeView {
+	phase: "idle" | "working" | "done" | "failed";
+	/** What it has said so far, one line at a time. */
+	lines: string[];
+	/** Why it did not connect, in a sentence. */
+	message?: string;
 }

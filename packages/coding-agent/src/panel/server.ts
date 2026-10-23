@@ -52,6 +52,7 @@ import type { PanelState } from "./state.js";
 import { SessionSummaries } from "./subagents.js";
 import { TaskSuggestions } from "./suggestions.js";
 import { WINDOW_CSS, windowPage, windowSignedOutPage } from "./window-page.js";
+import { ClaudeConnect, type ClaudeLogin } from "./window-routes.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
 /** A nonce shorter than this is too easy to repeat; one longer is not a nonce. */
@@ -95,6 +96,8 @@ export interface PanelWindowOptions {
 	enabled: boolean;
 	/** Where `relay` was typed: the project Home opens on when it is in a repository. */
 	cwd: string;
+	/** Claude Pro/Max's sign-in steps; tests replace them, so nothing asks Claude. */
+	claudeLogin?: ClaudeLogin;
 }
 
 export interface PanelServer {
@@ -185,6 +188,14 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		...(options.push ? { push: options.push } : {}),
 		...(options.startRun ? { startRun: options.startRun } : {}),
 		...(options.scheduledJobs ? { scheduledJobs: options.scheduledJobs } : {}),
+		...(options.window?.enabled
+			? {
+					window: {
+						cwd: options.window.cwd,
+						claude: new ClaudeConnect(setup, options.agentDir, options.window.claudeLogin),
+					},
+				}
+			: {}),
 	};
 	const streams = new Set<ServerResponse>();
 	const oneTimeLinks = new OneTimeLinks();

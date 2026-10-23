@@ -6,6 +6,7 @@
 import { join } from "node:path";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { relayAccountPath } from "../src/core/relay-account/store.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
 import { createPanelAccess } from "../src/panel/access.js";
 import { FleetReader } from "../src/panel/fleet.js";
@@ -49,7 +50,8 @@ export async function startWindowPanel(
 			modelRegistry: options.modelRegistry ?? ModelRegistry.inMemory(authStorage),
 			settingsManager,
 			env: {},
-			accountPath: options.accountPath ?? join(agentDir, "relay-account.json"),
+			// Where a device sign-in saves the account when the agent folder is this one (RELAY_CODING_AGENT_DIR).
+			accountPath: options.accountPath ?? relayAccountPath(agentDir),
 		},
 		agentDir,
 		auditFile: join(agentDir, "audit.jsonl"),
