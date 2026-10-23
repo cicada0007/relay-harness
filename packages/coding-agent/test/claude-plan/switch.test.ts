@@ -140,7 +140,7 @@ describe("1-2. the first interactive start after the old sign-in was removed", (
 			expect.objectContaining({ provider: CLAUDE_PLAN_PROVIDER, id: "claude-opus-5-5" }),
 		);
 		expect(self.showStatus.mock.calls.map(([line]: [string]) => line)).toEqual([
-			"Signed in with your Claude Max plan. Using Claude Opus 5.5.\nSaved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
+			"Signed in with your Claude Max plan. Using Claude Opus 5.5.\nSaved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; models.tiers.strong: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
 		]);
 		expect(self.showWarning).not.toHaveBeenCalled();
 		expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(true);
@@ -287,7 +287,7 @@ describe("3. runs without a terminal", () => {
 		const settings = anthropicDefaults();
 		expect(remapAfterClaudePlanSwitch({ settings, authStorage: marker() })).toEqual([
 			"default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
-			"strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
+			"models.tiers.strong: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
 		]);
 		expect(settings.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
 		// Once: the record stands, as does a no given at a terminal.
@@ -348,7 +348,7 @@ describe("3. runs without a terminal", () => {
 		expect(code).toBe(0);
 		expect(logs.slice(-2)).toEqual([
 			"Signed in with your Claude Max plan.",
-			"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; strong tier: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
+			"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; models.tiers.strong: anthropic/claude-sonnet-5-5 -> claude-plan/claude-sonnet-5-5",
 		]);
 		expect(settings.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
 	});

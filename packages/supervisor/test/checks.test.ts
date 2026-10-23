@@ -370,7 +370,7 @@ describe("runSupervisor with a check runner (D-50, D-51)", () => {
 		expect(summary).toMatchObject({ verified: 1, retried: 1 });
 		expect(requests[1]?.retry?.failure).toContain("a fresh sandbox (sbx-1) at commit abc");
 		expect(requests[1]?.retry?.failure).toContain(
-			"That sandbox holds only committed files; anything git ignores in the worktree is not there.",
+			"That sandbox holds only committed files; anything git ignores in the task's copy of the repository is not there.",
 		);
 		expect(requests[1]?.retry?.failure).toContain("1 failing");
 		const [saved] = (await store.read()).tasks;

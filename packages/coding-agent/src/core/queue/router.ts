@@ -227,12 +227,12 @@ export function tierPriceWarnings(tiers: ModelPolicy["tiers"], registry: ModelRe
 	const fast = price(tiers.fast);
 	if (strong && decider && dearer(strong, decider)) {
 		warnings.push(
-			`the strong tier, ${tiers.strong} (${perMillion(strong)}), costs more than the Decider, ${tiers.decider} (${perMillion(decider)}). Workers do most of the work, so this run costs more than it needs to, and the Decider's share of spend understates that. Put the dearer model on models.tiers.decider`,
+			`the strong model, ${tiers.strong} (${perMillion(strong)}), costs more than the planner, ${tiers.decider} (${perMillion(decider)}). Most of the work runs on the strong model, so this run costs more than it needs to, and the planner's share of spend understates that. Put the dearer model on models.tiers.decider`,
 		);
 	}
 	if (fast && strong && dearer(fast, strong)) {
 		warnings.push(
-			`the fast tier, ${tiers.fast} (${perMillion(fast)}), costs more than the strong tier, ${tiers.strong} (${perMillion(strong)}), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong`,
+			`the fast model, ${tiers.fast} (${perMillion(fast)}), costs more than the strong model, ${tiers.strong} (${perMillion(strong)}), so small tasks cost more than large ones. Swap models.tiers.fast and models.tiers.strong`,
 		);
 	}
 	return warnings;
@@ -246,13 +246,13 @@ function hasTiers(configured: { tiers?: Partial<Record<ModelTier, unknown>> }): 
 	});
 }
 
-/** `decider a/b, strong c/d, fast e/f`, or the one model when every tier is the same. */
+/** `planner a/b, strong c/d, fast e/f`, or the one model when every tier is the same. Shown with --verbose. */
 export function describeTiers(routing: Routing): string {
 	const { tiers } = routing.policy;
 	if (routing.oneModel) {
-		return `model ${tiers.decider} for every tier`;
+		return `model ${tiers.decider} for every task`;
 	}
-	return `decider ${tiers.decider}, strong ${tiers.strong}, fast ${tiers.fast}`;
+	return `planner ${tiers.decider}, strong ${tiers.strong}, fast ${tiers.fast}`;
 }
 
 /** What the Decider may spend in one run: its share of the spend cap, and no limit without a cap (D-46). */
@@ -320,7 +320,7 @@ export class QueueRouter implements TaskRouter {
 					doneCriteria = answer.value.doneCriteria;
 				} else {
 					skipped = "failed";
-					note = answer.error ?? "the Decider gave no answer";
+					note = answer.error ?? "the planner gave no answer";
 				}
 			}
 		}

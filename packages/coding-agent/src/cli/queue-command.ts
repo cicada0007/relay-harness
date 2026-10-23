@@ -66,12 +66,14 @@ import {
 	type SupervisorSummary,
 	sendControl,
 	startSupervisorHeartbeat,
+	statusWord,
 	suggestFirstTasks,
 	type Task,
 	type TaskBudgets,
 	type TaskPriority,
 	type TaskSuggestion,
 	type TokenBuckets,
+	tryWord,
 	writePlanRecord,
 	writeRunReport as writeReport,
 } from "@relay/supervisor";
@@ -273,7 +275,7 @@ export function formatQueueStatus(input: {
 	const tasks = input.tasks.filter((task) => task.status !== "removed");
 	const counts = STATUS_ORDER.flatMap((status) => {
 		const count = tasks.filter((task) => task.status === status).length;
-		return count > 0 ? [`${count} ${status}`] : [];
+		return count > 0 ? [`${count} ${statusWord(status)}`] : [];
 	});
 	const lines = [
 		`Queue for ${input.name}: ${counts.length > 0 ? counts.join(", ") : "empty"}  ·  ${describeRun(input.pid, input.heartbeatAgeMs, "run in progress")}`,
@@ -681,11 +683,13 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		options: {
 			file: { type: "string" },
 			"dry-run": { type: "boolean" },
+			verbose: { type: "boolean" },
 			priority: { type: "string" },
 			after: { type: "string" },
 			turns: { type: "string" },
 		},
 	});
+	const verbose = values.verbose === true;
 	const priority = values.priority === undefined ? undefined : parsePriority(values.priority);
 	const turns = values.turns === undefined ? undefined : positiveInteger(values.turns, "--turns");
 	const text = positionals.join(" ").trim();
@@ -743,7 +747,7 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	const planned = answer.value;
 	if (values["dry-run"]) {
 		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
-		console.log(formatPlan(planned, routing.policy, new Map(), after).join("\n"));
+		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose).join("\n"));
 		printOneModelNote(routing, plan.freshness);
 		return 0;
 	}
@@ -762,10 +766,10 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		...(turns === undefined ? {} : { turns }),
 	});
 	console.log(`${added.planId} from ${decider} (${spent}):`);
-	console.log(formatPlan(planned, routing.policy, added.ids, after).join("\n"));
+	console.log(formatPlan(planned, routing.policy, added.ids, after, verbose).join("\n"));
 	printOneModelNote(routing, plan.freshness);
 	console.log(
-		`\nAdded ${added.ids.size} ${added.ids.size === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is routed when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
+		`\nAdded ${added.ids.size} ${added.ids.size === 1 ? "task" : "tasks"}; the plan is kept in ${added.path}. Each task is given its model when it first runs, under the settings in force then. Run them with: ${APP_NAME} queue run`,
 	);
 	return 0;
 }
@@ -824,12 +828,16 @@ export async function addPlannedTasks(input: {
 	return { planId, ids, path };
 }
 
-/** Each planned task with its tier (D-46), its profile, the request's parts it covers and its done-criteria. */
+/**
+ * Each planned task with its model (D-46), its profile, the request's parts it covers and its done-criteria. Its tier and
+ * routing row are shown only with --verbose.
+ */
 export function formatPlan(
 	tasks: readonly PlannedTask[],
 	policy: ModelPolicy,
 	ids: ReadonlyMap<string, string>,
 	after: string | undefined,
+	verbose = false,
 ): string[] {
 	return tasks.flatMap((task) => {
 		const choice = chooseTier(task.profile, task.suggestedTier, policy.suitability);
@@ -843,7 +851,7 @@ export function formatPlan(
 					: " (the plan is one line, so every branch merges cleanly)";
 		return [
 			`  ${ids.get(task.key) ?? task.key}  ${task.title}`,
-			`      ${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})${upstream ? `, after ${upstream}${chained}` : ""}`,
+			`      ${verbose ? `${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})` : `on ${policy.tiers[choice.tier]}`}${upstream ? `, after ${upstream}${chained}` : ""}`,
 			`      ${describeProfile(task.profile)}`,
 			...(task.parts?.length
 				? [`      covers ${task.parts.length === 1 ? "part" : "parts"} ${task.parts.join(", ")} of the request`]
@@ -861,7 +869,7 @@ function printOneModelNote(routing: Routing, freshness: PlanFreshness): void {
 	}
 	if (routing.oneModel) {
 		console.log(
-			`Every tier is ${routing.defaultModel}, so every task runs on it. Set models.tiers in settings to route tasks by size and risk.`,
+			`Every task runs on ${routing.defaultModel}. Set models.tiers in settings to choose a model for each task by size and risk.`,
 		);
 	}
 }
@@ -893,8 +901,9 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 		args,
 		strict: true,
 		allowPositionals: false,
-		options: { json: { type: "boolean" } },
+		options: { json: { type: "boolean" }, verbose: { type: "boolean" } },
 	});
+	const verbose = values.verbose === true;
 	const { identity, dir, store } = await openQueue(cwd);
 	const queue = await store.read();
 	const run = await runningSupervisor(dir);
@@ -917,13 +926,14 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 		console.log(`No tasks. Add one with: ${APP_NAME} queue add "<what to do>"`);
 		return 0;
 	}
+	// The tier a task was routed to is shown only with --verbose.
 	const rows = [
-		["id", "status", "priority", "tier", "tries", "task", ""],
+		["id", "status", "priority", ...(verbose ? ["tier"] : []), "tries", "task", ""],
 		...tasks.map((task) => [
 			task.id,
-			task.status,
+			statusWord(task.status),
 			task.priority,
-			task.route?.tier ?? "–",
+			...(verbose ? [task.route?.tier ?? "–"] : []),
 			`${task.attempts}/${task.maxAttempts}`,
 			truncate(task.title, MAX_TITLE_COLUMN),
 			describeTask(task),
@@ -938,7 +948,7 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 				.trimEnd(),
 		);
 	}
-	const counts = new Map<string, number>();
+	const counts = new Map<Task["status"], number>();
 	for (const task of tasks) {
 		counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
 	}
@@ -947,7 +957,7 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 		0,
 	);
 	console.log(
-		`\n${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}: ${[...counts].map(([status, count]) => `${count} ${status}`).join(", ")}${spent > 0 ? `  ·  ${formatUsd(spent)} spent` : ""}`,
+		`\n${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}: ${[...counts].map(([status, count]) => `${count} ${statusWord(status)}`).join(", ")}${spent > 0 ? `  ·  ${formatUsd(spent)} spent` : ""}`,
 	);
 	return 0;
 }
@@ -1048,7 +1058,7 @@ async function queueRetry(args: string[], cwd: string): Promise<number> {
 		...(values.note === undefined ? {} : { note: values.note }),
 		budgets,
 	});
-	console.log(`${task.id} back in the queue for attempt ${task.attempts + 1}  ${task.title}`);
+	console.log(`${task.id} back in the queue for its ${tryWord(task.attempts + 1)}  ${task.title}`);
 	return 0;
 }
 
@@ -1158,7 +1168,7 @@ async function queueCancel(args: string[], cwd: string): Promise<number> {
 	const note = values.note?.trim();
 	await sendControl(dir, { action: "cancel", taskId: id, ...(note ? { note } : {}) });
 	console.log(
-		`Cancelling ${id}: the run (pid ${run.pid}) stops its attempt at the end of the current turn and takes the task off the queue. Its worktree and branch are kept.`,
+		`Cancelling ${id}: the run (pid ${run.pid}) stops its attempt at the end of the current turn and takes the task off the queue. Its branch is kept.`,
 	);
 	return 0;
 }
@@ -1174,7 +1184,7 @@ async function queueMessage(args: string[], cwd: string): Promise<number> {
 	const task = await taskIn(store, id);
 	if (task.status !== "running" || !(await runningSupervisor(dir))) {
 		throw new Error(
-			`Task ${id} is not running in a live run, so nothing would read the message. Give it to the task's next attempt with ${APP_NAME} queue retry ${id} --note <text> once it is parked.`,
+			`Task ${id} is not running in a live run, so nothing would read the message. Give it to the task's next attempt with ${APP_NAME} queue retry ${id} --note <text> once it is set aside.`,
 		);
 	}
 	// DASH-10: an attempt paused with --now or from its run page stops at the end of its turn, before it would read the
@@ -1290,8 +1300,10 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 			"spend-cap": { type: "string" },
 			"attached-to": { type: "string" },
 			"started-unattended": { type: "boolean" },
+			verbose: { type: "boolean" },
 		},
 	});
+	const verbose = values.verbose === true;
 	const deadline = values.until === undefined ? undefined : parseUntil(values.until, new Date());
 	const spendCapUsd =
 		values["spend-cap"] === undefined ? undefined : positiveNumber(values["spend-cap"], "--spend-cap");
@@ -1338,9 +1350,9 @@ async function queueRun(args: string[], cwd: string): Promise<number> {
 	// Sync with relayevals.com resumes with a run when it is on (D-57). Never fatal.
 	await ensureRemoteAgent();
 	if (values.unattended) {
-		return startUnattended(queue, deadline, spendCapUsd, plan);
+		return startUnattended(queue, deadline, spendCapUsd, plan, verbose);
 	}
-	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended);
+	return runForeground(queue, deadline, spendCapUsd, plan, attachedTo, startedUnattended, verbose);
 }
 
 /** Starts a detached `relay queue run` that outlives this terminal (D-22), logging next to the queue. */
@@ -1349,12 +1361,14 @@ async function startUnattended(
 	deadline: number | undefined,
 	spendCapUsd: number | undefined,
 	plan: PlanState,
+	verbose: boolean,
 ): Promise<number> {
 	const started = await startUnattendedRun({
 		repoPath: identity.path,
 		queueDir: dir,
 		...(deadline === undefined ? {} : { deadline }),
 		...(spendCapUsd === undefined ? {} : { spendCapUsd }),
+		...(verbose ? { verbose: true } : {}),
 	});
 	if (started.alreadyRunning) {
 		console.log(`A run is already working this queue (pid ${started.alreadyRunning}).`);
@@ -1380,6 +1394,8 @@ async function runForeground(
 	attachedTo?: number,
 	/** Started by `queue run --unattended` (or the panel or /control on a paid plan): nobody is at a terminal. */
 	startedUnattended = false,
+	/** --verbose: routing rows, tiers, the policy version and where each task's files are, which a run does not say otherwise. */
+	verbose = false,
 ): Promise<number> {
 	let policy = await policyOf(await store.read());
 	// Nothing checks an autonomy level the engine does not enforce, so a run under one does not start.
@@ -1574,7 +1590,7 @@ async function runForeground(
 					onRefused: (refused, refusal) => routing.replaceDecider(refused, refusal),
 				};
 		routing.onDeciderReplaced = async ({ from, to, reason }) => {
-			log(`${from} was refused, so ${to} is the Decider for the rest of this run: ${reason}`);
+			log(`${from} was refused, so ${to} is the planner for the rest of this run: ${reason}`);
 			await events.append({ type: "decider.replaced", from, to, reason });
 		};
 		// D-24: queue sessions report what they cost, as interactive ones do; sandbox minutes go on the same rows (D-50).
@@ -1638,13 +1654,13 @@ async function runForeground(
 		const teamPolicyVersion = cachedTeamPolicy()?.version;
 		const publisher = await publisherFor(identity, { draft });
 		log(
-			`run ${runId}: ${describeTiers(routing)} (policy ${routing.version}), base ${queue.baseBranch}, gates ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
+			`run ${runId}: ${verbose ? `${describeTiers(routing)} (policy ${routing.version}), ` : ""}base ${queue.baseBranch}, checks ${gates.length > 0 ? gates.join(" && ") : "none verified on this machine"}`,
 		);
 		log(checks.note);
 		for (const warning of routing.priceWarnings) {
 			log(warning);
 		}
-		if (services.settingsManager.getDefaultServiceTier() === "priority") {
+		if (verbose && services.settingsManager.getDefaultServiceTier() === "priority") {
 			log(
 				"workers run at the standard service tier: priority processing (/fast) is for sessions someone is waiting on, and costs 2 to 2.5 times as much per token",
 			);
@@ -1666,7 +1682,7 @@ async function runForeground(
 		} else if (routing.oneModel) {
 			// D-20: said once per run.
 			log(
-				`routing is using one model: every task runs on ${model}, and the Decider is not consulted. Set models.tiers in settings to route tasks by size and risk`,
+				`every task runs on ${model}, and no planner is asked. Set models.tiers in settings to choose a model for each task by size and risk`,
 			);
 		}
 		await events.append({
@@ -1742,6 +1758,7 @@ async function runForeground(
 			},
 			signal: stop.signal,
 			log,
+			...(verbose ? { verbose: true } : {}),
 		});
 		if (sandboxImage) {
 			// A build left running when the process exits is lost, and the next run would start it again.
@@ -1758,7 +1775,7 @@ async function runForeground(
 		await events.append({ type: "run.finished", ...summary });
 		const why = `${describeStopReason(summary.stopReason, summary.providerLimit)}${summary.ceiling ? `: ${summary.ceiling}` : ""}`;
 		log(
-			`finished (${why}): ${summary.verified} verified, ${summary.parked} parked, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
+			`finished (${why}): ${summary.verified} verified, ${summary.parked} set aside, ${summary.retried} retried, ${summary.interrupted} interrupted${summary.paused ? ` (${summary.paused} paused)` : ""}, ${summary.cancelled ?? 0} cancelled, ${formatUsd(summary.costUsd)} spent`,
 		);
 		if (contract) {
 			// F6 (REPO-12): the task the person ran from the contract, as its attempt records left it.
@@ -2170,7 +2187,7 @@ function describeTask(task: Task): string {
 
 function formatAdded(task: Task, created: boolean): string {
 	if (!created) {
-		return `${task.id}  already in the queue (${task.status})  ${task.title}`;
+		return `${task.id}  already in the queue (${statusWord(task.status)})  ${task.title}`;
 	}
 	return `${task.id}  queued  ${task.priority}  ${task.title}${task.dependsOn ? `  (after ${task.dependsOn})` : ""}`;
 }

@@ -26,7 +26,7 @@ import type { AuthSelectorProvider } from "../src/modes/interactive/components/o
 import type { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
 import type { RelaySignInState } from "../src/modes/interactive/components/relay-sign-in.js";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.js";
-import type { OnboardingStep } from "../src/modes/interactive/onboarding-steps.js";
+import { firstRunPutOffLine, type OnboardingStep } from "../src/modes/interactive/onboarding-steps.js";
 import { RelaySignInDriver } from "../src/modes/interactive/relay-sign-in-flow.js";
 import { initTheme } from "../src/modes/interactive/theme/theme.js";
 import { countInto, stopCounting } from "./counts-helper.js";
@@ -309,7 +309,7 @@ describe("first run in the terminal: resume, settle, spend cap", () => {
 		await walkTo(first, "choose");
 		first.menu().handleInput("\x1b");
 		await expect(first.run).resolves.toBe(true);
-		expect(first.statuses.at(-1)).toContain("Setup put off. /login signs in to a model provider");
+		expect(first.statuses.at(-1)).toBe(firstRunPutOffLine(true));
 		expect(first.settings.getOnboardingShown()).toBe(true);
 		expect(savedStep()).toBeUndefined();
 

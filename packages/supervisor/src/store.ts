@@ -17,6 +17,7 @@ import {
 	type TaskPriority,
 	type TaskSource,
 } from "./types.js";
+import { statusWord, tryWord } from "./words.js";
 
 /** One attempt, and one retry with the gate output (D-11). */
 export const MAX_ATTEMPTS = 2;
@@ -327,7 +328,7 @@ export class QueueStore {
 		return this.mutate((queue) => {
 			const task = findTask(queue, id);
 			if (task.status !== "queued") {
-				throw new Error(`Task ${id} is ${task.status}; only a queued task can move.`);
+				throw new Error(`Task ${id} is ${statusWord(task.status)}; only a queued task can move.`);
 			}
 			if ("before" in to) {
 				if (to.before === id) {
@@ -373,7 +374,7 @@ export class QueueStore {
 			id,
 			(task) => {
 				if (task.status !== "queued") {
-					throw new Error(`Task ${id} is ${task.status}; only a queued task's brief can change.`);
+					throw new Error(`Task ${id} is ${statusWord(task.status)}; only a queued task's brief can change.`);
 				}
 				task.brief = text;
 			},
@@ -395,7 +396,7 @@ export class QueueStore {
 			(task) => {
 				if (task.status !== "queued" && task.status !== "parked" && task.status !== "running") {
 					throw new Error(
-						`Task ${id} is ${task.status}; only a queued, parked or running task's budgets can change.`,
+						`Task ${id} is ${statusWord(task.status)}; only the budgets of a task that is queued, running or set aside can change.`,
 					);
 				}
 				task.budgets = {
@@ -424,7 +425,9 @@ export class QueueStore {
 		return this.mutate((queue) => {
 			const original = findTask(queue, id);
 			if (original.status !== "queued" && original.status !== "parked") {
-				throw new Error(`Task ${id} is ${original.status}; only a queued or parked task can be split.`);
+				throw new Error(
+					`Task ${id} is ${statusWord(original.status)}; only a task that is queued or set aside can be split.`,
+				);
 			}
 			const quoted = original.brief
 				.split("\n")
@@ -495,7 +498,9 @@ export class QueueStore {
 					);
 				}
 				if (task.status !== "queued" && task.status !== "parked") {
-					throw new Error(`Task ${id} is ${task.status}; only a queued or parked task can be cancelled.`);
+					throw new Error(
+						`Task ${id} is ${statusWord(task.status)}; only a task that is queued or set aside can be cancelled.`,
+					);
 				}
 				task.status = "removed";
 				task.removedReason = text ? `cancelled by a person: ${text}` : "cancelled by a person";
@@ -525,7 +530,7 @@ export class QueueStore {
 		return this.mutate((queue) => {
 			const task = findTask(queue, id);
 			if (task.status !== "parked") {
-				throw new Error(`Task ${id} is ${task.status}; only a parked task can be retried.`);
+				throw new Error(`Task ${id} is ${statusWord(task.status)}; only a task that was set aside can be retried.`);
 			}
 			if (task.dependsOn !== undefined) {
 				const upstream = findTask(queue, task.dependsOn);
@@ -563,7 +568,7 @@ export class QueueStore {
 			id,
 			(task) => {
 				if (task.status !== "queued" && task.status !== "parked") {
-					throw new Error(`Task ${id} is ${task.status}; only a waiting task's priority can change.`);
+					throw new Error(`Task ${id} is ${statusWord(task.status)}; only a waiting task's priority can change.`);
 				}
 				task.priority = priority;
 			},
@@ -592,7 +597,7 @@ export class QueueStore {
 				task.updatedAt = now;
 				if (task.recoveries > MAX_RECOVERIES) {
 					task.status = "parked";
-					task.parkedReason = `runs stopped during attempt ${attempt} ${task.recoveries} times`;
+					task.parkedReason = `runs stopped during its ${tryWord(attempt)} ${task.recoveries} times`;
 					task.lastFailure = task.parkedReason;
 					task.finishedAt = now;
 					parked.push(structuredClone(task));

@@ -43,10 +43,10 @@ export function commandSucceeded(run: GateRun): boolean {
 export function formatGateFailure(report: GateReport): string {
 	const failed = report.runs.at(-1);
 	if (!failed) {
-		return "No gate ran.";
+		return "No check ran.";
 	}
 	const exit = failed.timedOut ? "timed out" : `exited ${failed.exitCode ?? "without a code"}`;
-	return `Gate \`${failed.command}\` ${exit}.\n\n${failed.output}`.trimEnd();
+	return `Check \`${failed.command}\` ${exit}.\n\n${failed.output}`.trimEnd();
 }
 
 /** Runs a shell command in its own process group, keeping only the tail of its output. */

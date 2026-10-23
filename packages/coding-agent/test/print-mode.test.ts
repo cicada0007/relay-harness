@@ -389,7 +389,7 @@ describe("runPrintMode", () => {
 		expect(session.prompt).not.toHaveBeenCalled();
 		expect(session.recordHostAutonomousContinuation).not.toHaveBeenCalled();
 		expect(errorSpy).toHaveBeenCalledWith(
-			"Autonomous quality gate still failing after attempt 4/3: not rerun: workspace unchanged since previous failed gate",
+			"Autonomous check still failing after 4 of 3 tries: not rerun: workspace unchanged since previous failed gate",
 		);
 	});
 
@@ -612,7 +612,7 @@ describe("runPrintMode", () => {
 		expect(session.prompt).not.toHaveBeenCalled();
 		expect(session.recordHostAutonomousContinuation).not.toHaveBeenCalled();
 		expect(errorSpy).toHaveBeenCalledWith(
-			"Autonomous quality gate still failing after attempt 1/3: exited 1; autonomous limit reached: maxContinuations reached (3/3)",
+			"Autonomous check still failing after 1 of 3 tries: exited 1; autonomous limit reached: maxContinuations reached (3/3)",
 		);
 	});
 
@@ -641,7 +641,7 @@ describe("runPrintMode", () => {
 
 		expect(exitCode).toBe(1);
 		expect(errorSpy).toHaveBeenCalledWith(
-			"Autonomous quality gate still failing after attempt 34/999: exited 1; autonomous limit reached: maxContinuations reached (999/999)",
+			"Autonomous check still failing after 34 of 999 tries: exited 1; autonomous limit reached: maxContinuations reached (999/999)",
 		);
 		expect(session.extensionRunner.emit).toHaveBeenCalledWith({ type: "session_shutdown", reason: "quit" });
 	});
@@ -670,7 +670,7 @@ describe("runPrintMode", () => {
 
 		expect(exitCode).toBe(1);
 		expect(errorSpy).toHaveBeenCalledWith(
-			"Autonomous quality gate still failing after attempt 34/999: exited 1; autonomous limit reached: maxTokens reached (2000000/2000000)",
+			"Autonomous check still failing after 34 of 999 tries: exited 1; autonomous limit reached: maxTokens reached (2000000/2000000)",
 		);
 	});
 
