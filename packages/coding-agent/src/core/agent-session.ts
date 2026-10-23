@@ -249,7 +249,7 @@ import {
 	personPresent,
 	spendGateRefusalLines,
 	spendGateWarning,
-	spendRunDecision,
+	spendRunVerdict,
 } from "./relay-account/spend.js";
 import { resolveConfigValue } from "./resolve-config-value.js";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.js";
@@ -4855,11 +4855,11 @@ export class AgentSession {
 	/** D-71: a new prompt from an SDK program, while the gate holds. Never asked of a session's own follow-ups. */
 	private _checkSpendGate(): void {
 		if (this._spendGate !== "auto") return;
-		const decision = spendRunDecision(personPresent(), this._agentDir ? { agentDir: this._agentDir } : {});
-		if (decision === "refuse") throw new SpendGateRefusal(spendGateRefusalLines().join("\n"));
-		if (decision === "warn" && !spendGateWarned) {
+		const verdict = spendRunVerdict(personPresent(), this._agentDir ? { agentDir: this._agentDir } : {});
+		if (verdict.decision === "refuse") throw new SpendGateRefusal(spendGateRefusalLines(verdict.rule).join("\n"));
+		if (verdict.decision === "warn" && !spendGateWarned) {
 			spendGateWarned = true;
-			process.stderr.write(`${spendGateWarning()}\n`);
+			process.stderr.write(`${spendGateWarning(verdict.rule)}\n`);
 		}
 	}
 

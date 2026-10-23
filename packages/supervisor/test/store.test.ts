@@ -233,7 +233,7 @@ describe("QueueStore", () => {
 		const recovered = await store.recoverInterrupted();
 
 		expect(recovered.requeued).toEqual([]);
-		expect(recovered.parked.map((task) => task.parkedReason)).toEqual(["runs stopped during attempt 1 3 times"]);
+		expect(recovered.parked.map((task) => task.parkedReason)).toEqual(["runs stopped during its first try 3 times"]);
 		const [task] = (await store.read()).tasks;
 		expect(task?.status).toBe("parked");
 		expect(task?.attempts).toBe(0);
@@ -286,7 +286,7 @@ describe("QueueStore", () => {
 		expect(retried.parkedReason).toBeUndefined();
 		expect(retried.finishedAt).toBeUndefined();
 		expect(retried.lastFailure).toBe("npm test failed\n\nA person sent the task back: The fixture is fixed");
-		await expect(store.retryTask(task.id)).rejects.toThrow("only a parked task can be retried");
+		await expect(store.retryTask(task.id)).rejects.toThrow("only a task that was set aside can be retried");
 		await expect(store.retryTask(task.id, { budgets: { turns: 0 } })).rejects.toThrow("positive whole number");
 	});
 
@@ -413,7 +413,7 @@ describe("QueueStore", () => {
 
 		await expect(store.splitTask(after.id, ["only one"])).rejects.toThrow("at least two parts");
 		await expect(store.splitTask(after.id, ["one", "  "])).rejects.toThrow("at least two parts");
-		await expect(store.splitTask(original.id, ["x", "y"])).rejects.toThrow("only a queued or parked task");
+		await expect(store.splitTask(original.id, ["x", "y"])).rejects.toThrow("only a task that is queued or set aside");
 	});
 
 	it("keeps the failing setup command a task was chosen to fix, and gives it to the last part of a split (REPO-06)", async () => {
@@ -522,7 +522,9 @@ describe("QueueStore", () => {
 			removedReason: "cancelled by a person: not needed",
 			finishedAt: 11,
 		});
-		await expect(store.cancelTask(waiting.id)).rejects.toThrow("only a queued or parked task can be cancelled");
+		await expect(store.cancelTask(waiting.id)).rejects.toThrow(
+			"only a task that is queued or set aside can be cancelled",
+		);
 		const { task: plain } = await store.addTask({ title: "Plain", brief: "Plain" });
 		expect((await store.cancelTask(plain.id)).removedReason).toBe("cancelled by a person");
 	});

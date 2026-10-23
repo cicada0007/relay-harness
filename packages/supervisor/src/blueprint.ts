@@ -499,7 +499,7 @@ export function parseBlueprintWithWarnings(text: string, source = BLUEPRINT_PATH
 				}
 			}
 		} else {
-			problems.push(`"junit" must be a mapping from a gate command to the JUnit file or folder it writes`);
+			problems.push(`"junit" must be a mapping from a check command to the JUnit file or folder it writes`);
 		}
 	}
 

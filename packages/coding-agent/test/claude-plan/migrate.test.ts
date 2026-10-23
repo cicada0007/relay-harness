@@ -209,7 +209,7 @@ describe("the removal notice and the Claude plan route", () => {
 			expect(adoption).toEqual({
 				moved: [
 					"default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
-					"decider tier: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
+					"models.tiers.decider: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
 				],
 			});
 			expect(settings.getDefaultProvider()).toBe(CLAUDE_PLAN_PROVIDER);
@@ -221,7 +221,7 @@ describe("the removal notice and the Claude plan route", () => {
 			// Recorded, so a later start does not move or ask again.
 			expect(existsSync(join(agentDir, CLAUDE_PLAN_REMAP_ASKED_FILE))).toBe(true);
 			expect(describeClaudePlanSwitchRemap(adoption.moved)).toBe(
-				"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; decider tier: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
+				"Saved model choices now use your Claude plan: default model: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5; models.tiers.decider: anthropic/claude-opus-5-5 -> claude-plan/claude-opus-5-5",
 			);
 		});
 

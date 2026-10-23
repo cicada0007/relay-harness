@@ -705,7 +705,7 @@ describe("relay panel server", () => {
 			body: {},
 		});
 		expect(retry.status).toBe(400);
-		expect(retry.text).toContain("only a parked task can be retried");
+		expect(retry.text).toContain("only a task that was set aside can be retried");
 		const running = await send(port, "DELETE", `/api/queues/${QUEUE_KEY}/tasks/t0002`, { headers: writes() });
 		expect(running.status).toBe(400);
 		expect(await api("POST", `queues/${QUEUE_KEY}/stop`)).toEqual({ pid: null });

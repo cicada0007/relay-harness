@@ -148,7 +148,7 @@ async function runPrintModeWithConnectionInternal(
 				? `; autonomous limit reached: ${describeAutonomousLimit(autonomousStatus, autonomousLimit)}`
 				: "";
 			console.error(
-				`Autonomous quality gate still failing after attempt ${latestAutonomousGateAttempt(autonomousStatus)}/${autonomousStatus.gates.maxRetries}: ${autonomousStatus.lastGateFailure.exitText}${limitText}`,
+				`Autonomous check still failing after ${latestAutonomousGateAttempt(autonomousStatus)} of ${autonomousStatus.gates.maxRetries} tries: ${autonomousStatus.lastGateFailure.exitText}${limitText}`,
 			);
 			exitCode = 1;
 		} else if (autonomousStatus.enabled && autonomousStatus.gates.commands.length === 0 && autonomousLimit) {

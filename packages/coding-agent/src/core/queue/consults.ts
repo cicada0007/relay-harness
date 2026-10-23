@@ -105,11 +105,11 @@ export class TaskConsults {
 		};
 		if (access.budget.exhausted) {
 			request.onEvent?.({ ...requested, skipped: "budget" });
-			log?.(`${task.id} did not consult the Decider (${reason}): its budget is used up`);
+			log?.(`${task.id} did not ask the planner (${reason}): its budget is used up`);
 			return undefined;
 		}
 		request.onEvent?.(requested);
-		log?.(`${task.id} consults the Decider at turn ${input.turn}: ${input.why}`);
+		log?.(`${task.id} asks the planner at turn ${input.turn}: ${input.why}`);
 		const changes = await describeTaskChanges(request.cwd, request.base, signal);
 		const answer = await consultDecider(
 			{
@@ -140,8 +140,8 @@ export class TaskConsults {
 		});
 		log?.(
 			answer.value
-				? `${task.id}: the Decider says ${answer.value.direction}${answer.value.instructions ? `: ${answer.value.instructions}` : ""}`
-				: `${task.id}: the Decider's answer could not be used: ${answer.error ?? "no answer"}`,
+				? `${task.id}: the planner says ${answer.value.direction}${answer.value.instructions ? `: ${answer.value.instructions}` : ""}`
+				: `${task.id}: the planner's answer could not be used: ${answer.error ?? "no answer"}`,
 		);
 		return answer.value;
 	}

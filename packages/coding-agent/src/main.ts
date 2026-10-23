@@ -98,13 +98,16 @@ import {
 	trustProjectCode,
 } from "./core/project-trust.js";
 import { cachedPlan, refreshPlanIfStale } from "./core/relay-account/plan.js";
+import { signInFirstEnabled } from "./core/relay-account/sign-in-first.js";
 import {
 	backfillSpendOnce,
+	noteSignInFirst,
 	personPresent,
+	readSpendLedger,
 	SPEND_GATE_EXIT_CODE,
 	spendGateRefusalLines,
 	spendGateWarning,
-	spendRunDecision,
+	spendRunVerdict,
 } from "./core/relay-account/spend.js";
 import { reportSessionUsageInBackground } from "./core/relay-account/usage.js";
 import type { CreateAgentSessionOptions } from "./core/sdk.js";
@@ -1291,19 +1294,35 @@ export async function main(args: string[], options?: MainOptions) {
 	time("runMigrations");
 
 	const agentDir = getAgentDir();
+	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
+	const firstRunSettled = startupSettingsManager.getOnboardingShown();
+	// D-81: sign in first, off unless switched on. Whether this machine used Relay before is read before anything this
+	// start does: the ledger as it was, and the backfill's past sessions.
+	const signInFirst = appMode !== "daemon" && signInFirstEnabled();
+	const ledgerAtStart = signInFirst ? readSpendLedger(agentDir) : undefined;
 	// D-71: the one-time count of past sessions, in the background, and the gate for runs that are not a chat. A chat
 	// asks it on each new prompt; ACP asks it on each prompt from the editor.
 	const backfill = appMode !== "daemon" ? backfillSpendOnce({ agentDir }).catch(() => undefined) : undefined;
+	const signInFirstNoted = signInFirst
+		? backfill?.then((past) =>
+				noteSignInFirst({
+					agentDir,
+					usedBefore: firstRunSettled || (ledgerAtStart?.totalUsd ?? 0) > 0 || (past?.addedUsd ?? 0) > 0,
+				}),
+			)
+		: undefined;
 	if (appMode === "daemon") setCountsProcessRole("daemon");
 	if (appMode === "print" || appMode === "json" || appMode === "rpc") {
-		const decision = spendRunDecision(appMode === "rpc" ? false : personPresent(), { agentDir });
-		if (decision === "refuse") {
-			for (const line of spendGateRefusalLines()) console.error(line);
+		// The first run on a machine settles its place under sign in first before it is asked; the backfill behind it
+		// runs once ever, for a few seconds at most.
+		if (signInFirstNoted) await signInFirstNoted;
+		const verdict = spendRunVerdict(appMode === "rpc" ? false : personPresent(), { agentDir });
+		if (verdict.decision === "refuse") {
+			for (const line of spendGateRefusalLines(verdict.rule)) console.error(line);
 			process.exit(SPEND_GATE_EXIT_CODE);
 		}
-		if (decision === "warn") console.error(spendGateWarning());
+		if (verdict.decision === "warn") console.error(spendGateWarning(verdict.rule));
 	}
-	const startupSettingsManager = SettingsManager.create(cwd, agentDir);
 	// A client of the daemon reads how its person pays with a registry of its own, made only when a day is counted.
 	let payRegistry: ModelRegistry | undefined;
 	configureUsageCounts({
@@ -1316,7 +1335,6 @@ export async function main(args: string[], options?: MainOptions) {
 			)),
 	});
 	// D-72: relay.hello and the spend milestone already behind this machine, once ever, after the backfill settled.
-	const firstRunSettled = startupSettingsManager.getOnboardingShown();
 	void backfill?.then(() => establishCountsBaseline(firstRunSettled));
 	reportDiagnostics(collectSettingsDiagnostics(startupSettingsManager, "startup session lookup"));
 	if (appMode !== "interactive") {

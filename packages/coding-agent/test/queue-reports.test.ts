@@ -65,7 +65,7 @@ describe("formatQueueStatus", () => {
 		});
 
 		expect(lines).toEqual([
-			"Queue for acme/lib: 1 running, 2 queued, 1 verified, 1 parked  ·  run in progress (pid 4242)",
+			"Queue for acme/lib: 1 running, 2 queued, 1 verified, 1 set aside  ·  run in progress (pid 4242)",
 			"  running          t0003 Add a capitalize helper on relay/add-a-capitalize-helper",
 			"  last run report  /queues/acme/lib/reports/2026-09-16-run-r1.md",
 		]);
