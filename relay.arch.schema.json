@@ -728,6 +728,122 @@
 			"additionalProperties": false,
 			"description": "How the adapter fits each queue task (D-92). Every relay.arch from version 3 on has it; an older one, read by relay arch diff, does not."
 		},
+		"workflows": {
+			"type": "object",
+			"required": [
+				"limits",
+				"templates"
+			],
+			"properties": {
+				"limits": {
+					"type": "object",
+					"required": [
+						"maxRunUsd",
+						"minRunUsd",
+						"maxTurns",
+						"minTurns",
+						"maxTasks",
+						"improveAfterRuns",
+						"defaultPoll"
+					],
+					"properties": {
+						"maxRunUsd": {
+							"type": "number",
+							"exclusiveMinimum": 0,
+							"description": "The most one run may spend, in US dollars."
+						},
+						"minRunUsd": {
+							"type": "number",
+							"exclusiveMinimum": 0,
+							"description": "The least an improvement may lower a run's budget to, in US dollars."
+						},
+						"maxTurns": {
+							"type": "integer",
+							"minimum": 1,
+							"description": "The most turns a task's attempt may be given."
+						},
+						"minTurns": {
+							"type": "integer",
+							"minimum": 1,
+							"description": "The fewest turns an improvement may leave."
+						},
+						"maxTasks": {
+							"type": "integer",
+							"minimum": 1,
+							"description": "The most tasks one run may add."
+						},
+						"improveAfterRuns": {
+							"type": "integer",
+							"minimum": 1,
+							"description": "Finished runs of one version of a workflow before Relay may propose a change to it."
+						},
+						"defaultPoll": {
+							"type": "string",
+							"description": "How often an issue-label workflow looks for new issues when its file does not say."
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. What every workflow, and every change Relay proposes to one, is held to (D-97)."
+				},
+				"templates": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"name",
+							"trigger",
+							"words",
+							"file",
+							"symbol",
+							"chars",
+							"sha256"
+						],
+						"properties": {
+							"name": {
+								"type": "string"
+							},
+							"trigger": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "manual"
+									},
+									{
+										"type": "string",
+										"const": "schedule"
+									},
+									{
+										"type": "string",
+										"const": "issue-label"
+									}
+								]
+							},
+							"words": {
+								"type": "string"
+							},
+							"file": {
+								"type": "string"
+							},
+							"symbol": {
+								"type": "string"
+							},
+							"chars": {
+								"type": "integer",
+								"minimum": 0
+							},
+							"sha256": {
+								"type": "string",
+								"pattern": "^[0-9a-f]{64}$"
+							}
+						},
+						"additionalProperties": false
+					},
+					"description": "Read from the code: the generator writes it, and the checker fails when the code says otherwise. The built-in workflow templates. The central improvement loop may propose changes to these; a person's own workflow files are theirs, changed only by their Keep."
+				}
+			},
+			"additionalProperties": false,
+			"description": "Saved workflows (D-97). Every relay.arch from the version that added them has it; an older one, read by relay arch diff, does not."
+		},
 		"topology": {
 			"type": "array",
 			"items": {

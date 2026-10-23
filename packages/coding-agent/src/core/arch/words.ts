@@ -81,6 +81,24 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		"  What it cannot see yet:",
 		...selfModel.blindSpots.map((spot) => `    ${spot.what}: ${spot.why}`),
 		...adapterWords(arch),
+		...workflowWords(arch),
+	];
+}
+
+/** Saved workflows' limits and templates (D-97), for a relay.arch that has them. */
+function workflowWords({ workflows }: RelayArch): string[] {
+	if (!workflows) return [];
+	const { limits } = workflows;
+	return [
+		"",
+		"Saved workflows (D-97)",
+		`  A run spends at most $${limits.maxRunUsd} and adds at most ${count(limits.maxTasks, "task")}; a task's attempt has at most ${count(limits.maxTurns, "turn")}.`,
+		`  After ${count(limits.improveAfterRuns, "finished run")} of one version of a workflow, Relay may propose a change to it, never past these limits, and only the person's Keep applies it.`,
+		`  An issue-label workflow looks for new issues ${limits.defaultPoll} unless its file says otherwise.`,
+		"  Templates (the central loop may change these, never a person's own files):",
+		...workflows.templates.map(
+			(template) => `    ${template.name}: ${template.words} ${template.trigger}, ${shortHash(template.sha256)}`,
+		),
 	];
 }
 
@@ -136,6 +154,10 @@ const LABELS: Record<string, string> = {
 	"budgets.tokensPerAttempt": "Tokens an attempt",
 	"selfModel.minSamples": "Finished tasks before Relay says how well it does a kind",
 	adapter: "The adapter's rules",
+	workflows: "Saved workflows",
+	"workflows.templates": "Workflow template",
+	"workflows.limits.maxRunUsd": "The most a workflow run may spend",
+	"workflows.limits.improveAfterRuns": "Finished runs before Relay proposes a change to a workflow",
 	"adapter.lowPassRate": "The pass rate below which the adapter moves a task up",
 	"adapter.highPassRate": "The pass rate from which the adapter skips the Decider's look at done",
 	"adapter.tightBudgetShare": "The share of a task's limit that makes its budget tight",

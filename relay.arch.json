@@ -1,8 +1,8 @@
 {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 4,
-	"hash": "5757b2f2a3d0b421b5444b4fb9989dd75d6f91722c4425afdbe9f9e0273b9481",
+	"version": 5,
+	"hash": "4c41d8debee133809bfdd8dd053576dffe716bcf37aeb653a44255bea5964593",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -484,6 +484,26 @@
 				"sha256": "6efce79179bad06abd43683030bf224bea08a3e6eaf8d57e5f0cf37d6b291fe1"
 			},
 			{
+				"id": "workflow-run",
+				"decision": "D-97",
+				"words": "A saved workflow's run reads its file again and adds an ordinary queue plan whose tasks name the workflow: a request planned by the Decider, tasks as written, or the open issues with its label not in the queue yet. Its budget, added checks and draft setting go on every task; a fire for a trigger the file no longer has does nothing.",
+				"code": {
+					"file": "packages/coding-agent/src/core/workflows/run.ts",
+					"symbol": "runWorkflow"
+				},
+				"sha256": "7b5c6e479f35fb3c89e5b0304d2dbd36880ca697d5b01a5a0e226716ce35c11f"
+			},
+			{
+				"id": "workflow-improve",
+				"decision": "D-97",
+				"words": "After enough finished runs of one version of a workflow file, Relay may propose one change to it from their outcomes, within relay.arch's limits: run less often, add a step or ask for a check its tasks keep failing, or raise or lower its budget. Only the person's Keep applies it, to that version of the file.",
+				"code": {
+					"file": "packages/coding-agent/src/core/workflows/improve.ts",
+					"symbol": "proposeChange"
+				},
+				"sha256": "8b42a36869b072ad377d8eb46c18030418fe72a6da0e01317852dc8de8392298"
+			},
+			{
 				"id": "plan-chain",
 				"decision": "D-62",
 				"words": "Planned tasks that change the same file are put on one line, each building on the one before, so their branches merge cleanly.",
@@ -549,6 +569,46 @@
 			"requestCheck": true,
 			"deciderAtDone": true
 		}
+	},
+	"workflows": {
+		"limits": {
+			"maxRunUsd": 50,
+			"minRunUsd": 0.5,
+			"maxTurns": 400,
+			"minTurns": 10,
+			"maxTasks": 20,
+			"improveAfterRuns": 5,
+			"defaultPoll": "every 1h"
+		},
+		"templates": [
+			{
+				"name": "nightly",
+				"trigger": "schedule",
+				"words": "Every night: triage and fix the new open issues with a label.",
+				"file": "packages/coding-agent/src/core/workflows/templates.ts",
+				"symbol": "NIGHTLY_TEMPLATE",
+				"chars": 628,
+				"sha256": "1a14b3423d07cd1ddbcfea56d961c8038ff79bbd5dc6c8fe0992643a0ffd5410"
+			},
+			{
+				"name": "weekly",
+				"trigger": "schedule",
+				"words": "Every week: update the dependencies and keep the checks passing.",
+				"file": "packages/coding-agent/src/core/workflows/templates.ts",
+				"symbol": "WEEKLY_TEMPLATE",
+				"chars": 714,
+				"sha256": "776e18266a4f7d1c12834df99dee2eaf452507473396014bc39cb09cc6754b7a"
+			},
+			{
+				"name": "on-label",
+				"trigger": "issue-label",
+				"words": "When an issue gets a label: fix the bug it describes, test first.",
+				"file": "packages/coding-agent/src/core/workflows/templates.ts",
+				"symbol": "ON_LABEL_TEMPLATE",
+				"chars": 513,
+				"sha256": "f36f97e65e4d31a67408cd0b7d850a0f5a21fa3c1099d9edfa3545c71de2f36f"
+			}
+		]
 	},
 	"topology": [
 		{

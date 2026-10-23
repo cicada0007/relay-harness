@@ -55,6 +55,7 @@ import { getGlobalHarnessStateDir } from "../core/refinement/refinement.js";
 import { buildSelfRecord, type SelfMemory } from "../core/self/self-record.js";
 import { deleteSharedLessons, setSharing, shareLessons } from "../core/teaching/share.js";
 import { teachingEnabled } from "../core/teaching/switch.js";
+import { workflowsEnabled } from "../core/workflows/switch.js";
 import type {
 	ControlCommandView,
 	PanelArtifactView,
@@ -131,6 +132,7 @@ import { attemptStates } from "./task-sessions.js";
 import { taskUsageOf } from "./timeline.js";
 import { computeUsage, usageQuery } from "./usage.js";
 import { type WindowServices, windowModelOf, windowRoute } from "./window-routes.js";
+import { decideWorkflowChange } from "./workflows-view.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DONE_WINDOW_MS = 7 * DAY_MS;
@@ -1224,6 +1226,21 @@ async function learningRoute(services: RouteServices, method: string, rest: stri
 				rest[0] === "keep" ? keepProposal(harnessDir, id) : forgetProposal(harnessDir, id),
 			);
 			await audit.append(`learning.${rest[0]}`, id, { key: lesson.key, status: lesson.status });
+			return view();
+		}
+		// D-97: Keep and Forget on one line of a change Relay proposes to a saved workflow. Only while they are switched on.
+		case "keep-workflow":
+		case "forget-workflow": {
+			if (!workflowsEnabled()) throw new HttpError(404, "Not found.");
+			const key = text(body.queue, "queue");
+			const id = text(body.id, "id");
+			const dir = state.queueDir(key);
+			const file = dir ? await state.readQueueFile(key) : undefined;
+			if (!dir || !file?.repo?.path) throw new HttpError(404, "No such queue.");
+			const decided = await refusedAsync(async () =>
+				decideWorkflowChange(agentDir, dir, file, id, rest[0] === "keep-workflow"),
+			);
+			await audit.append(`learning.${rest[0]}`, id, { queue: key, workflow: decided.workflow, kind: decided.kind });
 			return view();
 		}
 		// D-94: "Share what Relay learned". Only while teaching is switched on; the person's own yes, a send, a delete.

@@ -298,6 +298,69 @@ export const RelayArchSchema = Type.Object(
 				},
 			),
 		),
+		workflows: Type.Optional(
+			Type.Object(
+				{
+					limits: Type.Object(
+						{
+							maxRunUsd: Type.Number({
+								exclusiveMinimum: 0,
+								description: "The most one run may spend, in US dollars.",
+							}),
+							minRunUsd: Type.Number({
+								exclusiveMinimum: 0,
+								description: "The least an improvement may lower a run's budget to, in US dollars.",
+							}),
+							maxTurns: Type.Integer({
+								minimum: 1,
+								description: "The most turns a task's attempt may be given.",
+							}),
+							minTurns: Type.Integer({ minimum: 1, description: "The fewest turns an improvement may leave." }),
+							maxTasks: Type.Integer({ minimum: 1, description: "The most tasks one run may add." }),
+							improveAfterRuns: Type.Integer({
+								minimum: 1,
+								description:
+									"Finished runs of one version of a workflow before Relay may propose a change to it.",
+							}),
+							defaultPoll: Type.String({
+								description:
+									"How often an issue-label workflow looks for new issues when its file does not say.",
+							}),
+						},
+						{
+							additionalProperties: false,
+							description: `${SET_HERE} What every workflow, and every change Relay proposes to one, is held to (D-97).`,
+						},
+					),
+					templates: Type.Array(
+						Type.Object(
+							{
+								name: Type.String(),
+								trigger: Type.Union([
+									Type.Literal("manual"),
+									Type.Literal("schedule"),
+									Type.Literal("issue-label"),
+								]),
+								words: Type.String(),
+								file: Type.String(),
+								symbol: Type.String(),
+								chars: Type.Integer({ minimum: 0 }),
+								sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+							},
+							{ additionalProperties: false },
+						),
+						{
+							description: `${FROM_CODE} The built-in workflow templates. The central improvement loop may propose changes to these; a person's own workflow files are theirs, changed only by their Keep.`,
+						},
+					),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"Saved workflows (D-97). Every relay.arch from the version that added them has it; an older one, read by relay arch diff, does not.",
+				},
+			),
+		),
 		topology: Type.Array(Role, { description: "Who does what, on which tier, with which prompts." }),
 		selfModel: Type.Object(
 			{
@@ -318,3 +381,4 @@ export type RelayArchPrompt = RelayArch["prompts"][number];
 export type RelayArchRule = RelayArch["queue"]["rules"][number];
 export type RelayArchBlindSpot = RelayArch["selfModel"]["blindSpots"][number];
 export type RelayArchAdapter = NonNullable<RelayArch["adapter"]>;
+export type RelayArchWorkflows = NonNullable<RelayArch["workflows"]>;

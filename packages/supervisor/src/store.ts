@@ -16,6 +16,7 @@ import {
 	type TaskBudgets,
 	type TaskPriority,
 	type TaskSource,
+	type TaskWorkflow,
 } from "./types.js";
 import { statusWord, tryWord } from "./words.js";
 
@@ -61,6 +62,8 @@ export interface NewTask {
 	fixes?: CommandToFix;
 	/** A new project's set-up task (D-84). */
 	setsUp?: boolean;
+	/** D-97: the saved workflow whose run adds it. */
+	workflow?: TaskWorkflow;
 }
 
 export interface AddedTask {
@@ -184,6 +187,7 @@ export class QueueStore {
 				...(input.planId ? { planId: input.planId } : {}),
 				...(fixes ? { fixes } : {}),
 				...(input.setsUp === true ? { setsUp: true } : {}),
+				...(input.workflow ? { workflow: structuredClone(input.workflow) } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
@@ -473,6 +477,8 @@ export class QueueStore {
 					...(last && fixes ? { fixes } : {}),
 					// D-84: the last part's commit holds every part, so it is the one Relay's setup checks.
 					...(last && original.setsUp === true ? { setsUp: true } : {}),
+					// D-97: every part is the workflow run's, held to its checks and opened as it asks.
+					...(original.workflow ? { workflow: structuredClone(original.workflow) } : {}),
 					createdAt: now,
 					updatedAt: now,
 				};
