@@ -6,6 +6,7 @@ export {
 	ActionsCheckRunner,
 	type ActionsCheckRunnerOptions,
 } from "./actions-runner.js";
+export { adaptable, adaptationReasons, describeAdaptation } from "./adaptation.js";
 export {
 	addTestGate,
 	BLUEPRINT_PATH,

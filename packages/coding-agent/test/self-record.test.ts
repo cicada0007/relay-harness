@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { ModelWatch } from "../src/core/model-watch.js";
 import { type HarnessState, saveHarnessState } from "../src/core/refinement/refinement.js";
 import { buildSelfRecord, SelfMemory, type SelfSources } from "../src/core/self/self-record.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
@@ -643,6 +644,26 @@ describe("Relay's self record (D-77)", () => {
 			source: tildePath(join(dir, "queue.json")),
 			at: 1_000,
 		});
+	});
+
+	it("names the new models that wait for the exam only while model watch is on (D-93)", async () => {
+		const repo = join(root, "watching");
+		gitRepo(repo);
+		const watch = ModelWatch.forAgentDir(agentDir);
+		watch.observe(["anthropic/claude-sonnet-5-5"], 1);
+		watch.observe(["anthropic/claude-sonnet-6"], 2);
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "test-key" } }));
+
+		const off = await buildSelfRecord(repo, sources({ modelWatch: false }));
+		expect(off.models).toBeUndefined();
+
+		const on = await buildSelfRecord(repo, sources({ modelWatch: true }));
+		expect(on.models?.waiting.map((entry) => entry.words)).toEqual([
+			"New model: anthropic/claude-sonnet-6. Relay will use it after it passes the exam.",
+		]);
+		expect(on.models?.passed).toEqual([]);
+		expect(on.models?.source).toContain(tildePath(join(agentDir, "model-watch.json")));
+		expect(on.unread.some((gap) => gap.parts.includes("models"))).toBe(false);
 	});
 
 	it("refuses a path git does not place in a repository", async () => {

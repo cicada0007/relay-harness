@@ -2,8 +2,9 @@
  * EVERY QUEUE TASK RUNS ON THE RELEASE IT STARTED WITH (D-88): the v6 "running release = base + overlay, pinned at task
  * start".
  *
- * A task's first attempt names the release it runs on: Relay's version and build, the model catalogue this process
- * loaded, and the lessons its sessions are given. The supervisor keeps that on the task (`Task.release`), with the
+ * A task's first attempt names the release it runs on: Relay's version and build, the relay.arch it was built with
+ * (D-91), the model catalogue this process loaded, and the lessons its sessions are given, as the learning gate's
+ * `listActiveLessons` lists them (D-90). The supervisor keeps that on the task (`Task.release`), with the
  * lessons themselves in `<queue>/lessons/<sha256>.json`, and checks every later attempt against it: a retry (D-11), and
  * an attempt a stopped run resumes (D-40).
  *
@@ -22,10 +23,20 @@ import type { Api, Model } from "@relay/ai";
 import type { PinnedModelEntry, ReleaseCheck, ReleasePinning, Task, TaskRelease } from "@relay/supervisor";
 import { APP_NAME, getAgentDir, VERSION } from "../../config.js";
 import { getDaemonRuntimeIdentity } from "../../modes/daemon/daemon-runtime-identity.js";
+import { relayArch } from "../arch/arch.js";
 import { CLAUDE_PLAN_PROVIDER } from "../claude-plan/provider.js";
+import { lessonHash, canonicalJson as lessonJson, lessonKey } from "../learning/hash.js";
+import type { ActiveLesson } from "../learning/proposals.js";
 import { getModelCatalogCachePath, loadModelCatalog, type ModelCatalogView } from "../model-catalog-cache.js";
-import { type LearningMode, LearningStoreGate, learningMode } from "../refinement/learning-mode.js";
-import { getGlobalHarnessStateDir, type HarnessState } from "../refinement/refinement.js";
+import { type LearningMode, learningMode } from "../refinement/learning-mode.js";
+import { listActiveLessons } from "../refinement/learning-store.js";
+import {
+	emptyHarnessState,
+	getGlobalHarnessStateDir,
+	type HarnessState,
+	loadHarnessState,
+	type RefinementKind,
+} from "../refinement/refinement.js";
 
 /** What the switch is when RELAY_PIN_TASK_RELEASE does not say. Off until the founders turn it on. */
 export const PIN_TASK_RELEASE_DEFAULT = false;
@@ -55,6 +66,12 @@ export function runningRelease(env: NodeJS.ProcessEnv = process.env): RunningRel
 	return { version: VERSION, build: getDaemonRuntimeIdentity(env).buildId };
 }
 
+/** The relay.arch this Relay was built with (D-91), as a release names it: its version and hash. */
+export function runningArch(): NonNullable<TaskRelease["arch"]> {
+	const arch = relayArch();
+	return { version: arch.version, hash: arch.hash };
+}
+
 /** The model catalogue a process has loaded, as a release names it: the bundled one alone, or with its download. */
 export function catalogIdentity(view: ModelCatalogView): TaskRelease["catalog"] {
 	return {
@@ -74,69 +91,78 @@ export interface LessonsSnapshot {
 	version: 1;
 	/** SHA-256 of `state` as canonical JSON: everything given, and the file's name. */
 	sha256: string;
-	/** The lessons' hash as `listActiveLessons` gives it (`activeLessonsHash`). */
+	/** The lessons' hash as `listActiveLessons` gives it. */
 	hash: string;
 	mode: LearningMode;
-	/** `kind:id` of each lesson, the store's own ids, in `listActiveLessons`'s order. */
+	/** `kind:id` of each lesson, the store's own ids, as `listActiveLessons` lists them. */
 	ids: string[];
-	/** The global harness state as a session in `mode` reads it: entries and recent refinements. */
+	/** The global harness state as a session in `mode` reads it: the listed lessons and recent refinements. */
 	state: HarnessState;
 }
 
-/** The global lessons a session in `mode` would be given now, read through the same gate a session reads them through. */
-export function lessonsSnapshot(mode: LearningMode, agentDir: string = getAgentDir()): LessonsSnapshot {
-	const state = new LearningStoreGate(mode).load(getGlobalHarnessStateDir(agentDir), "global");
-	const active = activeLessonsHash(state);
-	return {
-		version: 1,
-		sha256: sha256(canonicalJson(state)),
-		hash: active.hash,
-		mode,
-		ids: active.lessons.map((lesson) => lesson.key),
-		state,
-	};
-}
+/**
+ * The hash of no lessons, as `listActiveLessons` names an empty set: `core/learning`'s hash over an empty list of
+ * `[id, hash]`. What an `off` session is pinned to, since it is given nothing (TEAM-15).
+ */
+export const NO_LESSONS_HASH = lessonHash({ kind: "memory", id: "lessons", title: "", content: lessonJson([]) });
+
+const LESSON_KINDS: readonly RefinementKind[] = ["prompt", "memory", "skill", "subagent"];
+
+/** How many times the store is read before a snapshot gives up on lessons that keep changing under it. */
+const SNAPSHOT_READS = 3;
 
 /**
- * THE LESSONS' HASH AS THE LEARNING GATE NAMES IT (D-90's `listActiveLessons`, PR #216, not on main yet): each lesson's
- * hash over what it tells a session (kind, id, title, content, path, reference, arguments), then one over the list of
- * `[kind:id, hash]` in key order. Computed the same way here, so a pin and `listActiveLessons` agree on the same lessons;
- * once #216 is merged, the snapshot should take its ids and hash from `listActiveLessons` instead.
+ * The global lessons a session in `mode` would be given now: the ones the learning gate's `listActiveLessons` lists
+ * (D-90), with its ids and hash. With the gate on, a held or expired lesson is not among them, so it is not pinned. The
+ * snapshot keeps each listed lesson as the store holds it, and the store's recent refinements.
  */
-export function activeLessonsHash(state: HarnessState): {
-	lessons: Array<{ key: string; hash: string }>;
-	hash: string;
-} {
-	const lessons = Object.entries(state.entries).flatMap(([kind, records]) =>
-		Object.entries(records).map(([id, entry]) => ({
-			key: `${kind}:${id}`,
-			hash: lessonHash({ ...entry, kind, id }),
-		})),
-	);
-	lessons.sort((left, right) => left.key.localeCompare(right.key));
-	const text = canonicalJson(lessons.map((lesson) => [lesson.key, lesson.hash]));
-	return { lessons, hash: lessonHash({ kind: "memory", id: "lessons", title: "", content: text }) };
+export async function lessonsSnapshot(mode: LearningMode, agentDir: string = getAgentDir()): Promise<LessonsSnapshot> {
+	if (mode === "off") {
+		return snapshotOf(mode, emptyHarnessState(), [], NO_LESSONS_HASH);
+	}
+	const dir = getGlobalHarnessStateDir(agentDir);
+	for (let read = 1; ; read++) {
+		const active = await listActiveLessons(agentDir);
+		const state = onlyListed(loadHarnessState(dir, "global"), active.lessons);
+		// A lesson that changed between the two reads is not the one listed, so both are read again.
+		if (lessonCount(state) === active.lessons.length) {
+			return snapshotOf(
+				mode,
+				state,
+				active.lessons.map((lesson) => lesson.key),
+				active.hash,
+			);
+		}
+		if (read >= SNAPSHOT_READS) {
+			throw new Error("the lessons kept changing while Relay read them");
+		}
+	}
 }
 
-function lessonHash(entry: {
-	kind: string;
-	id: string;
-	title: string;
-	content: string;
-	path?: string;
-	reference?: Record<string, unknown>;
-	arguments?: Record<string, unknown>;
-}): string {
-	const text = canonicalJson({
-		kind: entry.kind,
-		id: entry.id,
-		title: entry.title,
-		content: entry.content,
-		path: entry.path ?? "general",
-		reference: entry.reference ?? {},
-		arguments: entry.arguments ?? {},
-	});
-	return `sha256:${sha256(text)}`;
+function snapshotOf(mode: LearningMode, state: HarnessState, ids: string[], hash: string): LessonsSnapshot {
+	return { version: 1, sha256: sha256(canonicalJson(state)), hash, mode, ids, state };
+}
+
+/** The store with only the listed lessons in it, each still the content it was listed with. */
+function onlyListed(stored: HarnessState, listed: readonly ActiveLesson[]): HarnessState {
+	const hashes = new Map(listed.map((lesson) => [lesson.key, lesson.hash]));
+	const kept: HarnessState = {
+		schema: stored.schema,
+		entries: { prompt: {}, memory: {}, skill: {}, subagent: {} },
+		refinements: stored.refinements,
+	};
+	for (const kind of LESSON_KINDS) {
+		for (const [id, entry] of Object.entries(stored.entries[kind])) {
+			if (hashes.get(lessonKey(kind, id)) === lessonHash({ ...entry, kind, id })) {
+				kept.entries[kind][id] = entry;
+			}
+		}
+	}
+	return kept;
+}
+
+function lessonCount(state: HarnessState): number {
+	return LESSON_KINDS.reduce((total, kind) => total + Object.keys(state.entries[kind]).length, 0);
 }
 
 export function pinnedLessonsPath(queueDir: string, sha: string): string {
@@ -275,13 +301,15 @@ export class QueueReleasePinning implements ReleasePinning {
 		const running = this.running();
 		const view = this.catalogue();
 		const catalog = catalogIdentity(view);
-		const lessons = lessonsSnapshot(learningMode(task.learningArm), this.agentDir);
+		const arch = runningArch();
+		const lessons = await lessonsSnapshot(learningMode(task.learningArm), this.agentDir);
 		writeLessonsSnapshot(this.options.queueDir, lessons);
 		const model = task.route ? pinnedModelEntry(view, task.route.model) : undefined;
 		return {
-			id: sha256(canonicalJson({ ...running, catalog, lessons: lessons.sha256 })).slice(0, 12),
+			id: sha256(canonicalJson({ ...running, arch, catalog, lessons: lessons.sha256 })).slice(0, 12),
 			version: running.version,
 			build: running.build,
+			arch,
 			catalog,
 			lessons: { count: lessons.ids.length, sha256: lessons.sha256, hash: lessons.hash, mode: lessons.mode },
 			...(model ? { model } : {}),

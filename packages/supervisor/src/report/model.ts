@@ -48,6 +48,11 @@ export interface ReportData {
 	/** Tasks still queued or running when the run ended, which it never started. */
 	waiting: WaitingTask[];
 	timeline: DatedLine[];
+	/**
+	 * Models the catalogue added for a provider this machine has connected, which routing waits to use until they pass
+	 * the exam (D-93). Only while model watch is on: the run's start records them.
+	 */
+	newModels?: string[];
 }
 
 /**
@@ -131,12 +136,16 @@ export interface ReportTask {
 	learning: LearningEntry[];
 	/** The Relay release the task was pinned to (D-88), while the pinning is enforced. */
 	release?: ReportRelease;
+	/** How the adapter fitted the task, each choice with its reason (D-92), while the adapter is on. */
+	adaptation?: string[];
 }
 
 /** The release a task was pinned to (D-88), as the report's Release line names it. */
 export interface ReportRelease {
 	version: string;
 	build: string;
+	/** relay.arch's version and SHA-256 (D-91), when the pin names them. */
+	arch?: { version: number; hash: string };
 	lessons: number;
 	/** `sha256:…`, as the learning gate names a set of lessons. */
 	lessonsHash: string;

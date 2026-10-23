@@ -10155,6 +10155,8 @@ export class AgentSession {
 			rlmMaxDepth: this._rlmMaxDepth,
 			rlmParentNodeId: options.id,
 			fixedModel: this._fixedModel,
+			// D-88: a subagent of a pinned task is given the lessons the task was pinned to, as its parent is.
+			...(this._pinnedLessons ? { pinnedLessons: this._pinnedLessons } : {}),
 		};
 	}
 
@@ -10223,6 +10225,7 @@ export class AgentSession {
 			rlmParentAgent: options.parentSession.sessionName ?? options.parentSession.sessionId,
 			sessionStartEvent: { type: "session_start", reason: "startup" },
 			fixedModel: options.fixedModel,
+			...(options.pinnedLessons ? { pinnedLessons: options.pinnedLessons } : {}),
 			countSpend: this._countSpend,
 			// D-89: a subagent works in its parent's sandbox, on the same files.
 			...(this._taskSandbox ? { taskSandbox: this._taskSandbox } : {}),

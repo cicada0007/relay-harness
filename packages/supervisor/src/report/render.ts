@@ -741,7 +741,24 @@ function costLines(data: ReportData): string[] {
 		);
 	}
 	lines.push(...releaseLines(data));
+	lines.push(...adaptationLines(data));
+	lines.push(...newModelLines(data));
 	return lines;
+}
+
+/** How the adapter fitted each task (D-92): one line a task, each choice with its reason. */
+export function adaptationLines(data: ReportData): string[] {
+	const single = data.branch !== undefined;
+	return data.tasks.flatMap((task) =>
+		task.adaptation && task.adaptation.length > 0
+			? [`Adapter${single ? "" : ` for ${task.id}`}: ${endSentence(task.adaptation.join("; "))}`]
+			: [],
+	);
+}
+
+/** Models the catalogue added that routing waits to use until they pass the exam (D-93). */
+export function newModelLines(data: ReportData): string[] {
+	return (data.newModels ?? []).map((name) => `New model: ${name}. Relay will use it after it passes the exam.`);
 }
 
 /** The release each task was pinned to (D-88): one line, or one per release when the run's tasks had several. */
@@ -752,7 +769,10 @@ export function releaseLines(data: ReportData): string[] {
 		if (!release) {
 			continue;
 		}
-		const words = `Relay ${release.version}, build ${release.build}, ${plural(release.lessons, "lesson")} (sha256 ${release.lessonsHash.replace(/^sha256:/u, "").slice(0, 12)})`;
+		const arch = release.arch
+			? `, architecture version ${release.arch.version} (sha256 ${release.arch.hash.slice(0, 12)})`
+			: "";
+		const words = `Relay ${release.version}, build ${release.build}${arch}, ${plural(release.lessons, "lesson")} (sha256 ${release.lessonsHash.replace(/^sha256:/u, "").slice(0, 12)})`;
 		groups.set(words, [...(groups.get(words) ?? []), task.id]);
 	}
 	const single = groups.size === 1 && data.tasks.every((task) => task.release);

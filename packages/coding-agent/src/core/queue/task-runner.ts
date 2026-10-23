@@ -63,6 +63,8 @@ import type { ModelRegistry } from "../model-registry.js";
 import { usdText } from "../sandbox/e2b-pricing.js";
 import type { QueueTaskSandbox } from "../sandbox/task-sandbox.js";
 import {
+	type AgentSessionCreationOptions,
+	type CreateAgentSessionFromServicesOptions,
 	type CreateAgentSessionRuntimeFactory,
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -437,7 +439,7 @@ export class QueueTaskRunner implements TaskRunner {
 			}
 			// D-89: in a sandbox the agent works on its copy of the worktree, which is at another path there.
 			const promptRequest = state.sandbox ? { ...request, cwd: state.sandbox.workspaceDir } : request;
-			prompt = buildAttemptPrompt(promptRequest, resuming, resume);
+			prompt = buildAttemptPrompt(promptRequest, resuming, resume, { canAskDecider: consults !== undefined });
 			while (true) {
 				const end = await this.runSession(request, sessionManager, prompt, opening, state, consults);
 				if (!end.stuck) {
@@ -555,23 +557,38 @@ export class QueueTaskRunner implements TaskRunner {
 		const customTools = [...(this.options.customTools ?? []), ...(consults ? [askDeciderTool(ask)] : [])];
 
 		const { onSessionUsage, release } = this.options;
+		// The attempt's session and its subagents' (`rlm.run`) are all made here: a subagent's runtime calls this factory
+		// with the options its parent chose for it (`sessionOptions`, at depth 1 and below).
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
-			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
-			// A pinned model that cannot run stops the attempt; it never falls back to the default model.
-			const model = modelSpec
-				? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
-				: undefined;
+			const own = factoryOptions.sessionOptions;
+			const subagent = own !== undefined && (own.rlmDepth ?? 0) > 0;
+			const services = await createAgentSessionServices({
+				cwd: factoryOptions.cwd,
+				agentDir: this.agentDir,
+				// A subagent shares its parent's Herdr pane, as in main.ts.
+				...(subagent ? { noBuiltinHerdrReporter: true } : {}),
+			});
+			// A pinned model that cannot run stops the attempt; it never falls back to the default model. A subagent runs
+			// on the model its parent chose for it, which a routed task's session holds to its own (D-46).
+			const model =
+				(subagent ? own.model : undefined) ??
+				(modelSpec
+					? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
+					: undefined);
 			// D-88: the lessons and the catalogue's word on the model the task started with, while its switch is on.
 			const pinnedLessons = release?.lessonsFor(task);
-			const created = await createAgentSessionFromServices({
+			// What every session of the task has, a subagent's too: the task's model held fixed, its pinned lessons, its
+			// spend and learning accounting, the service tier and its sandbox.
+			const shared: CreateAgentSessionFromServicesOptions = {
 				services,
 				sessionManager: factoryOptions.sessionManager,
 				sessionStartEvent: factoryOptions.sessionStartEvent,
 				model: model && release ? release.modelFor(task, model) : model,
 				...(pinnedLessons ? { pinnedLessons } : {}),
-				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
+				// D-92: the adapter's sub-agent depth, never above what the session would have had without it.
+				...(task.adaptation ? { rlmMaxDepth: task.adaptation.subagentDepth } : {}),
 				// TEAM-15: the arm the supervisor put this task in decides how much of the learning store the session
 				// gets. A task with no arm runs with learning on, which is what every task did before the ablation.
 				...(task.learningArm ? { learningMode: task.learningArm } : {}),
@@ -590,20 +607,32 @@ export class QueueTaskRunner implements TaskRunner {
 				},
 				// Nobody waits on a queue session, so priority processing (`/fast`) would only multiply its cost.
 				serviceTier: "default",
-				// Seeds only a new session; a resumed one keeps the goal it already has.
-				initialGoal: { objective: goalObjective(task) },
 				// D-89: the session's kernels and gates work in the attempt's E2B sandbox.
 				...(state.sandbox ? { taskSandbox: state.sandbox } : {}),
-				autonomous: {
-					enabled: true,
-					maxTurns: remainingTurns,
-					maxTokens: limits.maxTokens,
-					// Every continuation is at least one turn, so this can never bind before the turn budget.
-					maxContinuations: remainingTurns,
-					timeoutMs: Math.max(MIN_RESUMED_TIMEOUT_MS, state.timeoutMs - usedMs),
-					gates: { commands: gates, maxRetries: limits.gateRetries, timeoutMs: limits.gateTimeoutMs },
-				},
-			});
+			};
+			const created = await createAgentSessionFromServices(
+				subagent
+					? // A subagent is a helper its parent waits on, as a chat's subagent is (main.ts): it keeps the rest of what
+						// its parent chose for it (its tools, thinking level, depth and place in the tree), and works its prompt
+						// with autonomous mode off. The task's goal, gates and turn and time budget are the attempt's (D-23):
+						// the attempt's session runs the checks and keeps working, and its budget covers the subagents' work.
+						{ ...subagentOwnOptions(own), ...shared }
+					: {
+							...shared,
+							...(customTools.length > 0 ? { customTools } : {}),
+							// Seeds only a new session; a resumed one keeps the goal it already has.
+							initialGoal: { objective: goalObjective(task) },
+							autonomous: {
+								enabled: true,
+								maxTurns: remainingTurns,
+								maxTokens: limits.maxTokens,
+								// Every continuation is at least one turn, so this can never bind before the turn budget.
+								maxContinuations: remainingTurns,
+								timeoutMs: Math.max(MIN_RESUMED_TIMEOUT_MS, state.timeoutMs - usedMs),
+								gates: { commands: gates, maxRetries: limits.gateRetries, timeoutMs: limits.gateTimeoutMs },
+							},
+						},
+			);
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 
@@ -1003,6 +1032,7 @@ export class QueueTaskRunner implements TaskRunner {
 				// D-84: not a set-up task's, whose part is Relay's own and whose check is setup's.
 				if (
 					this.options.requestCheck !== false &&
+					request.task.adaptation?.checks.requestCheck !== false &&
 					!isSetUpTask(request.task) &&
 					state.requestChecks < MAX_REQUEST_CHECKS &&
 					!runtime.session.getAutonomousStatus().lastGateFailure
@@ -1016,9 +1046,11 @@ export class QueueTaskRunner implements TaskRunner {
 						continue;
 					}
 				}
-				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task.
+				// D-48: a claim of done goes to the Decider, which may send the work back or stop the task. D-92: unless the
+				// adapter left the Decider's look out for this task.
 				if (
 					!consults ||
+					request.task.adaptation?.checks.deciderAtDone === false ||
 					consults.doneReturns >= MAX_DONE_RETURNS ||
 					runtime.session.getAutonomousStatus().lastGateFailure
 				) {
@@ -1222,7 +1254,21 @@ export function goalObjective(task: Task): string {
 	return `${task.brief.length > room ? `${task.brief.slice(0, room - 3)}...` : task.brief}${criteria}`;
 }
 
-export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resume?: ResumeNote): string {
+/**
+ * What a queue task's subagent keeps of the options its parent chose for it at `rlm.run`: everything but an autonomous
+ * mode and a goal, which are the attempt's own. The task's model, lessons, accounting and sandbox are set over these.
+ */
+function subagentOwnOptions(options: AgentSessionCreationOptions): AgentSessionCreationOptions {
+	const { autonomous: _autonomous, initialGoal: _initialGoal, ...own } = options;
+	return own;
+}
+
+export function buildAttemptPrompt(
+	request: RunRequest,
+	resuming: boolean,
+	resume?: ResumeNote,
+	options: { canAskDecider?: boolean } = {},
+): string {
 	const { task, attempt } = request;
 	if (resuming) {
 		const opening = resume
@@ -1239,10 +1285,24 @@ export function buildAttemptPrompt(request: RunRequest, resuming: boolean, resum
 		worktreeText(request),
 		retryText(request),
 		acceptanceText(request),
+		// D-92: a task the adapter gave a checked plan plans first. Only its first prompt says so: a later session of the
+		// task resumes the one that made the plan.
+		task.adaptation?.plan === "checked" ? checkedPlanText(options.canAskDecider === true) : "",
 		`${RULES} ${BLOCKED_RULE}`,
 	]
 		.filter(Boolean)
 		.join("\n\n");
+}
+
+/**
+ * What a task the adapter gave a checked plan is told (D-92): write the plan first, check it, then follow it. With a
+ * Decider, the check is one `ask_decider` question, one of the attempt's design consults (D-48).
+ */
+export function checkedPlanText(canAskDecider: boolean): string {
+	const check = canAskDecider
+		? "Then ask the Decider with ask_decider whether the plan does what the task asks, and change it as the Decider says."
+		: "Then check the plan against every done-criterion yourself, and change it where one would not hold.";
+	return `Plan first. Before you change any file, write your plan: the files you will change, the steps in order, and how you will show each done-criterion holds. ${check} Only then make the changes, following the plan.`;
 }
 
 /**

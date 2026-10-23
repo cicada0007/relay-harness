@@ -127,6 +127,17 @@ export function describeEvent(event: PanelEvent): string {
 				? `Set the project up: the tasks after it are checked with ${checks.join(", then ")}`
 				: "Set the project up so every change can be tested";
 		}
+		// D-92: how the adapter fitted a task before its first attempt, while RELAY_ADAPTER is on.
+		case "task.adapted": {
+			const reasons =
+				event.reasons && typeof event.reasons === "object" ? (event.reasons as Record<string, unknown>) : {};
+			const why = text(reasons.tier);
+			return why
+				? `Fitted by the adapter: ${firstLine(why)}`
+				: text(event.tier)
+					? `Fitted by the adapter to the ${text(event.tier)} tier`
+					: "Fitted by the adapter";
+		}
 		// D-88: the release a task was pinned to, and a task held for another, while RELAY_PIN_TASK_RELEASE is on.
 		case "release.pinned": {
 			const lessons =

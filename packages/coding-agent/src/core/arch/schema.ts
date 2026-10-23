@@ -259,6 +259,45 @@ export const RelayArchSchema = Type.Object(
 			},
 			{ additionalProperties: false },
 		),
+		adapter: Type.Optional(
+			Type.Object(
+				{
+					lowPassRate: Type.Number({
+						exclusiveMinimum: 0,
+						maximum: 1,
+						description: `${SET_HERE} Below this share passed on a tier, tasks like it move up from fast and plan first (D-92).`,
+					}),
+					highPassRate: Type.Number({
+						exclusiveMinimum: 0,
+						maximum: 1,
+						description: `${SET_HERE} At or above this share passed, a small low-risk task skips the Decider's look at done (D-92).`,
+					}),
+					tightBudgetShare: Type.Number({
+						exclusiveMinimum: 0,
+						maximum: 1,
+						description: `${SET_HERE} When tasks like it cost this share of the task's limit or more, its sub-agents go one level deep (D-92).`,
+					}),
+					plan: Type.Union([Type.Literal("single"), Type.Literal("checked")], {
+						description: `${SET_HERE} A task's plan when there is too little evidence: a single run, or a checked plan (D-92).`,
+					}),
+					checks: Type.Object(
+						{
+							requestCheck: Type.Boolean(),
+							deciderAtDone: Type.Boolean(),
+						},
+						{
+							additionalProperties: false,
+							description: `${SET_HERE} The optional checks a task runs when there is too little evidence (D-92).`,
+						},
+					),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"How the adapter fits each queue task (D-92). Every relay.arch from version 3 on has it; an older one, read by relay arch diff, does not.",
+				},
+			),
+		),
 		topology: Type.Array(Role, { description: "Who does what, on which tier, with which prompts." }),
 		selfModel: Type.Object(
 			{
@@ -278,3 +317,4 @@ export type RelayArch = Static<typeof RelayArchSchema>;
 export type RelayArchPrompt = RelayArch["prompts"][number];
 export type RelayArchRule = RelayArch["queue"]["rules"][number];
 export type RelayArchBlindSpot = RelayArch["selfModel"]["blindSpots"][number];
+export type RelayArchAdapter = NonNullable<RelayArch["adapter"]>;
