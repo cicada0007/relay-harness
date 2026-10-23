@@ -218,6 +218,8 @@ export class CustomEditor extends Editor {
 				action !== "app.input.clear" &&
 				action !== "app.exit" &&
 				(action !== "app.shortcuts" || this.getText().length === 0) &&
+				// Tab goes back to the work screens (D-86) only from an empty prompt; with text it completes, as always.
+				(action !== "app.work.toggle" || (this.getText().length === 0 && !this.isShowingAutocomplete())) &&
 				this.keybindings.matches(data, action)
 			) {
 				if ((action === "app.clear" || action === "app.interrupt") && this.isShowingAutocomplete()) {

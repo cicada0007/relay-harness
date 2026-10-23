@@ -57,6 +57,8 @@ export interface AboutYouRecord {
 /** What the window says it was given by: the screens are where every answer comes from. */
 export const ABOUT_YOU_SOURCES = {
 	firstRun: "you, in the Relay window's first run",
+	/** The same first run in the terminal (D-86). */
+	terminal: "you, in Relay's first run in the terminal",
 	changed: "you, on the Relay window's About you page",
 	name: "the first thing your idea says, in your words",
 	setup: "Relay's setup, in the Relay window",

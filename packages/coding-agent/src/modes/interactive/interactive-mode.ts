@@ -373,6 +373,7 @@ import {
 	theme,
 } from "./theme/theme.js";
 import { setWorkingPulseFrame, WORKING_ICON_INTERVAL_MS } from "./theme/working-icon.js";
+import { WorkHost } from "./work/host.js";
 
 interface Expandable {
 	setExpanded(expanded: boolean): void;
@@ -1001,6 +1002,12 @@ export interface InteractiveModeOptions {
 	 * fetched, which is what tests want.
 	 */
 	modelCatalog?: ModelCatalogUpdater;
+	/**
+	 * The terminal's work screens (D-86): `relay` typed alone at a terminal with the Relay window's switch on, where the
+	 * window did not open or the person stayed in the terminal. They open over the chat in place of first run's steps;
+	 * Tab goes between them and the chat.
+	 */
+	work?: { cwd: string };
 }
 
 export interface InteractiveModeRunResult {
@@ -1058,6 +1065,8 @@ export class InteractiveMode {
 	private version: string;
 	private readonly startHint = getRandomStartHint();
 	private isInitialized = false;
+	/** The terminal's work screens (D-86), while they are on. */
+	private work: WorkHost | undefined;
 	private onInputCallback?: (text: string | undefined) => void;
 	private submittedInputBehavior: "steer" | "followUp" = "steer";
 	private latestEditorPromptStash: PromptStash | undefined;
@@ -2044,7 +2053,8 @@ export class InteractiveMode {
 		// D-72: the anonymous counts' notice, once per install: under first run's welcome, or as a note in the chat.
 		const countsNotice = takeCountsNotice();
 		this.firstRunCountsNotice = countsNotice;
-		await this.runStartupOnboarding();
+		if (this.options.work) await this.openWork(this.options.work.cwd);
+		else await this.runStartupOnboarding();
 		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
 		showDeferredStartupNotifications();
 		showModelFallbackWarning();
@@ -2094,6 +2104,59 @@ export class InteractiveMode {
 			return "suppress";
 		}
 		return "show";
+	}
+
+	/**
+	 * D-86: the work screens over the chat, with the window's first run and Home. Signing in to a model provider from
+	 * them is this chat's own sign-in, and what they connect or choose is the chat's too when it comes back.
+	 */
+	private async openWork(cwd: string): Promise<void> {
+		this.modelRegistry.refresh();
+		const authFlows = this.createAuthFlows();
+		this.work = new WorkHost({
+			ui: this.ui,
+			agentDir: getAgentDir(),
+			cwd,
+			setup: {
+				authStorage: this.modelRegistry.authStorage,
+				modelRegistry: this.modelRegistry,
+				settingsManager: this.settingsManager,
+			},
+			connect: async (providerId) => {
+				const option = authFlows
+					.getLoginProviderOptions()
+					.find((each) => each.id === providerId && (each.category ?? "provider") === "provider");
+				if (!option) return { connected: false, message: `${providerId} can't be connected from here.` };
+				const result = await authFlows.loginProvider(option).finally(() => this.work?.show());
+				return result.status === "success"
+					? { connected: true, ...(result.message ? { message: result.message } : {}) }
+					: { connected: false };
+			},
+			onChat: (draft) => {
+				void this.returnFromWork(draft);
+			},
+			exit: () => {
+				void this.shutdown();
+			},
+		});
+		this.defaultEditor.onAction("app.work.toggle", () => this.work?.show());
+		await this.work.open();
+	}
+
+	/** Back in the chat from the work screens: the draft typed there, and the model they connected or chose. */
+	private async returnFromWork(draft: string | undefined): Promise<void> {
+		this.ui.setFocus(this.editor);
+		if (draft && this.editor.getText().length === 0) this.editor.setText(draft);
+		this.ui.requestRender();
+		if (this.getCurrentModel()) return;
+		const provider = this.settingsManager.getDefaultProvider();
+		const id = this.settingsManager.getDefaultModel();
+		if (!provider || !id) return;
+		await this.refreshConnectionModelsAfterAuthChange();
+		const model = (await this.getConnectionAvailableModels()).find(
+			(each) => each.provider === provider && each.id === id,
+		);
+		if (model) await this.completeModelSelection(model);
 	}
 
 	private getOnboardingState(): OnboardingStartupState {
@@ -7949,6 +8012,8 @@ export class InteractiveMode {
 		// This prevents escape sequences from leaking to the parent shell over slow SSH.
 		await this.ui.terminal.drainInput(1000);
 
+		// D-86: the work screens' panel goes with the chat, and a run it started on Free with it (D-64).
+		await this.work?.close();
 		this.stop();
 		try {
 			await this.agentConnection.dispose();
@@ -7972,6 +8037,7 @@ export class InteractiveMode {
 	 */
 	async teardownSessionUi(options: { preserveAltScreen?: boolean } = {}): Promise<void> {
 		await this.ui.terminal.drainInput(1000).catch(() => undefined);
+		await this.work?.close();
 		this.releasePromptStashSession();
 		this.stop({ preserveAltScreen: options.preserveAltScreen });
 		stopThemeWatcher();

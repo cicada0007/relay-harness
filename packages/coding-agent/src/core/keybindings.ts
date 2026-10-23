@@ -66,6 +66,8 @@ export interface AppKeybindings {
 	"app.tree.filter.all": true;
 	"app.tree.filter.cycleForward": true;
 	"app.tree.filter.cycleBackward": true;
+	"app.work.toggle": true;
+	"app.work.source": true;
 }
 
 export type AppKeybinding = keyof AppKeybindings;
@@ -239,6 +241,16 @@ export const KEYBINDINGS = {
 	"app.tree.filter.cycleBackward": {
 		defaultKeys: "shift+ctrl+o",
 		description: "Tree filter: cycle backward",
+	},
+	// The terminal's work screens (D-86), while the Relay window's switch is on: Tab there goes to the chat, and Tab
+	// on the chat's empty prompt comes back.
+	"app.work.toggle": {
+		defaultKeys: "tab",
+		description: "Switch between the work screens and the chat",
+	},
+	"app.work.source": {
+		defaultKeys: "s",
+		description: "Show where a line on a work screen came from",
 	},
 } as const satisfies KeybindingDefinitions;
 

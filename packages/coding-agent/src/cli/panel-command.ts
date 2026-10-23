@@ -65,17 +65,22 @@ export function createLocalPanel(options: {
 	log: (line: string) => void;
 	/** The launcher's own server is the window's, so it is on whatever the environment says; `relay panel` asks it. */
 	window?: boolean;
+	/**
+	 * The sign-ins, models and settings to serve, when the caller already has them: the terminal's screens (D-86) share
+	 * the chat's, so a sign-in made on one is the other's at once. Absent, the panel reads its own from the agent folder.
+	 */
+	setup?: { authStorage: AuthStorage; modelRegistry: ModelRegistry; settingsManager: SettingsManager };
 }): {
 	panel: PanelServer;
 	state: PanelState;
 } {
 	const { agentDir, cwd } = options;
-	const authStorage = AuthStorage.create(join(agentDir, "auth.json"));
+	const authStorage = options.setup?.authStorage ?? AuthStorage.create(join(agentDir, "auth.json"));
 	const state = new PanelState(supervisorHome(), agentDir);
 	const panel = createPanelServer({
 		access: createPanelAccess(),
 		state,
-		setup: {
+		setup: options.setup ?? {
 			authStorage,
 			modelRegistry: ModelRegistry.create(
 				authStorage,

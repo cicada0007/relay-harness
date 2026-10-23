@@ -45,6 +45,7 @@ Behind `RELAY_WINDOW=1` (off by default; D-82), `relay` typed alone at a desktop
 - **The first run.** Welcome, sign in to Relay (its device sign-in), connect your AI, about you, your idea. The answers are kept in `~/.relay/agent/about-you.json`, which the window's About you page shows and changes (D-82).
 - **Setup and the first plan.** Relay sets the project up (a folder saved with git, a memory in its AGENTS.md, its checks and a spending limit), then plans the first version with the queue's planner; Start runs the queue (D-83).
 - **Home.** The checklist: NOW, NEEDS YOU, DONE and NEXT, built from Relay's self record (`GET /api/self`), each line opening to where it came from (D-83).
+- **In the terminal (D-86).** Where the window cannot open (over SSH, on a machine without a screen, on Windows) or the person presses Enter to stay, the same first run, setup, first plan and Home open in the terminal, over the chat, in the Relay Terminal look. They ask the same routes in the same process (`PanelServer.call`), so they say the same things from the same records; signing in to a model provider is the chat's own sign-in. Tab goes to the chat and back (on the chat's empty prompt); Enter does the highlighted thing, s says where a line came from, ? lists the keys.
 
 ## What it is, and what it is not
 

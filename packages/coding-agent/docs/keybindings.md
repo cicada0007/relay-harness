@@ -138,6 +138,15 @@ Use `tab` to cycle forward and `shift+tab` to cycle backward through Providers, 
 | `app.message.moveEarlier` | `ctrl+alt+up` | Move the selected pending message one place earlier in its queue |
 | `app.message.moveLater` | `ctrl+alt+down` | Move the selected pending message one place later in its queue |
 
+### Work Screens
+
+The first run and Home in the terminal (D-86), while `RELAY_WINDOW` is on and the window did not open.
+
+| Keybinding id | Default | Description |
+|--------|---------|-------------|
+| `app.work.toggle` | `tab` | Switch between the work screens and the chat (on the chat's side, only from an empty prompt) |
+| `app.work.source` | `s` | Show where a line on a work screen came from |
+
 ### Tree Navigation
 
 | Keybinding id | Default | Description |

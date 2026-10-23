@@ -48,6 +48,15 @@ export function windowLaunchDecision(input: WindowLaunchInput, switchOn: boolean
 	return { open: true };
 }
 
+/**
+ * Whether `relay` opens the terminal's work screens (D-86): typed alone at a terminal with the switch on, where the
+ * window cannot open (over SSH, without a screen, on Windows) or did and the person pressed Enter to stay here. They
+ * are the window's first run and Home, drawn in the terminal; anything else is the terminal as before.
+ */
+export function opensWorkScreens(decision: WindowLaunchDecision): boolean {
+	return decision.open || decision.reason === "ssh" || decision.reason === "no-screen";
+}
+
 /** A macOS desktop, or a Linux (or other Unix) session with X or Wayland. Windows waits for the native window. */
 export function graphicalSession(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
 	if (platform === "darwin") return true;

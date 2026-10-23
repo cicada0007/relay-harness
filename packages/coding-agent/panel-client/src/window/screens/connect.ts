@@ -6,6 +6,7 @@
  * already set up on this computer, the step is passed over.
  */
 
+import { chooseModelIfNone as chooseDefaultModel } from "../../../../src/core/window/first-run.js";
 import type { PanelSetup, ProviderSignInView, WindowClaudeView, WindowState } from "../../../../src/panel/api-types.js";
 import { api } from "../../api.js";
 import { h, onEnter, replace } from "../../dom.js";
@@ -38,14 +39,9 @@ const SUBSCRIPTIONS = [
 	{ id: "github-copilot", name: "GitHub Copilot", detail: "your Copilot plan" },
 ] as const;
 
-/** Sets the default model to the one Relay recommends when none is set yet, so the next steps have one to use. */
-export async function chooseModelIfNone(): Promise<string | undefined> {
-	const setup = await api.get<PanelSetup>("setup");
-	if (setup.defaultModel) return setup.defaultModel;
-	const first = setup.recommendedModels[0];
-	if (!first) return undefined;
-	const chosen = await api.post<PanelSetup>("setup/model", { model: `${first.provider}/${first.id}` });
-	return chosen.defaultModel;
+/** Sets the default model to the one Relay recommends when none is set yet (`core/window/first-run.ts`). */
+export function chooseModelIfNone(): Promise<string | undefined> {
+	return chooseDefaultModel(api);
 }
 
 function signedInLine(state: WindowState): HTMLElement | null {

@@ -113,6 +113,11 @@ export interface PanelServer {
 	close(): Promise<void>;
 	/** How many live streams are open: closing a page must end its stream here too. */
 	openStreams(): number;
+	/**
+	 * The panel's API asked from this process, with no HTTP, port or cookie: the terminal's screens (D-86) ask the same
+	 * routes the Relay window's pages do, `call("GET", "/api/window")`, and get what the page would.
+	 */
+	call<T>(method: string, path: string, body?: Record<string, unknown>): Promise<T>;
 }
 
 /** What shuts `relay panel` down: Ctrl+C, SIGTERM, and SIGHUP, which is the terminal closing. */
@@ -446,6 +451,9 @@ export function createPanelServer(options: PanelServerOptions): PanelServer {
 		},
 		openStreams() {
 			return streams.size;
+		},
+		async call<T>(method: string, path: string, body: Record<string, unknown> = {}) {
+			return (await route(services, method, new URL(path, "http://127.0.0.1"), body)) as T;
 		},
 	};
 }
