@@ -264,7 +264,9 @@ export class SessionLearning {
 		const allowed = this.budget.allows(smallest);
 		if (!allowed.ok) return { ok: false, why: allowed.why ?? "learning's budget is spent" };
 		if (remaining <= 0 || maxOutputTokens < least) {
-			return { ok: false, why: "learning's budget has too little left for this call" };
+			// Which ceiling is out: the smallest call that still costs anything names it.
+			const out = this.budget.allows(smallest + 1e-9);
+			return { ok: false, why: out.ok ? "learning's budget has too little left for this call" : (out.why ?? "") };
 		}
 		return { ok: true, maxOutputTokens };
 	}
