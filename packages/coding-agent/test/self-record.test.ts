@@ -616,6 +616,35 @@ describe("Relay's self record (D-77)", () => {
 		expect(withLessons.unread.some((gap) => gap.parts.includes("knows"))).toBe(false);
 	});
 
+	it("names the release a task a run works was pinned to, only while that switch is on (D-88)", async () => {
+		const { repo, dir } = await writeEverything(root, agentDir);
+		await new QueueStore(dir).update("t0003", (task) => {
+			task.release = {
+				id: "0123456789ab",
+				version: "0.6.121",
+				build: "v0.6.121-3-g4eb70c6",
+				catalog: { source: "bundled", pricesAsOf: "2026-10-01" },
+				lessons: { count: 1, sha256: "c".repeat(64), mode: "on" },
+				pinnedAt: 1_000,
+				attempt: 1,
+				mismatches: [{ attempt: 2, at: 2_000, version: "0.6.122", build: "release-0.6.122" }],
+			};
+		});
+
+		const off = await buildSelfRecord(repo, sources({ releases: false }));
+		expect(off.doing[0]?.release).toBeUndefined();
+
+		const on = await buildSelfRecord(repo, sources({ releases: true }));
+		expect(on.doing[0]?.release).toEqual({
+			version: "0.6.121",
+			build: "v0.6.121-3-g4eb70c6",
+			lessons: { count: 1, sha256: "c".repeat(64) },
+			mismatches: 1,
+			source: tildePath(join(dir, "queue.json")),
+			at: 1_000,
+		});
+	});
+
 	it("refuses a path git does not place in a repository", async () => {
 		const plain = join(root, "plain");
 		mkdirSync(plain);

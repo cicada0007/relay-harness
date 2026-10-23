@@ -91,6 +91,8 @@ export interface CollectOptions {
 	taskId?: string;
 	pending?: PendingAttempt;
 	readLearning?: (task: Task) => Promise<LearningEntry[]>;
+	/** Name each task's pinned release (D-88): only while the pinning is enforced. */
+	showRelease?: boolean;
 }
 
 /** One JSON line per event; lines that cannot be read are skipped. */
@@ -430,6 +432,16 @@ async function collectTask(task: Task, events: readonly LoggedEvent[], options: 
 		commits,
 		steering,
 		learning,
+		...(options.showRelease && task.release
+			? {
+					release: {
+						version: task.release.version,
+						build: task.release.build,
+						lessons: task.release.lessons.count,
+						lessonsSha256: task.release.lessons.sha256,
+					},
+				}
+			: {}),
 	};
 }
 
@@ -923,6 +935,11 @@ function describeEvent(event: LoggedEvent): string {
 			return `${task} started a fresh session`;
 		case "decider.replaced":
 			return describeReplacement(event);
+		// D-88: written only while the pinning is enforced.
+		case "release.pinned":
+			return `${task} pinned to Relay ${text(event.version) ?? "?"} (${text(event.build) ?? "?"})`;
+		case "release.held":
+			return `${task} held: ${text(event.reason) ?? "it started on another release of Relay"}`;
 		default:
 			return `${task ? `${task} ` : ""}${event.type}`;
 	}

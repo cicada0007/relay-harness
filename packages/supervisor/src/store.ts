@@ -546,16 +546,29 @@ export class QueueStore {
 			}
 			const note = input.note?.trim();
 			const blocked = task.history.at(-1)?.outcome === "blocked";
-			const told = [
-				task.lastFailure ?? task.parkedReason ?? "The task was parked.",
-				note ? `A person sent the task back: ${note}` : "A person sent the task back for another attempt.",
-				blocked
-					? "Delete BLOCKED.md once what it asked for is resolved; while it is in the change, the task stays blocked."
-					: "",
-			].filter(Boolean);
 			task.status = "queued";
-			task.maxAttempts = task.attempts + 1;
-			task.lastFailure = told.join("\n\n");
+			if (task.release?.held !== undefined) {
+				// D-88: held for a different release of Relay, not for anything it did. Its attempt was not spent, and its
+				// next one is told what it would have been told.
+				task.maxAttempts = Math.max(task.maxAttempts, task.attempts + 1);
+				if (note) {
+					task.lastFailure = [task.lastFailure, `A person sent the task back: ${note}`]
+						.filter(Boolean)
+						.join("\n\n");
+				}
+			} else {
+				const told = [
+					task.lastFailure ?? task.parkedReason ?? "The task was parked.",
+					note ? `A person sent the task back: ${note}` : "A person sent the task back for another attempt.",
+					blocked
+						? "Delete BLOCKED.md once what it asked for is resolved; while it is in the change, the task stays blocked."
+						: "",
+				].filter(Boolean);
+				task.maxAttempts = task.attempts + 1;
+				task.lastFailure = told.join("\n\n");
+			}
+			// D-88: a person sent it on, so its next attempt is pinned again, to the Relay and lessons that run it then.
+			delete task.release;
 			task.budgets = {
 				turns: turns ?? task.budgets.turns,
 				...(usd !== undefined ? { usd } : task.budgets.usd !== undefined ? { usd: task.budgets.usd } : {}),
@@ -746,6 +759,10 @@ function settleOrphanedDependents(queue: QueueFile, now: number): { parked: Task
 				continue;
 			}
 			if (upstream?.status === "parked" && upstream.setsUp === true) {
+				continue;
+			}
+			// D-88: held for a different release of Relay, not given up on, so what builds on it waits for it.
+			if (upstream?.status === "parked" && upstream.release?.held !== undefined) {
 				continue;
 			}
 			if (upstream?.status === "parked" && task.planId !== undefined && upstream.planId === task.planId) {

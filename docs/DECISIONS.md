@@ -1899,3 +1899,38 @@ Decided 23 Oct 2026 by the founders: "Connect your AI → Claude" works from the
 - The local panel's Get started (`relay panel`, outside the window) still says Claude Pro/Max signs in from a terminal.
 - Over SSH or without a display Claude cannot open a browser on the person's screen; the window does not open there either (D-82).
 - The flow was read from the binaries and run against a fake Claude in the tests, never against Claude's servers: the founder's own sign-in is the first real one.
+
+### D-88 Every queue task runs on the release it started with
+
+Decided 23 Oct 2026, step 0 part A of the v6/v7 build: the v6 box "Running release = base + overlay, pinned at task start". Built switched off: with the switch off, records are written and nothing a person sees changes.
+
+**Context.** A task's attempts can run on different Relays. A retry (D-11) usually runs later in the same run, but an attempt a stopped run cut short resumes in the next run (D-40), as does one after a pause (DASH-10) or a provider's usage limit, and a person may update Relay in between. The model catalogue is downloaded hourly, outside the signed release (D-65), so a model's prices and windows can change between two sessions of one task. The lessons refine saves change as other tasks learn. Nothing recorded which Relay, catalogue or lessons an attempt ran with: not the run's start, the attempt, the report or the session.
+
+**Decision.**
+- **The release identity** (`core/queue/task-release.ts`):
+  - `version`, and `build`: the build id the daemon already names itself with (`getDaemonRuntimeIdentity().buildId`: `RELAY_BUILD_ID` from `relay.sh`, else the `git describe --tags --always --dirty` the bundler compiles in, else `release-<version>`). The release scripts stamp nothing new; D-78's signatures cover the tarball that carries the bundle.
+  - `catalog`: whether the process read the bundled catalogue alone or with its last good download, its prices' day, and the download's SHA-256 (now kept on the catalogue view).
+  - `lessons`: the global lessons the task's sessions are given, read through the same gate a session reads them through and in the task's learning arm (TEAM-15), as their ids, count and the SHA-256 of their canonical JSON. The lessons themselves go in `<queue>/lessons/<sha256>.json` (0600, one file per distinct set, checked against its name when read), so `queue.json` carries only the count and the hash.
+  - `model`: the catalogue's entry for the task's routed model as the task started, only the fields a catalogue may set (reasoning, thinking levels, input, prices, windows), never its transport. A Claude plan model's entry is the anthropic one under the same id.
+  - `id`: a short hash of version, build, catalogue and lessons.
+- **Pinned by the supervisor when the first attempt starts** (`SupervisorOptions.release`, `Task.release`): after routing, so the model and the learning arm are fixed, and before the worktree. Every later attempt is checked against the pin at the same point, so a retry, a resume after a stopped run, a pause or a usage limit all are. The engine stores and compares; the queue command supplies the pinning (`QueueReleasePinning`). A run is one `relay queue run` process, whoever started it (the terminal, the panel, the remote agent, a schedule), and all its attempts run on its own code, so only a later run can meet a different release. The daemon's session workers never run queue attempts.
+- **A different release** (version or build) is recorded on the task (`release.mismatches`: the attempt, when, the version and build), whatever the switch says. With the switch on, the task is held instead of going on with two versions mixed: it is parked with one plain sentence, "it started on Relay 0.6.121 and this is Relay 0.6.122, so it waits rather than finish on a different version; `relay queue retry t0003` carries it on with 0.6.122", without spending its attempt, and the tasks built on it wait for it rather than move on as D-74 has them do after a parked task. A pinned lessons file that cannot be read holds the task the same way.
+- **`relay queue retry` pins again.** A retry is a person's decision to go on, so it clears the pin, and the next attempt is pinned to the Relay and lessons that run it. A held task keeps its attempts, since none was spent, and is told what it would have been told.
+- **With the switch on, the pin is what runs.** Every session of the task is given the pinned lessons in place of the store's global ones (`pinnedLessons` on `AgentSession`); the session's own local state is still overlaid. The task's model keeps the pinned catalogue fields, except a field a person set in models.json, which stands as it does today.
+- **Where it shows:**
+  - the task's report and its pull request body: one line at the end of "Cost and models", "Release: Relay 0.6.121, build v0.6.121-3-g4eb70c6, 4 lessons (sha256 1a2b3c4d5e6f).", one per release when a run's tasks had several. Switch on only.
+  - the run's log: `release.pinned` and `release.held` events, which the panel's run timeline and the report's timeline put in words ("Pinned to Relay 0.6.121 (build) with 4 lessons, for every attempt", "Held: …"). Switch on only.
+  - `run.started` records the run's release (version, build, catalogue). Always: a record nothing displays.
+  - every new session's header records `relayVersion`. Always: a record nothing displays.
+  - Relay's self record (D-77): each task in `doing` names its pinned release, its lessons' count and hash, and how many attempts met another release, with the queue file as its source. Switch on only.
+  - `relay queue list --json` leaves the pin out while the switch is off.
+- **THE SWITCH: `RELAY_PIN_TASK_RELEASE`.** `1` turns it on and `0` off; unset takes `PIN_TASK_RELEASE_DEFAULT`, which is false. Off, the pins, the lessons files, the mismatches, `run.started`'s release and the session header's version are written, and no log line, run-log event, report line, panel or self record field, prompt or model value changes.
+
+**Where code reality changed the plan.** The session header's version also reaches the daemon's `get_session_header` reply, as one more optional field of the header it passes through. The declared wire types and `DAEMON_SCHEMA_REVISION` are unchanged: an older client ignores the field, and an older daemon's header lacks it (backward-compatible).
+
+**Not done.**
+- Only the global lessons a session's system prompt is given are pinned. A Python kernel that reads the global store itself and a subagent's own session read today's. Refine still plans and writes against today's store, so a global lesson a pinned session writes does not show in its own prompt.
+- Only the task's own model's catalogue entry is pinned, not the Decider's, and a model the catalogue drops is not brought back from a pin.
+- Lessons files are not pruned with the queue's history.
+- The model tags, expiry and gate the safe-local-learning work is adding to lessons are not part of the snapshot's format: a filter inside the gate's `load` is taken into the snapshot, as a session would read it; one applied after it applies on top of the pinned set.
+- No real update mid-task was tried: the tests change the release a process reports.

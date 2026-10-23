@@ -40,6 +40,8 @@ export interface RunReportOptions {
 	readLearning?: (task: Task) => Promise<LearningEntry[]>;
 	/** Put first under Needs you (D-71). */
 	needsFirst?: readonly string[];
+	/** Name each task's pinned release (D-88): only while the pinning is enforced. */
+	showRelease?: boolean;
 }
 
 /** The morning report for one run (D-14, D-44), written however the run ended. Returns its path. */
@@ -61,6 +63,7 @@ export async function writeRunReport(options: RunReportOptions): Promise<string>
 		finishedAt,
 		...(options.error ? { error: options.error } : {}),
 		...(options.readLearning ? { readLearning: options.readLearning } : {}),
+		...(options.showRelease ? { showRelease: true } : {}),
 	});
 	if (options.needsFirst && options.needsFirst.length > 0) data.needsFirst = options.needsFirst;
 	const fileName = runReportFileName(options.runId, new Date(finishedAt));

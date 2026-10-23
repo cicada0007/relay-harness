@@ -127,6 +127,16 @@ export interface ReportTask {
 	commits: ReportCommit[];
 	steering: DatedLine[];
 	learning: LearningEntry[];
+	/** The Relay release the task was pinned to (D-88), while the pinning is enforced. */
+	release?: ReportRelease;
+}
+
+/** The release a task was pinned to (D-88), as the report's Release line names it. */
+export interface ReportRelease {
+	version: string;
+	build: string;
+	lessons: number;
+	lessonsSha256: string;
 }
 
 export interface ReportAttempt {

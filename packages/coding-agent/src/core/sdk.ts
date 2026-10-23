@@ -389,6 +389,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		autonomous: options.autonomous,
 		serializedRefine: options.serializedRefine,
 		learningMode: options.learningMode,
+		pinnedLessons: options.pinnedLessons,
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		teamRole,

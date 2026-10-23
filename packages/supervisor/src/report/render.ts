@@ -725,7 +725,25 @@ function costLines(data: ReportData): string[] {
 		0,
 	);
 	lines.push(`Sandbox minutes: ${formatMinutes(minutes)}. Where checks ran: ${wheresOf(data).join("; ")}.`);
+	lines.push(...releaseLines(data));
 	return lines;
+}
+
+/** The release each task was pinned to (D-88): one line, or one per release when the run's tasks had several. */
+export function releaseLines(data: ReportData): string[] {
+	const groups = new Map<string, string[]>();
+	for (const task of data.tasks) {
+		const release = task.release;
+		if (!release) {
+			continue;
+		}
+		const words = `Relay ${release.version}, build ${release.build}, ${plural(release.lessons, "lesson")} (sha256 ${release.lessonsSha256.slice(0, 12)})`;
+		groups.set(words, [...(groups.get(words) ?? []), task.id]);
+	}
+	const single = groups.size === 1 && data.tasks.every((task) => task.release);
+	return [...groups.entries()].map(([words, ids]) =>
+		single ? `Release: ${words}.` : `Release: ${words}, for ${ids.join(", ")}.`,
+	);
 }
 
 function learningLines(data: ReportData): string[] {

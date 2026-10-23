@@ -18,7 +18,7 @@ import {
 import { readdir, readFile, stat } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 import { v7 as uuidv7 } from "uuid";
-import { getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
+import { getAgentDir as getDefaultAgentDir, getSessionsDir, VERSION } from "../config.js";
 import { readFirstLineSync, readLinesAsBuffers } from "../utils/file-lines.js";
 import { captureGitContext, type GitContext, gitContextsEqual } from "../utils/git.js";
 import {
@@ -75,6 +75,8 @@ function statMetadataIfPresent(path: string): { mode: number; uid: number; gid: 
 export interface SessionHeader {
 	type: "session";
 	version?: number; // v1 sessions don't have this
+	/** The Relay that wrote the session (D-88). Absent from sessions written before it was recorded. */
+	relayVersion?: string;
 	id: string;
 	timestamp: string;
 	cwd: string;
@@ -1243,6 +1245,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			relayVersion: VERSION,
 			id: this.sessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -1364,6 +1367,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			relayVersion: VERSION,
 			id: this.sessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -1916,6 +1920,7 @@ export class SessionManager {
 		const header: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			relayVersion: VERSION,
 			id: newSessionId,
 			timestamp,
 			cwd: this.cwd,
@@ -2074,6 +2079,7 @@ export class SessionManager {
 		const newHeader: SessionHeader = {
 			type: "session",
 			version: CURRENT_SESSION_VERSION,
+			relayVersion: VERSION,
 			id: newSessionId,
 			timestamp,
 			cwd: targetCwd,

@@ -98,6 +98,7 @@ import {
 	requestSendBackText,
 	type UnmetRequirement,
 } from "./request-check.js";
+import type { QueueReleasePinning } from "./task-release.js";
 import { doneCriteriaText, taskText } from "./task-text.js";
 import {
 	askViability,
@@ -175,6 +176,11 @@ export interface QueueTaskRunnerOptions {
 	ceilings?: () => { turns?: number; usd?: number; minutes?: number };
 	/** Whether a claim of done is checked against the request first (D-75). On unless set to false. */
 	requestCheck?: boolean;
+	/**
+	 * The release each task was pinned to (D-88). While its switch is on, a pinned task's sessions are given the lessons
+	 * it started with and its model keeps the catalogue's word on it as the task started.
+	 */
+	release?: Pick<QueueReleasePinning, "lessonsFor" | "modelFor">;
 	log?: (line: string) => void;
 }
 
@@ -484,17 +490,21 @@ export class QueueTaskRunner implements TaskRunner {
 		};
 		const customTools = [...(this.options.customTools ?? []), ...(consults ? [askDeciderTool(ask)] : [])];
 
-		const { onSessionUsage } = this.options;
+		const { onSessionUsage, release } = this.options;
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
 			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
+			// A pinned model that cannot run stops the attempt; it never falls back to the default model.
+			const model = modelSpec
+				? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
+				: undefined;
+			// D-88: the lessons and the catalogue's word on the model the task started with, while its switch is on.
+			const pinnedLessons = release?.lessonsFor(task);
 			const created = await createAgentSessionFromServices({
 				services,
 				sessionManager: factoryOptions.sessionManager,
 				sessionStartEvent: factoryOptions.sessionStartEvent,
-				// A pinned model that cannot run stops the attempt; it never falls back to the default model.
-				model: modelSpec
-					? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
-					: undefined,
+				model: model && release ? release.modelFor(task, model) : model,
+				...(pinnedLessons ? { pinnedLessons } : {}),
 				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
