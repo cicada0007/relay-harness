@@ -16,6 +16,7 @@ a person accepted, by the same content hash the host uses.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import time
@@ -32,6 +33,8 @@ _DEFAULT_FILE_NAME = "harness_state.json"
 _DEFAULT_HARNESS_DIR_NAME = "harness"
 _KINDS: tuple[HarnessKind, ...] = ("prompt", "memory", "skill", "subagent")
 _state_cache: dict[tuple[Path, HarnessScope], "HarnessState"] = {}
+# Orders this kernel's proposals within one millisecond, so the host gates them in the order they were made.
+_proposal_sequence = itertools.count()
 
 
 def _now() -> str:
@@ -301,7 +304,7 @@ class HarnessState:
             "localHarnessDir": _env_dir("RLM_HARNESS_STATE_DIR"),
             "sessionDir": _env_dir("RLM_SESSION_DIR"),
         }
-        name = f"{created_at:015d}-{uuid.uuid4().hex[:8]}.json"
+        name = f"{created_at:015d}-{next(_proposal_sequence):06d}-{uuid.uuid4().hex[:8]}.json"
         temp = inbox / f".{name}.tmp"
         with temp.open("w", encoding="utf-8") as f:
             json.dump(item, f, indent=2, ensure_ascii=False)
