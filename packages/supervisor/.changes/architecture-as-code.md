@@ -1,0 +1,1 @@
+- Changed the default suitability table, the Decider's share of the spend cap and what counts as stuck to come from relay.arch; their values are unchanged.

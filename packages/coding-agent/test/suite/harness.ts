@@ -15,6 +15,7 @@ import { AgentSession, type AgentSessionEvent, type AutoRefineReviewer } from ".
 import { AuthStorage } from "../../src/core/auth-storage.js";
 import type { AgentAutonomousConfig } from "../../src/core/autonomous.js";
 import type { ExtensionRunner } from "../../src/core/extensions/index.js";
+import type { SessionLearningContext } from "../../src/core/learning/session.js";
 import { convertToLlm } from "../../src/core/messages.js";
 import { ModelRegistry } from "../../src/core/model-registry.js";
 import type { SubagentRuntimeHost } from "../../src/core/rlm-runtime.js";
@@ -82,6 +83,7 @@ export interface HarnessOptions {
 	fixedModel?: boolean;
 	agentDir?: string;
 	refreshPlan?: (onChange: () => void) => void;
+	learning?: SessionLearningContext;
 }
 
 export interface Harness {
@@ -209,6 +211,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		fixedModel: options.fixedModel,
 		agentDir: options.agentDir,
 		refreshPlan: options.refreshPlan,
+		...(options.learning ? { learning: options.learning } : {}),
 	});
 
 	const events: AgentSessionEvent[] = [];

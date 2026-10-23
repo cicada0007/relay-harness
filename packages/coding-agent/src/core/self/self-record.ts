@@ -13,6 +13,9 @@
  * the network waits at most `timeoutMs`, and a part that fails never stops the others.
  *
  * It has no command of its own. The panel serves it at `GET /api/self?path=<repository>`, and Home will render it.
+ *
+ * While the self model is on (D-91, `RELAY_SELF_MODEL`) it also says what Relay is (the relay.arch it was built with),
+ * how well it does each kind of task on this computer, and what it cannot measure yet (`self-model.ts`).
  */
 
 import { stat } from "node:fs/promises";
@@ -46,6 +49,7 @@ import type {
 	SelfProject,
 	SelfPullRequests,
 	SelfRecord,
+	SelfRelease,
 	SelfSettings,
 	SelfSuggestion,
 	SelfTaskLine,
@@ -57,9 +61,15 @@ import { revertOf } from "../../panel/indicators.js";
 import { latestGates } from "../../panel/repos-view.js";
 import { computeSpend, type PanelState, startOfUtcDay, tildePath } from "../../panel/state.js";
 import type { SuggestionScope, TaskSuggestions } from "../../panel/suggestions.js";
+import { learningGateOnIn } from "../learning/session.js";
+import { lessonLines } from "../learning/view.js";
 import { orgPolicyPath, readOrgPolicy } from "../queue/policy.js";
+import { pinTaskReleaseEnabled } from "../queue/task-release.js";
 import { listLearning } from "../refinement/learning-store.js";
+import { getGlobalHarnessStateDir } from "../refinement/refinement.js";
 import { aboutYouPath, readAboutYou, toSelfAboutYou } from "./about-you.js";
+import { readCapabilities, selfArchitecture, selfBlindSpots } from "./self-model.js";
+import { selfModelEnabled } from "./self-model-switch.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -87,8 +97,12 @@ export interface SelfSources {
 		/** The default model, when settings name one, and where that was read. */
 		model?: { id: string; name: string; source: string };
 	};
+	/** Whether the tasks a run works name the release they were pinned to (D-88). Default: that switch. */
+	releases?: boolean;
 	timeoutMs?: number;
 	now?: () => number;
+	/** Whether the self model's parts are in the record (D-91): RELAY_SELF_MODEL unless a caller says. */
+	selfModel?: boolean;
 }
 
 interface PullCounts {
@@ -181,6 +195,14 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 				readSettingsPart(context),
 			)
 		: { value: undefined, unread: [] };
+	// D-91: what Relay is, how well it does each kind of task here, and what it cannot see, while the switch is on.
+	const selfModel = sources.selfModel ?? selfModelEnabled();
+	const capabilities = selfModel
+		? await guarded(["capabilities"], tildePath(sources.state.home), undefined, async () => ({
+				value: await readCapabilities(sources.state.home, now),
+				unread: [],
+			}))
+		: { value: undefined, unread: [] };
 	return {
 		project: projectOf(context),
 		...(branch.value ? { branch: branch.value } : {}),
@@ -196,9 +218,11 @@ export async function buildSelfRecord(repoPath: string, sources: SelfSources): P
 		...(tasks.waiting ? { waiting: tasks.waiting } : {}),
 		...(tasks.done ? { done: tasks.done } : {}),
 		...(settings.value ? { settings: settings.value } : {}),
+		...(selfModel ? { architecture: selfArchitecture(now), blindSpots: selfBlindSpots(now) } : {}),
+		...(capabilities.value ? { capabilities: capabilities.value } : {}),
 		unread: [
 			...noQueue,
-			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou, settings].flatMap(
+			...[branch, lookingAt, doing, needsYou, lately, worthDoing, knows, aboutYou, settings, capabilities].flatMap(
 				(part) => part.unread,
 			),
 		],
@@ -428,10 +452,12 @@ async function readDoing(context: Context): Promise<Part<SelfDoing[]>> {
 	const events = run ? await state.runEvents(queue.key, run.id) : [];
 	const runLog = run ? tildePath(join(dir, "runs", run.id, "events.jsonl")) : undefined;
 	const doing: SelfDoing[] = [];
+	const releases = context.sources.releases ?? pinTaskReleaseEnabled();
 	for (const task of detail.tasks) {
 		if (task.status !== "running") continue;
 		const action = lastAction(events, task.id);
 		const actionAt = action ? timeOf(action.event.ts) : undefined;
+		const release = releases ? releaseOf(queue.file, task.id, tildePath(join(dir, "queue.json"))) : undefined;
 		doing.push({
 			task: { id: task.id, title: task.title },
 			...(action ? { step: action.words } : {}),
@@ -440,9 +466,24 @@ async function readDoing(context: Context): Promise<Part<SelfDoing[]>> {
 			...(action && runLog && actionAt !== undefined
 				? { source: runLog, at: actionAt }
 				: { source: tildePath(join(dir, "queue.json")), at: task.startedAt ?? task.updatedAt }),
+			...(release ? { release } : {}),
 		});
 	}
 	return { value: doing, unread: [] };
+}
+
+/** The release a task was pinned to (D-88), as the queue file records it, from the moment it was pinned. */
+function releaseOf(file: QueueFile, taskId: string, source: string): SelfRelease | undefined {
+	const pinned = file.tasks.find((task) => task.id === taskId)?.release;
+	if (!pinned) return undefined;
+	return {
+		version: pinned.version,
+		build: pinned.build,
+		lessons: { count: pinned.lessons.count, sha256: pinned.lessons.sha256, hash: pinned.lessons.hash },
+		mismatches: pinned.mismatches?.length ?? 0,
+		source,
+		at: pinned.pinnedAt,
+	};
 }
 
 // ── Needs you: the newest report's open items ──
@@ -626,18 +667,28 @@ async function readKnows(context: Context): Promise<Part<SelfKnows>> {
 		() => true,
 		() => false,
 	);
+	// D-90: with the learning gate on, Relay knows the lessons in use; the ones waiting on the person are listed apart.
+	const gateOn = learningGateOnIn(context.sources.agentDir);
+	const waiting = gateOn
+		? lessonLines(getGlobalHarnessStateDir(context.sources.agentDir))
+				.filter((line) => line.status === "held")
+				.map((line) => ({ id: line.id, title: line.title, why: line.why, gate: line.gate, source: line.source }))
+		: undefined;
 	return {
 		value: {
-			lessons: entries.map((entry) => {
-				const savedAt = entry.createdAt ? timeOf(entry.createdAt) : undefined;
-				return {
-					title: entry.title,
-					kind: entry.kind,
-					...(entry.scope ? { scope: entry.scope } : {}),
-					...(entry.source ? { source: entry.source } : {}),
-					...(savedAt === undefined ? {} : { savedAt }),
-				};
-			}),
+			lessons: entries
+				.filter((entry) => entry.inUse !== false)
+				.map((entry) => {
+					const savedAt = entry.createdAt ? timeOf(entry.createdAt) : undefined;
+					return {
+						title: entry.title,
+						kind: entry.kind,
+						...(entry.scope ? { scope: entry.scope } : {}),
+						...(entry.source ? { source: entry.source } : {}),
+						...(savedAt === undefined ? {} : { savedAt }),
+					};
+				}),
+			...(waiting ? { waiting } : {}),
 			source,
 			at: context.now,
 		},

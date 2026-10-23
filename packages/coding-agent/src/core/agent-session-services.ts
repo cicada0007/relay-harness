@@ -11,11 +11,13 @@ import type { AgentAutonomousConfig } from "./autonomous.js";
 import type { AgentRlmHeartbeatController } from "./cron-jobs.js";
 import { createHerdrAgentStateExtension } from "./extensions/builtin/herdr-agent-state.js";
 import type { SessionStartEvent, ToolDefinition } from "./extensions/index.js";
+import type { SessionLearningContext } from "./learning/session.js";
 import { McpManager } from "./mcp/mcp-manager.js";
 import { getModelCatalogCachePath } from "./model-catalog-cache.js";
 import { ModelRegistry } from "./model-registry.js";
 import { formatUntrustedProjectNotice } from "./project-trust.js";
 import type { LearningMode } from "./refinement/learning-mode.js";
+import type { HarnessState } from "./refinement/refinement.js";
 import { DefaultResourceLoader, type DefaultResourceLoaderOptions, type ResourceLoader } from "./resource-loader.js";
 import type { SubagentRuntimeHost } from "./rlm-runtime.js";
 import type { TaskSandbox } from "./sandbox/task-sandbox.js";
@@ -78,6 +80,10 @@ export interface AgentSessionCreationOptions {
 	learningMode?: LearningMode;
 	/** Where the session's kernels and gates run instead of this machine (D-89). */
 	taskSandbox?: TaskSandbox;
+	/** The global lessons a pinned queue task is given in place of the store's (D-88). */
+	pinnedLessons?: HarnessState;
+	/** The task and spending the learning gate records and counts (D-90). Read only when the gate is on. */
+	learning?: SessionLearningContext;
 	executionMode?: AgentExecutionMode;
 	telemetryDisabled?: true;
 	/**
@@ -302,6 +308,8 @@ export async function createAgentSessionFromServices(
 		serializedRefine: options.serializedRefine,
 		learningMode: options.learningMode,
 		taskSandbox: options.taskSandbox,
+		pinnedLessons: options.pinnedLessons,
+		...(options.learning ? { learning: options.learning } : {}),
 		initialGoal: options.initialGoal,
 		fixedModel: options.fixedModel,
 		refreshPlan: options.refreshPlan,

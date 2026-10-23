@@ -100,6 +100,7 @@ import {
 	requestSendBackText,
 	type UnmetRequirement,
 } from "./request-check.js";
+import type { QueueReleasePinning } from "./task-release.js";
 import { doneCriteriaText, taskText } from "./task-text.js";
 import {
 	askViability,
@@ -182,6 +183,11 @@ export interface QueueTaskRunnerOptions {
 	 * ends, however it ends. Without it, the tools run on this machine, as before.
 	 */
 	taskSandbox?: (request: RunRequest) => Promise<QueueTaskSandbox>;
+	/**
+	 * The release each task was pinned to (D-88). While its switch is on, a pinned task's sessions are given the lessons
+	 * it started with and its model keeps the catalogue's word on it as the task started.
+	 */
+	release?: Pick<QueueReleasePinning, "lessonsFor" | "modelFor">;
 	log?: (line: string) => void;
 }
 
@@ -211,9 +217,16 @@ export interface HandoffNote {
  */
 export class AttemptSpend {
 	private readonly messages = new Set<AssistantMessage>();
+	/** Model calls that are not the session's own messages: learning's, with the learning gate on (D-90). */
+	private other = 0;
 
 	add(message: AssistantMessage): void {
 		this.messages.add(message);
+	}
+
+	/** Counts a cost that is not one of the session's messages, so the attempt's limits hold it too. */
+	addCost(usd: number): void {
+		if (Number.isFinite(usd) && usd > 0) this.other += usd;
 	}
 
 	/** Each message's usage, and on the Claude plan route what Claude Code used beyond it (overhead.ts). */
@@ -228,7 +241,7 @@ export class AttemptSpend {
 	}
 
 	get costUsd(): number {
-		let total = 0;
+		let total = this.other;
 		for (const usage of this.usages()) {
 			const cost = usage.cost.total;
 			if (Number.isFinite(cost)) {
@@ -541,23 +554,40 @@ export class QueueTaskRunner implements TaskRunner {
 		};
 		const customTools = [...(this.options.customTools ?? []), ...(consults ? [askDeciderTool(ask)] : [])];
 
-		const { onSessionUsage } = this.options;
+		const { onSessionUsage, release } = this.options;
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (factoryOptions) => {
 			const services = await createAgentSessionServices({ cwd: factoryOptions.cwd, agentDir: this.agentDir });
+			// A pinned model that cannot run stops the attempt; it never falls back to the default model.
+			const model = modelSpec
+				? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
+				: undefined;
+			// D-88: the lessons and the catalogue's word on the model the task started with, while its switch is on.
+			const pinnedLessons = release?.lessonsFor(task);
 			const created = await createAgentSessionFromServices({
 				services,
 				sessionManager: factoryOptions.sessionManager,
 				sessionStartEvent: factoryOptions.sessionStartEvent,
-				// A pinned model that cannot run stops the attempt; it never falls back to the default model.
-				model: modelSpec
-					? await resolveDefaultModel(services.settingsManager, services.modelRegistry, modelSpec)
-					: undefined,
+				model: model && release ? release.modelFor(task, model) : model,
+				...(pinnedLessons ? { pinnedLessons } : {}),
 				...(customTools.length > 0 ? { customTools } : {}),
 				...(onSessionUsage ? { onSessionUsage: (usage: SessionUsage) => onSessionUsage(usage, task) } : {}),
 				...(task.route ? { fixedModel: true } : {}),
 				// TEAM-15: the arm the supervisor put this task in decides how much of the learning store the session
 				// gets. A task with no arm runs with learning on, which is what every task did before the ablation.
 				...(task.learningArm ? { learningMode: task.learningArm } : {}),
+				// D-90: with the learning gate on, a lesson records the task it came from, and learning spends inside the
+				// task's budget: its calls count as the task's spend and never plan past what the task has left.
+				learning: {
+					task: {
+						id: task.id,
+						title: task.title,
+						source: task.source.kind,
+						...(task.source.kind === "issue" ? { issue: task.source.url } : {}),
+						...(this.options.controlDir ? { queueDir: this.options.controlDir } : {}),
+					},
+					remainingTaskUsd: () => (usdBudget === undefined ? undefined : usdBudget - spent()),
+					onSpend: (usd: number) => state.spend.addCost(usd),
+				},
 				// Nobody waits on a queue session, so priority processing (`/fast`) would only multiply its cost.
 				serviceTier: "default",
 				// Seeds only a new session; a resumed one keeps the goal it already has.

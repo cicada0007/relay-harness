@@ -15,6 +15,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Api, AssistantMessage, Model } from "@relay/ai";
+import { RELAY_ARCH } from "./arch/relay-arch.generated.js";
 import { CLAUDE_PLAN_PROVIDER, claudePlanClaudeCodeVersion } from "./claude-plan/provider.js";
 import type { ModelRegistry } from "./model-registry.js";
 import type { SettingsManager } from "./settings-manager.js";
@@ -24,28 +25,10 @@ export type TeamRole = "decider" | "strong" | "fast";
 export const TEAM_ROLES: readonly TeamRole[] = ["decider", "strong", "fast"];
 
 /**
- * Candidates per role, best first. A candidate the model catalog does not know, or that no sign-in on this machine can
- * run, is skipped, so a list can name models before they reach every account.
+ * Candidates per role, best first, from relay.arch (D-91). A candidate the model catalog does not know, or that no
+ * sign-in on this machine can run, is skipped, so a list can name models before they reach every account.
  */
-export const TEAM_CANDIDATES: Readonly<Record<TeamRole, readonly string[]>> = {
-	decider: [
-		"anthropic/claude-fable-5-1",
-		"anthropic/claude-fable-5",
-		"anthropic/claude-opus-5-5",
-		"openai-codex/gpt-6-astra",
-		"openai/gpt-6-astra",
-		"anthropic/claude-opus-5",
-		"openai-codex/gpt-5.5",
-	],
-	strong: [
-		"anthropic/claude-sonnet-5-5",
-		"anthropic/claude-sonnet-5",
-		"anthropic/claude-opus-4-7",
-		"openai-codex/gpt-5.6-sol",
-		"openai-codex/gpt-5.6-terra",
-	],
-	fast: ["anthropic/claude-haiku-4-5", "openai-codex/gpt-5.6-luna", "openai-codex/gpt-5.6-terra"],
-};
+export const TEAM_CANDIDATES: Readonly<Record<TeamRole, readonly string[]>> = RELAY_ARCH.routing.tiers;
 
 /** What a person or a planner may write for a role. */
 const ROLE_ALIASES: Readonly<Record<string, TeamRole>> = {
@@ -65,8 +48,8 @@ export function teamRoleFromName(value: unknown): TeamRole | undefined {
 	return typeof value === "string" ? ROLE_ALIASES[value.trim().toLowerCase()] : undefined;
 }
 
-/** How long a refused model is set aside when the provider gives no time of its own. */
-export const DEFAULT_REFUSAL_HOLD_MS = 6 * 60 * 60 * 1000;
+/** How long a refused model is set aside when the provider gives no time of its own, from relay.arch (D-91). */
+export const DEFAULT_REFUSAL_HOLD_MS = RELAY_ARCH.routing.refusalHoldHours * 60 * 60 * 1000;
 
 /**
  * How long a claude-plan model refused as needing a newer Claude Code is set aside. The hold is keyed to the binary's

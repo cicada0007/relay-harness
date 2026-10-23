@@ -563,6 +563,15 @@ A run can stop part-way through an attempt: Ctrl+C, `kill`, a crash, the machine
 - `relay status` and `relay queue list` say "not responding" when the run's process is alive but has not touched the lock for five minutes.
 - Every turn also adds an `attempt.progress` line to the run's `events.jsonl`, with the attempt's turns, spend and tokens so far.
 
+### The release a task started with
+
+A task's first attempt records the Relay it runs on: the version and build, the model catalogue it loaded, and the lessons its sessions are given (their count and hash on the task, the lessons themselves in `lessons/` beside the queue). Every later attempt, a retry or a resumed one, is compared with it, and an attempt on a different Relay, after an update, is recorded on the task.
+
+With `RELAY_PIN_TASK_RELEASE=1` (off by default; D-88), the task is held to it:
+- **After an update,** the task is set aside without using an attempt, with "it started on Relay 0.6.121 and this is Relay 0.6.122, so it waits rather than finish on a different version". The tasks built on it wait for it. `relay queue retry <id>` carries it on with the new version.
+- **Every attempt is given the lessons the task started with,** not the ones learned since, and its model keeps the prices and limits the catalogue gave it when the task started.
+- **The report and the pull request** say which release it ran on, in one Release line under "Cost and models".
+
 ## When an agent is stuck
 
 The runner watches each turn for these signs that the agent is stuck:

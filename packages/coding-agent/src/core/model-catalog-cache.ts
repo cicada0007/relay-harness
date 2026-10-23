@@ -161,6 +161,8 @@ export interface ModelCatalogView {
 	find(provider: string, id: string): Model<Api> | undefined;
 	/** The day one model's prices were read: the download's for a model it listed, the build's for any other. */
 	priceDate(provider: string, id: string): string;
+	/** SHA-256 of the applied download as the server sent it; absent for the bundled catalogue alone (D-88). */
+	sha256?: string;
 }
 
 let bundledModelsCache: Model<Api>[] | undefined;
@@ -170,7 +172,12 @@ function bundledModels(): Model<Api>[] {
 	return bundledModelsCache;
 }
 
-function createView(models: Model<Api>[], downloadedAsOf?: string, fromCatalog?: Set<string>): ModelCatalogView {
+function createView(
+	models: Model<Api>[],
+	downloadedAsOf?: string,
+	fromCatalog?: Set<string>,
+	sha256?: string,
+): ModelCatalogView {
 	const byKey = new Map(models.map((model) => [modelKey(model), model]));
 	return {
 		models,
@@ -179,6 +186,7 @@ function createView(models: Model<Api>[], downloadedAsOf?: string, fromCatalog?:
 		find: (provider, id) => byKey.get(`${provider}/${id}`),
 		priceDate: (provider, id) =>
 			downloadedAsOf !== undefined && fromCatalog?.has(`${provider}/${id}`) ? downloadedAsOf : MODEL_PRICES_AS_OF,
+		...(downloadedAsOf !== undefined && sha256 ? { sha256 } : {}),
 	};
 }
 
@@ -217,7 +225,7 @@ function viewFromStored(stored: StoredCatalog | undefined): ModelCatalogView {
 		return bundledView();
 	}
 	const merged = mergeModelCatalog(bundledModels(), pinned);
-	return createView(merged.models, day, merged.fromCatalog);
+	return createView(merged.models, day, merged.fromCatalog, stored.sha256);
 }
 
 /** Keyed by path; a write is a rename, so a new inode (or mtime, or size) means a new file. */

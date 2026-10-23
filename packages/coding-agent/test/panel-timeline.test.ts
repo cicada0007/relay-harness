@@ -237,6 +237,25 @@ const SAMPLES: Record<string, PanelEvent> = {
 	"task.requeued": at("task.requeued", { reason: "a previous run stopped mid-attempt", taskId: "t0001" }),
 	// D-74: the plan's task it was to build on was parked, so it builds on the one before that.
 	"task.rebased": at("task.rebased", { passedOver: "t0002", dependsOn: "t0001", taskId: "t0003" }),
+	// D-88: the release a task was pinned to as its first attempt started, and a later attempt held for another.
+	"release.pinned": at("release.pinned", {
+		attempt: 1,
+		releaseId: "0123456789ab",
+		version: "0.6.121",
+		build: "v0.6.121-3-g4eb70c6",
+		catalog: { source: "bundled", pricesAsOf: "2026-10-01" },
+		lessons: { count: 4, sha256: "a".repeat(64), hash: `sha256:${"b".repeat(64)}`, mode: "on" },
+		model: "p/worker",
+		taskId: "t0001",
+	}),
+	"release.held": at("release.held", {
+		attempt: 2,
+		reason:
+			"it started on Relay 0.6.121 and this is Relay 0.6.122, so it waits rather than finish on a different version; `relay queue retry t0001` carries it on with 0.6.122",
+		pinned: { version: "0.6.121", build: "release-0.6.121" },
+		running: { version: "0.6.122", build: "release-0.6.122" },
+		taskId: "t0001",
+	}),
 	// D-75: a claim of done checked against the request, which sent the work back.
 	"request.check": at("request.check", {
 		attempt: 1,

@@ -740,7 +740,25 @@ function costLines(data: ReportData): string[] {
 			`E2B: the tasks' sandboxes and their checks ran ${formatMinutes(Math.ceil(e2b.seconds / 60))} min in your E2B account, about ${formatUsd(e2b.usd)} at E2B's published prices, beside the model spend above.`,
 		);
 	}
+	lines.push(...releaseLines(data));
 	return lines;
+}
+
+/** The release each task was pinned to (D-88): one line, or one per release when the run's tasks had several. */
+export function releaseLines(data: ReportData): string[] {
+	const groups = new Map<string, string[]>();
+	for (const task of data.tasks) {
+		const release = task.release;
+		if (!release) {
+			continue;
+		}
+		const words = `Relay ${release.version}, build ${release.build}, ${plural(release.lessons, "lesson")} (sha256 ${release.lessonsHash.replace(/^sha256:/u, "").slice(0, 12)})`;
+		groups.set(words, [...(groups.get(words) ?? []), task.id]);
+	}
+	const single = groups.size === 1 && data.tasks.every((task) => task.release);
+	return [...groups.entries()].map(([words, ids]) =>
+		single ? `Release: ${words}.` : `Release: ${words}, for ${ids.join(", ")}.`,
+	);
 }
 
 function learningLines(data: ReportData): string[] {

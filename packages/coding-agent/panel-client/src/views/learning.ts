@@ -8,7 +8,12 @@
  * page says so and shows no rate.
  */
 
-import type { PanelLearning, PanelLearningArm, PanelLearningEntry } from "../../../src/panel/api-types.js";
+import type {
+	PanelLearning,
+	PanelLearningArm,
+	PanelLearningEntry,
+	PanelLessonProposal,
+} from "../../../src/panel/api-types.js";
 import { api } from "../api.js";
 import { confirmButton, h, replace } from "../dom.js";
 import { ago, DASH, dateTime, firstLine, plural, share, usd } from "../format.js";
@@ -102,6 +107,7 @@ export function learningView(): View {
 					),
 				),
 			),
+			...(learning.gate?.on ? [whatRelayLearned(learning, post)] : []),
 			section(
 				"What it has learned",
 				h(
@@ -314,6 +320,72 @@ export function learningView(): View {
 		onChange() {},
 		dispose() {},
 	};
+}
+
+/**
+ * "What Relay learned · personal" (D-90): one line per lesson. A lesson that passed the gate is already in use; one held
+ * back (tainted, or a check failed) waits here with Keep and Forget, and nothing else is asked of the person.
+ */
+function whatRelayLearned(
+	learning: PanelLearning,
+	post: (path: string, body: unknown, done: string) => unknown,
+): HTMLElement {
+	const lessons = learning.proposals ?? [];
+	const waiting = learning.gate?.waiting ?? 0;
+	return section(
+		"What Relay learned · personal",
+		h(
+			"p",
+			{ class: "muted small" },
+			waiting > 0
+				? `${plural(waiting, "lesson")} ${waiting === 1 ? "waits" : "wait"} for you. Lessons that pass the checks are in use already.`
+				: "Lessons that pass the checks are in use already. Nothing waits for you.",
+		),
+		lessons.length === 0
+			? h("div", { class: "empty" }, h("p", {}, "Nothing learned yet."))
+			: h(
+					"div",
+					{ class: "stack" },
+					lessons.map((lesson) => lessonRow(lesson, post)),
+				),
+	);
+}
+
+function lessonRow(
+	lesson: PanelLessonProposal,
+	post: (path: string, body: unknown, done: string) => unknown,
+): HTMLElement {
+	const state =
+		lesson.status === "held"
+			? flag("warn", "waits")
+			: lesson.status === "live"
+				? flag("on", "in use")
+				: flag("off", "refused");
+	return h(
+		"div",
+		{ class: "row grow", title: `${lesson.why}\n${lesson.source} · ${lesson.model} · ${lesson.taint}` },
+		state,
+		h("span", { class: "title" }, lesson.title),
+		h("span", { class: "muted small" }, `${lesson.gate} · ${lesson.source} · ${lesson.model}`),
+		lesson.canKeep
+			? h(
+					"button",
+					{
+						type: "button",
+						class: lesson.status === "held" ? "primary" : "",
+						onclick: () => post("keep", { id: lesson.id }, `Kept ${lesson.title}.`),
+					},
+					"Keep",
+				)
+			: false,
+		lesson.canForget
+			? h(
+					"button",
+					{ type: "button", onclick: () => post("forget-lesson", { id: lesson.id }, `Forgot ${lesson.title}.`) },
+					"Forget",
+				)
+			: false,
+	);
 }
 
 /** The tile's answer: a difference in points once every arm has enough tasks, and otherwise plainly that it has not. */

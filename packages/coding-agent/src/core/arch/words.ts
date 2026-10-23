@@ -1,0 +1,272 @@
+/**
+ * relay.arch in plain words (D-91): what `relay arch` prints, and what `relay arch diff <a> <b>` says changed.
+ */
+
+import { shortModelName } from "../model-team.js";
+import { shortHash } from "./arch.js";
+import type { RelayArch } from "./schema.js";
+
+/** Every line of `relay arch`. `from` says where this architecture was read. */
+export function describeArch(arch: RelayArch, from: string): string[] {
+	const { routing, subAgents, queue, checks, budgets, memory, tools, selfModel } = arch;
+	const ceilings = budgets.releaseCeilings;
+	return [
+		`Relay's architecture, version ${arch.version} (${shortHash(arch.hash)})`,
+		`From ${from}.`,
+		"",
+		"Routing (D-46, D-60, D-61)",
+		`  The Decider plans and decides: ${models(routing.tiers.decider)}.`,
+		`  Strong does the work: ${models(routing.tiers.strong)}.`,
+		`  Fast does small, mechanical work: ${models(routing.tiers.fast)}.`,
+		"  An unset tier takes the first of its models this computer can run; a tier set in settings uses that model.",
+		`  A model the team chose that a provider refuses is set aside for ${count(routing.refusalHoldHours, "hour")}, and the next one takes over.`,
+		routing.newSessionsPlan
+			? "  A new session starts on the Decider's tier unless a model is chosen for it."
+			: "  A new session starts on the default model.",
+		`  The Decider may spend ${percent(routing.deciderShare)} of a run's spend cap.`,
+		"  Which tier works a queue task, first match wins:",
+		...routing.suitability.map((row, index) => `    ${index + 1}. ${suitabilityWords(row)}`),
+		"    No row matches: the tier the Decider suggested, else strong.",
+		"",
+		"Agents",
+		...arch.topology.map(
+			(role) =>
+				`  ${role.id}: ${role.words} On ${role.runsOn}.${role.prompts.length > 0 ? ` Prompts: ${role.prompts.join(", ")}.` : ""}`,
+		),
+		"",
+		"Sub-agents (D-46, D-60, D-80)",
+		`  A child runs on the ${subAgents.childTier} tier unless its parent names one, and children nest at most ${subAgents.maxDepth} deep unless settings say otherwise.`,
+		"  A queue task's children keep the task's model (D-46). On Free, a child runs on its parent's model (D-63).",
+		"",
+		"Queue (D-11, D-41, D-74, D-75)",
+		`  At most ${count(queue.maxAttempts, "attempt")} a task; a run that dies mid-attempt is picked up at most ${count(queue.maxRecoveries, "time")}.`,
+		...queue.rules.map((rule) => `  ${rule.decision} ${rule.words} (${rule.code.file}, ${rule.code.symbol})`),
+		`  The request check: at most ${count(queue.requestCheck.maxChecks, "check")} an attempt, ${count(queue.requestCheck.maxUnmet, "detail")} sent back at a time, ${number(queue.requestCheck.diffChars)} characters of the diff read.`,
+		`  Stuck: ${queue.stuck.idleTurns} turns without a tool call, the same call ${queue.stuck.repeatedActions} times in a row, an A-B-A-B loop in the last ${queue.stuck.alternationWindow} calls, or the same error ${queue.stuck.repeatedErrors} times in ${queue.stuck.errorWindowTurns} turns.`,
+		`  A plan holds 1 to ${queue.plan.maxTasks} tasks with at most ${queue.plan.maxDoneCriteria} done-criteria each; the planner sees the first ${number(queue.plan.filesShown)} tracked files.`,
+		"",
+		"Checks (D-09, D-10)",
+		`  The gates, in order: ${checks.gates.join(", ")}.`,
+		`  A task may change ${checks.scopeAllow.join(", ")}, except ${checks.scopeDeny.join(", ")}.`,
+		`  A session reruns a failing gate up to ${count(checks.inSessionRetries, "time")}; a gate gets ${count(checks.gateTimeoutMinutes, "minute")}.`,
+		`  Setup puts the build off when it would take setup past ${count(checks.setupGuardMinutes, "minute")}.`,
+		"",
+		"Budgets (D-08, D-80)",
+		`  An attempt gets ${count(budgets.turnsPerAttempt, "turn")}, ${number(budgets.tokensPerAttempt)} tokens and ${count(ceilings.maxMinutesPerTask, "minute")}.`,
+		`  The release's ceilings: ${ceilings.maxUsdPerTask === null ? "no spend ceiling" : `$${ceilings.maxUsdPerTask} an attempt`}, ${ceilings.maxSubagentDepth === null ? "no depth ceiling" : `sub-agents at most ${ceilings.maxSubagentDepth} deep`}, ${count(ceilings.maxMinutesPerTask, "minute")} an attempt.`,
+		`  A first run proposes $${budgets.firstRunSpendCap.perTaskUsd} a task and $${budgets.firstRunSpendCap.perDayUsd} a day.`,
+		"",
+		"Memory (refine)",
+		`  Learning mode: ${memory.learningMode}. Refine writes ${list(memory.refineKinds.map((kind) => REFINE_KIND_WORDS[kind] ?? kind))}.`,
+		memory.autoRefine.enabled
+			? `  Automatic refinement: every ${count(memory.autoRefine.everyTurns, "turn")}${memory.autoRefine.onCompact ? " and at compaction" : ""}, at most once in ${count(memory.autoRefine.cooldownMinutes, "minute")}.`
+			: "  Automatic refinement: off.",
+		"",
+		"Tools",
+		`  Built in: ${tools.builtIn.join(", ")}. A queue task also gets: ${tools.queueTask.join(", ") || "nothing"}.`,
+		"",
+		`Prompts (${arch.prompts.length})`,
+		...arch.prompts.map(
+			(prompt) =>
+				`  ${prompt.id}: ${prompt.words} ${number(prompt.chars)} characters, ${shortHash(prompt.sha256)} (${prompt.file}, ${prompt.symbol})`,
+		),
+		"",
+		`Skills shipped (${arch.skills.length})`,
+		...arch.skills.map(
+			(skill) => `  ${skill.name}: ${count(skill.files, "file")}, ${shortHash(skill.sha256)} (${skill.dir})`,
+		),
+		"",
+		"Self model (D-91)",
+		`  Relay says how well it does a kind of task once ${count(selfModel.minSamples, "task")} of that kind have finished on this computer; before that it says it does not know.`,
+		"  What it cannot see yet:",
+		...selfModel.blindSpots.map((spot) => `    ${spot.what}: ${spot.why}`),
+	];
+}
+
+/** What changed from `before` to `after`, one line each; empty when nothing did. */
+export function diffArch(before: RelayArch, after: RelayArch): string[] {
+	const lines: string[] = [];
+	walk(before, after, [], lines);
+	return lines;
+}
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+/** Fields of the file itself: the version and hash lines say them, so the walk passes them over. */
+const FILE_FIELDS = new Set(["$schema", "$comment", "version", "hash"]);
+
+/** Plain names for the fields a diff names most. Anything else is named by its path in the file. */
+const LABELS: Record<string, string> = {
+	prompts: "Prompt",
+	skills: "Skill",
+	topology: "Agent",
+	"queue.rules": "Queue rule",
+	"routing.suitability": "Suitability row",
+	"selfModel.blindSpots": "Blind spot",
+	"routing.tiers.decider": "The Decider's models",
+	"routing.tiers.strong": "The strong tier's models",
+	"routing.tiers.fast": "The fast tier's models",
+	"routing.deciderShare": "The Decider's share of the spend cap",
+	"routing.refusalHoldHours": "Hours a refused model is set aside",
+	"routing.newSessionsPlan": "A new session starts on the Decider's tier",
+	"subAgents.maxDepth": "How deep sub-agents nest",
+	"subAgents.childTier": "The tier a child runs on",
+	"queue.maxAttempts": "Attempts a task",
+	"queue.maxRecoveries": "Recoveries an attempt",
+	"checks.gates": "The gates",
+	"budgets.turnsPerAttempt": "Turns an attempt",
+	"budgets.tokensPerAttempt": "Tokens an attempt",
+	"selfModel.minSamples": "Finished tasks before Relay says how well it does a kind",
+};
+
+/** Lists of entries matched by a key rather than by place, so an insertion reads as one added entry. */
+const KEYED: Record<string, string> = {
+	prompts: "id",
+	skills: "name",
+	topology: "id",
+	"queue.rules": "id",
+	"routing.suitability": "id",
+	"selfModel.blindSpots": "id",
+};
+
+function walk(before: unknown, after: unknown, path: string[], lines: string[]): void {
+	if (path.length === 0) {
+		const left = before as RelayArch;
+		const right = after as RelayArch;
+		if (left.version !== right.version || left.hash !== right.hash) {
+			lines.push(
+				`Version ${left.version} (${shortHash(left.hash)}) to version ${right.version} (${shortHash(right.hash)}).`,
+			);
+		}
+		const keys = [...new Set([...Object.keys(left), ...Object.keys(right)])].filter((key) => !FILE_FIELDS.has(key));
+		for (const key of keys) {
+			walk((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key], [key], lines);
+		}
+		return;
+	}
+	const at = path.join(".");
+	const keyName = KEYED[at];
+	if (keyName && Array.isArray(before) && Array.isArray(after)) {
+		diffKeyed(before as Record<string, Json>[], after as Record<string, Json>[], keyName, at, lines);
+		return;
+	}
+	if (isObject(before) && isObject(after)) {
+		for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])]) {
+			walk(before[key], after[key], [...path, key], lines);
+		}
+		return;
+	}
+	if (JSON.stringify(before) === JSON.stringify(after)) return;
+	lines.push(`${LABELS[at] ?? at}: ${shown(before)} before, ${shown(after)} now.`);
+}
+
+function diffKeyed(
+	before: Record<string, Json>[],
+	after: Record<string, Json>[],
+	keyName: string,
+	at: string,
+	lines: string[],
+): void {
+	const label = LABELS[at] ?? at;
+	const keyOf = (entry: Record<string, Json>) => String(entry[keyName]);
+	const old = new Map(before.map((entry) => [keyOf(entry), entry]));
+	const now = new Map(after.map((entry) => [keyOf(entry), entry]));
+	for (const [key, entry] of old) {
+		if (!now.has(key)) lines.push(`${label} ${key} removed${entryWords(entry)}.`);
+	}
+	for (const [key, entry] of now) {
+		const was = old.get(key);
+		if (!was) {
+			lines.push(`${label} ${key} added${entryWords(entry)}.`);
+			continue;
+		}
+		const changed = [...new Set([...Object.keys(was), ...Object.keys(entry)])].filter(
+			(field) => JSON.stringify(was[field]) !== JSON.stringify(entry[field]),
+		);
+		if (changed.length === 0) continue;
+		if (at === "prompts" || at === "skills" || at === "queue.rules") {
+			const sizes =
+				typeof was.chars === "number" && typeof entry.chars === "number" && was.chars !== entry.chars
+					? `, ${number(was.chars)} to ${number(entry.chars)} characters`
+					: "";
+			const moved = changed.filter((field) => field !== "sha256" && field !== "chars" && field !== "files");
+			lines.push(
+				`${label} ${key} changed${changed.includes("sha256") ? ` (${shortHash(String(was.sha256))} to ${shortHash(String(entry.sha256))}${sizes})` : ""}${moved.length > 0 ? `: ${moved.map((field) => `${field} ${shown(was[field])} before, ${shown(entry[field])} now`).join("; ")}` : ""}.`,
+			);
+			continue;
+		}
+		lines.push(
+			`${label} ${key} changed: ${changed.map((field) => `${field} ${shown(was[field])} before, ${shown(entry[field])} now`).join("; ")}.`,
+		);
+	}
+	const order = (list: Record<string, Json>[]) => list.map(keyOf).filter((key) => old.has(key) && now.has(key));
+	if (at === "routing.suitability" && JSON.stringify(order(before)) !== JSON.stringify(order(after))) {
+		lines.push(`${label}s reordered: ${order(before).join(", ")} before, ${order(after).join(", ")} now.`);
+	}
+}
+
+function entryWords(entry: Record<string, Json>): string {
+	const words = entry.words ?? entry.what;
+	return typeof words === "string" ? `: ${words.replace(/\.$/u, "")}` : "";
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function shown(value: unknown): string {
+	if (value === undefined) return "not set";
+	if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+		return value.length > 0 ? value.join(", ") : "none";
+	}
+	return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function models(names: readonly string[]): string {
+	const [first, ...rest] = [...new Set(names.map(shortModelName))];
+	return rest.length > 0 ? `${first}, then ${rest.join(", ")}` : (first ?? "none");
+}
+
+function suitabilityWords(row: RelayArch["routing"]["suitability"][number]): string {
+	const conditions = row.when.map((condition) =>
+		[
+			condition.size ? `size ${condition.size.join(" or ")}` : undefined,
+			condition.risk ? `${condition.risk.join(" or ")} risk` : undefined,
+			condition.kind ? `kind ${condition.kind.join(" or ")}` : undefined,
+			condition.crossFile === undefined ? undefined : condition.crossFile ? "across files" : "one file",
+			condition.singleLanguage === undefined
+				? undefined
+				: condition.singleLanguage
+					? "one language"
+					: "several languages",
+			condition.testsExist === undefined ? undefined : condition.testsExist ? "with tests" : "no tests yet",
+		]
+			.filter((part) => part !== undefined)
+			.join(", "),
+	);
+	return `${row.id}: ${conditions.join(", or ")} goes to ${row.tier}${row.reviewAtDone ? ", and the Decider reviews it at done" : ""}`;
+}
+
+const REFINE_KIND_WORDS: Record<string, string> = {
+	prompt: "prompt notes",
+	memory: "memories",
+	skill: "skills",
+	subagent: "subagents",
+};
+
+function list(items: readonly string[]): string {
+	if (items.length <= 1) return items.join("");
+	return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+function count(value: number, unit: string): string {
+	return `${number(value)} ${value === 1 ? unit : `${unit}s`}`;
+}
+
+function number(value: number): string {
+	return value.toLocaleString("en-US");
+}
+
+function percent(share: number): string {
+	return `${Math.round(share * 1000) / 10}%`;
+}

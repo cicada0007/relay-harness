@@ -134,6 +134,13 @@ import { DeciderBudget, describeTiers, loadRouting, QueueRouter, type Routing } 
 import { ensureRuntime, runInstall } from "../core/queue/runtime-check.js";
 import { sandboxImageSeen, startSandboxImage } from "../core/queue/sandbox-image.js";
 import { createSetupAdvisor } from "../core/queue/setup-advisor.js";
+import {
+	currentCatalogIdentity,
+	pinTaskReleaseEnabled,
+	QueueReleasePinning,
+	runningRelease,
+	withoutUnshownRelease,
+} from "../core/queue/task-release.js";
 import { DEFAULT_QUEUE_LIMITS, QueueTaskRunner, resolveModel } from "../core/queue/task-runner.js";
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
@@ -145,7 +152,10 @@ import { BrokerClient } from "../core/sandbox/broker.js";
 import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { e2bEstimateNote, e2bTasksEnabled, setUpE2BTasks } from "../core/sandbox/e2b-tasks.js";
 import { type AgentSessionServices, createAgentSessionServices } from "../core/sdk.js";
+import { passWords, readCapabilities } from "../core/self/self-model.js";
+import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { SettingsManager } from "../core/settings-manager.js";
+import type { SelfCapability } from "../panel/api-types.js";
 import {
 	type Ask,
 	askAtTerminal,
@@ -327,6 +337,8 @@ export async function writeRunReport(input: {
 		readLearning: async (task) => readTaskLearning(task.sessionFile, input.startedAt),
 		// D-71: a run that ended with the machine waiting for a sign-in says so first; the next run waits for it.
 		...signInNeedsYou(),
+		// D-88: the Release line, while the pinning's switch is on.
+		...(pinTaskReleaseEnabled() ? { showRelease: true } : {}),
 	});
 }
 
@@ -765,10 +777,14 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 		throw new Error(`The plan could not be used (${spent}): ${answer.error ?? "no answer"}. Nothing was added.`);
 	}
 	const planned = answer.value;
+	// D-91: how often tasks like each one passed here, from this computer's queues, while the self model is on.
+	const capabilities = selfModelEnabled()
+		? await readCapabilities(supervisorHome(), Date.now()).catch(() => undefined)
+		: undefined;
 	if (values["dry-run"]) {
 		console.log(`Plan from ${decider} (${spent}). Nothing was added (--dry-run).`);
 		if (setUp) console.log(formatSetUpLines(setUp, undefined).join("\n"));
-		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose).join("\n"));
+		console.log(formatPlan(planned, routing.policy, new Map(), after, verbose, capabilities).join("\n"));
 		printOneModelNote(routing, plan.freshness);
 		return 0;
 	}
@@ -789,7 +805,9 @@ async function queuePlan(args: string[], cwd: string): Promise<number> {
 	});
 	console.log(`${added.planId} from ${decider} (${spent}):`);
 	if (setUp) console.log(formatSetUpLines(setUp, added.setUpId).join("\n"));
-	console.log(formatPlan(planned, routing.policy, added.ids, after ?? added.setUpId, verbose).join("\n"));
+	console.log(
+		formatPlan(planned, routing.policy, added.ids, after ?? added.setUpId, verbose, capabilities).join("\n"),
+	);
 	printOneModelNote(routing, plan.freshness);
 	const count = added.ids.size + (setUp?.kind === "create" ? 1 : 0);
 	console.log(
@@ -887,7 +905,8 @@ export async function addPlannedTasks(input: {
 
 /**
  * Each planned task with its model (D-46), its profile, the request's parts it covers and its done-criteria. Its tier and
- * routing row are shown only with --verbose.
+ * routing row are shown only with --verbose. With the self model's capabilities (D-91), each task also says how often
+ * tasks of its kind passed on this computer, or that Relay does not know yet.
  */
 export function formatPlan(
 	tasks: readonly PlannedTask[],
@@ -895,9 +914,11 @@ export function formatPlan(
 	ids: ReadonlyMap<string, string>,
 	after: string | undefined,
 	verbose = false,
+	capabilities?: readonly SelfCapability[],
 ): string[] {
 	return tasks.flatMap((task) => {
 		const choice = chooseTier(task.profile, task.suggestedTier, policy.suitability);
+		const passes = capabilities ? passWords(capabilities, task.profile.kind) : undefined;
 		const upstream = task.dependsOn === undefined ? after : (ids.get(task.dependsOn) ?? task.dependsOn);
 		// D-62: say why the plan's check put a task after another.
 		const chained =
@@ -910,6 +931,7 @@ export function formatPlan(
 			`  ${ids.get(task.key) ?? task.key}  ${task.title}`,
 			`      ${verbose ? `${choice.tier} tier, ${policy.tiers[choice.tier]} (row ${choice.row})` : `on ${policy.tiers[choice.tier]}`}${upstream ? `, after ${upstream}${chained}` : ""}`,
 			`      ${describeProfile(task.profile)}`,
+			...(passes ? [`      ${passes}`] : []),
 			...(task.parts?.length
 				? [`      covers ${task.parts.length === 1 ? "part" : "parts"} ${task.parts.join(", ")} of the request`]
 				: []),
@@ -969,7 +991,8 @@ async function queueList(args: string[], cwd: string): Promise<number> {
 			repo: queue.repo,
 			baseBranch: queue.baseBranch,
 			running: run?.pid ?? null,
-			tasks: orderedTasks(queue.tasks),
+			// D-88: a task's pin is a record the listing shows only while the pinning's switch is on.
+			tasks: orderedTasks(queue.tasks).map((task) => withoutUnshownRelease(task)),
 		};
 		console.log(JSON.stringify(listing, null, 2));
 		return 0;
@@ -1687,6 +1710,8 @@ async function runForeground(
 			log,
 		});
 		const e2bTasks = e2b.state === "on" ? e2b.tasks : undefined;
+		// D-88: every task is pinned to the release and lessons it started with; held to them only while the switch is on.
+		const pinning = new QueueReleasePinning({ queueDir: dir, agentDir: getAgentDir() });
 		const runner = new QueueTaskRunner({
 			sessionDir: join(dir, "sessions"),
 			log,
@@ -1702,6 +1727,7 @@ async function runForeground(
 				// D-80: the release's wall clock per attempt, which no layer below raises.
 				...(policy.maxMinutesPerTask ? { minutes: policy.maxMinutesPerTask.value } : {}),
 			}),
+			release: pinning,
 		});
 		// D-69: a runner the blueprint names takes the sandbox's place; `sandboxChecks` decides only without one.
 		const ownRunner = runnerChecks({ identity, dir, blueprint, plan });
@@ -1786,6 +1812,11 @@ async function runForeground(
 			// PRO-01: a run nobody is at a terminal for is listed with the machine's schedules, by this mark.
 			...(startedUnattended ? { unattended: true } : {}),
 			...runPolicyManifest(policy, teamPolicyVersion),
+			// D-88: the Relay this run is and the model catalogue it loaded. Each task's lessons are pinned on the task.
+			release: {
+				...runningRelease(),
+				catalog: currentCatalogIdentity(getAgentDir()),
+			},
 		});
 		eventsStarted = true;
 		// LOGIN_PLAN §3 P3: an unattended run starts the sandbox image now, and checks here until it is ready.
@@ -1835,6 +1866,7 @@ async function runForeground(
 			// TEAM-15: the organization's policy decides whether this run splits its tasks between the learning arms.
 			...(learningAblation ? { learningAblation: true } : {}),
 			...(setUp ? { setUp } : {}),
+			release: pinning,
 			...(deadline === undefined ? {} : { deadline }),
 			...(spendCapUsd === undefined ? {} : { spendCapUsd }),
 			attemptTimeoutMs: DEFAULT_QUEUE_LIMITS.timeoutMs + ATTEMPT_GRACE_MS,

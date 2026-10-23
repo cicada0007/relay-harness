@@ -81,6 +81,7 @@ import type {
 	ProviderLimit,
 	PublishContext,
 	PullRequestRef,
+	ReleasePinning,
 	ResumedUsage,
 	RetryBrief,
 	ReviewOutcome,
@@ -91,6 +92,7 @@ import type {
 	Task,
 	TaskEvent,
 	TaskPublisher,
+	TaskRelease,
 	TaskReviewer,
 	TaskRouter,
 	TaskRunner,
@@ -197,6 +199,11 @@ export interface SupervisorOptions {
 	 * task like any other.
 	 */
 	setUp?: SetUpOptions;
+	/**
+	 * Pins each task to the Relay release and lessons it started with (D-88), and checks every later attempt against
+	 * the pin. While it is not enforced, the pins and any mismatch are only recorded on the task.
+	 */
+	release?: ReleasePinning;
 	/**
 	 * Asked before each claim whether the run may start another task. A returned reason, such as a daily spending
 	 * ceiling that has been reached, stops the run from claiming; attempts already running finish.
@@ -495,6 +502,15 @@ async function runAttempt(
 			task = await routeTask(task, options.router, options, summary, log);
 			signal?.throwIfAborted();
 		}
+		// D-88: after routing, so the pin names the task's model and the lessons of its learning arm.
+		if (options.release) {
+			const pinned = await pinRelease(task, attempt, options.release, options, log);
+			if (typeof pinned === "string") {
+				await holdForRelease(options, summary, log, task, record("interrupted", { detail: pinned }), pinned);
+				return;
+			}
+			task = pinned;
+		}
 		const created = await ensureWorktree(options.repo, worktree, task.branch, base);
 		const workDir = commandDir(worktree, commands.workingDirectory);
 		if (!options.runnerPrepares && commands.initialize.length > 0 && (created || !task.initialized)) {
@@ -740,6 +756,112 @@ async function runAttempt(
 		await emit(options, log, saved, { type: "task.retry", attempt, outcome, failingCommand });
 		log(`${task.id} ${tryWord(attempt)} not verified (${outcomeWord(outcome)}); it gets a ${tryWord(attempt + 1)}`);
 	}
+}
+
+/**
+ * THE RELEASE A TASK STARTED WITH (D-88). Its first attempt pins it. Every attempt after that, a retry (D-11) or a resume
+ * after a stopped run (D-40), is checked against the pin, and a different release of Relay is recorded on the task.
+ * While the pinning is enforced the task is then held, with one plain sentence, instead of going on with two versions
+ * mixed. A pin that cannot be made never stops the task. Returns the task, or the sentence it is held with.
+ */
+async function pinRelease(
+	task: Task,
+	attempt: number,
+	pinning: ReleasePinning,
+	options: SupervisorOptions,
+	log: (line: string) => void,
+): Promise<Task | string> {
+	const pinned = task.release;
+	if (!pinned) {
+		let release: TaskRelease;
+		try {
+			release = await pinning.pin(task, attempt);
+		} catch (error) {
+			if (pinning.enforced) {
+				log(`${task.id} could not be pinned to this release of Relay, so it runs unpinned: ${errorMessage(error)}`);
+			}
+			return task;
+		}
+		const saved = await options.store.update(task.id, (current) => {
+			current.release = release;
+		});
+		if (pinning.enforced) {
+			await emit(options, log, saved, { type: "release.pinned", attempt, ...releaseFields(release) });
+			if (options.verbose) {
+				log(
+					`${task.id} runs on Relay ${release.version} (${release.build}) with ${release.lessons.count === 1 ? "1 lesson" : `${release.lessons.count} lessons`}, pinned for every attempt`,
+				);
+			}
+		}
+		return saved;
+	}
+	const check = pinning.check(task, pinned);
+	if (!check) {
+		return task;
+	}
+	const { running } = check;
+	if (!running && !pinning.enforced) {
+		return task;
+	}
+	const saved = await options.store.update(task.id, (current) => {
+		if (!current.release) {
+			return;
+		}
+		if (running) {
+			current.release.mismatches = [...(current.release.mismatches ?? []), { attempt, at: Date.now(), ...running }];
+		}
+		if (pinning.enforced) {
+			current.release.held = check.reason;
+		}
+	});
+	if (!pinning.enforced) {
+		return saved;
+	}
+	await emit(options, log, saved, {
+		type: "release.held",
+		attempt,
+		reason: check.reason,
+		pinned: { version: pinned.version, build: pinned.build },
+		...(running ? { running } : {}),
+	});
+	return check.reason;
+}
+
+/** What a `release.pinned` event says about a pin (D-88): the release, never the lessons themselves. */
+function releaseFields(release: TaskRelease): Record<string, unknown> {
+	return {
+		releaseId: release.id,
+		version: release.version,
+		build: release.build,
+		catalog: release.catalog,
+		lessons: release.lessons,
+		...(release.model ? { model: `${release.model.provider}/${release.model.id}` } : {}),
+	};
+}
+
+/**
+ * A task held for a different release of Relay (D-88) is set aside without spending its attempt: it did nothing wrong.
+ * The tasks built on it wait for it, and `relay queue retry` sends it on, pinned again to the Relay that runs it then.
+ */
+async function holdForRelease(
+	options: SupervisorOptions,
+	summary: SupervisorSummary,
+	log: (line: string) => void,
+	task: Task,
+	held: AttemptRecord,
+	reason: string,
+): Promise<void> {
+	const saved = await options.store.update(task.id, (current) => {
+		current.status = "parked";
+		current.parkedReason = reason;
+		current.recoveries = undefined;
+		current.finishedAt = Date.now();
+		current.history.push(held);
+	});
+	summary.parked++;
+	await emit(options, log, saved, attemptFinished(held));
+	await emit(options, log, saved, { type: "task.parked", attempt: held.attempt, outcome: held.outcome, reason });
+	log(`${task.id} set aside: ${reason}`);
 }
 
 /**
@@ -1273,6 +1395,8 @@ async function commitTaskReport(
 			taskId: task.id,
 			...(pending ? { pending } : {}),
 			...(options.readLearning ? { readLearning: options.readLearning } : {}),
+			// D-88: the Release line, while the pinning is enforced.
+			...(options.release?.enforced ? { showRelease: true } : {}),
 		});
 		const rendered = renderReport(data, basename(path).replace(/\.md$/u, ""));
 		await mkdir(dirname(join(worktree, path)), { recursive: true });

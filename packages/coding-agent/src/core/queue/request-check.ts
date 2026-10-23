@@ -13,17 +13,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Checked, Task } from "@relay/supervisor";
+import { RELAY_ARCH } from "../arch/relay-arch.generated.js";
 import { askForJson, type DeciderAnswer, type DeciderCall } from "./decider.js";
 import { taskText } from "./task-text.js";
 
 const execFileAsync = promisify(execFile);
 
-/** Checks in one attempt. Each one that finds something sends the session back once. */
-export const MAX_REQUEST_CHECKS = 2;
+/** Checks in one attempt. Each one that finds something sends the session back once. From relay.arch (D-91). */
+export const MAX_REQUEST_CHECKS = RELAY_ARCH.queue.requestCheck.maxChecks;
 /** The most unmet details one check sends back, so a send-back stays a short list. */
-export const MAX_UNMET = 8;
+export const MAX_UNMET = RELAY_ARCH.queue.requestCheck.maxUnmet;
 /** How much of the task's diff the check reads. */
-export const REQUEST_CHECK_DIFF_CHARS = 60_000;
+export const REQUEST_CHECK_DIFF_CHARS = RELAY_ARCH.queue.requestCheck.diffChars;
 const MAX_REQUEST_CHARS = 200_000;
 const MAX_BRIEF_CHARS = 12_000;
 const REQUEST_CHECK_MAX_TOKENS = 32_000;
