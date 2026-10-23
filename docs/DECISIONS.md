@@ -1932,5 +1932,5 @@ Decided 23 Oct 2026, step 0 part A of the v6/v7 build: the v6 box "Running relea
 - Only the global lessons a session's system prompt is given are pinned. A Python kernel that reads the global store itself and a subagent's own session read today's. Refine still plans and writes against today's store, so a global lesson a pinned session writes does not show in its own prompt.
 - Only the task's own model's catalogue entry is pinned, not the Decider's, and a model the catalogue drops is not brought back from a pin.
 - Lessons files are not pruned with the queue's history.
-- The model tags, expiry and gate the safe-local-learning work is adding to lessons are not part of the snapshot's format: a filter inside the gate's `load` is taken into the snapshot, as a session would read it; one applied after it applies on top of the pinned set.
+- The model tags, expiry and gate the safe-local-learning work is adding to lessons are not part of the snapshot: it reads the store through `LearningStoreGate`, as sessions on main do. Once that work's `listActiveLessons` lands, the snapshot should take its ids and hash from it, so lessons a session leaves out (held, expired) are left out of the pin too.
 - No real update mid-task was tried: the tests change the release a process reports.
