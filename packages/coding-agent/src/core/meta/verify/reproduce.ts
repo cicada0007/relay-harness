@@ -283,7 +283,10 @@ async function repositoryContext(ctx: VerifyContext, tracked: readonly string[])
 		`${listed.length < tracked.length ? `The first ${listed.length} of the ${tracked.length} tracked files:` : "The tracked files:"}\n${listed.join("\n") || "(none)"}`,
 	);
 	const named = tracked.filter((path) => request.includes(path) || mentionsName(request, basename(path)));
-	const code = [...request.matchAll(/`([A-Za-z_][\w.]{2,})`/gu)].map((match) => match[1] ?? "");
+	// A name the request writes as code, such as `expired` in `expired(0, 60)`.
+	const code = [...request.matchAll(/`([A-Za-z_][\w.]*)[^`\n]{0,200}`/gu)]
+		.map((match) => match[1] ?? "")
+		.filter((name) => name.length >= 3);
 	const holding = await grepAtCommit(repoDir, baseCommit, [...new Set(code)].slice(0, 8), signal);
 	const chosen = [...new Set([...named, ...holding.filter((path) => !isTestPath(path)), ...holding])].slice(
 		0,

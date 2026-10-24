@@ -14,7 +14,7 @@
  * 5. One repair try. When no attempt passes every check but one is close (at most relay.arch's
  *    `verify.repairMaxFailures` failed checks), it is sent back once through the injected `repair`, then checked again.
  * 6. Pick. Only an attempt that fails none of its project checks and reproducing tests, and is proven or meets every
- *    requirement and review, may be handed over. Among those: proven first, then complete, then the most checks passed.
+ *    requirement and review with at least one check passed, may be handed over. Among those: proven first, then complete, then the most checks passed.
  *    Attempts still level are shown to the blind picker (`pick.ts`), which sees only what each did and its result; when
  *    it cannot choose, the smallest change wins, then the cheapest.
  *
@@ -368,10 +368,13 @@ function standingOf(checks: readonly VerifierCheck[]): Standing {
 	};
 }
 
-/** Whether an attempt may be handed over: no project check or reproducing test failed, and it is proven or complete. */
+/**
+ * Whether an attempt may be handed over: no project check or reproducing test failed, and it is proven, or meets every
+ * requirement and review with at least one check passed. An attempt nothing could check is never handed over.
+ */
 function pickable(entry: Verified): boolean {
 	const standing = standingOf(entry.checks);
-	return !standing.hardFailed && (standing.proven || standing.complete);
+	return !standing.hardFailed && (standing.proven || (standing.complete && standing.passed > 0));
 }
 
 /** Proven first, then complete, then the most checks passed. */
@@ -512,13 +515,18 @@ function standingWords(checks: readonly VerifierCheck[]): string {
 	const parts: string[] = [];
 	const hard = checks.filter((check) => check.kind === "project" || check.kind === "reproduce");
 	const passedHard = hard.filter((check) => check.passed === true);
-	const names = passedHard.map((check) =>
-		check.kind === "reproduce" ? `${check.name}, which fails on the base commit` : check.name,
-	);
+	const project = passedHard.filter((check) => check.kind === "project").map((check) => check.name);
+	const tests = passedHard.filter((check) => check.kind === "reproduce").map((check) => check.name);
+	const passes = [
+		...(project.length > 0 ? [andList(project)] : []),
+		...(tests.length > 0
+			? [`${andList(tests)}, which ${tests.length === 1 ? "fails" : "fail"} on the base commit`]
+			: []),
+	].join(", and ");
 	if (passedHard.length > 0 && passedHard.length === hard.length) {
-		parts.push(`it passes ${andList(names)} on a clean copy`);
+		parts.push(`on a clean copy it passes ${passes}`);
 	} else if (passedHard.length > 0) {
-		parts.push(`it passes ${andList(names)} on a clean copy, but ${unprovenWords(checks)}`);
+		parts.push(`on a clean copy it passes ${passes}, but ${unprovenWords(checks)}`);
 	} else {
 		parts.push(`it could not be proven, as ${unprovenWords(checks)}`);
 	}
@@ -532,7 +540,7 @@ function standingWords(checks: readonly VerifierCheck[]): string {
 			unmet.length > 0
 				? `it meets ${met} of ${requirements.length} requirements and not ${andList(unmet.map(checkPhrase))}`
 				: met === requirements.length
-					? `it meets all ${requirements.length} requirements written from the request`
+					? `it meets ${requirements.length === 1 ? "the requirement" : requirements.length === 2 ? "both requirements" : `all ${requirements.length} requirements`} written from the request`
 					: `it meets ${met} of ${requirements.length} requirements written from the request, and the rest are unsure`,
 		);
 	}
