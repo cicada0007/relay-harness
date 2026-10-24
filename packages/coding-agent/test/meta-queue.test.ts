@@ -486,7 +486,8 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		expect(existsSync(join(stateDir, "meta", "arms", "t0001"))).toBe(false);
 	});
 
-	it("goes on with a task the run stopped in the middle of: the finished arm is kept, only the other starts again", async () => {
+	/** A run the daemon stops once a1 has finished and been kept, while a2 still works. */
+	async function stopMidTask(): Promise<string> {
 		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3, usd: 2 } });
 		const kept = join(stateDir, "meta", "arms", "t0001");
 		const stop = new AbortController();
@@ -496,7 +497,6 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 				(request) =>
 					new Promise<RunResult>((resolve) => {
 						request.signal.addEventListener("abort", () => resolve({ error: "stopped" }));
-						// Once a1 has finished and been kept, the daemon stops.
 						const watch = setInterval(() => {
 							if (!existsSync(join(kept, "a1.json"))) return;
 							clearInterval(watch);
@@ -511,15 +511,11 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 			meta: () => metaOptions((arm) => first[arm.id], { attempts: 2 }),
 		});
 		await runSupervisor({ repo, store, runner: before.runner, commands, worktreesDir, events, signal: stop.signal });
-		const [stopped] = (await store.read()).tasks;
-		expect(stopped?.status).toBe("queued");
-		// Kept: a1's copy and what it left, and what the router said; a2's copy is gone.
-		expect(existsSync(join(kept, "a1.json"))).toBe(true);
-		expect(existsSync(join(kept, "a1", "answer.txt"))).toBe(true);
-		expect(existsSync(join(kept, "plan.json"))).toBe(true);
-		expect(existsSync(join(kept, "a2"))).toBe(false);
-		expect(existsSync(join(kept, "a2.json"))).toBe(false);
+		return kept;
+	}
 
+	/** The run after it: a1 is not worked again, a2 is. */
+	async function goOn(): Promise<{ second: Record<string, ArmWorker>; lines: string[]; task: Task | undefined }> {
 		const second: Record<string, ArmWorker> = { a1: new ArmWorker("42"), a2: new ArmWorker("41") };
 		const lines: string[] = [];
 		const after = queueRunnerFor({
@@ -529,10 +525,27 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		});
 		const summary = await runSupervisor({ repo, store, runner: after.runner, commands, worktreesDir, events });
 		expect(summary.verified).toBe(1);
-		// a1 was not worked again; a2 was.
+		const [task] = (await store.read()).tasks;
+		return { second, lines, task };
+	}
+
+	it("goes on with a task the run stopped in the middle of: the finished arm is kept, only the other starts again", async () => {
+		const kept = await stopMidTask();
+		const [stopped] = (await store.read()).tasks;
+		expect(stopped?.status).toBe("queued");
+		// Kept: a1's copy and what it left, and what the router said; a2's copy is gone.
+		expect(existsSync(join(kept, "a1.json"))).toBe(true);
+		expect(existsSync(join(kept, "a1", "answer.txt"))).toBe(true);
+		expect(existsSync(join(kept, "plan.json"))).toBe(true);
+		expect(existsSync(join(kept, "a2"))).toBe(false);
+		expect(existsSync(join(kept, "a2.json"))).toBe(false);
+		// What a1 spent is in the stopped attempt's record, and the kept arm says so.
+		expect(stopped?.history.at(-1)?.costUsd).toBeCloseTo(0.2, 9);
+		expect((JSON.parse(readFileSync(join(kept, "a1.json"), "utf8")) as { counted?: boolean }).counted).toBe(true);
+
+		const { second, lines, task } = await goOn();
 		expect(second.a1?.requests).toHaveLength(0);
 		expect(second.a2?.requests).toHaveLength(1);
-		const [task] = (await store.read()).tasks;
 		expect(task?.status).toBe("verified");
 		expect(git(repo, "show", `${task?.commit}:answer.txt`)).toBe("42");
 		expect(lines).toContain("t0001 goes on with the attempts an earlier run of it started from the same commit");
@@ -544,6 +557,18 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		// Done, so the copies are gone.
 		expect(existsSync(kept)).toBe(false);
 		expect(git(repo, "worktree", "list")).not.toContain(join("meta", "arms"));
+	});
+
+	it("counts a kept arm's spend in the run that uses it when the run it ran in was killed before it could", async () => {
+		const kept = await stopMidTask();
+		// As a run killed outright leaves it: the arm kept, its spend never handed to the queue.
+		const file = join(kept, "a1.json");
+		const record = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+		delete record.counted;
+		writeFileSync(file, JSON.stringify(record));
+		const { second, task } = await goOn();
+		expect(second.a1?.requests).toHaveLength(0);
+		expect(task?.history.at(-1)?.costUsd).toBeCloseTo(0.4, 9);
 	});
 
 	it("keeps a paused task's finished arms for the run that resumes it, and records the pause for the router", async () => {

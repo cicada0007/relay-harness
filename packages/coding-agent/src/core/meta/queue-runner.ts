@@ -176,7 +176,14 @@ export class MetaTaskRunner implements TaskRunner {
 		} finally {
 			control.close();
 			request.onCost?.(spend.usd);
-			await this.cleanUp(request.task.id, spend, request.signal.aborted || spend.keep, resume);
+			const keep = request.signal.aborted || spend.keep;
+			if (keep) {
+				await resume.markCounted(
+					request.task.id,
+					spend.attempts.map((attempt) => attempt.arm.id),
+				);
+			}
+			await this.cleanUp(request.task.id, spend, keep, resume);
 		}
 	}
 
@@ -369,9 +376,9 @@ export class MetaTaskRunner implements TaskRunner {
 		});
 		const attempts = await parts.runArms(budgeted, profile, plan, armSignal);
 		spend.attempts = attempts;
-		// An arm an earlier run finished was counted in that run's spend.
+		// An arm an earlier run finished was counted in that run's spend, unless that run was killed before it could say.
 		spend.usd += attempts
-			.filter((attempt) => !resume.reused.has(attempt.arm.id))
+			.filter((attempt) => !resume.counted.has(attempt.arm.id))
 			.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
 		signal.throwIfAborted();
 		const stopped = control.stopped() ?? queueStop(relay.results);

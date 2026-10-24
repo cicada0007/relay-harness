@@ -4,7 +4,8 @@
  * their copy of the repository and what they left, and starts only the arms that had not finished.
  *
  * Beside each arm's copy, `<queue>/meta/arms/<task>/<arm>.json` keeps its `FinishedAttempt` once it finished or
- * stopped at its budget (an arm that failed or was stopped is started again), with the session a Relay arm left; and
+ * stopped at its budget (an arm that failed or was stopped is started again), with the session a Relay arm left and
+ * whether the run it ran in counted what it spent (a run killed outright did not, so the next one does); and
  * `<queue>/meta/arms/<task>/plan.json` keeps what Understand and the router said for the attempt, so the next run
  * works the same arms rather than asking again. A saved arm is used only for the same task, the same attempt of it,
  * the same base commit and the same arm (harness, model, way of working, budget and where), and only while its copy is
@@ -49,8 +50,13 @@ export interface SavedPlan {
 
 /** The kept arms of one attempt of a task, as files beside the arms' copies. */
 export class ArmResumeStore implements ArmResume {
-	/** Arms whose kept attempt this run used, by id: what they spent was counted when they ran. */
+	/** Arms whose kept attempt this run used, by id. */
 	readonly reused = new Set<string>();
+	/**
+	 * Of those, the ones whose spend the run they ran in already handed the queue (`markCounted`). A run that was killed
+	 * outright never did, so its arms' spend is counted by the run that uses them.
+	 */
+	readonly counted = new Set<string>();
 
 	constructor(
 		/** `<queue>/meta/arms`. */
@@ -71,6 +77,7 @@ export class ArmResumeStore implements ArmResume {
 		const diff = await attemptDiff(worktree, task.baseCommit).catch(() => undefined);
 		if (diff === undefined) return undefined;
 		this.reused.add(arm.id);
+		if (record.counted === true) this.counted.add(arm.id);
 		return {
 			attempt: { ...saved.attempt, arm, worktree, baseCommit: task.baseCommit, diff },
 			...(saved.sessionFile ? { sessionFile: saved.sessionFile } : {}),
@@ -92,7 +99,17 @@ export class ArmResumeStore implements ArmResume {
 
 	async forget(task: MetaTask, armId: string): Promise<void> {
 		this.reused.delete(armId);
+		this.counted.delete(armId);
 		await rm(this.armFile(task.id, armId), { force: true }).catch(() => undefined);
+	}
+
+	/** Notes that what these kept arms spent is in the spend this run handed the queue. Never throws. */
+	async markCounted(taskId: string, armIds: readonly string[]): Promise<void> {
+		for (const armId of armIds) {
+			const file = this.armFile(taskId, armId);
+			const record = await readJson(file);
+			if (record) await this.write(file, { ...record, counted: true }).catch(() => undefined);
+		}
 	}
 
 	/** What an earlier run of this attempt said, when it was for the same task, attempt and base commit. */

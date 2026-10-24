@@ -105,7 +105,7 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 	};
 	// A harness that says what it spent only when a turn ends is stopped on time: after as long as what is left of its
 	// budget lasts at what a minute of its work costs, counted again from each turn it says it spent.
-	const minuteUsd = Number.isFinite(budget) ? (harness.minuteUsd?.(model, env) ?? 0) : 0;
+	const minuteUsd = harness.minuteUsd?.(model, env) ?? 0;
 	let turnStartedAt = Date.now();
 	let knownUsd = 0;
 	let timer: NodeJS.Timeout | undefined;
