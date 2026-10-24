@@ -6,9 +6,9 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import {
 	type PublishContext,
 	type PullRequestRef,
@@ -36,9 +36,10 @@ import {
 	standInUnderstand,
 	standInVerify,
 } from "../src/core/meta/parts.js";
-import { MetaTaskRunner, type MetaTaskRunnerOptions, queueRunnerFor } from "../src/core/meta/queue-runner.js";
+import { MetaTaskRunner, type MetaTaskRunnerOptions, queueRunnerFor, withPick } from "../src/core/meta/queue-runner.js";
 import type { ArmSpec, FinishedAttempt, MetaTask, PickResult, VerifierCheck } from "../src/core/meta/types.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
+import { installFakeHarnesses } from "./fixtures/fake-harnesses.js";
 
 function git(cwd: string, ...args: string[]): string {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -271,6 +272,8 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 	});
 
 	afterEach(() => {
+		setMetaPart("record", undefined);
+		setMetaPart("route", undefined);
 		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 	});
 
@@ -460,6 +463,10 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 					}),
 			);
 		const workers: Record<string, ArmWorker> = { a1: waiting("a1"), a2: waiting("a2") };
+		const recorded: Array<{ attempts: FinishedAttempt[]; pick: PickResult }> = [];
+		setMetaPart("record", () => async (_task, _profile, attempts, pick) => {
+			recorded.push({ attempts, pick });
+		});
 		const worked = queueRunnerFor({
 			enabled: true,
 			runner: new ArmWorker("42"),
@@ -470,6 +477,244 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		const [after] = (await store.read()).tasks;
 		expect(after?.status).toBe("removed");
 		expect(after?.removedReason).toContain("not needed now");
+		// D-98's amendment: what the arms did is written down for the router, each ending as the person stopped it.
+		expect(recorded).toHaveLength(1);
+		expect(recorded[0]?.attempts.map((attempt) => attempt.ending)).toEqual(["cancelled", "cancelled"]);
+		expect(recorded[0]?.pick).toMatchObject({ picked: null, checks: {} });
+		expect(recorded[0]?.pick.reason).toBe("a person cancelled the task before its attempts were checked");
+		// A cancelled task's arms are gone.
+		expect(existsSync(join(stateDir, "meta", "arms", "t0001"))).toBe(false);
+	});
+
+	it("goes on with a task the run stopped in the middle of: the finished arm is kept, only the other starts again", async () => {
+		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3, usd: 2 } });
+		const kept = join(stateDir, "meta", "arms", "t0001");
+		const stop = new AbortController();
+		const first: Record<string, ArmWorker> = {
+			a1: new ArmWorker("42"),
+			a2: new ArmWorker(
+				(request) =>
+					new Promise<RunResult>((resolve) => {
+						request.signal.addEventListener("abort", () => resolve({ error: "stopped" }));
+						// Once a1 has finished and been kept, the daemon stops.
+						const watch = setInterval(() => {
+							if (!existsSync(join(kept, "a1.json"))) return;
+							clearInterval(watch);
+							stop.abort();
+						}, 20);
+					}),
+			),
+		};
+		const before = queueRunnerFor({
+			enabled: true,
+			runner: new ArmWorker("42"),
+			meta: () => metaOptions((arm) => first[arm.id], { attempts: 2 }),
+		});
+		await runSupervisor({ repo, store, runner: before.runner, commands, worktreesDir, events, signal: stop.signal });
+		const [stopped] = (await store.read()).tasks;
+		expect(stopped?.status).toBe("queued");
+		// Kept: a1's copy and what it left, and what the router said; a2's copy is gone.
+		expect(existsSync(join(kept, "a1.json"))).toBe(true);
+		expect(existsSync(join(kept, "a1", "answer.txt"))).toBe(true);
+		expect(existsSync(join(kept, "plan.json"))).toBe(true);
+		expect(existsSync(join(kept, "a2"))).toBe(false);
+		expect(existsSync(join(kept, "a2.json"))).toBe(false);
+
+		const second: Record<string, ArmWorker> = { a1: new ArmWorker("42"), a2: new ArmWorker("41") };
+		const lines: string[] = [];
+		const after = queueRunnerFor({
+			enabled: true,
+			runner: new ArmWorker("42"),
+			meta: () => metaOptions((arm) => second[arm.id], { attempts: 2, log: (line) => lines.push(line) }),
+		});
+		const summary = await runSupervisor({ repo, store, runner: after.runner, commands, worktreesDir, events });
+		expect(summary.verified).toBe(1);
+		// a1 was not worked again; a2 was.
+		expect(second.a1?.requests).toHaveLength(0);
+		expect(second.a2?.requests).toHaveLength(1);
+		const [task] = (await store.read()).tasks;
+		expect(task?.status).toBe("verified");
+		expect(git(repo, "show", `${task?.commit}:answer.txt`)).toBe("42");
+		expect(lines).toContain("t0001 goes on with the attempts an earlier run of it started from the same commit");
+		expect(lines.some((line) => line.includes("arm a1 (Relay, its own model) finished in an earlier run"))).toBe(
+			true,
+		);
+		// What a1 spent was counted once, in the run it ran in.
+		expect(task?.history.at(-1)?.costUsd).toBeCloseTo(0.2, 9);
+		// Done, so the copies are gone.
+		expect(existsSync(kept)).toBe(false);
+		expect(git(repo, "worktree", "list")).not.toContain(join("meta", "arms"));
+	});
+
+	it("keeps a paused task's finished arms for the run that resumes it, and records the pause for the router", async () => {
+		const { task: added } = await store.addTask({
+			title: "Answer",
+			brief: "Write 42 to answer.txt",
+			budgets: { turns: 3, usd: 2 },
+		});
+		const kept = join(stateDir, "meta", "arms", "t0001");
+		let a2Calls = 0;
+		const workers: Record<string, ArmWorker> = {
+			a1: new ArmWorker("42"),
+			a2: new ArmWorker(async (request) => {
+				a2Calls++;
+				if (a2Calls > 1) {
+					writeFileSync(join(request.cwd, "answer.txt"), "41\n");
+					return {};
+				}
+				return new Promise<RunResult>((resolve) => {
+					request.signal.addEventListener("abort", () => resolve({ error: "stopped" }));
+					const watch = setInterval(() => {
+						if (!existsSync(join(kept, "a1.json"))) return;
+						clearInterval(watch);
+						void sendControl(stateDir, { action: "pause", taskId: added.id, reason: "lunch" });
+					}, 20);
+				});
+			}),
+		};
+		const recorded: Array<FinishedAttempt["ending"][]> = [];
+		setMetaPart("record", () => async (_task, _profile, attempts) => {
+			recorded.push(attempts.map((attempt) => attempt.ending));
+		});
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: new ArmWorker("42"),
+			meta: () => metaOptions((arm) => workers[arm.id], { attempts: 2, controlPollMs: 25 }),
+		});
+		await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		if ((await store.read()).tasks[0]?.status !== "verified") {
+			await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		}
+		const [task] = (await store.read()).tasks;
+		expect(task?.status).toBe("verified");
+		expect(git(repo, "show", `${task?.commit}:answer.txt`)).toBe("42");
+		// a1 worked once, before the pause; a2 was started again.
+		expect(workers.a1?.requests).toHaveLength(1);
+		expect(a2Calls).toBe(2);
+		// The paused run is written down as paused, every arm of it, so the router counts it neither way.
+		expect(recorded[0]).toEqual(["paused", "paused"]);
+		expect(recorded[1]).toEqual(["finished", "finished"]);
+	});
+
+	it("gives a Claude Code arm a person's message as one more round, through the control channel", async () => {
+		const { task: added } = await store.addTask({
+			title: "Answer",
+			brief: "Write 42 to answer.txt",
+			budgets: { turns: 3, usd: 2 },
+		});
+		const bin = join(root, "bin");
+		const home = join(root, "home");
+		mkdirSync(home, { recursive: true });
+		installFakeHarnesses(bin);
+		setMetaPart("route", () => async (task) => ({
+			arms: [
+				{ id: "a1", harness: "claude-code", model: "default", strategy: "direct", budgetUsd: 2, where: "local" },
+			],
+			budgetUsd: task.budgetUsd,
+			reason: "one Claude Code arm, for the test",
+		}));
+		const prompts = join(home, "claude-prompts.jsonl");
+		const steering = setInterval(() => {
+			if (!existsSync(prompts)) return;
+			clearInterval(steering);
+			void sendControl(stateDir, { action: "message", taskId: added.id, text: "also leave a note" });
+		}, 20);
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: new ArmWorker("42"),
+			meta: () =>
+				metaOptions(() => undefined, {
+					controlPollMs: 25,
+					env: {
+						PATH: `${bin}${delimiter}${dirname(process.execPath)}${delimiter}/usr/bin${delimiter}/bin`,
+						HOME: home,
+						FAKE_CLAUDE_MODE: "file",
+						FAKE_CLAUDE_FILE: "answer.txt",
+						FAKE_CLAUDE_TEXT: "42\n",
+						FAKE_CLAUDE_DELAY_MS: "1500",
+					},
+				}),
+		});
+		await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		clearInterval(steering);
+		const [task] = (await store.read()).tasks;
+		expect(task?.status).toBe("verified");
+		const asked = readFileSync(prompts, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => (JSON.parse(line) as { prompt: string }).prompt);
+		expect(asked).toHaveLength(2);
+		expect(asked[1]).toContain("A person watching the run says: also leave a note");
+		// The round's work is in the change handed over, and the report's steering says it was given.
+		expect(git(repo, "show", `${task?.commit}:steered.txt`)).toBe("steered");
+		expect(loggedEvents()).toContainEqual(
+			expect.objectContaining({ type: "control.applied", action: "message", text: "also leave a note", arm: "a1" }),
+		);
+	});
+
+	it("counts an arm's E2B sandbox in the task's spend, and shows it on the task's report", async () => {
+		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3, usd: 2 } });
+		// A Relay arm in E2B: its worker reports its sandbox as a queue attempt in E2B does (D-89).
+		const inE2B = new ArmWorker(async (request) => {
+			writeFileSync(join(request.cwd, "answer.txt"), "42\n");
+			request.onEvent?.({ type: "attempt.sandbox", attempt: 1, sandboxId: "sbx-7", seconds: 600, usd: 0.05 });
+			request.onCost?.(0.2);
+			return {};
+		});
+		const publisher = new CapturingPublisher();
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: new ArmWorker("42"),
+			publisher,
+			meta: () => metaOptions(() => inE2B),
+		});
+		await runSupervisor({
+			repo,
+			store,
+			runner: worked.runner,
+			commands,
+			worktreesDir,
+			events,
+			publisher: worked.publisher as TaskPublisher,
+		});
+		const [task] = (await store.read()).tasks;
+		expect(task?.status).toBe("verified");
+		expect(task?.history.at(-1)?.costUsd).toBeCloseTo(0.25, 9);
+		const sandbox = loggedEvents().find((event) => event.type === "attempt.sandbox");
+		expect(sandbox).toMatchObject({ arm: "a1", inSpend: true, usd: 0.05 });
+		const report = publisher.published[0]?.context.report ?? "";
+		expect(report).toContain("| $0.25, $0.05 of it E2B |");
+		expect(report).toContain("of which $0.05, for attempts worked at once, is in the spend above");
+	});
+
+	it("puts the table of attempts in the pull request itself when the report could not be written", () => {
+		const picked = {
+			pick: { picked: "a1", checks: {}, repaired: false, reason: "a1 passed", costUsd: 0 },
+			attempts: [attempt("a1"), attempt("a2", { ending: "failed", error: "Codex is not installed" })],
+		};
+		const text = withPick(undefined, { title: "Answer" }, picked);
+		expect(text).toContain("## How this change was chosen\n\na1 passed.");
+		expect(text).toContain("| a1 (kept) | Relay |");
+		expect(text).toContain(
+			"| a2 | Relay | its own default | straight to the change | this machine | failed: Codex is not installed |",
+		);
+		// With the report's table, the reason alone.
+		const withTable = withPick("# Report\n\n### Attempts at once\n\n| Attempt |\n", { title: "Answer" }, picked);
+		expect(withTable.match(/\| Attempt \|/gu)).toHaveLength(1);
+	});
+
+	it("removes, as a run starts, the arms of a task that is no longer waiting or worked", async () => {
+		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3 } });
+		const stray = join(stateDir, "meta", "arms", "t0042", "a1");
+		mkdirSync(stray, { recursive: true });
+		writeFileSync(`${stray}.json`, "{}\n");
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: new ArmWorker("42"),
+			meta: () => metaOptions(() => new ArmWorker("42")),
+		});
+		await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		expect(existsSync(join(stateDir, "meta", "arms", "t0042"))).toBe(false);
 	});
 
 	it("works a task the queue has no checks for with the queue's own runner, as before", async () => {

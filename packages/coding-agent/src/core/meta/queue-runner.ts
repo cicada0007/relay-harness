@@ -64,7 +64,7 @@ import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
-import { armRows, armTable } from "./arms/table.js";
+import { armRows, armTable, endingText } from "./arms/table.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
 import type {
@@ -610,12 +610,16 @@ interface AttemptSpend {
 }
 
 /**
- * An attempt as a person's cancel or pause left it: an arm it stopped ends `cancelled` or `paused`; one that had
- * already finished, stopped at its budget or failed keeps its own ending.
+ * An attempt as the router records it when a person cancelled or paused the task before its attempts were checked: it
+ * ends `cancelled` or `paused`, whatever it did first, since its run was never judged; one that had already finished
+ * says so. The router leaves such a run out, so it neither wins nor loses (D-101).
  */
 export function stoppedBy(attempt: FinishedAttempt, how: "cancelled" | "paused"): FinishedAttempt {
-	if (attempt.ending !== "timed-out" && attempt.ending !== "cancelled" && attempt.ending !== "paused") return attempt;
-	return { ...attempt, ending: how, error: `a person ${how} the task before this arm finished` };
+	const before =
+		attempt.ending === "timed-out" || attempt.ending === "cancelled" || attempt.ending === "paused"
+			? "before this arm finished"
+			: `before it was checked (it had ${endingText(attempt.ending, attempt.error)})`;
+	return { ...attempt, ending: how, error: `a person ${how} the task ${before}` };
 }
 
 /** The attempts as the verifier last checked them, the repaired one in place of the first. */

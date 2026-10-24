@@ -149,8 +149,12 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 	schedule();
 	const unlisten = input.control?.onBudget(() => {
 		limit = input.control?.limitUsd(budget) ?? budget;
-		if (stream.costUsd >= limit) atLimit();
-		else schedule();
+		if (stream.costUsd >= limit) {
+			options.log?.(
+				`${input.task.id} arm ${input.arm.id} (${harness.name}) is stopped: a person set the task's budget to ${usdText(limit)}, and it has spent ${usdText(stream.costUsd)}`,
+			);
+			atLimit();
+		} else schedule();
 	});
 	const onAbort = () => run.stop();
 	input.signal.addEventListener("abort", onAbort, { once: true });

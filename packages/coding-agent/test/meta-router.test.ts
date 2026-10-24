@@ -437,6 +437,25 @@ describe("the arm outcome store (D-101)", () => {
 		);
 		expect(parseArmOutcome({ ...good, costUsd: -1 })).toBe("costUsd is not an amount");
 		expect(parseArmOutcome("text")).toBe("it is not an object");
+		// D-98's amendment: an arm a person's cancel or pause stopped is an outcome too.
+		expect(parseArmOutcome({ ...good, ending: "cancelled" })).toMatchObject({ ending: "cancelled" });
+		expect(parseArmOutcome({ ...good, ending: "paused" })).toMatchObject({ ending: "paused" });
+		expect(parseArmOutcome({ ...good, ending: "gone" })).toBe(
+			"ending is not one of finished, stopped-at-budget, timed-out, failed, cancelled, paused",
+		);
+	});
+
+	it("counts a run a person cancelled or paused neither as a win nor as a loss (D-98's amendment)", () => {
+		const stopped = (ending: "cancelled" | "paused") =>
+			run([RELAY, CLAUDE]).map((line, index) => (index === 1 ? { ...line, ending } : line));
+		const proven = runs([RELAY, CLAUDE], MIN, MIN);
+		const withStops = [...proven, ...stopped("cancelled"), ...stopped("paused")];
+		expect(runsOf(withStops)).toHaveLength(MIN);
+		const cell = table(withStops).cells[0];
+		const set = cell?.sets.find((each) => each.key === armSetKey([RELAY, CLAUDE]));
+		// Every run that counts proved its result: the stopped ones did not drag its score down.
+		expect(set?.local.runs).toBe(MIN);
+		expect(set?.score).toBe(table(proven).cells[0]?.sets[0]?.score);
 	});
 });
 

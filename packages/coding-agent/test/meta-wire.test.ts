@@ -769,6 +769,15 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(body).toContain("node test/repro.test.js");
 		expect(body).not.toContain("How this change was chosen");
 		expect(body.indexOf("## Proof")).toBeLessThan(body.indexOf("Opened by `relay queue`"));
+		// D-98's amendment: each arm in a row, said once on the pull request (the proof's), and on the task's report.
+		expect(body).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
+		expect(body).toMatch(
+			/\| a2 \(picked\) \| Claude Code \| its own default \| straight to the change \| this machine \| finished \|/u,
+		);
+		expect(body).not.toContain("### Attempts at once");
+		const committed = git(repo, "show", `${result.task?.branch}:${result.task?.reportPath}`);
+		expect(committed).toContain("### Attempts at once");
+		expect(committed).toMatch(/\| a1 \| Relay \| .+ \| test first \| this machine \|/u);
 		// The verifier checked each attempt on the queue's check machine, with the person's environment for checks.
 		const verifierChecks = result.machine.requests.filter((request) => request.task.id !== "t0001");
 		expect(verifierChecks.length).toBeGreaterThanOrEqual(3);
