@@ -552,7 +552,8 @@ export function createShutdownScope(all: boolean): ShutdownScope {
 		tracked.add(normalizeSocketPath(worker.descriptor.socketPath));
 	}
 	const defaultSocket = normalizeSocketPath(defaultDaemonSocketPath());
-	const tempRoots = new Set([resolve(tmpdir())]);
+	// The socket folder itself, which is outside the temp folder when that one is too deep for a socket path.
+	const tempRoots = new Set([resolve(tmpdir()), resolve(defaultDaemonSocketDir())]);
 	try {
 		tempRoots.add(realpathSync(tmpdir()));
 	} catch {

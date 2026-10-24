@@ -218,9 +218,39 @@ function assertSocketLease(socketPath: string, lease: DaemonSocketPathLease): vo
 	}
 }
 
+/** The longest file name Relay binds in the socket folder: a worker's `worker-<12 hex>-<12 hex>.sock`. */
+const LONGEST_SOCKET_NAME_LENGTH = "worker-000000000000-000000000000.sock".length;
+/** The short base used when the temp folder is too deep for a socket path; per user, owner-only (checked on use). */
+const SHORT_SOCKET_BASE = "/tmp";
+
+/**
+ * The most bytes a Unix socket path may have: `sun_path` holds 108 on Linux and 104 on macOS and the BSDs, NUL
+ * included. A longer path fails with EINVAL or ENAMETOOLONG when the daemon binds or a client connects.
+ */
+export function maxUnixSocketPathBytes(platform: NodeJS.Platform = process.platform): number {
+	return platform === "linux" ? 107 : 103;
+}
+
+/**
+ * The per-user folder for Relay's sockets: `<temp>/relay-<uid>`, or `/tmp/relay-<uid>` when the temp folder is so
+ * deep that the longest socket in it would not fit (a long TMPDIR gave `connect EINVAL` and a blank screen, 24 Oct
+ * 2026). The folder is created 0700 and must be a directory this user owns, wherever it is.
+ */
+export function daemonSocketDirFor(
+	tempDir: string,
+	suffix: string,
+	platform: NodeJS.Platform = process.platform,
+): string {
+	const preferred = join(tempDir, `relay-${suffix}`);
+	if (platform === "win32") return preferred;
+	const longest = Buffer.byteLength(join(preferred, "x".repeat(LONGEST_SOCKET_NAME_LENGTH)));
+	if (longest <= maxUnixSocketPathBytes(platform)) return preferred;
+	return join(SHORT_SOCKET_BASE, `relay-${suffix}`);
+}
+
 export function defaultDaemonSocketDir(): string {
 	const suffix = typeof process.getuid === "function" ? String(process.getuid()) : "user";
-	return join(tmpdir(), `relay-${suffix}`);
+	return daemonSocketDirFor(tmpdir(), suffix);
 }
 
 function ensureDefaultDaemonSocketDir(socketPath: string): void {

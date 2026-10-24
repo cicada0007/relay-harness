@@ -21,6 +21,7 @@ import {
 	StaleDaemonError,
 	shutdownDaemonAndWait,
 } from "./cli/daemon-launch.js";
+import { daemonUnavailableNotice, logDaemonUnavailable, waitForInteractiveDaemon } from "./cli/daemon-startup-wait.js";
 import { promptYesNoWithDefault } from "./cli/daemon-stop-confirm.js";
 import { launchDaemonUpdateRestartCoordinator } from "./cli/daemon-update-restart.js";
 import { processFileArguments } from "./cli/file-processor.js";
@@ -484,6 +485,26 @@ async function awaitDaemonReady(daemonReady: Promise<void> | undefined): Promise
 		markCounted(error);
 		throw error;
 	}
+}
+
+/**
+ * The interactive chat's wait for the background service: ready, an older service taken over as before, or, when it
+ * fails or has not answered within 5 seconds, a one-sentence notice and `undefined`, so the caller runs the chat in
+ * this terminal instead of leaving a blank screen. The error itself goes to the client log.
+ */
+async function awaitInteractiveDaemonOrRunInTerminal(
+	daemonReady: Promise<void> | undefined,
+	socketPath: string,
+): Promise<DaemonReadyResult | undefined> {
+	if (!daemonReady) return { ready: daemonReady };
+	const outcome = await waitForInteractiveDaemon(daemonReady);
+	if (outcome.kind === "ready") return { ready: daemonReady };
+	if (outcome.kind === "stale") return takeOverStaleDaemonOrExit(outcome.error);
+	// D-72: counted once, here, where the person is told.
+	countBlocked("DAEMON_START_FAILED");
+	logDaemonUnavailable(socketPath, outcome.why, outcome.detail);
+	console.error(chalk.yellow(daemonUnavailableNotice(outcome.why)));
+	return undefined;
 }
 
 function validateForkFlags(parsed: Args): void {
@@ -1617,6 +1638,8 @@ export async function main(args: string[], options?: MainOptions) {
 		}
 		return;
 	}
+	// Set when the background service did not answer: the chat then runs in this terminal, below.
+	let chatInTerminal = false;
 	if (useDaemonInteractive) {
 		// Asked here rather than in a chat, because the agents view may be what opens first.
 		const modelCatalog = createInteractiveModelCatalog(agentDir);
@@ -1713,104 +1736,112 @@ export async function main(args: string[], options?: MainOptions) {
 				modelCatalog,
 			});
 		};
-		if (
-			shouldOpenAgentsViewForDaemonInteractive({
-				useDaemonInteractive: useDaemonInteractive && !parsed.noSession,
-				explicitAgentsView,
-				needsOnboarding: shouldRunOnboarding({
-					settingsManager,
-					modelRegistry: services.modelRegistry,
-					model: startupModel.model,
-				}),
-				resume: parsed.resume,
-				continue: parsed.continue,
-				fork: parsed.fork,
-			})
-		) {
-			daemonReady = (await awaitDaemonReady(daemonReady)).ready;
+		const opensAgentsView = shouldOpenAgentsViewForDaemonInteractive({
+			useDaemonInteractive: useDaemonInteractive && !parsed.noSession,
+			explicitAgentsView,
+			needsOnboarding: shouldRunOnboarding({
+				settingsManager,
+				modelRegistry: services.modelRegistry,
+				model: startupModel.model,
+			}),
+			resume: parsed.resume,
+			continue: parsed.continue,
+			fork: parsed.fork,
+		});
+		const waited = await awaitInteractiveDaemonOrRunInTerminal(daemonReady, daemonSocketPath);
+		if (!waited) {
+			chatInTerminal = true;
+		} else {
+			daemonReady = waited.ready;
+			if (opensAgentsView) {
+				await preloadCodeHighlighter();
+				printTimings();
+				await launchAgentsView();
+				return;
+			}
+			// A fresh default chat opens a real but message-less session; the lifecycle
+			// axis treats it as a draft (hidden, discarded on detach if never used), so
+			// no DeferredAgentConnection is needed to avoid creating it up front.
+			let connection: DaemonAgentConnection;
+			let summary: SessionSummary;
+			try {
+				({ connection, summary } = await createDaemonClientConnection({
+					socketPath: daemonSocketPath,
+					config: defaultSessionConfig,
+					activeSessionId: activeDaemonSessionSummary
+						? getDaemonSummaryActiveSessionId(activeDaemonSessionSummary)
+						: undefined,
+					sessionPath: getInteractiveDaemonSessionPath(parsed, sessionManager),
+					clientOwned: parsed.noSession,
+					noSession: parsed.noSession,
+					supportsExtensionUi: true,
+				}));
+			} catch (error) {
+				if (error instanceof DaemonSessionCreateError) {
+					console.error(chalk.red(`Error: ${error.message}`));
+					process.exit(1);
+				}
+				throw error;
+			}
+			const agentConnection: AgentConnection = connection;
+			// The daemon chose the session's model, so its line about that choice is the one to show.
+			const attachModelFallbackMessage = resolveAttachModelFallbackMessage(
+				summary,
+				startupModel.modelFallbackMessage,
+			);
+
+			const interactiveMode = new InteractiveMode({
+				agentConnection,
+				daemonSocketPath,
+				uiServices: daemonUiServices,
+				promptStashStore,
+				promptStashSessionId: summary.sessionId,
+				bindLocalSessionExtensions: false,
+				migratedProviders,
+				modelFallbackMessage: attachModelFallbackMessage,
+				initialMessage,
+				initialImages,
+				initialMessages: parsed.messages,
+				verbose: parsed.verbose,
+				// Resumed/attached daemon sessions are part of the same fleet; left
+				// arrow takes them to the agents view like any other session. The agents
+				// view was not rendered here, so we intentionally leave
+				// agentsViewOwnsStartupNotices unset and let the in-session fallback run.
+				returnToAgentsView: !parsed.noSession,
+				sessionDepth: summary.rlmDepth,
+				// Direct launch has only the attached summary; the live+passive+saved
+				// unified catalog index is not built until the agents view opens. Retained
+				// child snapshots augment this running-child fallback inside chat.
+				sessionHasChildren: summary.hasRunningRlmChildren === true,
+				modelCatalog,
+			});
+
 			await preloadCodeHighlighter();
 			printTimings();
-			await launchAgentsView();
-			return;
-		}
-
-		daemonReady = (await awaitDaemonReady(daemonReady)).ready;
-		// A fresh default chat opens a real but message-less session; the lifecycle
-		// axis treats it as a draft (hidden, discarded on detach if never used), so
-		// no DeferredAgentConnection is needed to avoid creating it up front.
-		let connection: DaemonAgentConnection;
-		let summary: SessionSummary;
-		try {
-			({ connection, summary } = await createDaemonClientConnection({
-				socketPath: daemonSocketPath,
-				config: defaultSessionConfig,
-				activeSessionId: activeDaemonSessionSummary
-					? getDaemonSummaryActiveSessionId(activeDaemonSessionSummary)
-					: undefined,
-				sessionPath: getInteractiveDaemonSessionPath(parsed, sessionManager),
-				clientOwned: parsed.noSession,
-				noSession: parsed.noSession,
-				supportsExtensionUi: true,
-			}));
-		} catch (error) {
-			if (error instanceof DaemonSessionCreateError) {
-				console.error(chalk.red(`Error: ${error.message}`));
-				process.exit(1);
+			const interactiveResult = await interactiveMode.run();
+			if (parsed.noSession) {
+				return;
 			}
-			throw error;
-		}
-		const agentConnection: AgentConnection = connection;
-		// The daemon chose the session's model, so its line about that choice is the one to show.
-		const attachModelFallbackMessage = resolveAttachModelFallbackMessage(summary, startupModel.modelFallbackMessage);
-
-		const interactiveMode = new InteractiveMode({
-			agentConnection,
-			daemonSocketPath,
-			uiServices: daemonUiServices,
-			promptStashStore,
-			promptStashSessionId: summary.sessionId,
-			bindLocalSessionExtensions: false,
-			migratedProviders,
-			modelFallbackMessage: attachModelFallbackMessage,
-			initialMessage,
-			initialImages,
-			initialMessages: parsed.messages,
-			verbose: parsed.verbose,
-			// Resumed/attached daemon sessions are part of the same fleet; left
-			// arrow takes them to the agents view like any other session. The agents
-			// view was not rendered here, so we intentionally leave
-			// agentsViewOwnsStartupNotices unset and let the in-session fallback run.
-			returnToAgentsView: !parsed.noSession,
-			sessionDepth: summary.rlmDepth,
-			// Direct launch has only the attached summary; the live+passive+saved
-			// unified catalog index is not built until the agents view opens. Retained
-			// child snapshots augment this running-child fallback inside chat.
-			sessionHasChildren: summary.hasRunningRlmChildren === true,
-			modelCatalog,
-		});
-
-		await preloadCodeHighlighter();
-		printTimings();
-		const interactiveResult = await interactiveMode.run();
-		if (parsed.noSession) {
+			const returnedSummary = {
+				...summary,
+				...interactiveResult.source,
+				id: interactiveResult.source.activeSessionId ?? summary.id,
+			};
+			const initialScopeKey =
+				interactiveResult.type === "scoped_agents_view"
+					? {
+							sessionId: interactiveResult.source.sessionId,
+							activeSessionId: interactiveResult.source.activeSessionId,
+						}
+					: undefined;
+			await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.select);
 			return;
 		}
-		const returnedSummary = {
-			...summary,
-			...interactiveResult.source,
-			id: interactiveResult.source.activeSessionId ?? summary.id,
-		};
-		const initialScopeKey =
-			interactiveResult.type === "scoped_agents_view"
-				? {
-						sessionId: interactiveResult.source.sessionId,
-						activeSessionId: interactiveResult.source.activeSessionId,
-					}
-				: undefined;
-		await launchAgentsView(returnedSummary, initialScopeKey, interactiveResult.select);
-		return;
 	}
-	if (useDaemonClient) {
+	if (chatInTerminal && !sessionManager.isPersisted() && !parsed.noSession) {
+		sessionManager = await createSessionManager(parsed, cwd, sessionDir);
+	}
+	if (useDaemonClient && !useDaemonInteractive) {
 		const settingsManager = SettingsManager.create(sessionManager.getCwd(), agentDir);
 		let stdinContent: string | undefined;
 		if (appMode !== "rpc" && appMode !== "acp") {

@@ -10,9 +10,11 @@ import {
 	clearDaemonSupervisorStopIntent,
 	clearDaemonSupervisorStoppedRecord,
 	DAEMON_SUPERVISOR_INTENT_TTL_MS,
+	daemonSocketDirFor,
 	defaultDaemonSocketPath,
 	getDaemonSocketIdentity,
 	hasDeliberateDaemonStopSince,
+	maxUnixSocketPathBytes,
 	normalizeSocketPath,
 	prepareDaemonSocketPath,
 	writeDaemonSupervisorStopIntent,
@@ -42,8 +44,49 @@ describe("defaultDaemonSocketPath", () => {
 		const suffix = typeof process.getuid === "function" ? String(process.getuid()) : "user";
 		const socketPath = defaultDaemonSocketPath();
 
-		expect(dirname(socketPath)).toBe(join(tmpdir(), `relay-${suffix}`));
+		expect(dirname(socketPath)).toBe(daemonSocketDirFor(tmpdir(), suffix));
 		expect(basename(socketPath)).toBe("daemon.sock");
+	});
+});
+
+describe("daemonSocketDirFor (a long TMPDIR gave connect EINVAL and a blank screen)", () => {
+	const longTemp = `/var/folders/zz/${"x".repeat(40)}/T/claude-501/${"y".repeat(30)}`;
+
+	it("keeps the temp folder when the longest socket in it fits", () => {
+		expect(daemonSocketDirFor("/var/folders/zz/abc/T", "501", "darwin")).toBe("/var/folders/zz/abc/T/relay-501");
+	});
+
+	it("moves to a short per-user folder when the longest socket would not fit", () => {
+		expect(daemonSocketDirFor(longTemp, "501", "darwin")).toBe("/tmp/relay-501");
+		expect(daemonSocketDirFor(longTemp, "1000", "linux")).toBe("/tmp/relay-1000");
+	});
+
+	it("uses each platform's limit, NUL included", () => {
+		expect(maxUnixSocketPathBytes("darwin")).toBe(103);
+		expect(maxUnixSocketPathBytes("linux")).toBe(107);
+		// 103 bytes in all on macOS: the folder, a slash and the 37-character worker socket name.
+		const base = `/${"a".repeat(103 - 1 - 37 - "/relay-501".length - 1)}`;
+		expect(daemonSocketDirFor(base, "501", "darwin")).toBe(`${base}/relay-501`);
+		expect(daemonSocketDirFor(`${base}a`, "501", "darwin")).toBe("/tmp/relay-501");
+		expect(daemonSocketDirFor(`${base}a`, "501", "linux")).toBe(`${base}a/relay-501`);
+	});
+
+	it("gives a folder a worker socket can listen in, from a temp folder too deep to use", async () => {
+		if (process.platform === "win32") return;
+		const suffix = `test-${process.pid}-${Date.now()}`;
+		const dir = daemonSocketDirFor(longTemp, suffix);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const socketPath = join(dir, "worker-000000000000-000000000000.sock");
+		try {
+			const server = createServer();
+			await new Promise<void>((resolveListen, rejectListen) => {
+				server.once("error", rejectListen);
+				server.listen(socketPath, () => resolveListen());
+			});
+			await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("checks a live daemon before acquiring the socket path lock", async () => {
