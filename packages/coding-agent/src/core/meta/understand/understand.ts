@@ -1,0 +1,259 @@
+/**
+ * UNDERSTAND (D-100): the meta-harness's first part. Before any arm starts, it says what kind of task it is, how hard,
+ * and whether the repository's own checks run in a clean machine, each with its reason in plain words.
+ *
+ * - **Kind and difficulty** come from plain rules first (`rules.ts`): what routing already knows of the task (the
+ *   planner's profile, D-46), the request's words, and the area it touches in the repository. Only what the rules are
+ *   not sure of is asked of the fast model, in one call, and only while the task's budget has room for it.
+ * - **Runnable** comes from the repository's runnable snapshot (`snapshot.ts`), made once per repository in a clean E2B
+ *   machine and reused until a lockfile or a setup file changes. A repository that cannot be made runnable still has
+ *   its task worked: its arms just get no clean checks.
+ *
+ * What it spent (the model call, the clean machines and the repair) is `costUsd`, counted against the task's budget.
+ * Understand never throws for its own trouble: a rule that cannot read the repository, a model that cannot be asked or
+ * a machine that cannot be had each leave their part to the plain answer, and say so.
+ *
+ * THE SWITCH: `RELAY_META_UNDERSTAND` (`switch.ts`). Off, `understandFor` gives the stand-in, which sizes nothing,
+ * starts no machine and writes nothing.
+ */
+
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { QueueStore, queueDirFor, type Task } from "@relay/supervisor";
+import type { ModelRegistry } from "../../model-registry.js";
+import type { SettingsManager } from "../../settings-manager.js";
+import type { MetaTask, TaskDifficulty, TaskKind, TaskProfile, Understand } from "../types.js";
+import { type MachinesSetup, openE2BMachines } from "./machines.js";
+import { fastTierModel, type UnderstandModel } from "./model.js";
+import { gitRepoFacts } from "./repo-facts.js";
+import { difficultyByRules, kindByRules, type RepoFacts, type RuleHints } from "./rules.js";
+import { type RunnableAnswer, RunnableSnapshots } from "./snapshot.js";
+import { UNDERSTAND_ENV, understandEnabled } from "./switch.js";
+
+/** What the classify call needs left of the task's budget before it is asked. */
+export const CLASSIFY_RESERVE_USD = 0.02;
+
+export interface UnderstandOptions {
+	/** Where every repository's queue lives: `<agentDir>/supervisor`. The snapshot's record is kept in the queue's folder. */
+	supervisorHome: string;
+	/** The queue's own copy of the task, for its planner profile. Read from the queue's file unless given. */
+	queueTask?: (task: MetaTask, queueDir: string) => Promise<Task | undefined>;
+	/** What the rules read of the repository. Git at the task's commit unless given. */
+	facts?: (task: MetaTask) => RepoFacts;
+	/** The fast model. Absent, the rules' answer stands and nothing is repaired. */
+	model?: UnderstandModel;
+	/** Where recipes are tried, or why they cannot be here. */
+	machines: (input: { repo: string; queueDir: string; projectKey: string }) => Promise<MachinesSetup>;
+	log?: (line: string) => void;
+	now?: () => number;
+	signal?: AbortSignal;
+}
+
+/** Understand, as the meta-harness calls it. */
+export function createUnderstand(options: UnderstandOptions): Understand {
+	// One maker per process, so two tasks of one repository starting together make one snapshot.
+	const snapshots = new RunnableSnapshots({
+		machines: options.machines,
+		...(options.model ? { model: options.model } : {}),
+		...(options.log ? { log: options.log } : {}),
+		...(options.now ? { now: options.now } : {}),
+	});
+	return async (task) => {
+		const queueDir = queueDirOf(options.supervisorHome, task.projectKey);
+		const queued = await (options.queueTask ?? readQueueTask)(task, queueDir).catch(() => undefined);
+		const hints: RuleHints = {
+			...(queued?.profile ? { profile: queued.profile } : {}),
+			...(queued?.fixes ? { fixesCheck: queued.fixes.command } : {}),
+		};
+		const kind = kindByRules(task.request, hints);
+		const facts = options.facts?.(task) ?? gitRepoFacts(task.repoDir, task.baseCommit);
+		const difficulty = await difficultyByRules(task.request, kind.value, facts, hints).catch(() => ({
+			value: "medium" as TaskDifficulty,
+			sure: false,
+			why: "the repository could not be read",
+		}));
+		let spent = 0;
+		let kindValue: TaskKind = kind.value;
+		let difficultyValue: TaskDifficulty = difficulty.value;
+		let kindWhy = kind.why;
+		let difficultyWhy = difficulty.why;
+		if (!kind.sure || !difficulty.sure) {
+			const unsure = !kind.sure && !difficulty.sure ? "kind and difficulty" : !kind.sure ? "kind" : "difficulty";
+			const skip = !options.model
+				? "there is no model to ask"
+				: task.budgetUsd - spent < CLASSIFY_RESERVE_USD
+					? "the task's budget leaves nothing for a model call"
+					: undefined;
+			if (skip) {
+				const note = `the rules' best guess, since ${skip}`;
+				if (!kind.sure) kindWhy = `${kindWhy} (${note})`;
+				if (!difficulty.sure) difficultyWhy = `${difficultyWhy} (${note})`;
+			} else if (options.model) {
+				const reply = await options.model.classify(
+					{
+						request: task.request,
+						kind,
+						difficulty,
+						...("area" in difficulty && difficulty.area ? { area: difficulty.area } : {}),
+					},
+					options.signal,
+				);
+				spent += reply.costUsd;
+				const by = reply.model ? `the fast model (${reply.model})` : "the fast model";
+				if (reply.value) {
+					const because = reply.value.because ? `: ${reply.value.because}` : "";
+					if (!kind.sure) {
+						kindValue = reply.value.kind;
+						kindWhy = `${by} judged it${because}; the rules were not sure (${kind.why})`;
+					}
+					if (!difficulty.sure) {
+						difficultyValue = reply.value.difficulty;
+						difficultyWhy = `${by} judged it${because}; the rules were not sure (${difficulty.why})`;
+					}
+				} else {
+					const note = `the rules' best guess, since ${by} gave no ${unsure}: ${reply.error ?? "no answer"}`;
+					if (!kind.sure) kindWhy = `${kindWhy} (${note})`;
+					if (!difficulty.sure) difficultyWhy = `${difficultyWhy} (${note})`;
+				}
+			}
+		}
+		let snapshot: RunnableAnswer;
+		try {
+			snapshot = await snapshots.runnableFor({
+				repo: task.repoDir,
+				projectKey: task.projectKey,
+				commit: task.baseCommit,
+				queueDir,
+				budgetLeftUsd: task.budgetUsd - spent,
+				...(options.signal ? { signal: options.signal } : {}),
+			});
+		} catch (error) {
+			options.signal?.throwIfAborted();
+			snapshot = {
+				runnable: {
+					ok: false,
+					checks: [],
+					why: `Relay could not find out: ${error instanceof Error ? error.message : String(error)}`,
+				},
+				reused: false,
+				costUsd: 0,
+			};
+		}
+		spent += snapshot.costUsd;
+		const profile: TaskProfile = {
+			kind: kindValue,
+			difficulty: difficultyValue,
+			runnable: snapshot.runnable,
+			reason: [
+				`Kind ${kindValue}: ${kindWhy}.`,
+				`Difficulty ${difficultyValue}: ${difficultyWhy}.`,
+				runnableReason(snapshot),
+			].join(" "),
+			costUsd: roundUsd(spent),
+		};
+		options.log?.(
+			`${task.id} understood: ${kindValue}, ${difficultyValue}, ${snapshot.runnable.ok ? "runs in a clean machine" : "no clean checks"}`,
+		);
+		return profile;
+	};
+}
+
+/** The plain stand-in while Understand is off: nothing is sized, no machine starts, nothing is written. */
+export const understandStandIn: Understand = async () => ({
+	kind: "other",
+	difficulty: "medium",
+	runnable: { ok: false, checks: [], why: "Understand is off, so the repository was not tried in a clean machine" },
+	reason: `Understand is off (${UNDERSTAND_ENV}), so the task was not sized and its repository was not tried in a clean machine.`,
+	costUsd: 0,
+});
+
+export interface DefaultUnderstandOptions {
+	/** Relay's agent folder (`~/.relay/agent`). */
+	agentDir: string;
+	/** Settings and the model registry, for the fast model; read only when a call is needed. */
+	services: () => Promise<{ settingsManager: SettingsManager; modelRegistry: ModelRegistry }>;
+	/** Whether the plan includes the router (D-63). */
+	router?: boolean;
+	env?: NodeJS.ProcessEnv;
+	log?: (line: string) => void;
+	signal?: AbortSignal;
+}
+
+/**
+ * Understand as Relay runs it: the fast tier, and E2B with the person's key. With the switch off, the stand-in, which
+ * reads nothing and starts nothing.
+ */
+export function understandFor(options: DefaultUnderstandOptions): Understand {
+	const env = options.env ?? process.env;
+	if (!understandEnabled(env)) return understandStandIn;
+	return createUnderstand({
+		supervisorHome: join(options.agentDir, "supervisor"),
+		model: fastTierModel({
+			services: options.services,
+			agentDir: options.agentDir,
+			env,
+			...(options.router === undefined ? {} : { router: options.router }),
+		}),
+		machines: ({ repo, queueDir, projectKey }) =>
+			openE2BMachines({
+				repo,
+				repoKey: sandboxRepoKeyOf(projectKey),
+				queueDir,
+				agentDir: options.agentDir,
+				env,
+				...(options.log ? { log: options.log } : {}),
+			}),
+		...(options.log ? { log: options.log } : {}),
+		...(options.signal ? { signal: options.signal } : {}),
+	});
+}
+
+/** The queue's folder for a project key, `owner/name`, as the queue names it (D-05). */
+export function queueDirOf(supervisorHome: string, projectKey: string): string {
+	const slash = projectKey.indexOf("/");
+	const owner = slash > 0 ? projectKey.slice(0, slash) : "local";
+	const name = slash > 0 ? projectKey.slice(slash + 1) : projectKey;
+	return queueDirFor(supervisorHome, { owner, name });
+}
+
+/**
+ * The hash that names a repository to E2B, as `sandboxRepoKey` in the queue command makes it (D-50): from its GitHub
+ * name, or for a repository without one, from its local name. The queue's own sandboxes and the snapshot then share the
+ * repository's kept templates.
+ */
+export function sandboxRepoKeyOf(projectKey: string): string {
+	const local = projectKey.startsWith("local/");
+	return createHash("sha256")
+		.update(local ? `local:${projectKey}` : `github:${projectKey.toLowerCase()}`)
+		.digest("hex");
+}
+
+/** The queue's copy of the task, from its file, when the queue has it. */
+async function readQueueTask(task: MetaTask, queueDir: string): Promise<Task | undefined> {
+	const store = new QueueStore(queueDir);
+	if (!(await store.exists())) return undefined;
+	return (await store.read()).tasks.find((each) => each.id === task.id);
+}
+
+function runnableReason(snapshot: RunnableAnswer): string {
+	const { runnable, record } = snapshot;
+	if (runnable.ok) {
+		const when = record
+			? ` (${snapshot.reused ? "the snapshot made" : "made for this task,"} ${dayText(record.at)})`
+			: "";
+		const left = record && record.leftOut.length > 0 ? `, and ${record.leftOut.length} left out that fail there` : "";
+		return `Its own checks run in a clean machine: ${runnable.checks.length} ${runnable.checks.length === 1 ? "check" : "checks"}${left}${when}.`;
+	}
+	return `Its own checks do not run in a clean machine, so the arms get no clean checks: ${runnable.why ?? "no reason was given"}.`;
+}
+
+function dayText(iso: string): string {
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime())
+		? iso
+		: date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+function roundUsd(value: number): number {
+	return Math.round(value * 1e6) / 1e6;
+}
