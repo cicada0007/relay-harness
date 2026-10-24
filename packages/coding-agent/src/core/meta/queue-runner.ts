@@ -60,6 +60,10 @@
  *   reproducing test, every requirement met) the arms still working stop, end `superseded` for the router, and the
  *   pick goes on with what finished. While arms work, what they may yet spend (their budgets, and an hour of E2B for one
  *   in E2B) is held back from what the checks may spend, and every early check's cost is the attempt's, picked or not.
+ * - **Nothing proven after the repair try: an honest stop, work kept** (`arms/kept.ts`). The closest attempt's change is
+ *   kept as a patch beside the queue and on the local branch `relay/<task>/best-attempt`, never pushed; the other
+ *   copies are removed as before; and one plain sentence on the report says what was tried, why none was handed over,
+ *   and where the work is.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -89,6 +93,7 @@ import type { FetchLike } from "../sandbox/envd.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
 import { ArmSteering } from "./arms/control.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
+import { keepBestAttempt } from "./arms/kept.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, type ArmWatch, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
@@ -578,6 +583,18 @@ export class MetaTaskRunner implements TaskRunner {
 		await parts.record(budgeted, profile, final, pick).catch((error: unknown) => {
 			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
 		});
+		// Round 3: nothing proven after the repair try: the closest attempt's work is kept, never pushed, and said so.
+		const kept = pick.picked
+			? undefined
+			: await keepBestAttempt({
+					repo: options.repo,
+					queueDir: options.queueDir,
+					task,
+					attempts: final,
+					pick,
+					...(log ? { log } : {}),
+				});
+		if (kept) log?.(`${task.id} ${kept.sentence}`);
 		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
 		request.onEvent?.({
 			type: "meta.pick",
@@ -585,6 +602,7 @@ export class MetaTaskRunner implements TaskRunner {
 			repaired: pick.repaired,
 			reason: pick.reason,
 			attempts: armRows(shownAttempts(final, pick), pick.picked),
+			...(kept ? { kept: kept.sentence } : {}),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
 		const picked = pick.picked
@@ -619,7 +637,9 @@ export class MetaTaskRunner implements TaskRunner {
 		if (limit) {
 			return { providerLimit: limit, error: `the model provider's usage limit: ${limit.message}` };
 		}
-		return { error: `no attempt was good enough to hand over: ${pick.reason}` };
+		return {
+			error: `no attempt was good enough to hand over: ${pick.reason}${kept ? ` ${kept.sentence}` : ""}`,
+		};
 	}
 
 	/**

@@ -6,6 +6,8 @@
  *    snapshot is missing or out of date.
  * 2. An arm still working when another attempt is proven is stopped: each attempt checked as its arm ends, the others
  *    ended `superseded` for the router, what they spent counted.
+ * 3. Nothing proven after the repair try: the closest attempt's work kept on a local branch and as a patch, said in one
+ *    plain sentence, the other copies removed.
  *
  * Against the fake E2B (`fixtures/fake-e2b.ts`), scripted Relay workers and the real supervisor. Nothing here reaches
  * a model, E2B or GitHub.
@@ -27,6 +29,7 @@ import {
 	type TaskRunner,
 } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { keepBestAttempt } from "../src/core/meta/arms/kept.js";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { type ArmDriver, createRunArms } from "../src/core/meta/arms/run-arms.js";
 import { armStartFor, armStartLine } from "../src/core/meta/arms/start.js";
@@ -764,5 +767,130 @@ describe("a queue run that stops the other arms once one is proven (round 3)", (
 			["a1", "finished"],
 			["a2", "stopped: another attempt was proven first"],
 		]);
+	});
+});
+
+describe("nothing proven after the repair try: an honest stop, work kept (round 3)", () => {
+	let root: string;
+	let repo: string;
+	let stateDir: string;
+	let worktreesDir: string;
+	let store: QueueStore;
+	let events: RunEventLog;
+	const commands: QueueCommands = {
+		initialize: [],
+		maintenance: [],
+		gates: ["test -f done.txt", 'test "$(cat answer.txt)" = 42'],
+	};
+
+	beforeEach(async () => {
+		root = mkdtempSync(join(tmpdir(), "meta-kept-"));
+		repo = join(root, "repo");
+		stateDir = join(root, "state");
+		worktreesDir = join(stateDir, "worktrees");
+		initRepo(repo);
+		store = await QueueStore.init(stateDir, {
+			repo: { owner: "local", name: "repo", path: repo },
+			baseBranch: "main",
+		});
+		events = new RunEventLog(join(root, "run"), "run-1");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+	});
+
+	it("keeps the closest attempt's change on a local branch and as a patch, says so once, and removes the copies", async () => {
+		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3, usd: 2 } });
+		const workers: Record<string, TaskRunner> = {
+			// Fails the first check.
+			a1: {
+				run: async (request) => {
+					writeFileSync(join(request.cwd, "answer.txt"), "40\n");
+					return {};
+				},
+			},
+			// Passes the first check and fails the second: the closest.
+			a2: {
+				run: async (request) => {
+					writeFileSync(join(request.cwd, "answer.txt"), "41\n");
+					writeFileSync(join(request.cwd, "done.txt"), "yes\n");
+					return {};
+				},
+			},
+		};
+		const lines: string[] = [];
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: workers.a1 as TaskRunner,
+			meta: () => ({
+				repo,
+				projectKey: "local/repo",
+				queueDir: stateDir,
+				commands,
+				relayRunner: (arm) => workers[arm.id],
+				worktreesDir,
+				e2b: false,
+				attempts: 2,
+				log: (line) => lines.push(line),
+			}),
+		});
+		const summary = await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		expect(summary.verified).toBe(0);
+		const [task] = (await store.read()).tasks;
+		const patch = join(stateDir, "meta", "best", "t0001.patch");
+		const sentence = `Relay made 2 attempts at once (Relay), but none was handed over: the closest, a2's, still fails \`test "$(cat answer.txt)" = 42\`, and its work is kept on the local branch relay/t0001/best-attempt (never pushed) and in ${patch}.`;
+		expect(task?.history[0]?.detail).toContain("no attempt was good enough to hand over: ");
+		expect(task?.history[0]?.detail).toContain(sentence);
+		expect(lines).toContain(`t0001 ${sentence}`);
+		// The closest attempt's work, on a local branch from the task's base, and as a patch that applies there.
+		expect(git(repo, "show", "relay/t0001/best-attempt:answer.txt")).toBe("41");
+		expect(git(repo, "show", "relay/t0001/best-attempt:done.txt")).toBe("yes");
+		expect(git(repo, "rev-parse", "relay/t0001/best-attempt^")).toBe(git(repo, "rev-parse", "main"));
+		expect(readFileSync(patch, "utf8")).toContain("+41");
+		const fresh = join(root, "fresh");
+		git(repo, "worktree", "add", "-q", "--detach", fresh, "main");
+		git(fresh, "apply", "--check", patch);
+		// Never pushed: there is no remote, and nothing tried to reach one.
+		expect(git(repo, "remote")).toBe("");
+		// The report's table of attempts carries the sentence; every arm's copy is gone.
+		const logged = readFileSync(events.file, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type: string; [key: string]: unknown });
+		expect(logged.filter((event) => event.type === "meta.pick").at(-1)).toMatchObject({
+			picked: null,
+			kept: sentence,
+		});
+		expect(existsSync(join(stateDir, "meta", "arms", "t0001"))).toBe(false);
+		expect(git(repo, "worktree", "list")).not.toContain(join("meta", "arms"));
+	});
+
+	it("says there is no work to keep when no attempt changed anything", async () => {
+		const commit = git(repo, "rev-parse", "HEAD");
+		const kept = await keepBestAttempt({
+			repo,
+			queueDir: stateDir,
+			task: { id: "t0002", repoDir: repo, projectKey: "local/repo", request: "x", baseCommit: commit, budgetUsd: 1 },
+			attempts: [
+				{
+					arm: { id: "a1", harness: "codex", model: "default", strategy: "direct", budgetUsd: 1, where: "local" },
+					worktree: repo,
+					baseCommit: commit,
+					diff: "",
+					steps: [],
+					costUsd: 0,
+					durationMs: 1,
+					ending: "failed",
+					error: "Codex is not installed on this machine",
+				},
+			],
+			pick: { picked: null, checks: {}, repaired: false, reason: "", costUsd: 0 },
+		});
+		expect(kept).toEqual({
+			sentence:
+				"Relay made one attempt with Codex, but none was handed over, as none changed anything that could be checked, so there is no work to keep.",
+		});
+		expect(git(repo, "branch", "--list", "relay/t0002/best-attempt")).toBe("");
 	});
 });

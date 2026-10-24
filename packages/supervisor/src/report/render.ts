@@ -548,6 +548,8 @@ export function armsLines(data: ReportData): string[] {
 			"",
 			`${how}${kept ? `, and ${arms.rows.length === 1 ? "its" : `${kept.arm}'s`} change was kept` : ", and none was kept"}.`,
 			"",
+			// D-98, round 3: what was tried, why none was handed over and where the closest attempt's work is kept.
+			...(!kept && arms.kept ? [arms.kept, ""] : []),
 			...table(
 				["Attempt", "Harness", "Model", "How it worked", "Where", "Ended", "Cost", "Time"],
 				arms.rows.map((row) => [
