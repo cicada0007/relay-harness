@@ -144,6 +144,8 @@ export function parseHarnessDeclaration(value: unknown, source: string): Declare
 		return `${name}: timeoutMinutes is not a number of minutes, more than 0 and at most ${MAX_TIMEOUT_MINUTES}`;
 	}
 	const label = text("label") || name;
+	// Its label is what a person reads of it from then on: in the plan, the report's table and the proof.
+	rememberHarnessLabel(declaredHarnessId(name), label);
 	return {
 		id: declaredHarnessId(name),
 		name,
@@ -289,6 +291,7 @@ export function readDeclaredHarnesses(input: { agentDir: string; settings?: read
 		if (value !== undefined && !Array.isArray(list)) problems.push(`${file} has no "harnesses" list`);
 		else if (Array.isArray(list)) add(list, file, file);
 	}
+	// A name declared twice reads as its first declaration says.
 	for (const harness of harnesses) rememberHarnessLabel(harness.id, harness.label);
 	return { harnesses, problems };
 }
