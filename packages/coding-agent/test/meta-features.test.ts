@@ -255,6 +255,32 @@ describe("what the repository is written in and how big it is (D-100, amended)",
 		expect(unsized.reason).toContain("The repository is written in TypeScript: 3 files, 61 lines.");
 	});
 
+	it("reads a commit once for the tasks of one Understand", async () => {
+		const { repo, commit } = makeRepo({ "main.go": lines(4) });
+		const understand = createUnderstand({
+			supervisorHome: join(agentDir, "supervisor"),
+			machines: async () => ({ unavailable: "no E2B key is set (E2B_API_KEY)" }),
+		});
+		const task: MetaTask = {
+			id: "t0001",
+			repoDir: repo,
+			projectKey: "local/shop",
+			request: "Fix the crash in main.go",
+			baseCommit: commit,
+			budgetUsd: 5,
+		};
+		expect((await understand(task)).languages).toEqual(["Go"]);
+		// With git gone, the next task of the same commit still has what was read for the first.
+		rmSync(join(repo, ".git"), { recursive: true, force: true });
+		const again = await understand({ ...task, id: "t0002" });
+		expect(again.languages).toEqual(["Go"]);
+		expect(again.repoSize).toEqual({ bucket: "small", files: 1, lines: 4 });
+		// Another commit is read afresh, and what cannot be read is said.
+		const other = await understand({ ...task, id: "t0003", baseCommit: "b".repeat(40) });
+		expect(other.languages).toBeUndefined();
+		expect(other.reason).toContain("Its languages and size could not be read");
+	});
+
 	it("says so when git cannot list the files or count the lines, and the task is still understood", async () => {
 		const { repo, commit } = makeRepo({ "src/index.ts": lines(3) });
 		const task: MetaTask = {

@@ -45,6 +45,9 @@ import { UNDERSTAND_ENV, understandEnabled } from "./switch.js";
 /** What the classify call needs left of the task's budget before it is asked. */
 export const CLASSIFY_RESERVE_USD = 0.02;
 
+/** The most repositories' languages and sizes one Understand keeps, by commit, so tasks at one commit read git once. */
+const SHAPES_KEPT = 32;
+
 export interface UnderstandOptions {
 	/** Where every repository's queue lives: `<agentDir>/supervisor`. The snapshot's record is kept in the queue's folder. */
 	supervisorHome: string;
@@ -79,6 +82,25 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 		...(options.log ? { log: options.log } : {}),
 		...(options.now ? { now: options.now } : {}),
 	});
+	// What git said of a repository at a commit does not change, so tasks of one commit read it once (round 3).
+	const shapes = new Map<string, Promise<RepoShape>>();
+	const shapeOf = (task: MetaTask, facts: RepoFacts): Promise<RepoShape> => {
+		const edges = (options.arch ?? relayArch()).router?.repoSizes;
+		if (options.facts) return repoShape(facts, edges);
+		const key = `${task.repoDir}\0${task.baseCommit}`;
+		let shape = shapes.get(key);
+		if (!shape) {
+			shape = repoShape(facts, edges);
+			// One that failed is asked again by the next task.
+			shape.catch(() => shapes.delete(key));
+			shapes.set(key, shape);
+			for (const old of shapes.keys()) {
+				if (shapes.size <= SHAPES_KEPT) break;
+				shapes.delete(old);
+			}
+		}
+		return shape;
+	};
 	return async (task, taskSignal) => {
 		const signal = taskSignal ?? options.signal;
 		const queueDir = queueDirOf(options.supervisorHome, task.projectKey);
@@ -95,10 +117,9 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 			why: "the repository could not be read",
 		}));
 		// Amended 25 Oct 2026 (round 3): what the repository is written in and how big it is, for the router.
-		const shape: RepoShape | { trouble: string } = await repoShape(
-			facts,
-			(options.arch ?? relayArch()).router?.repoSizes,
-		).catch((error: unknown) => ({ trouble: error instanceof Error ? error.message : String(error) }));
+		const shape: RepoShape | { trouble: string } = await shapeOf(task, facts).catch((error: unknown) => ({
+			trouble: error instanceof Error ? error.message : String(error),
+		}));
 		let spent = 0;
 		let kindValue: TaskKind = kind.value;
 		let difficultyValue: TaskDifficulty = difficulty.value;
