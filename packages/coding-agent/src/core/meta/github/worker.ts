@@ -13,7 +13,8 @@
  *   works it as it works every task: through the meta-harness when RELAY_META is on (D-98), otherwise the normal queue.
  * - **queued → opened or stopped.** The queue task is read: its pull request is the answer. A verified task the run
  *   could not publish (this machine has no GitHub token, or its token cannot push there) is published here, with the
- *   existing publisher and the App's token, so the pull request links the issue all the same. Set aside, taken off the
+ *   existing publisher and the App's token, so the pull request links the issue all the same, and carries the
+ *   verifier's proof of the verified attempt when the meta run kept one (D-103, amended 25 Oct 2026). Set aside, taken off the
  *   queue, or verified with nothing changed, it stopped, and the reason is the queue's own words. A run that ended
  *   while the task still waits is started again, at most every five minutes.
  *
@@ -36,6 +37,7 @@ import {
 	getIssue,
 	getIssueComment,
 	issueBrief,
+	type PublishContext,
 	priorityFromLabels,
 	QueueStore,
 	queueDirFor,
@@ -57,6 +59,7 @@ import {
 } from "../../fleet/actions.js";
 import type { startUnattendedRun } from "../../queue/control.js";
 import type { RelayAccount } from "../../relay-account/store.js";
+import { readProof } from "../verify/proof.js";
 import { type GitHubTaskRecord, readGitHubTasks, updateGitHubTask } from "./records.js";
 import { GitHubTaskRefused, type RepoTokenSource, siteTokens } from "./site.js";
 
@@ -312,6 +315,22 @@ async function lastRunLine(scope: QueueScope): Promise<string | undefined> {
 	return line ? line.slice(0, 240) : undefined;
 }
 
+/**
+ * What a verified task's pull request is opened with here: its committed report, then the meta-harness verifier's proof
+ * of the attempt that was verified, when the meta run kept one beside the queue (D-99, D-103, amended 25 Oct 2026).
+ */
+export async function publishContextFor(scope: Pick<QueueScope, "dir" | "file">, task: Task): Promise<PublishContext> {
+	const report = task.reportPath ? await readFile(task.reportPath, "utf8").catch(() => undefined) : undefined;
+	const proof = await readProof(scope.dir, task.id, task.attempts);
+	return {
+		gates: [],
+		baseBranch: scope.file.baseBranch,
+		changedFiles: [],
+		...(report ? { report } : {}),
+		...(proof ? { proof } : {}),
+	};
+}
+
 /** The real work: this machine's queues, clones and runs, GitHub, and relayevals.com for the token. */
 export function defaultGitHubWork(input: {
 	agentDir: string;
@@ -372,7 +391,6 @@ export function defaultGitHubWork(input: {
 		},
 		lastRunLine,
 		async publish(scope, task, token, repo) {
-			const report = task.reportPath ? await readFile(task.reportPath, "utf8").catch(() => undefined) : undefined;
 			// The ceilings in force decide a draft, as the run's own publisher is told (`propose` opens drafts).
 			const draft = (await queueCeilings(scope)).autonomy.value === "propose";
 			const ref = await new GitHubPublisher({
@@ -380,12 +398,7 @@ export function defaultGitHubWork(input: {
 				fullName: repo,
 				token: async () => token,
 				...(draft ? { draft: true } : {}),
-			}).publish(task, {
-				gates: [],
-				baseBranch: scope.file.baseBranch,
-				changedFiles: [],
-				...(report ? { report } : {}),
-			});
+			}).publish(task, await publishContextFor(scope, task));
 			if (!ref) throw new Error("GitHub did not say which pull request it opened.");
 			return ref;
 		},

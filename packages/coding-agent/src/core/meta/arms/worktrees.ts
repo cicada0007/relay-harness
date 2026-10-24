@@ -10,11 +10,16 @@
  * Amended 25 Oct 2026: an arm's own notes (`ARM_NOTES_FILE`, where an arm that plans first writes its plan) are never
  * part of its change, and the base of an attempt with uncommitted work is the same commit every time it is made from
  * the same files on the same HEAD, so a later run can tell that an arm an earlier run finished started where it would.
+ *
+ * The verifier's one repair try (D-99, D-103, amended 25 Oct 2026) works in a copy of the arm's worktree
+ * (`copyArmWorktree`), so the attempt as it first finished is still there when the repair does worse; should the repair
+ * have changed the first copy all the same, it is put back as it was (`restoreArmFiles`).
  */
 
 import { execFile, spawn } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { worktreeTree } from "../../sandbox/task-sandbox.js";
 import { ARM_NOTES_FILE } from "./strategy.js";
@@ -70,6 +75,44 @@ export async function removeArmWorktree(repo: string, dir: string): Promise<void
 	await git(repo, ["worktree", "remove", "--force", dir]).catch(() => undefined);
 	await rm(dir, { recursive: true, force: true }).catch(() => undefined);
 	await git(repo, ["worktree", "prune"]).catch(() => undefined);
+}
+
+/**
+ * A fresh copy of an arm's worktree for the repair try, at `to`: a detached worktree of `repo` at `base`, with the files
+ * `from` holds now laid over it and left uncommitted, as the arm left them. Ignored files (installs, builds) are not
+ * copied, so the copy is readied again. Returns the commit of what `from` held, on top of `base`.
+ */
+export async function copyArmWorktree(repo: string, from: string, base: string, to: string): Promise<string> {
+	const state = await attemptCommit(from, base, "relay: an arm's work, copied for one more try");
+	await addArmWorktree(repo, to, base);
+	await git(to, ["read-tree", "-m", "-u", base, state]);
+	await git(to, ["reset", "-q"]);
+	return state;
+}
+
+/** The tree of a commit. */
+export async function treeOf(cwd: string, commit: string): Promise<string> {
+	return (await git(cwd, ["rev-parse", `${commit}^{tree}`])).trim();
+}
+
+/**
+ * Puts `worktree`'s files back to `commit`'s, through an index of its own, so its own index and HEAD are not touched:
+ * files `commit` lacks are removed, and every file it has is written as it has it.
+ */
+export async function restoreArmFiles(worktree: string, commit: string): Promise<void> {
+	const now = await worktreeTree(worktree);
+	const extra = await git(worktree, ["diff", "--name-only", "--no-renames", "-z", "--diff-filter=D", now, commit]);
+	for (const path of extra.split("\0").filter(Boolean)) {
+		await rm(join(worktree, path), { force: true });
+	}
+	const dir = await mkdtemp(join(tmpdir(), "relay-restore-"));
+	const env = { ...process.env, GIT_INDEX_FILE: join(dir, "index") };
+	try {
+		await execFileAsync("git", ["read-tree", commit], { cwd: worktree, env });
+		await execFileAsync("git", ["checkout-index", "-a", "-f"], { cwd: worktree, env, maxBuffer: MAX_GIT_BYTES });
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 }
 
 /** An arm's whole change against `base`, as `git diff` shows it, new and deleted files included, its notes left out. */

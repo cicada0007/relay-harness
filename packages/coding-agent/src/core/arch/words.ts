@@ -118,6 +118,11 @@ function verifyWords({ verify }: RelayArch): string[] {
 		`  The verifier's model calls run on the ${verify.tier} tier and read ${number(verify.diffChars)} characters of each attempt's diff.`,
 		`  A request is turned into at most ${count(verify.maxRequirements, "checkable requirement")}.`,
 		`  When no attempt passes every check, one with at most ${count(verify.repairMaxFailures, "failed check")} gets one repair try.`,
+		...(verify.sandboxCheckUsd === undefined
+			? []
+			: [
+					`  A check in a sandbox that bills by the second is held at $${verify.sandboxCheckUsd} before it runs, then at what the machine's last check cost.`,
+				]),
 	];
 }
 
@@ -246,6 +251,7 @@ const LABELS: Record<string, string> = {
 	"verify.maxRequirements": "The most requirements a request is turned into",
 	"verify.repairMaxFailures": "The most failed checks an attempt may have for the repair try",
 	"verify.diffChars": "Characters of each attempt's diff the verifier reads",
+	"verify.sandboxCheckUsd": "What a sandbox check is held at before it runs",
 };
 
 /** Lists of entries matched by a key rather than by place, so an insertion reads as one added entry. */

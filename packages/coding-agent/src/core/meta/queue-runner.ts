@@ -36,9 +36,22 @@
  *   report's table out.
  * - **A cancel or pause is recorded** for the router, each arm it stopped ending `cancelled` or `paused`, which the
  *   router counts neither as a win nor as a loss (D-101).
+ *
+ * AMENDED 25 Oct 2026 (D-99, D-103):
+ * - The repair try works in a copy of the attempt's worktree (`repairArm`); the verifier keeps the better of the two
+ *   (`PickResult.repairTry`), and the other's copy is removed at once. What the repair spent is counted as it is
+ *   spent, and taken out of the pick's cost, which holds it too unless the repaired attempt is handed over.
+ * - A reproducing test the verifier added to the picked change (`ReproducingTest.inChange`) is written into the task's
+ *   worktree with the attempt's change, so the pull request carries it.
+ * - The proof of each task's picked attempt is kept beside the queue (`saveProof`), so a pull request opened later
+ *   from that verified attempt, by the GitHub worker (D-102), carries it too.
+ * - The verifier's checks run on the person's own runner (D-69) only over ssh, one command per run; a runner command
+ *   or a GitHub Actions workflow gives one verdict for them all, so they run in a clean checkout here, and the pick
+ *   says why (`verifierMachine`). The stand-in's checks never push a branch to GitHub Actions for an attempt either.
  */
 
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import {
 	type CheckRunner,
 	type ControlCommand,
@@ -47,6 +60,8 @@ import {
 	LocalCheckRunner,
 	type QueueCommands,
 	QueueStore,
+	type RunnerKind,
+	RunnerNotUsed,
 	type RunRequest,
 	type RunResult,
 	runGates,
@@ -80,7 +95,15 @@ import type {
 	TaskProfile,
 	VerifierCheck,
 } from "./types.js";
-import { proofForPullRequest, repairSendBackText } from "./verify/index.js";
+import {
+	ACTIONS_NOTE,
+	type CheckMachineInfo,
+	clearProof,
+	proofForPullRequest,
+	repairSendBackText,
+	saveProof,
+	verifierMachine,
+} from "./verify/index.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
@@ -107,6 +130,12 @@ export interface MetaTaskRunnerOptions {
 	openSandbox?: OpenArmSandbox;
 	/** Where the queue's checks run. Default: a clean checkout beside the queue's worktrees, as the supervisor's. */
 	checkRunner?: CheckRunner;
+	/**
+	 * The person's own runner the blueprint names (D-69, D-70), and whether this run uses it (`used`: on Team, and able to
+	 * reach GitHub for a workflow); `checkRunner` is then that runner, or this machine with why it is not. Added by
+	 * D-99's amendment of 25 Oct 2026.
+	 */
+	ownRunner?: { kind: RunnerKind; used: boolean };
 	worktreesDir: string;
 	/** `meta.attempts`, when a person set it. */
 	attempts?: number;
@@ -150,10 +179,14 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set(["queued", "running"]);
 export class MetaTaskRunner implements TaskRunner {
 	private readonly picks = new Map<string, MetaPick>();
 	private swept = false;
+	/** The verifier's check machine, made once for the run, so each check's estimate follows the machine's last one. */
+	private verifierChecks?: { runner: CheckRunner; info: CheckMachineInfo };
 
 	constructor(private readonly options: MetaTaskRunnerOptions) {}
 
 	async run(request: RunRequest): Promise<RunResult> {
+		// A proof kept from an earlier attempt of the task is not this attempt's.
+		await clearProof(this.options.queueDir, request.task.id).catch(() => undefined);
 		if (request.gates.length === 0) {
 			return this.options.fallback.run(request);
 		}
@@ -163,7 +196,7 @@ export class MetaTaskRunner implements TaskRunner {
 		const steering = new ArmSteering();
 		const control = this.followControl(request.task.id, since, () => stopArms.abort(), steering);
 		const resume = new ArmResumeStore(this.armsDir, request.attempt);
-		const spend: AttemptSpend = { usd: 0, attempts: [], keep: false };
+		const spend: AttemptSpend = { usd: 0, attempts: [], keep: false, copies: [] };
 		try {
 			return await this.work(
 				request,
@@ -193,6 +226,8 @@ export class MetaTaskRunner implements TaskRunner {
 	 * it, only the copies of arms that had not finished, so the next run of the attempt goes on with the others.
 	 */
 	private async cleanUp(taskId: string, spend: AttemptSpend, keep: boolean, resume: ArmResumeStore): Promise<void> {
+		// The copies the one repair try worked in are never kept: a later run goes on with the arm as it first finished.
+		for (const copy of spend.copies) await removeArmWorktree(this.options.repo, copy);
 		if (!keep) {
 			await removeTaskArms(this.options.repo, this.armsDir, taskId);
 			return;
@@ -285,7 +320,9 @@ export class MetaTaskRunner implements TaskRunner {
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
-		const repaired = new Map<string, FinishedAttempt>();
+		// What the one repair try spent, counted as it is spent.
+		let repairUsd = 0;
+		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
@@ -301,14 +338,20 @@ export class MetaTaskRunner implements TaskRunner {
 			...(log ? { log } : {}),
 			signal: armSignal,
 			commands,
-			checkRunner: this.checkMachine(),
+			checkRunner: machine.runner,
+			checkMachine: machine.info,
 			worktreesDir: options.worktreesDir,
 			repair: async (attempt, failures, repairOptions) => {
 				if (!worked) throw new Error("the task's attempts have not been worked yet");
-				// The arm works again in its copy, so what was kept of it is no longer what it left.
-				await resume.forget(worked.task, attempt.arm.id);
+				// In a copy of the attempt's worktree, readied as the arm's own copy was, so the first one stays as it is:
+				// what an earlier run kept of the arm (D-98's resume) is still what it first left, and stays kept.
 				const next = await repairArm(
-					{ drivers, ...(log ? { log } : {}), onEvent },
+					{
+						drivers,
+						prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+						...(log ? { log } : {}),
+						onEvent,
+					},
 					{
 						task: worked.task,
 						profile: worked.profile,
@@ -318,15 +361,11 @@ export class MetaTaskRunner implements TaskRunner {
 						signal: repairOptions.signal ? AbortSignal.any([armSignal, repairOptions.signal]) : armSignal,
 					},
 				);
-				// What the one more try spent is the arm's, and the attempt's spend as soon as it is known.
-				spend.usd += Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
-				repaired.set(attempt.arm.id, next);
-				if (!armSignal.aborted && (next.ending === "finished" || next.ending === "stopped-at-budget")) {
-					const sessionFile = relay.results.get(next.arm.id)?.sessionFile;
-					await resume
-						.save(worked.task, { attempt: next, ...(sessionFile ? { sessionFile } : {}) })
-						.catch(() => undefined);
-				}
+				// The copy goes with the arms' copies; what the one more try spent is the attempt's as soon as it is known.
+				if (next.worktree !== attempt.worktree) spend.copies.push(next.worktree);
+				const spent = Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
+				spend.usd += spent;
+				repairUsd += spent;
 				return next;
 			},
 			...(options.real ? { real: options.real } : {}),
@@ -403,10 +442,24 @@ export class MetaTaskRunner implements TaskRunner {
 			return stopped;
 		}
 		const pick = await parts.verify(budgeted, profile, attempts, signal);
-		spend.usd += finite(pick.costUsd);
+		// The repair try is counted above as it was spent; the pick's cost holds it too, unless its attempt is handed over.
+		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : repairUsd));
 		signal.throwIfAborted();
-		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired.
-		const final = attempts.map((attempt) => repaired.get(attempt.arm.id) ?? attempt);
+		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired,
+		// when it stands; the copy that lost is removed now.
+		const repairTry = pick.repairTry;
+		const final = attempts.map((attempt) =>
+			repairTry?.stands && repairTry.armId === attempt.arm.id ? repairTry.attempt : attempt,
+		);
+		if (repairTry) {
+			const first = attempts.find((attempt) => attempt.arm.id === repairTry.armId)?.worktree;
+			const [kept, lost] = repairTry.stands
+				? [repairTry.attempt.worktree, first]
+				: [first, repairTry.attempt.worktree];
+			if (lost && lost !== kept) await removeArmWorktree(options.repo, lost);
+			// The arm as it first finished is no longer what stands, so a later run does not go on with it.
+			if (repairTry.stands) await resume.forget(budgeted, repairTry.armId).catch(() => undefined);
+		}
 		await parts.record(budgeted, profile, final, pick).catch((error: unknown) => {
 			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
 		});
@@ -424,9 +477,15 @@ export class MetaTaskRunner implements TaskRunner {
 				final.find((attempt) => attempt.arm.id === pick.picked))
 			: undefined;
 		if (picked) {
-			await this.bring(picked, task, cwd);
+			await this.bring(picked, task, cwd, pick);
 			const proof = proofForPullRequest(pick, final, options.switches);
 			this.picks.set(queueTask.id, { pick, attempts: final.map(summaryOf), ...(proof ? { proof } : {}) });
+			if (proof) {
+				// D-102: a pull request the GitHub worker opens later from this verified attempt carries the proof too.
+				await saveProof(options.queueDir, queueTask.id, request.attempt, proof).catch((error: unknown) => {
+					log?.(`${task.id} could not keep its proof for a later pull request: ${messageOf(error)}`);
+				});
+			}
 			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
 			return { ...(sessionFile ? { sessionFile } : {}), ...(proof ? { proof } : {}) };
 		}
@@ -492,21 +551,46 @@ export class MetaTaskRunner implements TaskRunner {
 		return this.picks.get(taskId)?.pick;
 	}
 
-	/** Applies an attempt's change to the task's worktree, whose files are the arms' base. */
-	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string): Promise<void> {
+	/**
+	 * Applies an attempt's change to the task's worktree, whose files are the arms' base, and with it each reproducing
+	 * test the verifier added to that change (D-99, amended 25 Oct 2026).
+	 */
+	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string, pick?: PickResult): Promise<void> {
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
 		await applyAttempt(cwd, task.baseCommit, commit);
+		const root = resolve(cwd);
+		for (const test of pick?.reproducingTests ?? []) {
+			if (test.inChange !== "added") continue;
+			for (const file of test.files) {
+				const path = resolve(root, file.path);
+				if (!path.startsWith(`${root}${sep}`)) continue;
+				await mkdir(dirname(path), { recursive: true });
+				await writeFile(path, file.content);
+			}
+		}
 	}
 
 	/**
 	 * The queue's check machine as the verifier uses it (D-103): the run's own, or a clean checkout beside the queue's
-	 * worktrees, given the person's environment for checks as the supervisor gives it to its own.
+	 * worktrees, given the person's environment for checks as the supervisor gives it to its own. Where the person chose
+	 * their own runner, only one that runs each command on its own (ssh); otherwise a clean checkout here, and the pick
+	 * says why (D-99, amended 25 Oct 2026). Made once for the run.
 	 */
-	private checkMachine(): CheckRunner {
+	private verifierMachine(): { runner: CheckRunner; info: CheckMachineInfo } {
 		const { options } = this;
-		const machine =
-			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
-		return withCommandEnv(machine, options.commandEnv);
+		const own = options.ownRunner;
+		this.verifierChecks ??= verifierMachine({
+			machine: withCommandEnv(options.checkRunner ?? this.localChecks(), options.commandEnv),
+			local: () => withCommandEnv(this.localChecks(), options.commandEnv),
+			...(own?.used ? { ownRunner: own.kind } : {}),
+			// The queue's checks are in E2B in the person's own account only when no runner of theirs takes their place.
+			billed: options.e2b && own === undefined,
+		});
+		return this.verifierChecks;
+	}
+
+	private localChecks(): CheckRunner {
+		return new LocalCheckRunner({ repo: this.options.repo, worktreesDir: this.options.worktreesDir });
 	}
 
 	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
@@ -539,8 +623,12 @@ export class MetaTaskRunner implements TaskRunner {
 	): Promise<VerifierCheck[]> {
 		const { options } = this;
 		const head = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change, checked`);
+		// Never a GitHub Actions workflow for an attempt: it would push the attempt's commit to the task's branch, which
+		// the person's runner setting allows for the task's own commit only (D-70).
 		const runner =
-			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+			options.ownRunner?.used && options.ownRunner.kind === "github_actions"
+				? new RunnerNotUsed(this.localChecks(), "github_actions", ACTIONS_NOTE)
+				: (options.checkRunner ?? this.localChecks());
 		const result = await runner.check({
 			task: { ...request.task, id: `${request.task.id}.${attempt.arm.id}` },
 			attempt: request.attempt,
@@ -563,11 +651,12 @@ export class MetaTaskRunner implements TaskRunner {
 				},
 			];
 		}
+		const where = result.fallback ? `${result.where} (${result.fallback})` : result.where;
 		return ran.map((run) => ({
 			name: run.command,
 			kind: "project" as const,
 			passed: run.exitCode === 0 && !run.timedOut,
-			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${result.where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
+			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
 		}));
 	}
 
@@ -607,10 +696,12 @@ export class MetaTaskRunner implements TaskRunner {
 	}
 }
 
-/** What one attempt of a task spent, and the arms' attempts to clean up after it. */
+/** What one attempt of a task spent, and the arms' attempts and repair copies to clean up after it. */
 interface AttemptSpend {
 	usd: number;
 	attempts: FinishedAttempt[];
+	/** The worktrees the one repair try worked in, beside the arms' own. */
+	copies: string[];
 	/** A person paused the task: the finished arms are kept for the run that resumes it. */
 	keep: boolean;
 }

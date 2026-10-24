@@ -14,7 +14,8 @@
  *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026).
  * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
  *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
- *   leaves the stand-in in place, and the run's log says so.
+ *   leaves the stand-in in place, and the run's log says so. Since D-99's amendment of 25 Oct 2026 it is also told what
+ *   is known of that machine (`MetaContext.checkMachine`): whether it bills, and whether each command is its own run.
  */
 
 import type { ModelRegistry } from "../model-registry.js";
@@ -105,6 +106,7 @@ function verifyOptionsFor(context: MetaContext, call: DeciderCall): VerifyOption
 	return {
 		call,
 		...(context.checkRunner ? { runner: context.checkRunner } : {}),
+		...(context.checkMachine ? { machine: context.checkMachine } : {}),
 		...(context.commands ? { commands: context.commands } : {}),
 		...(context.worktreesDir ? { worktreesDir: context.worktreesDir } : {}),
 		...(context.repair ? { repair: context.repair } : {}),

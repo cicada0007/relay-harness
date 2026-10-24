@@ -45,10 +45,15 @@ import { RELAY_ARCH } from "../src/core/arch/relay-arch.generated.js";
 import { describeArch } from "../src/core/arch/words.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
-import { armPrompt, repairArm } from "../src/core/meta/arms/run-arms.js";
+import { armPrompt, repairArm, repairWorktreeDir } from "../src/core/meta/arms/run-arms.js";
 import { REPRODUCE_FIRST_INSTRUCTIONS } from "../src/core/meta/arms/strategy.js";
-import { metaParts, standInParts } from "../src/core/meta/parts.js";
-import { oneAtATime, queueRunnerFor, withQueueChecks } from "../src/core/meta/queue-runner.js";
+import { metaParts, setMetaPart, standInParts } from "../src/core/meta/parts.js";
+import {
+	type MetaTaskRunnerOptions,
+	oneAtATime,
+	queueRunnerFor,
+	withQueueChecks,
+} from "../src/core/meta/queue-runner.js";
 import { planRoute } from "../src/core/meta/router/route.js";
 import { fillPullRequestOutcomes, readOutcomes } from "../src/core/meta/router/store.js";
 import { META_ROUTER_ENV, metaRouterEnabled } from "../src/core/meta/router/switch.js";
@@ -63,7 +68,7 @@ import {
 } from "../src/core/meta/switch.js";
 import type { ArmOutcome, ArmSpec, FinishedAttempt, MetaTask, TaskProfile } from "../src/core/meta/types.js";
 import { UNDERSTAND_ENV, understandEnabled } from "../src/core/meta/understand/switch.js";
-import { PICK_SYSTEM_PROMPT } from "../src/core/meta/verify/index.js";
+import { ACTIONS_NOTE, PICK_SYSTEM_PROMPT, readProof } from "../src/core/meta/verify/index.js";
 import { REPRODUCE_JUDGE_SYSTEM_PROMPT, REPRODUCE_SYSTEM_PROMPT } from "../src/core/meta/verify/reproduce.js";
 import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../src/core/meta/verify/requirements.js";
 import { CROSS_REVIEW_SYSTEM_PROMPT } from "../src/core/meta/verify/review.js";
@@ -345,12 +350,19 @@ describe("the parts' wiring (D-103)", () => {
 			expect(again?.task.maxAttempts).toBe(2);
 			expect(again?.task.budgets.usd).toBe(1.5);
 			expect(again?.retry?.failure).toContain("these checks failed");
+			// D-99, amended: the try works in a copy of the attempt, and the session is told where its work is now.
+			const copy = `${repo}-repair`;
+			expect(again?.retry?.failure).toContain(
+				`Your work so far has been copied to ${copy}, and this try works there: change files only in ${copy}, not in ${repo}, where you worked before.`,
+			);
 			expect(again?.retry?.changedFiles).toEqual(["src/expiry.js"]);
-			expect(again?.cwd).toBe(repo);
-			expect(repaired.worktree).toBe(repo);
+			expect(again?.cwd).toBe(copy);
+			expect(repaired.worktree).toBe(copy);
 			expect(repaired.costUsd).toBeCloseTo(0.6, 9);
 			expect(repaired.diff).toContain("now >= at + 60");
 			expect(repaired.ending).toBe("finished");
+			// The attempt as it first finished is still there, for the verifier to keep when the repair does worse.
+			expect(readFileSync(join(repo, "src", "expiry.js"), "utf8")).toBe(CLOSE);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -368,10 +380,113 @@ describe("the parts' wiring (D-103)", () => {
 		const prompt = armPrompt(TASK, PROFILE, arm, "/copy", "Your change was checked, and these checks failed:\n\n- x");
 		expect(prompt.startsWith("Here is a task for this repository.")).toBe(true);
 		expect(prompt).toContain(
-			"You have already worked on this task in this copy, and your change is in its working tree. Carry on from it.\n\nYour change was checked, and these checks failed:",
+			"You have already worked on this task, and your change is in this copy's working tree. Carry on from it.\n\nYour change was checked, and these checks failed:",
 		);
 		// The strategy was for the first round; the follow-up is told what failed instead.
 		expect(prompt).not.toContain("First write a test");
+	});
+
+	it("works the one more try in a copy of the attempt, readied as its first copy was, and puts that first copy back if the try touched it", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "meta-wire-copy-")));
+		try {
+			const repo = initRepo(join(root, "repo"));
+			const base = git(repo, "rev-parse", "HEAD");
+			const first = join(root, "arms", "t0001", "a2");
+			mkdirSync(join(root, "arms", "t0001"), { recursive: true });
+			git(repo, "worktree", "add", "-q", "--detach", first, base);
+			// The attempt as it first finished: a changed file, a new one and a deleted one, none of them committed.
+			writeFileSync(join(first, "src", "expiry.js"), CLOSE);
+			writeFileSync(join(first, "src", "new.js"), "export const added = true;\n");
+			rmSync(join(first, "test", "expiry.test.js"));
+			const statusBefore = git(first, "status", "--porcelain");
+			const readied: string[] = [];
+			const lines: string[] = [];
+			const driver = {
+				async run(input: { worktree: string; prompt: string }) {
+					// The try fixes the copy, and strays into the first copy too.
+					writeFileSync(join(input.worktree, "src", "expiry.js"), FIXED);
+					writeFileSync(join(first, "src", "expiry.js"), "tampered\n");
+					writeFileSync(join(first, "stray.txt"), "left behind\n");
+					return {
+						steps: [{ call: "edit src/expiry.js", output: "done" }],
+						costUsd: 0.15,
+						ending: "finished" as const,
+					};
+				},
+			};
+			const arm: ArmSpec = {
+				id: "a2",
+				harness: "claude-code",
+				model: "default",
+				strategy: "direct",
+				budgetUsd: 2,
+				where: "local",
+			};
+			const attempt: FinishedAttempt = {
+				arm,
+				worktree: first,
+				baseCommit: base,
+				diff: "diff --git a/src/expiry.js b/src/expiry.js\n",
+				steps: [{ call: "edit src/expiry.js", output: "done" }],
+				costUsd: 0.25,
+				durationMs: 1000,
+				ending: "finished",
+			};
+			const task: MetaTask = { ...TASK, repoDir: repo, baseCommit: base };
+			const repaired = await repairArm(
+				{
+					drivers: { "claude-code": driver },
+					prepare: async (worktree) => {
+						readied.push(worktree);
+						return undefined;
+					},
+					log: (line) => lines.push(line),
+				},
+				{
+					task,
+					profile: PROFILE,
+					attempt,
+					sendBack: "these checks failed:\n\n- x",
+					budgetUsd: 1,
+					signal: new AbortController().signal,
+				},
+			);
+
+			const copy = repairWorktreeDir(first);
+			expect(copy).toBe(`${first}-repair`);
+			expect(repaired.worktree).toBe(copy);
+			expect(readied).toEqual([copy]);
+			// The copy held the attempt's work, new and deleted files included, and the try's fix is on top.
+			expect(readFileSync(join(copy, "src", "new.js"), "utf8")).toBe("export const added = true;\n");
+			expect(existsSync(join(copy, "test", "expiry.test.js"))).toBe(false);
+			expect(git(copy, "rev-parse", "HEAD")).toBe(base);
+			expect(repaired.diff).toContain("+\treturn now >= at + 60;");
+			expect(repaired.diff).toContain("new file mode");
+			expect(repaired.diff).toContain("deleted file mode");
+			expect(repaired.costUsd).toBeCloseTo(0.4, 9);
+			expect(repaired.steps).toHaveLength(2);
+			// The first copy is as it first finished, its own index untouched.
+			expect(readFileSync(join(first, "src", "expiry.js"), "utf8")).toBe(CLOSE);
+			expect(existsSync(join(first, "stray.txt"))).toBe(false);
+			expect(readFileSync(join(first, "src", "new.js"), "utf8")).toBe("export const added = true;\n");
+			expect(git(first, "status", "--porcelain")).toBe(statusBefore);
+			expect(lines).toContain(
+				"t0001 arm a2's one more try changed its first copy too, which is put back as it first finished",
+			);
+
+			// A copy that cannot be readied: no try, and no copy left behind.
+			git(repo, "worktree", "remove", "--force", copy);
+			await expect(
+				repairArm(
+					{ drivers: { "claude-code": driver }, prepare: async () => "`npm ci` exited 1" },
+					{ task, profile: PROFILE, attempt, sendBack: "x", budgetUsd: 1, signal: new AbortController().signal },
+				),
+			).rejects.toThrow("readying its copy for one more try failed: `npm ci` exited 1");
+			expect(existsSync(copy)).toBe(false);
+			expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gmu)).toHaveLength(2);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -459,10 +574,11 @@ function answer(script: Script, system: string, user: string): unknown {
 		case REQUIREMENT_CHECK_SYSTEM_PROMPT: {
 			const count = (user.match(/^\d+\. /gmu) ?? []).length;
 			const met = (script.met ?? ((text) => text.includes(">=")))(user);
+			// Only the first requirement depends on the change; the second, that the signature stays, always holds.
 			return {
 				verdicts: Array.from({ length: count }, (_, index) => ({
 					n: index + 1,
-					verdict: met ? "met" : "not met",
+					verdict: met || index > 0 ? "met" : "not met",
 					evidence: met ? "src/expiry.js compares with >=" : "src/expiry.js still compares with >",
 				})),
 			};
@@ -532,6 +648,15 @@ class FakeMachine implements CheckRunner {
 			return source.includes(">=") ? done(0, "ok") : done(1, "Error: expected true\n    at test/repro.test.js:2");
 		}
 		return done(127, `sh: ${command}: not found`);
+	}
+}
+
+/** The person's GitHub Actions runner, as the meta run must never use it for an attempt: it only notes what it is asked. */
+class RecordingMachine implements CheckRunner {
+	readonly requests: CheckRequest[] = [];
+	async check(request: CheckRequest): Promise<CheckResult> {
+		this.requests.push(request);
+		throw new Error("a branch would have been pushed to GitHub for this check");
 	}
 }
 
@@ -650,7 +775,11 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		};
 	}
 
-	async function run(env: NodeJS.ProcessEnv, worker: TaskRunner) {
+	async function run(
+		env: NodeJS.ProcessEnv,
+		worker: TaskRunner,
+		extra: Partial<Omit<MetaTaskRunnerOptions, "fallback">> = {},
+	) {
 		await store.addTask({
 			title: "Sessions expire one second late",
 			brief: REQUEST,
@@ -695,6 +824,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 					log: (line) => lines.push(line),
 				}),
 				log: (line) => lines.push(line),
+				...extra,
 			}),
 		});
 		const summary = await runSupervisor({
@@ -759,6 +889,10 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(String(pick?.reason)).toContain("a1 fails `npm test`");
 		expect(result.task?.status).toBe("verified");
 		expect(git(repo, "show", `${result.task?.commit}:src/expiry.js`)).toBe(FIXED.trimEnd());
+		// D-99, amended: the test written from the request is in the change handed over, beside a2's fix.
+		expect(git(repo, "show", `${result.task?.commit}:${REPRO_TEST.path}`)).toBe(REPRO_TEST.content.trimEnd());
+		// The proof is kept beside the queue for a pull request opened later from this verified attempt (D-102).
+		expect(await readProof(queueDir, "t0001", result.task?.attempts ?? 0)).toContain("## Proof");
 		// The pull request carries the proof, after the report, and not the shorter "How this change was chosen".
 		const published = result.publisher.published[0];
 		expect(published?.context.proof).toContain("## Proof");
@@ -767,6 +901,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		expect(body).toContain("### Checks on a clean copy of each attempt");
 		expect(body).toContain("a2 Claude Code (picked)");
 		expect(body).toContain("node test/repro.test.js");
+		expect(body).toContain("It is added to the change handed over, beside the picked attempt's work.");
 		expect(body).not.toContain("How this change was chosen");
 		expect(body.indexOf("## Proof")).toBeLessThan(body.indexOf("Opened by `relay queue`"));
 		// D-98's amendment: each arm in a row, said once on the pull request (the proof's), and on the task's report.
@@ -819,17 +954,20 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 	});
 
 	it("sends a close attempt back once when nothing passes, and keeps it when it then passes", async () => {
-		script({ met: () => true, merge: () => true });
+		script({ merge: () => true });
 		const worker = relayWorker(undefined);
 		const result = await run(environment({ FAKE_CLAUDE_TEXT: CLOSE, FAKE_CLAUDE_FOLLOW_UP_TEXT: FIXED }), worker);
 
 		expect(result.summary.verified).toBe(1);
-		// Claude Code's first change passes the queue's checks but not the test written from the request: close, so it
-		// gets one more try in its own copy, told what failed, and its fix then passes everything.
+		// Claude Code's first change passes the queue's checks but not the test written from the request, nor the
+		// requirement it checks: close, so it gets one more try in a copy of its own copy, told what failed, and its fix
+		// then passes everything.
 		const asked = prompts();
 		expect(asked).toHaveLength(2);
-		expect(asked[1]?.cwd).toBe(asked[0]?.cwd);
-		expect(asked[1]?.prompt).toContain("You have already worked on this task in this copy");
+		expect(asked[1]?.cwd).toBe(`${asked[0]?.cwd}-repair`);
+		expect(asked[1]?.prompt).toContain(
+			"You have already worked on this task, and your change is in this copy's working tree. Carry on from it.",
+		);
 		expect(asked[1]?.prompt).toContain(
 			"Your change was checked on a clean copy of the repository, and these checks failed:",
 		);
@@ -859,5 +997,127 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		]);
 		expect(lines[1]?.costUsd).toBeCloseTo(0.5, 9);
 		expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.5 + systems.length * CALL_USD, 6);
+		// Both copies are gone once the attempt is over, and git keeps no note of them.
+		expect(existsSync(asked[0]?.cwd ?? "")).toBe(false);
+		expect(existsSync(asked[1]?.cwd ?? "")).toBe(false);
+		expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gmu)).toHaveLength(1);
+	});
+
+	it("never checks an attempt on the person's GitHub Actions workflow: the verifier's checks run in a clean checkout here, and say why", async () => {
+		const actions = new RecordingMachine();
+		const result = await run(environment({ FAKE_CLAUDE_TEXT: FIXED }), relayWorker(BROKEN), {
+			checkRunner: actions,
+			ownRunner: { kind: "github_actions", used: true },
+		});
+
+		expect(result.summary.verified).toBe(1);
+		// Nothing of the meta run reached the workflow, so no branch was pushed for an attempt.
+		expect(actions.requests).toEqual([]);
+		const pick = result.logged.find((event) => event.type === "meta.pick");
+		expect(pick).toMatchObject({ picked: "a2" });
+		expect(String(pick?.reason)).toContain(ACTIONS_NOTE);
+		// The checks ran for real in clean checkouts beside the queue's worktrees.
+		expect(String(pick?.reason)).toContain("on a clean copy it passes `npm test`");
+	});
+
+	it("keeps the stand-in's checks off GitHub Actions too, while the verifier is off", async () => {
+		const actions = new RecordingMachine();
+		const env = environment({ FAKE_CLAUDE_TEXT: FIXED });
+		env.RELAY_META_VERIFY = "0";
+		const result = await run(env, relayWorker(BROKEN), {
+			checkRunner: actions,
+			ownRunner: { kind: "github_actions", used: true },
+		});
+
+		expect(result.summary.verified).toBe(1);
+		expect(actions.requests).toEqual([]);
+		expect(result.logged.find((event) => event.type === "meta.pick")).toMatchObject({ picked: "a1" });
+	});
+
+	it("keeps the arm as it first finished for a later run while its repair works in a copy, and forgets it once the repair stands", async () => {
+		const kept = () => join(queueDir, "meta", "arms", "t0001", "a1.json");
+		const seen: { duringRepair?: string; afterPick?: boolean } = {};
+		setMetaPart("verify", (context) => async (_task, _profile, attempts) => {
+			const first = attempts.find((attempt) => attempt.arm.id === "a1") as FinishedAttempt;
+			const failed = { name: "`npm test`", kind: "project" as const, passed: false, detail: "exit 1" };
+			const next = await context.repair?.(first, [failed], { budgetUsd: 1 });
+			if (!next) throw new Error("no repair");
+			// D-98's resume: what was kept of a1 is still a1 as it first finished, in its first copy.
+			seen.duringRepair = (
+				JSON.parse(readFileSync(kept(), "utf8")) as { saved: { attempt: FinishedAttempt } }
+			).saved.attempt.worktree;
+			const spent = next.costUsd - first.costUsd;
+			return {
+				picked: "a2",
+				checks: {},
+				repaired: false,
+				reason: "a2 is kept; a1's one more try stands but is not picked",
+				costUsd: 0.05 + spent,
+				repairTry: { armId: "a1", attempt: next, stands: true, costUsd: spent },
+			};
+		});
+		setMetaPart("record", () => async () => {
+			seen.afterPick = existsSync(kept());
+		});
+		try {
+			const result = await run(environment({ FAKE_CLAUDE_TEXT: FIXED }), relayWorker(BROKEN));
+			expect(result.summary.verified).toBe(1);
+			expect(seen.duringRepair).toBe(join(queueDir, "meta", "arms", "t0001", "a1"));
+			// The repair stood, so the first copy is gone and a later run would not go on with it.
+			expect(seen.afterPick).toBe(false);
+			expect(existsSync(join(queueDir, "meta", "arms", "t0001"))).toBe(false);
+		} finally {
+			setMetaPart("verify", undefined);
+			setMetaPart("record", undefined);
+		}
+	});
+
+	it("counts the one repair try once when its attempt is not handed over, and removes the copy that lost at once", async () => {
+		let copy = "";
+		const recorded: { attempts: FinishedAttempt[]; copyThere: boolean; firstThere: boolean }[] = [];
+		setMetaPart("verify", (context) => async (_task, _profile, attempts) => {
+			const first = attempts.find((attempt) => attempt.arm.harness === "relay") as FinishedAttempt;
+			const failed = { name: "`npm test`", kind: "project" as const, passed: false, detail: "exit 1" };
+			const next = await context.repair?.(first, [failed], { budgetUsd: 1 });
+			if (!next) throw new Error("no repair");
+			copy = next.worktree;
+			const spent = next.costUsd - first.costUsd;
+			return {
+				picked: "a2",
+				checks: {},
+				repaired: false,
+				reason: "a2 is kept; a1's one more try did no better",
+				// Verifying's own 0.05, and the repair, which no attempt handed over holds.
+				costUsd: 0.05 + spent,
+				repairTry: { armId: first.arm.id, attempt: next, stands: false, costUsd: spent },
+			};
+		});
+		setMetaPart("record", () => async (_task, _profile, attempts) => {
+			const first = attempts.find((attempt) => attempt.arm.id === "a1");
+			recorded.push({
+				attempts,
+				copyThere: existsSync(copy),
+				firstThere: first !== undefined && existsSync(first.worktree),
+			});
+		});
+		try {
+			const worker = relayWorker(BROKEN);
+			const result = await run(environment({ FAKE_CLAUDE_TEXT: FIXED }), worker);
+
+			expect(result.summary.verified).toBe(1);
+			expect(worker.requests).toHaveLength(2);
+			expect(copy.endsWith("-repair")).toBe(true);
+			expect(worker.requests[1]?.cwd).toBe(copy);
+			// a1's two rounds (0.20 each), a2's 0.25 and the verifier's 0.05: the repair once, though the pick holds it.
+			expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.2 + 0.25 + 0.05, 9);
+			// By the time the attempts are written down, the copy that lost is gone and the first stands, as recorded.
+			expect(recorded).toHaveLength(1);
+			expect(recorded[0]?.copyThere).toBe(false);
+			expect(recorded[0]?.firstThere).toBe(true);
+			expect(recorded[0]?.attempts.find((attempt) => attempt.arm.id === "a1")?.costUsd).toBeCloseTo(0.2, 9);
+		} finally {
+			setMetaPart("verify", undefined);
+			setMetaPart("record", undefined);
+		}
 	});
 });

@@ -150,6 +150,29 @@ export interface ReproducingTest {
 	command: string;
 	/** The end of what it printed when it failed on the base commit. */
 	baseOutput: string;
+	/**
+	 * Added by D-99's amendment of 25 Oct 2026. Where the test is in the change handed over: `added` when the verifier
+	 * laid it into the picked attempt's change (the picked attempt passes it, and its project checks still pass with it
+	 * in), `present` when the picked attempt already has it at its path. Unset when it is not in the change.
+	 */
+	inChange?: "added" | "present";
+	/**
+	 * Added by D-99's amendment of 25 Oct 2026. Why the test itself is taken to be wrong, when every attempt failed it
+	 * while one passed every project check and met every requirement: it then decided nothing and is not in the change.
+	 */
+	suspect?: string;
+}
+
+/** Added by D-99's amendment of 25 Oct 2026. The one repair try, made in a copy of the attempt's worktree. */
+export interface RepairTry {
+	/** The arm whose attempt was sent back. */
+	armId: string;
+	/** The attempt as the repair left it, in its own copy: its cost and time include the first round's. */
+	attempt: FinishedAttempt;
+	/** Whether it stands in place of the attempt as it first finished: it did at least as well on the checks. */
+	stands: boolean;
+	/** What the repair spent. In `PickResult.costUsd`, unless the repaired attempt is the one handed over. */
+	costUsd: number;
 }
 
 /** The verifier's choice (D-99). */
@@ -163,8 +186,9 @@ export interface PickResult {
 	/** Why, in plain words: what the person reads on the pull request. */
 	reason: string;
 	/**
-	 * What verifying cost (D-99): its model calls, its check machines, and a repair try that did not stand. A repair that
-	 * stands is in `repairedAttempt.costUsd`.
+	 * What verifying cost (D-99): its model calls, its check machines, and the one repair try, unless the repaired
+	 * attempt is the one handed over, when the repair is in `repairedAttempt.costUsd` (amended 25 Oct 2026: a repair
+	 * that stood but was not picked was in neither).
 	 */
 	costUsd: number;
 	/**
@@ -174,6 +198,8 @@ export interface PickResult {
 	repairedAttempt?: FinishedAttempt;
 	/** Added by D-99. The reproducing tests every attempt was run against, for the pull request's proof. */
 	reproducingTests?: ReproducingTest[];
+	/** Added by D-99's amendment of 25 Oct 2026. The one repair try, when one was made, picked or not. */
+	repairTry?: RepairTry;
 }
 
 /** What the person did with the pull request, from the client model's watch (D-96). */

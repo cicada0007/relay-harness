@@ -5,13 +5,73 @@
  * fails. A preparation that fails is the attempt's failure, as the queue counts it; a machine that fails or a budget that
  * is spent is a check that did not run.
  *
- * Not the person's own runners (D-69): a runner command or a GitHub Actions workflow reports one run for all the
- * commands, and the workflow pushes the branch it checks. A result whose runs do not name the commands is read as one
- * verdict for them all.
+ * Amended 25 Oct 2026:
+ * - **The person's own runners (D-69)** report one run for every command they are given, and the GitHub Actions runner
+ *   pushes the branch it checks (D-70). Where the person chose one (`verifierMachine`), the verifier uses it when it can
+ *   run each command on its own: over ssh, one command per run, so every verdict is that command's. A runner command
+ *   runs the checks its own way and a workflow is one run of its own, so those checks run in a clean checkout on this
+ *   machine instead, and the pick's reason says why. The verifier never pushes a branch: the person's runner setting
+ *   lets Relay push the task's own branch for its checks, not one for each attempt.
+ * - **A check in a sandbox that bills is held at an estimate before it runs** (`checkEstimateUsd`): what the machine's
+ *   last check cost, else relay.arch's `verify.sandboxCheckUsd`. A check that does not fit does not start, and checks
+ *   started at once cannot both spend the same money.
  */
 
-import { type CheckResult, commandSucceeded, type GateRun, MAX_ATTEMPTS, type Task } from "@relay/supervisor";
-import { tail, type VerifyContext } from "./context.js";
+import {
+	type CheckResult,
+	type CheckRunner,
+	commandSucceeded,
+	type GateRun,
+	MAX_ATTEMPTS,
+	type RunnerKind,
+	type Task,
+} from "@relay/supervisor";
+import { usdText } from "../../sandbox/e2b-pricing.js";
+import { type CheckMachineInfo, tail, type VerifyContext } from "./context.js";
+
+/** Why the verifier's checks do not run by the person's runner command (D-69). */
+export const OWN_COMMAND_NOTE =
+	"The checks ran in clean checkouts on this machine, not by your runner command: it runs the checks its own way and gives one verdict for them all, and each check here needs a verdict of its own.";
+
+/** Why the verifier's checks do not run on the person's GitHub Actions workflow (D-70). */
+export const ACTIONS_NOTE =
+	"The checks ran in clean checkouts on this machine, not on GitHub Actions: a workflow run gives one verdict for all of it and needs a branch pushed for each attempt, and your runner setting lets Relay push only the task's own branch.";
+
+/**
+ * The machine the verifier's checks run on (D-99, amended 25 Oct 2026). `machine` is the queue's own: the person's own
+ * runner when the blueprint names one and the run uses it (`ownRunner`), else a clean checkout here or an E2B sandbox
+ * (`billed` when it is one in the person's own account). `local` is a clean checkout on this machine.
+ */
+export function verifierMachine(input: {
+	machine: CheckRunner;
+	local: () => CheckRunner;
+	ownRunner?: RunnerKind;
+	billed?: boolean;
+}): { runner: CheckRunner; info: CheckMachineInfo } {
+	switch (input.ownRunner) {
+		case "ssh":
+			return { runner: input.machine, info: { onePerRun: true } };
+		case "command":
+			return { runner: input.local(), info: { note: OWN_COMMAND_NOTE } };
+		case "github_actions":
+			return { runner: input.local(), info: { note: ACTIONS_NOTE } };
+		default:
+			return { runner: input.machine, info: input.billed ? { billed: true } : {} };
+	}
+}
+
+/** What each check machine's last check cost, when it billed, for the next check's estimate. */
+const lastCheckUsd = new WeakMap<CheckRunner, number>();
+
+/**
+ * What a check is held at before it runs: what the machine's last check cost, else relay.arch's
+ * `verify.sandboxCheckUsd` for a machine that bills by the second. Nothing on a machine that does not bill.
+ */
+export function checkEstimateUsd(ctx: Pick<VerifyContext, "runner" | "machine" | "rules">): number {
+	const last = lastCheckUsd.get(ctx.runner);
+	if (last !== undefined) return last;
+	return ctx.machine.billed ? (ctx.rules.sandboxCheckUsd ?? 0) : 0;
+}
 
 /** How much of a command's output a check's detail keeps. */
 export const DETAIL_OUTPUT_CHARS = 800;
@@ -30,8 +90,16 @@ export async function runClean(
 	commands: readonly string[],
 	asTests = false,
 ): Promise<CleanRun> {
-	const refused = ctx.budget.refusal();
+	const estimate = checkEstimateUsd(ctx);
+	const left = ctx.budget.remaining();
+	const refused =
+		ctx.budget.refusal() ??
+		(estimate > left
+			? `a check here is expected to cost about ${usdText(estimate)}, and the task's budget has ${usdText(left)} left`
+			: undefined);
 	if (refused) return { ran: false, why: refused, preparationFailed: false };
+	// Held while it runs, so checks started at once cannot both spend it.
+	const release = ctx.budget.hold(estimate);
 	let result: CheckResult;
 	try {
 		result = await ctx.runner.check({
@@ -54,8 +122,12 @@ export async function runClean(
 			why: `the check machine failed: ${error instanceof Error ? error.message : String(error)}`,
 			preparationFailed: false,
 		};
+	} finally {
+		release();
 	}
-	ctx.budget.spend(result.sandbox?.usd ?? 0);
+	const usd = result.sandbox?.usd;
+	if (usd !== undefined && Number.isFinite(usd) && usd >= 0) lastCheckUsd.set(ctx.runner, usd);
+	ctx.budget.spend(usd ?? 0);
 	ctx.signal?.throwIfAborted();
 	if (result.failedStage) {
 		const last = result.report.runs.at(-1);

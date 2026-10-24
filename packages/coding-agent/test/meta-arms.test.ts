@@ -659,7 +659,9 @@ describe("arms on this machine (D-98)", () => {
 			.map((line) => JSON.parse(line) as { prompt: string; cwd: string });
 		expect(prompts).toHaveLength(2);
 		expect(prompts[1]?.cwd).toBe(attempt?.worktree);
-		expect(prompts[1]?.prompt).toContain("You have already worked on this task in this copy");
+		expect(prompts[1]?.prompt).toContain(
+			"You have already worked on this task, and your change is in this copy's working tree.",
+		);
 		expect(prompts[1]?.prompt).toContain("A person watching the run says: also write steered.txt");
 		// Held to what was left of its budget: $2 less the first round's $0.25.
 		const call = JSON.parse(readFileSync(join(home, "claude-call.json"), "utf8")) as { args: string[] };
