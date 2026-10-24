@@ -226,7 +226,7 @@ async function learnRouter(
 		print("The weekly rebuild uses them in every repository; run this inside one to rebuild its table now.");
 		return 0;
 	}
-	const learned = learnRepository({
+	const learned = await learnRepository({
 		agentDir,
 		projectKey: repository.projectKey,
 		queueDir: repository.queueDir,

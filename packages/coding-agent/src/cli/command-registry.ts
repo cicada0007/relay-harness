@@ -186,7 +186,7 @@ export const ROUTER_COMMAND_SPECS: readonly CommandSpec[] = [
 		usage: "router [--json]",
 		summary: "Show how Relay starts tasks here: one attempt or several at once, and what it learned about which win",
 		description:
-			"Relay can work a task with one attempt or several at once, its own and Claude Code's, and keep the result that passes its checks. The router decides which, from what tasks of the same kind and difficulty did in this repository, and from Relay's starting table until enough have finished. It relearns every week, and the chat says what it learned once. Everything stays on this computer.",
+			"Relay can work a task with one attempt or several at once, its own and Claude Code's, and keep the result that passes its checks. The router decides which, from what tasks of the same kind and difficulty did in this repository, and from Relay's starting table until enough have finished. It relearns every week, and says what it learned once: in the chat, the Relay window or the panel, wherever you look first. Everything stays on this computer.",
 		options: ["--json  Print the table, and which harnesses can be used here, as JSON"],
 		examples: ["router", "router learn", "router learn --import bench-outcomes.jsonl", "router allow codex"],
 	},

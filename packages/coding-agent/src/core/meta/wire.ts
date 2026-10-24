@@ -10,7 +10,8 @@
  * - **Understand** is made once for the run (`understandFor`), so tasks of one repository starting together make one
  *   runnable snapshot, and each task's question is stopped by that task's own signal.
  * - **Route and Record** are made once for the run (`routerParts`), so a run of tasks asks the person's Claude Code and
- *   Codex whether they are signed in once every ten minutes, not once a task.
+ *   Codex whether they are signed in once every ten minutes, not once a task. The router is told when a task is worked
+ *   one attempt at a time, so it never explores on one (D-101, amended 25 Oct 2026).
  * - **Verify** is made for each attempt (`verifyPart`), on the queue's check machine, with the queue's commands for that
  *   attempt, the run's verifier model and the arm runner's one repair try. A verifier model this machine cannot use
  *   leaves the stand-in in place, and the run's log says so.
@@ -22,7 +23,7 @@ import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
 import type { MetaContext, RealMetaParts } from "./parts.js";
 import type { HarnessProbe } from "./router/harnesses.js";
-import { routerParts } from "./router/route.js";
+import { type RouteWithOptions, routerParts } from "./router/route.js";
 import { metaRouterEnabled } from "./router/switch.js";
 import type { MetaParts } from "./types.js";
 import { understandEnabled } from "./understand/switch.js";
@@ -56,7 +57,7 @@ export interface RealPartsOptions {
 export function createRealParts(options: RealPartsOptions): RealMetaParts {
 	const env = options.env ?? process.env;
 	let understand: UnderstandWithSignal | undefined;
-	let router: Pick<MetaParts, "route" | "record"> | undefined;
+	let router: { route: RouteWithOptions; record: MetaParts["record"] } | undefined;
 	return {
 		forAttempt(context: MetaContext, standIns: MetaParts): Partial<MetaParts> {
 			const parts: Partial<MetaParts> = {};
@@ -81,7 +82,8 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					...(options.probe ? { probe: options.probe } : {}),
 					...(options.now ? { now: options.now } : {}),
 				});
-				parts.route = router.route;
+				const route = router.route;
+				parts.route = (task, profile) => route(task, profile, context.oneAtATime ? { oneAtATime: true } : {});
 				parts.record = router.record;
 			}
 			if (metaVerifyEnabled(env)) {

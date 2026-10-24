@@ -86,6 +86,8 @@ export class ModelProxyHost {
 	/** Model calls refused because the arm had spent its budget. */
 	refused = 0;
 	private spent = 0;
+	/** The most the arm's calls may cost now: `budgetUsd`, or less once a person lowered it. */
+	private budget: number;
 	private buffer = "";
 	private process: ProxyProcessHandle | undefined;
 	private readonly outgoing: string[] = [];
@@ -95,9 +97,19 @@ export class ModelProxyHost {
 	private writeFailure: string | undefined;
 
 	constructor(private readonly options: ModelProxyHostOptions) {
+		this.budget = options.budgetUsd;
 		this.exited = new Promise((resolve) => {
 			this.settleExit = resolve;
 		});
+	}
+
+	/**
+	 * A new budget for the arm, from a person (D-98's amendment): the next call over it is refused, and the arm is stopped
+	 * at once when it has already spent it.
+	 */
+	setBudget(usd: number): void {
+		this.budget = usd;
+		if (this.spent >= this.budget) this.overBudget();
 	}
 
 	/** What the arm's calls cost so far, in US dollars. */
@@ -163,10 +175,10 @@ export class ModelProxyHost {
 		const id = frame.id;
 		if (typeof id !== "number") return;
 		const { upstream } = this.options;
-		if (this.spent >= this.options.budgetUsd) {
+		if (this.spent >= this.budget) {
 			this.refused++;
 			this.overBudget();
-			this.reply(id, 400, budgetRefusal(upstream.provider, this.options.budgetUsd));
+			this.reply(id, 400, budgetRefusal(upstream.provider, this.budget));
 			return;
 		}
 		const path = typeof frame.path === "string" ? frame.path : "/";
@@ -223,7 +235,7 @@ export class ModelProxyHost {
 		}
 		this.send({ t: "end", id });
 		this.spent += meter.costUsd();
-		if (this.spent >= this.options.budgetUsd) this.overBudget();
+		if (this.spent >= this.budget) this.overBudget();
 	}
 
 	private overBudget(): void {

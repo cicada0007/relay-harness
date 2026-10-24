@@ -102,7 +102,7 @@ import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
-import { fillFromClientModel } from "../core/meta/router/store.js";
+import { fillPullOutcomes } from "../core/meta/router/pulls.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
 import { metaRunNote } from "../core/meta/switch.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
@@ -1866,19 +1866,23 @@ async function runForeground(
 					`Relay learned ${taught === 1 ? "1 thing" : `${taught} things`} about how you work from its pull requests here: ${APP_NAME} me shows ${taught === 1 ? "it" : "them"}`,
 				);
 			}
-			// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in.
-			if (metaRouterEnabled()) {
-				try {
-					fillFromClientModel({
+		}
+		// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in: from
+		// the client model's watch just above while it is on, else from the router's own read of GitHub (25 Oct 2026).
+		if (metaRouterEnabled()) {
+			try {
+				await settleWithin(
+					fillPullOutcomes({
 						agentDir: getAgentDir(),
-						projectKey: clientProject.key,
+						projectKey: `${identity.owner}/${identity.name}`,
 						queueDir: dir,
-						tasks: (await store.read()).tasks,
+						queue: await store.read(),
 						now: Date.now(),
-					});
-				} catch {
-					// The weekly rebuild fills them in again; a run never waits on it.
-				}
+					}),
+					CLIENT_PULLS_WAIT_MS,
+				);
+			} catch {
+				// The weekly rebuild fills them in again; a run never waits on it.
 			}
 		}
 		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.
