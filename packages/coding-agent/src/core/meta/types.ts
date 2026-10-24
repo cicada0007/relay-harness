@@ -163,6 +163,11 @@ export interface ArmOutcome {
 	pullRequest?: PullRequestOutcome;
 	costUsd: number;
 	durationMs: number;
+	/**
+	 * The arm's id within its task ("a1"), so a later line that fills in `pullRequest` names the same arm (D-101). Every
+	 * line Relay writes has it; a line imported from a benchmark run may not.
+	 */
+	armId?: string;
 }
 
 /** The parts, as functions. Each part's module exports one; a part that is off is replaced by its stand-in. */

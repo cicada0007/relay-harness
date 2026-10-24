@@ -34,6 +34,7 @@ import { runPolicyCommand } from "./policy-command.js";
 import { queueStatusLines, runQueueCommand } from "./queue-command.js";
 import { personAtTerminal } from "./relay-sign-in-here.js";
 import { runRemoteCommand } from "./remote-command.js";
+import { runRouterCommand } from "./router-command.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { runTestCommand } from "./test-command.js";
 import { runTrustCommand } from "./trust-command.js";
@@ -147,6 +148,8 @@ async function runPublicCommand(args: string[]): Promise<PublicCommandResult> {
 			return finish(await runMeCommand(args.slice(1)));
 		case "workflow":
 			return finish(await runWorkflowCommand(args.slice(1)));
+		case "router":
+			return finish(await runRouterCommand(args.slice(1)));
 		case "plan":
 			return runPlan(args.slice(1));
 		case "upgrade":
