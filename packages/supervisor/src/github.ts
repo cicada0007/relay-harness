@@ -136,6 +136,24 @@ export async function getIssue(token: string, fullName: string, number: number, 
 	return toIssue(issue);
 }
 
+/**
+ * One comment on an issue: its words and who wrote it (D-102). A GitHub task asked with `@relay` reads the comment
+ * that asked, so what the person wrote there joins the issue as the request.
+ */
+export async function getIssueComment(
+	token: string,
+	fullName: string,
+	id: number,
+	api?: string,
+): Promise<{ body: string; author: string }> {
+	const comment = await request<{ body?: string | null; user?: { login?: string } | null }>(
+		token,
+		`/repos/${fullName}/issues/comments/${id}`,
+		{ api },
+	);
+	return { body: comment.body ?? "", author: comment.user?.login ?? "" };
+}
+
 /** Open issues carrying a label, oldest first, so an import keeps the order they were filed in. Pull requests are left out. */
 export async function listOpenIssuesWithLabel(
 	token: string,
