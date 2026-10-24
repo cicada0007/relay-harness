@@ -1,6 +1,7 @@
 import { APP_NAME } from "../config.js";
 import { clientModelEnabled } from "../core/client/switch.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
+import { understandEnabled } from "../core/meta/understand/switch.js";
 import { signInFirstEnabled } from "../core/relay-account/sign-in-first.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
 import { teachingEnabled } from "../core/teaching/switch.js";
@@ -91,6 +92,19 @@ export const SKILLS_COMMAND_SPECS: readonly CommandSpec[] = [
 ];
 
 /** `relay me` (D-96), which exists only while the client model is on: with it off, `relay me` is a prompt as before. */
+/** `relay queue runnable` (D-100), only while RELAY_META_UNDERSTAND is on. */
+export const QUEUE_RUNNABLE_SPECS: readonly CommandSpec[] = [
+	{
+		path: ["queue", "runnable"],
+		usage: "queue runnable [--rebuild] [--json]",
+		summary: "Show whether this repository's own checks run in a clean machine, and try it again",
+		description:
+			"Relay sets the repository up once in a clean E2B machine in your E2B account (E2B_API_KEY), keeps a snapshot of it, and runs each of its checks there. When the setup or a check fails, the fast model reads the output and repairs the setup once. The checks that pass are the clean checks each task's attempts get; one that fails is left out with its reason. It is tried again when a lockfile or a setup file changes. Without flags, prints what was found, from what, when, and whether it is still up to date.",
+		options: ["--rebuild  Try it again now, whatever changed", "--json     Print what is kept, as JSON"],
+		examples: ["queue runnable", "queue runnable --rebuild"],
+	},
+];
+
 export const ME_COMMAND_SPECS: readonly CommandSpec[] = [
 	{
 		path: ["me"],
@@ -473,6 +487,7 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
 			"--dry-run           Say what would go, and delete nothing",
 		],
 	},
+	...(understandEnabled() ? QUEUE_RUNNABLE_SPECS : []),
 	{
 		path: ["blueprint"],
 		usage: "blueprint [verify|edit|commit]",

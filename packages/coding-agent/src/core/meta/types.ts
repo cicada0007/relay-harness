@@ -47,6 +47,13 @@ export interface Runnable {
 	checks: string[];
 	/** Why it is not runnable, in plain words, when it is not. */
 	why?: string;
+	/**
+	 * The commands that install the project in a fresh copy of it, in order, already done in the snapshot (D-100). An
+	 * arm working in a copy on this machine runs them before the checks.
+	 */
+	setup?: string[];
+	/** Where the setup and the checks run, relative to the repository root, when not at the root (D-100). */
+	workingDirectory?: string;
 }
 
 /** What Understand says about a task before any arm starts (D-100). */
@@ -56,6 +63,11 @@ export interface TaskProfile {
 	runnable: Runnable;
 	/** Why, in plain words. */
 	reason: string;
+	/**
+	 * What Understand spent on this task: a model call when its rules could not tell, and the clean machine and the one
+	 * repair when the repository's snapshot was made for it (D-100). Counted against the task's budget.
+	 */
+	costUsd?: number;
 }
 
 /** How an arm goes about the task. */

@@ -102,6 +102,7 @@ import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { fillFromClientModel } from "../core/meta/router/store.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
+import { understandEnabled } from "../core/meta/understand/switch.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -187,6 +188,7 @@ import {
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
 
+import { runQueueRunnable } from "./queue-runnable.js";
 import { chooseRepository, reposHome, repositoryAt } from "./repository-step.js";
 import { askInTerminal } from "./terminal-question.js";
 
@@ -257,6 +259,10 @@ export async function runQueueCommand(args: string[], cwd = process.cwd()): Prom
 			return queuePolicy(rest, cwd);
 		case "prune":
 			return queuePrune(rest, cwd);
+		case "runnable":
+			// D-100: only while Understand is on; off, it is an unknown command as before.
+			if (understandEnabled()) return runQueueRunnable(rest, cwd);
+			throw new Error(`Unknown queue command: ${subcommand}`);
 		default:
 			throw new Error(subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.");
 	}

@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 7,
-	"hash": "d2920ee4c3955a2f0cc17ab776798162ccae3ecd2bdae5342ed50c1a7cc34691",
+	"version": 8,
+	"hash": "e0e36ca9d6b23b19ddb19554775109178b66d12fb2c9fa9f6f2f86f0726e2605",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -167,6 +167,22 @@ export const RELAY_ARCH: RelayArch = {
 			"symbol": "SETUP_FIX_SYSTEM_PROMPT",
 			"chars": 1511,
 			"sha256": "a19ffccfb9c683d854b6e597eb6364f18232cdb5ca292c199543e79de147a97b"
+		},
+		{
+			"id": "understand.classify",
+			"words": "Understand's question about a task's kind and difficulty, asked only when its rules are not sure (D-100).",
+			"file": "packages/coding-agent/src/core/meta/understand/model.ts",
+			"symbol": "CLASSIFY_SYSTEM_PROMPT",
+			"chars": 797,
+			"sha256": "4d8359157df19547c29e0b719cacabf870339996be8d0329dbc07cf805752299"
+		},
+		{
+			"id": "understand.repair",
+			"words": "Understand's one repair of a setup that failed in a clean machine (D-100).",
+			"file": "packages/coding-agent/src/core/meta/understand/model.ts",
+			"symbol": "REPAIR_SYSTEM_PROMPT",
+			"chars": 2122,
+			"sha256": "e5b01a1a13eb9996868445789e5ecd202164e75d67ae73cee0ff4a7c1ad30883"
 		},
 		{
 			"id": "refine.refine",
