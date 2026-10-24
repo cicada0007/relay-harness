@@ -45,6 +45,7 @@ import type {
 } from "../types.js";
 import { reproducingTestName } from "../verify/reproduce.js";
 import { provenBy } from "../verify/verify.js";
+import { outcomeFeatures, parseOutcomeFeatures } from "./features.js";
 
 /** Relay's own harnesses. A line may also name one the person declared, `cli:<name>` (round 3). */
 export const HARNESS_IDS = BUILT_IN_HARNESSES;
@@ -240,6 +241,8 @@ function outcomeLine(
 			? {}
 			: { requirementsMet: what.requirementsMet ?? 0, requirements: what.requirements }),
 		...(what.proven === undefined ? {} : { proven: what.proven }),
+		// Amended 25 Oct 2026 (round 3): the repository's main language and size, for the router's finer groups.
+		...outcomeFeatures(profile),
 	};
 }
 
@@ -324,6 +327,8 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 		return "requirementsMet is more than requirements";
 	}
 	if (line.proven !== undefined && typeof line.proven !== "boolean") return "proven is not true or false";
+	const features = parseOutcomeFeatures(line);
+	if (typeof features === "string") return features;
 	return {
 		at: line.at as string,
 		projectKey: line.projectKey as string,
@@ -349,6 +354,7 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 			? { requirementsMet: line.requirementsMet as number, requirements: line.requirements as number }
 			: {}),
 		...(line.proven !== undefined ? { proven: line.proven as boolean } : {}),
+		...features,
 	};
 }
 

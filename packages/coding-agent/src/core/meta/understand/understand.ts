@@ -5,6 +5,9 @@
  * - **Kind and difficulty** come from plain rules first (`rules.ts`): what routing already knows of the task (the
  *   planner's profile, D-46), the request's words, and the area it touches in the repository. Only what the rules are
  *   not sure of is asked of the fast model, in one call, and only while the task's budget has room for it.
+ * - **Languages and size** (amended 25 Oct 2026, round 3; `repo-shape.ts`): the repository's main languages and how
+ *   big it is, from its tracked files at the task's commit, vendored and generated folders left out, bucketed by
+ *   relay.arch's `router.repoSizes`. The router chooses and learns by them (D-101).
  * - **Runnable** comes from the repository's runnable snapshot (`snapshot.ts`), made once per repository in a clean E2B
  *   machine (the person's own account when their key is set here, otherwise Relay's sandboxes for a signed-in machine
  *   whose plan includes them) and reused until what decides its setup changes. A check that needs the person's
@@ -22,6 +25,8 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { QueueStore, queueDirFor, type Task } from "@relay/supervisor";
+import { relayArch } from "../../arch/arch.js";
+import type { RelayArch } from "../../arch/schema.js";
 import { environmentFor } from "../../connections/environment.js";
 import type { ModelRegistry } from "../../model-registry.js";
 import type { PlanState } from "../../relay-account/plan.js";
@@ -32,12 +37,16 @@ import { queueChecksHere } from "./here.js";
 import { type MachinesSetup, openE2BMachines } from "./machines.js";
 import { type ClassifyAnswer, fastTierModel, type ModelReply, type UnderstandModel } from "./model.js";
 import { gitRepoFacts } from "./repo-facts.js";
+import { type RepoShape, repoShape } from "./repo-shape.js";
 import { difficultyByRules, kindByRules, type RepoFacts, type RuleHints } from "./rules.js";
 import { type RunnableAnswer, RunnableSnapshots } from "./snapshot.js";
 import { UNDERSTAND_ENV, understandEnabled } from "./switch.js";
 
 /** What the classify call needs left of the task's budget before it is asked. */
 export const CLASSIFY_RESERVE_USD = 0.02;
+
+/** The most repositories' languages and sizes one Understand keeps, by commit, so tasks at one commit read git once. */
+const SHAPES_KEPT = 32;
 
 export interface UnderstandOptions {
 	/** Where every repository's queue lives: `<agentDir>/supervisor`. The snapshot's record is kept in the queue's folder. */
@@ -53,6 +62,8 @@ export interface UnderstandOptions {
 	log?: (line: string) => void;
 	now?: () => number;
 	signal?: AbortSignal;
+	/** The relay.arch whose `router.repoSizes` sizes the repository. The one this Relay was built with unless given. */
+	arch?: RelayArch;
 }
 
 /**
@@ -71,6 +82,25 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 		...(options.log ? { log: options.log } : {}),
 		...(options.now ? { now: options.now } : {}),
 	});
+	// What git said of a repository at a commit does not change, so tasks of one commit read it once (round 3).
+	const shapes = new Map<string, Promise<RepoShape>>();
+	const shapeOf = (task: MetaTask, facts: RepoFacts): Promise<RepoShape> => {
+		const edges = (options.arch ?? relayArch()).router?.repoSizes;
+		if (options.facts) return repoShape(facts, edges);
+		const key = `${task.repoDir}\0${task.baseCommit}`;
+		let shape = shapes.get(key);
+		if (!shape) {
+			shape = repoShape(facts, edges);
+			// One that failed is asked again by the next task.
+			shape.catch(() => shapes.delete(key));
+			shapes.set(key, shape);
+			for (const old of shapes.keys()) {
+				if (shapes.size <= SHAPES_KEPT) break;
+				shapes.delete(old);
+			}
+		}
+		return shape;
+	};
 	return async (task, taskSignal) => {
 		const signal = taskSignal ?? options.signal;
 		const queueDir = queueDirOf(options.supervisorHome, task.projectKey);
@@ -85,6 +115,10 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 			value: "medium" as TaskDifficulty,
 			sure: false,
 			why: "the repository could not be read",
+		}));
+		// Amended 25 Oct 2026 (round 3): what the repository is written in and how big it is, for the router.
+		const shape: RepoShape | { trouble: string } = await shapeOf(task, facts).catch((error: unknown) => ({
+			trouble: error instanceof Error ? error.message : String(error),
 		}));
 		let spent = 0;
 		let kindValue: TaskKind = kind.value;
@@ -167,9 +201,13 @@ export function createUnderstand(options: UnderstandOptions): UnderstandWithSign
 			reason: [
 				`Kind ${kindValue}: ${kindWhy}.`,
 				`Difficulty ${difficultyValue}: ${difficultyWhy}.`,
+				"trouble" in shape ? `Its languages and size could not be read: ${shape.trouble}.` : shape.words,
 				runnableReason(snapshot),
 			].join(" "),
 			costUsd: roundUsd(spent),
+			...("trouble" in shape
+				? {}
+				: { languages: shape.languages, ...(shape.repoSize ? { repoSize: shape.repoSize } : {}) }),
 		};
 		options.log?.(
 			`${task.id} understood: ${kindValue}, ${difficultyValue}, ${snapshot.runnable.ok ? "runs in a clean machine" : "no clean checks"}`,

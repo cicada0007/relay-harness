@@ -56,14 +56,14 @@ export const META_PARTS: readonly MetaPartEntry[] = [
 		id: "understand",
 		decision: "D-100",
 		switch: "RELAY_META_UNDERSTAND",
-		words: "Says what kind of task it is and how hard, by plain rules first and the fast model only when they are not sure, and whether the repository's own checks run in a clean machine.",
+		words: "Says what kind of task it is and how hard, by plain rules first and the fast model only when they are not sure, what the repository is written in and how big it is, and whether the repository's own checks run in a clean machine.",
 		file: "packages/coding-agent/src/core/meta/understand/understand.ts",
 	},
 	{
 		id: "route",
 		decision: "D-101",
 		switch: "RELAY_META_ROUTER",
-		words: "Chooses which attempts work the task and what each may spend, from the starting table until this repository's own outcomes say otherwise.",
+		words: "Chooses which attempts work the task and what each may spend, by its kind and difficulty and the repository's language and size, from the starting table until this repository's own outcomes say otherwise.",
 		file: "packages/coding-agent/src/core/meta/router/route.ts",
 	},
 	{

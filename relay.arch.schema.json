@@ -982,6 +982,36 @@
 								"minItems": 1,
 								"description": "Every kind when left out."
 							},
+							"languages": {
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"minItems": 1,
+								"description": "The repository's main language is one of these, as Understand names it (TypeScript, Python, Go, ...; any case). Every language when left out; a row that names languages never matches a task whose language is not known (D-101, amended 25 Oct 2026)."
+							},
+							"sizes": {
+								"type": "array",
+								"items": {
+									"anyOf": [
+										{
+											"type": "string",
+											"const": "small"
+										},
+										{
+											"type": "string",
+											"const": "medium"
+										},
+										{
+											"type": "string",
+											"const": "large"
+										}
+									]
+								},
+								"minItems": 1,
+								"description": "The repository's size is one of these. Every size when left out; a row that names sizes never matches a task whose size is not known (D-101, amended 25 Oct 2026)."
+							},
 							"arms": {
 								"type": "array",
 								"items": {
@@ -1097,6 +1127,57 @@
 					"minimum": 0,
 					"maximum": 1,
 					"description": "Set here: Relay reads this value from relay.arch. The share of tasks on which the router also tries a set of arms with too few results here, to learn about it, chosen by the task's id: never a task worked one attempt at a time, nor one whose budget cannot give the extra arm its least with the checks' share kept (D-101, amended 25 Oct 2026). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
+				},
+				"repoSizes": {
+					"type": "object",
+					"required": [
+						"medium",
+						"large"
+					],
+					"properties": {
+						"medium": {
+							"type": "object",
+							"required": [
+								"files",
+								"lines"
+							],
+							"properties": {
+								"files": {
+									"type": "integer",
+									"minimum": 1,
+									"description": "Tracked files, vendored and generated folders left out."
+								},
+								"lines": {
+									"type": "integer",
+									"minimum": 1,
+									"description": "Their lines of text."
+								}
+							},
+							"additionalProperties": false
+						},
+						"large": {
+							"type": "object",
+							"required": [
+								"files",
+								"lines"
+							],
+							"properties": {
+								"files": {
+									"type": "integer",
+									"minimum": 1,
+									"description": "Tracked files, vendored and generated folders left out."
+								},
+								"lines": {
+									"type": "integer",
+									"minimum": 1,
+									"description": "Their lines of text."
+								}
+							},
+							"additionalProperties": false
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. Where a repository stops being small and where it becomes large, as Understand sizes it for the router's table and its learning: medium from either of medium's edges, large from either of large's (D-100, D-101, amended 25 Oct 2026). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
 				},
 				"minGain": {
 					"type": "number",

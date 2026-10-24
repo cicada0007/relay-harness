@@ -8,10 +8,12 @@
  *
  * - **Learned, first.** From this repository's router table (`learn.ts`, rebuilt weekly): for the task's kind and
  *   difficulty, the set of arms that proved the most here within the task's budget, once it has `selfModel.minSamples`
- *   results and its harnesses can be used now (`harnesses.ts`).
+ *   results and its harnesses can be used now (`harnesses.ts`). Amended 25 Oct 2026 (round 3): first among tasks of
+ *   that kind and difficulty in repositories of the same main language and size, then the same language, then the same
+ *   size, then all of them, as far down as it takes to have results enough (`chooseFromGroups`); the reason says which.
  * - **The starting table, otherwise.** relay.arch's `router.table`: easy and medium tasks one Relay arm; hard ones two,
  *   Relay and Claude Code when Claude Code is installed, signed in and allowed, else two Relay arms that go about it
- *   differently.
+ *   differently. A row may name the repository's languages and sizes it is for (amended 25 Oct 2026, round 3).
  * - **The budget.** Never more than the task's own. `router.verifierShare` of it is kept for checking the results, and
  *   the arms split the rest evenly; a share under `router.minArmUsd` drops the extra arm.
  * - **Exploring** (amended 25 Oct 2026, `explore.ts`). On `router.exploreShare` of tasks (one in ten), chosen by the
@@ -33,6 +35,7 @@ import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/
 import type { DeclaredHarness } from "../arms/declared.js";
 import type { ArmSpec, HarnessId, MetaTask, RecordOutcomes, Route, RoutePlan, TaskProfile } from "../types.js";
 import { explorationFor } from "./explore.js";
+import { featuresOf, repositoryWords, type TaskFeatures } from "./features.js";
 import { HarnessWatch, harnessWatchEnabled, versionGate } from "./harness-watch.js";
 import {
 	cachedProbe,
@@ -44,7 +47,14 @@ import {
 	type Usability,
 	usabilityOf,
 } from "./harnesses.js";
-import { type ArmSetStats, chooseArmSet, type RouterCell, type RouterTable, readRouterTable } from "./learn.js";
+import {
+	type ArmSetStats,
+	chooseFromGroups,
+	type GroupChoice,
+	type RouterCell,
+	type RouterTable,
+	readRouterTable,
+} from "./learn.js";
 import { createRecordOutcomes, readSharedOutcomes, repositoryDir } from "./store.js";
 import { metaRouterEnabled } from "./switch.js";
 import {
@@ -100,23 +110,25 @@ export function planRoute(input: RouteInput): RoutePlan {
 	}
 	const usable = (arm: ArmChoice) => usabilityOf(input.usability, arm.harness).usable;
 	const cell = input.table?.cells.find((each) => each.kind === profile.kind && each.difficulty === profile.difficulty);
-	const learned = cell
-		? chooseArmSet(cell.sets, {
-				minSamples: input.minSamples,
-				minGain: rules.minGain,
-				armsUsd,
-				minArmUsd: rules.minArmUsd,
-				usable,
-			})
-		: undefined;
+	const features = featuresOf(profile);
+	// Amended 25 Oct 2026 (round 3): the finest group of tasks like it that has results enough, by language and size.
+	const choice = chooseFromGroups(
+		input.table,
+		{ kind: profile.kind, difficulty: profile.difficulty, features },
+		{ minSamples: input.minSamples, minGain: rules.minGain, armsUsd, minArmUsd: rules.minArmUsd, usable },
+	);
+	const learned = choice.set;
 	let arms: ArmChoice[];
 	const why: string[] = [];
 	if (learned) {
 		arms = sortArms(learned.arms);
+		why.push(`${named}: ${setWords(arms)}.`);
+		const group = groupChoiceWords(choice, profile, input.minSamples);
+		if (group) why.push(group);
 		why.push(
-			`${named}: ${setWords(arms)}. ${evidenceWords(learned)}, for about ${usd(learned.costUsd)} a task: the best of what fits this task's budget.`,
+			`${evidenceWords(learned)}, for about ${usd(learned.costUsd)} a task: the best of what fits this task's budget.`,
 		);
-		const passedOver = passedOverWords(cell, learned, input, armsUsd);
+		const passedOver = passedOverWords(choice.from?.cell, learned, input, armsUsd);
 		if (passedOver) why.push(passedOver);
 	} else {
 		const row = matchingRow(rules, profile);
@@ -136,7 +148,7 @@ export function planRoute(input: RouteInput): RoutePlan {
 				return instead;
 			}),
 		);
-		why.push(`${named}: ${setWords(arms)}.${row?.words ? ` ${row.words}` : ""}`);
+		why.push(`${rowNamed(named, row, features)}: ${setWords(arms)}.${row?.words ? ` ${row.words}` : ""}`);
 		why.push(...replaced);
 		if (cut.dropped > 0) {
 			why.push(
@@ -186,6 +198,51 @@ function specs(arms: readonly ArmChoice[], each: number, input: RouteInput): Arm
 		// Claude Code and Codex run on the person's own install and login, so on this machine.
 		where: e2b && arm.harness === "relay" ? "e2b" : "local",
 	}));
+}
+
+/**
+ * "A hard bug fix in a large Python repository", when the row that matched names the repository's languages or sizes
+ * (amended 25 Oct 2026, round 3); the task's words alone otherwise.
+ */
+function rowNamed(named: string, row: RelayArchRouterRow | undefined, features: TaskFeatures): string {
+	const matched: TaskFeatures = {
+		...(row?.languages && features.language ? { language: features.language } : {}),
+		...(row?.sizes && features.size ? { size: features.size } : {}),
+	};
+	return matched.language || matched.size ? `${named} in ${repositoryWords(matched, "one")}` : named;
+}
+
+/**
+ * Which group of tasks the learned choice came from (amended 25 Oct 2026, round 3): "Learned from hard bug fixes in
+ * Python repositories (too few have run in medium-sized Python repositories to choose by: at most 3 of the 5 it takes)."
+ * Nothing when the repository's language and size are not known, as before.
+ */
+function groupChoiceWords(choice: GroupChoice, profile: TaskProfile, minSamples: number): string | undefined {
+	const from = choice.from;
+	if (!from) return undefined;
+	const few = choice.passed.filter((each) => each.why === "few");
+	const unfit = choice.passed.filter((each) => each.why === "unfit");
+	const where = (each: { features: TaskFeatures }) => `in ${repositoryWords(each.features)}`;
+	const passed = [
+		...(few.length > 0
+			? [
+					`too few have run ${orList(few.map(where))} to choose by: at most ${Math.floor(Math.max(...few.map((each) => each.most)))} of the ${minSamples} it takes`,
+				]
+			: []),
+		...(unfit.length > 0 ? [`what did best ${orList(unfit.map(where))} does not fit this task`] : []),
+	].join("; ");
+	if (from.group === "kind-and-difficulty") {
+		return passed
+			? `Learned from every ${cellWords(profile.kind, profile.difficulty, "one")} here (${passed}).`
+			: undefined;
+	}
+	return `Learned from ${cellWords(profile.kind, profile.difficulty)} ${where(from)}${passed ? ` (${passed})` : ""}.`;
+}
+
+/** "a", "a or b", "a, b or c". */
+function orList(items: readonly string[]): string {
+	if (items.length <= 1) return items[0] ?? "";
+	return `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
 }
 
 /** Arms dropped from the end until each one's share is at least the least an arm is given. One always stays. */
