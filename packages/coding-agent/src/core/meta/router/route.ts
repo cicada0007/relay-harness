@@ -1,0 +1,280 @@
+/**
+ * THE ROUTER (D-101): which arms work a task, and with how much of its budget each.
+ *
+ * Round 1 of Relay's benchmark is the evidence behind it: on Terminal-Bench a second attempt and a good pick beat
+ * Claude Code alone (86 to 87 percent against 83), and two Claude Code attempts did as well as Relay plus Claude Code;
+ * on easy tasks a second attempt added nothing and doubled the cost. So the router spends a second (or third) arm only
+ * where it pays, and learns which arms win which tasks here.
+ *
+ * - **Learned, first.** From this repository's router table (`learn.ts`, rebuilt weekly): for the task's kind and
+ *   difficulty, the set of arms that proved the most here within the task's budget, once it has `selfModel.minSamples`
+ *   results and its harnesses can be used now (`harnesses.ts`).
+ * - **The starting table, otherwise.** relay.arch's `router.table`: easy and medium tasks one Relay arm; hard ones two,
+ *   Relay and Claude Code when Claude Code is installed, signed in and allowed, else two Relay arms that go about it
+ *   differently.
+ * - **The budget.** Never more than the task's own. `router.verifierShare` of it is kept for checking the results, and
+ *   the arms split the rest evenly; a share under `router.minArmUsd` drops the extra arm.
+ *
+ * Every plan says why in plain words. `routerParts` gives the meta-harness the router and the outcome store while the
+ * switch is on, and their plain stand-ins (one Relay arm with the whole budget, nothing recorded) while it is off.
+ */
+
+import { APP_NAME } from "../../../config.js";
+import { relayArch } from "../../arch/arch.js";
+import type { RelayArch, RelayArchRouter, RelayArchRouterRow } from "../../arch/schema.js";
+import type { ArmSpec, HarnessId, MetaParts, MetaTask, Route, RoutePlan, TaskProfile } from "../types.js";
+import {
+	cachedProbe,
+	defaultHarnessProbe,
+	examWinners,
+	type HarnessProbe,
+	harnessUsability,
+	readAllowedHarnesses,
+	type Usability,
+} from "./harnesses.js";
+import { type ArmSetStats, chooseArmSet, type RouterCell, type RouterTable, readRouterTable } from "./learn.js";
+import { createRecordOutcomes, readSharedOutcomes, repositoryDir } from "./store.js";
+import { metaRouterEnabled } from "./switch.js";
+import {
+	type ArmChoice,
+	capital,
+	cellWords,
+	doingWords,
+	harnessName,
+	matchingRow,
+	routerRules,
+	setWords,
+	shortSetWords,
+	sortArms,
+	usd,
+} from "./table.js";
+
+const RELAY_DIRECT: ArmChoice = { harness: "relay", strategy: "direct" };
+
+export interface RouteInput {
+	task: MetaTask;
+	profile: TaskProfile;
+	rules: RelayArchRouter;
+	minSamples: number;
+	/** The repository's router table, when it has one. */
+	table?: RouterTable;
+	usability: Record<HarnessId, Usability>;
+	/** Relay's arms work in E2B when the repository has a runnable snapshot (D-89, D-100). */
+	e2b?: boolean;
+}
+
+/** The plan for one task. Pure: everything it reads is passed in. */
+export function planRoute(input: RouteInput): RoutePlan {
+	const { task, profile, rules } = input;
+	const total = Number.isFinite(task.budgetUsd) && task.budgetUsd > 0 ? task.budgetUsd : 0;
+	const reserve = cents(total * rules.verifierShare);
+	const armsUsd = cents(total - reserve);
+	const named = capital(cellWords(profile.kind, profile.difficulty, "article"));
+	if (total === 0) {
+		return {
+			arms: specs([RELAY_DIRECT], 0, input),
+			budgetUsd: 0,
+			reason: `${named}: one Relay attempt. The task has no budget to split, so it stops as soon as it would spend anything.`,
+		};
+	}
+	const usable = (arm: ArmChoice) => input.usability[arm.harness].usable;
+	const cell = input.table?.cells.find((each) => each.kind === profile.kind && each.difficulty === profile.difficulty);
+	const learned = cell
+		? chooseArmSet(cell.sets, {
+				minSamples: input.minSamples,
+				minGain: rules.minGain,
+				armsUsd,
+				minArmUsd: rules.minArmUsd,
+				usable,
+			})
+		: undefined;
+	let arms: ArmChoice[];
+	const why: string[] = [];
+	if (learned) {
+		arms = sortArms(learned.arms);
+		why.push(
+			`${named}: ${setWords(arms)}. ${evidenceWords(learned)}, for about ${usd(learned.costUsd)} a task: the best of what fits this task's budget.`,
+		);
+		const passedOver = passedOverWords(cell, learned, input, armsUsd);
+		if (passedOver) why.push(passedOver);
+	} else {
+		const row = matchingRow(rules, profile);
+		const replaced: string[] = [];
+		const cut = cutToBudget<RelayArchRouterRow["arms"][number]>(
+			row?.arms ?? [RELAY_DIRECT],
+			armsUsd,
+			rules.minArmUsd,
+		);
+		arms = sortArms(
+			cut.arms.map((arm) => {
+				if (usable(arm)) return { harness: arm.harness, strategy: arm.strategy };
+				const instead = arm.otherwise && usable(arm.otherwise) ? arm.otherwise : RELAY_DIRECT;
+				replaced.push(
+					`${capital(input.usability[arm.harness].why)}, so ${harnessName(instead.harness)} ${doingWords(instead.strategy)} takes its place.`,
+				);
+				return instead;
+			}),
+		);
+		why.push(`${named}: ${setWords(arms)}.${row?.words ? ` ${row.words}` : ""}`);
+		why.push(...replaced);
+		if (cut.dropped > 0) {
+			why.push(
+				`The budget leaves less than ${usd(rules.minArmUsd)} an attempt for more, so ${cut.dropped === 1 ? "the extra attempt is" : "the extra attempts are"} left out.`,
+			);
+		}
+		why.push(startingTableWords(cell, input, armsUsd, usable));
+	}
+	const each = cents(armsUsd / arms.length);
+	why.push(
+		arms.length === 1
+			? `It may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the result` : ""}.`
+			: `Each may spend up to ${usd(each)}${reserve > 0 ? `, with ${usd(reserve)} kept for checking the results` : ""}.`,
+	);
+	return { arms: specs(arms, each, input), budgetUsd: total, reason: why.join(" ") };
+}
+
+function specs(arms: readonly ArmChoice[], each: number, input: RouteInput): ArmSpec[] {
+	const e2b = Boolean(input.e2b && input.profile.runnable.ok && input.profile.runnable.snapshotId);
+	return arms.map((arm, index) => ({
+		id: `a${index + 1}`,
+		harness: arm.harness,
+		model: "default",
+		strategy: arm.strategy,
+		budgetUsd: each,
+		// Claude Code and Codex run on the person's own install and login, so on this machine.
+		where: e2b && arm.harness === "relay" ? "e2b" : "local",
+	}));
+}
+
+/** Arms dropped from the end until each one's share is at least the least an arm is given. One always stays. */
+function cutToBudget<T>(arms: readonly T[], armsUsd: number, minArmUsd: number): { arms: T[]; dropped: number } {
+	const kept = [...arms];
+	while (kept.length > 1 && armsUsd / kept.length < minArmUsd) kept.pop();
+	return { arms: kept, dropped: arms.length - kept.length };
+}
+
+/** Where the set's results come from: "Here, that gave a proven result 7 of 9 times (4 merged)", or the benchmark's. */
+function evidenceWords(set: ArmSetStats): string {
+	const times = (count: number) => (count === 1 ? "time" : "times");
+	const merged = set.local.merged > 0 ? ` (${set.local.merged} merged)` : "";
+	if (set.local.runs === 0) {
+		return `In Relay's benchmark runs, that gave a proven result ${set.shared.proven} of ${set.shared.runs} ${times(set.shared.runs)}`;
+	}
+	const here = `Here, that gave a proven result ${set.local.proven} of ${set.local.runs} ${times(set.local.runs)}${merged}`;
+	return set.shared.runs > 0
+		? `${here}, and ${set.shared.proven} of ${set.shared.runs} ${times(set.shared.runs)} in Relay's benchmark runs`
+		: here;
+}
+
+/** Why the set that did best here was passed over for this task, when it was. */
+function passedOverWords(
+	cell: RouterCell | undefined,
+	chosen: ArmSetStats,
+	input: RouteInput,
+	armsUsd: number,
+): string | undefined {
+	const best = cell?.best ? cell.sets.find((set) => set.key === cell.best) : undefined;
+	if (!best || best.key === chosen.key) return undefined;
+	const blocked = best.arms.find((arm) => !input.usability[arm.harness].usable);
+	if (blocked)
+		return `${capital(shortSetWords(best.arms))} did better here, but ${input.usability[blocked.harness].why}.`;
+	if (best.costUsd > armsUsd || armsUsd / best.arms.length < input.rules.minArmUsd) {
+		return `${capital(shortSetWords(best.arms))} did better here, but cost more than this task's budget allows.`;
+	}
+	return undefined;
+}
+
+/** Why the starting table stands for this task. */
+function startingTableWords(
+	cell: RouterCell | undefined,
+	input: RouteInput,
+	armsUsd: number,
+	usable: (arm: ArmChoice) => boolean,
+): string {
+	const { kind, difficulty } = input.profile;
+	const enough = cell?.sets.filter((set) => set.sample >= input.minSamples) ?? [];
+	if (enough.length === 0) {
+		const most = Math.floor(Math.max(0, ...(cell?.sets.map((set) => set.sample) ?? [])));
+		return `This is Relay's starting table until ${input.minSamples} ${cellWords(kind, difficulty)} worked the same way have finished here; ${most === 0 ? "none have" : `${most} ${most === 1 ? "has" : "have"}`} so far.`;
+	}
+	const blocked = enough.flatMap((set) => set.arms).find((arm) => !usable(arm));
+	if (blocked) {
+		return `This is Relay's starting table: what did best here needs ${harnessName(blocked.harness)}, and ${input.usability[blocked.harness].why}.`;
+	}
+	return `This is Relay's starting table: what did best here costs more than the ${usd(armsUsd)} this task has for its attempts.`;
+}
+
+function cents(amount: number): number {
+	return Math.floor(Math.max(0, amount) * 100 + 1e-6) / 100;
+}
+
+// ── The part ──
+
+export interface RouterOptions {
+	agentDir: string;
+	arch?: RelayArch;
+	/** Whether a harness is installed and signed in; looks at this machine when left out. */
+	probe?: HarnessProbe;
+	/** Relay's arms may work in E2B (D-89). */
+	e2b?: boolean;
+	env?: NodeJS.ProcessEnv;
+}
+
+/** The meta-harness's Route part (D-101), reading the repository's router table and this machine's harnesses. */
+export function createRoute(options: RouterOptions): Route {
+	const probe = cachedProbe(options.probe ?? defaultHarnessProbe({ agentDir: options.agentDir, env: options.env }));
+	return async (task, profile) => {
+		const arch = options.arch ?? relayArch();
+		const rules = routerRules(arch);
+		const minSamples = arch.selfModel.minSamples;
+		let table: RouterTable | undefined;
+		try {
+			table = readRouterTable(repositoryDir(options.agentDir, task.projectKey));
+		} catch {
+			table = undefined;
+		}
+		const proven = new Set<HarnessId>([
+			...rules.provenHarnesses.map((each) => each.harness),
+			...examWinners(readSharedOutcomes(options.agentDir), minSamples),
+		]);
+		const usability = await harnessUsability({
+			probe,
+			proven,
+			allowed: readAllowedHarnesses(options.agentDir),
+			allowCommand: `${APP_NAME} router allow`,
+		});
+		return planRoute({
+			task,
+			profile,
+			rules,
+			minSamples,
+			...(table ? { table } : {}),
+			usability,
+			...(options.e2b ? { e2b: true } : {}),
+		});
+	};
+}
+
+/** The plain stand-in while the router is off: one Relay arm with the task's whole budget. */
+export const standInRoute: Route = async (task) => {
+	const budget = Number.isFinite(task.budgetUsd) && task.budgetUsd > 0 ? task.budgetUsd : 0;
+	return {
+		arms: [{ id: "a1", harness: "relay", model: "default", strategy: "direct", budgetUsd: budget, where: "local" }],
+		budgetUsd: budget,
+		reason: `One Relay attempt with the task's whole budget of ${usd(budget)}, as Relay works every task.`,
+	};
+};
+
+/**
+ * The router and the outcome store for the meta-harness, while RELAY_META_ROUTER is on; their stand-ins (one Relay
+ * arm, nothing recorded) while it is off.
+ */
+export function routerParts(
+	options: Partial<RouterOptions> & { agentDir: string; now?: () => number },
+): Pick<MetaParts, "route" | "record"> {
+	if (!metaRouterEnabled(options.env)) return { route: standInRoute, record: async () => {} };
+	return {
+		route: createRoute(options),
+		record: createRecordOutcomes({ agentDir: options.agentDir, ...(options.now ? { now: options.now } : {}) }),
+	};
+}

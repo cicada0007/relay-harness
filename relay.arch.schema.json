@@ -844,6 +844,281 @@
 			"additionalProperties": false,
 			"description": "Saved workflows (D-97). Every relay.arch from the version that added them has it; an older one, read by relay arch diff, does not."
 		},
+		"router": {
+			"type": "object",
+			"required": [
+				"table",
+				"verifierShare",
+				"minArmUsd",
+				"minGain",
+				"sharedWeight",
+				"values",
+				"provenHarnesses",
+				"learnSchedule"
+			],
+			"properties": {
+				"table": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"id",
+							"difficulty",
+							"arms",
+							"words"
+						],
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"difficulty": {
+								"type": "array",
+								"items": {
+									"anyOf": [
+										{
+											"type": "string",
+											"const": "easy"
+										},
+										{
+											"type": "string",
+											"const": "medium"
+										},
+										{
+											"type": "string",
+											"const": "hard"
+										}
+									]
+								},
+								"minItems": 1
+							},
+							"kinds": {
+								"type": "array",
+								"items": {
+									"anyOf": [
+										{
+											"type": "string",
+											"const": "bug"
+										},
+										{
+											"type": "string",
+											"const": "feature"
+										},
+										{
+											"type": "string",
+											"const": "refactor"
+										},
+										{
+											"type": "string",
+											"const": "test"
+										},
+										{
+											"type": "string",
+											"const": "docs"
+										},
+										{
+											"type": "string",
+											"const": "chore"
+										},
+										{
+											"type": "string",
+											"const": "other"
+										}
+									]
+								},
+								"minItems": 1,
+								"description": "Every kind when left out."
+							},
+							"arms": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"required": [
+										"harness",
+										"strategy"
+									],
+									"properties": {
+										"harness": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "relay"
+												},
+												{
+													"type": "string",
+													"const": "claude-code"
+												},
+												{
+													"type": "string",
+													"const": "codex"
+												}
+											]
+										},
+										"strategy": {
+											"anyOf": [
+												{
+													"type": "string",
+													"const": "direct"
+												},
+												{
+													"type": "string",
+													"const": "reproduce-first"
+												},
+												{
+													"type": "string",
+													"const": "plan-first"
+												}
+											]
+										},
+										"otherwise": {
+											"type": "object",
+											"required": [
+												"harness",
+												"strategy"
+											],
+											"properties": {
+												"harness": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "relay"
+														},
+														{
+															"type": "string",
+															"const": "claude-code"
+														},
+														{
+															"type": "string",
+															"const": "codex"
+														}
+													]
+												},
+												"strategy": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "direct"
+														},
+														{
+															"type": "string",
+															"const": "reproduce-first"
+														},
+														{
+															"type": "string",
+															"const": "plan-first"
+														}
+													]
+												}
+											},
+											"additionalProperties": false,
+											"description": "The arm that takes this one's place when its harness cannot be used here."
+										}
+									},
+									"additionalProperties": false
+								},
+								"minItems": 1
+							},
+							"words": {
+								"type": "string",
+								"description": "Why, in plain words: the evidence behind the row."
+							}
+						},
+						"additionalProperties": false
+					},
+					"minItems": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The arms a task starts with until this repository's own outcomes say otherwise, first match wins (D-101)."
+				},
+				"verifierShare": {
+					"type": "number",
+					"minimum": 0,
+					"exclusiveMaximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The share of a task's budget kept for checking the arms' results; the arms split the rest (D-101)."
+				},
+				"minArmUsd": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"description": "Set here: Relay reads this value from relay.arch. The least an arm is given, in US dollars: a task too small for two arms gets one (D-101)."
+				},
+				"minGain": {
+					"type": "number",
+					"minimum": 0,
+					"description": "Set here: Relay reads this value from relay.arch. How much better a dearer set of arms must have done here before Relay spends on it (D-101)."
+				},
+				"sharedWeight": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. What one result imported from Relay's benchmark runs counts for, beside one from this repository (D-101)."
+				},
+				"values": {
+					"type": "object",
+					"required": [
+						"proven",
+						"merged",
+						"mergedAfterEdits",
+						"closed",
+						"reverted"
+					],
+					"properties": {
+						"proven": {
+							"type": "number"
+						},
+						"merged": {
+							"type": "number"
+						},
+						"mergedAfterEdits": {
+							"type": "number"
+						},
+						"closed": {
+							"type": "number"
+						},
+						"reverted": {
+							"type": "number"
+						}
+					},
+					"additionalProperties": false,
+					"description": "Set here: Relay reads this value from relay.arch. What a task's result counts for when the router learns: a verified and picked result, then by what became of its pull request (D-101)."
+				},
+				"provenHarnesses": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"required": [
+							"harness",
+							"evidence"
+						],
+						"properties": {
+							"harness": {
+								"anyOf": [
+									{
+										"type": "string",
+										"const": "relay"
+									},
+									{
+										"type": "string",
+										"const": "claude-code"
+									},
+									{
+										"type": "string",
+										"const": "codex"
+									}
+								]
+							},
+							"evidence": {
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"description": "Set here: Relay reads this value from relay.arch. Harnesses beside Relay that have won on Relay's exam, with the evidence; any other is used only once the person allows it or imported benchmark results show it winning (D-101)."
+				},
+				"learnSchedule": {
+					"type": "string",
+					"description": "Set here: Relay reads this value from relay.arch. When the background service rebuilds each repository's router table and writes the week's note, as relay schedule reads a cron (D-101)."
+				}
+			},
+			"additionalProperties": false,
+			"description": "The meta-harness's router (D-101). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
+		},
 		"topology": {
 			"type": "array",
 			"items": {

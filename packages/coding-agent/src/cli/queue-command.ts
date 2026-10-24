@@ -102,6 +102,9 @@ import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { META_NOTE, queueRunnerFor } from "../core/meta/queue-runner.js";
+import { fillFromClientModel } from "../core/meta/router/store.js";
+import { metaRouterEnabled } from "../core/meta/router/switch.js";
+import { understandEnabled } from "../core/meta/understand/switch.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -192,6 +195,7 @@ import {
 /** Kept here for callers that read it from the queue command; it lives with the other issue rules (D-06, D-28). */
 export { priorityFromLabels };
 
+import { runQueueRunnable } from "./queue-runnable.js";
 import { chooseRepository, reposHome, repositoryAt } from "./repository-step.js";
 import { askInTerminal } from "./terminal-question.js";
 
@@ -262,6 +266,10 @@ export async function runQueueCommand(args: string[], cwd = process.cwd()): Prom
 			return queuePolicy(rest, cwd);
 		case "prune":
 			return queuePrune(rest, cwd);
+		case "runnable":
+			// D-100: only while Understand is on; off, it is an unknown command as before.
+			if (understandEnabled()) return runQueueRunnable(rest, cwd);
+			throw new Error(`Unknown queue command: ${subcommand}`);
 		default:
 			throw new Error(subcommand ? `Unknown queue command: ${subcommand}` : "Missing queue command.");
 	}
@@ -1855,6 +1863,20 @@ async function runForeground(
 				log(
 					`Relay learned ${taught === 1 ? "1 thing" : `${taught} things`} about how you work from its pull requests here: ${APP_NAME} me shows ${taught === 1 ? "it" : "them"}`,
 				);
+			}
+			// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in.
+			if (metaRouterEnabled()) {
+				try {
+					fillFromClientModel({
+						agentDir: getAgentDir(),
+						projectKey: clientProject.key,
+						queueDir: dir,
+						tasks: (await store.read()).tasks,
+						now: Date.now(),
+					});
+				} catch {
+					// The weekly rebuild fills them in again; a run never waits on it.
+				}
 			}
 		}
 		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.

@@ -35,6 +35,7 @@ import {
 	migrateLegacyCronJobsToSessionArtifacts,
 	SESSION_SCHEDULED_JOBS_FILENAME,
 } from "../../core/cron-jobs.js";
+import { type RouterLearning, startRouterLearning } from "../../core/meta/router/schedule.js";
 import {
 	clearOrphanProcessJournal,
 	killOrphanProcess,
@@ -749,6 +750,8 @@ export class DaemonSupervisor {
 	private rosterWatchdogTimer?: ReturnType<typeof setInterval>;
 	/** D-97: fires scheduled workflows, while they are switched on in this process. */
 	private workflowSchedules?: WorkflowSchedules;
+	/** D-101: rebuilds each repository's router table every week, while the router is switched on in this process. */
+	private routerLearning?: RouterLearning;
 	private rlmSpawnLedgerInstance?: RlmSpawnLedger;
 	private idleEvictionTimer?: ReturnType<typeof setTimeout>;
 	private idleEvictionSweep?: Promise<void>;
@@ -863,6 +866,7 @@ export class DaemonSupervisor {
 			}, ROSTER_WATCHDOG_INTERVAL_MS);
 			this.rosterWatchdogTimer.unref();
 			this.workflowSchedules = startWorkflowSchedules({ agentDir, log: (line) => this.log(line, "info") });
+			this.routerLearning = startRouterLearning({ agentDir, log: (line) => this.log(line, "info") });
 			await this.ownership.updatePhase("owner");
 			this.log(`Relay daemon supervisor ${this.generation} listening on ${this.socketPath}`, "info");
 			// A predecessor's restart, if this is one, is complete (its workers are adopted), and an earlier stop is over.
@@ -6518,6 +6522,8 @@ export class DaemonSupervisor {
 		this.clearRosterWatchdogTimer();
 		this.workflowSchedules?.stop();
 		this.workflowSchedules = undefined;
+		this.routerLearning?.stop();
+		this.routerLearning = undefined;
 		await this.idleEvictionSweep?.catch(() => undefined);
 		for (const cleanup of this.signalCleanupHandlers.splice(0)) {
 			await this.runCleanupStep("signal handler", cleanup);
@@ -6682,6 +6688,8 @@ export class DaemonSupervisor {
 		this.clearRosterWatchdogTimer();
 		this.workflowSchedules?.stop();
 		this.workflowSchedules = undefined;
+		this.routerLearning?.stop();
+		this.routerLearning = undefined;
 		await this.idleEvictionSweep?.catch(() => undefined);
 		if (closingReason) {
 			for (const client of this.clients) {
