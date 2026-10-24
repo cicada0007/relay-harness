@@ -45,6 +45,32 @@ export interface DeviceStart {
  */
 export type DeviceLoginReason = "spend-gate" | "heads-up" | "grace" | "first-run" | "login";
 
+/**
+ * The ways in relayevals.com offers, as its sign-in providers are named (D-81, amended 24 Oct 2026): GitHub, Google,
+ * Agent ID (AgentMail's "Sign in with AgentID") and an email sign-in link. The one a person picks in the terminal goes to
+ * the site as `?provider=` on the page the browser opens, so the site shows that one's button first. The site decides
+ * what it offers: a provider it does not offer is ignored there and its own choice stands.
+ */
+export type SignInProvider = "github" | "google" | "agentid" | "email";
+
+/** The query parameter that carries the choice. */
+export const SIGN_IN_PROVIDER_PARAM = "provider";
+
+/**
+ * The page to open with the person's choice on it: `page` with `?provider=<choice>` added, or `page` as it is when
+ * there is no choice or it is not a URL. Only the opened page carries it; the short page a person types stays short.
+ */
+export function signInPageFor(page: string, provider: SignInProvider | undefined): string {
+	if (provider === undefined) return page;
+	try {
+		const url = new URL(page);
+		url.searchParams.set(SIGN_IN_PROVIDER_PARAM, provider);
+		return url.toString();
+	} catch {
+		return page;
+	}
+}
+
 export type StartOutcome =
 	| { kind: "started"; start: DeviceStart }
 	| { kind: "rejected"; detail: string }

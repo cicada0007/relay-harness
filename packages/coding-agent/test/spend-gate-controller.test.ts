@@ -152,6 +152,15 @@ function harness(
 
 describe("sign in after $20 of work, in a chat", () => {
 	beforeAll(() => initTheme("dark"));
+	// D-71 as it is with sign in first off; on by default, it retires the $20.
+	const switchBefore = process.env.RELAY_SIGN_IN_FIRST;
+	beforeEach(() => {
+		process.env.RELAY_SIGN_IN_FIRST = "0";
+	});
+	afterEach(() => {
+		if (switchBefore === undefined) delete process.env.RELAY_SIGN_IN_FIRST;
+		else process.env.RELAY_SIGN_IN_FIRST = switchBefore;
+	});
 
 	it("counts towards $20 in the footer from $10, in whole dollars, until signed in", () => {
 		expect(new SpendGateController({ ...harnessHost(agentDir(9.99)) }).footerLabel()).toBeUndefined();

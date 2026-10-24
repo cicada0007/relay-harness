@@ -8,6 +8,7 @@
  */
 
 import { type Component, Container, type Focusable, getKeybindings, Spacer, Text } from "@relay/tui";
+import type { SignInProvider } from "../../../core/relay-account/device-login.js";
 import type { ClipboardTarget } from "../../../utils/clipboard.js";
 import { describeCodeCopy } from "../../../utils/device-code-clipboard.js";
 import { RELAY_CODE_REQUEST } from "../relay-sign-in-flow.js";
@@ -35,6 +36,27 @@ export type RelaySignInState =
 
 export type RelaySignInAction = "sign-in" | "open-browser" | "cancel" | "skip" | "continue";
 
+/** One way in on the first screen: what it is called, the key that picks it, and what the site is told. */
+export interface SignInWay {
+	provider: SignInProvider;
+	label: string;
+	key: string;
+}
+
+/**
+ * The four ways in (D-81, amended 24 Oct 2026), in the founder's order and with the founder's keys: GitHub, Google,
+ * Agent ID and an email sign-in link. Each opens the same device sign-in; the site shows the chosen one first.
+ */
+export const SIGN_IN_WAYS: readonly SignInWay[] = [
+	{ provider: "github", label: "GitHub", key: "g" },
+	{ provider: "google", label: "Google", key: "G" },
+	{ provider: "agentid", label: "Agent ID", key: "a" },
+	{ provider: "email", label: "email", key: "e" },
+];
+
+/** The first screen's title when it is the first thing Relay shows (D-81). */
+export const SIGN_IN_FIRST_TITLE = "Welcome to Relay. Sign in to start, free:";
+
 export interface RelaySignInOptions {
 	header?: Component;
 	getHeaderRows?: () => number;
@@ -51,11 +73,25 @@ export interface RelaySignInOptions {
 	idleLines?: readonly string[];
 	/** The first screen's two choices, in place of "Sign in with GitHub" and "Not now". */
 	idleChoices?: { signIn: string; skip: string };
+	/**
+	 * The ways in, one row each with its key, in place of the two choices (D-81): the row or the key starts the sign-in
+	 * with that provider, and Esc is "not now". A failed sign-in tries the same way again.
+	 */
+	ways?: readonly SignInWay[];
+	/**
+	 * The waiting screen in one line, as first run draws it: "Opened your browser · or use code RLAY-7Q2K at
+	 * relayevals.com/device" (or, with no browser here, where to open it on another device).
+	 */
+	compactWaiting?: boolean;
 }
 
 interface Choice {
 	label: string;
 	action: RelaySignInAction;
+	/** The way in a sign-in row starts with. */
+	provider?: SignInProvider;
+	/** Its key, shown on the right. */
+	key?: string;
 }
 
 const RESERVED_BASE_ROWS = 7;
@@ -64,9 +100,13 @@ function choicesFor(
 	state: RelaySignInState,
 	openBrowser = true,
 	idleChoices: { signIn: string; skip: string } = { signIn: "Sign in with GitHub", skip: "Not now" },
+	ways?: readonly SignInWay[],
 ): Choice[] {
 	switch (state.phase) {
 		case "idle":
+			if (ways && ways.length > 0) {
+				return ways.map((way) => ({ label: way.label, action: "sign-in", provider: way.provider, key: way.key }));
+			}
 			return [
 				{ label: idleChoices.signIn, action: "sign-in" },
 				{ label: idleChoices.skip, action: "skip" },
@@ -110,6 +150,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private readonly openBrowser: boolean;
 	private readonly idleLines: readonly string[] | undefined;
 	private readonly idleChoices: { signIn: string; skip: string } | undefined;
+	private readonly ways: readonly SignInWay[] | undefined;
+	private readonly compactWaiting: boolean;
 	private listLayout = getMenuListLayout({
 		preferredVisibleItems: 2,
 		reservedRows: RESERVED_BASE_ROWS,
@@ -119,7 +161,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	constructor(
 		initial: RelaySignInState,
-		private readonly onAction: (action: RelaySignInAction) => void,
+		private readonly onAction: (action: RelaySignInAction, provider?: SignInProvider) => void,
 		options: RelaySignInOptions = {},
 	) {
 		super();
@@ -127,6 +169,8 @@ export class RelaySignInComponent extends Container implements Focusable {
 		this.openBrowser = options.openBrowser ?? true;
 		this.idleLines = options.idleLines;
 		this.idleChoices = options.idleChoices;
+		this.ways = options.ways;
+		this.compactWaiting = options.compactWaiting === true;
 		this.viewport = { getRows: options.getRows };
 		this.getHeaderRows = options.header ? (options.getHeaderRows ?? (() => 0)) : () => 0;
 
@@ -146,7 +190,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 		this.panel.addChild(new Spacer(1));
 		this.panel.addChild(
 			new Text(
-				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", "skip", { primaryOnly: options.escapeOnlyHint === true })}`,
+				`${rawKeyHint("↑↓", "navigate")}  ${keyHint("tui.select.confirm", "select")}  ${keyHint("tui.select.cancel", options.ways ? "not now" : "skip", { primaryOnly: options.escapeOnlyHint === true })}`,
 				1,
 				0,
 			),
@@ -187,6 +231,17 @@ export class RelaySignInComponent extends Container implements Focusable {
 			case "starting":
 				return [theme.fg("muted", "Contacting the sign-in service…")];
 			case "waiting": {
+				if (this.compactWaiting) {
+					const page = state.verificationUri.replace(/^https?:\/\//u, "");
+					const code = theme.bold(theme.fg("accent", state.userCode));
+					return [
+						this.openBrowser
+							? `${theme.fg("text", "Opened your browser")}${theme.fg("muted", " · or use code ")}${code}${theme.fg("muted", ` at ${page}`)}`
+							: `${theme.fg("text", `Open ${page} on any device`)}${theme.fg("muted", " and enter ")}${code}`,
+						...(state.codeCopied ? [theme.fg("success", describeCodeCopy(state.codeCopied))] : []),
+						theme.fg("muted", `Waiting for you to approve it · ${formatRemaining(state.secondsRemaining)} left`),
+					];
+				}
 				// The code is its own emphasised line, under the short page a person types on
 				// another device. The page opened here may carry the code; it is never shown.
 				return [
@@ -232,8 +287,11 @@ export class RelaySignInComponent extends Container implements Focusable {
 	private updateLayout(): void {
 		this.listLayout = getMenuListLayout({
 			getRows: this.viewport.getRows,
-			preferredVisibleItems: Math.max(1, choicesFor(this.state, this.openBrowser, this.idleChoices).length),
-			totalItems: choicesFor(this.state, this.openBrowser, this.idleChoices).length,
+			preferredVisibleItems: Math.max(
+				1,
+				choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways).length,
+			),
+			totalItems: choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways).length,
 			reservedRows: RESERVED_BASE_ROWS + this.bodyLines().length + this.getHeaderRows(),
 			comfortableItemRows: 1,
 			compactItemRows: 1,
@@ -242,18 +300,32 @@ export class RelaySignInComponent extends Container implements Focusable {
 
 	private updateList(): void {
 		this.listContainer.clear();
-		for (const [index, choice] of choicesFor(this.state, this.openBrowser, this.idleChoices).entries()) {
-			this.listContainer.addChild(new MenuRow({ primary: choice.label, selected: index === this.selectedIndex }));
+		for (const [index, choice] of choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways).entries()) {
+			this.listContainer.addChild(
+				new MenuRow({
+					primary: choice.label,
+					...(choice.key ? { meta: choice.key } : {}),
+					selected: index === this.selectedIndex,
+				}),
+			);
 		}
 	}
 
 	handleInput(keyData: string): void {
 		const kb = getKeybindings();
-		const choices = choicesFor(this.state, this.openBrowser, this.idleChoices);
+		const choices = choicesFor(this.state, this.openBrowser, this.idleChoices, this.ways);
 		// One key for a new code once the last one expired or was declined.
 		if ((keyData === "r" || keyData === "R") && this.state.phase === "failed" && this.state.codeEnded) {
 			this.onAction("sign-in");
 			return;
+		}
+		// A way's own key picks it on the first screen (g GitHub, G Google, a Agent ID, e email).
+		if (this.state.phase === "idle") {
+			const way = this.ways?.find((candidate) => candidate.key === keyData);
+			if (way) {
+				this.onAction("sign-in", way.provider);
+				return;
+			}
 		}
 		if (kb.matches(keyData, "tui.select.up")) {
 			this.selectedIndex = Math.max(0, this.selectedIndex - 1);
@@ -267,7 +339,7 @@ export class RelaySignInComponent extends Container implements Focusable {
 		}
 		if (kb.matches(keyData, "tui.select.confirm")) {
 			const choice = choices[this.selectedIndex];
-			if (choice) this.onAction(choice.action);
+			if (choice) this.onAction(choice.action, choice.provider);
 			return;
 		}
 		if (kb.matches(keyData, "tui.select.cancel")) {

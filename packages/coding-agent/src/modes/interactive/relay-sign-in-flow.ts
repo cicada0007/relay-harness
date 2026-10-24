@@ -18,7 +18,9 @@ import {
 	type DeviceLoginPorts,
 	type DeviceLoginReason,
 	type PollOutcome,
+	type SignInProvider,
 	type StartOutcome,
+	signInPageFor,
 	startDeviceLogin,
 } from "../../core/relay-account/device-login.js";
 import { loadOrCreateProducerIdentity } from "../../core/relay-account/identity.js";
@@ -47,7 +49,7 @@ export interface RelaySignInDriverOptions {
  * Here rather than on the screen, so `/account login` and the plain terminal's sign-in (`relay upgrade`) say the same.
  */
 export const RELAY_CODE_REQUEST =
-	"It asked relayevals.com to link this machine to your GitHub account, so your plan reaches it. Counts and money only, never your code.";
+	"It asked relayevals.com to link this machine to your Relay account, so your plan reaches it. Counts and money only, never your code.";
 
 /** The origin is passed in so the message names the host that was actually tried. */
 export function describeStartFailure(
@@ -85,6 +87,8 @@ export class RelaySignInDriver {
 	private countdown: ReturnType<typeof setInterval> | undefined;
 	/** The page the last code opened, for "Open the page again". */
 	private lastPage: string | undefined;
+	/** The way in the person chose (GitHub, Google, Agent ID, email), kept so Try again asks for the same one. */
+	private provider: SignInProvider | undefined;
 	private disposed = false;
 	/** An attempt is between its start and its end, so q or Esc now is the person stopping it (D-72). */
 	private inFlight = false;
@@ -97,8 +101,12 @@ export class RelaySignInDriver {
 	 * Resolves rather than rejects on every path, including a thrown one: this is
 	 * launched with `void` from a keypress handler, and an unhandled rejection out
 	 * of a TUI callback takes the screen down with it.
+	 *
+	 * `provider` is the way in the person chose; the page opened in the browser carries it (`?provider=`), so the site
+	 * shows that one first. Without one, the last attempt's choice is kept, and with none at all the site chooses.
 	 */
-	async start(): Promise<void> {
+	async start(provider?: SignInProvider): Promise<void> {
+		if (provider !== undefined) this.provider = provider;
 		/* A NEW ATTEMPT REPLACES THE LAST ONE. A new code asked for while an older one is still polled (a keypress, the
 		   panel's Try again) stops that poll and its countdown first: two codes are never polled at once, and whatever
 		   the old attempt resolves afterwards finds its own signal aborted and renders nothing. */
@@ -128,7 +136,7 @@ export class RelaySignInDriver {
 			const { userCode, verificationUri, verificationUriComplete, expiresInSeconds } = started.start;
 			// The browser gets the page with the code already in it where the server sent one; the screen keeps the
 			// short page, which is the one a person types on another device.
-			const page = verificationUriComplete ?? verificationUri;
+			const page = signInPageFor(verificationUriComplete ?? verificationUri, this.provider);
 			this.lastPage = page;
 			const startedAt = this.options.ports.now();
 			let codeCopied: ClipboardTarget | undefined;

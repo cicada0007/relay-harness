@@ -2,7 +2,9 @@ import { setKeybindings, type TUI } from "@relay/tui";
 import stripAnsi from "strip-ansi";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { VERSION } from "../src/config.js";
+import type { FoundAi } from "../src/core/found-ai.js";
 import { KeybindingsManager } from "../src/core/keybindings.js";
+import type { SignInProvider } from "../src/core/relay-account/device-login.js";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.js";
 import { OnboardingMenuComponent } from "../src/modes/interactive/components/onboarding-menu.js";
 import type { RelaySignInAction } from "../src/modes/interactive/components/relay-sign-in.js";
@@ -27,11 +29,11 @@ describe("OnboardingMenuComponent", () => {
 			onBack?: () => void;
 			onSelectProvider?: (provider: AuthSelectorProvider) => void;
 			onApiKey?: () => void;
-			onSkip?: () => void;
-			onSpendCap?: (answer: string) => void;
-			onReadyChoice?: (choice: "Start coding" | "Change model") => void;
-			onRelayAction?: (action: RelaySignInAction) => void;
+			onClaudePlan?: () => void;
+			onUseFound?: (found: FoundAi) => void;
+			onRelayAction?: (action: RelaySignInAction, provider?: SignInProvider) => void;
 			steps?: OnboardingStep[];
+			signInFirst?: boolean;
 			getRows?: () => number;
 			connectOptions?: AuthSelectorProvider[];
 		} = {},
@@ -58,17 +60,16 @@ describe("OnboardingMenuComponent", () => {
 			allAvailableModels: [primary, secondary],
 			configuredProviders: new Set([primary.provider]),
 			currentModel: primary,
-			readySummary: { rows: [{ label: "model", value: "Faux One" }] },
 			...(options.steps ? { steps: options.steps } : {}),
+			...(options.signInFirst ? { signInFirst: true } : {}),
 			initialStep: options.initialStep ?? "connect",
 			getRows: options.getRows,
 			requestRender: options.requestRender ?? (() => {}),
 			onSelectProvider: options.onSelectProvider ?? (() => {}),
 			onApiKey: options.onApiKey ?? (() => {}),
-			onSkip: options.onSkip ?? (() => {}),
+			...(options.onClaudePlan ? { onClaudePlan: options.onClaudePlan } : {}),
+			onUseFound: options.onUseFound ?? (() => {}),
 			onSelectModel: () => {},
-			onSpendCap: options.onSpendCap ?? (() => {}),
-			onReadyChoice: options.onReadyChoice ?? (() => {}),
 			onRelayAction: options.onRelayAction ?? (() => {}),
 			onBack: options.onBack ?? (() => {}),
 			onCancel: options.onCancel ?? (() => {}),
@@ -89,98 +90,139 @@ describe("OnboardingMenuComponent", () => {
 		while (harnesses.length > 0) harnesses.pop()?.cleanup();
 	});
 
-	it("opens on a short list of providers rather than the whole catalogue", async () => {
+	const flat = (menu: OnboardingMenuComponent): string => stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
+
+	it("looks for an AI on this computer first, then opens a short list when there is none", async () => {
 		const menu = await createMenu();
-		const output = stripAnsi(menu.render(120).join("\n"));
+		expect(flat(menu)).toContain("Looking for an AI on this computer…");
+		menu.setFound(undefined);
+		expect(menu.getConnectView()).toBe("list");
+		const output = flat(menu);
 		expect(output).toContain(`Welcome to Relay v${VERSION}`);
+		expect(output).toContain("Use an AI you already have. Relay never bills for models; this uses your own account.");
 		expect(output).toContain("Anthropic");
 		expect(output).not.toContain("Cerebras");
+		expect(output).not.toContain("paste an API key");
 	});
 
-	/* PROV-07 item 1 and PROV-08: the first screen welcomes with the version, says Relay never bills for models, and
-	   no longer claims "paste an API key" is how it starts: a subscription sign-in comes first, the key is a row. */
-	it("welcomes with the version and says Relay never bills for models", async () => {
-		const menu = await createMenu();
-		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
-		expect(flat).toContain(`Welcome to Relay v${VERSION}`);
-		expect(flat).toContain(
-			"Sign in to a model provider to get started. Relay never bills for models; this uses your own account.",
-		);
-		expect(flat).not.toContain("paste an API key");
+	/* D-81, amended 24 Oct 2026: found, not chosen. One question, Enter uses it, o shows the other AIs. */
+	it("asks one question about the AI it found: Enter uses it, o shows the others, back returns", async () => {
+		const used: FoundAi[] = [];
+		const menu = await createMenu({ onUseFound: (found) => used.push(found) });
+		const found: FoundAi = { kind: "claude-plan", plan: "Max" };
+		menu.setFound(found);
+		expect(flat(menu)).toContain("Found Claude Max signed in on this computer.");
+		expect(flat(menu)).toContain("Enter use it o other AI");
+		menu.handleInput("\r");
+		expect(used).toEqual([found]);
+
+		menu.handleInput("o");
+		expect(menu.getConnectView()).toBe("list");
+		expect(flat(menu)).toContain("Anthropic");
+		menu.handleInput("\x1b[D");
+		expect(menu.getConnectView()).toBe("question");
 	});
 
-	/* Changed 25 Sep 2026 (first-run login): the first step is named for the model provider it connects, and a machine
-	   not signed in to Relay has an optional Relay account step before the last screen. D-24 had kept that step out;
-	   the founder asked for it back, optional and skippable. */
-	it("shows where the user is and what is still ahead", async () => {
-		const menu = await createMenu();
-		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("▶ 01 model provider");
-		expect(output).toContain("· 02 model");
-		expect(output).toContain("· 03 spend cap");
-		expect(output).toContain("· 04 Relay account");
-		expect(output).toContain("· 05 ready");
+	it("names the steps with one word for one thing: Relay account and Connect AI", async () => {
+		const today = await createMenu({ steps: onboardingSteps(false) });
+		expect(flat(today)).toContain("▶ 01 Connect AI");
+		expect(flat(today)).toContain("· 02 Relay account");
+		expect(flat(today)).not.toContain("spend cap");
+		expect(flat(today)).not.toContain("model provider");
+
+		const first = await createMenu({ steps: onboardingSteps(false, true), signInFirst: true, initialStep: "relay" });
+		expect(flat(first)).toContain("▶ 01 Relay account");
+		expect(flat(first)).toContain("· 02 Connect AI");
+
+		const signedIn = await createMenu({ steps: onboardingSteps(true) });
+		expect(flat(signedIn)).toContain("▶ 01 Connect AI");
+		expect(flat(signedIn)).not.toContain("Relay account");
 	});
 
-	it("leaves the Relay account step off the bar for a machine already signed in to Relay", async () => {
-		const menu = await createMenu({ steps: onboardingSteps(true) });
-		const output = stripAnsi(menu.render(120).join("\n"));
-		const stepBar = output.split("\n").find((line) => line.includes("01 model provider")) ?? "";
-		expect(stepBar).toContain("· 04 ready");
-		expect(stepBar).not.toContain("account");
-	});
-
-	it("marks a finished step as done, so progress is visible", async () => {
-		const menu = await createMenu();
-		menu.markStepComplete("connect");
+	it("keeps Connect AI lit while the model is chosen, and marks it done after", async () => {
+		const menu = await createMenu({ steps: onboardingSteps(false) });
 		menu.setActiveStep("choose");
-		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("✓ 01 model provider");
-		expect(output).toContain("▶ 02 model");
+		expect(flat(menu)).toContain("▶ 01 Connect AI");
+		menu.markStepComplete("connect");
+		menu.setActiveStep("relay");
+		expect(flat(menu)).toContain("✓ 01 Connect AI");
+		expect(flat(menu)).toContain("▶ 02 Relay account");
 	});
 
-	it("shows the steps before a resumed one as done", async () => {
-		const menu = await createMenu({ initialStep: "cap" });
+	/* D-81, amended 24 Oct 2026: the first screen, four ways in, each with its key. */
+	it("signs in first with the founder's words and four ways in, each on its own key", async () => {
+		const picked: Array<[RelaySignInAction, SignInProvider | undefined]> = [];
+		const menu = await createMenu({
+			steps: onboardingSteps(false, true),
+			signInFirst: true,
+			initialStep: "relay",
+			onRelayAction: (action, provider) => picked.push([action, provider]),
+		});
 		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("✓ 01 model provider");
-		expect(output).toContain("✓ 02 model");
-		expect(output).toContain("▶ 03 spend cap");
-		expect(output).toContain("· 04 Relay account");
-		expect(output).toContain("· 05 ready");
-
-		// Resumed past it, the Relay account was skipped, not done: a signed-in machine would not have the step at all.
-		const last = stripAnsi((await createMenu({ initialStep: "ready" })).render(120).join("\n"));
-		expect(last).toContain("✓ 03 spend cap");
-		expect(last).toContain("· 04 Relay account");
-		expect(last).toContain("▶ 05 ready");
+		expect(output).toContain("Welcome to Relay. Sign in to start, free:");
+		const machine = machineWord();
+		expect(output).toContain(
+			`We see this ${machine}'s name and what each session cost. Never your code or your prompts.`,
+		);
+		for (const [label, key] of [
+			["GitHub", "g"],
+			["Google", "G"],
+			["Agent ID", "a"],
+			["email", "e"],
+		] as const) {
+			const line = output.split("\n").find((each) => each.trim().startsWith(label)) ?? "";
+			expect(line.trim().endsWith(key), `${label} shows ${key}`).toBe(true);
+		}
+		expect(output).not.toContain("$20");
+		menu.handleInput("\r");
+		menu.handleInput("G");
+		menu.handleInput("a");
+		menu.handleInput("e");
+		menu.handleInput("g");
+		expect(picked).toEqual([
+			["sign-in", "github"],
+			["sign-in", "google"],
+			["sign-in", "agentid"],
+			["sign-in", "email"],
+			["sign-in", "github"],
+		]);
+		menu.handleInput("\x1b");
+		expect(picked.at(-1)).toEqual(["skip", undefined]);
 	});
 
-	it("offers the Relay account as optional, with /account login's own screen, and Esc skips only that step", async () => {
+	it("shows the code in one line while the sign-in waits, and never the prefilled link", async () => {
+		const menu = await createMenu({ steps: onboardingSteps(false, true), signInFirst: true, initialStep: "relay" });
+		menu.setRelaySignInState({
+			phase: "waiting",
+			userCode: "RLAY-A1B2-C3D4",
+			verificationUri: "https://relayevals.com/device",
+			verificationUriComplete: "https://relayevals.com/device?code=RLAY-A1B2-C3D4",
+			secondsRemaining: 600,
+		});
+		const output = flat(menu);
+		expect(output).toContain("Opened your browser · or use code RLAY-A1B2-C3D4 at relayevals.com/device");
+		expect(output).not.toContain("?code=");
+	});
+
+	it("keeps D-71's optional Relay account last with sign in first off, and Esc skips only that step", async () => {
 		const actions: RelaySignInAction[] = [];
 		const onCancel = vi.fn();
 		const menu = await createMenu({
+			steps: onboardingSteps(false),
 			initialStep: "relay",
 			onRelayAction: (action) => actions.push(action),
 			onCancel,
 		});
-		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
-		expect(flat).toContain("▶ 04 Relay account");
-		// D-71: the step says the account is not needed to start, and is asked for after $20 of work.
+		const output = flat(menu);
 		const machine = machineWord();
-		expect(flat).toContain("Your Relay account");
-		expect(flat).toContain(
+		expect(output).toContain("Your Relay account");
+		expect(output).toContain(
 			`You don't need one to start. Relay is free. Once you've done $20 of work on this ${machine}, we'll ask you to sign in with GitHub. Or do it now and never think about it again.`,
 		);
-		expect(flat).toContain(
-			`We see this ${machine}'s name and what each session cost. Never your code or your prompts.`,
-		);
-		expect(flat).toContain("Sign in with GitHub now");
-		expect(flat).toContain("Later");
-		// Esc skips this one step here; it is not the "not now" that ends first run, and Ctrl+C leaves first run instead.
-		expect(flat).not.toContain("not now");
-		expect(flat).toContain("Esc skip");
-		expect(flat).not.toContain("Ctrl+C skip");
-
+		expect(output).toContain("Sign in with GitHub now");
+		expect(output).toContain("Later");
+		expect(output).toContain("Esc skip");
+		expect(output).not.toContain("Ctrl+C skip");
 		menu.handleInput("\r");
 		menu.handleInput("\x1b[B");
 		menu.handleInput("\r");
@@ -189,135 +231,79 @@ describe("OnboardingMenuComponent", () => {
 		expect(onCancel).not.toHaveBeenCalled();
 	});
 
-	it("shows the short page and the code while the Relay sign-in waits, never the prefilled link", async () => {
-		const menu = await createMenu({ initialStep: "relay" });
-		menu.setRelaySignInState({
-			phase: "waiting",
-			userCode: "RLAY-A1B2-C3D4",
-			verificationUri: "https://relayevals.com/device",
-			verificationUriComplete: "https://relayevals.com/device?code=RLAY-A1B2-C3D4",
-			secondsRemaining: 600,
-		});
-		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("https://relayevals.com/device");
-		expect(output).toContain("RLAY-A1B2-C3D4");
-		expect(output).not.toContain("?code=");
-	});
-
-	/* PROV-07 item 2 and PROV-08 item 8: after the subscriptions, the API-key row, then Skip. The list opens on the
-	   first sign-in, never on the key; the key row leads to its own callback (the masked key entry), Skip to its own. */
-	it("lists the API-key row after every sign-in and Skip at the end, and never opens on the key", async () => {
+	/* Three choices plus Other… (D-81, amended 24 Oct 2026). The list opens on the first sign-in, never on the key. */
+	it("lists the sign-ins, then the API key, then Other…, and never opens on the key", async () => {
 		const onSelectProvider = vi.fn();
 		const onApiKey = vi.fn();
-		const onSkip = vi.fn();
-		const menu = await createMenu({ onSelectProvider, onApiKey, onSkip });
+		const menu = await createMenu({ onSelectProvider, onApiKey });
+		menu.setFound(undefined);
 		const lines = stripAnsi(menu.render(120).join("\n")).split("\n");
 		const row = (text: string) => lines.findIndex((line) => line.trim().startsWith(text));
 		expect(row("Anthropic")).toBeGreaterThan(-1);
 		expect(row("API key")).toBeGreaterThan(row("Anthropic"));
 		expect(lines[row("API key") + 1]).toContain("bills your platform account");
-		expect(row("Skip")).toBeGreaterThan(row("API key"));
-		expect(lines[row("Skip") + 1]).toContain("I will sign in later with /login");
+		expect(row("Other…")).toBeGreaterThan(row("API key"));
+		expect(row("Skip")).toBe(-1);
 
 		menu.handleInput("\r");
 		expect(onSelectProvider).toHaveBeenCalledWith(expect.objectContaining({ id: "anthropic" }));
-		expect(onApiKey).not.toHaveBeenCalled();
-
 		menu.handleInput("\x1b[B");
 		menu.handleInput("\r");
 		expect(onApiKey).toHaveBeenCalledTimes(1);
 
 		menu.handleInput("\x1b[B");
 		menu.handleInput("\r");
-		expect(onSkip).toHaveBeenCalledTimes(1);
+		expect(menu.getConnectView()).toBe("all");
+		expect(flat(menu)).toContain("Every AI provider");
+		expect(flat(menu)).toContain("Cerebras");
+		menu.handleInput("\x1b[D");
+		expect(menu.getConnectView()).toBe("list");
 	});
 
-	it("keeps Skip on the full list too, where each provider has its own key row", async () => {
-		const onSkip = vi.fn();
-		const menu = await createMenu({ onSkip });
-		menu.handleInput("\t");
-		const output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("Skip");
-		expect(output).not.toMatch(/^\s*API key\s*$/m);
+	it("leads with Claude Pro/Max while its route is on", async () => {
+		const onClaudePlan = vi.fn();
+		const menu = await createMenu({ onClaudePlan });
+		menu.setFound(undefined);
+		const lines = stripAnsi(menu.render(120).join("\n")).split("\n");
+		const row = (text: string) => lines.findIndex((line) => line.trim().startsWith(text));
+		expect(row("Claude Pro/Max")).toBeGreaterThan(-1);
+		expect(row("Claude Pro/Max")).toBeLessThan(row("Anthropic"));
+		menu.handleInput("\r");
+		expect(onClaudePlan).toHaveBeenCalledTimes(1);
 	});
 
 	it("reads Esc as not now and the interrupt key as leaving part-way", async () => {
 		const onCancel = vi.fn();
 		const onLeave = vi.fn();
 		const menu = await createMenu({ onCancel, onLeave });
+		menu.setFound(undefined);
 		menu.handleInput("\x03");
 		expect(onLeave).toHaveBeenCalledTimes(1);
 		expect(onCancel).not.toHaveBeenCalled();
 		menu.handleInput("\x1b");
 		expect(onCancel).toHaveBeenCalledTimes(1);
+		expect(flat(menu)).toContain("not now");
 	});
 
-	/* PROV-07 item 7: one line, a default, Enter accepts. */
-	it("asks the spend cap in one line with the default Enter accepts, once the default is known", async () => {
-		const onSpendCap = vi.fn();
-		const onBack = vi.fn();
-		const menu = await createMenu({ initialStep: "cap", onSpendCap, onBack });
-		expect(stripAnsi(menu.render(120).join("\n"))).toContain("Reading the spend caps already set");
-		menu.handleInput("\r");
-		expect(onSpendCap).not.toHaveBeenCalled();
-
-		menu.setSpendCapProposal({ perTaskUsd: 25, perDayUsd: 100 });
-		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
-		expect(flat).toContain("Spend cap: $25 per task, $100 per day on your provider account.");
-		expect(flat).toContain("Enter to accept, or type new values");
-		menu.handleInput("\r");
-		expect(onSpendCap).toHaveBeenLastCalledWith("");
-
-		menu.handleInput("1");
-		menu.handleInput("0");
-		// Left moves the cursor while there is text before it, rather than leaving the step.
-		menu.handleInput("\x1b[D");
-		expect(onBack).not.toHaveBeenCalled();
-		menu.handleInput("\r");
-		expect(onSpendCap).toHaveBeenLastCalledWith("10");
-
-		menu.showSpendCapProblem("The per-task cap of $50 is above the daily cap of $20.");
-		expect(stripAnsi(menu.render(120).join("\n"))).toContain(
-			"The per-task cap of $50 is above the daily cap of $20.",
-		);
-	});
-
-	it("swaps the body when the step changes and repaints", async () => {
+	it("swaps the body when the step changes and repaints, keeping focus", async () => {
 		const requestRender = vi.fn();
 		const menu = await createMenu({ requestRender });
+		menu.focused = true;
 		menu.setActiveStep("choose");
 		expect(menu.getActiveStep()).toBe("choose");
+		expect(menu.focused).toBe(true);
 		expect(stripAnsi(menu.render(120).join("\n"))).toContain("faux-1");
 		expect(requestRender).toHaveBeenCalled();
 	});
 
-	it("keeps focus with whichever step is showing", async () => {
-		const menu = await createMenu();
-		menu.focused = true;
-		menu.setActiveStep("ready");
-		expect(menu.focused).toBe(true);
-		expect(stripAnsi(menu.render(120).join("\n"))).toContain("Relay is ready");
-	});
-
-	// There is no /relay command; the Ready screen used to name one.
-	it("names the commands that change the setup later, /account among them", async () => {
-		const menu = await createMenu({ initialStep: "ready" });
-		const flat = stripAnsi(menu.render(120).join("\n")).replace(/\s+/g, " ");
-		expect(flat).toContain("You can change any of this later with /login, /model and /account.");
-		expect(flat).not.toContain("/relay");
-	});
-
 	it("widens to every provider on Tab, and back again", async () => {
 		const menu = await createMenu();
+		menu.setFound(undefined);
 		menu.handleInput("\t");
-		let output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain("All providers");
-		expect(output).toContain("Cerebras");
-
+		expect(flat(menu)).toContain("Cerebras");
 		menu.handleInput("\t");
-		output = stripAnsi(menu.render(120).join("\n"));
-		expect(output).toContain(`Welcome to Relay v${VERSION}`);
-		expect(output).not.toContain("Cerebras");
+		expect(flat(menu)).toContain(`Welcome to Relay v${VERSION}`);
+		expect(flat(menu)).not.toContain("Cerebras");
 	});
 
 	it("widens the model step from the recommended few to everything available", async () => {
@@ -327,18 +313,6 @@ describe("OnboardingMenuComponent", () => {
 		expect(stripAnsi(menu.render(120).join("\n"))).toContain("faux-2");
 	});
 
-	it("starts at the model step when a provider is already configured", async () => {
-		const menu = await createMenu({ initialStep: "choose" });
-		expect(menu.getActiveStep()).toBe("choose");
-		expect(stripAnsi(menu.render(120).join("\n"))).toContain("▶ 02 model");
-	});
-
-	it("says escape is not now", async () => {
-		const menu = await createMenu();
-		expect(stripAnsi(menu.render(120).join("\n"))).toContain("not now");
-		expect(stripAnsi(menu.render(120).join("\n"))).not.toContain("skip setup");
-	});
-
 	it("routes the back key to the caller rather than swallowing it", async () => {
 		const onBack = vi.fn();
 		const menu = await createMenu({ initialStep: "choose", onBack });
@@ -346,29 +320,19 @@ describe("OnboardingMenuComponent", () => {
 		expect(onBack).toHaveBeenCalledTimes(1);
 	});
 
-	it("lets the user leave setup from the final step", async () => {
-		const onReadyChoice = vi.fn();
-		const menu = await createMenu({ initialStep: "ready", onReadyChoice });
-		menu.handleInput("\r");
-		expect(onReadyChoice).toHaveBeenCalledWith("Start coding");
-	});
-
-	it("still renders when the terminal is short", async () => {
-		const menu = await createMenu({ getRows: () => 12 });
-		const lines = menu.render(80);
-		expect(lines.length).toBeGreaterThan(0);
-		expect(stripAnsi(lines.join("\n"))).toContain(`Welcome to Relay v${VERSION}`);
-	});
-
-	it("fits the first list in the terminal although its welcome wraps onto two lines", async () => {
+	it("still renders when the terminal is short, and fits the first list", async () => {
+		const short = await createMenu({ getRows: () => 12 });
+		short.setFound(undefined);
+		expect(short.render(80).length).toBeGreaterThan(0);
+		expect(stripAnsi(short.render(80).join("\n"))).toContain(`Welcome to Relay v${VERSION}`);
 		const menu = await createMenu({
 			getRows: () => 20,
 			connectOptions: [
-				{ id: "anthropic", name: "Anthropic", authType: "oauth" },
 				{ id: "openai-codex", name: "ChatGPT", authType: "oauth" },
 				{ id: "github-copilot", name: "GitHub Copilot", authType: "oauth" },
 			],
 		});
+		menu.setFound(undefined);
 		menu.render(96);
 		expect(menu.render(96).length).toBeLessThanOrEqual(20);
 	});

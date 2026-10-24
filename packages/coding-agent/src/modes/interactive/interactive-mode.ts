@@ -91,7 +91,7 @@ import {
 	takeAnthropicSignInRemovedMoment,
 } from "../../core/claude-plan/migrate.js";
 import { CLAUDE_PLAN_PROVIDER, isClaudePlanActive } from "../../core/claude-plan/provider.js";
-import { claudePlanModelLabel, modelNameWithProvider, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
+import { claudePlanModelLabel, pickClaudePlanModel } from "../../core/claude-plan/remap.js";
 import { CLAUDE_PLAN_COST_LABEL, isClaudePlanModel } from "../../core/claude-plan/unattended.js";
 import { chatLearnedLine, learnFromChat } from "../../core/client/chat.js";
 import { clientModelEnabled } from "../../core/client/switch.js";
@@ -124,6 +124,13 @@ import type {
 } from "../../core/extensions/index.js";
 import { nudgeRemoteSync } from "../../core/fleet/nudge.js";
 import { FooterDataProvider, type ReadonlyFooterDataProvider } from "../../core/footer-data-provider.js";
+import {
+	claudeLoginOnThisComputer,
+	codexLoginExists,
+	type FoundAi,
+	findExistingAi,
+	foundAiName,
+} from "../../core/found-ai.js";
 import { emptyGoalState, formatGoalUsage, GOAL_CONTEXT_PREVIEW_LABEL, type GoalState } from "../../core/goals.js";
 import type { KernelSentAgentMessage } from "../../core/kernel/index.js";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.js";
@@ -149,9 +156,10 @@ import { catalogUnavailableReason, describeUnavailableModel } from "../../core/m
 import { findExactModelReferenceMatch, resolveModelScopeFromModels } from "../../core/model-resolver.js";
 import { parseNewSessionCommand } from "../../core/new-session-command.js";
 import { parseCommandArgs } from "../../core/prompt-templates.js";
-import { checkProviderConnection, type ProviderCheck, providerCheckResult } from "../../core/provider-check.js";
-import { orgPolicyPath, readOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
-import type { DeviceLoginPorts, DeviceLoginReason } from "../../core/relay-account/device-login.js";
+import { checkProviderConnection } from "../../core/provider-check.js";
+import { startUnattendedRun } from "../../core/queue/control.js";
+import { readOrgPolicy, writeSpendCeilings } from "../../core/queue/policy.js";
+import type { DeviceLoginPorts, DeviceLoginReason, SignInProvider } from "../../core/relay-account/device-login.js";
 import { describeRelayLogout, logOutOfRelay } from "../../core/relay-account/logout.js";
 import { signInFirstEnabled } from "../../core/relay-account/sign-in-first.js";
 import { resolveRelayAccountStatus } from "../../core/relay-account/status.js";
@@ -283,7 +291,6 @@ import { MenuList, MenuPanel, MenuRow } from "./components/menu-panel.js";
 import { createMermaidMarkdownTransform } from "./components/mermaid.js";
 import type { AuthSelectorProvider } from "./components/oauth-selector.js";
 import { OnboardingMenuComponent } from "./components/onboarding-menu.js";
-import type { OnboardingReadySummary } from "./components/onboarding-ready.js";
 import {
 	MalformedRefinementOutcomeMessageComponent,
 	RefinementOutcomeMessageComponent,
@@ -325,6 +332,7 @@ import { UserMessageSelectorComponent } from "./components/user-message-selector
 import { USER_PROMPT_PREFIX } from "./components/user-row.js";
 import { findSessionToContinue, formatContinueHint } from "./continue-hint.js";
 import { FeatureHintDeck } from "./feature-hints.js";
+import { FirstTaskController } from "./first-task.js";
 import { scopeHeartbeatsToSession } from "./heartbeat-scope.js";
 import {
 	collectMarkedImages,
@@ -341,8 +349,6 @@ import type {
 import { isOnboardingModelReady, type OnboardingStartupState, shouldRunOnboarding } from "./onboarding.js";
 import {
 	API_KEY_ROW,
-	describeSpendCap,
-	FIRST_RUN_SPEND_CAP,
 	firstRunPutOffLine,
 	getConnectProviderOptions,
 	getRecommendedModels,
@@ -350,11 +356,9 @@ import {
 	type OnboardingFlowOutcome,
 	type OnboardingStep,
 	onboardingSteps,
-	parseSpendCapAnswer,
-	previousOnboardingStep,
 	proposedSpendCap,
 	resumeOnboardingStep,
-	type SpendCap,
+	spendCapStatusLabel,
 } from "./onboarding-steps.js";
 import type { ClientPromptStashStore, PromptStash, PromptStashState } from "./prompt-stash-state.js";
 import { QueueSelection, type QueueSelectionItem } from "./queue-selection.js";
@@ -1120,6 +1124,14 @@ export class InteractiveMode {
 	/** The anonymous counts' notice (D-72) this start shows, and whether first run's welcome showed it. */
 	private firstRunCountsNotice: string | undefined;
 	private countsNoticeUnderWelcome = false;
+	/** What first run found on this computer to connect (core/found-ai.ts), once it has looked. */
+	private firstRunFound: FoundAi | undefined;
+	/** "Connected: Claude Max · Claude Sonnet 5.5", said in the chat once a first run that connected an AI closes. */
+	private firstRunConnectedLine: string | undefined;
+	/** This start's first run reached its end, so the chat offers a first task (first-task-offer.ts). */
+	private firstRunCompleted = false;
+	/** The status line's "cap $25 a task", read from policies.json at start and whenever it changes. */
+	private spendCapLabel: string | undefined;
 	/** Connection changes applied by the sync agent, shown here once each (`core/connections/notices.ts`). */
 	private connectionNotices: NoticeWatcher | undefined;
 	/** An MCP change arrived from relayevals.com during a turn: the servers reload when it ends. */
@@ -1254,6 +1266,8 @@ export class InteractiveMode {
 	/** Where "sign in after $20 of work" puts its notes and panels, right above the editor (D-71). */
 	private spendGateContainer = new Container();
 	private spendGate: SpendGateController | undefined;
+	/** First run's first task in the chat (D-81, amended 24 Oct 2026); only after a first run that connected an AI. */
+	private firstTask: FirstTaskController | undefined;
 	private sessionRecap: string | undefined;
 
 	private customFooter: (Component & { dispose?(): void }) | undefined = undefined;
@@ -2051,6 +2065,9 @@ export class InteractiveMode {
 		this.firstRunCountsNotice = countsNotice;
 		await this.runStartupOnboarding();
 		if (countsNotice && !this.countsNoticeUnderWelcome) this.showCountsNotice(countsNotice);
+		void this.refreshSpendCapLabel();
+		// D-81 (amended 24 Oct 2026): first run ends in the chat, on a first task.
+		if (this.firstRunCompleted && isOnboardingModelReady(this.getOnboardingState())) this.offerFirstTask();
 		// D-101: the week's "what Relay learned" note for this repository, once, while the router is switched on.
 		if (metaRouterEnabled()) {
 			void takeLearnedNote({ cwd: this.getCurrentCwd() }).then((note) => note && this.showLearnedNote(note));
@@ -2110,6 +2127,7 @@ export class InteractiveMode {
 			settingsManager: this.settingsManager,
 			modelRegistry: this.modelRegistry,
 			model: this.getCurrentModel(),
+			signInFirstPending: signInFirstEnabled() && !isRelayAccountLinked(),
 		};
 	}
 
@@ -2137,6 +2155,34 @@ export class InteractiveMode {
 		}
 	}
 
+	/**
+	 * The spend cap, set without asking (D-81, amended 24 Oct 2026): $25 a task and $100 a day, as first run's question
+	 * used to propose, keeping any ceiling already in policies.json. Never fails first run.
+	 */
+	private async setDefaultSpendCap(): Promise<void> {
+		try {
+			const policy = await readOrgPolicy();
+			if (policy.maxUsdPerTask === undefined || policy.maxUsdPerDay === undefined) {
+				const cap = proposedSpendCap(policy);
+				await writeSpendCeilings({ maxUsdPerTask: cap.perTaskUsd, maxUsdPerDay: cap.perDayUsd });
+			}
+		} catch {
+			// A policies file that cannot be read is left as it is; the queue says why when it reads it.
+		}
+		await this.refreshSpendCapLabel();
+	}
+
+	/** Reads the per-task cap for the status line: "cap $25 a task", or nothing when there is none. */
+	private async refreshSpendCapLabel(): Promise<void> {
+		try {
+			const policy = await readOrgPolicy();
+			this.spendCapLabel = spendCapStatusLabel(policy.maxUsdPerTask);
+		} catch {
+			this.spendCapLabel = undefined;
+		}
+		this.ui.requestRender();
+	}
+
 	private async runStartupOnboarding(): Promise<boolean> {
 		if (!this.shouldRunOnboarding()) {
 			return false;
@@ -2151,7 +2197,10 @@ export class InteractiveMode {
 			// on, as a terminal closed mid-way does, and the next start opens there (PLAN §8).
 			if (flow.completed || flow.notNow) {
 				this.settleOnboarding();
+				// No spend-cap question (D-81, amended 24 Oct 2026): the cap is set without asking, shown in the status line.
+				await this.setDefaultSpendCap();
 			}
+			this.firstRunCompleted = flow.completed;
 			await this.settingsManager.flush();
 			outcome = flow.completed && isOnboardingModelReady(this.getOnboardingState()) ? "success" : "aborted";
 			return true;
@@ -2180,24 +2229,19 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * First run: sign in to a model provider, choose a model, set a spend cap, sign in to Relay (optional, and only on a
-	 * machine not signed in yet), confirm.
+	 * First run (D-81, amended 24 Oct 2026): the fewest steps from `relay` to a first task. Sign in to Relay first (with
+	 * sign in first on, the default), then Connect AI: an AI this computer already has is found and offered in one
+	 * question, otherwise three choices and Other…. The model is the AI's recommended one unless none can be chosen,
+	 * the spend cap is set without asking, and the first task is offered in the chat once this overlay closes.
 	 *
-	 * This used to open the model menu directly, which meant a new user's first
-	 * screen was 1,144 models in alphabetical order, nearly all of them marked
-	 * "sign in" — a catalogue rather than a decision, opening on whichever provider
-	 * sorts first. The steps here ask the questions that actually have to be
-	 * answered, in the order they depend on each other, and the model list is
-	 * narrowed to the provider the user just signed in to.
+	 * With sign in first off (RELAY_SIGN_IN_FIRST=0), D-71's order: Connect AI, then the optional Relay account.
 	 *
-	 * Each step is remembered in settings as it opens. Finishing, Skip and Esc ("not now") settle first run; the
-	 * interrupt key, or the terminal closing, leaves it part-way, and the next start opens on the same step.
+	 * Each step is remembered in settings as it opens. Finishing and Esc ("not now") settle first run; the interrupt
+	 * key, or the terminal closing, leaves it part-way, and the next start opens on the same step.
 	 *
-	 * One overlay is mounted for the whole flow and its body is swapped per step.
-	 * There is deliberately no conceal()/show() pair as in showConfigurationMenu:
-	 * ENG-4658 pins that an onboarding overlay is never hidden while a login is in
-	 * flight, and with setHidden unreachable that invariant holds by construction
-	 * rather than by ordering.
+	 * One overlay is mounted for the whole flow and its body is swapped per step. There is deliberately no
+	 * conceal()/show() pair as in showConfigurationMenu: ENG-4658 pins that an onboarding overlay is never hidden while
+	 * a login is in flight, and with setHidden unreachable that invariant holds by construction rather than by ordering.
 	 */
 	private runOnboardingFlow(): Promise<OnboardingFlowOutcome> {
 		// Load-bearing: re-registers the built-in OAuth providers before the
@@ -2208,16 +2252,20 @@ export class InteractiveMode {
 		const allProviderOptions = authFlows
 			.getLoginProviderOptions()
 			.filter((option) => (option.category ?? "provider") === "provider");
-		const connectOptions = getConnectProviderOptions(allProviderOptions);
 		// Present only while the Claude plan route is on; first run lists it first.
 		const claudePlanOption = allProviderOptions.find((option) => option.id === CLAUDE_PLAN_PROVIDER);
+		// Three choices, then Other…: Claude Pro/Max, one sign-in and a key while the route is on; two sign-ins and a key
+		// while it is off.
+		const connectOptions = getConnectProviderOptions(allProviderOptions, claudePlanOption ? 1 : 2);
+		const chatgptOption = allProviderOptions.find(
+			(option) => option.id === "openai-codex" && option.authType === "oauth",
+		);
 
 		return new Promise((resolve) => {
 			let handle: OverlayHandle | undefined;
 			let settled = false;
 			let removed = false;
-			// The Relay account is offered only to a machine not signed in to Relay yet; every other step is walked by all.
-			// With sign in first on (D-81), that machine walks it first.
+			// With sign in first on (D-81, the default), a machine not signed in walks the Relay account first; off, last.
 			const steps = onboardingSteps(isRelayAccountLinked(), signInFirstEnabled());
 			const relayFirst = steps[0] === "relay";
 			// Where the flow opens, computed once: the step it was left on, when that still makes sense. `lastStep`
@@ -2230,13 +2278,12 @@ export class InteractiveMode {
 			);
 			let lastStep: OnboardingStep = initialStep;
 			let providerConnected = false;
-			// The spend cap is asked once per flow; changing the model afterwards goes straight back to the last step.
-			let capAnswered = false;
-			let capLine: string | undefined;
-			// The Relay account step's sign-in: made on its first "Sign in with GitHub", and stopped whenever the flow ends.
+			// The Relay account step's sign-in: made on its first choice, and stopped whenever the flow ends.
 			let relayDriver: RelaySignInDriver | undefined;
-			// Why that sign-in did not finish, said on the last screen when the person skips on from the failure.
+			// Why that sign-in did not finish, said in the chat when the person goes on from the failure.
 			let relayProblem: string | undefined;
+			// The line a Claude Pro/Max sign-in ended on ("Signed in with your Claude Max plan. Using Claude Sonnet 5.5.").
+			let connectedName: string | undefined;
 			let menu: OnboardingMenuComponent;
 			this.rememberOnboardingStep(initialStep);
 			// D-72: each step reached, once per run of first run.
@@ -2268,91 +2315,73 @@ export class InteractiveMode {
 					this.showStatus(firstRunPutOffLine(isOnboardingModelReady(this.getOnboardingState())));
 				} else if (end === "left") {
 					this.showStatus(`Setup paused. It opens at the same step the next time ${APP_NAME} starts.`);
+				} else {
+					const model = this.getCurrentModel();
+					if (model) {
+						this.firstRunConnectedLine = `Connected: ${connectedName ?? this.modelRegistry.getProviderDisplayName(model.provider)} · ${model.name}`;
+					}
+				}
+				if (relayFirst && !isRelayAccountLinked() && end !== "left") {
+					this.showStatus(
+						relayProblem
+							? `Not signed in to Relay: ${relayProblem} You'll be asked again before your first task.`
+							: "Not signed in to Relay yet. You'll be asked again before your first task.",
+					);
 				}
 				resolve({ completed: end === "completed", notNow: end === "not_now", lastStep, providerConnected });
 			};
-			// The extra-usage notice is only knowable asynchronously, and the ready
-			// step is only ever reached from an async handler below, so the
-			// summary the constructor gets is the same minus a warning it cannot need yet.
-			let readyWarning: string | undefined;
-			// The connection test's timed line (PROV-03). Its status line goes to the chat, which this overlay covers, so
-			// the ready step repeats it.
-			let lastCheck: ProviderCheck | undefined;
-			// The line a Claude Pro/Max sign-in ended on ("Signed in with your Claude Max plan. Using Claude Sonnet 5.5."),
-			// repeated on the last step for the same reason.
-			let claudePlanLine: string | undefined;
-			// Read from the account file rather than remembered, so the row is right however the machine got signed in.
-			const relayAccountRow = () => {
-				const account = loadRelayAccount();
-				return {
-					label: "Relay account",
-					value: account
-						? account.githubLogin
-							? `@${account.githubLogin}`
-							: "signed in"
-						: relayProblem
-							? `not signed in. ${relayProblem} /account login tries again.`
-							: "not signed in; /account login signs in later",
-				};
-			};
-			const summariseRows = (): OnboardingReadySummary => {
-				const model = this.getCurrentModel();
-				const providers = [...this.connectionConfiguredProviders];
-				return {
-					rows: [
-						{ label: "provider", value: providers.length > 0 ? providers.join(", ") : "none" },
-						...(claudePlanLine ? [{ label: "Claude", value: claudePlanLine }] : []),
-						...(lastCheck && !claudePlanLine
-							? [{ label: "test", value: `${lastCheck.provider}: ${providerCheckResult(lastCheck)}` }]
-							: []),
-						{ label: "model", value: model ? modelNameWithProvider(model) : "not selected" },
-						...(capLine ? [{ label: "spend cap", value: capLine }] : []),
-						relayAccountRow(),
-						{ label: "config", value: getAgentDir() },
-					],
-					...(readyWarning ? { warning: readyWarning } : {}),
-				};
-			};
-			const summarise = async (): Promise<OnboardingReadySummary> => {
-				readyWarning = await getAnthropicSubscriptionTokenWarning(this.modelRegistry, this.getCurrentModel());
-				// Resumed on the last screen, the cap was answered by an earlier start: the file says what it was.
-				if (capLine === undefined) {
-					const policy = await readOrgPolicy().catch(() => undefined);
-					if (policy?.maxUsdPerTask !== undefined && policy.maxUsdPerDay !== undefined) {
-						capLine = `${describeSpendCap({ perTaskUsd: policy.maxUsdPerTask, perDayUsd: policy.maxUsdPerDay })} (${orgPolicyPath()})`;
-					}
-				}
-				return summariseRows();
-			};
-			// The spend cap proposed is policies.json's own where it has one, so Enter never changes a cap set on purpose.
-			const proposeSpendCap = async (): Promise<SpendCap> => {
-				try {
-					return proposedSpendCap(await readOrgPolicy());
-				} catch (error) {
-					menu.showSpendCapProblem(error instanceof Error ? error.message : String(error));
-					return FIRST_RUN_SPEND_CAP;
-				}
-			};
-			let proposal: SpendCap = FIRST_RUN_SPEND_CAP;
 			const goTo = (step: OnboardingStep) => {
 				lastStep = step;
 				this.rememberOnboardingStep(step);
 				countStep(step);
 				menu.setActiveStep(step);
-				if (step === "cap") {
-					void proposeSpendCap().then((cap) => {
-						proposal = cap;
-						if (!settled) menu.setSpendCapProposal(cap);
-					});
-				}
-				if (step === "ready") {
-					void summarise().then((summary) => {
-						if (!settled) menu.updateReadySummary(summary);
-					});
-				}
 			};
 
-			/** A sign-in or a key that worked: on to choosing a model among what it brought. */
+			/** The model is ready: the Relay account follows when it comes last (sign in first off), else first run is done. */
+			const afterModel = () => {
+				if (settled) return;
+				menu.markStepComplete("connect");
+				menu.markStepComplete("choose");
+				const next = nextOnboardingStep(steps, "choose");
+				if (next) goTo(next);
+				else finish("completed");
+			};
+			/**
+			 * The AI is connected: its recommended model is taken unless the model in use already runs on it, so nobody is
+			 * asked to choose. Only when neither is there does the model list open.
+			 */
+			const chooseFor = async (providerId: string | undefined) => {
+				const current = this.getCurrentModel();
+				if (current && (providerId === undefined || current.provider === providerId)) {
+					if (this.isModelProviderConfigured(current)) {
+						afterModel();
+						return;
+					}
+				}
+				const catalog = this.getCachedModelCandidates();
+				const own = providerId ? new Set([providerId]) : this.connectionConfiguredProviders;
+				const pick =
+					getRecommendedModels(own, catalog)[0] ??
+					getRecommendedModels(this.connectionConfiguredProviders, catalog)[0];
+				if (pick) {
+					try {
+						await this.completeModelSelection(pick);
+						if (!settled) afterModel();
+						return;
+					} catch (error) {
+						if (!settled) this.showError(error instanceof Error ? error.message : String(error));
+					}
+				}
+				if (settled) return;
+				menu.updateModels(
+					this.getCurrentModel(),
+					getRecommendedModels(this.connectionConfiguredProviders, catalog),
+					this.connectionConfiguredProviders,
+				);
+				goTo("choose");
+			};
+
+			/** A sign-in or a key that worked: on to its model. */
 			const connected = (result: AuthenticationResult) => {
 				if (settled) return;
 				// Reclaim focus before anything else: the sign-in mounts its own
@@ -2362,24 +2391,18 @@ export class InteractiveMode {
 				menu.refreshAuthentication();
 				if (result.status !== "success") return;
 				providerConnected = true;
-				if (result.check) lastCheck = result.check;
-				menu.markStepComplete("connect");
-				if (result.providerId === CLAUDE_PLAN_PROVIDER && result.message) {
-					claudePlanLine = result.message;
-					// The sign-in already chose the model (Claude Sonnet 5.5 when there was none that runs): nothing to ask.
+				if (result.providerId === CLAUDE_PLAN_PROVIDER) {
+					const found = this.firstRunFound;
+					connectedName = found?.kind === "claude-plan" ? foundAiName(found) : "Claude";
+					// The sign-in already chose the model (Claude Sonnet 5.5 when there was none that runs).
 					if (this.getCurrentModel()?.provider === CLAUDE_PLAN_PROVIDER) {
-						menu.markStepComplete("choose");
-						goTo(capAnswered ? "ready" : "cap");
+						afterModel();
 						return;
 					}
+				} else {
+					connectedName = result.providerName;
 				}
-				const catalog = this.getCachedModelCandidates();
-				menu.updateModels(
-					this.getCurrentModel(),
-					getRecommendedModels(this.connectionConfiguredProviders, catalog),
-					this.connectionConfiguredProviders,
-				);
-				goTo("choose");
+				void chooseFor(result.providerId);
 			};
 			const failed = (error: unknown) => {
 				handle?.focus();
@@ -2411,7 +2434,7 @@ export class InteractiveMode {
 					.runLogin({
 						authType: "api_key",
 						modelProvidersOnly: true,
-						title: "Sign in with an API key",
+						title: "Connect AI with an API key",
 						subtitle: `A key ${API_KEY_ROW.detail}, not a subscription. Choose whose key it is.`,
 					})
 					.then((result) => {
@@ -2423,20 +2446,31 @@ export class InteractiveMode {
 						failed(error);
 					});
 			};
-			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. It is optional, so Skip, Esc, Cancel and a sign-in that finishes all go on
-			   to the last step. A sign-in that fails stays on its screen, which says why and offers Try again (or a new code)
-			   beside Skip for now: a code that ran out while the person was in the browser is fixed with one key, not by
-			   finding /account login later. Only back and the interrupt key go anywhere else, as on every step.
-			   With sign in first (D-81) the step comes first and the same choices go on to connecting a model, or straight
-			   to choosing one when a provider is already there; the first new prompt then waits for the sign-in. */
-			const afterRelay = () => {
-				const next = nextOnboardingStep(steps, "relay") ?? "ready";
-				if (next === "connect" && this.connectionConfiguredProviders.size > 0) {
-					menu.markStepComplete("connect");
-					goTo("choose");
+			/** "Enter use it": the sign-in first run already has for what was found, or nothing to sign in to for a key. */
+			const useFound = (found: FoundAi) => {
+				if (settled) return;
+				if (found.kind === "claude-plan" && claudePlanOption) {
+					connect(claudePlanOption);
 					return;
 				}
-				goTo(next);
+				if (found.kind === "chatgpt" && found.source === "codex" && chatgptOption) {
+					connect(chatgptOption);
+					return;
+				}
+				const providerId = found.kind === "key" ? found.provider : "openai-codex";
+				providerConnected = true;
+				connectedName = found.kind === "key" ? found.providerName : "ChatGPT";
+				void chooseFor(providerId);
+			};
+
+			/* THE RELAY ACCOUNT STEP NEVER BLOCKS. Not now, Esc, Cancel and a sign-in that finishes all go on. A sign-in
+			   that fails stays on its screen, which says why and offers Try again (or a new code) beside Not now: a code
+			   that ran out while the person was in the browser is fixed with one key. Only back and the interrupt key go
+			   anywhere else, as on every step. First (D-81), the first new thing started then waits for the sign-in. */
+			const afterRelay = () => {
+				const next = nextOnboardingStep(steps, "relay");
+				if (next) goTo(next);
+				else finish("completed");
 			};
 			const relayState = (state: RelaySignInState) => {
 				if (settled) return;
@@ -2449,7 +2483,7 @@ export class InteractiveMode {
 					relayProblem = state.message;
 				}
 			};
-			const relayAction = (action: RelaySignInAction) => {
+			const relayAction = (action: RelaySignInAction, provider?: SignInProvider) => {
 				if (settled) return;
 				switch (action) {
 					case "sign-in":
@@ -2461,7 +2495,7 @@ export class InteractiveMode {
 							},
 							"first-run",
 						);
-						void relayDriver.start();
+						void relayDriver.start(provider);
 						return;
 					case "open-browser":
 						relayDriver?.openVerificationPage();
@@ -2475,33 +2509,6 @@ export class InteractiveMode {
 						afterRelay();
 						return;
 				}
-			};
-			const saveSpendCap = async (answer: string) => {
-				const parsed = parseSpendCapAnswer(answer, proposal);
-				if (parsed.kind === "invalid") {
-					menu.showSpendCapProblem(parsed.message);
-					return;
-				}
-				if (parsed.kind === "none") {
-					capLine = "none";
-				} else {
-					try {
-						await writeSpendCeilings({
-							maxUsdPerTask: parsed.cap.perTaskUsd,
-							maxUsdPerDay: parsed.cap.perDayUsd,
-						});
-					} catch (error) {
-						menu.showSpendCapProblem(
-							`The spend cap was not saved: ${error instanceof Error ? error.message : String(error)} Type none to go on without one.`,
-						);
-						return;
-					}
-					capLine = `${describeSpendCap(parsed.cap)} (${orgPolicyPath()})`;
-				}
-				if (settled) return;
-				capAnswered = true;
-				menu.markStepComplete("cap");
-				goTo(nextOnboardingStep(steps, "cap") ?? "ready");
 			};
 
 			menu = new OnboardingMenuComponent({
@@ -2517,7 +2524,6 @@ export class InteractiveMode {
 				allAvailableModels: this.getCachedModelCandidates(),
 				configuredProviders: this.connectionConfiguredProviders,
 				currentModel: this.getCurrentModel(),
-				readySummary: summariseRows(),
 				steps,
 				...(relayFirst ? { signInFirst: true } : {}),
 				initialStep,
@@ -2526,8 +2532,8 @@ export class InteractiveMode {
 				requestRender: () => this.ui.requestRender(),
 				onSelectProvider: connect,
 				onApiKey: connectWithKey,
-				onSkip: () => finish("not_now"),
 				...(claudePlanOption ? { onClaudePlan: () => connect(claudePlanOption) } : {}),
+				onUseFound: useFound,
 				...(noBrowser ? { noBrowserSubtitle: noBrowserLead(noBrowser) } : {}),
 				onSelectModel: (model) => {
 					void (async () => {
@@ -2538,45 +2544,101 @@ export class InteractiveMode {
 							if (!ready || settled) return;
 							await this.completeModelSelection(model);
 							if (settled) return;
-							menu.markStepComplete("choose");
-							goTo(capAnswered ? "ready" : "cap");
+							afterModel();
 						} catch (error) {
 							failed(error);
 						}
 					})();
 				},
-				onSpendCap: (answer) => {
-					void saveSpendCap(answer);
-				},
 				onRelayAction: relayAction,
 				relayOpenBrowser: noBrowser === undefined,
-				onReadyChoice: (choice) => {
-					if (choice === "Change model") {
-						goTo("choose");
-						return;
-					}
-					menu.markStepComplete("ready");
-					finish("completed");
-				},
 				onBack: () => {
 					if (lastStep === "choose") goTo("connect");
-					else if (lastStep === "cap") goTo("choose");
 					else if (lastStep === "connect" && relayFirst) goTo("relay");
 					else if (lastStep === "relay") {
 						// Back from a sign-in in flight stops it; the step opens on its first screen again. First, there is
 						// nothing before it.
 						relayDriver?.cancel();
-						if (!relayFirst) goTo("cap");
-					} else if (lastStep === "ready") goTo(previousOnboardingStep(steps, "ready") ?? "cap");
+						if (!relayFirst) goTo("connect");
+					}
 				},
 				onCancel: () => finish("not_now"),
 				onLeave: () => finish("left"),
 			});
-			// Opened on a later step (resumed): what that step shows is read now, as goTo would.
-			if (initialStep === "cap" || initialStep === "ready") goTo(initialStep);
+			// Look at this computer for an AI it already has, now, so the answer is there when Connect AI opens: the
+			// person is usually still in the browser signing in to Relay.
+			void this.findFirstRunAi(claudePlanOption !== undefined).then((found) => {
+				this.firstRunFound = found;
+				if (!settled) menu.setFound(found);
+			});
 			// Last statement: the overlay must mount synchronously (ENG-4658).
 			handle = this.showFullPaneOverlay(menu, 96);
 		});
+	}
+
+	/**
+	 * Connect AI's lookup (core/found-ai.ts): Claude Code signed in with a Claude account while the route is on, a
+	 * ChatGPT sign-in (Relay's or Codex's), or a key in the environment. Five seconds at most for Claude; never throws.
+	 */
+	private async findFirstRunAi(claudePlanActive: boolean): Promise<FoundAi | undefined> {
+		const providers = [...this.connectionConfiguredProviders];
+		const environmentKeys = providers.flatMap((provider) => {
+			const status = this.modelRegistry.getProviderAuthStatus(provider);
+			if (status.source !== "environment") return [];
+			return [
+				{
+					provider,
+					providerName: this.modelRegistry.getProviderDisplayName(provider),
+					...(status.label ? { envVar: status.label } : {}),
+				},
+			];
+		});
+		const chatgptInRelay =
+			this.connectionConfiguredProviders.has("openai-codex") &&
+			this.modelRegistry.getProviderAuthStatus("openai-codex").source === "stored";
+		return findExistingAi({
+			claudePlanActive,
+			claudeLogin: () => claudeLoginOnThisComputer(),
+			chatgptInRelay,
+			codexSignedIn: () => codexLoginExists(),
+			environmentKeys,
+		}).catch(() => undefined);
+	}
+
+	/**
+	 * The end of first run, in the chat: "✓ Connected: Claude Max · Claude Sonnet 5.5", then a first task from this
+	 * repository (first-task.ts). A number picks one and runs it as a queue task here; anything typed is a prompt.
+	 */
+	private offerFirstTask(): void {
+		if (this.firstRunConnectedLine) {
+			this.chatContainer.addChild(new Spacer(1));
+			this.chatContainer.addChild(
+				new Text(`${theme.fg("success", "✓")} ${theme.fg("text", this.firstRunConnectedLine)}`, 1, 0),
+			);
+		}
+		this.firstTask = new FirstTaskController({
+			container: this.chatContainer,
+			requestRender: () => this.ui.requestRender(),
+			focus: (component) => {
+				this.ui.setFocus(component);
+				this.ui.requestRender();
+			},
+			focusEditor: () => this.focusEditor(),
+			typeIntoEditor: (key) => {
+				this.focusEditor();
+				this.editor.handleInput(key);
+			},
+			cwd: this.getCurrentCwd(),
+			supervisorHome: path.join(getAgentDir(), "supervisor"),
+			perTaskUsd: () =>
+				readOrgPolicy().then(
+					(policy) => policy.maxUsdPerTask,
+					() => undefined,
+				),
+			// The queue's own run, attached to this terminal (D-64): it stops, handing its attempt back, when Relay closes.
+			startRun: (input) => startUnattendedRun({ ...input, attachedTo: process.pid }),
+		});
+		void this.firstTask.offer();
 	}
 
 	/** One definition of the sign-in ports, so every sign-in polls the same way. */
@@ -6004,6 +6066,17 @@ export class InteractiveMode {
 					return;
 				}
 
+				// D-81 (amended 24 Oct 2026): a number picks one of first run's first tasks, run as a queue task in this chat.
+				// Starting it is new work, so it waits for the sign-in like a prompt. Anything else puts the offer aside.
+				if (this.firstTask?.isPick(text)) {
+					const pick = () => this.firstTask?.pick(text) ?? Promise.resolve();
+					this.editor.addToHistory?.(text);
+					this.editor.setText("");
+					if (this.spendGate?.submitPrompt(text, undefined, pick)) return;
+					await pick();
+					return;
+				}
+
 				// D-71: past $20 of work without a sign-in, a new prompt is saved and waits for one. The commands above (signing
 				// in, help, settings, quitting) still work.
 				if (this.spendGate?.submitPrompt(text, this.collectImagesFor(text))) {
@@ -7118,8 +7191,8 @@ export class InteractiveMode {
 		const depthLabel = formatAgentDepthLabel(this.options.sessionDepth, hasChildren);
 		const shortcutsHint = this.getShortcutsTrayHint();
 		const agentsHint = this.getAgentsViewTrayHint();
-		// Stable order: nav hint, model, thinking level, then context usage on the right.
-		return [agentsHint, depthLabel, modelLabel, shortcutsHint]
+		// Stable order: nav hint, model, thinking level, the spend cap, then context usage on the right.
+		return [agentsHint, depthLabel, modelLabel, this.spendCapLabel, shortcutsHint]
 			.filter((label): label is string => label !== undefined)
 			.join(" · ");
 	}
