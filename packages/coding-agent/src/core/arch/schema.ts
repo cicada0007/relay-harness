@@ -444,6 +444,12 @@ export const RelayArchSchema = Type.Object(
 						minimum: 1,
 						description: `${SET_HERE} How much of each attempt's diff the verifier's model calls read (D-99).`,
 					}),
+					sandboxCheckUsd: Type.Optional(
+						Type.Number({
+							exclusiveMinimum: 0,
+							description: `${SET_HERE} What one check in a sandbox that bills by the second is held at before it runs, until the check machine has run one (D-99, amended 25 Oct 2026). A relay.arch from before it has none.`,
+						}),
+					),
 				},
 				{
 					additionalProperties: false,

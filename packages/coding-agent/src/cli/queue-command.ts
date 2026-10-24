@@ -1930,6 +1930,8 @@ async function runForeground(
 						}
 					: {}),
 				...(checkRunner ? { checkRunner } : {}),
+				// D-99, amended: the verifier runs on the person's own runner only where it runs one command per run.
+				...(blueprint.runner ? { ownRunner: { kind: blueprint.runner.kind, used: ownRunner?.used === true } } : {}),
 				worktreesDir: join(dir, "worktrees"),
 				...(services.settingsManager.getMetaAttempts() === undefined
 					? {}

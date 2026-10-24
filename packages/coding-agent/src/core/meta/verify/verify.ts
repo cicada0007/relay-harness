@@ -21,21 +21,51 @@
  * Every model call goes through Relay's own model layer on the tier relay.arch names (strong), and every call and check
  * machine counts against what the task's budget leaves after its arms; a check that does not fit is recorded as not
  * run, with why (`budget.ts`). Behind `RELAY_META_VERIFY` (`switch.ts`): off, the arm runner's stand-in picks.
+ *
+ * Amended 25 Oct 2026 (D-99):
+ * - **The reproducing test goes into the change.** A test that failed on the base and passes on the picked attempt is
+ *   laid into the change handed over, when that attempt has no file of its own at its path, the blueprint's scope lets
+ *   a task change it, and the project's checks still pass with it in (`addTests`); the proof says so.
+ * - **A wrong reproducing test cannot veto everything.** When every attempt fails a test while one passes every project
+ *   check and meets every requirement, the test is taken to be wrong itself (`findSuspects`): it is said why, it counts
+ *   for nothing in the pick or the repair, and it is not added to the change.
+ * - **A worse repair never stands.** The repair works in a copy of the attempt's worktree (D-98's `repairArm`), so the
+ *   attempt as it first finished is still there; the repaired one replaces it only when it does at least as well
+ *   (`atLeastAsGood`), and `PickResult.repairTry` says which stands.
+ * - **The repair's cost is counted once.** It is in `PickResult.costUsd`, unless the repaired attempt is the one handed
+ *   over, when it is in `repairedAttempt.costUsd`.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { andList, type CheckRunner, commandSucceeded, LocalCheckRunner, type QueueCommands } from "@relay/supervisor";
+import {
+	andList,
+	type CheckRunner,
+	checkScope,
+	commandSucceeded,
+	DEFAULT_SCOPE_ALLOW,
+	DEFAULT_SCOPE_DENY,
+	LocalCheckRunner,
+	type QueueCommands,
+} from "@relay/supervisor";
 import { RELAY_ARCH } from "../../arch/relay-arch.generated.js";
 import type { RelayArchVerify } from "../../arch/schema.js";
 import type { DeciderCall } from "../../queue/decider.js";
 import { describeTaskDiff } from "../../queue/request-check.js";
-import type { FinishedAttempt, MetaTask, PickResult, TaskProfile, VerifierCheck, Verify } from "../types.js";
+import type {
+	FinishedAttempt,
+	MetaTask,
+	PickResult,
+	ReproducingTest,
+	TaskProfile,
+	VerifierCheck,
+	Verify,
+} from "../types.js";
 import { VerifyBudget, worstCallUsd } from "./budget.js";
-import { ask, cut, type VerifyContext } from "./context.js";
-import { changedLines, diffPath, ensureCommitIn, snapshotCommit } from "./git.js";
-import { ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
+import { ask, type CheckMachineInfo, cut, type VerifyContext } from "./context.js";
+import { changedLines, diffPath, ensureCommitIn, overlayCommit, readAtCommit, snapshotCommit } from "./git.js";
+import { checkEstimateUsd, ending, outputOf, placeOf, runClean, runOf } from "./machine.js";
 import {
 	ATTEMPT_BUDGET_CHARS,
 	checkPick,
@@ -57,9 +87,9 @@ import { armLabel, checkPhrase } from "./words.js";
 /**
  * Sends a close attempt back to its arm once, with the checks it failed, and resolves to the attempt as the arm left it
  * then (D-98 supplies it). Its `costUsd` is the attempt's whole cost, the first run and the repair together, and it may
- * spend at most `budgetUsd` more. It should work in a copy of the attempt's worktree and leave the first one as it was:
- * then, when the repair does no better, the attempt as it first finished still stands. A repair made in the same
- * worktree is always the one that stands, since the first result is gone.
+ * spend at most `budgetUsd` more. It works in a copy of the attempt's worktree and leaves the first one as it was
+ * (D-98's `repairArm`, amended 25 Oct 2026): then, when the repair does no better, the attempt as it first finished
+ * still stands. A repair made in the same worktree is always the one that stands, since the first result is gone.
  */
 export type RepairAttempt = (
 	attempt: FinishedAttempt,
@@ -71,11 +101,14 @@ export interface VerifyOptions {
 	/** The verifier's model: the run's model for relay.arch's `verify.tier` (strong), with the registry it is asked through. */
 	call: DeciderCall;
 	/**
-	 * The check machine: the queue's clean checkout or its E2B sandbox runner (D-50, D-89). Without one, a clean checkout
-	 * of each commit beside the repository. Never the person's own runner (D-69): it reports one run for every command,
-	 * and a GitHub Actions runner pushes the branch it checks.
+	 * The check machine: the queue's clean checkout or its E2B sandbox runner (D-50, D-89), or the person's own runner
+	 * over ssh, one command per run (D-69, `verifierMachine`). Without one, a clean checkout of each commit beside the
+	 * repository. Never a runner command or a GitHub Actions workflow: they give one verdict for every command, and the
+	 * workflow pushes a branch for what it checks.
 	 */
 	runner?: CheckRunner;
+	/** What is known of the check machine: whether it bills, whether each command is a run of its own, and why it is used. */
+	machine?: CheckMachineInfo;
 	/** The queue's own commands: how a clean copy is prepared (initialize, maintenance, services) and its gates. */
 	commands?: QueueCommands;
 	/** Where the default check machine puts its clean checkouts. Without one, a folder of its own, removed after. */
@@ -106,6 +139,10 @@ interface Verified {
 	diff: string;
 	/** Lines its change adds and removes, a harness's notes and lock files left out. */
 	lines: number;
+	/** The commit its checks ran on, when its change could be made into one. */
+	head?: string;
+	/** The reproducing tests taken to be wrong, by name, which count for nothing: one map for every attempt of a task. */
+	suspect: ReadonlyMap<string, string>;
 }
 
 /** Where a verified attempt stands. */
@@ -160,6 +197,7 @@ async function verifyAttempts(
 		profile,
 		call: { ...options.call, ...(signal ? { signal } : {}) },
 		runner,
+		machine: options.machine ?? {},
 		commands: options.commands ?? EMPTY_COMMANDS,
 		rules,
 		budget,
@@ -184,26 +222,37 @@ async function verifyAttempts(
 		const reproduction = await prepareReproduction(ctx, attempts);
 		for (const note of reproduction.notes) log(`${task.id} ${note}`);
 		const requirements = await listRequirements(ctx);
+		const suspect = new Map<string, string>();
 		const verified = await mapLimit(candidates, options.concurrency ?? DEFAULT_CONCURRENCY, (attempt) =>
-			checkAttempt(ctx, attempt, reproduction, requirements),
+			checkAttempt(ctx, attempt, reproduction, requirements, suspect),
 		);
 		await addReviews(ctx, verified);
+		findSuspects(verified, reproduction.tests, suspect);
 
 		const notes = [...reproduction.notes];
+		if (ctx.machine.note && profile.runnable.ok) {
+			notes.push(ctx.machine.note);
+			log(`${task.id} ${ctx.machine.note}`);
+		}
 		let repaired: Verified | undefined;
 		let repairUsd = 0;
+		let repairTry: PickResult["repairTry"];
 		const close = repairCandidate(verified, rules);
 		if (close && options.repair) {
-			// Room is kept for checking the repaired attempt again: its requirement check and its review.
+			// Room is kept for checking the repaired attempt again: its requirement check and its review, and its runs on
+			// the check machine at what one is expected to cost there.
+			const runs =
+				(ctx.machine.onePerRun ? projectGates(profile, ctx.commands).length : 1) + reproduction.tests.length;
 			const recheck =
-				2 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2);
+				2 * worstCallUsd(ctx.call.model, rules.diffChars + RECHECK_PROMPT_CHARS, RECHECK_MAX_TOKENS, 2) +
+				runs * checkEstimateUsd(ctx);
 			const refused = budget.refusal(recheck);
 			if (refused) {
 				notes.push(
 					`${close.attempt.arm.id} was close, but got no repair try, as checking it again ${refused.replace(/^it /u, "")}.`,
 				);
 			} else {
-				const failures = standingOf(close.checks).failures;
+				const failures = standingOf(counted(close)).failures;
 				const id = close.attempt.arm.id;
 				try {
 					const next = await options.repair(close.attempt, failures, {
@@ -211,22 +260,25 @@ async function verifyAttempts(
 						...(signal ? { signal } : {}),
 					});
 					signal?.throwIfAborted();
-					// What the repair spent is the arm's (it is in the repaired attempt's cost), and counts against the task.
-					repairUsd = Math.max(0, next.costUsd - close.attempt.costUsd);
+					// What the repair spent counts against the task; it is the arm's when its result is handed over.
+					repairUsd = Math.max(0, finiteUsd(next.costUsd) - finiteUsd(close.attempt.costUsd));
 					budget.spend(repairUsd);
-					const again = await checkAttempt(ctx, next, reproduction, requirements);
+					const again = await checkAttempt(ctx, next, reproduction, requirements, suspect);
 					await addReviews(ctx, [again]);
-					const better = !pickable(close) || (pickable(again) && byEvidence(again, close) <= 0);
-					const stands = next.worktree === close.attempt.worktree || better;
+					// A repair in a copy leaves the first attempt as it was, so the better of the two stands.
+					const stands = next.worktree === close.attempt.worktree || atLeastAsGood(again, close);
 					if (stands) {
 						verified[verified.indexOf(close)] = again;
 						repaired = again;
+						// The repaired attempt may pass a test every attempt failed before, which then counts again.
+						findSuspects(verified, reproduction.tests, suspect);
 					}
+					repairTry = { armId: id, attempt: next, stands, costUsd: repairUsd };
 					notes.push(
 						`${id} ${failurePhrases(failures)}, so it was given the failures and one more try${
 							!stands
 								? ", which did no better, so the attempt as it first finished stands"
-								: standingOf(again.checks).failures.length === 0
+								: standingOf(counted(again)).failures.length === 0
 									? ", after which it fails no check"
 									: ""
 						}.`,
@@ -240,8 +292,14 @@ async function verifyAttempts(
 			}
 		}
 
+		for (const [name, why] of suspect) notes.push(suspectSentence(name, why));
 		const choice = await choose(ctx, verified);
 		const picked = choice.picked;
+		const placed: Placed = picked
+			? await addTests(ctx, picked, reproduction.tests)
+			: { inChange: new Map(), notes: [] };
+		notes.push(...placed.notes);
+		const handedOver = picked !== undefined && picked === repaired;
 		const result: PickResult = {
 			picked: picked ? picked.attempt.arm.id : null,
 			checks: Object.fromEntries(
@@ -250,12 +308,22 @@ async function verifyAttempts(
 					verified.find((entry) => entry.attempt.arm.id === attempt.arm.id)?.checks ?? [],
 				]),
 			),
-			repaired: picked !== undefined && picked === repaired,
+			repaired: handedOver,
 			reason: reasonFor(attempts, verified, choice, notes),
-			// A repair that stands is in its attempt's cost; one that did not stand is part of what verifying cost.
-			costUsd: budget.spent - (repaired ? repairUsd : 0),
-			...(picked && picked === repaired ? { repairedAttempt: picked.attempt } : {}),
-			...(reproduction.tests.length > 0 ? { reproducingTests: reproduction.tests } : {}),
+			// The repair is in its attempt's cost when that attempt is handed over; otherwise it is part of what verifying
+			// cost, whether it stood or not, so it is counted once and never lost.
+			costUsd: budget.spent - (handedOver ? repairUsd : 0),
+			...(picked && handedOver ? { repairedAttempt: picked.attempt } : {}),
+			...(reproduction.tests.length > 0
+				? {
+						reproducingTests: reproduction.tests.map((test) => {
+							const why = suspect.get(reproducingTestName(test));
+							const inChange = placed.inChange.get(test);
+							return { ...test, ...(inChange ? { inChange } : {}), ...(why ? { suspect: why } : {}) };
+						}),
+					}
+				: {}),
+			...(repairTry ? { repairTry } : {}),
 		};
 		log(`${task.id} ${result.reason}`);
 		return result;
@@ -279,9 +347,10 @@ async function checkAttempt(
 	attempt: FinishedAttempt,
 	reproduction: Reproduction,
 	requirements: Requirements,
+	suspect: ReadonlyMap<string, string>,
 ): Promise<Verified> {
 	try {
-		return await checkAttemptFully(ctx, attempt, reproduction, requirements);
+		return await checkAttemptFully(ctx, attempt, reproduction, requirements, suspect);
 	} catch (error) {
 		ctx.signal?.throwIfAborted();
 		return {
@@ -296,6 +365,7 @@ async function checkAttempt(
 			],
 			diff: stripNoise(attempt.diff),
 			lines: changedLines(stripNoise(attempt.diff)),
+			suspect,
 		};
 	}
 }
@@ -305,6 +375,7 @@ async function checkAttemptFully(
 	attempt: FinishedAttempt,
 	reproduction: Reproduction,
 	requirements: Requirements,
+	suspect: ReadonlyMap<string, string>,
 ): Promise<Verified> {
 	const id = attempt.arm.id;
 	let head: string | undefined;
@@ -317,7 +388,7 @@ async function checkAttemptFully(
 		head = undefined;
 		why = `its change could not be made into a commit to check: ${error instanceof Error ? error.message : String(error)}`;
 	}
-	const project = await projectChecks(ctx, id, head, why);
+	const project = await projectChecks(ctx, `${id}-checks`, head, why);
 	const reproduce: VerifierCheck[] = [];
 	for (const [index, test] of reproduction.tests.entries()) {
 		reproduce.push(
@@ -333,6 +404,8 @@ async function checkAttemptFully(
 		checks: [...reproduce, ...project, ...judged],
 		diff,
 		lines: changedLines(stripNoise(attempt.diff)),
+		...(head ? { head } : {}),
+		suspect,
 	};
 }
 
@@ -341,9 +414,13 @@ export function projectGates(profile: TaskProfile, commands: QueueCommands): str
 	return [...new Set([...profile.runnable.checks, ...commands.gates].map((gate) => gate.trim()).filter(Boolean))];
 }
 
+/**
+ * The project's checks on a clean copy of `head`, each once, in order; ones after the first that fails do not run. On a
+ * machine where each command is a run of its own (the person's runner over ssh), each is its own run, `<label>1`, ...
+ */
 async function projectChecks(
 	ctx: VerifyContext,
-	id: string,
+	label: string,
 	head: string | undefined,
 	why: string,
 ): Promise<VerifierCheck[]> {
@@ -365,30 +442,65 @@ async function projectChecks(
 	const named = (gate: string) => `\`${gate}\``;
 	if (!head)
 		return gates.map((gate) => ({ name: named(gate), kind: "project", passed: null, detail: `not run: ${why}` }));
-	const run = await runClean(ctx, `${id}-checks`, head, gates);
-	if (!run.ran) {
-		return gates.map((gate, index) => ({
-			name: named(gate),
-			kind: "project",
-			// A copy that cannot be prepared fails the first check, as the queue counts it; the rest do not run.
-			passed: run.preparationFailed && index === 0 ? false : null,
-			detail: run.preparationFailed && index > 0 ? `not run: ${run.why}` : run.why,
-		}));
-	}
-	const place = placeOf(run.result);
-	return gates.map((gate): VerifierCheck => {
-		const result = runOf(run.result, gate, gates);
-		if (!result) {
-			return { name: named(gate), kind: "project", passed: null, detail: "not run: a check before it failed" };
+	const groups = ctx.machine.onePerRun ? gates.map((gate) => [gate]) : [gates];
+	const checks: VerifierCheck[] = [];
+	/** Why the checks still to come do not run, once one has failed or could not run. */
+	let stop: string | undefined;
+	for (const [number, group] of groups.entries()) {
+		if (stop !== undefined) {
+			const rest = stop;
+			checks.push(
+				...group.map(
+					(gate): VerifierCheck => ({
+						name: named(gate),
+						kind: "project",
+						passed: null,
+						detail: `not run: ${rest}`,
+					}),
+				),
+			);
+			continue;
 		}
-		const passed = commandSucceeded(result);
-		return {
-			name: named(gate),
-			kind: "project",
-			passed,
-			detail: passed ? `passed in ${place}` : `${ending(result)} in ${place}:\n${outputOf(result)}`,
-		};
-	});
+		const run = await runClean(ctx, groups.length === 1 ? label : `${label}${number + 1}`, head, group);
+		if (!run.ran) {
+			checks.push(
+				...group.map(
+					(gate, index): VerifierCheck => ({
+						name: named(gate),
+						kind: "project",
+						// A copy that cannot be prepared fails the first check, as the queue counts it; the rest do not run.
+						passed: run.preparationFailed && index === 0 ? false : null,
+						detail: run.preparationFailed && index > 0 ? `not run: ${run.why}` : run.why,
+					}),
+				),
+			);
+			stop = run.why;
+			continue;
+		}
+		const place = placeOf(run.result);
+		for (const gate of group) {
+			const result = runOf(run.result, gate, group);
+			if (!result) {
+				checks.push({
+					name: named(gate),
+					kind: "project",
+					passed: null,
+					detail: "not run: a check before it failed",
+				});
+				stop ??= "a check before it failed";
+				continue;
+			}
+			const passed = commandSucceeded(result);
+			checks.push({
+				name: named(gate),
+				kind: "project",
+				passed,
+				detail: passed ? `passed in ${place}` : `${ending(result)} in ${place}:\n${outputOf(result)}`,
+			});
+			if (!passed) stop ??= "a check before it failed";
+		}
+	}
+	return checks;
 }
 
 /** Each attempt's review check, from one cross-review of them all. */
@@ -447,20 +559,79 @@ function standingOf(checks: readonly VerifierCheck[]): Standing {
 	};
 }
 
+/** The checks that count for an attempt: every one but a reproducing test taken to be wrong itself. */
+function counted(entry: Verified): VerifierCheck[] {
+	return entry.checks.filter((check) => check.kind !== "reproduce" || !entry.suspect.has(check.name));
+}
+
 /**
  * Whether an attempt may be handed over: no project check or reproducing test failed, and it is proven, or meets every
  * requirement and review with at least one check passed. An attempt nothing could check is never handed over.
  */
 function pickable(entry: Verified): boolean {
-	const standing = standingOf(entry.checks);
+	const standing = standingOf(counted(entry));
 	return !standing.hardFailed && (standing.proven || (standing.complete && standing.passed > 0));
 }
 
 /** Proven first, then complete, then the most checks passed. */
 function byEvidence(left: Verified, right: Verified): number {
-	const a = standingOf(left.checks);
-	const b = standingOf(right.checks);
+	const a = standingOf(counted(left));
+	const b = standingOf(counted(right));
 	return Number(b.proven) - Number(a.proven) || Number(b.complete) - Number(a.complete) || b.passed - a.passed;
+}
+
+/**
+ * Whether a repaired attempt did at least as well as the attempt as it first finished: it may be handed over when that
+ * one may, and it is no worse on the evidence and fails no more checks.
+ */
+function atLeastAsGood(next: Verified, first: Verified): boolean {
+	if (pickable(next) !== pickable(first)) return pickable(next);
+	return (
+		byEvidence(next, first) <= 0 &&
+		standingOf(counted(next)).failures.length <= standingOf(counted(first)).failures.length
+	);
+}
+
+/**
+ * The reproducing tests to take as wrong themselves (D-99, amended 25 Oct 2026): every attempt failed one, while at least
+ * one attempt passed every project check and met every requirement written from the request. `suspect` is filled with
+ * each one's name and why; a test that is not that any more is taken out.
+ */
+function findSuspects(
+	verified: readonly Verified[],
+	tests: readonly ReproducingTest[],
+	suspect: Map<string, string>,
+): void {
+	suspect.clear();
+	for (const test of tests) {
+		const name = reproducingTestName(test);
+		const failedEverywhere =
+			verified.length > 0 &&
+			verified.every((entry) =>
+				entry.checks.some((check) => check.kind === "reproduce" && check.name === name && check.passed === false),
+			);
+		if (!failedEverywhere) continue;
+		const sound = verified.find((entry) => {
+			const project = entry.checks.filter((check) => check.kind === "project");
+			const requirements = entry.checks.filter((check) => check.kind === "requirement");
+			return (
+				project.length > 0 &&
+				project.every((check) => check.passed === true) &&
+				requirements.length > 0 &&
+				requirements.every((check) => check.passed === true)
+			);
+		});
+		if (!sound) continue;
+		const project = sound.checks.filter((check) => check.kind === "project").map((check) => check.name);
+		suspect.set(
+			name,
+			`every attempt fails it, while ${sound.attempt.arm.id} passes ${andList(project)} and meets every requirement written from the request`,
+		);
+	}
+}
+
+function suspectSentence(name: string, why: string): string {
+	return `${capitalized(name)} is taken to be wrong itself: ${why}. It decides nothing, and is not added to the change.`;
 }
 
 /** The smaller change, then the cheaper attempt. */
@@ -473,10 +644,10 @@ function bySize(left: Verified, right: Verified): number {
  * few failures and at least one check passed.
  */
 function repairCandidate(verified: readonly Verified[], rules: RelayArchVerify): Verified | undefined {
-	if (verified.some((entry) => pickable(entry) && standingOf(entry.checks).failures.length === 0)) return undefined;
+	if (verified.some((entry) => pickable(entry) && standingOf(counted(entry)).failures.length === 0)) return undefined;
 	return verified
 		.filter((entry) => {
-			const standing = standingOf(entry.checks);
+			const standing = standingOf(counted(entry));
 			return standing.failures.length <= rules.repairMaxFailures && standing.passed > 0;
 		})
 		.sort((left, right) => byEvidence(left, right) || bySize(left, right))[0];
@@ -533,7 +704,7 @@ async function choose(ctx: VerifyContext, verified: readonly Verified[]): Promis
  */
 function evidenceOf(entry: Verified): string {
 	let test = 0;
-	const checks = entry.checks
+	const checks = counted(entry)
 		.filter((check) => (check.kind === "project" || check.kind === "reproduce") && check.passed !== null)
 		.map((check) => {
 			const name = check.kind === "reproduce" ? `a test that fails on the base commit (${++test})` : check.name;
@@ -557,7 +728,7 @@ function reasonFor(
 	const sentences: string[] = [];
 	const picked = choice.picked;
 	if (picked) {
-		sentences.push(`${armLabel(picked.attempt.arm)} is picked: ${standingWords(picked.checks)}.`);
+		sentences.push(`${armLabel(picked.attempt.arm)} is picked: ${standingWords(counted(picked))}.`);
 		const level = choice.level.map((entry) => entry.attempt.arm.id);
 		if (choice.how === "picker" && level.length > 0) {
 			sentences.push(
@@ -573,14 +744,14 @@ function reasonFor(
 	}
 	for (const entry of verified) {
 		if (entry === picked || choice.level.includes(entry)) continue;
-		const standing = standingOf(entry.checks);
+		const standing = standingOf(counted(entry));
 		const id = entry.attempt.arm.id;
 		sentences.push(
 			standing.failures.length > 0
 				? `${id} ${failurePhrases(standing.failures)}.`
 				: standing.proven
 					? `${id} passes fewer of the checks.`
-					: `${id} could not be proven, as ${unprovenWords(entry.checks)}.`,
+					: `${id} could not be proven, as ${unprovenWords(counted(entry))}.`,
 		);
 	}
 	for (const attempt of attempts) {
@@ -657,6 +828,116 @@ function failurePhrases(failures: readonly VerifierCheck[]): string {
 			}
 		}),
 	);
+}
+
+/** Where each reproducing test is in the change handed over, and what is said about the ones that are not. */
+interface Placed {
+	inChange: Map<ReproducingTest, "added" | "present">;
+	notes: string[];
+}
+
+/**
+ * The reproducing tests in the picked attempt's change (D-99, amended 25 Oct 2026). A test the picked attempt passes
+ * is added to the change handed over when the attempt has no file at its paths, the blueprint's scope lets a task change
+ * them, and the project's checks pass on a clean copy with it in; one whose files the attempt already has as they are
+ * is there already. A test taken to be wrong, or one the attempt did not pass, is not added, and nothing is replaced.
+ */
+async function addTests(ctx: VerifyContext, picked: Verified, tests: readonly ReproducingTest[]): Promise<Placed> {
+	const placed: Placed = { inChange: new Map(), notes: [] };
+	const id = picked.attempt.arm.id;
+	const head = picked.head;
+	const adding: ReproducingTest[] = [];
+	for (const test of tests) {
+		const name = reproducingTestName(test);
+		if (picked.suspect.has(name)) continue;
+		const check = picked.checks.find((entry) => entry.kind === "reproduce" && entry.name === name);
+		if (!head || check?.passed !== true) {
+			placed.notes.push(`${capitalized(name)} is not added to ${id}'s change, as it did not pass there.`);
+			continue;
+		}
+		const theirs = await Promise.all(
+			test.files.map((file) => readAtCommit(ctx.task.repoDir, head, file.path, ctx.signal)),
+		);
+		const own = test.files.find((file, index) => {
+			const content = theirs[index];
+			return content !== undefined && !sameText(content, file.content);
+		});
+		if (own) {
+			placed.notes.push(
+				`${capitalized(name)} is not added to ${id}'s change, as ${id} has a file of its own at ${own.path}.`,
+			);
+			continue;
+		}
+		if (theirs.every((content) => content !== undefined)) {
+			placed.inChange.set(test, "present");
+			continue;
+		}
+		const outside = checkScope(
+			test.files.map((file) => file.path),
+			ctx.commands.scope ?? { allow: [...DEFAULT_SCOPE_ALLOW], deny: [...DEFAULT_SCOPE_DENY] },
+		);
+		if (outside.length > 0) {
+			placed.notes.push(
+				`${capitalized(name)} is not added to ${id}'s change, as the blueprint's scope does not let a task change ${andList(outside.map((violation) => violation.path))}.`,
+			);
+			continue;
+		}
+		adding.push(test);
+	}
+	if (!head || adding.length === 0) return placed;
+	const names = andList(adding.map((test) => reproducingTestName(test)));
+	const Names = capitalized(names);
+	// The change handed over must still pass the project's checks with the tests in it.
+	const gates = projectGates(ctx.profile, ctx.commands);
+	let failed: string | undefined;
+	if (gates.length > 0) {
+		let commit: string | undefined;
+		try {
+			commit = await overlayCommit(
+				ctx.task.repoDir,
+				head,
+				`relay verify: ${id} with ${names}`,
+				adding.flatMap((test) => test.files),
+				ctx.signal,
+			);
+		} catch (error) {
+			ctx.signal?.throwIfAborted();
+			failed = `${adding.length === 1 ? "it" : "they"} could not be laid into the change: ${error instanceof Error ? error.message : String(error)}`;
+		}
+		if (commit) {
+			const checks = await projectChecks(ctx, `${id}-with-tests`, commit, "");
+			const failure = checks.find((check) => check.passed !== true);
+			if (failure) {
+				failed =
+					failure.passed === false
+						? `${failure.name} fails with ${adding.length === 1 ? "it" : "them"} in`
+						: `${failure.name} could not be run with ${adding.length === 1 ? "it" : "them"} in (${cut(failure.detail.replace(/^not run: /u, ""), 200)})`;
+			}
+		}
+	}
+	if (failed) {
+		placed.notes.push(`${Names} ${adding.length === 1 ? "is" : "are"} not added to ${id}'s change, as ${failed}.`);
+		return placed;
+	}
+	for (const test of adding) placed.inChange.set(test, "added");
+	placed.notes.push(
+		`${Names} ${adding.length === 1 ? "is" : "are"} added to ${id}'s change${gates.length > 0 ? `, and the project's checks pass with ${adding.length === 1 ? "it" : "them"} in` : ""}.`,
+	);
+	return placed;
+}
+
+/** Whether two files hold the same text, whatever their line endings and trailing space. */
+function sameText(left: string, right: string): boolean {
+	const plain = (text: string) => text.replace(/\r\n/gu, "\n").trimEnd();
+	return plain(left) === plain(right);
+}
+
+function capitalized(text: string): string {
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
+function finiteUsd(value: number): number {
+	return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 /** `run` over `items`, at most `limit` at once, results in order. */

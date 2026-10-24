@@ -344,12 +344,19 @@ describe("the parts' wiring (D-103)", () => {
 			expect(again?.task.maxAttempts).toBe(2);
 			expect(again?.task.budgets.usd).toBe(1.5);
 			expect(again?.retry?.failure).toContain("these checks failed");
+			// D-99, amended: the try works in a copy of the attempt, and the session is told where its work is now.
+			const copy = `${repo}-repair`;
+			expect(again?.retry?.failure).toContain(
+				`Your work so far has been copied to ${copy}, and this try works there: change files only in ${copy}, not in ${repo}, where you worked before.`,
+			);
 			expect(again?.retry?.changedFiles).toEqual(["src/expiry.js"]);
-			expect(again?.cwd).toBe(repo);
-			expect(repaired.worktree).toBe(repo);
+			expect(again?.cwd).toBe(copy);
+			expect(repaired.worktree).toBe(copy);
 			expect(repaired.costUsd).toBeCloseTo(0.6, 9);
 			expect(repaired.diff).toContain("now >= at + 60");
 			expect(repaired.ending).toBe("finished");
+			// The attempt as it first finished is still there, for the verifier to keep when the repair does worse.
+			expect(readFileSync(join(repo, "src", "expiry.js"), "utf8")).toBe(CLOSE);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -367,7 +374,7 @@ describe("the parts' wiring (D-103)", () => {
 		const prompt = armPrompt(TASK, PROFILE, arm, "/copy", "Your change was checked, and these checks failed:\n\n- x");
 		expect(prompt.startsWith("Here is a task for this repository.")).toBe(true);
 		expect(prompt).toContain(
-			"You have already worked on this task in this copy, and your change is in its working tree. Carry on from it.\n\nYour change was checked, and these checks failed:",
+			"You have already worked on this task, and your change is in this copy's working tree. Carry on from it.\n\nYour change was checked, and these checks failed:",
 		);
 		// The strategy was for the first round; the follow-up is told what failed instead.
 		expect(prompt).not.toContain("First write a test");
@@ -458,10 +465,11 @@ function answer(script: Script, system: string, user: string): unknown {
 		case REQUIREMENT_CHECK_SYSTEM_PROMPT: {
 			const count = (user.match(/^\d+\. /gmu) ?? []).length;
 			const met = (script.met ?? ((text) => text.includes(">=")))(user);
+			// Only the first requirement depends on the change; the second, that the signature stays, always holds.
 			return {
 				verdicts: Array.from({ length: count }, (_, index) => ({
 					n: index + 1,
-					verdict: met ? "met" : "not met",
+					verdict: met || index > 0 ? "met" : "not met",
 					evidence: met ? "src/expiry.js compares with >=" : "src/expiry.js still compares with >",
 				})),
 			};
@@ -809,17 +817,20 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 	});
 
 	it("sends a close attempt back once when nothing passes, and keeps it when it then passes", async () => {
-		script({ met: () => true, merge: () => true });
+		script({ merge: () => true });
 		const worker = relayWorker(undefined);
 		const result = await run(environment({ FAKE_CLAUDE_TEXT: CLOSE, FAKE_CLAUDE_FOLLOW_UP_TEXT: FIXED }), worker);
 
 		expect(result.summary.verified).toBe(1);
-		// Claude Code's first change passes the queue's checks but not the test written from the request: close, so it
-		// gets one more try in its own copy, told what failed, and its fix then passes everything.
+		// Claude Code's first change passes the queue's checks but not the test written from the request, nor the
+		// requirement it checks: close, so it gets one more try in a copy of its own copy, told what failed, and its fix
+		// then passes everything.
 		const asked = prompts();
 		expect(asked).toHaveLength(2);
-		expect(asked[1]?.cwd).toBe(asked[0]?.cwd);
-		expect(asked[1]?.prompt).toContain("You have already worked on this task in this copy");
+		expect(asked[1]?.cwd).toBe(`${asked[0]?.cwd}-repair`);
+		expect(asked[1]?.prompt).toContain(
+			"You have already worked on this task, and your change is in this copy's working tree. Carry on from it.",
+		);
 		expect(asked[1]?.prompt).toContain(
 			"Your change was checked on a clean copy of the repository, and these checks failed:",
 		);
@@ -849,5 +860,9 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 		]);
 		expect(lines[1]?.costUsd).toBeCloseTo(0.5, 9);
 		expect(result.task?.history[0]?.costUsd).toBeCloseTo(0.2 + 0.5 + systems.length * CALL_USD, 6);
+		// Both copies are gone once the attempt is over, and git keeps no note of them.
+		expect(existsSync(asked[0]?.cwd ?? "")).toBe(false);
+		expect(existsSync(asked[1]?.cwd ?? "")).toBe(false);
+		expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gmu)).toHaveLength(1);
 	});
 });

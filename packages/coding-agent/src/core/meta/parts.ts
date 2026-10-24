@@ -37,6 +37,7 @@ import type {
 	VerifierCheck,
 	Verify,
 } from "./types.js";
+import type { CheckMachineInfo } from "./verify/context.js";
 
 export { META_DEFAULT, META_ENV, metaEnabled } from "./switch.js";
 
@@ -67,11 +68,18 @@ export interface MetaContext {
 	commands?: QueueCommands;
 	/** Added by D-103. The queue's check machine: the run's own, or a clean checkout here, with its environment. */
 	checkRunner?: CheckRunner;
+	/**
+	 * Added by D-99's amendment of 25 Oct 2026. What is known of that machine for the verifier: whether it bills by the
+	 * second, whether each command is a run of its own (the person's runner over ssh), and why it is a clean checkout
+	 * here when the person chose a runner that gives one verdict for every command.
+	 */
+	checkMachine?: CheckMachineInfo;
 	/** Added by D-103. Where clean checkouts of attempts go. */
 	worktreesDir?: string;
 	/**
-	 * Added by D-103. The one repair try (D-99): the arm that made a close attempt gets one more round in its own copy,
-	 * told what failed. Its result's cost is the attempt's whole cost, the first run and the repair together.
+	 * Added by D-103. The one repair try (D-99): the arm that made a close attempt gets one more round, in a copy of its
+	 * worktree since D-99's amendment of 25 Oct 2026, told what failed. Its result's cost is the attempt's whole cost,
+	 * the first run and the repair together.
 	 */
 	repair?: (
 		attempt: FinishedAttempt,

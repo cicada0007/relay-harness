@@ -284,6 +284,7 @@ describe("the verifier's switch (D-99)", () => {
 			maxRequirements: 8,
 			repairMaxFailures: 2,
 			diffChars: 60_000,
+			sandboxCheckUsd: 0.05,
 		});
 		expect(verifyRules()).toBe(RELAY_ARCH.verify);
 		const tiers = { decider: "p/decider", strong: "p/strong", fast: "p/fast" };
@@ -512,11 +513,23 @@ describe("verify and pick (D-99)", () => {
 			["review", "review", false],
 		]);
 		expect(outcome("a2").every(([, , passed]) => passed === true)).toBe(true);
-		// Every check ran on its own clean copy: two on the base, three on each attempt.
-		expect(machine.requests).toHaveLength(8);
-		expect(new Set(machine.requests.map((request) => request.task.id)).size).toBe(8);
+		// Every check ran on its own clean copy: two on the base, three on each attempt, and the project's checks once
+		// more on a2 with the verifier's test laid in, before that test is added to the change handed over.
+		expect(machine.requests).toHaveLength(9);
+		expect(new Set(machine.requests.map((request) => request.task.id)).size).toBe(9);
 		const baseRuns = machine.requests.filter((request) => request.task.id.includes("base"));
 		expect(baseRuns.map((run) => machine.read(run.head, "src/expiry.js"))).toEqual([BUGGY, BUGGY]);
+		const withTests = machine.requests.find((request) => request.task.id.endsWith("a2-with-tests"));
+		expect(withTests?.commands.gates).toEqual(["npm test", "npm run lint"]);
+		expect(machine.read(withTests?.head ?? "", REPRO_TEST.path)).toBe(REPRO_TEST.content);
+		// The verifier's test goes into a2's change; a2's own is in it already.
+		expect(pick.reproducingTests?.map((test) => [test.by, test.inChange])).toEqual([
+			["verifier", "added"],
+			["a2", "present"],
+		]);
+		expect(pick.reason).toContain(
+			"The test written from the request is added to a2's change, and the project's checks pass with it in.",
+		);
 		// The attempt's worktree and branch are untouched.
 		expect(git(a2.worktree, "status", "--porcelain")).toContain("?? test/arm.test.js");
 		expect(git(a2.worktree, "rev-parse", "HEAD")).toBe(base);
@@ -731,8 +744,9 @@ describe("verify and pick (D-99)", () => {
 
 		const pick = await verifier(machine)(task(), PROFILE, [a1]);
 
-		expect(machine.requests).toHaveLength(3);
-		expect(pick.costUsd).toBeCloseTo(3 * 0.25 + calls.length * CALL_USD, 6);
+		// Two on the base and on the attempt, the project's checks, and those once more with the test laid in.
+		expect(machine.requests).toHaveLength(4);
+		expect(pick.costUsd).toBeCloseTo(4 * 0.25 + calls.length * CALL_USD, 6);
 	});
 
 	it("counts a copy that cannot be prepared as a failed check, not one that did not run", async () => {
@@ -831,8 +845,11 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.repairedAttempt).toBeUndefined();
 		expect(pick.checks.a1?.find((check) => check.kind === "review")?.passed).toBe(false);
 		expect(pick.reason).toContain("which did no better, so the attempt as it first finished stands.");
+		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: false, attempt: { worktree: copy } });
+		expect(pick.repairTry?.costUsd).toBeCloseTo(0.2, 9);
 		// A repair that did not stand is part of what verifying cost.
 		expect(pick.costUsd).toBeCloseTo(0.2 + calls.length * CALL_USD, 6);
+		expect(renderProof(pick, [a1])).toContain(", with a repair try that did not stand ($0.20).");
 	});
 
 	it("runs no project check where they do not run in a clean machine, and picks on what could be checked", async () => {

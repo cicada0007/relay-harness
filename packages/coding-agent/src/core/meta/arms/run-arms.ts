@@ -14,6 +14,7 @@
 
 import { join } from "node:path";
 import { SANDBOX_REPO_DIR } from "../../sandbox/check-runner.js";
+import { worktreeTree } from "../../sandbox/task-sandbox.js";
 import type {
 	ArmEnding,
 	ArmSpec,
@@ -26,7 +27,14 @@ import type {
 	RunArms,
 	TaskProfile,
 } from "../types.js";
-import { addArmWorktree, attemptDiff } from "./worktrees.js";
+import {
+	addArmWorktree,
+	attemptDiff,
+	copyArmWorktree,
+	removeArmWorktree,
+	restoreArmFiles,
+	treeOf,
+} from "./worktrees.js";
 
 /** What a harness is given to work one arm. */
 export interface ArmRunInput {
@@ -153,14 +161,21 @@ async function runArms(
 }
 
 /**
- * The verifier's one repair try for one arm (D-99, D-103): the arm that made `attempt` works one more round in its own
- * copy of the repository, told `sendBack`, held to `budgetUsd` and stopped by `signal`. A Relay arm goes on through its
- * runner, its session told what failed; Claude Code and Codex get a follow-up prompt in the same copy. The result is
- * the attempt as the arm left it then: its whole change, its steps, and its cost and time with the first round's.
- * Throws only when `signal` stops it, or when this run cannot work the arm's harness at all.
+ * The verifier's one repair try for one arm (D-99, D-103): the arm that made `attempt` works one more round, told
+ * `sendBack`, held to `budgetUsd` and stopped by `signal`. A Relay arm goes on through its runner, its session told what
+ * failed; Claude Code and Codex get a follow-up prompt. The result is the attempt as the arm left it then: its whole
+ * change, its steps, and its cost and time with the first round's.
+ *
+ * Amended 25 Oct 2026: the round works in a copy of the attempt's worktree (`repairWorktreeDir`), a new detached
+ * worktree with the attempt's files laid over the base and readied as the arm's own copy was, so the attempt as it
+ * first finished is still there for the verifier to keep when the repair does worse. A Relay session that goes on is
+ * told its work moved there; should the round change the first copy all the same, that copy is put back as it was.
+ * The copy is the result's worktree, and whoever keeps the result removes it (`removeArmWorktree`). Throws only when
+ * `signal` stops it, when the copy cannot be made or readied, or when this run cannot work the arm's harness at all;
+ * the copy is removed first.
  */
 export async function repairArm(
-	options: Pick<RunArmsOptions, "drivers" | "now" | "log">,
+	options: Pick<RunArmsOptions, "drivers" | "prepare" | "now" | "log">,
 	input: {
 		task: MetaTask;
 		profile: TaskProfile;
@@ -170,46 +185,83 @@ export async function repairArm(
 		signal: AbortSignal;
 	},
 ): Promise<FinishedAttempt> {
-	const { task, profile, attempt, sendBack, signal } = input;
+	const { task, profile, attempt, signal } = input;
 	const now = options.now ?? Date.now;
 	const startedAt = now();
 	const arm: ArmSpec = { ...attempt.arm, budgetUsd: Math.max(0, input.budgetUsd) };
 	const driver = options.drivers[arm.harness];
-	const finish = async (output: ArmRunOutput, steps: ArmStep[]): Promise<FinishedAttempt> => {
-		const diff = await attemptDiff(attempt.worktree, attempt.baseCommit).catch(() => attempt.diff);
-		return {
-			...attempt,
-			diff,
-			steps,
-			costUsd: finiteUsd(attempt.costUsd) + finiteUsd(output.costUsd),
-			durationMs: attempt.durationMs + Math.max(0, now() - startedAt),
-			ending: output.ending,
-			...(output.error ? { error: output.error } : {}),
-		};
-	};
 	if (!driver) {
 		// Not run again: the attempt stands as it was, and the verifier says the try failed.
 		throw new Error(`${HARNESS_NAMES[arm.harness]} arms cannot run in this queue run`);
 	}
-	const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : attempt.worktree, sendBack);
-	const runInput: ArmRunInput = { task, profile, arm, worktree: attempt.worktree, prompt, signal };
+	const copy = repairWorktreeDir(attempt.worktree);
+	let state: string;
+	try {
+		state = await copyArmWorktree(task.repoDir, attempt.worktree, attempt.baseCommit, copy);
+	} catch (error) {
+		await removeArmWorktree(task.repoDir, copy);
+		throw new Error(`its copy for one more try could not be made: ${messageOf(error)}`);
+	}
 	let output: ArmRunOutput;
 	let steps: ArmStep[];
 	try {
-		if (driver.followUp) {
-			output = await driver.followUp(runInput, sendBack);
-			steps = output.steps;
-		} else {
-			output = await driver.run(runInput);
-			steps = [...attempt.steps, ...output.steps];
+		if (arm.where === "local" && options.prepare) {
+			const failure = await options.prepare(copy, signal);
+			if (failure) throw new Error(`readying its copy for one more try failed: ${failure}`);
+		}
+		signal.throwIfAborted();
+		// A Relay session that goes on knows the first copy's paths: it is told where its work is now.
+		const sendBack = driver.followUp ? `${copiedText(copy, attempt.worktree)}\n\n${input.sendBack}` : input.sendBack;
+		const prompt = armPrompt(task, profile, arm, arm.where === "e2b" ? SANDBOX_REPO_DIR : copy, sendBack);
+		const runInput: ArmRunInput = { task, profile, arm, worktree: copy, prompt, signal };
+		try {
+			if (driver.followUp) {
+				output = await driver.followUp(runInput, sendBack);
+				steps = output.steps;
+			} else {
+				output = await driver.run(runInput);
+				steps = [...attempt.steps, ...output.steps];
+			}
+		} catch (error) {
+			signal.throwIfAborted();
+			output = { steps: [], costUsd: 0, ending: "failed", error: messageOf(error) };
+			steps = attempt.steps;
 		}
 	} catch (error) {
-		signal.throwIfAborted();
-		output = { steps: [], costUsd: 0, ending: "failed", error: messageOf(error) };
-		steps = attempt.steps;
+		await removeArmWorktree(task.repoDir, copy);
+		throw error;
+	}
+	// The attempt as it first finished must still be there: put back whatever the round changed in its copy.
+	const firstTree = await treeOf(task.repoDir, state);
+	const nowTree = await worktreeTree(attempt.worktree).catch(() => firstTree);
+	if (nowTree !== firstTree) {
+		await restoreArmFiles(attempt.worktree, state);
+		options.log?.(
+			`${task.id} arm ${arm.id}'s one more try changed its first copy too, which is put back as it first finished`,
+		);
 	}
 	options.log?.(`${task.id} arm ${arm.id} (${describeArm(arm)}) had one more try: ${endingWords(output)}`);
-	return finish(output, steps);
+	const diff = await attemptDiff(copy, attempt.baseCommit).catch(() => attempt.diff);
+	return {
+		...attempt,
+		worktree: copy,
+		diff,
+		steps,
+		costUsd: finiteUsd(attempt.costUsd) + finiteUsd(output.costUsd),
+		durationMs: attempt.durationMs + Math.max(0, now() - startedAt),
+		ending: output.ending,
+		...(output.error ? { error: output.error } : {}),
+	};
+}
+
+/** Where an attempt's repair try works: a copy beside its worktree, `<worktree>-repair`. */
+export function repairWorktreeDir(worktree: string): string {
+	return `${worktree.replace(/\/+$/u, "")}-repair`;
+}
+
+/** What a Relay session that goes on in the copy is told first. */
+function copiedText(copy: string, first: string): string {
+	return `Your work so far has been copied to ${copy}, and this try works there: change files only in ${copy}, not in ${first}, where you worked before.`;
 }
 
 function finiteUsd(value: number): number {
@@ -267,8 +319,8 @@ export function strategyText(strategy: ArmStrategy): string {
 /**
  * What a Claude Code or Codex arm is asked. It always begins with words, so no request is ever read as a command-line
  * option. Relay's own arm is asked the way the queue asks its worker (`buildAttemptPrompt`), with the strategy added.
- * With `sendBack` it is the follow-up of the verifier's one repair try (D-103): the arm's work is already in its copy,
- * and it is told what failed instead of how to begin.
+ * With `sendBack` it is the follow-up of the verifier's one repair try (D-103): the arm's work is already in the copy
+ * it is given (a copy of its first one, D-99's amendment), and it is told what failed instead of how to begin.
  */
 export function armPrompt(
 	task: MetaTask,
@@ -289,7 +341,7 @@ export function armPrompt(
 	if (sendBack) {
 		lines.push(
 			"",
-			"You have already worked on this task in this copy, and your change is in its working tree. Carry on from it.",
+			"You have already worked on this task, and your change is in this copy's working tree. Carry on from it.",
 			"",
 			sendBack.trim(),
 		);

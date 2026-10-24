@@ -4,6 +4,8 @@
  */
 
 export { VerifyBudget, worstCallUsd } from "./budget.js";
+export type { CheckMachineInfo } from "./context.js";
+export { ACTIONS_NOTE, checkEstimateUsd, OWN_COMMAND_NOTE, verifierMachine } from "./machine.js";
 export {
 	ATTEMPT_BUDGET_CHARS,
 	PICK_SYSTEM_PROMPT,
@@ -14,7 +16,7 @@ export {
 	stepsFromTrajectory,
 	workLog,
 } from "./pick.js";
-export { proofForPullRequest, renderProof } from "./proof.js";
+export { clearProof, proofFile, proofForPullRequest, readProof, renderProof, saveProof } from "./proof.js";
 export { repairSendBackText } from "./repair.js";
 export { reproducingTestName } from "./reproduce.js";
 export { META_VERIFY_DEFAULT, META_VERIFY_ENV, metaVerifyEnabled, verifierModel, verifyRules } from "./switch.js";
