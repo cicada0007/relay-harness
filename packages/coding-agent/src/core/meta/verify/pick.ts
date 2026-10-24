@@ -86,15 +86,11 @@ function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (Array.isArray(content)) {
 		return content
-			.map((entry) =>
-				typeof entry === "string"
-					? entry
-					: String(
-							(entry as { text?: unknown; content?: unknown }).text ??
-								(entry as { content?: unknown }).content ??
-								"",
-						),
-			)
+			.map((entry) => {
+				if (typeof entry === "string") return entry;
+				const block = (entry ?? {}) as { text?: unknown; content?: unknown };
+				return String(block.text ?? block.content ?? "");
+			})
 			.join("\n");
 	}
 	return content === undefined || content === null ? "" : JSON.stringify(content);

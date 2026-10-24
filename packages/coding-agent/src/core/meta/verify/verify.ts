@@ -40,6 +40,7 @@ import {
 	ATTEMPT_BUDGET_CHARS,
 	checkPick,
 	isNoisePath,
+	LETTERS,
 	PICK_SYSTEM_PROMPT,
 	patchEvidence,
 	pickerInput,
@@ -425,7 +426,8 @@ async function choose(ctx: VerifyContext, verified: readonly Verified[]): Promis
 	const ranked = verified.filter(pickable).sort((left, right) => byEvidence(left, right) || bySize(left, right));
 	const best = ranked[0];
 	if (!best) return { level: [], how: "none" };
-	const level = ranked.filter((entry) => byEvidence(entry, best) === 0);
+	// One letter each: the picker is shown at most as many attempts as there are letters.
+	const level = ranked.filter((entry) => byEvidence(entry, best) === 0).slice(0, LETTERS.length);
 	if (level.length === 1) return { picked: best, level: [], how: "alone" };
 	const order = showOrder(`${ctx.task.id}|pick|${level.map((entry) => entry.attempt.arm.id).join(",")}`, level.length);
 	const asked = await ask(

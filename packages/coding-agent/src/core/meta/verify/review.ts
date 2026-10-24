@@ -21,6 +21,8 @@ const REVIEW_MAX_TOKENS = 8_000;
 const MAX_REQUEST_CHARS = 200_000;
 const MAX_PROBLEMS = 5;
 const MAX_SENTENCE_CHARS = 400;
+/** The least of each change a review shows, however many there are. */
+const MIN_DIFF_CHARS = 8_000;
 
 /** One change to review: the arm it came from, which the reviewer is never shown, and its diff. */
 export interface ReviewItem {
@@ -41,19 +43,37 @@ export async function crossReview(
 ): Promise<Map<string, VerifierCheck>> {
 	const checks = new Map<string, VerifierCheck>();
 	if (items.length === 0) return checks;
-	const order = showOrder(`${ctx.task.id}|review|${items.map((item) => item.armId).join(",")}`, items.length);
+	// One letter each: past the letters there are, an attempt is not reviewed.
+	for (const item of items.slice(LETTERS.length)) {
+		checks.set(item.armId, {
+			name: "review",
+			kind: "review",
+			passed: null,
+			detail: `not reviewed: one review shows at most ${LETTERS.length} attempts`,
+		});
+	}
+	const shownItems = items.slice(0, LETTERS.length);
+	const order = showOrder(
+		`${ctx.task.id}|review|${shownItems.map((item) => item.armId).join(",")}`,
+		shownItems.length,
+	);
+	// Every change fits in one request: twice relay.arch's diff limit in all, shared between them.
+	const each = Math.max(MIN_DIFF_CHARS, Math.floor((ctx.rules.diffChars * 2) / shownItems.length));
 	const asked = await ask(
 		ctx,
 		CROSS_REVIEW_SYSTEM_PROMPT,
 		[
 			`The request:\n<request>\n${cut(ctx.task.request.trim(), MAX_REQUEST_CHARS)}\n</request>`,
-			...order.map((index, shown) => `Attempt ${LETTERS[shown]}:\n<diff>\n${items[index]?.diff ?? ""}\n</diff>`),
+			...order.map(
+				(index, shown) =>
+					`Attempt ${LETTERS[shown]}:\n<diff>\n${shorten(shownItems[index]?.diff ?? "", each)}\n</diff>`,
+			),
 		].join("\n\n"),
 		REVIEW_MAX_TOKENS,
-		(value) => checkReviews(value, items.length),
+		(value) => checkReviews(value, shownItems.length),
 	);
 	order.forEach((index, shown) => {
-		const item = items[index];
+		const item = shownItems[index];
 		if (!item) return;
 		if (!asked.ok) {
 			checks.set(item.armId, { name: "review", kind: "review", passed: null, detail: `not reviewed: ${asked.why}` });
@@ -70,6 +90,12 @@ export async function crossReview(
 		});
 	});
 	return checks;
+}
+
+function shorten(diff: string, max: number): string {
+	return diff.length > max
+		? `${diff.slice(0, max)}\n[${diff.length - max} more characters of the diff are left out]`
+		: diff;
 }
 
 /** Reads `{"reviews": [{"attempt", "verdict", "problems", "compared"}]}` for `count` attempts, by letter. */
