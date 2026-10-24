@@ -496,16 +496,15 @@ async function awaitDaemonReady(daemonReady: Promise<void> | undefined): Promise
 async function awaitInteractiveDaemonOrRunInTerminal(
 	daemonReady: Promise<void> | undefined,
 	socketPath: string,
-): Promise<DaemonReadyResult | undefined> {
+): Promise<DaemonReadyResult | { runInTerminal: string }> {
 	if (!daemonReady) return { ready: daemonReady };
 	const outcome = await waitForInteractiveDaemon(daemonReady);
 	if (outcome.kind === "ready") return { ready: daemonReady };
 	if (outcome.kind === "stale") return takeOverStaleDaemonOrExit(outcome.error);
-	// D-72: counted once, here, where the person is told.
+	// D-72: counted once, here, where the person is told: in the chat, as its first line.
 	countBlocked("DAEMON_START_FAILED");
 	logDaemonUnavailable(socketPath, outcome.why, outcome.detail);
-	console.error(chalk.yellow(daemonUnavailableNotice(outcome.why)));
-	return undefined;
+	return { runInTerminal: daemonUnavailableNotice(outcome.why) };
 }
 
 function validateForkFlags(parsed: Args): void {
@@ -1639,8 +1638,8 @@ export async function main(args: string[], options?: MainOptions) {
 		}
 		return;
 	}
-	// Set when the background service did not answer: the chat then runs in this terminal, below.
-	let chatInTerminal = false;
+	// Set when the background service did not answer: the chat then runs in this terminal, below, and says why.
+	let chatInTerminal: string | undefined;
 	if (useDaemonInteractive) {
 		// Asked here rather than in a chat, because the agents view may be what opens first.
 		const modelCatalog = createInteractiveModelCatalog(agentDir);
@@ -1750,8 +1749,8 @@ export async function main(args: string[], options?: MainOptions) {
 			fork: parsed.fork,
 		});
 		const waited = await awaitInteractiveDaemonOrRunInTerminal(daemonReady, daemonSocketPath);
-		if (!waited) {
-			chatInTerminal = true;
+		if ("runInTerminal" in waited) {
+			chatInTerminal = waited.runInTerminal;
 		} else {
 			daemonReady = waited.ready;
 			if (opensAgentsView) {
@@ -2006,6 +2005,7 @@ export async function main(args: string[], options?: MainOptions) {
 
 		const interactiveMode = new InteractiveMode({
 			agentConnection: new InProcessAgentConnection(runtime),
+			startupNotice: chatInTerminal,
 			localSessionHost: createInteractiveModeLocalSessionHost(runtime),
 			promptStashStore: new ClientPromptStashStore(
 				parsed.noSession ? undefined : new PromptDraftFiles(join(agentDir, "drafts")),
