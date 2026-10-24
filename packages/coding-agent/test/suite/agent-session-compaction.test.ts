@@ -500,14 +500,14 @@ describe("AgentSession compaction characterization", () => {
 		harnesses.push(harness);
 		harness.session.agent.state.model = undefined as unknown as Model<any>;
 
-		await expect(harness.session.compact()).rejects.toThrow("No model selected");
+		await expect(harness.session.compact()).rejects.toThrow("No AI chosen yet");
 	});
 
 	it("throws when compacting without configured auth", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
 		harnesses.push(harness);
 
-		await expect(harness.session.compact()).rejects.toThrow(`No API key found for ${harness.getModel().provider}.`);
+		await expect(harness.session.compact()).rejects.toThrow(`${harness.getModel().provider} is not connected yet.`);
 	});
 
 	it("cancels in-progress manual compaction when abortCompaction is called", async () => {

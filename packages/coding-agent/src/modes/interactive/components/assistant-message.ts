@@ -10,6 +10,7 @@ import {
 	visibleWidth,
 } from "@relay/tui";
 import { LOGIN_RECOVERY_MESSAGE } from "../../../core/auth-guidance.js";
+import { friendlyProviderError } from "../../../core/friendly-errors.js";
 import type { ThinkingDisplay } from "../../../core/settings-manager.js";
 import { getMarkdownTheme, theme } from "../theme/theme.js";
 import {
@@ -375,8 +376,19 @@ export class AssistantMessageComponent extends Container {
 			this.contentContainer.addChild(this.createErrorComponent(abortMessage));
 		} else if (!hasToolCalls && message.stopReason === "error") {
 			const errorMsg = message.errorMessage || "Unknown error";
+			const friendly = friendlyProviderError(message);
 			this.contentContainer.addChild(new Spacer(1));
-			this.contentContainer.addChild(this.createErrorComponent(errorMsg, "Error"));
+			this.contentContainer.addChild(
+				friendly
+					? // The provider's own words stay one key away; the sentence is what a person reads first.
+						new CollapsibleErrorComponent({
+							text: `${friendly}\n\n${errorMsg}`,
+							summary: friendly,
+							expanded: this.expanded,
+							forceCollapse: true,
+						})
+					: this.createErrorComponent(errorMsg, "Error"),
+			);
 		}
 
 		if (hasToolCalls && (hasVisibleContent || message.stopReason === "aborted" || !this.precededByToolActivity)) {

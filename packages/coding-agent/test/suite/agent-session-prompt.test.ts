@@ -1957,7 +1957,7 @@ stale post-hook extension instructions`,
 		harnesses.push(harness);
 		harness.session.agent.state.model = undefined as unknown as Model<any>;
 
-		await expect(harness.session.prompt("hi")).rejects.toThrow("No model selected.");
+		await expect(harness.session.prompt("hi")).rejects.toThrow("No AI chosen yet.");
 	});
 
 	it("throws when prompting without configured auth", async () => {
@@ -1967,7 +1967,7 @@ stale post-hook extension instructions`,
 		harness.session.bindExtensions({ onError: (error) => surfacedErrors.push(error.error) });
 
 		await expect(harness.session.prompt("hi")).rejects.toThrow(
-			`No API key found for ${harness.getModel().provider}.`,
+			`${harness.getModel().provider} is not connected yet. Type /connect to connect it`,
 		);
 		expect(surfacedErrors).toEqual([]);
 	});
@@ -1977,7 +1977,7 @@ stale post-hook extension instructions`,
 		harnesses.push(harness);
 
 		await expect(harness.session.promptUntilAccepted("hi")).rejects.toThrow(
-			`No API key found for ${harness.getModel().provider}.`,
+			`${harness.getModel().provider} is not connected yet.`,
 		);
 	});
 

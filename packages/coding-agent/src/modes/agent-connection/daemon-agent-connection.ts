@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessage, ThinkingLevel } from "@relay/agent-core";
 import type { ImageContent, ServiceTier, Transport } from "@relay/ai";
-import { appendRotatingLog, getAgentLogPath, getDaemonLogPath } from "../../config.js";
+import { appendRotatingLog, getAgentLogPath, getClientErrorLogPath, getDaemonLogPath } from "../../config.js";
 import type { AgentSessionMessageDelivery, AgentSessionMessageSafetyStatus } from "../../core/agent-messages.js";
 import type { AgentSessionEvent } from "../../core/agent-session.js";
 import type { AgentSessionRuntimeConfig } from "../../core/agent-session-config.js";
@@ -16,6 +16,7 @@ import type {
 	AgentHeartbeatManagementAction,
 	AgentHeartbeatUpdateAction,
 } from "../../core/cron-jobs.js";
+import { backgroundServiceLostMessage } from "../../core/friendly-errors.js";
 import type { AcpMcpServerConfig } from "../../core/mcp/acp-mcp-types.js";
 import type { RefinementResult } from "../../core/refinement/index.js";
 import type { DeleteSessionFileResult } from "../../core/session-file-actions.js";
@@ -1688,7 +1689,11 @@ export class DaemonAgentConnection implements AgentConnection {
 				this.sessionInputPauseGeneration++;
 				this.client.close();
 				countBlocked("DAEMON_RECONNECT_FAILED");
-				await this.emit({ type: "closed", error: `Daemon reconnection failed: ${lastError.message}` });
+				appendRotatingLog(
+					getClientErrorLogPath(),
+					`[${new Date().toISOString()}] Daemon reconnection failed: ${lastError.message}`,
+				);
+				await this.emit({ type: "closed", error: backgroundServiceLostMessage() });
 			}
 		})().finally(() => {
 			this.reconnectPromise = undefined;

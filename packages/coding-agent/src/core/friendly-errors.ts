@@ -1,0 +1,75 @@
+/**
+ * Plain words for a turn that ended on the provider's error. A provider answers a failure with a status code, a JSON
+ * body or a socket error ("429 {"type":"error",...}", "fetch failed: ECONNRESET"), and that used to be what a new person
+ * read. The chat now shows one sentence and what to type next; the provider's own text stays in the session and in
+ * the expanded view (24 Oct 2026, the customer-journey plan). A message Relay already wrote in plain words is left
+ * alone. The kind of failure is the one the usage counts already read (`providerBlocker`, D-72).
+ */
+
+import type { AssistantMessage } from "@relay/ai";
+import { APP_NAME } from "../config.js";
+import { CONNECT_HINT, providerDisplayName } from "./auth-guidance.js";
+import { type BlockerCode, providerBlocker } from "./counts/codes.js";
+
+/** What a person reads for each kind of provider failure. `name` is the provider as people know it. */
+export const FRIENDLY_PROVIDER_ERRORS: Partial<Record<BlockerCode, (name: string) => string>> = {
+	PROVIDER_AUTH: (name) => `${name} did not accept your sign-in or key. Type /connect to sign in again.`,
+	PROVIDER_RATE_LIMIT: (name) =>
+		`${name} is limiting requests right now. Wait a minute, then send your message again.`,
+	PROVIDER_QUOTA: (name) =>
+		`Your ${name} plan or credit has run out for now. Add credit with ${name}, or type /model to choose another AI.`,
+	PROVIDER_OVERLOADED: (name) => `${name} is busy right now. Wait a moment, then send your message again.`,
+	PROVIDER_SERVER_ERROR: (name) => `${name} had a problem answering. Send your message again in a moment.`,
+	PROVIDER_NETWORK: (name) =>
+		`Relay could not reach ${name}. Check your internet connection, then send your message again.`,
+	PROVIDER_CONTEXT_TOO_LONG: () =>
+		"This chat is too long for the model. Type /compact to shorten it, or /new to start fresh.",
+	PROVIDER_REFUSAL: (name) => `${name} declined to answer this. Try asking another way.`,
+	PROVIDER_INVALID_REQUEST: (name) => `${name} could not use this request. Type /model to try another model.`,
+	NO_CREDENTIAL: () => `No AI connected yet. ${CONNECT_HINT}`,
+};
+
+/**
+ * Whether an error text is the provider's raw answer rather than a sentence for a person: a status code, a JSON body,
+ * an error code, a stack frame or a file path.
+ */
+export function looksLikeRawError(text: string): boolean {
+	return (
+		/[{[]\s*"/u.test(text) ||
+		/\bat .+:\d+:\d+\)?/u.test(text) ||
+		/(?:^|[\s"'(=])(?:~|\.{1,2})?\/(?:[\w.@+-]+\/)+[\w.@+-]*/u.test(text) ||
+		/[A-Za-z]:\\[\w.\\-]+/u.test(text) ||
+		/(?:^|\D)[45]\d\d(?:\D|$)/u.test(text) ||
+		/\bE[A-Z]{3,}\b|\bUND_ERR_[A-Z_]+/u.test(text) ||
+		/\b(?:fetch failed|socket hang up|stack trace|Traceback)\b/iu.test(text) ||
+		/\b(?:[A-Z][a-z]+)*Error:/u.test(text)
+	);
+}
+
+/**
+ * The sentence to show for a turn that ended on the provider's error, or undefined to show the message as it is (not an
+ * error, a message already in plain words, or a kind with no sentence).
+ */
+export function friendlyProviderError(message: AssistantMessage, contextWindow?: number): string | undefined {
+	if (message.stopReason !== "error") return undefined;
+	const text = message.errorMessage ?? "";
+	const recorded = message.diagnostics?.some((diagnostic) => diagnostic.type === "provider_stream_failure") === true;
+	if (!recorded && !looksLikeRawError(text)) return undefined;
+	const code = providerBlocker(message, contextWindow);
+	const sentence = code ? FRIENDLY_PROVIDER_ERRORS[code] : undefined;
+	return sentence?.(providerDisplayName(message.provider));
+}
+
+/** The background service's connection, in words for the status line and the chat. */
+export const BACKGROUND_SERVICE_RECONNECTING = "Lost Relay's background service; reconnecting…";
+export const BACKGROUND_SERVICE_RECONNECTED = "Reconnected to Relay's background service";
+
+/** Said when reconnecting gave up; the error itself goes to the client log. */
+export function backgroundServiceLostMessage(): string {
+	return `Relay lost its background service and could not reconnect. Run ${APP_NAME} again to carry on.`;
+}
+
+/** Said when a chat's connection closed with nothing more to say. */
+export function chatConnectionClosedMessage(): string {
+	return `This chat's connection closed. Run ${APP_NAME} again to carry on.`;
+}

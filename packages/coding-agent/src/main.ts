@@ -458,9 +458,10 @@ async function takeOverStaleDaemonOrExit(error: StaleDaemonError): Promise<Daemo
 	try {
 		await ready;
 	} catch (startError) {
-		const message = startError instanceof Error ? startError.message : String(startError);
+		const message = startError instanceof Error ? (startError.stack ?? startError.message) : String(startError);
 		countBlocked("DAEMON_START_FAILED");
-		console.error(chalk.red(`Could not start the background service: ${message}`));
+		logDaemonUnavailable(socketPath, "failed", message);
+		console.error(chalk.red(`Relay's background service could not start. Run ${APP_NAME} again in a moment.`));
 		process.exit(1);
 	}
 	return { ready };
