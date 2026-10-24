@@ -8,7 +8,8 @@
  * In E2B: a sandbox brought to the arm's worktree (D-89), the same version of the harness as the person's installed
  * there from npm, and the harness run under the model proxy (`model-proxy.ts`): its calls come back to this machine
  * over the sandbox's process stream and are made here with the person's key from this machine's environment, so no key
- * enters the sandbox, and each call counts against the arm's budget. When the harness ends, its work comes back to the
+ * enters the sandbox, and each call counts against the arm's budget. Its login here is not used there, so it is not
+ * asked for; a missing key here ends the arm `failed`, saying which. When the harness ends, its work comes back to the
  * arm's worktree here and the sandbox is killed.
  */
 
@@ -139,7 +140,8 @@ async function runInE2B(options: CliArmOptions, input: ArmRunInput): Promise<Arm
 			`${harness.name} in E2B needs ${harness.sandbox.keyName} set on this machine: its model calls are made from here, so no key goes into the sandbox`,
 		);
 	}
-	const ready = await installed(harness, env, input.worktree);
+	// Its version is the one installed here. Its login here is not needed: its calls there are made with the key.
+	const ready = await installed(harness, env, input.worktree, false);
 	if (typeof ready === "object") return ready;
 	const version = await installedVersion(ready, env, input.worktree);
 	const install = (e2b.install ?? npmInstall)(harness, version);
@@ -299,11 +301,17 @@ async function runInSandbox(
 }
 
 /** Where the person's install is, or the arm's ending when it is not installed or they are not signed in. */
-async function installed(harness: CliHarness, env: NodeJS.ProcessEnv, cwd: string): Promise<string | ArmRunOutput> {
+async function installed(
+	harness: CliHarness,
+	env: NodeJS.ProcessEnv,
+	cwd: string,
+	signIn = true,
+): Promise<string | ArmRunOutput> {
 	const path = findOnPath(harness.command, env);
 	if (!path) {
 		return failed(`${harness.name} is not installed on this machine: no \`${harness.command}\` command was found`);
 	}
+	if (!signIn) return path;
 	const notSignedIn = await settleWithin(harness.signedIn(path, env, cwd), SIGN_IN_CHECK_MS);
 	return notSignedIn ? failed(notSignedIn) : path;
 }

@@ -822,11 +822,13 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 		expect([...cloud.sandboxes.values()].every((each) => each.killed)).toBe(true);
 	});
 
-	it("runs Codex there the same way, through a model provider of Relay's", async () => {
+	it("runs Codex there the same way, through a model provider of Relay's, with no need of its login here", async () => {
 		const upstream = provider();
 		const [attempt] = await createRunArms({
 			dir: join(root, "queue", "meta", "arms"),
-			drivers: { codex: driver(CODEX, upstream.fetch, env({ OPENAI_API_KEY: REAL_OPENAI })) },
+			drivers: {
+				codex: driver(CODEX, upstream.fetch, env({ OPENAI_API_KEY: REAL_OPENAI, FAKE_CODEX_LOGGED_IN: "0" })),
+			},
 		})(task, PROFILE, plan([arm("a1", "codex", { where: "e2b" })]));
 		expect(attempt?.error).toBeUndefined();
 		expect(attempt?.ending).toBe("finished");
