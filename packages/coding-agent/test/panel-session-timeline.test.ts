@@ -902,7 +902,7 @@ describe("an attempt's session in the panel", () => {
 		const runs = await openPanel({
 			port: server.port,
 			cookie: server.cookie,
-			hash: "#/runs?view=sessions",
+			hash: "#/runs?view=sessions&window=all",
 			ready: (view) => view.textContent.includes("task session"),
 		});
 		try {
