@@ -491,4 +491,4 @@ These low-level streams are observational. They preserve event order, but they d
 
 ## License
 
-MIT
+Relay is closed source. Copyright 2026 Relay. All rights reserved. Use is subject to the [Relay Terms](https://relayevals.com/terms); see [LICENSE](LICENSE). The notices for third-party code it includes are in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

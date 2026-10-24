@@ -422,8 +422,19 @@ function copyPackageContents(sourceDir, targetDir, packageJson) {
 	mkdirSync(targetDir, { recursive: true });
 	writeJson(join(targetDir, "package.json"), packageJson);
 
-	// LICENSE carries the copyright notices the MIT licence requires every copy to keep.
-	for (const entry of ["dist", "docs", "examples", "skills", "postinstall.cjs", "README.md", "CHANGELOG.md", "LICENSE"]) {
+	// LICENSE is Relay's own terms; THIRD_PARTY_NOTICES carries the notices the MIT licence of included code requires
+	// every copy to keep (D-76).
+	for (const entry of [
+		"dist",
+		"docs",
+		"examples",
+		"skills",
+		"postinstall.cjs",
+		"README.md",
+		"CHANGELOG.md",
+		"LICENSE",
+		"THIRD_PARTY_NOTICES",
+	]) {
 		copyIfExists(join(sourceDir, entry), join(targetDir, entry));
 	}
 }
