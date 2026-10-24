@@ -328,6 +328,9 @@ export const FLEET_ACTIONS = [
 	"env.remove",
 	// D-102: an issue relayevals.com's GitHub App hands this machine. Only the site sends it, never a person.
 	"github.issue",
+	// D-102, 25 Oct 2026: a follow-up on a pull request Relay opened, and "stop: another machine has it". Site only too.
+	"github.pull_request",
+	"github.stop",
 ] as const;
 
 export type FleetAction = (typeof FLEET_ACTIONS)[number];

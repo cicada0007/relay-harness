@@ -187,6 +187,7 @@ export {
 	defaultBaseBranch,
 	diffSizeBetween,
 	type FileChangeStatus,
+	fetchRemoteBranch,
 	headCommit,
 	mainCheckout,
 	mergeBase,
@@ -197,10 +198,13 @@ export {
 	type ClosedPullRequest,
 	canPushTo,
 	createPullRequest,
+	ENV_CREDENTIAL_HELPER,
 	GitHubError,
 	type GitHubTokenSource,
 	getIssue,
 	getIssueComment,
+	getPullRequest,
+	getPullRequestReview,
 	type IssueDetails,
 	issueBrief,
 	type LinkedPullRequest,
@@ -210,9 +214,13 @@ export {
 	listOpenIssuesWithLabel,
 	listRecentIssuesWithLabel,
 	listRevertCommits,
+	listReviewComments,
 	type MergedPullRequest,
+	type PullRequestDetails,
+	type PullRequestReview,
 	priorityFromLabels,
 	type RevertCommit,
+	type ReviewComment,
 	resolveGitHubToken,
 } from "./github.js";
 export type { WorkflowOrigin } from "./github-actions.js";
@@ -228,7 +236,13 @@ export {
 	runNotesPath,
 } from "./notes.js";
 export { newPlanId, type PlanRecord, planFileFor, readPlanRecord, writePlanRecord } from "./plans.js";
-export { GitHubPublisher, type GitHubPublisherOptions, pullRequestBody, pullRequestTitle } from "./publish.js";
+export {
+	GitHubPublisher,
+	type GitHubPublisherOptions,
+	PullRequestMovedError,
+	pullRequestBody,
+	pullRequestTitle,
+} from "./publish.js";
 export { classifyChange } from "./report/classify.js";
 export {
 	type CollectOptions,

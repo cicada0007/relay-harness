@@ -11,6 +11,11 @@
  * comment that asked), where the work is on this machine (the repository's folder, its queue and the queue task), and
  * how it ended. Never the issue's text: that is the queue task's brief, kept with the queue as every brief is.
  *
+ * A FOLLOW-UP ON A PULL REQUEST Relay opened (`github.pull_request`, 25 Oct 2026) is a record too: `issue` is then the
+ * pull request's number, `followUp` says so, and `review` is the review that asked, when one did. A record
+ * relayevals.com told this machine to stop (`github.stop`: the machine had gone quiet, and another one has the task
+ * now) is `stopped` with `cancel` until its queue task is cancelled.
+ *
  * A finished record is kept a week, so the site hears its end however long the machine was offline, then dropped.
  */
 
@@ -33,6 +38,10 @@ export interface GitHubTaskRecord {
 	issue: number;
 	/** The comment that asked, for a mention. */
 	comment?: number;
+	/** A follow-up on the pull request `issue` names, which Relay opened: worked on its branch and pushed to it. */
+	followUp?: true;
+	/** The review that asked for changes, for a follow-up from a review. */
+	review?: number;
 	/** The GitHub login that asked. */
 	by: string;
 	state: GitHubTaskState;
@@ -51,6 +60,8 @@ export interface GitHubTaskRecord {
 	pullRequest?: string;
 	/** Why it stopped, in Relay's words, one line. */
 	reason?: string;
+	/** relayevals.com told this machine to stop it; its queue task, if it has one under way, is still to be cancelled. */
+	cancel?: true;
 }
 
 export const GITHUB_TASKS_FILE = "github-tasks.json";

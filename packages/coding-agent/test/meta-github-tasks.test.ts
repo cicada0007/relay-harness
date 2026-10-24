@@ -4,12 +4,13 @@
  * token and the publisher are fakes. Nothing reaches the network or this machine's config.
  */
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { QueueStore, type SuggestedTask, type Task } from "@relay/supervisor";
+import { PullRequestMovedError, QueueStore, type SuggestedTask, type Task } from "@relay/supervisor";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import {
@@ -28,7 +29,14 @@ import {
 	type FleetSnapshotServices,
 	sanitizeLine,
 } from "../src/core/fleet/snapshot.js";
-import { applyGitHubIssueCommand, readGitHubIssueArgs } from "../src/core/meta/github/command.js";
+import {
+	applyGitHubIssueCommand,
+	applyGitHubPullRequestCommand,
+	applyGitHubStopCommand,
+	readGitHubIssueArgs,
+	readGitHubPullRequestArgs,
+	STOPPED_FROM_SITE,
+} from "../src/core/meta/github/command.js";
 import {
 	changeGitHubTasks,
 	githubTasksPath,
@@ -40,7 +48,9 @@ import { fleetGitHubTask } from "../src/core/meta/github/snapshot.js";
 import { GITHUB_TASKS_DEFAULT, GITHUB_TASKS_OFF_MESSAGE, githubTasksEnabled } from "../src/core/meta/github/switch.js";
 import {
 	advanceGitHubTasks,
+	CANCELLED_FROM_SITE,
 	defaultGitHubWork,
+	followUpRequest,
 	type GitHubWork,
 	MAX_RESTARTS,
 	MAX_TRIES,
@@ -103,6 +113,8 @@ function fakeWork(scratch: Scratch, overrides: Partial<GitHubWork> = {}) {
 		cloned: [] as Array<{ repo: string; token: string }>,
 		runs: 0,
 		published: [] as Array<{ id: string; token: string; repo: string }>,
+		fetched: [] as Array<{ repoPath: string; branch: string; token: string }>,
+		cancelled: [] as Array<{ id: string; note: string }>,
 	};
 	const issue: SuggestedTask = {
 		title: "The export button does nothing",
@@ -128,6 +140,25 @@ function fakeWork(scratch: Scratch, overrides: Partial<GitHubWork> = {}) {
 		publish: async (_scope, task, token, repo) => {
 			calls.published.push({ id: task.id, token, repo });
 			return { number: 31, url: "https://github.com/octo/app/pull/31" };
+		},
+		pullRequest: async (record) => ({
+			number: record.issue,
+			title: "The export button does nothing",
+			url: `https://github.com/octo/app/pull/${record.issue}`,
+			state: "open",
+			merged: false,
+			headRef: "relay/the-export-button-does-nothing",
+			headSha: "c".repeat(40),
+			sameRepository: true,
+		}),
+		fetchBranch: async (repoPath, branch, token) => {
+			calls.fetched.push({ repoPath, branch, token });
+		},
+		followUp: async (_record, pull) =>
+			followUpRequest(pull, { kind: "comment", author: "maintainer", body: "@relay keep the header row too" }),
+		cancel: async (scope, task, note) => {
+			calls.cancelled.push({ id: task.id, note });
+			await scope.store.cancelTask(task.id, note);
 		},
 		...overrides,
 	};
@@ -826,5 +857,442 @@ describe("through the sync loop", () => {
 		expect(calls.tokens).toEqual([]);
 		expect(() => readFileSync(githubTasksPath(scratch.agentDir))).toThrow();
 		writeFileSync(join(scratch.root, "done"), "");
+	});
+});
+
+/* ──────────────────────────────────────────────────────────────────────────
+   ROUND TWO (D-102, amended 25 Oct 2026): a follow-up on a pull request Relay
+   opened, and a task relayevals.com tells this machine to stop.
+   ────────────────────────────────────────────────────────────────────────── */
+
+const FOLLOW_UP_REF = `gt_${"f".repeat(24)}`;
+const FOLLOW_UP_ARGS = { ref: FOLLOW_UP_REF, repo: "octo/app", pullRequest: 31, comment: 9101, by: "maintainer" };
+
+function command(action: FleetCommand["action"], args: Record<string, unknown>): FleetCommand {
+	return issueCommand(args, { action });
+}
+
+describe("a github.pull_request command", () => {
+	let scratch: Scratch;
+	beforeEach(async () => {
+		scratch = await scratchQueue();
+	});
+	afterEach(() => rmSync(scratch.root, { recursive: true, force: true }));
+
+	it("records the follow-up on the pull request, once per ref, with its line in the audit log", async () => {
+		const first = await applyFleetCommand(command("github.pull_request", FOLLOW_UP_ARGS), commandDeps(scratch));
+		expect(first).toEqual({
+			status: "applied",
+			message: "Took pull request #31; Relay works the follow-up here and pushes it to the pull request.",
+		});
+		expect(await record(scratch)).toMatchObject({
+			ref: FOLLOW_UP_REF,
+			repo: "octo/app",
+			issue: 31,
+			comment: 9101,
+			followUp: true,
+			state: "accepted",
+		});
+		expect(
+			(await applyFleetCommand(command("github.pull_request", FOLLOW_UP_ARGS), commandDeps(scratch))).message,
+		).toBe("Already working pull request #31.");
+		const audit = await new AuditLog(panelAuditFile(scratch.agentDir)).read();
+		expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([
+			["remote.github.pull_request", "octo/app#31"],
+			["remote.github.pull_request", "octo/app#31"],
+		]);
+	});
+
+	it("takes ids only, a review's as well as a comment's, and is refused with the switch off", async () => {
+		expect(readGitHubPullRequestArgs({ ...FOLLOW_UP_ARGS, comment: undefined, review: 5501 })).toEqual({
+			ref: FOLLOW_UP_REF,
+			repo: "octo/app",
+			pullRequest: 31,
+			review: 5501,
+			by: "maintainer",
+		});
+		expect(readGitHubPullRequestArgs({ ...FOLLOW_UP_ARGS, body: "keep the header" })).toBe(
+			"A GitHub task carries only ids.",
+		);
+		expect(readGitHubPullRequestArgs({ ...FOLLOW_UP_ARGS, pullRequest: 0 })).toContain("no pull request");
+		expect(readGitHubPullRequestArgs({ ...FOLLOW_UP_ARGS, review: -2 })).toContain("review");
+		expect(await applyGitHubPullRequestCommand(FOLLOW_UP_ARGS, { agentDir: scratch.agentDir, env: {} })).toEqual({
+			status: "refused",
+			message: GITHUB_TASKS_OFF_MESSAGE,
+		});
+		expect(await readGitHubTasks(scratch.agentDir)).toEqual([]);
+	});
+});
+
+describe("a github.stop command", () => {
+	let scratch: Scratch;
+	beforeEach(async () => {
+		scratch = await scratchQueue();
+		await applyGitHubIssueCommand(ISSUE_ARGS, { agentDir: scratch.agentDir, env: ON });
+	});
+	afterEach(() => rmSync(scratch.root, { recursive: true, force: true }));
+
+	it("stops the task here at once, to be cancelled in the queue, and says so in its audit line", async () => {
+		const stopped = await applyFleetCommand(command("github.stop", { ref: REF }), commandDeps(scratch));
+		expect(stopped).toEqual({
+			status: "applied",
+			message: "Stopped issue #12: relayevals.com gave it to another machine.",
+		});
+		expect(await record(scratch)).toMatchObject({ state: "stopped", reason: STOPPED_FROM_SITE, cancel: true });
+		const audit = await new AuditLog(panelAuditFile(scratch.agentDir)).read();
+		expect(audit.entries.map((entry) => [entry.action, entry.target])).toEqual([["remote.github.stop", REF]]);
+		// Finished already: left as it is.
+		expect((await applyGitHubStopCommand({ ref: REF }, { agentDir: scratch.agentDir, env: ON })).message).toBe(
+			"Issue #12 was already finished here.",
+		);
+		expect(await applyGitHubStopCommand({ ref: OTHER_REF }, { agentDir: scratch.agentDir, env: ON })).toEqual({
+			status: "applied",
+			message: "This machine has no such GitHub task.",
+		});
+		expect(
+			(await applyGitHubStopCommand({ ref: REF, why: "x" }, { agentDir: scratch.agentDir, env: ON })).status,
+		).toBe("refused");
+	});
+
+	it("leaves a task that already opened its pull request as it is", async () => {
+		await changeGitHubTasks(scratch.agentDir, (records) => {
+			const found = records[0];
+			if (found) Object.assign(found, { state: "opened", pullRequest: "https://github.com/octo/app/pull/31" });
+		});
+		const before = await record(scratch);
+		expect((await applyGitHubStopCommand({ ref: REF }, { agentDir: scratch.agentDir, env: ON })).message).toBe(
+			"Issue #12 was already finished here.",
+		);
+		expect(await record(scratch)).toEqual(before);
+	});
+
+	it("takes afresh a task it had stopped, when relayevals.com hands it to this machine again", async () => {
+		await applyGitHubStopCommand({ ref: REF }, { agentDir: scratch.agentDir, env: ON });
+		const again = await applyFleetCommand(issueCommand(), commandDeps(scratch));
+		expect(again.message).toBe("Took issue #12 again; Relay works it here and opens a pull request.");
+		const fresh = await record(scratch);
+		expect(fresh).toMatchObject({ state: "accepted" });
+		expect(fresh.reason).toBeUndefined();
+		expect(fresh.cancel).toBeUndefined();
+	});
+});
+
+describe("working a follow-up on a pull request", () => {
+	let scratch: Scratch;
+	beforeEach(async () => {
+		scratch = await scratchQueue();
+		await applyGitHubPullRequestCommand(FOLLOW_UP_ARGS, { agentDir: scratch.agentDir, env: ON });
+	});
+	afterEach(() => rmSync(scratch.root, { recursive: true, force: true }));
+
+	it("fetches the pull request's branch with the App's token and queues a follow-up that starts there", async () => {
+		const { work, calls } = fakeWork(scratch);
+		await advance(scratch, work);
+		const [task] = (await scratch.store.read()).tasks;
+		expect(task).toMatchObject({
+			title: "Follow up on pull request #31: The export button does nothing",
+			source: { kind: "text" },
+			status: "queued",
+			followsUp: {
+				pullRequest: { number: 31, url: "https://github.com/octo/app/pull/31" },
+				branch: "relay/the-export-button-does-nothing",
+			},
+		});
+		expect(task?.brief).toContain("Asked on the pull request by @maintainer:\n\n@relay keep the header row too");
+		expect(calls.fetched).toEqual([
+			{ repoPath: scratch.repo, branch: "relay/the-export-button-does-nothing", token: "ghs_fake_1" },
+		]);
+		expect(calls.runs).toBe(1);
+		expect(await record(scratch)).toMatchObject({ state: "queued", taskId: task?.id });
+	});
+
+	it("does not add a second follow-up while one for the same pull request still waits", async () => {
+		const { task: waiting } = await scratch.store.addTask({
+			title: "Follow up on pull request #31",
+			brief: "Earlier.",
+			followsUp: { pullRequest: { number: 31, url: "https://github.com/octo/app/pull/31" }, branch: "relay/x" },
+		});
+		await advance(scratch, fakeWork(scratch).work);
+		expect((await scratch.store.read()).tasks).toHaveLength(1);
+		expect(await record(scratch)).toMatchObject({ state: "queued", taskId: waiting.id });
+	});
+
+	it("stops at once on a pull request that is merged, closed, from a fork or on a branch it cannot push", async () => {
+		const cases: Array<[Partial<Awaited<ReturnType<GitHubWork["pullRequest"]>>>, string]> = [
+			[{ state: "closed", merged: true }, "Pull request #31 was merged, so Relay did not change it."],
+			[{ state: "closed" }, "Pull request #31 is closed, so Relay did not change it."],
+			[{ sameRepository: false }, "Pull request #31's branch is in another repository, so Relay cannot push to it."],
+			[{ headRef: "main:refs/heads/x" }, "Pull request #31's branch has a name Relay does not push to."],
+			[{ headRef: "--upload-pack=x" }, "Pull request #31's branch has a name Relay does not push to."],
+		];
+		for (const [pull, reason] of cases) {
+			rmSync(githubTasksPath(scratch.agentDir), { force: true });
+			await applyGitHubPullRequestCommand(FOLLOW_UP_ARGS, { agentDir: scratch.agentDir, env: ON });
+			const base = fakeWork(scratch).work;
+			const { work, calls } = fakeWork(scratch, {
+				pullRequest: async (record, token) => ({ ...(await base.pullRequest(record, token)), ...pull }),
+			});
+			await advance(scratch, work);
+			expect(await record(scratch), reason).toMatchObject({ state: "stopped", reason });
+			expect(calls.fetched).toEqual([]);
+		}
+		expect((await scratch.store.read()).tasks).toEqual([]);
+	});
+
+	describe("once it is queued", () => {
+		let task: Task;
+		beforeEach(async () => {
+			await advance(scratch, fakeWork(scratch).work);
+			const queued = (await scratch.store.read()).tasks[0];
+			if (!queued) throw new Error("not queued");
+			task = queued;
+		});
+
+		it("is done when its commit reached the pull request, the run's push or the App's", async () => {
+			await scratch.store.update(task.id, (current) => {
+				current.status = "verified";
+				current.commit = "a".repeat(40);
+				current.publishError = "no GitHub token on this machine";
+			});
+			const { work, calls } = fakeWork(scratch);
+			await advance(scratch, work);
+			expect(calls.published).toEqual([{ id: task.id, token: "ghs_fake_1", repo: "octo/app" }]);
+			expect(await record(scratch)).toMatchObject({
+				state: "opened",
+				pullRequest: "https://github.com/octo/app/pull/31",
+			});
+		});
+
+		it("stops in a follow-up's words when it changed nothing, or the branch moved under it", async () => {
+			await scratch.store.update(task.id, (current) => {
+				current.status = "verified";
+			});
+			await advance(scratch, fakeWork(scratch).work);
+			expect(await record(scratch)).toMatchObject({
+				state: "stopped",
+				reason: "Relay finished without changing anything, so it pushed nothing to the pull request.",
+			});
+		});
+
+		it("stops at once, in the publisher's words, when someone pushed to the pull request meanwhile", async () => {
+			await scratch.store.update(task.id, (current) => {
+				current.status = "verified";
+				current.commit = "a".repeat(40);
+			});
+			const moved = fakeWork(scratch, {
+				publish: async () => {
+					throw new PullRequestMovedError(
+						"Pull request #31's branch moved while Relay worked, so Relay did not push over it.",
+					);
+				},
+			});
+			await advance(scratch, moved.work);
+			expect(await record(scratch)).toMatchObject({
+				state: "stopped",
+				reason: "Pull request #31's branch moved while Relay worked, so Relay did not push over it.",
+			});
+		});
+	});
+
+	it("words what was asked: the comment, or the review and its comments on lines", () => {
+		const pull = {
+			number: 31,
+			title: "The export button does nothing",
+			url: "https://github.com/octo/app/pull/31",
+			headRef: "relay/fix-export",
+		};
+		const review = followUpRequest(pull, {
+			kind: "review",
+			author: "maintainer",
+			body: "Two things.",
+			comments: [
+				{ path: "src/export.ts", line: 12, body: "This drops row 0." },
+				{ path: "README.md", body: "Say so here." },
+			],
+		});
+		expect(review.title).toBe("Follow up on pull request #31: The export button does nothing");
+		expect(review.brief).toBe(
+			[
+				"Follow up on pull request #31: The export button does nothing",
+				"",
+				"Pull request #31 (https://github.com/octo/app/pull/31) is one Relay opened. Its branch, relay/fix-export, is checked out here as it is on GitHub, with everything on it so far. Make the change asked below on top of it; Relay pushes your commit to the same pull request.",
+				"",
+				"A review by @maintainer asked for changes:",
+				"",
+				"Two things.",
+				"",
+				"On src/export.ts line 12:",
+				"This drops row 0.",
+				"",
+				"On README.md:",
+				"Say so here.",
+			].join("\n"),
+		);
+	});
+});
+
+describe("a task relayevals.com told this machine to stop", () => {
+	let scratch: Scratch;
+	beforeEach(async () => {
+		scratch = await scratchQueue();
+		await applyGitHubIssueCommand(ISSUE_ARGS, { agentDir: scratch.agentDir, env: ON });
+	});
+	afterEach(() => rmSync(scratch.root, { recursive: true, force: true }));
+
+	it("has its queued task cancelled on the next turn, and is then left alone", async () => {
+		await advance(scratch, fakeWork(scratch).work);
+		const [queued] = (await scratch.store.read()).tasks;
+		await applyGitHubStopCommand({ ref: REF }, { agentDir: scratch.agentDir, env: ON });
+		const { work, calls } = fakeWork(scratch);
+		await advance(scratch, work);
+		expect(calls.cancelled).toEqual([{ id: queued?.id, note: CANCELLED_FROM_SITE }]);
+		expect((await scratch.store.read()).tasks[0]?.status).toBe("removed");
+		const after = await record(scratch);
+		expect(after).toMatchObject({ state: "stopped", reason: STOPPED_FROM_SITE });
+		expect(after.cancel).toBeUndefined();
+		await advance(scratch, work);
+		expect(calls.cancelled).toHaveLength(1);
+		expect(calls.runs).toBe(0);
+	});
+
+	it("keeps asking while a running task has no run to receive the cancel, and stops asking once it finished", async () => {
+		await advance(scratch, fakeWork(scratch).work);
+		const [queued] = (await scratch.store.read()).tasks;
+		if (!queued) throw new Error("not queued");
+		await scratch.store.update(queued.id, (current) => {
+			current.status = "running";
+		});
+		await applyGitHubStopCommand({ ref: REF }, { agentDir: scratch.agentDir, env: ON });
+		const dead = fakeWork(scratch, {
+			cancel: async () => {
+				throw new HttpError(409, `Task ${queued.id} stopped mid-attempt and no run is working it.`);
+			},
+		});
+		await advance(scratch, dead.work);
+		expect((await record(scratch)).cancel).toBe(true);
+		await scratch.store.update(queued.id, (current) => {
+			current.status = "verified";
+		});
+		const { work, calls } = fakeWork(scratch);
+		await advance(scratch, work);
+		expect(calls.cancelled).toEqual([]);
+		expect((await record(scratch)).cancel).toBeUndefined();
+	});
+
+	it("is not moved on by a step that was under way when the stop came, which keeps only where the work is", async () => {
+		let release: () => void = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const { work } = fakeWork(scratch, {
+			run: async () => {
+				await held;
+			},
+		});
+		const step = advanceGitHubTasks({ agentDir: scratch.agentDir, work, wait: true });
+		// The step has added the task and is starting its run when relayevals.com says stop.
+		for (let tries = 0; tries < 100 && (await scratch.store.read()).tasks.length === 0; tries++) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		await applyGitHubStopCommand({ ref: REF }, { agentDir: scratch.agentDir, env: ON });
+		release();
+		await step;
+		const [added] = (await scratch.store.read()).tasks;
+		expect(await record(scratch)).toMatchObject({ state: "stopped", cancel: true, taskId: added?.id });
+		const next = fakeWork(scratch);
+		await advance(scratch, next.work);
+		expect(next.calls.cancelled).toEqual([{ id: added?.id, note: CANCELLED_FROM_SITE }]);
+	});
+});
+
+describe("the real work's follow-up steps", () => {
+	let scratch: Scratch;
+	beforeEach(async () => {
+		scratch = await scratchQueue();
+	});
+	afterEach(() => rmSync(scratch.root, { recursive: true, force: true }));
+
+	it("reads the pull request, the review that asked and its comments on lines from GitHub, with the App's token", async () => {
+		const requests: Array<{ path: string; authorization: string }> = [];
+		const server = createServer((request, response) => {
+			requests.push({ path: request.url ?? "", authorization: String(request.headers.authorization) });
+			const bodies: Record<string, unknown> = {
+				"/repos/octo/app/pulls/31": {
+					number: 31,
+					title: "The export button does nothing",
+					html_url: "https://github.com/octo/app/pull/31",
+					state: "open",
+					head: { ref: "relay/fix-export", sha: "abc", repo: { full_name: "octo/app" } },
+					base: { repo: { full_name: "octo/app" } },
+				},
+				"/repos/octo/app/pulls/31/reviews/5501": {
+					body: "Keep the header row.",
+					user: { login: "maintainer" },
+					state: "CHANGES_REQUESTED",
+				},
+				"/repos/octo/app/pulls/31/reviews/5501/comments?per_page=100": [
+					{ path: "src/export.ts", line: 12, body: "This drops row 0." },
+				],
+			};
+			const body = bodies[request.url ?? ""];
+			response.writeHead(body === undefined ? 404 : 200, { "content-type": "application/json" });
+			response.end(JSON.stringify(body ?? {}));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const work = defaultGitHubWork({
+				agentDir: scratch.agentDir,
+				home: scratch.home,
+				account: { server: "x", token: "t" },
+				api: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+			});
+			const followUp = {
+				ref: FOLLOW_UP_REF,
+				repo: "octo/app",
+				issue: 31,
+				review: 5501,
+				followUp: true as const,
+				by: "maintainer",
+				state: "accepted" as const,
+				receivedAt: 0,
+				updatedAt: 0,
+			};
+			const pull = await work.pullRequest(followUp, "ghs_app");
+			expect(pull).toMatchObject({ headRef: "relay/fix-export", state: "open", sameRepository: true });
+			const asked = await work.followUp(followUp, pull, "ghs_app");
+			expect(asked.brief).toContain("A review by @maintainer asked for changes:\n\nKeep the header row.");
+			expect(asked.brief).toContain("On src/export.ts line 12:\nThis drops row 0.");
+			expect(requests.map((request) => request.authorization)).toEqual([
+				"Bearer ghs_app",
+				"Bearer ghs_app",
+				"Bearer ghs_app",
+			]);
+		} finally {
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+
+	it("fetches the pull request's branch into origin/<branch> for the follow-up to start from", async () => {
+		const origin = join(scratch.root, "origin.git");
+		const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+		run(scratch.root, "init", "-q", "--bare", origin);
+		run(scratch.repo, "init", "-q", "-b", "main");
+		run(scratch.repo, "config", "user.name", "Test");
+		run(scratch.repo, "config", "user.email", "test@example.com");
+		run(scratch.repo, "config", "commit.gpgsign", "false");
+		writeFileSync(join(scratch.repo, "README.md"), "base\n");
+		run(scratch.repo, "add", "README.md");
+		run(scratch.repo, "commit", "-q", "-m", "base");
+		run(scratch.repo, "remote", "add", "origin", origin);
+		run(scratch.repo, "push", "-q", "origin", "main:refs/heads/relay/fix-export");
+		const work = defaultGitHubWork({
+			agentDir: scratch.agentDir,
+			home: scratch.home,
+			account: { server: "x", token: "t" },
+		});
+		await work.fetchBranch(scratch.repo, "relay/fix-export", "ghs_app");
+		expect(run(scratch.repo, "rev-parse", "origin/relay/fix-export")).toBe(run(scratch.repo, "rev-parse", "main"));
+		// The token never lands in the clone's config.
+		expect(readFileSync(join(scratch.repo, ".git", "config"), "utf8")).not.toContain("ghs_app");
 	});
 });

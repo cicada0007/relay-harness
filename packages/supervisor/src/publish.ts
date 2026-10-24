@@ -14,16 +14,41 @@ export interface GitHubPublisherOptions {
 	draft?: boolean;
 }
 
-/** Pushes a verified task's branch and opens (or reuses) its pull request. */
+/**
+ * A follow-up's push was refused because the pull request's branch moved on GitHub while the task ran (D-102): someone
+ * pushed to it. Relay does not push over another's commits.
+ */
+export class PullRequestMovedError extends Error {}
+
+/**
+ * Pushes a verified task's branch and opens (or reuses) its pull request.
+ *
+ * A follow-up on a pull request Relay opened (D-102, `task.followsUp`) is pushed to that pull request's branch instead,
+ * a fast-forward of what it started from, and the pull request it names is the answer: no other one is opened. A push
+ * GitHub refuses because the branch moved is `PullRequestMovedError`, never forced.
+ */
 export class GitHubPublisher implements TaskPublisher {
 	constructor(private readonly options: GitHubPublisherOptions) {}
 
 	async publish(task: Task, context: PublishContext): Promise<PullRequestRef> {
 		const token = await this.options.token();
-		await pushBranch(this.options.repo, task.branch, {
-			helper: ENV_CREDENTIAL_HELPER,
-			env: { RELAY_GITHUB_TOKEN: token },
-		});
+		const credential = { helper: ENV_CREDENTIAL_HELPER, env: { RELAY_GITHUB_TOKEN: token } };
+		if (task.followsUp) {
+			try {
+				await pushBranch(this.options.repo, task.followsUp.branch, credential, `refs/heads/${task.branch}`);
+			} catch (error) {
+				if (
+					/non-fast-forward|fetch first|rejected/iu.test(error instanceof Error ? error.message : String(error))
+				) {
+					throw new PullRequestMovedError(
+						`Pull request #${task.followsUp.pullRequest.number}'s branch moved while Relay worked, so Relay did not push over it.`,
+					);
+				}
+				throw error;
+			}
+			return { ...task.followsUp.pullRequest };
+		}
+		await pushBranch(this.options.repo, task.branch, credential);
 		return createPullRequest(
 			token,
 			this.options.fullName,

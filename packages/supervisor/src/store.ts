@@ -14,6 +14,7 @@ import {
 	type RepoPolicy,
 	type Task,
 	type TaskBudgets,
+	type TaskFollowUp,
 	type TaskPriority,
 	type TaskSource,
 	type TaskWorkflow,
@@ -64,6 +65,8 @@ export interface NewTask {
 	setsUp?: boolean;
 	/** D-97: the saved workflow whose run adds it. */
 	workflow?: TaskWorkflow;
+	/** D-102: the pull request Relay opened that it follows up on, pushed to rather than opened beside. */
+	followsUp?: TaskFollowUp;
 }
 
 export interface AddedTask {
@@ -188,6 +191,7 @@ export class QueueStore {
 				...(fixes ? { fixes } : {}),
 				...(input.setsUp === true ? { setsUp: true } : {}),
 				...(input.workflow ? { workflow: structuredClone(input.workflow) } : {}),
+				...(input.followsUp ? { followsUp: structuredClone(input.followsUp) } : {}),
 				status: "queued",
 				attempts: 0,
 				maxAttempts: MAX_ATTEMPTS,
