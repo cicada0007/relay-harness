@@ -46,6 +46,7 @@ import { describeArch } from "../src/core/arch/words.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { armPrompt, repairArm } from "../src/core/meta/arms/run-arms.js";
+import { REPRODUCE_FIRST_INSTRUCTIONS } from "../src/core/meta/arms/strategy.js";
 import { metaParts, standInParts } from "../src/core/meta/parts.js";
 import { oneAtATime, queueRunnerFor, withQueueChecks } from "../src/core/meta/queue-runner.js";
 import { planRoute } from "../src/core/meta/router/route.js";
@@ -747,7 +748,7 @@ describe("a queue run with RELAY_META=1 and fakes everywhere (D-103)", () => {
 			["a2", "claude-code", "direct", "local", 4],
 		]);
 		expect(String(route?.reason)).toMatch(/^A hard bug fix: two attempts at once/u);
-		expect(worker.requests[0]?.task.brief).toContain("First write a test that shows the problem");
+		expect(worker.requests[0]?.task.brief).toContain(REPRODUCE_FIRST_INSTRUCTIONS);
 		expect(prompts()).toHaveLength(1);
 		// The verifier picks the proven one: Claude Code's fix, which passes the queue's checks and the test it wrote.
 		const pick = result.logged.find((event) => event.type === "meta.pick");

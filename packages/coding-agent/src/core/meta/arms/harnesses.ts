@@ -9,9 +9,13 @@
  *   `--max-budget-usd` holds it to the arm's budget, and `--no-session-persistence` leaves no session behind. Its cost
  *   is what its own stream says: each message's usage at Relay's prices as it comes, then its result's total.
  * - **Codex**: `codex exec --json --cd <worktree> --sandbox workspace-write --ephemeral <prompt>`, with network access
- *   for the workspace (installs and tests need it), read from the installed version's `exec --help` (0.146). Codex
- *   says its tokens only when a turn ends, so on this machine its budget is checked then; its cost is those tokens at
- *   Relay's price for its model (the arm's, else the one in the person's `~/.codex/config.toml`).
+ *   for the workspace (installs and tests need it), read from the installed version's `exec --help` (0.146). Its cost
+ *   is its tokens at Relay's price for its model (the arm's, else the one in the person's `~/.codex/config.toml`).
+ *   Codex says its tokens only when a turn ends: the events 0.146's `exec --json` writes are `thread.started`,
+ *   `turn.started`, `turn.completed` (the only one with `usage`), `turn.failed`, `item.started`, `item.updated`,
+ *   `item.completed` and `error`, as read from the installed binary's own names for them. So on this machine a turn
+ *   is stopped on time instead (amended 25 Oct 2026): after as long as its budget lasts at `CODEX_MINUTE`'s tokens a
+ *   minute at its model's price, and its cost is then counted as that budget.
  *
  * In E2B (`cli-arm.ts`), each is installed from npm at the version installed here and runs behind the model proxy with
  * a stand-in key; the sandbox is the run's isolation, so there it asks for no permission (`bypassPermissions`, and
@@ -24,7 +28,7 @@ import { join } from "node:path";
 import type { ArmStep, HarnessId } from "../types.js";
 import { runCliOnce } from "./cli-process.js";
 import { PROXY_ADDRESS, PROXY_PLACEHOLDER_KEY, type ProxyUpstream } from "./model-proxy.js";
-import { anthropicUsage, openaiUsage, type PricedProvider, usageCostUsd } from "./pricing.js";
+import { anthropicUsage, openaiUsage, type PricedProvider, type TokenUsage, usageCostUsd } from "./pricing.js";
 import { ClaudeStepReader, codexStep, isRecord, parseJsonLine } from "./steps.js";
 
 /** What an arm learns from a harness's output, line by line. */
@@ -64,6 +68,12 @@ export interface CliHarness {
 	args(run: HarnessRun): string[];
 	/** Reads its output. */
 	stream(model: string | undefined, env: NodeJS.ProcessEnv): HarnessStream;
+	/**
+	 * Added 25 Oct 2026. What a minute of its work costs, in US dollars, for a harness that says what it spent only when
+	 * a turn ends (Codex): it is then stopped on time, after as long as its budget lasts at this rate. Undefined for a
+	 * harness whose output says its spend as it goes (Claude Code, each message's usage).
+	 */
+	minuteUsd?(model: string | undefined, env: NodeJS.ProcessEnv): number;
 	/** How it runs in an E2B sandbox, behind the model proxy (`model-proxy.ts`). */
 	sandbox: {
 		/** Its npm package, installed in the sandbox at the version the person has here. */
@@ -184,6 +194,7 @@ export const CODEX: CliHarness = {
 		];
 	},
 	stream: (model, env) => new CodexStream(model ?? codexConfiguredModel(env)),
+	minuteUsd: (model, env) => usageCostUsd("openai", model ?? codexConfiguredModel(env), CODEX_MINUTE),
 	sandbox: {
 		package: "@openai/codex",
 		args: (run) => [
@@ -216,6 +227,13 @@ export const CODEX: CliHarness = {
 		}),
 	},
 };
+
+/**
+ * The tokens a minute of Codex's work is taken to use, to stop a turn on time when it says nothing of its spend until
+ * the turn ends: each model call sends the whole conversation, mostly read from the prompt cache, and writes its
+ * reasoning and its answer. A starting estimate, not a measured one: a little over 4 minutes for $1 on gpt-5.6-sol.
+ */
+export const CODEX_MINUTE: TokenUsage = { input: 20_000, cacheRead: 180_000, output: 4_000, cacheWrite: 0 };
 
 export const CLI_HARNESSES: Readonly<Record<CliHarness["id"], CliHarness>> = {
 	"claude-code": CLAUDE_CODE,

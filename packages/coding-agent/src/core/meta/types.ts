@@ -102,8 +102,12 @@ export interface ArmStep {
 	output?: string;
 }
 
-/** How an arm stopped. */
-export type ArmEnding = "finished" | "stopped-at-budget" | "timed-out" | "failed";
+/**
+ * How an arm stopped. `cancelled` and `paused` were added by D-98's amendment of 25 Oct 2026: a person cancelled or
+ * paused the task while the arm worked. They are written down for the router, which counts such a run neither as a
+ * win nor as a loss (D-101), and are never handed to the verifier.
+ */
+export type ArmEnding = "finished" | "stopped-at-budget" | "timed-out" | "failed" | "cancelled" | "paused";
 
 /** What an arm left when it stopped (D-98), for the verifier (D-99). */
 export interface FinishedAttempt {
@@ -119,6 +123,11 @@ export interface FinishedAttempt {
 	ending: ArmEnding;
 	/** What went wrong, when it failed. */
 	error?: string;
+	/**
+	 * Added by D-98's amendment of 25 Oct 2026. What the arm's E2B sandbox cost at E2B's prices, when it worked in one;
+	 * already in `costUsd`.
+	 */
+	sandboxUsd?: number;
 }
 
 /** One check the verifier ran on one attempt (D-99). */

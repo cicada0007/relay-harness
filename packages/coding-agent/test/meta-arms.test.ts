@@ -26,6 +26,11 @@ import { pricedModel, usageCostUsd } from "../src/core/meta/arms/pricing.js";
 import { armTask, RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
 import { armPrompt, createRunArms } from "../src/core/meta/arms/run-arms.js";
 import { stepsFromClaudeStream, stepsFromCodexEvents, stepsFromRelaySession } from "../src/core/meta/arms/steps.js";
+import {
+	ARM_NOTES_FILE,
+	PLAN_FIRST_INSTRUCTIONS,
+	REPRODUCE_FIRST_INSTRUCTIONS,
+} from "../src/core/meta/arms/strategy.js";
 import { applyAttempt, armBaseCommit, attemptCommit } from "../src/core/meta/arms/worktrees.js";
 import type { ArmSpec, MetaTask, RoutePlan, TaskProfile } from "../src/core/meta/types.js";
 import { QueueTaskRunner } from "../src/core/queue/task-runner.js";
@@ -480,14 +485,20 @@ describe("arms on this machine (D-98)", () => {
 						writeFileSync(join(dir, "new.bin"), Buffer.from([0, 1, 2, 255]));
 						rmSync(join(dir, "README.md"));
 						writeFileSync(join(dir, "carried.txt"), "carried, and changed\n");
+						// An arm that plans first writes its plan in its own notes, which are not part of its change.
+						mkdirSync(join(dir, ".relay"), { recursive: true });
+						writeFileSync(join(dir, ARM_NOTES_FILE), "1. change carried.txt\n");
 						return { steps: [], costUsd: 0, ending: "finished" };
 					},
 				},
 			},
 		})(task, PROFILE, plan([arm("a1", "relay")]));
 		if (!attempt) throw new Error("one attempt");
+		expect(attempt.diff).not.toContain(ARM_NOTES_FILE);
+		expect(attempt.diff).toContain("carried.txt");
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, "test");
 		await applyAttempt(worktree, task.baseCommit, commit);
+		expect(existsSync(join(worktree, ARM_NOTES_FILE))).toBe(false);
 		expect([...readFileSync(join(worktree, "new.bin"))]).toEqual([0, 1, 2, 255]);
 		expect(existsSync(join(worktree, "README.md"))).toBe(false);
 		expect(readFileSync(join(worktree, "carried.txt"), "utf8")).toBe("carried, and changed\n");
@@ -517,12 +528,19 @@ describe("arms on this machine (D-98)", () => {
 		expect(copy.sessionFile).toBeUndefined();
 		expect(copy.budgets).toEqual({ turns: 4, usd: 0.5 });
 		expect(copy.route?.model).toBe("anthropic/claude-opus-5-5");
-		expect(copy.brief).toContain("First write a test that shows the problem");
+		expect(copy.brief).toBe(`${routed.brief}\n\n${REPRODUCE_FIRST_INSTRUCTIONS}`);
+		expect(REPRODUCE_FIRST_INSTRUCTIONS).toMatch(/fail.*confirm.*Leave the test in your change/su);
+		expect(PLAN_FIRST_INSTRUCTIONS).toContain(ARM_NOTES_FILE);
 		expect(routed.sessionFile).toBe("/x/session.jsonl");
 		expect(routed.route?.model).toBe("faux/fast");
+		// The same words reach Claude Code and Codex in their prompt.
 		expect(armPrompt(task, PROFILE, arm("a1", "codex", { strategy: "plan-first" }), "/w")).toContain(
-			"First write down your plan",
+			PLAN_FIRST_INSTRUCTIONS,
 		);
+		expect(armPrompt(task, PROFILE, arm("a1", "claude-code", { strategy: "reproduce-first" }), "/w")).toContain(
+			REPRODUCE_FIRST_INSTRUCTIONS,
+		);
+		expect(armPrompt(task, PROFILE, arm("a1", "codex"), "/w")).not.toContain("Work test first");
 	});
 });
 
@@ -780,8 +798,9 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 		})(task, PROFILE, plan([arm("a1", "claude-code", { where: "e2b" })]));
 		expect(attempt?.error).toBeUndefined();
 		expect(attempt?.ending).toBe("finished");
-		// Two calls, each 1,000 tokens in and 500 out at Relay's price for claude-sonnet-5-5.
-		expect(attempt?.costUsd).toBeCloseTo(2 * ((1000 * 2 + 500 * 10) / 1e6), 9);
+		// Two calls, each 1,000 tokens in and 500 out at Relay's price for claude-sonnet-5-5, and the sandbox's time.
+		expect(attempt?.sandboxUsd).toBeGreaterThan(0);
+		expect((attempt?.costUsd ?? 0) - (attempt?.sandboxUsd ?? 0)).toBeCloseTo(2 * ((1000 * 2 + 500 * 10) / 1e6), 9);
 		expect(attempt?.steps).toEqual([
 			{ call: "Write claude.txt (12 characters):\nfrom claude\n", output: "File created successfully" },
 		]);
@@ -832,7 +851,7 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 		})(task, PROFILE, plan([arm("a1", "codex", { where: "e2b" })]));
 		expect(attempt?.error).toBeUndefined();
 		expect(attempt?.ending).toBe("finished");
-		expect(attempt?.costUsd).toBeCloseTo(
+		expect((attempt?.costUsd ?? 0) - (attempt?.sandboxUsd ?? 0)).toBeCloseTo(
 			usageCostUsd("openai", "gpt-5.6-sol", { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0 }),
 			9,
 		);
@@ -861,7 +880,7 @@ describe("Claude Code and Codex in E2B, behind the model proxy (D-98)", () => {
 		})(task, PROFILE, plan([arm("a1", "claude-code", { where: "e2b", budgetUsd: 0.005 })]));
 		expect(attempt?.ending).toBe("stopped-at-budget");
 		expect(upstream.calls).toHaveLength(1);
-		expect(attempt?.costUsd).toBeCloseTo((1000 * 2 + 500 * 10) / 1e6, 9);
+		expect((attempt?.costUsd ?? 0) - (attempt?.sandboxUsd ?? 0)).toBeCloseTo((1000 * 2 + 500 * 10) / 1e6, 9);
 		expect([...cloud.sandboxes.values()].every((each) => each.killed)).toBe(true);
 	});
 

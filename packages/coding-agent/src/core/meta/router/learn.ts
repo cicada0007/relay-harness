@@ -10,6 +10,10 @@
  * - **its sample**: how many runs it stands on. A result imported from Relay's benchmark runs counts
  *   `router.sharedWeight` of one from this repository, in the sample and in the averages.
  *
+ * A run a person cancelled or paused (an arm of it ended `cancelled` or `paused`, D-98's amendment of 25 Oct 2026) is
+ * left out: its arms were stopped before anything was checked, so it neither wins nor loses. A paused task's run that
+ * resumes it is a run of its own.
+ *
  * `chooseArmSet` takes, among the sets with at least `selfModel.minSamples` runs, that fit the budget and whose
  * harnesses can be used now, the one that proved the most; a dearer set has to have done `router.minGain` better than a
  * cheaper one first. Below the minimum, nothing is chosen and the starting table stands.
@@ -57,13 +61,13 @@ export interface ArmRun {
 	costUsd: number;
 }
 
-/** The runs in a list of outcomes: every arm recorded together for one task. */
+/** The runs in a list of outcomes: every arm recorded together for one task. One a person stopped is left out. */
 export function runsOf(outcomes: readonly ArmOutcome[]): ArmRun[] {
 	const byRun = new Map<string, ArmOutcome[]>();
 	for (const outcome of outcomes) byRun.set(runKey(outcome), [...(byRun.get(runKey(outcome)) ?? []), outcome]);
 	return [...byRun.values()].flatMap((lines) => {
 		const first = lines[0];
-		if (!first) return [];
+		if (!first || lines.some(stoppedByPerson)) return [];
 		const picked = lines.find((line) => line.picked);
 		const pullRequest = picked?.pullRequest ?? lines.find((line) => line.pullRequest)?.pullRequest;
 		return [
@@ -77,6 +81,11 @@ export function runsOf(outcomes: readonly ArmOutcome[]): ArmRun[] {
 			},
 		];
 	});
+}
+
+/** An arm a person's cancel or pause stopped (D-98's amendment): its run neither wins nor loses. */
+function stoppedByPerson(outcome: ArmOutcome): boolean {
+	return outcome.ending === "cancelled" || outcome.ending === "paused";
 }
 
 /** What a run counts for: nothing unless it proved a result, then by what became of its pull request. */

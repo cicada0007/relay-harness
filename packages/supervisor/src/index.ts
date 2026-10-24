@@ -259,6 +259,8 @@ export type {
 	DatedLine,
 	FileStatus,
 	LearningEntry,
+	ReportArm,
+	ReportArms,
 	ReportAttempt,
 	ReportChange,
 	ReportCheck,
@@ -270,6 +272,9 @@ export type {
 	WaitingTask,
 } from "./report/model.js";
 export {
+	ATTEMPTS_HEADING,
+	armsLines,
+	hasAttemptsTable,
 	MAX_TABLE_ROWS,
 	NEEDS_KEY,
 	type NeedsItem,
@@ -284,6 +289,7 @@ export {
 	splitNeedsYou,
 	summarize,
 	type WrittenNeeds,
+	withoutAttemptsTable,
 } from "./report/render.js";
 export { type RunReportOptions, writeReportFiles, writeRunReport } from "./report/write.js";
 export { type PruneResult, pruneQueueHistory } from "./retention.js";

@@ -335,14 +335,28 @@ describe("queue tasks with the meta-harness on and off (D-98)", () => {
 		expect(task?.status).toBe("verified");
 		expect(git(repo, "show", `${task?.commit}:answer.txt`)).toBe("42");
 		expect(task?.history[0]?.costUsd).toBeCloseTo(0.4, 9);
-		// The pull request says how the change was chosen.
+		// The pull request says how the change was chosen, and the report has a row for each attempt.
 		const report = publisher.published[0]?.context.report ?? "";
 		expect(report).toContain("## How this change was chosen");
 		expect(report).toContain(
 			'a2 is the first attempt whose change passed the project\'s checks (test "$(cat answer.txt)" = 42); a1 did not pass `test "$(cat answer.txt)" = 42`.',
 		);
-		expect(report).toContain("- a2 (kept): Relay, its own model; finished; $0.20, 1 min");
-		expect(report).toContain("- a1: Relay, its own model; finished; $0.20, 1 min");
+		expect(report).toContain(
+			"### Attempts at once\n\nt0001 was worked by 2 attempts at once, each in its own copy of the repository, and a2's change was kept.",
+		);
+		expect(report).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
+		expect(report).toMatch(
+			/\| a1 \| Relay \| its own default \| straight to the change \| this machine \| finished \| \$0\.20 \| \d+ s \|/u,
+		);
+		expect(report).toMatch(
+			/\| a2 \(kept\) \| Relay \| its own default \| straight to the change \| this machine \| finished \| \$0\.20 \|/u,
+		);
+		// Said once: the report's table, not the lines it replaced.
+		expect(report).not.toContain("- a2 (kept)");
+		// The task's committed report has the same table.
+		const [verifiedTask] = (await store.read()).tasks;
+		const committed = git(repo, "show", `${verifiedTask?.branch}:${verifiedTask?.reportPath}`);
+		expect(committed).toContain("### Attempts at once");
 		const body = pullRequestBody(
 			publisher.published[0]?.task as Task,
 			publisher.published[0]?.context as PublishContext,

@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 10,
-	"hash": "c91f74307903b6ce9f6487e807255acf1d7dd87e0a0241e6189c728b87b35f58",
+	"version": 11,
+	"hash": "da0866452424d862561ca09ce34f67f7487474cf77db611a6e962277f80462c7",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -311,6 +311,30 @@ export const RELAY_ARCH: RelayArch = {
 			"symbol": "PICK_SYSTEM_PROMPT",
 			"chars": 1134,
 			"sha256": "3ff16fd5abf30da99860ac299e4aa1789320f913e47bbf56062c03967a8bf9fa"
+		},
+		{
+			"id": "meta.arm",
+			"words": "What the person's Claude Code or Codex is asked when it works an arm of a meta-harness task, unattended in its own copy of the repository; Relay's own arm is asked as a queue attempt is (D-98).",
+			"file": "packages/coding-agent/src/core/meta/arms/run-arms.ts",
+			"symbol": "armPrompt",
+			"chars": 649,
+			"sha256": "e2abf753411a312fe63a00d704e5148bff6bb12e4b01faa9d1d41153f266c26b"
+		},
+		{
+			"id": "meta.reproduceFirst",
+			"words": "What an arm that works test first is told, whichever harness it is: a failing test that shows the problem, confirmed failing, then the fix, with the test left in (D-98).",
+			"file": "packages/coding-agent/src/core/meta/arms/strategy.ts",
+			"symbol": "REPRODUCE_FIRST_INSTRUCTIONS",
+			"chars": 326,
+			"sha256": "a03ddd3f8a63dc120acfdefab428c127fd30200418fff19a8536f67879555d49"
+		},
+		{
+			"id": "meta.planFirst",
+			"words": "What an arm that plans first is told, whichever harness it is: a short plan of the change in its own notes, left out of its change, then the work, following it (D-98).",
+			"file": "packages/coding-agent/src/core/meta/arms/strategy.ts",
+			"symbol": "PLAN_FIRST_INSTRUCTIONS",
+			"chars": 364,
+			"sha256": "fc6c0d17b936bc6a1ba39fa8b55e2b01f1ceb0904c9930c583155e65a19e03fc"
 		}
 	],
 	"skills": [
@@ -987,6 +1011,17 @@ export const RELAY_ARCH: RelayArch = {
 			"prompts": [
 				"understand.classify",
 				"understand.repair"
+			]
+		},
+		{
+			"id": "arm",
+			"words": "An arm of a meta-harness task: Relay's own worker in its own copy of the repository, or the person's Claude Code or Codex on their own install and login, told the way of working the router chose for it.",
+			"runsOn": "the harness and model the router chose; Relay's arm on the queue's route for the task",
+			"prompts": [
+				"meta.arm",
+				"meta.reproduceFirst",
+				"meta.planFirst",
+				"queue.attempt"
 			]
 		},
 		{
