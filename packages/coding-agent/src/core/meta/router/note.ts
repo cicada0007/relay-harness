@@ -37,7 +37,7 @@ export interface LearnedNote {
 	id: string;
 	at: string;
 	text: string;
-	/** When the chat showed it. */
+	/** When it was shown: in the chat, the Relay window or the panel. */
 	shownAt?: string;
 }
 
