@@ -1919,17 +1919,22 @@ async function runForeground(
 					projectKey: `${identity.owner}/${identity.name}`,
 					queueDir: dir,
 					commands: runCommands,
-					relayRunner: (arm, since) => {
+					relayRunner: (arm, since, start) => {
 						if (arm.where === "e2b" && !e2bTasks) return undefined;
 						return new QueueTaskRunner({
 							...runnerOptions,
 							controlSince: since,
 							...(arm.model === "default" ? {} : { model: arm.model }),
+							// Round 3: from the repository's runnable snapshot when it is current (D-98, D-100).
 							...(arm.where === "e2b" && e2bTasks
-								? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) }
+								? { taskSandbox: (request: RunRequest) => e2bTasks.open(request, start?.snapshotId) }
 								: {}),
 						});
 					},
+					// Round 3: the verifier's E2B checks start from the repository's runnable snapshot too.
+					...(e2bTasks && !ownRunner
+						? { snapshotChecks: (snapshotId: string) => e2bTasks.checksFrom(snapshotId) }
+						: {}),
 					...(e2bTasks
 						? {
 								openSandbox: (input: { worktree: string; taskId: string; signal: AbortSignal }) =>

@@ -6,19 +6,24 @@
  * THE SWITCH: `RELAY_E2B_TASKS`. `1` turns it on and `0` off; unset takes the `e2bTasks` setting from the global
  * settings, then `E2B_TASKS_DEFAULT`, which is false. Off, a queue run is exactly what it was. On without a key, it says
  * so in one sentence and runs as it was.
+ *
+ * Amended in round 3 on 25 Oct 2026 (D-98), for the meta-harness only: an arm's sandbox and the verifier's checks can
+ * start from the repository's runnable snapshot (D-100) when this machine still keeps it (`openAt` with `snapshotId`,
+ * `checksFrom`), and fall back to the queue's own template, saying why, when it is gone or cannot be started.
  */
 
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { QueueCommands, RunRequest, Task } from "@relay/supervisor";
+import type { CheckRunner, QueueCommands, RunRequest, Task } from "@relay/supervisor";
 import { resolveRuntimeIdentity, resolveRuntimeSource } from "../kernel/bootstrap.js";
+import type { TemplateRef } from "./broker.js";
 import { type KernelLayer, SandboxCheckRunner } from "./check-runner.js";
 import { E2B_API_KEY_ENV, E2BApi } from "./e2b-api.js";
 import { DirectSandboxControl } from "./e2b-control.js";
 import { DEFAULT_SANDBOX_SIZE, hourlyRateText, sandboxUsd, usdText } from "./e2b-pricing.js";
 import type { FetchLike } from "./envd.js";
-import { E2BTaskSandbox, type QueueTaskSandbox } from "./task-sandbox.js";
+import { E2BTaskSandbox, type QueueTaskSandbox, SnapshotUnusableError } from "./task-sandbox.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -84,35 +89,105 @@ export class E2BTasks {
 		});
 	}
 
-	/** Opens the attempt's sandbox. The task runner closes it when the attempt ends, however it ends. */
-	async open(request: RunRequest): Promise<QueueTaskSandbox> {
-		return this.openAt({ worktree: request.cwd, taskId: request.task.id, signal: request.signal });
+	/**
+	 * Opens the attempt's sandbox. The task runner closes it when the attempt ends, however it ends. A meta-harness arm
+	 * gives the repository's runnable snapshot (round 3, D-98), which its sandbox starts from when it can.
+	 */
+	async open(request: RunRequest, snapshotId?: string): Promise<QueueTaskSandbox> {
+		return this.openAt({
+			worktree: request.cwd,
+			taskId: request.task.id,
+			signal: request.signal,
+			...(snapshotId ? { snapshotId } : {}),
+		});
 	}
 
 	/**
 	 * Opens a sandbox brought to `worktree`, whose work comes back there: an attempt's, or one arm's of a task the
 	 * meta-harness works (D-98). Whoever opens it closes it.
+	 *
+	 * With `snapshotId` (round 3, D-98), the repository's runnable snapshot (D-100) is the template, its setup done in
+	 * place of `initialize`, while this machine still keeps it with the templates; when it is gone, E2B cannot start it,
+	 * or it lacks Relay's Python runtime, the queue's own template is used instead and the log says why.
 	 */
-	async openAt(input: { worktree: string; taskId: string; signal?: AbortSignal }): Promise<E2BTaskSandbox> {
+	async openAt(input: {
+		worktree: string;
+		taskId: string;
+		signal?: AbortSignal;
+		snapshotId?: string;
+	}): Promise<E2BTaskSandbox> {
+		const { log } = this.options;
+		if (input.snapshotId) {
+			const kept = this.control.keptTemplate(input.snapshotId);
+			if (!kept) {
+				log?.(
+					`${input.taskId}'s sandbox starts from the queue's own template: the repository's snapshot ${input.snapshotId} is no longer kept on this machine`,
+				);
+			} else {
+				try {
+					const sandbox = await this.openFrom(input, async () => kept, true);
+					log?.(`${input.taskId}'s sandbox started from the repository's snapshot ${input.snapshotId}`);
+					return sandbox;
+				} catch (error) {
+					if (!(error instanceof SnapshotUnusableError)) throw error;
+					log?.(
+						`${input.taskId}'s sandbox starts from the queue's own template: the repository's snapshot ${input.snapshotId} cannot be used, as ${error.message}`,
+					);
+				}
+			}
+		}
+		return this.openFrom(
+			input,
+			(head) =>
+				this.checks.templateFor({
+					head,
+					commands: this.options.commands,
+					timeoutMs: 45 * 60_000,
+					...(input.signal ? { signal: input.signal } : {}),
+				}),
+			false,
+		);
+	}
+
+	private openFrom(
+		input: { worktree: string; taskId: string; signal?: AbortSignal },
+		template: (head: string) => Promise<TemplateRef>,
+		fromSnapshot: boolean,
+	): Promise<E2BTaskSandbox> {
 		const options = this.options;
 		return E2BTaskSandbox.open({
 			repo: options.repo,
 			worktree: input.worktree,
 			taskId: input.taskId,
 			commands: options.commands,
-			template: (head) =>
-				this.checks.templateFor({
-					head,
-					commands: options.commands,
-					timeoutMs: 45 * 60_000,
-					...(input.signal ? { signal: input.signal } : {}),
-				}),
-			start: (template) =>
-				this.control.startTask({ repo: options.repoKey, task: input.taskId, template: template.id }),
+			template,
+			start: (from) => this.control.startTask({ repo: options.repoKey, task: input.taskId, template: from.id }),
 			...(input.signal ? { signal: input.signal } : {}),
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.log ? { log: options.log } : {}),
+			...(fromSnapshot ? { fromSnapshot: true } : {}),
 		});
+	}
+
+	/**
+	 * The check machine for a meta-harness task whose repository has a runnable snapshot (round 3, D-98): each check in a
+	 * fresh sandbox from that snapshot while this machine keeps it, else as the queue's checks run, saying why once.
+	 */
+	checksFrom(snapshotId: string): CheckRunner {
+		let told = false;
+		return {
+			check: (request) => {
+				const kept = this.control.keptTemplate(snapshotId);
+				if (kept) return this.checks.checkFrom(request, kept);
+				if (!told) {
+					told = true;
+					this.options.log?.(
+						`checks start from the queue's own template: the repository's snapshot ${snapshotId} is no longer kept on this machine`,
+					);
+				}
+				return this.checks.check(request);
+			},
+		};
 	}
 }
 

@@ -8,6 +8,9 @@
  * hard limit, and a task's is ten minutes, pushed back every three while the task runs. A Relay process that dies
  * leaves a task's sandbox for ten minutes at most, and every sandbox it made is listed in `live.json` until it is
  * killed, so the next queue run kills any a gone process left behind.
+ *
+ * Amended in round 3 on 25 Oct 2026 (D-98): a repository's runnable snapshot (D-100), kept with the templates, can be
+ * looked up by its id (`keptTemplate`), so a meta-harness arm and its checks start from it.
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -154,6 +157,15 @@ export class DirectSandboxControl implements SandboxControl {
 	async dropTemplate(snapshotId: string): Promise<void> {
 		await this.options.api.deleteSnapshot(snapshotId);
 		this.writeTemplates(this.readTemplates().filter((entry) => entry.snapshotId !== snapshotId));
+	}
+
+	/**
+	 * The kept template whose snapshot is `snapshotId`, when this machine still keeps it: a repository's runnable
+	 * snapshot (D-100) is kept with the queue's templates, so an arm and its checks can start from it (round 3, D-98).
+	 */
+	keptTemplate(snapshotId: string): TemplateRef | undefined {
+		const kept = this.readTemplates().find((entry) => entry.snapshotId === snapshotId);
+		return kept ? refOf(kept) : undefined;
 	}
 
 	/** A sandbox for one attempt of a queue task, from the repository's template, kept alive until `finish`. */

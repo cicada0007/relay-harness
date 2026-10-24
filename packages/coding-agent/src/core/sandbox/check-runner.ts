@@ -196,6 +196,30 @@ export class SandboxCheckRunner implements CheckRunner {
 	}
 
 	async check(request: CheckRequest): Promise<CheckResult> {
+		const result = await this.checkWith(request, () => this.templateFor(request));
+		return "startFailed" in result ? this.fallbackFor(request, result.startFailed) : result;
+	}
+
+	/**
+	 * A check in a fresh sandbox from `template` rather than the queue's own template for the commit: the repository's
+	 * runnable snapshot (D-100), which has the setup done in place of `initialize` (round 3, D-98). When E2B cannot start
+	 * a sandbox from it, the check runs as `check` runs it, and the log says why.
+	 */
+	async checkFrom(request: CheckRequest, template: TemplateRef): Promise<CheckResult> {
+		const result = await this.checkWith(request, async () => template);
+		if (!("startFailed" in result)) return result;
+		request.signal?.throwIfAborted();
+		this.options.log?.(
+			`${request.task.id}'s check starts from the queue's own template: E2B could not start one from the repository's snapshot ${template.snapshotId} (${messageOf(result.startFailed)})`,
+		);
+		return this.check(request);
+	}
+
+	/** A check from the template `templateOf` gives, or why its sandbox could not be had (the caller decides then). */
+	private async checkWith(
+		request: CheckRequest,
+		templateOf: () => Promise<TemplateRef>,
+	): Promise<CheckResult | { startFailed: unknown }> {
 		const { broker, repoKey, secrets } = this.options;
 		if (secrets.length > 0) {
 			return this.fallback(
@@ -224,13 +248,13 @@ export class SandboxCheckRunner implements CheckRunner {
 		let template: TemplateRef;
 		let started: StartedCheck;
 		try {
-			template = await this.templateFor(request);
+			template = await templateOf();
 			started = await broker.startCheck(
 				{ repo: repoKey, task: request.task.id, template: template.id },
 				request.signal,
 			);
 		} catch (error) {
-			return this.fallbackFor(request, error);
+			return { startFailed: error };
 		}
 		const startedAt = Date.now();
 		let result: CheckResult | undefined;

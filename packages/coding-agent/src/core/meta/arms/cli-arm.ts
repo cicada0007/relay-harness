@@ -16,6 +16,10 @@
  * has already spent it is stopped; Codex on this machine, which says what it spent only when a turn ends, is stopped on
  * time scaled to its budget (`CliHarness.minuteUsd`); and an arm's E2B sandbox goes back with its output, so what it
  * cost is counted in the arm's cost.
+ *
+ * Amended in round 3 on 25 Oct 2026: an arm in E2B starts from the repository's runnable snapshot (D-100) when its
+ * profile has a current one (`Runnable.snapshotId`), its setup done there, and falls back to the queue's own template,
+ * saying why, when it cannot (`E2BTasks.openAt`).
  */
 
 import { SANDBOX_KERNEL_PYTHON, SANDBOX_REPO_DIR, shellQuote } from "../../sandbox/check-runner.js";
@@ -45,8 +49,16 @@ export interface ArmSandbox {
 	close(): Promise<{ seconds: number; usd: number; synced: boolean; failure?: string }>;
 }
 
-/** Opens a sandbox brought to an arm's worktree, whose work comes back there. */
-export type OpenArmSandbox = (input: { worktree: string; taskId: string; signal: AbortSignal }) => Promise<ArmSandbox>;
+/**
+ * Opens a sandbox brought to an arm's worktree, whose work comes back there: from the repository's runnable snapshot
+ * when `snapshotId` is given and it can (round 3, D-98), else from the queue's own template.
+ */
+export type OpenArmSandbox = (input: {
+	worktree: string;
+	taskId: string;
+	signal: AbortSignal;
+	snapshotId?: string;
+}) => Promise<ArmSandbox>;
 
 /** How a harness gets into a sandbox: a command run there, and where the harness then is. */
 export interface HarnessInstall {
@@ -210,10 +222,12 @@ async function runInE2B(options: CliArmOptions, input: ArmRunInput): Promise<Arm
 	const install = (e2b.install ?? npmInstall)(harness, version);
 	let sandbox: ArmSandbox;
 	try {
+		const snapshotId = input.profile.runnable.snapshotId;
 		sandbox = await e2b.open({
 			worktree: input.worktree,
 			taskId: `${input.task.id}-${input.arm.id}`,
 			signal: input.signal,
+			...(snapshotId ? { snapshotId } : {}),
 		});
 	} catch (error) {
 		input.signal.throwIfAborted();

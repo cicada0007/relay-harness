@@ -1,0 +1,506 @@
+/**
+ * D-98 and D-103, amended in round 3 (25 Oct 2026): the gaps between the founder's system design and the arm runner.
+ *
+ * 1. Every arm and every check starts from the same runnable snapshot (D-100): an arm in E2B and the verifier's E2B
+ *    checks from the snapshot, an arm's copy here with its setup, and the queue's own way, saying why, when the
+ *    snapshot is missing or out of date.
+ *
+ * Against the fake E2B (`fixtures/fake-e2b.ts`), scripted Relay workers and the real supervisor. Nothing here reaches
+ * a model, E2B or GitHub.
+ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	type CheckRequest,
+	type CheckResult,
+	type QueueCommands,
+	QueueStore,
+	RunEventLog,
+	type RunRequest,
+	type RunResult,
+	runSupervisor,
+	type TaskRunner,
+} from "@relay/supervisor";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RelayArmDriver } from "../src/core/meta/arms/relay-arm.js";
+import { armStartFor, armStartLine } from "../src/core/meta/arms/start.js";
+import { setMetaPart } from "../src/core/meta/parts.js";
+import { type MetaTaskRunnerOptions, queueRunnerFor } from "../src/core/meta/queue-runner.js";
+import type { ArmSpec, MetaTask, TaskProfile } from "../src/core/meta/types.js";
+import { setupFingerprint } from "../src/core/meta/understand/recipe.js";
+import { SNAPSHOT_RECIPE, type SnapshotRecord, writeSnapshotRecord } from "../src/core/meta/understand/snapshot.js";
+import { checkTask } from "../src/core/meta/verify/machine.js";
+import { SandboxCheckRunner } from "../src/core/sandbox/check-runner.js";
+import { E2BApi } from "../src/core/sandbox/e2b-api.js";
+import { DirectSandboxControl } from "../src/core/sandbox/e2b-control.js";
+import { E2BTasks } from "../src/core/sandbox/e2b-tasks.js";
+import { FAKE_E2B_API, FAKE_E2B_KEY, FakeE2BCloud, removeFakeCloud } from "./fixtures/fake-e2b.js";
+
+function git(cwd: string, ...args: string[]): string {
+	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+}
+
+function initRepo(repo: string, files: Record<string, string> = { "README.md": "base\n" }): void {
+	execFileSync("git", ["init", "-q", "-b", "main", repo]);
+	git(repo, "config", "user.name", "Test");
+	git(repo, "config", "user.email", "test@example.com");
+	git(repo, "config", "commit.gpgsign", "false");
+	for (const [path, content] of Object.entries(files)) writeFileSync(join(repo, path), content);
+	git(repo, "add", "-A");
+	git(repo, "commit", "-q", "-m", "base");
+}
+
+/** A runnable snapshot's record, as Understand keeps it beside the queue (D-100). */
+async function snapshotRecord(
+	repo: string,
+	commit: string,
+	extra: Partial<SnapshotRecord> = {},
+): Promise<SnapshotRecord> {
+	return {
+		version: 1,
+		recipe: SNAPSHOT_RECIPE,
+		at: new Date(0).toISOString(),
+		commit,
+		ok: true,
+		systemPackages: [],
+		setup: ["npm ci"],
+		checks: ["npm test"],
+		leftOut: [],
+		from: "blueprint",
+		read: ".relay/blueprint.yaml",
+		files: await setupFingerprint(repo, commit),
+		repaired: false,
+		tries: [],
+		costUsd: 0,
+		sandboxes: "own",
+		...extra,
+	};
+}
+
+function profileWith(runnable: TaskProfile["runnable"]): TaskProfile {
+	return { kind: "other", difficulty: "medium", runnable, reason: "a test" };
+}
+
+describe("every arm starts from the same runnable snapshot (round 3)", () => {
+	let root: string;
+	let repo: string;
+	let queueDir: string;
+	let commit: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "meta-start-"));
+		repo = join(root, "repo");
+		queueDir = join(root, "queue");
+		initRepo(repo, { "README.md": "base\n", "package.json": '{"name":"x"}\n', "package-lock.json": "{}\n" });
+		commit = git(repo, "rev-parse", "HEAD");
+	});
+
+	afterEach(() => {
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+	});
+
+	it("starts every arm from the snapshot while it is current for the attempt's commit", async () => {
+		writeSnapshotRecord(queueDir, await snapshotRecord(repo, commit, { snapshotId: "snap-1" }));
+		const profile = profileWith({ ok: true, checks: ["npm test"], snapshotId: "snap-1", setup: ["npm ci"] });
+		const start = await armStartFor({ profile, queueDir, repo, baseCommit: commit });
+		expect(start).toMatchObject({ snapshotId: "snap-1", setup: ["npm ci"], profile });
+		expect(start.why).toBeUndefined();
+		expect(armStartLine("t0001", start)).toBe(
+			"t0001's attempts start from the same runnable snapshot: in E2B from the repository's runnable snapshot snap-1, and on this machine with its setup (`npm ci`)",
+		);
+	});
+
+	it("starts them as the queue readies a task, saying why, when the snapshot is out of date or missing", async () => {
+		writeSnapshotRecord(queueDir, await snapshotRecord(repo, commit, { snapshotId: "snap-1" }));
+		writeFileSync(join(repo, "package-lock.json"), '{"lockfileVersion":3}\n');
+		git(repo, "commit", "-q", "-am", "new lock");
+		const later = git(repo, "rev-parse", "HEAD");
+		const profile = profileWith({ ok: true, checks: ["npm test"], snapshotId: "snap-1", setup: ["npm ci"] });
+		const stale = await armStartFor({ profile, queueDir, repo, baseCommit: later });
+		expect(stale.snapshotId).toBeUndefined();
+		expect(stale.setup).toBeUndefined();
+		expect(stale.profile.runnable).toEqual({ ok: true, checks: ["npm test"] });
+		expect(stale.why).toContain(`made at commit ${commit.slice(0, 12)} and is out of date for this attempt`);
+		expect(stale.why).toContain("package-lock.json");
+		// The record names another snapshot than the one the attempt was planned with (a kept plan, D-98).
+		const moved = await armStartFor({
+			profile: profileWith({ ok: true, checks: ["npm test"], snapshotId: "snap-0" }),
+			queueDir,
+			repo,
+			baseCommit: commit,
+		});
+		expect(moved.why).toBe(
+			"the snapshot this attempt was planned with (snap-0) is no longer the repository's (it is snap-1 now)",
+		);
+		// No snapshot at all: Understand off, or not runnable.
+		const none = await armStartFor({
+			profile: profileWith({ ok: false, checks: [], why: "no E2B key is set" }),
+			queueDir,
+			repo,
+			baseCommit: commit,
+		});
+		expect(none.why).toBe("there is no runnable snapshot of this repository to start from (no E2B key is set)");
+		expect(armStartLine("t0001", none)).toBe(
+			"t0001's attempts start as the queue readies a task: there is no runnable snapshot of this repository to start from (no E2B key is set)",
+		);
+	});
+
+	it("tells a Relay arm's runner the snapshot from the arm's profile", async () => {
+		const seen: Array<{ snapshotId?: string } | undefined> = [];
+		const worker: TaskRunner = { run: async () => ({}) };
+		const request = { task: { id: "t0001" }, cwd: root, attempt: 1, gates: [], signal: new AbortController().signal };
+		const driver = new RelayArmDriver({
+			request: request as unknown as RunRequest,
+			runnerFor: (_arm, runnable) => {
+				seen.push(runnable);
+				return worker;
+			},
+		});
+		const arm: ArmSpec = {
+			id: "a1",
+			harness: "relay",
+			model: "default",
+			strategy: "direct",
+			budgetUsd: 1,
+			where: "e2b",
+		};
+		const task: MetaTask = {
+			id: "t0001",
+			repoDir: repo,
+			projectKey: "local/repo",
+			request: "Do it",
+			baseCommit: commit,
+			budgetUsd: 1,
+		};
+		await driver
+			.run({
+				task,
+				profile: profileWith({ ok: true, checks: [], snapshotId: "snap-9" }),
+				arm,
+				worktree: root,
+				prompt: "",
+				signal: new AbortController().signal,
+			})
+			.catch(() => undefined);
+		expect(seen[0]?.snapshotId).toBe("snap-9");
+	});
+});
+
+describe("an arm's sandbox and the verifier's checks in E2B from the snapshot (round 3)", () => {
+	let root: string;
+	let repo: string;
+	let worktree: string;
+	let agentDir: string;
+	let cloud: FakeE2BCloud;
+	let tasks: E2BTasks;
+	let api: E2BApi;
+	let lines: string[];
+	let commit: string;
+	const KERNEL = { identity: "sha256:test-runtime", tarball: async () => new TextEncoder().encode("runtime") };
+	const SNAPSHOT_SETUP: QueueCommands = { initialize: ["echo ready > setup-done.txt"], maintenance: [], gates: [] };
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "meta-snap-"));
+		repo = join(root, "repo");
+		initRepo(repo);
+		commit = git(repo, "rev-parse", "HEAD");
+		worktree = join(root, "queue", "worktrees", "t0001");
+		git(repo, "worktree", "add", "-q", "-b", "relay/t0001", worktree, "main");
+		cloud = new FakeE2BCloud(join(root, "cloud"));
+		agentDir = join(root, "agent");
+		mkdirSync(agentDir);
+		api = new E2BApi({ key: FAKE_E2B_KEY, baseUrl: FAKE_E2B_API, fetch: cloud.fetch });
+		lines = [];
+		tasks = new E2BTasks({
+			repo,
+			repoKey: "repo-key",
+			queueDir: join(root, "queue"),
+			agentDir,
+			commands: { initialize: [], maintenance: [], gates: [] },
+			secrets: [],
+			api,
+			kernel: KERNEL,
+			fetch: cloud.fetch,
+			log: (line) => lines.push(line),
+		});
+	});
+
+	afterEach(() => {
+		cloud.stopAll();
+		removeFakeCloud(root);
+	});
+
+	/** A snapshot with the setup done, kept with the templates as Understand keeps its own (D-100). */
+	async function makeSnapshot(withRuntime = true): Promise<string> {
+		const runner = withRuntime
+			? tasks.checks
+			: new SandboxCheckRunner({
+					repo,
+					worktreesDir: join(root, "queue", "worktrees"),
+					repoKey: "repo-key",
+					broker: new DirectSandboxControl({ api, stateDir: join(agentDir, "e2b") }),
+					secrets: [],
+					fetch: cloud.fetch,
+				});
+		const template = await runner.templateFor({ head: commit, commands: SNAPSHOT_SETUP, timeoutMs: 60_000 });
+		return template.snapshotId;
+	}
+
+	function created(): string[] {
+		return cloud.apiCalls
+			.filter((call) => call.method === "POST" && call.path === "/sandboxes")
+			.map((call) => String((call.body as Record<string, unknown>).templateID));
+	}
+
+	it("starts an arm's sandbox from the snapshot, its setup already done, without building the queue's template", async () => {
+		const snapshotId = await makeSnapshot();
+		const before = created().length;
+		const sandbox = await tasks.openAt({
+			worktree,
+			taskId: "t0001-a1",
+			signal: new AbortController().signal,
+			snapshotId,
+		});
+		try {
+			expect(created().slice(before)).toEqual([snapshotId]);
+			const fake = cloud.sandboxes.get(sandbox.id);
+			expect(fake && existsSync(cloud.local(fake, "/home/user/repo/setup-done.txt"))).toBe(true);
+			expect(lines).toContain(`t0001-a1's sandbox started from the repository's snapshot ${snapshotId}`);
+		} finally {
+			await sandbox.close();
+		}
+	});
+
+	it("falls back to the queue's own template, saying why, when the snapshot is gone, lost in E2B or has no runtime", async () => {
+		const gone = await tasks.openAt({
+			worktree,
+			taskId: "t0001-a1",
+			signal: new AbortController().signal,
+			snapshotId: "snap-x",
+		});
+		await gone.close();
+		expect(lines).toContain(
+			"t0001-a1's sandbox starts from the queue's own template: the repository's snapshot snap-x is no longer kept on this machine",
+		);
+		expect(created().at(-1)).not.toBe("snap-x");
+
+		const lost = await makeSnapshot();
+		cloud.snapshots.delete(lost);
+		const fromQueue = await tasks.openAt({
+			worktree,
+			taskId: "t0001-a2",
+			signal: new AbortController().signal,
+			snapshotId: lost,
+		});
+		await fromQueue.close();
+		expect(
+			lines.some((line) =>
+				line.startsWith(
+					`t0001-a2's sandbox starts from the queue's own template: the repository's snapshot ${lost} cannot be used, as E2B could not start a sandbox from it`,
+				),
+			),
+		).toBe(true);
+
+		const bare = await makeSnapshot(false);
+		const withoutRuntime = await tasks.openAt({
+			worktree,
+			taskId: "t0001-a3",
+			signal: new AbortController().signal,
+			snapshotId: bare,
+		});
+		await withoutRuntime.close();
+		expect(lines).toContain(
+			`t0001-a3's sandbox starts from the queue's own template: the repository's snapshot ${bare} cannot be used, as it has no Relay Python runtime, which an arm in E2B runs on (it was made while the runtime could not be read)`,
+		);
+		// Every sandbox it started is gone again.
+		expect([...cloud.sandboxes.values()].every((each) => each.killed)).toBe(true);
+	});
+
+	it("runs the verifier's checks in sandboxes from the snapshot, and as the queue's run them once it is gone", async () => {
+		const snapshotId = await makeSnapshot();
+		const request: CheckRequest = {
+			task: checkTask("t0001", "a1-checks"),
+			attempt: 1,
+			head: commit,
+			base: commit,
+			// The queue's own way would run this `initialize` first, and fail; from the snapshot its setup is done.
+			commands: { initialize: ["exit 1"], maintenance: [], gates: ["test -f setup-done.txt"] },
+			timeoutMs: 60_000,
+		};
+		const machine = tasks.checksFrom(snapshotId);
+		const result: CheckResult = await machine.check(request);
+		expect(result.report.passed).toBe(true);
+		expect(result.sandbox?.template).toBe(snapshotId);
+		expect(created().at(-1)).toBe(snapshotId);
+		// Gone from the templates kept here: the queue's own way, said once.
+		const gone = tasks.checksFrom("snap-x");
+		const fallback = await gone.check(request);
+		await gone.check(request);
+		expect(fallback.sandbox?.template).not.toBe("snap-x");
+		expect(
+			lines.filter(
+				(line) =>
+					line ===
+					"checks start from the queue's own template: the repository's snapshot snap-x is no longer kept on this machine",
+			),
+		).toHaveLength(1);
+	});
+});
+
+describe("a queue run whose repository has a runnable snapshot (round 3)", () => {
+	let root: string;
+	let repo: string;
+	let stateDir: string;
+	let worktreesDir: string;
+	let store: QueueStore;
+	let events: RunEventLog;
+	const gate = 'test "$(cat answer.txt)" = 42';
+	const commands: QueueCommands = {
+		initialize: ["touch from-initialize.txt"],
+		maintenance: [],
+		gates: [gate],
+	};
+	const SETUP = "touch from-snapshot.txt";
+
+	beforeEach(async () => {
+		root = mkdtempSync(join(tmpdir(), "meta-start-q-"));
+		repo = join(root, "repo");
+		stateDir = join(root, "state");
+		worktreesDir = join(stateDir, "worktrees");
+		// What setting a copy up leaves is ignored, as installs are, so the task's own worktree never carries it.
+		initRepo(repo, { "README.md": "base\n", ".gitignore": "from-*.txt\n" });
+		store = await QueueStore.init(stateDir, {
+			repo: { owner: "local", name: "repo", path: repo },
+			baseBranch: "main",
+		});
+		events = new RunEventLog(join(root, "run"), "run-1");
+	});
+
+	afterEach(() => {
+		setMetaPart("understand", undefined);
+		rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+	});
+
+	/** A Relay worker that says how its copy was set up, and writes 42. */
+	class SetupWorker implements TaskRunner {
+		readonly seen: Array<{ snapshot: boolean; initialize: boolean }> = [];
+		async run(request: RunRequest): Promise<RunResult> {
+			this.seen.push({
+				snapshot: existsSync(join(request.cwd, "from-snapshot.txt")),
+				initialize: existsSync(join(request.cwd, "from-initialize.txt")),
+			});
+			writeFileSync(join(request.cwd, "answer.txt"), "42\n");
+			request.onCost?.(0.1);
+			return {};
+		}
+	}
+
+	async function run(
+		record: Partial<SnapshotRecord> | undefined,
+		extra: Partial<MetaTaskRunnerOptions> = {},
+	): Promise<{ worker: SetupWorker; lines: string[]; starts: Array<{ snapshotId?: string } | undefined> }> {
+		const commit = git(repo, "rev-parse", "HEAD");
+		if (record) writeSnapshotRecord(stateDir, await snapshotRecord(repo, commit, { setup: [SETUP], ...record }));
+		setMetaPart("understand", () => async () => ({
+			kind: "other",
+			difficulty: "medium",
+			runnable: {
+				ok: true,
+				checks: [gate],
+				setup: [SETUP],
+				...(record?.snapshotId ? { snapshotId: record.snapshotId } : {}),
+			},
+			reason: "a test",
+		}));
+		await store.addTask({ title: "Answer", brief: "Write 42 to answer.txt", budgets: { turns: 3, usd: 2 } });
+		const worker = new SetupWorker();
+		const lines: string[] = [];
+		const starts: Array<{ snapshotId?: string } | undefined> = [];
+		const worked = queueRunnerFor({
+			enabled: true,
+			runner: new SetupWorker(),
+			meta: () => ({
+				repo,
+				projectKey: "local/repo",
+				queueDir: stateDir,
+				commands,
+				relayRunner: (_arm, _since, start) => {
+					starts.push(start);
+					return worker;
+				},
+				worktreesDir,
+				e2b: false,
+				log: (line) => lines.push(line),
+				...extra,
+			}),
+		});
+		const summary = await runSupervisor({ repo, store, runner: worked.runner, commands, worktreesDir, events });
+		expect(summary.verified).toBe(1);
+		return { worker, lines, starts };
+	}
+
+	it("sets an arm's copy here up with the snapshot's setup, not the blueprint's initialize, and says so", async () => {
+		const { worker, lines } = await run({});
+		expect(worker.seen).toEqual([{ snapshot: true, initialize: false }]);
+		expect(lines).toContain(
+			"t0001's attempts start from the same runnable snapshot: on this machine with its setup (`touch from-snapshot.txt`)",
+		);
+	});
+
+	it("sets it up as the queue does, saying why, when the snapshot's record is out of date", async () => {
+		const { worker, lines } = await run({ files: { "package-lock.json": "an older lock" } });
+		expect(worker.seen).toEqual([{ snapshot: false, initialize: true }]);
+		expect(
+			lines.some(
+				(line) =>
+					line.startsWith(
+						"t0001's attempts start as the queue readies a task: the runnable snapshot was made at commit",
+					) && line.includes("package-lock.json"),
+			),
+		).toBe(true);
+	});
+
+	it("starts an arm in E2B and the verifier's checks from the snapshot", async () => {
+		const checkedFrom: string[] = [];
+		const { starts } = await run(
+			{ snapshotId: "snap-7" },
+			{
+				e2b: true,
+				snapshotChecks: (snapshotId) => ({
+					check: async (request) => {
+						checkedFrom.push(snapshotId);
+						const passed = existsSync(join(repo, ".git")) && request.commands.gates.length > 0;
+						return {
+							where: "sandbox sbx-1",
+							place: `a fresh sandbox from ${snapshotId}`,
+							report: {
+								passed,
+								runs: request.commands.gates.map((command) => ({
+									command,
+									exitCode: 0,
+									timedOut: false,
+									durationMs: 1,
+									output: "",
+								})),
+							},
+							files: [],
+						};
+					},
+				}),
+			},
+		);
+		expect(starts).toEqual([{ snapshotId: "snap-7" }]);
+		expect(checkedFrom).toEqual(["snap-7"]);
+	});
+
+	it("leaves an arm's copy and checks as they were once the snapshot's record is gone", async () => {
+		const { worker, lines, starts } = await run(undefined);
+		expect(worker.seen).toEqual([{ snapshot: false, initialize: true }]);
+		expect(starts).toEqual([undefined]);
+		expect(lines.some((line) => line.startsWith("t0001's attempts start as the queue readies a task:"))).toBe(true);
+		expect(readFileSync(join(stateDir, "queue.json"), "utf8")).toContain('"verified"');
+	});
+});

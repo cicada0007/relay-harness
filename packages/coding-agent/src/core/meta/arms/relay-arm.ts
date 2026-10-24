@@ -15,11 +15,14 @@
  * Amended 25 Oct 2026: its strategy's words are relay.arch's (`strategy.ts`); a person's cancel or pause ends it
  * `cancelled` or `paused`, for the router's record; its E2B sandbox's cost is counted in its cost; and an arm an
  * earlier run finished goes on with the session it left (`restore`).
+ *
+ * Amended in round 3 on 25 Oct 2026: the runner it is given is told the repository's runnable snapshot (D-100) from the
+ * arm's profile, so an arm in E2B starts its sandbox from it when it is current (`Runnable.snapshotId`).
  */
 
 import { readFile } from "node:fs/promises";
 import type { RetryBrief, RunRequest, RunResult, Task, TaskRunner } from "@relay/supervisor";
-import type { ArmSpec } from "../types.js";
+import type { ArmSpec, Runnable } from "../types.js";
 import type { SavedArm } from "./resume.js";
 import type { ArmDriver, ArmRunInput, ArmRunOutput, ArmSandboxUse } from "./run-arms.js";
 import { stepsFromRelaySession } from "./steps.js";
@@ -30,10 +33,11 @@ export interface RelayArmOptions {
 	/** The queue's request for this attempt: every Relay arm works it as its own, in its own worktree. */
 	request: RunRequest;
 	/**
-	 * A worker runner for one arm: on this machine, or in E2B when the arm asks for it and the run has E2B. Undefined
-	 * when the arm cannot run where it asks.
+	 * A worker runner for one arm: on this machine, or in E2B when the arm asks for it and the run has E2B, from the
+	 * repository's runnable snapshot when `runnable` names a current one (round 3). Undefined when the arm cannot run
+	 * where it asks.
 	 */
-	runnerFor: (arm: ArmSpec) => TaskRunner | undefined;
+	runnerFor: (arm: ArmSpec, runnable?: Runnable) => TaskRunner | undefined;
 }
 
 export class RelayArmDriver implements ArmDriver {
@@ -68,7 +72,7 @@ export class RelayArmDriver implements ArmDriver {
 		followUp?: { retry: RetryBrief; sessionFile?: string },
 	): Promise<ArmRunOutput> {
 		const { arm, signal, worktree } = input;
-		const runner = this.options.runnerFor(arm);
+		const runner = this.options.runnerFor(arm, input.profile.runnable);
 		if (!runner) {
 			return {
 				steps: [],

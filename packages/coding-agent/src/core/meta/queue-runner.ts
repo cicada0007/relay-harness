@@ -48,6 +48,13 @@
  * - The verifier's checks run on the person's own runner (D-69) only over ssh, one command per run; a runner command
  *   or a GitHub Actions workflow gives one verdict for them all, so they run in a clean checkout here, and the pick
  *   says why (`verifierMachine`). The stand-in's checks never push a branch to GitHub Actions for an attempt either.
+ *
+ * AMENDED IN ROUND 3, 25 Oct 2026 (D-98, D-103):
+ * - **Every arm and every check starts from the same runnable snapshot** (`arms/start.ts`). Once the profile is known,
+ *   its snapshot is checked to be current for the attempt's base commit; then an arm in E2B starts its sandbox from it,
+ *   the verifier's E2B checks start from it, and an arm's copy here is set up with its setup commands instead of the
+ *   blueprint's `initialize` and `maintenance`. Otherwise, or with no snapshot, the arms start as before, and the run's
+ *   log says why.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -79,6 +86,7 @@ import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
+import { type ArmStart, armStartFor, armStartLine } from "./arms/start.js";
 import { armRows, armTable, endingText } from "./arms/table.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
 import { hasEntries, withCommandEnv } from "./check-env.js";
@@ -123,9 +131,15 @@ export interface MetaTaskRunnerOptions {
 	fallback: TaskRunner;
 	/**
 	 * A Relay worker runner for one arm, following the control channel from `since`: on this machine, or in E2B when
-	 * the arm asks and the run has it. Undefined when it cannot run where the arm asks.
+	 * the arm asks and the run has it, its sandbox from the repository's runnable snapshot when `start` names a current
+	 * one (round 3). Undefined when it cannot run where the arm asks.
 	 */
-	relayRunner: (arm: ArmSpec, since: number) => TaskRunner | undefined;
+	relayRunner: (arm: ArmSpec, since: number, start?: { snapshotId?: string }) => TaskRunner | undefined;
+	/**
+	 * Added in round 3 (D-98): the queue's E2B check machine, each check's sandbox from the repository's runnable
+	 * snapshot. Given only when the queue's checks run in the person's E2B account and no runner of theirs takes its place.
+	 */
+	snapshotChecks?: (snapshotId: string) => CheckRunner;
 	/** Opens an E2B sandbox for a Claude Code or Codex arm, when the run has E2B (D-89). */
 	openSandbox?: OpenArmSandbox;
 	/** Where the queue's checks run. Default: a clean checkout beside the queue's worktrees, as the supervisor's. */
@@ -179,8 +193,11 @@ const LIVE_STATUSES: ReadonlySet<string> = new Set(["queued", "running"]);
 export class MetaTaskRunner implements TaskRunner {
 	private readonly picks = new Map<string, MetaPick>();
 	private swept = false;
-	/** The verifier's check machine, made once for the run, so each check's estimate follows the machine's last one. */
-	private verifierChecks?: { runner: CheckRunner; info: CheckMachineInfo };
+	/**
+	 * The verifier's check machines, made once for the run (one for each snapshot checks start from), so each check's
+	 * estimate follows the machine's last one.
+	 */
+	private readonly verifierChecks = new Map<string, { runner: CheckRunner; info: CheckMachineInfo }>();
 
 	constructor(private readonly options: MetaTaskRunnerOptions) {}
 
@@ -287,7 +304,14 @@ export class MetaTaskRunner implements TaskRunner {
 			budgetUsd: queueTask.budgets.usd ?? options.ceilingUsd?.() ?? Number.POSITIVE_INFINITY,
 		};
 		const commands: QueueCommands = { ...options.commands, gates: request.gates };
-		const relay = new RelayArmDriver({ request, runnerFor: (arm) => options.relayRunner(arm, since) });
+		// Round 3: where the arms start, once the profile is known: the runnable snapshot when it is current.
+		let start: ArmStart | undefined;
+		let snapshotRunner: CheckRunner | undefined;
+		const relay = new RelayArmDriver({
+			request,
+			runnerFor: (arm, runnable) =>
+				options.relayRunner(arm, since, runnable?.snapshotId ? { snapshotId: runnable.snapshotId } : undefined),
+		});
 		const e2b: CliArmOptions["e2b"] = options.openSandbox
 			? {
 					open: options.openSandbox,
@@ -309,10 +333,12 @@ export class MetaTaskRunner implements TaskRunner {
 			codex: cli(CODEX),
 		};
 		const onEvent = (event: TaskEvent) => request.onEvent?.(event);
+		const prepare = (worktree: string, prepareSignal: AbortSignal) =>
+			this.prepare(commands, worktree, prepareSignal, start);
 		const runArms = createRunArms({
 			dir: this.armsDir,
 			drivers,
-			prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+			prepare,
 			...(log ? { log } : {}),
 			steering,
 			resume,
@@ -333,7 +359,7 @@ export class MetaTaskRunner implements TaskRunner {
 					: { attempts: options.attempts }),
 			e2b: options.e2b,
 			queueChecks: (metaTask, attempt, checkSignal) =>
-				this.queueChecks(request, commands, metaTask, attempt, checkSignal),
+				this.queueChecks(request, commands, metaTask, attempt, checkSignal, snapshotRunner),
 			runArms,
 			...(log ? { log } : {}),
 			signal: armSignal,
@@ -348,7 +374,7 @@ export class MetaTaskRunner implements TaskRunner {
 				const next = await repairArm(
 					{
 						drivers,
-						prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+						prepare,
 						...(log ? { log } : {}),
 						onEvent,
 					},
@@ -401,6 +427,22 @@ export class MetaTaskRunner implements TaskRunner {
 				log?.(`${task.id} could not keep its attempts' plan for a later run: ${messageOf(error)}`);
 			});
 		}
+		// Round 3: every arm and every check starts from the repository's runnable snapshot while it is current.
+		start = await armStartFor({ profile, queueDir: options.queueDir, repo: options.repo, baseCommit });
+		log?.(armStartLine(task.id, start));
+		profile = start.profile;
+		let verify = parts.verify;
+		if (start.snapshotId) {
+			const fromSnapshot = this.verifierMachine(start.snapshotId);
+			if (fromSnapshot.runner !== machine.runner) {
+				snapshotRunner = fromSnapshot.runner;
+				verify = metaParts({
+					...context,
+					checkRunner: fromSnapshot.runner,
+					checkMachine: fromSnapshot.info,
+				}).verify;
+			}
+		}
 		worked = { task: budgeted, profile };
 		log?.(
 			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
@@ -441,7 +483,7 @@ export class MetaTaskRunner implements TaskRunner {
 				});
 			return stopped;
 		}
-		const pick = await parts.verify(budgeted, profile, attempts, signal);
+		const pick = await verify(budgeted, profile, attempts, signal);
 		// The repair try is counted above as it was spent; the pick's cost holds it too, unless its attempt is handed over.
 		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : repairUsd));
 		signal.throwIfAborted();
@@ -576,27 +618,47 @@ export class MetaTaskRunner implements TaskRunner {
 	 * their own runner, only one that runs each command on its own (ssh); otherwise a clean checkout here, and the pick
 	 * says why (D-99, amended 25 Oct 2026). Made once for the run.
 	 */
-	private verifierMachine(): { runner: CheckRunner; info: CheckMachineInfo } {
+	private verifierMachine(snapshotId?: string): { runner: CheckRunner; info: CheckMachineInfo } {
 		const { options } = this;
 		const own = options.ownRunner;
-		this.verifierChecks ??= verifierMachine({
-			machine: withCommandEnv(options.checkRunner ?? this.localChecks(), options.commandEnv),
-			local: () => withCommandEnv(this.localChecks(), options.commandEnv),
-			...(own?.used ? { ownRunner: own.kind } : {}),
-			// The queue's checks are in E2B in the person's own account only when no runner of theirs takes their place.
-			billed: options.e2b && own === undefined,
-		});
-		return this.verifierChecks;
+		// Round 3: with a current runnable snapshot, each E2B check starts from it (one machine for each snapshot).
+		const fromSnapshot = snapshotId && own === undefined ? options.snapshotChecks : undefined;
+		const key = fromSnapshot && snapshotId ? snapshotId : "";
+		let made = this.verifierChecks.get(key);
+		if (!made) {
+			made = verifierMachine({
+				machine: withCommandEnv(
+					(fromSnapshot && snapshotId ? fromSnapshot(snapshotId) : options.checkRunner) ?? this.localChecks(),
+					options.commandEnv,
+				),
+				local: () => withCommandEnv(this.localChecks(), options.commandEnv),
+				...(own?.used ? { ownRunner: own.kind } : {}),
+				// The queue's checks are in E2B in the person's own account only when no runner of theirs takes their place.
+				billed: options.e2b && own === undefined,
+			});
+			this.verifierChecks.set(key, made);
+		}
+		return made;
 	}
 
 	private localChecks(): CheckRunner {
 		return new LocalCheckRunner({ repo: this.options.repo, worktreesDir: this.options.worktreesDir });
 	}
 
-	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
-	private async prepare(commands: QueueCommands, worktree: string, signal: AbortSignal): Promise<string | undefined> {
-		const workDir = commands.workingDirectory ? join(worktree, commands.workingDirectory) : worktree;
-		for (const stage of [commands.initialize, commands.maintenance]) {
+	/**
+	 * Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. Round 3: with
+	 * a current runnable snapshot, its setup commands instead, in its folder, so every copy is set up the same way.
+	 */
+	private async prepare(
+		commands: QueueCommands,
+		worktree: string,
+		signal: AbortSignal,
+		start?: ArmStart,
+	): Promise<string | undefined> {
+		const folder = start?.setup ? start.workingDirectory : commands.workingDirectory;
+		const workDir = folder ? join(worktree, folder) : worktree;
+		const stages = start?.setup ? [start.setup] : [commands.initialize, commands.maintenance];
+		for (const stage of stages) {
 			if (stage.length === 0) continue;
 			const report = await runGates(stage, workDir, {
 				timeoutMs: this.options.gateTimeoutMs ?? DEFAULT_GATE_TIMEOUT_MS,
@@ -620,6 +682,8 @@ export class MetaTaskRunner implements TaskRunner {
 		task: MetaTask,
 		attempt: FinishedAttempt,
 		signal: AbortSignal | undefined,
+		/** Round 3: the E2B check machine from the repository's runnable snapshot, when it is current. */
+		fromSnapshot?: CheckRunner,
 	): Promise<VerifierCheck[]> {
 		const { options } = this;
 		const head = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change, checked`);
@@ -628,7 +692,7 @@ export class MetaTaskRunner implements TaskRunner {
 		const runner =
 			options.ownRunner?.used && options.ownRunner.kind === "github_actions"
 				? new RunnerNotUsed(this.localChecks(), "github_actions", ACTIONS_NOTE)
-				: (options.checkRunner ?? this.localChecks());
+				: (fromSnapshot ?? options.checkRunner ?? this.localChecks());
 		const result = await runner.check({
 			task: { ...request.task, id: `${request.task.id}.${attempt.arm.id}` },
 			attempt: request.attempt,
