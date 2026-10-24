@@ -46,6 +46,7 @@ import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
 import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
+import { hasEntries, withCommandEnv } from "./check-env.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
 import type {
 	ArmSpec,
@@ -376,9 +377,7 @@ export class MetaTaskRunner implements TaskRunner {
 		const { options } = this;
 		const machine =
 			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
-		const env = options.commandEnv;
-		if (!hasEntries(env)) return machine;
-		return { check: (request) => machine.check({ ...request, env: { ...env, ...request.env } }) };
+		return withCommandEnv(machine, options.commandEnv);
 	}
 
 	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
@@ -587,10 +586,6 @@ export function queueRunnerFor(input: {
 	}
 	const meta = new MetaTaskRunner({ ...input.meta(), fallback: input.runner });
 	return { runner: meta, meta, ...(input.publisher ? { publisher: meta.publisher(input.publisher) } : {}) };
-}
-
-function hasEntries(env: Record<string, string> | undefined): env is Record<string, string> {
-	return env !== undefined && Object.keys(env).length > 0;
 }
 
 function finite(value: number): number {
