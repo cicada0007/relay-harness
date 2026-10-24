@@ -229,6 +229,7 @@ export interface Settings {
 	images?: ImageSettings;
 	enabledModels?: string[]; // Model patterns for cycling (same format as --models CLI flag)
 	models?: ModelsSettings; // How relay queue routes tasks to models (D-46)
+	meta?: MetaSettings; // The meta-harness's settings, used only while RELAY_META is on (D-98)
 	treeFilterMode?: "default" | "no-tools" | "user-only" | "labeled-only" | "all"; // Default: "user-only"
 	thinkingBudgets?: ThinkingBudgetsSettings; // Custom token budgets for thinking levels
 	editorPaddingX?: number; // Horizontal padding for input editor (default: 0)
@@ -237,6 +238,12 @@ export interface Settings {
 	markdown?: MarkdownSettings;
 	warnings?: WarningSettings;
 	sessionDir?: string; // Custom session storage directory (same format as --session-dir CLI flag)
+}
+
+/** The meta-harness's settings (D-98), read only while its switch, RELAY_META, is on. */
+export interface MetaSettings {
+	/** How many Relay attempts work each queue task at once while the router is a stand-in. Default: 1. */
+	attempts?: number;
 }
 
 /**
@@ -955,6 +962,18 @@ export class SettingsManager {
 	 * The `models` settings (D-46), the project's over the global ones key by key, so a project that sets one tier keeps
 	 * the global value of the others.
 	 */
+	/**
+	 * `meta.attempts` (D-98): how many Relay attempts the meta-harness's stand-in router sends at each queue task, from 1
+	 * to 5. Undefined when unset or not a whole number in that range. Each attempt gets an equal share of the task's
+	 * budget, so more attempts never spend more.
+	 */
+	getMetaAttempts(): number | undefined {
+		const attempts = this.projectSettings.meta?.attempts ?? this.globalSettings.meta?.attempts;
+		return typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 5
+			? attempts
+			: undefined;
+	}
+
 	getModelsSettings(): ModelsSettings {
 		const global = this.globalSettings.models;
 		const project = this.projectSettings.models;
