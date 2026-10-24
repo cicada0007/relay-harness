@@ -520,36 +520,42 @@ On with the meta-harness (`RELAY_META=1`) unless `RELAY_META_UNDERSTAND=0` (D-10
 
 **How it is found.**
 1. **What to run.** The blueprint's commands when the repository has one (`initialize` and `maintenance` set it up; test, lint and build check it), or what setup reads in its files: package.json scripts and the lockfile's package manager, pyproject, requirements, uv and poetry, the Makefile, Cargo, go.mod, the Gemfile, task runners and CI.
-2. **One try.** In a clean E2B machine in your E2B account (`E2B_API_KEY`, as [tasks in E2B](#tasks-in-e2b) use it): the setup, then a snapshot of the machine with it done, then each check once in a fresh machine from that snapshot.
-3. **One repair.** When the setup or a check fails, the fast model reads the end of its output and may add system packages (installed with apt-get first, in the clean machine only), or change the setup or the checks. Its commands are held to the same rules as setup's model proposals: nothing that cannot fail, skips or deselects tests, fetches and runs a package, or uses sudo, and every check that passed stays. The repair is tried once in a fresh machine and kept only when more of it passes. It is not asked when `setupProposals` is off, offline, or when the task's budget has no room for it.
-4. **The answer.** Runnable when the setup passes and at least one check does. The checks that pass are the clean checks every attempt gets; a check that fails there is left out with its reason, as setup leaves out a command that fails today. Not runnable says why in plain words, and the task still runs: its attempts just get no clean checks.
+2. **One try.** In a clean E2B machine: the setup, then a snapshot of the machine with it done, then each check once in a fresh machine from that snapshot. In your own E2B account when `E2B_API_KEY` is set here (as [tasks in E2B](#tasks-in-e2b) use it); otherwise in Relay's sandboxes, when this machine is signed in, your plan includes them and `sandboxChecks` is on, as the queue's own sandbox checks use them. Relay's sandboxes cost your plan's sandbox minutes; the commit's tracked files go to the sandbox, as for the queue's sandbox checks, no key leaves this machine, and attempts never start from a snapshot there (tasks in E2B need your own key), so once you set a key it is made again in your account.
+3. **What only this machine has.** A check that failed in the clean machine and needs your environment variables (`relay env`), one of the blueprint's secrets or its services is tried once more where the queue runs it: in a clean checkout on this machine, after the setup, with those values and the services started with Docker. One that passes there is kept, and says it ran only here. A clean machine never gets a value, and nothing kept holds one: what a check printed is kept with your values taken out, and only the variables' names are written down.
+4. **One repair.** When the setup or a check fails, the fast model reads the end of its output and may add system packages (installed with apt-get first, in the clean machine only), or change the setup or the checks. Its commands are held to the same rules as setup's model proposals: nothing that cannot fail, skips or deselects tests, fetches and runs a package, or uses sudo, and every check that passed stays. The repair is tried once in a fresh machine and kept only when more of it passes. It is not asked when `setupProposals` is off, offline, or when the task's budget has no room for it.
+5. **The answer.** Runnable when the setup passes and at least one check does. The checks that pass are the clean checks every attempt gets; a check that fails there is left out with its reason, as setup leaves out a command that fails today. Not runnable says why in plain words, and the task still runs: its attempts just get no clean checks.
 
-**Reused until it changes.** The answer is kept in `runnable.json` beside the queue, with the commands, the snapshot, the git ids of the files that decide it (lockfiles, manifests, runtime pins, task runners, CI workflows and the blueprint) and when. The next task reuses it while those files are unchanged and E2B still keeps the snapshot (the three newest per repository are kept, as for tasks in E2B). A changed lockfile or setup file makes it again. Trouble with E2B itself, or no key, is never kept, so the next task tries again.
+**Reused until it changes.** The answer is kept in `runnable.json` beside the queue, with the commands, the snapshot and whose sandboxes made it, the ids of what decides it and when. What decides it: the lockfiles, manifests, runtime pins, task runners, the lint, type and test settings setup reads (ruff, mypy, pytest and the like), compose files, .NET projects, CI workflows, and the setup and checks the blueprint gives (an edit of anything else in the blueprint, such as its scope, changes nothing). The next task reuses it while those are unchanged and the snapshot is still kept. A repository keeps its newest snapshot and one older one; the one before that is deleted from your E2B account (one in Relay's sandboxes is Relay's to keep). Trouble with E2B or Relay's sandboxes, or no way to reach either, is never kept, so the next task tries again.
 
-**What it costs.** The clean machines by E2B's published prices, and the fast model's two calls at most (one to sort the task, one to repair the setup). Both count against the task's budget, and the task's profile says what was spent.
+**What it costs.** In your own E2B account, each machine at the size E2B reports for it, for as long as it ran, at E2B's published prices; when E2B does not say a size, its base size is assumed and the cost is marked as an estimate. In Relay's sandboxes, your plan's sandbox minutes: each check's as Relay booked it, and the setup's timed here, an estimate. And the fast model's two calls at most (one to sort the task, one to repair the setup). What is in dollars counts against the task's budget, and the task's profile says what was spent.
 
 **See it, and make it again.**
 
 ```bash
 relay queue runnable            # what was found, from what, when, and whether it is up to date
-relay queue runnable --rebuild  # try it again now in a clean machine
+relay queue runnable --rebuild  # try it again now in a clean machine, on the models and sandboxes your plan gives
 relay queue runnable --json     # the kept record
 ```
 
 ```
-Runs in a clean machine: yes, found 24 Oct 2026 07:10 UTC at commit 1a2b3c4d5e6f.
-Read from: npm (package-lock.json), vitest
+Runs in a clean machine: yes, found 25 Oct 2026 07:10 UTC at commit 1a2b3c4d5e6f.
+Tried in: your own E2B account (E2B_API_KEY)
+Read from: .relay/blueprint.yaml
 Set up with: npm ci
 Checks: npm test; npm run lint
+Only on this machine: npm test, with your environment variables from relay env (DATABASE_URL), which a clean machine never gets
 Left out: npm run build (exit 1 in a clean machine)
-Snapshot: snap-sbx-1:default
-It cost: $0.01
-Up to date: no lockfile or setup file has changed since.
+Snapshot: snap-sbx-4:default
+Older snapshot kept: snap-sbx-1:default (from 24 Oct 2026 07:10 UTC)
+It cost: $0.01 (measured: each machine's size as E2B reported it, for as long as it ran, at E2B's published prices)
+Up to date: no lockfile, setup file or setup in the blueprint has changed since.
 ```
 
-**In a queue run.** The kind and difficulty choose the task's attempts ([The router](#the-router)), and the clean checks are what every attempt is told to pass and what the verifier runs. Where the repository was not found to run in a clean machine (most often because no E2B key is set here), the queue's own checks take their place, since the queue checks every attempt where it checks its tasks anyway; the task's reason says so.
+`--rebuild` asks your plan, as a queue run does: on Free the repair is asked of your default model, not the fast model set in settings.
 
-**Not yet.** Relay's own sandboxes (signed in, without your own E2B key) are not used for it. A check that needs the blueprint's secrets or services usually fails in a clean machine and is left out.
+**In a queue run.** The kind and difficulty choose the task's attempts ([The router](#the-router)), and the clean checks are what every attempt is told to pass and what the verifier runs. Where the repository was not found to run in a clean machine (most often because no E2B key is set here and Relay's sandboxes are not on this plan), the queue's own checks take their place, since the queue checks every attempt where it checks its tasks anyway; the task's reason says so.
+
+**Not yet.** A check that ran only on this machine proves less than one that passed in a clean machine, since this machine's own tools are there too; the record says which it was.
 
 ## Checks on your own runners
 
@@ -884,7 +890,7 @@ Everything a queue keeps is under `~/.relay/agent/supervisor/<owner>/<repo>/`. A
 | `runs/<run-id>/artifacts/` | JUnit files, traces, screenshots and videos from the checks, by SHA-256 |
 | `runs/unattended.log` | Output of runs started in the background: `--unattended`, and runs started from the panel |
 | `sandbox-image.json` | When an unattended run last saw the repository's sandbox image ready |
-| `runnable.json` | While Understand is on (`RELAY_META=1`, or `RELAY_META_UNDERSTAND=1`): whether the repository's own checks run in a clean machine, the commands, the E2B snapshot, the files that decide it and every try ([Does it run in a clean machine](#does-it-run-in-a-clean-machine)) |
+| `runnable.json` | While Understand is on (`RELAY_META=1`, or `RELAY_META_UNDERSTAND=1`): whether the repository's own checks run in a clean machine, the commands, the E2B snapshot and whose sandboxes made it, the one older snapshot, the files that decide it, every try, the checks that ran only here and the names (never the values) of the variables they got, and what it cost, measured or an estimate ([Does it run in a clean machine](#does-it-run-in-a-clean-machine)) |
 | `reports/<date>-run-<run-id>.md` | One report per run |
 | `plans/<plan-id>.json` | A plan: the request, the Decider, what it cost, and the tasks it added |
 | `control.jsonl` | Messages, budgets, cancels, pauses and resumes sent to a running task |

@@ -21,6 +21,7 @@ import {
 	redactSecrets,
 	serviceNames,
 } from "@relay/supervisor";
+import { APP_NAME } from "../../../config.js";
 import { withCommandEnv } from "../check-env.js";
 import { checkTask } from "../verify/machine.js";
 import { CHECK_TIMEOUT_MS, type MachineRun } from "./machines.js";
@@ -95,7 +96,8 @@ export function queueChecksHere(options: QueueChecksHereOptions): HereChecks {
 		envNames,
 		gives(recipe, command) {
 			const given: string[] = [];
-			if (envNames.length > 0) given.push(`your environment variables from relay env (${envNames.join(", ")})`);
+			if (envNames.length > 0)
+				given.push(`your environment variables from ${APP_NAME} env (${envNames.join(", ")})`);
 			const secrets = secretsHere(recipe).filter((name) => !envNames.includes(name));
 			if (secrets.length > 0) given.push(`the blueprint's secrets (${secrets.join(", ")})`);
 			const services = recipe.services ?? [];
