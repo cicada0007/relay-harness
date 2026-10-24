@@ -34,6 +34,8 @@ export async function startWindowPanel(
 		modelRegistry?: ModelRegistry;
 		settingsManager?: SettingsManager;
 		accountPath?: string;
+		/** The environment the panel's setup and switches read. Default: none at all. */
+		env?: NodeJS.ProcessEnv;
 		overrides?: Partial<PanelServerOptions>;
 	} = {},
 ): Promise<WindowPanel> {
@@ -49,7 +51,7 @@ export async function startWindowPanel(
 			authStorage,
 			modelRegistry: options.modelRegistry ?? ModelRegistry.inMemory(authStorage),
 			settingsManager,
-			env: {},
+			env: options.env ?? {},
 			// Where a device sign-in saves the account when the agent folder is this one (RELAY_CODING_AGENT_DIR).
 			accountPath: options.accountPath ?? relayAccountPath(agentDir),
 		},

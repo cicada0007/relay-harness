@@ -888,6 +888,11 @@
 					"type": "integer",
 					"minimum": 1,
 					"description": "Set here: Relay reads this value from relay.arch. How much of each attempt's diff the verifier's model calls read (D-99)."
+				},
+				"sandboxCheckUsd": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"description": "Set here: Relay reads this value from relay.arch. What one check in a sandbox that bills by the second is held at before it runs, until the check machine has run one (D-99, amended 25 Oct 2026). A relay.arch from before it has none."
 				}
 			},
 			"additionalProperties": false,
@@ -1074,18 +1079,24 @@
 						"additionalProperties": false
 					},
 					"minItems": 1,
-					"description": "Set here: Relay reads this value from relay.arch. The arms a task starts with until this repository's own outcomes say otherwise, first match wins (D-101)."
+					"description": "Set here: Relay reads this value from relay.arch. The arms a task starts with until this repository's own outcomes say otherwise, first match wins (D-101). The central improvement loop's routing lane may propose a change to it."
 				},
 				"verifierShare": {
 					"type": "number",
 					"minimum": 0,
 					"exclusiveMaximum": 1,
-					"description": "Set here: Relay reads this value from relay.arch. The share of a task's budget kept for checking the arms' results; the arms split the rest (D-101)."
+					"description": "Set here: Relay reads this value from relay.arch. The share of a task's budget kept for checking the arms' results; the arms split the rest (D-101). The central improvement loop's routing lane may propose a change to it."
 				},
 				"minArmUsd": {
 					"type": "number",
 					"exclusiveMinimum": 0,
-					"description": "Set here: Relay reads this value from relay.arch. The least an arm is given, in US dollars: a task too small for two arms gets one (D-101)."
+					"description": "Set here: Relay reads this value from relay.arch. The least an arm is given, in US dollars: a task too small for two arms gets one (D-101). The central improvement loop's routing lane may propose a change to it."
+				},
+				"exploreShare": {
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The share of tasks on which the router also tries a set of arms with too few results here, to learn about it, chosen by the task's id: never a task worked one attempt at a time, nor one whose budget cannot give the extra arm its least with the checks' share kept (D-101, amended 25 Oct 2026). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
 				},
 				"minGain": {
 					"type": "number",

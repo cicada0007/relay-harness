@@ -10,13 +10,18 @@
  * - **its sample**: how many runs it stands on. A result imported from Relay's benchmark runs counts
  *   `router.sharedWeight` of one from this repository, in the sample and in the averages.
  *
+ * A run a person cancelled or paused (an arm of it ended `cancelled` or `paused`, D-98's amendment of 25 Oct 2026) is
+ * left out: its arms were stopped before anything was checked, so it neither wins nor loses. A paused task's run that
+ * resumes it is a run of its own.
+ *
  * `chooseArmSet` takes, among the sets with at least `selfModel.minSamples` runs, that fit the budget and whose
  * harnesses can be used now, the one that proved the most; a dearer set has to have done `router.minGain` better than a
  * cheaper one first. Below the minimum, nothing is chosen and the starting table stands.
  *
  * `learnRepository` rebuilds the repository's router table (`<queue>/meta/router.json`) from its outcomes and the
- * shared evidence, after filling in the pull requests whose outcome became final. The background service runs it
- * once a week, and `relay router learn` whenever the person asks.
+ * shared evidence, after filling in the pull requests whose outcome became final (`pulls.ts`: from the client model's
+ * watch while it is on, else from the router's own read of GitHub). The background service runs it once a week, and
+ * `relay router learn` whenever the person asks.
  */
 
 import { readFileSync } from "node:fs";
@@ -24,12 +29,12 @@ import { join } from "node:path";
 import type { QueueFile } from "@relay/supervisor";
 import { relayArch } from "../../arch/arch.js";
 import type { RelayArch, RelayArchRouter } from "../../arch/schema.js";
-import { clientModelEnabled } from "../../client/switch.js";
+import type { GitHubPullReaderOptions, PullReader } from "../../client/pulls.js";
 import type { ArmOutcome, PullRequestOutcome, TaskDifficulty, TaskKind } from "../types.js";
+import { fillPullOutcomes } from "./pulls.js";
 import {
 	DIFFICULTIES,
 	type FilledPull,
-	fillFromClientModel,
 	readOutcomes,
 	readSharedOutcomes,
 	repositoryDir,
@@ -57,13 +62,13 @@ export interface ArmRun {
 	costUsd: number;
 }
 
-/** The runs in a list of outcomes: every arm recorded together for one task. */
+/** The runs in a list of outcomes: every arm recorded together for one task. One a person stopped is left out. */
 export function runsOf(outcomes: readonly ArmOutcome[]): ArmRun[] {
 	const byRun = new Map<string, ArmOutcome[]>();
 	for (const outcome of outcomes) byRun.set(runKey(outcome), [...(byRun.get(runKey(outcome)) ?? []), outcome]);
 	return [...byRun.values()].flatMap((lines) => {
 		const first = lines[0];
-		if (!first) return [];
+		if (!first || lines.some(stoppedByPerson)) return [];
 		const picked = lines.find((line) => line.picked);
 		const pullRequest = picked?.pullRequest ?? lines.find((line) => line.pullRequest)?.pullRequest;
 		return [
@@ -77,6 +82,11 @@ export function runsOf(outcomes: readonly ArmOutcome[]): ArmRun[] {
 			},
 		];
 	});
+}
+
+/** An arm a person's cancel or pause stopped (D-98's amendment): its run neither wins nor loses. */
+function stoppedByPerson(outcome: ArmOutcome): boolean {
+	return outcome.ending === "cancelled" || outcome.ending === "paused";
 }
 
 /** What a run counts for: nothing unless it proved a result, then by what became of its pull request. */
@@ -332,30 +342,35 @@ export interface LearnedRepository {
 }
 
 /**
- * Rebuilds a repository's router table from its outcomes and the shared evidence, and writes it. While the client
- * model is on in this process, the pull requests whose outcome became final are filled in first, from its watch.
+ * Rebuilds a repository's router table from its outcomes and the shared evidence, and writes it. The pull requests
+ * whose outcome became final are filled in first: from the client model's watch while it is on in this process, else
+ * from the router's own read of GitHub (amended 25 Oct 2026).
  */
-export function learnRepository(input: {
+export async function learnRepository(input: {
 	agentDir: string;
 	projectKey: string;
 	now: number;
 	queueDir?: string;
 	env?: NodeJS.ProcessEnv;
 	arch?: RelayArch;
-}): LearnedRepository {
+	/** Tests stand in for GitHub with these. */
+	reader?: PullReader;
+	github?: GitHubPullReaderOptions;
+}): Promise<LearnedRepository> {
 	const queueDir = input.queueDir ?? repositoryDir(input.agentDir, input.projectKey);
 	let filled: FilledPull[] = [];
-	if (clientModelEnabled(input.env)) {
-		const queue = readQueue(queueDir);
-		if (queue) {
-			filled = fillFromClientModel({
-				agentDir: input.agentDir,
-				projectKey: input.projectKey,
-				queueDir,
-				tasks: queue.tasks,
-				now: input.now,
-			});
-		}
+	const queue = readQueue(queueDir);
+	if (queue) {
+		filled = await fillPullOutcomes({
+			agentDir: input.agentDir,
+			projectKey: input.projectKey,
+			queueDir,
+			queue,
+			now: input.now,
+			...(input.env ? { env: input.env } : {}),
+			...(input.reader ? { reader: input.reader } : {}),
+			...(input.github ? { github: input.github } : {}),
+		});
 	}
 	const before = readRouterTable(queueDir);
 	const table = buildRouterTable({
@@ -369,10 +384,14 @@ export function learnRepository(input: {
 	return { table, file, changes: tableChanges(bestOf(before), table), filled };
 }
 
-function readQueue(queueDir: string): Pick<QueueFile, "tasks"> | undefined {
+function readQueue(
+	queueDir: string,
+): { tasks: QueueFile["tasks"]; repo?: Pick<QueueFile["repo"], "github"> } | undefined {
 	try {
 		const queue = JSON.parse(readFileSync(join(queueDir, "queue.json"), "utf8")) as Partial<QueueFile>;
-		return Array.isArray(queue.tasks) ? { tasks: queue.tasks } : undefined;
+		if (!Array.isArray(queue.tasks)) return undefined;
+		const github = typeof queue.repo?.github === "string" ? queue.repo.github : undefined;
+		return { tasks: queue.tasks, ...(github ? { repo: { github } } : {}) };
 	} catch {
 		return undefined;
 	}

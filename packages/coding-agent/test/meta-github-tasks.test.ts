@@ -54,8 +54,10 @@ import {
 	type GitHubWork,
 	MAX_RESTARTS,
 	MAX_TRIES,
+	publishContextFor,
 	RESTART_RUN_MS,
 } from "../src/core/meta/github/worker.js";
+import { clearProof, saveProof } from "../src/core/meta/verify/index.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
 import { relayAccountPath, saveRelayAccount } from "../src/core/relay-account/store.js";
 import { SettingsManager } from "../src/core/settings-manager.js";
@@ -646,6 +648,29 @@ describe("the real work's queue steps", () => {
 		await work.run(scope);
 		expect(starts).toEqual([{ repoPath: scratch.repo, queueDir: scratch.dir }]);
 		expect(await work.running(scope)).toBe(false);
+	});
+
+	it("opens a verified task's pull request with its report and the verifier's proof of the attempt that was verified", async () => {
+		const scope = await openQueueScope(new PanelState(scratch.home), scratch.agentDir, KEY);
+		const reportPath = join(scratch.root, "report.md");
+		writeFileSync(reportPath, "# Fix the export button\n\nWhat was done.\n");
+		const { task } = await scratch.store.addTask({ title: "Fix it", brief: "Fix it" });
+		const verified: Task = { ...task, status: "verified", attempts: 2, reportPath, commit: "a".repeat(40) };
+
+		// Nothing kept: the report alone, as before.
+		expect(await publishContextFor(scope, verified)).toEqual({
+			gates: [],
+			baseBranch: "origin/main",
+			changedFiles: [],
+			report: "# Fix the export button\n\nWhat was done.\n",
+		});
+		// The meta run kept the proof of attempt 2, the one that was verified: the pull request carries it after the report.
+		await saveProof(scope.dir, task.id, 2, "## Proof\n\na2 (Claude Code) is picked.\n");
+		expect((await publishContextFor(scope, verified)).proof).toBe("## Proof\n\na2 (Claude Code) is picked.\n");
+		// A proof of another attempt is not this one's.
+		expect((await publishContextFor(scope, { ...verified, attempts: 3 })).proof).toBeUndefined();
+		await clearProof(scope.dir, task.id);
+		expect((await publishContextFor(scope, verified)).proof).toBeUndefined();
 	});
 
 	it("reads the issue and the comment that asked from GitHub, with the App's token", async () => {

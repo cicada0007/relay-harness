@@ -8,6 +8,7 @@ import { BLUEPRINT_PATH } from "../blueprint.js";
 import { LOCAL_CHECKS } from "../checks.js";
 import { isRunnerWhere, runnerFamily } from "../runners.js";
 import type { GateResult } from "../types.js";
+import { tryWord } from "../words.js";
 import {
 	cell,
 	describeStopReason,
@@ -518,7 +519,79 @@ function tasksLines(data: ReportData, collapse: Collapse): string[] {
 			lines.push("", `Why ${task.id} was parked:`, "", "~~~text", detail.replaceAll("~~~", "~ ~ ~"), "~~~");
 		}
 	}
+	lines.push(...armsLines(data));
 	return lines;
+}
+
+/** Where a task's table of attempts at once starts (D-98): `withoutAttemptsTable` finds it by this. */
+export const ATTEMPTS_HEADING = "### Attempts at once";
+
+/**
+ * D-98, amended 25 Oct 2026: each task the meta-harness worked, its attempts at once on its latest try, one row each:
+ * the harness, model, way of working, where it worked, how it ended, its cost (its E2B sandbox's shown), its time,
+ * and which was kept. The words are the meta-harness's own, so the pull request's proof says the same.
+ */
+export function armsLines(data: ReportData): string[] {
+	const single = data.tasks.length === 1;
+	return data.tasks.flatMap((task) => {
+		const arms = task.arms;
+		if (!arms) return [];
+		const kept = arms.rows.find((row) => row.picked);
+		const opening = arms.attempt > 1 ? `On its ${tryWord(arms.attempt)}, ${task.id}` : task.id;
+		const how =
+			arms.rows.length === 1
+				? `${opening} was worked by one attempt, in a copy of the repository of its own`
+				: `${opening} was worked by ${arms.rows.length} attempts at once, each in its own copy of the repository`;
+		return [
+			"",
+			single ? ATTEMPTS_HEADING : `${ATTEMPTS_HEADING}: ${task.id} ${task.title}`,
+			"",
+			`${how}${kept ? `, and ${arms.rows.length === 1 ? "its" : `${kept.arm}'s`} change was kept` : ", and none was kept"}.`,
+			"",
+			...table(
+				["Attempt", "Harness", "Model", "How it worked", "Where", "Ended", "Cost", "Time"],
+				arms.rows.map((row) => [
+					`${row.arm}${row.picked ? " (kept)" : ""}`,
+					row.words.harness,
+					row.words.model,
+					row.words.strategy,
+					row.words.where,
+					row.words.ending,
+					row.words.cost,
+					row.words.time,
+				]),
+			),
+		];
+	});
+}
+
+/** Whether a report has a table of attempts at once (D-98). */
+export function hasAttemptsTable(report: string): boolean {
+	return report.split("\n").some((line) => line.startsWith(ATTEMPTS_HEADING));
+}
+
+/**
+ * The report without its tables of attempts at once (D-98): a pull request whose proof (D-99) shows the same rows
+ * says them once. Each table runs from its heading to the next heading.
+ */
+export function withoutAttemptsTable(report: string): string {
+	const lines = report.split("\n");
+	const kept: string[] = [];
+	let skipping = false;
+	for (const line of lines) {
+		if (line.startsWith(ATTEMPTS_HEADING)) {
+			skipping = true;
+			// The blank line before the heading goes with it.
+			if (kept.at(-1) === "") kept.pop();
+			continue;
+		}
+		if (skipping && /^#{1,3} /u.test(line)) {
+			skipping = false;
+			kept.push("");
+		}
+		if (!skipping) kept.push(line);
+	}
+	return kept.join("\n");
 }
 
 /** D-97: which saved workflow's run made which tasks, one line per run. Nothing when no task came from one. */
@@ -781,8 +854,10 @@ function costLines(data: ReportData): string[] {
 		{ seconds: 0, usd: 0 },
 	);
 	if (e2b.seconds > 0 || e2b.usd > 0) {
+		// D-98's amendment: an attempt worked at once with others counts its sandbox in its spend.
+		const inSpend = data.tasks.reduce((total, task) => total + (task.e2b?.inSpendUsd ?? 0), 0);
 		lines.push(
-			`E2B: the tasks' sandboxes and their checks ran ${formatMinutes(Math.ceil(e2b.seconds / 60))} min in your E2B account, about ${formatUsd(e2b.usd)} at E2B's published prices, beside the model spend above.`,
+			`E2B: the tasks' sandboxes and their checks ran ${formatMinutes(Math.ceil(e2b.seconds / 60))} min in your E2B account, about ${formatUsd(e2b.usd)} at E2B's published prices, ${inSpend > 0 ? `of which ${formatUsd(inSpend)}, for attempts worked at once, is in the spend above and the rest beside it` : "beside the model spend above"}.`,
 		);
 	}
 	lines.push(...releaseLines(data));

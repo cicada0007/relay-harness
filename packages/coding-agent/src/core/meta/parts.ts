@@ -37,6 +37,7 @@ import type {
 	VerifierCheck,
 	Verify,
 } from "./types.js";
+import type { CheckMachineInfo } from "./verify/context.js";
 
 export { META_DEFAULT, META_ENV, metaEnabled } from "./switch.js";
 
@@ -67,11 +68,18 @@ export interface MetaContext {
 	commands?: QueueCommands;
 	/** Added by D-103. The queue's check machine: the run's own, or a clean checkout here, with its environment. */
 	checkRunner?: CheckRunner;
+	/**
+	 * Added by D-99's amendment of 25 Oct 2026. What is known of that machine for the verifier: whether it bills by the
+	 * second, whether each command is a run of its own (the person's runner over ssh), and why it is a clean checkout
+	 * here when the person chose a runner that gives one verdict for every command.
+	 */
+	checkMachine?: CheckMachineInfo;
 	/** Added by D-103. Where clean checkouts of attempts go. */
 	worktreesDir?: string;
 	/**
-	 * Added by D-103. The one repair try (D-99): the arm that made a close attempt gets one more round in its own copy,
-	 * told what failed. Its result's cost is the attempt's whole cost, the first run and the repair together.
+	 * Added by D-103. The one repair try (D-99): the arm that made a close attempt gets one more round, in a copy of its
+	 * worktree since D-99's amendment of 25 Oct 2026, told what failed. Its result's cost is the attempt's whole cost,
+	 * the first run and the repair together.
 	 */
 	repair?: (
 		attempt: FinishedAttempt,
@@ -80,6 +88,11 @@ export interface MetaContext {
 	) => Promise<FinishedAttempt>;
 	/** Added by D-103. The real parts of this queue run, for the parts that are on (`wire.ts`). Without it, stand-ins. */
 	real?: RealMetaParts;
+	/**
+	 * Added by D-101's amendment (25 Oct 2026). The task is worked one attempt at a time (the Claude plan route): the
+	 * router starts its first arm alone, so it never explores on it.
+	 */
+	oneAtATime?: boolean;
 }
 
 /**
@@ -221,11 +234,10 @@ export const standInRecord: RecordOutcomes = async () => {};
 
 /** Why an attempt is not checked at all, when it is not. */
 export function whyNotChecked(attempt: FinishedAttempt): string | undefined {
-	if (attempt.ending === "failed" || attempt.ending === "timed-out") {
-		return attempt.ending === "failed"
-			? `failed: ${attempt.error ?? "it gave no reason"}`
-			: "was stopped with the task";
-	}
+	if (attempt.ending === "failed") return `failed: ${attempt.error ?? "it gave no reason"}`;
+	if (attempt.ending === "timed-out") return "was stopped with the task";
+	if (attempt.ending === "cancelled" || attempt.ending === "paused")
+		return `was stopped: a person ${attempt.ending} the task`;
 	if (!attempt.diff.trim()) return "changed nothing";
 	if (onlyBlockedNote(attempt.diff)) return "only wrote a BLOCKED.md";
 	return undefined;

@@ -118,6 +118,11 @@ function verifyWords({ verify }: RelayArch): string[] {
 		`  The verifier's model calls run on the ${verify.tier} tier and read ${number(verify.diffChars)} characters of each attempt's diff.`,
 		`  A request is turned into at most ${count(verify.maxRequirements, "checkable requirement")}.`,
 		`  When no attempt passes every check, one with at most ${count(verify.repairMaxFailures, "failed check")} gets one repair try.`,
+		...(verify.sandboxCheckUsd === undefined
+			? []
+			: [
+					`  A check in a sandbox that bills by the second is held at $${verify.sandboxCheckUsd} before it runs, then at what the machine's last check cost.`,
+				]),
 	];
 }
 
@@ -140,6 +145,11 @@ function routerWords({ router, selfModel }: RelayArch): string[] {
 		`  Once a set of arms has ${count(selfModel.minSamples, "result")} on a kind and difficulty here, the one that proved the most within the budget is used; a dearer one must do ${percent(router.minGain)} better.`,
 		`  A proven result counts ${router.values.proven}; merged ${router.values.merged}, merged after edits ${router.values.mergedAfterEdits}, closed ${router.values.closed}, reverted ${router.values.reverted}. An imported benchmark result counts ${percent(router.sharedWeight)} of one from here.`,
 		`  ${percent(router.verifierShare)} of a task's budget is kept for checking; the arms split the rest, at least $${router.minArmUsd} each.`,
+		...(router.exploreShare
+			? [
+					`  On ${percent(router.exploreShare)} of tasks, chosen by the task's id, one arm is added or swapped for a set with too few results here, to learn about it; never on a task worked one attempt at a time or too small for the extra arm.`,
+				]
+			: []),
 		`  Harnesses that won on Relay's exam: ${router.provenHarnesses.length > 0 ? router.provenHarnesses.map((each) => `${names[each.harness] ?? each.harness} (${each.evidence})`).join("; ") : "none"}.`,
 		`  The background service relearns on "${router.learnSchedule}".`,
 	];
@@ -222,6 +232,7 @@ const LABELS: Record<string, string> = {
 	"router.table": "The router's starting table",
 	"router.verifierShare": "The share of a task's budget kept for checking its arms",
 	"router.minArmUsd": "The least an arm is given",
+	"router.exploreShare": "The share of tasks that also try a set of arms with too few results",
 	"router.minGain": "How much better a dearer set of arms must do",
 	"router.sharedWeight": "What an imported benchmark result counts for",
 	"router.provenHarnesses": "Harnesses that won on Relay's exam",
@@ -240,6 +251,7 @@ const LABELS: Record<string, string> = {
 	"verify.maxRequirements": "The most requirements a request is turned into",
 	"verify.repairMaxFailures": "The most failed checks an attempt may have for the repair try",
 	"verify.diffChars": "Characters of each attempt's diff the verifier reads",
+	"verify.sandboxCheckUsd": "What a sandbox check is held at before it runs",
 };
 
 /** Lists of entries matched by a key rather than by place, so an insertion reads as one added entry. */

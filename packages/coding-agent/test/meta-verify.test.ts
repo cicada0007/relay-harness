@@ -23,10 +23,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RELAY_ARCH } from "../src/core/arch/relay-arch.generated.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { ArmSpec, FinishedAttempt, MetaTask, PickResult, TaskProfile, Verify } from "../src/core/meta/types.js";
+import { ask, type VerifyContext } from "../src/core/meta/verify/context.js";
 import {
+	ACTIONS_NOTE,
+	checkEstimateUsd,
 	createVerify,
 	META_VERIFY_ENV,
 	metaVerifyEnabled,
+	OWN_COMMAND_NOTE,
 	PICK_SYSTEM_PROMPT,
 	proofForPullRequest,
 	type RepairAttempt,
@@ -35,6 +39,7 @@ import {
 	showOrder,
 	VerifyBudget,
 	type VerifyOptions,
+	verifierMachine,
 	verifierModel,
 	verifyPart,
 	verifyRules,
@@ -231,10 +236,16 @@ class FakeMachine implements CheckRunner {
 			durationMs: 5,
 			output,
 		});
-		if (command === "npm test")
+		if (command === "npm test") {
+			if (this.read(head, REPRO_TEST.path)?.includes("BREAKS_SUITE"))
+				return done(1, "1 failing: no test suite found");
 			return source.includes("BROKEN") ? done(1, "1 failing: syntax") : done(0, "3 passing");
+		}
 		if (command === "npm run lint") return done(0, "clean");
 		const file = /^node (\S+)$/u.exec(command)?.[1];
+		if (file && this.read(head, file)?.includes("ALWAYS_FAILS")) {
+			return done(1, "AssertionError: the test expects what the request never asked");
+		}
 		if (file && this.read(head, file) !== undefined) {
 			return source.includes(">=") ? done(0, "ok") : done(1, "Error: expected true\n    at test/repro.test.js:2");
 		}
@@ -284,6 +295,7 @@ describe("the verifier's switch (D-99)", () => {
 			maxRequirements: 8,
 			repairMaxFailures: 2,
 			diffChars: 60_000,
+			sandboxCheckUsd: 0.05,
 		});
 		expect(verifyRules()).toBe(RELAY_ARCH.verify);
 		const tiers = { decider: "p/decider", strong: "p/strong", fast: "p/fast" };
@@ -326,6 +338,35 @@ describe("the verifier's switch (D-99)", () => {
 		expect(budget.refusal()).toBe("the task's budget is spent");
 	});
 
+	it("checks on the person's own runner only over ssh, one command per run, and says why it does not elsewhere (D-69)", () => {
+		const theirs: CheckRunner = { check: async () => Promise.reject(new Error("not this one")) };
+		const here: CheckRunner = { check: async () => Promise.reject(new Error("nor this one")) };
+		const choose = (ownRunner?: "ssh" | "command" | "github_actions", billed?: boolean) =>
+			verifierMachine({
+				machine: theirs,
+				local: () => here,
+				...(ownRunner ? { ownRunner } : {}),
+				...(billed ? { billed } : {}),
+			});
+		expect(choose("ssh")).toEqual({ runner: theirs, info: { onePerRun: true } });
+		expect(choose("command")).toEqual({ runner: here, info: { note: OWN_COMMAND_NOTE } });
+		// A workflow would need a branch pushed for every attempt, which the person's runner setting does not allow.
+		expect(choose("github_actions")).toEqual({ runner: here, info: { note: ACTIONS_NOTE } });
+		expect(ACTIONS_NOTE).toContain("your runner setting lets Relay push only the task's own branch");
+		expect(choose(undefined, true)).toEqual({ runner: theirs, info: { billed: true } });
+		expect(choose()).toEqual({ runner: theirs, info: {} });
+	});
+
+	it("estimates a check in a sandbox that bills from its last check, else from relay.arch, and holds nothing elsewhere", () => {
+		const machine: CheckRunner = { check: async () => Promise.reject(new Error("not run here")) };
+		const rules = verifyRules();
+		expect(checkEstimateUsd({ runner: machine, machine: {}, rules })).toBe(0);
+		expect(checkEstimateUsd({ runner: machine, machine: { billed: true }, rules })).toBe(0.05);
+		expect(
+			checkEstimateUsd({ runner: machine, machine: { billed: true }, rules: { ...rules, sandboxCheckUsd: 0.2 } }),
+		).toBe(0.2);
+	});
+
 	it("gives no proof for the pull request while off", () => {
 		const pick: PickResult = { picked: "a1", checks: {}, repaired: false, reason: "r", costUsd: 0 };
 		expect(proofForPullRequest(pick, [], {})).toBeUndefined();
@@ -362,7 +403,10 @@ describe("verify and pick (D-99)", () => {
 
 		faux = registerFauxProvider({
 			provider: PROVIDER,
-			models: [{ id: "strong", cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 } }],
+			models: [
+				{ id: "strong", cost: { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 } },
+				{ id: "dear", cost: { input: 30, output: 150, cacheRead: 0, cacheWrite: 0 } },
+			],
 		});
 		const auth = AuthStorage.inMemory();
 		auth.setRuntimeApiKey(PROVIDER, "faux-key");
@@ -512,11 +556,23 @@ describe("verify and pick (D-99)", () => {
 			["review", "review", false],
 		]);
 		expect(outcome("a2").every(([, , passed]) => passed === true)).toBe(true);
-		// Every check ran on its own clean copy: two on the base, three on each attempt.
-		expect(machine.requests).toHaveLength(8);
-		expect(new Set(machine.requests.map((request) => request.task.id)).size).toBe(8);
+		// Every check ran on its own clean copy: two on the base, three on each attempt, and the project's checks once
+		// more on a2 with the verifier's test laid in, before that test is added to the change handed over.
+		expect(machine.requests).toHaveLength(9);
+		expect(new Set(machine.requests.map((request) => request.task.id)).size).toBe(9);
 		const baseRuns = machine.requests.filter((request) => request.task.id.includes("base"));
 		expect(baseRuns.map((run) => machine.read(run.head, "src/expiry.js"))).toEqual([BUGGY, BUGGY]);
+		const withTests = machine.requests.find((request) => request.task.id.endsWith("a2-with-tests"));
+		expect(withTests?.commands.gates).toEqual(["npm test", "npm run lint"]);
+		expect(machine.read(withTests?.head ?? "", REPRO_TEST.path)).toBe(REPRO_TEST.content);
+		// The verifier's test goes into a2's change; a2's own is in it already.
+		expect(pick.reproducingTests?.map((test) => [test.by, test.inChange])).toEqual([
+			["verifier", "added"],
+			["a2", "present"],
+		]);
+		expect(pick.reason).toContain(
+			"The test written from the request is added to a2's change, and the project's checks pass with it in.",
+		);
 		// The attempt's worktree and branch are untouched.
 		expect(git(a2.worktree, "status", "--porcelain")).toContain("?? test/arm.test.js");
 		expect(git(a2.worktree, "rev-parse", "HEAD")).toBe(base);
@@ -673,7 +729,7 @@ describe("verify and pick (D-99)", () => {
 			"a1 fails `npm test` and would not be merged by the reviewer as it is, so it was given the failures and one more try, after which it fails no check.",
 		);
 		expect(renderProof(pick, [a1])).toContain(
-			"| a1 (picked) | Relay | Sonnet 5.5 | straight to the change | finished | $0.90 | 7 min |",
+			"| a1 (picked) | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.90 | 7 min |",
 		);
 	});
 
@@ -731,8 +787,9 @@ describe("verify and pick (D-99)", () => {
 
 		const pick = await verifier(machine)(task(), PROFILE, [a1]);
 
-		expect(machine.requests).toHaveLength(3);
-		expect(pick.costUsd).toBeCloseTo(3 * 0.25 + calls.length * CALL_USD, 6);
+		// Two on the base and on the attempt, the project's checks, and those once more with the test laid in.
+		expect(machine.requests).toHaveLength(4);
+		expect(pick.costUsd).toBeCloseTo(4 * 0.25 + calls.length * CALL_USD, 6);
 	});
 
 	it("counts a copy that cannot be prepared as a failed check, not one that did not run", async () => {
@@ -831,8 +888,11 @@ describe("verify and pick (D-99)", () => {
 		expect(pick.repairedAttempt).toBeUndefined();
 		expect(pick.checks.a1?.find((check) => check.kind === "review")?.passed).toBe(false);
 		expect(pick.reason).toContain("which did no better, so the attempt as it first finished stands.");
+		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: false, attempt: { worktree: copy } });
+		expect(pick.repairTry?.costUsd).toBeCloseTo(0.2, 9);
 		// A repair that did not stand is part of what verifying cost.
 		expect(pick.costUsd).toBeCloseTo(0.2 + calls.length * CALL_USD, 6);
+		expect(renderProof(pick, [a1])).toContain(", with a repair try that did not stand ($0.20).");
 	});
 
 	it("runs no project check where they do not run in a clean machine, and picks on what could be checked", async () => {
@@ -942,6 +1002,312 @@ describe("verify and pick (D-99)", () => {
 		// Every clean checkout is gone.
 		expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gmu)).toHaveLength(3);
 	});
+	// ── Round 2 (D-99, amended 25 Oct 2026) ──
+
+	it("does not add the reproducing test over a file of the picked attempt's own, or where the scope does not allow it", async () => {
+		const machine = new FakeMachine(repo);
+		const own = 'import { expired } from "../src/expiry.js";\nif (!expired(5, 65)) process.exit(1);\n';
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED, [REPRO_TEST.path]: own });
+
+		// a1 has a file of its own where the test would go: nothing of a1's is replaced.
+		const theirs = await verifier(machine)(task(), PROFILE, [a1]);
+		expect(theirs.picked).toBe("a1");
+		expect(theirs.reproducingTests?.[0]?.inChange).toBeUndefined();
+		expect(theirs.reason).toContain(
+			"The test written from the request is not added to a1's change, as a1 has a file of its own at test/repro.test.js.",
+		);
+		expect(machine.requests.some((request) => request.task.id.endsWith("with-tests"))).toBe(false);
+
+		// The blueprint's scope does not let a task change the test's path.
+		const a2 = await attempt(arm("a2", "relay"), { "src/expiry.js": FIXED });
+		const scoped = await verifier(machine, {
+			commands: {
+				initialize: [],
+				maintenance: [],
+				gates: ["npm test", "npm run lint"],
+				scope: { allow: ["src/**"], deny: [] },
+			},
+		})(task(), PROFILE, [a2]);
+		expect(scoped.picked).toBe("a2");
+		expect(scoped.reproducingTests?.[0]?.inChange).toBeUndefined();
+		expect(scoped.reason).toContain(
+			"The test written from the request is not added to a2's change, as the blueprint's scope does not let a task change test/repro.test.js.",
+		);
+	});
+
+	it("does not add the reproducing test where the repository ignores its path, or where the checks fail with it in", async () => {
+		const machine = new FakeMachine(repo);
+		const a2 = await attempt(arm("a2", "relay"), { "src/expiry.js": FIXED });
+		// The repository ignores the test's path, so the task's commit would never hold it.
+		const a3 = await attempt(arm("a3", "relay"), { "src/expiry.js": FIXED, ".gitignore": "test/repro.test.js\n" });
+		const ignored = await verifier(machine)(task(), PROFILE, [a3]);
+		expect(ignored.picked).toBe("a3");
+		expect(ignored.reproducingTests?.[0]?.inChange).toBeUndefined();
+		expect(ignored.reason).toContain(
+			"The test written from the request is not added to a3's change, as the repository ignores test/repro.test.js.",
+		);
+
+		// With the test in, the project's own suite fails: it is not added, and the change stays as it was proven.
+		script({ reproduce: { ...REPRO_TEST, content: `${REPRO_TEST.content}// BREAKS_SUITE\n` } });
+		const breaking = await verifier(machine)(task(), PROFILE, [a2]);
+		expect(breaking.picked).toBe("a2");
+		expect(breaking.reproducingTests?.[0]?.inChange).toBeUndefined();
+		expect(breaking.reason).toContain(
+			"The test written from the request is not added to a2's change, as `npm test` fails with it in.",
+		);
+		expect(renderProof(breaking, [a2])).toContain("It is not in the change handed over; the reason above says why.");
+	});
+
+	it("takes a reproducing test every attempt fails as wrong itself when one passes every project check and requirement", async () => {
+		script({
+			reproduce: { ...REPRO_TEST, content: `${REPRO_TEST.content}// ALWAYS_FAILS\n` },
+			met: () => true,
+		});
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": BROKEN });
+		const sent: string[] = [];
+		const repair: RepairAttempt = async (before) => {
+			sent.push(before.arm.id);
+			return before;
+		};
+
+		const pick = await verifier(machine, { repair })(task(), PROFILE, [a1, a2]);
+
+		// It failed on the base, for the bug as the look said, and fails on every attempt: it cannot veto a1, which passes
+		// everything else, and a1 is not sent back to make a wrong test pass.
+		expect(pick.picked).toBe("a1");
+		expect(sent).toEqual([]);
+		const test = pick.reproducingTests?.[0];
+		expect(test?.suspect).toBe(
+			"every attempt fails it, while a1 passes `npm test` and `npm run lint` and meets every requirement written from the request",
+		);
+		expect(test?.inChange).toBeUndefined();
+		expect(pick.checks.a1?.find((check) => check.kind === "reproduce")?.passed).toBe(false);
+		expect(pick.reason).toContain(
+			"The test written from the request is taken to be wrong itself: every attempt fails it, while a1 passes `npm test` and `npm run lint` and meets every requirement written from the request. It decides nothing, and is not added to the change.",
+		);
+		expect(pick.reason).toContain(
+			"a1 (Relay, Sonnet 5.5) is picked: on a clean copy it passes `npm test` and `npm run lint`;",
+		);
+		expect(machine.requests.some((request) => request.task.id.endsWith("with-tests"))).toBe(false);
+		const proof = renderProof(pick, [a1, a2]);
+		expect(proof).toContain("| The test written from the request (taken to be wrong, not counted) |");
+		expect(proof).toContain("It is taken to be wrong itself: every attempt fails it");
+
+		// Without an attempt that meets every requirement, the test stands, and nothing is handed over.
+		script({
+			reproduce: { ...REPRO_TEST, content: `${REPRO_TEST.content}// ALWAYS_FAILS\n` },
+			met: () => false,
+		});
+		const strict = await verifier(machine)(task(), PROFILE, [a1, a2]);
+		expect(strict.picked).toBeNull();
+		expect(strict.reproducingTests?.[0]?.suspect).toBeUndefined();
+	});
+
+	it("never lets a worse repair stand, even when neither attempt may be handed over", async () => {
+		const machine = new FakeMachine(repo);
+		// Fails `npm test` and the review: close, with both requirements met.
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
+		const copy = join(root, "wt-a1-repair");
+		const repair: RepairAttempt = async (before) => {
+			git(repo, "worktree", "add", "-q", "--detach", copy, base);
+			// The try makes it worse: its copy cannot even be installed, and the comparison is back to the bug.
+			writeFileSync(join(copy, "src", "expiry.js"), `${BUGGY}// NOINSTALL\n`);
+			return {
+				...before,
+				worktree: copy,
+				diff: await describeTaskDiff(copy, base, Number.MAX_SAFE_INTEGER),
+				costUsd: before.costUsd + 0.1,
+			};
+		};
+
+		const pick = await verifier(machine, { repair })(task(), { ...PROFILE, kind: "feature" }, [a1]);
+
+		expect(pick.picked).toBeNull();
+		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: false });
+		// The checks are the attempt's as it first finished, not the repair's.
+		expect(pick.checks.a1?.find((check) => check.name === "`npm test`")?.detail).toContain("1 failing: syntax");
+		expect(pick.reason).toContain("which did no better, so the attempt as it first finished stands.");
+		expect(pick.costUsd).toBeCloseTo(0.1 + calls.length * CALL_USD, 6);
+	});
+
+	it("counts a repair that stands but is not picked in what verifying cost, and once on the pull request", async () => {
+		// A task whose order shows a2 first, so the blind picker's "A" is a2.
+		const id = Array.from({ length: 100 }, (_, n) => `t${n}`).find(
+			(key) => showOrder(`${key}|pick|a1,a2`, 2)[0] === 1,
+		) as string;
+		script({ merge: (diff) => !diff.includes("UGLY") });
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": `${FIXED}// UGLY\n` });
+		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": `${FIXED}// UGLY\n// and longer\n` });
+		const copy = join(root, "wt-a1-repair");
+		const repair: RepairAttempt = async (before) => {
+			git(repo, "worktree", "add", "-q", "--detach", copy, base);
+			writeFileSync(join(copy, "src", "expiry.js"), `${FIXED}// UGLY\n`);
+			return {
+				...before,
+				worktree: copy,
+				diff: await describeTaskDiff(copy, base, Number.MAX_SAFE_INTEGER),
+				costUsd: before.costUsd + 0.3,
+			};
+		};
+
+		const pick = await verifier(machine, { repair })(task({ id }), { ...PROFILE, kind: "feature" }, [a1, a2]);
+
+		// The repair did as well as the first round, so it stands; the blind picker still chose a2.
+		expect(pick.picked).toBe("a2");
+		expect(pick.repaired).toBe(false);
+		expect(pick.repairedAttempt).toBeUndefined();
+		expect(pick.repairTry).toMatchObject({ armId: "a1", stands: true, attempt: { worktree: copy } });
+		// Its cost is in what verifying cost, since no attempt handed over holds it.
+		expect(pick.costUsd).toBeCloseTo(0.3 + calls.length * CALL_USD, 6);
+		// On the pull request, a1's row holds the repair, and checking holds only the verifier's own spend.
+		const proof = renderProof(pick, [a1, a2]);
+		expect(proof).toContain("| a1 | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.70 |");
+		expect(proof).toContain(
+			`The attempts cost $1.10, with the repair try; checking them cost $${(calls.length * CALL_USD).toFixed(2)}.`,
+		);
+	});
+
+	it("never spends past its budget on sandbox checks started at once: each holds what one is expected to cost", async () => {
+		const machine = new FakeMachine(repo, 0.25);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": FIXED });
+		const a2 = await attempt(arm("a2", "codex"), { "src/expiry.js": `${FIXED}// also\n` });
+		const rules = { ...verifyRules(), sandboxCheckUsd: 0.25 };
+
+		// The arms spent 0.80; 0.30 is left, enough for one sandbox check and not two.
+		const pick = await verifier(machine, { machine: { billed: true }, rules })(
+			task({ budgetUsd: 1.1 }),
+			{ ...PROFILE, kind: "feature" },
+			[a1, a2],
+		);
+
+		expect(machine.requests).toHaveLength(1);
+		expect(pick.costUsd).toBeLessThanOrEqual(0.3);
+		const notRun = [...(pick.checks.a1 ?? []), ...(pick.checks.a2 ?? [])].find(
+			(check) => check.name === "`npm test`" && check.passed === null,
+		);
+		expect(notRun?.detail).toBe("a check here is expected to cost about $0.25, and the task's budget has $0.04 left");
+		// From now on this machine's checks are held at what its last one cost.
+		expect(checkEstimateUsd({ runner: machine, machine: {}, rules: verifyRules() })).toBe(0.25);
+
+		// Before a machine that bills has run anything, relay.arch's estimate is held.
+		const fresh = new FakeMachine(repo, 0.25);
+		const tight = await verifier(fresh, { machine: { billed: true } })(
+			task({ budgetUsd: 0.44 }),
+			{ ...PROFILE, kind: "feature" },
+			[a1],
+		);
+		expect(fresh.requests).toHaveLength(0);
+		expect(tight.picked).toBeNull();
+		expect(tight.checks.a1?.find((check) => check.name === "`npm test`")?.detail).toBe(
+			"a check here is expected to cost about $0.05, and the task's budget has $0.04 left",
+		);
+	});
+
+	it("holds the price of asking again when a refused model is replaced, and ends the call when that does not fit", async () => {
+		const cheap = registry.find(PROVIDER, "strong");
+		const dear = registry.find(PROVIDER, "dear");
+		if (!cheap || !dear) throw new Error("no faux models");
+		const refused = fauxAssistantMessage("", {
+			stopReason: "error",
+			errorMessage: "Claude Code 2.1.75 does not support this model",
+		});
+		const context = (budget: VerifyBudget): VerifyContext => ({
+			task: task(),
+			profile: PROFILE,
+			call: { model: cheap, registry, onRefused: async () => dear },
+			runner: new FakeMachine(repo),
+			machine: {},
+			commands: { initialize: [], maintenance: [], gates: [] },
+			rules: verifyRules(),
+			budget,
+			timeoutMs: 60_000,
+			log: () => {},
+		});
+		const system = "Answer with one JSON object.";
+		const request = "Say ok.";
+		const check = (value: unknown) => ({ ok: true as const, value });
+		const cheapWorst = worstCallUsd(cheap, system.length + request.length, 100, 2);
+		const dearWorst = worstCallUsd(dear, system.length + request.length, 100, 2);
+
+		// It fits: the round is asked again of the model that takes over, and both prices are held while it is.
+		const roomy = new VerifyBudget(1);
+		let heldDuringRetry = 0;
+		faux.setResponses([
+			() => refused,
+			() => {
+				heldDuringRetry = 1 - roomy.remaining();
+				return priced('{"ok": true}', CALL_USD);
+			},
+		]);
+		const asked = await ask(context(roomy), system, request, 100, check);
+		expect(asked).toEqual({ ok: true, value: { ok: true } });
+		expect(heldDuringRetry).toBeCloseTo(cheapWorst + dearWorst, 9);
+		expect(roomy.remaining()).toBeCloseTo(1 - CALL_USD, 9);
+
+		// It does not fit: the call ends at the refusal rather than running past the budget.
+		const tight = new VerifyBudget(cheapWorst + dearWorst / 2);
+		let asks = 0;
+		faux.setResponses([
+			() => {
+				asks++;
+				return refused;
+			},
+			() => {
+				asks++;
+				return priced('{"ok": true}', CALL_USD);
+			},
+		]);
+		const stopped = await ask(context(tight), system, request, 100, check);
+		expect(asks).toBe(1);
+		expect(stopped.ok).toBe(false);
+		expect(stopped.ok ? "" : stopped.why).toMatch(
+			/^faux-verify\/strong was refused, and asking faux-verify\/dear in its place does not fit: it could cost up to \$/u,
+		);
+	});
+
+	it("runs each check on its own on the person's runner over ssh, and says why the checks run here for a runner command", async () => {
+		const machine = new FakeMachine(repo);
+		const a1 = await attempt(arm("a1", "relay"), { "src/expiry.js": BROKEN });
+
+		const pick = await verifier(machine, { machine: { onePerRun: true } })(task(), { ...PROFILE, kind: "feature" }, [
+			a1,
+		]);
+
+		// One run for `npm test`, which fails, so `npm run lint` does not run, as after a failure in one run.
+		const runs = machine.requests.filter((request) => request.task.id.startsWith("t0007-a1-checks"));
+		expect(runs.map((request) => [request.task.id, request.commands.gates])).toEqual([
+			["t0007-a1-checks1", ["npm test"]],
+		]);
+		expect(
+			pick.checks.a1?.slice(0, 2).map((check) => [check.name, check.passed, check.detail.split("\n")[0]]),
+		).toEqual([
+			["`npm test`", false, `exited 1 in a clean checkout of commit ${runs[0]?.head.slice(0, 12)}:`],
+			["`npm run lint`", null, "not run: a check before it failed"],
+		]);
+
+		const a2 = await attempt(arm("a2", "relay"), { "src/expiry.js": FIXED });
+		const passing = await verifier(machine, { machine: { onePerRun: true } })(
+			task(),
+			{ ...PROFILE, kind: "feature" },
+			[a2],
+		);
+		expect(
+			machine.requests
+				.filter((request) => request.task.id.startsWith("t0007-a2-checks"))
+				.map((request) => request.commands.gates),
+		).toEqual([["npm test"], ["npm run lint"]]);
+		expect(passing.picked).toBe("a2");
+
+		const elsewhere = await verifier(machine, { machine: { note: OWN_COMMAND_NOTE } })(
+			task(),
+			{ ...PROFILE, kind: "feature" },
+			[a2],
+		);
+		expect(elsewhere.reason).toContain(OWN_COMMAND_NOTE);
+	});
 });
 
 describe("the proof on the pull request (D-99)", () => {
@@ -979,6 +1345,7 @@ describe("the proof on the pull request (D-99)", () => {
 			costUsd: 1.1,
 			durationMs: 45_000,
 			ending: "stopped-at-budget",
+			sandboxUsd: 0.05,
 		},
 	];
 	const pick: PickResult = {
@@ -1028,9 +1395,12 @@ describe("the proof on the pull request (D-99)", () => {
 			"Written from the request alone, before any attempt was read: `test/repro.test.js`, run with `node test/repro.test.js`. It fails on the base commit:\n\n```\nError: expected true\n```",
 		);
 		expect(proof).toContain("````\nassert(expired(0, 60)); // ``` fence\n````");
-		expect(proof).toContain("| a1 | Relay | Sonnet 5.5 | straight to the change | finished | $0.42 | 6 min |");
+		expect(proof).toContain("| Attempt | Harness | Model | How it worked | Where | Ended | Cost | Time |");
 		expect(proof).toContain(
-			"| a2 (picked) | Claude Code | its own default | test first | stopped at its budget | $1.10 | 45 s |",
+			"| a1 | Relay | Sonnet 5.5 | straight to the change | this machine | finished | $0.42 | 6 min |",
+		);
+		expect(proof).toContain(
+			"| a2 (picked) | Claude Code | its own default | test first | E2B | stopped at its budget | $1.10, $0.05 of it E2B | 45 s |",
 		);
 		expect(proof).toContain("The attempts cost $1.52; checking them cost $0.18.");
 		expect(proof).toContain(

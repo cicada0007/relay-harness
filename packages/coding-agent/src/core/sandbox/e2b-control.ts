@@ -67,7 +67,7 @@ export interface DirectSandboxControlOptions {
 
 export class DirectSandboxControl implements SandboxControl {
 	private readonly builds = new Map<string, { repo: string; key: string; startedAt: number }>();
-	private readonly checks = new Map<string, { startedAt: number; size: SandboxSize }>();
+	private readonly checks = new Map<string, { startedAt: number; size: SandboxSize; measured: boolean }>();
 
 	constructor(private readonly options: DirectSandboxControlOptions) {}
 
@@ -131,7 +131,7 @@ export class DirectSandboxControl implements SandboxControl {
 			repo: body.repo,
 			task: body.task,
 		});
-		this.checks.set(sandbox.sandboxId, { startedAt: this.now(), size: await this.sizeOf(sandbox.sandboxId) });
+		this.checks.set(sandbox.sandboxId, { startedAt: this.now(), ...(await this.measuredSizeOf(sandbox.sandboxId)) });
 		return { id: sandbox.sandboxId, sandbox, timeoutMs: CHECK_TIMEOUT_MS };
 	}
 
@@ -140,7 +140,20 @@ export class DirectSandboxControl implements SandboxControl {
 		this.checks.delete(checkId);
 		await this.end(checkId);
 		const seconds = check ? Math.max(0, (this.now() - check.startedAt) / 1000) : 0;
-		return { minutes: Math.ceil(seconds / 60), usd: sandboxUsd(seconds, check?.size) };
+		return {
+			minutes: Math.ceil(seconds / 60),
+			usd: sandboxUsd(seconds, check?.size),
+			...(check?.measured === false ? { estimated: true } : {}),
+		};
+	}
+
+	/**
+	 * Forgets one kept template and deletes its snapshot in E2B (D-100: Understand keeps at most one older snapshot of
+	 * a repository). Resolves when it is gone, including when E2B no longer had it.
+	 */
+	async dropTemplate(snapshotId: string): Promise<void> {
+		await this.options.api.deleteSnapshot(snapshotId);
+		this.writeTemplates(this.readTemplates().filter((entry) => entry.snapshotId !== snapshotId));
 	}
 
 	/** A sandbox for one attempt of a queue task, from the repository's template, kept alive until `finish`. */
@@ -225,6 +238,14 @@ export class DirectSandboxControl implements SandboxControl {
 
 	private async sizeOf(sandboxId: string): Promise<SandboxSize> {
 		return this.options.api.size(sandboxId).catch(() => DEFAULT_SANDBOX_SIZE);
+	}
+
+	/** The size E2B reports, or its base size when E2B does not say, and which it was. */
+	private async measuredSizeOf(sandboxId: string): Promise<{ size: SandboxSize; measured: boolean }> {
+		return this.options.api.size(sandboxId).then(
+			(size) => ({ size, measured: true }),
+			() => ({ size: DEFAULT_SANDBOX_SIZE, measured: false }),
+		);
 	}
 
 	private async keepTemplate(entry: TemplateEntry): Promise<void> {

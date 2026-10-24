@@ -1,7 +1,8 @@
 /**
  * D-100: Understand's two model calls on the fast tier, end to end against the faux provider: the classify request goes
  * to the routed fast tier with Understand's prompt and a small answer, a repair is not asked while `setupProposals` is
- * off, and a model that fails leaves Understand to its rules. No real provider is ever reached.
+ * off, a model that fails leaves Understand to its rules, and `relay queue runnable --rebuild` asks the model the
+ * account's plan gives (on Free the default model, as a queue run would). No real provider is ever reached.
  */
 
 import { execFileSync } from "node:child_process";
@@ -18,11 +19,20 @@ import {
 	type StreamOptions,
 } from "@relay/ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runQueueRunnable } from "../src/cli/queue-runnable.js";
+import { ENV_AGENT_DIR } from "../src/config.js";
 import { AuthStorage } from "../src/core/auth-storage.js";
 import type { MetaTask } from "../src/core/meta/types.js";
-import { CLASSIFY_SYSTEM_PROMPT, fastTierModel, type UnderstandModel } from "../src/core/meta/understand/model.js";
+import type { CleanMachines, MachineTry } from "../src/core/meta/understand/machines.js";
+import {
+	CLASSIFY_SYSTEM_PROMPT,
+	fastTierModel,
+	REPAIR_SYSTEM_PROMPT,
+	type UnderstandModel,
+} from "../src/core/meta/understand/model.js";
 import { createUnderstand } from "../src/core/meta/understand/understand.js";
 import { ModelRegistry } from "../src/core/model-registry.js";
+import { FREE_PLAN, PLAN_LIMITS, type PlanState } from "../src/core/relay-account/plan.js";
 import { InMemorySettingsStorage, type Settings, SettingsManager } from "../src/core/settings-manager.js";
 
 const PROVIDER = "faux-understand";
@@ -224,5 +234,70 @@ describe("Understand's calls on the fast tier (D-100)", () => {
 		const thrown = await throwing(task);
 		expect(thrown.kind).toBe("other");
 		expect(thrown.reason).toContain("the provider went away");
+	});
+
+	it("asks the model the account's plan gives on `relay queue runnable --rebuild`: on Free the default model, not the settings' fast tier", async () => {
+		const repo = join(root, "shop");
+		mkdirSync(repo);
+		const git = (...args: string[]) =>
+			execFileSync(
+				"git",
+				["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args],
+				{
+					cwd: repo,
+					encoding: "utf8",
+				},
+			).trim();
+		git("init", "-q", "-b", "main");
+		writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+		writeFileSync(join(repo, "package-lock.json"), "{}\n");
+		git("add", "-A");
+		git("commit", "-q", "-m", "base");
+		// A clean machine where the install fails, so the one repair is asked.
+		const machines: CleanMachines = {
+			tryRecipe: async ({ recipe }): Promise<MachineTry> => ({
+				state: "tried",
+				setupFailed: {
+					command: recipe.setup[0] ?? "npm ci",
+					exitCode: 1,
+					timedOut: false,
+					durationMs: 1,
+					output: "npm ERR! missing",
+				},
+				checks: [],
+				costUsd: 0,
+			}),
+		};
+		const settingsManager = settingsWith({
+			defaultProvider: PROVIDER,
+			defaultModel: "worker",
+			models: { tiers: { decider: `${PROVIDER}/top`, strong: `${PROVIDER}/worker`, fast: `${PROVIDER}/light` } },
+		});
+		const previous = process.env[ENV_AGENT_DIR];
+		process.env[ENV_AGENT_DIR] = join(root, "agent");
+		const noFix = () => fauxAssistantMessage(JSON.stringify({ fix: false, reason: "the code itself fails" }));
+		const rebuild = (plan: PlanState) =>
+			runQueueRunnable(["--rebuild"], repo, {
+				print: () => undefined,
+				machines: async () => ({ machines }),
+				services: async () => ({ settingsManager, modelRegistry: registry }),
+				plan: async () => plan,
+				env: {},
+			});
+		try {
+			answer(noFix());
+			expect(await rebuild({ plan: FREE_PLAN, freshness: "signed-out" })).toBe(0);
+			answer(noFix());
+			expect(
+				await rebuild({ plan: { ...FREE_PLAN, plan: "pro", limits: PLAN_LIMITS.pro }, freshness: "cache" }),
+			).toBe(0);
+		} finally {
+			if (previous === undefined) delete process.env[ENV_AGENT_DIR];
+			else process.env[ENV_AGENT_DIR] = previous;
+		}
+		expect(asked.map((call) => [call.model, call.systemPrompt === REPAIR_SYSTEM_PROMPT])).toEqual([
+			[`${PROVIDER}/worker`, true],
+			[`${PROVIDER}/light`, true],
+		]);
 	});
 });

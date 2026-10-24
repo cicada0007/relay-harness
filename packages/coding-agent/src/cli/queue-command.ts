@@ -102,7 +102,7 @@ import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
 import { metaEnabled } from "../core/meta/parts.js";
 import { queueRunnerFor } from "../core/meta/queue-runner.js";
-import { fillFromClientModel } from "../core/meta/router/store.js";
+import { fillPullOutcomes } from "../core/meta/router/pulls.js";
 import { metaRouterEnabled } from "../core/meta/router/switch.js";
 import { metaRunNote } from "../core/meta/switch.js";
 import { understandEnabled } from "../core/meta/understand/switch.js";
@@ -167,12 +167,11 @@ import {
 import { QueueUsageReporter } from "../core/queue/usage.js";
 import { type PlanFreshness, type PlanState, refusalLine } from "../core/relay-account/plan.js";
 import { spendGateHolds, spendGateNeedsYou, spendGateState } from "../core/relay-account/spend.js";
-import { loadRelayAccount, relayAccountPath } from "../core/relay-account/store.js";
 import { cachedTeamPolicy } from "../core/relay-account/team-policy.js";
 import { reportSessionUsageInBackground } from "../core/relay-account/usage.js";
-import { BrokerClient } from "../core/sandbox/broker.js";
 import { SANDBOX_IMAGE_NOTICE, SandboxCheckRunner } from "../core/sandbox/check-runner.js";
 import { e2bEstimateNote, e2bTasksEnabled, setUpE2BTasks } from "../core/sandbox/e2b-tasks.js";
+import { relaySandboxAccess } from "../core/sandbox/relay-sandboxes.js";
 import { type AgentSessionServices, createAgentSessionServices } from "../core/sdk.js";
 import { passWords, readCapabilities } from "../core/self/self-model.js";
 import { selfModelEnabled } from "../core/self/self-model-switch.js";
@@ -1867,19 +1866,23 @@ async function runForeground(
 					`Relay learned ${taught === 1 ? "1 thing" : `${taught} things`} about how you work from its pull requests here: ${APP_NAME} me shows ${taught === 1 ? "it" : "them"}`,
 				);
 			}
-			// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in.
-			if (metaRouterEnabled()) {
-				try {
-					fillFromClientModel({
+		}
+		// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in: from
+		// the client model's watch just above while it is on, else from the router's own read of GitHub (25 Oct 2026).
+		if (metaRouterEnabled()) {
+			try {
+				await settleWithin(
+					fillPullOutcomes({
 						agentDir: getAgentDir(),
-						projectKey: clientProject.key,
+						projectKey: `${identity.owner}/${identity.name}`,
 						queueDir: dir,
-						tasks: (await store.read()).tasks,
+						queue: await store.read(),
 						now: Date.now(),
-					});
-				} catch {
-					// The weekly rebuild fills them in again; a run never waits on it.
-				}
+					}),
+					CLIENT_PULLS_WAIT_MS,
+				);
+			} catch {
+				// The weekly rebuild fills them in again; a run never waits on it.
 			}
 		}
 		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.
@@ -1907,53 +1910,64 @@ async function runForeground(
 			enabled: metaEnabled(),
 			runner,
 			...(plainPublisher ? { publisher: plainPublisher } : {}),
-			meta: () => ({
-				repo: identity.path,
-				projectKey: `${identity.owner}/${identity.name}`,
-				queueDir: dir,
-				commands: runCommands,
-				relayRunner: (arm, since) => {
-					if (arm.where === "e2b" && !e2bTasks) return undefined;
-					return new QueueTaskRunner({
-						...runnerOptions,
-						controlSince: since,
-						...(arm.model === "default" ? {} : { model: arm.model }),
-						...(arm.where === "e2b" && e2bTasks
-							? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) }
-							: {}),
-					});
-				},
-				...(e2bTasks
-					? {
-							openSandbox: (input: { worktree: string; taskId: string; signal: AbortSignal }) =>
-								e2bTasks.openAt(input),
-						}
-					: {}),
-				...(checkRunner ? { checkRunner } : {}),
-				worktreesDir: join(dir, "worktrees"),
-				...(services.settingsManager.getMetaAttempts() === undefined
-					? {}
-					: { attempts: services.settingsManager.getMetaAttempts() }),
-				e2b: e2bTasks !== undefined,
-				ceilingUsd: () => policy.maxUsdPerTask?.value,
-				commandEnv: environmentFor(getAgentDir(), identity.github),
-				// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
-				singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
-				// D-103: the real parts, each while its switch is on (RELAY_META=1 turns on every one its own variable
-				// does not turn off), made from what this run already has.
-				real: createRealParts({
-					agentDir: getAgentDir(),
-					services: sessionServices,
-					planRouter: plan.plan.limits.router,
+			meta: () => {
+				// The person's environment for checks (relay env), as the supervisor gives its own: the verifier's checks
+				// and Understand's checks on this machine get it (D-103, D-100).
+				const commandEnv = environmentFor(getAgentDir(), identity.github);
+				return {
+					repo: identity.path,
+					projectKey: `${identity.owner}/${identity.name}`,
+					queueDir: dir,
+					commands: runCommands,
+					relayRunner: (arm, since) => {
+						if (arm.where === "e2b" && !e2bTasks) return undefined;
+						return new QueueTaskRunner({
+							...runnerOptions,
+							controlSince: since,
+							...(arm.model === "default" ? {} : { model: arm.model }),
+							...(arm.where === "e2b" && e2bTasks
+								? { taskSandbox: (request: RunRequest) => e2bTasks.open(request) }
+								: {}),
+						});
+					},
+					...(e2bTasks
+						? {
+								openSandbox: (input: { worktree: string; taskId: string; signal: AbortSignal }) =>
+									e2bTasks.openAt(input),
+							}
+						: {}),
+					...(checkRunner ? { checkRunner } : {}),
+					// D-99, amended: the verifier runs on the person's own runner only where it runs one command per run.
+					...(blueprint.runner
+						? { ownRunner: { kind: blueprint.runner.kind, used: ownRunner?.used === true } }
+						: {}),
+					worktreesDir: join(dir, "worktrees"),
+					...(services.settingsManager.getMetaAttempts() === undefined
+						? {}
+						: { attempts: services.settingsManager.getMetaAttempts() }),
 					e2b: e2bTasks !== undefined,
-					verifierCall: () => ({
-						model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
-						registry: routing.registry,
+					ceilingUsd: () => policy.maxUsdPerTask?.value,
+					commandEnv,
+					// The Claude plan route works its tasks one at a time, so such a task gets one attempt at a time too.
+					singleArm: (task) => isClaudePlanModel(task.route?.model ?? defaultModel),
+					// D-103: the real parts, each while its switch is on (RELAY_META=1 turns on every one its own variable
+					// does not turn off), made from what this run already has.
+					real: createRealParts({
+						agentDir: getAgentDir(),
+						services: sessionServices,
+						planRouter: plan.plan.limits.router,
+						plan,
+						commandEnv,
+						e2b: e2bTasks !== undefined,
+						verifierCall: () => ({
+							model: resolveModel(routing.registry, verifierModel(routing.policy.tiers)),
+							registry: routing.registry,
+						}),
+						log,
 					}),
 					log,
-				}),
-				log,
-			}),
+				};
+			},
 		});
 		const publisher = worked.publisher;
 		log(
@@ -2187,22 +2201,27 @@ export function sandboxChecks(input: {
 	onMinutes: (task: Task, minutes: number, durationMs: number) => void;
 }): { runner?: SandboxCheckRunner; note: string } {
 	const { identity, blueprint, settingsManager } = input;
-	if (!settingsManager.getSandboxChecks()) {
+	/* D-63: the agent refuses first, and the broker refuses too (402
+	   `plan_required`). Both, on purpose — this one keeps a Free run from
+	   sending a repository's files to a service that will not run them, and the
+	   broker's keeps the promise true for a machine running an older build.
+	   Understand's runnable snapshot asks the same question (D-100). */
+	const access = relaySandboxAccess({
+		agentDir: getAgentDir(),
+		setting: settingsManager.getSandboxChecks(),
+		...(input.plan !== undefined ? { plan: input.plan } : {}),
+	});
+	if (access.state === "off") {
 		return { note: "checks run on this machine: sandboxChecks is off in settings" };
 	}
-	const account = loadRelayAccount(relayAccountPath(getAgentDir()));
-	if (!account?.server) {
+	if (access.state === "signed-out") {
 		return {
 			note: "checks run on this machine: sign in with /account login to run them in Relay sandboxes",
 		};
 	}
-	/* D-63: the agent refuses first, and the broker refuses too (402
-	   `plan_required`). Both, on purpose — this one keeps a Free run from
-	   sending a repository's files to a service that will not run them, and the
-	   broker's keeps the promise true for a machine running an older build. */
-	if (input.plan !== undefined && !input.plan.plan.limits.sandboxChecks) {
+	if (access.state === "plan") {
 		return {
-			note: `checks run on this machine: ${lowerFirst(refusalLine("running them in Relay sandboxes", input.plan.freshness))}`,
+			note: `checks run on this machine: ${lowerFirst(refusalLine("running them in Relay sandboxes", access.freshness))}`,
 		};
 	}
 	const repoKey = sandboxRepoKey(identity);
@@ -2210,7 +2229,7 @@ export function sandboxChecks(input: {
 		repo: identity.path,
 		worktreesDir: join(input.dir, "worktrees"),
 		repoKey,
-		broker: new BrokerClient({ server: account.server, token: account.token }),
+		broker: access.broker,
 		...(blueprint.runtime ? { runtime: blueprint.runtime } : {}),
 		secrets: blueprint.secrets,
 		log,
@@ -2218,7 +2237,7 @@ export function sandboxChecks(input: {
 	});
 	return {
 		runner,
-		note: `checks run in Relay sandboxes (${account.server}); each check sends the commit's tracked files and its diff to E2B, and falls back to this machine when a sandbox cannot be had`,
+		note: `checks run in Relay sandboxes (${access.server}); each check sends the commit's tracked files and its diff to E2B, and falls back to this machine when a sandbox cannot be had`,
 	};
 }
 

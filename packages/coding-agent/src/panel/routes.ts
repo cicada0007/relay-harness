@@ -56,6 +56,8 @@ import {
 } from "../core/fleet/actions.js";
 import { changeRemote, type RemoteAgentControl } from "../core/fleet/remote.js";
 import { forgetProposal, keepProposal } from "../core/learning/proposals.js";
+import { takeLearnedNote, takeLearnedNotes } from "../core/meta/router/note.js";
+import { metaRouterEnabled } from "../core/meta/router/switch.js";
 import type { PushPorts } from "../core/queue/contract.js";
 import type { startUnattendedRun } from "../core/queue/control.js";
 import { readOrgPolicy } from "../core/queue/policy.js";
@@ -72,6 +74,7 @@ import type {
 	PanelAttemptSessionFile,
 	PanelBoard,
 	PanelEvent,
+	PanelLearnedNotes,
 	PanelNeedsMark,
 	PanelOverview,
 	PanelRunPause,
@@ -146,6 +149,23 @@ import { decideWorkflowChange } from "./workflows-view.js";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DONE_WINDOW_MS = 7 * DAY_MS;
 
+/** The notes not shown yet: the repository at `path` (the window's project), or every repository's (the Overview). */
+async function learnedNotes(services: RouteServices, body: Body): Promise<PanelLearnedNotes> {
+	if (!metaRouterEnabled(services.setup.env ?? process.env)) return { notes: [] };
+	const path = optionalText(body.path);
+	if (path === undefined) {
+		return {
+			notes: takeLearnedNotes({ agentDir: services.agentDir }).map((note) => ({
+				project: note.projectKey,
+				text: note.text,
+			})),
+		};
+	}
+	if (!isAbsolute(path)) throw new HttpError(400, "Give the repository as an absolute path.");
+	const text = await takeLearnedNote({ cwd: path, agentDir: services.agentDir });
+	return { notes: text ? [{ project: basename(path), text }] : [] };
+}
+
 export interface RouteServices {
 	state: PanelState;
 	setup: SetupServices;
@@ -202,6 +222,11 @@ export async function route(services: RouteServices, method: string, url: URL, b
 			break;
 		case "board":
 			if (method === "GET") return board(state);
+			break;
+		case "learned-notes":
+			// D-101 (amended 25 Oct 2026): the week's note, shown once wherever the person looks first, so it is a POST that
+			// marks what it gives as shown. While the router is off, nothing is read.
+			if (rest.length === 0 && method === "POST") return learnedNotes(services, body);
 			break;
 		case "window":
 			if (services.window) return windowRoute(services, services.window, method, rest, body, url);

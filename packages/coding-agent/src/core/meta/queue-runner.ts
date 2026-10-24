@@ -22,32 +22,69 @@
  * checks stand in, since the queue checks every attempt on its check machine anyway. Record runs after every attempt
  * the verifier looked at, picked or not; the verifier's proof goes out as `RunResult.proof`, and the pull request
  * carries it in place of "How this change was chosen", which says less.
+ *
+ * AMENDED 25 Oct 2026 (D-98, D-103):
+ * - **Resume.** When the run stops in the middle of a task (the daemon or `relay queue run` stopped) or a person pauses
+ *   it, the arms that finished are kept with what they left, and so are Understand's and the router's answers for the
+ *   attempt (`arms/resume.ts`); the next run of the same attempt, from the same base commit, uses them and starts only
+ *   the arms that had not finished. Once the attempt is done (picked or not), or the task is cancelled, its arms'
+ *   copies are removed, and at the start of each run so are those of tasks that are no longer waiting or working.
+ * - **Steer and budget for every arm.** Relay's arms read the control channel themselves; for Claude Code and Codex
+ *   this runner hands a person's messages and budget changes to the arm runner (`arms/control.ts`).
+ * - **Each arm on the report.** The `meta.pick` event carries a row for every arm (`arms/table.ts`), which the
+ *   supervisor's report shows as a table; the proof shows the same rows, so a pull request with a proof leaves the
+ *   report's table out.
+ * - **A cancel or pause is recorded** for the router, each arm it stopped ending `cancelled` or `paused`, which the
+ *   router counts neither as a win nor as a loss (D-101).
+ *
+ * AMENDED 25 Oct 2026 (D-99, D-103):
+ * - The repair try works in a copy of the attempt's worktree (`repairArm`); the verifier keeps the better of the two
+ *   (`PickResult.repairTry`), and the other's copy is removed at once. What the repair spent is counted as it is
+ *   spent, and taken out of the pick's cost, which holds it too unless the repaired attempt is handed over.
+ * - A reproducing test the verifier added to the picked change (`ReproducingTest.inChange`) is written into the task's
+ *   worktree with the attempt's change, so the pull request carries it.
+ * - The proof of each task's picked attempt is kept beside the queue (`saveProof`), so a pull request opened later
+ *   from that verified attempt, by the GitHub worker (D-102), carries it too.
+ * - The verifier's checks run on the person's own runner (D-69) only over ssh, one command per run; a runner command
+ *   or a GitHub Actions workflow gives one verdict for them all, so they run in a clean checkout here, and the pick
+ *   says why (`verifierMachine`). The stand-in's checks never push a branch to GitHub Actions for an attempt either.
  */
 
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import {
 	type CheckRunner,
 	type ControlCommand,
 	ControlFollower,
+	hasAttemptsTable,
 	LocalCheckRunner,
 	type QueueCommands,
+	QueueStore,
+	type RunnerKind,
+	RunnerNotUsed,
 	type RunRequest,
 	type RunResult,
 	runGates,
 	type Task,
+	type TaskEvent,
 	type TaskPublisher,
 	type TaskRunner,
+	withoutAttemptsTable,
 } from "@relay/supervisor";
 import { taskText } from "../queue/task-text.js";
 import type { FetchLike } from "../sandbox/envd.js";
 import { type CliArmOptions, cliArmDriver, type OpenArmSandbox } from "./arms/cli-arm.js";
+import { ArmSteering } from "./arms/control.js";
 import { CLAUDE_CODE, type CliHarness, CODEX } from "./arms/harnesses.js";
 import { RelayArmDriver } from "./arms/relay-arm.js";
+import { ArmResumeStore, removeTaskArms, tasksWithArms } from "./arms/resume.js";
 import { type ArmDriver, armTaskDir, createRunArms, describeArm, repairArm } from "./arms/run-arms.js";
+import { armRows, armTable, endingText } from "./arms/table.js";
 import { applyAttempt, armBaseCommit, attemptCommit, removeArmWorktree } from "./arms/worktrees.js";
+import { hasEntries, withCommandEnv } from "./check-env.js";
 import { type MetaContext, metaParts, type RealMetaParts, writesBlockedNote } from "./parts.js";
 import type {
+	ArmEnding,
 	ArmSpec,
 	FinishedAttempt,
 	HarnessId,
@@ -58,7 +95,15 @@ import type {
 	TaskProfile,
 	VerifierCheck,
 } from "./types.js";
-import { proofForPullRequest, repairSendBackText } from "./verify/index.js";
+import {
+	ACTIONS_NOTE,
+	type CheckMachineInfo,
+	clearProof,
+	proofForPullRequest,
+	repairSendBackText,
+	saveProof,
+	verifierMachine,
+} from "./verify/index.js";
 
 const DEFAULT_GATE_TIMEOUT_MS = 20 * 60_000;
 /** How often a running task looks for a person's cancel or pause, while its arms work. */
@@ -85,6 +130,12 @@ export interface MetaTaskRunnerOptions {
 	openSandbox?: OpenArmSandbox;
 	/** Where the queue's checks run. Default: a clean checkout beside the queue's worktrees, as the supervisor's. */
 	checkRunner?: CheckRunner;
+	/**
+	 * The person's own runner the blueprint names (D-69, D-70), and whether this run uses it (`used`: on Team, and able to
+	 * reach GitHub for a workflow); `checkRunner` is then that runner, or this machine with why it is not. Added by
+	 * D-99's amendment of 25 Oct 2026.
+	 */
+	ownRunner?: { kind: RunnerKind; used: boolean };
 	worktreesDir: string;
 	/** `meta.attempts`, when a person set it. */
 	attempts?: number;
@@ -117,31 +168,92 @@ export interface MetaTaskRunnerOptions {
 /** What a task's last meta attempt picked, for its pull request. */
 interface MetaPick {
 	pick: PickResult;
-	attempts: Array<Pick<FinishedAttempt, "arm" | "ending" | "costUsd" | "durationMs" | "error">>;
+	attempts: Array<Pick<FinishedAttempt, "arm" | "ending" | "costUsd" | "durationMs" | "error" | "sandboxUsd">>;
 	/** The verifier's proof, when it gave one: the pull request carries it, and "How this change was chosen" is left out. */
 	proof?: string;
 }
 
+/** Tasks whose arms are kept for a later run: those still waiting or being worked. */
+const LIVE_STATUSES: ReadonlySet<string> = new Set(["queued", "running"]);
+
 export class MetaTaskRunner implements TaskRunner {
 	private readonly picks = new Map<string, MetaPick>();
+	private swept = false;
+	/** The verifier's check machine, made once for the run, so each check's estimate follows the machine's last one. */
+	private verifierChecks?: { runner: CheckRunner; info: CheckMachineInfo };
 
 	constructor(private readonly options: MetaTaskRunnerOptions) {}
 
 	async run(request: RunRequest): Promise<RunResult> {
+		// A proof kept from an earlier attempt of the task is not this attempt's.
+		await clearProof(this.options.queueDir, request.task.id).catch(() => undefined);
 		if (request.gates.length === 0) {
 			return this.options.fallback.run(request);
 		}
+		await this.sweep();
 		const since = Date.now();
 		const stopArms = new AbortController();
-		const control = this.followControl(request.task.id, since, () => stopArms.abort());
-		const spend: AttemptSpend = { usd: 0, attempts: [] };
+		const steering = new ArmSteering();
+		const control = this.followControl(request.task.id, since, () => stopArms.abort(), steering);
+		const resume = new ArmResumeStore(this.armsDir, request.attempt);
+		const spend: AttemptSpend = { usd: 0, attempts: [], keep: false, copies: [] };
 		try {
-			return await this.work(request, since, AbortSignal.any([request.signal, stopArms.signal]), control, spend);
+			return await this.work(
+				request,
+				since,
+				AbortSignal.any([request.signal, stopArms.signal]),
+				control,
+				spend,
+				steering,
+				resume,
+			);
 		} finally {
 			control.close();
 			request.onCost?.(spend.usd);
-			for (const attempt of spend.attempts) await removeArmWorktree(this.options.repo, attempt.worktree);
-			await rm(armTaskDir(this.armsDir, request.task.id), { recursive: true, force: true }).catch(() => undefined);
+			const keep = request.signal.aborted || spend.keep;
+			if (keep) {
+				await resume.markCounted(
+					request.task.id,
+					spend.attempts.map((attempt) => attempt.arm.id),
+				);
+			}
+			await this.cleanUp(request.task.id, spend, keep, resume);
+		}
+	}
+
+	/**
+	 * After a task's attempt: every arm's copy removed, or, when the run stopped in the middle of it or a person paused
+	 * it, only the copies of arms that had not finished, so the next run of the attempt goes on with the others.
+	 */
+	private async cleanUp(taskId: string, spend: AttemptSpend, keep: boolean, resume: ArmResumeStore): Promise<void> {
+		// The copies the one repair try worked in are never kept: a later run goes on with the arm as it first finished.
+		for (const copy of spend.copies) await removeArmWorktree(this.options.repo, copy);
+		if (!keep) {
+			await removeTaskArms(this.options.repo, this.armsDir, taskId);
+			return;
+		}
+		for (const attempt of spend.attempts) {
+			if (!resume.kept(taskId, attempt.arm.id)) await removeArmWorktree(this.options.repo, attempt.worktree);
+		}
+	}
+
+	/**
+	 * Once a run: the arms' copies of tasks that are no longer waiting or being worked (verified, set aside or taken off
+	 * the queue while no run was working them), which no run will go on with. Never fails the task.
+	 */
+	private async sweep(): Promise<void> {
+		if (this.swept) return;
+		this.swept = true;
+		try {
+			const queue = await new QueueStore(this.options.queueDir).read();
+			const live = new Set(
+				queue.tasks.filter((task) => LIVE_STATUSES.has(task.status)).map((task) => armTaskDir("", task.id)),
+			);
+			for (const name of await tasksWithArms(this.armsDir)) {
+				if (!live.has(armTaskDir("", name))) await removeTaskArms(this.options.repo, this.armsDir, name);
+			}
+		} catch {
+			// A queue that cannot be read now is read by the next run; nothing is removed meanwhile.
 		}
 	}
 
@@ -157,6 +269,8 @@ export class MetaTaskRunner implements TaskRunner {
 		armSignal: AbortSignal,
 		control: ControlWatch,
 		spend: AttemptSpend,
+		steering: ArmSteering,
+		resume: ArmResumeStore,
 	): Promise<RunResult> {
 		const { options } = this;
 		const { task: queueTask, cwd, signal } = request;
@@ -194,20 +308,26 @@ export class MetaTaskRunner implements TaskRunner {
 			"claude-code": cli(CLAUDE_CODE),
 			codex: cli(CODEX),
 		};
+		const onEvent = (event: TaskEvent) => request.onEvent?.(event);
 		const runArms = createRunArms({
 			dir: this.armsDir,
 			drivers,
 			prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
 			...(log ? { log } : {}),
+			steering,
+			resume,
+			onEvent,
 		});
 		// The profile and the budget the arms were given, for the one repair try, which the verifier asks for later.
 		let worked: { task: MetaTask; profile: TaskProfile } | undefined;
-		const repaired = new Map<string, FinishedAttempt>();
+		// What the one repair try spent, counted as it is spent.
+		let repairUsd = 0;
+		const machine = this.verifierMachine();
 		const context: MetaContext = {
 			checks: [...request.gates],
 			...(difficultyOf(queueTask) ? { difficulty: difficultyOf(queueTask) } : {}),
 			...(options.singleArm?.(queueTask)
-				? { attempts: 1 }
+				? { attempts: 1, oneAtATime: true }
 				: options.attempts === undefined
 					? {}
 					: { attempts: options.attempts }),
@@ -218,12 +338,20 @@ export class MetaTaskRunner implements TaskRunner {
 			...(log ? { log } : {}),
 			signal: armSignal,
 			commands,
-			checkRunner: this.checkMachine(),
+			checkRunner: machine.runner,
+			checkMachine: machine.info,
 			worktreesDir: options.worktreesDir,
 			repair: async (attempt, failures, repairOptions) => {
 				if (!worked) throw new Error("the task's attempts have not been worked yet");
+				// In a copy of the attempt's worktree, readied as the arm's own copy was, so the first one stays as it is:
+				// what an earlier run kept of the arm (D-98's resume) is still what it first left, and stays kept.
 				const next = await repairArm(
-					{ drivers, ...(log ? { log } : {}) },
+					{
+						drivers,
+						prepare: (worktree, prepareSignal) => this.prepare(commands, worktree, prepareSignal),
+						...(log ? { log } : {}),
+						onEvent,
+					},
 					{
 						task: worked.task,
 						profile: worked.profile,
@@ -233,28 +361,47 @@ export class MetaTaskRunner implements TaskRunner {
 						signal: repairOptions.signal ? AbortSignal.any([armSignal, repairOptions.signal]) : armSignal,
 					},
 				);
-				// What the one more try spent is the arm's, and the attempt's spend as soon as it is known.
-				spend.usd += Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
-				repaired.set(attempt.arm.id, next);
+				// The copy goes with the arms' copies; what the one more try spent is the attempt's as soon as it is known.
+				if (next.worktree !== attempt.worktree) spend.copies.push(next.worktree);
+				const spent = Math.max(0, finite(next.costUsd) - finite(attempt.costUsd));
+				spend.usd += spent;
+				repairUsd += spent;
 				return next;
 			},
 			...(options.real ? { real: options.real } : {}),
 		};
 		const parts = metaParts(context);
-		const understood = await this.ask(() => parts.understand(task), control);
-		if ("stopped" in understood) return understood.stopped;
-		spend.usd += finite(understood.value.costUsd ?? 0);
-		signal.throwIfAborted();
-		// D-103: what Understand spent is the task's, so the router splits what is left; and where it found no checks that
-		// run in a clean machine, the queue's own stand in, since the queue checks every attempt on its machine anyway.
-		const budgeted: MetaTask = { ...task, budgetUsd: task.budgetUsd - finite(understood.value.costUsd ?? 0) };
-		const profile = withQueueChecks(understood.value, request.gates);
+		// D-98's amendment: an attempt an earlier run started on the same commit goes on with what Understand and the
+		// router said then, so its finished arms are the same arms; otherwise anything it left is cleared.
+		const earlier = await resume.loadPlan(task);
+		let budgeted: MetaTask;
+		let profile: TaskProfile;
+		let plan: RoutePlan;
+		if (earlier) {
+			budgeted = { ...task, budgetUsd: earlier.budgetUsd };
+			profile = earlier.profile;
+			plan = earlier.plan;
+			log?.(`${task.id} goes on with the attempts an earlier run of it started from the same commit`);
+		} else {
+			await removeTaskArms(options.repo, this.armsDir, task.id);
+			const understood = await this.ask(() => parts.understand(task), control);
+			if ("stopped" in understood) return understood.stopped;
+			spend.usd += finite(understood.value.costUsd ?? 0);
+			signal.throwIfAborted();
+			// D-103: what Understand spent is the task's, so the router splits what is left; and where it found no checks
+			// that run in a clean machine, the queue's own stand in, since the queue checks every attempt on its machine.
+			budgeted = { ...task, budgetUsd: task.budgetUsd - finite(understood.value.costUsd ?? 0) };
+			profile = withQueueChecks(understood.value, request.gates);
+			const routed = await this.ask(() => parts.route(budgeted, profile), control);
+			if ("stopped" in routed) return routed.stopped;
+			// A task that must be worked one attempt at a time (the Claude plan route) gets the router's first arm alone.
+			plan = options.singleArm?.(queueTask) ? oneAtATime(routed.value) : routed.value;
+			signal.throwIfAborted();
+			await resume.savePlan(task, { profile, plan, budgetUsd: budgeted.budgetUsd }).catch((error: unknown) => {
+				log?.(`${task.id} could not keep its attempts' plan for a later run: ${messageOf(error)}`);
+			});
+		}
 		worked = { task: budgeted, profile };
-		const routed = await this.ask(() => parts.route(budgeted, profile), control);
-		if ("stopped" in routed) return routed.stopped;
-		// A task that must be worked one attempt at a time (the Claude plan route) gets the router's first arm alone.
-		const plan = options.singleArm?.(queueTask) ? oneAtATime(routed.value) : routed.value;
-		signal.throwIfAborted();
 		log?.(
 			`${task.id} works ${plan.arms.length === 1 ? "1 attempt" : `${plan.arms.length} attempts at once`}: ${plan.arms.map((arm) => `${arm.id} ${describeArm(arm)}`).join("; ")} (${plan.reason})`,
 		);
@@ -265,33 +412,64 @@ export class MetaTaskRunner implements TaskRunner {
 			arms: plan.arms,
 			reason: plan.reason,
 			profile: profile.reason,
+			...(earlier ? { resumed: true } : {}),
 		});
 		const attempts = await parts.runArms(budgeted, profile, plan, armSignal);
 		spend.attempts = attempts;
-		spend.usd += attempts.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
+		// An arm an earlier run finished was counted in that run's spend, unless that run was killed before it could say.
+		spend.usd += attempts
+			.filter((attempt) => !resume.counted.has(attempt.arm.id))
+			.reduce((sum, attempt) => sum + finite(attempt.costUsd), 0);
 		signal.throwIfAborted();
 		const stopped = control.stopped() ?? queueStop(relay.results);
-		if (stopped) return stopped;
+		if (stopped) {
+			// D-98's amendment: a pause keeps the finished arms for the run that resumes the task; a cancel drops them.
+			// Either way what the arms did is written down, each arm it stopped ending so, for the router.
+			const how: ArmEnding = stopped.cancelled !== undefined ? "cancelled" : "paused";
+			spend.keep = how === "paused";
+			const ended = attempts.map((attempt) => stoppedBy(attempt, how));
+			await parts
+				.record(budgeted, profile, ended, {
+					picked: null,
+					checks: {},
+					repaired: false,
+					reason: `a person ${how} the task before its attempts were checked`,
+					costUsd: 0,
+				})
+				.catch((error: unknown) => {
+					log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
+				});
+			return stopped;
+		}
 		const pick = await parts.verify(budgeted, profile, attempts, signal);
-		spend.usd += finite(pick.costUsd);
+		// The repair try is counted above as it was spent; the pick's cost holds it too, unless its attempt is handed over.
+		spend.usd += Math.max(0, finite(pick.costUsd) - (pick.repairedAttempt ? 0 : repairUsd));
 		signal.throwIfAborted();
-		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired.
-		const final = attempts.map((attempt) => repaired.get(attempt.arm.id) ?? attempt);
+		// The attempts as the verifier last checked them: the one repair try's result in place of the attempt it repaired,
+		// when it stands; the copy that lost is removed now.
+		const repairTry = pick.repairTry;
+		const final = attempts.map((attempt) =>
+			repairTry?.stands && repairTry.armId === attempt.arm.id ? repairTry.attempt : attempt,
+		);
+		if (repairTry) {
+			const first = attempts.find((attempt) => attempt.arm.id === repairTry.armId)?.worktree;
+			const [kept, lost] = repairTry.stands
+				? [repairTry.attempt.worktree, first]
+				: [first, repairTry.attempt.worktree];
+			if (lost && lost !== kept) await removeArmWorktree(options.repo, lost);
+			// The arm as it first finished is no longer what stands, so a later run does not go on with it.
+			if (repairTry.stands) await resume.forget(budgeted, repairTry.armId).catch(() => undefined);
+		}
 		await parts.record(budgeted, profile, final, pick).catch((error: unknown) => {
 			log?.(`${task.id} could not record what its attempts did: ${messageOf(error)}`);
 		});
+		// D-98's amendment: a row for every arm, in words, which the task's report shows as a table (`arms/table.ts`).
 		request.onEvent?.({
 			type: "meta.pick",
 			picked: pick.picked,
 			repaired: pick.repaired,
 			reason: pick.reason,
-			attempts: final.map((attempt) => ({
-				arm: attempt.arm.id,
-				harness: attempt.arm.harness,
-				ending: attempt.ending,
-				costUsd: attempt.costUsd,
-				durationMs: attempt.durationMs,
-			})),
+			attempts: armRows(shownAttempts(final, pick), pick.picked),
 		});
 		log?.(`${task.id} ${pick.picked ? `keeps ${pick.picked}` : "keeps no attempt"}: ${pick.reason}`);
 		const picked = pick.picked
@@ -299,9 +477,15 @@ export class MetaTaskRunner implements TaskRunner {
 				final.find((attempt) => attempt.arm.id === pick.picked))
 			: undefined;
 		if (picked) {
-			await this.bring(picked, task, cwd);
+			await this.bring(picked, task, cwd, pick);
 			const proof = proofForPullRequest(pick, final, options.switches);
 			this.picks.set(queueTask.id, { pick, attempts: final.map(summaryOf), ...(proof ? { proof } : {}) });
+			if (proof) {
+				// D-102: a pull request the GitHub worker opens later from this verified attempt carries the proof too.
+				await saveProof(options.queueDir, queueTask.id, request.attempt, proof).catch((error: unknown) => {
+					log?.(`${task.id} could not keep its proof for a later pull request: ${messageOf(error)}`);
+				});
+			}
 			const sessionFile = relay.results.get(picked.arm.id)?.sessionFile;
 			return { ...(sessionFile ? { sessionFile } : {}), ...(proof ? { proof } : {}) };
 		}
@@ -341,7 +525,8 @@ export class MetaTaskRunner implements TaskRunner {
 
 	/**
 	 * The publisher, with how each picked change was chosen in its pull request: the verifier's proof when it gave one
-	 * (the supervisor carries it as `PublishContext.proof`), else "How this change was chosen".
+	 * (the supervisor carries it as `PublishContext.proof`), else "How this change was chosen". The proof has every
+	 * arm's row, so with it the report's table of the attempts is left out of the pull request: it is said once.
 	 */
 	publisher(inner: TaskPublisher): TaskPublisher {
 		return {
@@ -349,10 +534,14 @@ export class MetaTaskRunner implements TaskRunner {
 				const picked = this.picks.get(task.id);
 				if (!picked) return inner.publish(task, context);
 				const proof = context.proof ?? picked.proof;
-				return inner.publish(
-					task,
-					proof ? { ...context, proof } : { ...context, report: withPick(context.report, task, picked) },
-				);
+				if (proof) {
+					return inner.publish(task, {
+						...context,
+						...(context.report === undefined ? {} : { report: withoutAttemptsTable(context.report) }),
+						proof,
+					});
+				}
+				return inner.publish(task, { ...context, report: withPick(context.report, task, picked) });
 			},
 		};
 	}
@@ -362,23 +551,46 @@ export class MetaTaskRunner implements TaskRunner {
 		return this.picks.get(taskId)?.pick;
 	}
 
-	/** Applies an attempt's change to the task's worktree, whose files are the arms' base. */
-	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string): Promise<void> {
+	/**
+	 * Applies an attempt's change to the task's worktree, whose files are the arms' base, and with it each reproducing
+	 * test the verifier added to that change (D-99, amended 25 Oct 2026).
+	 */
+	private async bring(attempt: FinishedAttempt, task: MetaTask, cwd: string, pick?: PickResult): Promise<void> {
 		const commit = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change`);
 		await applyAttempt(cwd, task.baseCommit, commit);
+		const root = resolve(cwd);
+		for (const test of pick?.reproducingTests ?? []) {
+			if (test.inChange !== "added") continue;
+			for (const file of test.files) {
+				const path = resolve(root, file.path);
+				if (!path.startsWith(`${root}${sep}`)) continue;
+				await mkdir(dirname(path), { recursive: true });
+				await writeFile(path, file.content);
+			}
+		}
 	}
 
 	/**
 	 * The queue's check machine as the verifier uses it (D-103): the run's own, or a clean checkout beside the queue's
-	 * worktrees, given the person's environment for checks as the supervisor gives it to its own.
+	 * worktrees, given the person's environment for checks as the supervisor gives it to its own. Where the person chose
+	 * their own runner, only one that runs each command on its own (ssh); otherwise a clean checkout here, and the pick
+	 * says why (D-99, amended 25 Oct 2026). Made once for the run.
 	 */
-	private checkMachine(): CheckRunner {
+	private verifierMachine(): { runner: CheckRunner; info: CheckMachineInfo } {
 		const { options } = this;
-		const machine =
-			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
-		const env = options.commandEnv;
-		if (!hasEntries(env)) return machine;
-		return { check: (request) => machine.check({ ...request, env: { ...env, ...request.env } }) };
+		const own = options.ownRunner;
+		this.verifierChecks ??= verifierMachine({
+			machine: withCommandEnv(options.checkRunner ?? this.localChecks(), options.commandEnv),
+			local: () => withCommandEnv(this.localChecks(), options.commandEnv),
+			...(own?.used ? { ownRunner: own.kind } : {}),
+			// The queue's checks are in E2B in the person's own account only when no runner of theirs takes their place.
+			billed: options.e2b && own === undefined,
+		});
+		return this.verifierChecks;
+	}
+
+	private localChecks(): CheckRunner {
+		return new LocalCheckRunner({ repo: this.options.repo, worktreesDir: this.options.worktreesDir });
 	}
 
 	/** Readies an arm's worktree here as the supervisor readies a task's: `initialize`, then `maintenance`. */
@@ -411,8 +623,12 @@ export class MetaTaskRunner implements TaskRunner {
 	): Promise<VerifierCheck[]> {
 		const { options } = this;
 		const head = await attemptCommit(attempt.worktree, task.baseCommit, `relay: ${attempt.arm.id}'s change, checked`);
+		// Never a GitHub Actions workflow for an attempt: it would push the attempt's commit to the task's branch, which
+		// the person's runner setting allows for the task's own commit only (D-70).
 		const runner =
-			options.checkRunner ?? new LocalCheckRunner({ repo: options.repo, worktreesDir: options.worktreesDir });
+			options.ownRunner?.used && options.ownRunner.kind === "github_actions"
+				? new RunnerNotUsed(this.localChecks(), "github_actions", ACTIONS_NOTE)
+				: (options.checkRunner ?? this.localChecks());
 		const result = await runner.check({
 			task: { ...request.task, id: `${request.task.id}.${attempt.arm.id}` },
 			attempt: request.attempt,
@@ -435,29 +651,35 @@ export class MetaTaskRunner implements TaskRunner {
 				},
 			];
 		}
+		const where = result.fallback ? `${result.where} (${result.fallback})` : result.where;
 		return ran.map((run) => ({
 			name: run.command,
 			kind: "project" as const,
 			passed: run.exitCode === 0 && !run.timedOut,
-			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${result.where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
+			detail: `${run.timedOut ? "timed out" : `exit ${run.exitCode ?? "without a code"}`} in ${where}${run.exitCode === 0 ? "" : `: ${tail(run.output)}`}`,
 		}));
 	}
 
-	/** Follows the control channel for the task's cancel and pause while its arms work. */
-	private followControl(taskId: string, since: number, stop: () => void): ControlWatch {
+	/**
+	 * Follows the control channel for the task while its arms work: a cancel or pause stops every arm, and a person's
+	 * message or budget goes to `steering`, for the arms that do not read the channel themselves (D-98's amendment).
+	 */
+	private followControl(taskId: string, since: number, stop: () => void, steering: ArmSteering): ControlWatch {
 		const follower = new ControlFollower(this.options.queueDir, since);
 		let seen: ControlCommand | undefined;
 		const look = () => {
 			if (seen) return;
+			let commands: ControlCommand[];
 			try {
-				seen = follower
-					.take()
-					.find(
-						(command) => command.taskId === taskId && (command.action === "cancel" || command.action === "pause"),
-					);
+				commands = follower.take().filter((command) => command.taskId === taskId);
 			} catch {
 				return;
 			}
+			for (const command of commands) {
+				if (command.action === "message") steering.message(command.text);
+				else if (command.action === "budget" && command.usd !== undefined) steering.budget(command.usd);
+			}
+			seen = commands.find((command) => command.action === "cancel" || command.action === "pause");
 			if (seen) stop();
 		};
 		const timer = setInterval(look, this.options.controlPollMs ?? CONTROL_POLL_MS);
@@ -474,10 +696,34 @@ export class MetaTaskRunner implements TaskRunner {
 	}
 }
 
-/** What one attempt of a task spent, and the arms' attempts to clean up after it. */
+/** What one attempt of a task spent, and the arms' attempts and repair copies to clean up after it. */
 interface AttemptSpend {
 	usd: number;
 	attempts: FinishedAttempt[];
+	/** The worktrees the one repair try worked in, beside the arms' own. */
+	copies: string[];
+	/** A person paused the task: the finished arms are kept for the run that resumes it. */
+	keep: boolean;
+}
+
+/**
+ * An attempt as the router records it when a person cancelled or paused the task before its attempts were checked: it
+ * ends `cancelled` or `paused`, whatever it did first, since its run was never judged; one that had already finished
+ * says so. The router leaves such a run out, so it neither wins nor loses (D-101).
+ */
+export function stoppedBy(attempt: FinishedAttempt, how: "cancelled" | "paused"): FinishedAttempt {
+	const before =
+		attempt.ending === "timed-out" || attempt.ending === "cancelled" || attempt.ending === "paused"
+			? "before this arm finished"
+			: `before it was checked (it had ${endingText(attempt.ending, attempt.error)})`;
+	return { ...attempt, ending: how, error: `a person ${how} the task ${before}` };
+}
+
+/** The attempts as the verifier last checked them, the repaired one in place of the first. */
+function shownAttempts(attempts: readonly FinishedAttempt[], pick: PickResult): FinishedAttempt[] {
+	return attempts.map((attempt) =>
+		pick.repaired && pick.repairedAttempt && attempt.arm.id === pick.picked ? pick.repairedAttempt : attempt,
+	);
 }
 
 interface ControlWatch {
@@ -545,33 +791,27 @@ function summaryOf(attempt: FinishedAttempt): MetaPick["attempts"][number] {
 		costUsd: attempt.costUsd,
 		durationMs: attempt.durationMs,
 		...(attempt.error ? { error: attempt.error } : {}),
+		...(attempt.sandboxUsd ? { sandboxUsd: attempt.sandboxUsd } : {}),
 	};
 }
 
-/** The task's report, then how its change was chosen: the verifier's reason, and each attempt in a line. */
+/**
+ * The task's report, then how its change was chosen: the verifier's reason. The report's table has every attempt
+ * (D-98's amendment); a report without one (it could not be written) gets the table here.
+ */
 export function withPick(report: string | undefined, task: Pick<Task, "title">, picked: MetaPick): string {
+	const text = (report ?? `# ${task.title}\n`).trimEnd();
 	const lines = [
-		(report ?? `# ${task.title}\n`).trimEnd(),
+		text,
 		"",
 		"## How this change was chosen",
 		"",
 		picked.pick.reason.endsWith(".") ? picked.pick.reason : `${picked.pick.reason}.`,
 		"",
-		...picked.attempts.map((attempt) => {
-			const minutes = Math.max(1, Math.round(attempt.durationMs / 60_000));
-			const how =
-				attempt.ending === "finished"
-					? "finished"
-					: attempt.ending === "stopped-at-budget"
-						? "stopped at its budget"
-						: attempt.ending === "timed-out"
-							? "was stopped with the task"
-							: `failed: ${attempt.error ?? "it gave no reason"}`;
-			const mark = attempt.arm.id === picked.pick.picked ? " (kept)" : "";
-			return `- ${attempt.arm.id}${mark}: ${describeArm(attempt.arm)}; ${how}; $${attempt.costUsd.toFixed(2)}, ${minutes} min`;
-		}),
-		"",
 	];
+	if (!hasAttemptsTable(text)) {
+		lines.push(...armTable(armRows(picked.attempts as FinishedAttempt[], picked.pick.picked)), "");
+	}
 	return lines.join("\n");
 }
 
@@ -587,10 +827,6 @@ export function queueRunnerFor(input: {
 	}
 	const meta = new MetaTaskRunner({ ...input.meta(), fallback: input.runner });
 	return { runner: meta, meta, ...(input.publisher ? { publisher: meta.publisher(input.publisher) } : {}) };
-}
-
-function hasEntries(env: Record<string, string> | undefined): env is Record<string, string> {
-	return env !== undefined && Object.keys(env).length > 0;
 }
 
 function finite(value: number): number {
