@@ -131,6 +131,18 @@ export interface VerifierCheck {
 	detail: string;
 }
 
+/** A test that fails on the base commit because of the bug, which the verifier ran on every attempt (D-99). */
+export interface ReproducingTest {
+	/** "verifier" for the one the verifier's model wrote from the request alone, else the arm id that wrote it. */
+	by: string;
+	/** The test's files, as they were laid over each attempt. */
+	files: { path: string; content: string }[];
+	/** The command that runs only this test, from where the project's checks run. */
+	command: string;
+	/** The end of what it printed when it failed on the base commit. */
+	baseOutput: string;
+}
+
 /** The verifier's choice (D-99). */
 export interface PickResult {
 	/** The picked arm's id, or null when no attempt is good enough to hand over. */
@@ -141,7 +153,18 @@ export interface PickResult {
 	repaired: boolean;
 	/** Why, in plain words: what the person reads on the pull request. */
 	reason: string;
+	/**
+	 * What verifying cost (D-99): its model calls, its check machines, and a repair try that did not stand. A repair that
+	 * stands is in `repairedAttempt.costUsd`.
+	 */
 	costUsd: number;
+	/**
+	 * Added by D-99. The attempt as the repair try left it, when `repaired`: its worktree and diff are what to hand over,
+	 * and its cost and time include the repair.
+	 */
+	repairedAttempt?: FinishedAttempt;
+	/** Added by D-99. The reproducing tests every attempt was run against, for the pull request's proof. */
+	reproducingTests?: ReproducingTest[];
 }
 
 /** What the person did with the pull request, from the client model's watch (D-96). */

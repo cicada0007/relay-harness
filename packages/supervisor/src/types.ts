@@ -575,6 +575,11 @@ export interface RunResult {
 	 * none. The session stopped at the end of a turn and is kept, so the next run resumes it (D-40).
 	 */
 	paused?: string;
+	/**
+	 * The meta-harness verifier's proof (D-99), when a meta-harness run worked the attempt and its verifier is on: a
+	 * Markdown section the task's pull request carries after its report.
+	 */
+	proof?: string;
 }
 
 export interface TaskRunner {
@@ -653,6 +658,8 @@ export interface PublishContext {
 	changedFiles: string[];
 	/** The task's report as committed on its branch, which becomes the pull request body (D-35, D-44). */
 	report?: string;
+	/** The meta-harness verifier's proof (D-99), which follows the report. Only a meta-harness run with its verifier on gives one. */
+	proof?: string;
 }
 
 export interface TaskPublisher {

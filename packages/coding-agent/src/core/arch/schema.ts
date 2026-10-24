@@ -403,6 +403,32 @@ export const RelayArchSchema = Type.Object(
 				},
 			),
 		),
+		verify: Type.Optional(
+			Type.Object(
+				{
+					tier: Type.Union([Type.Literal("decider"), Tier], {
+						description: `${SET_HERE} The tier the meta-harness verifier's model calls run on (D-99).`,
+					}),
+					maxRequirements: Type.Integer({
+						minimum: 1,
+						description: `${SET_HERE} The most checkable requirements a request is turned into (D-99).`,
+					}),
+					repairMaxFailures: Type.Integer({
+						minimum: 1,
+						description: `${SET_HERE} The most failed checks an attempt may have and still get the one repair try (D-99).`,
+					}),
+					diffChars: Type.Integer({
+						minimum: 1,
+						description: `${SET_HERE} How much of each attempt's diff the verifier's model calls read (D-99).`,
+					}),
+				},
+				{
+					additionalProperties: false,
+					description:
+						"How the meta-harness verifies and picks between attempts (D-99). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not.",
+				},
+			),
+		),
 		router: Type.Optional(
 			Type.Object(
 				{
@@ -479,5 +505,6 @@ export type RelayArchRule = RelayArch["queue"]["rules"][number];
 export type RelayArchBlindSpot = RelayArch["selfModel"]["blindSpots"][number];
 export type RelayArchAdapter = NonNullable<RelayArch["adapter"]>;
 export type RelayArchWorkflows = NonNullable<RelayArch["workflows"]>;
+export type RelayArchVerify = NonNullable<RelayArch["verify"]>;
 export type RelayArchRouter = NonNullable<RelayArch["router"]>;
 export type RelayArchRouterRow = RelayArchRouter["table"][number];

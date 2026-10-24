@@ -34,6 +34,14 @@ import { DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT } from "../autonomous.js";
 import { standInAboutThePerson } from "../client/block.js";
 import { SUMMARIZATION_SYSTEM_PROMPT } from "../compaction/utils.js";
 import { CLASSIFY_SYSTEM_PROMPT, REPAIR_SYSTEM_PROMPT } from "../meta/understand/model.js";
+import { PICK_SYSTEM_PROMPT } from "../meta/verify/pick.js";
+import {
+	REPRODUCE_JUDGE_SYSTEM_PROMPT,
+	REPRODUCE_SYSTEM_PROMPT,
+	TEST_COMMAND_SYSTEM_PROMPT,
+} from "../meta/verify/reproduce.js";
+import { REQUIREMENT_CHECK_SYSTEM_PROMPT, REQUIREMENTS_SYSTEM_PROMPT } from "../meta/verify/requirements.js";
+import { CROSS_REVIEW_SYSTEM_PROMPT } from "../meta/verify/review.js";
 import { buildRlmPrompt, buildSubagentGuidance } from "../prompts/rlm.js";
 import { ASK_DECIDER_TOOL, askDeciderTool } from "../queue/consults.js";
 import {
@@ -489,6 +497,55 @@ function observePrompts(source: (file: string) => string, root: string): RelayAr
 			file: `${CA}/client/block.ts`,
 			symbol: "aboutThePersonBlock",
 			text: () => standInAboutThePerson("plan"),
+		},
+		{
+			id: "meta.reproduce",
+			words: "The meta-harness verifier's request for one failing test that shows a bug, from the request alone, before any attempt is read (D-99).",
+			file: `${CA}/meta/verify/reproduce.ts`,
+			symbol: "REPRODUCE_SYSTEM_PROMPT",
+			text: () => REPRODUCE_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.reproduceJudge",
+			words: "Whether a reproducing test fails on the base commit because of the bug or because the test is wrong (D-99).",
+			file: `${CA}/meta/verify/reproduce.ts`,
+			symbol: "REPRODUCE_JUDGE_SYSTEM_PROMPT",
+			text: () => REPRODUCE_JUDGE_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.testCommand",
+			words: "The command that runs only the tests an arm that works test first wrote (D-99).",
+			file: `${CA}/meta/verify/reproduce.ts`,
+			symbol: "TEST_COMMAND_SYSTEM_PROMPT",
+			text: () => TEST_COMMAND_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.requirements",
+			words: "The request turned into a short list of checkable requirements, before any attempt is read (D-99).",
+			file: `${CA}/meta/verify/requirements.ts`,
+			symbol: "REQUIREMENTS_SYSTEM_PROMPT",
+			text: () => REQUIREMENTS_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.requirementCheck",
+			words: "One attempt judged on every requirement, with the evidence for each (D-99).",
+			file: `${CA}/meta/verify/requirements.ts`,
+			symbol: "REQUIREMENT_CHECK_SYSTEM_PROMPT",
+			text: () => REQUIREMENT_CHECK_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.crossReview",
+			words: "Every attempt's change reviewed without being told which harness made it, and compared (D-99).",
+			file: `${CA}/meta/verify/review.ts`,
+			symbol: "CROSS_REVIEW_SYSTEM_PROMPT",
+			text: () => CROSS_REVIEW_SYSTEM_PROMPT,
+		},
+		{
+			id: "meta.pick",
+			words: "The blind picker: attempts that pass the same checks, shown only what each did and its result (D-99).",
+			file: `${CA}/meta/verify/pick.ts`,
+			symbol: "PICK_SYSTEM_PROMPT",
+			text: () => PICK_SYSTEM_PROMPT,
 		},
 	];
 	return catalogue.map(({ text, ...entry }) => {

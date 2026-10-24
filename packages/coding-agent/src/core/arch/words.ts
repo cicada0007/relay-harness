@@ -82,7 +82,20 @@ export function describeArch(arch: RelayArch, from: string): string[] {
 		...selfModel.blindSpots.map((spot) => `    ${spot.what}: ${spot.why}`),
 		...adapterWords(arch),
 		...workflowWords(arch),
+		...verifyWords(arch),
 		...routerWords(arch),
+	];
+}
+
+/** How the meta-harness verifies and picks between attempts (D-99), for a relay.arch that has it. */
+function verifyWords({ verify }: RelayArch): string[] {
+	if (!verify) return [];
+	return [
+		"",
+		"Verifying attempts (D-99)",
+		`  The verifier's model calls run on the ${verify.tier} tier and read ${number(verify.diffChars)} characters of each attempt's diff.`,
+		`  A request is turned into at most ${count(verify.maxRequirements, "checkable requirement")}.`,
+		`  When no attempt passes every check, one with at most ${count(verify.repairMaxFailures, "failed check")} gets one repair try.`,
 	];
 }
 
@@ -196,6 +209,11 @@ const LABELS: Record<string, string> = {
 	"adapter.tightBudgetShare": "The share of a task's limit that makes its budget tight",
 	"adapter.plan": "A task's plan without evidence",
 	"adapter.checks": "A task's optional checks without evidence",
+	verify: "How the meta-harness verifies attempts",
+	"verify.tier": "The tier the verifier runs on",
+	"verify.maxRequirements": "The most requirements a request is turned into",
+	"verify.repairMaxFailures": "The most failed checks an attempt may have for the repair try",
+	"verify.diffChars": "Characters of each attempt's diff the verifier reads",
 };
 
 /** Lists of entries matched by a key rather than by place, so an insertion reads as one added entry. */

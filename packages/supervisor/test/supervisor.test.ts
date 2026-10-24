@@ -2058,6 +2058,35 @@ describe("remote bases and publishing", () => {
 		);
 	});
 
+	it("hands the meta-harness verifier's proof from the run to the pull request (D-99)", async () => {
+		await store.addTask({ title: "Prove it", brief: "Prove it" });
+		const { publisher, published } = recordingPublisher({ number: 9, url: "https://github.com/acme/app/pull/9" });
+		const proof = "## Proof\n\na1 (Relay) is picked: it passes `test -f proved.txt` on a clean copy.\n";
+		const runner = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "proved.txt"), "yes\n");
+			return { proof };
+		});
+
+		await runSupervisor({ repo, store, runner, commands: commands(["test -f proved.txt"]), worktreesDir, publisher });
+
+		expect(published[0]?.context.proof).toBe(proof);
+		const plain = new ScriptedRunner(({ cwd }) => {
+			writeFileSync(join(cwd, "plain.txt"), "yes\n");
+			return {};
+		});
+		await store.addTask({ title: "No proof", brief: "No proof" });
+		await runSupervisor({
+			repo,
+			store,
+			runner: plain,
+			commands: commands(["test -f plain.txt"]),
+			worktreesDir,
+			publisher,
+		});
+		expect(published[1]?.task.title).toBe("No proof");
+		expect(published[1]?.context).not.toHaveProperty("proof");
+	});
+
 	it("keeps a verified task verified when publishing fails", async () => {
 		await store.addTask({ title: "Offline", brief: "Offline" });
 		const publisher: TaskPublisher = {

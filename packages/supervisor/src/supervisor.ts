@@ -706,6 +706,7 @@ async function runAttempt(
 							worktree,
 							changedFiles,
 							verification,
+							...(result.proof ? { proof: result.proof } : {}),
 							passed: record("verified", {
 								detail: `commit ${head}`,
 								gates: verification.gates,
@@ -1322,6 +1323,8 @@ async function finishVerified(
 		/** What verified it: its gates, and the test counts they wrote. */
 		verification: Verification;
 		passed: AttemptRecord;
+		/** The meta-harness verifier's proof for the pull request (D-99), when its run gave one. */
+		proof?: string;
 	},
 ): Promise<void> {
 	const { attempt, base, pullRequestBase, head, worktree, changedFiles, verification, passed } = done;
@@ -1349,6 +1352,7 @@ async function finishVerified(
 		baseBranch: pullRequestBase,
 		changedFiles,
 		...(report.text ? { report: report.text } : {}),
+		...(done.proof ? { proof: done.proof } : {}),
 	});
 	const saved = await options.store.update(task.id, (current) => {
 		current.status = "verified";

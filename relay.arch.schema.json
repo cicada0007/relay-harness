@@ -844,6 +844,55 @@
 			"additionalProperties": false,
 			"description": "Saved workflows (D-97). Every relay.arch from the version that added them has it; an older one, read by relay arch diff, does not."
 		},
+		"verify": {
+			"type": "object",
+			"required": [
+				"tier",
+				"maxRequirements",
+				"repairMaxFailures",
+				"diffChars"
+			],
+			"properties": {
+				"tier": {
+					"anyOf": [
+						{
+							"type": "string",
+							"const": "decider"
+						},
+						{
+							"anyOf": [
+								{
+									"type": "string",
+									"const": "strong"
+								},
+								{
+									"type": "string",
+									"const": "fast"
+								}
+							]
+						}
+					],
+					"description": "Set here: Relay reads this value from relay.arch. The tier the meta-harness verifier's model calls run on (D-99)."
+				},
+				"maxRequirements": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The most checkable requirements a request is turned into (D-99)."
+				},
+				"repairMaxFailures": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. The most failed checks an attempt may have and still get the one repair try (D-99)."
+				},
+				"diffChars": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Set here: Relay reads this value from relay.arch. How much of each attempt's diff the verifier's model calls read (D-99)."
+				}
+			},
+			"additionalProperties": false,
+			"description": "How the meta-harness verifies and picks between attempts (D-99). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not."
+		},
 		"router": {
 			"type": "object",
 			"required": [

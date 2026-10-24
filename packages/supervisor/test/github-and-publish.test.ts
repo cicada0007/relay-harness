@@ -392,6 +392,19 @@ describe("pull request text", () => {
 		expect(pullRequestBody(task, { ...context, report }, "someone/else")).toContain("Closes acme/app#42.");
 	});
 
+	it("carries the meta-harness verifier's proof after the report, and nothing without one (D-99)", () => {
+		const report = "# Run report: Fix the session expiry off-by-one\n";
+		const proof = "## Proof\n\na2 (Claude Code) is picked: it passes `npm test` on a clean copy.\n";
+		const body = pullRequestBody(task, { ...context, report, proof }, "acme/app");
+
+		expect(body.startsWith(`${report}\n## Proof\n`)).toBe(true);
+		expect(body.indexOf("## Proof")).toBeLessThan(body.indexOf("Closes #42."));
+		expect(pullRequestBody(task, { ...context, report, proof: "  " }, "acme/app")).toBe(
+			pullRequestBody(task, { ...context, report }, "acme/app"),
+		);
+		expect(pullRequestBody(task, { ...context, report }, "acme/app")).not.toContain("Proof");
+	});
+
 	it("falls back to the task's title when no report could be written", () => {
 		expect(pullRequestBody(task, context, "acme/app").startsWith("# Fix the session expiry off-by-one\n")).toBe(true);
 	});
