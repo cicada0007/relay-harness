@@ -138,11 +138,16 @@ function routerWords({ router, selfModel }: RelayArch): string[] {
 		"  Which arms a task starts with until this repository's outcomes say otherwise, first match wins:",
 		...router.table.map(
 			(row) =>
-				`    ${row.id}: ${list(row.difficulty)}${row.kinds ? ` ${list(row.kinds)}` : ""} tasks get ${list(
+				`    ${row.id}: ${list(row.difficulty)}${row.kinds ? ` ${list(row.kinds)}` : ""} tasks${rowRepositoryWords(row)} get ${list(
 					row.arms.map((each) => (each.otherwise ? `${arm(each)}, else ${arm(each.otherwise)}` : arm(each))),
 				)}. ${row.words}`,
 		),
 		`  Once a set of arms has ${count(selfModel.minSamples, "result")} on a kind and difficulty here, the one that proved the most within the budget is used; a dearer one must do ${percent(router.minGain)} better.`,
+		...(router.repoSizes
+			? [
+					`  Tasks are also grouped by the repository's main language and size, and the finest group with ${count(selfModel.minSamples, "result")} chooses. A repository is medium from ${count(router.repoSizes.medium.files, "file")} or ${count(router.repoSizes.medium.lines, "line")}, large from ${count(router.repoSizes.large.files, "file")} or ${count(router.repoSizes.large.lines, "line")}, vendored and generated folders left out.`,
+				]
+			: []),
 		`  A proven result counts ${router.values.proven}; merged ${router.values.merged}, merged after edits ${router.values.mergedAfterEdits}, closed ${router.values.closed}, reverted ${router.values.reverted}. An imported benchmark result counts ${percent(router.sharedWeight)} of one from here.`,
 		`  ${percent(router.verifierShare)} of a task's budget is kept for checking; the arms split the rest, at least $${router.minArmUsd} each.`,
 		...(router.exploreShare
@@ -153,6 +158,13 @@ function routerWords({ router, selfModel }: RelayArch): string[] {
 		`  Harnesses that won on Relay's exam: ${router.provenHarnesses.length > 0 ? router.provenHarnesses.map((each) => `${names[each.harness] ?? each.harness} (${each.evidence})`).join("; ") : "none"}.`,
 		`  The background service relearns on "${router.learnSchedule}".`,
 	];
+}
+
+/** " in Python or Go repositories", " in large repositories": what a router row names of the repository, when it does. */
+function rowRepositoryWords(row: { languages?: string[]; sizes?: string[] }): string {
+	if (!row.languages && !row.sizes) return "";
+	const sizes = row.sizes ? `${list(row.sizes)} ` : "";
+	return ` in ${sizes}${row.languages ? `${list(row.languages)} ` : ""}repositories`;
 }
 
 /** Saved workflows' limits and templates (D-97), for a relay.arch that has them. */
@@ -233,6 +245,7 @@ const LABELS: Record<string, string> = {
 	"router.verifierShare": "The share of a task's budget kept for checking its arms",
 	"router.minArmUsd": "The least an arm is given",
 	"router.exploreShare": "The share of tasks that also try a set of arms with too few results",
+	"router.repoSizes": "Where a repository becomes medium and large",
 	"router.minGain": "How much better a dearer set of arms must do",
 	"router.sharedWeight": "What an imported benchmark result counts for",
 	"router.provenHarnesses": "Harnesses that won on Relay's exam",

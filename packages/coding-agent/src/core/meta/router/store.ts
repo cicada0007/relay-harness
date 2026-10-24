@@ -35,6 +35,7 @@ import type {
 	TaskKind,
 	TaskProfile,
 } from "../types.js";
+import { outcomeFeatures, parseOutcomeFeatures } from "./features.js";
 
 export const HARNESS_IDS = ["relay", "claude-code", "codex"] as const satisfies readonly HarnessId[];
 export const TASK_KINDS = [
@@ -156,6 +157,8 @@ export function outcomesOf(
 		costUsd,
 		durationMs,
 		armId: arm.id,
+		// Amended 25 Oct 2026 (round 3): the repository's main language and size, for the router's finer groups.
+		...outcomeFeatures(profile),
 	}));
 }
 
@@ -219,6 +222,8 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 	if (!amount(line, "costUsd")) return "costUsd is not an amount";
 	if (!amount(line, "durationMs")) return "durationMs is not a number of milliseconds";
 	if (line.armId !== undefined && !text("armId")) return "armId is empty";
+	const features = parseOutcomeFeatures(line);
+	if (typeof features === "string") return features;
 	return {
 		at: line.at as string,
 		projectKey: line.projectKey as string,
@@ -239,6 +244,7 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 		costUsd: line.costUsd as number,
 		durationMs: line.durationMs as number,
 		...(line.armId !== undefined ? { armId: line.armId as string } : {}),
+		...features,
 	};
 }
 

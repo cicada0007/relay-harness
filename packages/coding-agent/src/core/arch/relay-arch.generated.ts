@@ -5,8 +5,8 @@ import type { RelayArch } from "./schema.js";
 export const RELAY_ARCH: RelayArch = {
 	"$schema": "./relay.arch.schema.json",
 	"$comment": "Relay's architecture as code (D-91). A value marked \"Set here\" in relay.arch.schema.json is read by Relay from this file: change it here, then run npm run arch. Every other value is read from the code by npm run arch: change it in the code. npm run arch records a new version whenever the architecture changed.",
-	"version": 13,
-	"hash": "d4aa0230200de5514c098a030211b51017cac21fff1eac4002d52db0a07a415b",
+	"version": 14,
+	"hash": "b118ede734d150bed79aea4c358b8ad7a5b28ff6d88b4fa94eb72a9183e565fe",
 	"prompts": [
 		{
 			"id": "session.base",
@@ -660,6 +660,16 @@ export const RELAY_ARCH: RelayArch = {
 				"sha256": "a5d9f05dc8845a329a6c1544d61354f05122adbf328a30bb9f1a9b049a8cd1ed"
 			},
 			{
+				"id": "router-groups",
+				"decision": "D-101",
+				"words": "The router chooses from tasks of the same kind and difficulty in repositories of the same main language and size, else the same language, else the same size, else all of them here, taking the first group whose results choose a set (selfModel.minSamples of them, and one that fits the task), and its plan's reason says which group and why the finer ones were passed over.",
+				"code": {
+					"file": "packages/coding-agent/src/core/meta/router/learn.ts",
+					"symbol": "chooseFromGroups"
+				},
+				"sha256": "45225f5a86d956053eb06fbbe6ebe40a49f3caba2a8e8a803655adcca529182e"
+			},
+			{
 				"id": "meta-switch",
 				"decision": "D-103",
 				"words": "A part of the meta-harness is on when its own variable says so, else when RELAY_META does, else by its own default: RELAY_META=1 turns on every part its own variable does not turn off, and with RELAY_META off no queue task is worked by the meta-harness.",
@@ -841,6 +851,16 @@ export const RELAY_ARCH: RelayArch = {
 		"verifierShare": 0.2,
 		"minArmUsd": 0.5,
 		"exploreShare": 0.1,
+		"repoSizes": {
+			"medium": {
+				"files": 100,
+				"lines": 10000
+			},
+			"large": {
+				"files": 2000,
+				"lines": 200000
+			}
+		},
 		"minGain": 0.05,
 		"sharedWeight": 0.25,
 		"values": {
@@ -866,14 +886,14 @@ export const RELAY_ARCH: RelayArch = {
 				"id": "understand",
 				"decision": "D-100",
 				"switch": "RELAY_META_UNDERSTAND",
-				"words": "Says what kind of task it is and how hard, by plain rules first and the fast model only when they are not sure, and whether the repository's own checks run in a clean machine.",
+				"words": "Says what kind of task it is and how hard, by plain rules first and the fast model only when they are not sure, what the repository is written in and how big it is, and whether the repository's own checks run in a clean machine.",
 				"file": "packages/coding-agent/src/core/meta/understand/understand.ts"
 			},
 			{
 				"id": "route",
 				"decision": "D-101",
 				"switch": "RELAY_META_ROUTER",
-				"words": "Chooses which attempts work the task and what each may spend, from the starting table until this repository's own outcomes say otherwise.",
+				"words": "Chooses which attempts work the task and what each may spend, by its kind and difficulty and the repository's language and size, from the starting table until this repository's own outcomes say otherwise.",
 				"file": "packages/coding-agent/src/core/meta/router/route.ts"
 			},
 			{

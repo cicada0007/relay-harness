@@ -15,6 +15,7 @@ import { parseArgs } from "node:util";
 import { queueDirFor, type RepoIdentity, resolveRepoIdentity } from "@relay/supervisor";
 import { APP_NAME, getAgentDir } from "../config.js";
 import { relayArch } from "../core/arch/arch.js";
+import { repositoryWords } from "../core/meta/router/features.js";
 import {
 	cachedProbe,
 	defaultHarnessProbe,
@@ -147,11 +148,28 @@ async function showRouter(
 			`  ${cellWords(cell.kind, cell.difficulty)}: ${most} worked the same way have finished here, of the ${minSamples} it takes`,
 		];
 	});
+	// Amended 25 Oct 2026 (round 3): the finer groups, by the repository's language and size, that choose a set.
+	const finer = (table?.groups ?? []).flatMap((group) => {
+		const best = group.sets.find((set) => set.key === group.best);
+		const where = repositoryWords({
+			...(group.language ? { language: group.language } : {}),
+			...(group.size ? { size: group.size } : {}),
+		});
+		return best
+			? [`  ${cellWords(group.kind, group.difficulty)} in ${where}: ${setWords(best.arms)} (${statsWords(best)})`]
+			: [];
+	});
 	if (learned.length > 0) print("", "Learned here:", ...learned);
+	if (finer.length > 0) print("", "By the repository's language and size, which the router asks first:", ...finer);
 	if (waiting.length > 0) print("", "Still on the starting table:", ...waiting);
 	print("", "Relay's starting table, first match wins:");
 	for (const row of rules.table) {
-		const who = row.kinds ? list(row.kinds.map((kind) => cellWords(kind, row.difficulty[0] ?? "hard"))) : undefined;
+		const kinds = row.kinds ? list(row.kinds.map((kind) => cellWords(kind, row.difficulty[0] ?? "hard"))) : undefined;
+		const repositories =
+			row.languages || row.sizes
+				? ` in ${row.sizes ? `${list(row.sizes)} ` : ""}${row.languages ? `${list(row.languages)} ` : ""}repositories`
+				: "";
+		const who = `${kinds ?? `${list(row.difficulty)} tasks`}${repositories}`;
 		const arms = sortArms(row.arms);
 		const fallbacks = row.arms.flatMap((arm) =>
 			arm.otherwise
@@ -160,9 +178,7 @@ async function showRouter(
 					]
 				: [],
 		);
-		print(
-			`  ${who ?? `${list(row.difficulty)} tasks`}: ${setWords(arms)}${fallbacks.length > 0 ? ` (${fallbacks.join("; ")})` : ""}. ${row.words}`,
-		);
+		print(`  ${who}: ${setWords(arms)}${fallbacks.length > 0 ? ` (${fallbacks.join("; ")})` : ""}. ${row.words}`);
 	}
 	print(
 		"",

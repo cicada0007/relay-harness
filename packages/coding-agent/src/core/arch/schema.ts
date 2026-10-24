@@ -122,6 +122,15 @@ const TaskKind = Type.Union([
 	Type.Literal("other"),
 ]);
 const Difficulty = Type.Union([Type.Literal("easy"), Type.Literal("medium"), Type.Literal("hard")]);
+/** How big a repository is, as Understand buckets it (D-100, amended 25 Oct 2026). */
+const RepoSizeBucket = Type.Union([Type.Literal("small"), Type.Literal("medium"), Type.Literal("large")]);
+const RepoSizeEdge = Type.Object(
+	{
+		files: Type.Integer({ minimum: 1, description: "Tracked files, vendored and generated folders left out." }),
+		lines: Type.Integer({ minimum: 1, description: "Their lines of text." }),
+	},
+	{ additionalProperties: false },
+);
 
 const RouterArm = Type.Object(
 	{
@@ -145,6 +154,20 @@ const RouterRow = Type.Object(
 		id: Type.String(),
 		difficulty: Type.Array(Difficulty, { minItems: 1 }),
 		kinds: Type.Optional(Type.Array(TaskKind, { minItems: 1, description: "Every kind when left out." })),
+		languages: Type.Optional(
+			Type.Array(Type.String({ minLength: 1 }), {
+				minItems: 1,
+				description:
+					"The repository's main language is one of these, as Understand names it (TypeScript, Python, Go, ...; any case). Every language when left out; a row that names languages never matches a task whose language is not known (D-101, amended 25 Oct 2026).",
+			}),
+		),
+		sizes: Type.Optional(
+			Type.Array(RepoSizeBucket, {
+				minItems: 1,
+				description:
+					"The repository's size is one of these. Every size when left out; a row that names sizes never matches a task whose size is not known (D-101, amended 25 Oct 2026).",
+			}),
+		),
 		arms: Type.Array(RouterArm, { minItems: 1 }),
 		words: Type.String({ description: "Why, in plain words: the evidence behind the row." }),
 	},
@@ -482,6 +505,15 @@ export const RelayArchSchema = Type.Object(
 							maximum: 1,
 							description: `${SET_HERE} The share of tasks on which the router also tries a set of arms with too few results here, to learn about it, chosen by the task's id: never a task worked one attempt at a time, nor one whose budget cannot give the extra arm its least with the checks' share kept (D-101, amended 25 Oct 2026). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not.`,
 						}),
+					),
+					repoSizes: Type.Optional(
+						Type.Object(
+							{ medium: RepoSizeEdge, large: RepoSizeEdge },
+							{
+								additionalProperties: false,
+								description: `${SET_HERE} Where a repository stops being small and where it becomes large, as Understand sizes it for the router's table and its learning: medium from either of medium's edges, large from either of large's (D-100, D-101, amended 25 Oct 2026). Every relay.arch from the version that added it has it; an older one, read by relay arch diff, does not.`,
+							},
+						),
 					),
 					minGain: Type.Number({
 						minimum: 0,

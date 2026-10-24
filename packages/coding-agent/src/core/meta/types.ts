@@ -56,6 +56,21 @@ export interface Runnable {
 	workingDirectory?: string;
 }
 
+/**
+ * Added by D-100's amendment of 25 Oct 2026 (round 3). How big a repository is, as the router's table and its learning
+ * group tasks: by its tracked files and their lines, with the edges in relay.arch's `router.repoSizes`.
+ */
+export type RepoSizeBucket = "small" | "medium" | "large";
+
+/** Added by D-100's amendment of 25 Oct 2026 (round 3). A repository's size at the task's commit. */
+export interface RepoSize {
+	bucket: RepoSizeBucket;
+	/** Its tracked files, vendored and generated folders left out. */
+	files: number;
+	/** The lines of those files that are text; unset when git could not count them in time. */
+	lines?: number;
+}
+
 /** What Understand says about a task before any arm starts (D-100). */
 export interface TaskProfile {
 	kind: TaskKind;
@@ -68,6 +83,15 @@ export interface TaskProfile {
 	 * repair when the repository's snapshot was made for it (D-100). Counted against the task's budget.
 	 */
 	costUsd?: number;
+	/**
+	 * Added by D-100's amendment of 25 Oct 2026 (round 3). The repository's main languages at the task's commit, the
+	 * largest first ("TypeScript", "Python"), by the size of its tracked files in each, vendored and generated folders
+	 * left out. The router matches and learns by the first. Empty when no tracked file is in a language Understand
+	 * names; unset when Understand did not read it (it is off, or git could not list the files).
+	 */
+	languages?: string[];
+	/** Added by D-100's amendment of 25 Oct 2026 (round 3). How big the repository is at the task's commit. */
+	repoSize?: RepoSize;
 }
 
 /** How an arm goes about the task. */
@@ -226,6 +250,13 @@ export interface ArmOutcome {
 	 * line Relay writes has it; a line imported from a benchmark run may not.
 	 */
 	armId?: string;
+	/**
+	 * Added by D-101's amendment of 25 Oct 2026 (round 3). The repository's main language when the task was worked
+	 * (`TaskProfile.languages[0]`), so the router can learn by it. Unset when it was not known.
+	 */
+	language?: string;
+	/** Added by D-101's amendment of 25 Oct 2026 (round 3). The repository's size then (`TaskProfile.repoSize.bucket`). */
+	repoSize?: RepoSizeBucket;
 }
 
 /** The parts, as functions. Each part's module exports one; a part that is off is replaced by its stand-in. */
