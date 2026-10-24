@@ -89,6 +89,19 @@ async function runHere(options: CliArmOptions, input: ArmRunInput): Promise<ArmR
 	const env = options.env ?? process.env;
 	const ready = await installed(harness, env, input.worktree);
 	if (typeof ready === "object") return ready;
+	// Round 3 (D-98's amendment): the version it ran at goes with the attempt, for the router's evidence.
+	const version = await installedVersion(ready, env, input.worktree).catch(() => undefined);
+	return withVersion(harness, version, await runInstalled(options, input, ready));
+}
+
+/** The arm's output with the harness's version as it ran: `claude-code@2.1.300`. */
+function withVersion(harness: CliHarness, version: string | undefined, output: ArmRunOutput): ArmRunOutput {
+	return version ? { ...output, version: `${harness.id}@${version}` } : output;
+}
+
+async function runInstalled(options: CliArmOptions, input: ArmRunInput, ready: string): Promise<ArmRunOutput> {
+	const { harness } = options;
+	const env = options.env ?? process.env;
 	const model = harnessModel(input.arm.model);
 	const stream = harness.stream(model, env);
 	const budget = input.arm.budgetUsd;
@@ -251,14 +264,14 @@ async function runInE2B(options: CliArmOptions, input: ArmRunInput): Promise<Arm
 	// D-98's amendment: what the sandbox cost goes with the arm, into its cost and the task's report.
 	const used: ArmSandboxUse = { id: sandbox.id, seconds: closed.seconds, usd: closed.usd };
 	if (!closed.synced) {
-		return {
+		return withVersion(harness, version, {
 			...output,
 			ending: "failed",
 			error: `the work in its E2B sandbox could not all be brought back: ${closed.failure ?? "the last bring-back failed"}`,
 			sandbox: used,
-		};
+		});
 	}
-	return { ...output, sandbox: used };
+	return withVersion(harness, version, { ...output, sandbox: used });
 }
 
 async function runInSandbox(

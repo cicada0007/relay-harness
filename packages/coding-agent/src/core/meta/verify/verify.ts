@@ -555,11 +555,21 @@ export function stripNoise(diff: string): string {
 		.join("");
 }
 
+/**
+ * The proven rule: every project check and reproducing test of these ran and passed, and there was at least one. Pass
+ * the checks that count (a reproducing test taken to be wrong left out). The router's record says it of every arm
+ * (D-101's amendment of 25 Oct 2026, round 3).
+ */
+export function provenBy(checks: readonly VerifierCheck[]): boolean {
+	const hard = checks.filter((check) => check.kind === "project" || check.kind === "reproduce");
+	return hard.length > 0 && hard.every((check) => check.passed === true);
+}
+
 function standingOf(checks: readonly VerifierCheck[]): Standing {
 	const hard = checks.filter((check) => check.kind === "project" || check.kind === "reproduce");
 	const soft = checks.filter((check) => check.kind === "requirement" || check.kind === "review");
 	return {
-		proven: hard.length > 0 && hard.every((check) => check.passed === true),
+		proven: provenBy(checks),
 		complete: soft.every((check) => check.passed !== false),
 		passed: checks.filter((check) => check.passed === true).length,
 		hardFailed: hard.some((check) => check.passed === false),

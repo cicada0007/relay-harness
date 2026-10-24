@@ -56,16 +56,25 @@ export interface StartCliInput {
 	env: NodeJS.ProcessEnv;
 	/** Receives each line of stdout as it comes. */
 	onLine: (line: string) => void;
+	/**
+	 * Added 25 Oct 2026 (round 3). Written to its standard input, which is then closed: a declared harness that reads
+	 * its prompt there (`declared.ts`). Without it, its standard input is closed from the start.
+	 */
+	stdin?: string;
 }
 
 /** Starts the CLI in a process group of its own, so a stop reaches its children too. */
 export function startCli(input: StartCliInput): CliRun {
-	const child = spawn(input.command, input.args, {
-		cwd: input.cwd,
-		env: input.env,
-		detached: process.platform !== "win32",
-		stdio: ["ignore", "pipe", "pipe"],
-	});
+	const options = { cwd: input.cwd, env: input.env, detached: process.platform !== "win32" };
+	const child =
+		input.stdin === undefined
+			? spawn(input.command, input.args, { ...options, stdio: ["ignore", "pipe", "pipe"] })
+			: spawn(input.command, input.args, { ...options, stdio: ["pipe", "pipe", "pipe"] });
+	if (input.stdin !== undefined && child.stdin) {
+		// A harness that stops reading early (or never starts) must not fail the run.
+		child.stdin.on("error", () => undefined);
+		child.stdin.end(input.stdin);
+	}
 	let stderr = "";
 	let pending = "";
 	let stopping: NodeJS.Timeout | undefined;

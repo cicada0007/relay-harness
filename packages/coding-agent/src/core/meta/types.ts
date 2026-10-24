@@ -14,8 +14,23 @@
  * queue task until the meta-harness is switched on (RELAY_META, D-98).
  */
 
-/** The harnesses an arm can run. Claude Code and Codex run on the person's own install and login; Relay ships neither. */
-export type HarnessId = "relay" | "claude-code" | "codex";
+/** The harnesses Relay knows by name. Claude Code and Codex run on the person's own install and login; Relay ships neither. */
+export type BuiltInHarnessId = "relay" | "claude-code" | "codex";
+
+/**
+ * Added by D-98's amendment of 25 Oct 2026 (round 3). A command-line harness the person declared on this machine
+ * (`arms/declared.ts`: in their settings' `meta.harnesses`, or `<agentDir>/meta/harnesses.json`), by the name they gave
+ * it: `cli:aider`. It runs on their own install, in its own copy of the repository, as Claude Code and Codex do, and
+ * the router starts it only once it has won on Relay's exam or the person allowed it (`relay router allow aider`).
+ */
+export type DeclaredHarnessId = `cli:${string}`;
+
+/**
+ * The harnesses an arm can run: Relay's own, the person's Claude Code and Codex, and since D-98's amendment of 25 Oct
+ * 2026 (round 3) any command-line harness the person declared (`DeclaredHarnessId`). A line written before then names
+ * only the first three.
+ */
+export type HarnessId = BuiltInHarnessId | DeclaredHarnessId;
 
 /** What kind of change a task asks for. */
 export type TaskKind = "bug" | "feature" | "refactor" | "test" | "docs" | "chore" | "other";
@@ -128,6 +143,12 @@ export interface FinishedAttempt {
 	 * already in `costUsd`.
 	 */
 	sandboxUsd?: number;
+	/**
+	 * Added by D-98's amendment of 25 Oct 2026 (round 3). The harness and its version as the arm ran it,
+	 * `claude-code@2.1.300`: read from the installed command (`--version`), or Relay's own version for a Relay arm.
+	 * Unset when the version could not be read.
+	 */
+	harnessVersion?: string;
 }
 
 /** One check the verifier ran on one attempt (D-99). */
@@ -226,6 +247,24 @@ export interface ArmOutcome {
 	 * line Relay writes has it; a line imported from a benchmark run may not.
 	 */
 	armId?: string;
+	/**
+	 * Added by D-101's amendment of 25 Oct 2026 (round 3). The harness and its version as the arm ran it,
+	 * `claude-code@2.1.300` or `relay@0.6.121`, so the router can tell which versions of a harness won on Relay's exam
+	 * (harness watch, D-93's amendment). Older lines have none.
+	 */
+	version?: string;
+	/**
+	 * Added by D-101's amendment of 25 Oct 2026 (round 3). How many of the requirements the verifier wrote from the
+	 * request this arm met, and how many there were (its `requirement` checks, D-99). Older lines have neither.
+	 */
+	requirementsMet?: number;
+	requirements?: number;
+	/**
+	 * Added by D-101's amendment of 25 Oct 2026 (round 3). The verifier's proven rule (D-99): every project check and
+	 * reproducing test that counts ran on it and passed, and there was at least one. The router learns from this where a
+	 * line has it, and from `verified` where it does not.
+	 */
+	proven?: boolean;
 }
 
 /** The parts, as functions. Each part's module exports one; a part that is off is replaced by its stand-in. */

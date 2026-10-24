@@ -1,9 +1,8 @@
 /** How the verifier names arms, checks, costs and times to a person (D-99). */
 
 import { shortModelName } from "../../model-team.js";
+import { harnessLabel } from "../harness-ids.js";
 import type { ArmSpec, ArmStrategy, HarnessId, VerifierCheck } from "../types.js";
-
-const HARNESS_NAMES: Record<HarnessId, string> = { relay: "Relay", "claude-code": "Claude Code", codex: "Codex" };
 
 const STRATEGY_WORDS: Record<ArmStrategy, string> = {
 	direct: "straight to the change",
@@ -11,8 +10,9 @@ const STRATEGY_WORDS: Record<ArmStrategy, string> = {
 	"plan-first": "plan first",
 };
 
+/** "Relay", "Claude Code", "Codex", or a harness the person declared, by its label (round 3). */
 export function harnessName(harness: HarnessId): string {
-	return HARNESS_NAMES[harness] ?? harness;
+	return harnessLabel(harness);
 }
 
 export function strategyWords(strategy: ArmStrategy): string {

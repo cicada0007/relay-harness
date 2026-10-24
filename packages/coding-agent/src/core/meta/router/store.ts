@@ -13,14 +13,22 @@
  * per machine into `<agentDir>/meta/shared-outcomes.jsonl`, for every repository here, and counts for less than a
  * repository's own outcomes when the router learns (`router.sharedWeight` in relay.arch). Nothing here leaves the
  * machine.
+ *
+ * Amended 25 Oct 2026 (round 3): every line Relay writes also says the harness's version as the arm ran it
+ * (`claude-code@2.1.300`, Relay's own `relay@0.6.121`), how many of the verifier's requirements it met and how many
+ * there were, and whether it was proven by the verifier's rule (`provenBy`, D-99). A line may name a harness the person
+ * declared (`cli:aider`). All four fields are optional, so a line written before them, or imported without them, is
+ * read as before.
  */
 
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Task } from "@relay/supervisor";
+import { VERSION } from "../../../config.js";
 import { canonicalJson } from "../../arch/arch.js";
 import { type ClientPullOutcome, readClientModel } from "../../client/model.js";
+import { BUILT_IN_HARNESSES, isHarnessId } from "../harness-ids.js";
 import type {
 	ArmEnding,
 	ArmOutcome,
@@ -35,8 +43,11 @@ import type {
 	TaskKind,
 	TaskProfile,
 } from "../types.js";
+import { reproducingTestName } from "../verify/reproduce.js";
+import { provenBy } from "../verify/verify.js";
 
-export const HARNESS_IDS = ["relay", "claude-code", "codex"] as const satisfies readonly HarnessId[];
+/** Relay's own harnesses. A line may also name one the person declared, `cli:<name>` (round 3). */
+export const HARNESS_IDS = BUILT_IN_HARNESSES;
 export const TASK_KINDS = [
 	"bug",
 	"feature",
@@ -128,6 +139,38 @@ export function armVerified(pick: PickResult, armId: string): boolean {
 	return checks.length > 0 && checks.every((check) => check.passed === true);
 }
 
+/**
+ * Whether the verifier's proven rule holds for an arm (D-99): every project check and reproducing test that counts ran
+ * on it and passed, and there was at least one. A reproducing test the verifier took to be wrong does not count.
+ */
+export function armProven(pick: PickResult, armId: string): boolean {
+	const suspect = new Set(
+		(pick.reproducingTests ?? []).filter((test) => test.suspect).map((test) => reproducingTestName(test)),
+	);
+	return provenBy(
+		(pick.checks[armId] ?? []).filter((check) => check.kind !== "reproduce" || !suspect.has(check.name)),
+	);
+}
+
+/** How many of the verifier's requirements an arm met, and how many there were (round 3). */
+export function armRequirements(pick: PickResult, armId: string): { met: number; of: number } {
+	const requirements = (pick.checks[armId] ?? []).filter((check) => check.kind === "requirement");
+	return { met: requirements.filter((check) => check.passed === true).length, of: requirements.length };
+}
+
+/**
+ * Whether a line's arm was proven: the verifier's proven rule where the line says it (round 3), else every check on it
+ * passed, as lines written before then say. What the router learns from.
+ */
+export function armProvenIn(outcome: Pick<ArmOutcome, "proven" | "verified">): boolean {
+	return outcome.proven ?? outcome.verified;
+}
+
+/** Relay's own version, as an arm's record says it: `relay@0.6.121`. */
+export function relayVersion(): string {
+	return `relay@${VERSION}`;
+}
+
 /** One line per arm that left an attempt: what it was, how it ended, whether it was verified and picked. */
 export function outcomesOf(
 	task: MetaTask,
@@ -137,7 +180,43 @@ export function outcomesOf(
 	now: number,
 ): ArmOutcome[] {
 	const at = new Date(now).toISOString();
-	return attempts.map(({ arm, ending, costUsd, durationMs }) => ({
+	return attempts.map(({ arm, ending, costUsd, durationMs, harnessVersion }) => {
+		const requirements = armRequirements(pick, arm.id);
+		// Round 3: the version it ran at, Relay's own for a Relay arm that did not say.
+		const version = harnessVersion ?? (arm.harness === "relay" ? relayVersion() : undefined);
+		return outcomeLine(at, task, profile, arm, {
+			ending,
+			costUsd,
+			durationMs,
+			...(version ? { version } : {}),
+			requirementsMet: requirements.met,
+			requirements: requirements.of,
+			proven: armProven(pick, arm.id),
+			verified: armVerified(pick, arm.id),
+			picked: pick.picked === arm.id,
+		});
+	});
+}
+
+function outcomeLine(
+	at: string,
+	task: MetaTask,
+	profile: TaskProfile,
+	arm: FinishedAttempt["arm"],
+	what: Pick<
+		ArmOutcome,
+		| "ending"
+		| "costUsd"
+		| "durationMs"
+		| "version"
+		| "requirementsMet"
+		| "requirements"
+		| "proven"
+		| "verified"
+		| "picked"
+	>,
+): ArmOutcome {
+	return {
 		at,
 		projectKey: task.projectKey,
 		taskId: task.id,
@@ -150,13 +229,18 @@ export function outcomesOf(
 			budgetUsd: arm.budgetUsd,
 			where: arm.where,
 		},
-		ending,
-		verified: armVerified(pick, arm.id),
-		picked: pick.picked === arm.id,
-		costUsd,
-		durationMs,
+		ending: what.ending,
+		verified: what.verified,
+		picked: what.picked,
+		costUsd: what.costUsd,
+		durationMs: what.durationMs,
 		armId: arm.id,
-	}));
+		...(what.version ? { version: what.version } : {}),
+		...(what.requirements === undefined
+			? {}
+			: { requirementsMet: what.requirementsMet ?? 0, requirements: what.requirements }),
+		...(what.proven === undefined ? {} : { proven: what.proven }),
+	};
 }
 
 /** Appends lines to a JSONL file, readable by the person alone. One write, so a run's lines stay together. */
@@ -205,7 +289,9 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 	const arm = line.arm;
 	if (!arm || typeof arm !== "object" || Array.isArray(arm)) return "arm is missing";
 	const armLine = arm as Record<string, unknown>;
-	if (!oneOf(armLine, "harness", HARNESS_IDS)) return `arm.harness is not one of ${HARNESS_IDS.join(", ")}`;
+	if (!isHarnessId(armLine.harness)) {
+		return `arm.harness is not one of ${HARNESS_IDS.join(", ")}, or cli: and the name of a harness you declared`;
+	}
 	if (typeof armLine.model !== "string" || armLine.model === "") return "arm.model is missing";
 	if (!oneOf(armLine, "strategy", STRATEGIES)) return `arm.strategy is not one of ${STRATEGIES.join(", ")}`;
 	if (!amount(armLine, "budgetUsd")) return "arm.budgetUsd is not an amount";
@@ -219,6 +305,25 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 	if (!amount(line, "costUsd")) return "costUsd is not an amount";
 	if (!amount(line, "durationMs")) return "durationMs is not a number of milliseconds";
 	if (line.armId !== undefined && !text("armId")) return "armId is empty";
+	// Round 3: the harness's version, the requirements met and the proven rule, each optional.
+	if (line.version !== undefined && (typeof line.version !== "string" || !/^[^@\s]+@\S+$/u.test(line.version))) {
+		return "version is not a harness and its version, such as claude-code@2.1.300";
+	}
+	const count = (name: string) =>
+		typeof line[name] === "number" && Number.isInteger(line[name]) && (line[name] as number) >= 0;
+	if (line.requirements !== undefined && !count("requirements")) return "requirements is not a whole number";
+	if (line.requirementsMet !== undefined && !count("requirementsMet")) return "requirementsMet is not a whole number";
+	if ((line.requirements === undefined) !== (line.requirementsMet === undefined)) {
+		return "requirementsMet and requirements go together";
+	}
+	if (
+		typeof line.requirements === "number" &&
+		typeof line.requirementsMet === "number" &&
+		line.requirementsMet > line.requirements
+	) {
+		return "requirementsMet is more than requirements";
+	}
+	if (line.proven !== undefined && typeof line.proven !== "boolean") return "proven is not true or false";
 	return {
 		at: line.at as string,
 		projectKey: line.projectKey as string,
@@ -239,6 +344,11 @@ export function parseArmOutcome(value: unknown): ArmOutcome | string {
 		costUsd: line.costUsd as number,
 		durationMs: line.durationMs as number,
 		...(line.armId !== undefined ? { armId: line.armId as string } : {}),
+		...(line.version !== undefined ? { version: line.version as string } : {}),
+		...(line.requirements !== undefined
+			? { requirementsMet: line.requirementsMet as number, requirements: line.requirements as number }
+			: {}),
+		...(line.proven !== undefined ? { proven: line.proven as boolean } : {}),
 	};
 }
 
