@@ -100,6 +100,8 @@ import { aboutThePerson, budgetHabitUsd, runClientWords } from "../core/client/v
 import { environmentFor } from "../core/connections/environment.js";
 import { countBlocked, countQueueRunStart } from "../core/counts/sender.js";
 import { ensureRemoteAgent } from "../core/fleet/remote.js";
+import { fillFromClientModel } from "../core/meta/router/store.js";
+import { metaRouterEnabled } from "../core/meta/router/switch.js";
 import { ModelHealth } from "../core/model-team.js";
 import { connectedIn, ModelWatch, modelWatchEnabled, newModelWords, waitingModels } from "../core/model-watch.js";
 import { formatUntrustedProjectNotice } from "../core/project-trust.js";
@@ -1845,6 +1847,20 @@ async function runForeground(
 				log(
 					`Relay learned ${taught === 1 ? "1 thing" : `${taught} things`} about how you work from its pull requests here: ${APP_NAME} me shows ${taught === 1 ? "it" : "them"}`,
 				);
+			}
+			// D-101: while the router is on, the arm outcomes of pull requests whose outcome became final are filled in.
+			if (metaRouterEnabled()) {
+				try {
+					fillFromClientModel({
+						agentDir: getAgentDir(),
+						projectKey: clientProject.key,
+						queueDir: dir,
+						tasks: (await store.read()).tasks,
+						now: Date.now(),
+					});
+				} catch {
+					// The weekly rebuild fills them in again; a run never waits on it.
+				}
 			}
 		}
 		// D-92: while its switch is on, each task is fitted to this repository and its budget before it starts.
