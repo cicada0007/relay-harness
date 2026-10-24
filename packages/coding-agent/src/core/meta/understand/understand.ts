@@ -6,8 +6,10 @@
  *   planner's profile, D-46), the request's words, and the area it touches in the repository. Only what the rules are
  *   not sure of is asked of the fast model, in one call, and only while the task's budget has room for it.
  * - **Runnable** comes from the repository's runnable snapshot (`snapshot.ts`), made once per repository in a clean E2B
- *   machine and reused until a lockfile or a setup file changes. A repository that cannot be made runnable still has
- *   its task worked: its arms just get no clean checks.
+ *   machine (the person's own account when their key is set here, otherwise Relay's sandboxes for a signed-in machine
+ *   whose plan includes them) and reused until what decides its setup changes. A check that needs the person's
+ *   environment, the blueprint's secrets or its services is tried once more on this machine with them. A repository
+ *   that cannot be made runnable still has its task worked: its arms just get no clean checks.
  *
  * What it spent (the model call, the clean machines and the repair) is `costUsd`, counted against the task's budget.
  * Understand never throws for its own trouble: a rule that cannot read the repository, a model that cannot be asked or
@@ -20,9 +22,13 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { QueueStore, queueDirFor, type Task } from "@relay/supervisor";
+import { environmentFor } from "../../connections/environment.js";
 import type { ModelRegistry } from "../../model-registry.js";
+import type { PlanState } from "../../relay-account/plan.js";
+import { relaySandboxAccess } from "../../sandbox/relay-sandboxes.js";
 import type { SettingsManager } from "../../settings-manager.js";
 import type { MetaTask, TaskDifficulty, TaskKind, TaskProfile, Understand } from "../types.js";
+import { queueChecksHere } from "./here.js";
 import { type MachinesSetup, openE2BMachines } from "./machines.js";
 import { type ClassifyAnswer, fastTierModel, type ModelReply, type UnderstandModel } from "./model.js";
 import { gitRepoFacts } from "./repo-facts.js";
@@ -188,13 +194,21 @@ export interface DefaultUnderstandOptions {
 	services: () => Promise<{ settingsManager: SettingsManager; modelRegistry: ModelRegistry }>;
 	/** Whether the plan includes the router (D-63). */
 	router?: boolean;
+	/** The plan this machine is on (D-63): whether Relay's sandboxes may be used without the person's own E2B key. */
+	plan?: PlanState;
+	/**
+	 * The person's environment for the repository's checks, as the queue gives its own (`relay env`, D-103). Read from
+	 * the store for the repository's GitHub name unless given.
+	 */
+	commandEnv?: Record<string, string>;
 	env?: NodeJS.ProcessEnv;
 	log?: (line: string) => void;
 	signal?: AbortSignal;
 }
 
 /**
- * Understand as Relay runs it: the fast tier, and E2B with the person's key. With the switch off, the stand-in, which
+ * Understand as Relay runs it: the fast tier, E2B with the person's key or else Relay's sandboxes, and the queue's
+ * check machine here for a check that needs what only this machine gives. With the switch off, the stand-in, which
  * reads nothing and starts nothing.
  */
 export function understandFor(options: DefaultUnderstandOptions): UnderstandWithSignal {
@@ -208,18 +222,54 @@ export function understandFor(options: DefaultUnderstandOptions): UnderstandWith
 			env,
 			...(options.router === undefined ? {} : { router: options.router }),
 		}),
-		machines: ({ repo, queueDir, projectKey }) =>
-			openE2BMachines({
-				repo,
-				repoKey: sandboxRepoKeyOf(projectKey),
-				queueDir,
-				agentDir: options.agentDir,
-				env,
-				...(options.log ? { log: options.log } : {}),
-			}),
+		machines: cleanMachinesFor(options),
 		...(options.log ? { log: options.log } : {}),
 		...(options.signal ? { signal: options.signal } : {}),
 	});
+}
+
+/**
+ * Where a repository's recipe is tried as Relay runs it, for Understand and `relay queue runnable` alike: E2B with the
+ * person's key, else Relay's sandboxes the way the queue's sandbox checks use them (asked only when there is no key),
+ * with the queue's check machine here for the checks that need the person's environment, secrets or services.
+ */
+export function cleanMachinesFor(
+	options: Pick<DefaultUnderstandOptions, "agentDir" | "services" | "plan" | "commandEnv" | "env" | "log">,
+): (input: { repo: string; queueDir: string; projectKey: string }) => Promise<MachinesSetup> {
+	const env = options.env ?? process.env;
+	return async ({ repo, queueDir, projectKey }) => {
+		const opened = await openE2BMachines({
+			repo,
+			repoKey: sandboxRepoKeyOf(projectKey),
+			queueDir,
+			agentDir: options.agentDir,
+			env,
+			relay: async () =>
+				relaySandboxAccess({
+					agentDir: options.agentDir,
+					setting: (await options.services()).settingsManager.getSandboxChecks(),
+					...(options.plan ? { plan: options.plan } : {}),
+				}),
+			...(options.log ? { log: options.log } : {}),
+		});
+		if ("unavailable" in opened) return opened;
+		const commandEnv = options.commandEnv ?? environmentFor(options.agentDir, githubNameOf(projectKey));
+		return {
+			...opened,
+			here: queueChecksHere({
+				repo,
+				queueDir,
+				env: commandEnv,
+				processEnv: env,
+				...(options.log ? { log: options.log } : {}),
+			}),
+		};
+	};
+}
+
+/** The repository's GitHub `owner/name` from its project key, or undefined for a repository without one (`local/...`). */
+export function githubNameOf(projectKey: string): string | undefined {
+	return projectKey.startsWith("local/") ? undefined : projectKey;
 }
 
 /** The queue's folder for a project key, `owner/name`, as the queue names it (D-05). */
@@ -253,10 +303,13 @@ function runnableReason(snapshot: RunnableAnswer): string {
 	const { runnable, record } = snapshot;
 	if (runnable.ok) {
 		const when = record
-			? ` (${snapshot.reused ? "the snapshot made" : "made for this task,"} ${dayText(record.at)})`
+			? ` (${snapshot.reused ? "the snapshot made" : "made for this task,"} ${dayText(record.at)}${record.sandboxes === "relay" ? " in Relay's sandboxes" : ""})`
+			: "";
+		const here = record?.ranHere?.length
+			? `, ${record.ranHere.length} of them only on this machine, with what a clean machine never gets`
 			: "";
 		const left = record && record.leftOut.length > 0 ? `, and ${record.leftOut.length} left out that fail there` : "";
-		return `Its own checks run in a clean machine: ${runnable.checks.length} ${runnable.checks.length === 1 ? "check" : "checks"}${left}${when}.`;
+		return `Its own checks run in a clean machine: ${runnable.checks.length} ${runnable.checks.length === 1 ? "check" : "checks"}${here}${left}${when}.`;
 	}
 	return `Its own checks do not run in a clean machine, so the arms get no clean checks: ${runnable.why ?? "no reason was given"}.`;
 }

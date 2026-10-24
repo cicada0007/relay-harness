@@ -7,33 +7,45 @@
  *
  * 1. **The recipe.** The blueprint's commands, or what setup's detection reads in the repository's files (`recipe.ts`).
  * 2. **One try in a clean machine.** The setup, a snapshot of the machine with it done, then each check once in a fresh
- *    machine from that snapshot (`machines.ts`).
- * 3. **One repair.** When the setup or a check failed, the fast model reads the failing command's output and may change
- *    the system packages, the setup or the checks. Its proposal is held to setup's guard (REPO-02, REPO-05): no command
- *    of its own may be one that cannot fail, that skips tests, or that fetches and runs a package, and every check that
- *    passed stays. It is tried once more in a fresh machine, and kept only when more of it passed.
- * 4. **The verdict.** Runnable when the setup passed and at least one check did. The checks that passed are the clean
+ *    machine from that snapshot (`machines.ts`): in the person's own E2B account when their key is set here, otherwise
+ *    in Relay's sandboxes for a signed-in machine whose plan includes them.
+ * 3. **What only this machine gives.** A check that failed there and needs the person's environment (`relay env`), the
+ *    blueprint's secrets or its services is tried once more where the queue runs it, in a clean checkout here with
+ *    those (`here.ts`). One that passes here is kept, and says so.
+ * 4. **One repair.** When the setup or a check failed (and did not pass here), the fast model reads the failing
+ *    command's output and may change the system packages, the setup or the checks. Its proposal is held to setup's
+ *    guard (REPO-02, REPO-05): no command of its own may be one that cannot fail, that skips tests, or that fetches and
+ *    runs a package, and every check that passed stays. It is tried once more in a fresh machine, and kept only when
+ *    more of it passed.
+ * 5. **The verdict.** Runnable when the setup passed and at least one check did. The checks that passed are the clean
  *    checks every arm gets; one that failed is left out with its reason, as setup leaves out a command that fails today
  *    (D-09). Not runnable says why in plain words, and the task still runs: its arms just get no clean checks.
  *
- * The record is kept beside the queue, in `runnable.json`: the commands, the snapshot's id, the git ids of the files
- * that decide the recipe, every try, what it cost, and when. It is reused while those files are unchanged and the
- * snapshot is still kept. Trouble with E2B itself is never kept, so the next task tries again.
+ * The record is kept beside the queue, in `runnable.json`: the commands, the snapshot's id and whose sandboxes made it,
+ * the ids of what decides the recipe (its files, and the setup the blueprint gives), every try, what it cost (measured,
+ * or marked as an estimate), and when; never a value of the person's environment or the blueprint's secrets. It is
+ * reused while what decides it is unchanged and the snapshot is still kept. A snapshot made in Relay's sandboxes is made
+ * again in the person's own account once their E2B key is set here, so attempts can start from it. A repository keeps
+ * at most one older snapshot: the one before goes, deleted in the person's E2B account (Relay's sandbox service manages
+ * its own). Trouble with the sandboxes themselves is never kept, so the next task tries again.
  */
 
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { addDetachedWorktree, guardProposal, narrowingReason, removeWorktree } from "@relay/supervisor";
+import { addDetachedWorktree, BLUEPRINT_PATH, guardProposal, narrowingReason, removeWorktree } from "@relay/supervisor";
 import { writeFileAtomicSync } from "../../../utils/atomic-write.js";
 import type { Runnable } from "../types.js";
+import type { HereChecks, HereRun } from "./here.js";
 import {
 	type CleanMachines,
 	isPackageName,
 	type MachineRun,
 	type MachinesSetup,
 	type MachineTry,
+	placeWords,
+	type SandboxOwner,
 	systemPackagesCommand,
 } from "./machines.js";
 import { MAX_SYSTEM_PACKAGES, type ModelReply, outcomeOf, type RepairAnswer, type UnderstandModel } from "./model.js";
@@ -41,8 +53,11 @@ import { blueprintRecipe, changedSetupFiles, detectedRecipe, type Recipe, setupF
 
 /** The record's file, in the queue's folder. */
 export const RUNNABLE_FILE = "runnable.json";
-/** Bumped when how a snapshot is made changes, so older records are made again. */
-export const SNAPSHOT_RECIPE = 1;
+/**
+ * Bumped when how a snapshot is made changes, so older records are made again. 2: Relay's sandboxes, the checks tried
+ * here, the measured cost, the older snapshot, and the blueprint fingerprinted by the setup it gives (25 Oct 2026).
+ */
+export const SNAPSHOT_RECIPE = 2;
 /** What the repair's model call needs left of the task's budget before it is asked. */
 export const REPAIR_RESERVE_USD = 0.05;
 /** How much of a failing command's output a record keeps. */
@@ -68,8 +83,32 @@ export interface SnapshotTry {
 	setupFailed?: TriedCommand;
 	/** Each check as it ran, once the setup passed. */
 	checkRuns: TriedCommand[];
+	/** The checks that failed in the clean machine and were tried once more on this machine, with what it gave them. */
+	hereRuns?: (TriedCommand & { gives: string })[];
 	/** The repair's reason, for the try that came from one. */
 	repair?: string;
+}
+
+/** What the clean machines used, and whether any of it is an estimate. */
+export interface MachinesUsed {
+	/** Dollars, for sandboxes in the person's own E2B account. Relay's sandboxes cost the plan's minutes instead. */
+	usd: number;
+	/** Minutes of Relay's sandboxes, as its service booked each check, with a build's (which it does not report) timed here. */
+	minutes?: number;
+	/**
+	 * True when part of it is an estimate: a machine whose size E2B did not report (E2B's base size was assumed), or a
+	 * template build's minutes in Relay's sandboxes. False when it is the sizes E2B reported for as long as each machine
+	 * ran, at E2B's published prices, or the minutes Relay's service booked.
+	 */
+	estimated: boolean;
+}
+
+/** An older snapshot of the repository, still kept. */
+export interface OlderSnapshot {
+	snapshotId: string;
+	sandboxes: SandboxOwner;
+	/** When its record was made. */
+	at: string;
 }
 
 /** What Understand keeps about one repository: whether it runs in a clean machine, and from what. */
@@ -87,9 +126,9 @@ export interface SnapshotRecord {
 	/** What the snapshot installed with apt-get before the setup. */
 	systemPackages: string[];
 	setup: string[];
-	/** The checks that passed in the clean machine: the clean checks every arm gets. */
+	/** The checks that passed: the clean checks every arm gets. */
 	checks: string[];
-	/** The checks that failed there, with why. */
+	/** The checks that failed, with why. */
 	leftOut: { command: string; why: string }[];
 	workingDirectory?: string;
 	/** The E2B snapshot every arm and check starts from, once the setup passed. */
@@ -97,20 +136,35 @@ export interface SnapshotRecord {
 	from: Recipe["from"];
 	/** What the recipe was read from. */
 	read: string;
-	/** The git id of each file that decides the recipe, at `commit`. */
+	/** The id of each file that decides the recipe, at `commit`, and of the setup the main checkout's blueprint gives. */
 	files: Record<string, string>;
 	/** The kept try is the repair's. */
 	repaired: boolean;
 	tries: SnapshotTry[];
-	/** What making it cost: the clean machines and the repair's model call. */
+	/** What making it cost in dollars: the clean machines in the person's own account and the repair's model call. */
 	costUsd: number;
+	/** Whose E2B sandboxes it was tried in. Unsaid in a record made before Relay's sandboxes were used: the person's own. */
+	sandboxes?: SandboxOwner;
+	/** What the clean machines used. */
+	machines?: MachinesUsed;
+	/** The checks among `checks` that passed only on this machine, each with what this machine gave it. */
+	ranHere?: { command: string; gives: string }[];
+	/** The names of the person's variables (`relay env`) those checks got. Never a value. */
+	envNames?: string[];
+	/** The one older snapshot of this repository still kept. */
+	older?: OlderSnapshot;
 }
 
-/** The record as the meta-harness's parts see it. System packages are only ever installed in the snapshot. */
+/**
+ * The record as the meta-harness's parts see it. System packages are only ever installed in the snapshot. A snapshot in
+ * Relay's sandboxes is not one an attempt can start from (queue tasks work in E2B only with the person's key), so it is
+ * not handed on.
+ */
 export function runnableOf(record: SnapshotRecord): Runnable {
+	const startable = record.ok && record.snapshotId && record.sandboxes !== "relay";
 	return {
 		ok: record.ok,
-		...(record.snapshotId && record.ok ? { snapshotId: record.snapshotId } : {}),
+		...(startable ? { snapshotId: record.snapshotId } : {}),
 		checks: record.ok ? [...record.checks] : [],
 		...(record.why ? { why: record.why } : {}),
 		...(record.ok ? { setup: [...record.setup] } : {}),
@@ -149,16 +203,24 @@ export function writeSnapshotRecord(queueDir: string, record: SnapshotRecord): v
 	writeFileAtomicSync(recordPath(queueDir), `${JSON.stringify(record, null, 2)}\n`);
 }
 
+/** How a changed path reads in a reason: the blueprint by what it gives. */
+function changedWords(path: string): string {
+	return path === BLUEPRINT_PATH ? `the blueprint's setup or checks (${BLUEPRINT_PATH})` : path;
+}
+
 /** Why a record cannot be reused now, or undefined when it can. */
 export function staleReason(
 	record: SnapshotRecord,
 	files: Record<string, string>,
-	machines?: Pick<CleanMachines, "hasSnapshot">,
+	machines?: Pick<CleanMachines, "hasSnapshot" | "sandboxes">,
 ): string | undefined {
 	if (record.recipe !== SNAPSHOT_RECIPE) return "it was made by an older Relay";
-	const changed = changedSetupFiles(record.files, files);
+	const changed = changedSetupFiles(record.files, files).map(changedWords);
 	if (changed.length > 0) {
 		return `${listOf(changed.slice(0, 4))}${changed.length > 4 ? ` and ${changed.length - 4} more` : ""} changed since it was made`;
+	}
+	if (record.ok && record.sandboxes === "relay" && machines && (machines.sandboxes ?? "own") === "own") {
+		return "it was tried in Relay's sandboxes, and your own E2B key is set here now, so attempts can start from a snapshot in your account";
 	}
 	if (record.snapshotId && machines?.hasSnapshot && !machines.hasSnapshot(record.snapshotId)) {
 		return "its E2B snapshot is no longer kept";
@@ -177,6 +239,8 @@ export interface MakeSnapshotInput {
 
 export interface MakeSnapshotDeps {
 	machines: CleanMachines;
+	/** Where a check that needs what only this machine gives is tried once more. Absent, such a check is left out. */
+	here?: HereChecks;
 	/** Absent, or unable to answer, and nothing is repaired. */
 	model?: UnderstandModel;
 	/** What may still be spent; the repair is asked only when REPAIR_RESERVE_USD is left. */
@@ -188,11 +252,19 @@ export interface MakeSnapshotDeps {
 /** A record made, or trouble with the machines themselves, which says nothing about the repository. */
 export type MadeSnapshot = { record: SnapshotRecord } | { trouble: string; costUsd: number };
 
+/** A try in the clean machine, with its checks tried once more on this machine. */
+interface Tried {
+	result: Extract<MachineTry, { state: "tried" }>;
+	/** By command: the checks tried here, each with what this machine gave it. */
+	here: Map<string, HereRun & { gives: string }>;
+}
+
 /** Tries the recipe in a clean machine, repairs it once when it fails, and says whether the repository runs. */
 export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotDeps): Promise<MadeSnapshot> {
 	const { recipe, signal } = input;
 	const log = deps.log;
 	const now = deps.now ?? Date.now;
+	const sandboxes = deps.machines.sandboxes ?? "own";
 	const base = {
 		version: 1 as const,
 		recipe: SNAPSHOT_RECIPE,
@@ -201,6 +273,7 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 		from: recipe.from,
 		read: recipe.read,
 		files: input.files,
+		sandboxes,
 	};
 	if (recipe.checks.length === 0) {
 		return {
@@ -216,32 +289,38 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 				repaired: false,
 				tries: [],
 				costUsd: 0,
+				machines: { usd: 0, ...(sandboxes === "relay" ? { minutes: 0 } : {}), estimated: false },
 			},
 		};
 	}
-	log?.(`trying this repository's setup and checks in a clean E2B machine: ${describeRecipe(recipe)}`);
-	let costUsd = 0;
-	const first = await deps.machines.tryRecipe({ commit: input.commit, recipe, ...(signal ? { signal } : {}) });
-	costUsd += first.costUsd;
-	if (first.state === "trouble") return { trouble: first.why, costUsd };
-	const tries: SnapshotTry[] = [tryOf(recipe, first)];
-	let kept: { recipe: Recipe; result: Extract<MachineTry, { state: "tried" }>; repaired: boolean } = {
-		recipe,
-		result: first,
-		repaired: false,
+	log?.(`trying this repository's setup and checks in ${placeWords(sandboxes)}: ${describeRecipe(recipe)}`);
+	const used: MachinesUsed = { usd: 0, ...(sandboxes === "relay" ? { minutes: 0 } : {}), estimated: false };
+	const count = (tried: MachineTry) => {
+		used.usd += tried.costUsd;
+		if (used.minutes !== undefined) used.minutes += tried.minutes ?? 0;
+		if (tried.estimated) used.estimated = true;
 	};
+	let modelUsd = 0;
+	const first = await deps.machines.tryRecipe({ commit: input.commit, recipe, ...(signal ? { signal } : {}) });
+	count(first);
+	if (first.state === "trouble") return { trouble: first.why, costUsd: roundUsd(used.usd) };
+	const hereCache = new Map<string, HereRun>();
+	const firstTried: Tried = { result: first, here: await tryHere(input, recipe, first, deps, hereCache) };
+	const tries: SnapshotTry[] = [tryOf(recipe, firstTried)];
+	let kept: { recipe: Recipe; tried: Tried; repaired: boolean } = { recipe, tried: firstTried, repaired: false };
+	const firstCheckFailure = first.checks.find((run) => !passedRun(run) && !passedHere(firstTried, run.command));
 	const firstFailure = first.setupFailed
 		? { stage: "setup" as const, run: first.setupFailed }
-		: firstFailed(first.checks)
-			? { stage: "check" as const, run: firstFailed(first.checks) as MachineRun }
+		: firstCheckFailure
+			? { stage: "check" as const, run: firstCheckFailure }
 			: undefined;
 	if (firstFailure) {
 		log?.(`\`${firstFailure.run.command}\` failed in the clean machine (${outcomeOf(firstFailure.run)})`);
 		const repaired = await repairOnce(
-			{ ...input, failure: firstFailure, first },
-			{ ...deps, budgetLeftUsd: deps.budgetLeftUsd - costUsd },
+			{ ...input, failure: firstFailure, first: firstTried },
+			{ ...deps, budgetLeftUsd: deps.budgetLeftUsd - used.usd },
 		);
-		costUsd += repaired.costUsd;
+		modelUsd += repaired.costUsd;
 		if (repaired.recipe) {
 			log?.(`trying the repaired setup in a fresh clean machine: ${describeRecipe(repaired.recipe)}`);
 			const second = await deps.machines.tryRecipe({
@@ -249,50 +328,107 @@ export async function makeSnapshot(input: MakeSnapshotInput, deps: MakeSnapshotD
 				recipe: repaired.recipe,
 				...(signal ? { signal } : {}),
 			});
-			costUsd += second.costUsd;
+			count(second);
 			if (second.state === "trouble") {
 				log?.(`the repaired setup could not be tried: ${second.why}`);
 			} else {
-				tries.push({ ...tryOf(repaired.recipe, second), repair: repaired.because });
-				if (score(second) > score(first)) {
-					kept = { recipe: repaired.recipe, result: second, repaired: true };
+				const secondTried: Tried = {
+					result: second,
+					here: await tryHere(input, repaired.recipe, second, deps, hereCache),
+				};
+				tries.push({ ...tryOf(repaired.recipe, secondTried), repair: repaired.because });
+				if (score(secondTried) > score(firstTried)) {
+					kept = { recipe: repaired.recipe, tried: secondTried, repaired: true };
 				} else {
 					log?.("the repair did not make more of it pass, so the first try stands");
 				}
 			}
 		}
 	}
-	const result = kept.result;
-	const passed = result.setupFailed ? [] : result.checks.filter(passedRun).map((run) => run.command);
-	const failed = result.setupFailed ? [] : result.checks.filter((run) => !passedRun(run));
+	const { result, here } = kept.tried;
+	const order = result.setupFailed ? [] : result.checks;
+	const passed = order
+		.filter((run) => passedRun(run) || passedHere(kept.tried, run.command))
+		.map((run) => run.command);
+	const failed = order.filter((run) => !passed.includes(run.command));
+	const ranHere = order
+		.filter((run) => !passedRun(run) && passedHere(kept.tried, run.command))
+		.map((run) => ({ command: run.command, gives: here.get(run.command)?.gives ?? "" }));
 	const ok = !result.setupFailed && passed.length > 0;
+	const envNames = deps.here && here.size > 0 ? deps.here.envNames : [];
 	const record: SnapshotRecord = {
 		...base,
 		at: new Date(now()).toISOString(),
 		ok,
-		...(ok ? {} : { why: whyNot(result) }),
+		...(ok ? {} : { why: whyNot(kept.tried) }),
 		systemPackages: [...kept.recipe.systemPackages],
 		setup: [...kept.recipe.setup],
 		checks: passed,
-		leftOut: failed.map((run) => ({ command: run.command, why: `${outcomeOf(run)} in a clean machine` })),
+		leftOut: failed.map((run) => ({ command: run.command, why: leftOutWhy(run, here.get(run.command)) })),
 		...(ok && result.snapshotId ? { snapshotId: result.snapshotId } : {}),
 		repaired: kept.repaired,
 		tries,
-		costUsd,
+		costUsd: roundUsd(used.usd + modelUsd),
+		machines: { ...used, usd: roundUsd(used.usd) },
+		...(ranHere.length > 0 ? { ranHere } : {}),
+		...(envNames.length > 0 ? { envNames: [...envNames] } : {}),
 	};
+	const onlyHere = ranHere.length > 0 ? `, ${ranHere.length} of them only on this machine` : "";
 	log?.(
 		ok
-			? `this repository runs in a clean machine: ${passed.length} of ${kept.recipe.checks.length} checks pass there${record.snapshotId ? ` (snapshot ${record.snapshotId})` : ""}`
+			? `this repository runs in a clean machine: ${passed.length} of ${kept.recipe.checks.length} checks pass there${onlyHere}${record.snapshotId ? ` (snapshot ${record.snapshotId})` : ""}`
 			: `this repository does not run in a clean machine: ${record.why}`,
 	);
 	return { record };
+}
+
+/**
+ * The checks of a try that failed in the clean machine and need what only this machine gives, tried once more here.
+ * A check already tried here with the same setup is not run again.
+ */
+async function tryHere(
+	input: MakeSnapshotInput,
+	recipe: Recipe,
+	result: Extract<MachineTry, { state: "tried" }>,
+	deps: MakeSnapshotDeps,
+	cache: Map<string, HereRun>,
+): Promise<Map<string, HereRun & { gives: string }>> {
+	const tried = new Map<string, HereRun & { gives: string }>();
+	const here = deps.here;
+	if (!here || result.setupFailed) return tried;
+	const wanted = result.checks.flatMap((run) => {
+		if (passedRun(run)) return [];
+		const gives = here.gives(recipe, run.command);
+		return gives ? [{ command: run.command, gives }] : [];
+	});
+	if (wanted.length === 0) return tried;
+	const keyOf = (command: string) =>
+		JSON.stringify([recipe.setup, recipe.workingDirectory ?? "", recipe.services ?? [], command]);
+	const fresh = wanted.filter((check) => !cache.has(keyOf(check.command)));
+	if (fresh.length > 0) {
+		deps.log?.(
+			`trying ${listOf(fresh.map((check) => `\`${check.command}\``))} once more in a clean checkout on this machine, with ${fresh[0]?.gives}: a clean machine never gets them`,
+		);
+		const runs = await here.run({
+			commit: input.commit,
+			recipe,
+			checks: fresh.map((check) => check.command),
+			...(input.signal ? { signal: input.signal } : {}),
+		});
+		for (const run of runs) cache.set(keyOf(run.command), run);
+	}
+	for (const check of wanted) {
+		const run = cache.get(keyOf(check.command));
+		if (run) tried.set(check.command, { ...run, gives: check.gives });
+	}
+	return tried;
 }
 
 /** The one repair: the model's proposal, held to setup's guard, as the recipe to try next; or nothing, with why. */
 async function repairOnce(
 	input: MakeSnapshotInput & {
 		failure: { stage: "setup" | "check"; run: MachineRun };
-		first: Extract<MachineTry, { state: "tried" }>;
+		first: Tried;
 	},
 	deps: MakeSnapshotDeps,
 ): Promise<{ recipe?: Recipe; because?: string; costUsd: number }> {
@@ -305,8 +441,11 @@ async function repairOnce(
 		log?.("the task's budget leaves nothing for a repair, so the setup is not repaired");
 		return { costUsd: 0 };
 	}
-	const passed = input.first.checks.filter(passedRun).map((run) => run.command);
-	const alsoFailed = input.first.checks.filter((run) => !passedRun(run) && run !== input.failure.run);
+	const checks = input.first.result.checks;
+	const passed = checks
+		.filter((run) => passedRun(run) || passedHere(input.first, run.command))
+		.map((run) => run.command);
+	const alsoFailed = checks.filter((run) => !passed.includes(run.command) && run !== input.failure.run);
 	const reply = await deps.model
 		.repair({ dir: input.contextDir, recipe: input.recipe, failed: input.failure, passed, alsoFailed }, input.signal)
 		.catch((error: unknown): ModelReply<RepairAnswer> => {
@@ -401,7 +540,7 @@ export interface RunnableAnswer {
 	costUsd: number;
 }
 
-/** Each repository's runnable snapshot: reused while its setup files are unchanged, made again when they change. */
+/** Each repository's runnable snapshot: reused while what decides its recipe is unchanged, made again when it changes. */
 export class RunnableSnapshots {
 	/** Snapshots being made in this process, so tasks starting together make one. */
 	private readonly making = new Map<string, Promise<RunnableAnswer>>();
@@ -458,7 +597,7 @@ export class RunnableSnapshots {
 				costUsd: 0,
 			};
 		}
-		const machines = setup.machines;
+		const { machines, here } = setup;
 		const fromBlueprint = await blueprintRecipe(repo);
 		if (fromBlueprint.note) log?.(fromBlueprint.note);
 		let checkout: string | undefined;
@@ -477,6 +616,7 @@ export class RunnableSnapshots {
 				{ commit, recipe, files, contextDir: checkout ?? repo, ...(input.signal ? { signal: input.signal } : {}) },
 				{
 					machines,
+					...(here ? { here } : {}),
 					...(this.options.model ? { model: this.options.model } : {}),
 					budgetLeftUsd: input.budgetLeftUsd,
 					...(log ? { log } : {}),
@@ -494,19 +634,70 @@ export class RunnableSnapshots {
 					costUsd: made.costUsd,
 				};
 			}
-			writeSnapshotRecord(queueDir, made.record);
+			const { record, drop } = withOlder(made.record, saved);
+			writeSnapshotRecord(queueDir, record);
+			await this.drop(machines, drop);
 			return {
-				runnable: runnableOf(made.record),
-				record: made.record,
+				runnable: runnableOf(record),
+				record,
 				reused: false,
 				made: true,
 				...(stale ? { stale } : {}),
-				costUsd: made.record.costUsd,
+				costUsd: record.costUsd,
 			};
 		} finally {
 			if (checkout) await removeWorktree(repo, checkout).catch(() => undefined);
 		}
 	}
+
+	/**
+	 * Deletes the snapshots a repository no longer keeps, through the sandbox code, when the person's own key made them
+	 * and is set here. Relay's sandbox service manages its own, so none of those is touched.
+	 */
+	private async drop(machines: CleanMachines, gone: readonly OlderSnapshot[]): Promise<void> {
+		const log = this.options.log;
+		for (const snapshot of gone) {
+			if (snapshot.sandboxes === "relay") continue;
+			if ((machines.sandboxes ?? "own") !== "own" || !machines.dropSnapshot) {
+				log?.(
+					`the older snapshot ${snapshot.snapshotId} stays in your E2B account: no E2B key is set here to delete it with`,
+				);
+				continue;
+			}
+			try {
+				await machines.dropSnapshot(snapshot.snapshotId);
+				log?.(`deleted the older snapshot ${snapshot.snapshotId} from your E2B account`);
+			} catch (error) {
+				log?.(
+					`could not delete the older snapshot ${snapshot.snapshotId} from your E2B account: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+	}
+}
+
+/**
+ * The new record with the one older snapshot it keeps, and the snapshots to delete: of the repository's snapshots
+ * before this one (the last record's, then the one it kept), the newest that is not the new one stays as `older`, and
+ * the rest go.
+ */
+export function withOlder(
+	record: SnapshotRecord,
+	saved: SnapshotRecord | undefined,
+): { record: SnapshotRecord; drop: OlderSnapshot[] } {
+	const before: OlderSnapshot[] = [];
+	if (saved?.snapshotId) {
+		before.push({ snapshotId: saved.snapshotId, sandboxes: saved.sandboxes ?? "own", at: saved.at });
+	}
+	if (saved?.older) before.push(saved.older);
+	const seen = new Set(record.snapshotId ? [record.snapshotId] : []);
+	const others = before.filter((snapshot) => {
+		if (seen.has(snapshot.snapshotId)) return false;
+		seen.add(snapshot.snapshotId);
+		return true;
+	});
+	const [older, ...drop] = others;
+	return { record: older ? { ...record, older } : record, drop };
 }
 
 /** `npm ci, then npm test, npm run lint`, with any system packages first. */
@@ -516,24 +707,28 @@ export function describeRecipe(recipe: Recipe): string {
 	return `${setup.length > 0 ? `${setup.join(", ")}, then ` : ""}${recipe.checks.join(", ")}`;
 }
 
-function tryOf(recipe: Recipe, result: Extract<MachineTry, { state: "tried" }>): SnapshotTry {
+function tryOf(recipe: Recipe, tried: Tried): SnapshotTry {
+	const { result, here } = tried;
+	const hereRuns = [...here.values()].map((run) => ({ ...triedOf(run), gives: run.gives }));
 	return {
 		systemPackages: [...recipe.systemPackages],
 		setup: [...recipe.setup],
 		checks: [...recipe.checks],
 		...(result.setupFailed ? { setupFailed: triedOf(result.setupFailed) } : {}),
 		checkRuns: result.checks.map(triedOf),
+		...(hereRuns.length > 0 ? { hereRuns } : {}),
 	};
 }
 
-function triedOf(run: MachineRun): TriedCommand {
+function triedOf(run: MachineRun | HereRun): TriedCommand {
 	const passed = passedRun(run);
+	const notRun = "notRun" in run ? run.notRun : undefined;
 	return {
 		command: run.command,
 		passed,
-		outcome: passed ? "passed" : outcomeOf(run),
+		outcome: passed ? "passed" : (notRun ?? outcomeOf(run)),
 		durationMs: run.durationMs,
-		...(passed ? {} : { output: run.output.trimEnd().slice(-KEPT_OUTPUT_CHARS) }),
+		...(passed || !run.output ? {} : { output: run.output.trimEnd().slice(-KEPT_OUTPUT_CHARS) }),
 	};
 }
 
@@ -541,21 +736,43 @@ function passedRun(run: MachineRun): boolean {
 	return run.exitCode === 0 && !run.timedOut;
 }
 
-function firstFailed(runs: readonly MachineRun[]): MachineRun | undefined {
-	return runs.find((run) => !passedRun(run));
+function passedHere(tried: Tried, command: string): boolean {
+	const run = tried.here.get(command);
+	return run !== undefined && passedRun(run);
 }
 
-/** More of it passed: the setup counts first, then each check. */
-function score(result: Extract<MachineTry, { state: "tried" }>): number {
-	return result.setupFailed ? 0 : 1 + result.checks.filter(passedRun).length;
+/** Why a check is left out: how it ended in the clean machine, and here when it was tried here too. */
+function leftOutWhy(run: MachineRun, here: (HereRun & { gives: string }) | undefined): string {
+	const clean = `${outcomeOf(run)} in a clean machine`;
+	return here ? `${clean}, and ${hereClause(here)}` : clean;
 }
 
-function whyNot(result: Extract<MachineTry, { state: "tried" }>): string {
+/** How a check tried here ended: `exit 1 on this machine with ...`, or why it could not be tried here. */
+function hereClause(here: HereRun & { gives: string }): string {
+	return here.notRun
+		? `it could not be tried on this machine: ${here.notRun}`
+		: `${outcomeOf(here)} on this machine with ${here.gives}`;
+}
+
+/** More of it passed: the setup counts first, then each check, here or in the clean machine. */
+function score(tried: Tried): number {
+	const { result } = tried;
+	if (result.setupFailed) return 0;
+	return 1 + result.checks.filter((run) => passedRun(run) || passedHere(tried, run.command)).length;
+}
+
+function whyNot(tried: Tried): string {
+	const { result } = tried;
 	if (result.setupFailed) {
 		return `its setup failed in a clean machine: \`${result.setupFailed.command}\` ended with ${outcomeOf(result.setupFailed)}`;
 	}
 	const failed = result.checks.filter((run) => !passedRun(run));
-	return `none of its checks pass in a clean machine: ${failed.map((run) => `\`${run.command}\` ended with ${outcomeOf(run)}`).join("; ")}`;
+	return `none of its checks pass in a clean machine: ${failed
+		.map((run) => {
+			const here = tried.here.get(run.command);
+			return `\`${run.command}\` ended with ${outcomeOf(run)}${here ? `, and ${hereClause(here)}` : ""}`;
+		})
+		.join("; ")}`;
 }
 
 function same(left: readonly string[], right: readonly string[]): boolean {
@@ -564,4 +781,8 @@ function same(left: readonly string[], right: readonly string[]): boolean {
 
 function listOf(items: readonly string[]): string {
 	return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+function roundUsd(value: number): number {
+	return Math.round(value * 1e6) / 1e6;
 }

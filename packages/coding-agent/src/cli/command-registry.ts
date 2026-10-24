@@ -99,8 +99,11 @@ export const QUEUE_RUNNABLE_SPECS: readonly CommandSpec[] = [
 		usage: "queue runnable [--rebuild] [--json]",
 		summary: "Show whether this repository's own checks run in a clean machine, and try it again",
 		description:
-			"Relay sets the repository up once in a clean E2B machine in your E2B account (E2B_API_KEY), keeps a snapshot of it, and runs each of its checks there. When the setup or a check fails, the fast model reads the output and repairs the setup once. The checks that pass are the clean checks each task's attempts get; one that fails is left out with its reason. It is tried again when a lockfile or a setup file changes. Without flags, prints what was found, from what, when, and whether it is still up to date.",
-		options: ["--rebuild  Try it again now, whatever changed", "--json     Print what is kept, as JSON"],
+			"Relay sets the repository up once in a clean E2B machine, keeps a snapshot of it, and runs each of its checks there: in your own E2B account when E2B_API_KEY is set, otherwise in Relay's sandboxes when you are signed in and your plan includes them. A check that needs your relay env values, the blueprint's secrets or its services is tried once more in a clean checkout on this machine, with them; no value is written down. When the setup or a check fails, the fast model reads the output and repairs the setup once. The checks that pass are the clean checks each task's attempts get; one that fails is left out with its reason. It is tried again when a lockfile, a setup file or the blueprint's setup changes, and one older snapshot is kept. Without flags, prints what was found, where, what it cost, and whether it is still up to date.",
+		options: [
+			"--rebuild  Try it again now, whatever changed, on the models and sandboxes your plan gives",
+			"--json     Print what is kept, as JSON",
+		],
 		examples: ["queue runnable", "queue runnable --rebuild"],
 	},
 ];

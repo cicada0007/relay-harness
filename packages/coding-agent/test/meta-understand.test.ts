@@ -40,6 +40,7 @@ import {
 	blueprintRecipe,
 	changedSetupFiles,
 	detectedRecipe,
+	isSetupFile,
 	type Recipe,
 	setupFingerprint,
 } from "../src/core/meta/understand/recipe.js";
@@ -835,7 +836,10 @@ describe("the reuse rule (D-100)", () => {
 			made.runnableFor({ repo, projectKey: "local/shop", commit: head(), queueDir, budgetLeftUsd: 5, rebuild });
 		await ask();
 		write(repo, { ".relay/blueprint.yaml": "initialize:\n  - npm ci\ntest:\n  - npm test\n" });
-		expect(await ask()).toMatchObject({ made: true, stale: ".relay/blueprint.yaml changed since it was made" });
+		expect(await ask()).toMatchObject({
+			made: true,
+			stale: "the blueprint's setup or checks (.relay/blueprint.yaml) changed since it was made",
+		});
 		expect(machines.tries[1]?.recipe).toMatchObject({ from: "blueprint", checks: ["npm test"] });
 		machines.kept.clear();
 		expect(await ask()).toMatchObject({ made: true, stale: "its E2B snapshot is no longer kept" });
@@ -845,6 +849,56 @@ describe("the reuse rule (D-100)", () => {
 		expect(await ask()).toMatchObject({ made: true, stale: "it was made by an older Relay" });
 		expect(await ask(true)).toMatchObject({ made: true, reused: false });
 		expect(machines.tries).toHaveLength(5);
+	});
+
+	it("follows the blueprint's setup and checks, not the rest of it", async () => {
+		const { repo, head } = makeRepo(NODE_FILES);
+		const machines = new FakeMachines();
+		const made = snapshots(machines);
+		const ask = () =>
+			made.runnableFor({ repo, projectKey: "local/shop", commit: head(), queueDir, budgetLeftUsd: 5 });
+		write(repo, { ".relay/blueprint.yaml": "initialize:\n  - npm ci\ntest:\n  - npm test\n" });
+		expect(await ask()).toMatchObject({ made: true });
+		// Only what the queue may change does not touch how the repository is set up and checked.
+		write(repo, {
+			".relay/blueprint.yaml": 'initialize:\n  - npm ci\ntest:\n  - npm test\nscope:\n  allow: ["src/**"]\n',
+		});
+		expect(await ask()).toMatchObject({ reused: true });
+		write(repo, {
+			".relay/blueprint.yaml":
+				'initialize:\n  - npm ci\ntest:\n  - npm test\nlint:\n  - npm run lint\nscope:\n  allow: ["src/**"]\n',
+		});
+		expect(await ask()).toMatchObject({
+			made: true,
+			stale: "the blueprint's setup or checks (.relay/blueprint.yaml) changed since it was made",
+		});
+		expect(machines.tries.at(-1)?.recipe.checks).toEqual(["npm test", "npm run lint"]);
+		// Its services and secret names are part of the setup it gives.
+		write(repo, {
+			".relay/blueprint.yaml":
+				'initialize:\n  - npm ci\ntest:\n  - npm test\nlint:\n  - npm run lint\nsecrets:\n  - DATABASE_URL\nscope:\n  allow: ["src/**"]\n',
+		});
+		expect(await ask()).toMatchObject({ made: true });
+		expect(machines.tries).toHaveLength(3);
+	});
+
+	it("fingerprints the compose files, the lint, type and test settings detection reads, and .NET projects", async () => {
+		const { repo, commit } = makeRepo(NODE_FILES);
+		const before = await setupFingerprint(repo, commit({}));
+		const after = await setupFingerprint(
+			repo,
+			commit({
+				"compose.yaml": "services:\n  postgres:\n    image: postgres\n",
+				"ruff.toml": "line-length = 100\n",
+				"pytest.ini": "[pytest]\n",
+				"Shop.csproj": "<Project />\n",
+				"docs/guide.md": "words\n",
+			}),
+		);
+		expect(changedSetupFiles(before, after)).toEqual(["Shop.csproj", "compose.yaml", "pytest.ini", "ruff.toml"]);
+		expect(isSetupFile("Taskfile.dist.yml")).toBe(true);
+		expect(isSetupFile("App.sln")).toBe(true);
+		expect(isSetupFile("notes.txt")).toBe(false);
 	});
 
 	it("makes one snapshot for tasks that start together", async () => {
@@ -1159,7 +1213,7 @@ describe("relay queue runnable (D-100)", () => {
 		expect(said).toContain("Set up with: npm ci");
 		expect(said).toContain("Left out: npm run lint (exit 1 in a clean machine)");
 		expect(said).toContain("Snapshot: snap-1:default");
-		expect(said).toContain("Up to date: no lockfile or setup file has changed since.");
+		expect(said).toContain("Up to date: no lockfile, setup file or setup in the blueprint has changed since.");
 
 		commit({ "package-lock.json": '{"lockfileVersion":3}\n' });
 		lines = [];

@@ -19,6 +19,7 @@
 
 import type { ModelRegistry } from "../model-registry.js";
 import type { DeciderCall } from "../queue/decider.js";
+import type { PlanState } from "../relay-account/plan.js";
 import type { SettingsManager } from "../settings-manager.js";
 import type { MetaContext, RealMetaParts } from "./parts.js";
 import type { HarnessProbe } from "./router/harnesses.js";
@@ -38,6 +39,10 @@ export interface RealPartsOptions {
 	services: () => Promise<{ settingsManager: SettingsManager; modelRegistry: ModelRegistry }>;
 	/** Whether the plan includes the router (D-63), for Understand's fast tier. */
 	planRouter?: boolean;
+	/** The plan this machine is on (D-63): Understand uses Relay's sandboxes without an E2B key only when it includes them. */
+	plan?: PlanState;
+	/** The person's environment for the repository's checks (`relay env`), as the queue gives its own (D-103). */
+	commandEnv?: Record<string, string>;
 	/** Relay's arms may work in E2B (D-89): the router sends them there when the repository has a runnable snapshot. */
 	e2b?: boolean;
 	/** The verifier's model, on the tier relay.arch's `verify` section names. Resolved only while the verifier is on. */
@@ -61,6 +66,8 @@ export function createRealParts(options: RealPartsOptions): RealMetaParts {
 					agentDir: options.agentDir,
 					services: options.services,
 					...(options.planRouter === undefined ? {} : { router: options.planRouter }),
+					...(options.plan ? { plan: options.plan } : {}),
+					...(options.commandEnv ? { commandEnv: options.commandEnv } : {}),
 					env,
 					...(options.log ? { log: options.log } : {}),
 				});
