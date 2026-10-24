@@ -24,6 +24,11 @@ export interface RepoFacts {
 	files(): Promise<ReadonlyMap<string, number>>;
 	/** The tracked files that mention `word` as a whole word, at most `limit` of them. */
 	mentioning(word: string, limit: number): Promise<string[]>;
+	/**
+	 * Each tracked text file's lines, by path (amended 25 Oct 2026, round 3: the repository's size, `repo-shape.ts`). Left
+	 * out, the size is decided by the files alone.
+	 */
+	lines?(): Promise<ReadonlyMap<string, number>>;
 }
 
 /** One answer of the rules: the value, whether they are sure of it, and why, in plain words. */
